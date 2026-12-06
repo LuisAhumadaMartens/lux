@@ -269,6 +269,7 @@ class PlaybackStateMachine {
   bool autoplay_ = false;
   bool loop_ = false;
   bool underflowed_ = false;
+  bool buffer_starved_ = false;
   bool rate_changed_since_presenting_ = true;
   bool shut_down_ = false;
   player::Preload preload_ = player::Preload::kMetadata;

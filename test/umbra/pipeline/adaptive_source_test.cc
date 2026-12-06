@@ -123,6 +123,15 @@ class RecordingSink : public SampleSink {
     position_requests.push_back(ticket);
     return ticket == position_ticket ? position : std::nullopt;
   }
+  [[nodiscard]] std::optional<double> PlaybackRate(
+      penumbra::SeekTicket ticket) const override {
+    return ticket == position_ticket ? rate : std::nullopt;
+  }
+  [[nodiscard]] bool TakeBufferStarvation(
+      penumbra::SeekTicket ticket) override {
+    ++starvation_polls;
+    return ticket == position_ticket && std::exchange(starved, false);
+  }
   void OnOpened(SourceDescription value) override {
     description = std::move(value);
     opened = true;
@@ -158,6 +167,9 @@ class RecordingSink : public SampleSink {
   }
 
   std::optional<penumbra::MediaTime> position;
+  std::optional<double> rate;
+  bool starved = false;
+  int starvation_polls = 0;
   penumbra::SeekTicket position_ticket = 1;
   mutable std::vector<penumbra::SeekTicket> position_requests;
   SourceDescription description;
@@ -1909,7 +1921,8 @@ TEST(AdaptiveSourceTest, CmcdDescribesContentStartupAndTopBitrate) {
   EXPECT_EQ(requests[0].url.find("mtp"), std::string::npos);
 }
 
-TEST(AdaptiveSourceTest, CmcdReportsBufferAndEndsStartupOnceBuffered) {
+std::vector<penumbra::HttpRequest> RunBufferedCmcdLoad(
+    const std::shared_ptr<RecordingSink>& sink) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
   config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
@@ -1932,7 +1945,7 @@ TEST(AdaptiveSourceTest, CmcdReportsBufferAndEndsStartupOnceBuffered) {
   }
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
-  ASSERT_FALSE(fixture.empty());
+  EXPECT_FALSE(fixture.empty());
   penumbra::test::HttpScript script;
   script.request_start = absl::Milliseconds(0);
   script.response_start = absl::Milliseconds(1);
@@ -1941,13 +1954,15 @@ TEST(AdaptiveSourceTest, CmcdReportsBufferAndEndsStartupOnceBuffered) {
   chunk.data = penumbra::SharedBytes::Adopt(fixture);
   chunk.arrival_time = absl::Milliseconds(2);
   script.chunks.push_back(std::move(chunk));
-  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  EXPECT_TRUE(transport->SetScript(std::move(script)).ok());
   config.transport = transport;
   auto runner = config.runner;
   auto created = AdaptiveSource::Create(std::move(config));
-  ASSERT_TRUE(created.ok()) << created.status();
+  EXPECT_TRUE(created.ok()) << created.status();
+  if (!created.ok()) {
+    return {};
+  }
   auto source = std::move(*created);
-  auto sink = std::make_shared<RecordingSink>();
   runner->PostTask([&source, sink] { source->Open(sink); });
   environment.RunUntilIdle();
   transport->Pump();
@@ -1959,7 +1974,12 @@ TEST(AdaptiveSourceTest, CmcdReportsBufferAndEndsStartupOnceBuffered) {
   transport->Pump();
   environment.RunUntilIdle();
 
-  const auto requests = transport->Requests();
+  return transport->Requests();
+}
+
+TEST(AdaptiveSourceTest, CmcdReportsBufferAndEndsStartupOnceBuffered) {
+  const auto sink = std::make_shared<RecordingSink>();
+  const auto requests = RunBufferedCmcdLoad(sink);
   ASSERT_GE(requests.size(), 6U);
   for (std::size_t i = 0; i < 4; ++i) {
     SCOPED_TRACE(requests[i].url);
@@ -1973,6 +1993,53 @@ TEST(AdaptiveSourceTest, CmcdReportsBufferAndEndsStartupOnceBuffered) {
     EXPECT_NE(requests[i].url.find("mtp%3D"), std::string::npos);
     EXPECT_EQ(requests[i].url.find("%2Csu"), std::string::npos);
   }
+}
+
+TEST(AdaptiveSourceTest, CmcdReportsPlaybackRateAndDeadlineOnceTicketed) {
+  struct Case {
+    std::optional<double> rate;
+    std::string pr;
+    std::string dl;
+  };
+  const std::vector<Case> cases = {{2.0, "pr%3D2%2C", "dl%3D1000%2C"},
+                                   {0.5, "pr%3D0.5%2C", "dl%3D4200%2C"},
+                                   {0.0, "pr%3D0%2C", ""},
+                                   {1.0, "", "dl%3D2100%2C"},
+                                   {std::nullopt, "", ""}};
+  for (const Case& test : cases) {
+    SCOPED_TRACE(test.pr + test.dl);
+    const auto sink = std::make_shared<RecordingSink>();
+    sink->rate = test.rate;
+    const auto requests = RunBufferedCmcdLoad(sink);
+    ASSERT_GE(requests.size(), 6U);
+    for (std::size_t i = 0; i + 1 < requests.size(); ++i) {
+      EXPECT_EQ(requests[i].url.find("pr%3D"), std::string::npos);
+      EXPECT_EQ(requests[i].url.find("dl%3D"), std::string::npos);
+    }
+    const std::string& last = requests.back().url;
+    SCOPED_TRACE(last);
+    EXPECT_EQ(last.find("pr%3D") != std::string::npos, !test.pr.empty());
+    EXPECT_TRUE(test.pr.empty() || last.find(test.pr) != std::string::npos);
+    EXPECT_EQ(last.find("dl%3D") != std::string::npos, !test.dl.empty());
+    EXPECT_TRUE(test.dl.empty() || last.find(test.dl) != std::string::npos);
+  }
+}
+
+TEST(AdaptiveSourceTest, CmcdReportsBufferStarvationOnTheNextRequestOnly) {
+  const auto sink = std::make_shared<RecordingSink>();
+  sink->starved = true;
+  const auto requests = RunBufferedCmcdLoad(sink);
+  ASSERT_GE(requests.size(), 6U);
+  std::size_t reported = 0;
+  for (const auto& request : requests) {
+    if (request.url.find("bs%2C") != std::string::npos) {
+      ++reported;
+    }
+  }
+  EXPECT_EQ(reported, 1U);
+  EXPECT_NE(requests.back().url.find("bs%2C"), std::string::npos)
+      << requests.back().url;
+  EXPECT_FALSE(sink->starved);
 }
 
 TEST(AdaptiveSourceTest, InvalidCmcdContentIdFailsTheLoadBeforeAnyRequest) {

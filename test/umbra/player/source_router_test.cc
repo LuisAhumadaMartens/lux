@@ -27,6 +27,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
+#include "penumbra/interface/stream_provider.h"
 #include "ts_builder.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
@@ -165,6 +166,85 @@ class SourceRouterTest : public ::testing::Test {
     EXPECT_EQ(selected_id, expected_id);
     ASSERT_TRUE(runner_->PostTask([&] { routed->Close(); }));
     environment_.RunUntilIdle();
+  }
+
+  struct ManifestLoad {
+    std::unique_ptr<pipeline::SampleSource> source;
+    std::shared_ptr<RecordingSink> sink;
+  };
+
+  ManifestLoad OpenManifest(const std::string& manifest, const std::string& url,
+                            const std::string& scheme,
+                            const pipeline::CmcdOptions& options) {
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        std::vector<uint8_t>(manifest.begin(), manifest.end()), true, true,
+        4096);
+    provider_->SetSchemes({scheme});
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    EXPECT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    ManifestLoad load;
+    load.source = create(url, nullptr, DefaultTextOptions(), {}, false, options,
+                         manifest::kDefaultDashMpdMaxBytes);
+    EXPECT_NE(load.source, nullptr);
+    load.sink = std::make_shared<RecordingSink>();
+    EXPECT_TRUE(runner_->PostTask([source = load.source.get(),
+                                   sink = load.sink] { source->Open(sink); }));
+    environment_.RunUntilIdle();
+    for (size_t i = 0; i < 20 && transport_->Requests().empty() &&
+                       !load.sink->error.has_value();
+         ++i) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+    }
+    return load;
+  }
+
+  void CloseManifest(ManifestLoad& load) {
+    EXPECT_TRUE(
+        runner_->PostTask([source = load.source.get()] { source->Close(); }));
+    environment_.RunUntilIdle();
+  }
+
+  static std::string HlsMediaPlaylist() {
+    return "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nsegment.ts\n"
+           "#EXT-X-ENDLIST\n";
+  }
+
+  static std::string LiveMpd() {
+    return R"(<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic"
+        availabilityStartTime="1970-01-01T00:00:00Z"
+        minimumUpdatePeriod="PT1S" suggestedPresentationDelay="PT4S">
+      <Period id="p" start="PT0S" duration="PT12S">
+        <AdaptationSet id="v" contentType="video" mimeType="video/mp4">
+          <Representation id="r" bandwidth="1000000" codecs="avc1.42E01E">
+            <SegmentTemplate timescale="1" duration="4"
+                initialization="init.mp4" media="$Number$.m4s"/>
+          </Representation>
+        </AdaptationSet>
+      </Period>
+    </MPD>)";
+  }
+
+  static std::string HeaderValue(const penumbra::ByteStreamRequest& request,
+                                 const std::string& name) {
+    for (const penumbra::HttpHeader& header : request.headers) {
+      if (header.name == name) {
+        return header.value;
+      }
+    }
+    return {};
+  }
+
+  static std::string SessionIdInQuery(const std::string& url) {
+    constexpr std::string_view kKey = "sid%3D%22";
+    const size_t start = url.find(kKey);
+    return start == std::string::npos ? std::string()
+                                      : url.substr(start + kKey.size(), 32);
   }
 
   base::TestTaskEnvironment environment_;
@@ -736,6 +816,145 @@ TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
         runner_->PostTask([source = routed.get()] { source->Close(); }));
     environment_.RunUntilIdle();
   }
+}
+
+TEST_F(SourceRouterTest, InitialHlsManifestCarriesCmcdHeaders) {
+  auto load = OpenManifest(
+      HlsMediaPlaylist(), "https://example.test/live/playlist.m3u8", "https",
+      {.enabled = true, .query = false, .content_id = "episode-1"});
+  ASSERT_FALSE(provider_->Streams().empty());
+  const penumbra::ByteStreamRequest& request =
+      provider_->Streams().front()->request;
+  EXPECT_EQ(request.url, "https://example.test/live/playlist.m3u8");
+  EXPECT_EQ(HeaderValue(request, "CMCD-Object"), "ot=m");
+  EXPECT_EQ(HeaderValue(request, "CMCD-Request"), "su");
+  const std::string session = HeaderValue(request, "CMCD-Session");
+  EXPECT_EQ(session.find("cid=\"episode-1\",sf=h,sid=\""), 0U) << session;
+  ASSERT_FALSE(transport_->Requests().empty());
+  const auto& segment = transport_->Requests().front()->request;
+  const auto sid = std::ranges::find_if(segment.headers,
+                                        [](const penumbra::HttpHeader& header) {
+                                          return header.name == "CMCD-Session";
+                                        });
+  ASSERT_NE(sid, segment.headers.end());
+  EXPECT_NE(sid->value.find(session.substr(
+                session.find("sid="), std::string("sid=\"\"").size() + 32)),
+            std::string::npos)
+      << sid->value;
+  CloseManifest(load);
+}
+
+TEST_F(SourceRouterTest,
+       InitialDashManifestCarriesCmcdQueryAndSharesTheSession) {
+  auto load = OpenManifest(
+      LiveMpd(), "https://example.test/live/manifest.mpd?token=abc", "https",
+      {.enabled = true, .query = true, .content_id = {}});
+  ASSERT_FALSE(provider_->Streams().empty());
+  const penumbra::ByteStreamRequest& request =
+      provider_->Streams().front()->request;
+  EXPECT_TRUE(request.headers.empty());
+  EXPECT_EQ(request.url.find("https://example.test/live/manifest.mpd?token=abc&"
+                             "CMCD=cid"),
+            std::string::npos);
+  EXPECT_EQ(request.url.find(
+                "https://example.test/live/manifest.mpd?token=abc&CMCD=ot%3Dm%"
+                "2Csf%3Dd%2Csid%3D%22"),
+            0U)
+      << request.url;
+  EXPECT_NE(request.url.find("%2Csu"), std::string::npos);
+  const std::string session = SessionIdInQuery(request.url);
+  ASSERT_EQ(session.size(), 32U);
+  EXPECT_FALSE(load.sink->error.has_value());
+  ASSERT_FALSE(transport_->Requests().empty());
+  for (const auto& started : transport_->Requests()) {
+    EXPECT_EQ(SessionIdInQuery(started->request.url), session)
+        << started->request.url;
+  }
+  CloseManifest(load);
+}
+
+TEST_F(SourceRouterTest,
+       RedirectedDashManifestDropsTheInjectedCmcdBeforeRefresh) {
+  provider_.reset();
+  const std::string manifest = LiveMpd();
+  provider_ = std::make_shared<source::test::FakeStreamProvider>(
+      std::vector<uint8_t>(manifest.begin(), manifest.end()), true, true, 4096);
+  provider_->SetSchemes({"https"});
+  provider_->SetFinalUrlTransform([](std::string url) {
+    const size_t at = url.find("example.test/");
+    return url.replace(at, std::string("example.test/").size(),
+                       "cdn.example.test/moved/");
+  });
+  transport_ = std::make_shared<source::test::FakeHttpTransport>();
+  auto registry = std::make_shared<source::SchemeRegistry>();
+  ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+  auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
+  auto create = CreateSourceResolver(resolver, runner_, transport_, redactor_);
+  auto routed = create("https://example.test/manifest.mpd?token=abc", nullptr,
+                       DefaultTextOptions(), {}, false,
+                       {.enabled = true, .query = true, .content_id = {}},
+                       manifest::kDefaultDashMpdMaxBytes);
+  ASSERT_NE(routed, nullptr);
+  auto sink = std::make_shared<RecordingSink>();
+  ASSERT_TRUE(
+      runner_->PostTask([source = routed.get(), sink] { source->Open(sink); }));
+  environment_.RunUntilIdle();
+  for (size_t i = 0; i < 20 && transport_->Requests().empty(); ++i) {
+    provider_->StepAll();
+    environment_.RunUntilIdle();
+  }
+  environment_.FastForwardBy(absl::Seconds(1));
+  EXPECT_FALSE(sink->error.has_value());
+  const auto refresh =
+      std::ranges::find_if(transport_->Requests(), [](const auto& started) {
+        return started->request.request_class ==
+               penumbra::RequestClass::kManifest;
+      });
+  ASSERT_NE(refresh, transport_->Requests().end());
+  const std::string& url = (*refresh)->request.url;
+  EXPECT_EQ(url.find("https://cdn.example.test/moved/manifest.mpd?token=abc&"
+                     "CMCD=ot%3Dm%2Csf%3Dd%2Csid%3D%22"),
+            0U)
+      << url;
+  EXPECT_EQ(url.find("CMCD="), url.rfind("CMCD="));
+  ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
+  environment_.RunUntilIdle();
+}
+
+TEST_F(SourceRouterTest,
+       InitialManifestOmitsCmcdWhenDisabledOrNotAnHttpManifest) {
+  struct Case {
+    std::string url;
+    std::string scheme;
+    bool enabled;
+  };
+  const std::vector<Case> cases = {
+      {"https://example.test/playlist.m3u8", "https", false},
+      {"https://example.test/playlist", "https", true},
+      {"fake://example.test/playlist.m3u8", "fake", true},
+      {"file:///tmp/playlist.m3u8", "file", true}};
+  for (const Case& test : cases) {
+    SCOPED_TRACE(test.url);
+    for (const bool query : {false, true}) {
+      auto load = OpenManifest(
+          HlsMediaPlaylist(), test.url, test.scheme,
+          {.enabled = test.enabled, .query = query, .content_id = {}});
+      ASSERT_FALSE(provider_->Streams().empty());
+      const penumbra::ByteStreamRequest& request =
+          provider_->Streams().front()->request;
+      EXPECT_TRUE(request.headers.empty());
+      EXPECT_EQ(request.url.find("CMCD"), std::string::npos) << request.url;
+      CloseManifest(load);
+    }
+  }
+}
+
+TEST_F(SourceRouterTest, InvalidCmcdContentIdFailsTheInitialManifestRequest) {
+  auto load = OpenManifest(
+      HlsMediaPlaylist(), "https://example.test/playlist.m3u8", "https",
+      {.enabled = true, .query = false, .content_id = std::string(65, 'x')});
+  EXPECT_TRUE(provider_->Streams().empty());
+  EXPECT_TRUE(load.sink->error.has_value());
 }
 
 TEST_F(SourceRouterTest, LoadsWrongExtensionTextUrlByPayloadSignature) {

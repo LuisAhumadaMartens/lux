@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -60,6 +61,7 @@
 #include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
+#include "umbra/source/cmcd.h"
 #include "umbra/source/url.h"
 
 namespace umbra::pipeline {
@@ -68,18 +70,6 @@ namespace {
 constexpr size_t kMaxDemuxSteps = 100000;
 constexpr uint32_t kVideoPipelineTrack = 1;
 constexpr uint32_t kAudioPipelineTrack = 2;
-
-std::string NewCmcdSessionId() {
-  constexpr std::string_view kHex = "0123456789abcdef";
-  std::random_device random;
-  std::uniform_int_distribution<int> digit(0, 15);
-  std::string id;
-  id.reserve(32);
-  for (int i = 0; i < 32; ++i) {
-    id.push_back(kHex[static_cast<size_t>(digit(random))]);
-  }
-  return id;
-}
 
 base::ErrorDetail ErrorFor(const absl::Status& status) {
   const base::ErrorCode code =
@@ -1375,6 +1365,26 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return (queue.last_end - position).InMicroseconds() / 1000;
   }
 
+  void AddCmcdRate(fetch::CmcdPlaybackState& state,
+                   penumbra::SeekTicket ticket) const {
+    constexpr double kMilliPerUnit = 1000.0;
+    constexpr double kMaxRate = 1000000.0;
+    const std::optional<double> rate = sink_->PlaybackRate(ticket);
+    if (!rate.has_value() || !std::isfinite(*rate) || *rate < 0.0 ||
+        *rate > kMaxRate) {
+      return;
+    }
+    const auto milli =
+        static_cast<std::int64_t>(std::llround(*rate * kMilliPerUnit));
+    if (milli != static_cast<std::int64_t>(kMilliPerUnit)) {
+      state.playback_rate_milli = milli;
+    }
+    if (milli > 0 && state.buffer_length_ms.has_value()) {
+      state.deadline_ms = *state.buffer_length_ms *
+                          static_cast<std::int64_t>(kMilliPerUnit) / milli;
+    }
+  }
+
   fetch::CmcdPlaybackState CmcdState(fetch::StreamKind kind) {
     fetch::CmcdPlaybackState state;
     penumbra::MediaTime position = active_position_;
@@ -1385,6 +1395,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
     }
     state.buffer_length_ms = CmcdBufferMs(QueueFor(kind), position);
+    if (sink_ != nullptr && ticket_.has_value()) {
+      AddCmcdRate(state, *ticket_);
+      state.buffer_starvation = sink_->TakeBufferStarvation(*ticket_);
+    }
     if (!cmcd_startup_complete_) {
       const Queue& primary =
           video_track_ != nullptr ? video_queue_ : audio_queue_;
@@ -2829,7 +2843,9 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
     if (cmcd->enabled) {
       config.fetch.cmcd = fetch::CmcdConfig{
           .query = cmcd->query,
-          .session_id = NewCmcdSessionId(),
+          .session_id = config.cmcd_session_id.empty()
+                            ? source::NewCmcdSessionId()
+                            : config.cmcd_session_id,
           .format = config.presentation->protocol == manifest::Protocol::kDash
                         ? fetch::CmcdFormat::kDash
                         : fetch::CmcdFormat::kHls,
