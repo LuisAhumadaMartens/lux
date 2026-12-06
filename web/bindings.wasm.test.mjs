@@ -65,6 +65,8 @@ for (let index = 0; index < 500; index += 1) {
   assert.equal(player.currentTime, 0);
   assert.equal(player.paused, true);
   assert.equal(player.src, "");
+  assert.ok(Number.isNaN(player.getStartDate().getTime()));
+  assert.ok(Number.isNaN(player.dateAt(0).getTime()));
   assert.equal(player.getStatistics().startupFailures, 0n);
   const track = player.addTextTrack(0, "English", "en");
   assert.equal(track.label, "English");
