@@ -194,6 +194,38 @@ TEST(MediaClockTest, ExtremeNegativeAudioCompensationSaturatesForward) {
   EXPECT_EQ(clock.Now(0), MediaTime::FromMicroseconds(kMax));
 }
 
+TEST(MediaClockTest, ExtremeCompensationPreservesRepresentableAudiblePosition) {
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min() + 2;
+  for (const int64_t sample : {kMax, kMin}) {
+    MediaClock clock;
+    clock.Reset(MediaTime::FromMicroseconds(kMin), 0);
+    clock.SetRate(1.0, 0);
+    clock.SetPaused(false, 0);
+    clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(sample),
+                       .output_latency = TimeDelta::FromMicroseconds(sample),
+                       .audio_offset = TimeDelta::FromMicroseconds(sample),
+                       .observed_at_us = 0},
+                      0);
+    EXPECT_EQ(clock.Now(0), MediaTime::FromMicroseconds(-sample));
+  }
+}
+
+TEST(MediaClockTest, SampleAgeCancelsAnOutOfRangeCompensatedPosition) {
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min() + 2;
+  MediaClock clock;
+  clock.Reset(MediaTime::FromMicroseconds(kMin), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(kMin),
+                     .output_latency = TimeDelta::FromSeconds(1),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 0},
+                    1'000'000);
+  EXPECT_EQ(clock.Now(1'001'000),
+            MediaTime::FromMicroseconds(kMin + 1'000'000));
+}
+
 TEST(MediaClockTest, ExtremeLatencySlewCrossesZeroWithoutOverflow) {
   constexpr int64_t kCompensation = (int64_t{1} << 62) + 1024;
   MediaClock clock;
@@ -211,6 +243,48 @@ TEST(MediaClockTest, ExtremeLatencySlewCrossesZeroWithoutOverflow) {
   EXPECT_EQ(clock.Now(2), MediaTime::FromMicroseconds(kCompensation + 2));
   EXPECT_EQ(clock.Now(4), MediaTime::FromMicroseconds(
                               std::numeric_limits<int64_t>::max() - 1));
+}
+
+TEST(MediaClockTest, RetargetsSlewFromACompensationBelowTheSignedRange) {
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
+  constexpr int64_t kMin = std::numeric_limits<int64_t>::min() + 2;
+  constexpr int64_t kHalfRange = kMax / 2;
+  constexpr int64_t kQuarterRange = kMax / 4;
+  MediaClock clock;
+  clock.Reset(MediaTime::FromMicroseconds(kMin), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(kMin),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 0},
+                    0);
+  const auto latency = TimeDelta::FromMicroseconds(kMin);
+  const auto duration = TimeDelta::FromMicroseconds(4);
+  clock.SlewAudioLatency(latency, latency, 0, duration);
+  EXPECT_EQ(clock.Now(3), MediaTime::FromMicroseconds(kHalfRange + 3));
+  clock.SlewAudioLatency(latency, latency, 3, duration);
+  EXPECT_EQ(clock.Now(3), MediaTime::FromMicroseconds(kHalfRange + 3));
+  EXPECT_EQ(clock.Now(5),
+            MediaTime::FromMicroseconds(kHalfRange + kQuarterRange + 5));
+  EXPECT_EQ(clock.Now(7), MediaTime::FromMicroseconds(kMax));
+}
+
+TEST(MediaClockTest, LatencySlewCancelsAnOutOfRangeClockAdvance) {
+  constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
+  const auto start = MediaTime::FromMicroseconds(kMax - 100);
+  MediaClock clock;
+  clock.Reset(start, 0);
+  clock.SetRate(2.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = start,
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 0},
+                    0);
+  const auto duration = TimeDelta::FromMicroseconds(200);
+  clock.SlewAudioLatency(duration, TimeDelta::Zero(), 0, duration);
+  EXPECT_EQ(clock.Now(75), MediaTime::FromMicroseconds(kMax - 25));
 }
 
 TEST(MediaClockTest, AppliesLatencyAndAudioOffsetToTheAudiblePosition) {

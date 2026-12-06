@@ -13,12 +13,11 @@ resets. In monotonic fallback, adding an elapsed-time increment to the anchor
 saturates at the finite media-time bounds. Clock advancement, audio
 interpolation and re-anchoring retain the full unsigned range of elapsed
 monotonic intervals across signed timestamp boundaries. Latency and offset
-compensation saturates at the signed integer bounds, while audible positions
-and corrected media times saturate at the finite media-time bounds. Slew
-interpolation handles compensation values on opposite sides of zero without
-overflow. At extreme values, intermediate saturation can lose an otherwise
-representable result, and interpolation precision depends on the platform's
-floating-point representation.
+compensation retains its full integer range through slew interpolation and
+position calculations. Slew interpolation truncates the change from the
+starting compensation towards zero. Audible and corrected clock positions
+saturate at the finite media-time bounds after applying the compensation and
+elapsed-time increment.
 Audio updates carry the media
 position of the most recently rendered sample, its observation time, output
 latency and the configured audio offset.
