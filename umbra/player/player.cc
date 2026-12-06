@@ -89,6 +89,16 @@ penumbra::MediaTime FromSeconds(double seconds) {
       static_cast<int64_t>(std::llround(micros)));
 }
 
+std::optional<std::chrono::system_clock::time_point> ToPublicDate(
+    std::optional<absl::Time> date) {
+  using TimePoint = std::chrono::system_clock::time_point;
+  if (!date.has_value() || *date < absl::FromChrono(TimePoint::min()) ||
+      *date > absl::FromChrono(TimePoint::max())) {
+    return std::nullopt;
+  }
+  return absl::ToChronoTime(*date);
+}
+
 MediaErrorCode ToPublic(pipeline::MediaErrorCode code) {
   switch (code) {
     case pipeline::MediaErrorCode::kAborted:
@@ -1228,24 +1238,16 @@ TimeRanges Player::seekable() const { return impl_->Seekable(); }
 
 std::optional<std::chrono::system_clock::time_point> Player::GetStartDate()
     const {
-  const std::optional<absl::Time> date = impl_->Machine().TimelineStartDate();
-  if (!date.has_value()) {
-    return std::nullopt;
-  }
-  return absl::ToChronoTime(*date);
+  return ToPublicDate(impl_->Machine().TimelineStartDate());
 }
 
 std::optional<std::chrono::system_clock::time_point> Player::DateAt(
     double seconds) const {
-  if (!std::isfinite(seconds)) {
+  if (!std::isfinite(seconds) || seconds < 0.0 ||
+      seconds > (kMaxMicroseconds / kMicrosecondsPerSecond)) {
     return std::nullopt;
   }
-  const std::optional<absl::Time> date =
-      impl_->Machine().DateAt(FromSeconds(seconds));
-  if (!date.has_value()) {
-    return std::nullopt;
-  }
-  return absl::ToChronoTime(*date);
+  return ToPublicDate(impl_->Machine().DateAt(FromSeconds(seconds)));
 }
 
 ReadyState Player::ready_state() const {

@@ -424,10 +424,12 @@ tests = [
   "PlayerTest.StartDateAndDateAtAreAbsentBeforeTheSourceOpens",
   "PlayerTest.StartDateAndDateAtFollowTheSourceTimeline",
   "PlayerTest.StartDateIsAbsentWithoutWallClockMapping",
+  "PlayerTest.DatesOutsideTheSystemClockRangeAreAbsent",
+  "SourceRouterTest.ForwardsTimelineDateQueriesForDatedHls",
   "AdaptiveSourceTest.MapsPositionsToHlsDatesAndFollowsPresentationUpdates",
   "HlsParserTest.TimelineStartDateIsTheDateOfPresentationTimeZero",
 ]
-note = "Returns an optional time point instead of a Date, which is absent where the source has no wall-clock mapping (non-HLS sources and HLS without EXT-X-PROGRAM-DATE-TIME)."
+note = "The C++ Player returns an optional time point, which is absent where the source has no wall-clock mapping (non-HLS sources and HLS without EXT-X-PROGRAM-DATE-TIME). The C ABI, Swift and web bindings do not expose this method."
 
 [[row]]
 name = "textTracks"
@@ -842,12 +844,14 @@ since = "M2"
 stability = "experimental"
 tests = [
   "PlayerTest.StartDateAndDateAtFollowTheSourceTimeline",
-  "PlayerTest.DateAtRejectsNonFinitePositions",
+  "PlayerTest.DateAtRejectsInvalidPositions",
+  "PlayerTest.DatesOutsideTheSystemClockRangeAreAbsent",
+  "SourceRouterTest.ForwardsTimelineDateQueriesForDatedHls",
   "AdaptiveSourceTest.MapsPositionsToHlsDatesAndFollowsPresentationUpdates",
   "AdaptiveSourceTest.DashPresentationsHaveNoProgramDates",
   "HlsParserTest.MapsSegmentsBeforeTheFirstProgramDateTime",
 ]
-note = "Maps a currentTime value to its EXT-X-PROGRAM-DATE-TIME wall-clock date."
+note = "Maps a currentTime value to its EXT-X-PROGRAM-DATE-TIME wall-clock date in the C++ Player. The C ABI, Swift and web bindings do not expose this method."
 
 [[row]]
 name = "SelectAudioTrack"
