@@ -234,6 +234,9 @@ class FakePort final : public Port {
       const override;
   absl::Status SetCaptionPreferencesObserver(
       std::shared_ptr<CaptionPreferencesObserver> observer) override;
+  [[nodiscard]] absl::StatusOr<AudioPreferences> GetAudioPreferences()
+      const override;
+  void SetAudioPreferences(AudioPreferences preferences);
   absl::StatusOr<std::shared_ptr<HttpTransport>> GetHttpTransport() override;
   [[nodiscard]] std::vector<std::shared_ptr<ByteStreamProvider>>
   ByteStreamProviders() const override;
@@ -262,6 +265,7 @@ class FakePort final : public Port {
   std::shared_ptr<MemoryPressureObserver> memory_observer_;
   std::shared_ptr<CaptionPreferencesObserver> caption_preferences_observer_;
   CaptionPreferences caption_preferences_;
+  AudioPreferences audio_preferences_;
   BufferBudgets buffer_budgets_;
   mutable std::mutex hooks_mutex_;
   size_t memory_callbacks_ = 0;
