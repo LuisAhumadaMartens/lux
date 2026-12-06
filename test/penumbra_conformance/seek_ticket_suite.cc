@@ -80,7 +80,7 @@ TEST_P(SeekTicketConformance, CountersResetWithEachGeneration) {
 }
 
 TEST_P(SeekTicketConformance, StaleWriteIsDiscardedWithoutConsumingTheGrant) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(DoSeek(2, MediaTime::Zero()).ok());
   ASSERT_TRUE(Grant(kVideoTrack)) << "grant for the new ticket never arrived";
@@ -96,7 +96,7 @@ TEST_P(SeekTicketConformance, StaleWriteIsDiscardedWithoutConsumingTheGrant) {
 }
 
 TEST_P(SeekTicketConformance, FutureTicketIsRejectedWithoutConsumingTheGrant) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   const auto sample = MakeSample(kVideoTrack, 0);
@@ -113,27 +113,27 @@ TEST_P(SeekTicketConformance, FutureTicketIsRejectedWithoutConsumingTheGrant) {
 }
 
 TEST_P(SeekTicketConformance, SeekInvalidatesOutstandingGrants) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
-  ASSERT_TRUE(DoSeek(2, MediaTime::Zero()).ok());
   const auto sample = MakeSample(kVideoTrack, 0);
   Run([&] {
+    ASSERT_TRUE(SeekInBlock(2, MediaTime::Zero()).ok());
     EXPECT_EQ(CurrentPlayer().WriteSamples(2, kVideoTrack, {&sample, 1}).code(),
               absl::StatusCode::kFailedPrecondition);
   });
 }
 
 TEST_P(SeekTicketConformance, FlushInvalidatesGrantsAndEndOfStream) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   Run([this] {
     EXPECT_TRUE(CurrentPlayer().EndOfStream(Ticket(), kVideoTrack).ok());
   });
-  ASSERT_TRUE(DoFlush(2).ok());
   const auto sample = MakeSample(kVideoTrack, 0);
   Run([&] {
+    ASSERT_TRUE(FlushInBlock(2).ok());
     EXPECT_EQ(CurrentPlayer().WriteSamples(2, kVideoTrack, {&sample, 1}).code(),
               absl::StatusCode::kFailedPrecondition);
   });
@@ -145,7 +145,7 @@ TEST_P(SeekTicketConformance, FlushInvalidatesGrantsAndEndOfStream) {
 }
 
 TEST_P(SeekTicketConformance, SeekResetsEndOfStreamForEveryTrack) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   Run([this] {
