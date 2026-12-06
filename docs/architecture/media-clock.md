@@ -76,9 +76,34 @@ the monotonic clock drives media time.
 - **Flush.** A seek or flush clears the ring and ignores records taken before
   it. A read that races a flush is discarded.
 
-The ring drops audio that does not fit and counts it. The user audio offset,
-silence insertion across timestamp gaps and the converter's own delay are not
-part of this wiring yet.
+The ring drops audio that does not fit and counts it. Silence insertion across
+timestamp gaps and the converter's own delay are not part of this wiring yet.
+
+## Synchronisation settings
+
+`PlayerConfig::sync` carries the resolved `playback.sync.audio_offset_ms` and
+`playback.sync.frame_drop_lateness_percent`. Umbra reads both when it loads a
+source and the port applies them for the life of that player, so a change
+applies from the next load. The defaults, an offset of zero and a threshold of
+100 percent, reproduce the behaviour before the field existed, so the port
+contract version is unchanged. Updating them during playback needs a new
+`Player` method and a contract bump, which is follow-up work.
+
+The reference player passes the offset to `MediaClock` with every audio update
+and with every latency slew, so the audible position is the consumed position
+minus the sink latency minus the offset. A positive offset delays audio against
+video. The frame queue gives the threshold to its `VideoFrameSelector`. The
+reference player refuses to start with a threshold outside 0 to 1000 percent or
+an offset beyond 10 seconds in either direction.
+
+## Verification
+
+The reference-player tests run on a fake clock and a fake sink. They cover
+audio-only and video-only timing, offsets in both directions, a decoder that
+delivers frames late while the sink keeps receiving whole reads, and a seeded
+property test that `currentTime` never decreases across latency changes, pauses,
+resumes and underruns. The ten-minute MP4, TS and WebM matrix on macOS and Linux
+remains the job of the weekly sync harness.
 
 ## Cadence and frame selection
 

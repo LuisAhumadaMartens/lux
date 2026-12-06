@@ -561,6 +561,11 @@ class Player::Impl {
     machine_.SetDecoderBlocklistOverrides(
         settings.Get(settings::kDecodeBlocklistExtraDecoders),
         settings.Get(settings::kDecodeBlocklistIgnoredEntries));
+    machine_.SetSyncSettings(
+        {.frame_drop_lateness_percent = static_cast<std::int32_t>(
+             settings.Get(settings::kPlaybackSyncFrameDropLatenessPercent)),
+         .audio_offset_ms = static_cast<std::int32_t>(
+             settings.Get(settings::kPlaybackSyncAudioOffsetMs))});
     if (!src_set_) {
       machine_.Load(nullptr);
       return;

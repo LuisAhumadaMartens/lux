@@ -1980,6 +1980,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (media_track != nullptr) {
       timelines_.at(static_cast<size_t>(media.kind)) = media_track->timeline;
     }
+    BeginDiscontinuityRebase(media.kind, media_track.get(), media.segment);
     const std::string_view extension = Extension(media.segment.uri);
     demux::Demuxer* demuxer = GetDemuxer(media.kind, media.bytes, extension);
     if (demuxer == nullptr) {
@@ -2082,8 +2083,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       type = found->second;
     }
     if (type == penumbra::StreamType::kText) {
-      const std::optional<manifest::TimelineMapping>& timeline =
-          timelines_.at(static_cast<size_t>(kind));
+      const std::optional<manifest::TimelineMapping> timeline =
+          RebasedTimeline(kind, sample.pts, sample.dts, false);
       if (timeline.has_value()) {
         MapTimestamp(sample.pts, *timeline);
         MapTimestamp(sample.dts, *timeline);
@@ -2109,8 +2110,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       sample.config_change = std::move(updated);
     }
     Queue& queue = QueueFor(id);
-    const std::optional<manifest::TimelineMapping>& timeline =
-        timelines_.at(static_cast<size_t>(kind));
+    const std::optional<manifest::TimelineMapping> timeline =
+        RebasedTimeline(kind, sample.pts, sample.dts, true);
     if (timeline.has_value()) {
       MapTimestamp(sample.pts, *timeline);
       MapTimestamp(sample.dts, *timeline);
@@ -2129,8 +2130,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         config_.text_observer == nullptr) {
       return;
     }
-    const std::optional<manifest::TimelineMapping>& timeline =
-        timelines_.at(static_cast<size_t>(kind));
+    const std::optional<manifest::TimelineMapping> timeline =
+        RebasedTimeline(kind, item.time, penumbra::Timestamp{}, false);
     if (timeline.has_value()) {
       MapTimestamp(item.time, *timeline);
     }
@@ -2182,6 +2183,17 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
  private:
+  struct DiscontinuityRebase {
+    std::optional<std::int64_t> anchor;
+    std::int64_t sequence = 0;
+    penumbra::MediaTime target = penumbra::MediaTime::Zero();
+    penumbra::TimeDelta shift = penumbra::TimeDelta::Zero();
+    std::optional<penumbra::TimeDelta> skew;
+    bool pending = false;
+    bool measuring = false;
+    std::map<std::int64_t, penumbra::TimeDelta> shifts;
+  };
+
   struct Queue {
     std::deque<penumbra::EncodedSample> samples;
     penumbra::SeekTicket ticket = 0;
@@ -2457,6 +2469,72 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return kAudioPipelineTrack;
     }
     return 0;
+  }
+
+  void BeginDiscontinuityRebase(fetch::StreamKind kind,
+                                const manifest::Track* track,
+                                const manifest::Segment& segment) {
+    if (config_.presentation->protocol != manifest::Protocol::kHls) {
+      return;
+    }
+    DiscontinuityRebase& rebase = rebases_.at(static_cast<size_t>(kind));
+    if (!rebase.anchor.has_value()) {
+      std::int64_t anchor = segment.discontinuity_sequence;
+      if (track != nullptr) {
+        const manifest::SegmentIndex* index = track->segments.Index();
+        if (index != nullptr && !index->empty()) {
+          anchor = index->At(0).discontinuity_sequence;
+        }
+      }
+      rebase.anchor = anchor;
+    }
+    rebase.pending = false;
+    rebase.measuring = false;
+    rebase.shift = penumbra::TimeDelta::Zero();
+    rebase.target = segment.start;
+    if (segment.discontinuity_sequence == *rebase.anchor) {
+      rebase.measuring = !rebase.skew.has_value() && segment.start.is_finite();
+      return;
+    }
+    const auto known = rebase.shifts.find(segment.discontinuity_sequence);
+    if (known != rebase.shifts.end()) {
+      rebase.shift = known->second;
+      return;
+    }
+    rebase.pending = true;
+    rebase.sequence = segment.discontinuity_sequence;
+  }
+
+  std::optional<manifest::TimelineMapping> RebasedTimeline(
+      fetch::StreamKind kind, const penumbra::Timestamp& pts,
+      const penumbra::Timestamp& dts, bool resolve) {
+    std::optional<manifest::TimelineMapping> mapping =
+        timelines_.at(static_cast<size_t>(kind));
+    if (!mapping.has_value()) {
+      return mapping;
+    }
+    DiscontinuityRebase& rebase = rebases_.at(static_cast<size_t>(kind));
+    if (resolve && (rebase.pending || rebase.measuring)) {
+      const penumbra::Timestamp& reference = dts.is_known() ? dts : pts;
+      const std::optional<penumbra::MediaTime> media =
+          reference.is_known()
+              ? penumbra::ToMediaTime(reference, penumbra::Rounding::kNearest)
+              : std::nullopt;
+      if (media.has_value() && rebase.target.is_finite()) {
+        if (rebase.measuring) {
+          rebase.skew = mapping->ToPresentation(*media) - rebase.target;
+          rebase.measuring = false;
+        } else {
+          const penumbra::MediaTime target =
+              rebase.target + rebase.skew.value_or(penumbra::TimeDelta::Zero());
+          rebase.shift = mapping->ToMedia(target) - *media;
+          rebase.shifts[rebase.sequence] = rebase.shift;
+          rebase.pending = false;
+        }
+      }
+    }
+    mapping->media_origin = mapping->media_origin - rebase.shift;
+    return mapping;
   }
 
   static void MapTimestamp(penumbra::Timestamp& timestamp,
@@ -2788,6 +2866,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       demux_stream_info_;
   std::array<std::optional<manifest::TimelineMapping>, fetch::kStreamKindCount>
       timelines_;
+  std::array<DiscontinuityRebase, fetch::kStreamKindCount> rebases_;
   std::array<std::optional<ResolvedIndex>, fetch::kStreamKindCount>
       resolved_indexes_;
   std::shared_ptr<const manifest::Track> video_track_;

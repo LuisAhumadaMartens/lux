@@ -94,6 +94,49 @@ class RoutedTransport final : public penumbra::HttpTransport {
   std::vector<std::string> urls;
 };
 
+class SegmentBodyTransport final : public penumbra::HttpTransport {
+ public:
+  std::map<std::string, std::vector<uint8_t>> bodies;
+  std::vector<std::string> urls;
+
+  absl::StatusOr<std::unique_ptr<penumbra::HttpRequestHandle>> Start(
+      penumbra::HttpRequest request,
+      std::shared_ptr<penumbra::HttpTransportCallbacks> callbacks) override {
+    urls.push_back(request.url);
+    const auto body = bodies.find(request.url);
+    if (body == bodies.end()) {
+      return absl::NotFoundError("no scripted body");
+    }
+    penumbra::test::HttpScript script;
+    script.request_start = absl::Milliseconds(0);
+    script.response_start = absl::Milliseconds(1);
+    script.completion = absl::Milliseconds(2);
+    penumbra::HttpChunk chunk;
+    chunk.data = penumbra::SharedBytes::Copy(body->second);
+    chunk.arrival_time = absl::Milliseconds(2);
+    script.chunks.push_back(std::move(chunk));
+    auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+    absl::Status status = transport->SetScript(std::move(script));
+    if (!status.ok()) {
+      return status;
+    }
+    transports_.push_back(transport);
+    return transport->Start(std::move(request), std::move(callbacks));
+  }
+
+  absl::Status Stop() override { return absl::OkStatus(); }
+
+  void Pump() {
+    const auto snapshot = transports_;
+    for (const auto& transport : snapshot) {
+      transport->Pump();
+    }
+  }
+
+ private:
+  std::vector<std::shared_ptr<penumbra::test::FakeHttpTransport>> transports_;
+};
+
 class RefreshTransport final : public penumbra::HttpTransport {
  public:
   std::shared_ptr<penumbra::test::FakeHttpTransport> manifest =
@@ -919,6 +962,139 @@ TEST(AdaptiveSourceTest, MapsPositionsToHlsDatesAndFollowsPresentationUpdates) {
             refreshed + absl::Seconds(4));
   runner->PostTask([&source] { source->Close(); });
   environment.RunUntilIdle();
+}
+
+std::shared_ptr<const manifest::Presentation> MakeDiscontinuousHlsPresentation(
+    const std::vector<std::int64_t>& sequences) {
+  manifest::ExplicitSegmentIndexParameters parameters;
+  parameters.first_sequence_number = 0;
+  for (size_t position = 0; position < sequences.size(); ++position) {
+    manifest::Segment segment;
+    segment.sequence_number = static_cast<std::int64_t>(position);
+    segment.start = penumbra::MediaTime::FromSeconds(
+        static_cast<std::int64_t>(position) * 2);
+    segment.duration = penumbra::TimeDelta::FromSeconds(2);
+    segment.uri = "https://cdn.example/part" + std::to_string(position) + ".ts";
+    segment.discontinuity_sequence = sequences[position];
+    parameters.segments.push_back(std::move(segment));
+  }
+  auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+  EXPECT_TRUE(index.ok());
+  manifest::Track track = *MakeVideoTrack("ts", 1);
+  track.segments = manifest::SegmentIndexProvider::Resolved(*index);
+  manifest::SwitchingSet set;
+  set.id = manifest::SwitchingSetId("video");
+  set.type = penumbra::StreamType::kVideo;
+  set.tracks.push_back(manifest::Freeze(std::move(track)));
+  manifest::Presentation presentation;
+  presentation.protocol = manifest::Protocol::kHls;
+  presentation.type = manifest::PresentationType::kStatic;
+  presentation.duration = penumbra::TimeDelta::FromSeconds(
+      static_cast<int64_t>(sequences.size()) * 2);
+  manifest::Period period;
+  period.id = manifest::PeriodId("period");
+  period.start = penumbra::MediaTime::Zero();
+  period.duration = presentation.duration;
+  period.switching_sets.push_back(manifest::Freeze(std::move(set)));
+  presentation.periods.push_back(manifest::Freeze(std::move(period)));
+  return std::make_shared<const manifest::Presentation>(
+      std::move(presentation));
+}
+
+struct DiscontinuityPlayback {
+  std::vector<std::int64_t> video_dts_ms;
+};
+
+DiscontinuityPlayback PlayDiscontinuousHls(
+    const std::vector<std::int64_t>& sequences,
+    const std::vector<std::string>& fixtures) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.presentation = MakeDiscontinuousHlsPresentation(sequences);
+  auto transport = std::make_shared<SegmentBodyTransport>();
+  for (size_t position = 0; position < fixtures.size(); ++position) {
+    std::vector<uint8_t> body = ReadFixture(fixtures[position]);
+    EXPECT_FALSE(body.empty());
+    transport->bodies["https://cdn.example/part" + std::to_string(position) +
+                      ".ts"] = std::move(body);
+  }
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  EXPECT_TRUE(created.ok()) << created.status();
+  DiscontinuityPlayback result;
+  if (!created.ok()) {
+    return result;
+  }
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  EXPECT_TRUE(sink->opened);
+  for (int round = 0; round < 8; ++round) {
+    transport->Pump();
+    environment.RunUntilIdle();
+    runner->PostTask([&source] {
+      source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+    });
+    environment.RunUntilIdle();
+  }
+  for (const penumbra::EncodedSample& sample : sink->samples) {
+    const penumbra::Timestamp& stamp =
+        sample.dts.is_known() ? sample.dts : sample.pts;
+    const auto time =
+        penumbra::ToMediaTime(stamp, penumbra::Rounding::kNearest);
+    EXPECT_TRUE(time.has_value());
+    if (!time.has_value()) {
+      continue;
+    }
+    result.video_dts_ms.push_back(time->InMicroseconds() / 1000);
+  }
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+  return result;
+}
+
+TEST(AdaptiveSourceTest, HlsPlaysAcrossATimestampBaseDiscontinuity) {
+  const DiscontinuityPlayback played =
+      PlayDiscontinuousHls({0, 1}, {"h264_aac.ts", "h264_aac_rebased.ts"});
+  ASSERT_EQ(played.video_dts_ms.size(), 100U);
+  EXPECT_TRUE(std::ranges::is_sorted(played.video_dts_ms));
+  EXPECT_EQ(played.video_dts_ms[49], 3360);
+  EXPECT_EQ(played.video_dts_ms[50], 3400);
+  EXPECT_EQ(played.video_dts_ms.back(), 5360);
+}
+
+TEST(AdaptiveSourceTest, HlsWithoutDiscontinuityKeepsContainerTimestamps) {
+  const DiscontinuityPlayback played =
+      PlayDiscontinuousHls({0, 0}, {"h264_aac.ts", "h264_aac_rebased.ts"});
+  ASSERT_EQ(played.video_dts_ms.size(), 100U);
+  EXPECT_EQ(played.video_dts_ms.front(), 1400);
+  EXPECT_EQ(played.video_dts_ms[49], 3360);
+  EXPECT_GT(played.video_dts_ms[50], 3'000'000);
+}
+
+TEST(AdaptiveSourceTest, HlsReusesTheShiftOfASequenceForLaterSegments) {
+  const DiscontinuityPlayback played = PlayDiscontinuousHls(
+      {0, 1, 1}, {"h264_aac.ts", "h264_aac_rebased.ts", "h264_aac_rebased.ts"});
+  ASSERT_EQ(played.video_dts_ms.size(), 150U);
+  EXPECT_EQ(played.video_dts_ms[50], 3400);
+  EXPECT_EQ(played.video_dts_ms[100], 3400);
+  for (size_t index = 0; index < 50; ++index) {
+    EXPECT_EQ(played.video_dts_ms[100 + index],
+              played.video_dts_ms[50 + index]);
+  }
+}
+
+TEST(AdaptiveSourceTest, HlsRebasesEverySequenceAfterTheAnchor) {
+  const DiscontinuityPlayback played = PlayDiscontinuousHls(
+      {4, 5, 6}, {"h264_aac.ts", "h264_aac_rebased.ts", "h264_aac.ts"});
+  ASSERT_EQ(played.video_dts_ms.size(), 150U);
+  EXPECT_TRUE(std::ranges::is_sorted(played.video_dts_ms));
+  EXPECT_EQ(played.video_dts_ms[50], 3400);
+  EXPECT_EQ(played.video_dts_ms[100], 5400);
 }
 
 TEST(AdaptiveSourceTest, DashPresentationsHaveNoProgramDates) {

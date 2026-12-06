@@ -486,6 +486,33 @@ entries:
           codec: mp4a.40.2
           sample_rate: 48000
           channels: 1
+  - id: hls-timestamp-rebase-generated
+    title: Generated HLS discontinuity between two timestamp bases
+    kind: generated
+    generator: test/conformance/generators/hls_fixtures.sh
+    file: hls-timestamp-rebase.m3u8
+    provenance: Synthetic H.264 and AAC media generated locally by the committed FFmpeg script, as two encodes whose MPEG-TS timestamps differ by one hour.
+    licence:
+      url: https://www.apache.org/licenses/LICENSE-2.0
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
+      spdx: Apache-2.0
+    redistributable: true
+    protocol: hls
+    container: hls
+    codecs: [avc1.42c01e, mp4a.40.2]
+    tags: [hls, ts, h264, aac, discontinuities, media-playlist, generated]
+    platforms: [linux, macos]
+    expected:
+      outcome: plays
+      tracks:
+        - type: video
+          codec: avc1.42c01e
+          width: 320
+          height: 180
+        - type: audio
+          codec: mp4a.40.2
+          sample_rate: 48000
+          channels: 1
   - id: hls-packed-audio-generated
     title: Generated HLS packed AAC audio
     kind: generated
