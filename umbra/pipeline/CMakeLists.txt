@@ -1,5 +1,6 @@
 add_library(umbra_pipeline STATIC
   buffer_manager.cc
+  dash_index_resolver.cc
   event_queue.cc
   memory_profile.cc
   media_events.cc
@@ -23,8 +24,10 @@ target_link_libraries(umbra_pipeline
     umbra::settings
     umbra::abr
     absl::status
-    absl::statusor)
-alumbra_target_options(umbra_pipeline)
-target_compile_options(umbra_pipeline PRIVATE -fno-exceptions)
-install(TARGETS umbra_pipeline EXPORT AlumbraTargets
+    absl::statusor
+  PRIVATE
+    absl::strings)
+lux_target_options(umbra_pipeline)
+lux_disable_exceptions(umbra_pipeline)
+install(TARGETS umbra_pipeline EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

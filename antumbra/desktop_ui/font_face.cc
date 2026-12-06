@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/font_face.h"
+#include "lux/desktop_ui/font_face.h"
 
 #include <freetype/freetype.h>
 #include <freetype/ftimage.h>
@@ -15,7 +15,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 constexpr FT_F26Dot6 kSubpixelUnits = 64;

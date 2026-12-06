@@ -14,7 +14,7 @@ The metric is diagnostic and may change without a stable API guarantee.
 An optional metric value and its stability label. An empty value means that no applicable sample exists.
 
 \struct umbra::player::StatisticsSnapshot
-Event-derived statistics owned by one Player and shared by that player's API consumers and debug overlays. CTA-2066 fields use its public names and formulas. Other fields use the Alumbra-specific definitions below.
+Event-derived statistics owned by one Player and shared by that player's API consumers and debug overlays. CTA-2066 fields use its public names and formulas. Other fields use the Lux-specific definitions below.
 
 The statistics model is owned for the lifetime of its Player and is destroyed with that Player.
 
@@ -49,16 +49,16 @@ CTA-2066 Average Initial Startup Time: arithmetic mean of successful initial sta
 `average_playback_bitrate_kbps` is CTA-2066 Average Playback Bitrate in kbit/s: total `bitsPlayed` divided by total session media time.
 
 \var umbra::player::StatisticsSnapshot::average_segment_bitrate_bps
-`average_segment_bitrate_bps` is the Alumbra-specific unweighted arithmetic mean in bit/s of one bitrate sample per successfully completed media segment. Failed, retried and initialisation segments are excluded. This metric is not CTA-2066 Average Playback Bitrate.
+`average_segment_bitrate_bps` is the Lux-specific unweighted arithmetic mean in bit/s of one bitrate sample per successfully completed media segment. Failed, retried and initialisation segments are excluded. This metric is not CTA-2066 Average Playback Bitrate.
 
 \var umbra::player::StatisticsSnapshot::rendition_switch_count
-`rendition_switch_count` counts rendition updates whose old and new bitrates differ. Repeated updates to the same bitrate are excluded; this is an Alumbra aggregate, not a CTA-2066 metric.
+`rendition_switch_count` counts rendition updates whose old and new bitrates differ. Repeated updates to the same bitrate are excluded; this is an Lux aggregate, not a CTA-2066 metric.
 
 \var umbra::player::StatisticsSnapshot::dropped_frames
-`dropped_frames` is the cumulative number of video frames reported dropped by the renderer. It is an Alumbra-specific count.
+`dropped_frames` is the cumulative number of video frames reported dropped by the renderer. It is an Lux-specific count.
 
 \var umbra::player::StatisticsSnapshot::live_latency_ms
-`live_latency_ms` is the most recently reported live-edge-to-playhead distance in milliseconds. It is absent for non-live playback and is an Alumbra-specific metric.
+`live_latency_ms` is the most recently reported live-edge-to-playhead distance in milliseconds. It is absent for non-live playback and is an Lux-specific metric.
 
 \var umbra::player::Statistic::value
 Optional metric value. An empty value means that no applicable sample exists.

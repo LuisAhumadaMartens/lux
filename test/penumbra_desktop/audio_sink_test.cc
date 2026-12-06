@@ -67,7 +67,7 @@ class DesktopAudioSinkTest : public ::testing::Test {
  protected:
   void SetUp() override {
     capture_path_ =
-        ::testing::TempDir() + "alumbra_audio_capture_" +
+        ::testing::TempDir() + "lux_audio_capture_" +
         ::testing::UnitTest::GetInstance()->current_test_info()->name() +
         ".raw";
     SDL_SetHint(SDL_HINT_AUDIO_DISK_OUTPUT_FILE, capture_path_.c_str());

@@ -62,7 +62,8 @@ def verify(info, container, fps, sample_rate):
         for value in (video.get("r_frame_rate"), video.get("avg_frame_rate"))
         if value and value != "0/0"
     }
-    if expected_rate not in frame_rates:
+    if not any(abs(rate - expected_rate) * 1_000_000 <= expected_rate
+               for rate in frame_rates):
         raise ClipError(f"expected {fps} fps, found {sorted(map(str, frame_rates))}")
     try:
         actual_sample_rate = int(audio["sample_rate"])

@@ -10,9 +10,9 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
-#include "alumbra/desktop_ui/desktop_ui.h"
 #include "gpu_test_environment.h"
 #include "harness.h"
+#include "lux/desktop_ui/desktop_ui.h"
 #include "penumbra/desktop/video/color_conversion.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/presenter.h"
@@ -21,7 +21,7 @@
 #include "test_frames.h"
 #include "umbra/ui/effect.h"
 
-namespace alumbra::desktop_ui::testing {
+namespace lux::desktop_ui::testing {
 
 inline constexpr std::int32_t kLogicalWidth = 480;
 inline constexpr std::int32_t kLogicalHeight = 300;

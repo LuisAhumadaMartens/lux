@@ -101,6 +101,46 @@ canonical = "PermissionDenied"
 description = "DRM licence denied"
 
 [[error]]
+code = 5002
+name = "DrmConfigurationUnsupported"
+category = "drm"
+severity = "fatal"
+retryable = false
+media_error = 3
+canonical = "FailedPrecondition"
+description = "DRM configuration is unsupported"
+
+[[error]]
+code = 5003
+name = "DrmSessionInvalidState"
+category = "drm"
+severity = "fatal"
+retryable = false
+media_error = 3
+canonical = "FailedPrecondition"
+description = "DRM session operation is invalid in the current state"
+
+[[error]]
+code = 5004
+name = "DrmBackendFailure"
+category = "drm"
+severity = "fatal"
+retryable = false
+media_error = 3
+canonical = "Internal"
+description = "DRM backend failed without an error detail"
+
+[[error]]
+code = 5005
+name = "DrmBackendOperationFailed"
+category = "drm"
+severity = "fatal"
+retryable = false
+media_error = 3
+canonical = "Internal"
+description = "DRM backend operation failed"
+
+[[error]]
 code = 6001
 name = "TextInvalid"
 category = "text"
@@ -259,3 +299,13 @@ retryable = false
 media_error = 2
 canonical = "OutOfRange"
 description = "Server cannot satisfy the requested byte range"
+
+[[error]]
+code = 1014
+name = "NetworkTlsPostQuantumRequired"
+category = "network"
+severity = "fatal"
+retryable = false
+media_error = 2
+canonical = "FailedPrecondition"
+description = "TLS peer cannot negotiate the required post-quantum key exchange"

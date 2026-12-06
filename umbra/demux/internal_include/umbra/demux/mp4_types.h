@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "penumbra/interface/stream_info.h"
+#include "umbra/codec/pssh.h"
 #include "umbra/demux/caption_extractor.h"
 
 namespace umbra::demux {
@@ -105,6 +106,7 @@ struct Movie {
   uint64_t fragment_duration = 0;
   bool has_mvex = false;
   std::vector<TrackDef> tracks;
+  std::vector<codec::ProtectionSystemHeader> protection_headers;
 };
 
 struct TrackTiming {

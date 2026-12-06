@@ -14,7 +14,7 @@ TARGETS = (
 
 
 def run(command):
-    return subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    return subprocess.run(command, check=True, stdout=subprocess.PIPE, text=True).stdout
 
 
 def main():
@@ -45,7 +45,7 @@ def main():
     summary = run([args.llvm_cov, "report", "-instr-profile", str(profile),
                    *objects])
     details = run([args.llvm_cov, "show", "-instr-profile", str(profile),
-                   "-show-functions", "-show-line-counts-or-regions",
+                   "-show-line-counts-or-regions",
                    *objects])
     args.output.write_text(details, encoding="utf-8")
     summary_path = args.output.with_name(

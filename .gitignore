@@ -35,6 +35,7 @@ DerivedData/
 *.xcuserstate
 xcuserdata/
 .swiftpm/
+.build/
 
 # Fuzzing
 crash-*

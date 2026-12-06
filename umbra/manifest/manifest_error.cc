@@ -17,11 +17,11 @@ namespace {
 std::string Describe() {
   for (const base::ErrorCatalogueEntry& entry : base::kErrorCatalogue) {
     if (entry.code == base::ErrorCode::kManifestInvalid) {
-      return absl::StrCat("ALUMBRA-", static_cast<std::uint32_t>(entry.code),
-                          ": ", entry.description);
+      return absl::StrCat("LUX-", static_cast<std::uint32_t>(entry.code), ": ",
+                          entry.description);
     }
   }
-  return "ALUMBRA: unknown error";
+  return "LUX: unknown error";
 }
 
 }

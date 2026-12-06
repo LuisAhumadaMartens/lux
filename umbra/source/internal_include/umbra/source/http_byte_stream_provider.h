@@ -23,7 +23,7 @@
 
 namespace umbra::source {
 
-inline constexpr std::string_view kDefaultUserAgent = "Alumbra/0.1.0";
+inline constexpr std::string_view kDefaultUserAgent = "Lux/0.1.0";
 inline constexpr int kMaxRedirectLimit = 20;
 
 struct HttpByteStreamOptions {

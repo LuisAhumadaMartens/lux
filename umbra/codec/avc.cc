@@ -218,29 +218,28 @@ absl::StatusOr<std::vector<std::uint8_t>> ReadSpsPayload(Bytes nal_unit) {
 }
 
 absl::StatusOr<std::vector<std::uint8_t>> ReadSizedUnit(RecordReader& reader) {
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint16_t size, reader.U16());
+  LUX_ASSIGN_OR_RETURN(const std::uint16_t size, reader.U16());
   if (size == 0) {
     return Corrupt("avcC contains an empty parameter set");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const Bytes unit, reader.Take(size));
+  LUX_ASSIGN_OR_RETURN(const Bytes unit, reader.Take(size));
   return std::vector<std::uint8_t>(unit.begin(), unit.end());
 }
 
 absl::Status ReadUnits(RecordReader& reader, std::size_t count,
                        std::vector<std::vector<std::uint8_t>>& units) {
   for (std::size_t i = 0; i < count; ++i) {
-    ALUMBRA_ASSIGN_OR_RETURN(std::vector<std::uint8_t> unit,
-                             ReadSizedUnit(reader));
+    LUX_ASSIGN_OR_RETURN(std::vector<std::uint8_t> unit, ReadSizedUnit(reader));
     units.push_back(std::move(unit));
   }
   return absl::OkStatus();
 }
 
 absl::Status ReadAvcExtension(RecordReader& reader, AvcConfig& config) {
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t chroma, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t luma, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t chroma_depth, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t count, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t chroma, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t luma, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t chroma_depth, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t count, reader.U8());
   config.chroma_format = chroma & 3U;
   config.bit_depth_luma = static_cast<std::uint8_t>((luma & 7U) + 8);
   config.bit_depth_chroma = static_cast<std::uint8_t>((chroma_depth & 7U) + 8);
@@ -296,8 +295,8 @@ bool H264ProfileHasChromaInfo(std::uint8_t profile_idc) {
 }
 
 absl::StatusOr<H264Sps> ParseH264Sps(Bytes nal_unit) {
-  ALUMBRA_ASSIGN_OR_RETURN(const std::vector<std::uint8_t> payload,
-                           ReadSpsPayload(nal_unit));
+  LUX_ASSIGN_OR_RETURN(const std::vector<std::uint8_t> payload,
+                       ReadSpsPayload(nal_unit));
   BitstreamReader bits(payload, "H.264 SPS");
   H264Sps sps;
   sps.profile_idc = static_cast<std::uint8_t>(bits.Bits(8));
@@ -312,32 +311,32 @@ absl::StatusOr<H264Sps> ParseH264Sps(Bytes nal_unit) {
   if (bits.Flag()) {
     ReadVui(bits, sps.vui);
   }
-  ALUMBRA_RETURN_IF_ERROR(bits.FirstError());
+  LUX_RETURN_IF_ERROR(bits.FirstError());
   return sps;
 }
 
 absl::StatusOr<AvcConfig> ParseAvcC(Bytes record) {
   RecordReader reader(record, "avcC");
   AvcConfig config;
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t version, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t version, reader.U8());
   if (version != 1) {
     return Unsupported(
         absl::StrCat("avcC version ", static_cast<int>(version)));
   }
-  ALUMBRA_ASSIGN_OR_RETURN(config.profile_idc, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(config.profile_compatibility, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(config.level_idc, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t length_flags, reader.U8());
+  LUX_ASSIGN_OR_RETURN(config.profile_idc, reader.U8());
+  LUX_ASSIGN_OR_RETURN(config.profile_compatibility, reader.U8());
+  LUX_ASSIGN_OR_RETURN(config.level_idc, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t length_flags, reader.U8());
   config.nal_length_size = static_cast<std::uint8_t>((length_flags & 3U) + 1);
   if (config.nal_length_size == 3) {
     return Corrupt("avcC NAL length size of 3 bytes");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t sps_flags, reader.U8());
-  ALUMBRA_RETURN_IF_ERROR(ReadUnits(reader, sps_flags & 0x1fU, config.sps));
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t pps_count, reader.U8());
-  ALUMBRA_RETURN_IF_ERROR(ReadUnits(reader, pps_count, config.pps));
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t sps_flags, reader.U8());
+  LUX_RETURN_IF_ERROR(ReadUnits(reader, sps_flags & 0x1fU, config.sps));
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t pps_count, reader.U8());
+  LUX_RETURN_IF_ERROR(ReadUnits(reader, pps_count, config.pps));
   if (H264ProfileHasChromaInfo(config.profile_idc) && reader.remaining() >= 4) {
-    ALUMBRA_RETURN_IF_ERROR(ReadAvcExtension(reader, config));
+    LUX_RETURN_IF_ERROR(ReadAvcExtension(reader, config));
   }
   return config;
 }
@@ -359,9 +358,9 @@ absl::StatusOr<std::vector<std::uint8_t>> SerializeAvcC(
       config.level_idc,
       static_cast<std::uint8_t>(0xfcU | (config.nal_length_size - 1U)),
       static_cast<std::uint8_t>(0xe0U | config.sps.size())};
-  ALUMBRA_RETURN_IF_ERROR(AppendUnits(config.sps, output));
+  LUX_RETURN_IF_ERROR(AppendUnits(config.sps, output));
   output.push_back(static_cast<std::uint8_t>(config.pps.size()));
-  ALUMBRA_RETURN_IF_ERROR(AppendUnits(config.pps, output));
+  LUX_RETURN_IF_ERROR(AppendUnits(config.pps, output));
   if (ExtensionComplete(config)) {
     output.push_back(
         static_cast<std::uint8_t>(0xfcU | config.chroma_format.value_or(1)));
@@ -370,7 +369,7 @@ absl::StatusOr<std::vector<std::uint8_t>> SerializeAvcC(
     output.push_back(static_cast<std::uint8_t>(
         0xf8U | (config.bit_depth_chroma.value_or(8) - 8U)));
     output.push_back(static_cast<std::uint8_t>(config.sps_ext.size()));
-    ALUMBRA_RETURN_IF_ERROR(AppendUnits(config.sps_ext, output));
+    LUX_RETURN_IF_ERROR(AppendUnits(config.sps_ext, output));
   }
   return output;
 }
@@ -383,7 +382,7 @@ absl::StatusOr<AvcConfig> AvcConfigFromParameterSets(
   if (sps.size() > kMaxSpsCount || pps.size() > kMaxPpsCount) {
     return Corrupt("too many H.264 parameter sets");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const H264Sps first, ParseH264Sps(sps.front()));
+  LUX_ASSIGN_OR_RETURN(const H264Sps first, ParseH264Sps(sps.front()));
   AvcConfig config;
   config.profile_idc = first.profile_idc;
   config.profile_compatibility = first.constraint_flags;
@@ -403,7 +402,7 @@ absl::StatusOr<AvcConfig> AvcConfigFromParameterSets(
 }
 
 absl::StatusOr<AvcConfig> AvcConfigFromAnnexB(Bytes data) {
-  ALUMBRA_ASSIGN_OR_RETURN(const std::vector<Bytes> units, SplitAnnexB(data));
+  LUX_ASSIGN_OR_RETURN(const std::vector<Bytes> units, SplitAnnexB(data));
   std::vector<Bytes> sps;
   std::vector<Bytes> pps;
   for (const Bytes unit : units) {

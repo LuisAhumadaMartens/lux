@@ -13,6 +13,7 @@
 #include <variant>
 #include <vector>
 
+#include "../../tools/path_validation.h"
 #include "absl/status/status.h"
 #include "penumbra/desktop/decode_test_util.h"
 #include "penumbra/desktop/desktop_component_factory.h"
@@ -34,7 +35,7 @@ int Run(std::span<char*> arguments) {
     return Fail(
         "expected stream, codec, MD5, width, height, frames and bit depth");
   }
-  std::ifstream file(arguments[1], std::ios::binary);
+  std::ifstream file(lux::tools::ValidatePath(arguments[1]), std::ios::binary);
   if (!file.good()) {
     return Fail("cannot read conformance bitstream");
   }

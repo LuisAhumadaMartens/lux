@@ -80,11 +80,17 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       ? new Promise(resolve => { transfer.resume = resolve; })
       : Promise.resolve();
 
+    const fail = (code, detail) => {
+      if (transfer.cancelled || transfer.terminal) return;
+      transfer.terminal = true;
+      callbacks.error(code, detail);
+    };
+
     const run = async () => {
       let response;
+      let url = request.url;
       let requestHookFinished = configuration.requestHook === null;
       try {
-        let url = request.url;
         if (configuration.requestHook) {
           const hooked = await configuration.requestHook({ url, init });
           if (hooked) {
@@ -104,7 +110,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       } catch (error) {
         if (transfer.cancelled || controller.signal.aborted) {
           if (!transfer.cancelled && controller.signal.reason === "connect timeout") {
-            callbacks.error("DEADLINE_EXCEEDED", "fetch request timed out before response headers");
+            fail("DEADLINE_EXCEEDED", "fetch request timed out before response headers");
           }
           return;
         }
@@ -113,7 +119,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
           : error instanceof TypeError
           ? `probable CORS failure or network error: ${error.message}`
           : `network error: ${String(error)}`;
-        callbacks.error("UNAVAILABLE", diagnostic);
+        fail("UNAVAILABLE", diagnostic);
         return;
       } finally {
         clearTimeout(transfer.timeout);
@@ -122,10 +128,11 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       if (transfer.cancelled) {
         return;
       }
-      if (new URL(request.url).protocol === "https:" &&
-          new URL(response.url).protocol === "http:" &&
+      const finalUrl = response.url || url;
+      if (new URL(url).protocol === "https:" &&
+          new URL(finalUrl).protocol === "http:" &&
           !request.allowHttpsDowngrade) {
-        callbacks.error("FAILED_PRECONDITION", "HTTPS to HTTP redirect refused");
+        fail("FAILED_PRECONDITION", "HTTPS to HTTP redirect refused");
         return;
       }
       transfer.responseStart = performance.now();
@@ -133,8 +140,8 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       callbacks.response({
         status: response.status,
         headers: Array.from(response.headers.entries()),
-        finalUrl: response.url,
-        protocol: protocolFor(response.url)
+        finalUrl,
+        protocol: protocolFor(finalUrl)
       });
       if (!response.body || request.method === "HEAD") {
         finish();
@@ -151,7 +158,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
           result = await transfer.reader.read();
         } catch (error) {
           if (!transfer.cancelled) {
-            callbacks.error("UNAVAILABLE", `response body read failed: ${String(error)}`);
+            fail("UNAVAILABLE", `response body read failed: ${String(error)}`);
           }
           return;
         }
@@ -186,7 +193,10 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       });
     };
 
-    const task = run().finally(() => {
+    const task = run().catch(error => {
+      if (transfer.terminal) throw error;
+      fail("UNAVAILABLE", `fetch transport failure: ${String(error)}`);
+    }).finally(() => {
       transfer.terminal = true;
       transfers.delete(transfer);
       callbacks.ended?.();
@@ -262,7 +272,7 @@ function create(module, core, credentials, usePriorityHints) {
   moduleState(module).transports.set(core, createFetchTransport(globalThis.fetch, {
     credentials: modes[credentials],
     usePriorityHints: usePriorityHints !== 0,
-    requestHook: request => module.AlumbraRequestHook?.(request)
+    requestHook: request => module.LuxRequestHook?.(request)
   }));
 }
 
@@ -274,33 +284,33 @@ function start(module, core, identifier, requestPointer, bodyPointer, bodySize) 
   const key = moduleKey(core, identifier);
   const callbacks = {
     response: head => {
-      module._alumbra_web_http_response_begin(
+      module._lux_web_http_response_begin(
         core, identifier, head.status,
         ["unknown", "http1_0", "http1_1", "http2", "http3"].indexOf(head.protocol),
         allocateString(module, head.finalUrl));
       for (const [name, value] of head.headers) {
-        module._alumbra_web_http_response_header(
+        module._lux_web_http_response_header(
           core, identifier, allocateString(module, name), allocateString(module, value));
       }
-      module._alumbra_web_http_response_end(core, identifier);
+      module._lux_web_http_response_end(core, identifier);
     },
     chunk: (bytes, arrival) => {
       const pointer = module._malloc(bytes.byteLength);
       module.HEAPU8.set(bytes, pointer);
-      module._alumbra_web_http_chunk(core, identifier, pointer, bytes.byteLength, arrival);
+      module._lux_web_http_chunk(core, identifier, pointer, bytes.byteLength, arrival);
     },
-    complete: metrics => module._alumbra_web_http_complete(
+    complete: metrics => module._lux_web_http_complete(
       core, identifier, metrics.status, metrics.requestStart, metrics.responseStart,
-      metrics.completion, metrics.bodyBytes,
+      metrics.completion, BigInt(metrics.bodyBytes),
       ["unknown", "http1_0", "http1_1", "http2", "http3"].indexOf(metrics.protocol),
       metrics.coarseTiming ? 1 : 0),
-    error: (code, detail) => module._alumbra_web_http_error(
+    error: (code, detail) => module._lux_web_http_error(
       core, identifier,
       code === "DEADLINE_EXCEEDED" ? 1 : code === "FAILED_PRECONDITION" ? 2 : 0,
       allocateString(module, detail)),
     ended: () => {
       state.handles.delete(key);
-      module._alumbra_web_http_ended(core, identifier);
+      module._lux_web_http_ended(core, identifier);
     }
   };
   state.handles.set(key, transport.start(request, callbacks));
@@ -318,7 +328,7 @@ function destroy(module, core) {
   moduleState(module).transports.delete(core);
 }
 
-globalThis.AlumbraFetchTransport = Object.freeze({
+globalThis.LuxFetchTransport = Object.freeze({
   create,
   createFetchTransport,
   control,

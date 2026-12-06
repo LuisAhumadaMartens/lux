@@ -6,12 +6,12 @@
 
 ## Context
 
-Like VLC, Alumbra should play anything a user can point at, simply by typing or pasting a URL. Supported schemes
+Like VLC, Lux should play anything a user can point at, simply by typing or pasting a URL. Supported schemes
 differ by platform: browsers can only use HTTP(S) (and WebRTC), while native platforms can open raw transports.
 
 ## Decision
 
-Alumbra's source resolver accepts a single URL string and determines the source type from the scheme, extension,
+Lux's source resolver accepts a single URL string and determines the source type from the scheme, extension,
 MIME type and content sniffing:
 
 | Scheme | Meaning | Platforms |

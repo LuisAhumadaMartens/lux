@@ -29,12 +29,12 @@ token sets with modifiers such as theme and density). The Color module defines n
 
 1. **A — Style Dictionary v4 with custom formats.**
 2. **B — Terrazzo.**
-3. **C — Alumbra's own generator**, sharing the settings generator's infrastructure
+3. **C — Lux's own generator**, sharing the settings generator's infrastructure
    ([ADR-0017](0017-settings-schema-and-configuration.md)).
 
 ## Decision
 
-Chosen option: **C.** ADR-0017 already gives Alumbra a stdlib-only Python generator with committed outputs and a
+Chosen option: **C.** ADR-0017 already gives Lux a stdlib-only Python generator with committed outputs and a
 drift check. Swift, Compose and C++ outputs would be custom code under any tool, and the generator implements the
 Resolver module exactly instead of emulating modes with multiple builds. Because the source stays pure DTCG, with
 no tool-specific syntax, Style Dictionary or Terrazzo can replace the generator later.
@@ -58,7 +58,7 @@ no tool-specific syntax, Style Dictionary or Terrazzo can replace the generator 
 - Dotted `lower_snake` segments, matching settings keys; singular nouns (`color`, not `colors`).
 - An interaction state is the last segment: `hover`, `focus`, `pressed` or `disabled`, as in
   `player.button.background.hover`.
-- Generated CSS names follow mechanically: `--alumbra-player-button-background-hover`.
+- Generated CSS names follow mechanically: `--lux-player-button-background-hover`.
 
 ### Modes
 
@@ -126,9 +126,9 @@ design tool is required to contribute.
 - The generator can be replaced by a standard tool without touching the source.
 
 **Negative / costs**
-- Alumbra owns compliance with the parts of DTCG it uses, including the Resolver module.
+- Lux owns compliance with the parts of DTCG it uses, including the Resolver module.
 - Component tokens are public, so renaming them follows the deprecation policy.
-- HDR UI support relies on Alumbra's convention for luminance tokens until DTCG defines HDR colour.
+- HDR UI support relies on Lux's convention for luminance tokens until DTCG defines HDR colour.
 - The desktop renderer ships a bundled font.
 
 **Follow-ups**
@@ -142,7 +142,7 @@ design tool is required to contribute.
 
 ## References
 
-- [D-29 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/29)
+- [D-29 discussion](https://github.com/LuisAhumadaMartens/lux/issues/29)
 - [DTCG: Design Tokens Format Module 2025.10](https://www.designtokens.org/tr/2025.10/format/)
 - [DTCG: Design Tokens Resolver Module 2025.10](https://www.designtokens.org/tr/2025.10/resolver/)
 - [DTCG: Design Tokens Color Module 2025.10](https://www.designtokens.org/tr/2025.10/color/)
@@ -151,4 +151,4 @@ design tool is required to contribute.
 - [Media Queries Level 5: `dynamic-range`](https://www.w3.org/TR/mediaqueries-5/#dynamic-range)
 - [Style Dictionary: DTCG support](https://styledictionary.com/info/dtcg/)
 - [Terrazzo documentation](https://terrazzo.app/docs/)
-- [Alumbra ADR-0007: UI architecture](0007-ui-architecture.md)
+- [Lux ADR-0007: UI architecture](0007-ui-architecture.md)

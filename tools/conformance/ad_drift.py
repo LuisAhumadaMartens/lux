@@ -40,7 +40,7 @@ def inspect_source(name, source):
         "url": source["url"],
         "baseline_structure_sha256": source["baseline"],
     }
-    request = urllib.request.Request(source["url"], headers={"User-Agent": "Alumbra ad conformance drift check"})
+    request = urllib.request.Request(source["url"], headers={"User-Agent": "Lux ad conformance drift check"})
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             body = response.read(2_000_001)

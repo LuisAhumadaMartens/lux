@@ -10,9 +10,9 @@ CSS_PATH = "antumbra/generated/design-tokens.css"
 TS_PATH = "antumbra/generated/DesignTokens.ts"
 SWIFT_PATH = "antumbra/generated/DesignTokens.swift"
 KOTLIN_PATH = "antumbra/generated/DesignTokens.kt"
-CPP_PATH = "antumbra/design_tokens/include/alumbra/design_tokens/design_tokens.h"
+CPP_PATH = "antumbra/design_tokens/include/lux/design_tokens/design_tokens.h"
 DOCS_PATH = "docs/reference/design-tokens.md"
-REFERENCE_PATH = "docs/api/cpp/alumbra/design_tokens/design_tokens.md"
+REFERENCE_PATH = "docs/api/cpp/lux/design_tokens/design_tokens.md"
 COMMAND = "python3 tools/design/generate_tokens.py"
 TIERS = ("primitive", "semantic", "component")
 PUBLIC_TIERS = ("semantic", "component")
@@ -70,11 +70,11 @@ def display(path):
 
 
 def css_name(segments):
-    return "--alumbra-" + "-".join(segments)
+    return "--lux-" + "-".join(segments)
 
 
 def identifier(segments):
-    return "alumbra_token_" + "_s".join(part.replace("_", "_u") for part in segments)
+    return "lux_token_" + "_s".join(part.replace("_", "_u") for part in segments)
 
 
 def natural_key(segments):
@@ -455,7 +455,7 @@ class CssWriter:
                     if catalogue.by_path[path].raw[selection] != catalogue.by_path[path].raw[default]
                 ]
                 declarations = self.declarations(selection, changed)
-                attribute = f"data-alumbra-{modifier.name}"
+                attribute = f"data-lux-{modifier.name}"
                 media = MEDIA.get((modifier.name, context))
                 if media:
                     blocks.append(((media,), (

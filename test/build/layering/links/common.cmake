@@ -1,4 +1,4 @@
-include("${ALUMBRA_SOURCE_DIR}/cmake/AlumbraLayering.cmake")
+include("${LUX_SOURCE_DIR}/cmake/LuxLayering.cmake")
 
 function(layering_fixture_library target name)
   add_library(${target} INTERFACE)

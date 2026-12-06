@@ -34,7 +34,7 @@ class SanitizerCanaryTest(unittest.TestCase):
             "--case", "heap-buffer-overflow",
             "--diagnostic", diagnostic,
         ]
-        environment = {"ALUMBRA_CANARY_REPORT_DIR": report_dir} \
+        environment = {"LUX_CANARY_REPORT_DIR": report_dir} \
             if report_dir else {}
         output = io.StringIO()
         with (mock.patch.object(sys, "argv", arguments),

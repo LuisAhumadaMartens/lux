@@ -1,0 +1,12 @@
+{
+  "include": [
+    {"device": "iPhone", "platform": "iOS Simulator", "runtime": "minimum", "sanitizer": "none"},
+    {"device": "iPhone", "platform": "iOS Simulator", "runtime": "latest", "sanitizer": "none"},
+    {"device": "iPad", "platform": "iOS Simulator", "runtime": "minimum", "sanitizer": "none"},
+    {"device": "iPad", "platform": "iOS Simulator", "runtime": "latest", "sanitizer": "none"},
+    {"device": "Apple TV", "platform": "tvOS Simulator", "runtime": "minimum", "sanitizer": "none"},
+    {"device": "Apple TV", "platform": "tvOS Simulator", "runtime": "latest", "sanitizer": "none"},
+    {"device": "iPhone", "platform": "iOS Simulator", "runtime": "latest", "sanitizer": "address"},
+    {"device": "iPhone", "platform": "iOS Simulator", "runtime": "latest", "sanitizer": "thread"}
+  ]
+}

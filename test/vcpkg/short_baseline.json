@@ -1,5 +1,5 @@
 {
-  "name": "alumbra-fixture",
+  "name": "lux-fixture",
   "builtin-baseline": "9a5dfef5",
   "dependencies": [
     "abseil"

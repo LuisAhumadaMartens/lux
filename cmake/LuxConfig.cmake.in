@@ -1,0 +1,21 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+message(STATUS
+  "Lux requires Abseil @LUX_ABSL_VERSION@ exactly for its static-library ABI. "
+  "Set absl_DIR to that release's package directory or rebuild Lux with your Abseil release.")
+find_dependency(absl @LUX_ABSL_VERSION@ EXACT CONFIG)
+find_dependency(Threads)
+if(@LUX_PORT_DESKTOP@)
+  find_dependency(CURL CONFIG REQUIRED)
+  find_dependency(SDL3 CONFIG REQUIRED)
+  find_dependency(PkgConfig REQUIRED)
+  pkg_check_modules(DAV1D REQUIRED IMPORTED_TARGET dav1d)
+endif()
+if(@LUX_BUILD_UI@)
+  find_dependency(Freetype REQUIRED)
+  find_dependency(harfbuzz CONFIG REQUIRED)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/LuxTargets.cmake")
+check_required_components(Lux)

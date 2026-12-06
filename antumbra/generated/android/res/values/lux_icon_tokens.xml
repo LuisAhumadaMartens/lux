@@ -1,0 +1,46 @@
+<resources>
+  <string-array name="lux_icon_tokens" translatable="false">
+    <item>icon.play</item>
+    <item>icon.pause</item>
+    <item>icon.volume_on</item>
+    <item>icon.volume</item>
+    <item>icon.volume_off</item>
+    <item>icon.mute</item>
+    <item>icon.fullscreen_enter</item>
+    <item>icon.fullscreen</item>
+    <item>icon.fullscreen_exit</item>
+    <item>icon.settings</item>
+    <item>icon.skip_ad</item>
+    <item>icon.error</item>
+    <item>icon.dot</item>
+    <item>icon.seek</item>
+    <item>icon.seek_back</item>
+    <item>icon.seek_forward</item>
+    <item>icon.volume_low</item>
+    <item>icon.pip</item>
+    <item>icon.captions</item>
+    <item>icon.spinner</item>
+  </string-array>
+  <array name="lux_icon_drawables">
+    <item>@drawable/icon_play</item>
+    <item>@drawable/icon_pause</item>
+    <item>@drawable/icon_volume_on</item>
+    <item>@drawable/icon_volume_on</item>
+    <item>@drawable/icon_volume_off</item>
+    <item>@drawable/icon_volume_off</item>
+    <item>@drawable/icon_fullscreen_enter</item>
+    <item>@drawable/icon_fullscreen_enter</item>
+    <item>@drawable/icon_fullscreen_exit</item>
+    <item>@drawable/icon_settings</item>
+    <item>@drawable/icon_skip_ad</item>
+    <item>@drawable/icon_error</item>
+    <item>@drawable/icon_dot</item>
+    <item>@drawable/icon_seek</item>
+    <item>@drawable/icon_seek_back</item>
+    <item>@drawable/icon_seek_forward</item>
+    <item>@drawable/icon_volume_low</item>
+    <item>@drawable/icon_pip</item>
+    <item>@drawable/icon_captions</item>
+    <item>@drawable/icon_spinner</item>
+  </array>
+</resources>

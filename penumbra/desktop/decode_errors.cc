@@ -15,15 +15,15 @@ extern "C" {
 namespace penumbra::desktop {
 
 absl::Status CorruptSampleError(std::string_view what) {
-  return absl::DataLossError(absl::StrCat("ALUMBRA-3001: ", what));
+  return absl::DataLossError(absl::StrCat("LUX-3001: ", what));
 }
 
 absl::Status CodecUnsupportedError(std::string_view what) {
-  return absl::UnimplementedError(absl::StrCat("ALUMBRA-4001: ", what));
+  return absl::UnimplementedError(absl::StrCat("LUX-4001: ", what));
 }
 
 absl::Status DecoderInitializationError(std::string_view what) {
-  return absl::InternalError(absl::StrCat("ALUMBRA-4003: ", what));
+  return absl::InternalError(absl::StrCat("LUX-4003: ", what));
 }
 
 absl::Status DecodeFailedError(std::string_view what) {

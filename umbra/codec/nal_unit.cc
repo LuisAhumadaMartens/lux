@@ -77,7 +77,7 @@ absl::StatusOr<std::vector<Bytes>> SplitAnnexB(Bytes data) {
 
 absl::StatusOr<std::vector<Bytes>> SplitLengthPrefixed(
     Bytes data, std::size_t length_size) {
-  ALUMBRA_RETURN_IF_ERROR(CheckLengthSize(length_size));
+  LUX_RETURN_IF_ERROR(CheckLengthSize(length_size));
   RecordReader reader(data, "length-prefixed NAL units");
   std::vector<Bytes> units;
   while (reader.remaining() > 0) {
@@ -98,7 +98,7 @@ absl::StatusOr<std::vector<Bytes>> SplitLengthPrefixed(
 
 absl::StatusOr<std::vector<std::uint8_t>> AnnexBToLengthPrefixed(
     Bytes data, std::size_t length_size) {
-  ALUMBRA_RETURN_IF_ERROR(CheckLengthSize(length_size));
+  LUX_RETURN_IF_ERROR(CheckLengthSize(length_size));
   const absl::StatusOr<std::vector<Bytes>> units = SplitAnnexB(data);
   if (!units.ok()) {
     return units.status();

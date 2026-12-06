@@ -9,7 +9,7 @@ namespace {
 
 constexpr std::size_t kMebibyte = std::size_t{1} << 20U;
 constexpr std::size_t kAllocation =
-    (std::size_t{ALUMBRA_FUZZ_RSS_LIMIT_MB} + 1) * kMebibyte;
+    (std::size_t{LUX_FUZZ_RSS_LIMIT_MB} + 1) * kMebibyte;
 
 }
 

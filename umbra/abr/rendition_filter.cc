@@ -71,6 +71,50 @@ bool IsVideoCodec(penumbra::CodecId codec_id) {
   return false;
 }
 
+bool HasCompatibleSupplementalDolbyVision(const manifest::Track& track) {
+  const auto* format = std::get_if<manifest::VideoTrackFormat>(&track.format);
+  const auto* hls = std::get_if<manifest::HlsTrackExtension>(&track.extension);
+  if (format == nullptr || !format->dolby_vision.has_value() ||
+      (format->range != manifest::VideoRange::kPq &&
+       format->range != manifest::VideoRange::kHlg) ||
+      hls == nullptr || !hls->supplemental_codecs.has_value()) {
+    return false;
+  }
+  const auto base = std::ranges::find_if(track.codecs, [](const auto& codec) {
+    return IsVideoCodec(codec::CodecIdOf(codec));
+  });
+  if (base == track.codecs.end() ||
+      std::holds_alternative<codec::DolbyVisionCodec>(*base)) {
+    return false;
+  }
+  const auto supplemental =
+      codec::ParseSupplementalCodecList(*hls->supplemental_codecs);
+  if (!supplemental.ok()) {
+    return false;
+  }
+  if (std::ranges::count_if(*supplemental, [](const auto& entry) {
+        return std::holds_alternative<codec::DolbyVisionCodec>(entry.codec);
+      }) != 1) {
+    return false;
+  }
+  const penumbra::CodecId base_id = codec::CodecIdOf(*base);
+  return std::ranges::any_of(
+      *supplemental, [format, base_id](const auto& entry) {
+        const auto* dolby = std::get_if<codec::DolbyVisionCodec>(&entry.codec);
+        const bool compatible_profile =
+            dolby != nullptr &&
+            ((dolby->profile == 8 && base_id == penumbra::CodecId::kHevc) ||
+             (dolby->profile == 10 && base_id == penumbra::CodecId::kAv1));
+        const std::string_view required_brand =
+            format->range == manifest::VideoRange::kPq ? "db1p" : "db4h";
+        return compatible_profile && codec::CodecIdOf(entry.codec) == base_id &&
+               entry.compatibility_brands.size() == 1 &&
+               entry.compatibility_brands.front() == required_brand &&
+               dolby->profile == format->dolby_vision->profile &&
+               dolby->level == format->dolby_vision->level;
+      });
+}
+
 penumbra::CapabilityRequest MakeCapabilityRequest(
     const manifest::Track& track) {
   penumbra::CapabilityRequest request;
@@ -202,9 +246,19 @@ absl::StatusOr<std::vector<RenditionCapability>> QueryRenditionCapabilities(
     if (track == nullptr || track->type() != penumbra::StreamType::kVideo) {
       return absl::InvalidArgumentError("rendition must be a video track");
     }
-    auto result = capabilities.QueryDecoding(MakeCapabilityRequest(*track));
+    auto request = MakeCapabilityRequest(*track);
+    auto result = capabilities.QueryDecoding(request);
     if (!result.ok()) {
       return result.status();
+    }
+    if (!result->supported && HasCompatibleSupplementalDolbyVision(*track)) {
+      const auto& format = std::get<manifest::VideoTrackFormat>(track->format);
+      request.hdr_format = HdrFormat(format.range, false);
+      std::get<penumbra::VideoInfo>(request.stream.format).dolby_vision.reset();
+      result = capabilities.QueryDecoding(request);
+      if (!result.ok()) {
+        return result.status();
+      }
     }
     results.push_back(RenditionCapability{.id = track->id.Value(),
                                           .supported = result->supported,

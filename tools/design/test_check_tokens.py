@@ -284,7 +284,7 @@ class TokenFailureFixturesTest(unittest.TestCase):
     def test_tier_metadata_must_match_the_source_file(self):
         tree = self.tree()
         tree.edit("semantic.tokens.json", lambda data: data["color"]["surface"]["base"][
-            "$extensions"]["com.alumbra"].update({"tier": "component"}))
+            "$extensions"]["com.lux"].update({"tier": "component"}))
         self.assert_fails(tree, r"declares tier 'component' but lives in the semantic tier file")
 
 
@@ -299,7 +299,7 @@ class ScrimContrastTest(unittest.TestCase):
         meta = {"contrast": {"against": ["scrim"], "minimum": 4.5, "backdrop": "frame"}}
         return resolve_tokens({
             "$type": "color",
-            "text": {"$value": color([1, 1, 1]), "$extensions": {"com.alumbra": meta}},
+            "text": {"$value": color([1, 1, 1]), "$extensions": {"com.lux": meta}},
             "scrim": {"$value": color([0, 0, 0], scrim_alpha)},
             "frame": {"$value": color([1, 1, 1])},
         })

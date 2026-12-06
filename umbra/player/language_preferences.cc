@@ -1,6 +1,7 @@
 #include "umbra/player/language_preferences.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -89,12 +90,23 @@ std::optional<std::size_t> FindPreferredAudioTrack(
   if (!prefer_descriptions || descriptions.size() != languages.size()) {
     return language;
   }
+  return PreferDescriptionForLanguage(*language, languages, descriptions);
+}
+
+std::size_t PreferDescriptionForLanguage(
+    std::size_t selected, std::span<const std::string> languages,
+    std::span<const std::uint8_t> descriptions) {
+  if (selected >= languages.size() || descriptions.size() != languages.size() ||
+      languages[selected].empty()) {
+    return selected;
+  }
   for (std::size_t index = 0; index < languages.size(); ++index) {
-    if (languages[index] == languages[*language] && descriptions[index] != 0) {
+    if (EqualsCaseInsensitive(languages[index], languages[selected]) &&
+        descriptions[index] != 0) {
       return index;
     }
   }
-  return language;
+  return selected;
 }
 
 }

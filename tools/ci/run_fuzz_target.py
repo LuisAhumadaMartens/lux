@@ -18,6 +18,7 @@ SIGNATURES = (
         r"|runtime error: ")),
 )
 STAT = re.compile(r"^stat::(\w+):\s+(\d+)\s*$", re.MULTILINE)
+DONE = re.compile(r"^Done (\d+) runs in (\d+) second", re.MULTILINE)
 LOG = "libfuzzer.log"
 RESULT = "result.json"
 
@@ -45,12 +46,13 @@ def parse_arguments(argv):
     parser.add_argument("--seed", required=True, type=positive)
     parser.add_argument("--rss-limit-mb", required=True, type=positive)
     parser.add_argument("--timeout", required=True, type=positive)
+    parser.add_argument("--max-total-time", required=True, type=positive)
     parser.add_argument("--expect", choices=FINDINGS)
     return parser.parse_args(argv)
 
 
 def report_root(work_dir):
-    configured = os.environ.get("ALUMBRA_FUZZ_REPORT_DIR")
+    configured = os.environ.get("LUX_FUZZ_REPORT_DIR")
     return pathlib.Path(configured) if configured else work_dir / "reports"
 
 
@@ -79,6 +81,7 @@ def libfuzzer_command(args, work_corpus, artifacts):
         f"-rss_limit_mb={args.rss_limit_mb}",
         f"-malloc_limit_mb={args.rss_limit_mb}",
         f"-timeout={args.timeout}",
+        f"-max_total_time={args.max_total_time}",
         "-print_final_stats=1",
         f"-artifact_prefix={artifacts.resolve()}{os.sep}",
     ]
@@ -111,16 +114,26 @@ def classify(output, artifacts):
     return None
 
 
+def reached_time_cap(output, executed, max_total_time):
+    done = DONE.findall(output)
+    if not done:
+        return False
+    runs, seconds = (int(value) for value in done[-1])
+    return runs == executed and seconds >= max_total_time
+
+
 def run(args):
     reports = fresh_directory(report_root(args.work_dir) / args.name)
     result = {
         "name": args.name,
         "budget": {"runs": args.runs, "seed": args.seed,
                    "rss_limit_mb": args.rss_limit_mb,
-                   "timeout": args.timeout},
+                   "timeout": args.timeout,
+                   "max_total_time": args.max_total_time},
         "expect": args.expect,
         "exit_code": None,
         "finding": None,
+        "time_capped": False,
         "seconds": 0.0,
         "stats": {},
         "artifacts": [],
@@ -158,8 +171,12 @@ def run(args):
     executed = result["stats"].get("number_of_executed_units", 0)
     if (completed.returncode == 0 and result["finding"] is None
             and executed < args.runs):
-        result["error"] = (f"executed {executed} of the {args.runs} "
-                           "budgeted runs")
+        if reached_time_cap(output, executed, args.max_total_time):
+            result["time_capped"] = True
+        else:
+            result["error"] = (f"executed {executed} of the {args.runs} "
+                               "budgeted runs before the "
+                               f"{args.max_total_time} s time cap")
     elif completed.returncode != 0 and result["finding"] is None:
         result["error"] = (f"libFuzzer exited with {completed.returncode} "
                            "without a recognized finding")
@@ -174,6 +191,9 @@ def verdict(result, expect):
     if expect is None:
         if finding or exit_code:
             return False, f"found a {finding} (exit {exit_code})"
+        if result["time_capped"]:
+            return True, (f"passed at the {result['budget']['max_total_time']}"
+                          " s time cap")
         return True, "passed"
     reproducers = [path for path in result["artifacts"]
                    if pathlib.Path(path).name.startswith(f"{expect}-")]

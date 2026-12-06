@@ -4,6 +4,7 @@ import json
 import pathlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -14,7 +15,7 @@ import urllib.request
 import assets
 import manifest
 
-PAYLOAD = b"alumbra conformance payload\n" * 64
+PAYLOAD = b"lux conformance payload\n" * 64
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
 TEMPLATE = """schema: 1
 tags:
@@ -219,7 +220,7 @@ class FetcherTest(unittest.TestCase):
         self.assertEqual(self.sleeps, [])
 
     def test_offline_mode_fails_visibly_for_uncached_entries(self):
-        for arguments, environ in ((("--offline",), {}), ((), {"ALUMBRA_ASSET_OFFLINE": "1"})):
+        for arguments, environ in ((("--offline",), {}), ((), {"LUX_ASSET_OFFLINE": "1"})):
             with self.subTest(environ=environ):
                 status, output, network = self.run_tool(
                     *arguments, "fetch", "--ids", "clip", opener=ForbiddenOpener(),
@@ -311,6 +312,7 @@ class FetcherTest(unittest.TestCase):
         self.assertEqual(allowed.full_url, "https://mirror.example/a")
 
 
+@unittest.skipIf(sys.platform == "win32", "generators are bash scripts that Windows does not run")
 class GeneratedTest(unittest.TestCase):
     def setUp(self):
         self.root = pathlib.Path(tempfile.mkdtemp())
@@ -470,11 +472,11 @@ class OutputsTest(unittest.TestCase):
         entries = manifest.load()["entries"]
         text = assets.render_cmake(entries)
         ids = ";".join(entry["id"] for entry in entries)
-        self.assertIn(f"set(ALUMBRA_CONFORMANCE_ASSET_IDS [=[{ids}]=])", text)
+        self.assertIn(f"set(LUX_CONFORMANCE_ASSET_IDS [=[{ids}]=])", text)
         for entry in entries:
-            self.assertIn(f"set(ALUMBRA_CONFORMANCE_ASSET_KIND_{entry['id']} {entry['kind']})",
+            self.assertIn(f"set(LUX_CONFORMANCE_ASSET_KIND_{entry['id']} {entry['kind']})",
                           text)
-            self.assertIn(f"set(ALUMBRA_CONFORMANCE_ASSET_TAGS_{entry['id']} "
+            self.assertIn(f"set(LUX_CONFORMANCE_ASSET_TAGS_{entry['id']} "
                           f"[=[{';'.join(entry['tags'])}]=])", text)
 
     def test_ctest_selection_uses_anchored_labels(self):

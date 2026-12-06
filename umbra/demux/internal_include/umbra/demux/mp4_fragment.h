@@ -25,6 +25,7 @@ struct Fragment {
   uint64_t moof_offset = 0;
   uint64_t moof_size = 0;
   std::vector<TrackFragment> tracks;
+  std::vector<codec::ProtectionSystemHeader> protection_headers;
 };
 
 struct FragmentContext {

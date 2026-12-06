@@ -498,7 +498,7 @@ bool HandleEvent(const DecodeRequest& request, DecoderEvent& event,
 }
 
 std::string FixturePath(std::string_view name) {
-  return absl::StrCat(ALUMBRA_DECODE_FIXTURE_DIR, "/", name);
+  return absl::StrCat(LUX_DECODE_FIXTURE_DIR, "/", name);
 }
 
 absl::StatusOr<std::vector<uint8_t>> ReadFixture(std::string_view name) {

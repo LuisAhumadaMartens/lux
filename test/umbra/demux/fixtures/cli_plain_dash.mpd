@@ -1,0 +1,12 @@
+<MPD type="static" mediaPresentationDuration="PT2S">
+  <BaseURL>fragmented_sidx.mp4</BaseURL>
+  <Period id="p" duration="PT2S">
+    <AdaptationSet id="a" mimeType="video/mp4">
+      <Representation id="video" bandwidth="1000000">
+        <SegmentBase indexRange="1213-1276" indexRangeExact="true">
+          <Initialization range="0-1212"/>
+        </SegmentBase>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>

@@ -13,7 +13,7 @@ export function selectWasmVariant({
       ? false
       : threadSupport;
   return {
-    asset: threaded ? "alumbra-threaded.js" : "alumbra-single.js",
+    asset: threaded ? "lux-threaded.js" : "lux-single.js",
     threaded,
     useWorker,
   };

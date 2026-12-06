@@ -5,15 +5,15 @@ target_include_directories(penumbra_apple_http PUBLIC
 target_link_libraries(penumbra_apple_http
   PUBLIC penumbra::interface absl::status absl::statusor absl::time
   PRIVATE absl::strings "-framework Foundation")
-alumbra_target_options(penumbra_apple_http)
+lux_target_options(penumbra_apple_http)
 target_compile_options(penumbra_apple_http PRIVATE
   "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
 
-if(ALUMBRA_BUILD_TESTS)
+if(LUX_BUILD_TESTS)
   add_executable(penumbra_apple_http_test url_session_http_transport_test.mm)
   target_link_libraries(penumbra_apple_http_test PRIVATE
     penumbra::apple_http GTest::gtest_main Threads::Threads)
-  alumbra_target_options(penumbra_apple_http_test)
+  lux_target_options(penumbra_apple_http_test)
   target_compile_options(penumbra_apple_http_test PRIVATE
     "$<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>")
   gtest_discover_tests(penumbra_apple_http_test

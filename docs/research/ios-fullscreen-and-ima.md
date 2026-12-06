@@ -6,7 +6,7 @@ On iPhone, Safari still does not implement the element Fullscreen API. The only 
 the native video presentation started from a `<video>` element, and it hides every HTML overlay: controls,
 subtitles rendered in the DOM, and ad UI. This note documents those constraints and how the IMA HTML5 SDK behaves
 under them. It also covers what changes in a native app, and why custom controls over ads must be declared to Open
-Measurement. It ends with the decisions Alumbra needs to make for D-23 and D-24.
+Measurement. It ends with the decisions Lux needs to make for D-23 and D-24.
 
 ## 1. Element fullscreen on iPhone vs iPad
 
@@ -68,7 +68,7 @@ Wrapping the player in an `<iframe>` changes the security boundary, not the capa
 - In `WKWebView`, inline playback and gesture requirements are controlled by
   [`allowsInlineMediaPlayback`](https://developer.apple.com/documentation/webkit/wkwebviewconfiguration/allowsinlinemediaplayback)
   and `mediaTypesRequiringUserActionForPlayback`.
-- Alumbra's web port must always set `playsinline`. Otherwise the first `play()` on iPhone jumps into native
+- Lux's web port must always set `playsinline`. Otherwise the first `play()` on iPhone jumps into native
   fullscreen, and Antumbra's UI and the ad container vanish.
 
 ## 4. IMA HTML5 SDK on iOS
@@ -137,13 +137,13 @@ Limits:
 
 A hybrid is common in practice (unverified as a documented recommendation):
 
-- Use pseudo-fullscreen while an ad is playing or while Alumbra overlays are needed.
+- Use pseudo-fullscreen while an ad is playing or while Lux overlays are needed.
 - Offer `webkitEnterFullscreen()` for content-only playback, accepting native controls and native caption rendering
   there.
 
 ## 6. Native app path: IMA iOS SDK
 
-In a native iOS app, Alumbra owns the view hierarchy, so the web restrictions disappear:
+In a native iOS app, Lux owns the view hierarchy, so the web restrictions disappear:
 
 - **Setup.** IMA iOS client-side uses `IMAAdDisplayContainer` (initialised with an ad container `UIView` and a view
   controller), `IMAAdsLoader`, `IMAAdsRequest` and `IMAAdsManager`. Content progress is reported through
@@ -151,8 +151,8 @@ In a native iOS app, Alumbra owns the view hierarchy, so the web restrictions di
   ([IMA iOS get started](https://developers.google.com/interactive-media-ads/docs/sdks/ios/client-side)).
 - **Layout.** Ads again play "in a separate video player positioned on top of the app's content video player". The
   app keeps that container view topmost in its own fullscreen presentation.
-- **Fullscreen.** Fullscreen is just a layout of Alumbra's own view or view controller. Controls, subtitles and the ad
-  container can all coexist, because nothing is handed to a system player unless Alumbra chooses `AVPlayerViewController`.
+- **Fullscreen.** Fullscreen is just a layout of Lux's own view or view controller. Controls, subtitles and the ad
+  container can all coexist, because nothing is handed to a system player unless Lux chooses `AVPlayerViewController`.
 
 ## 7. Open Measurement and friendly obstructions
 
@@ -188,7 +188,7 @@ unless it is registered as *friendly*:
     `DOMAIN` now falls back to `LIMITED`, and `LIMITED` is the default.
   - The [`google.ima` namespace reference](https://developers.google.com/interactive-media-ads/docs/sdks/html5/client-side/reference/js/google.ima)
     exposes **no friendly-obstruction API** (checked 2026-10-31). On the web, the only safe rule is not to draw
-    Alumbra UI over the ad container while an ad plays.
+    Lux UI over the ad container while an ad plays.
 
 Why it matters: custom Antumbra controls, subtitle layers or gesture-capturing transparent views over an ad lower its
 measured viewability, which can affect monetisation. On native platforms each such view must be registered with the
@@ -211,14 +211,14 @@ correct purpose for the duration of the ad. On the web they must be hidden or mo
 
 **D-24: fullscreen strategy**
 
-1. **iPhone web.** Default to CSS pseudo-fullscreen whenever ads or Alumbra overlays are needed. Decide whether to
+1. **iPhone web.** Default to CSS pseudo-fullscreen whenever ads or Lux overlays are needed. Decide whether to
    offer `webkitEnterFullscreen()` for content-only playback, which hands off to native controls and caption
    rendering.
 2. **IMA mode on iPhone.** Choose between custom playback disabled (skippable ads, no native fullscreen) and enabled
    (native fullscreen, no skippable ads). The recommendation to evaluate is disabled, combined with pseudo-fullscreen.
 3. **iPad and desktop web.** Use `Element.requestFullscreen()` on the player root so overlays survive, and detect
    support through `document.fullscreenEnabled`.
-4. **Native apps (iOS, tvOS, Android).** Fullscreen is an Antumbra layout of Alumbra's own views, with no system
+4. **Native apps (iOS, tvOS, Android).** Fullscreen is an Antumbra layout of Lux's own views, with no system
    player. Decide whether `AVPlayerViewController` is ever used, for example for picture-in-picture or AirPlay UI.
 5. **Orientation.** Handle rotation as a user action on the web (no lock available) and through app orientation APIs
    on native platforms.

@@ -1,6 +1,6 @@
 from token_model import CPP_TYPES, camel
 
-NAMESPACE = "alumbra::design_tokens"
+NAMESPACE = "lux::design_tokens"
 GAMUT_VALUES = (
     ("kSrgb", "sRGB, the baseline colour space."),
     ("kDisplayP3", "Display P3, a wide-gamut space."),
@@ -46,19 +46,19 @@ ALIASES = (
 def render_reference(catalogue, command):
     namespace = NAMESPACE
     lines = [
-        "\\file alumbra/design_tokens/design_tokens.h",
+        "\\file lux/design_tokens/design_tokens.h",
         "Design tokens as constexpr values, resolved for a context.",
         "",
         f"Generated from design/tokens/ by `{command}`; do not edit it by hand.",
         "",
-        "\\namespace alumbra",
-        "Alumbra's top-level namespace for design tokens.",
+        "\\namespace lux",
+        "Lux's top-level namespace for design tokens.",
         "",
         f"\\namespace {namespace}",
         "Design tokens for C++ renderers: contexts, value types and the resolved token set.",
         "",
         "Resolve() evaluates every token for a Context, applying aliases and optional Overrides. The",
-        "[design token reference](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/reference/design-tokens.md)",
+        "[design token reference](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/reference/design-tokens.md)",
         "lists every token, its type and its default.",
         "",
     ]

@@ -9,11 +9,24 @@ the initial estimate, 2 seconds for the fast half-life, 5 seconds for the slow h
 sample size. These numeric defaults were not selected by ADR-0033, so #122 should tune them against the simulation
 traces.
 
-The request callback path may call `AddChunkSample` with the bytes and active transfer duration represented by a
-chunk. The transport measures chunk arrival relative to the preceding chunk, so idle time between arrivals is not
-included. For coarse timing transports such as web `fetch`, the completion callback calls `AddSample` with the
-whole body size and the interval from response start to completion. TTFB is supplied separately in both cases.
-Samples below the configured size, samples with invalid timing and requests identified as cache hits are ignored.
+The estimator accepts either a whole-request sample or a sample whose active transfer duration was measured
+separately. The adaptive source currently supplies whole-request samples for video media requests, including
+encoder-paced requests. Such a sample can underestimate available capacity because its transfer time includes
+waiting for the encoder. On web `fetch`, ADR-0033 specifies whole-request timing because chunk timing is coarse.
+TTFB is supplied separately in both cases. Samples below the configured size, samples with invalid timing and
+requests identified as cache hits are ignored.
+
+`MeasureActiveTransfer` provides a building block for encoder-paced requests. Given a caller-supplied maximum
+inter-arrival gap and minimum burst size, it groups adjacent chunks into bursts. It excludes the first chunk of
+each burst because its transfer duration is unknown, and combines only qualifying bursts. Invalid, non-increasing
+timestamps and arithmetic overflow reject the measurement. A request with insufficient evidence produces no
+measurement; it must not be treated as an ordinary request merely because burst measurement failed. Timestamp
+gaps alone cannot distinguish encoder pauses from network stalls, and callbacks may combine bytes; this heuristic
+needs calibration before it can reliably estimate capacity.
+
+The helper is not wired into playback. Low-latency request classification, policy and threshold selection,
+coarse-timing behaviour, settings and real transport validation remain work for #220. The synthetic ABR test
+demonstrates a capacity increase with multiple callbacks per burst; it is not an LL-HLS or LL-DASH playback test.
 
 Before a qualifying sample, `GetEstimate` returns the configured initial estimate and zero samples. After each
 accepted sample it reports the lower of the fast and slow estimates, TTFB and the accepted sample count. Each

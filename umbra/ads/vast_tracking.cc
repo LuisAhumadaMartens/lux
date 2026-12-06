@@ -173,6 +173,19 @@ std::string EventName(const AdProviderEvent& event) {
   }
 }
 
+template <typename Send>
+void SendVerificationEvents(const VastAd& ad,
+                            const TrackingMacroContext& context, Send send) {
+  for (const VastVerification& verification : ad.verifications) {
+    TrackingMacroContext verification_context = context;
+    verification_context.reason =
+        std::to_string(verification.not_executed_reason);
+    for (const std::string& url : verification.tracking_events) {
+      send(url, verification_context);
+    }
+  }
+}
+
 }
 
 VastTrackingSession::VastTrackingSession(BeaconSend send)
@@ -190,6 +203,7 @@ void VastTrackingSession::HandleEvent(const AdProviderEvent& event,
   if (event.type == AdProviderEvent::Type::kAdStart) {
     Dispatch("impression", ad, nullptr, context);
     Dispatch("creativeView", ad, &creative, context);
+    Dispatch("verificationNotExecuted", ad, nullptr, context);
   }
   if (event.type == AdProviderEvent::Type::kAdProgress) {
     context.ad_playhead = event.current_time;
@@ -224,7 +238,8 @@ void VastTrackingSession::Dispatch(std::string_view event, const VastAd& ad,
     return;
   }
   const bool repeatable = event == "pause" || event == "resume";
-  const auto send_url = [&](const std::string& url) {
+  const auto send_url = [&](const std::string& url,
+                            const TrackingMacroContext& macro_context) {
     if (url.empty()) {
       return;
     }
@@ -232,24 +247,27 @@ void VastTrackingSession::Dispatch(std::string_view event, const VastAd& ad,
     if (!repeatable && !fired_once_.insert(key).second) {
       return;
     }
-    send_(ExpandVastMacros(url, context));
+    send_(ExpandVastMacros(url, macro_context));
   };
   if (event == "impression") {
     for (const std::string& url : ad.impressions) {
-      send_url(url);
+      send_url(url, context);
     }
   }
   if (event == "error") {
     for (const std::string& url : ad.error_urls) {
-      send_url(url);
+      send_url(url, context);
     }
+  }
+  if (event == "verificationNotExecuted") {
+    SendVerificationEvents(ad, context, send_url);
   }
   if (creative == nullptr) {
     return;
   }
   if (event == "clickTracking") {
     for (const std::string& url : creative->click_tracking_urls) {
-      send_url(url);
+      send_url(url, context);
     }
   }
   for (const VastTrackingEvent& tracking : creative->tracking_events) {
@@ -258,7 +276,7 @@ void VastTrackingSession::Dispatch(std::string_view event, const VastAd& ad,
             ? "progress:" + tracking.offset
             : tracking.event;
     if (tracking_event == event) {
-      send_url(tracking.url);
+      send_url(tracking.url, context);
     }
   }
 }

@@ -64,6 +64,14 @@ def main():
         content = (FIXTURES / fixture).read_bytes()
         write(output / target / "corpus" / name, wrapped_demux(content, 0x20))
 
+    pssh = bytes.fromhex(
+        "010000001077efecc0b24d02ace33c1e52e2fb4b"
+        "0000000100112233445566778899aabbccddeeff"
+        "0000000401020304"
+    )
+    write(output / "mp4_demuxer_fuzzer" / "corpus" / "pssh_v1",
+          wrapped_demux(pssh, 0))
+
     pat_body = bytes.fromhex("0001c100000001e100")
     pmt_body = bytes.fromhex("0001c10000e101f0001be101f000")
     write(output / "ts_psi_fuzzer" / "corpus" / "pat", section(0, pat_body))

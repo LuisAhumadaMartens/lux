@@ -25,13 +25,15 @@ struct AvSyncAudioObservation {
 
 class AvSyncCapture final {
  public:
-  AvSyncCapture();
+  explicit AvSyncCapture(double playback_rate = 1.0);
 
   void RecordVideo(MediaTime media_time, std::span<const uint8_t> rgba,
                    int32_t width, int32_t height, double present_ms);
   void RecordAudio(int64_t sample_position, std::span<const float> samples,
                    int32_t channels, double capture_ms);
   [[nodiscard]] double CaptureTimeMilliseconds() const;
+  [[nodiscard]] MediaTime PlaybackMediaTime(
+      std::chrono::microseconds elapsed) const;
   [[nodiscard]] std::vector<AvSyncVideoObservation> Video() const;
   [[nodiscard]] std::vector<AvSyncAudioObservation> Audio() const;
   [[nodiscard]] double FirstAudioCaptureMs() const;
@@ -42,6 +44,7 @@ class AvSyncCapture final {
 
  private:
   std::chrono::steady_clock::time_point start_;
+  double playback_rate_;
   mutable std::mutex mutex_;
   std::vector<AvSyncVideoObservation> video_;
   std::vector<AvSyncAudioObservation> audio_;

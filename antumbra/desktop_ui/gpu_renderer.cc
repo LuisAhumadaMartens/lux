@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/gpu_renderer.h"
+#include "lux/desktop_ui/gpu_renderer.h"
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_gpu.h>
@@ -21,17 +21,17 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "alumbra/desktop_ui/draw_list.h"
-#include "alumbra/desktop_ui/font_face.h"
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/glyph_atlas.h"
-#include "alumbra/desktop_ui/icons.h"
-#include "alumbra/desktop_ui/structure.h"
+#include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/font_face.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/glyph_atlas.h"
+#include "lux/desktop_ui/icons.h"
+#include "lux/desktop_ui/structure.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/overlay.h"
 #include "penumbra/desktop/video/shader_blobs.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 using penumbra::desktop::GpuContext;

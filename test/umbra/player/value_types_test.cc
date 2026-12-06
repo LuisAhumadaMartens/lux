@@ -42,7 +42,7 @@ TEST(MediaErrorTest, MessageStartsWithTheCatalogueCode) {
                                                    {},
                                                    nullptr});
   EXPECT_EQ(error.code(), MediaErrorCode::kDecode);
-  EXPECT_EQ(error.message(), "ALUMBRA-3001: Media data is corrupt");
+  EXPECT_EQ(error.message(), "LUX-3001: Media data is corrupt");
   EXPECT_EQ(error.detail().code, base::ErrorCode::kMediaCorrupt);
 }
 
@@ -57,7 +57,7 @@ TEST(MediaErrorTest, ACodeOutsideTheCatalogueStillGetsAMessage) {
   base::ErrorDetail detail;
   detail.code = static_cast<base::ErrorCode>(9999);
   const MediaError error(MediaErrorCode::kDecode, std::move(detail));
-  EXPECT_EQ(error.message(), "ALUMBRA-9999: Unknown error");
+  EXPECT_EQ(error.message(), "LUX-9999: Unknown error");
 }
 
 TEST(MediaErrorMappingTest, EveryCatalogueEntryMapsToItsDeclaredCode) {
@@ -125,7 +125,7 @@ TEST(MediaErrorTest, MessageNeverContainsContextValues) {
   detail.code = base::ErrorCode::kNetworkRequestFailed;
   detail.context = {{"request_url", "https://host.test/path?token=secret"}};
   const MediaError error(MediaErrorCode::kNetwork, detail);
-  EXPECT_EQ(error.message(), "ALUMBRA-1003: Network request failed");
+  EXPECT_EQ(error.message(), "LUX-1003: Network request failed");
   EXPECT_EQ(error.message().find("secret"), std::string::npos);
   EXPECT_EQ(error.message().find("host.test"), std::string::npos);
 }

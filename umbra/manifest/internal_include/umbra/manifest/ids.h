@@ -45,6 +45,7 @@ enum class RenditionType : std::uint8_t {
   kAudio,
   kSubtitles,
   kClosedCaptions,
+  kVideo,
 };
 
 struct HlsRenditionKey {

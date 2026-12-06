@@ -1,4 +1,4 @@
-# 0035 — Resolve text layout in Umbra, merge user styles field by field and render ASS with Alumbra's own subset renderer
+# 0035 — Resolve text layout in Umbra, merge user styles field by field and render ASS with Lux's own subset renderer
 
 - **Status:** Accepted
 - **Date:** 2026-11-01
@@ -64,7 +64,7 @@ Chosen options: **C for the cue model, an own ASS renderer, and field-by-field s
 
 ### Own ASS renderer
 
-- ASS and SSA render through Alumbra's own C++ subset renderer on every platform. There is no libass and no LGPL.
+- ASS and SSA render through Lux's own C++ subset renderer on every platform. There is no libass and no LGPL.
 - Coverage is a defined supported subset, documented with the feature list. Fidelity for karaoke, transforms and
   drawings is weaker than libass. The subset starts with styles, positioning, colours, basic override tags and
   fades, and grows by test evidence. The exact list is fixed in the issue that implements it.
@@ -82,7 +82,7 @@ Chosen options: **C for the cue model, an own ASS renderer, and field-by-field s
 - Desktop uses system fonts, with the one bundled OFL fallback. ASS fonts come from Matroska attachments or the
   integrator. Web and mobile fetch no fonts by default.
 - Add SheenBidi and libunibreak for bidi and line breaking when text lands in M3. This is the branch ADR-0030 chose
-  for the case that D-15 does not put libass on desktop, so Alumbra ships one bidi library and never FriBidi. Both
+  for the case that D-15 does not put libass on desktop, so Lux ships one bidi library and never FriBidi. Both
   are believed permissive; their licences are unverified and need the ADR-0014 review entry.
 - A native `TextTrack` mirror is not always on. It exists where D-24 needs it (during PiP, decided in D-24, #24).
 

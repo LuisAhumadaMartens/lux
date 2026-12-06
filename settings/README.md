@@ -2,7 +2,7 @@
 
 [ADR-0017](../docs/adr/0017-settings-schema-and-configuration.md) is the accepted contract. This directory
 implements its TOML format and validation. The C++ generator and `umbra::settings` runtime
-([#54](https://github.com/LuisAhumadaMartens/alumbra/issues/54)) are described in
+([#54](https://github.com/LuisAhumadaMartens/lux/issues/54)) are described in
 [Settings code generation and C++ runtime](../docs/architecture/settings.md); the reference generator (#55), the
 SDK generation and the playground (#160) are separate. Ordinary C++ builds
 need neither the validator nor the generator.
@@ -15,7 +15,7 @@ the owning area reviews its keys. `observability` owns logging/tracing, `network
 ADR-0030), `demux` owns container parsing (ADR-0025), `decode` owns decoder selection and fallback (ADR-0029),
 `source` owns data-source buffering and source typing (ADR-0027), `ui` owns the headless UI state machine and its controls (ADR-0028), `render` owns video presentation and `audio` owns audio output.
 `meta-schema.toml` is the machine-readable format vocabulary used by the stdlib-only Python validator.
-This is an Alumbra TOML meta-schema, not JSON Schema; the JSON Schema export for the playground belongs to
+This is an Lux TOML meta-schema, not JSON Schema; the JSON Schema export for the playground belongs to
 the generator. Test-only keys live under `tools/settings/fixtures/`, never the production schema.
 
 Each area file has `schema_version = 1`, `release = "major.minor.patch"` and a nonempty `[[settings]]` array.
@@ -57,8 +57,9 @@ pixels, and its key keeps the name the code already uses: `decode.video.max_heig
 The validator rejects `disable` and `disabled` in key names, so the key behind `DecodeLimits::disabled_decoders`
 is `decode.excluded_codecs`; the C++ field keeps its name until the settings are wired in.
 
-The AV1 keys of #86 (`decode.video.threads`, `decode.av1.apply_film_grain`, `decode.av1.max_frame_delay`) are
-added after the dav1d decoder merges.
+The desktop decoder keys `decode.video.threads`, `decode.av1.apply_film_grain` and `decode.av1.max_frame_delay`
+describe the options used by the FFmpeg and dav1d decoders. Passing resolved settings to the desktop port remains
+separate work.
 
 ## First production keys and pending defaults
 
@@ -91,10 +92,10 @@ device policy and cross-key relationships. No watchdog defaults are invented.
 ### Automatic values are distinct from literal zero
 
 An automatic record explicitly declares `auto = { value = 0, policy = "hardware_concurrency_budget" }` on
-unitless integers, or `auto = { value = 0, policy = "half_frame_interval_capped" }` on millisecond durations
+unitless integers for worker budgets, `auto = { value = 0, policy = "decoder_default" }` on unitless integers
+chosen by the decoder, or `auto = { value = 0, policy = "half_frame_interval_capped" }` on millisecond durations
 with range 0–8. The validator requires the reserved integer value and default to be zero and rejects unknown
-or type-incompatible policies. Positive values are explicit budgets. Zero on these records means automatic,
-never a zero-worker pool or zero time budget.
+or type-incompatible policies. Positive values are explicit. Zero on these records means automatic.
 
 Worker/decoder budgets **derive from** hardware concurrency; they need not equal it, and M11 validates the
 numeric device policy. The yield formula is already decided by ADR-0015, including sub-millisecond precision

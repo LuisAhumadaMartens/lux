@@ -22,7 +22,7 @@ namespace umbra::fetch {
 
 namespace {
 
-constexpr std::string_view kPayloadType = "alumbra.dev/FetchFailure/v1";
+constexpr std::string_view kPayloadType = "lux.dev/FetchFailure/v1";
 constexpr int64_t kMaxRetryAfterSeconds = 86400;
 constexpr size_t kMaxRetryAfterDigits = 9;
 

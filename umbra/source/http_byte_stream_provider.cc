@@ -518,6 +518,12 @@ class HttpByteStream final : public penumbra::ByteStream {
     if (detail.ok() && detail->has_value()) {
       return error;
     }
+    if (error.GetPayload(penumbra::kTlsPostQuantumRequiredPayload)
+            .has_value()) {
+      return MakeStatusError(base::ErrorCode::kNetworkTlsPostQuantumRequired,
+                             absl::StatusCode::kFailedPrecondition,
+                             error.message(), 0);
+    }
     switch (error.code()) {
       case absl::StatusCode::kCancelled:
         return error;
@@ -565,6 +571,9 @@ class HttpByteStream final : public penumbra::ByteStream {
       http.headers.push_back({.name = "Accept-Encoding", .value = "identity"});
     }
     for (const penumbra::HttpHeader& header : Options().headers) {
+      http.headers.push_back(header);
+    }
+    for (const penumbra::HttpHeader& header : request_.headers) {
       http.headers.push_back(header);
     }
     std::optional<penumbra::Credential> credential;

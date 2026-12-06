@@ -104,8 +104,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   if (size == 0) {
     return 0;
   }
-  const alumbra::fuzz::DemuxInput fuzz_input =
-      alumbra::fuzz::ConsumeDemuxInput(data, size);
+  const lux::fuzz::DemuxInput fuzz_input =
+      lux::fuzz::ConsumeDemuxInput(data, size);
   const std::uint8_t selector = fuzz_input.selector;
   const std::span<const std::uint8_t> body(fuzz_input.file_bytes);
   static constexpr std::array<std::size_t, 5> kChunks = {1, 7, 64, 1500, 65536};

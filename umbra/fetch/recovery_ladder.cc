@@ -22,6 +22,7 @@
 #include "umbra/fetch/recovery_errors.h"
 #include "umbra/fetch/segment_fetcher.h"
 #include "umbra/manifest/ids.h"
+#include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment_index.h"
 
 namespace umbra::fetch {
@@ -185,6 +186,30 @@ absl::Status RecoveryLadder::SelectTrack(StreamKind kind,
     return absl::InvalidArgumentError("the selection could not be applied");
   }
   return absl::OkStatus();
+}
+
+void RecoveryLadder::OnTrackUpdated(
+    StreamKind kind, const std::shared_ptr<const manifest::Track>& track,
+    bool dynamic) {
+  StreamState& state = StateOf(kind);
+  if (!state.active || track == nullptr ||
+      state.current >= state.sources.size() ||
+      state.sources[state.current].track == nullptr ||
+      state.sources[state.current].track->id != track->id) {
+    return;
+  }
+  const auto previous = state.sources[state.current].track;
+  state.dynamic = dynamic;
+  state.requested.dynamic = dynamic;
+  if (!state.sources[state.current].cloned &&
+      state.requested.track == previous) {
+    state.requested.track = track;
+  }
+  for (RedundantSource& source : state.sources) {
+    if (!source.cloned && source.track == previous) {
+      source.track = track;
+    }
+  }
 }
 
 void RecoveryLadder::ClearTrack(StreamKind kind) {

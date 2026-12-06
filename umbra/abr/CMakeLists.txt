@@ -8,13 +8,14 @@ target_include_directories(umbra_abr PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")
 target_link_libraries(umbra_abr
   PUBLIC
+    absl::span
     absl::time
     umbra::manifest
     umbra::observability
     umbra::settings
     penumbra::interface
   PRIVATE absl::status absl::statusor)
-install(TARGETS umbra_abr EXPORT AlumbraTargets
+install(TARGETS umbra_abr EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
-alumbra_target_options(umbra_abr)
-target_compile_options(umbra_abr PRIVATE -fno-exceptions)
+lux_target_options(umbra_abr)
+lux_disable_exceptions(umbra_abr)

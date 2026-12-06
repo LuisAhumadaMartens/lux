@@ -18,7 +18,7 @@
 
 #include "penumbra/desktop/video/presenter.h"
 
-namespace alumbra::desktop_ui::testing {
+namespace lux::desktop_ui::testing {
 
 struct Comparison {
   int max_difference = 0;

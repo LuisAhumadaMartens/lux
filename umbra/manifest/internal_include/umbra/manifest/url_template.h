@@ -20,6 +20,7 @@ struct TemplateValues {
 class UrlTemplate {
  public:
   static absl::StatusOr<UrlTemplate> Parse(std::string_view text);
+  static absl::StatusOr<UrlTemplate> ParseInitialization(std::string_view text);
 
   [[nodiscard]] std::string Expand(const TemplateValues& values) const;
   [[nodiscard]] bool UsesNumber() const { return uses_number_; }
@@ -46,6 +47,8 @@ class UrlTemplate {
   };
 
   static absl::StatusOr<Part> ParseToken(std::string_view token);
+  static absl::StatusOr<UrlTemplate> ParseInternal(std::string_view text,
+                                                   bool initialization);
 
   std::string text_;
   std::vector<Part> parts_;

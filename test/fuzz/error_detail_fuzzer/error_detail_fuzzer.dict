@@ -1,4 +1,4 @@
-payload_url="alumbra.dev/ErrorDetail/v1"
+payload_url="lux.dev/ErrorDetail/v1"
 https="https://"
 http="http://"
 userinfo="user:secret@"

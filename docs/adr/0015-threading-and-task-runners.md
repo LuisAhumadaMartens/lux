@@ -150,7 +150,7 @@ The final names and schema belong to D-07 (#7). The provisional keys are `engine
 
 ## References
 
-- [D-01 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/1)
+- [D-01 discussion](https://github.com/LuisAhumadaMartens/lux/issues/1)
 - [Chromium: Threading and tasks](https://chromium.googlesource.com/chromium/src/+/main/docs/threading_and_tasks.md)
 - [Chromium: Testing components that post tasks](https://chromium.googlesource.com/chromium/src/+/main/docs/threading_and_tasks_testing.md)
 - [Cobalt: starboard/shared/starboard/player/job_queue.h](https://github.com/youtube/cobalt/blob/main/starboard/shared/starboard/player/job_queue.h)

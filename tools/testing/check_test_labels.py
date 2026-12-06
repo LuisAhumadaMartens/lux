@@ -5,7 +5,7 @@ import sys
 
 KINDS = ("unit", "integration", "conformance", "golden", "benchmark", "fuzz",
          "sanitizer_canary")
-ISSUE_PROPERTY = "ALUMBRA_QUARANTINE_ISSUE"
+ISSUE_PROPERTY = "LUX_QUARANTINE_ISSUE"
 
 
 def listed_tests(ctest, test_dir, config, extra=()):

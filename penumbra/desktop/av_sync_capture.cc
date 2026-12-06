@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <mutex>
 #include <ratio>
 #include <span>
@@ -16,7 +17,17 @@
 
 namespace penumbra::desktop {
 
-AvSyncCapture::AvSyncCapture() : start_(std::chrono::steady_clock::now()) {}
+AvSyncCapture::AvSyncCapture(double playback_rate)
+    : start_(std::chrono::steady_clock::now()), playback_rate_(playback_rate) {}
+
+MediaTime AvSyncCapture::PlaybackMediaTime(
+    std::chrono::microseconds elapsed) const {
+  const double media_us = static_cast<double>(elapsed.count()) * playback_rate_;
+  if (media_us >= static_cast<double>(std::numeric_limits<int64_t>::max())) {
+    return MediaTime::Infinite();
+  }
+  return MediaTime::FromMicroseconds(static_cast<int64_t>(media_us));
+}
 
 double AvSyncCapture::CaptureTimeMilliseconds() const {
   return std::chrono::duration<double, std::milli>(

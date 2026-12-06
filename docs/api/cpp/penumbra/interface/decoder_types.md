@@ -3,7 +3,7 @@ Value types that describe decoders and the settings that choose between them.
 
 A port lists its decoders as DecoderCandidate values and Umbra passes the resolved DecoderSettings in
 PlayerConfig::decoder. The reference player filters and orders the candidates and falls back between them; the
-[decoder chain](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/decoder-chain.md)
+[decoder chain](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/decoder-chain.md)
 describes the rules.
 
 \enum penumbra::DecoderKind
@@ -16,7 +16,7 @@ A hardware decoder; tried first.
 A software decoder that the platform provides, such as Android's own software codecs; tried second.
 
 \var penumbra::DecoderKind::kBundledSoftware
-A software decoder that Alumbra ships, such as libavcodec or dav1d; tried last.
+A software decoder that Lux ships, such as libavcodec or dav1d; tried last.
 
 \enum penumbra::DecoderOutput
 Kind of storage in which a decoder produces video frames.

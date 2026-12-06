@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/strings.h"
+#include "lux/desktop_ui/strings.h"
 
 #include <array>
 #include <cstddef>
@@ -11,7 +11,7 @@
 #include "absl/strings/str_cat.h"
 #include "umbra/ui/types.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 struct Entry {

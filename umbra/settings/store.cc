@@ -3,11 +3,13 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/functional/any_invocable.h"
@@ -89,6 +91,10 @@ Value Store::GetValue(std::size_t index) const {
 
 bool Store::IsExplicitlySetValue(std::size_t index) const {
   const base::AutoLock lock(lock_);
+  return ExplicitValue(index);
+}
+
+bool Store::ExplicitValue(std::size_t index) const {
   return registry_.settings[index].explicitly_set && !user_locked_[index] &&
          layers_.at(LayerIndex(Layer::kUser))[index].has_value();
 }
@@ -102,11 +108,8 @@ Snapshot Store::TakeSnapshot() const {
 std::vector<bool> Store::ExplicitValues() const {
   std::vector<bool> explicitly_set;
   explicitly_set.reserve(registry_.settings.size());
-  const auto& user_values = layers_.at(LayerIndex(Layer::kUser));
   for (std::size_t index = 0; index < registry_.settings.size(); ++index) {
-    explicitly_set.push_back(registry_.settings[index].explicitly_set &&
-                             !user_locked_[index] &&
-                             user_values[index].has_value());
+    explicitly_set.push_back(ExplicitValue(index));
   }
   return explicitly_set;
 }
@@ -124,9 +127,11 @@ Value Store::Resolve(std::size_t index) const {
   return defaults_[index];
 }
 
-void Store::Refresh(std::size_t index) {
+void Store::Refresh(std::size_t index, bool previous_explicit) {
   Value resolved = Resolve(index);
-  if (resolved == effective_[index]) {
+  const bool value_changed = resolved != effective_[index];
+  const bool explicit_set = ExplicitValue(index);
+  if (!value_changed && explicit_set == previous_explicit) {
     return;
   }
   effective_[index] = std::move(resolved);
@@ -135,11 +140,15 @@ void Store::Refresh(std::size_t index) {
     return !observer->active.load(std::memory_order_acquire);
   });
   for (const auto& observer : observers) {
-    observer->runner->PostTask([observer, value = effective_[index]]() {
-      if (observer->active.load(std::memory_order_acquire)) {
-        observer->deliver(value);
-      }
-    });
+    if (!value_changed && !observer->include_explicit) {
+      continue;
+    }
+    observer->runner->PostTask(
+        [observer, value = effective_[index], explicit_set]() {
+          if (observer->active.load(std::memory_order_acquire)) {
+            observer->deliver(value, explicit_set);
+          }
+        });
   }
 }
 
@@ -171,8 +180,9 @@ absl::Status Store::SetValue(Layer layer, std::size_t index, ValueType type,
   if (!info.platforms.Contains(platform_)) {
     return absl::OkStatus();
   }
+  const bool previous_explicit = ExplicitValue(index);
   layers_.at(LayerIndex(layer))[index] = std::move(value);
-  Refresh(index);
+  Refresh(index, previous_explicit);
   return absl::OkStatus();
 }
 
@@ -184,14 +194,14 @@ absl::Status Store::SetFromString(Layer layer, std::string_view key,
                          "a key from the settings schema");
   }
   const SettingInfo& info = registry_.settings[found->index];
-  ALUMBRA_ASSIGN_OR_RETURN(Value value, ParseValue(info, text, *redactor_));
+  LUX_ASSIGN_OR_RETURN(Value value, ParseValue(info, text, *redactor_));
   return SetValue(layer, found->index, info.type, std::move(value));
 }
 
 absl::Status Store::SetFromAssignment(Layer layer,
                                       std::string_view assignment) {
-  ALUMBRA_ASSIGN_OR_RETURN(const Assignment parsed,
-                           ParseAssignment(assignment, *redactor_));
+  LUX_ASSIGN_OR_RETURN(const Assignment parsed,
+                       ParseAssignment(assignment, *redactor_));
   return SetFromString(layer, parsed.key, parsed.value);
 }
 
@@ -225,28 +235,41 @@ absl::Status Store::SetTyped(Layer layer, std::string_view key, Value value) {
 
 void Store::ResetValue(Layer layer, std::size_t index) {
   const base::AutoLock lock(lock_);
+  const bool previous_explicit = ExplicitValue(index);
   layers_.at(LayerIndex(layer))[index].reset();
-  Refresh(index);
+  Refresh(index, previous_explicit);
+}
+
+absl::Status Store::Reset(Layer layer, std::string_view key) {
+  const auto found = FindSetting(registry_, key);
+  if (!found.has_value()) {
+    return RejectSetting(*redactor_, key, "", "is not a known setting",
+                         "a key from the settings schema");
+  }
+  ResetValue(layer, found->index);
+  return absl::OkStatus();
 }
 
 void Store::Reset(Layer layer) {
   const base::AutoLock lock(lock_);
   for (std::size_t index = 0; index < registry_.settings.size(); ++index) {
+    const bool previous_explicit = ExplicitValue(index);
     layers_.at(LayerIndex(layer))[index].reset();
-    Refresh(index);
+    Refresh(index, previous_explicit);
   }
 }
 
 void Store::SetLocked(std::size_t index, bool locked) {
   const base::AutoLock lock(lock_);
+  const bool previous_explicit = ExplicitValue(index);
   user_locked_[index] = locked;
-  Refresh(index);
+  Refresh(index, previous_explicit);
 }
 
 absl::StatusOr<Subscription> Store::AddObserver(
     std::size_t index, ValueType type,
-    std::shared_ptr<base::SequencedTaskRunner> runner,
-    absl::AnyInvocable<void(const Value&)> deliver) {
+    std::shared_ptr<base::SequencedTaskRunner> runner, bool include_explicit,
+    absl::AnyInvocable<void(const Value&, bool)> deliver) {
   const SettingInfo& info = registry_.settings[index];
   if (info.type != type) {
     return absl::InvalidArgumentError(
@@ -259,6 +282,7 @@ absl::StatusOr<Subscription> Store::AddObserver(
   auto state = std::make_shared<internal::ObserverState>();
   state->runner = std::move(runner);
   state->deliver = std::move(deliver);
+  state->include_explicit = include_explicit;
   const base::AutoLock lock(lock_);
   observers_[index].push_back(state);
   return Subscription(std::move(state));

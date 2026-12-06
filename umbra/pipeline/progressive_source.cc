@@ -78,9 +78,12 @@ class StreamOutput final : public demux::DemuxerOutput {
     on_sample_(std::move(sample));
   }
   void OnTimedMetadata(demux::TimedMetadataItem item) override {
-    if (text_observer_ != nullptr) {
+    if (!suppress_timed_metadata_ && text_observer_ != nullptr) {
       text_observer_->OnTimedMetadata(std::move(item));
     }
+  }
+  void SuppressTimedMetadata(bool suppress) {
+    suppress_timed_metadata_ = suppress;
   }
   void OnProducerReferenceTime(
       const demux::ProducerReferenceTime& reference) override {
@@ -92,6 +95,7 @@ class StreamOutput final : public demux::DemuxerOutput {
   std::function<void(std::shared_ptr<const demux::SeekMap>)> on_seek_map_;
   std::function<void(penumbra::EncodedSample)> on_sample_;
   std::shared_ptr<ProgressiveTextObserver> text_observer_;
+  bool suppress_timed_metadata_ = false;
 };
 
 }
@@ -203,15 +207,37 @@ class ProgressiveSource::Impl final
     sink_->OnOpened(std::move(description));
   }
 
+  bool HandleStepInterruption() {
+    if (closed_) {
+      demuxer_.reset();
+      output_.reset();
+      return true;
+    }
+    if (!pending_seek_.has_value()) {
+      return false;
+    }
+    const auto pending = pending_seek_.value();
+    pending_seek_.reset();
+    output_->SuppressTimedMetadata(false);
+    Seek(pending.first, pending.second);
+    return true;
+  }
+
   void Pump() {
-    if (closed_ || demuxer_ == nullptr || read_ != nullptr) {
+    if (closed_ || stepping_ || demuxer_ == nullptr || read_ != nullptr) {
       return;
     }
+    const auto keep_alive = shared_from_this();
     if (opened_ && !HasGrant()) {
       return;
     }
     for (size_t count = 0; count < 10000; ++count) {
+      stepping_ = true;
       auto step = demuxer_->Step();
+      stepping_ = false;
+      if (HandleStepInterruption()) {
+        return;
+      }
       if (!step.ok()) {
         Fail(step.status());
         return;
@@ -325,6 +351,11 @@ class ProgressiveSource::Impl final
     if (closed_ || demuxer_ == nullptr || seek_map_ == nullptr) {
       return;
     }
+    if (stepping_) {
+      pending_seek_ = std::make_pair(ticket, position);
+      output_->SuppressTimedMetadata(true);
+      return;
+    }
     const auto point = seek_map_->SeekPointFor(position);
     if (!point.has_value()) {
       Fail(absl::OutOfRangeError("the source cannot seek to this position"));
@@ -384,8 +415,10 @@ class ProgressiveSource::Impl final
     }
     reader_->Close();
     data_source_->Close();
-    demuxer_.reset();
-    output_.reset();
+    if (!stepping_) {
+      demuxer_.reset();
+      output_.reset();
+    }
     sink_.reset();
   }
 
@@ -400,6 +433,9 @@ class ProgressiveSource::Impl final
   std::unique_ptr<demux::Demuxer> demuxer_;
   std::shared_ptr<const demux::SeekMap> seek_map_;
   std::shared_ptr<source::ReadRequest> read_;
+  std::optional<std::pair<penumbra::SeekTicket, penumbra::MediaTime>>
+      pending_seek_;
+  bool stepping_ = false;
   std::vector<penumbra::StreamConfig> stream_configs_;
   std::vector<uint32_t> track_ids_;
   std::set<uint32_t> eos_sent_;

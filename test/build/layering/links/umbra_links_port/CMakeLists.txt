@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(AlumbraLayeringUmbraLinksPort LANGUAGES CXX)
+project(LuxLayeringUmbraLinksPort LANGUAGES CXX)
 include("${CMAKE_CURRENT_LIST_DIR}/../common.cmake")
 
 add_library(umbra_engine STATIC engine.cc)
@@ -9,4 +9,4 @@ target_link_libraries(umbra_engine
   PUBLIC penumbra::interface
   PRIVATE penumbra::desktop)
 
-alumbra_write_link_graph("${CMAKE_BINARY_DIR}/link-graph.tsv")
+lux_write_link_graph("${CMAKE_BINARY_DIR}/link-graph.tsv")
