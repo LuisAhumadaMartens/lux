@@ -1855,7 +1855,7 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
 TEST(AdaptiveSourceTest, AppliesCmcdOptionsToSegmentRequests) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
-  config.cmcd = CmcdOptions{.enabled = true, .query = true};
+  config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
   config.transport = transport;
@@ -1879,6 +1879,121 @@ TEST(AdaptiveSourceTest, AppliesCmcdOptionsToSegmentRequests) {
   EXPECT_NE(requests[0].url.find("%2Cst%3Dv"), std::string::npos);
   EXPECT_NE(requests[1].url.find("sid%3D%22" + id + "%22"), std::string::npos);
   EXPECT_TRUE(requests[0].headers.empty());
+}
+
+TEST(AdaptiveSourceTest, CmcdDescribesContentStartupAndTopBitrate) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.cmcd =
+      CmcdOptions{.enabled = true, .query = true, .content_id = "episode-1"};
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+
+  const auto requests = transport->Requests();
+  ASSERT_FALSE(requests.empty());
+  for (const auto& request : requests) {
+    EXPECT_NE(request.url.find("cid%3D%22episode-1%22"), std::string::npos)
+        << request.url;
+    EXPECT_NE(request.url.find("%2Csu"), std::string::npos) << request.url;
+  }
+  EXPECT_NE(requests[0].url.find("bl%3D0%2Cbr%3D1000"), std::string::npos)
+      << requests[0].url;
+  EXPECT_NE(requests[0].url.find("%2Ctb%3D1"), std::string::npos)
+      << requests[0].url;
+  EXPECT_EQ(requests[0].url.find("mtp"), std::string::npos);
+}
+
+TEST(AdaptiveSourceTest, CmcdReportsBufferAndEndsStartupOnceBuffered) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
+  {
+    manifest::Presentation presentation = *config.presentation;
+    manifest::SwitchingSet set;
+    set.id = manifest::SwitchingSetId("video");
+    set.type = penumbra::StreamType::kVideo;
+    set.tracks.push_back(MakeVideoTrack("m4s", 12));
+    manifest::Period period;
+    period.id = manifest::PeriodId("period");
+    period.start = penumbra::MediaTime::Zero();
+    period.duration = penumbra::TimeDelta::FromSeconds(48);
+    period.switching_sets.push_back(manifest::Freeze(std::move(set)));
+    presentation.duration = penumbra::TimeDelta::FromSeconds(48);
+    presentation.periods.clear();
+    presentation.periods.push_back(manifest::Freeze(std::move(period)));
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(presentation));
+  }
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  ASSERT_FALSE(fixture.empty());
+  penumbra::test::HttpScript script;
+  script.request_start = absl::Milliseconds(0);
+  script.response_start = absl::Milliseconds(1);
+  script.completion = absl::Milliseconds(2);
+  penumbra::HttpChunk chunk;
+  chunk.data = penumbra::SharedBytes::Adopt(fixture);
+  chunk.arrival_time = absl::Milliseconds(2);
+  script.chunks.push_back(std::move(chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  runner->PostTask([&source] {
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+
+  const auto requests = transport->Requests();
+  ASSERT_GE(requests.size(), 6U);
+  for (std::size_t i = 0; i < 4; ++i) {
+    SCOPED_TRACE(requests[i].url);
+    EXPECT_NE(requests[i].url.find("bl%3D0%2C"), std::string::npos);
+    EXPECT_NE(requests[i].url.find("%2Csu%2C"), std::string::npos);
+    EXPECT_EQ(requests[i].url.find("mtp%3D"), std::string::npos);
+  }
+  for (std::size_t i = 4; i < requests.size(); ++i) {
+    SCOPED_TRACE(requests[i].url);
+    EXPECT_NE(requests[i].url.find("bl%3D2100%2C"), std::string::npos);
+    EXPECT_NE(requests[i].url.find("mtp%3D"), std::string::npos);
+    EXPECT_EQ(requests[i].url.find("%2Csu"), std::string::npos);
+  }
+}
+
+TEST(AdaptiveSourceTest, InvalidCmcdContentIdFailsTheLoadBeforeAnyRequest) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.cmcd = CmcdOptions{
+      .enabled = true, .query = false, .content_id = std::string(65, 'x')};
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  EXPECT_TRUE(transport->Requests().empty());
+  EXPECT_TRUE(sink->error.has_value());
 }
 
 TEST(AdaptiveSourceTest, SnapshotStillConfiguresCmcdForDirectCallers) {
@@ -1912,7 +2027,7 @@ TEST(AdaptiveSourceTest, SnapshotStillConfiguresCmcdForDirectCallers) {
 TEST(AdaptiveSourceTest, CmcdOptionsDoNotOverrideRecoveryConfiguration) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
-  config.cmcd = CmcdOptions{.enabled = true, .query = false};
+  config.cmcd = CmcdOptions{.enabled = true, .query = false, .content_id = {}};
   config.recovery.backoff.max_attempts = -1;
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
@@ -2887,12 +3002,13 @@ TEST(AdaptiveSourceTest, FutureDashPeriodStartsAfterManifestRefresh) {
   refreshed_xml.replace(refreshed_xml.find("00:00:08"), 8, "00:00:12");
   auto parsed = manifest::ParseDashMpd(initial_xml);
   ASSERT_TRUE(parsed.ok()) << parsed.status();
+  absl::Time now = absl::UnixEpoch() + absl::Seconds(9);
   base::TestTaskEnvironment environment;
   auto config = MakeConfig(environment);
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(*parsed));
   config.dash_start_delay_ms = 0;
-  config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(12); };
+  config.wall_clock = [&now] { return now; };
   auto transport = std::make_shared<RefreshTransport>();
   ScriptRefreshMedia(*transport);
   penumbra::test::HttpScript refresh_script;
@@ -2912,6 +3028,7 @@ TEST(AdaptiveSourceTest, FutureDashPeriodStartsAfterManifestRefresh) {
   ASSERT_FALSE(sink->error.has_value());
   EXPECT_TRUE(transport->media->Requests().empty());
   EXPECT_FALSE(sink->ended);
+  now = absl::UnixEpoch() + absl::Seconds(12);
   environment.FastForwardBy(absl::Seconds(1));
   ASSERT_EQ(transport->manifest->Requests().size(), 1U);
   transport->manifest->Pump();
@@ -2928,6 +3045,154 @@ TEST(AdaptiveSourceTest, FutureDashPeriodStartsAfterManifestRefresh) {
   environment.RunUntilIdle();
 }
 
+class LiveSimTransport final : public penumbra::HttpTransport {
+ public:
+  LiveSimTransport(std::string mpd, std::vector<uint8_t> init,
+                   std::vector<uint8_t> media, std::int64_t segment_seconds)
+      : mpd_(std::move(mpd)),
+        init_(std::move(init)),
+        media_(std::move(media)),
+        segment_seconds_(segment_seconds) {}
+
+  absl::StatusOr<std::unique_ptr<penumbra::HttpRequestHandle>> Start(
+      penumbra::HttpRequest request,
+      std::shared_ptr<penumbra::HttpTransportCallbacks> callbacks) override {
+    penumbra::test::HttpScript script;
+    std::string body;
+    std::vector<uint8_t> bytes;
+    if (request.url.starts_with("https://time.example/")) {
+      body = absl::FormatTime("%Y-%m-%dT%H:%M:%E3SZ", true_now,
+                              absl::UTCTimeZone());
+      bytes.assign(body.begin(), body.end());
+      ++time_requests;
+    } else if (request.url.ends_with(".mpd")) {
+      bytes.assign(mpd_.begin(), mpd_.end());
+      ++manifest_requests;
+    } else if (request.url.ends_with("init.mp4")) {
+      bytes = init_;
+    } else if (request.url.ends_with(".m4s")) {
+      const std::size_t slash = request.url.rfind('/');
+      const std::int64_t number = std::stoll(
+          request.url.substr(slash + 1, request.url.size() - slash - 5));
+      media_numbers.push_back(number);
+      const std::int64_t now_seconds = absl::ToUnixSeconds(true_now);
+      const bool available = (number + 1) * segment_seconds_ <= now_seconds;
+      const bool expired =
+          number * segment_seconds_ < now_seconds - kTimeShiftSeconds;
+      if (!available) {
+        ++unavailable_requests;
+      }
+      if (!available || expired) {
+        script.status = 404;
+      } else {
+        bytes = media_;
+      }
+    }
+    if (!bytes.empty()) {
+      script.chunks.push_back(
+          {.data = penumbra::SharedBytes::Adopt(std::move(bytes)),
+           .arrival_time = absl::ZeroDuration()});
+    }
+    if (absl::Status status = inner.SetScript(std::move(script));
+        !status.ok()) {
+      return status;
+    }
+    return inner.Start(std::move(request), std::move(callbacks));
+  }
+
+  absl::Status Stop() override { return inner.Stop(); }
+
+  static constexpr std::int64_t kTimeShiftSeconds = 60;
+
+  penumbra::test::FakeHttpTransport inner;
+  absl::Time true_now;
+  std::vector<std::int64_t> media_numbers;
+  int unavailable_requests = 0;
+  int manifest_requests = 0;
+  int time_requests = 0;
+
+ private:
+  std::string mpd_;
+  std::vector<uint8_t> init_;
+  std::vector<uint8_t> media_;
+  std::int64_t segment_seconds_;
+};
+
+std::string LivesimTestpicMpd() {
+  return R"(
+    <MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic"
+         availabilityStartTime="1970-01-01T00:00:00Z"
+         publishTime="1970-01-01T00:00:00Z" minimumUpdatePeriod="PT2S"
+         minBufferTime="PT2S" timeShiftBufferDepth="PT1M"
+         maxSegmentDuration="PT2.006S">
+      <Period id="P0" start="PT0S">
+        <AdaptationSet id="1" contentType="video" mimeType="video/mp4"
+                       segmentAlignment="true" startWithSAP="1">
+          <SegmentTemplate media="$RepresentationID$/$Number$.m4s"
+              initialization="$RepresentationID$/init.mp4" duration="2"
+              startNumber="0"/>
+          <Representation id="V300" bandwidth="300000" width="640"
+                          height="360" codecs="avc1.64001e"/>
+        </AdaptationSet>
+      </Period>
+      <UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014"
+                 value="https://time.example/?iso"/>
+    </MPD>)";
+}
+
+TEST(AdaptiveSourceTest, LivesimTestpicNeverRequestsUnavailableSegments) {
+  const auto fixture = ReadFixture("fragmented_sidx.mp4");
+  const std::array<uint8_t, 4> moof = {'m', 'o', 'o', 'f'};
+  const auto box = std::ranges::search(fixture, moof).begin();
+  ASSERT_NE(box, fixture.end());
+  const auto media_begin = box - 4;
+  for (const int skew_seconds : {-30, 0, 30}) {
+    SCOPED_TRACE(skew_seconds);
+    auto parsed = manifest::ParseDashMpd(LivesimTestpicMpd());
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    base::TestTaskEnvironment environment;
+    auto config = MakeConfig(environment);
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(*parsed));
+    auto transport = std::make_shared<LiveSimTransport>(
+        LivesimTestpicMpd(), std::vector<uint8_t>(fixture.begin(), media_begin),
+        std::vector<uint8_t>(media_begin, fixture.end()), 2);
+    transport->true_now = absl::FromUnixSeconds(1'700'000'001);
+    const absl::Duration skew = absl::Seconds(skew_seconds);
+    config.wall_clock = [&transport, skew] {
+      return transport->true_now + skew;
+    };
+    config.dash_start_delay_ms = 4000;
+    config.transport = transport;
+    const auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    auto sink = std::make_shared<RecordingSink>();
+    runner->PostTask([&] { source->Open(sink); });
+    for (int step = 0; step < 40; ++step) {
+      for (int pump = 0; pump < 4; ++pump) {
+        transport->inner.Pump();
+        environment.RunUntilIdle();
+      }
+      transport->true_now += absl::Seconds(2);
+      environment.FastForwardBy(absl::Seconds(2));
+    }
+    EXPECT_FALSE(sink->error.has_value());
+    EXPECT_EQ(transport->unavailable_requests, 0);
+    EXPECT_GE(transport->manifest_requests, 30);
+    EXPECT_GE(transport->time_requests, 30);
+    ASSERT_GE(transport->media_numbers.size(), 10U);
+    EXPECT_EQ(transport->media_numbers.front(), 849'999'998);
+    for (std::size_t i = 1; i < transport->media_numbers.size(); ++i) {
+      EXPECT_EQ(transport->media_numbers[i],
+                transport->media_numbers[i - 1] + 1);
+    }
+    runner->PostTask([&] { source->Close(); });
+    environment.RunUntilIdle();
+  }
+}
+
 TEST(AdaptiveSourceTest, DashRefreshAndSegmentsShareCmcdSession) {
   const std::string xml = CmcdLiveMpd();
   for (const bool enabled : {false, true}) {
@@ -2938,7 +3203,8 @@ TEST(AdaptiveSourceTest, DashRefreshAndSegmentsShareCmcdSession) {
       auto config = MakeConfig(environment);
       config.presentation =
           std::make_shared<const manifest::Presentation>(std::move(*parsed));
-      config.cmcd = CmcdOptions{.enabled = enabled, .query = query};
+      config.cmcd =
+          CmcdOptions{.enabled = enabled, .query = query, .content_id = {}};
       config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
       auto transport = std::make_shared<RefreshTransport>();
       ScriptRefreshMedia(*transport);
@@ -3027,7 +3293,8 @@ TEST(AdaptiveSourceTest, FailoverAfterLiveEndsUsesUpdatedTrackAndCmcdType) {
     auto config = MakeConfig(environment);
     config.presentation =
         std::make_shared<const manifest::Presentation>(std::move(*parsed));
-    config.cmcd = CmcdOptions{.enabled = true, .query = query};
+    config.cmcd =
+        CmcdOptions{.enabled = true, .query = query, .content_id = {}};
     config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
     auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
     config.transport = transport;
@@ -3098,7 +3365,7 @@ TEST(AdaptiveSourceTest, TransientDashRefreshFailureRetriesWithoutSourceError) {
   auto config = MakeConfig(environment);
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(*parsed));
-  config.cmcd = CmcdOptions{.enabled = true, .query = true};
+  config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
   auto transport = std::make_shared<RefreshTransport>();
   ScriptRefreshMedia(*transport);
@@ -3133,7 +3400,7 @@ TEST(AdaptiveSourceTest, ReportsDashRefreshCmcdConfigurationError) {
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(*parsed));
   config.manifest_url = "https://cdn.example/manifest.mpd?%43MCD=existing";
-  config.cmcd = CmcdOptions{.enabled = true, .query = true};
+  config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
   auto transport = std::make_shared<RefreshTransport>();
   ScriptRefreshMedia(*transport);

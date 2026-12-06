@@ -319,7 +319,8 @@ TemplateSegmentIndex::TemplateSegmentIndex(
       presentation_time_offset_ticks_(
           parameters.presentation_time_offset_ticks),
       period_start_(parameters.period_start),
-      discontinuity_sequence_(parameters.discontinuity_sequence) {}
+      discontinuity_sequence_(parameters.discontinuity_sequence),
+      open_series_(parameters.open_series) {}
 
 absl::StatusOr<std::shared_ptr<const TemplateSegmentIndex>>
 TemplateSegmentIndex::Create(TemplateSegmentIndexParameters parameters) {
@@ -343,6 +344,13 @@ TemplateSegmentIndex::Create(TemplateSegmentIndexParameters parameters) {
         !status.ok()) {
       return status;
     }
+  }
+  if (parameters.open_series.has_value() &&
+      (parameters.open_series->duration_ticks < 1 ||
+       parameters.open_series->first_sequence_number < 0 ||
+       (parameters.open_series->max_count.has_value() &&
+        *parameters.open_series->max_count < 0))) {
+    return InvalidManifest("an open segment series parameter is out of range");
   }
   std::vector<std::size_t> first_positions;
   first_positions.reserve(parameters.runs.size());
@@ -449,7 +457,8 @@ bool TemplateSegmentIndex::Equals(const SegmentIndex& other) const {
          presentation_time_offset_ticks_ ==
              that->presentation_time_offset_ticks_ &&
          period_start_ == that->period_start_ &&
-         discontinuity_sequence_ == that->discontinuity_sequence_;
+         discontinuity_sequence_ == that->discontinuity_sequence_ &&
+         open_series_ == that->open_series_;
 }
 
 std::size_t TemplateSegmentIndex::ApproximateBytes() const {
@@ -471,7 +480,49 @@ TemplateSegmentIndex::WithFirstSequenceNumber(
       .runs = runs_,
       .presentation_time_offset_ticks = presentation_time_offset_ticks_,
       .period_start = period_start_,
-      .discontinuity_sequence = discontinuity_sequence_});
+      .discontinuity_sequence = discontinuity_sequence_,
+      .open_series = open_series_});
+}
+
+absl::StatusOr<std::shared_ptr<const TemplateSegmentIndex>>
+TemplateSegmentIndex::WithOpenWindow(std::int64_t first_offset,
+                                     std::int64_t end_offset) const {
+  if (!open_series_.has_value()) {
+    return InvalidManifest("a segment template is not an open series");
+  }
+  if (first_offset < 0 || end_offset < first_offset ||
+      (open_series_->max_count.has_value() &&
+       end_offset > *open_series_->max_count)) {
+    return InvalidManifest("an open segment window is out of range");
+  }
+  std::vector<TimelineRun> runs;
+  std::int64_t start_ticks = 0;
+  std::int64_t first_sequence = 0;
+  if (__builtin_mul_overflow(first_offset, open_series_->duration_ticks,
+                             &start_ticks) ||
+      __builtin_add_overflow(start_ticks, presentation_time_offset_ticks_,
+                             &start_ticks) ||
+      __builtin_add_overflow(open_series_->first_sequence_number, first_offset,
+                             &first_sequence)) {
+    return InvalidManifest("an open segment window overflows");
+  }
+  if (end_offset > first_offset) {
+    runs.push_back(TimelineRun{.start_ticks = start_ticks,
+                               .duration_ticks = open_series_->duration_ticks,
+                               .count = end_offset - first_offset});
+  }
+  return Create(TemplateSegmentIndexParameters{
+      .media_template = media_template_.Text(),
+      .init_section = init_section_,
+      .representation_id = representation_id_,
+      .bandwidth = bandwidth_,
+      .first_sequence_number = first_sequence,
+      .time_base = time_base_,
+      .runs = std::move(runs),
+      .presentation_time_offset_ticks = presentation_time_offset_ticks_,
+      .period_start = period_start_,
+      .discontinuity_sequence = discontinuity_sequence_,
+      .open_series = open_series_});
 }
 
 SegmentIndexProvider SegmentIndexProvider::Resolved(

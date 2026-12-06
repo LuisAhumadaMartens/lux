@@ -27,6 +27,35 @@ the window. The segment index is generated only through MPD `publishTime` plus
 the declared availability offset, so a future template segment is not queued
 before a later refresh advertises it.
 
+A dynamic `SegmentTemplate` that uses `@duration` without a `SegmentTimeline`
+describes a series that the clock extends, so `publishTime` is only a lower
+bound for it. Some packagers, including DASH-IF livesim2 for `testpic_2s`,
+keep `publishTime` equal to `availabilityStartTime`, so the parsed index holds
+at most its first segment. The parser marks the index of such a track, in a
+period without a known duration, as an open series. It records the segment
+duration, the first sequence number and any `endNumber` bound.
+`ExtendDashLiveIndexes` rebuilds each open index from the corrected clock:
+
+- The last segment is the final one whose end is no later than the corrected
+  time plus `availabilityTimeOffset`, bounded by `endNumber`.
+- The first segment is the one that contains the start of the
+  `timeShiftBufferDepth` window, so a stream whose `availabilityStartTime` is
+  the Unix epoch yields a window of tens of segments, not hundreds of millions.
+- A window never ends before the segments the MPD itself published.
+- A period that starts in the future keeps an empty index.
+
+The adaptive source applies the extension once the UTC offset is known, before
+it chooses the start position, and again to every refreshed presentation after
+the offset is resolved again. The refresher keeps merging unextended
+presentations, so its identity checks do not depend on the device clock. A
+device clock that is wrong by thirty seconds in either direction therefore
+produces the same index as a correct one, and the fetcher never queues a
+segment that the server has not yet published.
+
+An MPD with `@duration` and no `minimumUpdatePeriod` is not refreshed, so its
+index is extended once and stops growing; live playback of such a stream ends at
+that window until the refresher also learns to wake without an update period.
+
 `DashLiveStartPosition` uses `dash.live.start_delay_ms` when it is non-negative.
 Otherwise it uses `suggestedPresentationDelay`, then three target segment
 durations. It clamps the result to the availability window. The adaptive
