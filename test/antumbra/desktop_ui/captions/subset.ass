@@ -1,0 +1,11 @@
+[Script Info]
+PlayResX: 480
+PlayResY: 300
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, Bold, Italic, Underline, Alignment
+Style: Main,Arial,14,&H0060D0FF,0,0,0,2
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:02.00,Main,,0,0,0,,ASS subset caption
