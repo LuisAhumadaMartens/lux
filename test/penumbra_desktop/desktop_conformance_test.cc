@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -26,6 +27,7 @@
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
+#include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
@@ -67,10 +69,23 @@ class DesktopHarness final : public conformance::PortHarness {
       port_ = std::move(*result);
       static_cast<void>(
           SetControlTaskRunnerForTesting(*port_, std::move(control)));
+      static_cast<void>(SetMonotonicClockForTesting(
+          *port_, [now = now_micros_] { return now->load(); }));
     }
   }
 
   Port& UnderTest() override { return *port_; }
+
+  absl::Status InjectError(Player& player, const PortError& error) override {
+    return InjectPlayerErrorForTesting(player, error);
+  }
+
+  absl::Status AdvancePlayback(Player& player,
+                               absl::Duration elapsed) override {
+    static_cast<void>(player);
+    now_micros_->fetch_add(absl::ToInt64Microseconds(elapsed));
+    return absl::OkStatus();
+  }
 
   absl::StatusOr<conformance::DecoderVideoFixture> LoadDecoderVideoFixture()
       override {
@@ -278,6 +293,8 @@ class DesktopHarness final : public conformance::PortHarness {
 
  private:
   std::vector<std::unique_ptr<HttpTestServer>> servers_;
+  std::shared_ptr<std::atomic<int64_t>> now_micros_ =
+      std::make_shared<std::atomic<int64_t>>(1'000'000);
   std::unique_ptr<Port> port_;
 };
 
@@ -289,6 +306,8 @@ const std::vector<conformance::PortCase>& Cases() {
              return std::make_unique<DesktopHarness>(std::move(control));
            },
        .capabilities = {conformance::Capability::kTextureOutput,
+                        conformance::Capability::kClockAdvance,
+                        conformance::Capability::kErrorInjection,
                         conformance::Capability::kAsyncGrants,
                         conformance::Capability::kComponents,
                         conformance::Capability::kDecoderVideoFixture,
