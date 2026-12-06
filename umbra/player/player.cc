@@ -580,7 +580,8 @@ class Player::Impl {
     const pipeline::CmcdOptions cmcd{
         .enabled = snapshot.Get(settings::kNetworkCmcdEnabled),
         .query = snapshot.Get(settings::kNetworkCmcdMode) ==
-                 settings::NetworkCmcdMode::kQuery};
+                 settings::NetworkCmcdMode::kQuery,
+        .content_id = snapshot.Get(settings::kNetworkCmcdContentId)};
     return resolve_source_(src_, &tracks_, TextTrackOptions(),
                            preferred_languages, prefer_descriptions, cmcd,
                            max_mpd_bytes);

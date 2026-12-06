@@ -728,7 +728,9 @@ TEST(DashMpdRefresherTest, QueryRedirectsDoNotPolluteRepeatedRefreshes) {
        .transport = transport,
        .runner =
            environment.CreateSequencedTaskRunner(base::TaskPriority::kControl),
-       .cmcd = DashRefreshCmcd{.query = true, .session_id = "same"},
+       .cmcd =
+           DashRefreshCmcd{
+               .query = true, .session_id = "same", .content_id = {}},
        .on_update = [&](absl::StatusOr<DashMpdRefreshUpdate> result) {
          if (result.ok()) {
            update = std::move(*result);
@@ -760,6 +762,44 @@ TEST(DashMpdRefresherTest, QueryRedirectsDoNotPolluteRepeatedRefreshes) {
   EXPECT_EQ(transport->Requests()[1]->request.url,
             "https://edge.test/new/live.mpd?server=2&x=3&" + query);
   (*refresher)->Stop();
+}
+
+TEST(DashMpdRefresherTest, RefreshRequestsCarryContentId) {
+  for (const bool query : {false, true}) {
+    SCOPED_TRACE(query);
+    const std::string xml = SlidingTimelineMpd("$Time$.m4s", 0, 2, 2, 1);
+    auto initial = ParseDashMpd(xml);
+    ASSERT_TRUE(initial.ok()) << initial.status();
+    base::TestTaskEnvironment environment;
+    auto transport = std::make_shared<FakeHttpTransport>();
+    auto refresher = DashMpdRefresher::Create(
+        {.presentation =
+             std::make_shared<const Presentation>(std::move(*initial)),
+         .manifest_url = "https://origin.test/live.mpd",
+         .transport = transport,
+         .runner = environment.CreateSequencedTaskRunner(
+             base::TaskPriority::kControl),
+         .cmcd = DashRefreshCmcd{.query = query,
+                                 .session_id = "same",
+                                 .content_id = "episode-1"},
+         .on_update = [](const absl::StatusOr<DashMpdRefreshUpdate>&) {}});
+    ASSERT_TRUE(refresher.ok()) << refresher.status();
+    (*refresher)->Start();
+    environment.FastForwardBy(absl::Seconds(1));
+    ASSERT_EQ(transport->Requests().size(), 1U);
+    const penumbra::HttpRequest& request = transport->Requests()[0]->request;
+    if (query) {
+      EXPECT_EQ(request.url,
+                "https://origin.test/live.mpd?"
+                "CMCD=cid%3D%22episode-1%22%2Cot%3Dm%2Csf%3Dd%2C"
+                "sid%3D%22same%22%2Cst%3Dl");
+    } else {
+      ASSERT_EQ(request.headers.size(), 2U);
+      EXPECT_EQ(request.headers[1].value,
+                "cid=\"episode-1\",sf=d,sid=\"same\",st=l");
+    }
+    (*refresher)->Stop();
+  }
 }
 
 TEST(DashMpdRefresherTest, PreservesRelativeBaseUrlIdentityAcrossRedirect) {
@@ -846,7 +886,8 @@ TEST(DashMpdRefresherTest, RejectsExistingCmcdAndInvalidSession) {
              base::TaskPriority::kControl),
          .cmcd = DashRefreshCmcd{.query = scenario != 1,
                                  .session_id =
-                                     duplicate ? "id" : std::string(65, 'x')},
+                                     duplicate ? "id" : std::string(65, 'x'),
+                                 .content_id = {}},
          .on_update = [&](const absl::StatusOr<DashMpdRefreshUpdate>& result) {
            ++notifications;
            if (!result.ok()) {
@@ -882,7 +923,9 @@ TEST(DashMpdRefresherTest, AmbiguousRedirectCmcdFailureStopsRefresh) {
        .transport = transport,
        .runner =
            environment.CreateSequencedTaskRunner(base::TaskPriority::kControl),
-       .cmcd = DashRefreshCmcd{.query = true, .session_id = "same"},
+       .cmcd =
+           DashRefreshCmcd{
+               .query = true, .session_id = "same", .content_id = {}},
        .on_update = [&](const absl::StatusOr<DashMpdRefreshUpdate>& result) {
          ++notifications;
          if (!result.ok()) {
