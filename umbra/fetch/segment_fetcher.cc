@@ -76,6 +76,9 @@ absl::Status ValidateFetchConfig(const FetchConfig& config) {
     }
     source::CmcdData data;
     data.session_id = config.cmcd->session_id;
+    if (!config.cmcd->content_id.empty()) {
+      data.content_id = config.cmcd->content_id;
+    }
     auto headers = source::SerializeCmcdHeaders(data);
     if (!headers.ok()) {
       return headers.status();
@@ -315,6 +318,16 @@ std::optional<std::int64_t> CmcdBitrate(std::optional<std::int64_t> bandwidth) {
                                             : std::nullopt;
 }
 
+std::optional<std::int64_t> RepresentableCmcdInteger(
+    std::optional<std::int64_t> value) {
+  constexpr std::int64_t kRoundingHeadroom = 50;
+  if (!value.has_value() || *value < 0 ||
+      *value > source::kCmcdMaxInteger - kRoundingHeadroom) {
+    return std::nullopt;
+  }
+  return value;
+}
+
 bool SameResolvedUrl(const std::string& first_base,
                      const std::string& second_base,
                      const std::string& reference) {
@@ -329,6 +342,14 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
                      std::string& injected_cmcd) {
   source::CmcdData data;
   data.session_id = config.session_id;
+  if (!config.content_id.empty()) {
+    data.content_id = config.content_id;
+  }
+  CmcdPlaybackState state;
+  if (config.playback_state) {
+    state = config.playback_state(kind);
+  }
+  data.startup = state.startup;
   data.streaming_format = config.format == CmcdFormat::kDash
                               ? source::CmcdStreamingFormat::kDash
                               : source::CmcdStreamingFormat::kHls;
@@ -350,6 +371,10 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
     }
     data.bitrate_kbps = CmcdBitrate(bandwidth);
     data.duration_ms = CmcdDuration(item.segment.duration);
+    data.buffer_length_ms = RepresentableCmcdInteger(state.buffer_length_ms);
+    data.measured_throughput_kbps =
+        RepresentableCmcdInteger(state.measured_throughput_kbps);
+    data.top_bitrate_kbps = RepresentableCmcdInteger(state.top_bitrate_kbps);
   }
   if (config.query) {
     auto query = source::SerializeCmcdQuery(data);
