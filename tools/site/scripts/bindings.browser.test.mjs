@@ -14,6 +14,7 @@ const repositoryRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url
 
 test("browser bindings and payload forwarding", async () => {
   const source = await readFile(resolve(repositoryRoot, "web/lux.mjs"));
+  const settings = await readFile(resolve(repositoryRoot, "web/generated/settings.mjs"));
   const testWasm = process.env.LUX_TEST_WASM_BINDINGS === "1";
   const bindings = testWasm
     ? await readFile(resolve(repositoryRoot, "build/wasm-release/web/lux_web_bindings.mjs"))
@@ -25,6 +26,9 @@ test("browser bindings and payload forwarding", async () => {
     switch (request.url) {
       case "/lux.mjs":
         response.writeHead(200, { "content-type": "text/javascript" }).end(source);
+        break;
+      case "/generated/settings.mjs":
+        response.writeHead(200, { "content-type": "text/javascript" }).end(settings);
         break;
       case "/lux_web_bindings.mjs":
         if (bindings !== null) {

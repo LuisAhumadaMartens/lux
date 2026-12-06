@@ -170,6 +170,16 @@ Preferred caption text edge effect.
 \var penumbra::CaptionPreferences::position_offset_percent
 Preferred vertical position offset in percent.
 
+\struct penumbra::AudioPreferences
+Current platform audio track preferences, consulted when a source loads.
+
+\var penumbra::AudioPreferences::preferred_languages
+Preferred audio language tags in priority order, taken from the platform locale settings. An empty list means the
+platform expressed no preference.
+
+\var penumbra::AudioPreferences::prefers_audio_descriptions
+Whether the platform accessibility settings request audio description tracks.
+
 \var penumbra::MemoryPressure::kNormal
 Memory pressure has cleared.
 

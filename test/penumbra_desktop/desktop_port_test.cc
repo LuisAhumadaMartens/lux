@@ -652,6 +652,16 @@ TEST(DesktopPortTest, ExposesFallbackDemuxerProvider) {
   EXPECT_FALSE(probe->supported);
 }
 
+TEST(DesktopPortTest, AnswersAudioPreferenceQueries) {
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok()) << port.status();
+  const auto preferences = (*port)->GetAudioPreferences();
+  ASSERT_TRUE(preferences.ok()) << preferences.status();
+  for (const std::string& tag : preferences->preferred_languages) {
+    EXPECT_FALSE(tag.empty());
+  }
+}
+
 TEST(DesktopPortTest, RunsPostedTasksOnItsTaskRunnerSequence) {
   auto port = CreatePort(HeadlessOptions());
   ASSERT_TRUE(port.ok()) << port.status();
