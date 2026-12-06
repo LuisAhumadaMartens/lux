@@ -117,6 +117,9 @@ final class LuxConsumerTests: XCTestCase {
         XCTAssertTrue(duration.isNaN || duration >= 0)
         XCTAssertTrue(try player.buffered.isEmpty)
         XCTAssertTrue(try player.seekable.isEmpty)
+        XCTAssertNil(try player.startDate)
+        XCTAssertNil(try player.date(at: 0))
+        XCTAssertNil(try player.date(at: .nan))
         XCTAssertEqual(try player.canPlayType("text/plain"), .none)
 
         XCTAssertThrowsError(try player.fastSeek(to: .nan)) {

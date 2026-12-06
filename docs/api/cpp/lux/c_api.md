@@ -581,6 +581,19 @@ Returns the number of buffered or seekable time ranges.
 \fn lux_status lux_player_get_time_range(lux_handle player, uint32_t kind, size_t index, double* start, double* end)
 Reads a buffered or seekable time range in seconds.
 
+\fn lux_status lux_player_get_start_date(lux_handle player, int64_t* unix_milliseconds, uint8_t* available)
+Reads the wall-clock date that `currentTime` zero maps to.
+
+The date is in milliseconds since the Unix epoch, rounded towards earlier times. Both outputs are required. `available`
+is 1 when the timeline has a wall-clock mapping and 0 otherwise, and then `unix_milliseconds` is 0. The call succeeds
+when no date is available. HTML represents that case as an invalid `Date`.
+
+\fn lux_status lux_player_date_at(lux_handle player, double seconds, int64_t* unix_milliseconds, uint8_t* available)
+Reads the wall-clock date of a position on the media timeline.
+
+The position is a `currentTime` value in seconds. The outputs follow `lux_player_get_start_date`. An invalid position
+or one outside the loaded timeline reports no date and still returns `LUX_STATUS_OK`.
+
 \fn lux_status lux_player_get_current_time(lux_handle player, double* seconds)
 Reads the current playback time in seconds.
 
