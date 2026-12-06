@@ -164,8 +164,8 @@ as 94-frame fragments) are served as separate initialisation and media segments.
 The test selects the Spanish track after the second segment has been fetched and
 checks, through the playback state machine and the fake port, that segments two
 and three come from the Spanish set after its own initialisation segment, that
-the first Spanish sample alone carries a configuration change and that the audio
-timeline stays contiguous. It also checks that the video samples keep their
+no audio sample carries a configuration change, because both language sets share
+one AAC configuration, and that the audio timeline stays contiguous. It also checks that the video samples keep their
 40 ms timeline with no configuration change, that no `waiting` event follows the
 first `playing` event, and that the video track selection is unchanged. This is
 the Umbra half of the audio-switch acceptance criterion of issue 125; the Apple

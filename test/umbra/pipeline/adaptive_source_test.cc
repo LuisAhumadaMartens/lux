@@ -6275,17 +6275,7 @@ TEST(AdaptiveSourceTest, AudioLanguageSwitchKeepsVideoOnItsTimeline) {
                   .value = static_cast<int64_t>(index) * kAudioFrameTicks,
                   .time_base = penumbra::Rational::Of(1, 48000)}));
     EXPECT_EQ(sample.data.size(), language.golden.at(index).size);
-    EXPECT_EQ(sample.config_change != nullptr, index == switch_index);
-    if (sample.config_change == nullptr) {
-      continue;
-    }
-    EXPECT_EQ(sample.config_change->codec, penumbra::CodecId::kAac);
-    EXPECT_EQ(sample.config_change->track_id, kAudioPipelineTrackId);
-    const auto* audio =
-        std::get_if<penumbra::AudioInfo>(&sample.config_change->format);
-    ASSERT_NE(audio, nullptr);
-    EXPECT_EQ(audio->sample_rate, 48000);
-    EXPECT_EQ(audio->channel_count, 2);
+    EXPECT_EQ(sample.config_change, nullptr);
   }
 }
 
