@@ -475,12 +475,6 @@ jobs:
           ref: ${{ steps.baseline.outputs.sha }}
           path: vcpkg
           persist-credentials: false
-      - name: Select vcpkg root
-        run: |
-          {
-            echo "VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
-            echo "LUX_VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
-          } >> "$GITHUB_ENV"
       - name: Install pinned LLVM
         if: matrix.triplet == 'x64-windows-clang'
         run: |
@@ -499,6 +493,12 @@ jobs:
         with:
           arch: x64
           toolset: "14.44"
+      - name: Select vcpkg root
+        run: |
+          {
+            echo "VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
+            echo "LUX_VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
+          } >> "$GITHUB_ENV"
       - name: Install existing CI dependencies
         run: |
           python -m venv build/dependency-tools/ci-venv
