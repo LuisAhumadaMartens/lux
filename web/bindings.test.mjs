@@ -83,6 +83,23 @@ function createModule() {
     _lux_player_get_loop(handle, output) { this.HEAPU8[output] = 0; return 0; },
     _lux_player_set_loop() { return 0; },
     _lux_player_get_duration(handle, output) { this.HEAPF64[output >>> 3] = 9; return 0; },
+    _lux_player_get_start_date(handle, milliseconds, available) {
+      if (!this.handles.has(handle)) return 2;
+      this.HEAPU64[milliseconds >>> 3] = BigInt.asUintN(64, this.startDate ?? 0n);
+      this.HEAPU8[available] = this.startDate === undefined ? 0 : 1;
+      return 0;
+    },
+    _lux_player_date_at(handle, seconds, milliseconds, available) {
+      if (!this.handles.has(handle)) return 2;
+      if (this.startDate === undefined || !(seconds >= 0)) {
+        this.HEAPU64[milliseconds >>> 3] = 0n;
+        this.HEAPU8[available] = 0;
+        return 0;
+      }
+      this.HEAPU64[milliseconds >>> 3] = BigInt.asUintN(64, this.startDate + BigInt(Math.floor(seconds * 1000)));
+      this.HEAPU8[available] = 1;
+      return 0;
+    },
     _lux_player_get_preload(handle, output) { this.HEAPU32[output >>> 2] = 2; return 0; },
     _lux_player_set_preload() { return 0; },
     _lux_player_get_default_playback_rate(handle, output) { this.HEAPF64[output >>> 3] = 1; return 0; },
@@ -447,6 +464,40 @@ test("player bindings expose state and dispose every handle", () => {
   assert.equal(module.callbacks.size, 0);
 });
 
+test("dates map the C ABI milliseconds to Date and report absence as an invalid Date", () => {
+  const module = createModule();
+  const baseline = module.allocations.size;
+  const player = LuxPlayer.create(module);
+  assert.ok(Number.isNaN(player.getStartDate().getTime()));
+  assert.ok(Number.isNaN(player.dateAt(1).getTime()));
+  module.startDate = 1704067200375n;
+  const start = player.getStartDate();
+  assert.ok(start instanceof Date);
+  assert.equal(start.getTime(), 1704067200375);
+  assert.equal(player.dateAt(2.625).getTime(), 1704067203000);
+  assert.ok(Number.isNaN(player.dateAt(-1).getTime()));
+  assert.ok(Number.isNaN(player.dateAt(Number.NaN).getTime()));
+  module.startDate = -2n;
+  assert.equal(player.getStartDate().getTime(), -2);
+  module.startDate = 9007199254740993n * 1000n;
+  assert.ok(Number.isNaN(player.getStartDate().getTime()));
+  player.dispose();
+  assert.throws(() => player.getStartDate(), /disposed/i);
+  assert.equal(module.allocations.size, baseline);
+});
+
+test("date lookup failures surface the status and release scratch memory", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const baseline = new Set(module.allocations);
+  module._lux_player_get_start_date = () => 5;
+  assert.throws(() => player.getStartDate(), { status: 5 });
+  module._lux_player_date_at = () => 2;
+  assert.throws(() => player.dateAt(1), { status: 2 });
+  assert.deepEqual(module.allocations, baseline);
+  player.dispose();
+});
+
 test("binding calls release scratch allocations after allocation failures", () => {
   const cases = [
     ["canPlayType", (player) => player.canPlayType("video/mp4"), 2],
@@ -457,6 +508,8 @@ test("binding calls release scratch allocations after allocation failures", () =
     ["getTextTracks", (player) => player.getTextTracks(), 2],
     ["addTextTrack", (player) => player.addTextTrack(0, "label", "en"), 3],
     ["readTimeRanges", (player) => player.readTimeRanges(0), 3],
+    ["getStartDate", (player) => player.getStartDate(), 2],
+    ["dateAt", (player) => player.dateAt(1), 2],
     ["drainEvents", (player) => player.drainEvents(), 2]
   ];
   for (const [name, invoke, count] of cases) {

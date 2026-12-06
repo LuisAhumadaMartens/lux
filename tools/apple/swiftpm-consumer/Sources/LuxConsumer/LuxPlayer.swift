@@ -319,6 +319,26 @@ public final class LuxPlayer {
         }
     }
 
+    public var startDate: Date? {
+        get throws {
+            var milliseconds: Int64 = 0
+            var available: UInt8 = 0
+            try Self.check(lux_player_get_start_date(handle, &milliseconds, &available))
+            return Self.date(milliseconds: milliseconds, available: available)
+        }
+    }
+
+    public func date(at seconds: Double) throws -> Date? {
+        var milliseconds: Int64 = 0
+        var available: UInt8 = 0
+        try Self.check(lux_player_date_at(handle, seconds, &milliseconds, &available))
+        return Self.date(milliseconds: milliseconds, available: available)
+    }
+
+    private static func date(milliseconds: Int64, available: UInt8) -> Date? {
+        available == 0 ? nil : Date(timeIntervalSince1970: Double(milliseconds) / 1000.0)
+    }
+
     public var preload: LuxPreload {
         get throws {
             var value: UInt32 = 0

@@ -45,16 +45,18 @@ TEST_P(LifecycleConformance, StopIsTerminalAndIdempotent) {
 
 TEST_P(LifecycleConformance, DestroyWithPendingWorkDeliversNothingAfterStop) {
   ASSERT_TRUE(Create().ok());
-  Run([this] {
+  size_t delivered_before_stop = 0;
+  Run([this, &delivered_before_stop] {
     if (Has(Capability::kDataRequestHook)) {
       EXPECT_TRUE(Harness().RequestData(CurrentPlayer(), kVideoTrack, 1).ok());
     }
     EXPECT_TRUE(CurrentPlayer().Stop().ok());
     Dispatcher().Stop();
+    delivered_before_stop = Receiver().Events().size();
   });
   DestroyPlayer();
   Settle();
-  EXPECT_TRUE(Receiver().Events().empty());
+  EXPECT_EQ(Receiver().Events().size(), delivered_before_stop);
   EXPECT_TRUE(Dispatcher().GetDeliveryStatus().ok());
 }
 

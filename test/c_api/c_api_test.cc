@@ -292,7 +292,7 @@ class CApiTextCueTest : public ::testing::Test {
           [this](std::string_view, umbra::player::TextTrackList*,
                  const umbra::player::internal::TextTrackRoutingOptions&,
                  const std::vector<std::string>&, bool,
-                 umbra::pipeline::CmcdOptions, std::size_t) {
+                 const umbra::pipeline::CmcdOptions&, std::size_t) {
             return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
                 source_);
           };
@@ -637,7 +637,7 @@ TEST(CApiConsumerTest, PlayWhilePlayingDeliversCompletionWithoutEvent) {
             [source](std::string_view, umbra::player::TextTrackList*,
                      const umbra::player::internal::TextTrackRoutingOptions&,
                      const std::vector<std::string>&, bool,
-                     umbra::pipeline::CmcdOptions, std::size_t) {
+                     const umbra::pipeline::CmcdOptions&, std::size_t) {
               return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
                   source);
             };
@@ -773,6 +773,118 @@ TEST_F(CApiTextCueTest, CopiesOrderedCueMetadataAndTextWithoutOwningCues) {
   EXPECT_EQ(cue.id, UINT64_MAX);
 }
 
+penumbra::StreamConfig VideoStreamConfig() {
+  penumbra::StreamConfig stream;
+  stream.info.track_id = 7;
+  stream.info.codec = penumbra::CodecId::kH264;
+  stream.info.codec_string = "avc1.64001f";
+  stream.info.time_base = penumbra::Rational::Of(1, 1000);
+  penumbra::VideoInfo video;
+  video.coded_width = 640;
+  video.coded_height = 360;
+  video.display_width = 640;
+  video.display_height = 360;
+  stream.info.format = video;
+  return stream;
+}
+
+void DrainEntries(lux_handle player) {
+  lux_queue_entry entry{};
+  entry.struct_size = sizeof(entry);
+  uint8_t available = 0;
+  do {
+    ASSERT_EQ(lux_player_poll_entry(player, &entry, &available), LUX_STATUS_OK);
+  } while (available != 0);
+}
+
+TEST_F(CApiTextCueTest, DatesReportWallClockMappingInMilliseconds) {
+  int64_t milliseconds = 123;
+  uint8_t available = 7;
+  ASSERT_EQ(lux_player_get_start_date(handle_, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+  EXPECT_EQ(milliseconds, 0);
+  source_->description.streams = {VideoStreamConfig()};
+  source_->description.duration = penumbra::MediaTime::FromSeconds(10);
+  source_->timeline_start = absl::FromUnixMillis(1'704'067'200'375);
+  const std::string url = "https://example.test/live.m3u8";
+  ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+            LUX_STATUS_OK);
+  source_->CompleteOpen();
+  DrainEntries(handle_);
+  milliseconds = 123;
+  ASSERT_EQ(lux_player_get_start_date(handle_, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 1);
+  EXPECT_EQ(milliseconds, 1'704'067'200'375);
+  ASSERT_EQ(lux_player_date_at(handle_, 2.625, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 1);
+  EXPECT_EQ(milliseconds, 1'704'067'203'000);
+  ASSERT_EQ(lux_player_date_at(handle_, -1.0, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+  EXPECT_EQ(milliseconds, 0);
+  ASSERT_EQ(
+      lux_player_date_at(handle_, std::nan(""), &milliseconds, &available),
+      LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+  source_->timeline_start.reset();
+  ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+            LUX_STATUS_OK);
+  source_->CompleteOpen();
+  DrainEntries(handle_);
+  ASSERT_EQ(lux_player_get_start_date(handle_, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+}
+
+TEST_F(CApiTextCueTest, DatesRoundTowardsEarlierMilliseconds) {
+  source_->description.streams = {VideoStreamConfig()};
+  source_->description.duration = penumbra::MediaTime::FromSeconds(10);
+  source_->timeline_start = absl::FromUnixMicros(-1'500);
+  const std::string url = "https://example.test/live.m3u8";
+  ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+            LUX_STATUS_OK);
+  source_->CompleteOpen();
+  DrainEntries(handle_);
+  int64_t milliseconds = 0;
+  uint8_t available = 0;
+  ASSERT_EQ(lux_player_get_start_date(handle_, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 1);
+  EXPECT_EQ(milliseconds, -2);
+}
+
+TEST_F(CApiTextCueTest, DateEntryPointsRejectInvalidArgumentsAndThreads) {
+  int64_t milliseconds = 55;
+  uint8_t available = 9;
+  EXPECT_EQ(lux_player_get_start_date(0, &milliseconds, &available),
+            LUX_STATUS_INVALID_HANDLE);
+  EXPECT_EQ(lux_player_date_at(0, 0.0, &milliseconds, &available),
+            LUX_STATUS_INVALID_HANDLE);
+  EXPECT_EQ(lux_player_get_start_date(handle_, nullptr, &available),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_player_get_start_date(handle_, &milliseconds, nullptr),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_player_date_at(handle_, 0.0, nullptr, &available),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_player_date_at(handle_, 0.0, &milliseconds, nullptr),
+            LUX_STATUS_INVALID_ARGUMENT);
+  lux_status start_status = LUX_STATUS_OK;
+  lux_status date_status = LUX_STATUS_OK;
+  std::thread other([&] {
+    start_status =
+        lux_player_get_start_date(handle_, &milliseconds, &available);
+    date_status = lux_player_date_at(handle_, 0.0, &milliseconds, &available);
+  });
+  other.join();
+  EXPECT_EQ(start_status, LUX_STATUS_WRONG_THREAD);
+  EXPECT_EQ(date_status, LUX_STATUS_WRONG_THREAD);
+  EXPECT_EQ(milliseconds, 55);
+  EXPECT_EQ(available, 9);
+}
+
 TEST_F(CApiTextCueTest, RejectsInvalidOutputsHandlesAndWrongThreads) {
   umbra::player::TextCue value;
   value.id = 9;
@@ -863,7 +975,7 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
             [](std::string_view, umbra::player::TextTrackList*,
                const umbra::player::internal::TextTrackRoutingOptions&,
                const std::vector<std::string>&, bool,
-               umbra::pipeline::CmcdOptions,
+               const umbra::pipeline::CmcdOptions&,
                std::size_t) -> std::unique_ptr<umbra::pipeline::SampleSource> {
           return std::make_unique<FakeSource>();
         };
