@@ -57,6 +57,9 @@ preserved and validated. An explicit SegmentTemplate `initialization` attribute
 takes precedence over the element.
 SegmentList entries without a `media` attribute also use the resolved base URL,
 including its query, and retain their `mediaRange`.
+For a final open SegmentList timeline repeat without a finite period end, the
+number of listed segment URLs bounds the repeat. A finite period end still
+limits the timeline, and a list with more URLs than timeline entries is rejected.
 The `ffmpeg-static.mpd` parser fixture was generated from
 `test/umbra/demux/fixtures/progressive_faststart.mp4` with
 `ffmpeg -i progressive_faststart.mp4 -c copy -f dash -seg_duration 1 index.mpd`.

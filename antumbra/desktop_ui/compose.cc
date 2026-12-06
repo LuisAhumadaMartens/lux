@@ -253,11 +253,58 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
       umbra::text::LayoutCaptions(layout_input);
   const CaptionPaintContext context{
       .input = &input, .style = &style, .scale = scale, .max_size = max_size};
+  struct CaptionToPaint {
+    const umbra::player::TextCue* cue;
+    Rect box;
+  };
+  std::vector<CaptionToPaint> to_paint;
+  to_paint.reserve(positioned_cues.size());
   for (const umbra::text::PositionedCaption& positioned : positioned_cues) {
     const umbra::player::TextCue& cue = *active_cues[positioned.cue_index];
-    const Rect box{positioned.rect.x, positioned.rect.y, positioned.rect.width,
-                   positioned.rect.height};
-    PaintPositionedCaption(list, cue, box, context);
+    Rect box{positioned.rect.x, positioned.rect.y, positioned.rect.width,
+             positioned.rect.height};
+    if (active_cues.size() == 1 && input.viewport.height >= 0 &&
+        input.viewport.height < box_height) {
+      box.height = box_height;
+      box.y = (input.viewport.height *
+               (cue_layouts[positioned.cue_index].line_percent.value_or(
+                    static_cast<float>(std::centi::den) / 2.0F) /
+                static_cast<float>(std::centi::den))) -
+              box_height;
+    }
+    to_paint.push_back({.cue = &cue, .box = box});
+  }
+  const auto offset =
+      input.caption_preferences.position_offset_percent.value_or(0);
+  float delta = 0;
+  constexpr auto kMaxOffsetPercent = std::centi::den / 2;
+  if (offset < -kMaxOffsetPercent || offset > kMaxOffsetPercent) {
+    LUX_LOG_EVERY_MS(kText, kWarning, kCaptionDiagnosticIntervalMs)
+        << "Invalid caption position offset preference";
+  } else if (offset != 0 && !to_paint.empty() &&
+             std::isfinite(input.viewport.height) &&
+             input.viewport.height > 0) {
+    float min_y = to_paint.front().box.y;
+    float max_bottom = to_paint.front().box.Bottom();
+    for (const CaptionToPaint& item : to_paint) {
+      min_y = std::min(min_y, item.box.y);
+      max_bottom = std::max(max_bottom, item.box.Bottom());
+    }
+    const float requested = input.viewport.height * static_cast<float>(offset) /
+                            static_cast<float>(std::centi::den);
+    const float top_delta = -min_y;
+    const float bottom_delta = input.viewport.height - max_bottom;
+    if (top_delta <= bottom_delta) {
+      delta = std::clamp(requested, top_delta, bottom_delta);
+    } else {
+      delta = std::clamp(requested, std::min(0.0F, bottom_delta),
+                         std::max(0.0F, top_delta));
+    }
+  }
+  for (const CaptionToPaint& item : to_paint) {
+    Rect box = item.box;
+    box.y += delta;
+    PaintPositionedCaption(list, *item.cue, box, context);
   }
 }
 

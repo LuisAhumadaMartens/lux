@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -131,6 +132,81 @@ TEST(MediaFileSelectorTest, AppliesDeliveryAndMaximumBitrateSettings) {
   EXPECT_EQ(*selected.index, 0U);
   EXPECT_EQ(selected.error_code, 0U);
   ASSERT_EQ(capabilities.requests.size(), 1U);
+}
+
+TEST(MediaFileSelectorTest, RejectsValuesOutsideCapabilityRequestRange) {
+  const auto invalid_dimension =
+      static_cast<std::uint32_t>(std::numeric_limits<std::int32_t>::max()) + 1U;
+  const auto invalid_bitrate =
+      static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) + 1U;
+  VastCreative creative;
+  creative.media_files = {
+      File("https://example.test/width.mp4", "progressive", "video/mp4",
+           "avc1.42E01E", 300000, invalid_dimension, 360),
+      File("https://example.test/height.mp4", "progressive", "video/mp4",
+           "avc1.42E01E", 300000, 640, invalid_dimension),
+      File("https://example.test/bitrate.mp4", "progressive", "video/mp4",
+           "avc1.42E01E", invalid_bitrate, 640, 360),
+      File("https://example.test/valid.mp4", "progressive", "video/mp4",
+           "avc1.42E01E", 300000, 640, 360),
+  };
+  const FakeCapabilities capabilities;
+  const MediaFileSelection selected =
+      SelectMediaFile(creative,
+                      {.preferred_delivery = PreferredDelivery::kAny,
+                       .max_bitrate_bps = 0,
+                       .estimated_bandwidth_bps = 0,
+                       .viewport_width = 640,
+                       .viewport_height = 360},
+                      capabilities);
+  ASSERT_TRUE(selected.index.has_value());
+  EXPECT_EQ(*selected.index, 3U);
+  EXPECT_EQ(selected.error_code, 0U);
+  ASSERT_EQ(capabilities.requests.size(), 1U);
+}
+
+TEST(MediaFileSelectorTest, RejectsUnrepresentableVastMediaMetadata) {
+  constexpr auto kVast = R"(<VAST version="4.2"><Ad id="ad"><InLine>
+    <Creatives><Creative><Linear><MediaFiles>
+      <MediaFile delivery="progressive" type="video/mp4" width="4294967296">https://example.test/width.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" height="18446744073709551616">https://example.test/height.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" bitrate="18446744073709552">https://example.test/overflow.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" bitrate="-1">https://example.test/invalid.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" bitrate="">https://example.test/empty-bitrate.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" width="">https://example.test/empty-width.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" height="">https://example.test/empty-height.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" width="2147483648">https://example.test/signed.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" bitrate="9223372036854776">https://example.test/bitrate.mp4</MediaFile>
+      <MediaFile delivery="progressive" type="video/mp4" bitrate="500" width="640" height="360">https://example.test/valid.mp4</MediaFile>
+      <Mezzanine type="video/mp4" width="4294967296">https://example.test/mezzanine.mp4</Mezzanine>
+    </MediaFiles></Linear></Creative></Creatives></InLine></Ad></VAST>)";
+  auto document = ParseVast(kVast);
+  ASSERT_TRUE(document.ok()) << document.status();
+  ASSERT_EQ(document->ads.size(), 1U);
+  ASSERT_EQ(document->ads.front().creatives.size(), 1U);
+  VastCreative& creative = document->ads.front().creatives.front();
+  ASSERT_EQ(creative.media_files.size(), 3U);
+  const FakeCapabilities capabilities;
+  const MediaFileSelectionOptions options{
+      .preferred_delivery = PreferredDelivery::kAny,
+      .max_bitrate_bps = 0,
+      .estimated_bandwidth_bps = 0,
+      .viewport_width = 640,
+      .viewport_height = 360};
+  const MediaFileSelection selected =
+      SelectMediaFile(creative, options, capabilities);
+  ASSERT_TRUE(selected.index.has_value());
+  EXPECT_EQ(creative.media_files[*selected.index].url,
+            "https://example.test/valid.mp4");
+  ASSERT_EQ(capabilities.requests.size(), 1U);
+
+  creative.media_files.pop_back();
+  const FakeCapabilities no_capabilities;
+  const MediaFileSelection unsupported =
+      SelectMediaFile(creative, options, no_capabilities);
+  EXPECT_FALSE(unsupported.index.has_value());
+  EXPECT_EQ(unsupported.error_code, 403U);
+  EXPECT_TRUE(no_capabilities.requests.empty());
 }
 
 TEST(MediaFileSelectorTest, ParsesDeliveryPreferenceStrictly) {

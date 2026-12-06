@@ -39,6 +39,29 @@ class DesktopPlaybackTest(unittest.TestCase):
         ):
             self.assertEqual(desktop_playback.main(), 1)
 
+    def test_asset_id_selects_media_for_transport(self):
+        asset_id = "av-sync-flash-beep-h264-aac-mp4"
+        path = subprocess.CompletedProcess([], 0, stdout="/cache/av-sync.mp4\n")
+        with (
+            mock.patch.object(sys, "argv",
+                              ["desktop_playback", "assets", "player",
+                               "--transport", "file", "--asset-id", asset_id]),
+            mock.patch.object(desktop_playback.subprocess, "run",
+                              return_value=path) as run,
+            mock.patch.object(cli_http_integration_test, "conformance_play",
+                              return_value=0) as play,
+        ):
+            self.assertEqual(desktop_playback.main(), 0)
+        run.assert_called_once_with(
+            [sys.executable, "assets", "path", "--ids", asset_id],
+            stdout=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        play.assert_called_once_with(
+            "player", "/cache/av-sync.mp4", "conformance-file"
+        )
+
     def test_https_timeout_cleans_up_temporary_directory(self):
         context = mock.Mock()
         context.wrap_socket.side_effect = lambda sock, **kwargs: sock

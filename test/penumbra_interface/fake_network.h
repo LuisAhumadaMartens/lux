@@ -127,6 +127,7 @@ struct ElementaryStreamScript {
   bool samples_before_streams = false;
   bool error_before_streams = false;
   bool duplicate_error = false;
+  bool ignore_pause = false;
 };
 
 class FakeElementaryStreamProvider final : public ElementaryStreamProvider {

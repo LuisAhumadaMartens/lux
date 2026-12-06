@@ -20,6 +20,7 @@
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/shared_bytes.h"
+#include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra_conformance/conformance.h"
 #include "penumbra_conformance/port_harness.h"
@@ -37,9 +38,44 @@ class FakeHarness final : public PortHarness {
       : port_(std::move(control), faults),
         elementary_samples_before_streams_(
             faults.elementary_samples_before_streams),
-        elementary_duplicate_error_(faults.elementary_duplicate_error) {}
+        elementary_duplicate_error_(faults.elementary_duplicate_error),
+        elementary_ignore_pause_(faults.elementary_ignore_pause) {}
 
   Port& UnderTest() override { return port_; }
+
+  absl::StatusOr<conformance::DecoderVideoFixture> LoadDecoderVideoFixture()
+      override {
+    auto config = conformance::VideoStream();
+    auto& video = std::get<VideoInfo>(config.info.format);
+    video.coded_width = video.display_width = 2;
+    video.coded_height = video.display_height = 2;
+    return conformance::DecoderVideoFixture{
+        .config = std::move(config),
+        .samples = {conformance::MakeSample(conformance::kVideoTrack, 0),
+                    conformance::MakeSample(conformance::kVideoTrack, 1)},
+        .presentation_times = {MediaTime::Zero(),
+                               MediaTime::FromMicroseconds(33333)},
+        .width = 2,
+        .height = 2,
+        .frame_digests = {},
+        .digest_frame = {}};
+  }
+
+  absl::StatusOr<conformance::DecoderAudioFixture> LoadDecoderAudioFixture()
+      override {
+    return conformance::DecoderAudioFixture{
+        .config = conformance::AudioStream(),
+        .samples = {conformance::MakeSample(conformance::kAudioTrack, 0),
+                    conformance::MakeSample(conformance::kAudioTrack, 1)},
+        .presentation_times = {MediaTime::Zero(),
+                               MediaTime::FromMicroseconds(21333)},
+        .frame_counts = {1, 1},
+        .sample_rate = 48000,
+        .channel_count = 2,
+        .format = SampleFormat::kF32,
+        .buffer_digests = {},
+        .digest_buffer = {}};
+  }
 
   absl::Status RequestData(Player& player, uint32_t track_id,
                            size_t max_samples) override {
@@ -154,6 +190,7 @@ class FakeHarness final : public PortHarness {
     script.streams = fixture.streams;
     script.samples = fixture.samples;
     script.samples_before_streams = elementary_samples_before_streams_;
+    script.ignore_pause = elementary_ignore_pause_;
     port_.ElementaryStreams().SetScript(std::move(script));
     return fixture;
   }
@@ -179,29 +216,37 @@ class FakeHarness final : public PortHarness {
   FakePort port_;
   bool elementary_samples_before_streams_;
   bool elementary_duplicate_error_;
+  bool elementary_ignore_pause_;
 };
 
 PortCase MakeCase(std::string name, FakeFaults faults) {
-  return {
-      .name = std::move(name),
-      .factory =
-          [faults](std::shared_ptr<ControlTaskRunner> control) {
-            return std::make_unique<FakeHarness>(std::move(control), faults);
-          },
-      .capabilities = {Capability::kDataRequestHook,
-                       Capability::kErrorInjection, Capability::kClockAdvance,
-                       Capability::kFragmentInput, Capability::kPunchOutOutput,
-                       Capability::kTextureOutput, Capability::kComponents,
-                       Capability::kVsyncDrive, Capability::kAudioRenderDrive,
-                       Capability::kHttpFixture, Capability::kTransportStep,
-                       Capability::kByteStreamFixture,
-                       Capability::kByteStreamRangeFixture,
-                       Capability::kByteStreamStep,
-                       Capability::kByteStreamErrorFixture,
-                       Capability::kElementaryStreamFixture,
-                       Capability::kElementaryStreamStep,
-                       Capability::kElementaryStreamErrorFixture},
-      .capability_query_budget = absl::Milliseconds(1)};
+  return {.name = std::move(name),
+          .factory =
+              [faults](std::shared_ptr<ControlTaskRunner> control) {
+                return std::make_unique<FakeHarness>(std::move(control),
+                                                     faults);
+              },
+          .capabilities = {Capability::kDataRequestHook,
+                           Capability::kErrorInjection,
+                           Capability::kClockAdvance,
+                           Capability::kFragmentInput,
+                           Capability::kPunchOutOutput,
+                           Capability::kTextureOutput,
+                           Capability::kComponents,
+                           Capability::kDecoderVideoFixture,
+                           Capability::kDecoderAudioFixture,
+                           Capability::kVsyncDrive,
+                           Capability::kAudioRenderDrive,
+                           Capability::kHttpFixture,
+                           Capability::kTransportStep,
+                           Capability::kByteStreamFixture,
+                           Capability::kByteStreamRangeFixture,
+                           Capability::kByteStreamStep,
+                           Capability::kByteStreamErrorFixture,
+                           Capability::kElementaryStreamFixture,
+                           Capability::kElementaryStreamStep,
+                           Capability::kElementaryStreamErrorFixture},
+          .capability_query_budget = absl::Milliseconds(1)};
 }
 
 }
@@ -222,6 +267,8 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.regress_media_time = true}));
   cases.push_back(MakeCase("broken_decoder_flush_retains_grant",
                            {.retain_decoder_grant_on_flush = true}));
+  cases.push_back(MakeCase("broken_decoder_audio_timestamps",
+                           {.shift_decoder_audio_timestamps = true}));
   cases.push_back(MakeCase("broken_transport_callback_after_stop",
                            {.transport_callback_after_stop = true}));
   cases.push_back(MakeCase("broken_transport_arrival_regresses",
@@ -232,6 +279,8 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.elementary_samples_before_streams = true}));
   cases.push_back(MakeCase("broken_elementary_duplicate_error",
                            {.elementary_duplicate_error = true}));
+  cases.push_back(MakeCase("broken_elementary_ignores_pause",
+                           {.elementary_ignore_pause = true}));
   return cases;
 }
 

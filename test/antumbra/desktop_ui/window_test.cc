@@ -1,5 +1,7 @@
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_keycode.h>
+#include <SDL3/SDL_platform.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -7,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -35,6 +38,9 @@ namespace {
 class DesktopWindowLifetimeTest : public ::testing::Test {
  protected:
   void SetUp() override {
+    if (std::string_view(SDL_GetPlatform()) == "Linux") {
+      SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    }
     auto port = penumbra::desktop::CreatePort();
     ASSERT_TRUE(port.ok()) << port.status();
     umbra::player::PlayerOptions options;

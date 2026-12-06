@@ -118,6 +118,30 @@ TEST(TtmlParserTest, InheritsInlineStylesAndAllowsNestedOverrides) {
   EXPECT_TRUE(runs[3].underline);
 }
 
+TEST(TtmlParserTest, ResolvesObliqueWithInheritanceAndOverrides) {
+  const auto parsed = ParseTtml(
+      "<tt><head><styling>"
+      "<style xml:id='slanted' fontStyle='oblique'/>"
+      "</styling></head><body style='slanted'><div>"
+      "<p dur='1s'>one<span fontStyle='normal'>two"
+      "<span fontStyle='oblique'>three</span>four</span>five</p>"
+      "</div></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 5U);
+  EXPECT_EQ(runs[0].text, "one");
+  EXPECT_TRUE(runs[0].italic);
+  EXPECT_EQ(runs[1].text, "two");
+  EXPECT_FALSE(runs[1].italic);
+  EXPECT_EQ(runs[2].text, "three");
+  EXPECT_TRUE(runs[2].italic);
+  EXPECT_EQ(runs[3].text, "four");
+  EXPECT_FALSE(runs[3].italic);
+  EXPECT_EQ(runs[4].text, "five");
+  EXPECT_TRUE(runs[4].italic);
+}
+
 TEST(TtmlParserTest, ResolvesReferencedStylesInOrderWithInlineOverrides) {
   const auto parsed = ParseTtml(
       "<tt xmlns:tts='http://www.w3.org/ns/ttml#styling'><head><styling>"
@@ -187,6 +211,47 @@ TEST(TtmlParserTest, InheritsPropertiesAbsentFromReferencedStyles) {
   EXPECT_TRUE(runs[1].italic);
   EXPECT_TRUE(runs[1].underline);
   EXPECT_TRUE(runs[2].bold);
+}
+
+TEST(TtmlParserTest, ResolvesAndInheritsParagraphDirection) {
+  const auto parsed = ParseTtml(
+      "<tt xmlns:tts='http://www.w3.org/ns/ttml#styling'><head><styling>"
+      "<style xml:id='rtl' tts:direction='rtl'/>"
+      "<style xml:id='ltr' tts:direction='ltr'/>"
+      "<style xml:id='chain' style='ltr rtl'/>"
+      "<style xml:id='unset' fontWeight='bold'/>"
+      "</styling></head><body style='chain'><div>"
+      "<p dur='1s'>inherited</p>"
+      "<p dur='1s' style='unset'>still inherited</p>"
+      "<p dur='1s' style='rtl ltr'>reference override</p>"
+      "<p dur='1s' style='ltr' tts:direction='rtl'>inline override</p>"
+      "<p dur='1s' tts:direction='ltr'>inline reset</p>"
+      "<p dur='1s' tts:direction='invalid'>fallback</p>"
+      "</div></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 6U);
+  EXPECT_TRUE(parsed->text_cues[0].right_to_left);
+  EXPECT_TRUE(parsed->text_cues[1].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[2].right_to_left);
+  EXPECT_TRUE(parsed->text_cues[3].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[4].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[5].right_to_left);
+}
+
+TEST(TtmlParserTest, ParagraphDirectionDefaultsAndDoesNotLeakAcrossSiblings) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'>default</p>"
+      "<div direction='rtl'><p dur='1s'>rtl</p>"
+      "<p dur='1s' direction='ltr'>ltr</p>"
+      "<p dur='1s'>rtl again</p></div>"
+      "<p dur='1s'>default again</p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 5U);
+  EXPECT_FALSE(parsed->text_cues[0].right_to_left);
+  EXPECT_TRUE(parsed->text_cues[1].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[2].right_to_left);
+  EXPECT_TRUE(parsed->text_cues[3].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[4].right_to_left);
 }
 
 TEST(TtmlParserTest, RejectsInvalidStyleReferenceGraphs) {
@@ -506,6 +571,96 @@ TEST(TtmlParserTest, InheritsLanguageAndRegionFromAncestors) {
   EXPECT_EQ(parsed->text_cues[1].region, "local");
   EXPECT_EQ(parsed->text_cues[1].runs[0].language, "de");
   EXPECT_EQ(parsed->text_cues[2].region, "body");
+}
+
+TEST(TtmlParserTest, ResolvesRegionLayoutAndContentOverrides) {
+  const auto parsed = ParseTtml(
+      "<tt xmlns:tts='http://www.w3.org/ns/ttml#styling'><head><styling>"
+      "<style xml:id='chain' style='base later'/>"
+      "<style xml:id='later' tts:origin='30% 40%'/>"
+      "<style xml:id='base' tts:origin='10% 20%' "
+      "tts:writingMode='tbrl'/>"
+      "<style xml:id='horizontal' tts:writingMode='lrtb'/>"
+      "<style xml:id='place' tts:origin='60% 70%'/>"
+      "</styling><layout>"
+      "<region xml:id='a' style='chain' tts:origin=' 15%&#xA;25% '/>"
+      "<region xml:id='b' style='base'/>"
+      "<region xml:id='c' style='chain'/>"
+      "</layout></head><body region='a'><div>"
+      "<p dur='1s'>region</p>"
+      "<p dur='1s' style='horizontal place'>content</p>"
+      "<p dur='1s' region='b' writingMode='tblr'>other</p>"
+      "<p dur='1s' region='missing'>unknown</p>"
+      "<p dur='1s' region='c'>chained</p>"
+      "<p dur='1s' style='place' origin='5% 6%' "
+      "writingMode='lrtb'>inline</p>"
+      "</div><div style='horizontal'><p dur='1s'>inherited</p></div>"
+      "</body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 7U);
+  const auto& vertical = parsed->text_cues[0];
+  EXPECT_EQ(vertical.region, "a");
+  EXPECT_TRUE(vertical.vertical);
+  EXPECT_DOUBLE_EQ(vertical.position, 25);
+  EXPECT_DOUBLE_EQ(vertical.line, 15);
+  EXPECT_FALSE(vertical.snap_to_lines);
+  EXPECT_EQ(vertical.position_alignment, "line-left");
+  EXPECT_EQ(vertical.line_alignment, "start");
+  EXPECT_FALSE(parsed->text_cues[1].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[1].position, 60);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[1].line, 70);
+  EXPECT_TRUE(parsed->text_cues[2].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[2].position, 20);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[2].line, 10);
+  EXPECT_EQ(parsed->text_cues[3].region, "missing");
+  EXPECT_DOUBLE_EQ(parsed->text_cues[3].position, 50);
+  EXPECT_TRUE(parsed->text_cues[3].snap_to_lines);
+  EXPECT_TRUE(parsed->text_cues[4].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[4].position, 40);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[4].line, 30);
+  EXPECT_FALSE(parsed->text_cues[5].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[5].position, 5);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[5].line, 6);
+  EXPECT_FALSE(parsed->text_cues[6].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[6].position, 15);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[6].line, 25);
+}
+
+TEST(TtmlParserTest, ValidatesSupportedRegionOriginsAndWritingModes) {
+  for (const std::string_view origin :
+       {"", "10px 20px", "10% 20px", "10% 20% 30%", "nan% 20%", "1e2% 20%",
+        "10%20%", "10.% 20%"}) {
+    const auto parsed = ParseTtml(
+        "<tt><head><layout><region xml:id='r' origin='" + std::string(origin) +
+        "' writingMode='tbrl-invalid'/></layout></head>"
+        "<body region='r'><p dur='1s'>x</p></body></tt>");
+    ASSERT_TRUE(parsed.ok()) << origin << ": " << parsed.status();
+    ASSERT_EQ(parsed->text_cues.size(), 1U);
+    EXPECT_DOUBLE_EQ(parsed->text_cues[0].position, 50) << origin;
+    EXPECT_TRUE(parsed->text_cues[0].snap_to_lines) << origin;
+    EXPECT_FALSE(parsed->text_cues[0].vertical);
+  }
+  const auto parsed = ParseTtml(
+      "<tt><head><layout><region xml:id='r' origin='-.5% +120.5%' "
+      "writingMode='tb-lr'/></layout></head><body region='r'>"
+      "<p dur='1s'>x</p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  EXPECT_TRUE(parsed->text_cues[0].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[0].position, 100);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[0].line, 0);
+}
+
+TEST(TtmlParserTest, RejectsInvalidRegionStyleReferencesAndDuplicateIds) {
+  for (const std::string_view input :
+       {"<tt><head><layout><region xml:id='r' style='missing'/></layout>"
+        "</head><body><p dur='1s'>x</p></body></tt>",
+        "<tt><head><layout><region xml:id='r'/><region xml:id='r'/>"
+        "</layout></head><body><p dur='1s'>x</p></body></tt>"}) {
+    const auto parsed = ParseTtml(input);
+    ASSERT_FALSE(parsed.ok());
+    EXPECT_EQ(parsed.status().code(), absl::StatusCode::kDataLoss);
+  }
 }
 
 TEST(TtmlParserTest, AppliesFrameRateMultiplierToClockTime) {

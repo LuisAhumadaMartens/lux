@@ -57,6 +57,18 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
         FIXTURES_REQUIRED "conformance.asset.frame-numbered-h264-mp4"
         TIMEOUT 300)
   endforeach()
+  foreach(_transport IN ITEMS file http https)
+    lux_add_test(NAME "conformance.desktop_playback.av-sync-flash-beep-h264-aac-mp4.${_transport}"
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/desktop_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>"
+        --asset-id av-sync-flash-beep-h264-aac-mp4
+        --transport "${_transport}"
+      LABELS conformance
+      PROPERTIES
+        FIXTURES_REQUIRED "conformance.asset.av-sync-flash-beep-h264-aac-mp4"
+        TIMEOUT 300)
+  endforeach()
   if(LUX_BUILD_UI)
     add_test(NAME conformance.desktop_playback.frame-numbered-h264-mp4.windowed
       COMMAND "${Python3_EXECUTABLE}"

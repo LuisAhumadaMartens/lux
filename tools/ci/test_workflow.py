@@ -268,6 +268,24 @@ class WorkflowTest(unittest.TestCase):
             if step.get("name") == "Check out")
         self.assertRegex(checkout["uses"], r"\Aactions/checkout@[0-9a-f]{40}\Z")
 
+    def test_linux_gpu_suites_have_a_display_without_skipping_tests(self):
+        for job_name, suite_names in (
+                ("build", ("Test debug", "Test release",
+                           "Run quarantined tests without gating")),
+                ("sanitizers", ("Test full sanitizer suite",))):
+            with self.subTest(job=job_name):
+                job = self.workflow["jobs"][job_name]
+                self.assertIn("LUX_REQUIRE_GPU", job["env"])
+                steps = {step["name"]: step for step in job["steps"]}
+                packages = steps["Install Linux packages"]["run"]
+                self.assertIn("xvfb", packages)
+                self.assertIn("xauth", packages)
+                for name in suite_names:
+                    command = steps[name]["run"]
+                    self.assertIn('if [ "$RUNNER_OS" = "Linux" ]', command)
+                    self.assertIn("xvfb-run -a ctest ", command)
+                    self.assertIn("else\n  ctest ", command)
+
     def test_design_token_jobs_are_classified_pinned_and_required(self):
         jobs = self.workflow["jobs"]
         self.assertEqual(jobs["changes"]["outputs"]["tokens"],
@@ -349,6 +367,20 @@ class WorkflowTest(unittest.TestCase):
                             for command in commands))
         self.assertTrue(any("sanitizer_canary" in command
                             for command in commands))
+
+    def test_linux_window_tests_have_a_display(self):
+        for job_name, test_names in (
+                ("build", ("Test debug", "Test release")),
+                ("sanitizers", ("Test full sanitizer suite",))):
+            steps = self.workflow["jobs"][job_name]["steps"]
+            install = next(step["run"] for step in steps
+                           if step.get("name") == "Install Linux packages")
+            self.assertIn("xvfb xauth", install)
+            for name in test_names:
+                command = next(step["run"] for step in steps
+                               if step.get("name") == name)
+                self.assertIn('if [ "$RUNNER_OS" = "Linux" ]', command)
+                self.assertIn("xvfb-run -a ctest", command)
 
     def test_cpp_reference_is_classified_pinned_and_required_by_ci_ok(self):
         jobs = self.workflow["jobs"]

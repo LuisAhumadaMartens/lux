@@ -345,7 +345,20 @@ absl::StatusOr<std::string> Expand(
     }
     const std::size_t close = input.find('}', cursor + 1);
     if (close == std::string_view::npos) {
-      return InvalidManifest("unterminated variable reference");
+      if (input.find("{$", cursor) != std::string_view::npos) {
+        return InvalidManifest("unterminated variable reference");
+      }
+      result.append(input.substr(cursor));
+      break;
+    }
+    if (input[cursor + 1] != '$') {
+      const auto inner =
+          input.substr(cursor + 1, close - cursor - 1).find("{$");
+      if (inner != std::string_view::npos) {
+        result.append(input.substr(cursor, inner + 1));
+        cursor += inner + 1;
+        continue;
+      }
     }
     auto name = input.substr(cursor + 1, close - cursor - 1);
     if (name.starts_with('$')) {
@@ -377,6 +390,7 @@ struct PlaylistVariant {
   AttributeMap attributes;
   std::string uri;
   bool ignored = false;
+  std::size_t line = 0;
 };
 
 struct PlaylistRendition {
@@ -390,6 +404,7 @@ class HlsParser {
         options_(options),
         variables_(options.imported_variables) {
     result_.protocol = Protocol::kHls;
+    result_.hls_strict_date_ranges = options.strict;
     hls_.strict_date_ranges = options.strict;
   }
 
@@ -622,6 +637,7 @@ class HlsParser {
     }
     PlaylistVariant variant;
     variant.attributes = *parsed;
+    variant.line = line_number_;
     for (const auto& [name, value] : variant.attributes) {
       static_cast<void>(value);
       if (name.starts_with("REQ-")) {
@@ -693,7 +709,8 @@ class HlsParser {
     iframe_variants_.push_back(
         PlaylistVariant{.attributes = *parsed,
                         .uri = Resolve(options_.base_uri, *expanded),
-                        .ignored = HasRequiredUnknown(*parsed)});
+                        .ignored = HasRequiredUnknown(*parsed),
+                        .line = line_number_});
     return absl::OkStatus();
   }
 
@@ -1091,10 +1108,10 @@ class HlsParser {
   absl::Status UpdateDateRangeAd(const HlsDateRange& range, bool repeated) {
     const std::string& id = range.id;
     const auto klass = Get(range.attributes, "CLASS");
+    if (options_.strict && !HlsDateRangeEndOnNextValid(range)) {
+      return Failure(line_number_, "EXT-X-DATERANGE", "invalid END-ON-NEXT");
+    }
     if (!klass) {
-      if (options_.strict) {
-        return Failure(line_number_, "EXT-X-DATERANGE", "missing CLASS");
-      }
       return absl::OkStatus();
     }
     if (!klass->starts_with("com.apple.hls.interstitial")) {
@@ -1859,18 +1876,19 @@ class HlsParser {
     const auto bandwidth_text = Get(variant.attributes, "BANDWIDTH");
     if (!bandwidth_text || !Integer(*bandwidth_text, &bandwidth) ||
         bandwidth <= 0) {
-      return Failure(line_number_, "EXT-X-STREAM-INF", "invalid BANDWIDTH");
+      return Failure(variant.line, "EXT-X-STREAM-INF", "invalid BANDWIDTH");
     }
     const std::string codecs_text =
         Get(variant.attributes, "CODECS").value_or("");
     auto codecs = codec::ParseCodecList(codecs_text);
     if (!codecs.ok()) {
-      return Failure(line_number_, "EXT-X-STREAM-INF", "invalid CODECS");
+      return Failure(variant.line, "EXT-X-STREAM-INF", "invalid CODECS");
     }
     HlsVariantKey key;
     key.bandwidth = bandwidth;
     key.codecs = codecs_text;
-    absl::Status resolution_status = SetResolution(variant.attributes, key);
+    absl::Status resolution_status =
+        SetResolution(variant.attributes, key, variant.line);
     if (!resolution_status.ok()) {
       return resolution_status;
     }
@@ -1881,12 +1899,12 @@ class HlsParser {
       const auto parsed_rate = Decimal(*frame_rate, false);
       if (!parsed_rate || *parsed_rate <= 0 ||
           !ScaledDecimal(*parsed_rate, 1000)) {
-        return Failure(line_number_, "EXT-X-STREAM-INF", "invalid FRAME-RATE");
+        return Failure(variant.line, "EXT-X-STREAM-INF", "invalid FRAME-RATE");
       }
     }
     if (!key.video_range.empty() && key.video_range != "SDR" &&
         key.video_range != "PQ" && key.video_range != "HLG") {
-      return Failure(line_number_, "EXT-X-STREAM-INF", "invalid VIDEO-RANGE");
+      return Failure(variant.line, "EXT-X-STREAM-INF", "invalid VIDEO-RANGE");
     }
     const std::string ordinal_key =
         absl::StrCat(bandwidth, "/", key.width, "/", key.height, "/",
@@ -1900,18 +1918,19 @@ class HlsParser {
       std::int64_t parsed_average = 0;
       if (!Integer(*average_bandwidth, &parsed_average) ||
           parsed_average <= 0) {
-        return Failure(line_number_, "EXT-X-STREAM-INF",
+        return Failure(variant.line, "EXT-X-STREAM-INF",
                        "invalid AVERAGE-BANDWIDTH");
       }
       track.average_bandwidth_bps = parsed_average;
     }
     track.codecs = std::move(*codecs);
     track.format = MakeVideoFormat(variant.attributes, key);
-    auto extension = MakeVariantExtension(variant.attributes);
+    auto extension = MakeVariantExtension(variant.attributes, variant.line);
     if (!extension.ok()) {
       return extension.status();
     }
-    if (absl::Status status = ApplySupplementalCodecs(track, *extension);
+    if (absl::Status status =
+            ApplySupplementalCodecs(track, *extension, variant.line);
         !status.ok()) {
       return status;
     }
@@ -1924,16 +1943,15 @@ class HlsParser {
     return track;
   }
 
-  absl::Status ApplySupplementalCodecs(
-      Track& track, const HlsTrackExtension& extension) const {
+  static absl::Status ApplySupplementalCodecs(
+      Track& track, const HlsTrackExtension& extension, std::size_t line) {
     if (!extension.supplemental_codecs.has_value()) {
       return absl::OkStatus();
     }
     const auto supplemental =
         codec::ParseSupplementalCodecList(*extension.supplemental_codecs);
     if (!supplemental.ok()) {
-      return Failure(line_number_, "EXT-X-STREAM-INF",
-                     "invalid SUPPLEMENTAL-CODECS");
+      return Failure(line, "EXT-X-STREAM-INF", "invalid SUPPLEMENTAL-CODECS");
     }
     auto& format = std::get<VideoTrackFormat>(track.format);
     for (const auto& description : *supplemental) {
@@ -1947,7 +1965,7 @@ class HlsParser {
             return !std::holds_alternative<codec::DolbyVisionCodec>(base) &&
                    codec::CodecIdOf(base) == base_id;
           })) {
-        return Failure(line_number_, "EXT-X-STREAM-INF",
+        return Failure(line, "EXT-X-STREAM-INF",
                        "missing supplemental Dolby Vision base codec");
       }
       if (!format.dolby_vision.has_value()) {
@@ -1960,8 +1978,8 @@ class HlsParser {
     return absl::OkStatus();
   }
 
-  absl::Status SetResolution(const AttributeMap& attributes,
-                             HlsVariantKey& key) const {
+  static absl::Status SetResolution(const AttributeMap& attributes,
+                                    HlsVariantKey& key, std::size_t line) {
     const auto value = Get(attributes, "RESOLUTION");
     if (!value) {
       return absl::OkStatus();
@@ -1971,7 +1989,7 @@ class HlsParser {
         !Integer(std::string_view(*value).substr(0, separator), &key.width) ||
         !Integer(std::string_view(*value).substr(separator + 1), &key.height) ||
         key.width <= 0 || key.height <= 0) {
-      return Failure(line_number_, "EXT-X-STREAM-INF", "invalid RESOLUTION");
+      return Failure(line, "EXT-X-STREAM-INF", "invalid RESOLUTION");
     }
     return absl::OkStatus();
   }
@@ -2005,7 +2023,7 @@ class HlsParser {
   }
 
   [[nodiscard]] static absl::StatusOr<HlsTrackExtension> MakeVariantExtension(
-      const AttributeMap& attributes) {
+      const AttributeMap& attributes, std::size_t line) {
     HlsTrackExtension extension;
     extension.video_group = Get(attributes, "VIDEO");
     extension.audio_group = Get(attributes, "AUDIO");
@@ -2018,7 +2036,7 @@ class HlsParser {
     if (score) {
       extension.score = Decimal(*score, false);
       if (!extension.score) {
-        return InvalidManifest("EXT-X-STREAM-INF has an invalid SCORE");
+        return Failure(line, "EXT-X-STREAM-INF", "invalid SCORE");
       }
     }
     const auto hdcp = Get(attributes, "HDCP-LEVEL");
@@ -2029,7 +2047,7 @@ class HlsParser {
     } else if (hdcp == "TYPE-1") {
       extension.hdcp_level = HdcpLevel::kType1;
     } else if (hdcp) {
-      return InvalidManifest("EXT-X-STREAM-INF has an invalid HDCP-LEVEL");
+      return Failure(line, "EXT-X-STREAM-INF", "invalid HDCP-LEVEL");
     }
     return extension;
   }

@@ -128,6 +128,22 @@ TEST_F(StoreTest, ResetLayerClearsEveryKeyInThatLayerOnly) {
   EXPECT_EQ(store_.Get(kObservabilityLogLevel), ObservabilityLogLevel::kInfo);
 }
 
+TEST_F(StoreTest, ResetByNameClearsOnlyTheNamedLayerAndRejectsUnknownKeys) {
+  ASSERT_TRUE(store_.Set(Layer::kIntegrator, kTextFontSizePercent, 150).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 100).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextTextColour, "#112233").ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kTextFontSizePercent, 200).ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Reset(Layer::kUser, "missing")));
+  EXPECT_TRUE(store_.IsExplicitlySet(kTextFontSizePercent));
+  ASSERT_TRUE(store_.Reset(Layer::kUser, "text.font_size_percent").ok());
+  EXPECT_FALSE(store_.IsExplicitlySet(kTextFontSizePercent));
+  EXPECT_TRUE(store_.IsExplicitlySet(kTextTextColour));
+  EXPECT_EQ(store_.Get(kTextFontSizePercent), 200);
+  store_.Reset(Layer::kSource, kTextFontSizePercent);
+  EXPECT_EQ(store_.Get(kTextFontSizePercent), 150);
+  EXPECT_TRUE(store_.Reset(Layer::kUser, "text.font_size_percent").ok());
+}
+
 TEST_F(StoreTest, InvalidSetReturnsInvalidArgumentAndLeavesTheStoreUnchanged) {
   ASSERT_TRUE(store_.Set(Layer::kUser, kNetworkRetryMaxAttempts, 5).ok());
   for (const std::int64_t invalid :
@@ -462,7 +478,7 @@ TEST_F(ObserverTest, ExplicitObserversReceiveSameValueSetResetAndLockChanges) {
   store_.SetUserLocked(kTextFontSizePercent, true);
   store_.SetUserLocked(kTextFontSizePercent, true);
   store_.SetUserLocked(kTextFontSizePercent, false);
-  store_.Reset(Layer::kUser, kTextFontSizePercent);
+  ASSERT_TRUE(store_.Reset(Layer::kUser, "text.font_size_percent").ok());
   EXPECT_TRUE(seen.empty());
   environment_.RunUntilIdle();
   EXPECT_EQ(seen, (std::vector<std::pair<std::int64_t, bool>>{

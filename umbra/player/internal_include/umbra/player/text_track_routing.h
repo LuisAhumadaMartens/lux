@@ -2,6 +2,7 @@
 #define UMBRA_PLAYER_INTERNAL_TEXT_TRACK_ROUTING_H_
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,11 +13,35 @@
 #include "umbra/manifest/presentation.h"
 #include "umbra/player/text_track.h"
 
+namespace umbra::text {
+struct CaptionSnapshot;
+}
+
 namespace umbra::player::internal {
 
 class TextTrackCueIdAllocator {
  public:
-  [[nodiscard]] static bool Add(TextTrack& track, TextCue cue);
+  [[nodiscard]] static bool Add(TextTrack& track, TextCue cue,
+                                uint64_t* assigned_id = nullptr);
+  static void End(TextTrack& track, uint64_t id, double time);
+  static void BeginBatch(TextTrack& track);
+  static void EndBatch(TextTrack& track);
+  [[nodiscard]] static bool MatchesCaption(const TextTrack& track, uint64_t id,
+                                           const TextCue& cue);
+};
+
+class CaptionCueTimeline {
+ public:
+  void Apply(TextTrack& track, const text::CaptionSnapshot& snapshot);
+  void Reset(TextTrack& track);
+
+ private:
+  void Prune(TextTrack& track);
+
+  std::map<uint8_t, std::map<double, std::optional<uint64_t>>> edits_;
+  std::map<uint8_t, double> history_floor_;
+  std::vector<uint64_t> owned_;
+  unsigned int changes_ = 0;
 };
 
 enum class TextFormat { kWebVtt, kSubRip, kAss, kTtml };

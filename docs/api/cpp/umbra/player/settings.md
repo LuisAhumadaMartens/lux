@@ -17,5 +17,9 @@ Sets a typed user preference after validation. It takes precedence over integrat
 itself overridden by per-source values. For caption fields, an explicit user value overrides platform and author
 styling, even when it equals the compiled default. The application is responsible for persisting preferences.
 
+\fn std::optional<base::ErrorDetail> umbra::player::Settings::ResetUser(std::string_view key)
+Removes one user preference, restoring lower-priority values and clearing the explicit caption override. A per-source
+value remains effective. An unknown key returns an error. Resetting an unset preference succeeds.
+
 \fn std::optional<SettingValue> umbra::player::Settings::Get(std::string_view key) const
 Returns the effective typed value for a registered key, or an empty optional for an unknown key.

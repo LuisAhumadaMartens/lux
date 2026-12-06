@@ -1,7 +1,8 @@
 # vcpkg overlay ports
 
 `vcpkg.json` lists this directory under `overlay-ports`. Each port here is a copy of the port at the pinned
-`builtin-baseline` with the smallest change that Lux needs, so a baseline bump must re-copy it.
+`builtin-baseline` or a separately pinned upstream revision with the smallest change that Lux needs. Re-evaluate the
+overlays when updating the baseline.
 
 ## `sdl3`
 
@@ -20,9 +21,27 @@ three ports (DXC 2026-05-27, SDL 3.4.18 and SPIRV-Cross 1.4.363.0) are newer tha
 
 ## `openssl`
 
-Copy of vcpkg's `openssl` 3.5.4 (port version 0, vcpkg git tree `737382595bac2a92c7f8f54f120b53d2637af521`), unchanged.
+Copy of the vcpkg OpenSSL 3.5 recipe with its source pin updated to 3.5.10 for security fixes.
+DTLS negotiation and version-specific methods are disabled as a mitigation for CVE-2026-95690.
 The pinned baseline carries OpenSSL 3.6.5, whose support ended on 2026-11-01, and [ADR-0026](../../docs/adr/0026-network-stack-and-http-transport.md)
 requires the desktop transport to ship on a supported series. 3.5 is a long-term support series until 2030-04-08.
 This overlay is used instead of a `vcpkg.json` `overrides` entry because an override resolves the older version from
 the vcpkg repository's history, which the shallow checkout that CI uses does not have. Remove the overlay when a
 baseline bump brings a supported series, and move to the next long-term support series before 2030-04-08.
+
+## `ffmpeg` and `ffmpeg-bin2c`
+
+The FFmpeg overlay narrows the build to the components and licence conditions reviewed in
+[ADR-0014](../../docs/adr/0014-dependency-and-licensing-policy.md). Its source pin and the host-only `ffmpeg-bin2c`
+overlay both use FFmpeg 9.1; the host tool follows the baseline vcpkg recipe. Keep their source pins aligned.
+
+## `freetype` and `zlib`
+
+These are source-pinned upstream vcpkg recipes from commit `0e54c56a29db185d784a3afeb864b8ca822c1866`, for
+FreeType 2.15.0 and zlib 1.4 security fixes. They preserve the existing builtin baseline, which CI also pins.
+
+## `harfbuzz`
+
+Based on the vcpkg 15.1.0 recipe at commit `0e54c56a29db185d784a3afeb864b8ca822c1866`, updated to HarfBuzz
+15.2.0 for security fixes.
+The clang-cl patch from the 15.1.0 recipe is already present upstream in 15.2.0.

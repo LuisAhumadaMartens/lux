@@ -17,7 +17,11 @@ add_test(NAME layering_include_test
 add_test(NAME layering_target_graph_test
   COMMAND "${Python3_EXECUTABLE}" "${_layering_check}"
     links --graph "${PROJECT_BINARY_DIR}/layering/link-graph-$<CONFIG>.tsv")
+add_test(NAME layering_checker_unit_test
+  COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tools/layering/test_check_layering.py")
 set_tests_properties(layering_include_test layering_target_graph_test
+  layering_checker_unit_test
   PROPERTIES LABELS layering)
 
 function(_lux_layering_fixture check fixture expect regex)

@@ -38,6 +38,10 @@ macros they have values for without damaging a URL.
 
 ## Linear media selection
 
+Media files with malformed or unrepresentable numeric dimensions or bitrates
+are excluded rather than passed to capability checks with truncated values.
+Missing metadata retains its existing unknown-value behaviour.
+
 The built-in selector skips mezzanine files, VPAID files, files with an unsupported delivery type, and MIME types that are not video or a supported streaming playlist. It queries the Penumbra capability provider for each remaining file and keeps only files marked supported and smooth. The ad media bitrate cap and estimated bandwidth are hard limits. Among eligible files, selection prefers the configured delivery, then the dimensions nearest the player viewport, then the highest bitrate. If no file remains, selection returns VAST error 403.
 
 The VAST `bitrate` attribute is expressed in kilobits per second. Parsed media files store it in bits per second so selection can compare it with the capability query and bandwidth estimate. `ads.media.max_bitrate_kbps` converts to bits per second when the setting snapshot is read.

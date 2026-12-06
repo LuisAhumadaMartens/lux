@@ -16,9 +16,10 @@ cmake --workflow --preset apple-xcframework
 ```
 
 The result is `build/apple/Lux.xcframework`. Each framework slice contains the static Lux archive, the
-public C ABI header, a Clang module map and `PrivacyInfo.xcprivacy`. The archive includes the portable engine and
-its static core dependencies. The Apple playback port, Swift API, SwiftUI UI product and IMA provider are separate
-work items; this package exposes the experimental C ABI defined by [ADR-0038](../adr/0038-sdk-bindings-through-a-public-c-abi.md).
+public C ABI header, a Clang module map and `PrivacyInfo.xcprivacy`. The archive includes the C ABI target and
+its static link dependencies as resolved by CMake, not unrelated archives from previous builds. The Apple
+playback port, Swift API, SwiftUI UI product and IMA provider are separate work items; this package exposes the
+experimental C ABI defined by [ADR-0038](../adr/0038-sdk-bindings-through-a-public-c-abi.md).
 
 The slice configure presets are also available individually for local work: `apple-ios-arm64`,
 `apple-ios-simulator-arm64`, `apple-tvos-arm64` and `apple-tvos-simulator-arm64`. Set

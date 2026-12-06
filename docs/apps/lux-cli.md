@@ -31,13 +31,15 @@ they do not verify frame presentation.
 
 The HTTPS integration test generates a short-lived localhost-only certificate with the `openssl` command, checks that
 the default trust and an IP-address hostname both reject it, then plays all four fixtures with the explicit bundle.
-The current source-read failure path reports TLS rejection as `LUX-1009` and exit 14.
+The HTTP and HTTPS tests also require a media GET request for each fixture. The current source-read failure path
+reports TLS rejection as `LUX-1009` and exit 14.
 
 The settings index is embedded in the executable at build time, so listing and validating settings do not depend on the build directory remaining in place.
 
 The window uses the Antumbra desktop controls. `Space`, `k` and `MediaPlayPause` toggle playback; `j` and `l` seek back and forward; the arrow keys seek or adjust volume; `m` mutes; `f` toggles fullscreen; `Tab` and `Shift+Tab` move focus; `Enter` activates a focused control; and `Escape` backs out of a menu or hides the controls.
 
 `--log-level` sets this player's runtime log threshold. `--trace` takes a comma-separated list of categories, such as `player,buffer`, and writes matching trace records to stderr as they occur.
+When supplied, these flags override `--set` assignments for their corresponding observability settings, regardless of argument order. Without a flag, the corresponding `--set` value or schema default applies.
 
 Playback errors are written to stderr. Usage errors return 2; playback errors return 11 through 14, matching the four `MediaError` codes. Normal end of stream returns 0.
 

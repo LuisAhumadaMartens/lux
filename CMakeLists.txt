@@ -175,6 +175,13 @@ add_subdirectory(umbra/observability)
 add_subdirectory(umbra/abr)
 add_subdirectory(umbra/player)
 add_subdirectory(umbra/c_api)
+if(LUX_APPLE_ARCHIVE_PROBE)
+  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/lux_apple_archive_probe.c"
+    CONTENT "int main(void) { return 0; }\n")
+  add_executable(lux_apple_archive_probe EXCLUDE_FROM_ALL
+    "${CMAKE_BINARY_DIR}/lux_apple_archive_probe.c")
+  target_link_libraries(lux_apple_archive_probe PRIVATE umbra::c_api)
+endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   add_subdirectory(penumbra/web)
   add_subdirectory(web)

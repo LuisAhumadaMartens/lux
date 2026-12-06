@@ -174,6 +174,37 @@ TEST(HlsParserTest, RejectsMalformedValuesForEveryAttributeKind) {
   }
 }
 
+TEST(HlsParserTest, ReportsSourceLineForDeferredVariantErrors) {
+  constexpr std::array<std::string_view, 10> variants = {
+      "BANDWIDTH=0",
+      "BANDWIDTH=1,CODECS=\"avc1.invalid\"",
+      "BANDWIDTH=1,RESOLUTION=0x720",
+      "BANDWIDTH=1,FRAME-RATE=0",
+      "BANDWIDTH=1,VIDEO-RANGE=INVALID",
+      "BANDWIDTH=1,AVERAGE-BANDWIDTH=0",
+      "BANDWIDTH=1,SCORE=invalid",
+      "BANDWIDTH=1,HDCP-LEVEL=invalid",
+      "BANDWIDTH=1,SUPPLEMENTAL-CODECS=\"invalid\"",
+      "BANDWIDTH=1,SUPPLEMENTAL-CODECS=\"dvh1.08.04/db1p\"",
+  };
+  for (const std::string_view attributes : variants) {
+    const std::string playlist =
+        "#EXTM3U\n#EXT-X-STREAM-INF:" + std::string(attributes) +
+        "\nfirst.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nsecond.m3u8\n";
+    const auto parsed = ParseHlsPlaylist(playlist);
+    ASSERT_FALSE(parsed.ok()) << attributes;
+    EXPECT_NE(parsed.status().message().find("line 2 EXT-X-STREAM-INF"),
+              std::string::npos)
+        << attributes << ": " << parsed.status();
+  }
+  const auto second = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nfirst.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=0\nsecond.m3u8\n");
+  ASSERT_FALSE(second.ok());
+  EXPECT_NE(second.status().message().find("line 4 EXT-X-STREAM-INF"),
+            std::string::npos);
+}
+
 TEST(HlsParserTest, ParsesMultivariantPlaylistAndDeferredMedia) {
   constexpr std::string_view input =
       "#EXTM3U\n"
@@ -471,6 +502,85 @@ TEST(HlsParserTest, ExpandsStandardVariableReferencesInPlaylistUris) {
   EXPECT_FALSE(undefined.ok());
 }
 
+TEST(HlsParserTest, PreservesUnmatchedBracesAfterVariableReferences) {
+  HlsParserOptions options;
+  options.query_parameters.emplace("token", "a1");
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-DEFINE:QUERYPARAM=\"token\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{token}/{$token}/open-{tail{\n",
+      options);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto* video =
+      parsed->periods[0]->FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(video, nullptr);
+  ASSERT_TRUE(video->tracks[0]->segments.Location().has_value());
+  EXPECT_EQ(video->tracks[0]->segments.Location()->uri,
+            "https://cdn.test/a1/a1/open-{tail{");
+}
+
+TEST(HlsParserTest, ExpandsStandardReferencesAfterLiteralOpeningBraces) {
+  HlsParserOptions options;
+  options.query_parameters.emplace("token", "a1");
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-DEFINE:QUERYPARAM=\"token\"\n"
+      "#EXT-X-SESSION-DATA:DATA-ID=\"example\",URI=\"open-{{$token}\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{token}/open-{{$token}/x{prefix-{$token}\n",
+      options);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  ASSERT_EQ(parsed->hls->session_data.size(), 1U);
+  EXPECT_EQ(parsed->hls->session_data[0].uri, "open-{a1");
+  const auto* video =
+      parsed->periods[0]->FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(video, nullptr);
+  ASSERT_TRUE(video->tracks[0]->segments.Location().has_value());
+  EXPECT_EQ(video->tracks[0]->segments.Location()->uri,
+            "https://cdn.test/a1/open-{a1/x{prefix-a1");
+
+  const auto undefined = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/open-{{$missing}\n");
+  EXPECT_FALSE(undefined.ok());
+  EXPECT_NE(undefined.status().message().find("undefined variable reference"),
+            std::string::npos);
+}
+
+TEST(HlsParserTest, PreservesUnmatchedBracesInUriAttributes) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-SESSION-DATA:DATA-ID=\"example\",URI=\"https://cdn.test/open{\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/close}.m3u8\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  ASSERT_EQ(parsed->hls->session_data.size(), 1U);
+  EXPECT_EQ(parsed->hls->session_data[0].uri, "https://cdn.test/open{");
+  const auto* video =
+      parsed->periods[0]->FindSwitchingSet(HlsVideoSwitchingSetId());
+  ASSERT_NE(video, nullptr);
+  ASSERT_TRUE(video->tracks[0]->segments.Location().has_value());
+  EXPECT_EQ(video->tracks[0]->segments.Location()->uri,
+            "https://cdn.test/close}.m3u8");
+}
+
+TEST(HlsParserTest, RejectsUnterminatedStandardVariableReferences) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{$token\n");
+  EXPECT_FALSE(parsed.ok());
+  EXPECT_NE(parsed.status().message().find("unterminated variable reference"),
+            std::string::npos);
+  const auto after_literal = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://cdn.test/{literal/{$token\n");
+  EXPECT_FALSE(after_literal.ok());
+  EXPECT_NE(
+      after_literal.status().message().find("unterminated variable reference"),
+      std::string::npos);
+}
+
 TEST(HlsParserTest, IgnoresUnknownTagsAndUnknownRequiredVariant) {
   const auto parsed = ParseHlsPlaylist(
       "#EXTM3U\n#EXT-X-VENDOR-THING:yes\n"
@@ -740,6 +850,149 @@ TEST(HlsParserTest, MergesRepeatedDateRangeTagsWithinAPlaylist) {
   EXPECT_EQ(strict->ad_breaks.size(), 1U);
 }
 
+TEST(HlsParserTest, StrictClasslessDateRangesSurviveRefresh) {
+  HlsParserOptions options;
+  options.strict = true;
+  constexpr std::string_view first_playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=\"marker\",START-DATE=\"2024-01-01T00:00:01Z\","
+      "X-VALUE=\"one\"\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00Z\n"
+      "#EXTINF:4,\na.ts\n";
+  constexpr std::string_view update_playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=\"marker\",START-DATE=\"2024-01-01T00:00:01Z\","
+      "END-DATE=\"2024-01-01T00:00:03Z\"\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00Z\n"
+      "#EXTINF:4,\na.ts\n";
+  const auto first = ParseHlsPlaylist(first_playlist, options);
+  ASSERT_TRUE(first.ok()) << first.status();
+  EXPECT_TRUE(first->ad_breaks.empty());
+  const auto base = RefreshPresentation(nullptr, *first);
+  ASSERT_TRUE(base.ok()) << base.status();
+  const auto update = ParseHlsPlaylist(update_playlist, options);
+  ASSERT_TRUE(update.ok()) << update.status();
+  const auto merged = RefreshPresentation(*base, *update);
+  ASSERT_TRUE(merged.ok()) << merged.status();
+  ASSERT_EQ((*merged)->hls->date_ranges.size(), 1U);
+  EXPECT_EQ((*merged)->hls->date_ranges[0].attributes.at("X-VALUE"), "one");
+  EXPECT_EQ((*merged)->hls->date_ranges[0].attributes.at("END-DATE"),
+            "2024-01-01T00:00:03Z");
+  EXPECT_TRUE((*merged)->ad_breaks.empty());
+}
+
+TEST(HlsParserTest, StrictEndOnNextRequiresClassAndExcludesEndAndDuration) {
+  HlsParserOptions options;
+  options.strict = true;
+  const std::string prefix =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=\"marker\",START-DATE=\"2024-01-01T00:00:01Z\",";
+  const std::string suffix =
+      "\n#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00Z\n"
+      "#EXTINF:4,\na.ts\n";
+  constexpr std::string_view end_date =
+      "CLASS=\"example\",END-ON-NEXT=YES,"
+      "END-DATE=\"2024-01-01T00:00:02Z\"";
+  const auto parse = [&](std::string_view attributes) {
+    std::string playlist = prefix;
+    playlist.append(attributes);
+    playlist.append(suffix);
+    return ParseHlsPlaylist(playlist, options);
+  };
+  for (const std::string_view attributes : std::array<std::string_view, 5>{
+           "END-ON-NEXT=YES", "END-ON-NEXT=NO",
+           "CLASS=\"example\",END-ON-NEXT=NO",
+           "CLASS=\"example\",END-ON-NEXT=YES,DURATION=1", end_date}) {
+    EXPECT_FALSE(parse(attributes).ok()) << attributes;
+  }
+  EXPECT_TRUE(parse("CLASS=\"example\",END-ON-NEXT=YES").ok());
+}
+
+TEST(HlsParserTest, StrictRefreshValidatesMergedEndOnNextAttributes) {
+  constexpr std::string_view first_playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-START:TIME-OFFSET=-2\n"
+      "#EXT-X-DATERANGE:ID=marker,CLASS=\"example\",END-ON-NEXT=YES\n"
+      "#EXTINF:4,\na.ts\n";
+  HlsParserOptions options;
+  options.strict = true;
+  const auto first = ParseHlsPlaylist(first_playlist, options);
+  ASSERT_TRUE(first.ok()) << first.status();
+  const auto base = RefreshPresentation(nullptr, *first);
+  ASSERT_TRUE(base.ok()) << base.status();
+
+  for (const std::string_view attribute :
+       {"DURATION=1", "END-DATE=\"2024-01-01T00:00:02Z\""}) {
+    const std::string update_playlist =
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+        "#EXT-X-DATERANGE:ID=marker," +
+        std::string(attribute) + "\n#EXTINF:4,\na.ts\n";
+    const auto update = ParseHlsPlaylist(update_playlist, options);
+    ASSERT_TRUE(update.ok()) << update.status();
+    const auto result = RefreshPresentation(*base, *update);
+    EXPECT_FALSE(result.ok()) << attribute;
+    EXPECT_NE(result.status().message().find("END-ON-NEXT"),
+              std::string_view::npos);
+
+    options.strict = false;
+    const auto permissive_update = ParseHlsPlaylist(update_playlist, options);
+    ASSERT_TRUE(permissive_update.ok()) << permissive_update.status();
+    const auto permissive = RefreshPresentation(*base, *permissive_update);
+    ASSERT_TRUE(permissive.ok()) << permissive.status();
+    options.strict = true;
+  }
+
+  const auto valid_update = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=marker,X-EXAMPLE=\"value\"\n"
+      "#EXTINF:4,\na.ts\n",
+      options);
+  ASSERT_TRUE(valid_update.ok()) << valid_update.status();
+  const auto valid = RefreshPresentation(*base, *valid_update);
+  ASSERT_TRUE(valid.ok()) << valid.status();
+  EXPECT_EQ((*valid)->hls->date_ranges[0].attributes.at("END-ON-NEXT"), "YES");
+  EXPECT_EQ((*valid)->hls->date_ranges[0].attributes.at("X-EXAMPLE"), "value");
+
+  const auto with_duration = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=marker,CLASS=\"example\",DURATION=1\n"
+      "#EXTINF:4,\na.ts\n",
+      options);
+  ASSERT_TRUE(with_duration.ok()) << with_duration.status();
+  const auto duration_base = RefreshPresentation(nullptr, *with_duration);
+  ASSERT_TRUE(duration_base.ok()) << duration_base.status();
+  EXPECT_FALSE(RefreshPresentation(*duration_base, *first).ok());
+
+  const HlsParserOptions permissive_options;
+  const auto invalid_previous = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=marker,CLASS=\"example\",END-ON-NEXT=YES,"
+      "DURATION=1\n"
+      "#EXTINF:4,\na.ts\n",
+      permissive_options);
+  ASSERT_TRUE(invalid_previous.ok()) << invalid_previous.status();
+  const auto permissive_base = RefreshPresentation(nullptr, *invalid_previous);
+  ASSERT_TRUE(permissive_base.ok()) << permissive_base.status();
+  const auto strict_without_range = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\na.ts\n",
+      options);
+  ASSERT_TRUE(strict_without_range.ok()) << strict_without_range.status();
+  EXPECT_FALSE(
+      RefreshPresentation(*permissive_base, *strict_without_range).ok());
+
+  const auto permissive_without_range =
+      ParseHlsPlaylist("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.ts\n",
+                       permissive_options);
+  ASSERT_TRUE(permissive_without_range.ok())
+      << permissive_without_range.status();
+  const auto relaxed = RefreshPresentation(*base, *permissive_without_range);
+  ASSERT_TRUE(relaxed.ok()) << relaxed.status();
+  ASSERT_TRUE((*relaxed)->hls.has_value());
+  EXPECT_FALSE((*relaxed)->hls->strict_date_ranges);
+  EXPECT_EQ((*relaxed)->hls->start_offset, (*base)->hls->start_offset);
+}
+
 TEST(HlsParserTest, RepeatedDateRangeConflictFollowsStrictMode) {
   constexpr std::string_view playlist =
       "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
@@ -858,6 +1111,51 @@ TEST(HlsParserTest, LeavesProgramDateTimeAbsentWithoutAnAnchor) {
   ASSERT_TRUE(parsed.ok()) << parsed.status();
   EXPECT_FALSE(
       ProgramDateTimeAt(*parsed, penumbra::MediaTime::FromMicroseconds(0)));
+}
+
+TEST(HlsParserTest, TimelineStartDateIsTheDateOfPresentationTimeZero) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:2.125,first\na.ts\n"
+      "#EXT-X-DISCONTINUITY\n"
+      "#EXTINF:1.500,second\nb.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:04.000Z\n"
+      "#EXTINF:4,third\nc.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_EQ(TimelineStartDate(*parsed),
+            absl::FromUnixMillis(1'704'067'200'375));
+  EXPECT_EQ(TimelineStartDate(*parsed),
+            ProgramDateTimeAt(*parsed, penumbra::MediaTime::Zero()));
+}
+
+TEST(HlsParserTest, TimelineStartDateUsesTheEarliestSegmentAnchor) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00.250Z\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-DISCONTINUITY\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-03-01T12:00:00.000Z\n"
+      "#EXTINF:4,second\nb.ts\n#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_EQ(TimelineStartDate(*parsed),
+            absl::FromUnixMillis(1'704'067'200'250));
+}
+
+TEST(HlsParserTest, TimelineStartDateIsAbsentWithoutAnAnchor) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,first\na.ts\n#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_FALSE(TimelineStartDate(*parsed));
+}
+
+TEST(HlsParserTest, TimelineStartDateIsAbsentForEmptyAndNonHlsPresentations) {
+  Presentation presentation;
+  EXPECT_FALSE(TimelineStartDate(presentation));
+  presentation.protocol = Protocol::kDash;
+  EXPECT_FALSE(TimelineStartDate(presentation));
 }
 
 TEST(HlsParserTest, ProgramDateTimeFollowsRoundedPresentationTimeline) {

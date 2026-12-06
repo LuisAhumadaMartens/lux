@@ -24,8 +24,9 @@ namespace {
 template <typename Base>
 class ScriptedHandle final : public Base {
  public:
-  explicit ScriptedHandle(std::shared_ptr<ScriptedDelivery> delivery)
-      : delivery_(std::move(delivery)) {}
+  explicit ScriptedHandle(std::shared_ptr<ScriptedDelivery> delivery,
+                          bool ignore_pause = false)
+      : delivery_(std::move(delivery)), ignore_pause_(ignore_pause) {}
   ScriptedHandle(const ScriptedHandle&) = delete;
   ScriptedHandle& operator=(const ScriptedHandle&) = delete;
   ~ScriptedHandle() override { delivery_->Cancel(); }
@@ -36,7 +37,7 @@ class ScriptedHandle final : public Base {
   }
   absl::Status Pause() override {
     PortCallScope const scope;
-    return delivery_->Pause();
+    return ignore_pause_ ? delivery_->Resume() : delivery_->Pause();
   }
   absl::Status Resume() override {
     PortCallScope const scope;
@@ -45,6 +46,7 @@ class ScriptedHandle final : public Base {
 
  private:
   std::shared_ptr<ScriptedDelivery> delivery_;
+  bool ignore_pause_;
 };
 
 size_t PumpAll(std::mutex& mutex,
@@ -432,7 +434,7 @@ FakeElementaryStreamProvider::Open(
     deliveries_.push_back(delivery);
   }
   return std::make_unique<ScriptedHandle<ElementaryStream>>(
-      std::move(delivery));
+      std::move(delivery), script.ignore_pause);
 }
 
 size_t FakeElementaryStreamProvider::Pump(size_t max_events) {

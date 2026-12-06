@@ -161,5 +161,55 @@ TEST(PlaybackLoopTest, ReportsErrorWhenPlaybackEndsInSameTurn) {
   EXPECT_EQ(errors.str(), "failed\n");
 }
 
+TEST(PlaybackLoopTest, ReportsErrorWhenPlaybackIsAlreadyEnded) {
+  FakePlayer player;
+  player.is_ended = true;
+  player.playback_error.emplace();
+  FakeQueue queue;
+  std::ostringstream errors;
+  EXPECT_EQ(
+      RunPlaybackLoop(
+          player, queue, std::nullopt, false, [] { return true; }, errors),
+      12);
+  EXPECT_EQ(queue.waits, 0);
+  EXPECT_FALSE(player.played);
+  EXPECT_EQ(errors.str(), "failed\n");
+}
+
+TEST(PlaybackLoopTest, ReportsErrorBeforeStartingOrPumpingWindow) {
+  FakePlayer player;
+  FakeQueue queue;
+  queue.on_ready = [&player] { player.playback_error.emplace(); };
+  int pumps = 0;
+  std::ostringstream errors;
+  EXPECT_EQ(RunPlaybackLoop(
+                player, queue, std::nullopt, true,
+                [&pumps] {
+                  ++pumps;
+                  return false;
+                },
+                errors),
+            12);
+  EXPECT_EQ(pumps, 0);
+  EXPECT_FALSE(player.played);
+  EXPECT_EQ(errors.str(), "failed\n");
+}
+
+TEST(PlaybackLoopTest, ReportsErrorWhenWindowClosesInSameTurn) {
+  FakePlayer player;
+  FakeQueue queue;
+  std::ostringstream errors;
+  EXPECT_EQ(RunPlaybackLoop(
+                player, queue, std::nullopt, true,
+                [&player] {
+                  player.playback_error.emplace();
+                  return false;
+                },
+                errors),
+            12);
+  EXPECT_FALSE(player.played);
+  EXPECT_EQ(errors.str(), "failed\n");
+}
+
 }
 }

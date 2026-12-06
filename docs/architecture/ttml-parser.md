@@ -40,7 +40,8 @@ Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` 
 retains basic bold, italic, underline, language, direction, writing orientation, ruby text, region identity, and cue
 origin. Text before, between and after inline elements retains its document order and inherited run styling.
 Inline bold, italic and underline styles inherit through content ancestors; `normal`, `noUnderline` and `none`
-can reset the corresponding inherited style. For these run styles, `style` references resolve definitions that
+can reset the corresponding inherited style. TTML `fontStyle="oblique"` maps to italic because the cue model
+cannot distinguish the two slanted styles. For these run styles, `style` references resolve definitions that
 are descendants of `styling`, including forward references and chains. Following
 [TTML1 specified style set processing](https://www.w3.org/TR/2018/REC-ttml1-20181108/#semantics-style-resolution-processing-sss),
 references are merged in listed order (later values win), then the element's inline values override them;
@@ -48,9 +49,24 @@ unspecified properties inherit from the content parent. Duplicate nonempty IDs, 
 and cycles in style definitions are rejected as corrupt input. Definitions are resolved once using an iterative graph
 walk, bounded by the document and node limits. IDs and element names follow the parser's existing local-name
 handling rather than full XML namespace resolution.
+Paragraph direction also resolves inline and referenced `ltr` and `rtl` values with the same precedence and
+inherits from content ancestors. Other nonempty values fall back to `ltr`. Individual runs cannot represent
+direction changes within a paragraph.
 Language and region references inherit from content ancestors. The model does not yet represent the complete
-IMSC style tree or decode embedded PNG images. Referenced styles do not yet apply to region layout, direction,
-writing mode, ruby or other properties; nested style elements and style animations are not resolved.
+IMSC style tree or decode embedded PNG images.
+Named regions under `layout` resolve inline and referenced `origin` and `writingMode` using the same style
+precedence. Paragraphs use their inherited region reference; an unknown region retains its identity but has
+no layout effect. A paragraph's own inline or referenced origin overrides its region origin. Writing mode on
+content inherits from ancestors and overrides the region's mode. Supported origins are pairs of percentage
+lengths separated by XML whitespace; finite values are clamped to 0–100. Unsupported or malformed origins
+leave the cue's default position unchanged. Supported vertical writing modes are `tb`, `tbrl`, `tblr`, `tb-rl`
+and `tb-lr`; other values fall back to horizontal. The percentage origin maps to `position` and `line` in the
+cue's inline and block axes respectively. Alignment is at the start and line snapping is off. The model's boolean
+vertical flag cannot distinguish the two vertical block directions.
+This mapping approximates a region by a cue position: region extent, display alignment, padding, and other
+region styling are not resolved, and the cue model cannot express a complete region rectangle. The desktop
+caption compositor does not yet apply these origin and writing-mode fields. Referenced styles do not yet apply
+to ruby or other unsupported properties; nested style elements and style animations are not resolved.
 Inherited `xml:space` controls paragraph whitespace: `default` collapses XML whitespace across inline spans and
 removes it at paragraph and explicit line boundaries, while `preserve` retains it, including line feeds. A nested
 `default` resets an inherited `preserve`. Literal XML line endings are normalised before text processing.

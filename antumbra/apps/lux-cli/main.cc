@@ -209,14 +209,22 @@ int Run(const lux::cli::Options& options) {
       return 2;
     }
   }
-  const auto log_level_error =
-      player->settings().Set("observability.log.level", options.log_level);
-  const auto trace_categories_error =
-      player->settings().Set("observability.trace.categories",
-                             SplitCategories(options.trace_categories));
-  if (log_level_error.has_value() || trace_categories_error.has_value()) {
-    std::cerr << "invalid observability setting\n";
-    return 2;
+  if (options.log_level) {
+    const auto error =
+        player->settings().Set("observability.log.level", *options.log_level);
+    if (error.has_value()) {
+      std::cerr << "invalid observability setting\n";
+      return 2;
+    }
+  }
+  if (options.trace_categories) {
+    const auto error =
+        player->settings().Set("observability.trace.categories",
+                               SplitCategories(*options.trace_categories));
+    if (error.has_value()) {
+      std::cerr << "invalid observability setting\n";
+      return 2;
+    }
   }
   queue.RunReady();
 #ifdef LUX_CLI_DESKTOP_UI

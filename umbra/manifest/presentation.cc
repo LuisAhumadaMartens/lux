@@ -262,6 +262,29 @@ std::optional<absl::Time> ProgramDateTimeAt(const Presentation& presentation,
   return std::nullopt;
 }
 
+std::optional<absl::Time> TimelineStartDate(const Presentation& presentation) {
+  if (presentation.protocol != Protocol::kHls) {
+    return std::nullopt;
+  }
+  for (const std::shared_ptr<const Period>& period : presentation.periods) {
+    for (const std::shared_ptr<const SwitchingSet>& set :
+         period->switching_sets) {
+      for (const std::shared_ptr<const Track>& track : set->tracks) {
+        const SegmentIndex* index = track->segments.Index();
+        if (index == nullptr || index->empty()) {
+          continue;
+        }
+        const Segment first = index->At(0);
+        if (first.program_date_time) {
+          return *first.program_date_time -
+                 absl::Microseconds(first.start.InMicroseconds());
+        }
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 bool operator==(const SwitchingSet& a, const SwitchingSet& b) {
   return a.id == b.id && a.type == b.type && a.language == b.language &&
          a.roles == b.roles && a.label == b.label && a.channels == b.channels &&
@@ -283,7 +306,9 @@ bool SameContent(const Presentation& a, const Presentation& b) {
   return a.protocol == b.protocol && a.type == b.type &&
          a.duration == b.duration && a.live == b.live &&
          a.dash_extension == b.dash_extension && a.ad_breaks == b.ad_breaks &&
-         a.hls == b.hls && SameChildren(a.periods, b.periods);
+         a.hls == b.hls &&
+         a.hls_strict_date_ranges == b.hls_strict_date_ranges &&
+         SameChildren(a.periods, b.periods);
 }
 
 std::shared_ptr<const Track> Freeze(Track track) {
@@ -300,6 +325,7 @@ std::shared_ptr<const Period> Freeze(Period period) {
 
 bool Equivalent(const Presentation& a, const Presentation& b) {
   if (a.type != b.type || a.duration != b.duration || a.hls != b.hls ||
+      a.hls_strict_date_ranges != b.hls_strict_date_ranges ||
       a.dash_extension != b.dash_extension ||
       a.periods.size() != b.periods.size() ||
       a.ad_breaks.size() != b.ad_breaks.size()) {

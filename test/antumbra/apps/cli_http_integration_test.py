@@ -189,6 +189,8 @@ def https_test(executable, fixtures, conformance_media=None):
             names = (conformance_media.name,) if conformance_media else MEDIA_FILES
             urls = (f"https://localhost:{port}/{name}" for name in names)
             result = play(executable, urls, ("--ca-bundle", str(certificate)))
+            if result == 0 and not conformance_media:
+                result = check_media_requests(server, names)
             if (
                 conformance_media
                 and result == 0
@@ -327,6 +329,14 @@ def adaptive_plain_test(executable, fixtures, kind, windowed=False):
         return 0
 
 
+def check_media_requests(server, names):
+    missing = [name for name in names if f"/{name}" not in server.request_paths]
+    if missing:
+        sys.stderr.write(f"Missing media GET requests: {', '.join(missing)}\n")
+        return 1
+    return 0
+
+
 def main():
     executable = sys.argv[1]
     fixtures = pathlib.Path(sys.argv[2])
@@ -364,7 +374,8 @@ def main():
     try:
         address, port = server.server_address
         urls = (f"http://{address}:{port}/{name}" for name in MEDIA_FILES)
-        return play(executable, urls)
+        result = play(executable, urls)
+        return result or check_media_requests(server, MEDIA_FILES)
     finally:
         server.shutdown()
         server.server_close()

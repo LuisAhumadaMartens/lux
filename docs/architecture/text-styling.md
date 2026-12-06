@@ -47,7 +47,8 @@ available `MACaptionAppearance` APIs and notification. They follow the same opti
 lifetime rules. Platform adapters do not persist app preferences; the app owns persistence and writes the `text.*`
 user settings.
 The C++ player exposes these through `Settings::SetUser`; `Settings::Set` writes the integrator layer and does not
-mark a caption field as an explicit user preference. There is not yet a public per-key reset for user preferences.
+mark a caption field as an explicit user preference. `Settings::ResetUser` clears one user preference so platform
+or author styling can apply again.
 
 On the player control sequence, the desktop window polls the platform preference snapshot and the player's settings
 snapshot before each frame, resolves them, and supplies active cues from showing caption and subtitle tracks to the
@@ -60,7 +61,10 @@ The compositor applies enabled, size scale, foreground and background colour and
 existing cue or renderer style. Size scales authored or default glyph sizes, padding and caption box height. Invalid
 opacities and scales, and scales that would produce a box or glyph larger than one quarter of the glyph atlas at the
 current pixel density, are logged and ignored; unsupported glyph sizes are logged and skipped. Font family, edge,
-window and position preferences are not yet painted. Bitmap captions and automatic track selection are not wired into
+window preferences are not yet painted. The position offset translates the desktop caption group by a
+percentage of the viewport height, clamping it to the viewport while preserving spacing between cues.
+When the group is taller than the viewport, the offset is limited to avoid increasing overflow.
+An unset or zero offset preserves existing placement. Bitmap captions and automatic track selection are not wired into
 the desktop window.
 
 The settings reference is generated from `settings/schema/text.toml`.

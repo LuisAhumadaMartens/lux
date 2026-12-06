@@ -545,6 +545,35 @@ void ParseUniversalIds(const XmlNode& content, VastAd& ad) {
   }
 }
 
+bool ReadMediaNumber(const XmlNode& media, std::string_view name,
+                     std::uint64_t maximum,
+                     std::optional<std::uint64_t>& result) {
+  const auto found = media.attributes.find(name);
+  if (found == media.attributes.end()) {
+    return true;
+  }
+  result = Number(found->second);
+  return result && *result <= maximum;
+}
+
+bool ReadMediaDimensions(const XmlNode& media, VastMediaFile& file) {
+  std::optional<std::uint64_t> width;
+  std::optional<std::uint64_t> height;
+  if (!ReadMediaNumber(media, "width",
+                       std::numeric_limits<std::uint32_t>::max(), width) ||
+      !ReadMediaNumber(media, "height",
+                       std::numeric_limits<std::uint32_t>::max(), height)) {
+    return false;
+  }
+  if (width) {
+    file.width = static_cast<std::uint32_t>(*width);
+  }
+  if (height) {
+    file.height = static_cast<std::uint32_t>(*height);
+  }
+  return true;
+}
+
 void ParseMediaFiles(const XmlNode& linear, VastCreative& creative) {
   const XmlNode* media_files = Child(linear, "MediaFiles");
   if (media_files == nullptr) {
@@ -556,14 +585,16 @@ void ParseMediaFiles(const XmlNode& linear, VastCreative& creative) {
     file.delivery = Attribute(*media, "delivery");
     file.type = Attribute(*media, "type");
     file.codec = Attribute(*media, "codec");
-    const std::optional<std::uint64_t> bitrate_kbps =
-        Number(Attribute(*media, "bitrate"));
-    if (bitrate_kbps &&
-        *bitrate_kbps <= std::numeric_limits<std::uint64_t>::max() / 1000) {
+    std::optional<std::uint64_t> bitrate_kbps;
+    if (!ReadMediaNumber(*media, "bitrate",
+                         std::numeric_limits<std::uint64_t>::max() / 1000,
+                         bitrate_kbps) ||
+        !ReadMediaDimensions(*media, file)) {
+      continue;
+    }
+    if (bitrate_kbps) {
       file.bitrate_bps = *bitrate_kbps * 1000;
     }
-    file.width = Number(Attribute(*media, "width"));
-    file.height = Number(Attribute(*media, "height"));
     file.api_framework = Attribute(*media, "apiFramework");
     file.scalable = BooleanAttribute(*media, "scalable").value_or(false);
     file.maintain_aspect_ratio =
@@ -576,8 +607,9 @@ void ParseMediaFiles(const XmlNode& linear, VastCreative& creative) {
     file.delivery = Attribute(*media, "delivery");
     file.type = Attribute(*media, "type");
     file.codec = Attribute(*media, "codec");
-    file.width = Number(Attribute(*media, "width"));
-    file.height = Number(Attribute(*media, "height"));
+    if (!ReadMediaDimensions(*media, file)) {
+      continue;
+    }
     file.mezzanine = true;
     creative.media_files.push_back(std::move(file));
   }

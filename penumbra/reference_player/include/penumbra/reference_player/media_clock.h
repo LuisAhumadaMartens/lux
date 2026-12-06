@@ -31,28 +31,9 @@ class MediaClock {
   [[nodiscard]] double Rate() const;
 
  private:
-  struct State {
-    int64_t anchor_monotonic_us = 0;
-    int64_t anchor_media_us = 0;
-    int64_t last_media_us = 0;
-    int64_t audio_media_us = 0;
-    int64_t audio_observed_us = 0;
-    int64_t latency_us = 0;
-    int64_t offset_us = 0;
-    int64_t slew_start_us = 0;
-    int64_t slew_duration_us = 0;
-    int64_t slew_from_us = 0;
-    int64_t slew_to_us = 0;
-    double playback_rate = 0.0;
-    double resample_ratio = 1.0;
-    bool audio_active = false;
-    bool holding_for_audio = false;
-    bool paused = true;
-  };
+  struct State;
 
   [[nodiscard]] State ReadState() const;
-  [[nodiscard]] static int64_t CompensationAt(const State& state,
-                                              int64_t monotonic_us);
   void WriteState(const State& state);
   void Reanchor(State& state, int64_t monotonic_us, int64_t media_us) const;
 
@@ -66,8 +47,8 @@ class MediaClock {
   std::atomic<int64_t> offset_us_{0};
   std::atomic<int64_t> slew_start_us_{0};
   std::atomic<int64_t> slew_duration_us_{0};
-  std::atomic<int64_t> slew_from_us_{0};
-  std::atomic<int64_t> slew_to_us_{0};
+  std::atomic<int64_t> slew_from_high_{0};
+  std::atomic<uint64_t> slew_from_low_{0};
   std::atomic<double> playback_rate_{0.0};
   std::atomic<double> resample_ratio_{1.0};
   std::atomic<bool> audio_active_{false};

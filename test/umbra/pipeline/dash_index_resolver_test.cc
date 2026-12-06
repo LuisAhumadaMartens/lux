@@ -122,6 +122,81 @@ TEST(DashIndexResolverTest, ScansNonExactBoxRangeAndUsesActualBoxEnd) {
           .ok());
 }
 
+TEST(DashIndexResolverTest, InfersInitializationFromCompleteResourcePrefix) {
+  std::vector<std::uint8_t> bytes;
+  U32(bytes, 8);
+  U32(bytes, 0x66747970);
+  U32(bytes, 8);
+  U32(bytes, 0x6d6f6f76);
+  const auto sidx = Sidx();
+  bytes.insert(bytes.end(), sidx.begin(), sidx.end());
+  auto resolver = CreateDashIndexResolver();
+  auto location = Location(0, static_cast<std::int64_t>(bytes.size()), false);
+  auto result = resolver->ParseIndex(location, "https://example.test/video.mp4",
+                                     penumbra::SharedBytes::Copy(bytes));
+  ASSERT_TRUE(result.ok()) << result.status();
+  ASSERT_EQ((**result).InitSections().size(), 1U);
+  EXPECT_EQ((**result).InitSections()[0].uri, "https://example.test/video.mp4");
+  EXPECT_EQ((**result).InitSections()[0].byte_range,
+            (ByteRange{.offset = 0, .length = 16}));
+  EXPECT_EQ((**result).At(0).init_index, 0);
+  EXPECT_EQ((**result).At(1).init_index, 0);
+  EXPECT_EQ((**result).At(0).byte_range,
+            (ByteRange{.offset = 77, .length = 100}));
+
+  location.source = IndexLocation::Source::kDashSegmentBase;
+  location.byte_range.reset();
+  result = resolver->ParseIndex(location, "https://example.test/video.mp4",
+                                penumbra::SharedBytes::Copy(bytes));
+  ASSERT_TRUE(result.ok()) << result.status();
+  ASSERT_EQ((**result).InitSections().size(), 1U);
+  EXPECT_EQ((**result).InitSections()[0].byte_range,
+            (ByteRange{.offset = 0, .length = 16}));
+
+  location.init_section = manifest::InitSection{.uri = "explicit.mp4",
+                                                .byte_range = std::nullopt,
+                                                .key_index = std::nullopt};
+  result = resolver->ParseIndex(location, "https://example.test/video.mp4",
+                                penumbra::SharedBytes::Copy(bytes));
+  ASSERT_TRUE(result.ok()) << result.status();
+  ASSERT_EQ((**result).InitSections().size(), 1U);
+  EXPECT_EQ((**result).InitSections()[0], *location.init_section);
+}
+
+TEST(DashIndexResolverTest, DoesNotInferAmbiguousInitialization) {
+  auto resolver = CreateDashIndexResolver();
+  for (const auto& types :
+       {std::vector<std::uint32_t>{0x66747970},
+        std::vector<std::uint32_t>{0x6d6f6f76, 0x66747970},
+        std::vector<std::uint32_t>{0x66747970, 0x66726565, 0x6d6f6f76}}) {
+    std::vector<std::uint8_t> bytes;
+    for (const auto type : types) {
+      U32(bytes, 8);
+      U32(bytes, type);
+    }
+    const auto sidx = Sidx();
+    bytes.insert(bytes.end(), sidx.begin(), sidx.end());
+    const auto location =
+        Location(0, static_cast<std::int64_t>(bytes.size()), false);
+    const auto result = resolver->ParseIndex(
+        location, "video", penumbra::SharedBytes::Copy(bytes));
+    ASSERT_TRUE(result.ok()) << result.status();
+    EXPECT_TRUE((**result).InitSections().empty());
+  }
+  std::vector<std::uint8_t> bytes;
+  U32(bytes, 8);
+  U32(bytes, 0x66747970);
+  U32(bytes, 8);
+  U32(bytes, 0x6d6f6f76);
+  const auto sidx = Sidx();
+  bytes.insert(bytes.end(), sidx.begin(), sidx.end());
+  const auto result = resolver->ParseIndex(
+      Location(100, static_cast<std::int64_t>(bytes.size()), false), "video",
+      penumbra::SharedBytes::Copy(bytes));
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_TRUE((**result).InitSections().empty());
+}
+
 TEST(DashIndexResolverTest, MapsPeriodAndOffsetAcrossDifferentTimescales) {
   auto bytes = Sidx(3, 1, 0, 100, 1);
   auto location = Location(0, static_cast<std::int64_t>(bytes.size()), true);

@@ -482,6 +482,50 @@ TEST_P(VideoFramingTest, PreservesConfigurationAfterMalformedSample) {
   EXPECT_EQ(Digests(output.video), expected);
 }
 
+TEST_P(VideoFramingTest, RejectsInvalidNalLengthSizeWithConfiguration) {
+  const VideoFramingFixture fixture = GetParam();
+  const ClipStream stream = Load(fixture.file, StreamType::kVideo);
+  const auto length_size = NalLengthSizeOf(stream.info);
+  ASSERT_TRUE(length_size.ok()) << length_size.status();
+  auto annex_b = AnnexBOf(stream, *length_size);
+  ASSERT_TRUE(annex_b.ok()) << annex_b.status();
+  ASSERT_FALSE(annex_b->samples.empty());
+  for (const uint8_t invalid_size : {uint8_t{0}, uint8_t{5}}) {
+    annex_b->info.nal_length_size = invalid_size;
+    const Session session(fixture.decoder, *annex_b, Threads(1));
+    ASSERT_TRUE(session.Status().ok()) << session.Status();
+    const DecodeOutput output =
+        session.Run(std::span<const EncodedSample>(annex_b->samples).first(1));
+    EXPECT_FALSE(output.timed_out);
+    ASSERT_EQ(output.errors.size(), 1U);
+    EXPECT_EQ(output.errors.front().status.code(), absl::StatusCode::kDataLoss);
+    EXPECT_EQ(output.errors.front().recovery, RecoveryHint::kTransient);
+  }
+}
+
+TEST_P(VideoFramingTest, RetainsSizeValidationAfterEmptyConfigChange) {
+  const VideoFramingFixture fixture = GetParam();
+  const ClipStream stream = Load(fixture.file, StreamType::kVideo);
+  const auto length_size = NalLengthSizeOf(stream.info);
+  ASSERT_TRUE(length_size.ok()) << length_size.status();
+  auto annex_b = AnnexBOf(stream, *length_size);
+  ASSERT_TRUE(annex_b.ok()) << annex_b.status();
+  ASSERT_FALSE(annex_b->samples.empty());
+  const Session session(fixture.decoder, *annex_b, Threads(1));
+  ASSERT_TRUE(session.Status().ok()) << session.Status();
+  StreamInfo changed = annex_b->info;
+  changed.codec_config = {};
+  changed.nal_length_size = 0;
+  EncodedSample sample = annex_b->samples.front();
+  sample.config_change = std::make_shared<StreamInfo>(changed);
+  const std::array samples = {sample};
+  const DecodeOutput output = session.Run(samples);
+  EXPECT_FALSE(output.timed_out);
+  ASSERT_EQ(output.errors.size(), 1U);
+  EXPECT_EQ(output.errors.front().status.code(), absl::StatusCode::kDataLoss);
+  EXPECT_EQ(output.errors.front().recovery, RecoveryHint::kTransient);
+}
+
 INSTANTIATE_TEST_SUITE_P(Codecs, VideoFramingTest,
                          ::testing::ValuesIn(kVideoFramingFixtures),
                          [](const auto& info) {
@@ -671,6 +715,37 @@ TEST_P(TsGoldenDecodeTest, DecodesThroughFfmpeg) {
   EXPECT_TRUE(decoded.end_of_stream);
   EXPECT_THAT(decoded.errors, IsEmpty());
   EXPECT_FALSE(decoded.video.empty());
+}
+
+TEST_P(TsGoldenDecodeTest, DecodesAnnexBWithoutConfiguration) {
+  const TsDecodeFixture fixture = GetParam();
+  const auto bytes = ReadTsFixture(fixture.file);
+  ASSERT_TRUE(bytes.ok()) << bytes.status();
+  auto stream = DemuxTsVideo(*bytes, fixture.codec);
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_EQ(stream->info.nal_unit_framing, NalUnitFraming::kAnnexB);
+  const Session reference_session(fixture.decoder, *stream, Threads(1));
+  ASSERT_TRUE(reference_session.Status().ok()) << reference_session.Status();
+  const DecodeOutput expected = reference_session.Run(stream->samples);
+  ASSERT_FALSE(expected.timed_out);
+  ASSERT_TRUE(expected.end_of_stream);
+  ASSERT_THAT(expected.errors, IsEmpty());
+  ASSERT_FALSE(expected.video.empty());
+
+  stream->info.codec_config = {};
+  for (EncodedSample& sample : stream->samples) {
+    sample.config_change.reset();
+  }
+  for (const uint8_t length_size : {uint8_t{0}, uint8_t{4}}) {
+    stream->info.nal_length_size = length_size;
+    const Session session(fixture.decoder, *stream, Threads(1));
+    ASSERT_TRUE(session.Status().ok()) << session.Status();
+    const DecodeOutput actual = session.Run(stream->samples);
+    EXPECT_FALSE(actual.timed_out);
+    EXPECT_TRUE(actual.end_of_stream);
+    EXPECT_THAT(actual.errors, IsEmpty());
+    EXPECT_EQ(Digests(actual.video), Digests(expected.video));
+  }
 }
 
 INSTANTIATE_TEST_SUITE_P(GoldenFixtures, TsGoldenDecodeTest,

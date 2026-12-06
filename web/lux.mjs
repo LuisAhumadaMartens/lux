@@ -194,7 +194,11 @@ export class LuxPlayer extends EventTarget {
     this.token = token;
     this.disposed = false;
     this.drainPending = false;
-    this.pendingPlays = [];
+    this.pendingPlays = new Map();
+    this.nextPlayId = 1n;
+    this.draining = false;
+    this.yielding = false;
+    this.deferredEvent = null;
     LuxPlayer.instances.set(token, new WeakRef(this));
   }
 
@@ -211,24 +215,27 @@ export class LuxPlayer extends EventTarget {
   }
 
   load() {
-    this.cancelPendingPlay("AbortError", "Playback was interrupted by load()");
     this.call("_lux_player_load", "load");
+    this.deferredEvent = null;
   }
   play() {
     this.ensureLive();
     return new Promise((resolve, reject) => {
-      const pending = { resolve, reject };
-      this.pendingPlays.push(pending);
+      const id = this.nextPlayId;
+      this.nextPlayId = BigInt.asUintN(64, id + 1n);
+      while (this.pendingPlays.has(this.nextPlayId)) {
+        this.nextPlayId = BigInt.asUintN(64, this.nextPlayId + 1n);
+      }
+      this.pendingPlays.set(id, { resolve, reject });
       try {
-        check(this.module, this.module._lux_player_play(this.handle), "play");
+        check(this.module, this.module._lux_player_play_with_id(this.handle, id), "play");
       } catch (error) {
-        this.pendingPlays = this.pendingPlays.filter((entry) => entry !== pending);
+        this.pendingPlays.delete(id);
         reject(error);
       }
     });
   }
   pause() {
-    this.cancelPendingPlay("AbortError", "Playback was interrupted by pause()");
     this.call("_lux_player_pause", "pause");
   }
   get src() { return this.getSource(); }
@@ -278,6 +285,7 @@ export class LuxPlayer extends EventTarget {
     const bytes = writeString(this.module, source);
     try {
       this.call("_lux_player_set_source", "set source", bytes.pointer, bytes.size);
+      this.deferredEvent = null;
     } finally {
       this.module._free(bytes.pointer);
     }
@@ -517,10 +525,10 @@ export class LuxPlayer extends EventTarget {
 
   cancelPendingPlay(name, message) {
     const error = new DOMException(message, name);
-    for (const pending of this.pendingPlays) {
+    for (const pending of this.pendingPlays.values()) {
       pending.reject(error);
     }
-    this.pendingPlays = [];
+    this.pendingPlays.clear();
   }
 
   scheduleDrain() {
@@ -536,18 +544,108 @@ export class LuxPlayer extends EventTarget {
     });
   }
 
+  yieldDrain() {
+    this.yielding = true;
+    queueMicrotask(() => {
+      this.yielding = false;
+      if (!this.disposed) {
+        this.scheduleDrain();
+      }
+    });
+  }
+
   drainEvents() {
-    const eventPointer = allocate(this.module, 40);
+    if (this.draining || this.yielding) {
+      return;
+    }
+    this.draining = true;
+    let entryPointer = 0;
     let availablePointer = 0;
+    let detailSizePointer = 0;
+    let detailPointer = 0;
+    let completed = false;
     try {
+      entryPointer = allocate(this.module, 64);
       availablePointer = allocate(this.module, 4);
+      detailSizePointer = allocate(this.module, 4);
       for (;;) {
-        this.module.HEAPU32[eventPointer >>> 2] = 40;
-        check(this.module, this.module._lux_player_poll_event(this.handle, eventPointer, availablePointer), "event polling");
+        if (this.deferredEvent !== null) {
+          const data = this.deferredEvent;
+          this.deferredEvent = null;
+          this.dispatchEvent(new CustomEvent(data.type, { detail: data }));
+          if (this.disposed) {
+            break;
+          }
+          continue;
+        }
+        this.module._free(detailPointer);
+        detailPointer = 0;
+        this.module.HEAPU32[entryPointer >>> 2] = 64;
+        this.module.HEAPU32[detailSizePointer >>> 2] = 0;
+        let status = this.module._lux_player_poll_entry_with_detail(
+          this.handle, entryPointer, 0, detailSizePointer, availablePointer);
+        if (status === 4) {
+          const size = this.module.HEAPU32[detailSizePointer >>> 2];
+          detailPointer = allocate(this.module, size + 1);
+          this.module.HEAPU32[detailSizePointer >>> 2] = size;
+          status = this.module._lux_player_poll_entry_with_detail(
+            this.handle, entryPointer, detailPointer, detailSizePointer, availablePointer);
+        }
+        check(this.module, status, "event polling");
         if (this.module.HEAPU8[availablePointer] === 0) {
+          if (completed) {
+            this.yieldDrain();
+          }
           break;
         }
-        const view = new DataView(this.module.HEAPU8.buffer, eventPointer, 40);
+        const detailSize = this.module.HEAPU32[detailSizePointer >>> 2];
+        const entry = new DataView(this.module.HEAPU8.buffer, entryPointer, 64);
+        const kind = entry.getUint32(4, true);
+        if (kind === 1) {
+          const id = entry.getBigUint64(48, true);
+          const result = entry.getUint32(56, true);
+          const pending = this.pendingPlays.get(id);
+          if (pending === undefined) {
+            throw new Error(`Unknown play request ${id}`);
+          }
+          if (pending.failed) {
+            this.pendingPlays.delete(id);
+            continue;
+          }
+          try {
+            const diagnostic = detailSize === 0
+              ? null
+              : JSON.parse(this.module.UTF8ToString(detailPointer, detailSize));
+            if (result === 0) {
+              pending.resolve();
+            } else {
+              const names = [null, "NotAllowedError", "NotSupportedError", "AbortError"];
+              if (names[result] === undefined) {
+                throw new RangeError(`Unknown play result ${result}`);
+              }
+              const error = new DOMException(
+                diagnostic?.message ?? "Playback could not be started", names[result]);
+              if (diagnostic !== null) {
+                const mediaError = new LuxMediaError(diagnostic.mediaCode, diagnostic.message);
+                mediaError.detail = diagnostic.detail;
+                error.cause = mediaError;
+                error.detail = diagnostic.detail;
+              }
+              pending.reject(error);
+            }
+          } catch (error) {
+            pending.reject(error);
+            throw error;
+          } finally {
+            this.pendingPlays.delete(id);
+          }
+          completed = true;
+          continue;
+        }
+        if (kind !== 0) {
+          throw new RangeError(`Unknown queue entry kind ${kind}`);
+        }
+        const view = new DataView(this.module.HEAPU8.buffer, entryPointer + 8, 40);
         const type = view.getUint32(4, true);
         const data = {
           type: eventNames[type] ?? "unknown",
@@ -561,27 +659,29 @@ export class LuxPlayer extends EventTarget {
             ? this.getError() ?? new LuxMediaError(errorCode, "Media playback failed")
             : new LuxMediaError(errorCode, "Media playback warning");
         }
-        if (data.type === "playing") {
-          for (const pending of this.pendingPlays) {
-            pending.resolve();
-          }
-          this.pendingPlays = [];
-        } else if (data.type === "error" || data.type === "abort") {
-          const error = data.type === "error"
-            ? data.error ?? this.getError() ?? new LuxMediaError(3, "Media playback failed")
-            : new DOMException("Playback was interrupted", "AbortError");
-          for (const pending of this.pendingPlays) {
-            pending.reject(error);
-          }
-          this.pendingPlays = [];
+        if (completed) {
+          this.deferredEvent = data;
+          this.yieldDrain();
+          break;
         }
         this.dispatchEvent(new CustomEvent(data.type, { detail: data }));
         if (this.disposed) {
           break;
         }
       }
+    } catch (error) {
+      for (const pending of this.pendingPlays.values()) {
+        if (!pending.failed) {
+          pending.failed = true;
+          pending.reject(error);
+        }
+      }
+      throw error;
     } finally {
-      this.module._free(eventPointer);
+      this.draining = false;
+      this.module._free(detailPointer);
+      this.module._free(detailSizePointer);
+      this.module._free(entryPointer);
       this.module._free(availablePointer);
     }
   }

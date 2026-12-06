@@ -60,11 +60,13 @@ set(_broken_port_expectations
   "broken_ignored_seek_ticket|SeekTicketConformance|StaleWriteIsDiscardedWithoutConsumingTheGrant"
   "broken_non_monotonic_audio_position|ClockConformance|MediaTimeNeverDecreasesWhilePlaying"
   "broken_decoder_flush_retains_grant|ComponentConformance|DecoderFlushInvalidatesOutstandingGrant"
+  "broken_decoder_audio_timestamps|ComponentConformance|DecoderProducesFixtureAudio"
   "broken_transport_callback_after_stop|TransportConformance|StopIsTheCallbackBarrier"
   "broken_transport_arrival_regresses|TransportConformance|ArrivalTimesNeverDecrease"
   "broken_fallback_retains_recipients|FallbackDemuxerConformance|APortWithoutTheSlotAnswersUnimplemented"
   "broken_elementary_samples_before_streams|StreamProviderConformance|ElementaryStreamDeliversFixtureInOrder"
-  "broken_elementary_duplicate_error|StreamProviderConformance|ElementaryStreamReportsFixtureErrorOnce")
+  "broken_elementary_duplicate_error|StreamProviderConformance|ElementaryStreamReportsFixtureErrorOnce"
+  "broken_elementary_ignores_pause|StreamProviderConformance|ElementaryStreamPauseAndResumePreserveDelivery")
 foreach(_expectation IN LISTS _broken_port_expectations)
   string(REPLACE "|" ";" _fields "${_expectation}")
   list(GET _fields 0 _port)

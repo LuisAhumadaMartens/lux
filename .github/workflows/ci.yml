@@ -867,7 +867,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
-            mesa-vulkan-drivers libvulkan1
+            mesa-vulkan-drivers libvulkan1 xvfb xauth
       - name: Record the toolchain
         run: |
           mkdir -p "$RUNNER_TEMP/reports/junit"
@@ -905,18 +905,33 @@ jobs:
       - name: Report C ABI changes
         run: ctest --preset debug -R '^lux_c_abi_stability$' -V --no-tests=error
       - name: Test debug
-        run: ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+          else
+            ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+          fi
       - name: Check test labels and list quarantined tests
         run: python3 tools/testing/check_test_labels.py --test-dir build/debug >> "$GITHUB_STEP_SUMMARY"
       - name: Run quarantined tests without gating
         continue-on-error: true
-        run: ctest --test-dir build/debug -L '^quarantine$' --no-tests=ignore --output-on-failure
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --test-dir build/debug -L '^quarantine$' --no-tests=ignore --output-on-failure
+          else
+            ctest --test-dir build/debug -L '^quarantine$' --no-tests=ignore --output-on-failure
+          fi
       - name: Configure release
         run: cmake --preset release
       - name: Build release
         run: cmake --build --preset release
       - name: Test release
-        run: ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+          else
+            ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+          fi
       - name: Configure patent-free FFmpeg
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cmake --preset debug -B build/patent-free -DLUX_FFMPEG_PATENT_DECODERS=OFF
@@ -1042,7 +1057,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
-            mesa-vulkan-drivers libvulkan1
+            mesa-vulkan-drivers libvulkan1 xvfb xauth
       - name: Keep the software Vulkan driver loaded for leak checks
         if: matrix.id == 'linux-asan'
         run: |
@@ -1092,7 +1107,9 @@ jobs:
         env:
           MATRIX_ID: ${{ matrix.id }}
         run: |
-          if [ "$MATRIX_ID" = "macos-asan" ]; then
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+          elif [ "$MATRIX_ID" = "macos-asan" ]; then
             ctest --preset "${{ matrix.preset }}" -E '^desktop_ui_golden_test[.]DesktopWindowLifetimeTest[.]' --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
           else
             ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"

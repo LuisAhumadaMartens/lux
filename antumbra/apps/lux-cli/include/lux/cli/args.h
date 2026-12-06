@@ -14,8 +14,8 @@ struct Options {
   std::vector<std::string> assignments;
   std::optional<double> start_seconds;
   std::optional<std::string> ca_bundle_path;
-  std::string log_level = "info";
-  std::string trace_categories;
+  std::optional<std::string> log_level;
+  std::optional<std::string> trace_categories;
   bool headless = false;
   bool list_settings = false;
   bool stats = false;

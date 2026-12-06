@@ -114,9 +114,36 @@ std::shared_ptr<const manifest::Track> FindTrackOfType(
   return nullptr;
 }
 
+bool HasMuxedOnlyHlsAudio(const manifest::Presentation& presentation,
+                          const manifest::Track* video) {
+  if (presentation.protocol != manifest::Protocol::kHls ||
+      !presentation.hls.has_value() || video == nullptr) {
+    return false;
+  }
+  const auto* extension =
+      std::get_if<manifest::HlsTrackExtension>(&video->extension);
+  if (extension == nullptr || !extension->audio_group.has_value()) {
+    return false;
+  }
+  bool found = false;
+  for (const auto& rendition : presentation.hls->renditions) {
+    if (rendition.type == manifest::RenditionType::kAudio &&
+        rendition.group_id == *extension->audio_group) {
+      if (rendition.uri.has_value()) {
+        return false;
+      }
+      found = true;
+    }
+  }
+  return found;
+}
+
 bool IsHlsAudioSelectionAllowed(
     const manifest::Presentation& presentation, const manifest::Track* video,
     const std::shared_ptr<const manifest::Track>& audio) {
+  if (HasMuxedOnlyHlsAudio(presentation, video)) {
+    return false;
+  }
   if (presentation.protocol != manifest::Protocol::kHls || video == nullptr ||
       video->allowed_audio.empty()) {
     return true;
@@ -142,6 +169,15 @@ bool IsHlsAudioSelectionAllowed(
   return original_set != nullptr &&
          std::ranges::find(video->allowed_audio, original_set->id) !=
              video->allowed_audio.end();
+}
+
+bool IsAutomaticVideoCandidate(
+    const manifest::Presentation& presentation,
+    const std::shared_ptr<const manifest::Track>& video,
+    const std::shared_ptr<const manifest::Track>& audio) {
+  return video != nullptr && video->type() == penumbra::StreamType::kVideo &&
+         (audio == nullptr ||
+          IsHlsAudioSelectionAllowed(presentation, video.get(), audio));
 }
 
 std::shared_ptr<const manifest::Track> FindSwitchingSetRendition(
@@ -731,9 +767,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         video_track_(
             PickTrack(*config_.presentation, penumbra::StreamType::kVideo)),
         automatic_video_track_(video_track_),
-        audio_track_(PickTrack(*config_.presentation,
-                               penumbra::StreamType::kAudio,
-                               config_.initial_audio_track)),
+        audio_track_(
+            HasMuxedOnlyHlsAudio(*config_.presentation, video_track_.get())
+                ? nullptr
+                : PickTrack(*config_.presentation, penumbra::StreamType::kAudio,
+                            config_.initial_audio_track)),
         bandwidth_estimator_(abr::CreateBandwidthEstimator()),
         abr_policy_(abr::CreateAbrPolicy()) {}
 
@@ -1274,8 +1312,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     std::uint64_t current_id = 0;
     std::vector<std::shared_ptr<const manifest::Track>> candidates;
     for (const auto& candidate : active_set->tracks) {
-      if (candidate == nullptr ||
-          candidate->type() != penumbra::StreamType::kVideo) {
+      if (!IsAutomaticVideoCandidate(*config_.presentation, candidate,
+                                     audio_track_)) {
         continue;
       }
       const auto id = static_cast<std::uint64_t>(candidates.size()) + 1;
@@ -1295,7 +1333,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         current_id = id;
       }
     }
-    if (snapshot.candidates.size() < 2 || current_id == 0) {
+    if (snapshot.candidates.empty() ||
+        (snapshot.candidates.size() == 1 && current_id != 0)) {
       return;
     }
     snapshot.current_rendition_id = current_id;
@@ -1451,6 +1490,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   std::string SelectedVideoTrackId() const {
     return video_track_ == nullptr ? std::string{} : video_track_->id.Value();
+  }
+
+  std::optional<absl::Time> DateAt(penumbra::MediaTime position) const {
+    return manifest::ProgramDateTimeAt(*config_.presentation, position);
+  }
+
+  std::optional<absl::Time> TimelineStartDate() const {
+    return manifest::TimelineStartDate(*config_.presentation);
   }
 
   bool OnPlaylistFailover(fetch::StreamKind kind) {
@@ -2055,14 +2102,20 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   static bool MatchesAudioMetadata(const manifest::SwitchingSet& set,
                                    const std::string& language,
-                                   const std::vector<manifest::Role>& roles) {
+                                   const std::vector<manifest::Role>& roles,
+                                   bool exact_roles) {
     if (set.type != penumbra::StreamType::kAudio || set.tracks.empty() ||
         (!language.empty() &&
          !absl::EqualsIgnoreCase(set.language, language))) {
       return false;
     }
     return roles.empty() ||
-           (set.roles.size() == roles.size() &&
+           ((!exact_roles || std::ranges::all_of(set.roles,
+                                                 [&roles](manifest::Role role) {
+                                                   return std::ranges::find(
+                                                              roles, role) !=
+                                                          roles.end();
+                                                 })) &&
             std::ranges::all_of(roles, [&set](manifest::Role role) {
               return HasRole(set, role);
             }));
@@ -2072,24 +2125,31 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       const manifest::Period& period, const std::string& language,
       const std::vector<manifest::Role>& roles) const {
     const manifest::SwitchingSet* selected_set = nullptr;
+    for (const bool exact_roles : {true, false}) {
+      for (const auto& set : period.switching_sets) {
+        if (MatchesAudioMetadata(*set, language, roles, exact_roles) &&
+            (selected_set == nullptr ||
+             (audio_set_id_.has_value() && set->id == *audio_set_id_))) {
+          selected_set = set.get();
+        }
+      }
+      if (selected_set != nullptr) {
+        return selected_set;
+      }
+    }
+    if (language.empty()) {
+      return nullptr;
+    }
     for (const auto& set : period.switching_sets) {
-      if (MatchesAudioMetadata(*set, language, roles) &&
+      if (set->type == penumbra::StreamType::kAudio &&
+          absl::EqualsIgnoreCase(set->language, language) &&
+          !set->tracks.empty() &&
           (selected_set == nullptr ||
            (audio_set_id_.has_value() && set->id == *audio_set_id_))) {
         selected_set = set.get();
       }
     }
-    if (selected_set != nullptr || language.empty()) {
-      return selected_set;
-    }
-    for (const auto& set : period.switching_sets) {
-      if (set->type == penumbra::StreamType::kAudio &&
-          absl::EqualsIgnoreCase(set->language, language) &&
-          !set->tracks.empty()) {
-        return set.get();
-      }
-    }
-    return nullptr;
+    return selected_set;
   }
 
   static const manifest::SwitchingSet* MatchingIdentitySet(
@@ -2479,8 +2539,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return std::nullopt;
     }
     if (config_.presentation->protocol != manifest::Protocol::kDash) {
-      return SeekableRange{.start = config_.presentation->live->window_start,
-                           .end = config_.presentation->live->window_end};
+      const auto& live = *config_.presentation->live;
+      if (!live.window_start.is_finite() || !live.window_end.is_finite() ||
+          live.window_end < live.window_start) {
+        return std::nullopt;
+      }
+      return SeekableRange{.start = live.window_start, .end = live.window_end};
     }
     const std::function<absl::Time()> wall_clock =
         config_.wall_clock == nullptr
@@ -2718,6 +2782,15 @@ std::string AdaptiveSource::SelectedAudioTrackId() const {
 
 std::string AdaptiveSource::SelectedVideoTrackId() const {
   return impl_ == nullptr ? std::string{} : impl_->SelectedVideoTrackId();
+}
+
+std::optional<absl::Time> AdaptiveSource::DateAt(
+    penumbra::MediaTime position) const {
+  return impl_ == nullptr ? std::nullopt : impl_->DateAt(position);
+}
+
+std::optional<absl::Time> AdaptiveSource::TimelineStartDate() const {
+  return impl_ == nullptr ? std::nullopt : impl_->TimelineStartDate();
 }
 
 absl::Status AdaptiveSource::SelectRendition(fetch::StreamKind kind,

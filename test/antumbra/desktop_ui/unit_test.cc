@@ -576,6 +576,103 @@ TEST_F(ComposeTest, ChromeAlphaScalesEveryChromeColour) {
   }
 }
 
+TEST_F(ComposeTest, PositionOffsetTranslatesCaptionGroupAndPreservesSpacing) {
+  auto first = CaptionCue("A");
+  auto second = CaptionCue("B");
+  first.position = 50;
+  second.position = 50;
+  const std::vector cues = {first, second};
+  const Size viewport{480, 270};
+  const auto baseline = CaptionBoxes(RunCaptions(cues, 500000, viewport));
+  ASSERT_EQ(baseline.size(), 2U);
+
+  penumbra::CaptionPreferences preferences;
+  preferences.position_offset_percent = 10;
+  const auto down =
+      CaptionBoxes(RunCaptions(cues, 500000, viewport, preferences));
+  ASSERT_EQ(down.size(), 2U);
+  EXPECT_FLOAT_EQ(down[0].y - baseline[0].y, 27.0F);
+  EXPECT_FLOAT_EQ(down[1].y - baseline[1].y, 27.0F);
+  EXPECT_FLOAT_EQ(down[1].y - down[0].y, baseline[1].y - baseline[0].y);
+
+  preferences.position_offset_percent = -10;
+  const auto up =
+      CaptionBoxes(RunCaptions(cues, 500000, viewport, preferences));
+  ASSERT_EQ(up.size(), 2U);
+  EXPECT_FLOAT_EQ(up[0].y - baseline[0].y, -27.0F);
+  EXPECT_FLOAT_EQ(up[1].y - baseline[1].y, -27.0F);
+
+  preferences.position_offset_percent = 0;
+  const auto zero =
+      CaptionBoxes(RunCaptions(cues, 500000, viewport, preferences));
+  ASSERT_EQ(zero.size(), 2U);
+  EXPECT_FLOAT_EQ(zero[0].y, baseline[0].y);
+  EXPECT_FLOAT_EQ(zero[1].y, baseline[1].y);
+}
+
+TEST_F(ComposeTest, PositionOffsetClampsCaptionGroupToViewport) {
+  auto cue = CaptionCue("A");
+  cue.position = 50;
+  const Size viewport{480, 270};
+  penumbra::CaptionPreferences preferences;
+  preferences.position_offset_percent = 50;
+  const auto down =
+      CaptionBoxes(RunCaptions({cue}, 500000, viewport, preferences));
+  ASSERT_EQ(down.size(), 1U);
+  EXPECT_FLOAT_EQ(down[0].Bottom(), viewport.height);
+
+  preferences.position_offset_percent = -50;
+  const auto up =
+      CaptionBoxes(RunCaptions({cue}, 500000, viewport, preferences));
+  ASSERT_EQ(up.size(), 1U);
+  EXPECT_FLOAT_EQ(up[0].y, 0.0F);
+}
+
+TEST_F(ComposeTest, PositionOffsetDoesNotForceOversizedCaptionIntoViewport) {
+  const auto cue = CaptionCue("A");
+  const Size viewport{480, 20};
+  const auto baseline = CaptionBoxes(RunCaptions({cue}, 500000, viewport));
+  ASSERT_EQ(baseline.size(), 1U);
+  ASSERT_GT(baseline[0].height, viewport.height);
+
+  penumbra::CaptionPreferences preferences;
+  preferences.position_offset_percent = 10;
+  const auto shifted =
+      CaptionBoxes(RunCaptions({cue}, 500000, viewport, preferences));
+  ASSERT_EQ(shifted.size(), 1U);
+  EXPECT_FLOAT_EQ(shifted[0].y - baseline[0].y, 2.0F);
+}
+
+TEST_F(ComposeTest, InvalidPositionOffsetsAreIgnoredAndLogged) {
+  class CapturingSink final : public umbra::observability::Sink {
+   public:
+    void Write(const umbra::observability::LogRecord& record) override {
+      messages.push_back(record.message);
+    }
+    std::vector<std::string> messages;
+  };
+  const auto cue = CaptionCue("A");
+  const Size viewport{480, 270};
+  const auto baseline = CaptionBoxes(RunCaptions({cue}, 500000, viewport));
+  ASSERT_EQ(baseline.size(), 1U);
+  const auto sink = std::make_shared<CapturingSink>();
+  umbra::observability::SetSink(sink);
+  penumbra::CaptionPreferences preferences;
+  for (const int offset : {-51, 51, std::numeric_limits<int>::max()}) {
+    preferences.position_offset_percent = offset;
+    const auto boxes =
+        CaptionBoxes(RunCaptions({cue}, 500000, viewport, preferences));
+    EXPECT_EQ(boxes.size(), 1U);
+    if (boxes.size() == 1U) {
+      EXPECT_FLOAT_EQ(boxes[0].y, baseline[0].y);
+    }
+  }
+  umbra::observability::SetSink(nullptr);
+  EXPECT_TRUE(std::ranges::any_of(sink->messages, [](const auto& message) {
+    return message == "Invalid caption position offset preference";
+  }));
+}
+
 TEST_F(ComposeTest, AvoidsActiveCaptionOverlapsAndKeepsCueIdentity) {
   auto inactive = CaptionCue("X");
   inactive.start_time = 2;
@@ -620,6 +717,54 @@ TEST_F(ComposeTest, PreservesDefaultCaptionPlacement) {
   EXPECT_FLOAT_EQ(boxes[0].x, 0.0F);
   EXPECT_FLOAT_EQ(boxes[0].width, 480.0F);
   EXPECT_FLOAT_EQ(boxes[0].y, 135.0F - boxes[0].height);
+}
+
+TEST_F(ComposeTest, PreservesSingleCaptionGeometryInShortViewports) {
+  Compute(testing::Playing, Size{480, 270});
+  const Style style = StyleOf(tokens_);
+  auto cue = CaptionCue("A");
+  cue.size = 50;
+  auto inactive = CaptionCue("X");
+  inactive.start_time = 2;
+  inactive.end_time = 3;
+  for (const float scale : {1.0F, 2.0F}) {
+    penumbra::CaptionPreferences preferences;
+    preferences.font_size_scale = scale;
+    const float height = (style.large + style.medium) * scale;
+    for (const double position : {0.0, 50.0, 100.0}) {
+      cue.position = position;
+      const Size viewport{480, height / 2};
+      const auto list =
+          RunCaptions({inactive, cue}, 500000, viewport, preferences);
+      const auto boxes = CaptionBoxes(list);
+      ASSERT_EQ(boxes.size(), 1U);
+      EXPECT_FLOAT_EQ(boxes[0].x, 120.0F);
+      EXPECT_FLOAT_EQ(boxes[0].width, 240.0F);
+      EXPECT_FLOAT_EQ(boxes[0].height, height);
+      EXPECT_FLOAT_EQ(
+          boxes[0].y,
+          (viewport.height * static_cast<float>(position / 100)) - height);
+      const auto& glyph = std::get<GlyphCommand>(list.Commands()[1]);
+      const auto shaped = Shaper().Shape("A", TextDirection::kLeftToRight);
+      ASSERT_EQ(shaped.glyphs.size(), 1U);
+      EXPECT_FLOAT_EQ(glyph.origin.y,
+                      boxes[0].Bottom() - (style.small * scale) -
+                          (shaped.glyphs[0].y_offset * glyph.font_size));
+    }
+  }
+}
+
+TEST_F(ComposeTest, MultipleCaptionsStayClampedInShortViewports) {
+  Compute(testing::Playing, Size{480, 270});
+  const Style style = StyleOf(tokens_);
+  const float viewport_height = (style.large + style.medium) / 2;
+  const auto boxes = CaptionBoxes(RunCaptions(
+      {CaptionCue("A"), CaptionCue("B")}, 500000, Size{480, viewport_height}));
+  ASSERT_EQ(boxes.size(), 2U);
+  for (const Rect& box : boxes) {
+    EXPECT_FLOAT_EQ(box.y, 0);
+    EXPECT_FLOAT_EQ(box.height, viewport_height);
+  }
 }
 
 TEST_F(ComposeTest, ResolvedPreferencesRestyleAndHideCaptions) {

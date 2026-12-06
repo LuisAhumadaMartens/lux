@@ -653,6 +653,92 @@ TEST_P(StreamProviderConformance, ElementaryStreamDeliversFixtureInOrder) {
 }
 
 TEST_P(StreamProviderConformance,
+       ElementaryStreamPauseAndResumePreserveDelivery) {
+  LUX_PORT_REQUIRE(Capability::kElementaryStreamFixture);
+  LUX_PORT_REQUIRE(Capability::kElementaryStreamStep);
+  absl::StatusOr<ElementaryStreamFixture> fixture;
+  umbra::source::SchemeRegistry registry;
+  absl::Status registration;
+  Run([&] {
+    fixture = Harness().LoadElementaryStreamFixture();
+    registration = registry.RegisterFrom(Harness().UnderTest());
+  });
+  ASSERT_TRUE(fixture.ok()) << fixture.status();
+  ASSERT_GE(fixture->samples.size(), 2U);
+  ASSERT_TRUE(registration.ok()) << registration;
+  const size_t colon = fixture->url.find(':');
+  ASSERT_NE(colon, std::string::npos);
+  const auto* entry = registry.Find(fixture->url.substr(0, colon));
+  ASSERT_NE(entry, nullptr);
+  ASSERT_EQ(entry->kind, umbra::source::ProviderKind::kElementaryStream);
+  ASSERT_NE(entry->elementary_stream, nullptr);
+
+  auto recorder = std::make_shared<ElementaryRecorder>();
+  absl::StatusOr<std::unique_ptr<ElementaryStream>> stream;
+  Run([&] {
+    ElementaryStreamRequest request;
+    request.url = fixture->url;
+    stream = entry->elementary_stream->Open(std::move(request), recorder);
+  });
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_NE(*stream, nullptr);
+  absl::Status status;
+  const ElementaryRecord before_first_pause = recorder->Snapshot();
+  Run([&] { status = (*stream)->Pause(); });
+  ASSERT_TRUE(status.ok()) << status;
+  EXPECT_EQ(Harness().StepElementaryStream(10), 0U);
+  EXPECT_EQ(recorder->Snapshot().events, before_first_pause.events);
+  Run([&] { status = (*stream)->Resume(); });
+  ASSERT_TRUE(status.ok()) << status;
+  ElementaryRecord before_pause;
+  for (size_t i = 0; i < 1000 && before_pause.samples.empty(); ++i) {
+    ASSERT_EQ(Harness().StepElementaryStream(1), 1U);
+    before_pause = recorder->Snapshot();
+    ASSERT_FALSE(before_pause.events.empty());
+    ASSERT_EQ(before_pause.events.front(), ElementaryEvent::kStreams);
+    ASSERT_NE(before_pause.events.back(), ElementaryEvent::kEnd);
+    ASSERT_NE(before_pause.events.back(), ElementaryEvent::kError);
+  }
+  ASSERT_EQ(before_pause.samples.size(), 1U);
+  Run([&] { status = (*stream)->Pause(); });
+  ASSERT_TRUE(status.ok()) << status;
+  EXPECT_EQ(Harness().StepElementaryStream(10), 0U);
+  EXPECT_EQ(recorder->Snapshot().events, before_pause.events);
+  Run([&] { status = (*stream)->Resume(); });
+  ASSERT_TRUE(status.ok()) << status;
+  ASSERT_TRUE(WaitForElementaryTerminal(*recorder, Harness(), true));
+  const ElementaryRecord record = recorder->Snapshot();
+  ASSERT_GE(record.events.size(), 2U);
+  EXPECT_EQ(record.events.front(), ElementaryEvent::kStreams);
+  EXPECT_EQ(record.events.back(), ElementaryEvent::kEnd);
+  for (size_t i = 1; i + 1 < record.events.size(); ++i) {
+    EXPECT_TRUE(record.events[i] == ElementaryEvent::kSample ||
+                record.events[i] == ElementaryEvent::kStreams);
+  }
+  EXPECT_FALSE(record.error.has_value());
+  ASSERT_EQ(record.samples.size(), fixture->samples.size());
+  for (size_t i = 0; i < fixture->samples.size(); ++i) {
+    const EncodedSample& actual = record.samples[i];
+    const EncodedSample& expected = fixture->samples[i];
+    EXPECT_EQ(actual.track_id, expected.track_id);
+    EXPECT_EQ(actual.pts, expected.pts);
+    EXPECT_EQ(actual.dts, expected.dts);
+    EXPECT_EQ(actual.duration, expected.duration);
+    EXPECT_EQ(actual.key_frame, expected.key_frame);
+    EXPECT_EQ(actual.discontinuity, expected.discontinuity);
+    EXPECT_EQ(BytesOf(actual.data), BytesOf(expected.data));
+  }
+  EXPECT_EQ(Harness().StepElementaryStream(std::numeric_limits<size_t>::max()),
+            0U);
+  Run([&] {
+    EXPECT_EQ((*stream)->Pause().code(), absl::StatusCode::kFailedPrecondition);
+    EXPECT_EQ((*stream)->Resume().code(),
+              absl::StatusCode::kFailedPrecondition);
+    stream->reset();
+  });
+}
+
+TEST_P(StreamProviderConformance,
        ElementaryStreamCancelSuppressesPendingDelivery) {
   LUX_PORT_REQUIRE(Capability::kElementaryStreamFixture);
   LUX_PORT_REQUIRE(Capability::kElementaryStreamStep);
