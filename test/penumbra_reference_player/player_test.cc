@@ -733,6 +733,17 @@ TEST(ReferencePlayerTest, InjectedErrorsReachTheCallbacksWithTheCurrentTicket) {
   });
 }
 
+namespace {
+
+bool AllEqual(const std::vector<float>& samples, size_t first, size_t last,
+              float value) {
+  return std::ranges::all_of(
+      std::span<const float>(samples).subspan(first, last - first),
+      [value](float sample) { return sample == value; });
+}
+
+}
+
 class ReferenceAudioPlayerTest : public testing::Test {
  protected:
   static constexpr SeekTicket kTicket = 1;
@@ -833,6 +844,19 @@ class ReferenceAudioPlayerTest : public testing::Test {
     EXPECT_NE(port_.audio, nullptr);
     std::vector<uint8_t> bytes(frames * 2 * sizeof(float));
     return port_.audio->Read(bytes) / (2 * sizeof(float));
+  }
+
+  [[nodiscard]] std::vector<float> ReadLeftChannel(size_t frames) const {
+    EXPECT_NE(port_.audio, nullptr);
+    std::vector<float> samples(frames * 2, -1.0F);
+    const size_t read =
+        port_.audio->Read({reinterpret_cast<uint8_t*>(samples.data()),
+                           samples.size() * sizeof(float)});
+    std::vector<float> left(read / (2 * sizeof(float)));
+    for (size_t frame = 0; frame < left.size(); ++frame) {
+      left[frame] = samples[frame * 2];
+    }
+    return left;
   }
 
   MediaTime MediaTimeNow() {
@@ -1061,6 +1085,88 @@ TEST_F(ReferenceAudioPlayerTest, SeekDiscardsBufferedAudio) {
   const MediaTime time = MediaTimeNow();
   EXPECT_GE(time, MediaTime::FromSeconds(30));
   EXPECT_LT(time, MediaTime::FromMilliseconds(30100));
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, FillsAGapInTheAudioTimestampsWithSilence) {
+  Create();
+  WriteAudio(0, 1);
+  WriteAudio(300, 1);
+  const std::vector<float> left = ReadLeftChannel(19200);
+  ASSERT_EQ(left.size(), 19200U);
+  EXPECT_TRUE(AllEqual(left, 0, 4800, 0.25F));
+  EXPECT_TRUE(AllEqual(left, 4800, 14400, 0.0F));
+  EXPECT_TRUE(AllEqual(left, 14400, left.size(), 0.25F));
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, ContiguousAudioIsNotPadded) {
+  Create();
+  WriteAudio(0, 2);
+  WriteAudio(200, 1);
+  const std::vector<float> left = ReadLeftChannel(14400);
+  ASSERT_EQ(left.size(), 14400U);
+  EXPECT_TRUE(AllEqual(left, 0, left.size(), 0.25F));
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, TheFirstBufferAfterLoadStartsWhereItIs) {
+  Create();
+  WriteAudio(5000, 1);
+  const std::vector<float> left = ReadLeftChannel(9600);
+  ASSERT_EQ(left.size(), 4800U);
+  EXPECT_TRUE(AllEqual(left, 0, left.size(), 0.25F));
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, ASeekPadsLateAudioWithSilenceUpToThePosition) {
+  Create();
+  Run([&] { ASSERT_TRUE(player_->Seek(2, MediaTime::FromSeconds(30)).ok()); });
+  WriteAudio(30200, 1, 2);
+  const std::vector<float> left = ReadLeftChannel(19200);
+  ASSERT_EQ(left.size(), 14400U);
+  EXPECT_TRUE(AllEqual(left, 0, 9600, 0.0F));
+  EXPECT_TRUE(AllEqual(left, 9600, left.size(), 0.25F));
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, ASeekTrimsAudioBeforeThePosition) {
+  Create();
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(30050)).ok());
+  });
+  WriteAudio(30000, 1, 2);
+  const std::vector<float> left = ReadLeftChannel(9600);
+  ASSERT_EQ(left.size(), 2400U);
+  EXPECT_TRUE(AllEqual(left, 0, left.size(), 0.25F));
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, ASeekDropsAudioEntirelyBeforeThePosition) {
+  Create();
+  Run([&] { ASSERT_TRUE(player_->Seek(2, MediaTime::FromSeconds(30)).ok()); });
+  WriteAudio(29800, 2, 2);
+  WriteAudio(30000, 1, 2);
+  const std::vector<float> left = ReadLeftChannel(19200);
+  ASSERT_EQ(left.size(), 4800U);
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, SilenceKeepsTheClockOnTheMediaTimeline) {
+  Create();
+  WriteAudio(0, 1);
+  WriteAudio(300, 2);
+  Advance(100);
+  size_t frames = 0;
+  for (int step = 0; step < 50; ++step) {
+    frames += ReadLeftChannel(480).size();
+    static_cast<void>(MediaTimeNow());
+    Advance(10);
+  }
+  ASSERT_EQ(frames, 24000U);
+  const MediaTime time = MediaTimeNow();
+  EXPECT_GE(time, MediaTime::FromMilliseconds(400));
+  EXPECT_LT(time, MediaTime::FromMilliseconds(520));
   Stop();
 }
 

@@ -1,33 +1,21 @@
 #include "lux/cli/args.h"
 
-#ifdef __APPLE__
-#include <_locale_posix2008.h>
-#include <_types/_locale_t.h>
-#include <xlocale/_stdlib.h>
-#else
-#include <locale.h>
-#include <stdlib.h>
-#endif
-
 #include <array>
-#include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <map>
-#include <memory>
 #include <optional>
 #include <sstream>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
+#include "absl/strings/charconv.h"
 #include "settings_index.h"
 
 namespace lux::cli {
@@ -139,15 +127,12 @@ std::optional<double> ParseNumber(std::string_view value) {
   if (position != value.size()) {
     return std::nullopt;
   }
-  const std::unique_ptr<std::remove_pointer_t<locale_t>, decltype(&freelocale)>
-      locale(newlocale(LC_NUMERIC_MASK, "C", nullptr), &freelocale);
-  if (!locale) {
-    throw std::runtime_error("could not create numeric locale");
-  }
-  const std::string text(value);
-  errno = 0;
-  const double parsed = strtod_l(text.c_str(), nullptr, locale.get());
-  if (!std::isfinite(parsed) || (errno == ERANGE && parsed == 0.0)) {
+  double parsed = 0.0;
+  const char* const begin = value.data();
+  const char* const end =
+      std::next(begin, static_cast<std::ptrdiff_t>(value.size()));
+  const absl::from_chars_result result = absl::from_chars(begin, end, parsed);
+  if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(parsed)) {
     return std::nullopt;
   }
   return parsed;

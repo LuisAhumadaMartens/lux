@@ -1,4 +1,5 @@
 add_library(penumbra_reference_player STATIC
+  audio_continuity.cc
   audio_ring.cc
   decoder_blocklist.cc
   decoder_chain.cc

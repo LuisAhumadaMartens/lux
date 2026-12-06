@@ -76,8 +76,35 @@ the monotonic clock drives media time.
 - **Flush.** A seek or flush clears the ring and ignores records taken before
   it. A read that races a flush is discarded.
 
-The ring drops audio that does not fit and counts it. Silence insertion across
-timestamp gaps and the converter's own delay are not part of this wiring yet.
+The ring drops audio that does not fit and counts it. The converter's own delay
+is not part of this wiring yet.
+
+## Audio continuity and aligned start
+
+`AudioContinuity` compares the media time of each decoded audio buffer with the
+end of the previous one, using the buffer's duration in media time, so a
+converter that stretches audio does not create false gaps. The reference player
+applies its plan before pushing to the ring:
+
+- **Gap.** A buffer that starts more than ten milliseconds after the expected
+  time is preceded by silence for the missing interval, so the ring keeps one
+  continuous media timeline and the clock does not jump when the gap is played.
+  The silence carries the expected media time and never exceeds the ring
+  capacity.
+- **Overlap.** A buffer that starts more than ten milliseconds before the
+  expected time loses the overlapping leading frames. A buffer that lies
+  entirely before the expected time is discarded.
+- **Discontinuity.** A difference of more than two seconds in either direction
+  is not repaired. The buffer is pushed as it arrives and the clock
+  resynchronises, as it does for any large audio jump.
+- **Aligned start.** After `Seek` the expected time is the seek position, so
+  audio decoded before the target is trimmed and audio that starts later is
+  padded with silence up to the position. A `Flush` and the first load have no
+  expected time and take the first buffer as it comes, because a stream may
+  start at an arbitrary timestamp.
+
+Differences below ten milliseconds are ignored and absorbed by the clock's own
+correction.
 
 ## Synchronisation settings
 
@@ -102,7 +129,8 @@ The reference-player tests run on a fake clock and a fake sink. They cover
 audio-only and video-only timing, offsets in both directions, a decoder that
 delivers frames late while the sink keeps receiving whole reads, and a seeded
 property test that `currentTime` never decreases across latency changes, pauses,
-resumes and underruns. The ten-minute MP4, TS and WebM matrix on macOS and Linux
+resumes and underruns, and silence insertion, trimming and aligned start after
+seeks. The ten-minute MP4, TS and WebM matrix on macOS and Linux
 remains the job of the weekly sync harness.
 
 ## Cadence and frame selection
