@@ -31,8 +31,9 @@ std::string Normalize(std::string_view text) {
 bool Prohibited(std::string_view key) {
   const std::string normalized = Normalize(key);
   for (std::string_view const word :
-       {"authorization", "cookie", "token", "password", "passwd", "secret",
-        "credential", "signature", "apikey", "license", "licence", "drmbody"}) {
+       {"authorization", "cookie", "token", "password", "passwd", "passphrase",
+        "secret", "credential", "signature", "apikey", "license", "licence",
+        "drmbody"}) {
     if (normalized.find(word) != std::string::npos) {
       return true;
     }
@@ -60,6 +61,27 @@ std::string Digest(std::string_view url, std::array<std::uint64_t, 2> key) {
 bool IsKeyChar(char ch) {
   return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
          (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+}
+
+std::size_t SecretValueEnd(std::string_view text, std::size_t offset,
+                           bool header) {
+  if (!header && offset < text.size() &&
+      (text[offset] == '"' || text[offset] == '\'')) {
+    const char quote = text[offset++];
+    bool escaped = false;
+    while (offset < text.size() && text[offset] != '\r' &&
+           text[offset] != '\n') {
+      const char ch = text[offset++];
+      if (!escaped && ch == quote) {
+        break;
+      }
+      escaped = !escaped && ch == '\\';
+    }
+    return offset;
+  }
+  const auto end =
+      text.find_first_of(header ? "\r\n" : " \t\r\n&;,\"'", offset);
+  return end == std::string_view::npos ? text.size() : end;
 }
 
 bool IsSchemeChar(char ch) {
@@ -287,6 +309,10 @@ std::string UrlRedactor::RedactSecretPairs(std::string_view text) const {
       continue;
     }
     auto key_end = separator;
+    while (key_end > 0 &&
+           (text[key_end - 1] == ' ' || text[key_end - 1] == '\t')) {
+      --key_end;
+    }
     if (key_end > 0 &&
         (text[key_end - 1] == '"' || text[key_end - 1] == '\'')) {
       --key_end;
@@ -304,11 +330,7 @@ std::string UrlRedactor::RedactSecretPairs(std::string_view text) const {
            (text[offset] == ' ' || text[offset] == '\t')) {
       result += text[offset++];
     }
-    auto value_end =
-        text.find_first_of(header ? "\r\n" : " \t\r\n&;,\"'", offset);
-    if (value_end == std::string_view::npos) {
-      value_end = text.size();
-    }
+    const auto value_end = SecretValueEnd(text, offset, header);
     result += "[redacted]";
     offset = value_end;
   }

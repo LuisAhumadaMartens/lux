@@ -5,8 +5,8 @@
 #include <variant>
 
 #include "absl/strings/str_cat.h"
+#include "lux/desktop_ui/generated/icon_ids.h"
 #include "lux/desktop_ui/geometry.h"
-#include "lux/desktop_ui/icons.h"
 
 namespace lux::desktop_ui {
 namespace {

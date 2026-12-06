@@ -48,15 +48,7 @@ this suite.
 
 ## Known deviations
 
-| Issue | WPT case | Behaviour |
-|-------|----------|-----------|
-| [#408](https://github.com/LuisAhumadaMartens/lux/issues/408) | `error-sequence.html` | `loadstart` is queued synchronously instead of at a stable state. |
-| [#409](https://github.com/LuisAhumadaMartens/lux/issues/409) | `load-removes-queued-error-event.html` | `load()` from a listener cannot remove events already drained for delivery. |
-| [#410](https://github.com/LuisAhumadaMartens/lux/issues/410) | `offsets-into-the-media-resource/currentTime.html` | `currentTime` before metadata is clamped to the `MediaTime` range. |
-| [#411](https://github.com/LuisAhumadaMartens/lux/issues/411) | `loop-from-ended.tentative.html` | `ended` stays true after `loop` is set. |
-| [#412](https://github.com/LuisAhumadaMartens/lux/issues/412) | `resource-selection-invoke-{load,play,pause}.html` | No transient `NETWORK_NO_SOURCE`. |
-| [#414](https://github.com/LuisAhumadaMartens/lux/issues/414) | `mime-types/canPlayType.html` | A dangling or empty parameter answers the empty string instead of `maybe`. |
-| [#415](https://github.com/LuisAhumadaMartens/lux/issues/415) | `resource-selection-invoke-set-src-networkState.html` | `paused` stays false when `src` is set after `play()` without a source. |
+No known deviations are tracked here.
 
 ## Event traces
 

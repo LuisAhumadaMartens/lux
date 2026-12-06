@@ -169,6 +169,23 @@ TEST_F(LogTest, RedactsUrlsAndCredentialsInMessagesAndFields) {
             std::string::npos);
 }
 
+TEST_F(LogTest, RedactsSrtCredentialsFromLogs) {
+  LUX_LOG(kNet, kError)
+          .Field("srt_passphrase", "field-secret")
+          .Field("source_url",
+                 "srt://user:password@example.com:9000?"
+                 "passphrase=url-secret")
+      << "connect failed passphrase=message-secret";
+  const auto records = sink_->Records();
+  ASSERT_EQ(records.size(), 1U);
+  EXPECT_EQ(records[0].message, "connect failed passphrase=[redacted]");
+  ASSERT_EQ(records[0].fields.size(), 2U);
+  EXPECT_EQ(std::get<std::string>(records[0].fields[0].value), "[redacted]");
+  const auto& url = std::get<std::string>(records[0].fields[1].value);
+  EXPECT_EQ(url.find("password"), std::string::npos);
+  EXPECT_EQ(url.find("url-secret"), std::string::npos);
+}
+
 TEST_F(LogTest, EachThreadSeesItsOwnMessagesInProgramOrder) {
   constexpr int kThreads = 4;
   constexpr int kMessages = 200;

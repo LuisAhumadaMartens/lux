@@ -1254,7 +1254,7 @@ inline constexpr ValueTable<Shadow, 3> kShadowValues = {{
 
 [[nodiscard]] constexpr Tokens ResolveAll(const Context& context,
                                           const Overrides& overrides) {
-  Tokens tokens;
+  Tokens tokens{};
   ResolveValues(kColorValues, context, overrides, tokens);
   ResolveValues(kNumberValues, context, overrides, tokens);
   ResolveValues(kDurationValues, context, overrides, tokens);

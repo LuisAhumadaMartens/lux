@@ -25,6 +25,6 @@ target_link_libraries(umbra_pipeline
     absl::status
     absl::statusor)
 lux_target_options(umbra_pipeline)
-target_compile_options(umbra_pipeline PRIVATE -fno-exceptions)
+lux_disable_exceptions(umbra_pipeline)
 install(TARGETS umbra_pipeline EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

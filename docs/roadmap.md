@@ -65,7 +65,7 @@ Every common subtitle format, styled by settings.
 Umbra in the browser.
 
 - Emscripten build of Umbra; Penumbra web backend with MSE output and WebCodecs + WebGL fallback chosen per stream.
-- `<lux-player>` web component and TypeScript SDK, packed for npm as `lux` in CI dry runs only. Nothing is
+- `<lux-player>` web component and TypeScript SDK, packed for npm as `@lux.cat/player` in CI dry runs only. Nothing is
   published before 1.0.0, and package and product names are provisional until then
   ([ADR-0041](adr/0041-releases-and-package-publication.md)).
 - GitHub Pages demo (URL box, settings panel, stats overlay) and the live design-token playground.

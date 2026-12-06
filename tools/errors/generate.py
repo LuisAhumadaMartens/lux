@@ -123,7 +123,7 @@ def render(records):
             f'{r["media_error"]}.', "",
         ]
     ts = ["export enum ErrorCode {"]
-    kotlin = ["package org.lux", "", "enum class ErrorCode(val code: Int) {"]
+    kotlin = ["package cat.lux", "", "enum class ErrorCode(val code: Int) {"]
     swift = ["public enum ErrorCode: Int {"]
     for r in records:
         ts.append(f'  {r["name"]} = {r["code"]},')

@@ -1,4 +1,4 @@
-package org.lux.designtokens
+package cat.lux.designtokens
 
 enum class Theme(val id: String) {
     DARK("dark"),

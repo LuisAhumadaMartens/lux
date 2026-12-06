@@ -161,6 +161,7 @@ class ValidatorTest(unittest.TestCase):
         record = dict(self.records[1], default=0, range={"min": 0, "max": 5},
                       auto={"value": 0, "policy": "hardware_concurrency_budget"})
         self.validate_records([record])
+        self.validate_records([dict(record, auto={"value": 0, "policy": "decoder_default"})])
         self.validate_records([dict(self.records[6], default=0, range={"min": 0, "max": 8},
                                    auto={"value": 0, "policy": "half_frame_interval_capped"})])
         for auto in ({"value": 1, "policy": "hardware_concurrency_budget"},
@@ -207,6 +208,43 @@ class ValidatorTest(unittest.TestCase):
         self.assertFalse(any(key in settings for key in (
             "text.ass.glyph_cache_max", "text.ass.bitmap_cache_mb",
             "text.ass.apply_user_style")))
+
+    def test_desktop_decoder_settings_contract(self):
+        _, records, _ = validate.validate_documents(
+            validate.read_directory(validate.ROOT / "settings/schema"))
+        for key, maximum in (("decode.video.threads", 64),
+                             ("decode.av1.max_frame_delay", 256)):
+            with self.subTest(key=key):
+                record = records[key]
+                self.assertEqual(record["type"], "integer")
+                self.assertEqual(record["default"], 0)
+                self.assertEqual(record["range"], {"min": 0, "max": maximum})
+                self.assertEqual(record["auto"], {"value": 0, "policy": "decoder_default"})
+                self.assertEqual(record["apply"], "next_load")
+                self.assertEqual(record["platforms"], ["linux", "macos", "windows"])
+        grain = records["decode.av1.apply_film_grain"]
+        self.assertEqual((grain["type"], grain["default"], grain["apply"]),
+                         ("boolean", True, "next_load"))
+        self.assertEqual(grain["platforms"], ["linux", "macos", "windows"])
+
+    def test_android_video_settings(self):
+        _, settings, _ = validate.validate_documents(
+            validate.read_directory(validate.ROOT / "settings/schema"))
+        for key, default, values in (
+                ("playback.video.surface_type", "surface_view",
+                 {"surface_view", "texture_view"}),
+                ("playback.video.tunneling", "off", {"off", "auto", "on"})):
+            with self.subTest(key=key):
+                record = settings[key]
+                self.assertEqual(record["type"], "enum")
+                self.assertEqual(record["default"], default)
+                self.assertEqual(record["unit"], "")
+                self.assertEqual(set(record["platforms"]), {"android", "google_tv"})
+                self.assertEqual(record["apply"], "next_load")
+                self.assertEqual({value["value"] for value in record["values"]},
+                                 values)
+                with self.assertRaises(validate.ValidationError):
+                    validate.validate_setting(dict(record, default="invalid"), (0, 1, 0))
 
     def test_root_validation(self):
         for document in ({}, dict(self.document, schema_version=True),

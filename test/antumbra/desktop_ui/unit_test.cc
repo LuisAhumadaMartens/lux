@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
@@ -19,6 +20,7 @@
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/embedded_font.h"
 #include "lux/desktop_ui/font_face.h"
+#include "lux/desktop_ui/generated/icon_ids.h"
 #include "lux/desktop_ui/geometry.h"
 #include "lux/desktop_ui/glyph_atlas.h"
 #include "lux/desktop_ui/icons.h"
@@ -28,6 +30,7 @@
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
 #include "scenarios.h"
+#include "umbra/player/text_track.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/keyboard_map.h"
@@ -127,6 +130,12 @@ TEST(GlyphAtlasTest, ReportsFullnessAndRecoversAfterReset) {
 TEST(IconTest, MapsTokensAndFallsBackToADot) {
   EXPECT_EQ(IconFromToken("icon.play"), IconId::kPlay);
   EXPECT_EQ(IconFromToken("icon.volume_off"), IconId::kVolumeOff);
+  EXPECT_EQ(IconFromToken("icon.volume"), IconId::kVolumeOn);
+  EXPECT_EQ(IconFromToken("icon.seek"), IconId::kSeek);
+  EXPECT_EQ(IconFromToken("icon.pip"), IconId::kPip);
+  EXPECT_EQ(IconFromToken("icon.captions"), IconId::kCaptions);
+  EXPECT_EQ(IconFromToken("icon.spinner"), IconId::kSpinner);
+  EXPECT_EQ(IconFromToken("icon.error"), IconId::kError);
   EXPECT_EQ(IconFromToken("icon.something_custom"), IconId::kDot);
 }
 
@@ -619,8 +628,44 @@ class ComposeTest : public LayoutTest {
     return Compose(input);
   }
 
+  DrawList RunCaptions(const std::vector<umbra::player::TextCue>& cues,
+                       std::int64_t media_time_us, Size viewport) {
+    layout_ = Compute(testing::Playing, viewport);
+    FrameInput input;
+    input.view_model = snapshot_.get();
+    input.layout = &layout_;
+    input.tokens = &tokens_;
+    input.shaper = &Shaper();
+    input.catalogue = &catalogue_;
+    input.chrome_alpha = 0;
+    input.viewport = viewport;
+    input.captions = &cues;
+    input.media_time_us = media_time_us;
+    return Compose(input);
+  }
+
   Layout layout_;
 };
+
+umbra::player::TextCue CaptionCue(std::string text) {
+  umbra::player::TextCue cue;
+  cue.start_time = 0;
+  cue.end_time = 1;
+  umbra::player::StyledTextRun run;
+  run.text = std::move(text);
+  cue.runs.push_back(std::move(run));
+  return cue;
+}
+
+std::vector<Rect> CaptionBoxes(const DrawList& list) {
+  std::vector<Rect> boxes;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
+      boxes.push_back(box->rect);
+    }
+  }
+  return boxes;
+}
 
 TEST_F(ComposeTest, IsADeterministicFunctionOfItsInputs) {
   const DrawList first = Run(testing::Playing, 1.0F, 1234);
@@ -642,6 +687,108 @@ TEST_F(ComposeTest, ChromeAlphaScalesEveryChromeColour) {
       EXPECT_LE(box->fill.alpha, 0.5F + 1e-6F);
     }
   }
+}
+
+TEST_F(ComposeTest, AvoidsActiveCaptionOverlapsAndKeepsCueIdentity) {
+  auto inactive = CaptionCue("X");
+  inactive.start_time = 2;
+  inactive.end_time = 3;
+  auto first = CaptionCue("A");
+  auto second = CaptionCue("B");
+  first.position = 75;
+  second.position = 75;
+  const std::vector cues = {inactive, first, second};
+
+  const DrawList list = RunCaptions(cues, 500000, Size{480, 270});
+  const DrawList repeated = RunCaptions(cues, 500000, Size{480, 270});
+  EXPECT_EQ(list, repeated);
+
+  const std::vector<Rect> boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 2U);
+  const Style style = StyleOf(tokens_);
+  EXPECT_FLOAT_EQ(boxes[0].x, (480.0F - boxes[0].width) / 2.0F);
+  EXPECT_FLOAT_EQ(boxes[0].y, (270.0F * 0.75F) - boxes[0].height);
+  EXPECT_FLOAT_EQ(boxes[1].y, boxes[0].y - boxes[0].height);
+  EXPECT_FLOAT_EQ(boxes[0].height, style.large + style.medium);
+
+  std::vector<std::uint32_t> glyphs;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      glyphs.push_back(glyph->glyph);
+    }
+  }
+  ASSERT_EQ(glyphs.size(), 2U);
+  EXPECT_EQ(
+      glyphs[0],
+      Shaper().Shape("A", TextDirection::kLeftToRight).glyphs.front().glyph);
+  EXPECT_EQ(
+      glyphs[1],
+      Shaper().Shape("B", TextDirection::kLeftToRight).glyphs.front().glyph);
+}
+
+TEST_F(ComposeTest, PreservesDefaultCaptionPlacement) {
+  const DrawList list = RunCaptions({CaptionCue("A")}, 500000, Size{480, 270});
+  const std::vector<Rect> boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 1U);
+  EXPECT_FLOAT_EQ(boxes[0].x, 0.0F);
+  EXPECT_FLOAT_EQ(boxes[0].width, 480.0F);
+  EXPECT_FLOAT_EQ(boxes[0].y, 135.0F - boxes[0].height);
+}
+
+TEST_F(ComposeTest, UsesSafeDefaultsForNonFiniteCueCoordinates) {
+  for (const double value : {std::numeric_limits<double>::quiet_NaN(),
+                             std::numeric_limits<double>::infinity(),
+                             -std::numeric_limits<double>::infinity()}) {
+    auto cue = CaptionCue("A");
+    cue.position = value;
+    cue.size = value;
+    cue.line = value;
+    const DrawList list = RunCaptions({cue}, 500000, Size{480, 270});
+    const std::vector<Rect> boxes = CaptionBoxes(list);
+    ASSERT_EQ(boxes.size(), 1U);
+    EXPECT_FLOAT_EQ(boxes[0].x, 0.0F);
+    EXPECT_FLOAT_EQ(boxes[0].width, 480.0F);
+    EXPECT_FLOAT_EQ(boxes[0].y, 135.0F - boxes[0].height);
+  }
+}
+
+TEST_F(ComposeTest, AllowsLongTextOverflow) {
+  auto cue = CaptionCue(
+      "A caption long enough to extend beyond the narrow cue box at the edge");
+  cue.position = 0;
+  cue.size = 25;
+
+  const DrawList list = RunCaptions({cue}, 500000, Size{480, 270});
+  const std::vector<Rect> boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 1U);
+  EXPECT_FLOAT_EQ(boxes[0].x, 180.0F);
+  EXPECT_FLOAT_EQ(boxes[0].y, 0.0F);
+  EXPECT_FLOAT_EQ(boxes[0].width, 120.0F);
+
+  bool has_clip = false;
+  bool has_glyph_outside_box = false;
+  for (const DrawCommand& command : list.Commands()) {
+    if (std::holds_alternative<PushClipCommand>(command)) {
+      has_clip = true;
+    } else if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      has_glyph_outside_box |= glyph->origin.x > boxes.front().Right();
+    }
+  }
+  EXPECT_FALSE(has_clip);
+  EXPECT_TRUE(has_glyph_outside_box);
+}
+
+TEST_F(ComposeTest, KeepsDifferentCaptionRegionsIndependent) {
+  auto first = CaptionCue("A");
+  auto second = CaptionCue("B");
+  first.region = "first";
+  second.region = "second";
+  const std::vector cues = {first, second};
+
+  const DrawList list = RunCaptions(cues, 500000, Size{480, 270});
+  const std::vector<Rect> boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 2U);
+  EXPECT_FLOAT_EQ(boxes[0].y, boxes[1].y);
 }
 
 TEST_F(ComposeTest, TheSeekThumbFollowsTheExtrapolatedPlayhead) {

@@ -9,7 +9,7 @@ byte-size settings use integer values in the units stated by their keys.
 The integrator layer for one player. Settings are validated when set. A failed write returns an ErrorDetail and
 leaves the prior value in effect.
 
-\fn std::optional<base::ErrorDetail> umbra::player::Settings::Set(std::string_view key, SettingValue value)
+\fn std::optional<base::ErrorDetail> umbra::player::Settings::Set(std::string_view key, const SettingValue& value)
 Sets a typed integrator value after validating its key, type, enum and range against the generated registry.
 
 \fn std::optional<SettingValue> umbra::player::Settings::Get(std::string_view key) const

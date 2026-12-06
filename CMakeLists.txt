@@ -61,9 +61,29 @@ set(LUX_FUZZ_RSS_LIMIT_MB 2048 CACHE STRING
   "libFuzzer -rss_limit_mb of each fuzz smoke test")
 set(LUX_FUZZ_TIMEOUT 10 CACHE STRING
   "libFuzzer -timeout in seconds of each fuzz smoke test")
+set(LUX_FUZZ_MAX_TOTAL_TIME 300 CACHE STRING
+  "libFuzzer -max_total_time in seconds of each fuzz smoke test")
 
-if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux|iOS|tvOS|Emscripten)$")
+if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux|iOS|tvOS|Emscripten|Windows)$")
   message(FATAL_ERROR "Unsupported CMake system: ${CMAKE_SYSTEM_NAME}.")
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  if(LUX_PORT STREQUAL "desktop")
+    message(FATAL_ERROR
+      "Windows builds the engine only: configure with LUX_PORT=none "
+      "(ADR-0031 has no Windows port yet).")
+  endif()
+  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang"
+      OR NOT CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    message(FATAL_ERROR
+      "Windows builds use clang-cl with the MSVC STL (ADR-0031), not "
+      "${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER}.")
+  endif()
+  if(NOT LUX_SANITIZER STREQUAL "none")
+    message(FATAL_ERROR
+      "Sanitizers are not wired for Windows builds yet; ADR-0031 allows at "
+      "most AddressSanitizer there.")
+  endif()
 endif()
 if(NOT LUX_PORT MATCHES "^(desktop|apple|none)$")
   message(FATAL_ERROR "Only LUX_PORT=desktop, apple, or none is supported.")
@@ -139,6 +159,7 @@ elseif(LUX_PORT STREQUAL "apple")
   add_subdirectory(penumbra/apple)
 endif()
 add_subdirectory(umbra/base)
+add_subdirectory(umbra/drm)
 add_subdirectory(umbra/settings)
 add_subdirectory(umbra/pipeline)
 add_subdirectory(umbra/source)

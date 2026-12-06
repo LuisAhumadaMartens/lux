@@ -36,6 +36,19 @@ foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
   endif()
 endforeach()
 
+if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
+    AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  add_test(NAME conformance.desktop_playback.frame-numbered-h264-mp4
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/desktop_playback.py"
+      "${_assets}" "$<TARGET_FILE:lux-cli>")
+  set_tests_properties(conformance.desktop_playback.frame-numbered-h264-mp4
+    PROPERTIES
+      LABELS "conformance"
+      FIXTURES_REQUIRED "conformance.asset.frame-numbered-h264-mp4"
+      TIMEOUT 40)
+endif()
+
 if(LUX_CONFORMANCE_ASSETS AND TARGET ffmpeg_decoder_conformance_test)
   foreach(_id IN ITEMS
       itu-h264-high-8bit-420

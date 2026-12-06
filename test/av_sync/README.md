@@ -1,5 +1,9 @@
 # A/V synchronisation measurement
 
+Run `av_sync_capture_runner` with a working directory containing its clip and
+capture output. Paths must remain inside that directory after symlinks are
+resolved; parent traversal and symlink output files are rejected.
+
 `tools/av_sync/av_sync.py` analyses a capture produced by a real playback port or
 by a deterministic test. The capture timestamps must use one monotonic clock.
 `video_present_ms` is the instant a flash became visible, and

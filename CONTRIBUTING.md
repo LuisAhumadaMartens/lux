@@ -1,5 +1,8 @@
 # Contributing to Lux
 
+**Package and product names may change before 1.0.0.** No package will be published before then;
+see [ADR-0041](docs/adr/0041-releases-and-package-publication.md).
+
 Thanks for your interest. Lux is designed in the open; contributions to the *design* are as welcome as
 contributions to the code.
 
@@ -38,6 +41,17 @@ diff and logs. Never post DRM licence URLs, tokens or ad unit credentials.
   ([fuzz targets](test/fuzz/README.md)). The [testing guide](docs/testing.md) covers the kinds, the CTest labels
   (register new tests with `lux_add_test`) and the flaky-test policy.
 - Commit messages: imperative mood, ≤ 72-character subject, body explains *why*.
+
+### Continuous integration
+
+Pull requests run change classification, workflow lint, settings, compatibility and conformance manifest checks,
+and the aggregate check `ci-ok`. The changed paths select C++ formatting, design token checks, documentation prose and the site build.
+Editing the pull request description does not restart CI.
+
+Apply the `full-ci` label to run the native licence inventories and remote conformance probe. It also enables
+clang-tidy, the platform builds, sanitizers, libFuzzer, WebAssembly, A/V synchronisation, the C++ API reference
+for the affected paths. Every push to `main` selects the full suite and CodeQL analysis, including for
+documentation changes. See the [CI job descriptions](docs/process.md#continuous-integration).
 
 ## Building the desktop skeleton
 
@@ -164,7 +178,9 @@ To bump the baseline, set `builtin-baseline` to a full vcpkg commit SHA, rebuild
 every preset and re-run the licence review for any changed port. Dependabot
 proposes these bumps ([dependency updates](docs/process.md#dependency-updates)):
 its pull request moves `builtin-baseline` to the full commit SHA of a newer vcpkg
-release tag and runs the full CI matrix, which rebuilds the `debug`, `release`,
+release tag. Update the fixed vcpkg checkout refs, baseline verification commands and cache key prefixes in
+the CI, CodeQL, Apple and A/V workflows to the same SHA in that pull request.
+Apply `full-ci` to run the matrix, which rebuilds the `debug`, `release`,
 `asan` and `tsan` presets from the new baseline. CI does not run the `core`
 workflow, so build it locally (`cmake --workflow --preset core`) before merging.
 Also complete the licence review of every changed port in the same pull request. Dependabot orders release tags only and cannot place an
@@ -353,6 +369,44 @@ banned features are reported without failing it. See
 [`docs/cpp-features.md`](docs/cpp-features.md) for running the probes against
 other toolchains and for how a feature changes status.
 
+### Building the engine on Windows
+
+[ADR-0031](docs/adr/0031-windows-support-scope-and-toolchain.md) builds Umbra and the
+Penumbra interface, with their unit tests, on Windows 11 x64. There is no Windows port,
+so presets configure `LUX_PORT=none` and the desktop port is not built.
+
+- Install Visual Studio 2026 with the C++ desktop workload and the MSVC 14.44
+  toolset and STL, the Windows SDK, CMake and Ninja, plus the LLVM release in
+  `tools/ci/llvm-major` (clang-cl 21 or newer). Lux's targets build only with
+  clang-cl and the MSVC STL; `cl.exe` and MinGW toolchains are rejected at
+  configuration.
+- Prepare vcpkg and a Python 3 on `PATH` outside this repository, as above, using
+  `bootstrap-vcpkg.bat`.
+- From an "x64 Native Tools Command Prompt for VS" configured for MSVC 14.44,
+  point CMake at clang-cl and use the
+  Windows presets:
+
+```bat
+set CC=clang-cl
+set CXX=clang-cl
+set LUX_CLANG_CL=C:\path\to\LLVM\bin\clang-cl.exe
+set LUX_VCPKG_ROOT=%VCPKG_ROOT%
+cmake --workflow --preset windows-debug
+cmake --workflow --preset windows-release
+```
+
+The presets use the `x64-windows-clang` overlay triplet in `cmake/triplets`, which keeps
+vcpkg's static libraries and dynamic CRT and builds FFmpeg as DLLs ([ADR-0014](docs/adr/0014-dependency-and-licensing-policy.md)).
+vcpkg builds target dependencies with clang-cl and the MSVC STL. Set `LUX_CLANG_CL`
+to the absolute compiler path and `LUX_VCPKG_ROOT` to the checked-out vcpkg path so
+vcpkg can find both in its isolated build environment. The triplet disables CMake's
+resource dependency scanner for clean vcpkg builds because it passes resource-compiler
+flags to clang-cl.
+Sanitizers are not available on Windows builds yet.
+CI also installs the `desktop` feature for the triplet to check that every dependency
+builds there; to do so locally, run `vcpkg install --triplet=x64-windows-clang
+--x-feature=desktop --x-feature=tests --x-no-default-features`.
+
 ### Design tokens
 
 The design tokens in `design/tokens/` generate CSS, TypeScript, Swift, Kotlin
@@ -471,9 +525,10 @@ Ads will receive their own opt-in option when that module arrives.
 their media ([conformance assets](test/conformance/README.md#ctest-labels)).
 `LUX_FUZZING` defaults to `OFF`; it requires tests, `LUX_SANITIZER=address`
 and upstream Clang, and adds the libFuzzer executables and `fuzz_smoke.*` tests.
-`LUX_FUZZ_RUNS`, `LUX_FUZZ_SEED`, `LUX_FUZZ_RSS_LIMIT_MB` and
-`LUX_FUZZ_TIMEOUT` hold the smoke budget, and `LUX_FUZZ_CANARIES`
-(default `OFF`) adds the deliberately failing fuzz canaries CI checks.
+`LUX_FUZZ_RUNS`, `LUX_FUZZ_SEED`, `LUX_FUZZ_RSS_LIMIT_MB`,
+`LUX_FUZZ_TIMEOUT` and `LUX_FUZZ_MAX_TOTAL_TIME` hold the smoke budget,
+and `LUX_FUZZ_CANARIES` (default `OFF`) adds the deliberately failing fuzz
+canaries CI checks.
 These are build switches, not runtime settings.
 
 For a manual build without the presets, Abseil must be findable, because
@@ -517,7 +572,7 @@ playback behaviour is implemented yet.
 
 ## Documentation site
 
-The [documentation site](https://luisahumadamartens.github.io/lux/) is built with Starlight
+The [documentation site](https://lux.cat/) is built with Starlight
 ([ADR-0022](docs/adr/0022-documentation-site-and-api-reference.md)) from `docs/`, which `tools/site/` reads in
 place. Keep writing plain GitHub Markdown: start each page with a single `#` heading, which becomes the page title,
 and link to other files with relative paths. Links to pages in `docs/` become site links; links to other
@@ -527,7 +582,7 @@ live only in `tools/site/src/site.mjs`.
 
 You need the Node version in `tools/site/.nvmrc` and pnpm; pnpm switches to the version pinned in
 `tools/site/package.json`. Install the dependencies and the headless Chromium that renders Mermaid, then preview
-(at `http://localhost:4321/lux/`) or build:
+(at `http://localhost:4321/`) or build:
 
 ```sh
 cd tools/site
@@ -547,14 +602,15 @@ node scripts/assemble.mjs --output "$pages"
 lychee --config lychee.toml --offline --root-dir "$pages" "$pages/lux"
 ```
 
-[`.github/workflows/pages.yml`](.github/workflows/pages.yml) does the same in CI. `ci.yml` calls it when the
-change classifier sees documentation, site, prose-check, public header, settings schema or CI changes. It builds
+[`.github/workflows/pages.yml`](.github/workflows/pages.yml) does the same in CI. `ci.yml` calls it on every push to
+`main` and on pull requests that change documentation, site, prose-check, public header, settings schema or CI
+inputs. It builds
 the site and fails on any build warning, assembles the artefact and fails on broken internal links or anchors. On
 `main` it deploys the artefact to GitHub Pages; pull requests never deploy. The routes `/demo/`, `/playground/`
 and `/api/<language>/` are reserved for the web demo, the design playground and the API references: the tasks
 that build them pass their HTML trees to the assembly step with `--subtree <route>=<directory>`, which refuses any
-other route or a collision with a documentation page. A weekly scheduled run, also available on demand from the
-Actions tab, checks external links with retries; it never blocks a pull request.
+other route or a collision with a documentation page. A weekly scheduled run and the manually dispatched
+`Deploy Pages` workflow check external links with retries; they never block a pull request.
 
 The **Check documentation prose** job runs two more checks:
 
@@ -580,7 +636,7 @@ vale README.md docs/vision.md
 
 ## C++ API reference
 
-The [C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/) covers exactly the installed
+The [C++ API reference](https://lux.cat/api/cpp/) covers exactly the installed
 headers. Doxygen 1.18.0 builds it from those headers and from Markdown sidecars in
 [`docs/api/cpp/`](docs/api/cpp/); sources never carry documentation comments
 ([ADR-0022](docs/adr/0022-documentation-site-and-api-reference.md)). Each installed header has a sidecar at the

@@ -92,6 +92,29 @@ TEST(MediaClockTest, AudioPositionInterpolationDoesNotRewind) {
   }
 }
 
+TEST(MediaClockTest, FrequentAudioUpdatesPreserveElapsedMediaTime) {
+  for (const double drift : {0.9999, 1.0, 1.0001}) {
+    MediaClock clock;
+    clock.Reset(MediaTime::Zero(), 0);
+    clock.SetRate(1.0, 0);
+    clock.SetPaused(false, 0);
+    int64_t previous = 0;
+    for (int64_t now = 10'000; now <= 600'000'000; now += 10'000) {
+      const auto audible = static_cast<int64_t>(
+          static_cast<long double>(now) * static_cast<long double>(drift));
+      clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(audible),
+                         .output_latency = TimeDelta::Zero(),
+                         .audio_offset = TimeDelta::Zero(),
+                         .observed_at_us = now},
+                        now);
+      const int64_t actual = clock.Now(now).InMicroseconds();
+      EXPECT_GE(actual, previous);
+      EXPECT_NEAR(actual, audible, 1'000);
+      previous = actual;
+    }
+  }
+}
+
 TEST(MediaClockTest, TracksOneHundredPartsPerMillionAudioDrift) {
   MediaClock clock;
   clock.Reset(MediaTime::Zero(), 20'000);

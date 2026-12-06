@@ -15,7 +15,8 @@ function(lux_setup_fuzzing)
       "as test/fuzz/README.md describes.")
   endif()
   foreach(_budget IN ITEMS LUX_FUZZ_RUNS LUX_FUZZ_SEED
-      LUX_FUZZ_RSS_LIMIT_MB LUX_FUZZ_TIMEOUT)
+      LUX_FUZZ_RSS_LIMIT_MB LUX_FUZZ_TIMEOUT
+      LUX_FUZZ_MAX_TOTAL_TIME)
     if(NOT "${${_budget}}" MATCHES "^[1-9][0-9]*$")
       message(FATAL_ERROR
         "${_budget} must be a positive integer; found '${${_budget}}'.")
@@ -70,7 +71,8 @@ function(_lux_add_fuzz_run_test)
     --runs "${LUX_FUZZ_RUNS}"
     --seed "${LUX_FUZZ_SEED}"
     --rss-limit-mb "${LUX_FUZZ_RSS_LIMIT_MB}"
-    --timeout "${LUX_FUZZ_TIMEOUT}")
+    --timeout "${LUX_FUZZ_TIMEOUT}"
+    --max-total-time "${LUX_FUZZ_MAX_TOTAL_TIME}")
   foreach(_directory IN LISTS _arg_CORPUS)
     list(APPEND _command --corpus "${_directory}")
   endforeach()

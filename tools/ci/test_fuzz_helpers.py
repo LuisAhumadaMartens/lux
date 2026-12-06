@@ -42,6 +42,9 @@ if mode in findings:
     if prefix:
         pathlib.Path(flags["artifact_prefix"] + prefix + "0123").write_bytes(
             b"input")
+if code == 0 and os.environ.get("FAKE_FUZZER_DONE", "1") == "1":
+    seconds = os.environ.get("FAKE_FUZZER_SECONDS", "1")
+    print(f"Done {runs} runs in {seconds} second(s)")
 print(f"stat::number_of_executed_units: {runs}")
 print("stat::average_exec_per_sec:     1234")
 print("stat::new_units_added:          5")
@@ -80,6 +83,7 @@ class RunFuzzTargetTest(unittest.TestCase):
             "--work-dir", str(self.root / "work"),
             "--runs", "50", "--seed", "7",
             "--rss-limit-mb", "2048", "--timeout", "10",
+            "--max-total-time", "30",
             "--dict", str(self.dictionary),
         ]
         for corpus in corpora or (self.corpus, self.regressions):
@@ -106,14 +110,14 @@ class RunFuzzTargetTest(unittest.TestCase):
         self.assertEqual(code, 0, output)
         arguments = json.loads(self.recorded.read_text(encoding="utf-8"))
         artifacts = self.reports / "reader_fuzzer"
-        self.assertEqual(arguments[:8], [
+        self.assertEqual(arguments[:9], [
             "-runs=50", "-seed=7", "-rss_limit_mb=2048",
-            "-malloc_limit_mb=2048", "-timeout=10",
+            "-malloc_limit_mb=2048", "-timeout=10", "-max_total_time=30",
             "-print_final_stats=1",
             f"-artifact_prefix={artifacts.resolve()}{os.sep}",
             f"-dict={self.dictionary.resolve()}",
         ])
-        self.assertEqual(arguments[8:], [
+        self.assertEqual(arguments[9:], [
             str((self.root / "work" / "reader_fuzzer" / "corpus").resolve()),
             str(self.corpus.resolve()), str(self.regressions.resolve()),
         ])
@@ -124,8 +128,20 @@ class RunFuzzTargetTest(unittest.TestCase):
         self.assertEqual(result["stats"]["peak_rss_mb"], 48)
         self.assertEqual(result["budget"], {"runs": 50, "seed": 7,
                                             "rss_limit_mb": 2048,
-                                            "timeout": 10})
+                                            "timeout": 10,
+                                            "max_total_time": 30})
+        self.assertFalse(result["time_capped"])
         self.assertIn("passed: 50 runs", output)
+
+    def test_time_cap_ends_a_slow_target_without_failing_it(self):
+        code, output = self.run_target(environment={
+            "FAKE_FUZZER_RUNS": "10", "FAKE_FUZZER_SECONDS": "31"})
+        self.assertEqual(code, 0, output)
+        result = self.result()
+        self.assertTrue(result["passed"])
+        self.assertTrue(result["time_capped"])
+        self.assertEqual(result["verdict"], "passed at the 30 s time cap")
+        self.assertIn("passed at the 30 s time cap: 10 runs", output)
 
     def test_every_finding_fails_and_keeps_its_reproducer(self):
         for mode, kind in (("crash", "crash"), ("ubsan", "crash"),
@@ -147,9 +163,17 @@ class RunFuzzTargetTest(unittest.TestCase):
         code, output = self.run_target("unrecognized")
         self.assertEqual(code, 1)
         self.assertIn("without a recognized finding", output)
-        code, output = self.run_target(environment={"FAKE_FUZZER_RUNS": "10"})
-        self.assertEqual(code, 1)
-        self.assertIn("executed 10 of the 50 budgeted runs", output)
+        for environment in (
+                {"FAKE_FUZZER_RUNS": "10"},
+                {"FAKE_FUZZER_RUNS": "10", "FAKE_FUZZER_SECONDS": "29"},
+                {"FAKE_FUZZER_RUNS": "10", "FAKE_FUZZER_SECONDS": "31",
+                 "FAKE_FUZZER_DONE": "0"}):
+            with self.subTest(environment=environment):
+                code, output = self.run_target(environment=environment)
+                self.assertEqual(code, 1)
+                self.assertIn("executed 10 of the 50 budgeted runs before "
+                              "the 30 s time cap", output)
+                self.assertFalse(self.result()["time_capped"])
 
     def test_missing_or_empty_corpus_fails(self):
         empty = self.root / "empty"
@@ -200,14 +224,25 @@ class RunFuzzTargetTest(unittest.TestCase):
             str(self.root / "coverage" / "reader_fuzzer" / "%p-%m.profraw"))
 
     def test_budgets_must_be_positive_integers(self):
-        for value in ("0", "-1", "ten"):
-            with self.subTest(value=value):
-                with (self.assertRaises(SystemExit),
-                      contextlib.redirect_stderr(io.StringIO())):
-                    run_fuzz_target.parse_arguments([
-                        "--name", "x", "--executable", "x", "--corpus", "x",
-                        "--work-dir", "x", "--runs", value, "--seed", "1",
-                        "--rss-limit-mb", "1", "--timeout", "1"])
+        budgets = ("--runs", "--seed", "--rss-limit-mb", "--timeout",
+                   "--max-total-time")
+        valid = ["--name", "x", "--executable", "x", "--corpus", "x",
+                 "--work-dir", "x"]
+        for budget in budgets:
+            valid += [budget, "1"]
+        self.assertEqual(
+            run_fuzz_target.parse_arguments(valid).max_total_time, 1)
+        for budget in budgets:
+            for value in ("0", "-1", "ten"):
+                with self.subTest(budget=budget, value=value):
+                    arguments = list(valid)
+                    arguments[arguments.index(budget) + 1] = value
+                    with (self.assertRaises(SystemExit),
+                          contextlib.redirect_stderr(io.StringIO())):
+                        run_fuzz_target.parse_arguments(arguments)
+        with (self.assertRaises(SystemExit),
+              contextlib.redirect_stderr(io.StringIO())):
+            run_fuzz_target.parse_arguments(valid[:-2])
 
 
 class SummarizeFuzzTest(unittest.TestCase):
@@ -215,7 +250,7 @@ class SummarizeFuzzTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)
             budget = {"runs": 50, "seed": 7, "rss_limit_mb": 2048,
-                      "timeout": 10}
+                      "timeout": 10, "max_total_time": 600}
             for name, passed, artifacts in (
                     ("a_fuzzer", True, []),
                     ("b_fuzzer", False, [str(root / "b" / "crash-01")])):
@@ -229,7 +264,8 @@ class SummarizeFuzzTest(unittest.TestCase):
                               "peak_rss_mb": 40}}), encoding="utf-8")
             text = summarize_fuzz.render("Fuzz", root)
         self.assertIn("`-runs=50` `-seed=7` `-rss_limit_mb=2048` "
-                      "`-malloc_limit_mb=2048` `-timeout=10`", text)
+                      "`-malloc_limit_mb=2048` `-timeout=10` "
+                      "`-max_total_time=600`.", text)
         self.assertIn("| `a_fuzzer` | ✅ passed | 50 | 1.5 | 9 | 0 | 0 | 40 "
                       "| none |", text)
         self.assertIn("| `b_fuzzer` | ❌ found a crash |", text)

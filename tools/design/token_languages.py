@@ -521,7 +521,7 @@ SWIFT_UI_BLOCK = [
 
 def render_kotlin(catalogue):
     modifiers = catalogue.modifiers
-    lines = ["package org.lux.designtokens", ""]
+    lines = ["package cat.lux.designtokens", ""]
     for modifier in modifiers:
         lines.append(f"enum class {modifier.type_name}(val id: String) {{")
         lines += [

@@ -190,13 +190,13 @@ reopens when it still exists and the machine is not in an ad break. Focus return
 made while an ad provider owns input, becomes `Held{automatic}` and nothing is emitted. When the break ends, the
 machine emits one `RequestPresentation{picture_in_picture}` if the request is still wanted. It is dropped when the
 user cancels it, when an automatic request meets `AppForegrounded`, when playback becomes unavailable and when the
-platform enters PiP on its own. The modes section exposes `pip.held`. [Erratum #326](https://github.com/LuisAhumadaMartens/lux/issues/326)
+platform enters PiP on its own. The modes section exposes `pip.held`. The [ADR-0040 erratum](adr-0040-erratum.md)
 records that ADR-0040's "no PiP entry during breaks" means held and then entered, not dropped. If the platform enters
 PiP itself during a break, the machine records the fact and emits nothing.
 
-**Settings.** `UiConfig` has `pip_auto_enter` (planned key `ui.pip.auto_enter`, default off) and
-`pip_mirror_captions` (`ui.pip.mirror_captions`, default on). The settings keys of #344 are not on `main`, so these
-fields stand in for them until the schema and runtime wire them, as for the other `UiConfig` fields.
+**Settings.** `UiConfig` has `pip_auto_enter` (`ui.pip.auto_enter`, default off) and
+`pip_mirror_captions` (`ui.pip.mirror_captions`, default on). These fields stand in for the schema settings until
+the runtime wires them, as for the other `UiConfig` fields.
 
 The PiP button itself is a renderer control that sends `TogglePip`. A built-in control with capability detection
 belongs to the web renderer (#155).

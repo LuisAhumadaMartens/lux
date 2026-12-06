@@ -66,7 +66,7 @@ no-comments rule absolute: Doxygen and DocC read them natively, and the build fa
 
 ### Hosting and layout
 
-- The site is served at `https://luisahumadamartens.github.io/lux/`. The base path is configured in one place,
+- The site is served at `https://lux.cat/`. The base path is configured in one place,
   so a custom domain later is a configuration change plus a DNS record; GitHub redirects the old URL.
 - One workflow assembles one Pages artefact:
   - `/` — documentation;

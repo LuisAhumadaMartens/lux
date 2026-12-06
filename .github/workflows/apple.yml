@@ -31,14 +31,13 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read vcpkg baseline
-        id: baseline
-        run: python3 -c 'import json; print("value=" + json.load(open("vcpkg.json"))["builtin-baseline"])' >> "$GITHUB_OUTPUT"
+      - name: Verify vcpkg baseline
+        run: test "$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.value }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
 
@@ -47,7 +46,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-apple-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
+          key: vcpkg-v2-apple-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
 
       - name: Bootstrap vcpkg
         run: ./vcpkg/bootstrap-vcpkg.sh -disableMetrics

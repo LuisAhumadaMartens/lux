@@ -15,7 +15,7 @@ Third-party works are credited on the generated
 |------|--------|-----------|---------------|
 | `download` | A file fetched from one of its `urls`, tried in order. | `sha256` and `size` are required and checked while downloading and on every cache hit. | Blocking tests, once fetched. |
 | `generated` | A committed FFmpeg `lavfi` script in [`generators/`](generators/). | The output is probed with `ffprobe` against `expected` (codecs, profile and level, dimensions, frame rate, frame count, sample rate, channels, duration). DASH generators write an MPD and its sibling segments; the cache retains the complete generated directory. Encoder versions change the bytes, so no digest is pinned. | Blocking tests, offline. |
-| `remote` | A public HLS or DASH presentation streamed from its publisher. | The `urls` must answer with an HLS playlist or a DASH MPD. Live and moving content has no fixed digest or duration. | The non-blocking **Probe remote conformance vectors** job only. |
+| `remote` | A public HLS or DASH presentation streamed from its publisher. | The `urls` must answer with an HLS playlist or a DASH MPD. Live and moving content has no fixed digest or duration. | The **Probe remote conformance vectors** job only. |
 
 ## Manifest format
 
@@ -206,7 +206,5 @@ fails unless the CTest label selection equals `assets.py list --tags`.
   `http.server` fixture, no real network) with PyYAML parity required, and
   generates and verifies every synthetic clip with `LUX_ASSET_OFFLINE=1`,
   then fails unless a second run serves every clip from the cache.
-- **Probe remote conformance vectors** (non-blocking, `continue-on-error`, not
-  required by `ci-ok`): probes the remote streams and every download URL, then
-  downloads and probes the downloads of up to 16 MiB. A failure there reports
-  an outage or link rot; it is not merge evidence.
+- **Probe remote conformance vectors** runs on full CI and probes the remote streams and every download URL, then
+  downloads and probes the downloads of up to 16 MiB. A failure reports an outage or link rot and fails `ci-ok`.

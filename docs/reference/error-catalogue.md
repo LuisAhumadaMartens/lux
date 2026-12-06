@@ -27,6 +27,10 @@ MediaError numbers are metadata for #96, not a mapping implementation.
 | 4003 | DecoderInitializationFailed | decode | fatal | false | 3 | `Internal` | Video decoder failed to initialize |
 | 4004 | CapabilityChanged | decode | degraded | true | 3 | `Unavailable` | Decoder or output capability changed during playback |
 | 5001 | DrmLicenseDenied | drm | fatal | false | 3 | `PermissionDenied` | DRM licence denied |
+| 5002 | DrmConfigurationUnsupported | drm | fatal | false | 3 | `FailedPrecondition` | DRM configuration is unsupported |
+| 5003 | DrmSessionInvalidState | drm | fatal | false | 3 | `FailedPrecondition` | DRM session operation is invalid in the current state |
+| 5004 | DrmBackendFailure | drm | fatal | false | 3 | `Internal` | DRM backend failed without an error detail |
+| 5005 | DrmBackendOperationFailed | drm | fatal | false | 3 | `Internal` | DRM backend operation failed |
 | 6001 | TextInvalid | text | degraded | false | 3 | `InvalidArgument` | Caption data is invalid |
 | 7001 | AdsUnavailable | ads | degraded | false | 2 | `Unavailable` | Ad source is unavailable |
 | 8001 | SettingsInvalid | player | fatal | false | 4 | `InvalidArgument` | Setting value is invalid |

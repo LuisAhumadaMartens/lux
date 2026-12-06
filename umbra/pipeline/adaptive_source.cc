@@ -22,6 +22,7 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
@@ -51,6 +52,7 @@
 #include "umbra/manifest/segment_index.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
 
@@ -77,21 +79,99 @@ base::ErrorDetail ErrorFor(const absl::Status& status) {
           nullptr};
 }
 
+std::shared_ptr<const manifest::Track> FindTrackOfType(
+    const manifest::Presentation& presentation, penumbra::StreamType type,
+    const manifest::TrackId& track_id) {
+  for (const auto& period : presentation.periods) {
+    for (const auto& set : period->switching_sets) {
+      if (set->type != type) {
+        continue;
+      }
+      for (const auto& track : set->tracks) {
+        if (track->id == track_id) {
+          return track;
+        }
+      }
+    }
+  }
+  return nullptr;
+}
+
+std::shared_ptr<const manifest::Track> FindSwitchingSetRendition(
+    const manifest::Presentation& presentation, const manifest::Track& current,
+    const manifest::TrackId& track_id) {
+  for (const auto& period : presentation.periods) {
+    const manifest::SwitchingSet* set = period->FindSwitchingSetOf(current.id);
+    if (set == nullptr || set->type != current.type()) {
+      continue;
+    }
+    for (const auto& candidate : set->tracks) {
+      if (candidate->id == track_id) {
+        return candidate;
+      }
+    }
+  }
+  return nullptr;
+}
+
+bool HasRole(const manifest::SwitchingSet& set, manifest::Role role) {
+  return std::ranges::find(set.roles, role) != set.roles.end();
+}
+
+umbra::player::AudioTrackKind AudioKindFor(const manifest::SwitchingSet& set) {
+  if (HasRole(set, manifest::Role::kDescription)) {
+    return umbra::player::AudioTrackKind::kDescriptions;
+  }
+  if (HasRole(set, manifest::Role::kCommentary)) {
+    return umbra::player::AudioTrackKind::kCommentary;
+  }
+  if (HasRole(set, manifest::Role::kDub)) {
+    return umbra::player::AudioTrackKind::kDub;
+  }
+  if (HasRole(set, manifest::Role::kSign)) {
+    return umbra::player::AudioTrackKind::kSign;
+  }
+  if (HasRole(set, manifest::Role::kEmergency)) {
+    return umbra::player::AudioTrackKind::kEmergency;
+  }
+  if (HasRole(set, manifest::Role::kMain)) {
+    return umbra::player::AudioTrackKind::kMain;
+  }
+  return umbra::player::AudioTrackKind::kAlternative;
+}
+
+umbra::player::VideoTrackKind VideoKindFor(const manifest::SwitchingSet& set) {
+  if (HasRole(set, manifest::Role::kDescription)) {
+    return umbra::player::VideoTrackKind::kDescriptions;
+  }
+  if (HasRole(set, manifest::Role::kCommentary)) {
+    return umbra::player::VideoTrackKind::kCommentary;
+  }
+  if (HasRole(set, manifest::Role::kEmergency)) {
+    return umbra::player::VideoTrackKind::kEmergency;
+  }
+  if (HasRole(set, manifest::Role::kCaption)) {
+    return umbra::player::VideoTrackKind::kCaptions;
+  }
+  if (HasRole(set, manifest::Role::kSubtitle)) {
+    return umbra::player::VideoTrackKind::kSubtitles;
+  }
+  if (HasRole(set, manifest::Role::kSign)) {
+    return umbra::player::VideoTrackKind::kSign;
+  }
+  if (HasRole(set, manifest::Role::kMain)) {
+    return umbra::player::VideoTrackKind::kMain;
+  }
+  return umbra::player::VideoTrackKind::kAlternative;
+}
+
 std::shared_ptr<const manifest::Track> PickTrack(
     const manifest::Presentation& presentation, penumbra::StreamType type,
     const std::optional<manifest::TrackId>& requested = std::nullopt) {
   if (requested.has_value()) {
-    for (const auto& period : presentation.periods) {
-      for (const auto& set : period->switching_sets) {
-        if (set->type != type) {
-          continue;
-        }
-        for (const auto& track : set->tracks) {
-          if (track->id == *requested) {
-            return track;
-          }
-        }
-      }
+    if (auto track = FindTrackOfType(presentation, type, *requested);
+        track != nullptr) {
+      return track;
     }
   }
   for (const auto& period : presentation.periods) {
@@ -784,8 +864,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           candidate->type() != penumbra::StreamType::kVideo) {
         continue;
       }
-      const std::uint64_t id =
-          static_cast<std::uint64_t>(candidates.size() + 1);
+      const auto id = static_cast<std::uint64_t>(candidates.size()) + 1;
       const auto* format =
           std::get_if<manifest::VideoTrackFormat>(&candidate->format);
       const std::int32_t height = format == nullptr ? 0 : format->height;
@@ -838,45 +917,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (current == nullptr) {
       return absl::InvalidArgumentError("rendition type is not selected");
     }
-    std::shared_ptr<const manifest::Track> selected;
-    if (kind == fetch::StreamKind::kAudio) {
-      for (const auto& period : config_.presentation->periods) {
-        for (const auto& set : period->switching_sets) {
-          if (set->type != penumbra::StreamType::kAudio) {
-            continue;
-          }
-          for (const auto& candidate : set->tracks) {
-            if (candidate->id == id) {
-              selected = candidate;
-              break;
-            }
-          }
-          if (selected != nullptr) {
-            break;
-          }
-        }
-        if (selected != nullptr) {
-          break;
-        }
-      }
-    } else {
-      for (const auto& period : config_.presentation->periods) {
-        const manifest::SwitchingSet* set =
-            period->FindSwitchingSetOf(current->id);
-        if (set == nullptr || set->type != current->type()) {
-          continue;
-        }
-        for (const auto& candidate : set->tracks) {
-          if (candidate->id == id) {
-            selected = candidate;
-            break;
-          }
-        }
-        if (selected != nullptr) {
-          break;
-        }
-      }
-    }
+    std::shared_ptr<const manifest::Track> selected =
+        kind == fetch::StreamKind::kAudio
+            ? FindTrackOfType(*config_.presentation,
+                              penumbra::StreamType::kAudio, id)
+            : FindSwitchingSetRendition(*config_.presentation, *current, id);
     if (selected == nullptr) {
       return absl::InvalidArgumentError(
           "rendition is not in the active switching set");
@@ -901,13 +946,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     const absl::Status status =
         Select(fetch::StreamKind::kVideo, automatic_video_track_);
-    if (!status.ok()) {
-      return status;
+    if (status.ok()) {
+      video_track_ = automatic_video_track_;
+      manual_video_selection_ = false;
+      last_video_switch_ms_ = -1;
     }
-    video_track_ = automatic_video_track_;
-    manual_video_selection_ = false;
-    last_video_switch_ms_ = -1;
-    return absl::OkStatus();
+    return status;
   }
 
   std::string SelectedAudioTrackId() const {
@@ -1419,74 +1463,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     for (const auto& period : config_.presentation->periods) {
       for (const auto& set : period->switching_sets) {
         if (set->type == penumbra::StreamType::kAudio) {
-          for (const auto& track : set->tracks) {
-            if (track == nullptr) {
-              continue;
-            }
-            const auto has_role = [&set](manifest::Role role) {
-              return std::ranges::find(set->roles, role) != set->roles.end();
-            };
-            const umbra::player::AudioTrackKind kind =
-                has_role(manifest::Role::kDescription)
-                    ? umbra::player::AudioTrackKind::kDescriptions
-                : has_role(manifest::Role::kCommentary)
-                    ? umbra::player::AudioTrackKind::kCommentary
-                : has_role(manifest::Role::kDub)
-                    ? umbra::player::AudioTrackKind::kDub
-                : has_role(manifest::Role::kSign)
-                    ? umbra::player::AudioTrackKind::kSign
-                : has_role(manifest::Role::kEmergency)
-                    ? umbra::player::AudioTrackKind::kEmergency
-                : has_role(manifest::Role::kMain)
-                    ? umbra::player::AudioTrackKind::kMain
-                    : umbra::player::AudioTrackKind::kAlternative;
-            description.audio_tracks.push_back(
-                {.id = track->id.Value(),
-                 .kind = kind,
-                 .label = set->label,
-                 .language = set->language,
-                 .enabled =
-                     audio_track_ != nullptr && audio_track_->id == track->id});
-          }
+          AppendAudioTracks(*set, description);
         } else if (set->type == penumbra::StreamType::kVideo) {
-          for (const auto& track : set->tracks) {
-            if (track == nullptr) {
-              continue;
-            }
-            const auto has_role = [&set](manifest::Role role) {
-              return std::ranges::find(set->roles, role) != set->roles.end();
-            };
-            const umbra::player::VideoTrackKind kind =
-                has_role(manifest::Role::kDescription)
-                    ? umbra::player::VideoTrackKind::kDescriptions
-                : has_role(manifest::Role::kCommentary)
-                    ? umbra::player::VideoTrackKind::kCommentary
-                : has_role(manifest::Role::kEmergency)
-                    ? umbra::player::VideoTrackKind::kEmergency
-                : has_role(manifest::Role::kCaption)
-                    ? umbra::player::VideoTrackKind::kCaptions
-                : has_role(manifest::Role::kSubtitle)
-                    ? umbra::player::VideoTrackKind::kSubtitles
-                : has_role(manifest::Role::kSign)
-                    ? umbra::player::VideoTrackKind::kSign
-                : has_role(manifest::Role::kMain)
-                    ? umbra::player::VideoTrackKind::kMain
-                    : umbra::player::VideoTrackKind::kAlternative;
-            const auto* format =
-                std::get_if<manifest::VideoTrackFormat>(&track->format);
-            description.video_tracks.push_back(
-                {.id = track->id.Value(),
-                 .kind = kind,
-                 .label = set->label,
-                 .language = set->language,
-                 .selected =
-                     video_track_ != nullptr && video_track_->id == track->id,
-                 .height = format == nullptr ? 0 : format->height,
-                 .bitrate_bps = track->bandwidth_bps.value_or(0),
-                 .codec = track->codecs.empty() ? std::string{}
-                                                : codec::FormatCodecString(
-                                                      track->codecs.front())});
-          }
+          AppendVideoTracks(*set, description);
         }
       }
       if (!period->switching_sets.empty()) {
@@ -1505,35 +1484,82 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
            .encryption_scheme = std::nullopt,
            .output_mode = penumbra::OutputMode::kTexture});
     }
-    if (config_.presentation->type == manifest::PresentationType::kDynamic) {
-      description.duration = penumbra::MediaTime::Infinite();
-    } else if (config_.presentation->duration.is_finite()) {
-      description.duration = penumbra::MediaTime::FromMicroseconds(
-          config_.presentation->duration.InMicroseconds());
-    } else {
-      description.duration = penumbra::MediaTime::Unknown();
-    }
-    if (config_.presentation->type == manifest::PresentationType::kDynamic &&
-        config_.presentation->live.has_value()) {
-      if (config_.presentation->protocol == manifest::Protocol::kDash) {
-        const std::function<absl::Time()> wall_clock =
-            config_.wall_clock == nullptr
-                ? std::function<absl::Time()>([] { return absl::Now(); })
-                : config_.wall_clock;
-        const auto window = manifest::DashAvailableWindow(
-            *config_.presentation, wall_clock(), utc_offset_);
-        if (window.ok()) {
-          description.seekable_range = SeekableRange{
-              .start = window->start, .end = window->available_end};
-        }
-      } else {
-        description.seekable_range =
-            SeekableRange{.start = config_.presentation->live->window_start,
-                          .end = config_.presentation->live->window_end};
-      }
-    }
+    description.duration = PresentationDuration();
+    description.seekable_range = LiveSeekableRange();
     opened_ = true;
     sink_->OnOpened(std::move(description));
+  }
+
+  void AppendAudioTracks(const manifest::SwitchingSet& set,
+                         SourceDescription& description) const {
+    const umbra::player::AudioTrackKind kind = AudioKindFor(set);
+    for (const auto& track : set.tracks) {
+      if (track == nullptr) {
+        continue;
+      }
+      description.audio_tracks.push_back(
+          {.id = track->id.Value(),
+           .kind = kind,
+           .label = set.label,
+           .language = set.language,
+           .enabled =
+               audio_track_ != nullptr && audio_track_->id == track->id});
+    }
+  }
+
+  void AppendVideoTracks(const manifest::SwitchingSet& set,
+                         SourceDescription& description) const {
+    const umbra::player::VideoTrackKind kind = VideoKindFor(set);
+    for (const auto& track : set.tracks) {
+      if (track == nullptr) {
+        continue;
+      }
+      const auto* format =
+          std::get_if<manifest::VideoTrackFormat>(&track->format);
+      description.video_tracks.push_back(
+          {.id = track->id.Value(),
+           .kind = kind,
+           .label = set.label,
+           .language = set.language,
+           .selected = video_track_ != nullptr && video_track_->id == track->id,
+           .height = format == nullptr ? 0 : format->height,
+           .bitrate_bps = track->bandwidth_bps.value_or(0),
+           .codec = track->codecs.empty()
+                        ? std::string{}
+                        : codec::FormatCodecString(track->codecs.front())});
+    }
+  }
+
+  penumbra::MediaTime PresentationDuration() const {
+    if (config_.presentation->type == manifest::PresentationType::kDynamic) {
+      return penumbra::MediaTime::Infinite();
+    }
+    if (config_.presentation->duration.is_finite()) {
+      return penumbra::MediaTime::FromMicroseconds(
+          config_.presentation->duration.InMicroseconds());
+    }
+    return penumbra::MediaTime::Unknown();
+  }
+
+  std::optional<SeekableRange> LiveSeekableRange() const {
+    if (config_.presentation->type != manifest::PresentationType::kDynamic ||
+        !config_.presentation->live.has_value()) {
+      return std::nullopt;
+    }
+    if (config_.presentation->protocol != manifest::Protocol::kDash) {
+      return SeekableRange{.start = config_.presentation->live->window_start,
+                           .end = config_.presentation->live->window_end};
+    }
+    const std::function<absl::Time()> wall_clock =
+        config_.wall_clock == nullptr
+            ? std::function<absl::Time()>([] { return absl::Now(); })
+            : config_.wall_clock;
+    const auto window = manifest::DashAvailableWindow(
+        *config_.presentation, wall_clock(), utc_offset_);
+    if (!window.ok()) {
+      return std::nullopt;
+    }
+    return SeekableRange{.start = window->start, .end = window->available_end};
   }
 
   Queue& QueueFor(uint32_t track_id) {

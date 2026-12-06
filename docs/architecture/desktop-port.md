@@ -35,9 +35,14 @@ output sinks. Decoder requests are held while playback rate is zero and
 delivered after a positive rate is set. Audio conversion runs on the control
 sequence and feeds a bounded PCM ring read by the desktop audio callback. The
 conformance kit is registered against the headless desktop port, with
-test-hook-only and unsupported output-mode cases skipped. The current Umbra
-MP4/TS demuxers are also prerequisites for the conformance-clip integration
-path.
+test-hook-only and unsupported output-mode cases skipped. Its transport cases
+run the curl transport against an in-process loopback server, and its
+fallback-demuxer cases play the AVI clip of `test/fixtures/fallback_demux/`. When conformance
+assets are enabled, a headless CLI integration test loads the generated
+frame-numbered MP4 through the Umbra player and desktop port and checks that
+the player reaches its end state. It does not check that every frame was
+presented. The current Umbra MP4/TS demuxers are prerequisites for this
+conformance-clip integration path.
 
 The catalogue exposes file, HTTP and HTTPS byte streams. `Player::Create`
 registers them with the source scheme registry. Progressive file and HTTP

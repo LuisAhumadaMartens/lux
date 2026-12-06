@@ -342,6 +342,7 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
   }
 
   void Ended(uint32_t identifier) {
+    const std::shared_ptr<Core> keep_alive = shared_from_this();
     bool destroy_transport = false;
     {
       const std::scoped_lock lock(mutex_);

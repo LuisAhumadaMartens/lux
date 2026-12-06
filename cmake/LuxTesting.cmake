@@ -20,11 +20,13 @@ set(_LUX_LABEL_IMPLIES_MODIFIER
 set(_LUX_TARGET_KINDS
   umbra_api_conformance_tests=conformance
   penumbra_fake_port_conformance_test=conformance
+  penumbra_desktop_conformance_test=conformance
   penumbra_reference_player_test=integration
   ffmpeg_decoder_test=integration)
 set(_LUX_NAME_KINDS
   "^penumbra_broken_port\\.=conformance"
   "^penumbra_conformance_report$=conformance"
+  "^penumbra_desktop_conformance_report$=conformance"
   "(_generator|\\.unit|_unit|_unittests)$=unit")
 
 function(_lux_lookup table key out)

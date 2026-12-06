@@ -324,8 +324,9 @@ class JsonParser {
     int64_t number = 0;
     const std::string_view number_text =
         input_.substr(start, position_ - start);
-    const char* const number_end = number_text.data() + number_text.size();
-    const auto parsed = std::from_chars(number_text.data(), number_end, number);
+    const char* const number_begin = std::to_address(number_text.begin());
+    const char* const number_end = std::to_address(number_text.end());
+    const auto parsed = std::from_chars(number_begin, number_end, number);
     if (position_ != start && parsed.ec == std::errc{} &&
         parsed.ptr == number_end) {
       return Json{number};

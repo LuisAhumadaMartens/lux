@@ -10,8 +10,10 @@
 #include <set>
 #include <span>
 #include <string>
+#include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/components.h"
@@ -34,6 +36,21 @@ enum class Capability {
   kComponents,
   kVsyncDrive,
   kAudioRenderDrive,
+  kHttpFixture,
+  kTransportStep,
+  kCoarseHttpTiming,
+  kFallbackDemuxer,
+};
+
+struct HttpFixture {
+  int status = 200;
+  std::vector<std::string> chunks;
+  bool unreachable = false;
+};
+
+struct FallbackClip {
+  std::vector<uint8_t> bytes;
+  std::string name_hint;
 };
 
 std::string CapabilityName(Capability capability);
@@ -51,6 +68,9 @@ class PortHarness {
                                                       MediaTime time);
   virtual size_t DriveAudioRender(AudioSink& sink,
                                   std::span<uint8_t> destination);
+  virtual absl::StatusOr<std::string> ServeHttp(const HttpFixture& fixture);
+  virtual size_t StepTransport(size_t max_events);
+  virtual absl::StatusOr<FallbackClip> LoadFallbackClip();
 };
 
 using PortFactory = std::function<std::unique_ptr<PortHarness>(
@@ -60,6 +80,7 @@ struct PortCase {
   std::string name;
   PortFactory factory;
   std::set<Capability> capabilities;
+  absl::Duration capability_query_budget = absl::Milliseconds(1);
 };
 
 void PrintTo(const PortCase& port_case, std::ostream* out);

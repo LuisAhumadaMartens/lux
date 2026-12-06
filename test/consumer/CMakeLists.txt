@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 find_package(Lux CONFIG REQUIRED PATHS "${LUX_INSTALL_PREFIX}" NO_DEFAULT_PATH)
-foreach(_target IN ITEMS umbra::base umbra::player umbra::c_api penumbra::interface
+foreach(_target IN ITEMS umbra::base umbra::drm umbra::player umbra::c_api penumbra::interface
     lux::design_tokens)
   if(NOT TARGET ${_target})
     message(FATAL_ERROR "Installed package is missing ${_target}")
@@ -30,7 +30,7 @@ elseif(NOT LUX_BUILD_ADS AND TARGET umbra::ads)
   message(FATAL_ERROR "The ads target must be opt-in")
 endif()
 
-foreach(_target IN ITEMS umbra::base umbra::player umbra::ads umbra::ui
+foreach(_target IN ITEMS umbra::base umbra::drm umbra::player umbra::ads umbra::ui
     penumbra::desktop)
   if(TARGET ${_target})
     get_target_property(_dependencies ${_target} INTERFACE_LINK_LIBRARIES)
@@ -39,7 +39,7 @@ foreach(_target IN ITEMS umbra::base umbra::player umbra::ads umbra::ui
     endif()
     foreach(_dependency IN LISTS _dependencies)
       if(NOT _dependency MATCHES
-          "^(penumbra::interface|umbra::base|\\$<LINK_ONLY:(absl::[a-z0-9_]+|Threads::Threads|umbra::(base|codec|fetch|manifest|observability|pipeline|settings|source))>)$")
+          "^(penumbra::interface|umbra::base|\\$<LINK_ONLY:(absl::[a-z0-9_]+|Threads::Threads|umbra::(base|codec|drm|fetch|manifest|observability|pipeline|settings|source))>)$")
         message(FATAL_ERROR
           "${_target} must link only penumbra::interface and umbra::base, "
           "plus Abseil, Threads::Threads and Lux static libraries as "
@@ -57,7 +57,7 @@ if(_token_dependencies)
     "not ${_token_dependencies}")
 endif()
 
-set(_package_targets umbra::base umbra::player umbra::c_api penumbra::interface
+set(_package_targets umbra::base umbra::drm umbra::player umbra::c_api penumbra::interface
   lux::design_tokens)
 if(TARGET penumbra::desktop)
   list(APPEND _package_targets penumbra::desktop)

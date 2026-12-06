@@ -338,7 +338,7 @@ reservation rather than modifying the accepted ADR body or designing the later f
 | MIME/key-system capability probe | CapabilityRequest and synchronous QueryDecoding, supported/smooth/power-efficient per ADR-0016. Speed budget/cache conformance is #71. |
 | In-place codec-switch query | CanChangeType and sample config_change, with recreate fallback for unsupported changes. |
 | Maximum video capabilities | PlayerConfig.video_ceiling before resource allocation. |
-| Capability changed/restart | PortErrorCategory::kCapability plus RecoveryHint::kRecreate and canonical non-OK Status. The catalogue code is `CapabilityChanged` (4004, category decode, degraded, MediaError 3), which Umbra maps to the recreate step of ADR-0018. |
+| Capability changed/restart | PortErrorCategory::kCapability plus RecoveryHint::kRecreate and canonical non-OK Status. Umbra attempts recreation and, if its attempt budget is exhausted, maps an untagged status to `CapabilityChanged` (4004, category decode, degraded, MediaError 3). An attached authenticated detail takes precedence; a failure to create the replacement uses the creation failure mapping instead. |
 | EME DRM handle/session model | ADR-0016 explicitly reserves CDM attachment to D-27; encryption metadata and StreamConfig scheme are present now, no invented CDM interface. |
 | Player instance limit | GetLimits and CreatePlayer's `kResourceExhausted`; one instance per playback. |
 | Local/remote audio latency | PlaybackSnapshot and AudioSink::GetOutputLatency. |
@@ -351,13 +351,13 @@ interfaces that D-08 (#8) and D-14 (#14) left open are declared in
 
 **Errors:** the existing Status boundary deliberately contains no new structured payload/catalogue. #49's merged
 `MakeError`/`GetErrorDetail` helpers and catalogue integrate without changing these interfaces; an integration
-test passes their `kDecoderFallback` ErrorDetail through both port events and delivery failures. Capability
-change/recreate and instance exhaustion still use canonical codes because the current catalogue has no dedicated
-entries for them. Assigning those codes is a catalogue/D-06 follow-up, not a second payload here.
+test passes their `kDecoderFallback` ErrorDetail through both port events and delivery failures. For capability
+change/recreate, the port supplies the canonical status and Umbra applies the catalogue fallback above without
+requiring Penumbra to depend on Umbra. Instance exhaustion uses the creation failure mapping.
 
 **API reference:** every call's semantics are documented here, without source comments. The installed value
 types (`port_types.h`, `interface.h` and the media types) are in the
-[C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/), whose build fails on an undocumented
+[C++ API reference](https://lux.cat/api/cpp/), whose build fails on an undocumented
 or stale symbol. The abstract interfaces in `internal_include/` are not installed, so this page remains their
 reference.
 

@@ -12,16 +12,30 @@ lux_target_options(penumbra_desktop_port_test)
 gtest_discover_tests(penumbra_desktop_port_test
   TEST_PREFIX "penumbra_desktop_port_test.")
 
+find_package(OpenSSL REQUIRED)
 add_executable(penumbra_desktop_conformance_test
-  desktop_conformance_test.cc)
+  desktop_conformance_test.cc
+  http_test_server.cc)
 target_include_directories(penumbra_desktop_conformance_test PRIVATE
   "${PROJECT_SOURCE_DIR}/test/penumbra_conformance/include")
+target_compile_definitions(penumbra_desktop_conformance_test PRIVATE
+  "LUX_FALLBACK_FIXTURE_DIR=\"${PROJECT_SOURCE_DIR}/test/fixtures/fallback_demux\"")
 target_link_libraries(penumbra_desktop_conformance_test PRIVATE
   penumbra::desktop_port penumbra::conformance_kit
-  penumbra::conformance_main umbra::base_test_support GTest::gtest)
+  penumbra::conformance_main umbra::base_test_support absl::strings
+  OpenSSL::SSL OpenSSL::Crypto Threads::Threads GTest::gtest)
 lux_target_options(penumbra_desktop_conformance_test)
 gtest_discover_tests(penumbra_desktop_conformance_test
-  TEST_PREFIX "penumbra_desktop_conformance.")
+  TEST_PREFIX "penumbra_desktop_conformance."
+  DISCOVERY_TIMEOUT 60
+  PROPERTIES TIMEOUT 300)
+add_test(NAME penumbra_desktop_conformance_report
+  COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/test/penumbra_conformance/check_report.py"
+    --executable "$<TARGET_FILE:penumbra_desktop_conformance_test>"
+    --output "${CMAKE_CURRENT_BINARY_DIR}/desktop_port_conformance_report.json"
+    --port desktop)
+set_tests_properties(penumbra_desktop_conformance_report PROPERTIES TIMEOUT 300)
 
 add_executable(penumbra_desktop_audio_test
   audio_renderer_test.cc
@@ -75,6 +89,10 @@ set(_golden_properties LABELS golden)
 if(LUX_SANITIZER STREQUAL "thread")
   list(APPEND _golden_properties ENVIRONMENT_MODIFICATION
     "TSAN_OPTIONS=string_append::suppressions=${PROJECT_SOURCE_DIR}/test/sanitizers/tsan.supp")
+elseif(LUX_SANITIZER STREQUAL "address" AND
+    CMAKE_SYSTEM_NAME STREQUAL "Linux" AND DEFINED ENV{LUX_LAVAPIPE_LIBRARY})
+  list(APPEND _golden_properties ENVIRONMENT_MODIFICATION
+    "LD_PRELOAD=path_list_prepend:$ENV{LUX_LAVAPIPE_LIBRARY}")
 endif()
 gtest_discover_tests(penumbra_desktop_golden_test
   TEST_PREFIX "penumbra_desktop_golden_test."

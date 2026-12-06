@@ -42,7 +42,7 @@ compiles each header alone at exactly C++20, and `lux_installed_consumer_rejects
 header including Abseil is rejected. `lux_installed_consumer_rejects_abseil_version` proves that a
 mismatched library release is rejected during configuration, before compilation or linking.
 
-The [C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/) documents every installed
+The [C++ API reference](https://lux.cat/api/cpp/) documents every installed
 header. It is generated from the headers and the Markdown sidecars in
 [`docs/api/cpp/`](https://github.com/LuisAhumadaMartens/lux/tree/main/docs/api/cpp), never from source
 comments, and CI fails when a public symbol lacks documentation or an entry no longer matches a declaration

@@ -1,11 +1,14 @@
+import fractions
 import json
 import pathlib
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 import av_sync
+import generate_clip
 import verify_clip
 
 
@@ -34,6 +37,37 @@ def capture(offset_ms, drift_ppm=0.0, count=120):
 
 
 class AvSyncTest(unittest.TestCase):
+    def test_native_vorbis_encoder_is_opt_in(self):
+        for encoder, expected_codec, expected_strict in (
+                (None, "libvorbis", False), ("libvorbis", "libvorbis", False),
+                ("vorbis", "vorbis", True)):
+            with self.subTest(encoder=encoder), mock.patch.object(
+                    generate_clip.subprocess, "run",
+                    return_value=subprocess.CompletedProcess([], 0)) as run:
+                arguments = [
+                    "capture.webm", "--container", "webm", "--fps", "25",
+                    "--sample-rate", "48000",
+                ]
+                if encoder is not None:
+                    arguments.extend(["--vorbis-encoder", encoder])
+                result = generate_clip.main(arguments)
+                self.assertEqual(result, 0)
+                invocation = run.call_args.args[0]
+                self.assertEqual(invocation[invocation.index("-c:a") + 1],
+                                 expected_codec)
+                self.assertEqual("-strict" in invocation, expected_strict)
+                if expected_strict:
+                    self.assertEqual(invocation[invocation.index("-strict") + 1],
+                                     "experimental")
+
+    def test_vorbis_encoder_rejects_non_webm_container(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit) as error:
+            generate_clip.main([
+                "capture.mp4", "--container", "mp4", "--fps", "25",
+                "--sample-rate", "48000", "--vorbis-encoder", "vorbis",
+            ])
+        self.assertEqual(error.exception.code, 2)
+
     def test_clip_probe_validates_container_codecs_rates(self):
         for container, format_name, video_codec, audio_codec in (
             ("mp4", "mov,mp4", "h264", "aac"),
@@ -50,6 +84,33 @@ class AvSyncTest(unittest.TestCase):
                          "sample_rate": "48000"},
                     ],
                 }, container, "25", 48000)
+
+    def test_fractional_frame_rate_tolerance(self):
+        info = {
+            "format": {"format_name": "matroska,webm"},
+            "streams": [
+                {"codec_type": "video", "codec_name": "vp9",
+                 "r_frame_rate": "19001/317", "avg_frame_rate": "19001/317"},
+                {"codec_type": "audio", "codec_name": "vorbis",
+                 "sample_rate": "48000"},
+            ],
+        }
+        verify_clip.verify(info, "webm", "59.94", 48000)
+        video = info["streams"][0]
+        video["r_frame_rate"] = "5994/100"
+        video["avg_frame_rate"] = "0/0"
+        verify_clip.verify(info, "webm", "59.94", 48000)
+        boundary_rate = fractions.Fraction("60000/1001") * fractions.Fraction(
+            "1000001/1000000")
+        video["r_frame_rate"] = (
+            f"{boundary_rate.numerator}/{boundary_rate.denominator}")
+        verify_clip.verify(info, "webm", "59.94", 48000)
+        for rate in ("60/1", "599399/10000", "0/0"):
+            with self.subTest(rate=rate):
+                video["r_frame_rate"] = rate
+                video["avg_frame_rate"] = rate
+                with self.assertRaises(verify_clip.ClipError):
+                    verify_clip.verify(info, "webm", "59.94", 48000)
 
     def test_positive_offset_is_measured_within_quarter_of_target(self):
         document = capture(40)

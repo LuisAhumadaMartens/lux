@@ -425,6 +425,7 @@ TEST_F(PortTest, RecreateHintAndCanonicalStatusArePreserved) {
   ASSERT_EQ(events_->events.size(), 1);
   const auto& error = std::get<PortError>(events_->events[0].detail);
   EXPECT_EQ(error.status.code(), absl::StatusCode::kUnavailable);
+  EXPECT_EQ(error.category, PortErrorCategory::kCapability);
   EXPECT_EQ(error.recovery, RecoveryHint::kRecreate);
 }
 

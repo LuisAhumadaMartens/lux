@@ -20,6 +20,10 @@ public enum ErrorCode: Int {
   case decoderInitializationFailed = 4003
   case capabilityChanged = 4004
   case drmLicenseDenied = 5001
+  case drmConfigurationUnsupported = 5002
+  case drmSessionInvalidState = 5003
+  case drmBackendFailure = 5004
+  case drmBackendOperationFailed = 5005
   case textInvalid = 6001
   case adsUnavailable = 7001
   case settingsInvalid = 8001

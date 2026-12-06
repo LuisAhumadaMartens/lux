@@ -4,21 +4,25 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <ratio>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "lux/desktop_ui/animation.h"
 #include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/generated/icon_ids.h"
 #include "lux/desktop_ui/geometry.h"
-#include "lux/desktop_ui/icons.h"
 #include "lux/desktop_ui/layout.h"
 #include "lux/desktop_ui/structure.h"
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
+#include "umbra/observability/log.h"
 #include "umbra/player/text_track.h"
+#include "umbra/text/caption_layout.h"
 #include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
@@ -35,28 +39,73 @@ struct Window {
   Micros end = 0;
 };
 
+umbra::text::CaptionCueLayout CaptionLayoutOf(const umbra::player::TextCue& cue,
+                                              Size viewport, float box_height) {
+  constexpr double kFullPercent = std::centi::den;
+  constexpr double kHalfPercent = kFullPercent / 2;
+  if (!std::isfinite(cue.size) || !std::isfinite(cue.position)) {
+    LUX_LOG(kText, kWarning) << "Non-finite caption coordinates";
+  }
+  const double size = std::isfinite(cue.size) ? cue.size : kFullPercent;
+  const double position =
+      std::isfinite(cue.position) ? cue.position : kHalfPercent;
+  umbra::text::CaptionCueLayout layout;
+  layout.width =
+      viewport.width * static_cast<float>(std::clamp(
+                           size * std::centi::num / std::centi::den, 0.0, 1.0));
+  layout.height = box_height;
+  layout.line_height = box_height;
+  layout.position_percent = static_cast<float>(kHalfPercent);
+  layout.size_percent = static_cast<float>(kFullPercent);
+  layout.line_percent =
+      static_cast<float>(std::clamp(position, 0.0, kFullPercent));
+  layout.alignment = umbra::text::CaptionAlignment::kCentre;
+  layout.bottom_anchored = true;
+  return layout;
+}
+
+int RegionId(const std::string& name, std::vector<std::string>& regions) {
+  if (name.empty()) {
+    return 0;
+  }
+  auto region = std::ranges::find(regions, name);
+  if (region == regions.end()) {
+    regions.push_back(name);
+    region = std::prev(regions.end());
+  }
+  return static_cast<int>(region - regions.begin()) + 1;
+}
+
 void PaintCaptions(DrawList* list, const FrameInput& input,
                    const Style& style) {
   if (input.captions == nullptr || input.captions->empty()) {
     return;
   }
   const double media_time = static_cast<double>(input.media_time_us) / 1.0e6;
+  std::vector<const umbra::player::TextCue*> active_cues;
+  std::vector<umbra::text::CaptionCueLayout> cue_layouts;
+  std::vector<std::string> regions;
+  const float box_height = style.large + style.medium;
   for (const umbra::player::TextCue& cue : *input.captions) {
     if (media_time < cue.start_time || media_time >= cue.end_time) {
       continue;
     }
-    const float width =
-        input.viewport.width *
-        static_cast<float>(
-            std::clamp(cue.size * std::centi::num / std::centi::den, 0.0, 1.0));
-    const float height = style.large + style.medium;
-    const float x = (input.viewport.width - width) / 2.0F;
-    const float y =
-        (input.viewport.height *
-         static_cast<float>(std::clamp(
-             cue.position * std::centi::num / std::centi::den, 0.0, 1.0))) -
-        height;
-    const Rect box{x, y, width, height};
+    active_cues.push_back(&cue);
+    umbra::text::CaptionCueLayout layout =
+        CaptionLayoutOf(cue, input.viewport, box_height);
+    layout.region_id = RegionId(cue.region, regions);
+    cue_layouts.push_back(layout);
+  }
+  umbra::text::CaptionLayoutInput layout_input;
+  layout_input.viewport_width = input.viewport.width;
+  layout_input.viewport_height = input.viewport.height;
+  layout_input.cues = cue_layouts;
+  const std::vector<umbra::text::PositionedCaption> positioned_cues =
+      umbra::text::LayoutCaptions(layout_input);
+  for (const umbra::text::PositionedCaption& positioned : positioned_cues) {
+    const umbra::player::TextCue& cue = *active_cues[positioned.cue_index];
+    const Rect box{positioned.rect.x, positioned.rect.y, positioned.rect.width,
+                   positioned.rect.height};
     list->FillRoundedRect(box, style.radius_small, style.scrim);
     float glyph_x = box.x + style.small;
     const float baseline = box.Bottom() - style.small;

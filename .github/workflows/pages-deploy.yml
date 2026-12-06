@@ -1,0 +1,41 @@
+name: Deploy Pages
+
+on:
+  workflow_dispatch:
+    inputs:
+      external-links:
+        description: Also check external links
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/pages.yml
+    with:
+      include-cpp-reference: true
+      external-links: ${{ inputs.external-links }}
+
+  deploy:
+    needs: site
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy the Pages artefact
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

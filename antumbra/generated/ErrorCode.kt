@@ -1,4 +1,4 @@
-package org.lux
+package cat.lux
 
 enum class ErrorCode(val code: Int) {
   NetworkTimeout(1001),
@@ -22,6 +22,10 @@ enum class ErrorCode(val code: Int) {
   DecoderInitializationFailed(4003),
   CapabilityChanged(4004),
   DrmLicenseDenied(5001),
+  DrmConfigurationUnsupported(5002),
+  DrmSessionInvalidState(5003),
+  DrmBackendFailure(5004),
+  DrmBackendOperationFailed(5005),
   TextInvalid(6001),
   AdsUnavailable(7001),
   SettingsInvalid(8001),

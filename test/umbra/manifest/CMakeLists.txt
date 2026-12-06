@@ -15,7 +15,7 @@ target_include_directories(umbra_manifest_unittests PRIVATE
 target_compile_definitions(umbra_manifest_unittests PRIVATE
   LUX_MANIFEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 lux_target_options(umbra_manifest_unittests)
-target_compile_options(umbra_manifest_unittests PRIVATE -fno-exceptions)
+lux_disable_exceptions(umbra_manifest_unittests)
 gtest_discover_tests(umbra_manifest_unittests
   TEST_PREFIX "umbra_manifest_unittests."
   DISCOVERY_TIMEOUT 60)

@@ -103,6 +103,26 @@ Category decode, default severity degraded, retryable, canonical code `Unavailab
 
 Category drm, default severity fatal, not retryable, canonical code `PermissionDenied`, MediaError 3.
 
+\var umbra::base::ErrorCode::kDrmConfigurationUnsupported
+`LUX-5002`: DRM configuration is unsupported.
+
+Category drm, default severity fatal, not retryable, canonical code `FailedPrecondition`, MediaError 3.
+
+\var umbra::base::ErrorCode::kDrmSessionInvalidState
+`LUX-5003`: DRM session operation is invalid in the current state.
+
+Category drm, default severity fatal, not retryable, canonical code `FailedPrecondition`, MediaError 3.
+
+\var umbra::base::ErrorCode::kDrmBackendFailure
+`LUX-5004`: DRM backend failed without an error detail.
+
+Category drm, default severity fatal, not retryable, canonical code `Internal`, MediaError 3.
+
+\var umbra::base::ErrorCode::kDrmBackendOperationFailed
+`LUX-5005`: DRM backend operation failed.
+
+Category drm, default severity fatal, not retryable, canonical code `Internal`, MediaError 3.
+
 \var umbra::base::ErrorCode::kTextInvalid
 `LUX-6001`: Caption data is invalid.
 

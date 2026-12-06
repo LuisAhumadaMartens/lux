@@ -185,7 +185,7 @@ void MediaClock::UpdateAudio(const AudioClockUpdate& update,
                              state.playback_rate * kMaxCorrectionRate);
     const int64_t correction =
         std::clamp(difference, -correction_limit, correction_limit);
-    state.anchor_media_us = Clamp(state.anchor_media_us + correction);
+    state.anchor_media_us = Clamp(current + correction);
     state.anchor_monotonic_us = monotonic_us;
   }
   state.audio_media_us = update.media_time.InMicroseconds();

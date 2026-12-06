@@ -43,7 +43,7 @@ if(LUX_PORT STREQUAL "desktop")
   target_compile_definitions(umbra_player PRIVATE LUX_DEFAULT_DESKTOP_PORT=1)
 endif()
 lux_target_options(umbra_player)
-target_compile_options(umbra_player PRIVATE -fno-exceptions)
+lux_disable_exceptions(umbra_player)
 install(TARGETS umbra_player EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

@@ -61,12 +61,13 @@ may rename the player, so **package and product names are provisional until 1.0.
 
 ### Planned coordinates
 
-- **npm:** one package, `lux`, with subpath exports (`lux/ima`, `lux/ui`, `lux/settings-panel`).
-  The name was unclaimed on the registry on 2026-11-01 (a request returned 404). The WASM binary is fetched on
-  demand. The `lux-ffmpeg` add-on ([ADR-0036](0036-web-output-selection-and-ffmpeg-wasm-addon.md)) ships beside it.
-- **Maven:** groupId `io.github.luisahumadamartens`, with artefacts `lux-core`, `lux-compose` and
-  `lux-ima`, through the Central Portal. No snapshots. Central Portal namespace verification for this
-  groupId is unverified and is checked at the rehearsal.
+- **npm:** one package, `@lux.cat/player`, with subpath exports (`@lux.cat/player/ima`, `@lux.cat/player/ui`,
+  `@lux.cat/player/settings-panel`), under the `@lux.cat` organisation the maintainer registered on npm on
+  2026-12-05. The WASM binary is fetched on demand. The `lux-ffmpeg` add-on
+  ([ADR-0036](0036-web-output-selection-and-ffmpeg-wasm-addon.md)) ships beside it as `@lux.cat/ffmpeg`.
+- **Maven:** groupId `cat.lux`, matching the lux.cat domain the maintainer registered, with artefacts
+  `lux-core`, `lux-compose` and `lux-ima`, through the Central Portal. No snapshots. The Central Portal
+  verifies the namespace through a DNS TXT record on lux.cat, added at the rehearsal.
 - **SwiftPM:** the CI-generated distribution repository that ADR-0012 already names, holding only `Package.swift`
   with `binaryTarget`s that point at release zips. A root manifest in the monorepo is not used, for two
   reasons that are tool constraints, which is the only case ADR-0012 allows a satellite for. SwiftPM clones the

@@ -11,6 +11,7 @@
 #include "absl/strings/str_cat.h"
 #include "penumbra/interface/rational.h"
 #include "umbra/base/status.h"
+#include "umbra/codec/pssh.h"
 #include "umbra/codec/reader_util.h"
 #include "umbra/demux/mp4_box.h"
 #include "umbra/demux/mp4_sample_entry.h"
@@ -99,6 +100,12 @@ class MovieParser {
   }
 
   absl::Status Dispatch(const ChildBox& box, size_t depth) {
+    if (box.type == kBoxPssh && depth == 1) {
+      LUX_ASSIGN_OR_RETURN(auto header,
+                           codec::ParseProtectionSystemHeader(box.payload));
+      movie_.protection_headers.push_back(std::move(header));
+      return absl::OkStatus();
+    }
     if (box.type == kTrak) {
       return EnterTrack(box.payload, depth);
     }

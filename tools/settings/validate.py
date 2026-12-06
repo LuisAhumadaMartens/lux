@@ -141,7 +141,7 @@ def validate_setting(record, release):
         require(type(auto["value"]) is int and auto["value"] == 0 and value == 0,
                 "auto must reserve integer zero and use it as the default")
         require((kind == "integer" and record["unit"] == "" and record["range"]["min"] == 0
-                 and auto["policy"] == "hardware_concurrency_budget")
+                 and auto["policy"] in {"hardware_concurrency_budget", "decoder_default"})
                 or (kind == "duration" and auto["policy"] == "half_frame_interval_capped"
                     and record["range"] == {"min": 0, "max": 8}),
                 "auto policy does not match setting type, unit or range")

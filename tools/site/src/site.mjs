@@ -1,4 +1,4 @@
-export const siteUrl = new URL('https://luisahumadamartens.github.io/lux/');
+export const siteUrl = new URL('https://lux.cat/');
 export const sitePath = siteUrl.pathname;
 export const siteLanguage = 'en-GB';
 export const repository = 'https://github.com/LuisAhumadaMartens/lux';

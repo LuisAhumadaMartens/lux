@@ -5,6 +5,7 @@
 #include <memory>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/time/time.h"
@@ -20,6 +21,8 @@
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
+#include "umbra/player/source_router.h"
+#include "umbra/player/text_track.h"
 
 extern "C" int RunCConsumerBegin(void);
 extern "C" int RunCConsumerFinish(void);
@@ -112,7 +115,7 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
         dependencies.capabilities = BorrowCapabilities(*port);
         dependencies.resolve_source =
             [](std::string_view, umbra::player::TextTrackList*,
-               umbra::player::internal::TextTrackRoutingOptions,
+               const umbra::player::internal::TextTrackRoutingOptions&,
                const std::vector<std::string>&,
                bool) -> std::unique_ptr<umbra::pipeline::SampleSource> {
           return std::make_unique<FakeSource>();

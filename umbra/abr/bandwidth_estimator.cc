@@ -2,14 +2,83 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 
 #include "absl/time/time.h"
+#include "absl/types/span.h"
 #include "umbra/observability/metrics.h"
 
 namespace umbra::abr {
+
+std::optional<internal::ActiveTransferMeasurement>
+internal::MeasureActiveTransfer(absl::Span<const ChunkArrival> chunks,
+                                absl::Duration max_inter_arrival_gap,
+                                std::uint64_t min_burst_bytes) {
+  if (chunks.size() < 2 || max_inter_arrival_gap <= absl::ZeroDuration() ||
+      max_inter_arrival_gap == absl::InfiniteDuration() ||
+      min_burst_bytes == 0) {
+    return std::nullopt;
+  }
+
+  ActiveTransferMeasurement result;
+  ActiveTransferMeasurement burst;
+  const auto flush_burst = [&]() {
+    if (burst.bytes < min_burst_bytes) {
+      burst = {};
+      return true;
+    }
+    if (burst.bytes >
+        std::numeric_limits<std::uint64_t>::max() - result.bytes) {
+      return false;
+    }
+    result.bytes += burst.bytes;
+    result.active_transfer_time += burst.active_transfer_time;
+    if (result.active_transfer_time == absl::InfiniteDuration()) {
+      return false;
+    }
+    burst = {};
+    return true;
+  };
+
+  if (chunks.front().bytes == 0 ||
+      chunks.front().arrival_time < absl::ZeroDuration() ||
+      chunks.front().arrival_time == absl::InfiniteDuration()) {
+    return std::nullopt;
+  }
+  for (std::size_t i = 1; i < chunks.size(); ++i) {
+    const auto& chunk = chunks[i];
+    if (chunk.bytes == 0 || chunk.arrival_time == absl::InfiniteDuration() ||
+        chunk.arrival_time <= chunks[i - 1].arrival_time) {
+      return std::nullopt;
+    }
+    const absl::Duration interval =
+        chunk.arrival_time - chunks[i - 1].arrival_time;
+    if (interval > max_inter_arrival_gap) {
+      if (!flush_burst()) {
+        return std::nullopt;
+      }
+      continue;
+    }
+    if (chunk.bytes > std::numeric_limits<std::uint64_t>::max() - burst.bytes) {
+      return std::nullopt;
+    }
+    burst.bytes += chunk.bytes;
+    burst.active_transfer_time += interval;
+    if (burst.active_transfer_time == absl::InfiniteDuration()) {
+      return std::nullopt;
+    }
+  }
+  if (!flush_burst() || result.bytes == 0 ||
+      result.active_transfer_time <= absl::ZeroDuration()) {
+    return std::nullopt;
+  }
+  return result;
+}
+
 namespace {
 
 double HalfLifeAlpha(absl::Duration elapsed, std::int64_t half_life_ms) {
@@ -20,7 +89,10 @@ double HalfLifeAlpha(absl::Duration elapsed, std::int64_t half_life_ms) {
 std::int64_t ClampToInt64(double value) {
   const auto maximum =
       static_cast<double>(std::numeric_limits<std::int64_t>::max());
-  return static_cast<std::int64_t>(std::clamp(value, 0.0, maximum));
+  if (value >= maximum) {
+    return std::numeric_limits<std::int64_t>::max();
+  }
+  return static_cast<std::int64_t>(std::max(value, 0.0));
 }
 
 class DualEwmaBandwidthEstimator final : public BandwidthEstimator {

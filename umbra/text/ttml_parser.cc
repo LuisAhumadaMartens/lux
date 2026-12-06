@@ -5,9 +5,10 @@
 #include <charconv>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
-#include <iterator>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -17,6 +18,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/charconv.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/status.h"
 #include "umbra/base/url_redactor.h"
@@ -300,17 +302,56 @@ class XmlReader {
 };
 
 std::optional<double> Number(std::string_view value) {
-  std::string buffer(value);
-  const char* first = buffer.data();
-  const char* last = first;
-  std::advance(last, static_cast<std::ptrdiff_t>(buffer.size()));
+  const char* const first = std::to_address(value.begin());
+  const char* const last = std::to_address(value.end());
   double result = 0.0;
-  const auto parsed = std::from_chars(first, last, result);
+  const absl::from_chars_result parsed = absl::from_chars(first, last, result);
   if (parsed.ec != std::errc() || parsed.ptr != last ||
       !std::isfinite(result)) {
     return std::nullopt;
   }
   return result;
+}
+
+bool IsXmlSpace(char value) {
+  return value == ' ' || value == '\t' || value == '\r' || value == '\n';
+}
+
+std::optional<std::array<std::uint64_t, 2>> ParseFrameRateMultiplier(
+    std::string_view value) {
+  std::array<std::uint64_t, 2> parts{};
+  std::size_t position = 0;
+  for (std::uint64_t& part : parts) {
+    while (position < value.size() && IsXmlSpace(value[position])) {
+      position++;
+    }
+    const std::size_t start = position;
+    while (position < value.size() && !IsXmlSpace(value[position])) {
+      position++;
+    }
+    if (start == position) {
+      return std::nullopt;
+    }
+    const std::string_view token = value.substr(start, position - start);
+    if (!std::ranges::all_of(token, [](char character) {
+          return character >= '0' && character <= '9';
+        })) {
+      return std::nullopt;
+    }
+    const char* const first = std::to_address(token.begin());
+    const char* const last = std::to_address(token.end());
+    const auto parsed = std::from_chars(first, last, part);
+    if (parsed.ec != std::errc() || parsed.ptr != last || part == 0) {
+      return std::nullopt;
+    }
+  }
+  while (position < value.size() && IsXmlSpace(value[position])) {
+    position++;
+  }
+  if (position != value.size()) {
+    return std::nullopt;
+  }
+  return parts;
 }
 
 std::optional<double> ParseClockTime(std::string_view value,
@@ -438,12 +479,17 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
       return false;
     }
     result->end = parent.begin + *offset;
-  } else if (!dur.empty()) {
+  }
+  if (!dur.empty()) {
     const auto duration = ParseTime(dur, parent.frame_rate, parent.tick_rate);
     if (!duration.has_value()) {
       return false;
     }
-    result->end = result->begin + *duration;
+    const double duration_end = result->begin + *duration;
+    if (end.empty() || !result->end.has_value() ||
+        duration_end < *result->end) {
+      result->end = duration_end;
+    }
   }
   if (parent.end.has_value() &&
       (!result->end.has_value() || *result->end > *parent.end)) {
@@ -581,19 +627,15 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
   }
   const std::string multiplier = Attribute(*root, "frameRateMultiplier");
   if (!multiplier.empty()) {
-    const std::size_t split = multiplier.find(' ');
-    if (split == std::string::npos) {
+    const auto parsed = ParseFrameRateMultiplier(multiplier);
+    if (!parsed.has_value()) {
       return Invalid("invalid TTML frame rate multiplier");
     }
-    const auto numerator =
-        Number(std::string_view(multiplier).substr(0, split));
-    const auto denominator =
-        Number(std::string_view(multiplier).substr(split + 1));
-    if (!numerator.has_value() || !denominator.has_value() ||
-        *denominator == 0.0) {
+    frame_rate *=
+        static_cast<double>((*parsed)[0]) / static_cast<double>((*parsed)[1]);
+    if (!std::isfinite(frame_rate) || frame_rate <= 0.0) {
       return Invalid("invalid TTML frame rate multiplier");
     }
-    frame_rate *= *numerator / *denominator;
   }
   timing.frame_rate = frame_rate;
   const std::string tick_rate_value = Attribute(*root, "tickRate");

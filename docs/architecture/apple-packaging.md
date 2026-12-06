@@ -1,5 +1,8 @@
 # Apple binary packaging
 
+**Package and product names may change before 1.0.0.** No package will be published before then;
+see [ADR-0041](../adr/0041-releases-and-package-publication.md).
+
 The Apple packaging workflow builds the portable engine and its experimental C ABI for iOS and tvOS. The four
 default slices are `ios-arm64`, `ios-simulator-arm64`, `tvos-arm64` and `tvos-simulator-arm64`, each at the
 platform minimums in [ADR-0039](../adr/0039-compatibility-matrix-and-support-tiers.md). Simulator builds use

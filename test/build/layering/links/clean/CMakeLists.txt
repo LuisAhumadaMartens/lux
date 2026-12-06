@@ -17,7 +17,7 @@ target_link_libraries(umbra_helper INTERFACE
   librt advapi32 bcrypt cfgmgr32 comdlg32 crypt32 d3d11 d3d12 dxgi dxguid gdi32
   imm32 mfuuid ncrypt ole32 oleaut32 psapi rpcrt4 secur32 setupapi shell32
   shlwapi strmiids user32 usp10 uuid version vfw32 winmm windowscodecs ws2_32
-  WindowsApp wsock32)
+  WindowsApp wsock32 "@cmake_cxx_std")
 layering_fixture_library(umbra_engine umbra::engine)
 target_link_libraries(umbra_engine INTERFACE umbra::helper)
 target_link_libraries(penumbra_desktop INTERFACE

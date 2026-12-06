@@ -8,6 +8,9 @@ desktop (macOS & Linux). It is inspired by the architecture of YouTube's living-
 
 Lux is **a player, not a platform**: no CMS, no backend, no accounts. Paste a URL, press play.
 
+**Package and product names may change before 1.0.0.** No package will be published before then;
+see [ADR-0041](docs/adr/0041-releases-and-package-publication.md).
+
 > **Status: M0 foundations.** The desktop build skeleton is available; playback is not implemented.
 > The project is being designed in the open. Every significant decision is
 > debated in a [definition issue](https://github.com/LuisAhumadaMartens/lux/issues?q=label%3Atype%3Adefinition)
@@ -64,7 +67,7 @@ Read more in [docs/architecture/overview.md](docs/architecture/overview.md).
 ## Documentation
 
 Browse the documentation, with navigation and search, at
-[luisahumadamartens.github.io/lux](https://luisahumadamartens.github.io/lux/). The site is built from
+[lux.cat](https://lux.cat/). The site is built from
 `docs/` and deployed on every push to `main`.
 
 - [Vision & non-goals](docs/vision.md)

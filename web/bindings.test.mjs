@@ -136,6 +136,7 @@ function createModule() {
       return 0;
     },
     _lux_player_poll_event(handle, event, available) {
+      if (!this.handles.has(handle)) return 2;
       if (!this.pendingEvent) {
         this.HEAPU8[available] = 0;
         return 0;
@@ -282,6 +283,18 @@ test("notify hook pulls events and dispatches them on the JS event loop", async 
     duration: 9
   });
   player.dispose();
+});
+
+test("disposing a player in an event listener stops the event drain", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  player.addEventListener("timeupdate", () => player.dispose());
+  module.pendingEvent = true;
+  module.notify(module.notifyToken);
+  await new Promise((resolve) => queueMicrotask(resolve));
+  assert.equal(module.handles.size, 0);
+  assert.equal(module.allocations.size, 0);
+  assert.equal(module.callbacks.size, 0);
 });
 
 test("play promise resolves on the pulled playing event", async () => {

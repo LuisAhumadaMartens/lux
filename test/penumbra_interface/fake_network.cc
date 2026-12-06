@@ -188,6 +188,11 @@ absl::Status FakeHttpTransport::SetScript(HttpScript script) {
   return absl::OkStatus();
 }
 
+void FakeHttpTransport::SetFaults(FakeHttpFaults faults) {
+  std::scoped_lock const lock(mutex_);
+  faults_ = faults;
+}
+
 absl::StatusOr<std::unique_ptr<HttpRequestHandle>> FakeHttpTransport::Start(
     HttpRequest request, std::shared_ptr<HttpTransportCallbacks> callbacks) {
   PortCallScope const scope;
@@ -198,16 +203,24 @@ absl::StatusOr<std::unique_ptr<HttpRequestHandle>> FakeHttpTransport::Start(
     return absl::InvalidArgumentError("invalid HTTP request");
   }
   HttpScript script;
+  bool regress_arrival_times = false;
   {
     std::scoped_lock const lock(mutex_);
     if (stopped_) {
       return absl::FailedPreconditionError("transport is stopped");
     }
     script = script_;
+    regress_arrival_times = faults_.regress_arrival_times;
     requests_.push_back(request);
   }
   if (script.final_url.empty()) {
     script.final_url = request.url;
+  }
+  if (regress_arrival_times) {
+    for (size_t i = 0; i < script.chunks.size() / 2; ++i) {
+      std::swap(script.chunks[i].arrival_time,
+                script.chunks[script.chunks.size() - 1 - i].arrival_time);
+    }
   }
   auto delivery = std::make_shared<ScriptedDelivery>();
   if (script.status != 0) {
@@ -256,6 +269,9 @@ absl::Status FakeHttpTransport::Stop() {
   PortCallScope const scope;
   std::scoped_lock const lock(mutex_);
   stopped_ = true;
+  if (faults_.deliver_after_stop) {
+    return absl::OkStatus();
+  }
   bool busy = false;
   for (const auto& delivery : deliveries_) {
     delivery->Cancel();

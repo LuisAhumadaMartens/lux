@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "absl/strings/charconv.h"
+
 namespace lux::cli {
 namespace {
 
@@ -98,7 +100,7 @@ bool IsNumber(std::string_view value) {
   const char* const begin = value.data();
   const char* const end =
       std::next(begin, static_cast<std::ptrdiff_t>(value.size()));
-  const auto result = std::from_chars(begin, end, parsed);
+  const absl::from_chars_result result = absl::from_chars(begin, end, parsed);
   return result.ec == std::errc{} && result.ptr == end && std::isfinite(parsed);
 }
 
@@ -136,7 +138,7 @@ std::optional<SettingValue> ParseSettingValue(std::string_view type,
     const char* const begin = value.data();
     const char* const end =
         std::next(begin, static_cast<std::ptrdiff_t>(value.size()));
-    static_cast<void>(std::from_chars(begin, end, parsed));
+    static_cast<void>(absl::from_chars(begin, end, parsed));
     return SettingValue(parsed);
   }
   if (type == "string_list") {
@@ -245,7 +247,8 @@ bool ApplyOption(OptionKind kind, std::string value, Options* options,
       const char* const begin = value_view.data();
       const char* const end =
           std::next(begin, static_cast<std::ptrdiff_t>(value_view.size()));
-      const auto parsed = std::from_chars(begin, end, seconds);
+      const absl::from_chars_result parsed =
+          absl::from_chars(begin, end, seconds);
       if (parsed.ec != std::errc{} || parsed.ptr != end ||
           !std::isfinite(seconds) || seconds < 0.0) {
         *error = "--start requires a non-negative time in seconds";

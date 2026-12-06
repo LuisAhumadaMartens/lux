@@ -279,7 +279,7 @@ def render_cpp(catalogue):
         for name in GROUP_ORDER:
             if deprecations[name]:
                 lines.append(f"  ApplyDeprecations(k{name}Deprecations, effective);")
-    lines.append("  Tokens tokens;")
+    lines.append("  Tokens tokens{};")
     for name in GROUP_ORDER:
         if tables[name][0]:
             lines.append(f"  ResolveValues(k{name}Values, context, {effective}, tokens);")

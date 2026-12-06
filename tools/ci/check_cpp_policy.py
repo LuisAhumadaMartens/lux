@@ -1,4 +1,6 @@
 import argparse
+import concurrent.futures
+import os
 import pathlib
 import re
 import shlex
@@ -118,6 +120,7 @@ def main():
     parser = argparse.ArgumentParser(description="Enforce ADR-0013 fail-closed")
     parser.add_argument("-p", type=pathlib.Path, required=True)
     parser.add_argument("--compiler", required=True)
+    parser.add_argument("-j", "--jobs", type=int, default=default_jobs())
     args = parser.parse_args()
     policy = (ROOT / "docs/cpp-features.md").read_text()
     table = policy.split("## Probed features\n", 1)[1].split("\n## ", 1)[0]
@@ -133,22 +136,44 @@ def main():
             print(f"{name}: prohibited feature: {violation}", flush=True)
             failed = True
     seen = set()
+    units = []
     for file, entry in translation_units(args.p.resolve()):
         if file in seen:
             continue
         seen.add(file)
-        print(f"C++20 compatibility: {file.relative_to(ROOT)}", flush=True)
-        result = subprocess.run(
-            compatibility_command(entry, args.compiler), cwd=entry["directory"])
-        failed |= result.returncode != 0
-        for name, numbers in version_dependent_lines(
-                entry, args.compiler).items():
-            shown = ", ".join(str(number) for number in numbers[:5])
-            print(f"{name}: lines {shown} preprocess differently in C++20 and "
-                  "C++23; version-dependent code hides from the C++20 replay",
-                  flush=True)
-            failed = True
+        units.append((file, entry))
+    with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
+        results = pool.map(
+            lambda unit: check_unit(*unit, args.compiler), units)
+        for unit_failed, messages in results:
+            for message in messages:
+                print(message, flush=True)
+            failed |= unit_failed
     return int(failed)
+
+
+def default_jobs():
+    configured = os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "")
+    if configured.isdigit() and int(configured) > 0:
+        return int(configured)
+    return os.cpu_count() or 1
+
+
+def check_unit(file, entry, compiler):
+    messages = [f"C++20 compatibility: {file.relative_to(ROOT)}"]
+    result = subprocess.run(
+        compatibility_command(entry, compiler), cwd=entry["directory"],
+        capture_output=True, text=True)
+    messages += [text.rstrip("\n") for text in (result.stdout, result.stderr)
+                 if text.strip()]
+    failed = result.returncode != 0
+    for name, numbers in version_dependent_lines(entry, compiler).items():
+        shown = ", ".join(str(number) for number in numbers[:5])
+        messages.append(
+            f"{name}: lines {shown} preprocess differently in C++20 and "
+            "C++23; version-dependent code hides from the C++20 replay")
+        failed = True
+    return failed, messages
 
 
 if __name__ == "__main__":

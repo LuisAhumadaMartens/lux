@@ -17,6 +17,13 @@ repeats. For a dynamic MPD, an open final timeline is bounded by `publishTime`
 and `availabilityTimeOffset`; explicitly listed future segments beyond that
 horizon are excluded until a later refresh.
 
+SegmentTemplate initialisation URLs expand representation identifiers,
+bandwidth and escaped dollar signs per representation before URL resolution.
+Segment number and time identifiers are invalid in an initialisation template.
+The `ffmpeg-static.mpd` parser fixture was generated from
+`test/umbra/demux/fixtures/progressive_faststart.mp4` with
+`ffmpeg -i progressive_faststart.mp4 -c copy -f dash -seg_duration 1 index.mpd`.
+
 Role, Accessibility, AudioChannelConfiguration, ContentProtection,
 EssentialProperty, SupplementalProperty, `UTCTiming`, `Location`,
 `PatchLocation`, and EventStream data are mapped into the shared presentation
@@ -26,3 +33,17 @@ EssentialProperty schemes exclude the containing AdaptationSet or
 Representation and produce a warning. Calendar components in `xs:duration`
 are measured from availabilityStartTime. When that attribute is absent, the
 Unix epoch is the deterministic calendar anchor for static presentations.
+
+ContentProtection records `cenc` or `cbcs`, a single UUID default key ID,
+known Widevine, PlayReady, FairPlay and W3C Common system IDs, complete
+base64-decoded version 0 or 1 PSSH boxes, and a DASH-IF `Laurl` licence URL.
+UUIDs are stored as bytes irrespective of letter case. Invalid PSSH boxes,
+mismatched system IDs and unknown systems are ignored with a warning. Licence
+URLs are retained as signalled, without resolving relative
+URLs. The XML reader matches local names rather than namespace URIs.
+PlayReady `pro` objects are not retained because the model cannot distinguish
+them from PSSH data. Protection is currently stored on the switching set:
+representation-level declarations are combined there, so differing keys or
+licence URLs across representations cannot be represented independently. The
+model retains only one default key ID and licence URL. It defaults to `cenc`
+when the scheme is absent. Unsupported `mp4protection` values are rejected.

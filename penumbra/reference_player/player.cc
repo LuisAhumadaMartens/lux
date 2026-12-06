@@ -113,7 +113,9 @@ class FrameQueue final : public VideoFrameSource {
     return frame;
   }
 
-  std::optional<DecodedVideoFrame> Current() const { return latest_; }
+  [[nodiscard]] std::optional<DecodedVideoFrame> Current() const {
+    return latest_;
+  }
 
   void Clear() {
     size_t tail = tail_.load(std::memory_order_relaxed);
@@ -127,7 +129,7 @@ class FrameQueue final : public VideoFrameSource {
     dropped_frames_.store(0, std::memory_order_relaxed);
   }
 
-  uint64_t DroppedFrames() const {
+  [[nodiscard]] uint64_t DroppedFrames() const {
     return dropped_frames_.load(std::memory_order_relaxed);
   }
 

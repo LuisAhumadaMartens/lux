@@ -20,6 +20,13 @@ fetch maps to VAST error 301, a depth overrun to 302 and a response with no ads
 to 303. The caller supplies the fetch callback so the provider integration can
 use the platform HTTP stack and the AdManager lifecycle.
 
+Verification tracking URLs are read from `Verification/TrackingEvents` and
+only `verificationNotExecuted` events are retained. The tracking session sends
+them once on ad start with `[REASON]` set to 2, because the built-in path does
+not execute verification resources. Wrapper verification events are included
+after resolution. Connecting the tracking session to ad playback remains
+follow-up work.
+
 The settings schema defines the wrapper depth, request timeout and response
 size. Their defaults are five wrappers, 5000 ms and 1 MiB. The parser and
 resolver accept explicit options so tests can exercise limits without changing

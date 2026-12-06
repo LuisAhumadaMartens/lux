@@ -8,6 +8,11 @@ lux_embed_blob("${_font_source}" "lux/desktop_ui/embedded_font.h"
   "lux::desktop_ui" EmbeddedFontData
   "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Inter-Regular.ttf")
 
+set(_icon_source "${CMAKE_CURRENT_BINARY_DIR}/embedded_icons.cc")
+lux_embed_blob("${_icon_source}" "lux/desktop_ui/embedded_icons.h"
+  "lux::desktop_ui" EmbeddedIconsData
+  "${CMAKE_CURRENT_SOURCE_DIR}/generated/icon_atlas.bin")
+
 add_library(antumbra_desktop_ui STATIC
   animation.cc
   compose.cc
@@ -23,7 +28,8 @@ add_library(antumbra_desktop_ui STATIC
   strings.cc
   style.cc
   text_shaper.cc
-  "${_font_source}")
+  "${_font_source}"
+  "${_icon_source}")
 add_library(lux::desktop_ui ALIAS antumbra_desktop_ui)
 set_target_properties(antumbra_desktop_ui PROPERTIES
   EXPORT_NAME "lux::desktop_ui")
@@ -41,6 +47,8 @@ target_link_libraries(antumbra_desktop_ui
     absl::status
     absl::statusor
   PRIVATE
+    umbra::caption_layout
+    umbra::observability
     Freetype::Freetype
     harfbuzz::harfbuzz
     absl::strings)

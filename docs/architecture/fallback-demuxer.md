@@ -84,6 +84,7 @@ debug statistics extension of ADR-0020 is part of that wiring.
 | `umbra_demux_unittests` (`FallbackPolicyTest`) | Every mode, a port without the slot, the retry rules, the log record and the counter, with the MP4 demuxer's rejection of a file that has no playable track. |
 | `ffmpeg_fallback_demuxer_test` | Probing, AVI, Ogg Opus, FLV and MP4 playback through the slot with partial reads, grants, seeks, a source that cannot seek, `Stop` with a blocked source, a source failure, an encrypted file, and an MP4 that the own parser rejects and the slot plays. |
 | `ffmpeg_components_test` | The demuxer list of `components.txt` against the built libraries. |
+| `penumbra_fake_port_conformance_test` and `penumbra_desktop_conformance_test` (`FallbackDemuxerConformance`) | Both answers of the slot in the [port conformance kit](porting-guide.md): `kUnimplemented` without retained recipients on the fake port, and probing, opening, grants, ticket rules, end of stream, an unknown file and the `Stop` barrier on the desktop port with the AVI clip. |
 | `layering_include_test` and `layering_target_graph_test` fixtures | libavformat headers and libraries are rejected in Umbra and accepted in a port. |
 
 The clips are in `test/fixtures/fallback_demux/`, made by `generate.sh` with FFmpeg `lavfi` sources and kept to a
@@ -94,4 +95,3 @@ few kilobytes each. Nothing in the tests uses the network or sleeps.
 - Umbra's `FallbackByteSource` over the data source, with the cancellation that lets `Stop` finish.
 - The hook in the progressive demuxer registry of #76, and the statistics counter.
 - A libFuzzer target that drives the enabled demuxers through the bridge (ADR-0025).
-- Conformance cases for both answers of the slot in the kit of #71.

@@ -1,18 +1,18 @@
-package org.lux.designtokens.golden
+package cat.lux.designtokens.golden
 
-import org.lux.designtokens.Color
-import org.lux.designtokens.Context
-import org.lux.designtokens.Contrast
-import org.lux.designtokens.Density
-import org.lux.designtokens.DynamicRange
-import org.lux.designtokens.Motion
-import org.lux.designtokens.Overrides
-import org.lux.designtokens.Rgb
-import org.lux.designtokens.ShadowLayer
-import org.lux.designtokens.ColorSpace
-import org.lux.designtokens.Theme
-import org.lux.designtokens.Tokens
-import org.lux.designtokens.Value
+import cat.lux.designtokens.Color
+import cat.lux.designtokens.Context
+import cat.lux.designtokens.Contrast
+import cat.lux.designtokens.Density
+import cat.lux.designtokens.DynamicRange
+import cat.lux.designtokens.Motion
+import cat.lux.designtokens.Overrides
+import cat.lux.designtokens.Rgb
+import cat.lux.designtokens.ShadowLayer
+import cat.lux.designtokens.ColorSpace
+import cat.lux.designtokens.Theme
+import cat.lux.designtokens.Tokens
+import cat.lux.designtokens.Value
 
 private fun string(value: String): String {
     val builder = StringBuilder("\"")

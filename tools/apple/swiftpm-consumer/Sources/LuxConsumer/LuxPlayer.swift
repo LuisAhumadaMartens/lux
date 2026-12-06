@@ -21,6 +21,43 @@ private final class NotificationReference: @unchecked Sendable {
     }
 }
 
+private final class NotificationRegistry: @unchecked Sendable {
+    static let shared = NotificationRegistry()
+
+    private let lock = NSLock()
+    private var nextID: UInt = 1
+    private var references: [UInt: NotificationReference] = [:]
+
+    func register(
+        _ reference: NotificationReference
+    ) -> (id: UInt, userData: UnsafeMutableRawPointer) {
+        lock.lock()
+        while nextID == 0 || references[nextID] != nil {
+            nextID &+= 1
+        }
+        let id = nextID
+        nextID &+= 1
+        references[id] = reference
+        lock.unlock()
+        return (id, UnsafeMutableRawPointer(bitPattern: id)!)
+    }
+
+    func remove(_ id: UInt) {
+        lock.lock()
+        references[id] = nil
+        lock.unlock()
+    }
+
+    func scheduleDrain(_ userData: UnsafeMutableRawPointer?) {
+        guard let userData else { return }
+        let id = UInt(bitPattern: userData)
+        lock.lock()
+        let reference = references[id]
+        lock.unlock()
+        reference?.scheduleDrain()
+    }
+}
+
 public enum LuxError: Error, Sendable, Equatable {
     case invalidArgument
     case invalidHandle
@@ -37,6 +74,57 @@ public struct LuxMediaError: Error, Sendable, Equatable {
     public init(code: UInt32, message: String) {
         self.code = code
         self.message = message
+    }
+}
+
+public enum LuxPreload: Sendable, Equatable {
+    case none
+    case metadata
+    case auto
+    case unknown(UInt32)
+
+    fileprivate var rawValue: UInt32? {
+        switch self {
+        case .none: 0
+        case .metadata: 1
+        case .auto: 2
+        case .unknown: nil
+        }
+    }
+
+    fileprivate init(rawValue: UInt32) {
+        switch rawValue {
+        case 0: self = .none
+        case 1: self = .metadata
+        case 2: self = .auto
+        default: self = .unknown(rawValue)
+        }
+    }
+}
+
+public enum LuxCanPlayTypeResult: Sendable, Equatable {
+    case none
+    case maybe
+    case probably
+    case unknown(UInt32)
+
+    fileprivate init(rawValue: UInt32) {
+        switch rawValue {
+        case 0: self = .none
+        case 1: self = .maybe
+        case 2: self = .probably
+        default: self = .unknown(rawValue)
+        }
+    }
+}
+
+public struct LuxTimeRange: Sendable, Equatable {
+    public let start: Double
+    public let end: Double
+
+    public init(start: Double, end: Double) {
+        self.start = start
+        self.end = end
     }
 }
 
@@ -71,14 +159,20 @@ public enum LuxEvent: Sendable, Equatable {
 public final class LuxPlayer {
     private var handle: lux_handle = 0
     private let notification = NotificationReference()
-    private var eventContinuation: AsyncStream<LuxEvent>.Continuation?
+    private var notificationID: UInt?
+    private var eventContinuations: [UUID: AsyncStream<LuxEvent>.Continuation] = [:]
 
     public var events: AsyncStream<LuxEvent> {
-        AsyncStream { continuation in
-            eventContinuation = continuation
+        let id = UUID()
+        return AsyncStream { continuation in
+            guard handle != 0 else {
+                continuation.finish()
+                return
+            }
+            eventContinuations[id] = continuation
             continuation.onTermination = { @Sendable [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.eventContinuation = nil
+                    self?.eventContinuations[id] = nil
                 }
             }
         }
@@ -88,15 +182,49 @@ public final class LuxPlayer {
         var config = lux_player_config()
         config.struct_size = UInt32(MemoryLayout<lux_player_config>.size)
         config.notify = luxNotify
-        config.user_data = Unmanaged.passUnretained(notification).toOpaque()
-        try Self.check(lux_player_create(&config, &handle))
+        let registration = NotificationRegistry.shared.register(notification)
+        notificationID = registration.id
+        config.user_data = registration.userData
+        do {
+            try Self.check(lux_player_create(&config, &handle))
+        } catch {
+            NotificationRegistry.shared.remove(registration.id)
+            notificationID = nil
+            throw error
+        }
         notification.attach(self)
     }
 
     deinit {
-        if handle != 0 {
-            _ = lux_player_destroy(handle)
+        for continuation in eventContinuations.values {
+            continuation.finish()
         }
+        if handle != 0 {
+            let status = lux_player_destroy(handle)
+            if status == LUX_STATUS_WRONG_THREAD {
+                let handle = self.handle
+                Task { @MainActor in
+                    _ = lux_player_destroy(handle)
+                }
+            }
+        }
+        if let notificationID {
+            NotificationRegistry.shared.remove(notificationID)
+        }
+    }
+
+    public func close() throws {
+        guard handle != 0 else { return }
+        try Self.check(lux_player_destroy(handle))
+        handle = 0
+        if let notificationID {
+            NotificationRegistry.shared.remove(notificationID)
+            self.notificationID = nil
+        }
+        for continuation in eventContinuations.values {
+            continuation.finish()
+        }
+        eventContinuations.removeAll()
     }
 
     public var source: String {
@@ -129,6 +257,117 @@ public final class LuxPlayer {
 
     public func pause() throws {
         try Self.check(lux_player_pause(handle))
+    }
+
+    public func fastSeek(to value: Double) throws {
+        try Self.check(lux_player_fast_seek(handle, value))
+    }
+
+    public func canPlayType(_ mediaType: String) throws -> LuxCanPlayTypeResult {
+        var result: UInt32 = 0
+        try mediaType.withCString { buffer in
+            try Self.check(lux_player_can_play_type(handle, buffer, mediaType.utf8.count, &result))
+        }
+        return LuxCanPlayTypeResult(rawValue: result)
+    }
+
+    public var isPaused: Bool {
+        get throws {
+            var value: UInt8 = 0
+            try Self.check(lux_player_get_paused(handle, &value))
+            return value != 0
+        }
+    }
+
+    public var hasEnded: Bool {
+        get throws {
+            var value: UInt8 = 0
+            try Self.check(lux_player_get_ended(handle, &value))
+            return value != 0
+        }
+    }
+
+    public var autoplay: Bool {
+        get throws {
+            var value: UInt8 = 0
+            try Self.check(lux_player_get_autoplay(handle, &value))
+            return value != 0
+        }
+    }
+
+    public func setAutoplay(_ value: Bool) throws {
+        try Self.check(lux_player_set_autoplay(handle, value ? 1 : 0))
+    }
+
+    public var loop: Bool {
+        get throws {
+            var value: UInt8 = 0
+            try Self.check(lux_player_get_loop(handle, &value))
+            return value != 0
+        }
+    }
+
+    public func setLoop(_ value: Bool) throws {
+        try Self.check(lux_player_set_loop(handle, value ? 1 : 0))
+    }
+
+    public var duration: Double {
+        get throws {
+            var value = 0.0
+            try Self.check(lux_player_get_duration(handle, &value))
+            return value
+        }
+    }
+
+    public var preload: LuxPreload {
+        get throws {
+            var value: UInt32 = 0
+            try Self.check(lux_player_get_preload(handle, &value))
+            return LuxPreload(rawValue: value)
+        }
+    }
+
+    public func setPreload(_ value: LuxPreload) throws {
+        guard let rawValue = value.rawValue else {
+            throw LuxError.invalidArgument
+        }
+        try Self.check(lux_player_set_preload(handle, rawValue))
+    }
+
+    public var defaultPlaybackRate: Double {
+        get throws {
+            var value = 0.0
+            try Self.check(lux_player_get_default_playback_rate(handle, &value))
+            return value
+        }
+    }
+
+    public func setDefaultPlaybackRate(_ value: Double) throws {
+        try Self.check(lux_player_set_default_playback_rate(handle, value))
+    }
+
+    public var preservesPitch: Bool {
+        get throws {
+            var value: UInt8 = 0
+            try Self.check(lux_player_get_preserves_pitch(handle, &value))
+            return value != 0
+        }
+    }
+
+    public func setPreservesPitch(_ value: Bool) throws {
+        try Self.check(lux_player_set_preserves_pitch(handle, value ? 1 : 0))
+    }
+
+    public var buffered: [LuxTimeRange] {
+        get throws {
+            try timeRanges(kind: UInt32(LUX_TIME_RANGES_BUFFERED))
+        }
+    }
+
+    public var seekable: [LuxTimeRange] {
+        get throws {
+            try timeRanges(kind: UInt32(LUX_TIME_RANGES_SEEKABLE))
+        }
     }
 
     public var currentTime: Double {
@@ -253,9 +492,25 @@ public final class LuxPlayer {
                 return
             }
             if let mapped = Self.map(event) {
-                eventContinuation?.yield(mapped)
+                for continuation in eventContinuations.values {
+                    continuation.yield(mapped)
+                }
             }
         }
+    }
+
+    private func timeRanges(kind: UInt32) throws -> [LuxTimeRange] {
+        var count = 0
+        try Self.check(lux_player_get_time_ranges(handle, kind, &count))
+        var ranges: [LuxTimeRange] = []
+        ranges.reserveCapacity(count)
+        for index in 0..<count {
+            var start = 0.0
+            var end = 0.0
+            try Self.check(lux_player_get_time_range(handle, kind, index, &start, &end))
+            ranges.append(LuxTimeRange(start: start, end: end))
+        }
+        return ranges
     }
 
     private static func check(_ status: lux_status) throws {
@@ -309,6 +564,5 @@ public final class LuxPlayer {
 }
 
 private func luxNotify(_ userData: UnsafeMutableRawPointer?) {
-    guard let userData else { return }
-    Unmanaged<NotificationReference>.fromOpaque(userData).takeUnretainedValue().scheduleDrain()
+    NotificationRegistry.shared.scheduleDrain(userData)
 }

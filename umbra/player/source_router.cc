@@ -530,66 +530,14 @@ class RoutedSource final : public pipeline::SampleSource {
                     text, {.base_uri = resolved_.url.ToString(),
                            .query_parameters = {},
                            .imported_variables = {},
-                           .strict = false})
+                           .strict = false,
+                           .warning_sink = {}})
               : manifest::ParseDashMpd(text);
       if (!presentation.ok()) {
         Fail(presentation.status());
         return;
       }
-      const std::vector<std::shared_ptr<const manifest::SwitchingSet>>
-          audio_sets = [&presentation] {
-            std::vector<std::shared_ptr<const manifest::SwitchingSet>> sets;
-            for (const auto& period : presentation->periods) {
-              for (const auto& set : period->switching_sets) {
-                if (set->type == penumbra::StreamType::kAudio &&
-                    !set->tracks.empty()) {
-                  sets.push_back(set);
-                }
-              }
-              if (!sets.empty()) {
-                break;
-              }
-            }
-            return sets;
-          }();
-      if (!audio_sets.empty()) {
-        const manifest::SwitchingSet* selected = nullptr;
-        if (selected == nullptr && !preferred_languages_.empty()) {
-          std::vector<std::string> languages;
-          languages.reserve(audio_sets.size());
-          for (const auto& set : audio_sets) {
-            languages.push_back(set->language);
-          }
-          std::vector<std::uint8_t> descriptions;
-          descriptions.reserve(audio_sets.size());
-          for (const auto& set : audio_sets) {
-            descriptions.push_back(
-                std::ranges::find(set->roles, manifest::Role::kDescription) !=
-                        set->roles.end()
-                    ? 1
-                    : 0);
-          }
-          const auto index =
-              FindPreferredAudioTrack(preferred_languages_, languages,
-                                      descriptions, prefer_descriptions_);
-          if (index.has_value()) {
-            selected = audio_sets[*index].get();
-          }
-        }
-        if (selected == nullptr) {
-          const auto preferred =
-              std::ranges::find_if(audio_sets, [](const auto& set) {
-                return set->is_default || set->autoselect ||
-                       std::ranges::find(set->roles, manifest::Role::kMain) !=
-                           set->roles.end();
-              });
-          selected = preferred == audio_sets.end() ? audio_sets.front().get()
-                                                   : preferred->get();
-        }
-        if (!selected->tracks.empty()) {
-          initial_audio_track_ = selected->tracks.front()->id;
-        }
-      }
+      SelectInitialAudioTrack(AudioSwitchingSets(*presentation));
       pipeline::AdaptiveSourceConfig config;
       AddManifestTextTracks(*presentation);
       config.presentation =
@@ -606,6 +554,70 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       active_ = std::move(*created);
       active_->Open(sink_);
+    }
+
+    static std::vector<std::shared_ptr<const manifest::SwitchingSet>>
+    AudioSwitchingSets(const manifest::Presentation& presentation) {
+      std::vector<std::shared_ptr<const manifest::SwitchingSet>> sets;
+      for (const auto& period : presentation.periods) {
+        for (const auto& set : period->switching_sets) {
+          if (set->type == penumbra::StreamType::kAudio &&
+              !set->tracks.empty()) {
+            sets.push_back(set);
+          }
+        }
+        if (!sets.empty()) {
+          break;
+        }
+      }
+      return sets;
+    }
+
+    const manifest::SwitchingSet* PreferredAudioSet(
+        const std::vector<std::shared_ptr<const manifest::SwitchingSet>>&
+            audio_sets) const {
+      if (preferred_languages_.empty()) {
+        return nullptr;
+      }
+      std::vector<std::string> languages;
+      languages.reserve(audio_sets.size());
+      for (const auto& set : audio_sets) {
+        languages.push_back(set->language);
+      }
+      std::vector<std::uint8_t> descriptions;
+      descriptions.reserve(audio_sets.size());
+      for (const auto& set : audio_sets) {
+        descriptions.push_back(
+            std::ranges::find(set->roles, manifest::Role::kDescription) !=
+                    set->roles.end()
+                ? 1
+                : 0);
+      }
+      const auto index = FindPreferredAudioTrack(
+          preferred_languages_, languages, descriptions, prefer_descriptions_);
+      return index.has_value() ? audio_sets[*index].get() : nullptr;
+    }
+
+    void SelectInitialAudioTrack(
+        const std::vector<std::shared_ptr<const manifest::SwitchingSet>>&
+            audio_sets) {
+      if (audio_sets.empty()) {
+        return;
+      }
+      const manifest::SwitchingSet* selected = PreferredAudioSet(audio_sets);
+      if (selected == nullptr) {
+        const auto preferred =
+            std::ranges::find_if(audio_sets, [](const auto& set) {
+              return set->is_default || set->autoselect ||
+                     std::ranges::find(set->roles, manifest::Role::kMain) !=
+                         set->roles.end();
+            });
+        selected = preferred == audio_sets.end() ? audio_sets.front().get()
+                                                 : preferred->get();
+      }
+      if (!selected->tracks.empty()) {
+        initial_audio_track_ = selected->tracks.front()->id;
+      }
     }
 
     void AddManifestTextTracks(const manifest::Presentation& presentation) {
@@ -762,7 +774,8 @@ class RoutedSource final : public pipeline::SampleSource {
                 manifest::ParseHlsPlaylist(*payload, {.base_uri = playlist_url,
                                                       .query_parameters = {},
                                                       .imported_variables = {},
-                                                      .strict = false});
+                                                      .strict = false,
+                                                      .warning_sink = {}});
             if (!playlist.ok()) {
               return;
             }
@@ -893,15 +906,15 @@ class RoutedSource final : public pipeline::SampleSource {
       }
     }
 
-    bool SelectAudioTrack(std::string_view id) {
+    bool SelectAudioTrack(std::string_view id) const {
       return active_ != nullptr && active_->SelectAudioTrack(id);
     }
 
-    bool SelectVideoTrack(std::string_view id) {
+    bool SelectVideoTrack(std::string_view id) const {
       return active_ != nullptr && active_->SelectVideoTrack(id);
     }
 
-    bool ClearVideoTrackSelection() {
+    bool ClearVideoTrackSelection() const {
       return active_ != nullptr && active_->ClearVideoTrackSelection();
     }
 

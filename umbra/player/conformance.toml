@@ -12,10 +12,12 @@ tests = [
   "PlayerTest.AnEmptySrcFailsAsUnsupported",
   "WptResourceSelectionInvoke.SettingSrcInvokesTheLoadAlgorithm",
   "WptResourceSelectionInvoke.AnEmptySrcFiresLoadstartAndNeverLoads",
+  "WptResourceSelectionInvoke.SettingSrcAfterPlayLeavesTheElementPaused",
+  "WptResourceSelectionInvoke.SettingAnEmptySrcAfterPlayLeavesTheElementPaused",
+  "WptLoadRemovesQueuedErrorEvent.ANewSrcInLoadstartLeavesNoPendingError",
   "WptPublicPlayer.AnEmptySrcFailsWithSrcNotSupported",
-]
-deviations = [
-  "WptErrorSequence.DISABLED_EmptySrcQueuesVolumechangeBeforeLoadstart: loadstart is queued synchronously instead of at a stable state (#408)",
+  "WptErrorSequence.EmptySrcQueuesVolumechangeBeforeLoadstart",
+  "WptErrorSequence.UnresolvedSrcQueuesVolumechangeBeforeLoadstart",
 ]
 
 [[row]]
@@ -33,11 +35,9 @@ tests = [
   "WptLoadEventsNetworkState.EmptiedIsFiredBeforeTimeupdate",
   "WptLoadEventsNetworkState.LoadWhileLoadingFiresAbortThenEmptied",
   "WptLoadEventsNetworkState.LoadFromNoSourceFiresOnlyEmptied",
+  "WptLoadRemovesQueuedErrorEvent.LoadInLoadstartRemovesTheQueuedError",
   "WptResourceSelectionInvoke.LoadWithoutSrcSettlesAtNetworkEmpty",
-]
-deviations = [
-  "WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError: a load() from a listener cannot remove drained events (#409)",
-  "WptResourceSelectionInvoke.DISABLED_LoadWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
+  "WptResourceSelectionInvoke.LoadWithoutSrcIsNoSourceUntilTheTaskEnds",
 ]
 
 [[row]]
@@ -56,9 +56,7 @@ tests = [
   "WptMimeTypesCanPlayType.KnownCodecsOnAKnownContainerAreProbablySupported",
   "WptMimeTypesCanPlayType.ABogusCodecIsNotSupported",
   "WptMimeTypesCanPlayType.CodecOrderDoesNotChangeTheAnswer",
-]
-deviations = [
-  "WptMimeTypesCanPlayType.DISABLED_ADanglingParameterIsMaybe: a dangling or empty parameter answers the empty string (#414)",
+  "WptMimeTypesCanPlayType.ADanglingParameterIsMaybe",
 ]
 
 [[row]]
@@ -72,11 +70,11 @@ tests = [
   "PlayerTest.InitialStateMatchesTheHtmlDefaults",
   "WptNetworkState.InitialValueIsEmpty",
   "WptNetworkState.IsLoadingDuringLoadstartAndProgress",
+  "WptResourceSelectionInvoke.LoadWithoutSrcIsNoSourceUntilTheTaskEnds",
+  "WptResourceSelectionInvoke.PlayWithoutSrcIsNoSourceUntilTheTaskEnds",
+  "WptResourceSelectionInvoke.PauseWithoutSrcIsNoSourceUntilTheTaskEnds",
   "WptResourceSelectionInvoke.PlayWithoutSrcSettlesAtNetworkEmpty",
   "WptResourceSelectionInvoke.PauseWithoutSrcSettlesAtNetworkEmpty",
-]
-deviations = [
-  "WptResourceSelectionInvoke.DISABLED_PlayWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
 ]
 
 [[row]]
@@ -95,11 +93,8 @@ tests = [
   "WptReplay.PlayingAgainAfterTheEndReachesTheEndAgain",
   "WptErrorSequence.ADecodeErrorDoesNotRejectAPendingPlay",
   "WptReadyStatesAutoplay.AutoplayAndPlayFiresPlayBeforeCanplay",
+  "WptResourceSelectionInvoke.PlayWithoutSrcIsNoSourceUntilTheTaskEnds",
   "TraceReplayTest.ReplaysWithoutDifference",
-]
-deviations = [
-  "WptResourceSelectionInvoke.DISABLED_PlayWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
-  "WptResourceSelectionInvoke.DISABLED_SettingSrcAfterPlayLeavesTheElementPaused: paused stays false when src is set after play() without a source (#415)",
 ]
 
 [[row]]
@@ -114,14 +109,11 @@ tests = [
   "WptEventPause.FiresWhenPlaybackIsPaused",
   "WptPausedDuringEvents.IsFalseDuringPlayAndTrueDuringPause",
   "WptResourceSelectionInvoke.PauseWithoutSrcSettlesAtNetworkEmpty",
+  "WptResourceSelectionInvoke.PauseWithoutSrcIsNoSourceUntilTheTaskEnds",
   "WptResourceSelectionInvoke.PauseWhenNetworkStateIsNotEmptyDoesNotReload",
   "WptReadyStatesAutoplay.AutoplayAndPauseDoNotStartPlayback",
   "TraceReplayTest.ReplaysWithoutDifference",
 ]
-deviations = [
-  "WptResourceSelectionInvoke.DISABLED_PauseWithoutSrcIsNoSourceUntilTheTaskEnds: no transient NETWORK_NO_SOURCE (#412)",
-]
-
 [[row]]
 name = "paused"
 kind = "attribute"
@@ -143,11 +135,9 @@ since = "M1"
 stability = "stable"
 tests = [
   "PlayerTest.EndedIsTrueAfterPlaybackReachesTheEnd",
+  "WptLoopFromEnded.SettingLoopAfterTheEndClearsEnded",
   "WptLoopFromEnded.PlayWithLoopSetAfterTheEndSeeksBackToTheStart",
   "WptReplay.PlayingAgainAfterTheEndReachesTheEndAgain",
-]
-deviations = [
-  "WptLoopFromEnded.DISABLED_SettingLoopAfterTheEndClearsEnded: ended stays true after loop is set (#411)",
 ]
 
 [[row]]
@@ -179,6 +169,7 @@ stability = "stable"
 tests = [
   "PlayerTest.FlagsAndHintsRoundTrip",
   "WptLoopFromEnded.PlayWithLoopSetAfterTheEndSeeksBackToTheStart",
+  "WptLoopFromEnded.SettingLoopAfterTheEndClearsEnded",
   "WptAudioLoopSeekToEos.SeekingToTheEndOfALoopingElementKeepsItPlaying",
 ]
 
@@ -195,12 +186,10 @@ tests = [
   "PlayerTest.SeekingUpdatesPositionAndSeekingAtOnce",
   "WptOffsetsCurrentTime.InitialValueIsZero",
   "WptOffsetsCurrentTime.SettingItAtHaveNothingKeepsTheValueWithoutSeeking",
+  "WptOffsetsCurrentTime.NumberMaxValueIsKeptAtHaveNothing",
   "WptOffsetsCurrentTime.SettingItAfterMetadataStartsSeeking",
   "WptSeekingSeekToMaxValue.ClampsToTheEndOfTheSeekableRange",
   "WptSeekingSeekToNegativeTime.ClampsToTheStartOfTheSeekableRange",
-]
-deviations = [
-  "WptOffsetsCurrentTime.DISABLED_NumberMaxValueIsKeptAtHaveNothing: a value before metadata is clamped to the MediaTime range (#410)",
 ]
 
 [[row]]
@@ -380,7 +369,8 @@ tests = [
   "WptErrorCodesError.InitialValueIsNull",
   "WptErrorCodesError.NullAfterSuccessfulLoad",
   "WptErrorCodesError.AfterSettingSrcToTheEmptyStringIsSrcNotSupported",
-  "WptErrorSequence.EmptySrcQueuesLoadstartThenErrorThenLaterEvents",
+  "WptErrorSequence.EmptySrcQueuesVolumechangeBeforeLoadstart",
+  "WptErrorSequence.UnresolvedSrcQueuesVolumechangeBeforeLoadstart",
   "WptErrorSequence.ErrorAttributeIsSetSynchronouslyOnADecodeError",
   "WptPublicPlayer.AnEmptySrcFailsWithSrcNotSupported",
 ]
@@ -501,9 +491,8 @@ tests = [
   "WptEventLoadstart.FiresAfterSettingSrcWithAndWithoutAutoplay",
   "WptEventOrder.LoadstartIsFirstAndProgressFollowsTheData",
   "TraceReplayTest.ReplaysWithoutDifference",
-]
-deviations = [
-  "WptErrorSequence.DISABLED_EmptySrcQueuesVolumechangeBeforeLoadstart: loadstart is queued synchronously instead of at a stable state (#408)",
+  "WptErrorSequence.EmptySrcQueuesVolumechangeBeforeLoadstart",
+  "WptErrorSequence.EventsAreHeldUntilResourceSelectionHasRun",
 ]
 
 [[row]]
@@ -554,10 +543,9 @@ tests = [
   "EventsTest.ErrorAfterMetadataKeepsTheCatalogueMapping",
   "WptErrorCodesError.AfterSettingSrcToTheEmptyStringIsSrcNotSupported",
   "WptErrorSequence.ErrorAttributeIsSetSynchronouslyOnADecodeError",
+  "WptLoadRemovesQueuedErrorEvent.LoadInLoadstartRemovesTheQueuedError",
+  "WptLoadRemovesQueuedErrorEvent.ANewSrcInLoadstartLeavesNoPendingError",
   "TraceReplayTest.ReplaysWithoutDifference",
-]
-deviations = [
-  "WptLoadRemovesQueuedErrorEvent.DISABLED_LoadInLoadstartRemovesTheQueuedError: a load() from a listener cannot remove a drained error event (#409)",
 ]
 
 [[row]]

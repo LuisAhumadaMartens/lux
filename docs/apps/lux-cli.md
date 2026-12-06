@@ -1,5 +1,8 @@
 # lux-cli
 
+**Package and product names may change before 1.0.0.** No package will be published before then;
+see [ADR-0041](../adr/0041-releases-and-package-publication.md).
+
 `lux-cli` is the desktop reference command-line player. It accepts one URL or local path and uses the public C++ player API.
 
 ```sh

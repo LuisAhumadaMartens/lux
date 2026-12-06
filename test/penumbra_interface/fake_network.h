@@ -57,6 +57,11 @@ struct HttpScript {
   std::optional<absl::Status> failure;
 };
 
+struct FakeHttpFaults {
+  bool deliver_after_stop = false;
+  bool regress_arrival_times = false;
+};
+
 class FakeHttpHandle;
 
 class FakeHttpTransport final : public HttpTransport {
@@ -67,12 +72,14 @@ class FakeHttpTransport final : public HttpTransport {
   absl::Status Stop() override;
 
   absl::Status SetScript(HttpScript script);
+  void SetFaults(FakeHttpFaults faults);
   size_t Pump(size_t max_events = static_cast<size_t>(-1));
   [[nodiscard]] std::vector<HttpRequest> Requests() const;
 
  private:
   mutable std::mutex mutex_;
   HttpScript script_;
+  FakeHttpFaults faults_;
   std::vector<HttpRequest> requests_;
   std::vector<std::shared_ptr<ScriptedDelivery>> deliveries_;
   bool stopped_ = false;

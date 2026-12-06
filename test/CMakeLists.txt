@@ -1,5 +1,12 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+add_test(NAME shared_icons_codegen
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/generate.py" --check)
+add_test(NAME shared_icons_golden
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/test_icons.py")
+add_test(NAME shared_icons_literal_lint
+  COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/check_literals.py")
+
 find_program(LUX_NODE_EXECUTABLE NAMES node)
 if(LUX_NODE_EXECUTABLE)
   lux_add_test(NAME web_output_selection_test
@@ -224,6 +231,7 @@ add_subdirectory(umbra/fetch)
 add_subdirectory(umbra/observability)
 add_subdirectory(umbra/abr)
 add_subdirectory(umbra/player)
+add_subdirectory(umbra/drm)
 add_subdirectory(c_api)
 add_subdirectory(api_conformance)
 

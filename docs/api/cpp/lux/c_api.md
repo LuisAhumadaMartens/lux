@@ -365,7 +365,7 @@ Returns the support level for a media type.
 Reads whether playback is paused.
 
 \fn lux_status lux_player_get_ended(lux_handle player, uint8_t* ended)
-Reads whether playback reached the end.
+Reads whether playback reached the end and looping is off.
 
 \fn lux_status lux_player_get_autoplay(lux_handle player, uint8_t* autoplay)
 Reads the autoplay flag.

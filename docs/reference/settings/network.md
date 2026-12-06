@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-16 settings in the `network` namespace. See the [settings reference index](README.md).
+28 settings in the `network` namespace. See the [settings reference index](README.md).
 
 <a id="network.cmcd.enabled"></a>
 
@@ -230,6 +230,64 @@ Failed pathway exclusion without Content Steering. The 300 second default follow
 | Stability | Experimental |
 | Since | 0.1.0 |
 
+<a id="network.protocol.clock_recovery"></a>
+
+## `network.protocol.clock_recovery`
+
+Clock recovery strategy for live protocol sources.
+
+| Field | Value |
+|-------|-------|
+| Type | `enum` |
+| Default | `"auto"` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+| Value | Meaning |
+|-------|---------|
+| `auto` | Choose a clock from the source. |
+| `pcr` | Use MPEG-TS programme clock references. |
+| `rtcp` | Use RTCP sender reports. |
+| `none` | Disable protocol clock recovery. |
+
+<a id="network.protocol.reconnect.backoff_ms"></a>
+
+## `network.protocol.reconnect.backoff_ms`
+
+Initial reconnect backoff for live protocol sources.
+
+| Field | Value |
+|-------|-------|
+| Type | `duration` |
+| Default | `1000` |
+| Range | `100` to `60000` |
+| Unit | `ms` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="network.protocol.reconnect.max_attempts"></a>
+
+## `network.protocol.reconnect.max_attempts`
+
+Maximum reconnect attempts for live protocol sources.
+
+| Field | Value |
+|-------|-------|
+| Type | `integer` |
+| Default | `5` |
+| Range | `0` to `100` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
 <a id="network.retry.initial_backoff_ms"></a>
 
 ## `network.retry.initial_backoff_ms`
@@ -278,6 +336,177 @@ Maximum retry backoff. Default 8000 ms follows ADR-0018/#75. A Retry-After longe
 | Range | `0` to `9223372036854775807` |
 | Unit | `ms` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="network.rtmp.connect_timeout_ms"></a>
+
+## `network.rtmp.connect_timeout_ms`
+
+RTMP connection timeout.
+
+| Field | Value |
+|-------|-------|
+| Type | `duration` |
+| Default | `10000` |
+| Range | `1000` to `60000` |
+| Unit | `ms` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="network.rtsp.transport"></a>
+
+## `network.rtsp.transport`
+
+RTSP transport selection under ADR-0027.
+
+| Field | Value |
+|-------|-------|
+| Type | `enum` |
+| Default | `"auto"` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+| Value | Meaning |
+|-------|---------|
+| `auto` | Choose the transport automatically. |
+| `udp` | Use UDP, including multicast. |
+| `tcp` | Interleave RTP over TCP. |
+
+<a id="network.rtsp.udp_fallback_timeout_ms"></a>
+
+## `network.rtsp.udp_fallback_timeout_ms`
+
+Time to wait for UDP media before RTSP transport fallback.
+
+| Field | Value |
+|-------|-------|
+| Type | `duration` |
+| Default | `3000` |
+| Range | `500` to `30000` |
+| Unit | `ms` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="network.srt.connect_timeout_ms"></a>
+
+## `network.srt.connect_timeout_ms`
+
+SRT connection timeout.
+
+| Field | Value |
+|-------|-------|
+| Type | `duration` |
+| Default | `3000` |
+| Range | `100` to `60000` |
+| Unit | `ms` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="network.srt.latency_ms"></a>
+
+## `network.srt.latency_ms`
+
+SRT receive latency in milliseconds, not FFmpeg microseconds. The default follows ADR-0027.
+
+| Field | Value |
+|-------|-------|
+| Type | `duration` |
+| Default | `120` |
+| Range | `20` to `8000` |
+| Unit | `ms` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="network.srt.mode"></a>
+
+## `network.srt.mode`
+
+SRT connection mode.
+
+| Field | Value |
+|-------|-------|
+| Type | `enum` |
+| Default | `"caller"` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+| Value | Meaning |
+|-------|---------|
+| `caller` | Connect to a listening peer. |
+| `listener` | Listen for a caller. |
+| `rendezvous` | Connect using rendezvous mode. |
+
+<a id="network.srt.pbkeylen"></a>
+
+## `network.srt.pbkeylen`
+
+SRT encryption key length in bytes. Passphrases are credentials, not settings.
+
+| Field | Value |
+|-------|-------|
+| Type | `enum` |
+| Default | `"0"` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+| Value | Meaning |
+|-------|---------|
+| `0` | Use the library default. |
+| `16` | Use a 16-byte key. |
+| `24` | Use a 24-byte key. |
+| `32` | Use a 32-byte key. |
+
+<a id="network.udp.multicast.source_filter"></a>
+
+## `network.udp.multicast.source_filter`
+
+Comma-separated multicast source addresses; empty applies no source filter.
+
+| Field | Value |
+|-------|-------|
+| Type | `string` |
+| Default | `""` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="network.udp.multicast_interface"></a>
+
+## `network.udp.multicast_interface`
+
+Multicast interface; empty selects the system default.
+
+| Field | Value |
+|-------|-------|
+| Type | `string` |
+| Default | `""` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
 | Mutability | Next load |
 | Audience | Integrator |
 | Stability | Experimental |

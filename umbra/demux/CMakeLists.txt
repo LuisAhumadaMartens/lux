@@ -37,7 +37,7 @@ target_link_libraries(umbra_demux
     "$<BUILD_INTERFACE:absl::statusor>"
   PRIVATE "$<BUILD_INTERFACE:umbra::observability>" absl::strings)
 lux_target_options(umbra_demux)
-target_compile_options(umbra_demux PRIVATE -fno-exceptions)
+lux_disable_exceptions(umbra_demux)
 if(LUX_FUZZING)
   target_compile_options(umbra_demux PRIVATE
     -fprofile-instr-generate -fcoverage-mapping)

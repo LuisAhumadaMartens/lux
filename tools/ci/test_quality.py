@@ -103,5 +103,40 @@ class FeaturePolicyTest(unittest.TestCase):
             self.assertFalse(check_cpp_policy.source_violations(code), code)
 
 
+    def test_jobs_follow_the_build_parallel_level(self):
+        with mock.patch.dict("os.environ", {"CMAKE_BUILD_PARALLEL_LEVEL": "3"}):
+            self.assertEqual(check_cpp_policy.default_jobs(), 3)
+        with mock.patch.dict("os.environ", {"CMAKE_BUILD_PARALLEL_LEVEL": ""}):
+            with mock.patch("os.cpu_count", return_value=7):
+                self.assertEqual(check_cpp_policy.default_jobs(), 7)
+
+    def test_unit_reports_compiler_diagnostics_and_failure(self):
+        entry = {"directory": "/build", "file": "/src/umbra/a.cc"}
+        failed_compile = mock.Mock(returncode=1, stdout="",
+                                   stderr="a.cc:1:1: error: nope\n")
+        with mock.patch("check_cpp_policy.compatibility_command",
+                        return_value=["clang++"]), \
+                mock.patch("subprocess.run", return_value=failed_compile), \
+                mock.patch("check_cpp_policy.version_dependent_lines",
+                           return_value={}):
+            failed, messages = check_cpp_policy.check_unit(
+                quality.ROOT / "umbra/a.cc", entry, "clang++")
+        self.assertTrue(failed)
+        self.assertEqual(messages, ["C++20 compatibility: umbra/a.cc",
+                                    "a.cc:1:1: error: nope"])
+
+    def test_unit_flags_version_dependent_lines(self):
+        entry = {"directory": "/build", "file": "/src/umbra/a.cc"}
+        passed = mock.Mock(returncode=0, stdout="", stderr="")
+        with mock.patch("check_cpp_policy.compatibility_command",
+                        return_value=["clang++"]), \
+                mock.patch("subprocess.run", return_value=passed), \
+                mock.patch("check_cpp_policy.version_dependent_lines",
+                           return_value={"umbra/a.h": [3, 9]}):
+            failed, messages = check_cpp_policy.check_unit(
+                quality.ROOT / "umbra/a.cc", entry, "clang++")
+        self.assertTrue(failed)
+        self.assertIn("umbra/a.h: lines 3, 9 preprocess differently", messages[1])
+
 if __name__ == "__main__":
     unittest.main()

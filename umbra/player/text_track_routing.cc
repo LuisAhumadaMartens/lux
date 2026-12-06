@@ -11,6 +11,10 @@
 #include <utility>
 #include <vector>
 
+#include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/media_time.h"
+#include "penumbra/interface/rational.h"
+#include "penumbra/interface/stream_info.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/player/ass_parser.h"
@@ -291,8 +295,9 @@ bool LoadTextTrackSample(TextTrack& track, const penumbra::StreamInfo& stream,
     return false;
   }
   const double start =
-      static_cast<double>(*start_micros) / 1000000.0 + segment_start_seconds;
-  const double end = start + static_cast<double>(*duration_micros) / 1000000.0;
+      (static_cast<double>(*start_micros) / 1000000.0) + segment_start_seconds;
+  const double end =
+      start + (static_cast<double>(*duration_micros) / 1000000.0);
   const std::string_view bytes(
       reinterpret_cast<const char*>(sample.data.data()), sample.data.size());
   if (stream.codec_string == "wvtt") {

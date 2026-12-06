@@ -1,4 +1,6 @@
+import json
 import pathlib
+import re
 import unittest
 
 import yaml
@@ -37,12 +39,17 @@ class CodeqlWorkflowTest(unittest.TestCase):
 
     def test_runs_on_pull_requests_main_schedule_and_demand(self):
         triggers = self.workflow["on"]
-        self.assertIn("pull_request", triggers)
+        self.assertCountEqual(triggers["pull_request"]["types"],
+                              ["opened", "synchronize", "reopened", "labeled"])
         self.assertNotIn("pull_request_target", triggers)
         self.assertEqual(triggers["push"], {"branches": ["main"]})
         self.assertEqual(len(triggers["schedule"]), 1)
         self.assertEqual(len(triggers["schedule"][0]["cron"].split()), 5)
         self.assertIn("workflow_dispatch", triggers)
+        self.assertEqual(self.workflow["concurrency"]["group"],
+                         "codeql-${{ github.event.pull_request.number && "
+                         "format('pr-{0}', github.event.pull_request.number) || "
+                         "github.event_name == 'push' && 'main' || format('run-{0}', github.run_id) }}")
         self.assertEqual(self.workflow["concurrency"]["cancel-in-progress"],
                          "${{ github.event_name == 'pull_request' }}")
 
@@ -80,6 +87,8 @@ class CodeqlWorkflowTest(unittest.TestCase):
                 self.assertEqual(init["with"]["languages"], language)
                 self.assertEqual(init["with"]["build-mode"], mode)
                 self.assertEqual(init["with"]["queries"], "security-extended")
+                self.assertEqual(init["with"]["trap-caching"], "false")
+                self.assertEqual(init["with"]["dependency-caching"], "false")
                 self.assertEqual(analyze["with"]["category"], f"/language:{language}")
 
     def test_cxx_dependencies_are_installed_before_tracing(self):
@@ -130,20 +139,14 @@ class CodeqlWorkflowTest(unittest.TestCase):
         for variable in ("VCPKG_ROOT", "VCPKG_BINARY_SOURCES", "VCPKG_DISABLE_METRICS"):
             with self.subTest(variable=variable):
                 self.assertEqual(job["env"][variable], build["env"][variable])
-        toolchain = step_named(job, "Identify the compiler")["run"]
-        self.assertIn('"$CXX" --version > "$RUNNER_TEMP/compiler.txt"', toolchain)
-        self.assertIn('shasum -a 256 "$RUNNER_TEMP/compiler.txt" | cut -c1-16', toolchain)
-        recorded = step_named(build, "Record the toolchain")["run"]
-        self.assertIn('"$CXX" --version', recorded)
-        self.assertIn("| cut -c1-16)", recorded)
 
-    def test_pull_requests_skip_cxx_only_for_documentation(self):
+    def test_only_trusted_main_runs_write_analysis_results(self):
         job = self.jobs["cxx"]
         self.assertEqual(job["needs"], "changes")
-        self.assertEqual(
-            job["if"],
-            "github.event_name != 'pull_request' || needs.changes.outputs.cxx == 'true'")
-        self.assertNotIn("if", self.jobs["workflows"])
+        for name in ("workflows", "cxx"):
+            self.assertEqual(
+                self.jobs[name]["if"],
+                "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'")
         self.assertNotIn("if", self.jobs["changes"])
         classify = step_named(self.jobs["changes"], "Classify changed paths")
         reference = step_named(self.ci["changes"], "Classify changed paths")
@@ -151,6 +154,96 @@ class CodeqlWorkflowTest(unittest.TestCase):
         self.assertEqual(classify["env"], reference["env"])
         (checkout,) = steps_using(self.jobs["changes"], "actions/checkout@")
         self.assertEqual(checkout["with"]["fetch-depth"], "0")
+
+
+class WorkflowTrustBoundaryTest(unittest.TestCase):
+    workflows = ("ci.yml", "codeql.yml", "pages.yml", "apple.yml",
+                 "av-sync-full.yml", "ad-drift.yml", "pages-deploy.yml")
+
+    def test_cache_writes_and_keys_are_confined(self):
+        condition = ("github.event_name == 'push' && github.ref == 'refs/heads/main' "
+                     "&& steps.cache.outputs.cache-hit != 'true'")
+        allowed = re.compile(
+            r"\$\{\{ (?:runner\.os|matrix\.(?:id|triplet)|"
+            r"hashFiles\('[^']+'(?:, '[^']+')*\)) \}\}")
+        for name in self.workflows:
+            workflow = load(f".github/workflows/{name}")
+            self.assertNotIn("pull_request_target", workflow["on"])
+            for job_name, job in workflow["jobs"].items():
+                restores = {step.get("id"): step for step in job.get("steps", [])
+                            if step.get("uses", "").startswith("actions/cache/restore@")}
+                for step in job.get("steps", []):
+                    with self.subTest(workflow=name, job=job_name, step=step.get("name")):
+                        action = step.get("uses", "")
+                        if action and not action.startswith("./"):
+                            self.assertRegex(action, r"^[^@]+@[0-9a-f]{40}$")
+                        self.assertFalse(action.startswith("actions/cache@"))
+                        if action.startswith("actions/cache/restore@"):
+                            for field in ("key", "restore-keys"):
+                                value = step["with"].get(field, "")
+                                self.assertNotIn("${{", allowed.sub("", value))
+                        if action.startswith("actions/cache/save@"):
+                            self.assertEqual(step["if"], condition)
+                            self.assertEqual(step["with"]["key"],
+                                             "${{ steps.cache.outputs.cache-primary-key }}")
+                            self.assertIn("cache", restores)
+                            self.assertEqual(step["with"]["path"],
+                                             restores["cache"]["with"]["path"])
+                        if action.startswith("actions/setup-node@"):
+                            self.assertEqual(step["with"]["package-manager-cache"], "false")
+
+    def test_external_checkouts_are_fixed_to_the_manifest_baseline(self):
+        baseline = load_manifest_baseline()
+        for name in self.workflows:
+            workflow = load(f".github/workflows/{name}")
+            for job_name, job in workflow["jobs"].items():
+                for step in steps_using(job, "actions/checkout@"):
+                    with self.subTest(workflow=name, job=job_name):
+                        options = step.get("with", {})
+                        self.assertEqual(options.get("persist-credentials"), "false")
+                        if options.get("repository") == "microsoft/vcpkg":
+                            self.assertEqual(options.get("ref"), baseline)
+                            self.assertTrue(any(
+                                baseline in candidate.get("run", "")
+                                and "builtin-baseline" in candidate.get("run", "")
+                                for candidate in job["steps"]))
+
+    def test_deploy_jobs_do_not_execute_pull_request_code(self):
+        ci = load(".github/workflows/ci.yml")["jobs"]
+        manual = load(".github/workflows/pages-deploy.yml")["jobs"]
+        self.assertEqual(ci["deploy"]["if"],
+                         "github.ref == 'refs/heads/main' && "
+                         "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')")
+        self.assertEqual(manual["site"]["if"], "github.ref == 'refs/heads/main'")
+        self.assertEqual(manual["deploy"]["if"], "github.ref == 'refs/heads/main'")
+        for job in (ci["deploy"], manual["deploy"]):
+            self.assertEqual(len(job["steps"]), 1)
+            self.assertTrue(job["steps"][0]["uses"].startswith("actions/deploy-pages@"))
+
+    def test_write_permissions_and_tokens_are_limited_to_trusted_jobs(self):
+        privileged = {
+            ("ci.yml", "deploy"), ("pages-deploy.yml", "deploy"),
+            ("codeql.yml", "workflows"), ("codeql.yml", "cxx"),
+        }
+        for name in self.workflows:
+            workflow = load(f".github/workflows/{name}")
+            self.assertEqual(workflow["permissions"], {"contents": "read"})
+            for job_name, job in workflow["jobs"].items():
+                with self.subTest(workflow=name, job=job_name):
+                    has_write = "write" in job.get("permissions", {}).values()
+                    self.assertEqual(has_write, (name, job_name) in privileged)
+                    for step in job.get("steps", []):
+                        self.assertNotIn("secrets.", str(step))
+                        if "github.token" in str(step):
+                            self.assertEqual((name, job_name), ("pages.yml", "external-links"))
+                            self.assertEqual(
+                                job["if"],
+                                "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && "
+                                "(github.event_name == 'schedule' || inputs.external-links)")
+
+
+def load_manifest_baseline():
+    return json.loads((ROOT / "vcpkg.json").read_text())["builtin-baseline"]
 
 
 class DependabotTest(unittest.TestCase):

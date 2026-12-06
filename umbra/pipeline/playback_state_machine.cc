@@ -301,6 +301,7 @@ void PlaybackStateMachine::Shutdown() {
     static_cast<void>(port_->SetMemoryPressureObserver(nullptr));
     pressure_receiver_.reset();
   }
+  events_.SetNotifyHook(nullptr);
   TearDownPipeline();
   anchor_->machine = nullptr;
   pending_plays_.clear();
@@ -312,7 +313,7 @@ MediaElementState PlaybackStateMachine::Snapshot() const {
           .ready = ready_,
           .paused = paused_,
           .seeking = seeking_,
-          .ended = playback_ended_,
+          .ended = IsEnded(),
           .current_time = position_,
           .duration = duration_,
           .error = error_.has_value() ? error_->code : MediaErrorCode::kNone};
@@ -534,7 +535,7 @@ bool PlaybackStateMachine::PlaybackAllowed() const {
   return !config_.allow_playback || config_.allow_playback();
 }
 
-void PlaybackStateMachine::Load(std::unique_ptr<SampleSource> source) {
+void PlaybackStateMachine::Load(SourceFactory resolve_source) {
   assert(sequence_.CalledOnValidSequence());
   if (shut_down_) {
     return;
@@ -542,8 +543,51 @@ void PlaybackStateMachine::Load(std::unique_ptr<SampleSource> source) {
   AbortAndReset();
   can_autoplay_ = true;
   recreate_attempts_ = 0;
-  if (source != nullptr) {
-    SelectResource(std::move(source));
+  ++no_source_generation_;
+  if (!resolve_source) {
+    SetNoSourceForCurrentTask();
+    return;
+  }
+  network_ = NetworkState::kNoSource;
+  UpdateState();
+  events_.SetDeliveryPaused(true);
+  const absl::Status status = control_->PostTask(
+      [anchor = anchor_, generation = source_generation_,
+       resolve = std::move(resolve_source)] {
+        auto* machine = anchor->machine;
+        if (machine != nullptr && machine->source_generation_ == generation) {
+          machine->SelectResource(resolve);
+        }
+      },
+      absl::ZeroDuration());
+  if (!status.ok()) {
+    FailFatal(DetailForStatus(status, base::ErrorCode::kPlayerInternal));
+  }
+}
+
+void PlaybackStateMachine::SetNoSourceForCurrentTask() {
+  if (network_ != NetworkState::kEmpty || source_ != nullptr ||
+      error_.has_value()) {
+    return;
+  }
+  network_ = NetworkState::kNoSource;
+  UpdateState();
+  const uint64_t generation = ++no_source_generation_;
+  const absl::Status status = control_->PostTask(
+      [anchor = anchor_, generation] {
+        PlaybackStateMachine* machine = anchor->machine;
+        if (machine == nullptr ||
+            machine->no_source_generation_ != generation ||
+            machine->network_ != NetworkState::kNoSource ||
+            machine->source_ != nullptr || machine->error_.has_value()) {
+          return;
+        }
+        machine->network_ = NetworkState::kEmpty;
+        machine->UpdateState();
+      },
+      absl::ZeroDuration());
+  if (!status.ok()) {
+    FailFatal(DetailForStatus(status, base::ErrorCode::kPlayerInternal));
   }
 }
 
@@ -597,8 +641,9 @@ void PlaybackStateMachine::AbortAndReset() {
   duration_ = penumbra::MediaTime::Unknown();
   description_ = {};
   default_start_position_.reset();
+  default_start_position_seconds_.reset();
   default_start_mode_ = SeekMode::kAccurate;
-  if (previous != NetworkState::kEmpty && !paused_) {
+  if (!paused_) {
     paused_ = true;
     CompletePendingPlays(PlayResultCode::kAbort, std::nullopt);
   }
@@ -620,13 +665,17 @@ void PlaybackStateMachine::AbortAndReset() {
   }
 }
 
-void PlaybackStateMachine::SelectResource(
-    std::unique_ptr<SampleSource> source) {
+void PlaybackStateMachine::SelectResource(const SourceFactory& resolve_source) {
+  events_.SetDeliveryPaused(false);
   network_ = NetworkState::kLoading;
   Fire(MediaEventType::kLoadStart);
-  source_ = std::move(source);
-  ++source_generation_;
-  if (preload_ == player::Preload::kNone && !autoplay_) {
+  source_ = resolve_source();
+  if (source_ == nullptr) {
+    FailFatal(MakeDetail(base::ErrorCode::kCodecUnsupported,
+                         {{"reason", "no source handles this resource"}}));
+    return;
+  }
+  if (preload_ == player::Preload::kNone && !autoplay_ && paused_) {
     deferred_open_ = true;
     network_ = NetworkState::kIdle;
     Fire(MediaEventType::kSuspend);
@@ -642,6 +691,7 @@ void PlaybackStateMachine::Play(PlayCallback done) {
   if (shut_down_) {
     return;
   }
+  SetNoSourceForCurrentTask();
   if (!PlaybackAllowed()) {
     PushCompletion(std::move(done), PlayResultCode::kNotAllowed);
     return;
@@ -682,6 +732,7 @@ void PlaybackStateMachine::Pause() {
   if (shut_down_) {
     return;
   }
+  SetNoSourceForCurrentTask();
   InternalPause();
 }
 
@@ -699,26 +750,26 @@ void PlaybackStateMachine::InternalPause() {
 }
 
 absl::Status PlaybackStateMachine::Seek(penumbra::MediaTime position) {
-  assert(sequence_.CalledOnValidSequence());
-  if (shut_down_) {
-    return absl::FailedPreconditionError("player is shut down");
-  }
-  if (!position.is_finite()) {
-    return absl::InvalidArgumentError("seek position must be finite");
-  }
-  if (error_.has_value()) {
-    return absl::FailedPreconditionError("playback has failed");
-  }
-  if (ready_ == ReadyState::kHaveNothing) {
-    default_start_position_ = position;
-    default_start_mode_ = SeekMode::kAccurate;
-    return absl::OkStatus();
-  }
-  RunSeek(position, SeekMode::kAccurate);
-  return absl::OkStatus();
+  return SeekInternal(position, std::nullopt, SeekMode::kAccurate);
+}
+
+absl::Status PlaybackStateMachine::Seek(penumbra::MediaTime position,
+                                        double requested_seconds) {
+  return SeekInternal(position, requested_seconds, SeekMode::kAccurate);
 }
 
 absl::Status PlaybackStateMachine::FastSeek(penumbra::MediaTime position) {
+  return SeekInternal(position, std::nullopt, SeekMode::kFast);
+}
+
+absl::Status PlaybackStateMachine::FastSeek(penumbra::MediaTime position,
+                                            double requested_seconds) {
+  return SeekInternal(position, requested_seconds, SeekMode::kFast);
+}
+
+absl::Status PlaybackStateMachine::SeekInternal(
+    penumbra::MediaTime position, std::optional<double> requested_seconds,
+    SeekMode mode) {
   assert(sequence_.CalledOnValidSequence());
   if (shut_down_) {
     return absl::FailedPreconditionError("player is shut down");
@@ -731,10 +782,12 @@ absl::Status PlaybackStateMachine::FastSeek(penumbra::MediaTime position) {
   }
   if (ready_ == ReadyState::kHaveNothing) {
     default_start_position_ = position;
-    default_start_mode_ = SeekMode::kFast;
+    default_start_position_seconds_ = requested_seconds.value_or(
+        static_cast<double>(position.InMicroseconds()) / 1'000'000.0);
+    default_start_mode_ = mode;
     return absl::OkStatus();
   }
-  RunSeek(position, SeekMode::kFast);
+  RunSeek(position, mode);
   return absl::OkStatus();
 }
 
@@ -1207,6 +1260,7 @@ void PlaybackStateMachine::StopPort() {
 void PlaybackStateMachine::TearDownPipeline() {
   ++source_generation_;
   ++port_generation_;
+  events_.SetDeliveryPaused(false);
   if (source_ != nullptr) {
     source_->Close();
     control_
@@ -1280,6 +1334,7 @@ void PlaybackStateMachine::OnSourceOpened(SourceDescription description) {
     const penumbra::MediaTime start = *default_start_position_;
     const SeekMode mode = default_start_mode_;
     default_start_position_.reset();
+    default_start_position_seconds_.reset();
     default_start_mode_ = SeekMode::kAccurate;
     RunSeek(start, mode);
     return;
@@ -1469,6 +1524,9 @@ void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
       break;
     case penumbra::PlayerState::kEndOfStream:
       port_state_ = PortState::kEnded;
+      if (seeking_) {
+        Reevaluate();
+      }
       HandleEndOfPlayback();
       return;
   }
@@ -1484,8 +1542,11 @@ void PlaybackStateMachine::HandlePortFailure(const penumbra::PortError& error) {
         return;
       }
       if (++recreate_attempts_ > config_.max_recreate_attempts) {
-        FailFatal(
-            DetailForStatus(error.status, CodeForCategory(error.category)));
+        const auto fallback =
+            error.category == penumbra::PortErrorCategory::kCapability
+                ? base::ErrorCode::kCapabilityChanged
+                : CodeForCategory(error.category);
+        FailFatal(DetailForStatus(error.status, fallback));
         return;
       }
       RebuildPort();

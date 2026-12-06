@@ -29,7 +29,7 @@ class Settings {
   ~Settings();
 
   [[nodiscard]] std::optional<base::ErrorDetail> Set(std::string_view key,
-                                                     SettingValue value);
+                                                     const SettingValue& value);
   [[nodiscard]] std::optional<SettingValue> Get(std::string_view key) const;
 
  private:

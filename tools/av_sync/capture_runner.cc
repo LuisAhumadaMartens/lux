@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "../path_validation.h"
 #include "penumbra/desktop/av_sync_capture.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "umbra/player/play_result.h"
@@ -138,6 +139,9 @@ int RunCapture(int argc, char** argv) {
   }
   const size_t clip_index = require_gpu ? 2 : 1;
   const size_t capture_index = clip_index + 1;
+  const auto clip_path = lux::tools::ValidatePath(arguments[clip_index]);
+  const auto capture_path =
+      lux::tools::ValidatePath(arguments[capture_index], true);
   TaskQueue tasks;
   const std::thread::id main_thread = std::this_thread::get_id();
   umbra::player::PlayerOptions options;
@@ -164,9 +168,7 @@ int RunCapture(int argc, char** argv) {
     std::cerr << "could not create the capture player\n";
     return 1;
   }
-  player->set_src(
-      "file://" +
-      std::filesystem::absolute(arguments[clip_index]).generic_string());
+  player->set_src("file://" + clip_path.generic_string());
   player->Load();
   player->Play([](const umbra::player::PlayResult&) {});
   const auto deadline =
@@ -202,7 +204,7 @@ int RunCapture(int argc, char** argv) {
     return 1;
   }
   player.reset();
-  if (!WriteCapture(arguments[capture_index], *capture)) {
+  if (!WriteCapture(capture_path, *capture)) {
     std::cerr << "capture did not contain video and audio observations\n";
     return 1;
   }

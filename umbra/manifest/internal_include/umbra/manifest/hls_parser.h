@@ -1,6 +1,7 @@
 #ifndef UMBRA_MANIFEST_HLS_PARSER_H_
 #define UMBRA_MANIFEST_HLS_PARSER_H_
 
+#include <functional>
 #include <map>
 #include <span>
 #include <string>
@@ -23,6 +24,7 @@ struct HlsParserOptions {
   std::map<std::string, std::string, std::less<>> query_parameters;
   std::map<std::string, std::string, std::less<>> imported_variables;
   bool strict = false;
+  std::function<void(std::string_view)> warning_sink;
 };
 
 [[nodiscard]] absl::StatusOr<std::vector<HlsAttribute>> ParseHlsAttributeList(

@@ -8,8 +8,8 @@ import tempfile
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 
-def run(command):
-    return subprocess.run(command, check=False, cwd=ROOT).returncode
+def run(command, cwd=ROOT):
+    return subprocess.run(command, check=False, cwd=cwd).returncode
 
 
 def main():
@@ -17,6 +17,7 @@ def main():
         print("SKIP: ffmpeg is unavailable for A/V capture generation")
         return 77
     runner, analyser = sys.argv[1:]
+    runner = str(pathlib.Path(runner).resolve())
     with tempfile.TemporaryDirectory(prefix="lux-av-sync-") as directory:
         root = pathlib.Path(directory)
         clip = root / "capture.mp4"
@@ -33,7 +34,7 @@ def main():
         ])
         if result != 0:
             return result
-        result = run([runner, str(clip), str(capture)])
+        result = run([runner, str(clip), str(capture)], cwd=root)
         if result != 0:
             return result
         return run([

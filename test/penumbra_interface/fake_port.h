@@ -28,6 +28,9 @@ struct FakeFaults {
   bool deliver_outside_callback_scope = false;
   bool ignore_seek_ticket = false;
   bool regress_media_time = false;
+  bool transport_callback_after_stop = false;
+  bool transport_arrival_regresses = false;
+  bool fallback_retains_recipients = false;
 };
 
 class FakePlayer;
@@ -259,6 +262,8 @@ class FakePort final : public Port {
       std::make_shared<FakeElementaryStreamProvider>(
           std::vector<std::string>{"fakeelem"});
   std::vector<FakeLogEntry> logs_;
+  std::shared_ptr<FallbackByteSource> retained_fallback_source_;
+  std::shared_ptr<FallbackDemuxerCallbacks> retained_fallback_callbacks_;
 };
 
 }

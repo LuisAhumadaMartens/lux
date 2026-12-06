@@ -7,7 +7,7 @@ target_include_directories(lux-cli PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_definitions(lux-cli PRIVATE
   LUX_CLI_SETTINGS_INDEX="${CMAKE_CURRENT_BINARY_DIR}/settings-index.json")
-target_link_libraries(lux-cli PRIVATE lux::player)
+target_link_libraries(lux-cli PRIVATE lux::player absl::strings)
 if(LUX_BUILD_UI)
   target_link_libraries(lux-cli PRIVATE lux::desktop_ui)
   target_compile_definitions(lux-cli PRIVATE LUX_CLI_DESKTOP_UI=1)

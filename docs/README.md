@@ -12,5 +12,5 @@
 | [How we work](process.md) | Definitions → ADRs → issues → code |
 | [Testing guide](testing.md) | Test kinds, CTest labels, deterministic time and the flaky-test policy |
 | [Decisions (ADRs)](adr/README.md) | Accepted architecture decisions |
-| [C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/) | Generated reference for the installed C++ headers ([sidecars](https://github.com/LuisAhumadaMartens/lux/tree/main/docs/api/cpp)) |
+| [C++ API reference](https://lux.cat/api/cpp/) | Generated reference for the installed C++ headers ([sidecars](https://github.com/LuisAhumadaMartens/lux/tree/main/docs/api/cpp)) |
 | [Research](research/) | Sourced studies behind the decisions |

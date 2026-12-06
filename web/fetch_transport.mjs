@@ -291,7 +291,7 @@ function start(module, core, identifier, requestPointer, bodyPointer, bodySize) 
     },
     complete: metrics => module._lux_web_http_complete(
       core, identifier, metrics.status, metrics.requestStart, metrics.responseStart,
-      metrics.completion, metrics.bodyBytes,
+      metrics.completion, BigInt(metrics.bodyBytes),
       ["unknown", "http1_0", "http1_1", "http2", "http3"].indexOf(metrics.protocol),
       metrics.coarseTiming ? 1 : 0),
     error: (code, detail) => module._lux_web_http_error(

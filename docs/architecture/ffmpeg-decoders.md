@@ -48,13 +48,15 @@ and shared linkage.
 ### Patent-encumbered decoders
 
 ADR-0014 asks #85 to define a build option that removes the decoders covered by patent pools. Lines of
-`components.txt` marked `patent` (the decoders `h264`, `hevc`, `aac`, `ac3` and `eac3`, and their parsers) are skipped
-when a triplet sets `LUX_FFMPEG_PATENT_DECODERS` to `OFF`. They are then missing from libavcodec, not merely
-unselected at runtime. Set the CMake option `LUX_FFMPEG_PATENT_DECODERS=OFF` to select the vcpkg
-`patent-free-ffmpeg` feature and omit those components. The result is a desktop port that decodes VP8, VP9, Theora,
-Vorbis, AV1, Opus, MP3 and FLAC only. The capability provider reports the missing decoders as unsupported through its
-probe, so `canPlayType()` stays truthful. The main Linux GCC CI job builds this variant and checks its component list
-and licence; pull requests do not build it. The option is not a patent-clearance guarantee.
+`components.txt` marked `patent` (the decoders `h264`, `hevc`, `aac`, `ac3` and `eac3`, and the `h264`, `hevc` and
+`aac` parsers) are skipped when a triplet sets `LUX_FFMPEG_PATENT_DECODERS` to `OFF`. They are then missing from
+libavcodec, not merely unselected at runtime. The `ac3` parser is intentionally not marked `patent`: it remains as a
+non-patent dependency of the enabled `ac3` and `eac3` demuxers, even though their decoders are omitted. Set the CMake
+option `LUX_FFMPEG_PATENT_DECODERS=OFF` to select the vcpkg `patent-free-ffmpeg` feature and omit the marked
+components. The result is a desktop port that decodes VP8, VP9, Theora, Vorbis, Opus, MP3 and FLAC only. The capability
+provider reports the missing decoders as unsupported through its probe, so `canPlayType()` stays truthful. The main
+Linux GCC CI job builds this variant and checks its component list and licence; pull requests do not build it. The
+option is not a patent-clearance guarantee.
 
 ### Licence inventory
 
@@ -158,6 +160,8 @@ the H.265 Main 10 stream exercises 10-bit 4:2:0 output. When
 `LUX_CONFORMANCE_ASSETS=ON`, CTest fetches each archive to a temporary
 directory, verifies its SHA-256 and the published reference MD5, then compares
 the FFmpeg decoder output with that MD5. The files are not cached or committed.
+The decoder test runs with that directory as its working directory and accepts
+bitstream paths only inside it, after resolving symlinks.
 
 The selection omits the remaining standard vectors from routine tests. H.264
 4:2:2, 4:4:4, scalable and multiview profiles are outside the selected 4:2:0

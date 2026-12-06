@@ -20,6 +20,7 @@ def digest(path, algorithm):
 
 
 def run(identifier, executable):
+    executable = str(pathlib.Path(executable).resolve())
     entries = manifest.load()["entries"]
     selected = manifest.select(entries, ids=[identifier])
     entry = selected[0]
@@ -64,7 +65,7 @@ def run(identifier, executable):
             str(vector["frames"]),
             str(vector["bit_depth"]),
         ]
-        result = subprocess.run(arguments, check=False)
+        result = subprocess.run(arguments, check=False, cwd=temporary)
         return result.returncode
 
 

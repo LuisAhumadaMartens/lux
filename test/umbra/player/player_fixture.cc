@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/time/time.h"
 #include "fake_port.h"
@@ -24,6 +25,9 @@
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
+#include "umbra/player/source_router.h"
+#include "umbra/player/text_track.h"
+#include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
 
@@ -119,7 +123,7 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
   dependencies.resolve_source =
       [this](
           std::string_view url, TextTrackList*,
-          internal::TextTrackRoutingOptions,
+          const internal::TextTrackRoutingOptions&,
           const std::vector<std::string>& preferred_languages,
           bool prefer_descriptions) -> std::unique_ptr<pipeline::SampleSource> {
     resolved_.emplace_back(url);
@@ -130,12 +134,13 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
     }
     return std::make_unique<pipeline::test::FakeSampleSource>(source_);
   };
-  dependencies.load_text_track = [](std::string, size_t,
-                                    internal::TextPayloadCallback callback) {
-    callback(
-        std::string("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n"
-                    "A subtitle\n"));
-  };
+  dependencies.load_text_track =
+      [](const std::string&, size_t,
+         const internal::TextPayloadCallback& callback) {
+        callback(
+            std::string("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n"
+                        "A subtitle\n"));
+      };
   return internal::PlayerAccess::Create(std::move(options), control_,
                                         std::move(dependencies));
 }

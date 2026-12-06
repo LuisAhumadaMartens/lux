@@ -76,6 +76,35 @@ TEST(UrlRedactionTest, HeaderLinesAndPairsInTextAreRedacted) {
   EXPECT_TRUE(Contains(output, "Authorization: [redacted]"));
 }
 
+TEST(UrlRedactionTest, SrtPassphrasesAreNeverAllowlisted) {
+  DebugUrlAllowlist allowlist;
+  allowlist.query_values = {{"passphrase", {"secret-value"}},
+                            {"latency", {"120"}}};
+  const UrlRedactor redactor(kKey, {}, UrlDiagnostics::kDebugFullUrl,
+                             allowlist);
+  EXPECT_EQ(redactor.RedactField("srt_passphrase", "secret-value"),
+            "[redacted]");
+  EXPECT_EQ(redactor.RedactText("passphrase=secret-value latency=120"),
+            "passphrase=[redacted] latency=120");
+  EXPECT_EQ(redactor.RedactText("passphrase \t= 'secret value' latency=120"),
+            "passphrase \t= [redacted] latency=120");
+  EXPECT_EQ(redactor.RedactText("passphrase=\"secret\\\" value\" latency=120"),
+            "passphrase=[redacted] latency=120");
+  EXPECT_EQ(redactor.RedactText("passphrase='unfinished secret\nlatency=120"),
+            "passphrase=[redacted]\nlatency=120");
+  EXPECT_FALSE(
+      Contains(redactor.RedactText("{\"PassPhrase\":\"secret-value\"}"),
+               "secret-value"));
+  const std::string url = redactor.RedactUrl(
+      "https://example.com/?passphrase=secret-value&latency=120");
+  EXPECT_FALSE(Contains(url, "secret-value"));
+  EXPECT_TRUE(Contains(url, "latency=120"));
+  EXPECT_FALSE(
+      Contains(redactor.RedactUrl("srt://user:password@example.com:9000?"
+                                  "passphrase=secret-value"),
+               "secret-value"));
+}
+
 TEST(UrlRedactionTest, DrmAndLicenseBodiesAreRedactedInFields) {
   const UrlRedactor redactor(kKey);
   for (const std::string name :

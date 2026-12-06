@@ -4,10 +4,9 @@ set_target_properties(lux_c_api_consumer PROPERTIES
   C_STANDARD_REQUIRED ON
   C_EXTENSIONS OFF)
 lux_target_options(lux_c_api_consumer)
-target_compile_options(lux_c_api_consumer PRIVATE
-  "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>")
+lux_disable_exceptions(lux_c_api_consumer)
 target_link_libraries(lux_c_api_consumer PRIVATE
-  umbra::c_api umbra::observability lux_test::fake_port GTest::gtest_main)
+  umbra::c_api umbra::manifest umbra::observability lux_test::fake_port GTest::gtest_main)
 if(LUX_PORT STREQUAL "desktop")
   target_link_libraries(lux_c_api_consumer PRIVATE lux::player)
 endif()
