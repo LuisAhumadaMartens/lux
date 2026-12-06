@@ -32,6 +32,14 @@ PROFILES = {
             "route": "reference/settings",
         },
     },
+    "web": {
+        "schema": "settings/schema",
+        "emitter": "typescript",
+        "options": {
+            "directory": "web/generated",
+            "platform": "web",
+        },
+    },
     "test_all_types": {
         "schema": "tools/settings/fixtures/valid",
         "emitter": "cpp",

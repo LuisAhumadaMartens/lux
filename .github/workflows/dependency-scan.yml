@@ -6,6 +6,8 @@ on:
     paths:
       - tools/design/package.json
       - tools/design/package-lock.json
+      - tools/web/types/package.json
+      - tools/web/types/package-lock.json
       - tools/site/package.json
       - tools/site/pnpm-lock.yaml
       - tools/site/pnpm-workspace.yaml
@@ -33,6 +35,8 @@ on:
     paths:
       - tools/design/package.json
       - tools/design/package-lock.json
+      - tools/web/types/package.json
+      - tools/web/types/package-lock.json
       - tools/site/package.json
       - tools/site/pnpm-lock.yaml
       - tools/site/pnpm-workspace.yaml
@@ -92,7 +96,7 @@ jobs:
             --scanner build/dependency-tools/osv-scanner \
             --output build/dependency-scan \
             --exemptions tools/ci/dependency_exemptions.json \
-            tools/design/package-lock.json tools/site/pnpm-lock.yaml tools/ci/requirements.txt
+            tools/design/package-lock.json tools/web/types/package-lock.json tools/site/pnpm-lock.yaml tools/ci/requirements.txt
       - name: Inventory registry-backed licences
         if: ${{ always() && steps.python.outcome == 'success' }}
         run: |
@@ -103,7 +107,7 @@ jobs:
           build/dependency-tools/ci-venv/bin/python tools/ci/dependency_lock_licenses.py \
             --output build/dependency-scan/licenses.json \
             --sbom-output build/dependency-scan/licenses.cdx.json "${sbom[@]}" \
-            tools/design/package-lock.json tools/site/pnpm-lock.yaml tools/ci/requirements.txt
+            tools/design/package-lock.json tools/web/types/package-lock.json tools/site/pnpm-lock.yaml tools/ci/requirements.txt
       - name: Upload scan results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
