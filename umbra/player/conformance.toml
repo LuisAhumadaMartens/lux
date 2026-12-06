@@ -428,8 +428,11 @@ tests = [
   "SourceRouterTest.ForwardsTimelineDateQueriesForDatedHls",
   "AdaptiveSourceTest.MapsPositionsToHlsDatesAndFollowsPresentationUpdates",
   "HlsParserTest.TimelineStartDateIsTheDateOfPresentationTimeZero",
+  "CApiTextCueTest.DatesReportWallClockMappingInMilliseconds",
+  "CApiTextCueTest.DatesRoundTowardsEarlierMilliseconds",
+  "CApiTextCueTest.DateEntryPointsRejectInvalidArgumentsAndThreads",
 ]
-note = "The C++ Player returns an optional time point, which is absent where the source has no wall-clock mapping (non-HLS sources and HLS without EXT-X-PROGRAM-DATE-TIME). The C ABI, Swift and web bindings do not expose this method."
+note = "The C++ Player returns an optional time point, which is absent where the source has no wall-clock mapping (non-HLS sources and HLS without EXT-X-PROGRAM-DATE-TIME). The C ABI reports milliseconds since the Unix epoch with an availability flag, and the JavaScript binding returns a Date, which is invalid where the C++ result is absent."
 
 [[row]]
 name = "textTracks"
@@ -850,8 +853,10 @@ tests = [
   "AdaptiveSourceTest.MapsPositionsToHlsDatesAndFollowsPresentationUpdates",
   "AdaptiveSourceTest.DashPresentationsHaveNoProgramDates",
   "HlsParserTest.MapsSegmentsBeforeTheFirstProgramDateTime",
+  "CApiTextCueTest.DatesReportWallClockMappingInMilliseconds",
+  "CApiTextCueTest.DateEntryPointsRejectInvalidArgumentsAndThreads",
 ]
-note = "Maps a currentTime value to its EXT-X-PROGRAM-DATE-TIME wall-clock date in the C++ Player. The C ABI, Swift and web bindings do not expose this method."
+note = "Maps a currentTime value to its EXT-X-PROGRAM-DATE-TIME wall-clock date in the C++ Player. The C ABI and the JavaScript binding expose it; the JavaScript binding returns an invalid Date where no mapping exists."
 
 [[row]]
 name = "SelectAudioTrack"
