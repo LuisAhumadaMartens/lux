@@ -399,6 +399,20 @@ lux_status CopyString(const std::string& text, char* output,
   return LUX_STATUS_OK;
 }
 
+lux_status WriteDate(
+    const std::optional<std::chrono::system_clock::time_point>& date,
+    int64_t* unix_milliseconds, uint8_t* available) {
+  *unix_milliseconds = 0;
+  *available = 0;
+  if (!date.has_value()) {
+    return LUX_STATUS_OK;
+  }
+  const auto milliseconds =
+      std::chrono::floor<std::chrono::milliseconds>(date->time_since_epoch());
+  *unix_milliseconds = static_cast<int64_t>(milliseconds.count());
+  *available = 1;
+  return LUX_STATUS_OK;
+}
 }
 
 namespace umbra::c_api::testing {
@@ -920,6 +934,39 @@ lux_status lux_player_get_time_range(lux_handle player, uint32_t kind,
   *start = ranges.start(index);
   *end = ranges.end(index);
   return LUX_STATUS_OK;
+}
+
+lux_status lux_player_get_start_date(lux_handle player,
+                                     int64_t* unix_milliseconds,
+                                     uint8_t* available) {
+  const auto context = FindPlayer(player);
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (unix_milliseconds == nullptr || available == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
+  return WriteDate(context->player->GetStartDate(), unix_milliseconds,
+                   available);
+}
+
+lux_status lux_player_date_at(lux_handle player, double seconds,
+                              int64_t* unix_milliseconds, uint8_t* available) {
+  const auto context = FindPlayer(player);
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (unix_milliseconds == nullptr || available == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
+  return WriteDate(context->player->DateAt(seconds), unix_milliseconds,
+                   available);
 }
 
 lux_status lux_player_get_current_time(lux_handle player, double* seconds) {

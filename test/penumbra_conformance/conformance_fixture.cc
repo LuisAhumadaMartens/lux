@@ -1,11 +1,14 @@
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <ostream>
 #include <span>
 #include <string>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -36,6 +39,8 @@ std::string CapabilityName(Capability capability) {
   switch (capability) {
     case Capability::kDataRequestHook:
       return "data-request-hook";
+    case Capability::kAsyncGrants:
+      return "async-grants";
     case Capability::kErrorInjection:
       return "error-injection";
     case Capability::kClockAdvance:
@@ -343,6 +348,7 @@ absl::Status PortConformanceTest::Create(PlayerConfig config) {
   if (config.streams.empty()) {
     config.streams = {VideoStream(), AudioStream()};
   }
+  config.allow_preroll = config.allow_preroll || Has(Capability::kAsyncGrants);
   ticket_ = config.initial_ticket;
   dispatcher_ = std::make_shared<CallbackDispatcher>(config.initial_ticket,
                                                      control_, receiver_);
@@ -396,6 +402,11 @@ absl::Status PortConformanceTest::TryCreate(
 }
 
 bool PortConformanceTest::Grant(uint32_t track_id, size_t max_samples) {
+  return TakeGrant(track_id, max_samples).has_value();
+}
+
+std::optional<size_t> PortConformanceTest::TakeGrant(uint32_t track_id,
+                                                     size_t max_samples) {
   if (Has(Capability::kDataRequestHook)) {
     absl::Status status;
     Run([&] {
@@ -403,40 +414,82 @@ bool PortConformanceTest::Grant(uint32_t track_id, size_t max_samples) {
     });
     if (!status.ok()) {
       ADD_FAILURE() << "data request hook failed: " << status;
-      return false;
+      return std::nullopt;
     }
   }
-  Settle();
-  size_t granted = 0;
-  return receiver_->ConsumeGrant(track_id, ticket_, &granted) && granted > 0;
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (true) {
+    Settle();
+    size_t granted = 0;
+    if (receiver_->ConsumeGrant(track_id, ticket_, &granted)) {
+      if (granted == 0) {
+        return std::nullopt;
+      }
+      return granted;
+    }
+    if (Has(Capability::kDataRequestHook) || !Has(Capability::kAsyncGrants) ||
+        std::chrono::steady_clock::now() >= deadline) {
+      return std::nullopt;
+    }
+    std::this_thread::yield();
+  }
 }
 
-absl::Status PortConformanceTest::DoSeek(SeekTicket ticket,
-                                         MediaTime position) {
-  absl::Status status;
-  Run([&] {
-    status = dispatcher_->AdvanceTicket(ticket);
-    if (status.ok()) {
-      status = player_->Seek(ticket, position);
+bool PortConformanceTest::WaitForEvents(
+    const std::function<bool(const std::vector<PlayerEvent>&)>& done) {
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (true) {
+    Settle();
+    if (done(receiver_->Events())) {
+      return true;
     }
-  });
+    if (!Has(Capability::kAsyncGrants) ||
+        std::chrono::steady_clock::now() >= deadline) {
+      return false;
+    }
+    std::this_thread::yield();
+  }
+}
+
+bool PortConformanceTest::HasGrantSource() {
+  return Has(Capability::kDataRequestHook) || Has(Capability::kAsyncGrants);
+}
+
+absl::Status PortConformanceTest::SeekInBlock(SeekTicket ticket,
+                                              MediaTime position) {
+  absl::Status status = dispatcher_->AdvanceTicket(ticket);
+  if (status.ok()) {
+    status = player_->Seek(ticket, position);
+  }
   if (status.ok()) {
     ticket_ = ticket;
   }
   return status;
 }
 
-absl::Status PortConformanceTest::DoFlush(SeekTicket ticket) {
-  absl::Status status;
-  Run([&] {
-    status = dispatcher_->AdvanceTicket(ticket);
-    if (status.ok()) {
-      status = player_->Flush(ticket);
-    }
-  });
+absl::Status PortConformanceTest::FlushInBlock(SeekTicket ticket) {
+  absl::Status status = dispatcher_->AdvanceTicket(ticket);
+  if (status.ok()) {
+    status = player_->Flush(ticket);
+  }
   if (status.ok()) {
     ticket_ = ticket;
   }
+  return status;
+}
+
+absl::Status PortConformanceTest::DoSeek(SeekTicket ticket,
+                                         MediaTime position) {
+  absl::Status status;
+  Run([&] { status = SeekInBlock(ticket, position); });
+  return status;
+}
+
+absl::Status PortConformanceTest::DoFlush(SeekTicket ticket) {
+  absl::Status status;
+  Run([&] { status = FlushInBlock(ticket); });
   return status;
 }
 

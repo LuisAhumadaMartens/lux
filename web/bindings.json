@@ -55,6 +55,8 @@
     ["getLoop", "(): boolean"],
     ["setLoop", "(loop: boolean): void"],
     ["getDuration", "(): number"],
+    ["getStartDate", "(): Date"],
+    ["dateAt", "(seconds: number): Date"],
     ["getBuffered", "(): readonly LuxTimeRange[]"],
     ["getSeekable", "(): readonly LuxTimeRange[]"],
     ["getPreload", "(): LuxPreload"],

@@ -7,6 +7,7 @@ gtest_discover_tests(penumbra_desktop_video_test
 
 find_package(OpenSSL REQUIRED)
 add_executable(penumbra_desktop_port_test
+  audio_preferences_test.cc
   caption_preferences_test.cc
   desktop_port_test.cc
   http_test_server.cc)
