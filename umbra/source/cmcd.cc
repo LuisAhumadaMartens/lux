@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -22,14 +23,19 @@ struct Entry {
   std::string value;
 };
 
-absl::StatusOr<std::string> QuotedId(const std::string& id) {
-  if (id.size() > 64) {
-    return absl::InvalidArgumentError("CMCD ID exceeds 64 characters");
+constexpr std::size_t kMaxRequestHintBytes = 1024;
+
+absl::StatusOr<std::string> QuotedString(const std::string& text,
+                                         std::size_t limit,
+                                         std::string_view too_long,
+                                         std::string_view not_printable) {
+  if (text.size() > limit) {
+    return absl::InvalidArgumentError(too_long);
   }
   std::string result = "\"";
-  for (const unsigned char c : id) {
+  for (const unsigned char c : text) {
     if (c < 0x20 || c > 0x7e) {
-      return absl::InvalidArgumentError("CMCD ID must be printable ASCII");
+      return absl::InvalidArgumentError(not_printable);
     }
     if (c == '"' || c == '\\') {
       result += '\\';
@@ -37,6 +43,34 @@ absl::StatusOr<std::string> QuotedId(const std::string& id) {
     result += static_cast<char>(c);
   }
   result += '"';
+  return result;
+}
+
+absl::StatusOr<std::string> QuotedId(const std::string& id) {
+  return QuotedString(id, 64, "CMCD ID exceeds 64 characters",
+                      "CMCD ID must be printable ASCII");
+}
+
+absl::StatusOr<std::string> QuotedHint(const std::string& hint) {
+  return QuotedString(hint, kMaxRequestHintBytes,
+                      "CMCD next request exceeds 1024 characters",
+                      "CMCD next request must be printable ASCII");
+}
+
+std::string Decimal(std::int64_t milli) {
+  std::string result = std::to_string(milli / 1000);
+  std::int64_t fraction = milli % 1000;
+  if (fraction != 0) {
+    int digits = 3;
+    while (fraction % 10 == 0) {
+      fraction /= 10;
+      --digits;
+    }
+    const std::string text = std::to_string(fraction);
+    result += '.';
+    result.append(static_cast<std::size_t>(digits) - text.size(), '0');
+    result += text;
+  }
   return result;
 }
 
@@ -124,38 +158,22 @@ absl::Status AppendMediaInteger(std::vector<Entry>& entries, bool media,
   return absl::OkStatus();
 }
 
-absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
-  std::vector<Entry> entries;
-  const bool media = IsMediaObject(data.object_type);
-  if (auto status = AppendMediaInteger(entries, media, "CMCD-Request", "bl",
-                                       data.buffer_length_ms, 100,
-                                       "Invalid CMCD buffer length");
-      !status.ok()) {
-    return status;
+absl::Status AppendHint(std::vector<Entry>& entries, std::string_view header,
+                        std::string key,
+                        const std::optional<std::string>& hint) {
+  if (!hint) {
+    return absl::OkStatus();
   }
-  if (auto status = AppendInteger(entries, "CMCD-Object", "br",
-                                  data.bitrate_kbps, "Invalid CMCD bitrate");
-      !status.ok()) {
-    return status;
+  auto quoted = QuotedHint(*hint);
+  if (!quoted.ok()) {
+    return quoted.status();
   }
-  if (data.content_id) {
-    auto id = QuotedId(*data.content_id);
-    if (!id.ok()) {
-      return id.status();
-    }
-    entries.push_back({"CMCD-Session", "cid", std::move(*id)});
-  }
-  if (auto status = AppendInteger(entries, "CMCD-Object", "d", data.duration_ms,
-                                  "Invalid CMCD object duration");
-      !status.ok()) {
-    return status;
-  }
-  if (auto status = AppendMediaInteger(entries, media, "CMCD-Request", "mtp",
-                                       data.measured_throughput_kbps, 100,
-                                       "Invalid CMCD measured throughput");
-      !status.ok()) {
-    return status;
-  }
+  entries.push_back({header, std::move(key), std::move(*quoted)});
+  return absl::OkStatus();
+}
+
+absl::Status AppendObjectAndRate(std::vector<Entry>& entries,
+                                 const CmcdData& data) {
   if (data.object_type) {
     auto token = ObjectToken(*data.object_type);
     if (!token.ok()) {
@@ -163,6 +181,18 @@ absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
     }
     entries.push_back({"CMCD-Object", "ot", std::string(*token)});
   }
+  if (data.playback_rate_milli) {
+    if (*data.playback_rate_milli < 0 ||
+        *data.playback_rate_milli > kCmcdMaxInteger) {
+      return absl::InvalidArgumentError("Invalid CMCD playback rate");
+    }
+    entries.push_back(
+        {"CMCD-Session", "pr", Decimal(*data.playback_rate_milli)});
+  }
+  return absl::OkStatus();
+}
+
+absl::Status AppendSession(std::vector<Entry>& entries, const CmcdData& data) {
   if (data.streaming_format) {
     auto token = FormatToken(*data.streaming_format);
     if (!token.ok()) {
@@ -183,6 +213,73 @@ absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
       return token.status();
     }
     entries.push_back({"CMCD-Session", "st", std::string(*token)});
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
+  std::vector<Entry> entries;
+  const bool media = IsMediaObject(data.object_type);
+  if (auto status = AppendMediaInteger(entries, media, "CMCD-Request", "bl",
+                                       data.buffer_length_ms, 100,
+                                       "Invalid CMCD buffer length");
+      !status.ok()) {
+    return status;
+  }
+  if (auto status = AppendInteger(entries, "CMCD-Object", "br",
+                                  data.bitrate_kbps, "Invalid CMCD bitrate");
+      !status.ok()) {
+    return status;
+  }
+  if (data.buffer_starvation) {
+    entries.push_back({"CMCD-Status", "bs", {}});
+  }
+  if (data.content_id) {
+    auto id = QuotedId(*data.content_id);
+    if (!id.ok()) {
+      return id.status();
+    }
+    entries.push_back({"CMCD-Session", "cid", std::move(*id)});
+  }
+  if (auto status = AppendInteger(entries, "CMCD-Object", "d", data.duration_ms,
+                                  "Invalid CMCD object duration");
+      !status.ok()) {
+    return status;
+  }
+  if (auto status =
+          AppendMediaInteger(entries, media, "CMCD-Request", "dl",
+                             data.deadline_ms, 100, "Invalid CMCD deadline");
+      !status.ok()) {
+    return status;
+  }
+  if (auto status = AppendMediaInteger(entries, media, "CMCD-Request", "mtp",
+                                       data.measured_throughput_kbps, 100,
+                                       "Invalid CMCD measured throughput");
+      !status.ok()) {
+    return status;
+  }
+  if (auto status =
+          AppendHint(entries, "CMCD-Request", "nor", data.next_object_request);
+      !status.ok()) {
+    return status;
+  }
+  if (auto status =
+          AppendHint(entries, "CMCD-Request", "nrr", data.next_range_request);
+      !status.ok()) {
+    return status;
+  }
+  if (auto status = AppendObjectAndRate(entries, data); !status.ok()) {
+    return status;
+  }
+  if (auto status =
+          AppendMediaInteger(entries, true, "CMCD-Status", "rtp",
+                             data.requested_max_throughput_kbps, 100,
+                             "Invalid CMCD requested maximum throughput");
+      !status.ok()) {
+    return status;
+  }
+  if (auto status = AppendSession(entries, data); !status.ok()) {
+    return status;
   }
   if (data.startup) {
     entries.push_back({"CMCD-Request", "su", {}});
@@ -224,6 +321,19 @@ std::string EncodeQuery(std::string_view input) {
   return out;
 }
 
+}
+
+std::string NewCmcdSessionId() {
+  constexpr std::string_view kHex = "0123456789abcdef";
+  constexpr int kDigits = 32;
+  std::random_device random;
+  std::uniform_int_distribution<int> digit(0, 15);
+  std::string id;
+  id.reserve(kDigits);
+  for (int i = 0; i < kDigits; ++i) {
+    id.push_back(kHex[static_cast<std::size_t>(digit(random))]);
+  }
+  return id;
 }
 
 absl::StatusOr<CmcdHeaders> SerializeCmcdHeaders(const CmcdData& data) {

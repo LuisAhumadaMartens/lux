@@ -1106,6 +1106,42 @@ TEST_F(MachineTest, SourcePlaybackPositionInvalidatesSeeksAndOldSources) {
   Do([&] { EXPECT_FALSE(old_sink->PlaybackPosition(old_ticket).has_value()); });
 }
 
+TEST_F(MachineTest, SourcePlaybackRateIsZeroWhilePausedAndFollowsTheRate) {
+  ToPlaying();
+  const auto sink = source_->sink;
+  const auto ticket = Fake()->Ticket();
+  Do([&] {
+    EXPECT_EQ(sink->PlaybackRate(ticket), 1.0);
+    ASSERT_TRUE(machine_->SetPlaybackRate(2.0).ok());
+    EXPECT_EQ(sink->PlaybackRate(ticket), 2.0);
+    EXPECT_FALSE(sink->PlaybackRate(ticket + 1).has_value());
+  });
+  Pause();
+  Do([&] { EXPECT_EQ(sink->PlaybackRate(ticket), 0.0); });
+}
+
+TEST_F(MachineTest, StarvationDuringPlaybackIsReportedToTheSourceOnce) {
+  ToPlaying();
+  const auto sink = source_->sink;
+  const auto ticket = Fake()->Ticket();
+  Do([&] { EXPECT_FALSE(sink->TakeBufferStarvation(ticket)); });
+  Stall();
+  Do([&] {
+    EXPECT_FALSE(sink->TakeBufferStarvation(ticket + 1));
+    EXPECT_TRUE(sink->TakeBufferStarvation(ticket));
+    EXPECT_FALSE(sink->TakeBufferStarvation(ticket));
+  });
+}
+
+TEST_F(MachineTest, SeekingIntoUnbufferedMediaIsNotStarvation) {
+  ToPlaying();
+  const auto sink = source_->sink;
+  Seek(5000);
+  Do([&] { EXPECT_FALSE(sink->TakeBufferStarvation(Fake()->Ticket())); });
+  Pull();
+  Do([&] { EXPECT_FALSE(sink->TakeBufferStarvation(Fake()->Ticket())); });
+}
+
 TEST_F(MachineTest, SeekWhilePausedFiresSeekingTimeUpdateSeekedCanPlay) {
   ToReady();
   Seek(500);

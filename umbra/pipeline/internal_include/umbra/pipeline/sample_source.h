@@ -48,6 +48,15 @@ class SampleSink {
     static_cast<void>(ticket);
     return std::nullopt;
   }
+  [[nodiscard]] virtual std::optional<double> PlaybackRate(
+      penumbra::SeekTicket ticket) const {
+    static_cast<void>(ticket);
+    return std::nullopt;
+  }
+  [[nodiscard]] virtual bool TakeBufferStarvation(penumbra::SeekTicket ticket) {
+    static_cast<void>(ticket);
+    return false;
+  }
   virtual void OnOpened(SourceDescription description) = 0;
   virtual void OnOpenFailed(base::ErrorDetail detail) = 0;
   virtual void OnDurationChanged(penumbra::MediaTime duration) = 0;

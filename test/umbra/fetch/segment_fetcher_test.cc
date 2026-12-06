@@ -261,6 +261,9 @@ TEST(SegmentFetcherTest, CmcdPlaybackStateAnnotatesRequestsPerStream) {
                    return CmcdPlaybackState{.buffer_length_ms = 1549,
                                             .measured_throughput_kbps = 15049,
                                             .top_bitrate_kbps = 6000,
+                                            .deadline_ms = std::nullopt,
+                                            .playback_rate_milli = std::nullopt,
+                                            .buffer_starvation = false,
                                             .startup = true};
                  }};
   fixture.Create(config);
@@ -282,6 +285,41 @@ TEST(SegmentFetcherTest, CmcdPlaybackStateAnnotatesRequestsPerStream) {
   }
 }
 
+TEST(SegmentFetcherTest, CmcdPlaybackStateCarriesRateDeadlineAndStarvation) {
+  Fixture fixture;
+  FetchConfig config;
+  config.cmcd = CmcdConfig{.query = false,
+                           .session_id = "session",
+                           .format = CmcdFormat::kDash,
+                           .content_id = {},
+                           .playback_state = [](StreamKind) {
+                             return CmcdPlaybackState{
+                                 .buffer_length_ms = 4000,
+                                 .measured_throughput_kbps = std::nullopt,
+                                 .top_bitrate_kbps = std::nullopt,
+                                 .deadline_ms = 2049,
+                                 .playback_rate_milli = 2000,
+                                 .buffer_starvation = true,
+                                 .startup = false};
+                           }};
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  const auto requests = fixture.transport->Requests();
+  ASSERT_GE(requests.size(), 2U);
+  ASSERT_EQ(requests[0].headers.size(), 3U);
+  EXPECT_EQ(requests[0].headers[0].value, "ot=i");
+  EXPECT_EQ(requests[0].headers[1].name, "CMCD-Session");
+  EXPECT_EQ(requests[0].headers[1].value, "pr=2,sf=d,sid=\"session\",st=v");
+  EXPECT_EQ(requests[0].headers[2].name, "CMCD-Status");
+  EXPECT_EQ(requests[0].headers[2].value, "bs");
+  ASSERT_EQ(requests[1].headers.size(), 4U);
+  EXPECT_EQ(requests[1].headers[0].value, "br=2000,d=4000,ot=v");
+  EXPECT_EQ(requests[1].headers[1].value, "bl=4000,dl=2000");
+  EXPECT_EQ(requests[1].headers[2].value, "pr=2,sf=d,sid=\"session\",st=v");
+  EXPECT_EQ(requests[1].headers[3].value, "bs");
+}
+
 TEST(SegmentFetcherTest, CmcdPlaybackStateOmitsUnrepresentableValues) {
   for (const bool query : {false, true}) {
     SCOPED_TRACE(query);
@@ -297,6 +335,9 @@ TEST(SegmentFetcherTest, CmcdPlaybackStateOmitsUnrepresentableValues) {
               .buffer_length_ms = -1,
               .measured_throughput_kbps = std::numeric_limits<int64_t>::max(),
               .top_bitrate_kbps = -5,
+              .deadline_ms = std::nullopt,
+              .playback_rate_milli = std::nullopt,
+              .buffer_starvation = false,
               .startup = false};
         }};
     fixture.Create(config);
