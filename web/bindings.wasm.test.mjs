@@ -8,6 +8,21 @@ const module = await createModule();
 const baseline = LuxPlayer.instances.size;
 
 {
+  const player = LuxPlayer.create(module);
+  const first = player.play();
+  const second = player.play();
+  const rejected = assert.rejects(first, { name: "AbortError" });
+  const rejectedSecond = assert.rejects(second, { name: "AbortError" });
+  player.pause();
+  await Promise.all([rejected, rejectedSecond]);
+  const third = player.play();
+  const rejectedThird = assert.rejects(third, { name: "AbortError" });
+  player.load();
+  await rejectedThird;
+  player.dispose();
+}
+
+{
   const first = LuxPlayer.create(module);
   const second = LuxPlayer.create(module);
   assert.equal(first.getSetting("network.cmcd.enabled"), "false");

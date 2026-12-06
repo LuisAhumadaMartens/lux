@@ -147,7 +147,8 @@ characteristics share a switching set across groups. Audio tracks on each varian
 adds new attributes to the prior record; repeated tags in one playlist are merged by the same rule. Conflicting
 values fail when strict HLS parsing is enabled and otherwise use the update value while reporting a warning through
 the parser or refresh warning sink. Date ranges without the optional `CLASS` are retained in strict mode as well,
-without being treated as interstitials. An interstitial
+without being treated as interstitials. Strict validation also checks the combined attributes after a refresh, so
+an `END-ON-NEXT` range cannot acquire an `END-DATE` or `DURATION` in a later update. An interstitial
 `START-DATE` maps onto media time using the latest programme-date-time anchor at or before that date, or the first
 anchor if the date is earlier. Later anchors can change the mapping. Segments before the first programme-date-time
 tag are mapped backwards from that anchor using their presentation start times, including across discontinuities;

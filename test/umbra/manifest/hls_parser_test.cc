@@ -908,6 +908,91 @@ TEST(HlsParserTest, StrictEndOnNextRequiresClassAndExcludesEndAndDuration) {
   EXPECT_TRUE(parse("CLASS=\"example\",END-ON-NEXT=YES").ok());
 }
 
+TEST(HlsParserTest, StrictRefreshValidatesMergedEndOnNextAttributes) {
+  constexpr std::string_view first_playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-START:TIME-OFFSET=-2\n"
+      "#EXT-X-DATERANGE:ID=marker,CLASS=\"example\",END-ON-NEXT=YES\n"
+      "#EXTINF:4,\na.ts\n";
+  HlsParserOptions options;
+  options.strict = true;
+  const auto first = ParseHlsPlaylist(first_playlist, options);
+  ASSERT_TRUE(first.ok()) << first.status();
+  const auto base = RefreshPresentation(nullptr, *first);
+  ASSERT_TRUE(base.ok()) << base.status();
+
+  for (const std::string_view attribute :
+       {"DURATION=1", "END-DATE=\"2024-01-01T00:00:02Z\""}) {
+    const std::string update_playlist =
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+        "#EXT-X-DATERANGE:ID=marker," +
+        std::string(attribute) + "\n#EXTINF:4,\na.ts\n";
+    const auto update = ParseHlsPlaylist(update_playlist, options);
+    ASSERT_TRUE(update.ok()) << update.status();
+    const auto result = RefreshPresentation(*base, *update);
+    EXPECT_FALSE(result.ok()) << attribute;
+    EXPECT_NE(result.status().message().find("END-ON-NEXT"),
+              std::string_view::npos);
+
+    options.strict = false;
+    const auto permissive_update = ParseHlsPlaylist(update_playlist, options);
+    ASSERT_TRUE(permissive_update.ok()) << permissive_update.status();
+    const auto permissive = RefreshPresentation(*base, *permissive_update);
+    ASSERT_TRUE(permissive.ok()) << permissive.status();
+    options.strict = true;
+  }
+
+  const auto valid_update = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=marker,X-EXAMPLE=\"value\"\n"
+      "#EXTINF:4,\na.ts\n",
+      options);
+  ASSERT_TRUE(valid_update.ok()) << valid_update.status();
+  const auto valid = RefreshPresentation(*base, *valid_update);
+  ASSERT_TRUE(valid.ok()) << valid.status();
+  EXPECT_EQ((*valid)->hls->date_ranges[0].attributes.at("END-ON-NEXT"), "YES");
+  EXPECT_EQ((*valid)->hls->date_ranges[0].attributes.at("X-EXAMPLE"), "value");
+
+  const auto with_duration = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=marker,CLASS=\"example\",DURATION=1\n"
+      "#EXTINF:4,\na.ts\n",
+      options);
+  ASSERT_TRUE(with_duration.ok()) << with_duration.status();
+  const auto duration_base = RefreshPresentation(nullptr, *with_duration);
+  ASSERT_TRUE(duration_base.ok()) << duration_base.status();
+  EXPECT_FALSE(RefreshPresentation(*duration_base, *first).ok());
+
+  const HlsParserOptions permissive_options;
+  const auto invalid_previous = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=marker,CLASS=\"example\",END-ON-NEXT=YES,"
+      "DURATION=1\n"
+      "#EXTINF:4,\na.ts\n",
+      permissive_options);
+  ASSERT_TRUE(invalid_previous.ok()) << invalid_previous.status();
+  const auto permissive_base = RefreshPresentation(nullptr, *invalid_previous);
+  ASSERT_TRUE(permissive_base.ok()) << permissive_base.status();
+  const auto strict_without_range = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\na.ts\n",
+      options);
+  ASSERT_TRUE(strict_without_range.ok()) << strict_without_range.status();
+  EXPECT_FALSE(
+      RefreshPresentation(*permissive_base, *strict_without_range).ok());
+
+  const auto permissive_without_range =
+      ParseHlsPlaylist("#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\na.ts\n",
+                       permissive_options);
+  ASSERT_TRUE(permissive_without_range.ok())
+      << permissive_without_range.status();
+  const auto relaxed = RefreshPresentation(*base, *permissive_without_range);
+  ASSERT_TRUE(relaxed.ok()) << relaxed.status();
+  ASSERT_TRUE((*relaxed)->hls.has_value());
+  EXPECT_FALSE((*relaxed)->hls->strict_date_ranges);
+  EXPECT_EQ((*relaxed)->hls->start_offset, (*base)->hls->start_offset);
+}
+
 TEST(HlsParserTest, RepeatedDateRangeConflictFollowsStrictMode) {
   constexpr std::string_view playlist =
       "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"

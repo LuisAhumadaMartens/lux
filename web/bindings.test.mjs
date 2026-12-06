@@ -24,6 +24,8 @@ function createModule() {
     tracks: new Map(),
     nextTrack: 1n,
     pendingEvent: false,
+    entries: [],
+    playIds: [],
     eventType: 17,
     _malloc(size) {
       const pointer = (this.nextAddress + 7) & ~7;
@@ -59,6 +61,7 @@ function createModule() {
     },
     _lux_player_load() { return 0; },
     _lux_player_play() { return 0; },
+    _lux_player_play_with_id(handle, id) { this.playIds.push(id); return 0; },
     _lux_player_pause() { return 0; },
     _lux_player_set_source() { return 0; },
     _lux_player_fast_seek() { return 0; },
@@ -149,6 +152,37 @@ function createModule() {
       view.setFloat64(event + 24, 9, true);
       this.HEAPU8[available] = 1;
       return 0;
+    },
+    _lux_player_poll_entry(handle, entry, available) {
+      if (this.entries.length !== 0) {
+        const next = this.entries.shift();
+        const view = new DataView(this.HEAPU8.buffer, entry, 64);
+        view.setUint32(4, next.kind, true);
+        if (next.kind === 1) {
+          view.setBigUint64(48, next.id, true);
+          view.setUint32(56, next.result, true);
+        } else {
+          view.setUint32(12, next.type, true);
+          view.setUint32(40, 0, true);
+        }
+        this.HEAPU8[available] = 1;
+        return 0;
+      }
+      this.HEAPU32[(entry >>> 2) + 1] = 0;
+      this.HEAPU32[(entry + 40) >>> 2] = 0;
+      return this._lux_player_poll_event(handle, entry + 8, available);
+    },
+    _lux_player_poll_entry_with_detail(handle, entry, detail, detailSize, available) {
+      const snapshot = this.entries[0]?.detail;
+      const bytes = snapshot === undefined ? null : new TextEncoder().encode(JSON.stringify(snapshot));
+      const capacity = this.HEAPU32[detailSize >>> 2];
+      this.HEAPU32[detailSize >>> 2] = bytes?.length ?? 0;
+      if (bytes !== null && capacity < bytes.length) {
+        this.HEAPU8[available] = 1;
+        return 4;
+      }
+      if (bytes !== null) this.HEAPU8.set(bytes, detail);
+      return this._lux_player_poll_entry(handle, entry, available);
     },
     _lux_player_text_track_count(handle, count) {
       this.HEAPU32[count >>> 2] = this.tracks.size;
@@ -494,14 +528,240 @@ test("disposing a player in an event listener stops the event drain", async () =
   assert.equal(module.callbacks.size, 0);
 });
 
-test("play promise resolves on the pulled playing event", async () => {
+test("play promises follow individual completions, not events", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const first = player.play();
+  const second = player.play();
+  const observed = [];
+  first.then(() => observed.push("first"));
+  const rejection = assert.rejects(second, { name: "AbortError" });
+  module.entries.push(
+    { kind: 0, type: 11 },
+    { kind: 1, id: module.playIds[1], result: 3 },
+    { kind: 1, id: module.playIds[0], result: 0 }
+  );
+  player.addEventListener("playing", () => assert.deepEqual(observed, []));
+  module.notify(module.notifyToken);
+  await Promise.all([first, rejection]);
+  assert.deepEqual(observed, ["first"]);
+  player.dispose();
+});
+
+test("play completion without an event and native error codes", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const results = [player.play(), player.play(), player.play()];
+  const checks = [
+    results[0],
+    assert.rejects(results[1], { name: "NotAllowedError" }),
+    assert.rejects(results[2], { name: "NotSupportedError" })
+  ];
+  module.entries.push(...module.playIds.map((id, result) => ({ kind: 1, id, result })));
+  module.notify(module.notifyToken);
+  await Promise.all(checks);
+  player.dispose();
+});
+
+test("pause does not preempt a queued play result and disposal aborts pending requests", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const fulfilled = player.play();
+  module.entries.push({ kind: 1, id: module.playIds[0], result: 0 });
+  player.pause();
+  module.notify(module.notifyToken);
+  await fulfilled;
+  const pending = player.play();
+  const rejection = assert.rejects(pending, { name: "AbortError" });
+  player.dispose();
+  await rejection;
+});
+
+test("reentrant play and drain do not consume another request's completion", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const first = player.play();
+  let second;
+  player.addEventListener("playing", () => {
+    second = player.play();
+    player.drainEvents();
+  });
+  module.entries.push(
+    { kind: 0, type: 11 },
+    { kind: 1, id: module.playIds[0], result: 0 }
+  );
+  module.notify(module.notifyToken);
+  await first;
+  let settled = false;
+  second.then(() => { settled = true; });
+  await Promise.resolve();
+  assert.equal(settled, false);
+  module.entries.push({ kind: 1, id: module.playIds[1], result: 0 });
+  module.notify(module.notifyToken);
+  await second;
+  player.dispose();
+});
+
+test("load waits for native abort and does not cancel later play", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const first = assert.rejects(player.play(), { name: "AbortError" });
+  player.load();
+  const second = player.play();
+  module.entries.push(
+    { kind: 1, id: module.playIds[0], result: 3 },
+    { kind: 0, type: 3 },
+    { kind: 1, id: module.playIds[1], result: 0 }
+  );
+  module.notify(module.notifyToken);
+  await Promise.all([first, second]);
+  player.dispose();
+});
+
+test("poll failures reject pending plays and later completions remain drainable", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const rejected = assert.rejects(player.play(), /event polling/);
+  const poll = module._lux_player_poll_entry;
+  module._lux_player_poll_entry = () => 3;
+  assert.throws(() => player.drainEvents(), /event polling/);
+  await rejected;
+  module._lux_player_poll_entry = poll;
+  const next = player.play();
+  module.entries.push(
+    { kind: 1, id: module.playIds[0], result: 3 },
+    { kind: 1, id: module.playIds[1], result: 0 }
+  );
+  player.drainEvents();
+  await next;
+  player.dispose();
+});
+
+test("not-supported play retains its own diagnostic across load", async () => {
   const module = createModule();
   const player = LuxPlayer.create(module);
   const result = player.play();
-  module.eventType = 11;
-  module.pendingEvent = true;
+  const detail = {
+    code: 3002, category: 2, severity: 2, retryable: false,
+    context: [["format", "bad"]], cause: null
+  };
+  module.entries.push({
+    kind: 1, id: module.playIds[0], result: 2,
+    detail: { mediaCode: 4, message: "LUX-3002: Unsupported source type", detail }
+  });
+  player.load();
   module.notify(module.notifyToken);
-  await result;
+  await assert.rejects(result, (error) => {
+    assert.equal(error.name, "NotSupportedError");
+    assert.equal(error.message, "LUX-3002: Unsupported source type");
+    assert.equal(error.cause.name, "MediaError");
+    assert.equal(error.cause.code, 4);
+    assert.deepEqual(error.detail, detail);
+    assert.deepEqual(error.cause.detail, detail);
+    return true;
+  });
+  player.dispose();
+});
+
+test("not-supported play preserves the diagnostic's network media code", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const result = player.play();
+  module.entries.push({
+    kind: 1, id: module.playIds[0], result: 2,
+    detail: {
+      mediaCode: 2, message: "LUX-1003: Network request failed",
+      detail: { code: 1003, category: 0, severity: 2, retryable: false, context: [], cause: null }
+    }
+  });
+  player.load();
+  module.notify(module.notifyToken);
+  await assert.rejects(result, (error) =>
+    error.name === "NotSupportedError" && error.cause.code === 2 &&
+    error.cause.message === "LUX-1003: Network request failed" && error.detail.code === 1003);
+  player.dispose();
+});
+
+test("play reactions run before the next queued event", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const order = [];
+  const play = player.play().then(() => order.push("reaction"));
+  const paused = new Promise((resolve) => {
+    player.addEventListener("playing", () => {
+      order.push("playing");
+      module.notify(module.notifyToken);
+    });
+    player.addEventListener("pause", () => {
+      order.push("pause");
+      resolve();
+    });
+  });
+  module.entries.push(
+    { kind: 0, type: 11 },
+    { kind: 1, id: module.playIds[0], result: 0 },
+    { kind: 0, type: 19 }
+  );
+  module.notify(module.notifyToken);
+  await Promise.all([play, paused]);
+  assert.deepEqual(order, ["playing", "reaction", "pause"]);
+  player.dispose();
+});
+
+for (const operation of ["load", "setSource"]) {
+  test(`${operation} from a play reaction discards old buffered events`, async () => {
+    const module = createModule();
+    const player = LuxPlayer.create(module);
+    const received = [];
+    player.addEventListener("pause", () => received.push("old-deferred"));
+    player.addEventListener("volumechange", () => received.push("old-buffered"));
+    const newEvent = new Promise((resolve) => {
+      player.addEventListener("timeupdate", () => {
+        received.push("new");
+        resolve();
+      });
+    });
+    const reset = () => {
+      module.entries = module.entries.filter((entry) => entry.kind === 1);
+      module.entries.push({ kind: 0, type: 17 });
+      module.notify(module.notifyToken);
+      return 0;
+    };
+    module._lux_player_load = reset;
+    module._lux_player_set_source = reset;
+    const first = player.play().then(() => {
+      if (operation === "load") player.load();
+      else player.setSource("https://example.test/a.mp4");
+    });
+    const second = player.play();
+    module.entries.push(
+      { kind: 1, id: module.playIds[0], result: 0 },
+      { kind: 0, type: 19 },
+      { kind: 0, type: 22 },
+      { kind: 1, id: module.playIds[1], result: 3 }
+    );
+    const rejected = assert.rejects(second, { name: "AbortError" });
+    module.notify(module.notifyToken);
+    await Promise.all([first, rejected, newEvent]);
+    assert.deepEqual(received, ["new"]);
+    player.dispose();
+  });
+}
+
+test("a failed load does not discard the deferred event", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const paused = new Promise((resolve) => player.addEventListener("pause", resolve));
+  const first = player.play().then(() => {
+    module._lux_player_load = () => 1;
+    assert.throws(() => player.load(), /load failed/);
+  });
+  module.entries.push(
+    { kind: 1, id: module.playIds[0], result: 0 },
+    { kind: 0, type: 19 }
+  );
+  module.notify(module.notifyToken);
+  await Promise.all([first, paused]);
   player.dispose();
 });
 

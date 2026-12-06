@@ -8,6 +8,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <span>
 #include <string>
@@ -20,6 +21,7 @@
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "fake_port.h"
+#include "fake_sample_source.h"
 #include "gtest/gtest.h"
 #ifdef LUX_C_API_DESKTOP_PLAYBACK
 #include "penumbra/desktop/desktop_port.h"
@@ -33,6 +35,8 @@
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
+#include "umbra/base/error_catalogue.h"
+#include "umbra/base/error_detail.h"
 #include "umbra/c_api/abi.h"
 #include "umbra/c_api/testing.h"
 #include "umbra/pipeline/cmcd_options.h"
@@ -276,20 +280,31 @@ TEST(CApiConsumerTest, HeadlessConfigIsOptionalAndPropagated) {
 class CApiTextCueTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    umbra::c_api::testing::SetPlayerCreator(
-        [this](umbra::player::PlayerOptions options) {
-          auto control = std::make_shared<OptionsRunner>(options);
-          port_ = std::make_shared<penumbra::test::FakePort>(control);
-          umbra::player::internal::PlayerDependencies dependencies;
-          dependencies.factory = BorrowFactory(*port_);
-          dependencies.capabilities = BorrowCapabilities(*port_);
-          auto player = umbra::player::internal::PlayerAccess::Create(
-              std::move(options), control, std::move(dependencies));
-          player_ = player.get();
-          return player;
-        });
+    umbra::c_api::testing::SetPlayerCreator([this](umbra::player::PlayerOptions
+                                                       options) {
+      options.allow_playback = [this] { return allow_playback_; };
+      auto control = std::make_shared<OptionsRunner>(options);
+      port_ = std::make_shared<penumbra::test::FakePort>(control);
+      umbra::player::internal::PlayerDependencies dependencies;
+      dependencies.factory = BorrowFactory(*port_);
+      dependencies.capabilities = BorrowCapabilities(*port_);
+      dependencies.resolve_source =
+          [this](std::string_view, umbra::player::TextTrackList*,
+                 const umbra::player::internal::TextTrackRoutingOptions&,
+                 const std::vector<std::string>&, bool,
+                 umbra::pipeline::CmcdOptions, std::size_t) {
+            return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
+                source_);
+          };
+      auto player = umbra::player::internal::PlayerAccess::Create(
+          std::move(options), control, std::move(dependencies));
+      player_ = player.get();
+      return player;
+    });
     lux_player_config config{};
     config.struct_size = sizeof(config);
+    config.notify = [](void* data) { ++*static_cast<int*>(data); };
+    config.user_data = &notifications_;
     ASSERT_EQ(lux_player_create(&config, &handle_), LUX_STATUS_OK);
     ASSERT_EQ(lux_player_add_text_track(handle_, LUX_TEXT_TRACK_SUBTITLES,
                                         "English", 7, "en", 2, &track_),
@@ -310,7 +325,323 @@ class CApiTextCueTest : public ::testing::Test {
   std::shared_ptr<umbra::player::TextTrack> text_track_;
   lux_handle handle_ = 0;
   lux_track_handle track_ = 0;
+  bool allow_playback_ = true;
+  int notifications_ = 0;
+  std::shared_ptr<umbra::pipeline::test::SourceControl> source_ =
+      std::make_shared<umbra::pipeline::test::SourceControl>();
 };
+
+TEST_F(CApiTextCueTest, PlayResultsStayOrderedWithEventsAndLegacyPolling) {
+  ASSERT_EQ(lux_player_play_with_id(handle_, 17), LUX_STATUS_OK);
+  ASSERT_EQ(lux_player_pause(handle_), LUX_STATUS_OK);
+  allow_playback_ = false;
+  ASSERT_EQ(lux_player_play_with_id(handle_, 18), LUX_STATUS_OK);
+  lux_queue_entry entry{};
+  entry.struct_size = sizeof(entry);
+  uint8_t available = 0;
+  std::vector<uint32_t> events;
+  std::vector<std::pair<uint64_t, uint32_t>> results;
+  for (;;) {
+    ASSERT_EQ(lux_player_poll_entry(handle_, &entry, &available),
+              LUX_STATUS_OK);
+    if (available == 0) {
+      break;
+    }
+    if (entry.kind == LUX_QUEUE_EVENT) {
+      events.push_back(entry.event.type);
+    } else {
+      if (entry.request_id == 17) {
+        ASSERT_FALSE(events.empty());
+        EXPECT_EQ(events.back(), LUX_EVENT_PAUSE);
+      }
+      results.emplace_back(entry.request_id, entry.play_result);
+    }
+  }
+  ASSERT_EQ(results.size(), 2U);
+  EXPECT_EQ(results[0], std::make_pair(uint64_t{17}, uint32_t{LUX_PLAY_ABORT}));
+  EXPECT_EQ(results[1],
+            std::make_pair(uint64_t{18}, uint32_t{LUX_PLAY_NOT_ALLOWED}));
+
+  const int notifications_before = notifications_;
+  ASSERT_EQ(lux_player_play_with_id(handle_, 19), LUX_STATUS_OK);
+  EXPECT_GT(notifications_, notifications_before);
+  ASSERT_EQ(lux_player_set_volume(handle_, 0.5), LUX_STATUS_OK);
+  lux_event legacy{};
+  legacy.struct_size = sizeof(legacy);
+  ASSERT_EQ(lux_player_poll_event(handle_, &legacy, &available), LUX_STATUS_OK);
+  ASSERT_EQ(available, 1);
+  EXPECT_EQ(legacy.type, LUX_EVENT_VOLUMECHANGE);
+  ASSERT_EQ(lux_player_poll_event(handle_, &legacy, &available), LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+  ASSERT_EQ(lux_player_poll_entry(handle_, &entry, &available), LUX_STATUS_OK);
+  ASSERT_EQ(available, 1);
+  EXPECT_EQ(entry.request_id, 19U);
+  EXPECT_EQ(entry.play_result, LUX_PLAY_NOT_ALLOWED);
+  EXPECT_EQ(lux_player_play(handle_), LUX_STATUS_OK);
+  ASSERT_EQ(lux_player_poll_entry(handle_, &entry, &available), LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+}
+
+TEST_F(CApiTextCueTest, LoadAbortsOutstandingPlay) {
+  ASSERT_EQ(lux_player_play_with_id(handle_, 77), LUX_STATUS_OK);
+  ASSERT_EQ(lux_player_load(handle_), LUX_STATUS_OK);
+  lux_queue_entry entry{};
+  entry.struct_size = sizeof(entry);
+  uint8_t available = 0;
+  bool found = false;
+  do {
+    ASSERT_EQ(lux_player_poll_entry(handle_, &entry, &available),
+              LUX_STATUS_OK);
+    if (available != 0 && entry.kind == LUX_QUEUE_PLAY_RESULT) {
+      EXPECT_EQ(entry.request_id, 77U);
+      EXPECT_EQ(entry.play_result, LUX_PLAY_ABORT);
+      found = true;
+    }
+  } while (available != 0);
+  EXPECT_TRUE(found);
+}
+
+TEST_F(CApiTextCueTest, LoadAndSourceChangeDropBufferedEventsNotCompletions) {
+  for (const bool change_source : {false, true}) {
+    allow_playback_ = false;
+    ASSERT_EQ(lux_player_play_with_id(handle_, 91), LUX_STATUS_OK);
+    ASSERT_EQ(lux_player_play_with_id(handle_, 92), LUX_STATUS_OK);
+    ASSERT_EQ(lux_player_set_volume(handle_, change_source ? 0.3 : 0.4),
+              LUX_STATUS_OK);
+    lux_queue_entry entry{};
+    entry.struct_size = sizeof(entry);
+    uint8_t available = 0;
+    ASSERT_EQ(lux_player_poll_entry(handle_, &entry, &available),
+              LUX_STATUS_OK);
+    ASSERT_EQ(available, 1);
+    ASSERT_EQ(entry.kind, LUX_QUEUE_PLAY_RESULT);
+    EXPECT_EQ(entry.request_id, 91U);
+    if (change_source) {
+      const std::string url = "https://example.test/a.mp4";
+      ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+                LUX_STATUS_OK);
+    } else {
+      ASSERT_EQ(lux_player_load(handle_), LUX_STATUS_OK);
+    }
+    ASSERT_EQ(lux_player_poll_entry(handle_, &entry, &available),
+              LUX_STATUS_OK);
+    ASSERT_EQ(available, 1);
+    EXPECT_EQ(entry.kind, LUX_QUEUE_PLAY_RESULT);
+    EXPECT_EQ(entry.request_id, 92U);
+    do {
+      ASSERT_EQ(lux_player_poll_entry(handle_, &entry, &available),
+                LUX_STATUS_OK);
+      if (available != 0 && entry.kind == LUX_QUEUE_EVENT) {
+        EXPECT_NE(entry.event.type, LUX_EVENT_VOLUMECHANGE);
+      }
+    } while (available != 0);
+  }
+}
+
+TEST_F(CApiTextCueTest, PlayDiagnosticSurvivesLoadAndBufferRetry) {
+  const std::string url = "https://example.test/a.mp4";
+  ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+            LUX_STATUS_OK);
+  ASSERT_NE(source_->sink, nullptr);
+  ASSERT_EQ(lux_player_play_with_id(handle_, 81), LUX_STATUS_OK);
+  const auto cause = std::make_shared<umbra::base::ErrorDetail>(
+      umbra::base::ErrorCode::kManifestInvalid,
+      umbra::base::ErrorCategory::kManifest, umbra::base::ErrorSeverity::kFatal,
+      false, std::map<std::string, std::string>{{"reason", "inner"}}, nullptr);
+  source_->FailOpen({umbra::base::ErrorCode::kSourceTypeUnsupported,
+                     umbra::base::ErrorCategory::kDemux,
+                     umbra::base::ErrorSeverity::kFatal,
+                     false,
+                     {{"reason", "bad \"format\""},
+                      {"bad_utf8", std::string("\xff", 1)},
+                      {"overlong", std::string("\xc0\xaf", 2)},
+                      {"valid_utf8", std::string("\xf0\x9f\x8e\xac", 4)},
+                      {"url", "https://example.test/a?token=secret"}},
+                     cause});
+  ASSERT_EQ(lux_player_load(handle_), LUX_STATUS_OK);
+  lux_error_info error{};
+  error.struct_size = sizeof(error);
+  size_t error_size = 0;
+  ASSERT_EQ(lux_player_get_error(handle_, &error, nullptr, &error_size),
+            LUX_STATUS_OK);
+  EXPECT_EQ(error.code, 0U);
+  lux_queue_entry entry{};
+  entry.struct_size = sizeof(entry);
+  uint8_t available = 0;
+  bool found = false;
+  for (;;) {
+    size_t size = 0;
+    const lux_status status = lux_player_poll_entry_with_detail(
+        handle_, &entry, nullptr, &size, &available);
+    if (status == LUX_STATUS_BUFFER_TOO_SMALL) {
+      std::string detail(size, '\0');
+      ASSERT_EQ(lux_player_poll_entry_with_detail(
+                    handle_, &entry, detail.data(), &size, &available),
+                LUX_STATUS_OK);
+      ASSERT_EQ(entry.kind, LUX_QUEUE_PLAY_RESULT);
+      EXPECT_EQ(entry.request_id, 81U);
+      EXPECT_EQ(entry.play_result, LUX_PLAY_NOT_SUPPORTED);
+      EXPECT_NE(detail.find("\"mediaCode\":4"), std::string::npos);
+      EXPECT_NE(detail.find("\"code\":3002"), std::string::npos);
+      EXPECT_NE(detail.find("LUX-3002:"), std::string::npos);
+      EXPECT_NE(detail.find("bad \\\"format\\\""), std::string::npos);
+      EXPECT_NE(detail.find("\\ufffd"), std::string::npos);
+      EXPECT_NE(detail.find("\\ufffd\\ufffd"), std::string::npos);
+      EXPECT_NE(detail.find(std::string("\xf0\x9f\x8e\xac", 4)),
+                std::string::npos);
+      EXPECT_NE(detail.find("\"code\":2001"), std::string::npos);
+      EXPECT_EQ(detail.find("secret"), std::string::npos);
+      found = true;
+    } else {
+      ASSERT_EQ(status, LUX_STATUS_OK);
+      if (available == 0) {
+        break;
+      }
+    }
+  }
+  EXPECT_TRUE(found);
+}
+
+TEST_F(CApiTextCueTest, NetworkPlayFailureRetainsNetworkMediaCode) {
+  const std::string url = "https://example.test/a.mp4";
+  ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+            LUX_STATUS_OK);
+  ASSERT_NE(source_->sink, nullptr);
+  ASSERT_EQ(lux_player_play_with_id(handle_, 82), LUX_STATUS_OK);
+  source_->FailOpen({umbra::base::ErrorCode::kNetworkRequestFailed,
+                     umbra::base::ErrorCategory::kNetwork,
+                     umbra::base::ErrorSeverity::kFatal,
+                     false,
+                     {},
+                     nullptr});
+  ASSERT_EQ(lux_player_load(handle_), LUX_STATUS_OK);
+  lux_queue_entry entry{};
+  entry.struct_size = sizeof(entry);
+  uint8_t available = 0;
+  bool found = false;
+  for (;;) {
+    size_t size = 0;
+    const lux_status status = lux_player_poll_entry_with_detail(
+        handle_, &entry, nullptr, &size, &available);
+    if (status == LUX_STATUS_BUFFER_TOO_SMALL) {
+      std::string detail(size, '\0');
+      ASSERT_EQ(lux_player_poll_entry_with_detail(
+                    handle_, &entry, detail.data(), &size, &available),
+                LUX_STATUS_OK);
+      EXPECT_EQ(entry.request_id, 82U);
+      EXPECT_EQ(entry.play_result, LUX_PLAY_NOT_SUPPORTED);
+      EXPECT_NE(detail.find("\"mediaCode\":2"), std::string::npos);
+      EXPECT_NE(detail.find("\"code\":1003"), std::string::npos);
+      EXPECT_NE(detail.find("LUX-1003:"), std::string::npos);
+      found = true;
+    } else {
+      ASSERT_EQ(status, LUX_STATUS_OK);
+      if (available == 0) {
+        break;
+      }
+    }
+  }
+  EXPECT_TRUE(found);
+}
+
+TEST(CApiConsumerTest, PlayWhilePlayingDeliversCompletionWithoutEvent) {
+  std::shared_ptr<penumbra::test::FakePort> port;
+  const auto source = std::make_shared<umbra::pipeline::test::SourceControl>();
+  penumbra::StreamConfig stream;
+  stream.info.track_id = 7;
+  stream.info.codec = penumbra::CodecId::kH264;
+  stream.info.codec_string = "avc1.64001f";
+  stream.info.time_base = penumbra::Rational::Of(1, 1000);
+  penumbra::VideoInfo video;
+  video.coded_width = video.display_width = 640;
+  video.coded_height = video.display_height = 360;
+  stream.info.format = video;
+  source->description.streams.push_back(stream);
+  source->description.duration = penumbra::MediaTime::FromMilliseconds(3000);
+  struct ResetCreator {
+    ResetCreator() = default;
+    ResetCreator(const ResetCreator&) = delete;
+    ResetCreator& operator=(const ResetCreator&) = delete;
+    ResetCreator(ResetCreator&&) = delete;
+    ResetCreator& operator=(ResetCreator&&) = delete;
+    ~ResetCreator() { umbra::c_api::testing::SetPlayerCreator({}); }
+  };
+  const ResetCreator reset;
+  umbra::c_api::testing::SetPlayerCreator(
+      [&port, &source](umbra::player::PlayerOptions options) {
+        options.preroll_ms = 200;
+        auto control = std::make_shared<OptionsRunner>(options);
+        port = std::make_shared<penumbra::test::FakePort>(control);
+        umbra::player::internal::PlayerDependencies dependencies;
+        dependencies.factory = BorrowFactory(*port);
+        dependencies.capabilities = BorrowCapabilities(*port);
+        dependencies.resolve_source =
+            [source](std::string_view, umbra::player::TextTrackList*,
+                     const umbra::player::internal::TextTrackRoutingOptions&,
+                     const std::vector<std::string>&, bool,
+                     umbra::pipeline::CmcdOptions, std::size_t) {
+              return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
+                  source);
+            };
+        return umbra::player::internal::PlayerAccess::Create(
+            std::move(options), control, std::move(dependencies));
+      });
+  lux_player_config config{};
+  config.struct_size = sizeof(config);
+  lux_handle handle = 0;
+  ASSERT_EQ(lux_player_create(&config, &handle), LUX_STATUS_OK);
+  struct DestroyHandle {
+    lux_handle handle;
+    explicit DestroyHandle(lux_handle value) : handle(value) {}
+    DestroyHandle(const DestroyHandle&) = delete;
+    DestroyHandle& operator=(const DestroyHandle&) = delete;
+    DestroyHandle(DestroyHandle&&) = delete;
+    DestroyHandle& operator=(DestroyHandle&&) = delete;
+    ~DestroyHandle() { EXPECT_EQ(lux_player_destroy(handle), LUX_STATUS_OK); }
+  };
+  const DestroyHandle destroy{handle};
+  ASSERT_EQ(lux_settings_set(handle, "buffer.start_threshold_ms", 25, "200", 3),
+            LUX_STATUS_OK);
+  ASSERT_EQ(lux_player_set_source(handle, "https://example.test/a.mp4", 26),
+            LUX_STATUS_OK);
+  source->CompleteOpen();
+  lux_queue_entry entry{};
+  entry.struct_size = sizeof(entry);
+  uint8_t available = 0;
+  ASSERT_EQ(lux_player_poll_entry(handle, &entry, &available), LUX_STATUS_OK);
+  ASSERT_NE(port->LatestPlayer(), nullptr);
+  for (int i = 0; i < 4; ++i) {
+    ASSERT_TRUE(port->LatestPlayer()->RequestData(7, 1).ok());
+    ASSERT_EQ(lux_player_poll_entry(handle, &entry, &available), LUX_STATUS_OK);
+  }
+  ASSERT_TRUE(
+      port->LatestPlayer()->EmitState(penumbra::PlayerState::kReady).ok());
+  ASSERT_EQ(lux_player_play_with_id(handle, 42), LUX_STATUS_OK);
+  bool playing = false;
+  bool completed = false;
+  do {
+    ASSERT_EQ(lux_player_poll_entry(handle, &entry, &available), LUX_STATUS_OK);
+    if (available != 0 && entry.kind == LUX_QUEUE_EVENT &&
+        entry.event.type == LUX_EVENT_PLAYING) {
+      playing = true;
+    }
+    if (available != 0 && entry.kind == LUX_QUEUE_PLAY_RESULT) {
+      EXPECT_TRUE(playing);
+      EXPECT_EQ(entry.request_id, 42U);
+      EXPECT_EQ(entry.play_result, LUX_PLAY_OK);
+      completed = true;
+    }
+  } while (available != 0);
+  ASSERT_TRUE(completed);
+  ASSERT_EQ(lux_player_play_with_id(handle, 43), LUX_STATUS_OK);
+  ASSERT_EQ(lux_player_poll_entry(handle, &entry, &available), LUX_STATUS_OK);
+  ASSERT_EQ(available, 1);
+  EXPECT_EQ(entry.kind, LUX_QUEUE_PLAY_RESULT);
+  EXPECT_EQ(entry.request_id, 43U);
+  EXPECT_EQ(entry.play_result, LUX_PLAY_OK);
+  ASSERT_EQ(lux_player_poll_entry(handle, &entry, &available), LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+}
 
 TEST_F(CApiTextCueTest, CopiesOrderedCueMetadataAndTextWithoutOwningCues) {
   umbra::player::TextCue later;
