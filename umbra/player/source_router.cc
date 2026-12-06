@@ -1483,7 +1483,7 @@ SourceResolverCallback CreateSourceResolver(
              std::string_view url, TextTrackList* text_tracks,
              TextTrackRoutingOptions text_options,
              const std::vector<std::string>& preferred_languages,
-             bool prefer_descriptions, pipeline::CmcdOptions cmcd,
+             bool prefer_descriptions, const pipeline::CmcdOptions& cmcd,
              std::size_t max_mpd_bytes)
              -> std::unique_ptr<pipeline::SampleSource> {
     auto result = resolver->Resolve(url);
@@ -1493,7 +1493,7 @@ SourceResolverCallback CreateSourceResolver(
     return std::make_unique<RoutedSource>(
         std::move(*result), text_tracks, std::move(text_options),
         text_track_loader, runner, transport, redactor, preferred_languages,
-        prefer_descriptions, std::move(cmcd), max_mpd_bytes);
+        prefer_descriptions, cmcd, max_mpd_bytes);
   };
 }
 

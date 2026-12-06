@@ -227,9 +227,12 @@ jobs:
       - name: Install Emscripten SDK manager
         env:
           EMSDK: ${{ runner.temp }}/emsdk
+          EMSDK_MANAGER_COMMIT: 35659964bc2762fffec0d257997fb61475f765b7
+          EMSDK_MANAGER_SHA256: e3ef5e4a46753aecc700ec72f81abda6d0601a262c5afe2669323ce2721a22b8
         run: |
           archive="$RUNNER_TEMP/emsdk.tar.gz"
-          curl -fsSL https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz -o "$archive"
+          curl -fsSL --retry 3 "https://github.com/emscripten-core/emsdk/archive/${EMSDK_MANAGER_COMMIT}.tar.gz" -o "$archive"
+          echo "${EMSDK_MANAGER_SHA256}  $archive" | sha256sum --check --strict
           mkdir -p "$EMSDK"
           tar -xzf "$archive" -C "$EMSDK" --strip-components=1
       - name: Install pinned Emscripten SDK
@@ -334,6 +337,15 @@ jobs:
       - name: Test the isolation-aware loader
         working-directory: src/tools/site
         run: node scripts/wasm-loader.test.mjs
+      - name: Install the locked TypeScript compiler
+        working-directory: src/tools/web/types
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check the typed SDK declarations
+        working-directory: src/tools/web/types
+        run: node --test check.test.mjs
+      - name: Test the bindings generator
+        working-directory: src
+        run: python3 -m unittest discover -s tools/web -p 'test_*.py'
 
   settings:
     name: Validate settings

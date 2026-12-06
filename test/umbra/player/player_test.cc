@@ -608,6 +608,50 @@ TEST_F(PlayerTest, AudioPreferencesArePassedToTheAdaptiveSourceOnLoad) {
   EXPECT_TRUE(resolved_prefer_descriptions_);
 }
 
+TEST_F(PlayerTest, EmptyLanguageSettingFallsBackToThePlatformLocale) {
+  Create();
+  port_.SetAudioPreferences({.preferred_languages = {"es-419", "en-GB"},
+                             .prefers_audio_descriptions = false});
+  SetSrc("https://example.test/a.m3u8");
+  EXPECT_EQ(resolved_audio_languages_,
+            (std::vector<std::string>{"es-419", "en-GB"}));
+  EXPECT_FALSE(resolved_prefer_descriptions_);
+}
+
+TEST_F(PlayerTest, ExplicitLanguageSettingOverridesThePlatformLocale) {
+  Create();
+  port_.SetAudioPreferences(
+      {.preferred_languages = {"es-419"}, .prefers_audio_descriptions = false});
+  Do([this] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("tracks.audio.preferred_languages",
+                          std::vector<std::string>{"fr"})
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.m3u8");
+  EXPECT_EQ(resolved_audio_languages_, (std::vector<std::string>{"fr"}));
+}
+
+TEST_F(PlayerTest, PlatformAudioDescriptionPreferenceCombinesWithTheSetting) {
+  Create();
+  port_.SetAudioPreferences(
+      {.preferred_languages = {}, .prefers_audio_descriptions = true});
+  SetSrc("https://example.test/a.m3u8");
+  EXPECT_TRUE(resolved_prefer_descriptions_);
+  EXPECT_TRUE(resolved_audio_languages_.empty());
+}
+
+TEST_F(PlayerTest, AudioDescriptionSettingHoldsWithoutAPlatformPreference) {
+  Create();
+  Do([this] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("tracks.audio.prefer_descriptions", true)
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.m3u8");
+  EXPECT_TRUE(resolved_prefer_descriptions_);
+}
+
 TEST_F(PlayerTest, LoadPassesCmcdOptionsToResolver) {
   Create();
   SetSrc("https://example.test/a.m3u8");
