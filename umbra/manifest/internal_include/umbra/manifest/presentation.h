@@ -376,6 +376,9 @@ struct Presentation {
 [[nodiscard]] std::optional<absl::Time> ProgramDateTimeAt(
     const Presentation& presentation, penumbra::MediaTime position);
 
+[[nodiscard]] std::optional<absl::Time> TimelineStartDate(
+    const Presentation& presentation);
+
 [[nodiscard]] bool operator==(const SwitchingSet& a, const SwitchingSet& b);
 [[nodiscard]] bool operator==(const Period& a, const Period& b);
 [[nodiscard]] bool SameContent(const Presentation& a, const Presentation& b);
