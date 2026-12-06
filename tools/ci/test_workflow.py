@@ -368,6 +368,20 @@ class WorkflowTest(unittest.TestCase):
         self.assertTrue(any("sanitizer_canary" in command
                             for command in commands))
 
+    def test_linux_window_tests_have_a_display(self):
+        for job_name, test_names in (
+                ("build", ("Test debug", "Test release")),
+                ("sanitizers", ("Test full sanitizer suite",))):
+            steps = self.workflow["jobs"][job_name]["steps"]
+            install = next(step["run"] for step in steps
+                           if step.get("name") == "Install Linux packages")
+            self.assertIn("xvfb xauth", install)
+            for name in test_names:
+                command = next(step["run"] for step in steps
+                               if step.get("name") == name)
+                self.assertIn('if [ "$RUNNER_OS" = "Linux" ]', command)
+                self.assertIn("xvfb-run -a ctest", command)
+
     def test_cpp_reference_is_classified_pinned_and_required_by_ci_ok(self):
         jobs = self.workflow["jobs"]
         job = jobs["cpp-reference"]
