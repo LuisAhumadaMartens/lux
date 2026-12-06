@@ -561,6 +561,11 @@ void PlaybackStateMachine::SetDecoderBlocklistOverrides(
   decoder_settings_.blocklist_ignored_entries = std::move(ignored_entries);
 }
 
+void PlaybackStateMachine::SetSyncSettings(const penumbra::SyncSettings& sync) {
+  assert(sequence_.CalledOnValidSequence());
+  sync_settings_ = sync;
+}
+
 void PlaybackStateMachine::Load(SourceFactory resolve_source) {
   assert(sequence_.CalledOnValidSequence());
   if (shut_down_) {
@@ -1189,6 +1194,7 @@ absl::Status PlaybackStateMachine::CreatePort() {
   config.minimum_audible_rate = config_.minimum_audible_rate;
   config.maximum_audible_rate = config_.maximum_audible_rate;
   config.decoder = decoder_settings_;
+  config.sync = sync_settings_;
   ++port_generation_;
   auto receiver =
       std::make_shared<PortReceiver>(anchor_, control_, port_generation_);
