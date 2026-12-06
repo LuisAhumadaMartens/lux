@@ -111,9 +111,31 @@ When adjacent segments overlap in presentation time, video samples before the
 previous segment end are discarded and audio samples are trimmed at that
 boundary. A discontinuity starts a new overlap range.
 
+An HLS stream may reset its media timestamps at `EXT-X-DISCONTINUITY`, and the
+two sides of the tag may use unrelated timestamp bases. Each fetch kind keeps
+the discontinuity sequence of the first segment of its playlist as the anchor.
+Segments of the anchor sequence keep the container timestamps, and the first
+sample of the first such segment records its offset from the segment start (the
+skew, for example the 1.4 s that FFmpeg's MPEG-TS muxer adds). The first sample
+of the first segment of any other sequence is placed at the segment start plus
+that skew, using the DTS when it is present. The resulting shift is remembered
+for the sequence, so later segments of the same sequence, and segments fetched
+again after a seek, use it unchanged. Timed metadata and text samples use the
+shift but never establish it. DASH presentations are not rebased, because
+their period timeline mapping already does this.
+
+Seeking within an HLS MPEG-TS stream does not yet deliver samples: the source
+clears its stream information on a seek and the MPEG-TS demuxer does not
+announce its streams again after `Reset`, so the source is never reopened.
+
 `test/umbra/pipeline/adaptive_source_test.cc` covers accurate and fast segment
 lookup, live duration, and a scripted HLS TS segment fetched through the fake
-transport and delivered through `SampleSink`.
+transport and delivered through `SampleSink`. Four tests join the TS fixture
+with a copy whose timestamps are an hour later (`h264_aac_rebased.ts`) across
+`EXT-X-DISCONTINUITY` and check that video decode times stay contiguous, that a
+later segment of the same sequence reuses the shift, that sequences after the
+anchor are each rebased, and that a playlist without the tag keeps the
+container timestamps.
 
 A rendition selection takes effect for the first segment requested after the
 request that is in flight when it is made, and a segment that has not yet been
