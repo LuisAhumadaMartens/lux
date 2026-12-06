@@ -1,0 +1,188 @@
+[
+  {
+    "code": 1001,
+    "name": "NetworkTimeout",
+    "category": "network",
+    "mediaError": 2
+  },
+  {
+    "code": 1002,
+    "name": "NetworkAccessDenied",
+    "category": "network",
+    "mediaError": 2
+  },
+  {
+    "code": 1003,
+    "name": "NetworkRequestFailed",
+    "category": "network",
+    "mediaError": 2
+  },
+  {
+    "code": 1004,
+    "name": "NetworkSchemeUnsupported",
+    "category": "network",
+    "mediaError": 4
+  },
+  {
+    "code": 1005,
+    "name": "NetworkUrlInvalid",
+    "category": "network",
+    "mediaError": 4
+  },
+  {
+    "code": 1006,
+    "name": "SourceNotFound",
+    "category": "network",
+    "mediaError": 4
+  },
+  {
+    "code": 1007,
+    "name": "SourceAccessDenied",
+    "category": "network",
+    "mediaError": 4
+  },
+  {
+    "code": 1008,
+    "name": "SourceNotReadable",
+    "category": "network",
+    "mediaError": 4
+  },
+  {
+    "code": 1009,
+    "name": "SourceReadFailed",
+    "category": "network",
+    "mediaError": 2
+  },
+  {
+    "code": 1010,
+    "name": "NetworkServerError",
+    "category": "network",
+    "mediaError": 2
+  },
+  {
+    "code": 1011,
+    "name": "NetworkTlsFailed",
+    "category": "network",
+    "mediaError": 2
+  },
+  {
+    "code": 1012,
+    "name": "NetworkRedirectRefused",
+    "category": "network",
+    "mediaError": 2
+  },
+  {
+    "code": 1013,
+    "name": "NetworkRangeUnsatisfiable",
+    "category": "network",
+    "mediaError": 2
+  },
+  {
+    "code": 1014,
+    "name": "NetworkTlsPostQuantumRequired",
+    "category": "network",
+    "mediaError": 2
+  },
+  {
+    "code": 2001,
+    "name": "ManifestInvalid",
+    "category": "manifest",
+    "mediaError": 4
+  },
+  {
+    "code": 3001,
+    "name": "MediaCorrupt",
+    "category": "demux",
+    "mediaError": 3
+  },
+  {
+    "code": 3002,
+    "name": "SourceTypeUnsupported",
+    "category": "demux",
+    "mediaError": 4
+  },
+  {
+    "code": 4001,
+    "name": "CodecUnsupported",
+    "category": "decode",
+    "mediaError": 4
+  },
+  {
+    "code": 4002,
+    "name": "DecoderFallback",
+    "category": "decode",
+    "mediaError": 3
+  },
+  {
+    "code": 4003,
+    "name": "DecoderInitializationFailed",
+    "category": "decode",
+    "mediaError": 3
+  },
+  {
+    "code": 4004,
+    "name": "CapabilityChanged",
+    "category": "decode",
+    "mediaError": 3
+  },
+  {
+    "code": 5001,
+    "name": "DrmLicenseDenied",
+    "category": "drm",
+    "mediaError": 3
+  },
+  {
+    "code": 5002,
+    "name": "DrmConfigurationUnsupported",
+    "category": "drm",
+    "mediaError": 3
+  },
+  {
+    "code": 5003,
+    "name": "DrmSessionInvalidState",
+    "category": "drm",
+    "mediaError": 3
+  },
+  {
+    "code": 5004,
+    "name": "DrmBackendFailure",
+    "category": "drm",
+    "mediaError": 3
+  },
+  {
+    "code": 5005,
+    "name": "DrmBackendOperationFailed",
+    "category": "drm",
+    "mediaError": 3
+  },
+  {
+    "code": 6001,
+    "name": "TextInvalid",
+    "category": "text",
+    "mediaError": 3
+  },
+  {
+    "code": 7001,
+    "name": "AdsUnavailable",
+    "category": "ads",
+    "mediaError": 2
+  },
+  {
+    "code": 8001,
+    "name": "SettingsInvalid",
+    "category": "player",
+    "mediaError": 4
+  },
+  {
+    "code": 8002,
+    "name": "PlayerCancelled",
+    "category": "player",
+    "mediaError": 1
+  },
+  {
+    "code": 8003,
+    "name": "PlayerInternal",
+    "category": "player",
+    "mediaError": 3
+  }
+]

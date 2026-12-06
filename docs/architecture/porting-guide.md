@@ -44,7 +44,7 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `LoadDecoderVideoFixture` | Return a video configuration, encoded samples, expected presentation times and dimensions for CPU-readable I420 output. Optionally supply reference frame digests and a digest function. | `kDecoderVideoFixture` |
    | `LoadDecoderAudioFixture` | Return an audio configuration, encoded samples, expected buffer timestamps, frame counts, and format. Optionally supply reference PCM digests and a digest function. | `kDecoderAudioFixture` |
    | `InjectError` | Make the player report the given `PortError` through its callbacks. | `kErrorInjection` |
-   | `AdvancePlayback` | Let the given amount of playback time pass for the player (a test-only clock step). | `kClockAdvance` |
+   | `AdvancePlayback` | Let the given amount of playback time pass for the player (a test-only clock step). The clock cases start playback at rate 1 and use a video-only player, because an audio master holds the media clock while its sink has nothing to play. | `kClockAdvance` |
    | `DriveVsync` | Make a started `VideoSink` call `TakeDueFrame` once, as its vsync thread would, and return the frame. | `kVsyncDrive` |
    | `DriveAudioRender` | Make a started `AudioSink` fill one buffer from its source, as its audio thread would. | `kAudioRenderDrive` |
    | `ServeHttp` | Make an `HttpFixture` (a status and body chunks, or an unreachable peer) available to the port's transport and return the URL that requests it. A fake scripts its transport; a real port serves the fixture from a loopback server that the harness owns. | `kHttpFixture` |
@@ -198,13 +198,14 @@ without updating the table is caught.
 
 Each of these is tracked on #71:
 
-- **Clock advance and error injection for a port that issues its own grants.** The desktop port claims
-  `kAsyncGrants`, so the flow-control, stale-write, grant-invalidation and end-of-stream cases run against its
-  reference player and real decoders, with the synthetic payloads: the decoder reports errors for them, which these
-  cases ignore. The clock-advance, error-injection and callback-threading cases that call `RequestData` directly
-  still need the `kClockAdvance`, `kErrorInjection` and `kDataRequestHook` hooks, and report skipped for desktop.
-  Running them needs a test-only hook in the reference player, or real samples from the
-  `frame-numbered-h264-mp4` and `tone-1khz-2khz-aac-m4a` clips of the conformance manifest.
+- **Direct data requests for a port that issues its own grants.** The desktop port claims `kAsyncGrants`,
+  `kClockAdvance` and `kErrorInjection`, so the flow-control, stale-write, grant-invalidation, end-of-stream, clock and
+  error-reporting cases run against its reference player and real decoders, with the synthetic payloads: the decoder
+  reports errors for them, which these cases ignore. The desktop harness replaces the reference player's monotonic
+  clock with a counter that `AdvancePlayback` moves, and `InjectError` reaches the player through a test-only hook.
+  The callback-threading cases that call `RequestData` directly still need the `kDataRequestHook` hook and report
+  skipped for desktop. Running them needs real samples from the `frame-numbered-h264-mp4` and
+  `tone-1khz-2khz-aac-m4a` clips of the conformance manifest.
 - **Further decoder data paths.** Fixture-backed component tests cover desktop H.264 video, including reordered
   frames and reference pixel digests, desktop FLAC audio against a reference decode, and the synthetic fake decoder.
   The same fixtures check a decoder restarting after a mid-stream flush. Other codecs and decoder error cases are

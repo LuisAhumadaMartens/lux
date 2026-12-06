@@ -190,6 +190,7 @@ class PlayerCore final : public Player,
   absl::StatusOr<std::optional<DecodedVideoFrame>> GetCurrentFrame(
       uint32_t track_id) const override;
   absl::Status Stop() override;
+  absl::Status InjectError(PortError error);
 
  private:
   struct Track {
@@ -1060,6 +1061,18 @@ absl::StatusOr<std::optional<DecodedVideoFrame>> PlayerCore::GetCurrentFrame(
   return track->current_frame;
 }
 
+absl::Status PlayerCore::InjectError(PortError error) {
+  PortCallScope const scope;
+  auto status = Check();
+  if (!status.ok()) {
+    return status;
+  }
+  if (error.status.ok()) {
+    return absl::InvalidArgumentError("an injected error needs a failure");
+  }
+  return Deliver({.ticket = ticket_, .detail = std::move(error)});
+}
+
 absl::Status PlayerCore::Stop() {
   PortCallScope const scope;
   if (stopped_) {
@@ -1126,7 +1139,7 @@ absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
     static_cast<void>(player->Stop());
     return status;
   }
-  class SharedPlayer final : public Player {
+  class SharedPlayer final : public Player, public ReferencePlayerTestHooks {
    public:
     explicit SharedPlayer(std::shared_ptr<PlayerCore> core)
         : core_(std::move(core)) {}
@@ -1167,6 +1180,9 @@ absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
       return core_->GetCurrentFrame(track_id);
     }
     absl::Status Stop() override { return core_->Stop(); }
+    absl::Status InjectError(PortError error) override {
+      return core_->InjectError(std::move(error));
+    }
 
    private:
     std::shared_ptr<PlayerCore> core_;

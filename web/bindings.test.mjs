@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
@@ -9,6 +10,12 @@ import {
   setRequestHook
 } from "./lux.mjs";
 import { settingKinds } from "./generated/settings.mjs";
+
+const errorCatalogue = JSON.parse(
+  readFileSync(new URL("./generated/error_catalogue.json", import.meta.url), "utf8"));
+const errorCategories = [
+  "network", "manifest", "demux", "decode", "drm", "text", "ads", "player"
+];
 
 function createModule() {
   const memory = new ArrayBuffer(1024 * 1024);
@@ -734,6 +741,42 @@ test("not-supported play preserves the diagnostic's network media code", async (
     error.name === "NotSupportedError" && error.cause.code === 2 &&
     error.cause.message === "LUX-1003: Network request failed" && error.detail.code === 1003);
   player.dispose();
+});
+
+test("every catalogue error keeps its declared MediaError code through play rejection", async () => {
+  assert.ok(errorCatalogue.length > 0);
+  assert.deepEqual(
+    new Set(errorCatalogue.map((entry) => entry.mediaError)), new Set([1, 2, 3, 4]));
+  for (const entry of errorCatalogue) {
+    const module = createModule();
+    const player = LuxPlayer.create(module);
+    const result = player.play();
+    const message = `LUX-${entry.code}: ${entry.name}`;
+    const detail = {
+      code: entry.code, category: errorCategories.indexOf(entry.category), severity: 2,
+      retryable: false, context: [], cause: null
+    };
+    module.entries.push({
+      kind: 1, id: module.playIds[0], result: 2,
+      detail: { mediaCode: entry.mediaError, message, detail }
+    });
+    player.load();
+    module.notify(module.notifyToken);
+    await assert.rejects(result, (error) => {
+      assert.equal(error.cause.name, "MediaError", entry.name);
+      assert.equal(error.cause.code, entry.mediaError, entry.name);
+      assert.equal(error.cause.message, message);
+      assert.equal(error.detail.code, entry.code);
+      return true;
+    });
+    player.dispose();
+  }
+});
+
+test("MediaError rejects codes outside the four HTML categories", () => {
+  for (const code of [0, 5, -1, 2.5, "2", null, undefined]) {
+    assert.throws(() => mapMediaErrorCode(code), RangeError, String(code));
+  }
 });
 
 test("play reactions run before the next queued event", async () => {
