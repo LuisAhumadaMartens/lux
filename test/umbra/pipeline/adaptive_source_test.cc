@@ -5805,6 +5805,37 @@ std::string ForcedSwitchManifest(const std::vector<std::string>& ids,
   return xml;
 }
 
+std::vector<uint8_t> ToBytes(const std::string& text) {
+  return {text.begin(), text.end()};
+}
+
+std::string ForcedSwitchHlsMultivariant(const std::vector<std::string>& ids) {
+  std::string playlist = "#EXTM3U\n#EXT-X-VERSION:7\n";
+  for (const std::string& id : ids) {
+    const bool high = id == "high";
+    playlist += "#EXT-X-STREAM-INF:BANDWIDTH=";
+    playlist += high ? "600000" : "300000";
+    playlist += ",RESOLUTION=";
+    playlist += high ? "320x180" : "160x90";
+    playlist += ",FRAME-RATE=25.000,CODECS=\"";
+    playlist += high ? "avc1.64000d" : "avc1.42c00a";
+    playlist += "\"\n" + id + "/index.m3u8\n";
+  }
+  return playlist;
+}
+
+std::string ForcedSwitchHlsMedia(size_t segment_count) {
+  std::string playlist =
+      "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n"
+      "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+      "#EXT-X-MAP:URI=\"init.mp4\"\n";
+  for (size_t i = 0; i < segment_count; ++i) {
+    playlist += "#EXTINF:2.000,\n" + std::to_string(i) + ".m4s\n";
+  }
+  playlist += "#EXT-X-ENDLIST\n";
+  return playlist;
+}
+
 constexpr size_t kSwitchSegments = 4;
 constexpr size_t kSwitchFramesPerSegment = 50;
 constexpr int64_t kSwitchSegmentMs = 2000;
@@ -5844,6 +5875,8 @@ std::vector<SwitchRendition> LoadSwitchRenditions(RoutingTransport& transport) {
       return {};
     }
     const std::string base = "https://cdn.example/" + rendition.id;
+    transport.Add(base + "/index.m3u8",
+                  ToBytes(ForcedSwitchHlsMedia(kSwitchSegments)));
     transport.Add(base + "/init.mp4", rendition.cmaf.init);
     for (size_t segment = 0; segment < kSwitchSegments; ++segment) {
       transport.Add(base + "/" + std::to_string(segment) + ".m4s",
@@ -5856,8 +5889,11 @@ std::vector<SwitchRendition> LoadSwitchRenditions(RoutingTransport& transport) {
 class ForcedSwitchHarness {
  public:
   ForcedSwitchHarness(std::shared_ptr<RoutingTransport> transport,
-                      const std::vector<SwitchRendition>& renditions)
-      : transport_(std::move(transport)), renditions_(renditions) {}
+                      const std::vector<SwitchRendition>& renditions,
+                      manifest::Protocol protocol)
+      : transport_(std::move(transport)),
+        renditions_(renditions),
+        protocol_(protocol) {}
 
   ForcedSwitchHarness(const ForcedSwitchHarness&) = delete;
   ForcedSwitchHarness& operator=(const ForcedSwitchHarness&) = delete;
@@ -5870,22 +5906,35 @@ class ForcedSwitchHarness {
   }
 
   bool Start() {
-    constexpr auto kManifestUrl = "https://cdn.example/manifest.mpd";
+    const bool hls = protocol_ == manifest::Protocol::kHls;
+    const std::string manifest_url = hls ? "https://cdn.example/master.m3u8"
+                                         : "https://cdn.example/manifest.mpd";
     std::vector<std::string> ids;
     ids.reserve(renditions_.size());
     for (const SwitchRendition& rendition : renditions_) {
       ids.push_back(rendition.id);
     }
-    auto parsed = manifest::ParseDashMpd(
-        ForcedSwitchManifest(ids, kSwitchSegments), kManifestUrl);
+    auto parsed =
+        hls ? manifest::ParseHlsPlaylist(ForcedSwitchHlsMultivariant(ids),
+                                         {.base_uri = manifest_url,
+                                          .query_parameters = {},
+                                          .imported_variables = {},
+                                          .strict = true,
+                                          .warning_sink = {}})
+            : manifest::ParseDashMpd(ForcedSwitchManifest(ids, kSwitchSegments),
+                                     manifest_url);
     if (!parsed.ok()) {
       ADD_FAILURE() << parsed.status();
       return false;
     }
+    if (hls) {
+      parsed->type = manifest::PresentationType::kStatic;
+      CollectHlsTrackIds(*parsed);
+    }
     AdaptiveSourceConfig config = MakeConfig(environment_);
     config.presentation =
         std::make_shared<const manifest::Presentation>(std::move(*parsed));
-    config.manifest_url = kManifestUrl;
+    config.manifest_url = manifest_url;
     config.transport = transport_;
     config.fetch.max_concurrent_requests = 1;
     config.buffer.forward_goal_ms = 1000;
@@ -5964,17 +6013,30 @@ class ForcedSwitchHarness {
     return (static_cast<int64_t>(segment) * kSwitchSegmentMs) - kSwitchLeadMs;
   }
 
+  void CollectHlsTrackIds(const manifest::Presentation& presentation) {
+    for (const auto& set : presentation.periods.front()->switching_sets) {
+      if (set->type != penumbra::StreamType::kVideo) {
+        continue;
+      }
+      for (const auto& track : set->tracks) {
+        hls_track_ids_.push_back(track->id.Value());
+      }
+    }
+  }
+
   void Select(size_t index) {
-    const SwitchRendition& next = renditions_.at(index % renditions_.size());
-    runner_->PostTask([&] {
-      EXPECT_TRUE(machine_->SelectVideoTrack(
-          manifest::DashTrackId("v", next.id).Value()));
-    });
+    const size_t slot = index % renditions_.size();
+    const std::string id =
+        protocol_ == manifest::Protocol::kHls
+            ? hls_track_ids_.at(slot)
+            : manifest::DashTrackId("v", renditions_.at(slot).id).Value();
+    runner_->PostTask([&, id] { EXPECT_TRUE(machine_->SelectVideoTrack(id)); });
     environment_.RunUntilIdle();
   }
 
   void ReleaseInits() {
-    while (transport_->NextUrl().ends_with("init.mp4")) {
+    while (transport_->NextUrl().ends_with("init.mp4") ||
+           transport_->NextUrl().ends_with("index.m3u8")) {
       transport_->ReleaseNext();
       environment_.RunUntilIdle();
     }
@@ -6005,6 +6067,8 @@ class ForcedSwitchHarness {
   base::TestTaskEnvironment environment_;
   std::shared_ptr<RoutingTransport> transport_;
   const std::vector<SwitchRendition>& renditions_;
+  manifest::Protocol protocol_;
+  std::vector<std::string> hls_track_ids_;
   std::shared_ptr<base::SequencedTaskRunner> runner_;
   std::shared_ptr<penumbra::test::RunnerAdapter> control_;
   std::unique_ptr<penumbra::test::FakePort> port_;
@@ -6048,19 +6112,26 @@ void ExpectSwitchedSamples(const std::vector<penumbra::EncodedSample>& samples,
   }
 }
 
-TEST(AdaptiveSourceTest, ForcedSwitchAtEverySegmentBoundaryKeepsTheTimeline) {
+void ExpectForcedSwitchKeepsTheTimeline(manifest::Protocol protocol) {
   auto transport = std::make_shared<RoutingTransport>();
   const std::vector<SwitchRendition> renditions =
       LoadSwitchRenditions(*transport);
   ASSERT_EQ(renditions.size(), 2U);
-  ForcedSwitchHarness harness(transport, renditions);
+  ForcedSwitchHarness harness(transport, renditions, protocol);
   ASSERT_TRUE(harness.Start());
   ASSERT_TRUE(harness.PlayAllSegments());
 
   std::vector<std::string> media_urls;
   std::vector<std::string> init_urls;
+  std::vector<std::string> playlist_urls;
   for (const std::string& url : transport->Released()) {
-    (url.ends_with("init.mp4") ? init_urls : media_urls).push_back(url);
+    if (url.ends_with("init.mp4")) {
+      init_urls.push_back(url);
+    } else if (url.ends_with(".m3u8")) {
+      playlist_urls.push_back(url);
+    } else {
+      media_urls.push_back(url);
+    }
   }
   EXPECT_EQ(
       media_urls,
@@ -6071,6 +6142,15 @@ TEST(AdaptiveSourceTest, ForcedSwitchAtEverySegmentBoundaryKeepsTheTimeline) {
   EXPECT_EQ(init_urls,
             (std::vector<std::string>{"https://cdn.example/high/init.mp4",
                                       "https://cdn.example/low/init.mp4"}));
+  std::ranges::sort(playlist_urls);
+  std::vector<std::string> expected_playlists;
+  if (protocol == manifest::Protocol::kHls) {
+    expected_playlists = {"https://cdn.example/high/index.m3u8",
+                          "https://cdn.example/high/index.m3u8",
+                          "https://cdn.example/low/index.m3u8",
+                          "https://cdn.example/low/index.m3u8"};
+  }
+  EXPECT_EQ(playlist_urls, expected_playlists);
 
   const std::vector<std::string> events = harness.Events();
   const auto first_playing = std::ranges::find(events, std::string("playing"));
@@ -6079,6 +6159,15 @@ TEST(AdaptiveSourceTest, ForcedSwitchAtEverySegmentBoundaryKeepsTheTimeline) {
   EXPECT_EQ(std::count(events.begin(), events.end(), "error"), 0);
   EXPECT_EQ(std::count(events.begin(), events.end(), "stalled"), 0);
   ExpectSwitchedSamples(harness.Samples(), renditions);
+}
+
+TEST(AdaptiveSourceTest, ForcedSwitchAtEverySegmentBoundaryKeepsTheTimeline) {
+  ExpectForcedSwitchKeepsTheTimeline(manifest::Protocol::kDash);
+}
+
+TEST(AdaptiveSourceTest,
+     ForcedHlsFmp4SwitchAtEverySegmentBoundaryKeepsTheTimeline) {
+  ExpectForcedSwitchKeepsTheTimeline(manifest::Protocol::kHls);
 }
 
 constexpr size_t kAudioFramesPerSegment = 94;
