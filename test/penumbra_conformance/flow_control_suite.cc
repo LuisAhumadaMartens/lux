@@ -1,4 +1,4 @@
-#include <array>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -8,6 +8,7 @@
 
 #include "absl/status/status.h"
 #include "gtest/gtest.h"
+#include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/shared_bytes.h"
@@ -60,7 +61,7 @@ TEST_P(FlowControlConformance, GrantNamesAKnownTrackWithAPositiveMaximum) {
 }
 
 TEST_P(FlowControlConformance, OneGrantIsConsumedByOneWrite) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack, 2));
   const auto sample = MakeSample(kVideoTrack, 0);
@@ -75,15 +76,19 @@ TEST_P(FlowControlConformance, OneGrantIsConsumedByOneWrite) {
 }
 
 TEST_P(FlowControlConformance, InvalidWritesDoNotConsumeTheGrant) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
-  ASSERT_TRUE(Grant(kVideoTrack, 1));
-  const std::array samples{MakeSample(kVideoTrack, 0),
-                           MakeSample(kVideoTrack, 1)};
+  const auto granted = TakeGrant(kVideoTrack, 1);
+  ASSERT_TRUE(granted.has_value());
+  std::vector<EncodedSample> oversized;
+  for (size_t i = 0; i <= *granted; ++i) {
+    oversized.push_back(MakeSample(kVideoTrack, static_cast<int64_t>(i)));
+  }
+  const auto sample = MakeSample(kVideoTrack, 0);
   const auto wrong_track = MakeSample(kAudioTrack, 0);
   Run([&] {
     EXPECT_EQ(
-        CurrentPlayer().WriteSamples(Ticket(), kVideoTrack, samples).code(),
+        CurrentPlayer().WriteSamples(Ticket(), kVideoTrack, oversized).code(),
         absl::StatusCode::kInvalidArgument);
     EXPECT_EQ(CurrentPlayer().WriteSamples(Ticket(), kVideoTrack, {}).code(),
               absl::StatusCode::kInvalidArgument);
@@ -91,22 +96,22 @@ TEST_P(FlowControlConformance, InvalidWritesDoNotConsumeTheGrant) {
                   .WriteSamples(Ticket(), kVideoTrack, {&wrong_track, 1})
                   .code(),
               absl::StatusCode::kInvalidArgument);
-    EXPECT_EQ(
-        CurrentPlayer().WriteSamples(Ticket(), 99, {samples.data(), 1}).code(),
-        absl::StatusCode::kInvalidArgument);
-    EXPECT_TRUE(CurrentPlayer()
-                    .WriteSamples(Ticket(), kVideoTrack, {samples.data(), 1})
-                    .ok());
+    EXPECT_EQ(CurrentPlayer().WriteSamples(Ticket(), 99, {&sample, 1}).code(),
+              absl::StatusCode::kInvalidArgument);
+    EXPECT_TRUE(
+        CurrentPlayer().WriteSamples(Ticket(), kVideoTrack, {&sample, 1}).ok());
   });
 }
 
 TEST_P(FlowControlConformance, EndOfStreamIsPerTrackAndEventuallyAggregate) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
-  Run([this] {
-    EXPECT_EQ(CurrentPlayer().EndOfStream(Ticket(), kVideoTrack).code(),
-              absl::StatusCode::kFailedPrecondition);
-  });
+  if (Has(Capability::kDataRequestHook)) {
+    Run([this] {
+      EXPECT_EQ(CurrentPlayer().EndOfStream(Ticket(), kVideoTrack).code(),
+                absl::StatusCode::kFailedPrecondition);
+    });
+  }
   ASSERT_TRUE(Grant(kVideoTrack));
   const auto sample = MakeSample(kVideoTrack, 0);
   Run([&] {
@@ -124,6 +129,13 @@ TEST_P(FlowControlConformance, EndOfStreamIsPerTrackAndEventuallyAggregate) {
     EXPECT_TRUE(CurrentPlayer().EndOfStream(Ticket(), kAudioTrack).ok());
   });
 
+  EXPECT_TRUE(WaitForEvents([](const std::vector<PlayerEvent>& events) {
+    return std::ranges::any_of(events, [](const PlayerEvent& event) {
+      const auto* state = std::get_if<StateChanged>(&event.detail);
+      return state != nullptr && state->state == PlayerState::kEndOfStream &&
+             !state->track_id.has_value();
+    });
+  }));
   std::optional<size_t> video_end;
   std::optional<size_t> audio_end;
   std::vector<size_t> aggregate_ends;
@@ -150,7 +162,7 @@ TEST_P(FlowControlConformance, EndOfStreamIsPerTrackAndEventuallyAggregate) {
 
 TEST_P(FlowControlConformance, FragmentPlayersTakeOneGrantPerFragment) {
   LUX_PORT_REQUIRE(Capability::kFragmentInput);
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   auto config = DefaultPlayerConfig();
   config.input_mode = InputMode::kFragments;
   ASSERT_TRUE(Create(std::move(config)).ok());
@@ -178,7 +190,7 @@ TEST_P(FlowControlConformance, FragmentPlayersTakeOneGrantPerFragment) {
 }
 
 TEST_P(FlowControlConformance, SamplePlayersRejectFragments) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   const auto fragment = MakeFragment({kVideoTrack});
