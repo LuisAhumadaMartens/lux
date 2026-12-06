@@ -128,8 +128,8 @@ class RoutedSource final : public pipeline::SampleSource {
             std::move(resolved), text_tracks, std::move(text_options),
             std::move(text_track_loader), std::move(runner),
             std::move(transport), std::move(redactor),
-            std::move(preferred_languages), prefer_descriptions, cmcd,
-            max_mpd_bytes)) {}
+            std::move(preferred_languages), prefer_descriptions,
+            std::move(cmcd), max_mpd_bytes)) {}
 
   ~RoutedSource() override { Close(); }
   RoutedSource(const RoutedSource&) = delete;
@@ -195,7 +195,7 @@ class RoutedSource final : public pipeline::SampleSource {
           redactor_(std::move(redactor)),
           preferred_languages_(std::move(preferred_languages)),
           prefer_descriptions_(prefer_descriptions),
-          cmcd_(cmcd),
+          cmcd_(std::move(cmcd)),
           max_mpd_bytes_(max_mpd_bytes) {}
 
     void Open(std::shared_ptr<pipeline::SampleSink> sink) {
@@ -1408,7 +1408,7 @@ SourceResolverCallback CreateSourceResolver(
              std::string_view url, TextTrackList* text_tracks,
              TextTrackRoutingOptions text_options,
              const std::vector<std::string>& preferred_languages,
-             bool prefer_descriptions, pipeline::CmcdOptions cmcd,
+             bool prefer_descriptions, const pipeline::CmcdOptions& cmcd,
              std::size_t max_mpd_bytes)
              -> std::unique_ptr<pipeline::SampleSource> {
     auto result = resolver->Resolve(url);

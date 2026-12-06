@@ -22,7 +22,8 @@ three ports (DXC 2026-05-27, SDL 3.4.18 and SPIRV-Cross 1.4.363.0) are newer tha
 ## `openssl`
 
 Copy of the vcpkg OpenSSL 3.5 recipe with its source pin updated to 3.5.10 for security fixes.
-DTLS negotiation and version-specific methods are disabled as a mitigation for CVE-2026-95690.
+DTLS negotiation and version-specific methods are disabled as a mitigation for CVE-2026-95690; the
+[advisory review](../../docs/native-dependency-advisories.md) records the limits of the verified configuration.
 The pinned baseline carries OpenSSL 3.6.5, whose support ended on 2026-11-01, and [ADR-0026](../../docs/adr/0026-network-stack-and-http-transport.md)
 requires the desktop transport to ship on a supported series. 3.5 is a long-term support series until 2030-04-08.
 This overlay is used instead of a `vcpkg.json` `overrides` entry because an override resolves the older version from
@@ -43,5 +44,5 @@ FreeType 2.15.0 and zlib 1.4 security fixes. They preserve the existing builtin 
 ## `harfbuzz`
 
 Based on the vcpkg 15.1.0 recipe at commit `0e54c56a29db185d784a3afeb864b8ca822c1866`, updated to HarfBuzz
-15.2.0 for security fixes.
+15.2.0 for the fixes documented in the [advisory review](../../docs/native-dependency-advisories.md).
 The clang-cl patch from the 15.1.0 recipe is already present upstream in 15.2.0.

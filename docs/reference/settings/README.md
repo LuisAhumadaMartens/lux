@@ -18,7 +18,7 @@ The same keys are available to tools as `index.json` in this directory.
 | [engine](engine.md) | 8 | 0 |
 | [hls](hls.md) | 4 | 0 |
 | [live](live.md) | 3 | 0 |
-| [network](network.md) | 29 | 0 |
+| [network](network.md) | 30 | 0 |
 | [observability](observability.md) | 3 | 0 |
 | [perf](perf.md) | 2 | 0 |
 | [playback](playback.md) | 14 | 0 |

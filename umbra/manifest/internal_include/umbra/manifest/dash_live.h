@@ -54,6 +54,7 @@ struct DashMpdRefreshUpdate {
 struct DashRefreshCmcd {
   bool query = false;
   std::string session_id;
+  std::string content_id;
 };
 
 [[nodiscard]] bool IsDashRefreshCmcdError(const absl::Status& status);
@@ -88,6 +89,11 @@ class DashMpdRefresher {
 [[nodiscard]] absl::StatusOr<DashAvailabilityWindow> DashAvailableWindow(
     const Presentation& presentation, absl::Time utc_now,
     absl::Duration utc_offset = absl::ZeroDuration());
+
+[[nodiscard]] absl::StatusOr<std::shared_ptr<const Presentation>>
+ExtendDashLiveIndexes(std::shared_ptr<const Presentation> presentation,
+                      absl::Time utc_now,
+                      absl::Duration utc_offset = absl::ZeroDuration());
 
 [[nodiscard]] absl::StatusOr<penumbra::MediaTime> DashLiveStartPosition(
     const Presentation& presentation, absl::Time utc_now,

@@ -250,40 +250,56 @@ class DependabotTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.config = load(".github/dependabot.yml")
-        cls.updates = {update["package-ecosystem"]: update
-                       for update in cls.config["updates"]}
+        cls.updates = cls.config["updates"]
+        cls.updates_by_key = {
+            (update["package-ecosystem"], update["directory"]): update
+            for update in cls.updates
+        }
         labels = yaml.safe_load((ROOT / ".github/labels.yml").read_text())
         cls.labels = {label["name"] for label in labels}
 
-    def test_updates_the_vcpkg_baseline_and_pinned_actions(self):
+    def test_updates_each_dependency_manifest_weekly(self):
         self.assertEqual(self.config["version"], "2")
-        self.assertEqual(len(self.config["updates"]), 2)
-        self.assertEqual(set(self.updates), {"vcpkg", "github-actions"})
-        for ecosystem, update in self.updates.items():
-            with self.subTest(ecosystem=ecosystem):
-                self.assertEqual(update["directory"], "/")
+        expected = {
+            ("vcpkg", "/"),
+            ("github-actions", "/"),
+            ("npm", "/tools/design"),
+            ("npm", "/tools/site"),
+            ("pip", "/tools/ci"),
+            ("swift", "/tools/apple/swiftpm-consumer"),
+        }
+        self.assertEqual(len(self.updates_by_key), len(self.updates))
+        self.assertEqual(set(self.updates_by_key), expected)
+        for key, update in self.updates_by_key.items():
+            with self.subTest(manifest=key):
                 self.assertEqual(update["schedule"]["interval"], "weekly")
+                self.assertEqual(update["schedule"]["day"], "monday")
+                self.assertEqual(update["schedule"]["time"], "06:00")
                 self.assertNotIn("versioning-strategy", update)
 
-    def test_each_ecosystem_is_grouped_into_one_pull_request(self):
-        for ecosystem, update in self.updates.items():
-            with self.subTest(ecosystem=ecosystem):
+    def test_vcpkg_and_actions_updates_are_grouped(self):
+        for key in (("vcpkg", "/"), ("github-actions", "/")):
+            update = self.updates_by_key[key]
+            with self.subTest(manifest=key):
                 (group,) = update["groups"].values()
                 self.assertEqual(group["patterns"], ["*"])
                 self.assertNotIn("exclude-patterns", group)
 
     def test_labels_are_declared_in_the_label_catalogue(self):
-        for ecosystem, update in self.updates.items():
-            with self.subTest(ecosystem=ecosystem):
+        for update in self.updates:
+            key = (update["package-ecosystem"], update["directory"])
+            with self.subTest(manifest=key):
                 self.assertIn("type:chore", update["labels"])
                 self.assertLessEqual(set(update["labels"]), self.labels)
 
     def test_vcpkg_ignores_release_tags_not_newer_than_the_baseline(self):
-        (ignore,) = self.updates["vcpkg"]["ignore"]
+        vcpkg = self.updates_by_key[("vcpkg", "/")]
+        actions = self.updates_by_key[("github-actions", "/")]
+        (ignore,) = vcpkg["ignore"]
         self.assertEqual(ignore["dependency-name"], "github.com/microsoft/vcpkg")
         (bound,) = ignore["versions"]
         self.assertRegex(bound, r"\A<= \d{4}\.\d{2}\.\d{2}\Z")
-        self.assertNotIn("ignore", self.updates["github-actions"])
+        self.assertNotIn("ignore", actions)
 
 
 if __name__ == "__main__":

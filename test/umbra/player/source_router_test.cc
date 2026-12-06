@@ -688,7 +688,8 @@ TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
                                      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
                                      "#EXTINF:4,\nsegment.ts\n") +
                                  (live ? "" : "#EXT-X-ENDLIST\n");
-    pipeline::CmcdOptions options{.enabled = mode != 0, .query = mode == 2};
+    pipeline::CmcdOptions options{
+        .enabled = mode != 0, .query = mode == 2, .content_id = {}};
     provider_ = std::make_shared<source::test::FakeStreamProvider>(
         std::vector<uint8_t>(manifest.begin(), manifest.end()), true, true,
         4096);

@@ -130,6 +130,44 @@ if it cannot be identified safely, the fetch fails. DASH index resolution retain
 the original URL and byte-range identity. Existing URL query arguments and
 fragments are preserved, and query mode rejects an existing CMCD parameter.
 
+### Playback state keys
+
+The fetcher asks the adaptive source for a `CmcdPlaybackState` each time it
+starts a request, so a long-running request never reports stale state. The
+adaptive source answers from the queues it already keeps:
+
+- `bl` is the media buffered for the requested stream beyond the playback
+  position, rounded to 100 ms by the serialiser. Before the sink reports a
+  position, the seek or initial position is used, so the first requests carry
+  `bl=0`. It is sent only on audio, video and muxed objects, as CMCD v1
+  requires.
+- `su` is sent on every request, including initialisation, key and index
+  requests, from load or a seek until the primary stream (video when present)
+  has buffered `buffer.start_threshold_ms`. It is then withheld until the next
+  seek.
+- `mtp` is the bandwidth estimator's current estimate in kilobits per second,
+  rounded to 100 kbps, and only once the estimator has measured at least one
+  transfer. It is sent only on media objects.
+- `tb` is the highest declared peak bitrate in the requested stream's active
+  switching set, so a video request reports the top video bitrate and an audio
+  request the top audio bitrate. It is sent only on media objects.
+- `cid` is sent only when `network.cmcd.content_id` is not empty, on every
+  request and on DASH MPD refreshes. A value longer than 64 characters or
+  containing anything other than printable ASCII fails the load when CMCD is
+  enabled, as a malformed value would otherwise fail every request.
+
+A playback state value that cannot be represented as a CMCD integer is omitted.
+The next-object keys `nor` and `nrr` are never sent, because the issue and
+ADR-0020 forbid transmitting URLs; `pr`, `dl`, `bs` and `rtp` wait for the
+playback rate, deadline and buffer-starvation signals to reach the adaptive
+source. HLS video requests omit `ot`, so they also omit the object-specific
+keys above.
+
+The serialiser's tests include the CTA-5004-B request-mode examples that are
+valid in v1 form: the manifest start-up request, the standard audio segment
+request and the minimal request, each in header and query mode, without the
+version-2 `v`, `sta` and inner-list syntax.
+
 Initial source-router manifest requests do not carry CMCD: the byte-stream
 request contract cannot carry per-request headers, and the source type is not
 known until the response is sniffed. A query-only extension would not support
@@ -139,10 +177,8 @@ custom byte-stream providers and progressive reads. Other manifest requests,
 including HLS playlist refreshes, are not connected. For DASH refreshes, query
 mode removes the injected value from the final URL before resolving segments or scheduling
 another refresh, including after redirects; other
-server parameters are preserved. Buffer and startup state, integrator-supplied
-content IDs and CMSD response hints are not yet connected. When supplied, buffer
-length is serialised only for audio, video or muxed audio/video objects, as
-recommended by CMCD v1. Redirected CMCD values that cannot be identified as
+server parameters are preserved. CMSD response hints are not yet connected.
+Redirected CMCD values that cannot be identified as
 the injected value, or multiple identical
 values, fail the refresh rather than being silently removed. CMCD errors are
 reported and stop the refresher; ordinary refresh failures retain their retry
