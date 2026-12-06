@@ -44,6 +44,9 @@ struct CmcdPlaybackState {
   std::optional<std::int64_t> buffer_length_ms;
   std::optional<std::int64_t> measured_throughput_kbps;
   std::optional<std::int64_t> top_bitrate_kbps;
+  std::optional<std::int64_t> deadline_ms;
+  std::optional<std::int64_t> playback_rate_milli;
+  bool buffer_starvation = false;
   bool startup = false;
 };
 

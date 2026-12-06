@@ -37,6 +37,7 @@ struct ByteStreamRequest {
   std::optional<uint64_t> length = std::nullopt;
   std::optional<Credential> credential = std::nullopt;
   RequestClass request_class = RequestClass::kMedia;
+  std::vector<HttpHeader> headers;
 };
 
 struct ByteStreamChunk {
