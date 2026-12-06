@@ -1853,7 +1853,7 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
 TEST(AdaptiveSourceTest, AppliesCmcdOptionsToSegmentRequests) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
-  config.cmcd = CmcdOptions{.enabled = true, .query = true};
+  config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
   config.transport = transport;
@@ -1877,6 +1877,121 @@ TEST(AdaptiveSourceTest, AppliesCmcdOptionsToSegmentRequests) {
   EXPECT_NE(requests[0].url.find("%2Cst%3Dv"), std::string::npos);
   EXPECT_NE(requests[1].url.find("sid%3D%22" + id + "%22"), std::string::npos);
   EXPECT_TRUE(requests[0].headers.empty());
+}
+
+TEST(AdaptiveSourceTest, CmcdDescribesContentStartupAndTopBitrate) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.cmcd =
+      CmcdOptions{.enabled = true, .query = true, .content_id = "episode-1"};
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+
+  const auto requests = transport->Requests();
+  ASSERT_FALSE(requests.empty());
+  for (const auto& request : requests) {
+    EXPECT_NE(request.url.find("cid%3D%22episode-1%22"), std::string::npos)
+        << request.url;
+    EXPECT_NE(request.url.find("%2Csu"), std::string::npos) << request.url;
+  }
+  EXPECT_NE(requests[0].url.find("bl%3D0%2Cbr%3D1000"), std::string::npos)
+      << requests[0].url;
+  EXPECT_NE(requests[0].url.find("%2Ctb%3D1"), std::string::npos)
+      << requests[0].url;
+  EXPECT_EQ(requests[0].url.find("mtp"), std::string::npos);
+}
+
+TEST(AdaptiveSourceTest, CmcdReportsBufferAndEndsStartupOnceBuffered) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
+  {
+    manifest::Presentation presentation = *config.presentation;
+    manifest::SwitchingSet set;
+    set.id = manifest::SwitchingSetId("video");
+    set.type = penumbra::StreamType::kVideo;
+    set.tracks.push_back(MakeVideoTrack("m4s", 12));
+    manifest::Period period;
+    period.id = manifest::PeriodId("period");
+    period.start = penumbra::MediaTime::Zero();
+    period.duration = penumbra::TimeDelta::FromSeconds(48);
+    period.switching_sets.push_back(manifest::Freeze(std::move(set)));
+    presentation.duration = penumbra::TimeDelta::FromSeconds(48);
+    presentation.periods.clear();
+    presentation.periods.push_back(manifest::Freeze(std::move(period)));
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(presentation));
+  }
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  ASSERT_FALSE(fixture.empty());
+  penumbra::test::HttpScript script;
+  script.request_start = absl::Milliseconds(0);
+  script.response_start = absl::Milliseconds(1);
+  script.completion = absl::Milliseconds(2);
+  penumbra::HttpChunk chunk;
+  chunk.data = penumbra::SharedBytes::Adopt(fixture);
+  chunk.arrival_time = absl::Milliseconds(2);
+  script.chunks.push_back(std::move(chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  runner->PostTask([&source] {
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+
+  const auto requests = transport->Requests();
+  ASSERT_GE(requests.size(), 6U);
+  for (std::size_t i = 0; i < 4; ++i) {
+    SCOPED_TRACE(requests[i].url);
+    EXPECT_NE(requests[i].url.find("bl%3D0%2C"), std::string::npos);
+    EXPECT_NE(requests[i].url.find("%2Csu%2C"), std::string::npos);
+    EXPECT_EQ(requests[i].url.find("mtp%3D"), std::string::npos);
+  }
+  for (std::size_t i = 4; i < requests.size(); ++i) {
+    SCOPED_TRACE(requests[i].url);
+    EXPECT_NE(requests[i].url.find("bl%3D2100%2C"), std::string::npos);
+    EXPECT_NE(requests[i].url.find("mtp%3D"), std::string::npos);
+    EXPECT_EQ(requests[i].url.find("%2Csu"), std::string::npos);
+  }
+}
+
+TEST(AdaptiveSourceTest, InvalidCmcdContentIdFailsTheLoadBeforeAnyRequest) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.cmcd = CmcdOptions{
+      .enabled = true, .query = false, .content_id = std::string(65, 'x')};
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  EXPECT_TRUE(transport->Requests().empty());
+  EXPECT_TRUE(sink->error.has_value());
 }
 
 TEST(AdaptiveSourceTest, SnapshotStillConfiguresCmcdForDirectCallers) {
@@ -1910,7 +2025,7 @@ TEST(AdaptiveSourceTest, SnapshotStillConfiguresCmcdForDirectCallers) {
 TEST(AdaptiveSourceTest, CmcdOptionsDoNotOverrideRecoveryConfiguration) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
-  config.cmcd = CmcdOptions{.enabled = true, .query = false};
+  config.cmcd = CmcdOptions{.enabled = true, .query = false, .content_id = {}};
   config.recovery.backoff.max_attempts = -1;
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
@@ -3086,7 +3201,8 @@ TEST(AdaptiveSourceTest, DashRefreshAndSegmentsShareCmcdSession) {
       auto config = MakeConfig(environment);
       config.presentation =
           std::make_shared<const manifest::Presentation>(std::move(*parsed));
-      config.cmcd = CmcdOptions{.enabled = enabled, .query = query};
+      config.cmcd =
+          CmcdOptions{.enabled = enabled, .query = query, .content_id = {}};
       config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
       auto transport = std::make_shared<RefreshTransport>();
       ScriptRefreshMedia(*transport);
@@ -3175,7 +3291,8 @@ TEST(AdaptiveSourceTest, FailoverAfterLiveEndsUsesUpdatedTrackAndCmcdType) {
     auto config = MakeConfig(environment);
     config.presentation =
         std::make_shared<const manifest::Presentation>(std::move(*parsed));
-    config.cmcd = CmcdOptions{.enabled = true, .query = query};
+    config.cmcd =
+        CmcdOptions{.enabled = true, .query = query, .content_id = {}};
     config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
     auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
     config.transport = transport;
@@ -3246,7 +3363,7 @@ TEST(AdaptiveSourceTest, TransientDashRefreshFailureRetriesWithoutSourceError) {
   auto config = MakeConfig(environment);
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(*parsed));
-  config.cmcd = CmcdOptions{.enabled = true, .query = true};
+  config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
   auto transport = std::make_shared<RefreshTransport>();
   ScriptRefreshMedia(*transport);
@@ -3281,7 +3398,7 @@ TEST(AdaptiveSourceTest, ReportsDashRefreshCmcdConfigurationError) {
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(*parsed));
   config.manifest_url = "https://cdn.example/manifest.mpd?%43MCD=existing";
-  config.cmcd = CmcdOptions{.enabled = true, .query = true};
+  config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   config.wall_clock = [] { return absl::UnixEpoch() + absl::Seconds(10); };
   auto transport = std::make_shared<RefreshTransport>();
   ScriptRefreshMedia(*transport);

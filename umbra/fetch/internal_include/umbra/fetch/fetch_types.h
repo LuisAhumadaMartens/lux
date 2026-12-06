@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -39,10 +40,19 @@ enum class SwitchMode : uint8_t { kAfterInFlight, kCancelInFlight };
 
 enum class CmcdFormat : uint8_t { kDash, kHls };
 
+struct CmcdPlaybackState {
+  std::optional<std::int64_t> buffer_length_ms;
+  std::optional<std::int64_t> measured_throughput_kbps;
+  std::optional<std::int64_t> top_bitrate_kbps;
+  bool startup = false;
+};
+
 struct CmcdConfig {
   bool query = false;
   std::string session_id;
   CmcdFormat format = CmcdFormat::kDash;
+  std::string content_id;
+  std::function<CmcdPlaybackState(StreamKind)> playback_state;
 };
 
 struct FetchConfig {

@@ -54,6 +54,7 @@ struct DashMpdRefreshUpdate {
 struct DashRefreshCmcd {
   bool query = false;
   std::string session_id;
+  std::string content_id;
 };
 
 [[nodiscard]] bool IsDashRefreshCmcdError(const absl::Status& status);

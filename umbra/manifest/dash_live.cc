@@ -939,6 +939,9 @@ class DashMpdRefresher::Impl final
       data.object_type = source::CmcdObjectType::kManifest;
       data.streaming_format = source::CmcdStreamingFormat::kDash;
       data.session_id = config_.cmcd->session_id;
+      if (!config_.cmcd->content_id.empty()) {
+        data.content_id = config_.cmcd->content_id;
+      }
       data.stream_type = source::CmcdStreamType::kLive;
       if (config_.cmcd->query) {
         auto query = source::SerializeCmcdQuery(data);
