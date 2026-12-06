@@ -544,6 +544,64 @@ TEST_F(CApiTextCueTest, NetworkPlayFailureRetainsNetworkMediaCode) {
   EXPECT_TRUE(found);
 }
 
+class CApiCatalogueMediaCodeTest
+    : public CApiTextCueTest,
+      public ::testing::WithParamInterface<umbra::base::ErrorCatalogueEntry> {};
+
+TEST_P(CApiCatalogueMediaCodeTest, PlayDiagnosticCarriesTheDeclaredMediaCode) {
+  const umbra::base::ErrorCatalogueEntry& entry = GetParam();
+  const std::string url = "https://example.test/a.mp4";
+  ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+            LUX_STATUS_OK);
+  ASSERT_NE(source_->sink, nullptr);
+  ASSERT_EQ(lux_player_play_with_id(handle_, 91), LUX_STATUS_OK);
+  source_->FailOpen({entry.code,
+                     entry.category,
+                     entry.severity,
+                     entry.retryable,
+                     {},
+                     nullptr});
+  ASSERT_EQ(lux_player_load(handle_), LUX_STATUS_OK);
+  lux_queue_entry queue_entry{};
+  queue_entry.struct_size = sizeof(queue_entry);
+  uint8_t available = 0;
+  bool found = false;
+  while (!found) {
+    size_t size = 0;
+    const lux_status status = lux_player_poll_entry_with_detail(
+        handle_, &queue_entry, nullptr, &size, &available);
+    if (status == LUX_STATUS_BUFFER_TOO_SMALL) {
+      std::string detail(size, '\0');
+      ASSERT_EQ(lux_player_poll_entry_with_detail(
+                    handle_, &queue_entry, detail.data(), &size, &available),
+                LUX_STATUS_OK);
+      EXPECT_EQ(queue_entry.request_id, 91U);
+      EXPECT_NE(detail.find(
+                    "\"mediaCode\":" + std::to_string(entry.media_error) + ","),
+                std::string::npos)
+          << entry.name << ": " << detail;
+      EXPECT_NE(detail.find("\"code\":" +
+                            std::to_string(static_cast<uint32_t>(entry.code))),
+                std::string::npos)
+          << entry.name;
+      found = true;
+    } else {
+      ASSERT_EQ(status, LUX_STATUS_OK);
+      if (available == 0) {
+        break;
+      }
+    }
+  }
+  EXPECT_TRUE(found) << entry.name;
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    EveryEntry, CApiCatalogueMediaCodeTest,
+    ::testing::ValuesIn(umbra::base::kErrorCatalogue),
+    [](const ::testing::TestParamInfo<umbra::base::ErrorCatalogueEntry>& info) {
+      return std::string(info.param.name);
+    });
+
 TEST(CApiConsumerTest, PlayWhilePlayingDeliversCompletionWithoutEvent) {
   std::shared_ptr<penumbra::test::FakePort> port;
   const auto source = std::make_shared<umbra::pipeline::test::SourceControl>();
