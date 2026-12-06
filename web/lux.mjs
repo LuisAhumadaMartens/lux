@@ -301,6 +301,8 @@ export class LuxPlayer extends EventTarget {
   getLoop() { return this.readBoolean("_lux_player_get_loop", "loop"); }
   setLoop(value) { this.call("_lux_player_set_loop", "set loop", Number(value)); }
   getDuration() { return this.readNumber("_lux_player_get_duration", "duration"); }
+  getStartDate() { return this.readDate("_lux_player_get_start_date", "start date"); }
+  dateAt(seconds) { return this.readDate("_lux_player_date_at", "date at", seconds); }
   getBuffered() { return this.readTimeRanges(0); }
   getSeekable() { return this.readTimeRanges(1); }
   getPreload() { return this.readInteger("_lux_player_get_preload", "preload"); }
@@ -466,6 +468,24 @@ export class LuxPlayer extends EventTarget {
       return this.module.HEAPF64[output >>> 3];
     } finally {
       this.module._free(output);
+    }
+  }
+
+  readDate(name, operation, ...args) {
+    this.ensureLive();
+    let output = 0;
+    let availablePointer = 0;
+    try {
+      output = allocate(this.module, 8);
+      availablePointer = allocate(this.module, 4);
+      check(this.module, this.module[name](this.handle, ...args, output, availablePointer), operation);
+      if (this.module.HEAPU8[availablePointer] === 0) {
+        return new Date(Number.NaN);
+      }
+      return new Date(Number(BigInt.asIntN(64, this.module.HEAPU64[output >>> 3])));
+    } finally {
+      this.module._free(output);
+      this.module._free(availablePointer);
     }
   }
 
