@@ -30,6 +30,7 @@ namespace penumbra::conformance {
 
 enum class Capability {
   kDataRequestHook,
+  kAsyncGrants,
   kErrorInjection,
   kClockAdvance,
   kFragmentInput,

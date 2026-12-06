@@ -656,6 +656,20 @@ TEST_F(PlayerTest, LoadPassesCmcdOptionsToResolver) {
   EXPECT_FALSE(resolved_cmcd_[2].enabled);
 }
 
+TEST_F(PlayerTest, LoadPassesCmcdContentIdToResolver) {
+  Create();
+  SetSrc("https://example.test/a.m3u8");
+  ASSERT_EQ(resolved_cmcd_.size(), 1U);
+  EXPECT_TRUE(resolved_cmcd_[0].content_id.empty());
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("network.cmcd.content_id",
+                                         std::string("episode-1")));
+    player_->Load();
+  });
+  ASSERT_EQ(resolved_cmcd_.size(), 2U);
+  EXPECT_EQ(resolved_cmcd_[1].content_id, "episode-1");
+}
+
 TEST_F(PlayerTest, MpdLimitIsCapturedAtLoad) {
   Create();
   source_ = std::make_shared<pipeline::test::SourceControl>();

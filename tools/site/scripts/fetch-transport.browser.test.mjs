@@ -63,7 +63,7 @@ before(async () => {
       response.writeHead(206, {
         "access-control-allow-origin": "*",
         "access-control-expose-headers": "content-range",
-        "content-range": "bytes 5-7/8",
+        "content-range": "bytes 5-13/14",
         "x-private": "hidden"
       }).end(request.headers.range || "missing");
       return;
@@ -183,7 +183,7 @@ test("cross-origin range exposes only permitted response headers", { timeout: 15
   assert.equal(result[0][0], "response");
   assert.equal(result[0][1].status, 206);
   const headers = Object.fromEntries(result[0][1].headers);
-  assert.equal(headers["content-range"], "bytes 5-7/8");
+  assert.equal(headers["content-range"], "bytes 5-13/14");
   assert.equal(headers["x-private"], undefined);
   assert.equal(result.at(-2)[0], "complete");
   assert.equal(new TextDecoder().decode(new Uint8Array(result.slice(1, -2).flatMap(event => event[1]))), "bytes=5-7");

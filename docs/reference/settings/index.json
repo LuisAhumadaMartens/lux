@@ -403,6 +403,11 @@
       "type": "boolean",
       "url": "reference/settings/live/#live.low_latency.enabled"
     },
+    "network.cmcd.content_id": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/network/#network.cmcd.content_id"
+    },
     "network.cmcd.enabled": {
       "default": false,
       "type": "boolean",

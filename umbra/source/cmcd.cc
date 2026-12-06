@@ -101,19 +101,37 @@ absl::Status AppendInteger(std::vector<Entry>& entries, std::string_view header,
   return absl::OkStatus();
 }
 
+bool IsMediaObject(const std::optional<CmcdObjectType>& type) {
+  return type == CmcdObjectType::kAudio || type == CmcdObjectType::kVideo ||
+         type == CmcdObjectType::kMuxedAudioVideo;
+}
+
+absl::Status AppendMediaInteger(std::vector<Entry>& entries, bool media,
+                                std::string_view header, std::string key,
+                                const std::optional<std::int64_t>& value,
+                                std::int64_t rounding, std::string_view error) {
+  if (!value) {
+    return absl::OkStatus();
+  }
+  if (*value < 0 || *value > kCmcdMaxInteger - (rounding / 2)) {
+    return absl::InvalidArgumentError(error);
+  }
+  if (media) {
+    entries.push_back(
+        {header, std::move(key),
+         std::to_string((*value + rounding / 2) / rounding * rounding)});
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
   std::vector<Entry> entries;
-  if (data.buffer_length_ms) {
-    const std::int64_t value = *data.buffer_length_ms;
-    if (value < 0 || value > kCmcdMaxInteger - 50) {
-      return absl::InvalidArgumentError("Invalid CMCD buffer length");
-    }
-    if (data.object_type == CmcdObjectType::kAudio ||
-        data.object_type == CmcdObjectType::kVideo ||
-        data.object_type == CmcdObjectType::kMuxedAudioVideo) {
-      entries.push_back(
-          {"CMCD-Request", "bl", std::to_string((value + 50) / 100 * 100)});
-    }
+  const bool media = IsMediaObject(data.object_type);
+  if (auto status = AppendMediaInteger(entries, media, "CMCD-Request", "bl",
+                                       data.buffer_length_ms, 100,
+                                       "Invalid CMCD buffer length");
+      !status.ok()) {
+    return status;
   }
   if (auto status = AppendInteger(entries, "CMCD-Object", "br",
                                   data.bitrate_kbps, "Invalid CMCD bitrate");
@@ -129,6 +147,12 @@ absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
   }
   if (auto status = AppendInteger(entries, "CMCD-Object", "d", data.duration_ms,
                                   "Invalid CMCD object duration");
+      !status.ok()) {
+    return status;
+  }
+  if (auto status = AppendMediaInteger(entries, media, "CMCD-Request", "mtp",
+                                       data.measured_throughput_kbps, 100,
+                                       "Invalid CMCD measured throughput");
       !status.ok()) {
     return status;
   }
@@ -162,6 +186,12 @@ absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
   }
   if (data.startup) {
     entries.push_back({"CMCD-Request", "su", {}});
+  }
+  if (auto status = AppendMediaInteger(entries, media, "CMCD-Object", "tb",
+                                       data.top_bitrate_kbps, 1,
+                                       "Invalid CMCD top bitrate");
+      !status.ok()) {
+    return status;
   }
   return entries;
 }
