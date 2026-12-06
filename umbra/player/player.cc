@@ -583,10 +583,21 @@ class Player::Impl {
         std::holds_alternative<std::vector<std::string>>(*languages)) {
       preferred_languages = std::get<std::vector<std::string>>(*languages);
     }
-    const bool prefer_descriptions =
+    bool prefer_descriptions =
         descriptions.has_value() && std::holds_alternative<bool>(*descriptions)
             ? std::get<bool>(*descriptions)
             : false;
+    if (port_ != nullptr &&
+        (preferred_languages.empty() || !prefer_descriptions)) {
+      const auto platform = port_->GetAudioPreferences();
+      if (platform.ok()) {
+        if (preferred_languages.empty()) {
+          preferred_languages = platform->preferred_languages;
+        }
+        prefer_descriptions =
+            prefer_descriptions || platform->prefers_audio_descriptions;
+      }
+    }
     const auto snapshot = settings_.impl_->Store().TakeSnapshot();
     const pipeline::CmcdOptions cmcd{
         .enabled = snapshot.Get(settings::kNetworkCmcdEnabled),

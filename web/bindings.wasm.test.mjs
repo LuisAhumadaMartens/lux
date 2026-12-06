@@ -25,7 +25,7 @@ const baseline = LuxPlayer.instances.size;
 {
   const first = LuxPlayer.create(module);
   const second = LuxPlayer.create(module);
-  assert.equal(first.getSetting("network.cmcd.enabled"), "false");
+  assert.equal(first.getSetting("network.cmcd.enabled"), false);
   assert.equal(first.getSetting("network.cmcd.mode"), "query");
   first.setSetting("network.cmcd.mode", "header");
   assert.equal(first.getSetting("network.cmcd.mode"), "header");
