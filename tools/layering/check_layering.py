@@ -33,6 +33,7 @@ class Allowlist:
                     f"{path}: {section} entry '{entry.get('id')}' has no rationale")
             self.entries[entry["id"]] = entry
         self.system_links = data.get("system_links", {})
+        self.system_targets = frozenset(self.system_links.get("targets", ()))
         self.scopes = data["scopes"]
         for scope in self.scopes:
             for entry_id in scope["allow"]:
@@ -50,6 +51,9 @@ class Allowlist:
 
     def is_system_link(self, name):
         return matches(name, self.system_links)
+
+    def is_system_target(self, name):
+        return name in self.system_targets
 
 
 def source_files(directory):
@@ -181,7 +185,7 @@ def check_links(arguments):
                 child, name = resolve(item)
                 if child == current:
                     continue
-                if visit(path, name) and child in links \
+                if visit(path, name, child in names) and child in links \
                         and child not in visited:
                     visited.add(child)
                     stack.append((child, path + (name,)))
@@ -200,9 +204,10 @@ def check_links(arguments):
                     f"{names[target]}")
                 continue
 
-            def visit_scope(path, name, scope=scope):
-                if not scope.get("direct_only", False) \
-                        and allowlist.is_system_link(name):
+            def visit_scope(path, name, is_target, scope=scope):
+                if not scope.get("direct_only", False) and (
+                        is_target and allowlist.is_system_target(name)
+                        or not is_target and allowlist.is_system_link(name)):
                     return False
                 entry = allowlist.allowed(scope, name)
                 if entry is None:
@@ -225,8 +230,9 @@ def check_links(arguments):
             continue
         roots += 1
 
-        def visit_port(path, name, port=names[target]):
-            if allowlist.is_system_link(name):
+        def visit_port(path, name, is_target, port=names[target]):
+            if is_target and allowlist.is_system_target(name) \
+                    or not is_target and allowlist.is_system_link(name):
                 return False
             if is_port(name) and name != port:
                 violations.add(

@@ -118,6 +118,30 @@ TEST(TtmlParserTest, InheritsInlineStylesAndAllowsNestedOverrides) {
   EXPECT_TRUE(runs[3].underline);
 }
 
+TEST(TtmlParserTest, ResolvesObliqueWithInheritanceAndOverrides) {
+  const auto parsed = ParseTtml(
+      "<tt><head><styling>"
+      "<style xml:id='slanted' fontStyle='oblique'/>"
+      "</styling></head><body style='slanted'><div>"
+      "<p dur='1s'>one<span fontStyle='normal'>two"
+      "<span fontStyle='oblique'>three</span>four</span>five</p>"
+      "</div></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 5U);
+  EXPECT_EQ(runs[0].text, "one");
+  EXPECT_TRUE(runs[0].italic);
+  EXPECT_EQ(runs[1].text, "two");
+  EXPECT_FALSE(runs[1].italic);
+  EXPECT_EQ(runs[2].text, "three");
+  EXPECT_TRUE(runs[2].italic);
+  EXPECT_EQ(runs[3].text, "four");
+  EXPECT_FALSE(runs[3].italic);
+  EXPECT_EQ(runs[4].text, "five");
+  EXPECT_TRUE(runs[4].italic);
+}
+
 TEST(TtmlParserTest, ResolvesReferencedStylesInOrderWithInlineOverrides) {
   const auto parsed = ParseTtml(
       "<tt xmlns:tts='http://www.w3.org/ns/ttml#styling'><head><styling>"

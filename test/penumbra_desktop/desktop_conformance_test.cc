@@ -99,6 +99,34 @@ class DesktopHarness final : public conformance::PortHarness {
     return fixture;
   }
 
+  absl::StatusOr<conformance::DecoderAudioFixture> LoadDecoderAudioFixture()
+      override {
+    auto stream = decode_test::ReadFirstStream("flac.flac", StreamType::kAudio);
+    if (!stream.ok()) {
+      return stream.status();
+    }
+    auto reference = decode_test::ReferenceDecode(*stream);
+    if (!reference.ok()) {
+      return reference.status();
+    }
+    if (reference->audio.empty()) {
+      return absl::InvalidArgumentError("audio fixture has no decoded output");
+    }
+    conformance::DecoderAudioFixture fixture;
+    fixture.config.info = stream->info;
+    fixture.samples = std::move(stream->samples);
+    fixture.sample_rate = reference->audio.front().sample_rate;
+    fixture.channel_count = reference->audio.front().channel_count;
+    fixture.format = reference->audio.front().format;
+    for (const auto& buffer : reference->audio) {
+      fixture.presentation_times.push_back(buffer.presentation_time);
+      fixture.frame_counts.push_back(buffer.frame_count);
+      fixture.buffer_digests.push_back(decode_test::DigestAudioBuffer(buffer));
+    }
+    fixture.digest_buffer = decode_test::DigestAudioBuffer;
+    return fixture;
+  }
+
   absl::StatusOr<std::string> ServeHttp(
       const conformance::HttpFixture& fixture) override {
     const bool unreachable = fixture.unreachable;
@@ -263,6 +291,7 @@ const std::vector<conformance::PortCase>& Cases() {
        .capabilities = {conformance::Capability::kTextureOutput,
                         conformance::Capability::kComponents,
                         conformance::Capability::kDecoderVideoFixture,
+                        conformance::Capability::kDecoderAudioFixture,
                         conformance::Capability::kHttpFixture,
                         conformance::Capability::kFallbackDemuxer,
                         conformance::Capability::kByteStreamFixture,
@@ -280,10 +309,12 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
     return absl::OkStatus();
   }
 
-  absl::Status OnChunk([[maybe_unused]] HttpChunk chunk) override {
+  absl::Status OnChunk(HttpChunk chunk) override {
     std::unique_lock lock(mutex_);
     ++chunks_;
     after_barrier_ += barrier_ ? 1 : 0;
+    const auto bytes = chunk.data.span();
+    body_.append(bytes.begin(), bytes.end());
     const bool hold = chunks_ == 1;
     if (hold) {
       held_ = true;
@@ -338,6 +369,16 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
     barrier_ = true;
   }
 
+  void ClearBarrier() {
+    const std::scoped_lock lock(mutex_);
+    barrier_ = false;
+  }
+
+  std::string Body() const {
+    const std::scoped_lock lock(mutex_);
+    return body_;
+  }
+
   size_t CallbacksAfterBarrier() const {
     const std::scoped_lock lock(mutex_);
     return after_barrier_;
@@ -380,6 +421,7 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
   size_t terminals_ = 0;
   size_t errors_ = 0;
   size_t after_barrier_ = 0;
+  std::string body_;
   bool barrier_ = false;
   bool held_ = false;
   bool callback_released_ = false;
@@ -642,6 +684,100 @@ TEST(DesktopHttpTransportConformance,
   EXPECT_EQ(recorder->Chunks(), 1U);
   EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
   EXPECT_EQ(recorder.use_count(), 1);
+}
+
+TEST(DesktopHttpTransportConformance, PauseDuringCallbackPreservesBody) {
+  umbra::base::TestTaskEnvironment environment;
+  auto control = std::make_shared<conformance::ControlRunnerAdapter>(
+      environment.CreateSequencedTaskRunner(
+          umbra::base::TaskPriority::kControl));
+  auto harness = std::make_unique<DesktopHarness>(control);
+  absl::StatusOr<std::shared_ptr<HttpTransport>> transport;
+  ASSERT_TRUE(
+      control
+          ->PostTask(
+              [&] { transport = harness->UnderTest().GetHttpTransport(); },
+              absl::ZeroDuration())
+          .ok());
+  environment.RunUntilIdle();
+  ASSERT_TRUE(transport.ok()) << transport.status();
+  ASSERT_NE(*transport, nullptr);
+
+  std::mutex gate_mutex;
+  std::condition_variable gate_changed;
+  bool released = false;
+  bool second_written = false;
+  const std::string first_chunk(1, 'a');
+  const std::string second_chunk(4096, 'b');
+  const std::vector<ServerHeader> headers = {
+      {.name = "Content-Length", .value = "4097"}};
+  auto server = HttpTestServer::Start(false, [&](ServerConnection& connection,
+                                                 const ServerRequest& request) {
+    if (request.target == "/marker") {
+      SendResponse(connection, 200, {}, "");
+      return;
+    }
+    if (!SendHead(connection, 200, headers) || !connection.Write(first_chunk)) {
+      return;
+    }
+    std::unique_lock lock(gate_mutex);
+    gate_changed.wait(lock, [&] { return released; });
+    lock.unlock();
+    const bool written = connection.Write(second_chunk);
+    {
+      const std::scoped_lock guard(gate_mutex);
+      second_written = written;
+    }
+    gate_changed.notify_all();
+  });
+  ASSERT_TRUE(server.ok()) << server.status();
+  BodyRelease body_release(gate_changed, released, gate_mutex);
+
+  auto recorder = std::make_shared<StopBarrierRecorder>();
+  const CallbackRelease callback_release(*recorder);
+  HttpRequest request;
+  request.url = absl::StrCat((*server)->BaseUrl(), "/live");
+  auto handle = (*transport)->Start(std::move(request), recorder);
+  ASSERT_TRUE(handle.ok()) << handle.status();
+  ASSERT_TRUE(recorder->WaitForHeldCallback());
+  ASSERT_EQ(recorder->Body(), first_chunk);
+  ASSERT_TRUE((*handle)->Pause().ok());
+  recorder->MarkBarrier();
+  body_release.Release();
+  {
+    std::unique_lock lock(gate_mutex);
+    ASSERT_TRUE(gate_changed.wait_for(lock, std::chrono::seconds(30),
+                                      [&] { return second_written; }));
+  }
+  recorder->ReleaseCallback();
+  ASSERT_TRUE(recorder->WaitForCallbackExit());
+
+  auto marker = std::make_shared<StopBarrierRecorder>();
+  const CallbackRelease marker_release(*marker);
+  marker->ReleaseCallback();
+  HttpRequest marker_request;
+  marker_request.url = absl::StrCat((*server)->BaseUrl(), "/marker");
+  auto marker_handle = (*transport)->Start(std::move(marker_request), marker);
+  ASSERT_TRUE(marker_handle.ok()) << marker_handle.status();
+  ASSERT_TRUE(marker->WaitForTerminal());
+  ASSERT_EQ(marker->Errors(), 0U);
+  EXPECT_EQ(recorder->CallbacksAfterBarrier(), 0U);
+  EXPECT_EQ(recorder->Body(), first_chunk);
+  EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
+
+  recorder->ClearBarrier();
+  ASSERT_TRUE((*handle)->Resume().ok());
+  ASSERT_TRUE(recorder->WaitForTerminal());
+  EXPECT_EQ(recorder->Errors(), 0U);
+  EXPECT_EQ(recorder->TerminalCallbacks(), 1U);
+  EXPECT_EQ(recorder->CallbacksAfterBarrier(), 0U);
+  EXPECT_EQ(recorder->Body(), first_chunk + second_chunk);
+  ASSERT_TRUE(StopTransport(**transport, *control, environment).ok());
+  handle->reset();
+  marker_handle->reset();
+  transport->reset();
+  harness.reset();
+  (*server)->Stop();
 }
 
 }

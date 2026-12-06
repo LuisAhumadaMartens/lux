@@ -8,7 +8,13 @@
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "openssl/configuration.h"
 #include "penumbra/interface/crypto_provider.h"
+
+#if !defined(OPENSSL_NO_DTLS) || !defined(OPENSSL_NO_DTLS1_METHOD) || \
+    !defined(OPENSSL_NO_DTLS1_2_METHOD)
+#error "The desktop OpenSSL build must not enable DTLS"
+#endif
 
 namespace penumbra::desktop {
 namespace {

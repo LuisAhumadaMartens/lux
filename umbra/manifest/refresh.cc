@@ -37,6 +37,9 @@ absl::Status MergeHlsDateRanges(
   }
   HlsPresentationExtension merged =
       next.hls.value_or(previous.hls.value_or(HlsPresentationExtension{}));
+  if (next.hls_strict_date_ranges.has_value()) {
+    merged.strict_date_ranges = *next.hls_strict_date_ranges;
+  }
   if (previous.hls) {
     for (const HlsDateRange& old_range : previous.hls->date_ranges) {
       const auto current = std::ranges::find_if(
@@ -51,6 +54,14 @@ absl::Status MergeHlsDateRanges(
           old_range, *current, merged.strict_date_ranges, warning_sink);
       if (!status.ok()) {
         return status;
+      }
+    }
+  }
+  if (merged.strict_date_ranges) {
+    for (const HlsDateRange& range : merged.date_ranges) {
+      if (!HlsDateRangeEndOnNextValid(range)) {
+        return InvalidManifest(absl::StrCat(
+            "invalid EXT-X-DATERANGE END-ON-NEXT for ID ", range.id));
       }
     }
   }
@@ -259,6 +270,14 @@ absl::StatusOr<std::shared_ptr<const Period>> SharePeriod(
 
 }
 
+bool HlsDateRangeEndOnNextValid(const HlsDateRange& range) {
+  const auto end_on_next = range.attributes.find("END-ON-NEXT");
+  return end_on_next == range.attributes.end() ||
+         (end_on_next->second == "YES" && range.attributes.contains("CLASS") &&
+          !range.attributes.contains("END-DATE") &&
+          !range.attributes.contains("DURATION"));
+}
+
 absl::Status MergeHlsDateRange(
     const HlsDateRange& previous, HlsDateRange& next, bool strict,
     const std::function<void(std::string_view)>& warning_sink) {
@@ -276,6 +295,10 @@ absl::Status MergeHlsDateRange(
                        previous.id, " attribute ", name);
       warning_sink(message);
     }
+  }
+  if (strict && !HlsDateRangeEndOnNextValid(next)) {
+    return InvalidManifest(
+        absl::StrCat("invalid EXT-X-DATERANGE END-ON-NEXT for ID ", next.id));
   }
   return absl::OkStatus();
 }

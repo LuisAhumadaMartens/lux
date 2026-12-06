@@ -50,6 +50,8 @@ std::string CapabilityName(Capability capability) {
       return "components";
     case Capability::kDecoderVideoFixture:
       return "decoder-video-fixture";
+    case Capability::kDecoderAudioFixture:
+      return "decoder-audio-fixture";
     case Capability::kVsyncDrive:
       return "vsync-drive";
     case Capability::kAudioRenderDrive:
@@ -103,6 +105,10 @@ absl::Status PortHarness::RequestDecoderData([[maybe_unused]] Decoder& decoder,
 
 absl::StatusOr<DecoderVideoFixture> PortHarness::LoadDecoderVideoFixture() {
   return absl::UnimplementedError("port has no decoder video fixture");
+}
+
+absl::StatusOr<DecoderAudioFixture> PortHarness::LoadDecoderAudioFixture() {
+  return absl::UnimplementedError("port has no decoder audio fixture");
 }
 
 absl::Status PortHarness::InjectError([[maybe_unused]] Player& player,

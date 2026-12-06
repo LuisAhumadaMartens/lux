@@ -31,7 +31,8 @@ they do not verify frame presentation.
 
 The HTTPS integration test generates a short-lived localhost-only certificate with the `openssl` command, checks that
 the default trust and an IP-address hostname both reject it, then plays all four fixtures with the explicit bundle.
-The current source-read failure path reports TLS rejection as `LUX-1009` and exit 14.
+The HTTP and HTTPS tests also require a media GET request for each fixture. The current source-read failure path
+reports TLS rejection as `LUX-1009` and exit 14.
 
 The settings index is embedded in the executable at build time, so listing and validating settings do not depend on the build directory remaining in place.
 

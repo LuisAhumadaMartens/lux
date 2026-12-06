@@ -763,8 +763,9 @@ void ApplyInlineStyle(const Node& node, RunStyle* style) {
     style->bold = weight == "bold";
   }
   const std::string font_style = Attribute(node, "fontStyle");
-  if (font_style == "italic" || font_style == "normal") {
-    style->italic = font_style == "italic";
+  if (font_style == "italic" || font_style == "oblique" ||
+      font_style == "normal") {
+    style->italic = font_style != "normal";
   }
   const std::string decoration = Attribute(node, "textDecoration");
   std::string_view remaining = decoration;

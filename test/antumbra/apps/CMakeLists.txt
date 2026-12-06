@@ -153,3 +153,9 @@ add_test(NAME lux_cli_unsupported_scheme_exit
     "$<TARGET_FILE:lux-cli>" "custom-scheme://media" "14")
 set_tests_properties(lux_cli_unsupported_scheme_exit PROPERTIES
   LABELS "cli_integration")
+
+add_test(NAME cli_http_integration_unittests
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_cli_http_integration.py")
+set_tests_properties(cli_http_integration_unittests PROPERTIES
+  LABELS "cli_integration")

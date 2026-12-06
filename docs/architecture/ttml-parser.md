@@ -40,7 +40,8 @@ Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` 
 retains basic bold, italic, underline, language, direction, writing orientation, ruby text, region identity, and cue
 origin. Text before, between and after inline elements retains its document order and inherited run styling.
 Inline bold, italic and underline styles inherit through content ancestors; `normal`, `noUnderline` and `none`
-can reset the corresponding inherited style. For these run styles, `style` references resolve definitions that
+can reset the corresponding inherited style. TTML `fontStyle="oblique"` maps to italic because the cue model
+cannot distinguish the two slanted styles. For these run styles, `style` references resolve definitions that
 are descendants of `styling`, including forward references and chains. Following
 [TTML1 specified style set processing](https://www.w3.org/TR/2018/REC-ttml1-20181108/#semantics-style-resolution-processing-sss),
 references are merged in listed order (later values win), then the element's inline values override them;

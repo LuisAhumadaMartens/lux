@@ -29,6 +29,7 @@ struct FakeFaults {
   bool ignore_seek_ticket = false;
   bool regress_media_time = false;
   bool retain_decoder_grant_on_flush = false;
+  bool shift_decoder_audio_timestamps = false;
   bool transport_callback_after_stop = false;
   bool transport_arrival_regresses = false;
   bool fallback_retains_recipients = false;

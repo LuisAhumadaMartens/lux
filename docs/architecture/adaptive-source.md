@@ -38,9 +38,13 @@ content-steering clones when a pathway ID and resolved index are available.
 Manual audio selection rejects switching sets outside the selected HLS video
 track's nonempty allowed-audio list. Manual video selection likewise rejects
 tracks whose nonempty allowed-audio list excludes the current audio switching
-set. These checks do not distinguish renditions from different groups within
-the same switching set, nor reconcile audio when video changes automatically.
-Empty lists are not restricted by these checks.
+set. Automatic video selection filters candidates by the same compatibility
+check when audio is selected, preserving the selected audio. These checks do
+not distinguish renditions from different groups within the same switching
+set, nor reconcile audio across groups. Empty lists are not restricted by
+these checks. If the current video is incompatible, automatic selection can
+switch to an eligible compatible candidate; if none is eligible, it retains
+the current video and audio.
 For a muxed-only HLS audio group, the source does not select an unrelated
 audio rendition; playback of the muxed audio remains unsupported. Changing
 video between muxed-only and external-audio groups does not reconcile audio.
@@ -80,7 +84,9 @@ selected audio language and role where they are available, and retaining that
 preference across periods without audio. Language alone is preferred if the
 role is unavailable, with the previous adaptation set ID breaking ties among
 same-language sets. Language tags are compared case-insensitively in both
-cases. Otherwise the first available set is used. Track lookup
+cases. An exact role match is preferred; if none exists, a set containing all
+selected roles is preferred over a language-only match. Otherwise the first
+available set is used. Track lookup
 and refresh remain scoped to the owning period even when representation
 identifiers are reused. Seeking to a gap fails; a missing previously published
 stream ends for that seek. An initial position at the presentation end may

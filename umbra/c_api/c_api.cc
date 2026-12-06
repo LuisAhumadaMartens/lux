@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "umbra/base/url_redactor.h"
 #include "umbra/c_api/abi.h"
 #include "umbra/c_api/testing.h"
 #include "umbra/player/events.h"
@@ -75,10 +76,15 @@ struct PlayerContext {
     std::function<void()> task;
   };
 
+  struct QueuedEntry {
+    lux_queue_entry entry;
+    std::string detail;
+  };
+
   std::unique_ptr<umbra::player::Player> player;
   std::vector<umbra::player::Subscription> subscriptions;
   std::mutex event_mutex;
-  std::deque<lux_event> events;
+  std::deque<QueuedEntry> events;
   std::thread::id owner = std::this_thread::get_id();
   void (*notify)(void*) = nullptr;
   void* user_data = nullptr;
@@ -86,7 +92,107 @@ struct PlayerContext {
   std::mutex task_mutex;
   std::deque<PostedTask> tasks;
   bool pumping_tasks = false;
+  bool dispatching = false;
 };
+
+std::size_t ValidUtf8Length(std::string_view input, std::size_t offset) {
+  const auto ch = static_cast<unsigned char>(input[offset]);
+  std::size_t length = 0;
+  if (ch >= 0xc2 && ch <= 0xdf) {
+    length = 2;
+  } else if (ch >= 0xe0 && ch <= 0xef) {
+    length = 3;
+  } else if (ch >= 0xf0 && ch <= 0xf4) {
+    length = 4;
+  }
+  if (length == 0 || length > input.size() - offset) {
+    return 0;
+  }
+  for (std::size_t j = 1; j < length; ++j) {
+    const auto next = static_cast<unsigned char>(input[offset + j]);
+    if (next < 0x80 || next > 0xbf ||
+        (j == 1 &&
+         ((ch == 0xe0 && next < 0xa0) || (ch == 0xed && next >= 0xa0) ||
+          (ch == 0xf0 && next < 0x90) || (ch == 0xf4 && next >= 0x90)))) {
+      return 0;
+    }
+  }
+  return length;
+}
+
+void AppendJsonString(std::string_view input, std::string& output) {
+  constexpr std::string_view kHex = "0123456789abcdef";
+  output.push_back('"');
+  for (std::size_t i = 0; i < input.size();) {
+    const auto ch = static_cast<unsigned char>(input[i]);
+    if (ch == '"' || ch == '\\') {
+      output.push_back('\\');
+      output.push_back(static_cast<char>(ch));
+      ++i;
+    } else if (ch < 32) {
+      output += "\\u00";
+      output.push_back(kHex[(ch >> 4U) & 15U]);
+      output.push_back(kHex[ch & 15U]);
+      ++i;
+    } else if (ch < 128) {
+      output.push_back(static_cast<char>(ch));
+      ++i;
+    } else {
+      const std::size_t length = ValidUtf8Length(input, i);
+      if (length != 0) {
+        output.append(input.substr(i, length));
+        i += length;
+      } else {
+        output += "\\ufffd";
+        ++i;
+      }
+    }
+  }
+  output.push_back('"');
+}
+
+std::string SerializePlayDetail(const umbra::player::PlayResult& result) {
+  if (!result.detail.has_value()) {
+    return {};
+  }
+  const auto media_code = umbra::player::MediaErrorCodeFor(*result.detail);
+  const umbra::player::MediaError media_error(media_code, *result.detail);
+  const umbra::base::UrlRedactor redactor;
+  std::string output =
+      "{\"mediaCode\":" + std::to_string(ToCErrorCode(media_code)) +
+      ",\"message\":";
+  AppendJsonString(media_error.message(), output);
+  output += ",\"detail\":";
+  const umbra::base::ErrorDetail* detail = &*result.detail;
+  std::size_t depth = 0;
+  while (detail != nullptr && depth < 32) {
+    output +=
+        "{\"code\":" + std::to_string(static_cast<uint32_t>(detail->code)) +
+        ",\"category\":" + std::to_string(static_cast<int>(detail->category)) +
+        ",\"severity\":" + std::to_string(static_cast<int>(detail->severity)) +
+        ",\"retryable\":" + (detail->retryable ? "true" : "false") +
+        ",\"context\":[";
+    bool first = true;
+    for (const auto& [key, value] : detail->context) {
+      if (!first) {
+        output.push_back(',');
+      }
+      first = false;
+      output.push_back('[');
+      AppendJsonString(redactor.RedactText(key), output);
+      output.push_back(',');
+      AppendJsonString(redactor.RedactField(key, value), output);
+      output.push_back(']');
+    }
+    output += "],\"cause\":";
+    detail = detail->cause.get();
+    ++depth;
+  }
+  output += detail == nullptr ? "null" : "{\"truncated\":true}";
+  output.append(depth, '}');
+  output.push_back('}');
+  return output;
+}
 
 struct PlayerSlot {
   uint32_t generation = 1;
@@ -183,6 +289,13 @@ lux_status CheckOwner(const std::shared_ptr<PlayerContext>& context) {
                                                       : LUX_STATUS_WRONG_THREAD;
 }
 
+void DropBufferedEvents(const std::shared_ptr<PlayerContext>& context) {
+  const std::scoped_lock lock(context->event_mutex);
+  std::erase_if(context->events, [](const PlayerContext::QueuedEntry& entry) {
+    return entry.entry.kind == LUX_QUEUE_EVENT;
+  });
+}
+
 void PumpTasks(const std::shared_ptr<PlayerContext>& context) {
   if (context->pumping_tasks) {
     return;
@@ -224,7 +337,11 @@ void PushEvent(const std::weak_ptr<PlayerContext>& weak, const Event& event) {
   {
     const std::scoped_lock lock(context->event_mutex);
     output.sequence = context->next_sequence++;
-    context->events.push_back(output);
+    lux_queue_entry entry{};
+    entry.struct_size = sizeof(entry);
+    entry.kind = LUX_QUEUE_EVENT;
+    entry.event = output;
+    context->events.push_back({.entry = entry, .detail = {}});
   }
 }
 
@@ -443,6 +560,7 @@ lux_status lux_player_set_source(lux_handle player, const char* source,
   if (const lux_status status = CheckOwner(context); status != 0) {
     return status;
   }
+  DropBufferedEvents(context);
   context->player->set_src(std::string(source, source_size));
   PumpTasks(context);
   return LUX_STATUS_OK;
@@ -456,6 +574,7 @@ lux_status lux_player_load(lux_handle player) {
   if (const lux_status status = CheckOwner(context); status != 0) {
     return status;
   }
+  DropBufferedEvents(context);
   context->player->Load();
   PumpTasks(context);
   return LUX_STATUS_OK;
@@ -470,6 +589,47 @@ lux_status lux_player_play(lux_handle player) {
     return status;
   }
   context->player->Play([](const umbra::player::PlayResult&) {});
+  PumpTasks(context);
+  return LUX_STATUS_OK;
+}
+
+lux_status lux_player_play_with_id(lux_handle player, uint64_t request_id) {
+  const auto context = FindPlayer(player);
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
+  context->player->Play([weak = std::weak_ptr<PlayerContext>(context),
+                         request_id](const umbra::player::PlayResult& result) {
+    const auto locked = weak.lock();
+    if (locked == nullptr) {
+      return;
+    }
+    lux_queue_entry entry{};
+    entry.struct_size = sizeof(entry);
+    entry.kind = LUX_QUEUE_PLAY_RESULT;
+    entry.request_id = request_id;
+    entry.play_result = UINT32_MAX;
+    switch (result.code) {
+      case umbra::player::PlayResultCode::kOk:
+        entry.play_result = LUX_PLAY_OK;
+        break;
+      case umbra::player::PlayResultCode::kNotAllowed:
+        entry.play_result = LUX_PLAY_NOT_ALLOWED;
+        break;
+      case umbra::player::PlayResultCode::kNotSupported:
+        entry.play_result = LUX_PLAY_NOT_SUPPORTED;
+        break;
+      case umbra::player::PlayResultCode::kAbort:
+        entry.play_result = LUX_PLAY_ABORT;
+        break;
+    }
+    std::string detail = SerializePlayDetail(result);
+    const std::scoped_lock lock(locked->event_mutex);
+    locked->events.push_back({.entry = entry, .detail = std::move(detail)});
+  });
   PumpTasks(context);
   return LUX_STATUS_OK;
 }
@@ -1046,19 +1206,105 @@ lux_status lux_player_poll_event(lux_handle player, lux_event* event,
     return status;
   }
   PumpTasks(context);
-  context->player->DispatchEvents();
+  if (!context->dispatching) {
+    context->dispatching = true;
+    context->player->DispatchEvents();
+    context->dispatching = false;
+  }
+  const std::scoped_lock lock(context->event_mutex);
+  const auto found =
+      std::find_if(context->events.begin(), context->events.end(),
+                   [](const PlayerContext::QueuedEntry& entry) {
+                     return entry.entry.kind == LUX_QUEUE_EVENT;
+                   });
+  if (found == context->events.end()) {
+    *available = 0;
+    return LUX_STATUS_OK;
+  }
+  const uint32_t struct_size = event->struct_size;
+  const lux_event output = found->entry.event;
+  std::memcpy(event, &output,
+              std::min<std::size_t>(struct_size, sizeof(output)));
+  event->struct_size = struct_size;
+  context->events.erase(found);
+  *available = 1;
+  return LUX_STATUS_OK;
+}
+
+lux_status lux_player_poll_entry(lux_handle player, lux_queue_entry* entry,
+                                 uint8_t* available) {
+  const auto context = FindPlayer(player);
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (entry == nullptr || available == nullptr ||
+      entry->struct_size < sizeof(lux_queue_entry)) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
+  PumpTasks(context);
+  if (!context->dispatching) {
+    context->dispatching = true;
+    context->player->DispatchEvents();
+    context->dispatching = false;
+  }
   const std::scoped_lock lock(context->event_mutex);
   if (context->events.empty()) {
     *available = 0;
     return LUX_STATUS_OK;
   }
-  const uint32_t struct_size = event->struct_size;
-  const lux_event output = context->events.front();
-  std::memcpy(event, &output,
-              std::min<std::size_t>(struct_size, sizeof(output)));
-  event->struct_size = struct_size;
+  const uint32_t size = entry->struct_size;
+  *entry = context->events.front().entry;
+  entry->struct_size = size;
   context->events.pop_front();
   *available = 1;
+  return LUX_STATUS_OK;
+}
+
+lux_status lux_player_poll_entry_with_detail(lux_handle player,
+                                             lux_queue_entry* entry,
+                                             char* detail, size_t* detail_size,
+                                             uint8_t* available) {
+  const auto context = FindPlayer(player);
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (entry == nullptr || entry->struct_size < sizeof(lux_queue_entry) ||
+      detail_size == nullptr || available == nullptr ||
+      ValidateBytes(detail, *detail_size) != LUX_STATUS_OK) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
+  PumpTasks(context);
+  if (!context->dispatching) {
+    context->dispatching = true;
+    context->player->DispatchEvents();
+    context->dispatching = false;
+  }
+  const std::scoped_lock lock(context->event_mutex);
+  if (context->events.empty()) {
+    *available = 0;
+    *detail_size = 0;
+    return LUX_STATUS_OK;
+  }
+  const auto& front = context->events.front();
+  const size_t capacity = *detail_size;
+  *detail_size = front.detail.size();
+  *available = 1;
+  if (capacity < front.detail.size()) {
+    return LUX_STATUS_BUFFER_TOO_SMALL;
+  }
+  const uint32_t size = entry->struct_size;
+  *entry = front.entry;
+  entry->struct_size = size;
+  if (!front.detail.empty()) {
+    std::ranges::copy(front.detail, detail);
+  }
+  context->events.pop_front();
   return LUX_STATUS_OK;
 }
 
