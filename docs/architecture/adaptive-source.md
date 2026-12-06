@@ -59,7 +59,20 @@ does not switch to a corresponding rendition in another audio group because
 compatibility with the selected video is not yet established. HLS video
 recovery still searches across periods. Parsed audio renditions do not carry
 pathway IDs, so network failover between alternatives with empty pathway IDs is
-unavailable. Deferred HLS media-playlist indexes also have no default resolver.
+unavailable.
+
+A multivariant HLS presentation defers the segment index of every variant and
+rendition to its media playlist. Unless the configuration supplies an index
+resolver, the source uses the default HLS resolver
+(`umbra/pipeline/hls_index_resolver.h`). It parses the fetched playlist with
+`manifest::ParseHlsMediaPlaylist`, resolving segment, initialisation-section
+and key URIs against the final playlist URL, and returns one index for the
+whole playlist. Segments keep their discontinuity sequence in that index, so
+the rebasing rules below apply unchanged. A multivariant playlist, or a
+playlist that does not parse, fails the stream. The index is not cached: a
+playlist is fetched again each time its track is selected, and the presentation
+type of a multivariant playlist is not updated from the media playlists it
+loads.
 
 When a presentation refresh replaces the automatic video rendition while a
 manual quality is selected, the source retains the refreshed rendition for
@@ -153,9 +166,14 @@ test checks that the delivered video samples keep a continuous 40 ms timeline
 whose sizes and key flags match the `ffprobe` goldens of the rendition each
 segment came from, that every switch carries a configuration change with the new
 dimensions on the first sample of the segment, and that no `waiting` event
-follows the first `playing` event. This is the Umbra half of the forced-switch
-acceptance criterion of issue 104; the golden frame log of the desktop decoder
-and the Apple and DASH-IF conformance sets remain open.
+follows the first `playing` event. A second test runs the same renditions as an
+HLS fMP4 presentation: a multivariant playlist, one media playlist per variant
+with `EXT-X-MAP`, and the default HLS index resolver. It expects the same media
+requests, one initialisation segment per rendition, one playlist request each
+time a variant is selected, and the same samples and events. This is the Umbra
+half of the forced-switch acceptance criterion of issue 104; HLS MPEG-TS
+switching, the golden frame log of the desktop decoder and the Apple and DASH-IF
+conformance sets remain open.
 
 The same file switches the audio language of a DASH presentation while playing.
 One 160x90 video representation and two stereo AAC language sets (English with
