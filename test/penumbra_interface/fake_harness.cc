@@ -269,6 +269,8 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.retain_decoder_grant_on_flush = true}));
   cases.push_back(MakeCase("broken_decoder_audio_timestamps",
                            {.shift_decoder_audio_timestamps = true}));
+  cases.push_back(MakeCase("broken_decoder_flush_leaks_output",
+                           {.leak_stale_output_after_flush = true}));
   cases.push_back(MakeCase("broken_transport_callback_after_stop",
                            {.transport_callback_after_stop = true}));
   cases.push_back(MakeCase("broken_transport_arrival_regresses",

@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -30,6 +31,7 @@ struct FakeFaults {
   bool regress_media_time = false;
   bool retain_decoder_grant_on_flush = false;
   bool shift_decoder_audio_timestamps = false;
+  bool leak_stale_output_after_flush = false;
   bool transport_callback_after_stop = false;
   bool transport_arrival_regresses = false;
   bool fallback_retains_recipients = false;
@@ -136,10 +138,13 @@ class FakeDecoder final : public Decoder {
 
  private:
   absl::Status CheckRunning() const;
+  absl::Status EmitOutput(MediaTime presentation_time);
   StreamConfig config_;
   SeekTicket ticket_;
   std::shared_ptr<DecoderCallbacks> callbacks_;
   FakeFaults faults_;
+  std::optional<MediaTime> last_output_;
+  std::optional<MediaTime> stale_output_;
   size_t grant_ = 0;
   bool ended_ = false;
   bool stopped_ = false;

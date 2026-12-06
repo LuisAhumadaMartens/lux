@@ -85,6 +85,9 @@ class PlaybackStateMachine {
   [[nodiscard]] bool ClearVideoTrackSelection();
   [[nodiscard]] std::string SelectedAudioTrackId() const;
   [[nodiscard]] std::string SelectedVideoTrackId() const;
+  [[nodiscard]] std::optional<absl::Time> DateAt(
+      penumbra::MediaTime position) const;
+  [[nodiscard]] std::optional<absl::Time> TimelineStartDate() const;
   void Play(PlayCallback done);
   void Pause();
   absl::Status Seek(penumbra::MediaTime position);
