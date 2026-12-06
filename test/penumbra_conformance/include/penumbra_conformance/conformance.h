@@ -3,8 +3,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -66,6 +68,7 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   void SetUp() override;
   void TearDown() override;
   [[nodiscard]] static bool Has(Capability capability);
+  [[nodiscard]] static bool HasGrantSource();
   void Run(ControlTaskRunner::Task task);
   void Settle();
   absl::Status Create(PlayerConfig config = {});
@@ -74,6 +77,11 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
                          std::shared_ptr<PlayerCallbacks> callbacks);
   void SetTicket(SeekTicket ticket) { ticket_ = ticket; }
   bool Grant(uint32_t track_id, size_t max_samples = 1);
+  std::optional<size_t> TakeGrant(uint32_t track_id, size_t max_samples = 1);
+  bool WaitForEvents(
+      const std::function<bool(const std::vector<PlayerEvent>&)>& done);
+  absl::Status SeekInBlock(SeekTicket ticket, MediaTime position);
+  absl::Status FlushInBlock(SeekTicket ticket);
   absl::Status DoSeek(SeekTicket ticket, MediaTime position);
   absl::Status DoFlush(SeekTicket ticket);
   void DestroyPlayer();
@@ -101,6 +109,15 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   do {                                                                        \
     if (!Has(capability)) {                                                   \
       GTEST_SKIP() << "port does not declare " << CapabilityName(capability); \
+    }                                                                         \
+  } while (false)
+
+#define LUX_PORT_REQUIRE_GRANTS()                                             \
+  do {                                                                        \
+    if (!HasGrantSource()) {                                                  \
+      GTEST_SKIP() << "port declares neither "                                \
+                   << CapabilityName(Capability::kDataRequestHook) << " nor " \
+                   << CapabilityName(Capability::kAsyncGrants);               \
     }                                                                         \
   } while (false)
 

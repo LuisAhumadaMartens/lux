@@ -104,6 +104,16 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(install, tests)
         self.assertLess(tests, checker)
 
+    def test_emsdk_manager_is_pinned_and_verified_before_extraction(self):
+        steps = self.workflow["jobs"]["wasm"]["steps"]
+        step = next(step for step in steps if step.get("name") == "Install Emscripten SDK manager")
+        self.assertRegex(step["env"]["EMSDK_MANAGER_COMMIT"], r"^[0-9a-f]{40}$")
+        self.assertRegex(step["env"]["EMSDK_MANAGER_SHA256"], r"^[0-9a-f]{64}$")
+        command = step["run"]
+        self.assertIn("/archive/${EMSDK_MANAGER_COMMIT}.tar.gz", command)
+        self.assertNotIn("/heads/main", command)
+        self.assertLess(command.index("sha256sum --check --strict"), command.index("tar -xzf"))
+
     def test_quality_gates_share_the_compiler_pin_and_aggregate(self):
         jobs = self.workflow["jobs"]
         self.assertIn("llvm_major", jobs["changes"]["outputs"])
