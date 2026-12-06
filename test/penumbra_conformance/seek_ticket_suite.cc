@@ -1,3 +1,4 @@
+#include <cstddef>
 #include <limits>
 
 #include "absl/status/status.h"
@@ -159,18 +160,24 @@ TEST_P(SeekTicketConformance, SeekResetsEndOfStreamForEveryTrack) {
 }
 
 TEST_P(SeekTicketConformance, EventsQueuedBeforeASeekAreNeverDelivered) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
   Run([this] {
-    EXPECT_TRUE(Harness().RequestData(CurrentPlayer(), kVideoTrack, 1).ok());
+    if (Has(Capability::kDataRequestHook)) {
+      EXPECT_TRUE(Harness().RequestData(CurrentPlayer(), kVideoTrack, 1).ok());
+    }
     EXPECT_TRUE(Dispatcher().AdvanceTicket(2).ok());
     EXPECT_TRUE(CurrentPlayer().Seek(2, MediaTime::Zero()).ok());
   });
   SetTicket(2);
-  EXPECT_TRUE(Receiver().Events().empty());
+  const auto delivered_before_seek = Receiver().Events().size();
+  if (Has(Capability::kDataRequestHook)) {
+    EXPECT_EQ(delivered_before_seek, 0U);
+  }
   ASSERT_TRUE(Grant(kVideoTrack));
-  for (const auto& event : Receiver().Events()) {
-    EXPECT_EQ(event.ticket, 2U);
+  const auto events = Receiver().Events();
+  for (size_t i = delivered_before_seek; i < events.size(); ++i) {
+    EXPECT_EQ(events[i].ticket, 2U);
   }
 }
 

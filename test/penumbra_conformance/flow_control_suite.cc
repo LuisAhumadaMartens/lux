@@ -42,12 +42,16 @@ TEST_P(FlowControlConformance, WriteWithoutGrantIsAFailedPrecondition) {
 }
 
 TEST_P(FlowControlConformance, GrantNamesAKnownTrackWithAPositiveMaximum) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack, 3));
-  Run([this] {
-    EXPECT_TRUE(Harness().RequestData(CurrentPlayer(), kAudioTrack, 2).ok());
-  });
+  if (Has(Capability::kDataRequestHook)) {
+    Run([this] {
+      EXPECT_TRUE(Harness().RequestData(CurrentPlayer(), kAudioTrack, 2).ok());
+    });
+  } else {
+    ASSERT_TRUE(Grant(kAudioTrack, 2));
+  }
   size_t seen = 0;
   for (const auto& event : Receiver().Events()) {
     if (const auto* needs = std::get_if<NeedsData>(&event.detail)) {
@@ -57,7 +61,11 @@ TEST_P(FlowControlConformance, GrantNamesAKnownTrackWithAPositiveMaximum) {
       ++seen;
     }
   }
-  EXPECT_EQ(seen, 2U);
+  if (Has(Capability::kDataRequestHook)) {
+    EXPECT_EQ(seen, 2U);
+  } else {
+    EXPECT_GE(seen, 2U);
+  }
 }
 
 TEST_P(FlowControlConformance, OneGrantIsConsumedByOneWrite) {
