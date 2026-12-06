@@ -5,8 +5,8 @@ target_include_directories(desktop_ui_unit_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${PROJECT_SOURCE_DIR}/test/umbra/ui")
 target_link_libraries(desktop_ui_unit_test PRIVATE
-  alumbra::desktop_ui umbra::ui_test_support GTest::gtest_main)
-alumbra_target_options(desktop_ui_unit_test)
+  lux::desktop_ui umbra::ui_test_support GTest::gtest_main)
+lux_target_options(desktop_ui_unit_test)
 gtest_discover_tests(desktop_ui_unit_test
   TEST_PREFIX "desktop_ui_unit_test."
   DISCOVERY_TIMEOUT 60)
@@ -18,13 +18,13 @@ target_include_directories(desktop_ui_golden_test PRIVATE
   "${PROJECT_SOURCE_DIR}/test/umbra/ui"
   "${PROJECT_SOURCE_DIR}/test/penumbra_desktop")
 target_compile_definitions(desktop_ui_golden_test PRIVATE
-  ALUMBRA_UI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
-  ALUMBRA_UI_ACTUAL_DIR="${CMAKE_CURRENT_BINARY_DIR}/actual")
+  LUX_UI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
+  LUX_UI_ACTUAL_DIR="${CMAKE_CURRENT_BINARY_DIR}/actual")
 target_link_libraries(desktop_ui_golden_test PRIVATE
-  alumbra::desktop_ui umbra::ui_test_support GTest::gtest_main ZLIB::ZLIB)
-alumbra_target_options(desktop_ui_golden_test)
+  lux::desktop_ui umbra::ui_test_support GTest::gtest_main ZLIB::ZLIB)
+lux_target_options(desktop_ui_golden_test)
 set(_golden_properties LABELS golden)
-if(ALUMBRA_SANITIZER STREQUAL "thread")
+if(LUX_SANITIZER STREQUAL "thread")
   list(APPEND _golden_properties ENVIRONMENT_MODIFICATION
     "TSAN_OPTIONS=string_append::suppressions=${PROJECT_SOURCE_DIR}/test/sanitizers/tsan.supp")
 endif()

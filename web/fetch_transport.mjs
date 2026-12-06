@@ -262,7 +262,7 @@ function create(module, core, credentials, usePriorityHints) {
   moduleState(module).transports.set(core, createFetchTransport(globalThis.fetch, {
     credentials: modes[credentials],
     usePriorityHints: usePriorityHints !== 0,
-    requestHook: request => module.AlumbraRequestHook?.(request)
+    requestHook: request => module.LuxRequestHook?.(request)
   }));
 }
 
@@ -274,33 +274,33 @@ function start(module, core, identifier, requestPointer, bodyPointer, bodySize) 
   const key = moduleKey(core, identifier);
   const callbacks = {
     response: head => {
-      module._alumbra_web_http_response_begin(
+      module._lux_web_http_response_begin(
         core, identifier, head.status,
         ["unknown", "http1_0", "http1_1", "http2", "http3"].indexOf(head.protocol),
         allocateString(module, head.finalUrl));
       for (const [name, value] of head.headers) {
-        module._alumbra_web_http_response_header(
+        module._lux_web_http_response_header(
           core, identifier, allocateString(module, name), allocateString(module, value));
       }
-      module._alumbra_web_http_response_end(core, identifier);
+      module._lux_web_http_response_end(core, identifier);
     },
     chunk: (bytes, arrival) => {
       const pointer = module._malloc(bytes.byteLength);
       module.HEAPU8.set(bytes, pointer);
-      module._alumbra_web_http_chunk(core, identifier, pointer, bytes.byteLength, arrival);
+      module._lux_web_http_chunk(core, identifier, pointer, bytes.byteLength, arrival);
     },
-    complete: metrics => module._alumbra_web_http_complete(
+    complete: metrics => module._lux_web_http_complete(
       core, identifier, metrics.status, metrics.requestStart, metrics.responseStart,
       metrics.completion, metrics.bodyBytes,
       ["unknown", "http1_0", "http1_1", "http2", "http3"].indexOf(metrics.protocol),
       metrics.coarseTiming ? 1 : 0),
-    error: (code, detail) => module._alumbra_web_http_error(
+    error: (code, detail) => module._lux_web_http_error(
       core, identifier,
       code === "DEADLINE_EXCEEDED" ? 1 : code === "FAILED_PRECONDITION" ? 2 : 0,
       allocateString(module, detail)),
     ended: () => {
       state.handles.delete(key);
-      module._alumbra_web_http_ended(core, identifier);
+      module._lux_web_http_ended(core, identifier);
     }
   };
   state.handles.set(key, transport.start(request, callbacks));
@@ -318,7 +318,7 @@ function destroy(module, core) {
   moduleState(module).transports.delete(core);
 }
 
-globalThis.AlumbraFetchTransport = Object.freeze({
+globalThis.LuxFetchTransport = Object.freeze({
   create,
   createFetchTransport,
   control,

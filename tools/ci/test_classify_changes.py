@@ -147,7 +147,7 @@ class ClassifyChangesTest(unittest.TestCase):
             "docs/api/cpp/index.md", "docs/api/cpp/umbra/base/base.md",
             "penumbra/interface/include/penumbra/interface/rational.h",
             "umbra/base/include/umbra/base/url_redactor.h",
-            "antumbra/design_tokens/include/alumbra/design_tokens/design_tokens.h",
+            "antumbra/design_tokens/include/lux/design_tokens/design_tokens.h",
             "tools/cpp-reference/Doxyfile", "tools/cpp-reference/doxygen.py",
             "test/consumer/examples/media_time.cc", "errors/catalogue.toml",
             "tools/errors/generate.py", ".github/workflows/ci.yml",
@@ -207,7 +207,7 @@ class ClassifyChangesTest(unittest.TestCase):
         site = [
             "docs/guide.md", "docs/cpp-features.md", "docs/api/cpp/base.md",
             "tools/site/astro.config.mjs", "tools/site/pnpm-lock.yaml",
-            "tools/vale/styles/config/vocabularies/Alumbra/accept.txt",
+            "tools/vale/styles/config/vocabularies/Lux/accept.txt",
             ".typos.toml", ".vale.ini", "settings/schema/player.toml",
             ".github/workflows/pages.yml", ".github/workflows/ci.yml",
             "tools/ci/classify_changes.py", "README.md", "CONTRIBUTING.md",

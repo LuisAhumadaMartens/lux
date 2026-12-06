@@ -1,15 +1,15 @@
 add_library(umbra_player_test_support STATIC player_fixture.cc)
-add_library(alumbra_test::player_fixture ALIAS umbra_player_test_support)
+add_library(lux_test::player_fixture ALIAS umbra_player_test_support)
 target_include_directories(umbra_player_test_support PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(umbra_player_test_support PUBLIC
-  umbra::player umbra::pipeline alumbra_test::fake_sample_source
-  alumbra_test::fake_port umbra::base_test_support umbra::observability
+  umbra::player umbra::pipeline lux_test::fake_sample_source
+  lux_test::fake_port umbra::base_test_support umbra::observability
   umbra::settings GTest::gtest)
-if(ALUMBRA_PORT STREQUAL "desktop")
+if(LUX_PORT STREQUAL "desktop")
   target_link_libraries(umbra_player_test_support PUBLIC penumbra::desktop_port)
 endif()
-alumbra_target_options(umbra_player_test_support)
+lux_target_options(umbra_player_test_support)
 target_compile_options(umbra_player_test_support PRIVATE -fno-exceptions)
 
 add_executable(umbra_player_unittests
@@ -31,19 +31,19 @@ add_executable(umbra_player_unittests
   webvtt_wpt_test.cc
   value_types_test.cc)
 target_link_libraries(umbra_player_unittests PRIVATE
-  alumbra_test::player_fixture GTest::gtest_main)
+  lux_test::player_fixture GTest::gtest_main)
 target_include_directories(umbra_player_unittests PRIVATE
   "${PROJECT_SOURCE_DIR}/test/umbra/source"
   "${PROJECT_SOURCE_DIR}/test/umbra/demux")
 target_compile_definitions(umbra_player_unittests PRIVATE
-  ALUMBRA_ROUTER_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/test/umbra/manifest/fixtures"
-  ALUMBRA_ADAPTIVE_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures")
-if(ALUMBRA_PORT STREQUAL "desktop")
+  LUX_ROUTER_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/test/umbra/manifest/fixtures"
+  LUX_ADAPTIVE_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures")
+if(LUX_PORT STREQUAL "desktop")
   target_compile_definitions(umbra_player_unittests PRIVATE
-    ALUMBRA_PLAYER_DESKTOP_E2E=1
-    ALUMBRA_PROGRESSIVE_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures")
+    LUX_PLAYER_DESKTOP_E2E=1
+    LUX_PROGRESSIVE_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures")
 endif()
-alumbra_target_options(umbra_player_unittests)
+lux_target_options(umbra_player_unittests)
 target_compile_options(umbra_player_unittests PRIVATE -fno-exceptions)
 gtest_discover_tests(umbra_player_unittests
   TEST_PREFIX "umbra_player_unittests."

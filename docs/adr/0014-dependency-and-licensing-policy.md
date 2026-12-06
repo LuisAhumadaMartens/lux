@@ -18,7 +18,7 @@ packaging. Their detailed implementation choices remain open.
 
 ## Decision drivers
 
-- Preserve desktop playback breadth without imposing copyleft on Alumbra's portable core.
+- Preserve desktop playback breadth without imposing copyleft on Lux's portable core.
 - Keep Apple and web artefacts free of LGPL; make remaining distributor obligations explicit.
 - Review reproducible dependency graphs and fail closed on unknown or changed licence conditions.
 
@@ -55,7 +55,7 @@ an individually permissive licence does not automatically make its combination w
 |--------|-------------|
 | Desktop | Separately replaceable shared libraries only, with a reviewed distribution/replacement procedure. FFmpeg is a desktop fallback and breadth layer. |
 | Android / Google TV | Same conditions; `.so` files remain separate in the AAR/APK. A review must demonstrate replacement and operation with an interface-compatible modified library, accounting for APK signing, repackaging and device restrictions. MediaCodec is the default; no Android LGPL dependency is planned. Each future one needs its own review entry. |
-| iOS / iPadOS / tvOS | No LGPL code in any Alumbra artefact, not merely App Store builds. |
+| iOS / iPadOS / tvOS | No LGPL code in any Lux artefact, not merely App Store builds. |
 | Web | No LGPL code in the WASM bundle or a shipped side module. Browser decoders remain the platform path. |
 
 LGPL distributions must retain notices and licence texts, provide complete corresponding library source
@@ -72,7 +72,7 @@ patents or other licences.
 
 MPL-2.0 permits static or dynamic linkage on any platform after review. For libsrt, keep covered files
 unmodified, preserve notices and provide a working pointer to the exact corresponding MPL source.
-Modifying covered files requires a new review and publication of those files under MPL; Alumbra's separate
+Modifying covered files requires a new review and publication of those files under MPL; Lux's separate
 files remain Apache-2.0.
 
 ### FFmpeg
@@ -99,7 +99,7 @@ disabled. The complete configure command and resulting component lists must be r
 from this baseline.
 
 `--disable-network` is final, independent of D-08's transport decisions. No built-in protocol may be
-re-enabled. Alumbra's sources (ADR-0011, D-08 and D-14) provide bytes and seeks through a custom
+re-enabled. Lux's sources (ADR-0011, D-08 and D-14) provide bytes and seeks through a custom
 `AVIOContext`; FFmpeg must not open files, URLs or sockets itself.
 
 **Staging:** #38 may use the stock vcpkg port for local development, with default features disabled and
@@ -137,7 +137,7 @@ baseline update.
 | libsrt / librtmp / LIVE555 | D-14 selects libraries versus in-house protocols. libsrt is MPL-2.0 under the conditions above. librtmp is LGPL-2.1-or-later and eligible only under the desktop/Android conditions; its port also lacks licence metadata and needs review. **Current LIVE555 is LGPL-3.0-or-later**, not LGPL 2.1, and is excluded unless a new ADR changes that policy. |
 | OpenH264 | Not adopted: platform decoders plus desktop FFmpeg cover H.264. Future adoption requires review of Cisco's binary terms, including separate end-user download, user controls and notices; compiling or prebundling the BSD source does not inherit Cisco's patent coverage. |
 
-Required disclaimer: **"Alumbra's Apache-2.0 licence does not grant rights to third-party codec patents.
+Required disclaimer: **"Lux's Apache-2.0 licence does not grant rights to third-party codec patents.
 Distributors are responsible for determining and obtaining any patent licences required for their use
 and distribution."** This does not negate Apache-2.0's contributor patent grant.
 
@@ -160,8 +160,8 @@ Documentation must state the resulting feature loss. This option is not a patent
 Do not adopt ScanCode or the OSS Review Toolkit now. Revisit graph/scanner coverage when npm, Gradle and
 SwiftPM dependencies arrive. A deterministic metadata check enforces recorded decisions; it does not
 discover all licence obligations or replace legal review. A REUSE compliance check using repository-level
-metadata (for example `REUSE.toml` or sidecar `.license` files) for Alumbra-owned files is a follow-up, not
-implemented by this ADR. It must not require comments or headers in Alumbra-owned source; legally required
+metadata (for example `REUSE.toml` or sidecar `.license` files) for Lux-owned files is a follow-up, not
+implemented by this ADR. It must not require comments or headers in Lux-owned source; legally required
 upstream notices remain intact.
 
 ## Consequences
@@ -184,14 +184,14 @@ upstream notices remain intact.
 - **D-15:** desktop FriBidi/Unicode-data review and a non-LGPL Apple/web text path; resolve ASS support.
 - **D-34:** release-specific SPDX 2.3 SBOMs, source/notices packaging and distribution compliance gates.
 - **REUSE metadata check:** create a follow-up task for repository-level metadata (for example
-  `REUSE.toml` or sidecar `.license` files), without comments or headers in Alumbra-owned source.
+  `REUSE.toml` or sidecar `.license` files), without comments or headers in Lux-owned source.
   Preserve legally required upstream notices.
 
 ## References
 
 Primary sources checked on 2026-10-31; snapshots below establish facts, not the future #38 baseline.
 
-- [D-32 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/32),
+- [D-32 discussion](https://github.com/LuisAhumadaMartens/lux/issues/32),
   [ADR-0010](0010-license-and-visibility.md), [ADR-0011](0011-sources-open-network-stream.md).
 - [FFmpeg legal checklist](https://ffmpeg.org/legal.html),
   [LGPL 2.1 sections 4 and 6](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html).

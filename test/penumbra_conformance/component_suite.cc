@@ -104,7 +104,7 @@ AudioInfo StereoFloat() {
 }
 
 TEST_P(ComponentConformance, VideoSinkFollowsItsLifecycle) {
-  ALUMBRA_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kComponents);
   Run([this] {
     auto sink = Harness().UnderTest().CreateVideoSink(OutputMode::kTexture);
     ASSERT_TRUE(sink.ok()) << sink.status();
@@ -123,8 +123,8 @@ TEST_P(ComponentConformance, VideoSinkFollowsItsLifecycle) {
 }
 
 TEST_P(ComponentConformance, VideoSinkPullsFramesOnlyWhenDue) {
-  ALUMBRA_PORT_REQUIRE(Capability::kComponents);
-  ALUMBRA_PORT_REQUIRE(Capability::kVsyncDrive);
+  LUX_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kVsyncDrive);
   auto source = std::make_shared<DueFrameSource>();
   Run([&] {
     auto sink = Harness().UnderTest().CreateVideoSink(OutputMode::kTexture);
@@ -146,7 +146,7 @@ TEST_P(ComponentConformance, VideoSinkPullsFramesOnlyWhenDue) {
 }
 
 TEST_P(ComponentConformance, AudioSinkFollowsItsLifecycle) {
-  ALUMBRA_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kComponents);
   Run([this] {
     auto sink = Harness().UnderTest().CreateAudioSink();
     ASSERT_TRUE(sink.ok()) << sink.status();
@@ -176,7 +176,7 @@ TEST_P(ComponentConformance, AudioSinkFollowsItsLifecycle) {
 }
 
 TEST_P(ComponentConformance, AudioLatencyIsUnknownOrNonNegative) {
-  ALUMBRA_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kComponents);
   Run([this] {
     auto sink = Harness().UnderTest().CreateAudioSink();
     ASSERT_TRUE(sink.ok()) << sink.status();
@@ -191,8 +191,8 @@ TEST_P(ComponentConformance, AudioLatencyIsUnknownOrNonNegative) {
 }
 
 TEST_P(ComponentConformance, AudioShortfallIsFilledWithSilenceUntilStop) {
-  ALUMBRA_PORT_REQUIRE(Capability::kComponents);
-  ALUMBRA_PORT_REQUIRE(Capability::kAudioRenderDrive);
+  LUX_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kAudioRenderDrive);
   auto source = std::make_shared<ShortAudioSource>();
   Run([&] {
     auto sink = Harness().UnderTest().CreateAudioSink();
@@ -218,7 +218,7 @@ TEST_P(ComponentConformance, AudioShortfallIsFilledWithSilenceUntilStop) {
 }
 
 TEST_P(ComponentConformance, DecodersRejectInvalidConfiguration) {
-  ALUMBRA_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kComponents);
   Run([this] {
     auto receiver = std::make_shared<RecordingDecoderReceiver>();
     const auto video =
@@ -255,8 +255,8 @@ TEST_P(ComponentConformance, DecodersRejectInvalidConfiguration) {
 }
 
 TEST_P(ComponentConformance, DecoderFollowsGrantsAndKeepsOutputAlive) {
-  ALUMBRA_PORT_REQUIRE(Capability::kComponents);
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   auto receiver = std::make_shared<RecordingDecoderReceiver>();
   std::unique_ptr<Decoder> decoder;
   const auto sample = MakeSample(kVideoTrack, 0);
@@ -296,7 +296,7 @@ TEST_P(ComponentConformance, DecoderFollowsGrantsAndKeepsOutputAlive) {
 }
 
 TEST_P(ComponentConformance, DecoderFlushRequiresAnIncreasingTicket) {
-  ALUMBRA_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kComponents);
   auto receiver = std::make_shared<RecordingDecoderReceiver>();
   Run([&] {
     auto result =

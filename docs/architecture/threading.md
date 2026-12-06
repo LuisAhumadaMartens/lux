@@ -2,7 +2,7 @@
 
 [ADR-0015](../adr/0015-threading-and-task-runners.md) orders engine work on sequenced task runners. This page
 documents the `umbra::base` layer that implements it (#48): what each type does, the lifetime and threading rules
-callers must follow, and the test support. Code comments are not used in Alumbra, so these rules live here.
+callers must follow, and the test support. Code comments are not used in Lux, so these rules live here.
 
 ## Types
 
@@ -89,7 +89,7 @@ header dependencies and matches multiline calls, including POSIX sleep APIs.
 
 ## Locks
 
-Clang's `-Wthread-safety` is enabled for every Alumbra target, with Abseil's annotation macros
+Clang's `-Wthread-safety` is enabled for every Lux target, with Abseil's annotation macros
 (`ABSL_GUARDED_BY`, `ABSL_EXCLUSIVE_LOCKS_REQUIRED`). The annotated lock is `umbra::base::Lock`, a thin wrapper
 over `std::mutex`, rather than `absl::Mutex`: vcpkg builds Abseil without ThreadSanitizer instrumentation, so TSan
 cannot see `absl::Mutex` synchronisation and reports false races on data it protects, while `std::mutex` goes

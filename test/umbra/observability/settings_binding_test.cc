@@ -55,7 +55,7 @@ TEST_F(SettingsBindingTest, SchemaDefaultsApplyImmediately) {
 }
 
 TEST_F(SettingsBindingTest, LogLevelFollowsTheSetting) {
-  ALUMBRA_LOG(kNet, kWarning) << "before";
+  LUX_LOG(kNet, kWarning) << "before";
   EXPECT_EQ(sink_->Records().size(), 1U);
   ASSERT_TRUE(store_
                   .Set(settings::Layer::kUser, settings::kObservabilityLogLevel,
@@ -63,8 +63,8 @@ TEST_F(SettingsBindingTest, LogLevelFollowsTheSetting) {
                   .ok());
   Apply();
   EXPECT_EQ(GetLogLevel(), Level::kError);
-  ALUMBRA_LOG(kNet, kWarning) << "filtered";
-  ALUMBRA_LOG(kNet, kError) << "kept";
+  LUX_LOG(kNet, kWarning) << "filtered";
+  LUX_LOG(kNet, kError) << "kept";
   EXPECT_EQ(sink_->Records().size(), 2U);
   store_.Reset(settings::Layer::kUser);
   Apply();
@@ -80,9 +80,9 @@ TEST_F(SettingsBindingTest, LogCategoriesFollowTheSetting) {
   Apply();
   EXPECT_EQ(GetLogCategoryMask(),
             CategoryBit(Category::kNet) | CategoryBit(Category::kDrm));
-  ALUMBRA_LOG(kNet, kError) << "net";
-  ALUMBRA_LOG(kAbr, kError) << "abr";
-  ALUMBRA_LOG(kDrm, kError) << "drm";
+  LUX_LOG(kNet, kError) << "net";
+  LUX_LOG(kAbr, kError) << "abr";
+  LUX_LOG(kDrm, kError) << "drm";
   const auto records = sink_->Records();
   ASSERT_EQ(records.size(), 2U);
   EXPECT_EQ(records[0].message, "net");
@@ -94,7 +94,7 @@ TEST_F(SettingsBindingTest, LogCategoriesFollowTheSetting) {
 
 TEST_F(SettingsBindingTest, TraceCategoriesEnableAndDisableTracing) {
   {
-    ALUMBRA_TRACE(kDecode, "scope_before");
+    LUX_TRACE(kDecode, "scope_before");
   }
   EXPECT_TRUE(DumpTrace().empty());
   ASSERT_TRUE(store_
@@ -105,8 +105,8 @@ TEST_F(SettingsBindingTest, TraceCategoriesEnableAndDisableTracing) {
   Apply();
   EXPECT_EQ(GetTraceCategoryMask(), CategoryBit(Category::kDecode));
   {
-    ALUMBRA_TRACE(kDecode, "scope_after");
-    ALUMBRA_TRACE(kNet, "scope_other");
+    LUX_TRACE(kDecode, "scope_after");
+    LUX_TRACE(kNet, "scope_other");
   }
   EXPECT_EQ(DumpTrace().size(), 2U);
   store_.Reset(settings::Layer::kUser);

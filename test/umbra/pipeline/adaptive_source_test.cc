@@ -199,7 +199,7 @@ AdaptiveSourceConfig MakeConfig(base::TestTaskEnvironment& environment) {
 }
 
 std::vector<uint8_t> ReadFixture(const std::string& name) {
-  std::ifstream input(std::string(ALUMBRA_ADAPTIVE_FIXTURE_DIR) + "/" + name,
+  std::ifstream input(std::string(LUX_ADAPTIVE_FIXTURE_DIR) + "/" + name,
                       std::ios::binary);
   return {std::istreambuf_iterator<char>(input),
           std::istreambuf_iterator<char>()};

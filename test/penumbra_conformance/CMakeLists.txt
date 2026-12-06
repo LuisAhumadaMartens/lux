@@ -4,7 +4,7 @@ target_include_directories(penumbra_conformance_support PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(penumbra_conformance_support PUBLIC
   penumbra::interface umbra::base)
-alumbra_target_options(penumbra_conformance_support)
+lux_target_options(penumbra_conformance_support)
 
 add_library(penumbra_conformance_kit OBJECT
   conformance_fixture.cc
@@ -21,10 +21,10 @@ add_library(penumbra_conformance_kit OBJECT
 add_library(penumbra::conformance_kit ALIAS penumbra_conformance_kit)
 target_link_libraries(penumbra_conformance_kit PUBLIC
   penumbra::conformance_support penumbra::interface umbra::base_test_support GTest::gtest)
-alumbra_target_options(penumbra_conformance_kit)
+lux_target_options(penumbra_conformance_kit)
 
 add_library(penumbra_conformance_main OBJECT conformance_main.cc)
 add_library(penumbra::conformance_main ALIAS penumbra_conformance_main)
 target_link_libraries(penumbra_conformance_main PUBLIC
   penumbra::conformance_kit GTest::gtest)
-alumbra_target_options(penumbra_conformance_main)
+lux_target_options(penumbra_conformance_main)

@@ -270,7 +270,7 @@ TEST(SegmentFetcherTest, InvalidPaddingCarriesMediaCorruptDetail) {
   ASSERT_TRUE(detail->has_value());
   EXPECT_EQ(detail->value().code, base::ErrorCode::kMediaCorrupt);
   EXPECT_EQ(fixture.sink->errors.front().message(),
-            "ALUMBRA-3001: Media data is corrupt");
+            "LUX-3001: Media data is corrupt");
 }
 
 TEST(SegmentFetcherTest, KeyRotationFetchesUpdatedTagForTheSameUri) {

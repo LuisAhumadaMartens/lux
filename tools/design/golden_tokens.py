@@ -20,10 +20,10 @@ SCENARIOS = {
 GAMUT_SPACES = {"srgb": (), "p3": ("display-p3",), "rec2020": ("display-p3", "rec2020")}
 SELECTOR = re.compile(
     r':(?P<scope>root|host)'
-    r'(?:\[data-alumbra-(?P<rooted>[a-z-]+)="(?P<rooted_value>[a-z0-9-]+)"\]'
-    r'|:not\(\[data-alumbra-(?P<rooted_absent>[a-z-]+)\]\)'
-    r'|\(\[data-alumbra-(?P<hosted>[a-z-]+)="(?P<hosted_value>[a-z0-9-]+)"\]\)'
-    r'|\(:not\(\[data-alumbra-(?P<hosted_absent>[a-z-]+)\]\)\))?\Z')
+    r'(?:\[data-lux-(?P<rooted>[a-z-]+)="(?P<rooted_value>[a-z0-9-]+)"\]'
+    r'|:not\(\[data-lux-(?P<rooted_absent>[a-z-]+)\]\)'
+    r'|\(\[data-lux-(?P<hosted>[a-z-]+)="(?P<hosted_value>[a-z0-9-]+)"\]\)'
+    r'|\(:not\(\[data-lux-(?P<hosted_absent>[a-z-]+)\]\)\))?\Z')
 NUMBER = r"-?(?:\d+\.?\d*|\.\d+)"
 
 

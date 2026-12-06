@@ -8,7 +8,7 @@
 
 ## `text.ass.enabled`
 
-Enable rendering of the supported ASS and SSA subset in Alumbra's own renderer.
+Enable rendering of the supported ASS and SSA subset in Lux's own renderer.
 
 | Field | Value |
 |-------|-------|
@@ -328,7 +328,7 @@ Select the source of caption preferences. The default uses available platform ac
 
 | Value | Meaning |
 |-------|---------|
-| `settings` | Use caption values supplied through Alumbra settings. |
+| `settings` | Use caption values supplied through Lux settings. |
 | `platform` | Use platform accessibility preferences where available. |
 
 <a id="text.text_colour"></a>

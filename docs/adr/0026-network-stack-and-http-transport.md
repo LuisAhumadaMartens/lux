@@ -52,7 +52,7 @@ Some parts are already settled and are not reopened here:
   traces.
 - One interface that runs unchanged on native threads and on the single-threaded web build.
 - A contract every port can satisfy honestly, without inventing values its stack does not expose.
-- Predictable and private behaviour: Alumbra is a player, not a platform, and persists nothing.
+- Predictable and private behaviour: Lux is a player, not a platform, and persists nothing.
 - Dependencies within ADR-0014's licence policy.
 
 ## Considered options
@@ -106,7 +106,7 @@ One desktop transport is the quickest reference to build and the easiest to reas
 
 - Android uses HttpEngine on API 34 and later, and on API 31 and later with SDK extension 7. Without it, the port
   uses Cronet from Google Play Services, and without Play Services, as on AOSP TVs, HttpURLConnection. Nothing is
-  embedded, so Alumbra adds no network stack to the APK; embedded Cronet would add about 8 MB. M6 confirms this
+  embedded, so Lux adds no network stack to the APK; embedded Cronet would add about 8 MB. M6 confirms this
   default (#189).
 - The Kotlin and Swift SDKs (D-18, #18) let an app supply its own client, such as an OkHttp instance with its
   interceptors or a configured URLSession, as Media3's `DataSource.Factory` does. An adapter wraps it in the same
@@ -122,11 +122,11 @@ One desktop transport is the quickest reference to build and the easiest to reas
   bundle, which #75 locates at run time rather than relying on a default path compiled into the build.
 - On macOS, OpenSSL does not read the Keychain, and libcurl ignores the proxies and proxy auto-configuration set
   in System Settings; it honours only proxy environment variables. Since curl 8.17.0, libcurl can hand
-  certificate verification to Apple's SecTrust service, and vcpkg's curl port at Alumbra's baseline (curl 8.23.0)
+  certificate verification to Apple's SecTrust service, and vcpkg's curl port at Lux's baseline (curl 8.23.0)
   enables this for OpenSSL on Apple targets. Setting a CA file bypasses SecTrust, so #75 confirms the trust path
   of the pinned build and sets no CA file on macOS. System proxy settings stay unused until a task passes them to
   libcurl.
-- Alumbra tracks OpenSSL security releases and keeps the pinned series supported. vcpkg's port at the baseline
+- Lux tracks OpenSSL security releases and keeps the pinned series supported. vcpkg's port at the baseline
   carries OpenSSL 3.6.5. The 3.6 series reaches its end of support on 2026-11-01, and 3.5 is the long-term
   support series until 2030-04-08. #75 pins a supported series through a baseline update or a recorded
   `overrides` entry (ADR-0014) before the desktop transport ships.
@@ -208,7 +208,7 @@ start to completion, so time to first byte is excluded.
 - On the web, requests use `credentials: "same-origin"`, which is `fetch`'s default. An integrator can opt in to
   `include` per request type, for example for licence requests; the server must then answer with
   `Access-Control-Allow-Credentials` and an explicit origin.
-- Alumbra persists nothing. Native transports use no persistent cookie, credential or response storage, such as
+- Lux persists nothing. Native transports use no persistent cookie, credential or response storage, such as
   an ephemeral URLSession configuration.
 - A CDN that authenticates with cookies needs explicit setup: a request filter that adds the `Cookie` header on
   native platforms, or the `include` opt-in on the web.
@@ -246,7 +246,7 @@ start to completion, so time to first byte is excluded.
 
 **Positive**
 - On mobile and the web, each platform's proxies, VPNs, data-saving modes, trust settings and HTTP/3 come for
-  free, and mobile binaries carry no network stack of Alumbra's.
+  free, and mobile binaries carry no network stack of Lux's.
 - Low-latency ABR gets exact chunk timing wherever the stack provides it, and demuxers receive bodies without a
   copy.
 - Retries, filters and CMCD live in one place and are tested once, against a fake transport and recorded traces.
@@ -259,11 +259,11 @@ start to completion, so time to first byte is excluded.
 - Every port must implement pause and resume.
 - On macOS, the desktop transport ignores system proxy settings, and its trust path depends on how libcurl is
   built.
-- Alumbra tracks OpenSSL security releases for desktop builds.
+- Lux tracks OpenSSL security releases for desktop builds.
 - Stale-connection replays are invisible to statistics.
 - CDNs that authenticate with cookies need explicit setup, and two CMCD defaults must be documented.
 - Android TVs without Google services fall back to HttpURLConnection, the weakest stack.
-- App-supplied clients widen the test surface, and Alumbra cannot guarantee their behaviour.
+- App-supplied clients widen the test surface, and Lux cannot guarantee their behaviour.
 - Umbra owns a small request scheduler.
 
 **Follow-ups**
@@ -295,7 +295,7 @@ start to completion, so time to first byte is excluded.
 
 - Good, because behaviour, HTTP features and bugs are identical across native platforms.
 - Bad, because it bypasses App Transport Security, system proxy handling and Low Data Mode on Apple platforms.
-- Bad, because it grows mobile binaries and makes Alumbra own TLS roots and their updates.
+- Bad, because it grows mobile binaries and makes Lux own TLS roots and their updates.
 
 ### Stack B. Platform stacks
 
@@ -306,7 +306,7 @@ start to completion, so time to first byte is excluded.
 ### Stack C. Platform stacks plus app-supplied clients
 
 - Good, because it keeps B's platform integration and lets apps reuse the clients they already configure.
-- Bad, because what Alumbra can observe and guarantee then depends on the app's client, and the test surface is
+- Bad, because what Lux can observe and guarantee then depends on the app's client, and the test surface is
   unbounded.
 
 ### Interface A. Asynchronous streaming
@@ -331,7 +331,7 @@ start to completion, so time to first byte is excluded.
 
 - Good, because one reference transport, in C and C++ throughout, gives exact chunk timing.
 - Bad, because on macOS it ignores system proxies, and Keychain trust depends on the SecTrust build option.
-- Bad, because Alumbra tracks OpenSSL security updates.
+- Bad, because Lux tracks OpenSSL security updates.
 
 ### Desktop B. URLSession on macOS
 
@@ -352,7 +352,7 @@ start to completion, so time to first byte is excluded.
   failures. Idempotent retries in transports would stack a second retry layer under ADR-0018's and multiply
   delays.
 - **Cookies.** Stateless requests are predictable and private. An in-memory jar would behave differently from
-  the web, and the platforms' default stores bring persistence and cross-app leakage outside Alumbra's control.
+  the web, and the platforms' default stores bring persistence and cross-app leakage outside Lux's control.
 - **CMCD.** Query mode everywhere can fragment CDN caches unless the CDN strips the arguments. Header mode
   everywhere costs every cross-origin web request a preflight.
 - **Prioritisation.** First in, first out needs no M1 work, but from M2 seeks would queue behind prefetch.
@@ -362,7 +362,7 @@ start to completion, so time to first byte is excluded.
 
 ## References
 
-- [D-08 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/8)
+- [D-08 discussion](https://github.com/LuisAhumadaMartens/lux/issues/8)
 - [ADR-0014](0014-dependency-and-licensing-policy.md), [ADR-0015](0015-threading-and-task-runners.md),
   [ADR-0016](0016-penumbra-port-contract.md), [ADR-0017](0017-settings-schema-and-configuration.md),
   [ADR-0018](0018-error-model-and-recovery.md), [ADR-0020](0020-observability-logging-tracing-qoe-metrics.md)

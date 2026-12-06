@@ -42,7 +42,7 @@ Pause ad playback while the host handles a click-through.
 
 ## `ads.consent.child_directed.enabled`
 
-Signals the integrator's child-directed treatment choice. The default is `false`; Alumbra passes the flag through without interpreting or storing it.
+Signals the integrator's child-directed treatment choice. The default is `false`; Lux passes the flag through without interpreting or storing it.
 
 | Field | Value |
 |-------|-------|
@@ -58,7 +58,7 @@ Signals the integrator's child-directed treatment choice. The default is `false`
 
 ## `ads.consent.gpp_string`
 
-The integrator-supplied IAB GPP consent string. Alumbra passes it unchanged where the provider does not read it itself and never interprets, stores or logs it.
+The integrator-supplied IAB GPP consent string. Lux passes it unchanged where the provider does not read it itself and never interprets, stores or logs it.
 
 | Field | Value |
 |-------|-------|
@@ -74,7 +74,7 @@ The integrator-supplied IAB GPP consent string. Alumbra passes it unchanged wher
 
 ## `ads.consent.limited_ads.enabled`
 
-Signals the integrator's limited-ads choice. The default is `false`; Alumbra passes the flag through without interpreting or storing it.
+Signals the integrator's limited-ads choice. The default is `false`; Lux passes the flag through without interpreting or storing it.
 
 | Field | Value |
 |-------|-------|
@@ -90,7 +90,7 @@ Signals the integrator's limited-ads choice. The default is `false`; Alumbra pas
 
 ## `ads.consent.tcf_string`
 
-The integrator-supplied IAB TCF consent string. Alumbra passes it unchanged where the provider does not read it itself and never interprets, stores or logs it.
+The integrator-supplied IAB TCF consent string. Lux passes it unchanged where the provider does not read it itself and never interprets, stores or logs it.
 
 | Field | Value |
 |-------|-------|

@@ -476,7 +476,7 @@ class HttpByteStreamProvider final : public ByteStreamProvider {
       : transport_(std::move(transport)),
         connect_timeout_ms_(options.http_connect_timeout_ms),
         max_redirects_(options.http_max_redirects),
-        user_agent_(options.http_user_agent.empty() ? "Alumbra/0.0.0"
+        user_agent_(options.http_user_agent.empty() ? "Lux/0.0.0"
                                                     : options.http_user_agent),
         allow_https_downgrade_(options.http_allow_https_to_http_redirect) {}
 

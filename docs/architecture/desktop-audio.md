@@ -19,11 +19,11 @@ no SDL header reaches Umbra or the Penumbra interface, and none of it changes `p
 | Control | `Start`, `Stop`, `Pause`, `Resume`, `Flush`, `SetVolume`, `SetMuted`, `GetOutputLatency`, `GetPosition`, `ProcessDeviceEvents`. Never called from the audio thread. |
 | SDL audio thread | Runs SDL's get-callback (`SDL_OpenAudioDeviceStream` with a callback), which asks `AudioRenderer::Render` for as many frames as SDL needs and passes them to `SDL_PutAudioStreamData`. |
 
-The renderer is the only code on the callback path that Alumbra owns. It takes no lock, allocates nothing and posts no
+The renderer is the only code on the callback path that Lux owns. It takes no lock, allocates nothing and posts no
 task, as ADR-0015 requires: control changes reach it through lock-free atomics (`std::atomic<float>`, `bool`,
 `int64_t`, asserted `is_always_lock_free`), its scratch buffer is sized at `Start`, and the monotonic clock is read
 through a preallocated object. `AudioSource::Read` is the contract's `noexcept`, nonblocking call. `SDL_PutAudioStreamData`
-takes SDL's own stream lock and may refill SDL's internal chunk pool; that is SDL's code and is outside Alumbra's
+takes SDL's own stream lock and may refill SDL's internal chunk pool; that is SDL's code and is outside Lux's
 guarantee, which is why the renderer does not call SDL.
 
 The sink always opens the stream as interleaved `float32`, the format ADR-0030 prefers, at the stream's sample rate
@@ -112,7 +112,7 @@ sndio off and has no switch for them. A PipeWire or PulseAudio overlay is not ne
 their ALSA plugins, so SDL's ALSA driver reaches either server. ALSA is LGPL-2.1-or-later, so the
 Linux triplets build the `alsa` port as a shared library, as they do for FFmpeg, and SDL (a static library) opens
 `libasound.so.2` at run time through `SDL_LoadObject` (`SDL_ALSA_SHARED`, the port's default) instead of linking it.
-No ALSA code is therefore inside an Alumbra artefact, and the library stays replaceable under ADR-0014. The reviewed
+No ALSA code is therefore inside an Lux artefact, and the library stays replaceable under ADR-0014. The reviewed
 exception is in [`licence_policy.json`](../../tools/ci/licence_policy.json) and the inventory in
 [THIRD_PARTY.md](../../THIRD_PARTY.md). The `alsa` port builds with Autotools, so Linux builds also need the
 `autoconf`, `autoconf-archive`, `automake` and `libtool` packages. The sanitizer triplets build `alsa` without sanitizer flags, because a shared library does not link the sanitizer runtime. On macOS SDL uses CoreAudio, which is part of the system.
@@ -124,12 +124,12 @@ A native CoreAudio or PipeWire sink is only a measured contingency (#93) and is 
 | Target | Covers |
 |--------|--------|
 | `penumbra_desktop_audio_test`, `AudioRendererTest` | Format validation, fade-in, `S16` conversion, underruns that do not advance media time, pause that stops reading the source and resumes contiguously, ramped volume and mute, flush against a callback in flight (from another thread). |
-| `penumbra_desktop_audio_allocation_test` | **No allocation** while a second thread renders and the control thread changes every control: the test replaces the global `operator new` and counts allocations made by the render thread. The sanitizers define their own `operator new`, so this target is built only with `ALUMBRA_SANITIZER=none`. |
+| `penumbra_desktop_audio_allocation_test` | **No allocation** while a second thread renders and the control thread changes every control: the test replaces the global `operator new` and counts allocations made by the render thread. The sanitizers define their own `operator new`, so this target is built only with `LUX_SANITIZER=none`. |
 | `DeviceModelTest` | The position estimate against a fake device that pulls one period per callback and plays it one period later: within one device buffer period (480 frames) at every step of 200 callbacks, monotonic, held across an underrun, never past the delivered frames. No clock, no SDL. |
 | `DesktopAudioSinkTest` | Argument errors, latency reported and logged at open, a capture through SDL's `disk` driver with a counter signal (no gap or repeat), position against the frames the device consumed, pause and resume through the capture, flush (no pre-seek sample after the first post-seek sample), volume and mute, the `dummy` driver, removal of the active device (reopen, and the `kCapability` error when no replacement opens) and format changes. The removal and format events are injected with `SDL_PushEvent`. |
 
 The sink tests use SDL's drivers at a speed of five times real time and poll with a deadline, so a slow runner
-makes them slower, not flaky. The real-time check proves that Alumbra's callback code does not allocate; it cannot see
+makes them slower, not flaky. The real-time check proves that Lux's callback code does not allocate; it cannot see
 inside SDL, and it does not detect a lock that a future change adds, which the lock-free `static_assert`s and review
 cover.
 

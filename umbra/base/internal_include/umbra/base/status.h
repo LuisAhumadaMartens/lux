@@ -13,7 +13,7 @@
 namespace umbra::base {
 
 inline constexpr std::string_view kErrorDetailPayloadUrl =
-    "alumbra.dev/ErrorDetail/v1";
+    "lux.dev/ErrorDetail/v1";
 
 [[nodiscard]] absl::Status MakeError(
     ErrorCode code, const UrlRedactor& redactor,
@@ -29,27 +29,26 @@ inline constexpr std::string_view kErrorDetailPayloadUrl =
 
 }
 
-#define ALUMBRA_STATUS_CONCAT_INNER_(x, y) x##y
-#define ALUMBRA_STATUS_CONCAT_(x, y) ALUMBRA_STATUS_CONCAT_INNER_(x, y)
+#define LUX_STATUS_CONCAT_INNER_(x, y) x##y
+#define LUX_STATUS_CONCAT_(x, y) LUX_STATUS_CONCAT_INNER_(x, y)
 
-#define ALUMBRA_RETURN_IF_ERROR(expression)             \
-  do {                                                  \
-    absl::Status alumbra_return_status_ = (expression); \
-    if (!alumbra_return_status_.ok()) {                 \
-      return alumbra_return_status_;                    \
-    }                                                   \
+#define LUX_RETURN_IF_ERROR(expression)             \
+  do {                                              \
+    absl::Status lux_return_status_ = (expression); \
+    if (!lux_return_status_.ok()) {                 \
+      return lux_return_status_;                    \
+    }                                               \
   } while (false)
 
-#define ALUMBRA_ASSIGN_OR_RETURN_IMPL_(temporary, lhs, expression) \
-  auto temporary = (expression);                                   \
-  if (!temporary.ok()) {                                           \
-    return std::move(temporary).status();                          \
-  }                                                                \
+#define LUX_ASSIGN_OR_RETURN_IMPL_(temporary, lhs, expression) \
+  auto temporary = (expression);                               \
+  if (!temporary.ok()) {                                       \
+    return std::move(temporary).status();                      \
+  }                                                            \
   lhs = *std::move(temporary)
 
-#define ALUMBRA_ASSIGN_OR_RETURN(lhs, expression)                   \
-  ALUMBRA_ASSIGN_OR_RETURN_IMPL_(                                   \
-      ALUMBRA_STATUS_CONCAT_(alumbra_status_or_, __COUNTER__), lhs, \
-      expression)
+#define LUX_ASSIGN_OR_RETURN(lhs, expression)                                 \
+  LUX_ASSIGN_OR_RETURN_IMPL_(LUX_STATUS_CONCAT_(lux_status_or_, __COUNTER__), \
+                             lhs, expression)
 
 #endif

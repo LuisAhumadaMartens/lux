@@ -27,12 +27,12 @@ target_link_libraries(umbra_base
     "$<BUILD_INTERFACE:absl::statusor>"
   PRIVATE absl::time absl::status absl::statusor absl::cord absl::strings
     Threads::Threads)
-alumbra_target_options(umbra_base)
+lux_target_options(umbra_base)
 target_compile_options(umbra_base PRIVATE -fno-exceptions)
-install(TARGETS umbra_base EXPORT AlumbraTargets
+install(TARGETS umbra_base EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 
-if(ALUMBRA_BUILD_TESTS)
+if(LUX_BUILD_TESTS)
   add_subdirectory(test_support)
 endif()

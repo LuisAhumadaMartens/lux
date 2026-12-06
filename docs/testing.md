@@ -1,6 +1,6 @@
 # Testing guide
 
-This is the daily guide to testing Alumbra: which kind of test to write, where it lives, how CTest labels it and how
+This is the daily guide to testing Lux: which kind of test to write, where it lives, how CTest labels it and how
 flaky tests are handled. [ADR-0021](adr/0021-testing-strategy.md) is the source of truth for the strategy; this page
 turns it into practice. The inventory of what exists is in [test/README.md](../test/README.md).
 
@@ -9,12 +9,12 @@ turns it into practice. The inventory of what exists is in [test/README.md](../t
 | Kind | Write it when | Where it lives | Reference example |
 |------|---------------|----------------|-------------------|
 | Unit | You test one class or function with fakes for time, network and ports | `test/<module path>/<name>_test.cc`, mirroring the source path | [`test/umbra/base/status_test.cc`](../test/umbra/base/status_test.cc) |
-| Integration | Several real components run together, or a build, install or tooling check runs a whole flow | Beside the components it joins, or `test/build/` for build-system checks | [`test/penumbra_reference_player/`](../test/penumbra_reference_player), `alumbra_installed_consumer` |
+| Integration | Several real components run together, or a build, install or tooling check runs a whole flow | Beside the components it joins, or `test/build/` for build-system checks | [`test/penumbra_reference_player/`](../test/penumbra_reference_player), `lux_installed_consumer` |
 | Conformance | A behaviour must hold for every port, or for every stream in the manifest | `test/penumbra_conformance/`, `test/conformance/` | [`test/penumbra_interface/fake_port_conformance_test.cc`](../test/penumbra_interface/fake_port_conformance_test.cc), `conformance.asset.*` |
 | Golden | Output frames or text are compared with a reference | `test/penumbra_desktop/` for video; references live in the test or in `test/golden/` | [`test/penumbra_desktop/video_golden_test.cc`](../test/penumbra_desktop/video_golden_test.cc) |
 | Fuzz | A parser reads untrusted input | `test/fuzz/<target>/` | [`test/fuzz/byte_reader_fuzzer/`](../test/fuzz) |
 | Benchmark | You assert a measured cost, such as the disabled-tracing overhead | Beside the unit tests, as `*_benchmark.cc` | [`test/umbra/base/task_runner_benchmark.cc`](../test/umbra/base/task_runner_benchmark.cc) |
-| Sanitizer canary | A sanitizer must be shown to fail on a known defect | `test/sanitizers/` | `sanitizer_canary_*`, built with `ALUMBRA_SANITIZER_CANARIES=ON` |
+| Sanitizer canary | A sanitizer must be shown to fail on a known defect | `test/sanitizers/` | `sanitizer_canary_*`, built with `LUX_SANITIZER_CANARIES=ON` |
 
 Start with a unit test. Add the other kinds when the change touches what they cover: conformance and golden tests
 for media behaviour, a fuzz target for every parser of untrusted input.
@@ -28,8 +28,8 @@ clock, no files outside the build tree.
 ```cmake
 add_executable(umbra_example_unittests widget_test.cc)
 target_link_libraries(umbra_example_unittests PRIVATE umbra::example GTest::gtest_main)
-alumbra_target_options(umbra_example_unittests)
-alumbra_add_test(TARGET umbra_example_unittests LABELS unit)
+lux_target_options(umbra_example_unittests)
+lux_add_test(TARGET umbra_example_unittests LABELS unit)
 ```
 
 ## Integration tests
@@ -72,7 +72,7 @@ and keep large reference media out of the repository; reference it by URL or gen
 
 ## Fuzzing
 
-Every parser of untrusted input has a libFuzzer target registered with `alumbra_add_fuzz_target`. The helper builds
+Every parser of untrusted input has a libFuzzer target registered with `lux_add_fuzz_target`. The helper builds
 the target as a corpus-replay test on every preset and as a libFuzzer executable under the `fuzz` preset. Seed corpora,
 dictionaries and minimised regression inputs live with the target. See the [fuzz target guide](../test/fuzz/README.md).
 
@@ -81,7 +81,7 @@ dictionaries and minimised regression inputs live with the target. See the [fuzz
 CI runs ASan with UBSan and, separately, TSan over the full suite. Build
 locally with `cmake --workflow --preset asan` or `--preset tsan`. Every suppression needs a linked issue. The
 `sanitizer_canary` tests prove that each sanitizer still reports a known defect; they exist only when
-`ALUMBRA_SANITIZER_CANARIES=ON`.
+`LUX_SANITIZER_CANARIES=ON`.
 
 ## Benchmarks
 
@@ -139,7 +139,7 @@ tests and that every quarantined test names an issue (`tools/testing/check_test_
 
 ### How tests get their labels
 
-Existing registrations need no label arguments. `cmake/AlumbraTesting.cmake` applies defaults centrally:
+Existing registrations need no label arguments. `cmake/LuxTesting.cmake` applies defaults centrally:
 
 - A `gtest_discover_tests` call gets `unit`, unless the target is listed in the target table in that file (for example
   `penumbra_fake_port_conformance_test` is `conformance`). An explicit `LABELS` property, such as `golden`, is kept and
@@ -148,11 +148,11 @@ Existing registrations need no label arguments. `cmake/AlumbraTesting.cmake` app
   `golden`, `fuzz_replay` is `fuzz`), then by the name rules in that file (`*_generator`, `*.unit` and `*_unittests`
   are `unit`; the port-conformance checks are `conformance`), and otherwise `integration`.
 
-**New tests use `alumbra_add_test` instead and name their kind.** It is the one place that checks labels:
+**New tests use `lux_add_test` instead and name their kind.** It is the one place that checks labels:
 
 ```cmake
-alumbra_add_test(TARGET umbra_example_unittests LABELS unit)
-alumbra_add_test(NAME example_tool_check
+lux_add_test(TARGET umbra_example_unittests LABELS unit)
+lux_add_test(NAME example_tool_check
   COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/example/check.py"
   LABELS integration slow)
 ```
@@ -160,7 +160,7 @@ alumbra_add_test(NAME example_tool_check
 `TARGET` discovers every GoogleTest case of an executable with `TEST_PREFIX` defaulting to `<target>.`; `NAME` with
 `COMMAND` registers one test. `PROPERTIES` passes extra test properties and `WORKING_DIRECTORY` is accepted for
 `TARGET`. Configuration fails when `LABELS` holds no kind, two kinds, or a label that is not registered in
-`cmake/AlumbraTesting.cmake`. Register a new label there and in the tables above in the same change.
+`cmake/LuxTesting.cmake`. Register a new label there and in the tables above in the same change.
 
 ## Flaky tests
 
@@ -173,7 +173,7 @@ If a test cannot be fixed at once, quarantine it:
 2. Register the test with `QUARANTINE <issue-number>`; this adds the `quarantine` label:
 
    ```cmake
-   alumbra_add_test(TARGET umbra_flaky_unittests LABELS unit QUARANTINE 123)
+   lux_add_test(TARGET umbra_flaky_unittests LABELS unit QUARANTINE 123)
    ```
 
    Quarantine covers a whole registration, so move the flaky cases into their own executable first.

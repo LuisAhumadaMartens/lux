@@ -1,14 +1,14 @@
 # Glossary
 
-Terms are grouped by topic. When a term is ambiguous in the industry, the entry states which meaning Alumbra
+Terms are grouped by topic. When a term is ambiguous in the industry, the entry states which meaning Lux
 uses.
 
-## Alumbra layers
+## Lux layers
 
 | Term | Meaning |
 |------|---------|
 | **Umbra** | The innermost layer: the platform-agnostic C++ engine (built as C++23, with C++20 public headers). It must not include any OS or platform header. |
-| **Penumbra** | The porting layer between Umbra and a platform: decoders, renderers, audio sinks, networking, DRM, ad SDK bridges. Alumbra's equivalent of Cobalt's Starboard. |
+| **Penumbra** | The porting layer between Umbra and a platform: decoders, renderers, audio sinks, networking, DRM, ad SDK bridges. Lux's equivalent of Cobalt's Starboard. |
 | **Antumbra** | The outermost, visible layer: SDK bindings (TypeScript, Swift, Kotlin, C++), UI renderers, demo apps and design tokens. |
 | **Port** | One implementation of the Penumbra contract for a platform (e.g. `penumbra/android`). |
 
@@ -52,15 +52,15 @@ uses.
 
 | Term | Meaning |
 |------|---------|
-| **SubRip (`.srt`)** | A plain-text **subtitle** format. In Alumbra code and docs it is always called **SubRip**. |
-| **SRT protocol** | **Secure Reliable Transport**, a UDP-based low-latency **transport** protocol (`srt://` URLs). In Alumbra it is always called the **SRT protocol**. |
+| **SubRip (`.srt`)** | A plain-text **subtitle** format. In Lux code and docs it is always called **SubRip**. |
+| **SRT protocol** | **Secure Reliable Transport**, a UDP-based low-latency **transport** protocol (`srt://` URLs). In Lux it is always called the **SRT protocol**. |
 
 ## Text tracks
 
 | Term | Meaning |
 |------|---------|
 | **WebVTT** | The W3C text track format used by HTML5 and HLS. |
-| **ASS/SSA** | Advanced SubStation Alpha: richly styled subtitles (fonts, positioning, karaoke), rendered by Alumbra's own subset renderer. |
+| **ASS/SSA** | Advanced SubStation Alpha: richly styled subtitles (fonts, positioning, karaoke), rendered by Lux's own subset renderer. |
 | **TTML / IMSC1** | XML timed-text formats used mainly with DASH. |
 | **CEA-608/708** | Closed captions embedded in the video stream (H.264/HEVC SEI messages). |
 | **Cue** | One timed piece of text with its styling and position. |
@@ -69,7 +69,7 @@ uses.
 
 | Term | Meaning |
 |------|---------|
-| **HTMLMediaElement** | The DOM interface behind `<video>`/`<audio>`. Alumbra's public API mirrors its shape on every platform. |
+| **HTMLMediaElement** | The DOM interface behind `<video>`/`<audio>`. Lux's public API mirrors its shape on every platform. |
 | **MSE** | Media Source Extensions: lets script append media segments to a `<video>` element. |
 | **EME** | Encrypted Media Extensions: the browser API for DRM key systems and sessions. |
 | **WebCodecs** | Browser API exposing audio/video encoders and decoders directly to script/WASM. |
@@ -105,6 +105,6 @@ uses.
 | Term | Meaning |
 |------|---------|
 | **Cobalt** | YouTube's lightweight HTML5 runtime for living-room devices (built on Chromium since Cobalt 26 EAP; Cobalt 27 LTS is the production line). |
-| **Starboard** | Cobalt's porting layer; Alumbra's Penumbra plays the same role. |
+| **Starboard** | Cobalt's porting layer; Lux's Penumbra plays the same role. |
 | **SbPlayer** | Starboard's player interface: the app pushes encoded samples, the platform decodes and renders. |
 | **YTLR** | YouTube for the Living Room: the TV/console YouTube experience that runs on Cobalt. |

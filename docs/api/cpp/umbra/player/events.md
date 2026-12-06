@@ -113,7 +113,7 @@ The text list's `change` event.
 \struct umbra::player::ElementState
 The attribute values of the element at the moment an event was queued.
 
-Alumbra extension. HTML events carry no payload, and listeners read the attributes of the element instead, which
+Lux extension. HTML events carry no payload, and listeners read the attributes of the element instead, which
 may have moved on by the time the listener runs. `duration` is NaN before the metadata is known and +Infinity for a
 stream with no announced end.
 
@@ -418,7 +418,7 @@ The event name, `volumechange`, which the bindings use.
 The attribute values when the event was queued.
 
 \struct umbra::player::WarningEvent
-The `warning` event: A degraded error that does not stop playback. WarningEvent::detail carries the ErrorDetail. Alumbra extension, not an HTML event.
+The `warning` event: A degraded error that does not stop playback. WarningEvent::detail carries the ErrorDetail. Lux extension, not an HTML event.
 
 \var umbra::player::WarningEvent::kType
 The event type that selects this event in Player::AddEventListener().

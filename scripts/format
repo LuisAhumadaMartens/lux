@@ -10,7 +10,7 @@ from quality import ROOT, llvm_tool, source_files
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Format Alumbra with pinned LLVM")
+    parser = argparse.ArgumentParser(description="Format Lux with pinned LLVM")
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args()
     tool = llvm_tool("clang-format")

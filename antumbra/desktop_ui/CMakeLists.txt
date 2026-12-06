@@ -1,11 +1,11 @@
 find_package(SDL3 CONFIG REQUIRED)
 find_package(Freetype REQUIRED)
 find_package(harfbuzz CONFIG REQUIRED)
-include("${PROJECT_SOURCE_DIR}/cmake/AlumbraEmbedBlob.cmake")
+include("${PROJECT_SOURCE_DIR}/cmake/LuxEmbedBlob.cmake")
 
 set(_font_source "${CMAKE_CURRENT_BINARY_DIR}/embedded_font.cc")
-alumbra_embed_blob("${_font_source}" "alumbra/desktop_ui/embedded_font.h"
-  "alumbra::desktop_ui" EmbeddedFontData
+lux_embed_blob("${_font_source}" "lux/desktop_ui/embedded_font.h"
+  "lux::desktop_ui" EmbeddedFontData
   "${CMAKE_CURRENT_SOURCE_DIR}/fonts/Inter-Regular.ttf")
 
 add_library(antumbra_desktop_ui STATIC
@@ -24,16 +24,16 @@ add_library(antumbra_desktop_ui STATIC
   style.cc
   text_shaper.cc
   "${_font_source}")
-add_library(alumbra::desktop_ui ALIAS antumbra_desktop_ui)
+add_library(lux::desktop_ui ALIAS antumbra_desktop_ui)
 set_target_properties(antumbra_desktop_ui PROPERTIES
-  EXPORT_NAME "alumbra::desktop_ui")
+  EXPORT_NAME "lux::desktop_ui")
 target_include_directories(antumbra_desktop_ui PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_link_libraries(antumbra_desktop_ui
   PUBLIC
-    alumbra::design_tokens
+    lux::design_tokens
     umbra::player
     umbra::ui
     penumbra::desktop_port
@@ -44,7 +44,7 @@ target_link_libraries(antumbra_desktop_ui
     Freetype::Freetype
     harfbuzz::harfbuzz
     absl::strings)
-alumbra_target_options(antumbra_desktop_ui)
-install(TARGETS antumbra_desktop_ui EXPORT AlumbraTargets
+lux_target_options(antumbra_desktop_ui)
+install(TARGETS antumbra_desktop_ui EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

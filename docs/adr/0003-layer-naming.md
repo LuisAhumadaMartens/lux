@@ -6,7 +6,7 @@
 
 ## Context
 
-The project is called *Alumbra* (from Spanish *alumbrar*, "to illuminate"). The architecture has three layers
+The project is called *Lux* (from Spanish *luxr*, "to illuminate"). The architecture has three layers
 (engine, porting layer, user-facing). Names should be memorable and coherent with the project identity, without
 making the code harder to read.
 
@@ -25,7 +25,7 @@ making the code harder to read.
 
 Chosen option: **1**, mapping the regions of a shadow from the hidden core outwards:
 
-| Layer | Shadow region | Alumbra meaning |
+| Layer | Shadow region | Lux meaning |
 |-------|---------------|-----------------|
 | **Umbra** | the dark core, unseen | Portable C++ engine |
 | **Penumbra** | the partial zone where core meets light | Porting layer (our "Starboard") |

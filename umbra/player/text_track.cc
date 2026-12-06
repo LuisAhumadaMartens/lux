@@ -20,7 +20,7 @@ namespace umbra::player {
 namespace {
 
 void LogEncoding(const internal::SrtParseResult& parsed) {
-  ALUMBRA_LOG(kText, kInfo)
+  LUX_LOG(kText, kInfo)
           .Field("encoding", parsed.detected_encoding)
           .Field("encoding_confidence", parsed.encoding_confidence)
       << "SubRip character encoding selected";

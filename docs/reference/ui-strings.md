@@ -23,7 +23,7 @@ The platform outputs contain the same ICU pattern source:
 
 | Platform | Generated output |
 |----------|------------------|
-| C++ desktop | `antumbra/desktop_ui/internal_include/alumbra/desktop_ui/generated/strings.h` |
+| C++ desktop | `antumbra/desktop_ui/internal_include/lux/desktop_ui/generated/strings.h` |
 | TypeScript | `antumbra/generated/UiStringCatalogue.ts` |
 | Web resource | `antumbra/generated/ui-strings.json` |
 | Kotlin | `antumbra/generated/UiStringCatalogue.kt` |

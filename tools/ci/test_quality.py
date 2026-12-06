@@ -46,7 +46,7 @@ class QualityTest(unittest.TestCase):
             self.assertEqual([file.relative_to(quality.ROOT).as_posix()
                               for file, _ in selected], paths[:3])
             (build / "compile_commands.json").write_text("[]")
-            with self.assertRaisesRegex(RuntimeError, "No Alumbra"):
+            with self.assertRaisesRegex(RuntimeError, "No Lux"):
                 quality.translation_units(build)
 
     def test_no_namespace_comments_and_generated_header_diagnostics(self):
@@ -92,7 +92,7 @@ class FeaturePolicyTest(unittest.TestCase):
                      "#ifdef __cpp_lib_expected",
                      "#if defined(__cpp_explicit_this_parameter)",
                      "#if 1 && \\\n    __cplusplus >= 202302L",
-                     "#define ALUMBRA_CPP23 (__cplusplus >= 202302L)"]:
+                     "#define LUX_CPP23 (__cplusplus >= 202302L)"]:
             self.assertTrue(check_cpp_policy.source_violations(code), code)
         for code in ['const char* s = "std::format";',
                      "// [[assume(true)]];", "int module = 0;",

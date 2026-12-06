@@ -1,312 +1,312 @@
 :root,
 :host {
-  --alumbra-color-blue-500: rgb(5.5% 64.7% 91.4%);
-  --alumbra-color-blue-600: rgb(0.8% 51.8% 78%);
-  --alumbra-color-blue-700: rgb(1.2% 41.2% 63.1%);
-  --alumbra-color-neutral-0: rgb(100% 100% 100%);
-  --alumbra-color-neutral-50: rgb(97.3% 98% 98.8%);
-  --alumbra-color-neutral-100: rgb(94.5% 96.1% 97.6%);
-  --alumbra-color-neutral-200: rgb(88.6% 91% 94.1%);
-  --alumbra-color-neutral-300: rgb(79.6% 83.5% 88.2%);
-  --alumbra-color-neutral-400: rgb(58% 63.9% 72.2%);
-  --alumbra-color-neutral-500: rgb(39.2% 45.5% 54.5%);
-  --alumbra-color-neutral-600: rgb(27.8% 33.3% 41.2%);
-  --alumbra-color-neutral-700: rgb(20% 25.5% 33.3%);
-  --alumbra-color-neutral-800: rgb(11.8% 16.1% 23.1%);
-  --alumbra-color-neutral-900: rgb(5.9% 9% 16.5%);
-  --alumbra-color-neutral-950: rgb(3.5% 5.5% 9.4%);
-  --alumbra-color-neutral-1000: rgb(0% 0% 0%);
-  --alumbra-color-scheme-high-border: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-high-control: var(--alumbra-color-neutral-1000);
-  --alumbra-color-scheme-high-control_disabled: var(--alumbra-color-neutral-1000);
-  --alumbra-color-scheme-high-control_foreground: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-high-control_hover: var(--alumbra-color-neutral-900);
-  --alumbra-color-scheme-high-control_pressed: var(--alumbra-color-neutral-800);
-  --alumbra-color-scheme-high-focus: rgb(100% 100% 0%);
-  --alumbra-color-scheme-high-surface: var(--alumbra-color-neutral-1000);
-  --alumbra-color-scheme-high-surface_elevated: var(--alumbra-color-neutral-1000);
-  --alumbra-color-scheme-high-surface_overlay: var(--alumbra-color-neutral-1000);
-  --alumbra-color-scheme-high-text_primary: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-high-text_secondary: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-normal-border: var(--alumbra-color-neutral-500);
-  --alumbra-color-scheme-normal-control: var(--alumbra-color-neutral-800);
-  --alumbra-color-scheme-normal-control_disabled: var(--alumbra-color-neutral-800);
-  --alumbra-color-scheme-normal-control_foreground: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-normal-control_hover: var(--alumbra-color-neutral-700);
-  --alumbra-color-scheme-normal-control_pressed: var(--alumbra-color-neutral-600);
-  --alumbra-color-scheme-normal-focus: var(--alumbra-color-blue-500);
-  --alumbra-color-scheme-normal-surface: var(--alumbra-color-neutral-950);
-  --alumbra-color-scheme-normal-surface_elevated: var(--alumbra-color-neutral-900);
-  --alumbra-color-scheme-normal-surface_overlay: var(--alumbra-color-neutral-800);
-  --alumbra-color-scheme-normal-text_primary: var(--alumbra-color-neutral-50);
-  --alumbra-color-scheme-normal-text_secondary: var(--alumbra-color-neutral-300);
-  --alumbra-color-scrim-media: rgb(0% 0% 0% / 72%);
-  --alumbra-elevation-level_1: 0px 2px 6px 0px var(--alumbra-color-neutral-1000);
-  --alumbra-elevation-level_2: 0px 4px 12px 0px var(--alumbra-color-neutral-1000);
-  --alumbra-elevation-level_3: 0px 8px 24px 0px var(--alumbra-color-neutral-1000);
-  --alumbra-layer-stack-ad_chrome: 30;
-  --alumbra-layer-stack-ad_sdk_container: 40;
-  --alumbra-layer-stack-captions: 10;
-  --alumbra-layer-stack-controls: 20;
-  --alumbra-layer-stack-video_surface: 0;
-  --alumbra-luminance-value-hdr_highlight_ceiling: 203;
-  --alumbra-luminance-value-reference_white: 203;
-  --alumbra-motion-curve-emphasized: cubic-bezier(0.2, 0, 0, 1.4);
-  --alumbra-motion-curve-standard: cubic-bezier(0.2, 0, 0, 1);
-  --alumbra-motion-time-instant: 0ms;
-  --alumbra-motion-time-long: 320ms;
-  --alumbra-motion-time-medium: 200ms;
-  --alumbra-motion-time-short: 120ms;
-  --alumbra-opacity-scale-disabled: 0.48;
-  --alumbra-radius-scale-large: 16px;
-  --alumbra-radius-scale-medium: 8px;
-  --alumbra-radius-scale-none: 0px;
-  --alumbra-radius-scale-pill: 999px;
-  --alumbra-radius-scale-small: 4px;
-  --alumbra-space-0: 0px;
-  --alumbra-space-1: 4px;
-  --alumbra-space-2: 8px;
-  --alumbra-space-3: 12px;
-  --alumbra-space-4: 16px;
-  --alumbra-space-6: 24px;
-  --alumbra-space-8: 32px;
-  --alumbra-space-12: 48px;
-  --alumbra-target-size-minimum: 44px;
-  --alumbra-typography-font_family-android: "Roboto";
-  --alumbra-typography-font_family-apple: "SF Pro Text", "SF Pro Display";
-  --alumbra-typography-font_family-system_ui: system-ui;
-  --alumbra-typography-leading-body: 1.5;
-  --alumbra-typography-leading-compact: 1.2;
-  --alumbra-typography-scale-body: 16px;
-  --alumbra-typography-scale-caption: 12px;
-  --alumbra-typography-scale-display: 32px;
-  --alumbra-typography-scale-title: 24px;
-  --alumbra-typography-weight-bold: 700;
-  --alumbra-typography-weight-medium: 500;
-  --alumbra-typography-weight-regular: 400;
-  --alumbra-typography-weight-semibold: 600;
-  --alumbra-color-accent-played: var(--alumbra-color-blue-500);
-  --alumbra-color-border-subtle: var(--alumbra-color-scheme-normal-border);
-  --alumbra-color-control-background: var(--alumbra-color-scheme-normal-control);
-  --alumbra-color-control-disabled: var(--alumbra-color-scheme-normal-control_disabled);
-  --alumbra-color-control-foreground: var(--alumbra-color-scheme-normal-control_foreground);
-  --alumbra-color-control-hover: var(--alumbra-color-scheme-normal-control_hover);
-  --alumbra-color-control-pressed: var(--alumbra-color-scheme-normal-control_pressed);
-  --alumbra-color-focus-ring: var(--alumbra-color-scheme-normal-focus);
-  --alumbra-color-surface-base: var(--alumbra-color-scheme-normal-surface);
-  --alumbra-color-surface-elevated: var(--alumbra-color-scheme-normal-surface_elevated);
-  --alumbra-color-surface-overlay: var(--alumbra-color-scheme-normal-surface_overlay);
-  --alumbra-color-surface-scrim: var(--alumbra-color-scrim-media);
-  --alumbra-color-text-disabled: var(--alumbra-color-neutral-500);
-  --alumbra-color-text-primary: var(--alumbra-color-scheme-normal-text_primary);
-  --alumbra-color-text-secondary: var(--alumbra-color-scheme-normal-text_secondary);
-  --alumbra-elevation-modal: var(--alumbra-elevation-level_3);
-  --alumbra-elevation-panel: var(--alumbra-elevation-level_2);
-  --alumbra-elevation-raised: var(--alumbra-elevation-level_1);
-  --alumbra-layer-ad_chrome: var(--alumbra-layer-stack-ad_chrome);
-  --alumbra-layer-ad_sdk_container: var(--alumbra-layer-stack-ad_sdk_container);
-  --alumbra-layer-captions: var(--alumbra-layer-stack-captions);
-  --alumbra-layer-controls: var(--alumbra-layer-stack-controls);
-  --alumbra-layer-video_surface: var(--alumbra-layer-stack-video_surface);
-  --alumbra-luminance-hdr_highlight_ceiling: var(--alumbra-luminance-value-hdr_highlight_ceiling);
-  --alumbra-luminance-reference_white: var(--alumbra-luminance-value-reference_white);
-  --alumbra-motion-duration-instant: var(--alumbra-motion-time-instant);
-  --alumbra-motion-duration-long: var(--alumbra-motion-time-long);
-  --alumbra-motion-duration-medium: var(--alumbra-motion-time-medium);
-  --alumbra-motion-duration-short: var(--alumbra-motion-time-short);
-  --alumbra-motion-easing-emphasized: var(--alumbra-motion-curve-emphasized);
-  --alumbra-motion-easing-standard: var(--alumbra-motion-curve-standard);
-  --alumbra-opacity-disabled: var(--alumbra-opacity-scale-disabled);
-  --alumbra-radius-large: var(--alumbra-radius-scale-large);
-  --alumbra-radius-medium: var(--alumbra-radius-scale-medium);
-  --alumbra-radius-pill: var(--alumbra-radius-scale-pill);
-  --alumbra-radius-small: var(--alumbra-radius-scale-small);
-  --alumbra-spacing-extra_large: var(--alumbra-space-8);
-  --alumbra-spacing-large: var(--alumbra-space-6);
-  --alumbra-spacing-medium: var(--alumbra-space-4);
-  --alumbra-spacing-none: var(--alumbra-space-0);
-  --alumbra-spacing-small: var(--alumbra-space-2);
-  --alumbra-spacing-tight: var(--alumbra-space-1);
-  --alumbra-target-minimum: var(--alumbra-target-size-minimum);
-  --alumbra-typography-font_family-ui: var(--alumbra-typography-font_family-system_ui);
-  --alumbra-typography-font_size-body: var(--alumbra-typography-scale-body);
-  --alumbra-typography-font_size-caption: var(--alumbra-typography-scale-caption);
-  --alumbra-typography-font_size-display: var(--alumbra-typography-scale-display);
-  --alumbra-typography-font_size-title: var(--alumbra-typography-scale-title);
-  --alumbra-typography-font_weight-bold: var(--alumbra-typography-weight-bold);
-  --alumbra-typography-font_weight-medium: var(--alumbra-typography-weight-medium);
-  --alumbra-typography-font_weight-regular: var(--alumbra-typography-weight-regular);
-  --alumbra-typography-line_height-body: var(--alumbra-typography-leading-body);
-  --alumbra-typography-line_height-compact: var(--alumbra-typography-leading-compact);
-  --alumbra-player-ad-band-background: var(--alumbra-color-surface-elevated);
-  --alumbra-player-ad_band-background: var(--alumbra-color-surface-overlay);
-  --alumbra-player-ad_chrome-badge-background: var(--alumbra-color-control-background);
-  --alumbra-player-button-background: var(--alumbra-color-control-background);
-  --alumbra-player-button-background-disabled: var(--alumbra-color-control-disabled);
-  --alumbra-player-button-background-focus: var(--alumbra-color-control-background);
-  --alumbra-player-button-background-hover: var(--alumbra-color-control-hover);
-  --alumbra-player-button-background-pressed: var(--alumbra-color-control-pressed);
-  --alumbra-player-button-foreground: var(--alumbra-color-control-foreground);
-  --alumbra-player-button-foreground-disabled: var(--alumbra-color-text-disabled);
-  --alumbra-player-button-foreground-focus: var(--alumbra-color-control-foreground);
-  --alumbra-player-button-foreground-hover: var(--alumbra-color-control-foreground);
-  --alumbra-player-button-foreground-pressed: var(--alumbra-color-control-foreground);
-  --alumbra-player-button-radius: var(--alumbra-radius-medium);
-  --alumbra-player-captions-font_size: var(--alumbra-typography-font_size-caption);
-  --alumbra-player-captions-text: var(--alumbra-color-text-primary);
-  --alumbra-player-captions-window: var(--alumbra-color-surface-scrim);
-  --alumbra-player-focus-ring: var(--alumbra-color-focus-ring);
-  --alumbra-player-seekbar-played: var(--alumbra-color-accent-played);
-  --alumbra-player-seekbar-track: var(--alumbra-color-border-subtle);
+  --lux-color-blue-500: rgb(5.5% 64.7% 91.4%);
+  --lux-color-blue-600: rgb(0.8% 51.8% 78%);
+  --lux-color-blue-700: rgb(1.2% 41.2% 63.1%);
+  --lux-color-neutral-0: rgb(100% 100% 100%);
+  --lux-color-neutral-50: rgb(97.3% 98% 98.8%);
+  --lux-color-neutral-100: rgb(94.5% 96.1% 97.6%);
+  --lux-color-neutral-200: rgb(88.6% 91% 94.1%);
+  --lux-color-neutral-300: rgb(79.6% 83.5% 88.2%);
+  --lux-color-neutral-400: rgb(58% 63.9% 72.2%);
+  --lux-color-neutral-500: rgb(39.2% 45.5% 54.5%);
+  --lux-color-neutral-600: rgb(27.8% 33.3% 41.2%);
+  --lux-color-neutral-700: rgb(20% 25.5% 33.3%);
+  --lux-color-neutral-800: rgb(11.8% 16.1% 23.1%);
+  --lux-color-neutral-900: rgb(5.9% 9% 16.5%);
+  --lux-color-neutral-950: rgb(3.5% 5.5% 9.4%);
+  --lux-color-neutral-1000: rgb(0% 0% 0%);
+  --lux-color-scheme-high-border: var(--lux-color-neutral-0);
+  --lux-color-scheme-high-control: var(--lux-color-neutral-1000);
+  --lux-color-scheme-high-control_disabled: var(--lux-color-neutral-1000);
+  --lux-color-scheme-high-control_foreground: var(--lux-color-neutral-0);
+  --lux-color-scheme-high-control_hover: var(--lux-color-neutral-900);
+  --lux-color-scheme-high-control_pressed: var(--lux-color-neutral-800);
+  --lux-color-scheme-high-focus: rgb(100% 100% 0%);
+  --lux-color-scheme-high-surface: var(--lux-color-neutral-1000);
+  --lux-color-scheme-high-surface_elevated: var(--lux-color-neutral-1000);
+  --lux-color-scheme-high-surface_overlay: var(--lux-color-neutral-1000);
+  --lux-color-scheme-high-text_primary: var(--lux-color-neutral-0);
+  --lux-color-scheme-high-text_secondary: var(--lux-color-neutral-0);
+  --lux-color-scheme-normal-border: var(--lux-color-neutral-500);
+  --lux-color-scheme-normal-control: var(--lux-color-neutral-800);
+  --lux-color-scheme-normal-control_disabled: var(--lux-color-neutral-800);
+  --lux-color-scheme-normal-control_foreground: var(--lux-color-neutral-0);
+  --lux-color-scheme-normal-control_hover: var(--lux-color-neutral-700);
+  --lux-color-scheme-normal-control_pressed: var(--lux-color-neutral-600);
+  --lux-color-scheme-normal-focus: var(--lux-color-blue-500);
+  --lux-color-scheme-normal-surface: var(--lux-color-neutral-950);
+  --lux-color-scheme-normal-surface_elevated: var(--lux-color-neutral-900);
+  --lux-color-scheme-normal-surface_overlay: var(--lux-color-neutral-800);
+  --lux-color-scheme-normal-text_primary: var(--lux-color-neutral-50);
+  --lux-color-scheme-normal-text_secondary: var(--lux-color-neutral-300);
+  --lux-color-scrim-media: rgb(0% 0% 0% / 72%);
+  --lux-elevation-level_1: 0px 2px 6px 0px var(--lux-color-neutral-1000);
+  --lux-elevation-level_2: 0px 4px 12px 0px var(--lux-color-neutral-1000);
+  --lux-elevation-level_3: 0px 8px 24px 0px var(--lux-color-neutral-1000);
+  --lux-layer-stack-ad_chrome: 30;
+  --lux-layer-stack-ad_sdk_container: 40;
+  --lux-layer-stack-captions: 10;
+  --lux-layer-stack-controls: 20;
+  --lux-layer-stack-video_surface: 0;
+  --lux-luminance-value-hdr_highlight_ceiling: 203;
+  --lux-luminance-value-reference_white: 203;
+  --lux-motion-curve-emphasized: cubic-bezier(0.2, 0, 0, 1.4);
+  --lux-motion-curve-standard: cubic-bezier(0.2, 0, 0, 1);
+  --lux-motion-time-instant: 0ms;
+  --lux-motion-time-long: 320ms;
+  --lux-motion-time-medium: 200ms;
+  --lux-motion-time-short: 120ms;
+  --lux-opacity-scale-disabled: 0.48;
+  --lux-radius-scale-large: 16px;
+  --lux-radius-scale-medium: 8px;
+  --lux-radius-scale-none: 0px;
+  --lux-radius-scale-pill: 999px;
+  --lux-radius-scale-small: 4px;
+  --lux-space-0: 0px;
+  --lux-space-1: 4px;
+  --lux-space-2: 8px;
+  --lux-space-3: 12px;
+  --lux-space-4: 16px;
+  --lux-space-6: 24px;
+  --lux-space-8: 32px;
+  --lux-space-12: 48px;
+  --lux-target-size-minimum: 44px;
+  --lux-typography-font_family-android: "Roboto";
+  --lux-typography-font_family-apple: "SF Pro Text", "SF Pro Display";
+  --lux-typography-font_family-system_ui: system-ui;
+  --lux-typography-leading-body: 1.5;
+  --lux-typography-leading-compact: 1.2;
+  --lux-typography-scale-body: 16px;
+  --lux-typography-scale-caption: 12px;
+  --lux-typography-scale-display: 32px;
+  --lux-typography-scale-title: 24px;
+  --lux-typography-weight-bold: 700;
+  --lux-typography-weight-medium: 500;
+  --lux-typography-weight-regular: 400;
+  --lux-typography-weight-semibold: 600;
+  --lux-color-accent-played: var(--lux-color-blue-500);
+  --lux-color-border-subtle: var(--lux-color-scheme-normal-border);
+  --lux-color-control-background: var(--lux-color-scheme-normal-control);
+  --lux-color-control-disabled: var(--lux-color-scheme-normal-control_disabled);
+  --lux-color-control-foreground: var(--lux-color-scheme-normal-control_foreground);
+  --lux-color-control-hover: var(--lux-color-scheme-normal-control_hover);
+  --lux-color-control-pressed: var(--lux-color-scheme-normal-control_pressed);
+  --lux-color-focus-ring: var(--lux-color-scheme-normal-focus);
+  --lux-color-surface-base: var(--lux-color-scheme-normal-surface);
+  --lux-color-surface-elevated: var(--lux-color-scheme-normal-surface_elevated);
+  --lux-color-surface-overlay: var(--lux-color-scheme-normal-surface_overlay);
+  --lux-color-surface-scrim: var(--lux-color-scrim-media);
+  --lux-color-text-disabled: var(--lux-color-neutral-500);
+  --lux-color-text-primary: var(--lux-color-scheme-normal-text_primary);
+  --lux-color-text-secondary: var(--lux-color-scheme-normal-text_secondary);
+  --lux-elevation-modal: var(--lux-elevation-level_3);
+  --lux-elevation-panel: var(--lux-elevation-level_2);
+  --lux-elevation-raised: var(--lux-elevation-level_1);
+  --lux-layer-ad_chrome: var(--lux-layer-stack-ad_chrome);
+  --lux-layer-ad_sdk_container: var(--lux-layer-stack-ad_sdk_container);
+  --lux-layer-captions: var(--lux-layer-stack-captions);
+  --lux-layer-controls: var(--lux-layer-stack-controls);
+  --lux-layer-video_surface: var(--lux-layer-stack-video_surface);
+  --lux-luminance-hdr_highlight_ceiling: var(--lux-luminance-value-hdr_highlight_ceiling);
+  --lux-luminance-reference_white: var(--lux-luminance-value-reference_white);
+  --lux-motion-duration-instant: var(--lux-motion-time-instant);
+  --lux-motion-duration-long: var(--lux-motion-time-long);
+  --lux-motion-duration-medium: var(--lux-motion-time-medium);
+  --lux-motion-duration-short: var(--lux-motion-time-short);
+  --lux-motion-easing-emphasized: var(--lux-motion-curve-emphasized);
+  --lux-motion-easing-standard: var(--lux-motion-curve-standard);
+  --lux-opacity-disabled: var(--lux-opacity-scale-disabled);
+  --lux-radius-large: var(--lux-radius-scale-large);
+  --lux-radius-medium: var(--lux-radius-scale-medium);
+  --lux-radius-pill: var(--lux-radius-scale-pill);
+  --lux-radius-small: var(--lux-radius-scale-small);
+  --lux-spacing-extra_large: var(--lux-space-8);
+  --lux-spacing-large: var(--lux-space-6);
+  --lux-spacing-medium: var(--lux-space-4);
+  --lux-spacing-none: var(--lux-space-0);
+  --lux-spacing-small: var(--lux-space-2);
+  --lux-spacing-tight: var(--lux-space-1);
+  --lux-target-minimum: var(--lux-target-size-minimum);
+  --lux-typography-font_family-ui: var(--lux-typography-font_family-system_ui);
+  --lux-typography-font_size-body: var(--lux-typography-scale-body);
+  --lux-typography-font_size-caption: var(--lux-typography-scale-caption);
+  --lux-typography-font_size-display: var(--lux-typography-scale-display);
+  --lux-typography-font_size-title: var(--lux-typography-scale-title);
+  --lux-typography-font_weight-bold: var(--lux-typography-weight-bold);
+  --lux-typography-font_weight-medium: var(--lux-typography-weight-medium);
+  --lux-typography-font_weight-regular: var(--lux-typography-weight-regular);
+  --lux-typography-line_height-body: var(--lux-typography-leading-body);
+  --lux-typography-line_height-compact: var(--lux-typography-leading-compact);
+  --lux-player-ad-band-background: var(--lux-color-surface-elevated);
+  --lux-player-ad_band-background: var(--lux-color-surface-overlay);
+  --lux-player-ad_chrome-badge-background: var(--lux-color-control-background);
+  --lux-player-button-background: var(--lux-color-control-background);
+  --lux-player-button-background-disabled: var(--lux-color-control-disabled);
+  --lux-player-button-background-focus: var(--lux-color-control-background);
+  --lux-player-button-background-hover: var(--lux-color-control-hover);
+  --lux-player-button-background-pressed: var(--lux-color-control-pressed);
+  --lux-player-button-foreground: var(--lux-color-control-foreground);
+  --lux-player-button-foreground-disabled: var(--lux-color-text-disabled);
+  --lux-player-button-foreground-focus: var(--lux-color-control-foreground);
+  --lux-player-button-foreground-hover: var(--lux-color-control-foreground);
+  --lux-player-button-foreground-pressed: var(--lux-color-control-foreground);
+  --lux-player-button-radius: var(--lux-radius-medium);
+  --lux-player-captions-font_size: var(--lux-typography-font_size-caption);
+  --lux-player-captions-text: var(--lux-color-text-primary);
+  --lux-player-captions-window: var(--lux-color-surface-scrim);
+  --lux-player-focus-ring: var(--lux-color-focus-ring);
+  --lux-player-seekbar-played: var(--lux-color-accent-played);
+  --lux-player-seekbar-track: var(--lux-color-border-subtle);
 }
 
 @media (prefers-color-scheme: light) {
-  :root:not([data-alumbra-theme]),
-  :host(:not([data-alumbra-theme])) {
-    --alumbra-color-scheme-high-border: var(--alumbra-color-neutral-1000);
-    --alumbra-color-scheme-high-control: var(--alumbra-color-neutral-0);
-    --alumbra-color-scheme-high-control_disabled: var(--alumbra-color-neutral-0);
-    --alumbra-color-scheme-high-control_foreground: var(--alumbra-color-neutral-1000);
-    --alumbra-color-scheme-high-control_hover: var(--alumbra-color-neutral-200);
-    --alumbra-color-scheme-high-control_pressed: var(--alumbra-color-neutral-300);
-    --alumbra-color-scheme-high-focus: var(--alumbra-color-neutral-1000);
-    --alumbra-color-scheme-high-surface: var(--alumbra-color-neutral-0);
-    --alumbra-color-scheme-high-surface_elevated: var(--alumbra-color-neutral-0);
-    --alumbra-color-scheme-high-surface_overlay: var(--alumbra-color-neutral-0);
-    --alumbra-color-scheme-high-text_primary: var(--alumbra-color-neutral-1000);
-    --alumbra-color-scheme-high-text_secondary: var(--alumbra-color-neutral-1000);
-    --alumbra-color-scheme-normal-border: var(--alumbra-color-neutral-600);
-    --alumbra-color-scheme-normal-control: var(--alumbra-color-neutral-200);
-    --alumbra-color-scheme-normal-control_disabled: var(--alumbra-color-neutral-100);
-    --alumbra-color-scheme-normal-control_foreground: var(--alumbra-color-neutral-900);
-    --alumbra-color-scheme-normal-control_hover: var(--alumbra-color-neutral-300);
-    --alumbra-color-scheme-normal-control_pressed: var(--alumbra-color-neutral-400);
-    --alumbra-color-scheme-normal-focus: var(--alumbra-color-blue-700);
-    --alumbra-color-scheme-normal-surface: var(--alumbra-color-neutral-0);
-    --alumbra-color-scheme-normal-surface_elevated: var(--alumbra-color-neutral-50);
-    --alumbra-color-scheme-normal-surface_overlay: var(--alumbra-color-neutral-100);
-    --alumbra-color-scheme-normal-text_primary: var(--alumbra-color-neutral-900);
-    --alumbra-color-scheme-normal-text_secondary: var(--alumbra-color-neutral-700);
+  :root:not([data-lux-theme]),
+  :host(:not([data-lux-theme])) {
+    --lux-color-scheme-high-border: var(--lux-color-neutral-1000);
+    --lux-color-scheme-high-control: var(--lux-color-neutral-0);
+    --lux-color-scheme-high-control_disabled: var(--lux-color-neutral-0);
+    --lux-color-scheme-high-control_foreground: var(--lux-color-neutral-1000);
+    --lux-color-scheme-high-control_hover: var(--lux-color-neutral-200);
+    --lux-color-scheme-high-control_pressed: var(--lux-color-neutral-300);
+    --lux-color-scheme-high-focus: var(--lux-color-neutral-1000);
+    --lux-color-scheme-high-surface: var(--lux-color-neutral-0);
+    --lux-color-scheme-high-surface_elevated: var(--lux-color-neutral-0);
+    --lux-color-scheme-high-surface_overlay: var(--lux-color-neutral-0);
+    --lux-color-scheme-high-text_primary: var(--lux-color-neutral-1000);
+    --lux-color-scheme-high-text_secondary: var(--lux-color-neutral-1000);
+    --lux-color-scheme-normal-border: var(--lux-color-neutral-600);
+    --lux-color-scheme-normal-control: var(--lux-color-neutral-200);
+    --lux-color-scheme-normal-control_disabled: var(--lux-color-neutral-100);
+    --lux-color-scheme-normal-control_foreground: var(--lux-color-neutral-900);
+    --lux-color-scheme-normal-control_hover: var(--lux-color-neutral-300);
+    --lux-color-scheme-normal-control_pressed: var(--lux-color-neutral-400);
+    --lux-color-scheme-normal-focus: var(--lux-color-blue-700);
+    --lux-color-scheme-normal-surface: var(--lux-color-neutral-0);
+    --lux-color-scheme-normal-surface_elevated: var(--lux-color-neutral-50);
+    --lux-color-scheme-normal-surface_overlay: var(--lux-color-neutral-100);
+    --lux-color-scheme-normal-text_primary: var(--lux-color-neutral-900);
+    --lux-color-scheme-normal-text_secondary: var(--lux-color-neutral-700);
   }
 }
 
-:root[data-alumbra-theme="light"],
-:host([data-alumbra-theme="light"]) {
-  --alumbra-color-scheme-high-border: var(--alumbra-color-neutral-1000);
-  --alumbra-color-scheme-high-control: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-high-control_disabled: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-high-control_foreground: var(--alumbra-color-neutral-1000);
-  --alumbra-color-scheme-high-control_hover: var(--alumbra-color-neutral-200);
-  --alumbra-color-scheme-high-control_pressed: var(--alumbra-color-neutral-300);
-  --alumbra-color-scheme-high-focus: var(--alumbra-color-neutral-1000);
-  --alumbra-color-scheme-high-surface: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-high-surface_elevated: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-high-surface_overlay: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-high-text_primary: var(--alumbra-color-neutral-1000);
-  --alumbra-color-scheme-high-text_secondary: var(--alumbra-color-neutral-1000);
-  --alumbra-color-scheme-normal-border: var(--alumbra-color-neutral-600);
-  --alumbra-color-scheme-normal-control: var(--alumbra-color-neutral-200);
-  --alumbra-color-scheme-normal-control_disabled: var(--alumbra-color-neutral-100);
-  --alumbra-color-scheme-normal-control_foreground: var(--alumbra-color-neutral-900);
-  --alumbra-color-scheme-normal-control_hover: var(--alumbra-color-neutral-300);
-  --alumbra-color-scheme-normal-control_pressed: var(--alumbra-color-neutral-400);
-  --alumbra-color-scheme-normal-focus: var(--alumbra-color-blue-700);
-  --alumbra-color-scheme-normal-surface: var(--alumbra-color-neutral-0);
-  --alumbra-color-scheme-normal-surface_elevated: var(--alumbra-color-neutral-50);
-  --alumbra-color-scheme-normal-surface_overlay: var(--alumbra-color-neutral-100);
-  --alumbra-color-scheme-normal-text_primary: var(--alumbra-color-neutral-900);
-  --alumbra-color-scheme-normal-text_secondary: var(--alumbra-color-neutral-700);
+:root[data-lux-theme="light"],
+:host([data-lux-theme="light"]) {
+  --lux-color-scheme-high-border: var(--lux-color-neutral-1000);
+  --lux-color-scheme-high-control: var(--lux-color-neutral-0);
+  --lux-color-scheme-high-control_disabled: var(--lux-color-neutral-0);
+  --lux-color-scheme-high-control_foreground: var(--lux-color-neutral-1000);
+  --lux-color-scheme-high-control_hover: var(--lux-color-neutral-200);
+  --lux-color-scheme-high-control_pressed: var(--lux-color-neutral-300);
+  --lux-color-scheme-high-focus: var(--lux-color-neutral-1000);
+  --lux-color-scheme-high-surface: var(--lux-color-neutral-0);
+  --lux-color-scheme-high-surface_elevated: var(--lux-color-neutral-0);
+  --lux-color-scheme-high-surface_overlay: var(--lux-color-neutral-0);
+  --lux-color-scheme-high-text_primary: var(--lux-color-neutral-1000);
+  --lux-color-scheme-high-text_secondary: var(--lux-color-neutral-1000);
+  --lux-color-scheme-normal-border: var(--lux-color-neutral-600);
+  --lux-color-scheme-normal-control: var(--lux-color-neutral-200);
+  --lux-color-scheme-normal-control_disabled: var(--lux-color-neutral-100);
+  --lux-color-scheme-normal-control_foreground: var(--lux-color-neutral-900);
+  --lux-color-scheme-normal-control_hover: var(--lux-color-neutral-300);
+  --lux-color-scheme-normal-control_pressed: var(--lux-color-neutral-400);
+  --lux-color-scheme-normal-focus: var(--lux-color-blue-700);
+  --lux-color-scheme-normal-surface: var(--lux-color-neutral-0);
+  --lux-color-scheme-normal-surface_elevated: var(--lux-color-neutral-50);
+  --lux-color-scheme-normal-surface_overlay: var(--lux-color-neutral-100);
+  --lux-color-scheme-normal-text_primary: var(--lux-color-neutral-900);
+  --lux-color-scheme-normal-text_secondary: var(--lux-color-neutral-700);
 }
 
 @media (prefers-contrast: more) {
-  :root:not([data-alumbra-contrast]),
-  :host(:not([data-alumbra-contrast])) {
-    --alumbra-color-border-subtle: var(--alumbra-color-scheme-high-border);
-    --alumbra-color-control-background: var(--alumbra-color-scheme-high-control);
-    --alumbra-color-control-disabled: var(--alumbra-color-scheme-high-control_disabled);
-    --alumbra-color-control-foreground: var(--alumbra-color-scheme-high-control_foreground);
-    --alumbra-color-control-hover: var(--alumbra-color-scheme-high-control_hover);
-    --alumbra-color-control-pressed: var(--alumbra-color-scheme-high-control_pressed);
-    --alumbra-color-focus-ring: var(--alumbra-color-scheme-high-focus);
-    --alumbra-color-surface-base: var(--alumbra-color-scheme-high-surface);
-    --alumbra-color-surface-elevated: var(--alumbra-color-scheme-high-surface_elevated);
-    --alumbra-color-surface-overlay: var(--alumbra-color-scheme-high-surface_overlay);
-    --alumbra-color-text-primary: var(--alumbra-color-scheme-high-text_primary);
-    --alumbra-color-text-secondary: var(--alumbra-color-scheme-high-text_secondary);
+  :root:not([data-lux-contrast]),
+  :host(:not([data-lux-contrast])) {
+    --lux-color-border-subtle: var(--lux-color-scheme-high-border);
+    --lux-color-control-background: var(--lux-color-scheme-high-control);
+    --lux-color-control-disabled: var(--lux-color-scheme-high-control_disabled);
+    --lux-color-control-foreground: var(--lux-color-scheme-high-control_foreground);
+    --lux-color-control-hover: var(--lux-color-scheme-high-control_hover);
+    --lux-color-control-pressed: var(--lux-color-scheme-high-control_pressed);
+    --lux-color-focus-ring: var(--lux-color-scheme-high-focus);
+    --lux-color-surface-base: var(--lux-color-scheme-high-surface);
+    --lux-color-surface-elevated: var(--lux-color-scheme-high-surface_elevated);
+    --lux-color-surface-overlay: var(--lux-color-scheme-high-surface_overlay);
+    --lux-color-text-primary: var(--lux-color-scheme-high-text_primary);
+    --lux-color-text-secondary: var(--lux-color-scheme-high-text_secondary);
   }
 }
 
-:root[data-alumbra-contrast="high"],
-:host([data-alumbra-contrast="high"]) {
-  --alumbra-color-border-subtle: var(--alumbra-color-scheme-high-border);
-  --alumbra-color-control-background: var(--alumbra-color-scheme-high-control);
-  --alumbra-color-control-disabled: var(--alumbra-color-scheme-high-control_disabled);
-  --alumbra-color-control-foreground: var(--alumbra-color-scheme-high-control_foreground);
-  --alumbra-color-control-hover: var(--alumbra-color-scheme-high-control_hover);
-  --alumbra-color-control-pressed: var(--alumbra-color-scheme-high-control_pressed);
-  --alumbra-color-focus-ring: var(--alumbra-color-scheme-high-focus);
-  --alumbra-color-surface-base: var(--alumbra-color-scheme-high-surface);
-  --alumbra-color-surface-elevated: var(--alumbra-color-scheme-high-surface_elevated);
-  --alumbra-color-surface-overlay: var(--alumbra-color-scheme-high-surface_overlay);
-  --alumbra-color-text-primary: var(--alumbra-color-scheme-high-text_primary);
-  --alumbra-color-text-secondary: var(--alumbra-color-scheme-high-text_secondary);
+:root[data-lux-contrast="high"],
+:host([data-lux-contrast="high"]) {
+  --lux-color-border-subtle: var(--lux-color-scheme-high-border);
+  --lux-color-control-background: var(--lux-color-scheme-high-control);
+  --lux-color-control-disabled: var(--lux-color-scheme-high-control_disabled);
+  --lux-color-control-foreground: var(--lux-color-scheme-high-control_foreground);
+  --lux-color-control-hover: var(--lux-color-scheme-high-control_hover);
+  --lux-color-control-pressed: var(--lux-color-scheme-high-control_pressed);
+  --lux-color-focus-ring: var(--lux-color-scheme-high-focus);
+  --lux-color-surface-base: var(--lux-color-scheme-high-surface);
+  --lux-color-surface-elevated: var(--lux-color-scheme-high-surface_elevated);
+  --lux-color-surface-overlay: var(--lux-color-scheme-high-surface_overlay);
+  --lux-color-text-primary: var(--lux-color-scheme-high-text_primary);
+  --lux-color-text-secondary: var(--lux-color-scheme-high-text_secondary);
 }
 
-:root[data-alumbra-density="phone"],
-:host([data-alumbra-density="phone"]) {
-  --alumbra-space-4: 12px;
-  --alumbra-space-6: 20px;
-  --alumbra-space-8: 28px;
-  --alumbra-target-size-minimum: 48px;
-  --alumbra-typography-scale-body: 17px;
-  --alumbra-typography-scale-caption: 13px;
-  --alumbra-typography-scale-display: 34px;
-  --alumbra-typography-scale-title: 25px;
+:root[data-lux-density="phone"],
+:host([data-lux-density="phone"]) {
+  --lux-space-4: 12px;
+  --lux-space-6: 20px;
+  --lux-space-8: 28px;
+  --lux-target-size-minimum: 48px;
+  --lux-typography-scale-body: 17px;
+  --lux-typography-scale-caption: 13px;
+  --lux-typography-scale-display: 34px;
+  --lux-typography-scale-title: 25px;
 }
 
-:root[data-alumbra-density="tablet"],
-:host([data-alumbra-density="tablet"]) {
-  --alumbra-space-4: 20px;
-  --alumbra-space-6: 28px;
-  --alumbra-space-8: 36px;
-  --alumbra-target-size-minimum: 48px;
-  --alumbra-typography-scale-body: 18px;
-  --alumbra-typography-scale-caption: 14px;
-  --alumbra-typography-scale-display: 36px;
-  --alumbra-typography-scale-title: 26px;
+:root[data-lux-density="tablet"],
+:host([data-lux-density="tablet"]) {
+  --lux-space-4: 20px;
+  --lux-space-6: 28px;
+  --lux-space-8: 36px;
+  --lux-target-size-minimum: 48px;
+  --lux-typography-scale-body: 18px;
+  --lux-typography-scale-caption: 14px;
+  --lux-typography-scale-display: 36px;
+  --lux-typography-scale-title: 26px;
 }
 
-:root[data-alumbra-density="tv"],
-:host([data-alumbra-density="tv"]) {
-  --alumbra-space-1: 8px;
-  --alumbra-space-2: 16px;
-  --alumbra-space-4: 28px;
-  --alumbra-space-6: 40px;
-  --alumbra-space-8: 56px;
-  --alumbra-target-size-minimum: 72px;
-  --alumbra-typography-scale-body: 24px;
-  --alumbra-typography-scale-caption: 18px;
-  --alumbra-typography-scale-display: 52px;
-  --alumbra-typography-scale-title: 36px;
+:root[data-lux-density="tv"],
+:host([data-lux-density="tv"]) {
+  --lux-space-1: 8px;
+  --lux-space-2: 16px;
+  --lux-space-4: 28px;
+  --lux-space-6: 40px;
+  --lux-space-8: 56px;
+  --lux-target-size-minimum: 72px;
+  --lux-typography-scale-body: 24px;
+  --lux-typography-scale-caption: 18px;
+  --lux-typography-scale-display: 52px;
+  --lux-typography-scale-title: 36px;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root:not([data-alumbra-motion]),
-  :host(:not([data-alumbra-motion])) {
-    --alumbra-motion-time-long: 0ms;
-    --alumbra-motion-time-medium: 0ms;
-    --alumbra-motion-time-short: 0ms;
+  :root:not([data-lux-motion]),
+  :host(:not([data-lux-motion])) {
+    --lux-motion-time-long: 0ms;
+    --lux-motion-time-medium: 0ms;
+    --lux-motion-time-short: 0ms;
   }
 }
 
-:root[data-alumbra-motion="reduced"],
-:host([data-alumbra-motion="reduced"]) {
-  --alumbra-motion-time-long: 0ms;
-  --alumbra-motion-time-medium: 0ms;
-  --alumbra-motion-time-short: 0ms;
+:root[data-lux-motion="reduced"],
+:host([data-lux-motion="reduced"]) {
+  --lux-motion-time-long: 0ms;
+  --lux-motion-time-medium: 0ms;
+  --lux-motion-time-short: 0ms;
 }
 
-:root[data-alumbra-dynamic-range="hdr"],
-:host([data-alumbra-dynamic-range="hdr"]) {
-  --alumbra-luminance-value-hdr_highlight_ceiling: 600;
+:root[data-lux-dynamic-range="hdr"],
+:host([data-lux-dynamic-range="hdr"]) {
+  --lux-luminance-value-hdr_highlight_ceiling: 600;
 }

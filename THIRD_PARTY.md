@@ -2,7 +2,7 @@
 
 ## Apple XCFramework
 
-`build/apple/Alumbra.xcframework` contains the Alumbra-owned `Alumbra.framework` in four platform slices. The
+`build/apple/Lux.xcframework` contains the Lux-owned `Lux.framework` in four platform slices. The
 framework statically includes the core dependency closure from the vcpkg manifest: Abseil (Apache-2.0), SheenBidi
 (Apache-2.0) and libunibreak (`zlib-acknowledgement`, reviewed under ADR-0014). The existing inventory entries
 below record their versions and notices. The Apple build selects no desktop dependencies, FFmpeg, IMA SDK or other
@@ -20,7 +20,7 @@ approval.
 ### `arm64-osx`
 
 Manifest baseline: `9a5dfef5d1a0438a7d24856a85bd60f309d355e9`; selected dependency roots: `core`, `desktop`, `tests`.
-Rows include the complete installed dependency closure. Linkage is detected from the installed package file list (`.a`/`.lib` versus `.dylib`/`.so`), not inferred from the triplet. `build tool` denotes host/build-only dependency paths; it is not a claim that the package is linked into an Alumbra artefact.
+Rows include the complete installed dependency closure. Linkage is detected from the installed package file list (`.a`/`.lib` versus `.dylib`/`.so`), not inferred from the triplet. `build tool` denotes host/build-only dependency paths; it is not a claim that the package is linked into an Lux artefact.
 
 | Port | Version | SPDX expression / reviewed terms | Installed linkage | Owning feature | Role | Purpose | Upstream/source |
 |------|---------|-----------------------------------|-------------------|----------------|------|---------|-----------------|
@@ -30,7 +30,7 @@ Rows include the complete installed dependency closure. Linkage is detected from
 | `dav1d` | `1.5.4` | `BSD-2-Clause AND ISC` | static | desktop | target dependency | dav1d is a new open-source AV1 decoder developed by the VideoLAN and FFmpeg communities and sponsored by the Alliance for Open Media. | [source](https://code.videolan.org/videolan/dav1d) |
 | `ffmpeg` | `9.0.2#5` | `LicenseRef-vcpkg-null (reviewed as LGPL-2.1-or-later, exercised under LGPL 2.1; ADR-0014, FFmpeg approval for the narrowed overlay port of #85; source metadata is recorded as LicenseRef-vcpkg-null and the installed copyright selects LGPL 2.1 terms.)` | dynamic | desktop | target dependency | A library to decode, encode, transcode, mux, demux, stream, filter and play pretty much anything that humans and machines have created. | [source](https://ffmpeg.org) |
 | `ffmpeg-bin2c` | `9.0.2` | `MIT` | not applicable | desktop | build tool | Host tool bin2c for FFmpeg build | [source](https://github.com/ffmpeg/ffmpeg@n9.0.2) |
-| `freetype` | `2.14.3` | `(FTL OR GPL-2.0-or-later) (selected FTL; ADR-0030 and ADR-0014 (#330): FreeType rasterises the desktop UI's glyphs. Alumbra elects the FreeType License (FTL) branch and never the GPL branch, whose terms ADR-0014 denies.)` | static | desktop | target dependency | A library to render fonts. | [source](https://www.freetype.org/) |
+| `freetype` | `2.14.3` | `(FTL OR GPL-2.0-or-later) (selected FTL; ADR-0030 and ADR-0014 (#330): FreeType rasterises the desktop UI's glyphs. Lux elects the FreeType License (FTL) branch and never the GPL branch, whose terms ADR-0014 denies.)` | static | desktop | target dependency | A library to render fonts. | [source](https://www.freetype.org/) |
 | `gtest` | `1.18.0` | `BSD-3-Clause` | static | tests | target dependency | Google Testing and Mocking Framework | [source](https://github.com/google/googletest) |
 | `harfbuzz` | `14.6.0` | `MIT AND MIT-Modern-Variant (reviewed as MIT, for the second term of the expression, and the 'Old MIT' grant of the installed copyright, whose only conditions are retaining its copyright notice and its two disclaimer paragraphs in all copies; no GPL or LGPL term is present; ADR-0030 and ADR-0014 (#329): HarfBuzz shapes the desktop UI's text. MIT-Modern-Variant is HarfBuzz's own permissive 'Old MIT' grant, outside the automatic list, reviewed here for this exact port version and feature set. The maintainer accepts this entry by merging the pull request.)` | static | desktop | target dependency | HarfBuzz OpenType text shaping engine | [source](https://github.com/harfbuzz/harfbuzz) |
 | `libunibreak` | `7.0` | `zlib-acknowledgement (reviewed as zlib-acknowledgement; retain the copyright and permission notice, and mark altered source versions; ADR-0014 version-specific review for portable text layout; acceptance recorded by merging this issue.)` | static | core | target dependency | an implementation of the line breaking and word breaking algorithms as described in [Unicode Standard Annex 14] 1 and [Unicode Standard Annex 29] 2. Check the project's [home page] 3 for up-to-date information. | [source](https://github.com/adah1972/libunibreak) |
@@ -49,19 +49,19 @@ Rows include the complete installed dependency closure. Linkage is detected from
 ### `x64-linux`
 
 Manifest baseline: `9a5dfef5d1a0438a7d24856a85bd60f309d355e9`; selected dependency roots: `core`, `desktop`, `tests`.
-Rows include the complete installed dependency closure. Linkage is detected from the installed package file list (`.a`/`.lib` versus `.dylib`/`.so`), not inferred from the triplet. `build tool` denotes host/build-only dependency paths; it is not a claim that the package is linked into an Alumbra artefact.
+Rows include the complete installed dependency closure. Linkage is detected from the installed package file list (`.a`/`.lib` versus `.dylib`/`.so`), not inferred from the triplet. `build tool` denotes host/build-only dependency paths; it is not a claim that the package is linked into an Lux artefact.
 
 | Port | Version | SPDX expression / reviewed terms | Installed linkage | Owning feature | Role | Purpose | Upstream/source |
 |------|---------|-----------------------------------|-------------------|----------------|------|---------|-----------------|
 | `abseil` | `20260107.1#3` | `Apache-2.0` | static | core | target dependency | Abseil is an open-source collection of C++ library code designed to augment the C++ standard library. The Abseil library code is collected from Google's own C++ code base, has been extensively tested and used in production, and is the same code we depend on in our daily coding lives. | [source](https://github.com/abseil/abseil-cpp) |
-| `alsa` | `1.2.15.3#1` | `LGPL-2.1-or-later (reviewed as LGPL-2.1-or-later, exercised under LGPL 2.1; ADR-0030 and ADR-0014: the Linux audio backend of the desktop sdl3 port (#69). SDL loads libasound at run time, so no ALSA code is linked into an Alumbra artefact, and the library stays a separately replaceable shared object.)` | dynamic | desktop | target and build dependency | The Advanced Linux Sound Architecture (ALSA) - library | [source](https://www.alsa-project.org/) |
+| `alsa` | `1.2.15.3#1` | `LGPL-2.1-or-later (reviewed as LGPL-2.1-or-later, exercised under LGPL 2.1; ADR-0030 and ADR-0014: the Linux audio backend of the desktop sdl3 port (#69). SDL loads libasound at run time, so no ALSA code is linked into an Lux artefact, and the library stays a separately replaceable shared object.)` | dynamic | desktop | target and build dependency | The Advanced Linux Sound Architecture (ALSA) - library | [source](https://www.alsa-project.org/) |
 | `benchmark` | `1.9.5` | `Apache-2.0` | static | tests | target dependency | A library to benchmark code snippets, similar to unit tests. | [source](https://github.com/google/benchmark) |
 | `curl` | `8.23.0` | `BSD-3-Clause AND ISC AND curl` | static | desktop | target dependency | A library for transferring data with URLs | [source](https://curl.se/) |
 | `dav1d` | `1.5.4` | `BSD-2-Clause AND ISC` | static | desktop | target dependency | dav1d is a new open-source AV1 decoder developed by the VideoLAN and FFmpeg communities and sponsored by the Alliance for Open Media. | [source](https://code.videolan.org/videolan/dav1d) |
 | `directx-dxc` | `2026-05-27` | `LicenseRef-vcpkg-null (reviewed as LicenseRef-DXC-LICENSE-TXT-NCSA, the University of Illinois/NCSA licence that opens DirectXShaderCompiler's LICENSE.TXT; build-time host tool, not distributed; ADR-0030 and ADR-0014: DXC as a build-only tool. The maintainer accepts this entry by merging the pull request.)` | dynamic | desktop | build tool | DirectX Shader Compiler (LLVM/Clang) | [source](https://github.com/microsoft/DirectXShaderCompiler) |
 | `ffmpeg` | `9.0.2#5` | `LicenseRef-vcpkg-null (reviewed as LGPL-2.1-or-later, exercised under LGPL 2.1; ADR-0014, FFmpeg approval for the narrowed overlay port of #85; source metadata is recorded as LicenseRef-vcpkg-null and the installed copyright selects LGPL 2.1 terms.)` | dynamic | desktop | target dependency | A library to decode, encode, transcode, mux, demux, stream, filter and play pretty much anything that humans and machines have created. | [source](https://ffmpeg.org) |
 | `ffmpeg-bin2c` | `9.0.2` | `MIT` | not applicable | desktop | build tool | Host tool bin2c for FFmpeg build | [source](https://github.com/ffmpeg/ffmpeg@n9.0.2) |
-| `freetype` | `2.14.3` | `(FTL OR GPL-2.0-or-later) (selected FTL; ADR-0030 and ADR-0014 (#330): FreeType rasterises the desktop UI's glyphs. Alumbra elects the FreeType License (FTL) branch and never the GPL branch, whose terms ADR-0014 denies.)` | static | desktop | target dependency | A library to render fonts. | [source](https://www.freetype.org/) |
+| `freetype` | `2.14.3` | `(FTL OR GPL-2.0-or-later) (selected FTL; ADR-0030 and ADR-0014 (#330): FreeType rasterises the desktop UI's glyphs. Lux elects the FreeType License (FTL) branch and never the GPL branch, whose terms ADR-0014 denies.)` | static | desktop | target dependency | A library to render fonts. | [source](https://www.freetype.org/) |
 | `gtest` | `1.18.0` | `BSD-3-Clause` | static | tests | target dependency | Google Testing and Mocking Framework | [source](https://github.com/google/googletest) |
 | `harfbuzz` | `14.6.0` | `MIT AND MIT-Modern-Variant (reviewed as MIT, for the second term of the expression, and the 'Old MIT' grant of the installed copyright, whose only conditions are retaining its copyright notice and its two disclaimer paragraphs in all copies; no GPL or LGPL term is present; ADR-0030 and ADR-0014 (#329): HarfBuzz shapes the desktop UI's text. MIT-Modern-Variant is HarfBuzz's own permissive 'Old MIT' grant, outside the automatic list, reviewed here for this exact port version and feature set. The maintainer accepts this entry by merging the pull request.)` | static | desktop | target dependency | HarfBuzz OpenType text shaping engine | [source](https://github.com/harfbuzz/harfbuzz) |
 | `libunibreak` | `7.0` | `zlib-acknowledgement (reviewed as zlib-acknowledgement; retain the copyright and permission notice, and mark altered source versions; ADR-0014 version-specific review for portable text layout; acceptance recorded by merging this issue.)` | static | core | target dependency | an implementation of the line breaking and word breaking algorithms as described in [Unicode Standard Annex 14] 1 and [Unicode Standard Annex 29] 2. Check the project's [home page] 3 for up-to-date information. | [source](https://github.com/adah1972/libunibreak) |
@@ -125,10 +125,10 @@ The vcpkg `pkgconf` port reports `LicenseRef-vcpkg-null` in
 | Reviewed terms | `LicenseRef-pkgconf-COPYING`: a permissive ISC-style notice whose warranty disclaimer differs from the canonical SPDX `ISC` text, so it is not labelled `ISC` |
 | Licence text | [`COPYING` at tag `pkgconf-3.0.3`](https://github.com/pkgconf/pkgconf/blob/pkgconf-3.0.3/COPYING), SHA-256 `055a265b839672a62f590869b0a1f8e4f5147e8f073c9ba77b17b8d7ad653966`, reproduced below and in the policy file |
 | Installed copyright | `share/pkgconf/copyright`, SHA-256 `dd6b23a2856f36fd4f089687d1cb54e9b3bcb6501ef793685b329921de824918` |
-| Use | Runs on the build host only: FFmpeg's port declares `vcpkg-pkgconfig-get-modules` as a host dependency, and that helper runs `tools/pkgconf/pkgconf` to query module flags while FFmpeg builds. Alumbra's own build does not use pkg-config. |
-| Obligations | None for Alumbra while no pkgconf executable, `libpkgconf` or `pkg.m4` file is linked into or distributed with an Alumbra artefact |
+| Use | Runs on the build host only: FFmpeg's port declares `vcpkg-pkgconfig-get-modules` as a host dependency, and that helper runs `tools/pkgconf/pkgconf` to query module flags while FFmpeg builds. Lux's own build does not use pkg-config. |
+| Obligations | None for Lux while no pkgconf executable, `libpkgconf` or `pkg.m4` file is linked into or distributed with an Lux artefact |
 | Decision | Accepted under ADR-0014 by LuisAhumadaMartens on 2026-11-01 |
-| Evidence | [Port, source and build-use evidence on #300](https://github.com/LuisAhumadaMartens/alumbra/pull/300#issuecomment-6555339318) |
+| Evidence | [Port, source and build-use evidence on #300](https://github.com/LuisAhumadaMartens/lux/pull/300#issuecomment-6555339318) |
 
 ```text
 Copyright (c) 2011-2026 pkgconf authors (see AUTHORS file in source directory).
@@ -147,7 +147,7 @@ implementation compiled into the pkgconf tools
 (`LicenseRef-scancode-sudo AND BSD-4-Clause`), two `BSD-2-Clause` sources, and
 `pkg.m4` (GPL-2.0-or-later with the Autoconf exception), which the port installs
 under `share/aclocal`. The review covers that exact bundle through its SHA-256;
-none of those files reaches an Alumbra artefact.
+none of those files reaches an Lux artefact.
 
 `LicenseRef-pkgconf-COPYING` is accepted only inside this exception. The policy
 check confirms that the recorded text matches its SHA-256 and appears verbatim
@@ -168,7 +168,7 @@ release packaging (D-34) must not include one.
 SDL_shadercross, DXC and SPIRV-Cross, and requires reviewed inventory entries for the tools whose vcpkg metadata has
 no licence before the shader build lands. The `sdl3-shadercross` port is a `host: true` dependency of the `desktop`
 feature gated to `linux & x64`, because DXC has no macOS build; the committed SPIR-V and MSL outputs are what every
-platform embeds. None of these tools is linked into or distributed with an Alumbra artefact. The inventory skips
+platform embeds. None of these tools is linked into or distributed with an Lux artefact. The inventory skips
 platform-gated manifest dependencies on other triplets.
 
 | Port | Pinned version | Terms | Record |
@@ -191,7 +191,7 @@ plugins.
 
 | Port | Pinned version | Terms | Record |
 |------|----------------|-------|--------|
-| `alsa` | `1.2.15.3#1` | `LGPL-2.1-or-later`, exercised under LGPL 2.1, on the conditional list | Reviewed exception in [`licence_policy.json`](tools/ci/licence_policy.json). The Linux triplets build `alsa` as a shared library, and SDL's ALSA driver opens `libasound.so.2` at run time (`SDL_ALSA_SHARED`), so no alsa-lib code is linked into an Alumbra artefact and the library stays separately replaceable under the desktop rule of [ADR-0014](docs/adr/0014-dependency-and-licensing-policy.md). Distributing a build that bundles `libasound` carries the LGPL 2.1 obligations of that ADR (D-34). |
+| `alsa` | `1.2.15.3#1` | `LGPL-2.1-or-later`, exercised under LGPL 2.1, on the conditional list | Reviewed exception in [`licence_policy.json`](tools/ci/licence_policy.json). The Linux triplets build `alsa` as a shared library, and SDL's ALSA driver opens `libasound.so.2` at run time (`SDL_ALSA_SHARED`), so no alsa-lib code is linked into an Lux artefact and the library stays separately replaceable under the desktop rule of [ADR-0014](docs/adr/0014-dependency-and-licensing-policy.md). Distributing a build that bundles `libasound` carries the LGPL 2.1 obligations of that ADR (D-34). |
 
 The review is recorded for acceptance by the maintainer when the pull request that adds the audio sink (#69) is merged.
 The port also adds the `vcpkg-make` build helper, whose vcpkg metadata has no licence (`LicenseRef-vcpkg-null`). Its
@@ -282,7 +282,7 @@ The pinned source and licence evidence is [SheenBidi v3.0.0](https://github.com/
 | doxygen-awesome-css | 2.5.0 (commit `46483f1e5a70ffb9ecd3b82d0a1cd1b24edf13da`) | MIT | Theme of the published C++ API reference. `doxygen-awesome.css` (SHA-256 `ea37516ec7a7a7780719b9d9a285fe3268a8d5411523d8b93af98d77e67cd1a1`) and `LICENSE` (SHA-256 `e3da754c3f657cc78594fa2e8a3283665f78c743df2485fa9e498a8973051191`) are vendored unmodified in [`tools/cpp-reference/third_party/doxygen-awesome-css/`](tools/cpp-reference/third_party/doxygen-awesome-css/). [Source and licence](https://github.com/jothepro/doxygen-awesome-css/tree/v2.5.0). |
 
 PyYAML is installed into an isolated CI environment, not linked into or shipped
-with Alumbra. Its distribution includes its MIT licence; preserve that licence
+with Lux. Its distribution includes its MIT licence; preserve that licence
 if redistributing the tool. MIT is automatically eligible under ADR-0014.
 
 libFuzzer ships with the pinned LLVM toolchain, like the sanitizer runtimes, and adds no package to
@@ -292,23 +292,23 @@ automatically eligible under ADR-0014, which asks for `WITH` exceptions to be re
 only grants extra permission to redistribute object code compiled from the runtime.
 
 The Ubuntu `ffmpeg` package is installed on CI runners and by developers to generate test media. It runs as a
-separate host process, is not linked into, installed with or distributed with Alumbra, and its output is
-generated locally and never committed, so its GPL components impose no obligation on Alumbra. The runtime FFmpeg
-that Alumbra links is a separate vcpkg port, recorded in the generated inventory above.
+separate host process, is not linked into, installed with or distributed with Lux, and its output is
+generated locally and never committed, so its GPL components impose no obligation on Lux. The runtime FFmpeg
+that Lux links is a separate vcpkg port, recorded in the generated inventory above.
 
 
 The design-token tools check generated files in CI and on developer machines; none of them, and none of their
-dependencies, is linked into or shipped with Alumbra, and the generated outputs depend on none of them.
+dependencies, is linked into or shipped with Lux, and the generated outputs depend on none of them.
 `npm ci` installs the exact versions and integrity hashes in the lockfile. Its 139 transitive packages are
 licensed MIT (100), Apache-2.0 (21, mostly TypeScript's per-platform compiler packages), ISC (9), MIT-0 (3),
 BSD-3-Clause (3), Python-2.0 (`argparse`) and CC0-1.0 (`mdn-data`); `svg-tags` declares MIT in its legacy
 `licenses` field. MIT-0, Python-2.0 and CC0-1.0 are permissive but outside ADR-0014's automatic list, which
-governs dependencies of Alumbra's artefacts; they are recorded here for that reason. CI also uses Node.js
+governs dependencies of Lux's artefacts; they are recorded here for that reason. CI also uses Node.js
 24.22.2 and the Temurin 21.0.13+9 JDK through the pinned `actions/setup-node` and `actions/setup-java` actions,
 and Swift from the pinned Xcode on macOS, as runtimes for these checks only.
 
 Doxygen runs only on CI runners and developer machines, as [ADR-0022](docs/adr/0022-documentation-site-and-api-reference.md)
-decides; it is never linked into or shipped with Alumbra. Its licence states that documents it produces are
+decides; it is never linked into or shipped with Lux. Its licence states that documents it produces are
 derivative works of their input and are not affected by that licence. The JavaScript files that Doxygen copies
 into the generated HTML carry their own MIT licence notices, which the published reference keeps intact.
 
@@ -321,7 +321,7 @@ Test-media licences are out of scope here and tracked by #64.
 
 ## Documentation site tooling
 
-Build-time tools only: nothing below is linked into, shipped with or loaded by an Alumbra artefact. The site
+Build-time tools only: nothing below is linked into, shipped with or loaded by an Lux artefact. The site
 project in [`tools/site/`](tools/site/) pins its direct dependencies in `package.json` and its full closure,
 including integrity hashes, in `pnpm-lock.yaml`.
 

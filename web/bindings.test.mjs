@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  AlumbraPlayer,
+  LuxPlayer,
   MediaPayloadTransfer,
   mapErrorCategory,
   mapMediaErrorCode,
   setRequestHook
-} from "./alumbra.mjs";
+} from "./lux.mjs";
 
 function createModule() {
   const memory = new ArrayBuffer(1024 * 1024);
@@ -38,14 +38,14 @@ function createModule() {
       return pointer;
     },
     removeFunction(pointer) { this.callbacks.delete(pointer); },
-    _alumbra_c_api_version() { return 1; },
-    _alumbra_negotiate_version(pointer) {
+    _lux_c_api_version() { return 1; },
+    _lux_negotiate_version(pointer) {
       const index = pointer >>> 2;
       if (this.HEAPU32[index] < 12 || this.HEAPU32[index + 1] !== 1) return 3;
       this.HEAPU32[index + 2] = 1;
       return 0;
     },
-    _alumbra_player_create(config, output) {
+    _lux_player_create(config, output) {
       const handle = this.nextHandle++;
       this.handles.add(handle);
       this.HEAPU64[output >>> 3] = handle;
@@ -53,89 +53,89 @@ function createModule() {
       this.notifyToken = this.HEAPU32[(config >>> 2) + 2];
       return 0;
     },
-    _alumbra_player_destroy(handle) {
+    _lux_player_destroy(handle) {
       if (!this.handles.delete(handle)) return 2;
       return 0;
     },
-    _alumbra_player_load() { return 0; },
-    _alumbra_player_play() { return 0; },
-    _alumbra_player_pause() { return 0; },
-    _alumbra_player_set_source() { return 0; },
-    _alumbra_player_fast_seek() { return 0; },
-    _alumbra_player_can_play_type(handle, type, typeSize, output) {
+    _lux_player_load() { return 0; },
+    _lux_player_play() { return 0; },
+    _lux_player_pause() { return 0; },
+    _lux_player_set_source() { return 0; },
+    _lux_player_fast_seek() { return 0; },
+    _lux_player_can_play_type(handle, type, typeSize, output) {
       this.HEAPU32[output >>> 2] = 2;
       return 0;
     },
-    _alumbra_player_get_paused(handle, output) { this.HEAPU8[output] = 1; return 0; },
-    _alumbra_player_get_ended(handle, output) { this.HEAPU8[output] = 0; return 0; },
-    _alumbra_player_get_autoplay(handle, output) { this.HEAPU8[output] = 0; return 0; },
-    _alumbra_player_set_autoplay() { return 0; },
-    _alumbra_player_get_loop(handle, output) { this.HEAPU8[output] = 0; return 0; },
-    _alumbra_player_set_loop() { return 0; },
-    _alumbra_player_get_duration(handle, output) { this.HEAPF64[output >>> 3] = 9; return 0; },
-    _alumbra_player_get_preload(handle, output) { this.HEAPU32[output >>> 2] = 2; return 0; },
-    _alumbra_player_set_preload() { return 0; },
-    _alumbra_player_get_default_playback_rate(handle, output) { this.HEAPF64[output >>> 3] = 1; return 0; },
-    _alumbra_player_set_default_playback_rate() { return 0; },
-    _alumbra_player_get_preserves_pitch(handle, output) { this.HEAPU8[output] = 1; return 0; },
-    _alumbra_player_set_preserves_pitch() { return 0; },
-    _alumbra_player_get_time_ranges(handle, kind, output) { this.HEAPU32[output >>> 2] = 1; return 0; },
-    _alumbra_player_get_time_range(handle, kind, index, start, end) {
+    _lux_player_get_paused(handle, output) { this.HEAPU8[output] = 1; return 0; },
+    _lux_player_get_ended(handle, output) { this.HEAPU8[output] = 0; return 0; },
+    _lux_player_get_autoplay(handle, output) { this.HEAPU8[output] = 0; return 0; },
+    _lux_player_set_autoplay() { return 0; },
+    _lux_player_get_loop(handle, output) { this.HEAPU8[output] = 0; return 0; },
+    _lux_player_set_loop() { return 0; },
+    _lux_player_get_duration(handle, output) { this.HEAPF64[output >>> 3] = 9; return 0; },
+    _lux_player_get_preload(handle, output) { this.HEAPU32[output >>> 2] = 2; return 0; },
+    _lux_player_set_preload() { return 0; },
+    _lux_player_get_default_playback_rate(handle, output) { this.HEAPF64[output >>> 3] = 1; return 0; },
+    _lux_player_set_default_playback_rate() { return 0; },
+    _lux_player_get_preserves_pitch(handle, output) { this.HEAPU8[output] = 1; return 0; },
+    _lux_player_set_preserves_pitch() { return 0; },
+    _lux_player_get_time_ranges(handle, kind, output) { this.HEAPU32[output >>> 2] = 1; return 0; },
+    _lux_player_get_time_range(handle, kind, index, start, end) {
       this.HEAPF64[start >>> 3] = 0;
       this.HEAPF64[end >>> 3] = 9;
       return 0;
     },
-    _alumbra_player_get_source(handle, output, sizePointer) {
+    _lux_player_get_source(handle, output, sizePointer) {
       if (!this.handles.has(handle)) return 2;
       this.HEAPU32[sizePointer >>> 2] = 0;
       return 0;
     },
-    _alumbra_player_get_current_time(handle, output) {
+    _lux_player_get_current_time(handle, output) {
       if (!this.handles.has(handle)) return 2;
       this.HEAPF64[output >>> 3] = 2.5;
       return 0;
     },
-    _alumbra_player_set_current_time() { return 0; },
-    _alumbra_player_get_seeking(handle, output) {
+    _lux_player_set_current_time() { return 0; },
+    _lux_player_get_seeking(handle, output) {
       this.HEAPU8[output] = 1;
       return 0;
     },
-    _alumbra_player_get_volume(handle, output) {
+    _lux_player_get_volume(handle, output) {
       this.HEAPF64[output >>> 3] = 0.75;
       return 0;
     },
-    _alumbra_player_set_volume() { return 0; },
-    _alumbra_player_get_muted(handle, output) {
+    _lux_player_set_volume() { return 0; },
+    _lux_player_get_muted(handle, output) {
       this.HEAPU8[output] = 0;
       return 0;
     },
-    _alumbra_player_set_muted() { return 0; },
-    _alumbra_player_get_playback_rate(handle, output) {
+    _lux_player_set_muted() { return 0; },
+    _lux_player_get_playback_rate(handle, output) {
       this.HEAPF64[output >>> 3] = 1;
       return 0;
     },
-    _alumbra_player_set_playback_rate() { return 0; },
-    _alumbra_player_get_ready_state(handle, output) {
+    _lux_player_set_playback_rate() { return 0; },
+    _lux_player_get_ready_state(handle, output) {
       this.HEAPU32[output >>> 2] = 3;
       return 0;
     },
-    _alumbra_player_get_network_state(handle, output) {
+    _lux_player_get_network_state(handle, output) {
       this.HEAPU32[output >>> 2] = 2;
       return 0;
     },
-    _alumbra_player_get_statistics(handle, output) {
+    _lux_player_get_statistics(handle, output) {
       this.HEAPU64[(output + 8) >>> 3] = (1n << 0n) | (1n << 1n) | (1n << 9n);
       this.HEAPF64[(output + 16) >>> 3] = 1.5;
       this.HEAPU64[(output + 24) >>> 3] = 2n;
       this.HEAPF64[(output + 88) >>> 3] = 125;
       return 0;
     },
-    _alumbra_player_get_error(handle, info, message, size) {
+    _lux_player_get_error(handle, info, message, size) {
       this.HEAPU32[(info >>> 2) + 1] = 0;
       this.HEAPU32[size >>> 2] = 0;
       return 0;
     },
-    _alumbra_player_poll_event(handle, event, available) {
+    _lux_player_poll_event(handle, event, available) {
       if (!this.pendingEvent) {
         this.HEAPU8[available] = 0;
         return 0;
@@ -149,17 +149,17 @@ function createModule() {
       this.HEAPU8[available] = 1;
       return 0;
     },
-    _alumbra_player_text_track_count(handle, count) {
+    _lux_player_text_track_count(handle, count) {
       this.HEAPU32[count >>> 2] = this.tracks.size;
       return 0;
     },
-    _alumbra_player_text_track_at(handle, index, output) {
+    _lux_player_text_track_at(handle, index, output) {
       const track = [...this.tracks.keys()][index];
       if (track === undefined) return 1;
       this.HEAPU64[output >>> 3] = track;
       return 0;
     },
-    _alumbra_player_add_text_track(handle, kind, label, labelSize, language, languageSize, output) {
+    _lux_player_add_text_track(handle, kind, label, labelSize, language, languageSize, output) {
       const id = this.nextTrack++;
       this.tracks.set(id, {
         kind,
@@ -170,41 +170,41 @@ function createModule() {
       this.HEAPU64[output >>> 3] = id;
       return 0;
     },
-    _alumbra_text_track_release(track) { return this.tracks.delete(track) ? 0 : 2; },
-    _alumbra_text_track_get_kind(track, output) {
+    _lux_text_track_release(track) { return this.tracks.delete(track) ? 0 : 2; },
+    _lux_text_track_get_kind(track, output) {
       this.HEAPU32[output >>> 2] = this.tracks.get(track)?.kind ?? 0;
       return this.tracks.has(track) ? 0 : 2;
     },
-    _alumbra_text_track_get_mode(track, output) {
+    _lux_text_track_get_mode(track, output) {
       this.HEAPU32[output >>> 2] = this.tracks.get(track)?.mode ?? 0;
       return this.tracks.has(track) ? 0 : 2;
     },
-    _alumbra_text_track_set_mode(track, mode) {
+    _lux_text_track_set_mode(track, mode) {
       const value = this.tracks.get(track);
       if (value === undefined) return 2;
       value.mode = mode;
       return 0;
     },
-    _alumbra_text_track_get_id(track, output, sizePointer) {
+    _lux_text_track_get_id(track, output, sizePointer) {
       const value = this.tracks.get(track);
       if (value === undefined) return 2;
       this.writeString(value.label.toLowerCase(), output, sizePointer);
       return 0;
     },
-    _alumbra_text_track_get_label(track, output, sizePointer) {
+    _lux_text_track_get_label(track, output, sizePointer) {
       const value = this.tracks.get(track);
       if (value === undefined) return 2;
       this.writeString(value.label, output, sizePointer);
       return 0;
     },
-    _alumbra_text_track_get_language(track, output, sizePointer) {
+    _lux_text_track_get_language(track, output, sizePointer) {
       const value = this.tracks.get(track);
       if (value === undefined) return 2;
       this.writeString(value.language, output, sizePointer);
       return 0;
     },
-    _alumbra_settings_get() { return 1; },
-    _alumbra_settings_set() { return 0; },
+    _lux_settings_get() { return 1; },
+    _lux_settings_set() { return 0; },
     UTF8ToString(pointer, size) {
       return new TextDecoder().decode(this.HEAPU8.subarray(pointer, pointer + size));
     },
@@ -231,7 +231,7 @@ test("player bindings expose state and dispose every handle", () => {
   const module = createModule();
   const baseline = module.allocations.size;
   for (let index = 0; index < 500; index += 1) {
-    const player = AlumbraPlayer.create(module);
+    const player = LuxPlayer.create(module);
     assert.equal(player.getCurrentTime(), 2.5);
     assert.equal(player.isSeeking(), true);
     assert.equal(player.getVolume(), 0.75);
@@ -269,7 +269,7 @@ test("player bindings expose state and dispose every handle", () => {
 
 test("notify hook pulls events and dispatches them on the JS event loop", async () => {
   const module = createModule();
-  const player = AlumbraPlayer.create(module);
+  const player = LuxPlayer.create(module);
   const received = new Promise((resolve) => {
     player.addEventListener("timeupdate", (event) => resolve(event.detail));
   });
@@ -286,7 +286,7 @@ test("notify hook pulls events and dispatches them on the JS event loop", async 
 
 test("play promise resolves on the pulled playing event", async () => {
   const module = createModule();
-  const player = AlumbraPlayer.create(module);
+  const player = LuxPlayer.create(module);
   const result = player.play();
   module.eventType = 11;
   module.pendingEvent = true;
@@ -297,7 +297,7 @@ test("play promise resolves on the pulled playing event", async () => {
 
 test("text track handles expose typed metadata and release explicitly", () => {
   const module = createModule();
-  const player = AlumbraPlayer.create(module);
+  const player = LuxPlayer.create(module);
   const track = player.addTextTrack(0, "English", "en");
   assert.equal(track.kind, 0);
   assert.equal(track.label, "English");
@@ -343,8 +343,8 @@ test("SDK request hooks can be configured and cleared", () => {
   const module = {};
   const hook = ({ url }) => ({ url: `${url}?signed=1` });
   setRequestHook(module, hook);
-  assert.equal(module.AlumbraRequestHook, hook);
+  assert.equal(module.LuxRequestHook, hook);
   setRequestHook(module, null);
-  assert.equal(module.AlumbraRequestHook, null);
+  assert.equal(module.LuxRequestHook, null);
   assert.throws(() => setRequestHook(module, "invalid"), TypeError);
 });

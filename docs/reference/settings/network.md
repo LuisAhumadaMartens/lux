@@ -200,7 +200,7 @@ Whether the web transport sends the request priority hint to fetch where the bro
 
 ## `network.http.user_agent`
 
-User-Agent that HTTP byte streams send. The empty default sends `Alumbra/&lt;version&gt;`. A web port cannot set this header and ignores the key.
+User-Agent that HTTP byte streams send. The empty default sends `Lux/&lt;version&gt;`. A web port cannot set this header and ignores the key.
 
 | Field | Value |
 |-------|-------|

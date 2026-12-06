@@ -1,10 +1,10 @@
-PROJECT_NAME = Alumbra
+PROJECT_NAME = Lux
 PROJECT_BRIEF = "C++ API reference"
 OUTPUT_DIRECTORY = build/cpp-reference
 INPUT = antumbra/design_tokens/include antumbra/desktop_ui/include penumbra/interface/include umbra/base/include umbra/player/include umbra/ads/include umbra/c_api/include docs/api/cpp
 FILE_PATTERNS = *.h *.md
 RECURSIVE = YES
-EXCLUDE_SYMBOLS = alumbra::design_tokens::internal penumbra::internal umbra::base::internal umbra::player::internal umbra::base::detail *internal::*
+EXCLUDE_SYMBOLS = lux::design_tokens::internal penumbra::internal umbra::base::internal umbra::player::internal umbra::base::detail *internal::*
 EXTENSION_MAPPING = md=C++
 FILTER_PATTERNS = "*.md=python3 tools/cpp-reference/sidecar_filter.py"
 EXAMPLE_PATH = test/consumer/examples

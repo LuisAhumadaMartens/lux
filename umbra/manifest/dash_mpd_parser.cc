@@ -1828,7 +1828,7 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
     const std::optional<penumbra::TimeDelta>& period_duration,
     const std::vector<std::string>& adaptation_bases, SwitchingSet& set) {
   if (HasUnknownEssentialProperty(representation_node)) {
-    ALUMBRA_LOG(kManifest, kWarning)
+    LUX_LOG(kManifest, kWarning)
         << "DASH Representation excluded for unknown EssentialProperty";
     return std::shared_ptr<const Track>();
   }
@@ -1937,7 +1937,7 @@ absl::StatusOr<std::shared_ptr<const SwitchingSet>> ParseAdaptationSet(
     const std::optional<penumbra::TimeDelta>& period_duration,
     const std::vector<std::string>& period_bases) {
   if (HasUnknownEssentialProperty(adaptation_node)) {
-    ALUMBRA_LOG(kManifest, kWarning)
+    LUX_LOG(kManifest, kWarning)
         << "DASH AdaptationSet excluded for unknown EssentialProperty";
     return std::shared_ptr<const SwitchingSet>();
   }

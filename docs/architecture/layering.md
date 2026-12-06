@@ -40,8 +40,8 @@ fails both checks, and a port may use its platform libraries, so `penumbra/deskt
 
 Changing the allowlist is an architectural change: explain the new entry's rationale in the pull request and
 link the definition or ADR that justifies it. The generated settings headers (#54) get their entries when that
-generator defines its include path. The design-token header (`alumbra/design_tokens/design_tokens.h`, target
-`alumbra::design_tokens`) lives in Antumbra and includes only the standard library; renderers use it, Umbra
+generator defines its include path. The design-token header (`lux/design_tokens/design_tokens.h`, target
+`lux::design_tokens`) lives in Antumbra and includes only the standard library; renderers use it, Umbra
 does not, so it needs no allowlist entry.
 
 ## How the checks work
@@ -52,7 +52,7 @@ the including file is classified by its repository path, so `"../penumbra/deskto
 caught. Every other include is classified by its normalised spelling. Preprocessor conditionals are not
 evaluated: an include inside `#if` is still checked, which errs on the side of rejecting.
 
-**Link graph.** [`cmake/AlumbraLayering.cmake`](../../cmake/AlumbraLayering.cmake) runs at the end of
+**Link graph.** [`cmake/LuxLayering.cmake`](../../cmake/LuxLayering.cmake) runs at the end of
 configuration (via `cmake_language(DEFER)`) and writes `<build>/layering/link-graph-<CONFIG>.tsv` with
 `file(GENERATE)`. Each target's `LINK_LIBRARIES` and `INTERFACE_LINK_LIBRARIES` are evaluated with
 `$<TARGET_GENEX_EVAL>`, so `$<LINK_ONLY>`, configuration conditions and private links of static libraries are
@@ -98,6 +98,6 @@ is part of the production build.
 | `links/umbra_reaches_platform_library` | `umbra::engine -> umbra::helper -> SDL3::SDL3` |
 | `links/port_links_port` | `penumbra::desktop -> penumbra::web` |
 
-The link fixtures are tiny CMake projects that reuse `cmake/AlumbraLayering.cmake` and the parent build's
+The link fixtures are tiny CMake projects that reuse `cmake/LuxLayering.cmake` and the parent build's
 toolchain settings; [`run_fixture.cmake`](../../test/build/layering/run_fixture.cmake) configures each one, runs
 the check and asserts the outcome and message.

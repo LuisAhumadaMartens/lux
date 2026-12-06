@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/input_translator.h"
+#include "lux/desktop_ui/input_translator.h"
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keycode.h>
@@ -8,14 +8,14 @@
 #include <string>
 #include <vector>
 
-#include "alumbra/desktop_ui/compose.h"
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/layout.h"
+#include "lux/desktop_ui/compose.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/layout.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/keyboard_map.h"
 #include "umbra/ui/types.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 using umbra::ui::ControlId;

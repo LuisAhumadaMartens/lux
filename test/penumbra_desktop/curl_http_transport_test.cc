@@ -233,7 +233,7 @@ class CurlTransportTest : public ::testing::Test {
   std::shared_ptr<CurlHttpTransport> TrustingTransport() {
     const fs::path path =
         fs::temp_directory_path() /
-        absl::StrCat("alumbra_curl_test_ca_", server_->Port(), ".pem");
+        absl::StrCat("lux_curl_test_ca_", server_->Port(), ".pem");
     {
       std::ofstream out(path);
       out << server_->CertificatePem();

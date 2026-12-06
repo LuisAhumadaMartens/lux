@@ -7,19 +7,19 @@
 
 ## Context
 
-Alumbra's documentation is plain Markdown in `docs/`: vision, architecture, roadmap, ADRs and research notes.
+Lux's documentation is plain Markdown in `docs/`: vision, architecture, roadmap, ADRs and research notes.
 GitHub renders it, including Mermaid diagrams, and it stays the single source. A site has to add what GitHub
 cannot:
 
 - navigation and search;
 - generated API references for C++ (Umbra and the C ABI), TypeScript, Kotlin and Swift;
 - the settings reference generated from the [ADR-0017](0017-settings-schema-and-configuration.md) schema (#55);
-- live embeds of `<alumbra-player>` and the design playground ([ADR-0019](0019-design-tokens.md)).
+- live embeds of `<lux-player>` and the design playground ([ADR-0019](0019-design-tokens.md)).
 
 A repository has one GitHub Pages site, so the docs, the web demo and the playground are built into one Pages
 artefact by one workflow ([ADR-0012](0012-repository-topology-and-packaging.md)).
 
-Alumbra-owned code has no comments. API documentation therefore cannot come from documentation comments,
+Lux-owned code has no comments. API documentation therefore cannot come from documentation comments,
 docstrings or snippet markers. The tools must read it from elsewhere and still enforce that every public symbol is
 documented. Doxygen can document a symbol from a separate file with structural commands (`\fn`, `\class`,
 `\struct`, …) and DocC has documentation extension files. TypeDoc and Dokka read only comments in the sources they
@@ -66,7 +66,7 @@ no-comments rule absolute: Doxygen and DocC read them natively, and the build fa
 
 ### Hosting and layout
 
-- The site is served at `https://luisahumadamartens.github.io/alumbra/`. The base path is configured in one place,
+- The site is served at `https://luisahumadamartens.github.io/lux/`. The base path is configured in one place,
   so a custom domain later is a configuration change plus a DNS record; GitHub redirects the old URL.
 - One workflow assembles one Pages artefact:
   - `/` — documentation;
@@ -103,7 +103,7 @@ Pagefind, built into Starlight. The API subtrees keep their generators' own sear
 
 ### Versioning
 
-The site is unversioned and publishes `main` until Alumbra's first version, 1.0.0, which is cut after the milestone
+The site is unversioned and publishes `main` until Lux's first version, 1.0.0, which is cut after the milestone
 backlog is complete. From 1.0.0 the site keeps one snapshot per minor release, using the `starlight-versions`
 plugin; the policy is revisited at 1.0.0.
 

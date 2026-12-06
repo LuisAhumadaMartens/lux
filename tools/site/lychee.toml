@@ -8,5 +8,5 @@ timeout = 30
 max_concurrency = 8
 exclude_path = ["/api/cpp/"]
 exclude = [
-  "^https://luisahumadamartens\\.github\\.io/alumbra/",
+  "^https://luisahumadamartens\\.github\\.io/lux/",
 ]

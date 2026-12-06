@@ -9,7 +9,7 @@ target_link_libraries(umbra_codec_unittests PRIVATE
   umbra::codec GTest::gtest_main GTest::gmock)
 target_include_directories(umbra_codec_unittests PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}")
-alumbra_target_options(umbra_codec_unittests)
+lux_target_options(umbra_codec_unittests)
 target_compile_options(umbra_codec_unittests PRIVATE -fno-exceptions)
 gtest_discover_tests(umbra_codec_unittests
   TEST_PREFIX "umbra_codec_unittests."

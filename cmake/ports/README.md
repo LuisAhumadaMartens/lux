@@ -1,7 +1,7 @@
 # vcpkg overlay ports
 
 `vcpkg.json` lists this directory under `overlay-ports`. Each port here is a copy of the port at the pinned
-`builtin-baseline` with the smallest change that Alumbra needs, so a baseline bump must re-copy it.
+`builtin-baseline` with the smallest change that Lux needs, so a baseline bump must re-copy it.
 
 ## `sdl3`
 

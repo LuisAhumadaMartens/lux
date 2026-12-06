@@ -15,11 +15,11 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
-#include "alumbra/design_tokens/design_tokens.h"
-#include "alumbra/desktop_ui/layout.h"
-#include "alumbra/desktop_ui/strings.h"
 #include "golden_image.h"
 #include "harness.h"
+#include "lux/design_tokens/design_tokens.h"
+#include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/strings.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "scenarios.h"
 #include "ui_rig.h"
@@ -28,7 +28,7 @@
 #include "umbra/ui/input.h"
 #include "umbra/ui/types.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 using penumbra::desktop::RgbaImage;
@@ -42,10 +42,10 @@ constexpr double kMeanLimit = 0.5;
 
 void ExpectGolden(const std::string& name, const RgbaImage& actual) {
   const std::string golden_path =
-      std::string(ALUMBRA_UI_GOLDEN_DIR) + "/" + name + ".png";
+      std::string(LUX_UI_GOLDEN_DIR) + "/" + name + ".png";
   const std::string actual_path =
-      std::string(ALUMBRA_UI_ACTUAL_DIR) + "/" + name + ".png";
-  const char* update = SDL_getenv("ALUMBRA_UI_GOLDEN_UPDATE");
+      std::string(LUX_UI_ACTUAL_DIR) + "/" + name + ".png";
+  const char* update = SDL_getenv("LUX_UI_GOLDEN_UPDATE");
   if (update != nullptr && std::string(update) == "1") {
     ASSERT_TRUE(testing::WriteFile(golden_path, testing::ToPng(actual)));
     return;
@@ -54,7 +54,7 @@ void ExpectGolden(const std::string& name, const RgbaImage& actual) {
   if (!bytes.has_value()) {
     testing::WriteFile(actual_path, testing::ToPng(actual));
     FAIL() << "Missing golden " << golden_path << "; review " << actual_path
-           << " and commit it with ALUMBRA_UI_GOLDEN_UPDATE=1";
+           << " and commit it with LUX_UI_GOLDEN_UPDATE=1";
   }
   const std::optional<RgbaImage> expected = testing::FromPng(*bytes);
   ASSERT_TRUE(expected.has_value()) << golden_path;
@@ -79,7 +79,7 @@ void ExpectGolden(const std::string& name, const RgbaImage& actual) {
       diff.pixels.at((pixel * 4) + 3) = 255;
     }
     testing::WriteFile(
-        std::string(ALUMBRA_UI_ACTUAL_DIR) + "/diff-" + name + ".png",
+        std::string(LUX_UI_ACTUAL_DIR) + "/diff-" + name + ".png",
         testing::ToPng(diff));
   }
   EXPECT_TRUE(within) << name << ": max " << result.max_difference << ", mean "
@@ -246,7 +246,7 @@ TEST_F(DesktopUiGoldenTest, TokenOverrideChangesTheImageWithoutCodeChanges) {
   design_tokens::Color colour;
   colour.components = orange;
   colour.srgb = orange;
-  options.ui.overrides.alumbra_token_player_sseekbar_splayed = colour;
+  options.ui.overrides.lux_token_player_sseekbar_splayed = colour;
   std::unique_ptr<Rig> changed = MakeRig(options);
   ASSERT_NE(changed, nullptr);
   testing::Playing(changed->harness);

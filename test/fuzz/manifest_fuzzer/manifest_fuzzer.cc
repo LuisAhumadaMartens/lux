@@ -34,7 +34,7 @@ void Check(bool condition) {
 
 void CheckError(const absl::Status& status) {
   Check(status.code() == absl::StatusCode::kInvalidArgument);
-  Check(status.message().find("ALUMBRA-2001") != std::string_view::npos);
+  Check(status.message().find("LUX-2001") != std::string_view::npos);
 }
 
 class Cursor {

@@ -98,7 +98,7 @@
         "windowscodecs", "ws2_32", "WindowsApp", "wsock32"
       ],
       "patterns": ["-framework *", "-Wl,-framework,*"],
-      "rationale": "Operating-system runtimes and frameworks are terminal link dependencies for every layer. They provide platform facilities without representing an Alumbra port or a third-party library."
+      "rationale": "Operating-system runtimes and frameworks are terminal link dependencies for every layer. They provide platform facilities without representing an Lux port or a third-party library."
     },
     "scopes": [
       {

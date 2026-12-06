@@ -27,26 +27,25 @@ namespace {
 
 EM_JS(void, CreateFetchTransport,
       (uintptr_t core, int credentials, int priorities), {
-        globalThis.AlumbraFetchTransport.create(Module, core, credentials,
-                                                priorities);
+        globalThis.LuxFetchTransport.create(Module, core, credentials,
+                                            priorities);
       });
 
 EM_JS(void, StartFetchRequest,
       (uintptr_t core, uint32_t identifier, const char* request_json,
        const uint8_t* body, size_t body_size),
       {
-        globalThis.AlumbraFetchTransport.start(Module, core, identifier,
-                                               request_json, body, body_size);
+        globalThis.LuxFetchTransport.start(Module, core, identifier,
+                                           request_json, body, body_size);
       });
 
 EM_JS(void, ControlFetchRequest,
       (uintptr_t core, uint32_t identifier, int action), {
-        globalThis.AlumbraFetchTransport.control(Module, core, identifier,
-                                                 action);
+        globalThis.LuxFetchTransport.control(Module, core, identifier, action);
       });
 
 EM_JS(void, DestroyFetchTransport, (uintptr_t core),
-      { globalThis.AlumbraFetchTransport.destroy(Module, core); });
+      { globalThis.LuxFetchTransport.destroy(Module, core); });
 
 std::string JsonString(std::string_view value) {
   std::string result = "\"";
@@ -384,36 +383,36 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
 
 extern "C" {
 
-EMSCRIPTEN_KEEPALIVE void alumbra_web_http_response_begin(
-    uintptr_t core, uint32_t identifier, int status, int protocol,
-    const char* final_url) {
+EMSCRIPTEN_KEEPALIVE void lux_web_http_response_begin(uintptr_t core,
+                                                      uint32_t identifier,
+                                                      int status, int protocol,
+                                                      const char* final_url) {
   reinterpret_cast<FetchHttpTransport::Core*>(core)->ResponseBegin(
       identifier, status, protocol, TakeString(const_cast<char*>(final_url)));
 }
 
-EMSCRIPTEN_KEEPALIVE void alumbra_web_http_response_header(uintptr_t core,
-                                                           uint32_t identifier,
-                                                           const char* name,
-                                                           const char* value) {
+EMSCRIPTEN_KEEPALIVE void lux_web_http_response_header(uintptr_t core,
+                                                       uint32_t identifier,
+                                                       const char* name,
+                                                       const char* value) {
   reinterpret_cast<FetchHttpTransport::Core*>(core)->ResponseHeader(
       identifier, TakeString(const_cast<char*>(name)),
       TakeString(const_cast<char*>(value)));
 }
 
-EMSCRIPTEN_KEEPALIVE void alumbra_web_http_response_end(uintptr_t core,
-                                                        uint32_t identifier) {
+EMSCRIPTEN_KEEPALIVE void lux_web_http_response_end(uintptr_t core,
+                                                    uint32_t identifier) {
   reinterpret_cast<FetchHttpTransport::Core*>(core)->ResponseEnd(identifier);
 }
 
-EMSCRIPTEN_KEEPALIVE void alumbra_web_http_chunk(uintptr_t core,
-                                                 uint32_t identifier,
-                                                 uint8_t* data, size_t size,
-                                                 double arrival) {
+EMSCRIPTEN_KEEPALIVE void lux_web_http_chunk(uintptr_t core,
+                                             uint32_t identifier, uint8_t* data,
+                                             size_t size, double arrival) {
   reinterpret_cast<FetchHttpTransport::Core*>(core)->Chunk(identifier, data,
                                                            size, arrival);
 }
 
-EMSCRIPTEN_KEEPALIVE void alumbra_web_http_complete(
+EMSCRIPTEN_KEEPALIVE void lux_web_http_complete(
     uintptr_t core, uint32_t identifier, int status, double start,
     double response, double completion, uint64_t body_bytes, int protocol,
     int coarse_timing) {
@@ -422,18 +421,17 @@ EMSCRIPTEN_KEEPALIVE void alumbra_web_http_complete(
       coarse_timing != 0);
 }
 
-EMSCRIPTEN_KEEPALIVE void alumbra_web_http_error(uintptr_t core,
-                                                 uint32_t identifier,
-                                                 int timeout,
-                                                 const char* detail) {
+EMSCRIPTEN_KEEPALIVE void lux_web_http_error(uintptr_t core,
+                                             uint32_t identifier, int timeout,
+                                             const char* detail) {
   reinterpret_cast<FetchHttpTransport::Core*>(core)->Error(
       identifier, timeout,
       detail == nullptr ? "fetch failed"
                         : TakeString(const_cast<char*>(detail)));
 }
 
-EMSCRIPTEN_KEEPALIVE void alumbra_web_http_ended(uintptr_t core,
-                                                 uint32_t identifier) {
+EMSCRIPTEN_KEEPALIVE void lux_web_http_ended(uintptr_t core,
+                                             uint32_t identifier) {
   reinterpret_cast<FetchHttpTransport::Core*>(core)->Ended(identifier);
 }
 }

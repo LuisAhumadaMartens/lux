@@ -1,6 +1,6 @@
 # Umbra — the portable C++ engine
 
-The core of Alumbra: everything that does not depend on a platform. Pipeline and clock, sources (progressive,
+The core of Lux: everything that does not depend on a platform. Pipeline and clock, sources (progressive,
 HLS, DASH, low-latency, network protocols), ABR and buffering, demuxers, text tracks, the ad manager, settings
 and the headless UI state machine, all behind an HTMLMediaElement-shaped API.
 

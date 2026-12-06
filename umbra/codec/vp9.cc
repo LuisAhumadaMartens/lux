@@ -30,24 +30,24 @@ absl::Status Validate(const Vp9Config& config) {
 
 absl::StatusOr<Vp9Config> ParseVpcC(Bytes full_box_payload) {
   RecordReader reader(full_box_payload, "vpcC");
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t header, reader.U32());
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t header, reader.U32());
   const std::uint32_t version = header >> 24U;
   if (version != 1) {
     return Unsupported(absl::StrCat("vpcC version ", version));
   }
   Vp9Config config;
-  ALUMBRA_ASSIGN_OR_RETURN(config.profile, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(config.level, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t packed, reader.U8());
+  LUX_ASSIGN_OR_RETURN(config.profile, reader.U8());
+  LUX_ASSIGN_OR_RETURN(config.level, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t packed, reader.U8());
   config.bit_depth = packed >> 4U;
   config.chroma_subsampling = (packed >> 1U) & 7U;
   config.full_range = (packed & 1U) != 0;
-  ALUMBRA_ASSIGN_OR_RETURN(config.colour_primaries, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(config.transfer_characteristics, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(config.matrix_coefficients, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint16_t init_size, reader.U16());
-  ALUMBRA_RETURN_IF_ERROR(reader.Skip(init_size));
-  ALUMBRA_RETURN_IF_ERROR(Validate(config));
+  LUX_ASSIGN_OR_RETURN(config.colour_primaries, reader.U8());
+  LUX_ASSIGN_OR_RETURN(config.transfer_characteristics, reader.U8());
+  LUX_ASSIGN_OR_RETURN(config.matrix_coefficients, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint16_t init_size, reader.U16());
+  LUX_RETURN_IF_ERROR(reader.Skip(init_size));
+  LUX_RETURN_IF_ERROR(Validate(config));
   return config;
 }
 

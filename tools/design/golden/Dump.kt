@@ -1,18 +1,18 @@
-package org.alumbra.designtokens.golden
+package org.lux.designtokens.golden
 
-import org.alumbra.designtokens.Color
-import org.alumbra.designtokens.Context
-import org.alumbra.designtokens.Contrast
-import org.alumbra.designtokens.Density
-import org.alumbra.designtokens.DynamicRange
-import org.alumbra.designtokens.Motion
-import org.alumbra.designtokens.Overrides
-import org.alumbra.designtokens.Rgb
-import org.alumbra.designtokens.ShadowLayer
-import org.alumbra.designtokens.ColorSpace
-import org.alumbra.designtokens.Theme
-import org.alumbra.designtokens.Tokens
-import org.alumbra.designtokens.Value
+import org.lux.designtokens.Color
+import org.lux.designtokens.Context
+import org.lux.designtokens.Contrast
+import org.lux.designtokens.Density
+import org.lux.designtokens.DynamicRange
+import org.lux.designtokens.Motion
+import org.lux.designtokens.Overrides
+import org.lux.designtokens.Rgb
+import org.lux.designtokens.ShadowLayer
+import org.lux.designtokens.ColorSpace
+import org.lux.designtokens.Theme
+import org.lux.designtokens.Tokens
+import org.lux.designtokens.Value
 
 private fun string(value: String): String {
     val builder = StringBuilder("\"")
@@ -78,11 +78,11 @@ fun main() {
         }
     }
     val semantic =
-        Overrides().apply { alumbra_token_color_scontrol_sbackground = srgb(0.25, 0.5, 0.75, 1.0) }
+        Overrides().apply { lux_token_color_scontrol_sbackground = srgb(0.25, 0.5, 0.75, 1.0) }
     val component =
         Overrides().apply {
-            alumbra_token_color_scontrol_sbackground = srgb(0.25, 0.5, 0.75, 1.0)
-            alumbra_token_player_sbutton_sbackground_sfocus = srgb(0.125, 0.25, 0.375, 0.5)
+            lux_token_color_scontrol_sbackground = srgb(0.25, 0.5, 0.75, 1.0)
+            lux_token_player_sbutton_sbackground_sfocus = srgb(0.125, 0.25, 0.375, 0.5)
         }
     println(
         "{\"language\":\"kotlin\",\"contexts\":${contexts.joinToString(",", "{", "}")}," +

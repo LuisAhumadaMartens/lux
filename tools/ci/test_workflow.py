@@ -151,10 +151,10 @@ class WorkflowTest(unittest.TestCase):
             "python3 tools/conformance/assets.py validate\n"
             "python3 tools/conformance/assets.py attribution --check\n")
         tests = steps["Test the manifest tools"]
-        self.assertEqual(tests["env"]["ALUMBRA_REQUIRE_PYYAML"], "1")
+        self.assertEqual(tests["env"]["LUX_REQUIRE_PYYAML"], "1")
         self.assertIn("unittest discover -s tools/conformance", tests["run"])
         generated = steps["Generate and verify synthetic clips offline"]
-        self.assertEqual(generated["env"]["ALUMBRA_ASSET_OFFLINE"], "1")
+        self.assertEqual(generated["env"]["LUX_ASSET_OFFLINE"], "1")
         self.assertEqual(generated["run"].count("fetch --tags generated"), 2)
         self.assertIn("grep -v ': cached '", generated["run"])
         self.assertNotIn("probe", " ".join(step.get("run", "") for step in job["steps"]))
@@ -409,9 +409,9 @@ class WorkflowTest(unittest.TestCase):
                      if step.get("id") == "fuzz-smoke")
         canary_configure = commands.index(
             "cmake --preset fuzz -DVCPKG_TARGET_TRIPLET=x64-linux-asan "
-            "-DALUMBRA_FUZZ_CANARIES=ON")
+            "-DLUX_FUZZ_CANARIES=ON")
         canary_build = commands.index(
-            "cmake --build --preset fuzz --target alumbra_fuzz_canaries")
+            "cmake --build --preset fuzz --target lux_fuzz_canaries")
         canaries = next(index for index, command in enumerate(commands)
                         if command.startswith(
                             "ctest --preset fuzz -L fuzz_canary "))
@@ -431,11 +431,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(canary_configure, canary_build)
         self.assertLess(canary_build, canaries)
         reports = "${{ runner.temp }}/reports/fuzz"
-        self.assertEqual(steps[smoke]["env"]["ALUMBRA_FUZZ_REPORT_DIR"],
+        self.assertEqual(steps[smoke]["env"]["LUX_FUZZ_REPORT_DIR"],
                          reports)
         self.assertIn("%p-%m.profraw",
                       steps[smoke]["env"]["LLVM_PROFILE_FILE"])
-        self.assertEqual(steps[canaries]["env"]["ALUMBRA_FUZZ_REPORT_DIR"],
+        self.assertEqual(steps[canaries]["env"]["LUX_FUZZ_REPORT_DIR"],
                          reports)
         upload = next(step for step in steps
                       if step.get("uses", "").startswith(
@@ -457,9 +457,9 @@ class WorkflowTest(unittest.TestCase):
 
         configure = named("configurePresets")
         self.assertEqual(configure["inherits"], "asan")
-        self.assertIs(configure["cacheVariables"]["ALUMBRA_FUZZING"], True)
-        self.assertEqual(configure["cacheVariables"]["ALUMBRA_PORT"], "none")
-        self.assertEqual(named("buildPresets")["targets"], ["alumbra_fuzz"])
+        self.assertIs(configure["cacheVariables"]["LUX_FUZZING"], True)
+        self.assertEqual(configure["cacheVariables"]["LUX_PORT"], "none")
+        self.assertEqual(named("buildPresets")["targets"], ["lux_fuzz"])
         test = named("testPresets")
         self.assertEqual(test["filter"]["include"]["label"], "^fuzz_")
         self.assertEqual(test["execution"]["noTestsAction"], "error")

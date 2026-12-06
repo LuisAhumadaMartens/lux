@@ -32,7 +32,7 @@ ExcludeHeaderFilterRegex: '(^|/)(build|generated|third_party|third-party|vendor|
 FormatStyle: file
 CheckOptions:
   - key: cppcoreguidelines-macro-usage.AllowedRegexp
-    value: '^ALUMBRA_[A-Z0-9_]+$'
+    value: '^LUX_[A-Z0-9_]+$'
   - key: cppcoreguidelines-special-member-functions.AllowSoleDefaultDtor
     value: true
   - key: cppcoreguidelines-special-member-functions.AllowMissingMoveFunctions

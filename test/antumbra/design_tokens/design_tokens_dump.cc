@@ -3,11 +3,11 @@
 #include <ostream>
 #include <string_view>
 
-#include "alumbra/design_tokens/design_tokens.h"
+#include "lux/design_tokens/design_tokens.h"
 
 namespace {
 
-namespace tokens = alumbra::design_tokens;
+namespace tokens = lux::design_tokens;
 
 void WriteString(std::ostream& out, std::string_view value) {
   out << '"';
@@ -132,10 +132,9 @@ void WriteContexts(std::ostream& out) {
 int main() {
   std::cout.precision(std::numeric_limits<double>::max_digits10);
   tokens::Overrides semantic;
-  semantic.alumbra_token_color_scontrol_sbackground =
-      Opaque(0.25, 0.5, 0.75, 1.0);
+  semantic.lux_token_color_scontrol_sbackground = Opaque(0.25, 0.5, 0.75, 1.0);
   tokens::Overrides component = semantic;
-  component.alumbra_token_player_sbutton_sbackground_sfocus =
+  component.lux_token_player_sbutton_sbackground_sfocus =
       Opaque(0.125, 0.25, 0.375, 0.5);
   std::cout << R"({"language":"cpp","contexts":{)";
   WriteContexts(std::cout);

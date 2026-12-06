@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/desktop_window.h"
+#include "lux/desktop_ui/desktop_window.h"
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
-#include "alumbra/desktop_ui/desktop_ui.h"
+#include "lux/desktop_ui/desktop_ui.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/sdl_session.h"
@@ -23,7 +23,7 @@
 #include "umbra/ui/input.h"
 #include "umbra/ui/machine.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 std::int64_t ToMicros(double seconds) {

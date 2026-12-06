@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/glyph_atlas.h"
+#include "lux/desktop_ui/glyph_atlas.h"
 
 #include <algorithm>
 #include <cmath>
@@ -6,10 +6,10 @@
 #include <cstdint>
 #include <optional>
 
-#include "alumbra/desktop_ui/font_face.h"
-#include "alumbra/desktop_ui/structure.h"
+#include "lux/desktop_ui/font_face.h"
+#include "lux/desktop_ui/structure.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 constexpr float kSizeQuantum = 64.0F;

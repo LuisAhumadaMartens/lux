@@ -43,18 +43,18 @@ def create_framework(source, build_root, slice_name, preset, sdk, platform, arch
         raise RuntimeError(f"No static libraries were built for {slice_name}")
 
     slice_root = build_root / "framework-slices" / slice_name
-    framework = slice_root / "Alumbra.framework"
+    framework = slice_root / "Lux.framework"
     if slice_root.exists():
         shutil.rmtree(slice_root)
     (framework / "Headers").mkdir(parents=True)
     (framework / "Modules").mkdir()
-    library = framework / "Alumbra"
+    library = framework / "Lux"
     run(["xcrun", "libtool", "-static", "-o", str(library), *map(str, archives)], source)
     shutil.copy2(
         source / "umbra/c_api/include/umbra/c_api/c_api.h",
         framework / "Headers" / "c_api.h",
     )
-    shutil.copy2(source / "tools/apple/Alumbra.h", framework / "Headers" / "Alumbra.h")
+    shutil.copy2(source / "tools/apple/Lux.h", framework / "Headers" / "Lux.h")
     shutil.copy2(source / "tools/apple/module.modulemap", framework / "Modules/module.modulemap")
     shutil.copy2(source / "tools/apple/PrivacyInfo.xcprivacy", framework / "PrivacyInfo.xcprivacy")
     (framework / "Info.plist").write_text(
@@ -62,13 +62,13 @@ def create_framework(source, build_root, slice_name, preset, sdk, platform, arch
         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
         "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
         "<plist version=\"1.0\"><dict>"
-        "<key>CFBundleIdentifier</key><string>org.alumbra.sdk</string>"
-        "<key>CFBundleName</key><string>Alumbra</string>"
+        "<key>CFBundleIdentifier</key><string>org.lux.sdk</string>"
+        "<key>CFBundleName</key><string>Lux</string>"
         "<key>CFBundlePackageType</key><string>FMWK</string>"
         "<key>MinimumOSVersion</key><string>17.0</string>"
-        f"<key>AlumbraPlatform</key><string>{platform}</string>"
-        f"<key>AlumbraSDK</key><string>{sdk}</string>"
-        f"<key>AlumbraArchitecture</key><string>{arch}</string>"
+        f"<key>LuxPlatform</key><string>{platform}</string>"
+        f"<key>LuxSDK</key><string>{sdk}</string>"
+        f"<key>LuxArchitecture</key><string>{arch}</string>"
         "</dict></plist>\n",
         encoding="utf-8",
     )
@@ -101,7 +101,7 @@ def main():
         )
         frameworks.extend(["-framework", str(framework)])
 
-    xcframework = args.build_root / "Alumbra.xcframework"
+    xcframework = args.build_root / "Lux.xcframework"
     if xcframework.exists():
         shutil.rmtree(xcframework)
     run(["xcodebuild", "-create-xcframework", *frameworks, "-output", str(xcframework)], args.source)
@@ -109,7 +109,7 @@ def main():
     if consumer.exists():
         shutil.rmtree(consumer)
     shutil.copytree(args.source / "tools/apple/swiftpm-consumer", consumer)
-    shutil.copytree(xcframework, consumer / "Frameworks/Alumbra.xcframework")
+    shutil.copytree(xcframework, consumer / "Frameworks/Lux.xcframework")
     swift_cache = args.build_root / "swiftpm-cache"
     swift_config = args.build_root / "swiftpm-config"
     swift_security = args.build_root / "swiftpm-security"

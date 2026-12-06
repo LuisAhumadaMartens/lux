@@ -22,7 +22,7 @@
 namespace umbra::player {
 namespace {
 
-#ifndef ALUMBRA_DEFAULT_DESKTOP_PORT
+#ifndef LUX_DEFAULT_DESKTOP_PORT
 class UnavailableFactory final : public penumbra::PlayerFactory {
  public:
   [[nodiscard]] absl::StatusOr<penumbra::PortLimits> GetLimits()
@@ -78,7 +78,7 @@ std::unique_ptr<Player> Player::Create(PlayerOptions options) {
   if (!options.post_task) {
     return nullptr;
   }
-#ifdef ALUMBRA_DEFAULT_DESKTOP_PORT
+#ifdef LUX_DEFAULT_DESKTOP_PORT
   auto created = penumbra::CreateDefaultPort(options.headless);
   if (!created.ok()) {
     return nullptr;

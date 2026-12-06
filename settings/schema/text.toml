@@ -12,7 +12,7 @@ stability = "experimental"
 apply = "live"
 since = "0.1.0"
 explicitly_set = true
-description = "Enable rendering of the supported ASS and SSA subset in Alumbra's own renderer."
+description = "Enable rendering of the supported ASS and SSA subset in Lux's own renderer."
 
 [[settings]]
 key = "text.auto_select"
@@ -205,7 +205,7 @@ since = "0.1.0"
 explicitly_set = true
 description = "Select the source of caption preferences. The default uses available platform accessibility preferences and falls back to app settings."
 values = [
-  { value = "settings", description = "Use caption values supplied through Alumbra settings." },
+  { value = "settings", description = "Use caption values supplied through Lux settings." },
   { value = "platform", description = "Use platform accessibility preferences where available." },
 ]
 

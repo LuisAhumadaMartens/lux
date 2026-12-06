@@ -3,7 +3,7 @@ import test from "node:test";
 
 import "./fetch_transport.mjs";
 
-const { createFetchTransport } = globalThis.AlumbraFetchTransport;
+const { createFetchTransport } = globalThis.LuxFetchTransport;
 
 function recorder() {
   const events = [];

@@ -28,10 +28,10 @@
       },
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
-        "ALUMBRA_BUILD_TESTS": true,
-        "ALUMBRA_PORT": "desktop",
-        "ALUMBRA_BUILD_UI": true,
-        "ALUMBRA_BUILD_ADS": true,
+        "LUX_BUILD_TESTS": true,
+        "LUX_PORT": "desktop",
+        "LUX_BUILD_UI": true,
+        "LUX_BUILD_ADS": true,
         "CMAKE_EXPORT_COMPILE_COMMANDS": true,
         "CMAKE_OSX_SYSROOT": "macosx",
         "VCPKG_MANIFEST_MODE": true,
@@ -50,10 +50,10 @@
       },
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
-        "ALUMBRA_BUILD_TESTS": false,
-        "ALUMBRA_PORT": "none",
-        "ALUMBRA_BUILD_UI": false,
-        "ALUMBRA_WARNINGS_AS_ERRORS": true,
+        "LUX_BUILD_TESTS": false,
+        "LUX_PORT": "none",
+        "LUX_BUILD_UI": false,
+        "LUX_WARNINGS_AS_ERRORS": true,
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_INSTALL_PREFIX": "${sourceDir}/build/apple/${presetName}/install",
         "VCPKG_MANIFEST_MODE": true,
@@ -68,7 +68,7 @@
         "CMAKE_OSX_SYSROOT": "iphoneos",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "17.0",
-        "VCPKG_TARGET_TRIPLET": "arm64-ios-alumbra"
+        "VCPKG_TARGET_TRIPLET": "arm64-ios-lux"
       }
     },
     {
@@ -79,7 +79,7 @@
         "CMAKE_OSX_SYSROOT": "iphonesimulator",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "17.0",
-        "VCPKG_TARGET_TRIPLET": "arm64-ios-simulator-alumbra"
+        "VCPKG_TARGET_TRIPLET": "arm64-ios-simulator-lux"
       }
     },
     {
@@ -90,7 +90,7 @@
         "CMAKE_OSX_SYSROOT": "appletvos",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "17.0",
-        "VCPKG_TARGET_TRIPLET": "arm64-tvos-alumbra"
+        "VCPKG_TARGET_TRIPLET": "arm64-tvos-lux"
       }
     },
     {
@@ -101,7 +101,7 @@
         "CMAKE_OSX_SYSROOT": "appletvsimulator",
         "CMAKE_OSX_ARCHITECTURES": "arm64",
         "CMAKE_OSX_DEPLOYMENT_TARGET": "17.0",
-        "VCPKG_TARGET_TRIPLET": "arm64-tvos-simulator-alumbra"
+        "VCPKG_TARGET_TRIPLET": "arm64-tvos-simulator-lux"
       }
     },
     {
@@ -109,10 +109,10 @@
       "displayName": "Apple XCFramework",
       "inherits": "desktop",
       "cacheVariables": {
-        "ALUMBRA_BUILD_TESTS": false,
-        "ALUMBRA_PORT": "none",
-        "ALUMBRA_BUILD_UI": false,
-        "ALUMBRA_BUILD_APPLE_XCFRAMEWORK": true,
+        "LUX_BUILD_TESTS": false,
+        "LUX_PORT": "none",
+        "LUX_BUILD_UI": false,
+        "LUX_BUILD_APPLE_XCFRAMEWORK": true,
         "CMAKE_BUILD_TYPE": "Release"
       }
     },
@@ -137,7 +137,7 @@
       "displayName": "Desktop ASan and UBSan",
       "inherits": "debug",
       "cacheVariables": {
-        "ALUMBRA_SANITIZER": "address"
+        "LUX_SANITIZER": "address"
       }
     },
     {
@@ -145,7 +145,7 @@
       "displayName": "Desktop TSan",
       "inherits": "debug",
       "cacheVariables": {
-        "ALUMBRA_SANITIZER": "thread"
+        "LUX_SANITIZER": "thread"
       }
     },
     {
@@ -153,8 +153,8 @@
       "displayName": "libFuzzer with ASan and UBSan (upstream Clang)",
       "inherits": "asan",
       "cacheVariables": {
-        "ALUMBRA_FUZZING": true,
-        "ALUMBRA_PORT": "none"
+        "LUX_FUZZING": true,
+        "LUX_PORT": "none"
       }
     },
     {
@@ -162,9 +162,9 @@
       "displayName": "Core only (no port, no tests)",
       "inherits": "debug",
       "cacheVariables": {
-        "ALUMBRA_PORT": "none",
-        "ALUMBRA_BUILD_TESTS": false,
-        "ALUMBRA_BUILD_ADS": false
+        "LUX_PORT": "none",
+        "LUX_BUILD_TESTS": false,
+        "LUX_BUILD_ADS": false
       }
     },
     {
@@ -184,10 +184,10 @@
         "CMAKE_SYSTEM_NAME": "Emscripten",
         "CMAKE_C_COMPILER": "$env{EMSDK}/upstream/emscripten/emcc",
         "CMAKE_CXX_COMPILER": "$env{EMSDK}/upstream/emscripten/em++",
-        "ALUMBRA_BUILD_TESTS": true,
-        "ALUMBRA_WARNINGS_AS_ERRORS": true,
-        "ALUMBRA_PORT": "none",
-        "ALUMBRA_BUILD_UI": false,
+        "LUX_BUILD_TESTS": true,
+        "LUX_WARNINGS_AS_ERRORS": true,
+        "LUX_PORT": "none",
+        "LUX_BUILD_UI": false,
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_CXX_SCAN_FOR_MODULES": false,
         "CMAKE_CROSSCOMPILING_EMULATOR": "$env{EMSDK_NODE};${sourceDir}/tools/wasm/run_gtest.mjs",
@@ -230,7 +230,7 @@
     {
       "name": "fuzz",
       "configurePreset": "fuzz",
-      "targets": ["alumbra_fuzz"]
+      "targets": ["lux_fuzz"]
     },
     { "name": "core", "configurePreset": "core" },
     { "name": "wasm-debug", "configurePreset": "wasm-debug" },
@@ -259,7 +259,7 @@
     {
       "name": "apple-xcframework",
       "configurePreset": "apple-xcframework",
-      "targets": ["alumbra_apple_xcframework"]
+      "targets": ["lux_apple_xcframework"]
     }
   ],
   "testPresets": [

@@ -235,7 +235,7 @@ TEST_F(EventsTest, ErrorSequenceCarriesTheMediaError) {
   ASSERT_TRUE(seen.has_value());
   EXPECT_EQ(seen->code(), MediaErrorCode::kSrcNotSupported);
   EXPECT_EQ(seen->detail().code, base::ErrorCode::kNetworkAccessDenied);
-  EXPECT_EQ(seen->message().rfind("ALUMBRA-1002", 0), 0U);
+  EXPECT_EQ(seen->message().rfind("LUX-1002", 0), 0U);
   EXPECT_EQ(recorder_->StateOf("error").network_state, NetworkState::kNoSource);
 }
 

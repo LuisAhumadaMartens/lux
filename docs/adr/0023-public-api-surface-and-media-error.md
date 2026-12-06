@@ -18,7 +18,7 @@ order matter most, because UI state machines and ad SDKs depend on them.
 The HTML model is precise. `readyState` runs from `HAVE_NOTHING` (0) to `HAVE_ENOUGH_DATA` (4), and its
 transitions fire `loadedmetadata`, `loadeddata`, `canplay`, `canplaythrough` and `waiting`. `play()` returns a
 promise that resolves when playback starts and rejects with `NotAllowedError`, `NotSupportedError` or `AbortError`.
-`MediaError` has four codes and a free-form message. C++ has no promises, and Alumbra has features the element
+`MediaError` has four codes and a free-form message. C++ has no promises, and Lux has features the element
 lacks: ABR control, statistics, settings, DRM configuration, ads and UI.
 
 Accepted decisions already settle several parts, and this ADR does not reopen them:
@@ -28,12 +28,12 @@ Accepted decisions already settle several parts, and this ADR does not reopen th
   Attributes that HTML updates synchronously, such as `paused` and `currentTime`, change immediately. `timeupdate`
   fires at most every 250 ms by default (`player.events.timeupdate_interval_ms`).
 - **`MediaError`** ([ADR-0018](0018-error-model-and-recovery.md#mediaerror)). `code` and `message` follow HTML,
-  and the message starts with the catalogue code (`ALUMBRA-NNNN`). A `detail` field carries the catalogue code,
+  and the message starts with the catalogue code (`LUX-NNNN`). A `detail` field carries the catalogue code,
   category, severity, retryable flag and redacted context. Fatal errors set `MediaError`, degraded errors raise a
   warning event, and recoverable errors go only to telemetry.
 - **Installed headers** ([architecture overview](../architecture/overview.md#public-headers),
   [ADR-0013](0013-cpp-language-standard.md)). They use only the C++20 standard library and other installed
-  Alumbra headers, with no Abseil, and the installed-consumer test enforces this.
+  Lux headers, with no Abseil, and the installed-consumer test enforces this.
 - **Opt-in modules** ([ADR-0012](0012-repository-topology-and-packaging.md)). Ads and UI ship as opt-in
   packages, so integrators get no ad or UI code unless they ask for it. Their API must therefore be absent, not
   merely inert, when they are not linked.
@@ -73,7 +73,7 @@ The v1 subset and its conformance table:
 
 `play()` in C++:
 
-1. **A — Callback with an Alumbra result:** `void Play(PlayCallback done)` with an Alumbra-owned C++20 `PlayResult`.
+1. **A — Callback with an Lux result:** `void Play(PlayCallback done)` with an Lux-owned C++20 `PlayResult`.
 2. **B — Future-like request handle** that can be queried or given a continuation.
 3. **C — Both**, a callback overload and a handle.
 
@@ -142,7 +142,7 @@ UI belongs to Antumbra ([ADR-0007](0007-ui-architecture.md)).
 
 ### Conformance table
 
-- One source file lists every HTML member and event and every Alumbra extension. A generator writes the table into
+- One source file lists every HTML member and event and every Lux extension. A generator writes the table into
   `docs/reference/`, as `tools/errors/generate.py` writes the error catalogue, and nobody edits the page by hand.
 - Each row names the member, event or extension, its C++ and binding names, whether it is implemented (and since
   which milestone) or absent, its stability label and the tests that cover it.
@@ -163,13 +163,13 @@ UI belongs to Antumbra ([ADR-0007](0007-ui-architecture.md)).
 
 - `void Play(PlayCallback done)` runs `done` exactly once, on the embedder's runner, through ADR-0015's event
   queue. The result is therefore ordered against `play`, `playing` and `pause` as HTML orders the promise.
-- `PlayResult` is an Alumbra-owned C++20 type: a code (`kOk`, `kNotAllowed`, `kNotSupported` or `kAbort`) and an
+- `PlayResult` is an Lux-owned C++20 type: a code (`kOk`, `kNotAllowed`, `kNotSupported` or `kAbort`) and an
   optional `ErrorDetail`, the public type of ADR-0018 (#49). The codes match the outcomes of HTML's `play()`:
   resolved, `NotAllowedError`, `NotSupportedError` and `AbortError`.
 - `kAbort` reports a pending play interrupted by `pause()` or `load()`. `kNotAllowed` reports a platform policy that
   refuses playback, such as a browser's autoplay rules. `kNotSupported` carries the detail of the `MediaError` that
   caused it.
-- `PlayCallback` is `std::function` or a small Alumbra-owned callable; #95 chooses. It cannot be
+- `PlayCallback` is `std::function` or a small Lux-owned callable; #95 chooses. It cannot be
   `absl::AnyInvocable`, because installed headers exclude Abseil, or `std::move_only_function`, which ADR-0013 bans.
 - If the player is destroyed before the result is delivered, the callback is destroyed without running, as
   ADR-0015 drops a destroyed player's remaining events.
@@ -179,7 +179,7 @@ UI belongs to Antumbra ([ADR-0007](0007-ui-architecture.md)).
 ### `MediaError`
 
 - `error()` is empty until a fatal error occurs, as HTML's `error` is null, and `load()` clears it.
-- `MediaError` has `code()` (1 to 4, as in HTML), `message()`, which starts with `ALUMBRA-NNNN`, and `detail()`,
+- `MediaError` has `code()` (1 to 4, as in HTML), `message()`, which starts with `LUX-NNNN`, and `detail()`,
   which returns ADR-0018's `ErrorDetail`. Each catalogue code declares its `MediaError` code; #96 implements the
   mapping.
 - Degraded errors reach the app as a typed warning event that carries an `ErrorDetail`, through the subscription
@@ -239,7 +239,7 @@ UI belongs to Antumbra ([ADR-0007](0007-ui-architecture.md)).
 ### Platform adapters
 
 - On Android, an optional Maven module provides a Media3 `SimpleBasePlayer` adapter, so MediaSession, system media
-  controls and Cast work with Alumbra (M6; #194 builds the MediaSession part). The core Kotlin SDK does not depend
+  controls and Cast work with Lux (M6; #194 builds the MediaSession part). The core Kotlin SDK does not depend
   on Media3.
 - On Apple platforms, Now Playing (`MPNowPlayingInfoCenter`) and remote-command (`MPRemoteCommandCenter`) helpers
   take the place of an AVPlayer-like layer (M7, #212).
@@ -324,9 +324,9 @@ The proposal in #3 is corrected in five places to match accepted decisions:
 
 ### `play()` in C++
 
-- **A. Callback with an Alumbra result.** Good, because it maps one to one onto the HTML promise and needs no future
+- **A. Callback with an Lux result.** Good, because it maps one to one onto the HTML promise and needs no future
   machinery. Bad, because callbacks compose less well in C++.
-- **B. Future-like request handle.** Good, because it composes and callers can ignore it. Bad, because Alumbra
+- **B. Future-like request handle.** Good, because it composes and callers can ignore it. Bad, because Lux
   would own a future type with its own lifetime and threading rules.
 - **C. Both.** Good, because it is flexible. Bad, because one method gets two APIs to test and document.
 
@@ -375,7 +375,7 @@ The proposal in #3 is corrected in five places to match accepted decisions:
 
 ## References
 
-- [D-03 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/3)
+- [D-03 discussion](https://github.com/LuisAhumadaMartens/lux/issues/3)
 - [HTML: media elements](https://html.spec.whatwg.org/multipage/media.html) ·
   [ready states](https://html.spec.whatwg.org/multipage/media.html#ready-states) ·
   [playing the media resource](https://html.spec.whatwg.org/multipage/media.html#playing-the-media-resource) ·

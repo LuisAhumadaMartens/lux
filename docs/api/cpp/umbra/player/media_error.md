@@ -2,8 +2,8 @@
 The fatal error of the media element.
 
 HTML counterpart: `MediaError`. `code()` has the four HTML values, `message()` starts with the catalogue code
-(`ALUMBRA-NNNN`), and `detail()` is the structured detail of
-[ADR-0018](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0018-error-model-and-recovery.md).
+(`LUX-NNNN`), and `detail()` is the structured detail of
+[ADR-0018](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0018-error-model-and-recovery.md).
 
 \enum umbra::player::MediaErrorCode
 The `MediaError` code.
@@ -42,8 +42,8 @@ A fatal error with its HTML code, message and structured detail.
 \fn umbra::player::MediaError::MediaError(MediaErrorCode code, base::ErrorDetail detail)
 Creates an error and builds its message from the detail.
 
-The message is `ALUMBRA-` and the four-digit catalogue code, a colon and the catalogue description, for example
-`ALUMBRA-3001: Media data is corrupt`. It is built from the catalogue only, never from the context, so it contains
+The message is `LUX-` and the four-digit catalogue code, a colon and the catalogue description, for example
+`LUX-3001: Media data is corrupt`. It is built from the catalogue only, never from the context, so it contains
 no URL or other diagnostic value.
 
 \fn MediaErrorCode umbra::player::MediaError::code() const
@@ -55,17 +55,17 @@ Returns the message, which starts with the catalogue code.
 \fn base::ErrorCategory umbra::player::MediaError::category() const
 Returns the category of the catalogue code: network, manifest, demux, decode, DRM, text, ads or player.
 
-Alumbra extension.
+Lux extension.
 
 \fn std::optional<int64_t> umbra::player::MediaError::platform_code() const
 Returns the platform error code from the `platform_error_code` context field, or an empty value.
 
-Alumbra extension.
+Lux extension.
 
 \fn std::optional<int> umbra::player::MediaError::http_status() const
 Returns the HTTP status from the `http_status` context field, or an empty value.
 
-Alumbra extension.
+Lux extension.
 
 \fn const base::ErrorDetail& umbra::player::MediaError::detail() const
 Returns the structured detail: catalogue code, category, severity, retryable flag and redacted context.

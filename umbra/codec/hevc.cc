@@ -313,19 +313,19 @@ HevcCodec CodecFrom(const HevcProfileTierLevel& ptl,
 }
 
 absl::Status ReadArrays(RecordReader& reader, HevcConfig& config) {
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t count, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t count, reader.U8());
   for (std::uint8_t i = 0; i < count; ++i) {
     HevcNalArray array;
-    ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t header, reader.U8());
+    LUX_ASSIGN_OR_RETURN(const std::uint8_t header, reader.U8());
     array.array_completeness = (header & 0x80U) != 0;
     array.nal_unit_type = header & 0x3fU;
-    ALUMBRA_ASSIGN_OR_RETURN(const std::uint16_t units, reader.U16());
+    LUX_ASSIGN_OR_RETURN(const std::uint16_t units, reader.U16());
     for (std::uint16_t j = 0; j < units; ++j) {
-      ALUMBRA_ASSIGN_OR_RETURN(const std::uint16_t size, reader.U16());
+      LUX_ASSIGN_OR_RETURN(const std::uint16_t size, reader.U16());
       if (size == 0) {
         return Corrupt("hvcC contains an empty NAL unit");
       }
-      ALUMBRA_ASSIGN_OR_RETURN(const Bytes unit, reader.Take(size));
+      LUX_ASSIGN_OR_RETURN(const Bytes unit, reader.Take(size));
       array.units.emplace_back(unit.begin(), unit.end());
     }
     config.arrays.push_back(std::move(array));
@@ -392,7 +392,7 @@ void AddUnique(HevcNalArray& array, Bytes unit) {
 }
 
 absl::StatusOr<HevcVps> ParseHevcVps(Bytes nal_unit) {
-  ALUMBRA_RETURN_IF_ERROR(CheckNalHeader(nal_unit, kHevcVpsNalType));
+  LUX_RETURN_IF_ERROR(CheckNalHeader(nal_unit, kHevcVpsNalType));
   const std::vector<std::uint8_t> payload =
       RemoveEmulationPrevention(nal_unit.subspan(2));
   BitstreamReader bits(payload, "HEVC VPS");
@@ -403,12 +403,12 @@ absl::StatusOr<HevcVps> ParseHevcVps(Bytes nal_unit) {
   vps.max_sub_layers = static_cast<std::uint8_t>(layers + 1);
   bits.Skip(17);
   vps.profile = ReadProfileTierLevel(bits, layers);
-  ALUMBRA_RETURN_IF_ERROR(bits.FirstError());
+  LUX_RETURN_IF_ERROR(bits.FirstError());
   return vps;
 }
 
 absl::StatusOr<HevcSps> ParseHevcSps(Bytes nal_unit) {
-  ALUMBRA_RETURN_IF_ERROR(CheckNalHeader(nal_unit, kHevcSpsNalType));
+  LUX_RETURN_IF_ERROR(CheckNalHeader(nal_unit, kHevcSpsNalType));
   const std::vector<std::uint8_t> payload =
       RemoveEmulationPrevention(nal_unit.subspan(2));
   BitstreamReader bits(payload, "HEVC SPS");
@@ -425,46 +425,46 @@ absl::StatusOr<HevcSps> ParseHevcSps(Bytes nal_unit) {
   if (bits.Flag()) {
     ReadVui(bits, sps.vui);
   }
-  ALUMBRA_RETURN_IF_ERROR(bits.FirstError());
+  LUX_RETURN_IF_ERROR(bits.FirstError());
   return sps;
 }
 
 absl::StatusOr<HevcConfig> ParseHvcC(Bytes record) {
   RecordReader reader(record, "hvcC");
   HevcConfig config;
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t version, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t version, reader.U8());
   if (version != 1) {
     return Unsupported(
         absl::StrCat("hvcC version ", static_cast<int>(version)));
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t first, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t first, reader.U8());
   config.profile.profile_space = first >> 6U;
   config.profile.high_tier = (first & 0x20U) != 0;
   config.profile.profile_idc = first & 0x1fU;
-  ALUMBRA_ASSIGN_OR_RETURN(config.profile.compatibility_flags, reader.U32());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint64_t constraints, reader.Unsigned(6));
+  LUX_ASSIGN_OR_RETURN(config.profile.compatibility_flags, reader.U32());
+  LUX_ASSIGN_OR_RETURN(const std::uint64_t constraints, reader.Unsigned(6));
   for (std::size_t i = 0; i < config.profile.constraint_flags.size(); ++i) {
     config.profile.constraint_flags.at(i) =
         static_cast<std::uint8_t>(constraints >> (40U - (8U * i)));
   }
-  ALUMBRA_ASSIGN_OR_RETURN(config.profile.level_idc, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint16_t segmentation, reader.U16());
+  LUX_ASSIGN_OR_RETURN(config.profile.level_idc, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint16_t segmentation, reader.U16());
   config.min_spatial_segmentation_idc = segmentation & 0x0fffU;
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t parallelism, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t parallelism, reader.U8());
   config.parallelism_type = parallelism & 3U;
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t chroma, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t chroma, reader.U8());
   config.chroma_format = chroma & 3U;
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t luma, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t luma, reader.U8());
   config.bit_depth_luma = static_cast<std::uint8_t>((luma & 7U) + 8);
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t chroma_depth, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t chroma_depth, reader.U8());
   config.bit_depth_chroma = static_cast<std::uint8_t>((chroma_depth & 7U) + 8);
-  ALUMBRA_ASSIGN_OR_RETURN(config.average_frame_rate, reader.U16());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t flags, reader.U8());
+  LUX_ASSIGN_OR_RETURN(config.average_frame_rate, reader.U16());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t flags, reader.U8());
   config.constant_frame_rate = flags >> 6U;
   config.num_temporal_layers = (flags >> 3U) & 7U;
   config.temporal_id_nested = (flags & 4U) != 0;
   config.nal_length_size = static_cast<std::uint8_t>((flags & 3U) + 1);
-  ALUMBRA_RETURN_IF_ERROR(ReadArrays(reader, config));
+  LUX_RETURN_IF_ERROR(ReadArrays(reader, config));
   return config;
 }
 
@@ -493,12 +493,12 @@ absl::StatusOr<std::vector<std::uint8_t>> SerializeHvcC(
   output.push_back(static_cast<std::uint8_t>(
       (config.constant_frame_rate << 6U) | (config.num_temporal_layers << 3U) |
       (config.temporal_id_nested ? 4U : 0U) | (config.nal_length_size - 1U)));
-  ALUMBRA_RETURN_IF_ERROR(AppendArrays(config, output));
+  LUX_RETURN_IF_ERROR(AppendArrays(config, output));
   return output;
 }
 
 absl::StatusOr<HevcConfig> HevcConfigFromAnnexB(Bytes data) {
-  ALUMBRA_ASSIGN_OR_RETURN(const std::vector<Bytes> units, SplitAnnexB(data));
+  LUX_ASSIGN_OR_RETURN(const std::vector<Bytes> units, SplitAnnexB(data));
   HevcNalArray vps{.array_completeness = true,
                    .nal_unit_type = kHevcVpsNalType,
                    .units = {}};
@@ -521,8 +521,7 @@ absl::StatusOr<HevcConfig> HevcConfigFromAnnexB(Bytes data) {
   if (sps.units.empty()) {
     return Corrupt("no HEVC SPS available");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const HevcSps first,
-                           ParseHevcSps(sps.units.front()));
+  LUX_ASSIGN_OR_RETURN(const HevcSps first, ParseHevcSps(sps.units.front()));
   HevcConfig config;
   config.profile = first.profile;
   config.chroma_format = first.chroma_format_idc;

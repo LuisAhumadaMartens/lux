@@ -33,7 +33,7 @@ struct GoldenStream {
 };
 
 Bytes ReadFile(const std::string& name) {
-  std::ifstream stream(std::string(ALUMBRA_DEMUX_FIXTURE_DIR) + "/" + name,
+  std::ifstream stream(std::string(LUX_DEMUX_FIXTURE_DIR) + "/" + name,
                        std::ios::binary);
   return {std::istreambuf_iterator<char>(stream),
           std::istreambuf_iterator<char>()};

@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/apple.yml
-      - cmake/triplets/arm64-*-alumbra.cmake
+      - cmake/triplets/arm64-*-lux.cmake
       - docs/architecture/apple-packaging.md
       - docs/api/swift/**
       - tools/apple/swift_coverage.py

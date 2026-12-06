@@ -41,7 +41,7 @@ class LogTest : public ::testing::Test {
 int Evaluate(int& counter) { return ++counter; }
 
 TEST_F(LogTest, CapturesCategoryLevelMessageAndStructuredFields) {
-  ALUMBRA_LOG(kNet, kWarning)
+  LUX_LOG(kNet, kWarning)
           .Field("throughput_bps", std::int64_t{4'000'000})
           .Field("buffer_ms", 1500U)
           .Field("ratio", 0.5)
@@ -65,11 +65,11 @@ TEST_F(LogTest, CapturesCategoryLevelMessageAndStructuredFields) {
 
 TEST_F(LogTest, ArgumentsAreNotEvaluatedWhenTheLevelIsFilteredOut) {
   int evaluations = 0;
-  ALUMBRA_LOG(kAbr, kDebug).Field("evaluated", Evaluate(evaluations))
+  LUX_LOG(kAbr, kDebug).Field("evaluated", Evaluate(evaluations))
       << Evaluate(evaluations);
   EXPECT_EQ(evaluations, 0);
   EXPECT_TRUE(sink_->Records().empty());
-  ALUMBRA_LOG(kAbr, kError).Field("evaluated", Evaluate(evaluations))
+  LUX_LOG(kAbr, kError).Field("evaluated", Evaluate(evaluations))
       << Evaluate(evaluations);
   EXPECT_EQ(evaluations, 2);
   EXPECT_EQ(sink_->Records().size(), 1U);
@@ -78,9 +78,9 @@ TEST_F(LogTest, ArgumentsAreNotEvaluatedWhenTheLevelIsFilteredOut) {
 TEST_F(LogTest, ArgumentsAreNotEvaluatedWhenTheCategoryIsFilteredOut) {
   SetLogCategoryMask(CategoryBit(Category::kNet));
   int evaluations = 0;
-  ALUMBRA_LOG(kBuffer, kError) << Evaluate(evaluations);
+  LUX_LOG(kBuffer, kError) << Evaluate(evaluations);
   EXPECT_EQ(evaluations, 0);
-  ALUMBRA_LOG(kNet, kError) << Evaluate(evaluations);
+  LUX_LOG(kNet, kError) << Evaluate(evaluations);
   EXPECT_EQ(evaluations, 1);
   const auto records = sink_->Records();
   ASSERT_EQ(records.size(), 1U);
@@ -89,20 +89,20 @@ TEST_F(LogTest, ArgumentsAreNotEvaluatedWhenTheCategoryIsFilteredOut) {
 
 TEST_F(LogTest, RuntimeLevelAndCategoryFiltersApply) {
   SetLogLevel(Level::kWarning);
-  ALUMBRA_LOG(kPlayer, kInfo) << "dropped";
-  ALUMBRA_LOG(kPlayer, kWarning) << "kept warning";
-  ALUMBRA_LOG(kPlayer, kError) << "kept error";
+  LUX_LOG(kPlayer, kInfo) << "dropped";
+  LUX_LOG(kPlayer, kWarning) << "kept warning";
+  LUX_LOG(kPlayer, kError) << "kept error";
   ASSERT_EQ(sink_->Records().size(), 2U);
   EXPECT_EQ(GetLogLevel(), Level::kWarning);
   SetLogCategoryMask(0);
-  ALUMBRA_LOG(kPlayer, kError) << "dropped";
+  LUX_LOG(kPlayer, kError) << "dropped";
   EXPECT_EQ(sink_->Records().size(), 2U);
   EXPECT_EQ(GetLogCategoryMask(), 0U);
 }
 
 TEST_F(LogTest, EveryNLogsTheFirstAndEveryNthHit) {
   for (int i = 0; i < 10; ++i) {
-    ALUMBRA_LOG_EVERY_N(kDemux, kError, 4).Field("index", i) << "hot";
+    LUX_LOG_EVERY_N(kDemux, kError, 4).Field("index", i) << "hot";
   }
   const auto records = sink_->Records();
   ASSERT_EQ(records.size(), 3U);
@@ -115,24 +115,24 @@ TEST_F(LogTest, EveryNDoesNotAdvanceWhileFilteredOut) {
   SetLogLevel(Level::kError);
   int evaluations = 0;
   for (int i = 0; i < 5; ++i) {
-    ALUMBRA_LOG_EVERY_N(kDemux, kInfo, Evaluate(evaluations)) << "hot";
+    LUX_LOG_EVERY_N(kDemux, kInfo, Evaluate(evaluations)) << "hot";
   }
   EXPECT_EQ(evaluations, 0);
 }
 
 TEST_F(LogTest, EveryMsAdmitsOneMessageWithinTheInterval) {
   for (int i = 0; i < 50; ++i) {
-    ALUMBRA_LOG_EVERY_MS(kRender, kError, 3'600'000) << "once";
+    LUX_LOG_EVERY_MS(kRender, kError, 3'600'000) << "once";
   }
   EXPECT_EQ(sink_->Records().size(), 1U);
   for (int i = 0; i < 3; ++i) {
-    ALUMBRA_LOG_EVERY_MS(kRender, kError, 0) << "always";
+    LUX_LOG_EVERY_MS(kRender, kError, 0) << "always";
   }
   EXPECT_EQ(sink_->Records().size(), 4U);
 }
 
 TEST_F(LogTest, InvalidFieldNamesAreReplaced) {
-  ALUMBRA_LOG(kText, kError).Field("BadName", 1).Field("good_name_ms", 2);
+  LUX_LOG(kText, kError).Field("BadName", 1).Field("good_name_ms", 2);
   const auto records = sink_->Records();
   ASSERT_EQ(records.size(), 1U);
   EXPECT_EQ(records[0].fields[0].name, "invalid_field_name");
@@ -145,7 +145,7 @@ TEST_F(LogTest, InvalidFieldNamesAreReplaced) {
 }
 
 TEST_F(LogTest, RedactsUrlsAndCredentialsInMessagesAndFields) {
-  ALUMBRA_LOG(kNet, kError)
+  LUX_LOG(kNet, kError)
           .Field(
               "segment_url",
               "https://user:pw@cdn.example.com/a/tok123/seg.m4s?sig=abc#frag")
@@ -177,7 +177,7 @@ TEST_F(LogTest, EachThreadSeesItsOwnMessagesInProgramOrder) {
   for (int t = 0; t < kThreads; ++t) {
     threads.emplace_back([] {
       for (int i = 0; i < kMessages; ++i) {
-        ALUMBRA_LOG(kPort, kError).Field("index", i) << "tick";
+        LUX_LOG(kPort, kError).Field("index", i) << "tick";
       }
     });
   }
@@ -202,7 +202,7 @@ TEST_F(LogTest, EachThreadSeesItsOwnMessagesInProgramOrder) {
 
 TEST_F(LogTest, WithoutASinkNothingIsEmitted) {
   SetSink(nullptr);
-  ALUMBRA_LOG(kNet, kError) << "nowhere";
+  LUX_LOG(kNet, kError) << "nowhere";
   EXPECT_TRUE(sink_->Records().empty());
 }
 

@@ -1,12 +1,12 @@
 # Security policy
 
-Alumbra parses untrusted input (manifests, containers, subtitles, ad responses) from the network, which makes
+Lux parses untrusted input (manifests, containers, subtitles, ad responses) from the network, which makes
 memory-safety and parsing bugs security-relevant.
 
 ## Reporting a vulnerability
 
 Please **do not open a public issue**. Report privately through
-[GitHub Security Advisories](https://github.com/LuisAhumadaMartens/alumbra/security/advisories/new). Include
+[GitHub Security Advisories](https://github.com/LuisAhumadaMartens/lux/security/advisories/new). Include
 affected versions, a description, and a minimal reproducer (e.g. a crafted file or manifest).
 
 You will receive an acknowledgement, and fixes will be coordinated with you before disclosure.

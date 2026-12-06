@@ -111,7 +111,7 @@ which fails over only when another source exists and otherwise keeps the stream 
 
 ## Errors
 
-A fatal result is `ALUMBRA-1003` (`MEDIA_ERR_NETWORK`), or `ALUMBRA-1002` when the last cause was `401` or `403`. The
+A fatal result is `LUX-1003` (`MEDIA_ERR_NETWORK`), or `LUX-1002` when the last cause was `401` or `403`. The
 context holds the redacted `url`, the `http_status`, the number of `attempts` and the canonical `cause`.
 `ManifestLoadRecovery` applies the same classification to the manifest load: a `4xx` is fatal at once, and timeouts and
 `5xx` retry with the same backoff and then fail with the same error, with the manifest URL and status in its detail.

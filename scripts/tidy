@@ -11,7 +11,7 @@ from quality import LLVM_MAJOR, ROOT, llvm_tool, translation_units
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Lint every Alumbra debug TU")
+    parser = argparse.ArgumentParser(description="Lint every Lux debug TU")
     parser.add_argument("-p", default=str(ROOT / "build/debug"))
     parser.add_argument("-j", type=int, default=2)
     args = parser.parse_args()
@@ -30,7 +30,7 @@ def main():
         resource = subprocess.check_output(
             ["xcrun", "clang", "-print-resource-dir"], text=True).strip()
         extra.append(f"-extra-arg=-resource-dir={resource}")
-    print(f"Linting {len(files)} Alumbra translation units", flush=True)
+    print(f"Linting {len(files)} Lux translation units", flush=True)
     result = subprocess.run(
         [sys.executable, str(runner), "-p", str(build), "-j", str(args.j),
          f"-clang-tidy-binary={tidy}", "-warnings-as-errors=*",

@@ -35,7 +35,7 @@ using umbra::source::test::FakeHttpTransport;
 const absl::Time kLocalNow = absl::UnixEpoch() + absl::Seconds(1'000'010);
 
 std::string ReadFixture(std::string_view name) {
-  std::ifstream input(std::string(ALUMBRA_MANIFEST_FIXTURE_DIR) + "/" +
+  std::ifstream input(std::string(LUX_MANIFEST_FIXTURE_DIR) + "/" +
                       std::string(name));
   return {std::istreambuf_iterator<char>(input),
           std::istreambuf_iterator<char>()};

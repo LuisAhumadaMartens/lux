@@ -142,7 +142,7 @@ TEST(MediaFileSelectorTest, ParsesDeliveryPreferenceStrictly) {
 }
 
 TEST(MediaFileSelectorTest, ConformanceFixtureSelectsExpectedMediaFile) {
-  std::ifstream input(std::string(ALUMBRA_VAST_FIXTURE_DIR) +
+  std::ifstream input(std::string(LUX_VAST_FIXTURE_DIR) +
                       "/conformance/vast_inline.xml");
   const std::string xml{std::istreambuf_iterator<char>(input),
                         std::istreambuf_iterator<char>()};

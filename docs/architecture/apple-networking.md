@@ -27,8 +27,8 @@ configuration idle timeout uses `network.http.read_timeout_ms`.
 ## App Transport Security
 
 `NSAllowsArbitraryLoadsForMedia` applies to media loaded by AVFoundation. It
-does not grant clear-text HTTP access to the Alumbra URLSession transport.
-Applications that fetch `http://` media through Alumbra must add an explicit
+does not grant clear-text HTTP access to the Lux URLSession transport.
+Applications that fetch `http://` media through Lux must add an explicit
 App Transport Security exception for the relevant host, or use HTTPS. Keep
 exceptions scoped to the hosts and domains that require them; do not enable an
 unrestricted arbitrary-loads exception for the player.

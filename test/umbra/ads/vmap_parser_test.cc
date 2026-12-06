@@ -111,7 +111,7 @@ TEST(VmapParserTest, ImaHtml5PreMidPostSampleCuePointsMatchReferenceTimeline) {
 }
 
 TEST(VmapParserTest, ConformanceFixtureMatchesScheduleAndBreakBeacons) {
-  std::ifstream input(std::string(ALUMBRA_VAST_FIXTURE_DIR) +
+  std::ifstream input(std::string(LUX_VAST_FIXTURE_DIR) +
                       "/conformance/vmap_schedule.xml");
   const std::string xml{std::istreambuf_iterator<char>(input),
                         std::istreambuf_iterator<char>()};

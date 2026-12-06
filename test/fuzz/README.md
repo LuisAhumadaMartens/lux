@@ -75,7 +75,7 @@ and the [Apple HLS authoring specification](https://developer.apple.com/streamin
 ## Registering a target
 
 ```cmake
-alumbra_add_fuzz_target(
+lux_add_fuzz_target(
   NAME byte_reader_fuzzer
   SOURCES byte_reader_fuzzer/byte_reader_fuzzer.cc
   CORPUS byte_reader_fuzzer/corpus byte_reader_fuzzer/regressions
@@ -83,7 +83,7 @@ alumbra_add_fuzz_target(
   LIBRARIES umbra::base)
 ```
 
-`alumbra_add_fuzz_target` is defined in [`cmake/AlumbraFuzz.cmake`](../../cmake/AlumbraFuzz.cmake) and
+`lux_add_fuzz_target` is defined in [`cmake/LuxFuzz.cmake`](../../cmake/LuxFuzz.cmake) and
 is available wherever tests are built. Relative paths resolve against the calling `CMakeLists.txt`.
 
 | Argument | Meaning |
@@ -104,12 +104,12 @@ The helper always creates:
   test. It needs no libFuzzer, so corpora replay in `ctest` on every preset and every CI leg: GCC, Clang
   and Xcode, debug and release, and the ASan/UBSan and TSan builds.
 
-With `ALUMBRA_FUZZING=ON` it also creates:
+With `LUX_FUZZING=ON` it also creates:
 
 - `<NAME>`, the libFuzzer executable (`-fsanitize=fuzzer,address,undefined`), and the CTest test
   `fuzz_smoke.<NAME>` (label `fuzz_smoke`), which runs it with the smoke budget below.
 
-Both are added to the `alumbra_fuzz` build target. The sources are compiled with Alumbra's usual target
+Both are added to the `lux_fuzz` build target. The sources are compiled with Lux's usual target
 options, so warnings, sanitizers and clang-tidy apply to them as to any test.
 
 ## Writing a target
@@ -143,8 +143,8 @@ fuzzer finds logic errors as well as memory errors. Return 0.
 ## Fuzzing builds
 
 The `fuzz` preset builds with upstream Clang, ASan and UBSan (`-fno-sanitize-recover=undefined`), libFuzzer
-coverage instrumentation on every Alumbra target, and `ALUMBRA_PORT=none`, because no current target needs
-the desktop port. Its build preset builds only `alumbra_fuzz` and its test preset runs only the fuzz labels.
+coverage instrumentation on every Lux target, and `LUX_PORT=none`, because no current target needs
+the desktop port. Its build preset builds only `lux_fuzz` and its test preset runs only the fuzz labels.
 Configuration fails unless the compiler is upstream Clang that can link `-fsanitize=fuzzer`. Apple Clang
 and GCC do not ship libFuzzer.
 
@@ -180,10 +180,10 @@ registered corpus directories after it, which libFuzzer only reads:
 
 | Cache variable | Flag | Value | Why |
 |----------------|------|-------|-----|
-| `ALUMBRA_FUZZ_RUNS` | `-runs` | 100000 | Each target adds hundreds of new corpus units beyond its seeds, and the whole smoke, canaries included, takes under two minutes on the CI runner (measurements below). |
-| `ALUMBRA_FUZZ_SEED` | `-seed` | 1 | A fixed seed makes a pull request's run reproducible from its commit. libFuzzer treats 0 as "random", so the seed must be positive. |
-| `ALUMBRA_FUZZ_RSS_LIMIT_MB` | `-rss_limit_mb` | 2048 | About four times the measured peak of about 500 MB, which ASan's shadow memory and quarantine dominate, and an eighth of the runner's 16 GB. |
-| `ALUMBRA_FUZZ_TIMEOUT` | `-timeout` | 10 | No measured input takes a second; ten seconds flags a hang with a wide margin for a shared runner and keeps the timeout canary short. |
+| `LUX_FUZZ_RUNS` | `-runs` | 100000 | Each target adds hundreds of new corpus units beyond its seeds, and the whole smoke, canaries included, takes under two minutes on the CI runner (measurements below). |
+| `LUX_FUZZ_SEED` | `-seed` | 1 | A fixed seed makes a pull request's run reproducible from its commit. libFuzzer treats 0 as "random", so the seed must be positive. |
+| `LUX_FUZZ_RSS_LIMIT_MB` | `-rss_limit_mb` | 2048 | About four times the measured peak of about 500 MB, which ASan's shadow memory and quarantine dominate, and an eighth of the runner's 16 GB. |
+| `LUX_FUZZ_TIMEOUT` | `-timeout` | 10 | No measured input takes a second; ten seconds flags a hang with a wide margin for a shared runner and keeps the timeout canary short. |
 
 Measured with `-print_final_stats=1` and the budget above; every CI run reports the same statistics in
 its job summary and `fuzz-reports` artefact. The CI runner is GitHub's `ubuntu-26.04` image 20261026.180.1
@@ -207,7 +207,7 @@ finishes without executing the whole `-runs` budget. Change a budget only with n
 record them here.
 
 Each run writes `libfuzzer.log`, `result.json` (budget, statistics, finding and reproducers) and any
-`crash-`, `leak-`, `oom-` or `timeout-` reproducer to `$ALUMBRA_FUZZ_REPORT_DIR/<NAME>/`, or to
+`crash-`, `leak-`, `oom-` or `timeout-` reproducer to `$LUX_FUZZ_REPORT_DIR/<NAME>/`, or to
 `build/fuzz/fuzz/reports/<NAME>/` when the variable is unset. On failure it prints the log, the
 reproducer and the command that replays it. CI sets the variable, summarises every `result.json` in the
 job summary with [`tools/ci/summarize_fuzz.py`](../../tools/ci/summarize_fuzz.py) and uploads the whole
@@ -220,7 +220,7 @@ contains separate line and function reports for each available text target under
 
 ## Canaries
 
-`ALUMBRA_FUZZ_CANARIES=ON` (fuzzing builds only) adds four deliberately broken targets in
+`LUX_FUZZ_CANARIES=ON` (fuzzing builds only) adds four deliberately broken targets in
 [`canary/`](canary/), each registered as `fuzz_canary.<kind>` (label `fuzz_canary`) and run by the same
 runner with the same budget and seed corpus:
 
@@ -228,7 +228,7 @@ runner with the same budget and seed corpus:
 |------|------------|--------|
 | `fuzz_canary.crash` | Reads one byte past an input that starts with `FUZZ`; the seed is `FUZz`, so libFuzzer must mutate it (seed 1 finds it after 1286 runs) | Mutation, ASan, and a `crash-` reproducer |
 | `fuzz_canary.leak` | Leaks an allocation for every non-empty input | LeakSanitizer and a `leak-` reproducer |
-| `fuzz_canary.oom` | Allocates `ALUMBRA_FUZZ_RSS_LIMIT_MB` + 1 MiB | The memory limit and an `oom-` reproducer |
+| `fuzz_canary.oom` | Allocates `LUX_FUZZ_RSS_LIMIT_MB` + 1 MiB | The memory limit and an `oom-` reproducer |
 | `fuzz_canary.timeout` | Never returns for a non-empty input | `-timeout` and a `timeout-` reproducer |
 
 `--expect <kind>` inverts the runner's verdict: a canary passes only if the run fails with exactly that
@@ -255,4 +255,4 @@ A finding in code that is already on `main` may be a vulnerability. Report it pr
 workflow artefact once you have it: artefacts and logs of this public repository are public. The smoke
 run's fixed seed and corpus normally reproduce a finding on the pull request that introduced it, so a
 public reproducer usually concerns unmerged code. Longer scheduled fuzzing, corpus growth and private
-crash triage are [#267](https://github.com/LuisAhumadaMartens/alumbra/issues/267).
+crash triage are [#267](https://github.com/LuisAhumadaMartens/lux/issues/267).

@@ -36,9 +36,9 @@ absl::StatusOr<MkvColour> ParseColour(EbmlBytes payload) {
   MkvColour colour;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
-    ALUMBRA_ASSIGN_OR_RETURN(const uint64_t value,
-                             ReadEbmlUnsigned(element.payload));
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const uint64_t value,
+                         ReadEbmlUnsigned(element.payload));
     if (element.id == kIdMatrixCoefficients) {
       colour.matrix = value;
     } else if (element.id == kIdTransferCharacteristics) {
@@ -56,9 +56,9 @@ absl::StatusOr<MkvVideo> ParseVideo(EbmlBytes payload) {
   MkvVideo video;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id == kIdColour) {
-      ALUMBRA_ASSIGN_OR_RETURN(video.colour, ParseColour(element.payload));
+      LUX_ASSIGN_OR_RETURN(video.colour, ParseColour(element.payload));
       continue;
     }
     if (element.id != kIdPixelWidth && element.id != kIdPixelHeight &&
@@ -66,8 +66,8 @@ absl::StatusOr<MkvVideo> ParseVideo(EbmlBytes payload) {
         element.id != kIdDisplayUnit) {
       continue;
     }
-    ALUMBRA_ASSIGN_OR_RETURN(const uint64_t value,
-                             ReadEbmlUnsigned(element.payload));
+    LUX_ASSIGN_OR_RETURN(const uint64_t value,
+                         ReadEbmlUnsigned(element.payload));
     if (element.id == kIdPixelWidth) {
       video.pixel_width = value;
     } else if (element.id == kIdPixelHeight) {
@@ -87,18 +87,17 @@ absl::StatusOr<MkvAudio> ParseAudio(EbmlBytes payload) {
   MkvAudio audio;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id == kIdSamplingFrequency) {
-      ALUMBRA_ASSIGN_OR_RETURN(audio.sampling_frequency,
-                               ReadEbmlFloat(element.payload));
+      LUX_ASSIGN_OR_RETURN(audio.sampling_frequency,
+                           ReadEbmlFloat(element.payload));
       if (!std::isfinite(audio.sampling_frequency) ||
           audio.sampling_frequency <= 0 ||
           audio.sampling_frequency > kMaxSamplingFrequency) {
         return codec::Corrupt("audio sampling frequency is out of range");
       }
     } else if (element.id == kIdChannels) {
-      ALUMBRA_ASSIGN_OR_RETURN(audio.channels,
-                               ReadEbmlUnsigned(element.payload));
+      LUX_ASSIGN_OR_RETURN(audio.channels, ReadEbmlUnsigned(element.payload));
       if (audio.channels == 0 || audio.channels > kMaxChannels) {
         return codec::Corrupt("audio channel count is out of range");
       }
@@ -120,10 +119,9 @@ absl::Status ParseCompression(EbmlBytes payload, ContentEncodingState& state) {
   state.has_compression = true;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id == kIdContentCompAlgo) {
-      ALUMBRA_ASSIGN_OR_RETURN(state.algorithm,
-                               ReadEbmlUnsigned(element.payload));
+      LUX_ASSIGN_OR_RETURN(state.algorithm, ReadEbmlUnsigned(element.payload));
     } else if (element.id == kIdContentCompSettings) {
       if (element.payload.size() > kMaxHeaderStripBytes) {
         return codec::Corrupt("header stripping bytes are too long");
@@ -138,13 +136,13 @@ absl::Status ParseContentEncoding(EbmlBytes payload,
                                   ContentEncodingState& state) {
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id == kIdContentEncodingScope) {
-      ALUMBRA_ASSIGN_OR_RETURN(state.scope, ReadEbmlUnsigned(element.payload));
+      LUX_ASSIGN_OR_RETURN(state.scope, ReadEbmlUnsigned(element.payload));
     } else if (element.id == kIdContentEncodingType) {
-      ALUMBRA_ASSIGN_OR_RETURN(state.type, ReadEbmlUnsigned(element.payload));
+      LUX_ASSIGN_OR_RETURN(state.type, ReadEbmlUnsigned(element.payload));
     } else if (element.id == kIdContentCompression) {
-      ALUMBRA_RETURN_IF_ERROR(ParseCompression(element.payload, state));
+      LUX_RETURN_IF_ERROR(ParseCompression(element.payload, state));
     }
   }
   return absl::OkStatus();
@@ -154,7 +152,7 @@ absl::Status ParseContentEncodings(EbmlBytes payload, MkvTrack& track) {
   ContentEncodingState state;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id != kIdContentEncoding) {
       continue;
     }
@@ -163,7 +161,7 @@ absl::Status ParseContentEncodings(EbmlBytes payload, MkvTrack& track) {
       track.unsupported_encoding = true;
       continue;
     }
-    ALUMBRA_RETURN_IF_ERROR(ParseContentEncoding(element.payload, state));
+    LUX_RETURN_IF_ERROR(ParseContentEncoding(element.payload, state));
   }
   if (state.count == 0) {
     return absl::OkStatus();
@@ -201,25 +199,25 @@ uint64_t* UintFieldOf(MkvTrack& track, uint32_t id) {
 
 absl::Status ParseTrackText(const EbmlElement& element, MkvTrack& track) {
   if (element.id == kIdCodecId) {
-    ALUMBRA_ASSIGN_OR_RETURN(track.codec_id, ReadEbmlString(element.payload));
+    LUX_ASSIGN_OR_RETURN(track.codec_id, ReadEbmlString(element.payload));
   } else if (element.id == kIdCodecPrivate) {
     track.codec_private.assign(element.payload.begin(), element.payload.end());
   } else if (element.id == kIdLanguageBcp47) {
-    ALUMBRA_ASSIGN_OR_RETURN(track.language, ReadEbmlString(element.payload));
+    LUX_ASSIGN_OR_RETURN(track.language, ReadEbmlString(element.payload));
     track.has_language_override = true;
   } else if (!track.has_language_override) {
-    ALUMBRA_ASSIGN_OR_RETURN(track.language, ReadEbmlString(element.payload));
+    LUX_ASSIGN_OR_RETURN(track.language, ReadEbmlString(element.payload));
   }
   return absl::OkStatus();
 }
 
 absl::Status ParseTrackMaster(const EbmlElement& element, MkvTrack& track) {
   if (element.id == kIdVideo) {
-    ALUMBRA_ASSIGN_OR_RETURN(track.video, ParseVideo(element.payload));
+    LUX_ASSIGN_OR_RETURN(track.video, ParseVideo(element.payload));
   } else if (element.id == kIdAudio) {
-    ALUMBRA_ASSIGN_OR_RETURN(track.audio, ParseAudio(element.payload));
+    LUX_ASSIGN_OR_RETURN(track.audio, ParseAudio(element.payload));
   } else if (element.id == kIdContentEncodings) {
-    ALUMBRA_RETURN_IF_ERROR(ParseContentEncodings(element.payload, track));
+    LUX_RETURN_IF_ERROR(ParseContentEncodings(element.payload, track));
   }
   return absl::OkStatus();
 }
@@ -227,12 +225,12 @@ absl::Status ParseTrackMaster(const EbmlElement& element, MkvTrack& track) {
 absl::Status ParseTrackField(const EbmlElement& element, MkvTrack& track) {
   const uint32_t id = element.id;
   if (uint64_t* field = UintFieldOf(track, id); field != nullptr) {
-    ALUMBRA_ASSIGN_OR_RETURN(*field, ReadEbmlUnsigned(element.payload));
+    LUX_ASSIGN_OR_RETURN(*field, ReadEbmlUnsigned(element.payload));
     return absl::OkStatus();
   }
   if (id == kIdDefaultDuration) {
-    ALUMBRA_ASSIGN_OR_RETURN(track.default_duration_ns,
-                             ReadEbmlUnsigned(element.payload));
+    LUX_ASSIGN_OR_RETURN(track.default_duration_ns,
+                         ReadEbmlUnsigned(element.payload));
     return absl::OkStatus();
   }
   if (id == kIdCodecId || id == kIdCodecPrivate || id == kIdLanguage ||
@@ -246,8 +244,8 @@ absl::StatusOr<MkvTrack> ParseTrackEntry(EbmlBytes payload) {
   MkvTrack track;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
-    ALUMBRA_RETURN_IF_ERROR(ParseTrackField(element, track));
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_RETURN_IF_ERROR(ParseTrackField(element, track));
   }
   if (track.number == 0 ||
       track.number > std::numeric_limits<uint32_t>::max()) {
@@ -261,12 +259,12 @@ absl::StatusOr<bool> ParseCueTrackPositions(EbmlBytes payload,
   bool has_position = false;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement field, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement field, reader.Next());
     if (field.id == kIdCueTrack) {
-      ALUMBRA_ASSIGN_OR_RETURN(point.track, ReadEbmlUnsigned(field.payload));
+      LUX_ASSIGN_OR_RETURN(point.track, ReadEbmlUnsigned(field.payload));
     } else if (field.id == kIdCueClusterPosition) {
-      ALUMBRA_ASSIGN_OR_RETURN(point.cluster_position,
-                               ReadEbmlUnsigned(field.payload));
+      LUX_ASSIGN_OR_RETURN(point.cluster_position,
+                           ReadEbmlUnsigned(field.payload));
       has_position = true;
     }
   }
@@ -278,12 +276,12 @@ absl::StatusOr<std::pair<MkvCuePoint, bool>> ParseCuePoint(EbmlBytes payload) {
   bool has_position = false;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id == kIdCueTime) {
-      ALUMBRA_ASSIGN_OR_RETURN(point.time, ReadEbmlUnsigned(element.payload));
+      LUX_ASSIGN_OR_RETURN(point.time, ReadEbmlUnsigned(element.payload));
     } else if (element.id == kIdCueTrackPositions && !has_position) {
-      ALUMBRA_ASSIGN_OR_RETURN(has_position,
-                               ParseCueTrackPositions(element.payload, point));
+      LUX_ASSIGN_OR_RETURN(has_position,
+                           ParseCueTrackPositions(element.payload, point));
     }
   }
   return std::make_pair(point, has_position);
@@ -295,11 +293,11 @@ ParseSeekEntry(EbmlBytes payload) {
   std::optional<uint64_t> position;
   EbmlReader entry(payload);
   while (!entry.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement field, entry.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement field, entry.Next());
     if (field.id == kIdSeekId && field.payload.size() <= kMaxEbmlIdBytes) {
-      ALUMBRA_ASSIGN_OR_RETURN(target, ReadEbmlUnsigned(field.payload));
+      LUX_ASSIGN_OR_RETURN(target, ReadEbmlUnsigned(field.payload));
     } else if (field.id == kIdSeekPosition) {
-      ALUMBRA_ASSIGN_OR_RETURN(position, ReadEbmlUnsigned(field.payload));
+      LUX_ASSIGN_OR_RETURN(position, ReadEbmlUnsigned(field.payload));
     }
   }
   return std::make_pair(target, position);
@@ -315,9 +313,9 @@ absl::Status ParseEbmlHeaderElement(EbmlBytes payload) {
   std::optional<std::string> doc_type;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id == kIdDocType) {
-      ALUMBRA_ASSIGN_OR_RETURN(doc_type, ReadEbmlString(element.payload));
+      LUX_ASSIGN_OR_RETURN(doc_type, ReadEbmlString(element.payload));
       continue;
     }
     if (element.id != kIdEbmlReadVersion && element.id != kIdEbmlMaxIdLength &&
@@ -325,8 +323,8 @@ absl::Status ParseEbmlHeaderElement(EbmlBytes payload) {
         element.id != kIdDocTypeReadVersion) {
       continue;
     }
-    ALUMBRA_ASSIGN_OR_RETURN(const uint64_t value,
-                             ReadEbmlUnsigned(element.payload));
+    LUX_ASSIGN_OR_RETURN(const uint64_t value,
+                         ReadEbmlUnsigned(element.payload));
     if (element.id == kIdEbmlReadVersion) {
       read_version = value;
     } else if (element.id == kIdEbmlMaxIdLength) {
@@ -355,11 +353,11 @@ absl::StatusOr<MkvSeekHead> ParseSeekHead(EbmlBytes payload) {
   MkvSeekHead head;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id != kIdSeek) {
       continue;
     }
-    ALUMBRA_ASSIGN_OR_RETURN(const auto entry, ParseSeekEntry(element.payload));
+    LUX_ASSIGN_OR_RETURN(const auto entry, ParseSeekEntry(element.payload));
     if (entry.first == kIdCues && entry.second.has_value() &&
         !head.cues_position.has_value()) {
       head.cues_position = entry.second;
@@ -372,18 +370,18 @@ absl::StatusOr<MkvInfo> ParseInfo(EbmlBytes payload) {
   MkvInfo info;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id == kIdTimestampScale) {
-      ALUMBRA_ASSIGN_OR_RETURN(info.timestamp_scale,
-                               ReadEbmlUnsigned(element.payload));
+      LUX_ASSIGN_OR_RETURN(info.timestamp_scale,
+                           ReadEbmlUnsigned(element.payload));
       if (info.timestamp_scale == 0 ||
           info.timestamp_scale >
               static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
         return codec::Corrupt("timestamp scale is out of range");
       }
     } else if (element.id == kIdDuration) {
-      ALUMBRA_ASSIGN_OR_RETURN(const double duration,
-                               ReadEbmlFloat(element.payload));
+      LUX_ASSIGN_OR_RETURN(const double duration,
+                           ReadEbmlFloat(element.payload));
       if (std::isfinite(duration) && duration > 0 &&
           duration < static_cast<double>(kMaxMkvTimeline)) {
         info.duration_ticks = duration;
@@ -397,14 +395,14 @@ absl::StatusOr<std::vector<MkvTrack>> ParseTracks(EbmlBytes payload) {
   std::vector<MkvTrack> tracks;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id != kIdTrackEntry) {
       continue;
     }
     if (tracks.size() >= kMaxMkvTracks) {
       return codec::Corrupt("file has too many tracks");
     }
-    ALUMBRA_ASSIGN_OR_RETURN(MkvTrack track, ParseTrackEntry(element.payload));
+    LUX_ASSIGN_OR_RETURN(MkvTrack track, ParseTrackEntry(element.payload));
     const bool duplicate = std::ranges::any_of(
         tracks,
         [&](const MkvTrack& other) { return other.number == track.number; });
@@ -420,14 +418,14 @@ absl::StatusOr<std::vector<MkvCuePoint>> ParseCues(EbmlBytes payload) {
   std::vector<MkvCuePoint> points;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id != kIdCuePoint) {
       continue;
     }
     if (points.size() >= kMaxCuePoints) {
       return codec::Corrupt("file has too many cue points");
     }
-    ALUMBRA_ASSIGN_OR_RETURN(const auto parsed, ParseCuePoint(element.payload));
+    LUX_ASSIGN_OR_RETURN(const auto parsed, ParseCuePoint(element.payload));
     if (parsed.second) {
       points.push_back(parsed.first);
     }
@@ -440,7 +438,7 @@ absl::StatusOr<MkvBlockGroup> ParseBlockGroup(EbmlBytes payload) {
   bool has_block = false;
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
     if (element.id == kIdBlock && !has_block) {
       has_block = true;
       group.block_offset =
@@ -448,13 +446,13 @@ absl::StatusOr<MkvBlockGroup> ParseBlockGroup(EbmlBytes payload) {
       group.block_size = element.payload.size();
     } else if (element.id == kIdBlockDuration) {
       uint64_t duration = 0;
-      ALUMBRA_ASSIGN_OR_RETURN(duration, ReadEbmlUnsigned(element.payload));
+      LUX_ASSIGN_OR_RETURN(duration, ReadEbmlUnsigned(element.payload));
       group.duration = duration;
     } else if (element.id == kIdReferenceBlock) {
       group.has_reference = true;
     } else if (element.id == kIdDiscardPadding) {
-      ALUMBRA_ASSIGN_OR_RETURN(const int64_t padding,
-                               ReadEbmlSigned(element.payload));
+      LUX_ASSIGN_OR_RETURN(const int64_t padding,
+                           ReadEbmlSigned(element.payload));
       group.discard_padding_ns = padding;
     }
   }

@@ -170,8 +170,8 @@ Mp4Demuxer::Advance Mp4Demuxer::AdvanceBoxes() {
     }
     return Return(StepResult::NeedMoreData(queue_.EndOffset(), 1));
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::optional<StepResult> moved,
-                           MoveTo(next_box_));
+  LUX_ASSIGN_OR_RETURN(const std::optional<StepResult> moved,
+                       MoveTo(next_box_));
   if (moved.has_value()) {
     return Return(*moved);
   }
@@ -186,7 +186,7 @@ Mp4Demuxer::Advance Mp4Demuxer::AdvanceBoxes() {
   if (prefix.size() < needed) {
     return NeedMore(needed - prefix.size());
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const BoxHeader header, ParseBoxHeader(prefix));
+  LUX_ASSIGN_OR_RETURN(const BoxHeader header, ParseBoxHeader(prefix));
   if (!saw_box_ && !IsKnownTopLevelBox(header.type)) {
     return codec::Corrupt("the file does not start with an ISO box");
   }
@@ -256,7 +256,7 @@ Mp4Demuxer::Advance Mp4Demuxer::ReadWholeBox(const BoxHeader& header,
     return Truncated();
   }
   next_box_ = start + total;
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(
       DispatchBox(header.type, *box, header.header_size, start));
   return Continue();
 }
@@ -312,8 +312,8 @@ Mp4Demuxer::Advance Mp4Demuxer::AdvanceSamples() {
     return codec::Corrupt(absl::StrCat("sample of ", ref.size,
                                        " bytes exceeds the sample limit"));
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::optional<StepResult> moved,
-                           MoveTo(ref.offset));
+  LUX_ASSIGN_OR_RETURN(const std::optional<StepResult> moved,
+                       MoveTo(ref.offset));
   if (moved.has_value()) {
     return Return(*moved);
   }
@@ -325,7 +325,7 @@ Mp4Demuxer::Advance Mp4Demuxer::AdvanceSamples() {
     return Truncated();
   }
   ++track.cursor;
-  ALUMBRA_RETURN_IF_ERROR(EmitSample(track, ref, *std::move(data)));
+  LUX_RETURN_IF_ERROR(EmitSample(track, ref, *std::move(data)));
   return Continue();
 }
 
@@ -418,8 +418,8 @@ void Mp4Demuxer::EmitCaptions(Track& track, const SampleEntryInfo& entry,
 }
 
 absl::Status Mp4Demuxer::OnMoov(std::span<const uint8_t> payload) {
-  ALUMBRA_ASSIGN_OR_RETURN(Movie movie, ParseMovie(payload));
-  ALUMBRA_RETURN_IF_ERROR(BuildTracks(std::move(movie)));
+  LUX_ASSIGN_OR_RETURN(Movie movie, ParseMovie(payload));
+  LUX_RETURN_IF_ERROR(BuildTracks(std::move(movie)));
   AnnounceMovie();
   if (progressive_) {
     sample_phase_ = true;
@@ -446,7 +446,7 @@ absl::Status Mp4Demuxer::BuildTracks(Movie movie) {
     }
     Track track;
     track.def_index = index;
-    ALUMBRA_ASSIGN_OR_RETURN(track.samples, BuildSampleList(def.table, budget));
+    LUX_ASSIGN_OR_RETURN(track.samples, BuildSampleList(def.table, budget));
     budget -= track.samples->size();
     any_samples = any_samples || !track.samples->empty();
     track.timing =
@@ -516,8 +516,8 @@ absl::Status Mp4Demuxer::OnMoof(std::span<const uint8_t> payload,
   context.tracks = &movie_.tracks;
   context.expected_dts = &expected_dts_;
   context.sample_budget = kMaxSamplesPerMovie;
-  ALUMBRA_ASSIGN_OR_RETURN(Fragment fragment,
-                           ParseMoof(payload, start, total, context));
+  LUX_ASSIGN_OR_RETURN(Fragment fragment,
+                       ParseMoof(payload, start, total, context));
   FlushPendingEmsg(fragment);
   uint64_t min_offset = kUnbounded;
   bool any = false;
@@ -569,7 +569,7 @@ void Mp4Demuxer::ApplyFragment(Fragment fragment) {
 
 absl::Status Mp4Demuxer::OnSidx(std::span<const uint8_t> payload,
                                 uint64_t box_end) {
-  ALUMBRA_ASSIGN_OR_RETURN(const Sidx sidx, ParseSidx(payload));
+  LUX_ASSIGN_OR_RETURN(const Sidx sidx, ParseSidx(payload));
   if (sidx.timescale == 0) {
     return codec::Corrupt("sidx has a zero timescale");
   }
@@ -740,7 +740,7 @@ void Mp4Demuxer::EmitPendingEmsgUnknown() {
 }
 
 absl::Status Mp4Demuxer::OnPrft(std::span<const uint8_t> payload) {
-  ALUMBRA_ASSIGN_OR_RETURN(const Prft prft, ParsePrft(payload));
+  LUX_ASSIGN_OR_RETURN(const Prft prft, ParsePrft(payload));
   for (const TrackDef& def : movie_.tracks) {
     if (def.track_id != prft.track_id) {
       continue;

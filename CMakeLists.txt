@@ -1,33 +1,33 @@
 cmake_minimum_required(VERSION 4.4)
 
-option(ALUMBRA_BUILD_TESTS "Build Alumbra tests" ON)
-option(ALUMBRA_FFMPEG_PATENT_DECODERS
+option(LUX_BUILD_TESTS "Build Lux tests" ON)
+option(LUX_FFMPEG_PATENT_DECODERS
   "Build FFmpeg patent-pool-covered software decoders" ON)
-option(ALUMBRA_FUZZING
+option(LUX_FUZZING
   "Build libFuzzer executables and fuzz smoke tests (upstream Clang)" OFF)
-set(ALUMBRA_PORT desktop CACHE STRING
+set(LUX_PORT desktop CACHE STRING
   "Selected Penumbra port: desktop, apple, or none for the portable core only")
-set_property(CACHE ALUMBRA_PORT PROPERTY STRINGS desktop apple none)
-option(ALUMBRA_BUILD_APPLE_XCFRAMEWORK
+set_property(CACHE LUX_PORT PROPERTY STRINGS desktop apple none)
+option(LUX_BUILD_APPLE_XCFRAMEWORK
   "Build Apple XCFramework slices from the portable engine" OFF)
-set(ALUMBRA_APPLE_SLICES
+set(LUX_APPLE_SLICES
   "ios-arm64;ios-simulator-arm64;tvos-arm64;tvos-simulator-arm64"
   CACHE STRING "Apple XCFramework slices to build")
-option(ALUMBRA_APPLE_CATALYST "Include the Mac Catalyst slice" OFF)
-if(ALUMBRA_BUILD_TESTS)
+option(LUX_APPLE_CATALYST "Include the Mac Catalyst slice" OFF)
+if(LUX_BUILD_TESTS)
   list(APPEND VCPKG_MANIFEST_FEATURES tests)
-  if(ALUMBRA_FUZZING)
+  if(LUX_FUZZING)
     list(APPEND VCPKG_MANIFEST_FEATURES decoder-fuzz)
   endif()
 endif()
-if(ALUMBRA_PORT STREQUAL "desktop")
+if(LUX_PORT STREQUAL "desktop")
   list(APPEND VCPKG_MANIFEST_FEATURES desktop)
-  if(NOT ALUMBRA_FFMPEG_PATENT_DECODERS)
+  if(NOT LUX_FFMPEG_PATENT_DECODERS)
     list(APPEND VCPKG_MANIFEST_FEATURES patent-free-ffmpeg)
   endif()
 endif()
 
-project(Alumbra VERSION 0.0.0 LANGUAGES C CXX)
+project(Lux VERSION 0.0.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,101 +37,101 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 
-set(_alumbra_ci OFF)
+set(_lux_ci OFF)
 if(DEFINED ENV{CI} AND NOT "$ENV{CI}" STREQUAL ""
     AND NOT "$ENV{CI}" STREQUAL "false" AND NOT "$ENV{CI}" STREQUAL "0")
-  set(_alumbra_ci ON)
+  set(_lux_ci ON)
 endif()
-option(ALUMBRA_WARNINGS_AS_ERRORS "Treat Alumbra warnings as errors" ${_alumbra_ci})
-option(ALUMBRA_BUILD_UI "Build the opt-in headless UI module skeleton" OFF)
-option(ALUMBRA_BUILD_ADS "Build the opt-in ad scheduling module" OFF)
-set(ALUMBRA_SANITIZER none CACHE STRING "Sanitizer: none, address (with UBSan), or thread")
-set_property(CACHE ALUMBRA_SANITIZER PROPERTY STRINGS none address thread)
-option(ALUMBRA_SANITIZER_CANARIES
+option(LUX_WARNINGS_AS_ERRORS "Treat Lux warnings as errors" ${_lux_ci})
+option(LUX_BUILD_UI "Build the opt-in headless UI module skeleton" OFF)
+option(LUX_BUILD_ADS "Build the opt-in ad scheduling module" OFF)
+set(LUX_SANITIZER none CACHE STRING "Sanitizer: none, address (with UBSan), or thread")
+set_property(CACHE LUX_SANITIZER PROPERTY STRINGS none address thread)
+option(LUX_SANITIZER_CANARIES
   "Build deliberate sanitizer-failure canaries for CI validation" OFF)
-option(ALUMBRA_CONFORMANCE_ASSETS
+option(LUX_CONFORMANCE_ASSETS
   "Run the conformance asset checks, which fetch or generate media on demand" OFF)
-option(ALUMBRA_FUZZ_CANARIES
+option(LUX_FUZZ_CANARIES
   "Build deliberate fuzzing-failure canaries for CI validation" OFF)
-set(ALUMBRA_FUZZ_RUNS 100000 CACHE STRING
+set(LUX_FUZZ_RUNS 100000 CACHE STRING
   "libFuzzer -runs budget of each fuzz smoke test")
-set(ALUMBRA_FUZZ_SEED 1 CACHE STRING
+set(LUX_FUZZ_SEED 1 CACHE STRING
   "libFuzzer -seed of each fuzz smoke test")
-set(ALUMBRA_FUZZ_RSS_LIMIT_MB 2048 CACHE STRING
+set(LUX_FUZZ_RSS_LIMIT_MB 2048 CACHE STRING
   "libFuzzer -rss_limit_mb of each fuzz smoke test")
-set(ALUMBRA_FUZZ_TIMEOUT 10 CACHE STRING
+set(LUX_FUZZ_TIMEOUT 10 CACHE STRING
   "libFuzzer -timeout in seconds of each fuzz smoke test")
 
 if(NOT CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux|iOS|tvOS|Emscripten)$")
   message(FATAL_ERROR "Unsupported CMake system: ${CMAKE_SYSTEM_NAME}.")
 endif()
-if(NOT ALUMBRA_PORT MATCHES "^(desktop|apple|none)$")
-  message(FATAL_ERROR "Only ALUMBRA_PORT=desktop, apple, or none is supported.")
+if(NOT LUX_PORT MATCHES "^(desktop|apple|none)$")
+  message(FATAL_ERROR "Only LUX_PORT=desktop, apple, or none is supported.")
 endif()
-if(ALUMBRA_PORT STREQUAL "apple" AND NOT APPLE)
-  message(FATAL_ERROR "ALUMBRA_PORT=apple requires an Apple platform.")
+if(LUX_PORT STREQUAL "apple" AND NOT APPLE)
+  message(FATAL_ERROR "LUX_PORT=apple requires an Apple platform.")
 endif()
-if(NOT ALUMBRA_SANITIZER MATCHES "^(none|address|thread)$")
-  message(FATAL_ERROR "Unsupported ALUMBRA_SANITIZER: ${ALUMBRA_SANITIZER}")
+if(NOT LUX_SANITIZER MATCHES "^(none|address|thread)$")
+  message(FATAL_ERROR "Unsupported LUX_SANITIZER: ${LUX_SANITIZER}")
 endif()
-if(ALUMBRA_SANITIZER_CANARIES AND NOT ALUMBRA_BUILD_TESTS)
-  message(FATAL_ERROR "ALUMBRA_SANITIZER_CANARIES requires ALUMBRA_BUILD_TESTS=ON.")
+if(LUX_SANITIZER_CANARIES AND NOT LUX_BUILD_TESTS)
+  message(FATAL_ERROR "LUX_SANITIZER_CANARIES requires LUX_BUILD_TESTS=ON.")
 endif()
-if(ALUMBRA_CONFORMANCE_ASSETS AND NOT ALUMBRA_BUILD_TESTS)
-  message(FATAL_ERROR "ALUMBRA_CONFORMANCE_ASSETS requires ALUMBRA_BUILD_TESTS=ON.")
+if(LUX_CONFORMANCE_ASSETS AND NOT LUX_BUILD_TESTS)
+  message(FATAL_ERROR "LUX_CONFORMANCE_ASSETS requires LUX_BUILD_TESTS=ON.")
 endif()
-if(ALUMBRA_SANITIZER_CANARIES AND ALUMBRA_SANITIZER STREQUAL "none")
+if(LUX_SANITIZER_CANARIES AND LUX_SANITIZER STREQUAL "none")
   message(FATAL_ERROR
-    "ALUMBRA_SANITIZER_CANARIES requires ALUMBRA_SANITIZER=address or thread.")
+    "LUX_SANITIZER_CANARIES requires LUX_SANITIZER=address or thread.")
 endif()
-if(ALUMBRA_FUZZING AND NOT ALUMBRA_BUILD_TESTS)
-  message(FATAL_ERROR "ALUMBRA_FUZZING requires ALUMBRA_BUILD_TESTS=ON.")
+if(LUX_FUZZING AND NOT LUX_BUILD_TESTS)
+  message(FATAL_ERROR "LUX_FUZZING requires LUX_BUILD_TESTS=ON.")
 endif()
-if(ALUMBRA_FUZZING AND NOT ALUMBRA_SANITIZER STREQUAL "address")
-  message(FATAL_ERROR "ALUMBRA_FUZZING requires ALUMBRA_SANITIZER=address.")
+if(LUX_FUZZING AND NOT LUX_SANITIZER STREQUAL "address")
+  message(FATAL_ERROR "LUX_FUZZING requires LUX_SANITIZER=address.")
 endif()
-if(ALUMBRA_FUZZ_CANARIES AND NOT ALUMBRA_FUZZING)
-  message(FATAL_ERROR "ALUMBRA_FUZZ_CANARIES requires ALUMBRA_FUZZING=ON.")
+if(LUX_FUZZ_CANARIES AND NOT LUX_FUZZING)
+  message(FATAL_ERROR "LUX_FUZZ_CANARIES requires LUX_FUZZING=ON.")
 endif()
 
-include(cmake/AlumbraToolchain.cmake)
+include(cmake/LuxToolchain.cmake)
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/cmake/emsdk-version.txt"
-  ALUMBRA_EMSDK_VERSION LIMIT_COUNT 1)
-alumbra_check_toolchain()
+  LUX_EMSDK_VERSION LIMIT_COUNT 1)
+lux_check_toolchain()
 
 find_package(absl CONFIG REQUIRED)
 find_package(SheenBidi CONFIG REQUIRED)
 find_package(libunibreak CONFIG REQUIRED)
 if(NOT DEFINED absl_VERSION OR absl_VERSION STREQUAL "")
   message(FATAL_ERROR
-    "The Abseil package must report its version so Alumbra can export an exact ABI dependency.")
+    "The Abseil package must report its version so Lux can export an exact ABI dependency.")
 endif()
-set(ALUMBRA_ABSL_VERSION "${absl_VERSION}")
-if(ALUMBRA_PORT STREQUAL "desktop")
-  set(ALUMBRA_PORT_DESKTOP ON)
+set(LUX_ABSL_VERSION "${absl_VERSION}")
+if(LUX_PORT STREQUAL "desktop")
+  set(LUX_PORT_DESKTOP ON)
 else()
-  set(ALUMBRA_PORT_DESKTOP OFF)
+  set(LUX_PORT_DESKTOP OFF)
 endif()
 find_package(Threads REQUIRED)
 
-if(ALUMBRA_BUILD_TESTS)
+if(LUX_BUILD_TESTS)
   enable_testing()
   find_package(GTest CONFIG REQUIRED)
   find_package(benchmark CONFIG REQUIRED)
   include(GoogleTest)
 endif()
 
-include(cmake/AlumbraTargetOptions.cmake)
-include(cmake/AlumbraFuzz.cmake)
-if(ALUMBRA_BUILD_TESTS)
-  include(cmake/AlumbraTesting.cmake)
-  alumbra_setup_fuzzing()
+include(cmake/LuxTargetOptions.cmake)
+include(cmake/LuxFuzz.cmake)
+if(LUX_BUILD_TESTS)
+  include(cmake/LuxTesting.cmake)
+  lux_setup_fuzzing()
 endif()
 add_subdirectory(penumbra/interface)
 add_subdirectory(penumbra/reference_player)
-if(ALUMBRA_PORT STREQUAL "desktop")
+if(LUX_PORT STREQUAL "desktop")
   add_subdirectory(penumbra/desktop)
-elseif(ALUMBRA_PORT STREQUAL "apple")
+elseif(LUX_PORT STREQUAL "apple")
   enable_language(OBJCXX)
   set(CMAKE_OBJCXX_STANDARD 23)
   set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
@@ -143,7 +143,7 @@ add_subdirectory(umbra/settings)
 add_subdirectory(umbra/pipeline)
 add_subdirectory(umbra/source)
 add_subdirectory(umbra/codec)
-if(ALUMBRA_FUZZING)
+if(LUX_FUZZING)
   add_subdirectory(penumbra/desktop/decoder_fuzz)
 endif()
 add_subdirectory(umbra/text)
@@ -158,67 +158,67 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   add_subdirectory(penumbra/web)
   add_subdirectory(web)
 endif()
-if(ALUMBRA_BUILD_UI)
+if(LUX_BUILD_UI)
   add_subdirectory(umbra/ui)
 endif()
-if(ALUMBRA_BUILD_ADS OR ALUMBRA_BUILD_TESTS)
+if(LUX_BUILD_ADS OR LUX_BUILD_TESTS)
   add_subdirectory(umbra/ads)
 endif()
 add_subdirectory(antumbra/design_tokens)
-if(ALUMBRA_PORT STREQUAL "desktop")
-  add_library(alumbra_player INTERFACE)
-  add_library(alumbra::player ALIAS alumbra_player)
-  set_target_properties(alumbra_player PROPERTIES EXPORT_NAME "alumbra::player")
-  target_link_libraries(alumbra_player INTERFACE
+if(LUX_PORT STREQUAL "desktop")
+  add_library(lux_player INTERFACE)
+  add_library(lux::player ALIAS lux_player)
+  set_target_properties(lux_player PROPERTIES EXPORT_NAME "lux::player")
+  target_link_libraries(lux_player INTERFACE
     umbra::player penumbra::desktop_port)
-  install(TARGETS alumbra_player EXPORT AlumbraTargets)
+  install(TARGETS lux_player EXPORT LuxTargets)
 endif()
-if(ALUMBRA_BUILD_UI AND ALUMBRA_PORT STREQUAL "desktop")
+if(LUX_BUILD_UI AND LUX_PORT STREQUAL "desktop")
   add_subdirectory(antumbra/desktop_ui)
 endif()
-if(ALUMBRA_PORT STREQUAL "desktop")
-  add_subdirectory(antumbra/apps/alumbra-cli)
+if(LUX_PORT STREQUAL "desktop")
+  add_subdirectory(antumbra/apps/lux-cli)
 endif()
 
-if(ALUMBRA_BUILD_APPLE_XCFRAMEWORK)
+if(LUX_BUILD_APPLE_XCFRAMEWORK)
   if(NOT CMAKE_HOST_SYSTEM_NAME STREQUAL "Darwin")
     message(FATAL_ERROR "Apple XCFramework assembly requires a macOS host.")
   endif()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
-  add_custom_target(alumbra_apple_xcframework
+  add_custom_target(lux_apple_xcframework
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/tools/apple/build_xcframework.py"
       --source "${CMAKE_SOURCE_DIR}"
       --build-root "${CMAKE_SOURCE_DIR}/build/apple"
       --vcpkg-root "$ENV{VCPKG_ROOT}"
-      --slices "${ALUMBRA_APPLE_SLICES}"
-      --catalyst "$<BOOL:${ALUMBRA_APPLE_CATALYST}>"
+      --slices "${LUX_APPLE_SLICES}"
+      --catalyst "$<BOOL:${LUX_APPLE_CATALYST}>"
     USES_TERMINAL
     VERBATIM)
   enable_testing()
   add_test(NAME apple_xcframework_slices
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_SOURCE_DIR}/tools/apple/verify_xcframework.py"
-      "${CMAKE_SOURCE_DIR}/build/apple/Alumbra.xcframework"
-      "--slices=${ALUMBRA_APPLE_SLICES}")
+      "${CMAKE_SOURCE_DIR}/build/apple/Lux.xcframework"
+      "--slices=${LUX_APPLE_SLICES}")
 endif()
 
-set(_alumbra_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Alumbra")
-configure_package_config_file(cmake/AlumbraConfig.cmake.in
-  "${CMAKE_CURRENT_BINARY_DIR}/AlumbraConfig.cmake"
-  INSTALL_DESTINATION "${_alumbra_package_dir}")
+set(_lux_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Lux")
+configure_package_config_file(cmake/LuxConfig.cmake.in
+  "${CMAKE_CURRENT_BINARY_DIR}/LuxConfig.cmake"
+  INSTALL_DESTINATION "${_lux_package_dir}")
 write_basic_package_version_file(
-  "${CMAKE_CURRENT_BINARY_DIR}/AlumbraConfigVersion.cmake"
+  "${CMAKE_CURRENT_BINARY_DIR}/LuxConfigVersion.cmake"
   VERSION "${PROJECT_VERSION}"
   COMPATIBILITY ExactVersion)
-install(EXPORT AlumbraTargets FILE AlumbraTargets.cmake
-  DESTINATION "${_alumbra_package_dir}")
+install(EXPORT LuxTargets FILE LuxTargets.cmake
+  DESTINATION "${_lux_package_dir}")
 install(FILES
-  "${CMAKE_CURRENT_BINARY_DIR}/AlumbraConfig.cmake"
-  "${CMAKE_CURRENT_BINARY_DIR}/AlumbraConfigVersion.cmake"
-  DESTINATION "${_alumbra_package_dir}")
+  "${CMAKE_CURRENT_BINARY_DIR}/LuxConfig.cmake"
+  "${CMAKE_CURRENT_BINARY_DIR}/LuxConfigVersion.cmake"
+  DESTINATION "${_lux_package_dir}")
 
-if(ALUMBRA_BUILD_TESTS)
+if(LUX_BUILD_TESTS)
   if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     add_subdirectory(test/wasm)
   else()

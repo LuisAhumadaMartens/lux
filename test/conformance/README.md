@@ -117,8 +117,8 @@ python3 tools/conformance/assets.py probe --tags remote
 - **Selection.** `--tags a,b` selects the entries that have every listed tag,
   `--ids` names entries, and `--kind` filters by kind. Unknown tags, kinds or ids
   and empty selections are errors.
-- **Cache.** `--cache`, else `ALUMBRA_ASSET_CACHE`, else
-  `$XDG_CACHE_HOME/alumbra/assets` (default `~/.cache/alumbra/assets`).
+- **Cache.** `--cache`, else `LUX_ASSET_CACHE`, else
+  `$XDG_CACHE_HOME/lux/assets` (default `~/.cache/lux/assets`).
   Downloads live at `sha256/<digest>/<file>`; generated clips at
   `generated/<id>/<recipe>/<file>`, where the recipe hashes the id and the
   generator script, so editing a script regenerates its clips. Files are written
@@ -126,7 +126,7 @@ python3 tools/conformance/assets.py probe --tags remote
 - **Integrity.** A digest or size mismatch fails with the entry id, the URL and
   both digests, and never leaves a file in the cache. A cached file is
   re-hashed on every use; a corrupt one is removed and fetched again.
-- **Offline.** `--offline` or `ALUMBRA_ASSET_OFFLINE=1` forbids network access.
+- **Offline.** `--offline` or `LUX_ASSET_OFFLINE=1` forbids network access.
   Cached downloads and generated clips still work; an uncached download fails
   visibly. A second run is served from the cache without network access.
 - **Retries.** Each URL gets `--attempts` tries (default 3) with exponential
@@ -149,7 +149,7 @@ python3 tools/conformance/assets.py probe --tags remote
 
 Generating clips needs `bash` and an FFmpeg build with `libx264` and the
 `lavfi` sources on `PATH`, or set `FFMPEG` and `FFPROBE`. FFmpeg runs as a host
-tool: it is not linked into or shipped with Alumbra, and its output is not
+tool: it is not linked into or shipped with Lux, and its output is not
 committed. CI installs the Ubuntu `ffmpeg` package for this.
 
 ## Synthetic clips
@@ -164,7 +164,7 @@ committed. CI installs the Ubuntu `ffmpeg` package for this.
 `testsrc` draws its counter with built-in segments, so no font is involved.
 
 The built-in ad parser fixtures live in [`test/umbra/ads/fixtures/conformance/`](../umbra/ads/fixtures/conformance/).
-They use Alumbra-authored XML to keep pull-request tests deterministic and
+They use Lux-authored XML to keep pull-request tests deterministic and
 record the IAB and IMA source URLs without redistributing their response bodies.
 The scheduled **Ad response drift** workflow compares the live IAB and IMA
 sample responses with pinned digests and uploads a report when a response
@@ -183,12 +183,12 @@ a fixture (`FIXTURES_SETUP conformance.asset.<id>`) that later conformance
 tests can require.
 
 The tests are registered but disabled unless the build is configured with
-`-DALUMBRA_CONFORMANCE_ASSETS=ON`, because they fetch media. Tag selection maps
+`-DLUX_CONFORMANCE_ASSETS=ON`, because they fetch media. Tag selection maps
 directly to labels; anchor the expressions, since `ctest -L` matches regular
 expressions and repeated `-L` options must all match:
 
 ```sh
-cmake --preset debug -DALUMBRA_CONFORMANCE_ASSETS=ON
+cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON
 python3 tools/conformance/assets.py fetch --tags progressive,h264
 ctest --preset debug -L '^progressive$' -L '^h264$'
 ctest --preset debug -L '^generated$'
@@ -204,7 +204,7 @@ fails unless the CTest label selection equals `assets.py list --tags`.
 - **Validate conformance manifest** (blocking, part of `ci-ok`): validates the
   manifest, rejects a stale attribution page, runs the tool unit tests (a local
   `http.server` fixture, no real network) with PyYAML parity required, and
-  generates and verifies every synthetic clip with `ALUMBRA_ASSET_OFFLINE=1`,
+  generates and verifies every synthetic clip with `LUX_ASSET_OFFLINE=1`,
   then fails unless a second run serves every clip from the cache.
 - **Probe remote conformance vectors** (non-blocking, `continue-on-error`, not
   required by `ci-ok`): probes the remote streams and every download URL, then

@@ -16,7 +16,7 @@ const repositoryDocs = glob({
 });
 
 const docsLoader = {
-  name: 'alumbra-docs-loader',
+  name: 'lux-docs-loader',
   load: (context) =>
     repositoryDocs.load({
       ...context,

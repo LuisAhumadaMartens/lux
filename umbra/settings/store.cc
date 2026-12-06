@@ -184,14 +184,14 @@ absl::Status Store::SetFromString(Layer layer, std::string_view key,
                          "a key from the settings schema");
   }
   const SettingInfo& info = registry_.settings[found->index];
-  ALUMBRA_ASSIGN_OR_RETURN(Value value, ParseValue(info, text, *redactor_));
+  LUX_ASSIGN_OR_RETURN(Value value, ParseValue(info, text, *redactor_));
   return SetValue(layer, found->index, info.type, std::move(value));
 }
 
 absl::Status Store::SetFromAssignment(Layer layer,
                                       std::string_view assignment) {
-  ALUMBRA_ASSIGN_OR_RETURN(const Assignment parsed,
-                           ParseAssignment(assignment, *redactor_));
+  LUX_ASSIGN_OR_RETURN(const Assignment parsed,
+                       ParseAssignment(assignment, *redactor_));
   return SetFromString(layer, parsed.key, parsed.value);
 }
 

@@ -9,5 +9,5 @@ target_link_libraries(umbra_text PUBLIC
   umbra::base
   SheenBidi::SheenBidi
   libunibreak::libunibreak)
-alumbra_target_options(umbra_text)
+lux_target_options(umbra_text)
 target_compile_options(umbra_text PRIVATE -fno-exceptions)

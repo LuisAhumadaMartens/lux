@@ -2,7 +2,7 @@
 
 [ADR-0017](../docs/adr/0017-settings-schema-and-configuration.md) is the accepted contract. This directory
 implements its TOML format and validation. The C++ generator and `umbra::settings` runtime
-([#54](https://github.com/LuisAhumadaMartens/alumbra/issues/54)) are described in
+([#54](https://github.com/LuisAhumadaMartens/lux/issues/54)) are described in
 [Settings code generation and C++ runtime](../docs/architecture/settings.md); the reference generator (#55), the
 SDK generation and the playground (#160) are separate. Ordinary C++ builds
 need neither the validator nor the generator.
@@ -15,7 +15,7 @@ the owning area reviews its keys. `observability` owns logging/tracing, `network
 ADR-0030), `demux` owns container parsing (ADR-0025), `decode` owns decoder selection and fallback (ADR-0029),
 `source` owns data-source buffering and source typing (ADR-0027), `ui` owns the headless UI state machine and its controls (ADR-0028), `render` owns video presentation and `audio` owns audio output.
 `meta-schema.toml` is the machine-readable format vocabulary used by the stdlib-only Python validator.
-This is an Alumbra TOML meta-schema, not JSON Schema; the JSON Schema export for the playground belongs to
+This is an Lux TOML meta-schema, not JSON Schema; the JSON Schema export for the playground belongs to
 the generator. Test-only keys live under `tools/settings/fixtures/`, never the production schema.
 
 Each area file has `schema_version = 1`, `release = "major.minor.patch"` and a nonempty `[[settings]]` array.

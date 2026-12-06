@@ -36,11 +36,11 @@ target_link_libraries(umbra_demux
     "$<BUILD_INTERFACE:absl::status>"
     "$<BUILD_INTERFACE:absl::statusor>"
   PRIVATE "$<BUILD_INTERFACE:umbra::observability>" absl::strings)
-alumbra_target_options(umbra_demux)
+lux_target_options(umbra_demux)
 target_compile_options(umbra_demux PRIVATE -fno-exceptions)
-if(ALUMBRA_FUZZING)
+if(LUX_FUZZING)
   target_compile_options(umbra_demux PRIVATE
     -fprofile-instr-generate -fcoverage-mapping)
 endif()
-install(TARGETS umbra_demux EXPORT AlumbraTargets
+install(TARGETS umbra_demux EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

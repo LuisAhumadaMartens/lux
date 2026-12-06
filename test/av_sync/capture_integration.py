@@ -17,7 +17,7 @@ def main():
         print("SKIP: ffmpeg is unavailable for A/V capture generation")
         return 77
     runner, analyser = sys.argv[1:]
-    with tempfile.TemporaryDirectory(prefix="alumbra-av-sync-") as directory:
+    with tempfile.TemporaryDirectory(prefix="lux-av-sync-") as directory:
         root = pathlib.Path(directory)
         clip = root / "capture.mp4"
         capture = root / "capture.json"

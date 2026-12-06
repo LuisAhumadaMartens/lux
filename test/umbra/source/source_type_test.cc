@@ -28,7 +28,7 @@ std::vector<uint8_t> Bytes(std::string_view text) {
 
 std::vector<uint8_t> ReadFixture(std::string_view name) {
   const std::string path =
-      std::string(ALUMBRA_SOURCE_FIXTURE_DIR) + "/" + std::string(name);
+      std::string(LUX_SOURCE_FIXTURE_DIR) + "/" + std::string(name);
   std::ifstream file(path, std::ios::binary);
   const std::vector<char> contents((std::istreambuf_iterator<char>(file)),
                                    std::istreambuf_iterator<char>());

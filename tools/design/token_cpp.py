@@ -129,8 +129,8 @@ def render_cpp(catalogue):
     modifiers = catalogue.modifiers
     public = catalogue.public
     lines = [
-        "#ifndef ALUMBRA_DESIGN_TOKENS_DESIGN_TOKENS_H_",
-        "#define ALUMBRA_DESIGN_TOKENS_DESIGN_TOKENS_H_",
+        "#ifndef LUX_DESIGN_TOKENS_DESIGN_TOKENS_H_",
+        "#define LUX_DESIGN_TOKENS_DESIGN_TOKENS_H_",
         "",
         "#include <array>",
         "#include <chrono>",
@@ -140,7 +140,7 @@ def render_cpp(catalogue):
         "#include <span>",
         "#include <string_view>",
         "",
-        "namespace alumbra::design_tokens {",
+        "namespace lux::design_tokens {",
         "",
     ]
     for modifier in modifiers:

@@ -134,7 +134,7 @@ TEST_P(CapabilityConformance, ChangeTypeAnswersAreStable) {
 }
 
 TEST_P(CapabilityConformance, ChangeTypeAgreesWithConfigChangeWrites) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   auto target = VideoStream();
   target.info.codec = CodecId::kHevc;
   target.info.codec_string = "hvc1.1.6.L93.B0";

@@ -13,8 +13,8 @@ target_include_directories(umbra_manifest_unittests PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${PROJECT_SOURCE_DIR}/test/umbra/source")
 target_compile_definitions(umbra_manifest_unittests PRIVATE
-  ALUMBRA_MANIFEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
-alumbra_target_options(umbra_manifest_unittests)
+  LUX_MANIFEST_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
+lux_target_options(umbra_manifest_unittests)
 target_compile_options(umbra_manifest_unittests PRIVATE -fno-exceptions)
 gtest_discover_tests(umbra_manifest_unittests
   TEST_PREFIX "umbra_manifest_unittests."
@@ -23,7 +23,7 @@ gtest_discover_tests(umbra_manifest_unittests
 add_executable(hls_parser_benchmark hls_parser_benchmark.cc)
 target_link_libraries(hls_parser_benchmark PRIVATE
   umbra::manifest benchmark::benchmark_main)
-alumbra_target_options(hls_parser_benchmark)
+lux_target_options(hls_parser_benchmark)
 add_test(NAME hls_parser_benchmark
   COMMAND hls_parser_benchmark --benchmark_min_time=0.01s)
 set_tests_properties(hls_parser_benchmark PROPERTIES LABELS benchmark)

@@ -7,8 +7,8 @@ add_executable(umbra_abr_unittests
 target_link_libraries(umbra_abr_unittests PRIVATE
   umbra::abr umbra::base_test_support GTest::gtest_main)
 target_compile_definitions(umbra_abr_unittests PRIVATE
-  ALUMBRA_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
-alumbra_target_options(umbra_abr_unittests)
+  LUX_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+lux_target_options(umbra_abr_unittests)
 gtest_discover_tests(umbra_abr_unittests
   TEST_PREFIX "umbra_abr_unittests."
   DISCOVERY_TIMEOUT 60
@@ -16,7 +16,7 @@ gtest_discover_tests(umbra_abr_unittests
 
 add_executable(abr_simulator simulator_main.cc simulator.cc)
 target_link_libraries(abr_simulator PRIVATE umbra::abr umbra::base_test_support)
-alumbra_target_options(abr_simulator)
+lux_target_options(abr_simulator)
 add_test(NAME abr_simulator_synthetic_suite
   COMMAND abr_simulator --trace
     "${CMAKE_CURRENT_SOURCE_DIR}/traces/step_drop.csv"

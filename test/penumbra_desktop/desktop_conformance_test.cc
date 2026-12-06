@@ -61,6 +61,6 @@ const std::vector<conformance::PortCase>& Cases() {
 
 }
 
-ALUMBRA_INSTANTIATE_PORT_CONFORMANCE(DesktopConformance, Cases());
+LUX_INSTANTIATE_PORT_CONFORMANCE(DesktopConformance, Cases());
 
 }

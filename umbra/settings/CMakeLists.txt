@@ -10,7 +10,7 @@ target_include_directories(umbra_settings PUBLIC
 target_link_libraries(umbra_settings
   PUBLIC umbra::base absl::any_invocable absl::status absl::statusor absl::time
   PRIVATE absl::strings)
-alumbra_target_options(umbra_settings)
+lux_target_options(umbra_settings)
 target_compile_options(umbra_settings PRIVATE -fno-exceptions)
-install(TARGETS umbra_settings EXPORT AlumbraTargets
+install(TARGETS umbra_settings EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

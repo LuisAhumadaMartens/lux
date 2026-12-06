@@ -58,7 +58,7 @@ class CatalogueGeneratorTest(unittest.TestCase):
                     self.assertIn(
                         generate_catalogue.cpp_string(pattern),
                         self.outputs[
-                            "antumbra/desktop_ui/internal_include/alumbra/"
+                            "antumbra/desktop_ui/internal_include/lux/"
                             "desktop_ui/generated/strings.h"],
                     )
                     self.assertIn(

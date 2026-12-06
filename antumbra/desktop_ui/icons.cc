@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/icons.h"
+#include "lux/desktop_ui/icons.h"
 
 #include <algorithm>
 #include <array>
@@ -10,10 +10,10 @@
 #include <utility>
 #include <vector>
 
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/structure.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/structure.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 enum class ShapeKind { kPolygon, kCapsule, kCircle, kRing };

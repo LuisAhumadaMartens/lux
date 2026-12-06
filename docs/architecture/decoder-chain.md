@@ -2,7 +2,7 @@
 
 [ADR-0029](../adr/0029-decoder-selection-and-fallback.md) (D-06) decides how the reference player chooses a decoder
 and when it switches. This page documents the implementation of #84 in `penumbra/reference_player/` (target
-`penumbra::reference_player`, non-installed). Code comments are not used in Alumbra, so the rules live here.
+`penumbra::reference_player`, non-installed). Code comments are not used in Lux, so the rules live here.
 
 The module is shared by every port built from components. It depends only on the Penumbra interface and Abseil, and
 Umbra never includes it: Umbra sees capabilities, the decoder settings it passes in `PlayerConfig.decoder`, and
@@ -143,7 +143,7 @@ gpu_device = "1234"
 driver_min = "1.2"
 driver_max = "1.4.9"
 reason = "Green frames after a seek"
-evidence = "https://github.com/LuisAhumadaMartens/alumbra/issues/1"
+evidence = "https://github.com/LuisAhumadaMartens/lux/issues/1"
 since = "0.1.0"
 ```
 
@@ -153,7 +153,7 @@ and an empty field matches everything: `codec` (a lowercase codec name), `port`,
 inclusive. IDs are unique kebab-case. An entry whose range or text field the device profile cannot confirm (an empty
 or malformed value) does not match, so an unknown device keeps its decoders. The file is empty today: no decoder is
 known to be bad yet. Integrators exclude more decoders with `blocklist_extra_decoders` and ignore built-in entries
-with `blocklist_ignored_entries`; Alumbra fetches nothing.
+with `blocklist_ignored_entries`; Lux fetches nothing.
 
 The port supplies the `DeviceProfile` (port, OS version, device model, GPU vendor and device, driver version) in
 `DecoderChainConfig`. This change delivers most of #334: the TOML format, the generator with its drift check, the generated reference page

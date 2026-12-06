@@ -328,7 +328,7 @@ absl::StatusOr<std::unique_ptr<ThreadPool>> ThreadPool::Create(
     ThreadPoolOptions options) {
   auto pool =
       std::unique_ptr<ThreadPool>(new ThreadPool(options, DeferStart{}));
-  ALUMBRA_RETURN_IF_ERROR(pool->StartWorkers(options));
+  LUX_RETURN_IF_ERROR(pool->StartWorkers(options));
   return pool;
 }
 

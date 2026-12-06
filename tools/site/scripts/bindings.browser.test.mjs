@@ -5,17 +5,17 @@ import { resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 
-const playwrightModule = process.env.ALUMBRA_PLAYWRIGHT_PATH
-  ? await import(pathToFileURL(resolve(process.env.ALUMBRA_PLAYWRIGHT_PATH)))
+const playwrightModule = process.env.LUX_PLAYWRIGHT_PATH
+  ? await import(pathToFileURL(resolve(process.env.LUX_PLAYWRIGHT_PATH)))
   : await import("playwright");
 const { chromium } = playwrightModule;
 
 const repositoryRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 
 test("browser payload forwarding preserves the WASM view at media API calls", async () => {
-  const source = await readFile(resolve(repositoryRoot, "web/alumbra.mjs"));
+  const source = await readFile(resolve(repositoryRoot, "web/lux.mjs"));
   const server = createServer((request, response) => {
-    if (request.url !== "/alumbra.mjs") {
+    if (request.url !== "/lux.mjs") {
       response.writeHead(404).end();
       return;
     }
@@ -29,7 +29,7 @@ test("browser payload forwarding preserves the WASM view at media API calls", as
     const address = server.address();
     await page.goto(`http://127.0.0.1:${address.port}/`);
     const result = await page.evaluate(async () => {
-      const { AlumbraMediaError, MediaPayloadTransfer } = await import("/alumbra.mjs");
+      const { LuxMediaError, MediaPayloadTransfer } = await import("/lux.mjs");
       const transfer = new MediaPayloadTransfer();
       const payload = new Uint8Array([1, 2, 3, 4]);
       let appended;
@@ -42,7 +42,7 @@ test("browser payload forwarding preserves the WASM view at media API calls", as
       return {
         sameView: appended === payload && chunk.options.data === payload,
         stats: transfer.stats,
-        mediaErrorCodes: [1, 2, 3, 4].map((code) => new AlumbraMediaError(code, "error").code)
+        mediaErrorCodes: [1, 2, 3, 4].map((code) => new LuxMediaError(code, "error").code)
       };
     });
     assert.equal(result.sameView, true);

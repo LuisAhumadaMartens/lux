@@ -2,7 +2,7 @@
 
 A Penumbra port implements the [interface v1 contract](port-contract.md) for one platform. This page explains how a
 port proves it with the **port conformance kit** (#71), the executable definition of "done" for a port under
-[ADR-0021](../adr/0021-testing-strategy.md). The kit is the Alumbra counterpart of Cobalt's NPLB: one set of
+[ADR-0021](../adr/0021-testing-strategy.md). The kit is the Lux counterpart of Cobalt's NPLB: one set of
 parameterised GoogleTest suites that every port, desktop now and web, Android and Apple later, instantiates with
 its own factory.
 
@@ -59,7 +59,7 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    const std::vector<penumbra::conformance::PortCase>& Cases();
    }
 
-   ALUMBRA_INSTANTIATE_PORT_CONFORMANCE(Conformance, Cases());
+   LUX_INSTANTIATE_PORT_CONFORMANCE(Conformance, Cases());
    ```
 
    The macro instantiates all nine suites. GoogleTest fails a binary that defines a parameterised suite and never
@@ -76,7 +76,7 @@ are synthetic because the kit exercises the port contract, not codecs.
 
 ## Capability gates and skips
 
-A test that needs a hook or an optional path begins with `ALUMBRA_PORT_REQUIRE(capability)`. When the port does not
+A test that needs a hook or an optional path begins with `LUX_PORT_REQUIRE(capability)`. When the port does not
 claim the capability, the test reports **skipped** (GoogleTest `GTEST_SKIP`, shown as `[  SKIPPED ]` and mapped to
 a skipped CTest result), never passed. Claim a capability only when the hook works: an overclaim fails tests, an
 underclaim shows up as skips in the report. Tests that make no assumption about hooks run for every port.

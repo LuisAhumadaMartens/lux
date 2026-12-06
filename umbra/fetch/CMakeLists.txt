@@ -24,7 +24,7 @@ target_link_libraries(umbra_fetch
   PRIVATE
     umbra::source
     absl::strings)
-alumbra_target_options(umbra_fetch)
+lux_target_options(umbra_fetch)
 target_compile_options(umbra_fetch PRIVATE -fno-exceptions)
-install(TARGETS umbra_fetch EXPORT AlumbraTargets
+install(TARGETS umbra_fetch EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

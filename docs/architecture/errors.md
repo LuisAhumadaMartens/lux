@@ -8,7 +8,7 @@ and `UrlRedactor`; Abseil-based helpers live in the non-installed
 not depend on Umbra: adaptation at that boundary belongs to its consumer.
 MediaError mapping (#96) is not implemented here. Recovery policy is in [error recovery](error-recovery.md).
 The installed types are documented in the
-[C++ API reference](https://luisahumadamartens.github.io/alumbra/api/cpp/).
+[C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/).
 
 ## Creating and propagating errors
 
@@ -19,14 +19,14 @@ The installed types are documented in the
 }
 
 [[nodiscard]] absl::Status Decode(const UrlRedactor& redactor) {
-  ALUMBRA_RETURN_IF_ERROR(LoadSegment(redactor));
-  ALUMBRA_ASSIGN_OR_RETURN(auto frame, ReadFrame());
+  LUX_RETURN_IF_ERROR(LoadSegment(redactor));
+  LUX_ASSIGN_OR_RETURN(auto frame, ReadFrame());
   return Consume(std::move(frame));
 }
 ```
 
 `MakeError` chooses the catalogue's canonical code and default severity and
-retryability. Its message is static catalogue text prefixed with `ALUMBRA-NNNN`.
+retryability. Its message is static catalogue text prefixed with `LUX-NNNN`.
 `AttachErrorDetail` attaches explicit runtime severity/retryability to an
 existing non-OK status, redacting its message and the whole cause chain.
 Unrelated payloads are preserved: their owning types must enforce their own
@@ -66,8 +66,8 @@ payload/message proof verifies. Reading raw externally supplied payloads
 validates structure, not provenance: verification happens at the typed writer
 before emission.
 
-`ALUMBRA_RETURN_IF_ERROR` is one statement and evaluates its argument once.
-`ALUMBRA_ASSIGN_OR_RETURN` accepts an assignment target or a declaration,
+`LUX_RETURN_IF_ERROR` is one statement and evaluates its argument once.
+`LUX_ASSIGN_OR_RETURN` accepts an assignment target or a declaration,
 evaluates the right side once, moves the value on success and preserves the
 status on failure without evaluating the left side. It expands to several
 statements so declarations remain in the caller's scope: always put it inside

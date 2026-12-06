@@ -1,16 +1,16 @@
-# Alumbra
+# Lux
 
-**Alumbra is a portable media player engine written in C++ that exposes an HTML5-shaped
+**Lux is a portable media player engine written in C++ that exposes an HTML5-shaped
 (`HTMLMediaElement`) API on every platform** — the Web on every device with a browser, Android & Google TV, iOS, iPadOS & tvOS, and
 desktop (macOS & Linux). It is inspired by the architecture of YouTube's living-room runtime
 ([Cobalt](https://github.com/youtube/cobalt) and its Starboard porting layer) and by
 [VLC](https://www.videolan.org/)'s philosophy that *any* media you can point at should play.
 
-Alumbra is **a player, not a platform**: no CMS, no backend, no accounts. Paste a URL, press play.
+Lux is **a player, not a platform**: no CMS, no backend, no accounts. Paste a URL, press play.
 
 > **Status: M0 foundations.** The desktop build skeleton is available; playback is not implemented.
 > The project is being designed in the open. Every significant decision is
-> debated in a [definition issue](https://github.com/LuisAhumadaMartens/alumbra/issues?q=label%3Atype%3Adefinition)
+> debated in a [definition issue](https://github.com/LuisAhumadaMartens/lux/issues?q=label%3Atype%3Adefinition)
 > and recorded as an [Architecture Decision Record](docs/adr/). Follow progress on the
 > [roadmap](docs/roadmap.md) and the [project board](https://github.com/users/LuisAhumadaMartens/projects/2).
 
@@ -29,7 +29,7 @@ Alumbra is **a player, not a platform**: no CMS, no backend, no accounts. Paste 
 
 ## Architecture
 
-Alumbra is organised in three layers, named after the regions of a shadow — from the hidden core
+Lux is organised in three layers, named after the regions of a shadow — from the hidden core
 outwards to where light becomes visible:
 
 ```mermaid
@@ -64,7 +64,7 @@ Read more in [docs/architecture/overview.md](docs/architecture/overview.md).
 ## Documentation
 
 Browse the documentation, with navigation and search, at
-[luisahumadamartens.github.io/alumbra](https://luisahumadamartens.github.io/alumbra/). The site is built from
+[luisahumadamartens.github.io/lux](https://luisahumadamartens.github.io/lux/). The site is built from
 `docs/` and deployed on every push to `main`.
 
 - [Vision & non-goals](docs/vision.md)
@@ -95,7 +95,7 @@ sanitizers, local overrides and a manual build without vcpkg.
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Design discussions happen in issues labelled
-[`type:definition`](https://github.com/LuisAhumadaMartens/alumbra/issues?q=label%3Atype%3Adefinition).
+[`type:definition`](https://github.com/LuisAhumadaMartens/lux/issues?q=label%3Atype%3Adefinition).
 
 ## License
 

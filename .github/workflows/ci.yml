@@ -92,7 +92,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -128,7 +128,7 @@ jobs:
         run: cmake --preset debug
       - name: Build debug prerequisites
         run: cmake --build --preset debug
-      - name: Lint every Alumbra translation unit
+      - name: Lint every Lux translation unit
         run: scripts/tidy -j 2
 
   actionlint:
@@ -198,7 +198,7 @@ jobs:
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -344,7 +344,7 @@ jobs:
           "$RUNNER_TEMP/ci-venv/bin/python" -m pip install -r tools/ci/requirements.txt
       - name: Test the manifest tools
         env:
-          ALUMBRA_REQUIRE_PYYAML: "1"
+          LUX_REQUIRE_PYYAML: "1"
         run: '"$RUNNER_TEMP/ci-venv/bin/python" -m unittest discover -s tools/conformance -p ''test_*.py'''
       - name: Install FFmpeg
         run: |
@@ -352,7 +352,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Generate and verify synthetic clips offline
         env:
-          ALUMBRA_ASSET_OFFLINE: "1"
+          LUX_ASSET_OFFLINE: "1"
         run: |
           ffmpeg -hide_banner -version | head -n 1
           python3 tools/conformance/assets.py --cache "$RUNNER_TEMP/assets" fetch --tags generated
@@ -486,7 +486,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -762,7 +762,7 @@ jobs:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
-      ALUMBRA_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
+      LUX_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
@@ -770,7 +770,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -851,7 +851,7 @@ jobs:
         run: ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
       - name: Configure patent-free FFmpeg
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: cmake --preset debug -B build/patent-free -DALUMBRA_FFMPEG_PATENT_DECODERS=OFF
+        run: cmake --preset debug -B build/patent-free -DLUX_FFMPEG_PATENT_DECODERS=OFF
       - name: Build patent-free FFmpeg checks
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cmake --build build/patent-free --target ffmpeg_components_test ffmpeg_license_test
@@ -936,7 +936,7 @@ jobs:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
-      ALUMBRA_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
+      LUX_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
@@ -947,7 +947,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -1021,12 +1021,12 @@ jobs:
       - name: Test full sanitizer suite
         run: ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
       - name: Configure sanitizer canaries
-        run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DALUMBRA_SANITIZER_CANARIES=ON
+        run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DLUX_SANITIZER_CANARIES=ON
       - name: Build sanitizer canaries
-        run: cmake --build --preset "${{ matrix.preset }}" --target alumbra_sanitizer_canaries
+        run: cmake --build --preset "${{ matrix.preset }}" --target lux_sanitizer_canaries
       - name: Prove the sanitizer canaries fail with the expected diagnostics
         env:
-          ALUMBRA_CANARY_REPORT_DIR: ${{ runner.temp }}/reports/canaries
+          LUX_CANARY_REPORT_DIR: ${{ runner.temp }}/reports/canaries
         run: ctest --preset "${{ matrix.preset }}" -L sanitizer_canary --output-junit "$RUNNER_TEMP/reports/junit/canaries.xml"
       - name: Upload sanitizer reports and canary evidence
         if: always()
@@ -1053,7 +1053,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -1112,7 +1112,7 @@ jobs:
       - name: Replay corpora and run every registered target with the fixed budget
         id: fuzz-smoke
         env:
-          ALUMBRA_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
+          LUX_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
           LLVM_PROFILE_FILE: ${{ runner.temp }}/reports/coverage/%p-%m.profraw
         run: |
           mkdir -p "$RUNNER_TEMP/reports/coverage"
@@ -1141,12 +1141,12 @@ jobs:
             cat "$summary" >> "$GITHUB_STEP_SUMMARY"
           done
       - name: Configure fuzz canaries
-        run: cmake --preset fuzz -DVCPKG_TARGET_TRIPLET=x64-linux-asan -DALUMBRA_FUZZ_CANARIES=ON
+        run: cmake --preset fuzz -DVCPKG_TARGET_TRIPLET=x64-linux-asan -DLUX_FUZZ_CANARIES=ON
       - name: Build fuzz canaries
-        run: cmake --build --preset fuzz --target alumbra_fuzz_canaries
+        run: cmake --build --preset fuzz --target lux_fuzz_canaries
       - name: Prove seeded bugs fail the smoke run and keep their reproducers
         env:
-          ALUMBRA_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
+          LUX_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
         run: ctest --preset fuzz -L fuzz_canary --output-junit "$RUNNER_TEMP/reports/junit/fuzz-canaries.xml"
       - name: Summarize
         if: always()

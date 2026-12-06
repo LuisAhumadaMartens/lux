@@ -13,10 +13,10 @@ target_include_directories(umbra_ads PRIVATE
 target_link_libraries(umbra_ads
   PUBLIC umbra::base penumbra::interface
   PRIVATE umbra::manifest umbra::settings absl::status absl::statusor)
-alumbra_target_options(umbra_ads)
+lux_target_options(umbra_ads)
 target_compile_options(umbra_ads PRIVATE -fno-exceptions)
-if(ALUMBRA_BUILD_ADS)
-  install(TARGETS umbra_ads EXPORT AlumbraTargets
+if(LUX_BUILD_ADS)
+  install(TARGETS umbra_ads EXPORT LuxTargets
     ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
   install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")
 endif()

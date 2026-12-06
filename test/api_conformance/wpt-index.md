@@ -1,6 +1,6 @@
 # WPT index
 
-Maps every web-platform-tests case under `html/semantics/embedded-content/media-elements` to what the API conformance suite does with it ([#100](https://github.com/LuisAhumadaMartens/alumbra/issues/100), [ADR-0023](../../docs/adr/0023-public-api-surface-and-media-error.md)). Paths are relative to that directory. `tools/api_conformance/check_wpt_index.py` runs as a ctest and fails when a row names a test that does not exist, when a ported test is missing from this page, or when a not-applicable or deferred row has no reason.
+Maps every web-platform-tests case under `html/semantics/embedded-content/media-elements` to what the API conformance suite does with it ([#100](https://github.com/LuisAhumadaMartens/lux/issues/100), [ADR-0023](../../docs/adr/0023-public-api-surface-and-media-error.md)). Paths are relative to that directory. `tools/api_conformance/check_wpt_index.py` runs as a ctest and fails when a row names a test that does not exist, when a ported test is missing from this page, or when a not-applicable or deferred row has no reason.
 
 Pinned to web-platform-tests `master` as read on 2 November 2026. Files that are not tests (`WEB_FEATURES.yml`, `pitch-detector.js`, `resources/`, `*.headers`) are left out. A directory ending in `/*` stands for every test inside it.
 
@@ -8,7 +8,7 @@ Pinned to web-platform-tests `master` as read on 2 November 2026. Files that are
 |--------|---------|
 | adopted | Same assertions, same inputs. |
 | adapted | Same intent, reshaped for the C++ API (events pulled with `DispatchEvents`, setters returning `false` instead of throwing, the fake port instead of a media file). The Reason column says how. |
-| deviation | Ported, but Alumbra fails the original assertion today. The failing test is disabled, named here and tracked by an issue; passing neighbours keep the rest of the coverage. |
+| deviation | Ported, but Lux fails the original assertion today. The failing test is disabled, named here and tracked by an issue; passing neighbours keep the rest of the coverage. |
 | not-applicable | Cannot apply to this API. The Reason column says why. |
 | deferred | Applies, but needs decoded media on a real port. The Reason column says what is missing. |
 
@@ -129,7 +129,7 @@ The expected event sequences that the suite replays are recorded in `traces/`; s
 | `location-of-the-media-resource/currentSrc.html` | not-applicable | - | Needs source children, which are outside the v1 subset (the conformance table marks currentSrc absent). |
 | `media-playback-while-not-visible-permission-policy/*` | not-applicable | - | Document-level Permissions Policy. The C++ API takes the platform decision through PlayerOptions::allow_playback, which `PlayerTest.PlayIsRefusedWhenPlatformPolicyForbidsIt` covers. |
 | `media_fragment_seek.html` | not-applicable | - | Media fragment URIs (#t=) are outside the v1 subset. |
-| `mime-types/canPlayType.html` | deviation | `WptMimeTypesCanPlayType.UnknownContainersAreNotSupported`<br>`WptMimeTypesCanPlayType.AKnownContainerWithoutCodecsIsMaybe`<br>`WptMimeTypesCanPlayType.KnownCodecsOnAKnownContainerAreProbablySupported`<br>`WptMimeTypesCanPlayType.ABogusCodecIsNotSupported`<br>`WptMimeTypesCanPlayType.CodecOrderDoesNotChangeTheAnswer`<br>`WptMimeTypesCanPlayType.DISABLED_ADanglingParameterIsMaybe` | Known deviation #414. Only the containers and codecs Alumbra implements are asserted; the rest of the WPT table is optional there too. |
+| `mime-types/canPlayType.html` | deviation | `WptMimeTypesCanPlayType.UnknownContainersAreNotSupported`<br>`WptMimeTypesCanPlayType.AKnownContainerWithoutCodecsIsMaybe`<br>`WptMimeTypesCanPlayType.KnownCodecsOnAKnownContainerAreProbablySupported`<br>`WptMimeTypesCanPlayType.ABogusCodecIsNotSupported`<br>`WptMimeTypesCanPlayType.CodecOrderDoesNotChangeTheAnswer`<br>`WptMimeTypesCanPlayType.DISABLED_ADanglingParameterIsMaybe` | Known deviation #414. Only the containers and codecs Lux implements are asserted; the rest of the WPT table is optional there too. |
 | `networkState_during_loadstart.html` | adapted | `WptNetworkState.IsLoadingDuringLoadstartAndProgress` | Reads the state carried by the event. |
 | `networkState_during_progress.html` | adapted | `WptNetworkState.IsLoadingDuringLoadstartAndProgress` | Reads the state carried by the event. |
 | `networkState_initial.html` | adopted | `WptNetworkState.InitialValueIsEmpty`<br>`WptPublicPlayer.DefaultsMatchTheHtmlInitialValues` | - |
@@ -167,8 +167,8 @@ The expected event sequences that the suite replays are recorded in `traces/`; s
 | `src_object_blob.html` | not-applicable | - | srcObject is absent in the v1 subset. |
 | `src_reflects_attribute_not_source_elements.html` | not-applicable | - | Needs source children, which are outside the v1 subset (the conformance table marks currentSrc absent). |
 | `track/track-element/*` | not-applicable | - | Text tracks are absent in the v1 subset (planned with #129). |
-| `track/text-track-url-sideload` | adapted | `WptPublicPlayer.AddTextTrackFromUrlAddsTrackToList` | Alumbra's URL sideloading extension has no matching web-platform test; this checks the public method's initial track-list behaviour. |
-| `user-interface/muted-playbackrate.tentative.html` | not-applicable | - | Tentative and user-agent defined: muted() reflects only the explicit state in Alumbra, not the playback rate. |
+| `track/text-track-url-sideload` | adapted | `WptPublicPlayer.AddTextTrackFromUrlAddsTrackToList` | Lux's URL sideloading extension has no matching web-platform test; this checks the public method's initial track-list behaviour. |
+| `user-interface/muted-playbackrate.tentative.html` | not-applicable | - | Tentative and user-agent defined: muted() reflects only the explicit state in Lux, not the playback rate. |
 | `user-interface/muted.html` | adapted | `WptMutedUserInterface.TogglingMutedRoundTripsAndSurvivesALoad` | The content attribute, defaultMuted and parser-created subtests need a DOM; the setter and load subtests are kept. |
 | `video_controls_present-manual.html` | not-applicable | - | The controls attribute is absent for good: UI belongs to Antumbra (ADR-0007). Manual test: a person has to listen to or look at the output. |
 | `video_loop_base.html` | deferred | - | Needs a decoded media resource and real playback on a port. The fake port cannot decode, so the equivalent fake-port flow is named in the neighbouring rows; the desktop port does not play media yet (follow-up on #100). |

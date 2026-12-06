@@ -15,7 +15,7 @@ STATUSES = ("implemented", "absent")
 STABILITIES = ("stable", "experimental")
 FIELDS = {"name", "kind", "cpp", "status", "since", "stability", "tests",
           "deviations", "note"}
-REPOSITORY = "https://github.com/LuisAhumadaMartens/alumbra"
+REPOSITORY = "https://github.com/LuisAhumadaMartens/lux"
 DEVIATION_PATTERN = re.compile(r"^(\w+\.\w+): (.+) \(#(\d+)\)$")
 CONFORMANCE_PREFIXES = ("Wpt", "TraceReplayTest", "EventTraceTest",
                         "TrackListConformance")
@@ -225,7 +225,7 @@ def render(rows):
         "tests media cases and replays event traces against the fake port. "
         "Its WPT index is `test/api_conformance/wpt-index.md`.", "",
         *coverage_lines, "",
-        "A known deviation is a web-platform-tests case that Alumbra fails "
+        "A known deviation is a web-platform-tests case that Lux fails "
         "today. Its test is disabled, named in the Notes column and tracked "
         "by an issue.", ""]
     sections = (("attribute", "Attributes"), ("method", "Methods"),

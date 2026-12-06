@@ -68,7 +68,7 @@ class ProgressiveSourceTest : public ::testing::Test {
 
   static std::vector<uint8_t> Fixture(std::string name) {
     const std::string path =
-        std::string(ALUMBRA_PROGRESSIVE_FIXTURE_DIR) + "/" + std::move(name);
+        std::string(LUX_PROGRESSIVE_FIXTURE_DIR) + "/" + std::move(name);
     std::ifstream file(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(file),
             std::istreambuf_iterator<char>()};

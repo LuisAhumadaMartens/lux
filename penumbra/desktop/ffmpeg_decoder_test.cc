@@ -484,7 +484,7 @@ const std::array<TsDecodeFixture, 2> kTsDecodeFixtures = {{
 
 absl::StatusOr<std::vector<uint8_t>> ReadTsFixture(std::string_view name) {
   std::ifstream input(
-      std::string(ALUMBRA_DEMUX_FIXTURE_DIR) + "/" + std::string(name),
+      std::string(LUX_DEMUX_FIXTURE_DIR) + "/" + std::string(name),
       std::ios::binary);
   if (!input.good()) {
     return absl::NotFoundError(absl::StrCat("missing TS fixture ", name));
@@ -784,7 +784,7 @@ TEST(CorruptionDetailTest, AMalformedSampleIsADataLossErrorWithATransientHint) {
   EXPECT_EQ(output.errors.front().status.code(), absl::StatusCode::kDataLoss);
   EXPECT_EQ(output.errors.front().recovery, RecoveryHint::kTransient);
   EXPECT_THAT(std::string(output.errors.front().status.message()),
-              ::testing::StartsWith("ALUMBRA-3001"));
+              ::testing::StartsWith("LUX-3001"));
 }
 
 }

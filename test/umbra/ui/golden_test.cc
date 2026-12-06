@@ -352,7 +352,7 @@ TEST_P(GoldenTest, ViewModelAndEffectsMatchTheRecordedOutput) {
   scenario.run(harness);
   const std::string actual = ToJson(*harness.Snapshot(), harness.Effects());
   const std::string path =
-      std::string(ALUMBRA_UI_GOLDEN_DIR) + "/" + scenario.name + ".json";
+      std::string(LUX_UI_GOLDEN_DIR) + "/" + scenario.name + ".json";
   const std::string expected = ReadFile(path);
   if (expected.empty()) {
     std::ofstream(path, std::ios::binary) << actual;

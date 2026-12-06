@@ -20,6 +20,6 @@ target_link_libraries(penumbra_reference_player PUBLIC
   absl::statusor
   absl::strings
   absl::time)
-alumbra_target_options(penumbra_reference_player)
-install(TARGETS penumbra_reference_player EXPORT AlumbraTargets
+lux_target_options(penumbra_reference_player)
+install(TARGETS penumbra_reference_player EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

@@ -196,8 +196,8 @@ bool HasHeader(std::span<const uint8_t> header, uint8_t type,
 
 absl::StatusOr<Built> BuildAvc(const MkvTrack& track,
                                penumbra::VideoInfo info) {
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::AvcConfig config,
-                           codec::ParseAvcC(track.codec_private));
+  LUX_ASSIGN_OR_RETURN(const codec::AvcConfig config,
+                       codec::ParseAvcC(track.codec_private));
   if (!config.sps.empty()) {
     const absl::StatusOr<codec::H264Sps> sps =
         codec::ParseH264Sps(config.sps.front());
@@ -219,8 +219,8 @@ absl::StatusOr<Built> BuildAvc(const MkvTrack& track,
 
 absl::StatusOr<Built> BuildHevc(const MkvTrack& track,
                                 penumbra::VideoInfo info) {
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::HevcConfig config,
-                           codec::ParseHvcC(track.codec_private));
+  LUX_ASSIGN_OR_RETURN(const codec::HevcConfig config,
+                       codec::ParseHvcC(track.codec_private));
   for (const codec::HevcNalArray& array : config.arrays) {
     if (array.nal_unit_type != codec::kHevcSpsNalType || array.units.empty()) {
       continue;
@@ -299,8 +299,8 @@ absl::StatusOr<Built> BuildVp9(const MkvTrack& track,
     config.full_range = color.full_range;
     info.color = codec::ToColorSpace(config);
   }
-  ALUMBRA_ASSIGN_OR_RETURN(std::vector<uint8_t> record,
-                           codec::SerializeVpcC(config));
+  LUX_ASSIGN_OR_RETURN(std::vector<uint8_t> record,
+                       codec::SerializeVpcC(config));
   Built built;
   built.description = codec::ToCodec(config);
   built.config = std::move(record);
@@ -310,8 +310,8 @@ absl::StatusOr<Built> BuildVp9(const MkvTrack& track,
 
 absl::StatusOr<Built> BuildAv1(const MkvTrack& track,
                                penumbra::VideoInfo info) {
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::Av1Config config,
-                           codec::ParseAv1C(track.codec_private));
+  LUX_ASSIGN_OR_RETURN(const codec::Av1Config config,
+                       codec::ParseAv1C(track.codec_private));
   if (config.sequence_header.has_value()) {
     info.color = codec::ToVideoInfo(*config.sequence_header).color;
   }
@@ -334,8 +334,7 @@ absl::StatusOr<Built> BuildVp8(const MkvTrack& track,
 
 absl::StatusOr<Built> BuildTheora(const MkvTrack& track,
                                   penumbra::VideoInfo info) {
-  ALUMBRA_ASSIGN_OR_RETURN(const auto headers,
-                           XiphHeaders(track.codec_private));
+  LUX_ASSIGN_OR_RETURN(const auto headers, XiphHeaders(track.codec_private));
   if (!HasHeader(headers[0], 0x80, "theora") ||
       !HasHeader(headers[1], 0x81, "theora") ||
       !HasHeader(headers[2], 0x82, "theora")) {
@@ -358,8 +357,7 @@ penumbra::AudioInfo ContainerAudioInfo(const MkvTrack& track) {
 }
 
 absl::StatusOr<Built> BuildVorbis(const MkvTrack& track) {
-  ALUMBRA_ASSIGN_OR_RETURN(const auto headers,
-                           XiphHeaders(track.codec_private));
+  LUX_ASSIGN_OR_RETURN(const auto headers, XiphHeaders(track.codec_private));
   if (!HasHeader(headers[0], 1, "vorbis") ||
       !HasHeader(headers[1], 3, "vorbis") ||
       !HasHeader(headers[2], 5, "vorbis")) {
@@ -373,8 +371,8 @@ absl::StatusOr<Built> BuildVorbis(const MkvTrack& track) {
 }
 
 absl::StatusOr<Built> BuildOpus(const MkvTrack& track) {
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::OpusConfig config,
-                           codec::ParseOpusHead(track.codec_private));
+  LUX_ASSIGN_OR_RETURN(const codec::OpusConfig config,
+                       codec::ParseOpusHead(track.codec_private));
   Built built;
   built.description = codec::ToCodec(config);
   built.config = track.codec_private;
@@ -384,9 +382,8 @@ absl::StatusOr<Built> BuildOpus(const MkvTrack& track) {
 }
 
 absl::StatusOr<Built> BuildAac(const MkvTrack& track) {
-  ALUMBRA_ASSIGN_OR_RETURN(
-      const codec::AacConfig config,
-      codec::ParseAudioSpecificConfig(track.codec_private));
+  LUX_ASSIGN_OR_RETURN(const codec::AacConfig config,
+                       codec::ParseAudioSpecificConfig(track.codec_private));
   Built built;
   built.description = codec::ToCodec(config);
   built.config = track.codec_private;
@@ -403,10 +400,9 @@ absl::StatusOr<Built> BuildFlac(const MkvTrack& track) {
       (data[kFlacMagicBytes] & 0x7F) != 0) {
     return codec::Corrupt("FLAC codec private does not start with STREAMINFO");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(
-      const codec::FlacStreamInfo info,
-      codec::ParseFlacStreamInfo(
-          std::span<const uint8_t>(data).subspan(kPrefix)));
+  LUX_ASSIGN_OR_RETURN(const codec::FlacStreamInfo info,
+                       codec::ParseFlacStreamInfo(
+                           std::span<const uint8_t>(data).subspan(kPrefix)));
   Built built;
   built.description = codec::ToCodec(info);
   built.config = data;
@@ -422,8 +418,8 @@ absl::StatusOr<std::optional<Built>> BuildVideo(const MkvTrack& track) {
   if (!known) {
     return std::optional<Built>();
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const penumbra::VideoInfo info,
-                           FallbackVideoInfo(track));
+  LUX_ASSIGN_OR_RETURN(const penumbra::VideoInfo info,
+                       FallbackVideoInfo(track));
   absl::StatusOr<Built> built = codec::Unsupported("video codec");
   if (id == "V_MPEG4/ISO/AVC") {
     built = BuildAvc(track, info);
@@ -552,20 +548,20 @@ absl::StatusOr<std::optional<MkvTrackConfig>> BuildTrackConfig(
   const penumbra::Rational base = config.stream.time_base;
   if (track.default_duration_ns.has_value() &&
       *track.default_duration_ns != 0) {
-    ALUMBRA_ASSIGN_OR_RETURN(const int64_t nanoseconds,
-                             ToSignedNanoseconds(*track.default_duration_ns));
+    LUX_ASSIGN_OR_RETURN(const int64_t nanoseconds,
+                         ToSignedNanoseconds(*track.default_duration_ns));
     config.default_duration_ns = nanoseconds;
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const int64_t delay,
-                           ToSignedNanoseconds(track.codec_delay_ns));
+  LUX_ASSIGN_OR_RETURN(const int64_t delay,
+                       ToSignedNanoseconds(track.codec_delay_ns));
   const std::optional<int64_t> delay_ticks = penumbra::Rescale(
       delay, NanosecondBase(), base, penumbra::Rounding::kNearest);
   if (!delay_ticks.has_value()) {
     return codec::Corrupt("codec delay is out of range");
   }
   config.codec_delay_ticks = *delay_ticks;
-  ALUMBRA_ASSIGN_OR_RETURN(const int64_t pre_roll,
-                           ToSignedNanoseconds(track.seek_pre_roll_ns));
+  LUX_ASSIGN_OR_RETURN(const int64_t pre_roll,
+                       ToSignedNanoseconds(track.seek_pre_roll_ns));
   config.seek_pre_roll_micros =
       penumbra::Rescale(pre_roll, NanosecondBase(),
                         penumbra::kMicrosecondTimeBase,

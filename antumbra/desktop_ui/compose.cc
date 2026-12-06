@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/compose.h"
+#include "lux/desktop_ui/compose.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,20 +10,20 @@
 #include <string>
 #include <utility>
 
-#include "alumbra/desktop_ui/animation.h"
-#include "alumbra/desktop_ui/draw_list.h"
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/icons.h"
-#include "alumbra/desktop_ui/layout.h"
-#include "alumbra/desktop_ui/structure.h"
-#include "alumbra/desktop_ui/style.h"
-#include "alumbra/desktop_ui/text_shaper.h"
+#include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/icons.h"
+#include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/structure.h"
+#include "lux/desktop_ui/style.h"
+#include "lux/desktop_ui/text_shaper.h"
 #include "umbra/player/text_track.h"
 #include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 using umbra::ui::ControlId;

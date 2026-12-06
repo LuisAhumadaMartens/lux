@@ -7,7 +7,7 @@
         "$value": "{color.scheme.high.surface}",
         "$description": "Primary high-contrast player surface.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic"
           }
         }
@@ -16,7 +16,7 @@
         "$value": "{color.scheme.high.surface_elevated}",
         "$description": "Raised high-contrast control and panel surface.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic"
           }
         }
@@ -25,7 +25,7 @@
         "$value": "{color.scheme.high.surface_overlay}",
         "$description": "High-contrast overlay surface.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic"
           }
         }
@@ -37,7 +37,7 @@
         "$value": "{color.scheme.high.text_primary}",
         "$description": "Primary high-contrast text on base and elevated surfaces.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic",
             "contrast": {
               "against": ["color.surface.base", "color.surface.elevated"],
@@ -50,7 +50,7 @@
         "$value": "{color.scheme.high.text_secondary}",
         "$description": "Secondary high-contrast text on base and elevated surfaces.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic",
             "contrast": {
               "against": ["color.surface.base", "color.surface.elevated"],
@@ -70,7 +70,7 @@
         "$value": "{color.scheme.high.control_foreground}",
         "$description": "High-contrast control label and icon color.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic",
             "contrast": {
               "against": ["color.control.background"],
@@ -105,7 +105,7 @@
         "$value": "{color.scheme.high.focus}",
         "$description": "High-contrast keyboard and D-pad focus indicator.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic",
             "contrast": {
               "against": ["color.surface.base", "color.surface.elevated"],

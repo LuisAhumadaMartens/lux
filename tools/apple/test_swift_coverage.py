@@ -16,7 +16,7 @@ class SwiftCoverageTest(unittest.TestCase):
 
     def test_report_records_settings_and_registration_status(self):
         output = report()
-        self.assertIn("alumbra_settings_get", output)
+        self.assertIn("lux_settings_get", output)
         self.assertIn("Penumbra registration is excluded", output)
 
 

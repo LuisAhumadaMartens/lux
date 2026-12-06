@@ -70,7 +70,7 @@ class RunFuzzTargetTest(unittest.TestCase):
         self.reports = self.root / "reports"
         self.recorded = self.root / "arguments.json"
         self.environment = {"FAKE_FUZZER_ARGS": str(self.recorded),
-                            "ALUMBRA_FUZZ_REPORT_DIR": str(self.reports)}
+                            "LUX_FUZZ_REPORT_DIR": str(self.reports)}
 
     def run_target(self, mode="pass", expect=None, extra=None,
                    corpora=None, environment=None):
@@ -177,9 +177,9 @@ class RunFuzzTargetTest(unittest.TestCase):
 
     def test_reports_default_to_the_work_directory(self):
         values = {key: value for key, value in self.environment.items()
-                  if key != "ALUMBRA_FUZZ_REPORT_DIR"}
+                  if key != "LUX_FUZZ_REPORT_DIR"}
         with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("ALUMBRA_FUZZ_REPORT_DIR", None)
+            os.environ.pop("LUX_FUZZ_REPORT_DIR", None)
             self.environment = values
             code, output = self.run_target()
         self.assertEqual(code, 0, output)

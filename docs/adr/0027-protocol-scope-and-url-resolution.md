@@ -24,7 +24,7 @@ The signals that identify a source differ in reliability:
 
 The platforms add constraints. Web pages cannot open raw sockets: Direct Sockets is exposed only to Isolated Web Apps.
 On Apple platforms, App Transport Security (ATS) blocks cleartext HTTP by default, and
-`NSAllowsArbitraryLoadsForMedia` covers only AV Foundation's requests, not Alumbra's own `URLSession` traffic. LAN
+`NSAllowsArbitraryLoadsForMedia` covers only AV Foundation's requests, not Lux's own `URLSession` traffic. LAN
 cameras trigger the local-network privacy prompt, and multicast needs an entitlement that Apple grants on request.
 Android disables cleartext traffic by default from API 28 and needs a `WifiManager.MulticastLock` to receive
 multicast. Names collide: `srt://` is Secure Reliable Transport, while `https://…/x.srt` is a SubRip subtitle file.
@@ -57,7 +57,7 @@ Accepted decisions already settle several parts, and this ADR does not reopen th
 ## Decision drivers
 
 - The same protocols on every native platform, within ADR-0014's licence rules.
-- Protocol code that runs on Alumbra's task runners, is fuzzed and shares one error model.
+- Protocol code that runs on Lux's task runners, is fuzzed and shares one error model.
 - The right source type despite wrong MIME types and tokenised URLs, at no extra round trip.
 - An HTTP interface that stays HTTP-only, and providers shaped like their payloads.
 - One unit per quantity in settings and in URLs, under ADR-0017's suffix rule.
@@ -150,7 +150,7 @@ Socket and libsrt calls that may block run as `MayBlock` work, never on a sequen
 
 ### Where the protocol code lives
 
-- libsrt and Alumbra's own UDP, RTP, RTMP and RTSP code live in one shared native Penumbra component that the desktop,
+- libsrt and Lux's own UDP, RTP, RTMP and RTSP code live in one shared native Penumbra component that the desktop,
   Android and Apple ports link. It is not a port. It depends on the Penumbra interface, the platform socket API,
   libsrt, and services the port injects, such as a TLS stream for `rtmps` and Android's multicast lock. The web port
   never links it.
@@ -222,11 +222,11 @@ the end still makes its tail range request after the type is known, as #76 speci
   says so, and unicast is unaffected. LAN sources also need `NSLocalNetworkUsageDescription` for the local-network
   privacy prompt.
 - On Android, the port holds a `WifiManager.MulticastLock` only while a multicast source is playing.
-- Alumbra never weakens ATS or Android's cleartext policy itself. Its packages ship no ATS exception, and no manifest
+- Lux never weakens ATS or Android's cleartext policy itself. Its packages ship no ATS exception, and no manifest
   entry or network security configuration that permits cleartext. A cleartext `http` load that a platform policy
   blocks fails with an error that names the policy, so it is not mistaken for a network fault.
 - The integrator documentation describes the settings an app may choose: per-domain ATS exceptions, noting that
-  `NSAllowsArbitraryLoadsForMedia` does not cover Alumbra's traffic, and Android's per-domain
+  `NSAllowsArbitraryLoadsForMedia` does not cover Lux's traffic, and Android's per-domain
   `cleartextTrafficPermitted`. ATS does not apply to lower-level networking interfaces, and Android does not expect
   the socket API to honour its cleartext flag, so neither policy governs the socket-based providers. The documentation
   also says which schemes travel in clear text.
@@ -244,7 +244,7 @@ the end still makes its tail range request after the type is known, as #76 speci
   copied from ffplay means 120,000 milliseconds, never 120. The documentation shows the conversion.
 - An SRT `passphrase` in a URL is a credential. Like user information, it is moved out of the URL into the credential
   object described below.
-- VLC-style `:option=value` suffixes work only in `alumbra-cli`, which converts them to structured overrides before it
+- VLC-style `:option=value` suffixes work only in `lux-cli`, which converts them to structured overrides before it
   calls `load()`. The engine and the SDKs never parse them.
 - RIST (librist, BSD-2-Clause) is not part of M8. It is reconsidered after M8 as another shared provider.
 - The provisional keys named here are `source.type_hint`, `network.srt.latency_ms` (default 120, libsrt's receive
@@ -262,7 +262,7 @@ the end still makes its tail range request after the type is known, as #76 speci
   logs, events and diagnostics only ever see the stripped URL.
 - On the web, a URL with user information fails with an error that points to the callback. `fetch` refuses such URLs
   anyway.
-- Credentials live in memory only, for as long as the source that uses them is loaded. Alumbra never persists them or
+- Credentials live in memory only, for as long as the source that uses them is loaded. Lux never persists them or
   shares them between players.
 - ADR-0018 and ADR-0020 already keep credential values out of every diagnostic. SRT passphrases and RTSP Digest
   responses count as credential values.
@@ -303,7 +303,7 @@ ADR-0014 requires a recorded review before libsrt enters a distributed build. #2
 **Positive**
 - Every native platform gets the same protocols, and MPL-2.0 is the only new licence condition, apart from the
   Unlicense review.
-- Protocol code runs on Alumbra's task runners, shares one error model and is fuzzed.
+- Protocol code runs on Lux's task runners, shares one error model and is fuzzed.
 - RTSP needs no artificial container, and the HTTP interface stays HTTP-only.
 - Wrong `Content-Type` headers and tokenised URLs no longer break type detection, and sniffing costs no round trip.
 - SRT latency has one unit everywhere.
@@ -311,7 +311,7 @@ ADR-0014 requires a recorded review before libsrt enters a distributed build. #2
 - Integrators keep control of their platforms' security policies.
 
 **Negative / costs**
-- Alumbra owns its RTMP, RTSP and UDP/RTP implementations, and RTSP camera interoperability takes time to learn.
+- Lux owns its RTMP, RTSP and UDP/RTP implementations, and RTSP camera interoperability takes time to learn.
 - RTMP needs an own FLV parser, which is not in D-05's v1 own-parser set.
 - Two provider kinds must be defined, tested and documented.
 - The type decision waits for the first chunk of the response.
@@ -400,8 +400,8 @@ ADR-0014 requires a recorded review before libsrt enters a distributed build. #2
 
 ## References
 
-- [D-14 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/14)
-- [Alumbra research: Low latency and protocols](../research/low-latency-and-protocols.md)
+- [D-14 discussion](https://github.com/LuisAhumadaMartens/lux/issues/14)
+- [Lux research: Low latency and protocols](../research/low-latency-and-protocols.md)
 - libsrt 1.5.7: [API](https://github.com/Haivision/srt/blob/v1.5.7/docs/API/API.md) ·
   [socket options](https://github.com/Haivision/srt/blob/v1.5.7/docs/API/API-socket-options.md) ·
   [statistics](https://github.com/Haivision/srt/blob/v1.5.7/docs/API/statistics.md) ·

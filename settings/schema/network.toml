@@ -127,7 +127,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "next_load"
 since = "0.1.0"
-description = "User-Agent that HTTP byte streams send. The empty default sends `Alumbra/<version>`. A web port cannot set this header and ignores the key."
+description = "User-Agent that HTTP byte streams send. The empty default sends `Lux/<version>`. A web port cannot set this header and ignores the key."
 
 [[settings]]
 key = "network.http.allow_https_to_http_redirect"

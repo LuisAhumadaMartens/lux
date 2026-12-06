@@ -11,7 +11,7 @@ add_executable(umbra_base_unittests
   weak_ptr_test.cc)
 target_link_libraries(umbra_base_unittests PRIVATE
   umbra::base_test_support GTest::gtest_main)
-alumbra_target_options(umbra_base_unittests)
+lux_target_options(umbra_base_unittests)
 target_compile_options(umbra_base_unittests PRIVATE -fno-exceptions)
 gtest_discover_tests(umbra_base_unittests
   TEST_PREFIX "umbra_base_unittests."
@@ -21,7 +21,7 @@ gtest_discover_tests(umbra_base_unittests
 add_executable(task_runner_benchmark task_runner_benchmark.cc)
 target_link_libraries(task_runner_benchmark PRIVATE
   umbra::base_test_support benchmark::benchmark_main)
-alumbra_target_options(task_runner_benchmark)
+lux_target_options(task_runner_benchmark)
 add_test(NAME task_runner_benchmark
   COMMAND task_runner_benchmark --benchmark_min_time=0.01s)
 set_tests_properties(task_runner_benchmark PROPERTIES LABELS benchmark)

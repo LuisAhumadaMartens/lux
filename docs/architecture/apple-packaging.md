@@ -12,14 +12,14 @@ build with:
 cmake --workflow --preset apple-xcframework
 ```
 
-The result is `build/apple/Alumbra.xcframework`. Each framework slice contains the static Alumbra archive, the
+The result is `build/apple/Lux.xcframework`. Each framework slice contains the static Lux archive, the
 public C ABI header, a Clang module map and `PrivacyInfo.xcprivacy`. The archive includes the portable engine and
 its static core dependencies. The Apple playback port, Swift API, SwiftUI UI product and IMA provider are separate
 work items; this package exposes the experimental C ABI defined by [ADR-0038](../adr/0038-sdk-bindings-through-a-public-c-abi.md).
 
 The slice configure presets are also available individually for local work: `apple-ios-arm64`,
 `apple-ios-simulator-arm64`, `apple-tvos-arm64` and `apple-tvos-simulator-arm64`. Set
-`ALUMBRA_APPLE_SLICES` to a semicolon-separated subset when building the workflow. `ALUMBRA_APPLE_CATALYST` is
+`LUX_APPLE_SLICES` to a semicolon-separated subset when building the workflow. `LUX_APPLE_CATALYST` is
 reserved for the opt-in Catalyst slice; it fails with a clear message until Catalyst dependency triplets have
 licence and build coverage.
 

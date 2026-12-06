@@ -8,51 +8,51 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 PLAYER_HEADER = ROOT / "umbra/player/include/umbra/player/player.h"
 EVENTS_HEADER = ROOT / "umbra/player/include/umbra/player/events.h"
 ABI_HEADER = ROOT / "umbra/c_api/include/umbra/c_api/c_api.h"
-SWIFT_HEADER = ROOT / "tools/apple/swiftpm-consumer/Sources/AlumbraConsumer/AlumbraPlayer.swift"
+SWIFT_HEADER = ROOT / "tools/apple/swiftpm-consumer/Sources/LuxConsumer/LuxPlayer.swift"
 PLAYER_BINDINGS = {
-    "Create": ("AlumbraPlayer.init", "Bound through alumbra_player_create."),
-    "~Player": ("AlumbraPlayer.deinit", "Bound through alumbra_player_destroy."),
+    "Create": ("LuxPlayer.init", "Bound through lux_player_create."),
+    "~Player": ("LuxPlayer.deinit", "Bound through lux_player_destroy."),
     "Player(const Player&)": (None, "Excluded because Swift classes use reference semantics and do not clone player handles."),
     "operator=(const Player&)": (None, "Excluded because Swift classes use reference semantics and do not assign player handles."),
-    "src": ("AlumbraPlayer.source", "Bound through the C ABI source getter."),
-    "set_src": ("AlumbraPlayer.source", "Bound through the C ABI source setter."),
-    "Load": ("AlumbraPlayer.load", "Bound."),
+    "src": ("LuxPlayer.source", "Bound through the C ABI source getter."),
+    "set_src": ("LuxPlayer.source", "Bound through the C ABI source setter."),
+    "Load": ("LuxPlayer.load", "Bound."),
     "CanPlayType": (None, "Excluded because the C ABI has no canPlayType entry point."),
-    "network_state": ("AlumbraPlayer.networkState", "Bound."),
-    "Play": ("AlumbraPlayer.play", "Bound."),
-    "Pause": ("AlumbraPlayer.pause", "Bound."),
+    "network_state": ("LuxPlayer.networkState", "Bound."),
+    "Play": ("LuxPlayer.play", "Bound."),
+    "Pause": ("LuxPlayer.pause", "Bound."),
     "paused": (None, "Excluded because the C ABI has no paused entry point."),
     "ended": (None, "Excluded because the C ABI has no ended entry point."),
     "autoplay": (None, "Excluded because the C ABI has no autoplay entry point."),
     "set_autoplay": (None, "Excluded because the C ABI has no autoplay entry point."),
     "loop": (None, "Excluded because the C ABI has no loop entry point."),
     "set_loop": (None, "Excluded because the C ABI has no loop entry point."),
-    "current_time": ("AlumbraPlayer.currentTime", "Bound."),
-    "set_current_time": ("AlumbraPlayer.currentTime", "Bound."),
+    "current_time": ("LuxPlayer.currentTime", "Bound."),
+    "set_current_time": ("LuxPlayer.currentTime", "Bound."),
     "FastSeek": (None, "Excluded because the C ABI has no fastSeek entry point."),
-    "seeking": ("AlumbraPlayer.isSeeking", "Bound."),
+    "seeking": ("LuxPlayer.isSeeking", "Bound."),
     "duration": (None, "Excluded because the C ABI has no duration entry point."),
     "buffered": (None, "Excluded because the C ABI has no TimeRanges entry point."),
     "seekable": (None, "Excluded because the C ABI has no TimeRanges entry point."),
-    "ready_state": ("AlumbraPlayer.readyState", "Bound."),
+    "ready_state": ("LuxPlayer.readyState", "Bound."),
     "preload": (None, "Excluded because the C ABI has no preload entry point."),
     "set_preload": (None, "Excluded because the C ABI has no preload entry point."),
-    "playback_rate": ("AlumbraPlayer.playbackRate", "Bound."),
-    "set_playback_rate": ("AlumbraPlayer.playbackRate", "Bound."),
+    "playback_rate": ("LuxPlayer.playbackRate", "Bound."),
+    "set_playback_rate": ("LuxPlayer.playbackRate", "Bound."),
     "default_playback_rate": (None, "Excluded because the C ABI has no default playback rate entry point."),
     "set_default_playback_rate": (None, "Excluded because the C ABI has no default playback rate entry point."),
     "preserves_pitch": (None, "Excluded because the C ABI has no preservesPitch entry point."),
     "set_preserves_pitch": (None, "Excluded because the C ABI has no preservesPitch entry point."),
-    "volume": ("AlumbraPlayer.volume", "Bound."),
-    "set_volume": ("AlumbraPlayer.volume", "Bound."),
-    "muted": ("AlumbraPlayer.isMuted", "Bound."),
-    "set_muted": ("AlumbraPlayer.isMuted", "Bound."),
-    "error": ("AlumbraPlayer.mediaError", "Bound as a Swift error value."),
+    "volume": ("LuxPlayer.volume", "Bound."),
+    "set_volume": ("LuxPlayer.volume", "Bound."),
+    "muted": ("LuxPlayer.isMuted", "Bound."),
+    "set_muted": ("LuxPlayer.isMuted", "Bound."),
+    "error": ("LuxPlayer.mediaError", "Bound as a Swift error value."),
     "text_tracks": (None, "Excluded because the C ABI has no text-track handle model."),
     "AddTextTrack": (None, "Excluded because the C ABI has no text-track handle model."),
     "Statistics": (None, "Excluded because the C ABI has no statistics entry point."),
-    "DispatchEvents": ("AlumbraPlayer.drainEvents", "Bound as main-actor event draining."),
-    "AddEventListener": ("AlumbraPlayer.events", "Bound as a main-actor AsyncStream."),
+    "DispatchEvents": ("LuxPlayer.drainEvents", "Bound as main-actor event draining."),
+    "AddEventListener": ("LuxPlayer.events", "Bound as a main-actor AsyncStream."),
 }
 EVENT_TYPES = [
     "LoadStartEvent", "ProgressEvent", "SuspendEvent", "AbortEvent", "ErrorEvent",
@@ -65,16 +65,16 @@ EVENT_TYPES = [
 EXTRA_PUBLIC_TYPES = {
     "PlayerOptions": "Excluded because the C ABI owns task-runner configuration and does not accept C++ callbacks.",
     "FastSeekSnap": "Excluded because fastSeek is not exposed by the current C ABI.",
-    "NetworkState": "Bound as the numeric AlumbraPlayer.networkState value.",
-    "ReadyState": "Bound as the numeric AlumbraPlayer.readyState value.",
+    "NetworkState": "Bound as the numeric LuxPlayer.networkState value.",
+    "ReadyState": "Bound as the numeric LuxPlayer.readyState value.",
     "Preload": "Excluded because preload is not exposed by the current C ABI.",
-    "MediaErrorCode": "Bound as AlumbraMediaError.code.",
-    "MediaError": "Bound as AlumbraMediaError; catalogue detail fields are absent from the current C ABI.",
+    "MediaErrorCode": "Bound as LuxMediaError.code.",
+    "MediaError": "Bound as LuxMediaError; catalogue detail fields are absent from the current C ABI.",
     "PlayResultCode": "Excluded because play completion results are not exposed by the current C ABI.",
     "PlayResult": "Excluded because the current C ABI discards the C++ Play callback result.",
     "PlayCallback": "Excluded because callback completion values are not exposed by the current C ABI.",
     "ElementState": "Excluded because the C ABI event payload contains only sequence, current time and duration.",
-    "EventType": "Bound as AlumbraEvent cases.",
+    "EventType": "Bound as LuxEvent cases.",
     "Subscription": "Excluded because Swift AsyncStream owns event observation lifetime.",
     "CanPlayTypeResult": "Excluded because canPlayType is not exposed by the current C ABI.",
     "TimeRange": "Excluded because range accessors are not exposed by the current C ABI.",
@@ -111,8 +111,8 @@ def report():
         raise RuntimeError("Event type inventory differs from events.h")
     abi = ABI_HEADER.read_text(encoding="utf-8")
     swift = SWIFT_HEADER.read_text(encoding="utf-8")
-    abi_events = set(re.findall(r"ALUMBRA_EVENT_\w+", abi))
-    swift_events = set(re.findall(r"ALUMBRA_EVENT_\w+", swift))
+    abi_events = set(re.findall(r"LUX_EVENT_\w+", abi))
+    swift_events = set(re.findall(r"LUX_EVENT_\w+", swift))
     if abi_events != swift_events:
         raise RuntimeError("C ABI and Swift event inventories differ")
     if "umbra::" in swift or "std::" in swift or '#include "umbra/' in swift:
@@ -134,7 +134,7 @@ def report():
         lines.append(f"| `Player::{name}` | {surface_text} | {status} | {reason} |")
     lines.extend(["", "## Events", "", "| C++ event | Swift surface | Status |", "|---|---|---|"])
     for event in EVENT_TYPES:
-        lines.append(f"| `{event}` | `AlumbraEvent` case | Bound |")
+        lines.append(f"| `{event}` | `LuxEvent` case | Bound |")
     lines.extend(["", "## Public types", "", "| C++ type | Status | Reason |", "|---|---|---|"])
     for name, reason in sorted(EXTRA_PUBLIC_TYPES.items()):
         status = "Bound" if reason.startswith("Bound") else "Excluded"
@@ -148,10 +148,10 @@ def report():
         "",
         "## Settings and Penumbra registration",
         "",
-        "Settings get and set are bound through `alumbra_settings_get` and `alumbra_settings_set`.",
+        "Settings get and set are bound through `lux_settings_get` and `lux_settings_set`.",
         "Penumbra registration is excluded: the current C ABI creates the reference player with an unavailable",
         "factory, and no Apple port registration entry point exists in the dependency branch. The Swift wrapper",
-        "exposes player creation and reports unsupported operations through `AlumbraError.unsupported`.",
+        "exposes player creation and reports unsupported operations through `LuxError.unsupported`.",
         "",
     ])
     return "\n".join(lines)

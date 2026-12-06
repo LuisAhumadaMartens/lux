@@ -14,7 +14,7 @@ test writes the rendered image and a red-on-black difference image under
 files with its reports.
 
 To update a reference, inspect the rendered output from a failed test. Run the
-focused case with `ALUMBRA_UI_GOLDEN_UPDATE=1`, review the changed PNG, and run
+focused case with `LUX_UI_GOLDEN_UPDATE=1`, review the changed PNG, and run
 the complete `golden` label. Do not update references to make a regression
 pass. The conformance manifest records text format, source and style-key
 coverage.

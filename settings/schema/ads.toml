@@ -73,7 +73,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "live"
 since = "0.1.0"
-description = "The integrator-supplied IAB TCF consent string. Alumbra passes it unchanged where the provider does not read it itself and never interprets, stores or logs it."
+description = "The integrator-supplied IAB TCF consent string. Lux passes it unchanged where the provider does not read it itself and never interprets, stores or logs it."
 
 [[settings]]
 key = "ads.consent.gpp_string"
@@ -85,7 +85,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "live"
 since = "0.1.0"
-description = "The integrator-supplied IAB GPP consent string. Alumbra passes it unchanged where the provider does not read it itself and never interprets, stores or logs it."
+description = "The integrator-supplied IAB GPP consent string. Lux passes it unchanged where the provider does not read it itself and never interprets, stores or logs it."
 
 [[settings]]
 key = "ads.consent.limited_ads.enabled"
@@ -97,7 +97,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "live"
 since = "0.1.0"
-description = "Signals the integrator's limited-ads choice. The default is `false`; Alumbra passes the flag through without interpreting or storing it."
+description = "Signals the integrator's limited-ads choice. The default is `false`; Lux passes the flag through without interpreting or storing it."
 
 [[settings]]
 key = "ads.consent.child_directed.enabled"
@@ -109,7 +109,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "live"
 since = "0.1.0"
-description = "Signals the integrator's child-directed treatment choice. The default is `false`; Alumbra passes the flag through without interpreting or storing it."
+description = "Signals the integrator's child-directed treatment choice. The default is `false`; Lux passes the flag through without interpreting or storing it."
 
 [[settings]]
 key = "ads.preload.enabled"

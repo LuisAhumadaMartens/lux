@@ -1,7 +1,7 @@
-include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/AlumbraToolchain.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/../../../cmake/LuxToolchain.cmake")
 
 function(expect_floor expected)
-  alumbra_toolchain_floor_error(_error ${ARGN} CPLUSPLUS 202302L)
+  lux_toolchain_floor_error(_error ${ARGN} CPLUSPLUS 202302L)
   if(expected STREQUAL "accept")
     if(_error)
       message(SEND_ERROR "Unexpected rejection (${ARGN}): ${_error}")
@@ -47,7 +47,7 @@ expect_floor("Unsupported C\\+\\+ compiler"
   COMPILER_ID IntelLLVM COMPILER_VERSION 2026.0.0 STDLIB libstdc++
   STDLIB_VERSION 15)
 
-alumbra_toolchain_floor_error(_error COMPILER_ID GNU COMPILER_VERSION 15.2.0
+lux_toolchain_floor_error(_error COMPILER_ID GNU COMPILER_VERSION 15.2.0
   STDLIB libstdc++ STDLIB_VERSION 15 CPLUSPLUS 202002L)
 if(NOT _error MATCHES "does not compile in C\\+\\+23 mode")
   message(SEND_ERROR "C++20 mode was not rejected: '${_error}'")

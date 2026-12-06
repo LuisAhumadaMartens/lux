@@ -94,9 +94,9 @@ class CodeqlWorkflowTest(unittest.TestCase):
         self.assertLess(build, analyze)
         self.assertEqual(
             job["steps"][configure]["run"],
-            'cmake --preset debug -B "$ALUMBRA_CODEQL_BUILD_DIR" -DALUMBRA_BUILD_UI=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF')
+            'cmake --preset debug -B "$LUX_CODEQL_BUILD_DIR" -DLUX_BUILD_UI=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF')
         self.assertEqual(job["steps"][build]["run"],
-                         'cmake --build "$ALUMBRA_CODEQL_BUILD_DIR"')
+                         'cmake --build "$LUX_CODEQL_BUILD_DIR"')
 
     def test_cxx_build_tree_is_outside_the_analyzed_source_root(self):
         job = self.jobs["cxx"]
@@ -106,7 +106,7 @@ class CodeqlWorkflowTest(unittest.TestCase):
         self.assertEqual(checkout["with"]["path"], "src")
         self.assertEqual(init["with"]["source-root"], "src")
         self.assertEqual(analyze["with"]["checkout_path"], "${{ github.workspace }}/src")
-        build_dir = job["env"]["ALUMBRA_CODEQL_BUILD_DIR"]
+        build_dir = job["env"]["LUX_CODEQL_BUILD_DIR"]
         self.assertTrue(build_dir.startswith("${{ github.workspace }}/"))
         self.assertNotIn(build_dir.split("/")[1], {"src", "vcpkg", "vcpkg-cache"})
 

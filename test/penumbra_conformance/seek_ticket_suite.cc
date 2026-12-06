@@ -80,7 +80,7 @@ TEST_P(SeekTicketConformance, CountersResetWithEachGeneration) {
 }
 
 TEST_P(SeekTicketConformance, StaleWriteIsDiscardedWithoutConsumingTheGrant) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(DoSeek(2, MediaTime::Zero()).ok());
   ASSERT_TRUE(Grant(kVideoTrack)) << "grant for the new ticket never arrived";
@@ -96,7 +96,7 @@ TEST_P(SeekTicketConformance, StaleWriteIsDiscardedWithoutConsumingTheGrant) {
 }
 
 TEST_P(SeekTicketConformance, FutureTicketIsRejectedWithoutConsumingTheGrant) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   const auto sample = MakeSample(kVideoTrack, 0);
@@ -113,7 +113,7 @@ TEST_P(SeekTicketConformance, FutureTicketIsRejectedWithoutConsumingTheGrant) {
 }
 
 TEST_P(SeekTicketConformance, SeekInvalidatesOutstandingGrants) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   ASSERT_TRUE(DoSeek(2, MediaTime::Zero()).ok());
@@ -125,7 +125,7 @@ TEST_P(SeekTicketConformance, SeekInvalidatesOutstandingGrants) {
 }
 
 TEST_P(SeekTicketConformance, FlushInvalidatesGrantsAndEndOfStream) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   Run([this] {
@@ -145,7 +145,7 @@ TEST_P(SeekTicketConformance, FlushInvalidatesGrantsAndEndOfStream) {
 }
 
 TEST_P(SeekTicketConformance, SeekResetsEndOfStreamForEveryTrack) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   Run([this] {
@@ -159,7 +159,7 @@ TEST_P(SeekTicketConformance, SeekResetsEndOfStreamForEveryTrack) {
 }
 
 TEST_P(SeekTicketConformance, EventsQueuedBeforeASeekAreNeverDelivered) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   Run([this] {
     EXPECT_TRUE(Harness().RequestData(CurrentPlayer(), kVideoTrack, 1).ok());

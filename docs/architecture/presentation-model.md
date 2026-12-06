@@ -179,7 +179,7 @@ parser that fills both a template index and a `TimelineMapping` must keep them c
 ## Validation and builders
 
 `ValidatePresentation` checks every invariant below and returns `InvalidArgument` with the `ManifestInvalid`
-catalogue number (`ALUMBRA-2001`, [error conventions](errors.md)). It treats its input as untrusted: parsers can
+catalogue number (`LUX-2001`, [error conventions](errors.md)). It treats its input as untrusted: parsers can
 produce any shape, and every size has a limit in `validate.h`. A validated presentation has these properties:
 
 - It has one to 65 536 periods, each with a unique non-empty id and a finite, non-negative start. Periods are

@@ -40,7 +40,7 @@ ParserChoice FallbackPolicy::ChooseAfterOwnRejection(
   }
   retried_ = true;
   ++stats_.retries;
-  ALUMBRA_LOG(kDemux, kWarning)
+  LUX_LOG(kDemux, kWarning)
           .Field("container", container)
           .Field("status", rejection.ToString())
       << "own parser rejected the file before its first sample, retrying "

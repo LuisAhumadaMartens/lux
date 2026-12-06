@@ -125,7 +125,7 @@ is the trigger for the desktop libavformat fallback ([fallback demuxer](fallback
 6. **Flag, do not hide.** Set `discontinuity` on the first sample after `Seek` or `Reset`, and where the stream's own
    timeline jumps. Set `config_change` when the codec configuration changes.
 7. **Leave the sample alone.** Do not rewrite sample bytes; extract metadata beside them.
-8. **Ship a fuzz target** with seed corpora, registered with `alumbra_add_fuzz_target`.
+8. **Ship a fuzz target** with seed corpora, registered with `lux_add_fuzz_target`.
 
 ## ISO-BMFF
 

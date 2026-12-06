@@ -2,8 +2,8 @@
 
 [ADR-0017](../adr/0017-settings-schema-and-configuration.md) defines the schema, precedence, validation and apply
 modes. This page describes the generator that turns the schema into typed C++ and the `umbra::settings` runtime
-([#54](https://github.com/LuisAhumadaMartens/alumbra/issues/54)). The runtime lives in `umbra/settings/` and is a
-non-installed target, `umbra::settings`: its headers use Abseil `Status` and Alumbra task runners, so they follow the
+([#54](https://github.com/LuisAhumadaMartens/lux/issues/54)). The runtime lives in `umbra/settings/` and is a
+non-installed target, `umbra::settings`: its headers use Abseil `Status` and Lux task runners, so they follow the
 same internal-header rule as `umbra/base/internal_include`. A public settings surface belongs to the SDK work.
 
 ## Generator
@@ -39,7 +39,7 @@ values that map to the same enumerator or are not identifiers.
 
 ### Settings reference
 
-The `markdown` emitter ([#55](https://github.com/LuisAhumadaMartens/alumbra/issues/55)) writes the
+The `markdown` emitter ([#55](https://github.com/LuisAhumadaMartens/lux/issues/55)) writes the
 [settings reference](../reference/settings/README.md) into `docs/reference/settings/`: an index, one page per key
 namespace (`abr.md`, `decode.md` and so on) and a machine-readable `index.json`. The documentation site picks the pages
 up under **Reference** with no navigation change. Each page opens with a visible "Generated file. Do not edit." notice,
@@ -150,7 +150,7 @@ Pending notifications hold only the subscription state, so they outlive the stor
 | `string_list` | comma-separated, no empty element; empty text is the empty list |
 
 Every error names the key, the value and what is allowed, for example
-`ALUMBRA-8001: Setting value is invalid: test.count=9 outside the allowed range (allowed: an integer from -5 to 5)`.
+`LUX-8001: Setting value is invalid: test.count=9 outside the allowed range (allowed: an integer from -5 to 5)`.
 `settings_value_parser_fuzzer` feeds arbitrary bytes through both parsers and checks that the result is `InvalidArgument`
 or a value that satisfies its metadata and parses back from its formatted text to the same value.
 

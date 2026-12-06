@@ -225,8 +225,8 @@ absl::Status RejectSetting(const base::UrlRedactor& redactor,
   const auto code = base::ErrorCode::kSettingsInvalid;
   const auto* entry = base::FindError(code);
   const absl::Status status = absl::InvalidArgumentError(absl::StrCat(
-      "ALUMBRA-", static_cast<std::uint32_t>(code), ": ", entry->description,
-      ": ", key, "=", shown, " ", reason, " (allowed: ", allowed, ")"));
+      "LUX-", static_cast<std::uint32_t>(code), ": ", entry->description, ": ",
+      key, "=", shown, " ", reason, " (allowed: ", allowed, ")"));
   const std::map<std::string, std::string> context{
       {"setting", std::string(key)},
       {"setting_value", shown},

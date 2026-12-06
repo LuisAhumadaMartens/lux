@@ -81,7 +81,7 @@ def render_docs(catalogue):
         ]
         lines.append(
             f"| `{modifier.name}` | {', '.join(f'`{context}`' for context in modifier.contexts)} "
-            f"| `{modifier.default}` | `data-alumbra-{modifier.name}` | "
+            f"| `{modifier.default}` | `data-lux-{modifier.name}` | "
             f"{'; '.join(media) if media else 'none; set the attribute'} |")
     lines += [
         "",

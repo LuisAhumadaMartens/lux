@@ -11,7 +11,7 @@
 namespace penumbra::conformance {
 
 TEST_P(CallbackThreadingConformance, EventsAreDeliveredInsideACallbackScope) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   auto raw = std::make_shared<RecordingReceiver>(Control());
   std::unique_ptr<Player> raw_player;
   Run([&] {
@@ -29,7 +29,7 @@ TEST_P(CallbackThreadingConformance, EventsAreDeliveredInsideACallbackScope) {
 }
 
 TEST_P(CallbackThreadingConformance, NoEventIsDeliveredAfterStop) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   auto raw = std::make_shared<RecordingReceiver>(Control());
   std::unique_ptr<Player> raw_player;
   Run([&] {
@@ -48,7 +48,7 @@ TEST_P(CallbackThreadingConformance, NoEventIsDeliveredAfterStop) {
 }
 
 TEST_P(CallbackThreadingConformance, DispatchedEventsRunOnTheControlSequence) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   ASSERT_TRUE(Grant(kAudioTrack));
@@ -61,7 +61,7 @@ TEST_P(CallbackThreadingConformance, DispatchedEventsRunOnTheControlSequence) {
 }
 
 TEST_P(CallbackThreadingConformance, DeliveryFailureIsObservable) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   class FailingReceiver final : public PlayerCallbacks {
    public:
     absl::Status OnEvent([[maybe_unused]] PlayerEvent event) override {

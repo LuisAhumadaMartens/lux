@@ -36,7 +36,7 @@ for slice_name in requested:
         raise SystemExit(f"Expected one {slice_name} entry in {root}, found {len(matches)}")
     identifier, item = matches[0]
     framework = root / identifier / item["LibraryPath"]
-    binary = framework / "Alumbra"
+    binary = framework / "Lux"
     architecture_result = subprocess.run(
         ["xcrun", "lipo", "-info", str(binary)],
         check=True,
@@ -76,5 +76,5 @@ for slice_name in requested:
     module = framework / "Modules/module.modulemap"
     if not module.is_file():
         raise SystemExit(f"{slice_name} has no module map")
-    if 'umbrella header "Alumbra.h"' not in module.read_text(encoding="utf-8"):
+    if 'umbrella header "Lux.h"' not in module.read_text(encoding="utf-8"):
         raise SystemExit(f"{slice_name} module map does not export its umbrella header")

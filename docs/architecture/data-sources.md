@@ -165,7 +165,7 @@ header and other ports can serve content URIs or sandboxed URLs behind the same 
 
 `FileUrlFromPath` (`umbra/source/file_url.h`) converts an absolute path to a `file://` URL, percent-encoding every
 byte outside the RFC 3986 unreserved set and `/`. The CLI makes a plain path absolute, passes it through this
-function and hands the URL to the resolver, so `alumbra-cli movie.mkv` and `alumbra-cli file:///…/movie.mkv`
+function and hands the URL to the resolver, so `lux-cli movie.mkv` and `lux-cli file:///…/movie.mkv`
 take the same route.
 
 ## HTTP sources
@@ -182,7 +182,7 @@ sequence's task runner, the redactor, an optional `CredentialProvider`, an optio
 | `network.http.read_timeout_ms` | 20 s (1 to 120 s) | The idle-read timer below |
 | `network.http.max_redirects` | 20 (0 to 20) | `RedirectPolicy::max_redirects` |
 | `network.http.allow_https_to_http_redirect` | false | `RedirectPolicy::allow_https_downgrade` |
-| `network.http.user_agent` | `Alumbra/<version>` | `User-Agent`; the empty setting selects the default |
+| `network.http.user_agent` | `Lux/<version>` | `User-Agent`; the empty setting selects the default |
 
 The retry keys `network.retry.*` stay with #127. The provider keeps no retry state and never repeats a request on
 its own.

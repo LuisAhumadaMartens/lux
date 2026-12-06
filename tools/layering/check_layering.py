@@ -233,7 +233,7 @@ def check_links(arguments):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Check Alumbra's layer dependency rules.")
+        description="Check Lux's layer dependency rules.")
     parser.add_argument("--allowlist", type=pathlib.Path,
                         default=DEFAULT_ALLOWLIST)
     commands = parser.add_subparsers(dest="command", required=True)

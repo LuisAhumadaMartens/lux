@@ -184,7 +184,7 @@ entries:
     licence:
       spdx: Apache-2.0
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
     redistributable: true
     protocol: progressive
     container: mp4
@@ -212,7 +212,7 @@ entries:
     licence:
       spdx: Apache-2.0
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
     redistributable: true
     protocol: progressive
     container: mp4
@@ -238,7 +238,7 @@ entries:
     licence:
       spdx: Apache-2.0
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
     redistributable: true
     protocol: progressive
     container: mp4
@@ -270,7 +270,7 @@ entries:
     licence:
       spdx: Apache-2.0
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
     redistributable: true
     protocol: dash
     container: dash
@@ -302,7 +302,7 @@ entries:
     licence:
       spdx: Apache-2.0
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
     redistributable: true
     protocol: dash
     container: dash
@@ -334,7 +334,7 @@ entries:
     licence:
       spdx: Apache-2.0
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
     redistributable: true
     protocol: dash
     container: dash
@@ -366,7 +366,7 @@ entries:
       url: https://www.apple.com/legal/internet-services/terms/site.html
       evidence: https://developer.apple.com/streaming/examples/
       attribution: "Copyright Apple Inc. All rights reserved."
-      notes: Apple grants no licence for these examples beyond its website terms. Alumbra only streams them from Apple for testing and never copies, caches or mirrors them.
+      notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
     redistributable: false
     protocol: hls
     container: mp4
@@ -385,7 +385,7 @@ entries:
       url: https://www.apple.com/legal/internet-services/terms/site.html
       evidence: https://developer.apple.com/streaming/examples/
       attribution: "Copyright Apple Inc. All rights reserved."
-      notes: Apple grants no licence for these examples beyond its website terms. Alumbra only streams them from Apple for testing and never copies, caches or mirrors them.
+      notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
     redistributable: false
     protocol: hls
     container: mpegts
@@ -404,7 +404,7 @@ entries:
       url: https://www.apple.com/legal/internet-services/terms/site.html
       evidence: https://developer.apple.com/streaming/examples/
       attribution: "Copyright Apple Inc. All rights reserved."
-      notes: Apple grants no licence for these examples beyond its website terms. Alumbra only streams them from Apple for testing and never copies, caches or mirrors them.
+      notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
     redistributable: false
     protocol: hls
     container: mpegts
@@ -423,7 +423,7 @@ entries:
       url: https://www.apple.com/legal/internet-services/terms/site.html
       evidence: https://developer.apple.com/streaming/examples/
       attribution: "Copyright Apple Inc. All rights reserved."
-      notes: Apple grants no licence for these examples beyond its website terms. Alumbra only streams them from Apple for testing and never copies, caches or mirrors them.
+      notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
     redistributable: false
     protocol: hls
     container: mp4
@@ -440,7 +440,7 @@ entries:
     provenance: Synthetic H.264 and AAC media generated locally by the committed FFmpeg script.
     licence:
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
       spdx: Apache-2.0
     redistributable: true
     protocol: hls
@@ -467,7 +467,7 @@ entries:
     provenance: Synthetic H.264 and AAC media generated locally by the committed FFmpeg script.
     licence:
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
       spdx: Apache-2.0
     redistributable: true
     protocol: hls
@@ -494,7 +494,7 @@ entries:
     provenance: Synthetic AAC packed audio generated locally by the committed FFmpeg script.
     licence:
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
       spdx: Apache-2.0
     redistributable: true
     protocol: hls
@@ -517,7 +517,7 @@ entries:
     provenance: Synthetic H.264 and AAC media generated locally by the committed FFmpeg script.
     licence:
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
       spdx: Apache-2.0
     redistributable: true
     protocol: hls
@@ -544,7 +544,7 @@ entries:
     provenance: Synthetic H.264 and AAC media generated locally by the committed FFmpeg script.
     licence:
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
       spdx: Apache-2.0
     redistributable: true
     protocol: hls
@@ -571,7 +571,7 @@ entries:
     provenance: Synthetic H.264 and AAC media generated locally by the committed FFmpeg script with a sliding playlist window.
     licence:
       url: https://www.apache.org/licenses/LICENSE-2.0
-      evidence: https://github.com/LuisAhumadaMartens/alumbra/blob/main/LICENSE
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
       spdx: Apache-2.0
     redistributable: true
     protocol: hls
@@ -601,7 +601,7 @@ entries:
       url: https://github.com/Dash-Industry-Forum/livesim-content/blob/e747a3de00c94f5089fb53f031ea65e689c47a24/LICENSE
       evidence: https://github.com/Dash-Industry-Forum/livesim-content/blob/e747a3de00c94f5089fb53f031ea65e689c47a24/README.md
       attribution: DASH Industry Forum, livesim-content testpic_2s
-      notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Alumbra streams it from the DASH-IF service and does not mirror it.
+      notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Lux streams it from the DASH-IF service and does not mirror it.
     redistributable: false
     protocol: dash
     container: mp4
@@ -624,7 +624,7 @@ entries:
       url: https://github.com/Dash-Industry-Forum/livesim-content/blob/e747a3de00c94f5089fb53f031ea65e689c47a24/LICENSE
       evidence: https://github.com/Dash-Industry-Forum/livesim-content/blob/e747a3de00c94f5089fb53f031ea65e689c47a24/README.md
       attribution: DASH Industry Forum, livesim-content testpic_2s
-      notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Alumbra streams it from the DASH-IF service and does not mirror it.
+      notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Lux streams it from the DASH-IF service and does not mirror it.
     redistributable: false
     protocol: dash
     container: mp4
@@ -644,7 +644,7 @@ entries:
       url: https://github.com/Dash-Industry-Forum/livesim-content/blob/e747a3de00c94f5089fb53f031ea65e689c47a24/LICENSE
       evidence: https://github.com/Dash-Industry-Forum/livesim-content/blob/e747a3de00c94f5089fb53f031ea65e689c47a24/README.md
       attribution: DASH Industry Forum, livesim-content testpic_2s
-      notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Alumbra streams it from the DASH-IF service and does not mirror it.
+      notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Lux streams it from the DASH-IF service and does not mirror it.
     redistributable: false
     protocol: dash
     container: mp4
@@ -664,7 +664,7 @@ entries:
       url: https://github.com/Dash-Industry-Forum/livesim-content/blob/e747a3de00c94f5089fb53f031ea65e689c47a24/LICENSE
       evidence: https://github.com/Dash-Industry-Forum/livesim-content/blob/e747a3de00c94f5089fb53f031ea65e689c47a24/README.md
       attribution: DASH Industry Forum, livesim-content testpic_2s
-      notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Alumbra streams it from the DASH-IF service and does not mirror it.
+      notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Lux streams it from the DASH-IF service and does not mirror it.
     redistributable: false
     protocol: dash
     container: mp4
@@ -684,7 +684,7 @@ entries:
       url: https://github.com/Dash-Industry-Forum/livesim-content/blob/e747a3de00c94f5089fb53f031ea65e689c47a24/LICENSE
       evidence: https://github.com/Dash-Industry-Forum/livesim-content/blob/e747a3de00c94f5089fb53f031ea65e689c47a24/README.md
       attribution: DASH Industry Forum, livesim-content testpic_2s
-      notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Alumbra streams it from the DASH-IF service and does not mirror it.
+      notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Lux streams it from the DASH-IF service and does not mirror it.
     redistributable: false
     protocol: dash
     container: mp4
@@ -703,7 +703,7 @@ entries:
       url: https://creativecommons.org/licenses/by-nc-nd/4.0/
       evidence: https://testassets.dashif.org/
       attribution: DASH Industry Forum, Test Vector 1, DASH-IF IOP test case 3a
-      notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Alumbra streams this published vector and does not copy, cache or mirror it.
+      notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Lux streams this published vector and does not copy, cache or mirror it.
     redistributable: false
     protocol: dash
     container: mp4
@@ -722,7 +722,7 @@ entries:
       url: https://creativecommons.org/licenses/by-nc-nd/4.0/
       evidence: https://testassets.dashif.org/
       attribution: DASH Industry Forum, Test Vector 8, DASH-IF IOP test case 1b
-      notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Alumbra streams this published vector and does not copy, cache or mirror it.
+      notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Lux streams this published vector and does not copy, cache or mirror it.
     redistributable: false
     protocol: dash
     container: mp4
@@ -741,7 +741,7 @@ entries:
       url: https://creativecommons.org/licenses/by-nc-nd/4.0/
       evidence: https://testassets.dashif.org/
       attribution: DASH Industry Forum, Test Vector 11, DASH-IF IOP test case 1c
-      notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Alumbra streams this published vector and does not copy, cache or mirror it.
+      notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Lux streams this published vector and does not copy, cache or mirror it.
     redistributable: false
     protocol: dash
     container: mp4
@@ -760,7 +760,7 @@ entries:
       url: https://creativecommons.org/licenses/by-nc-nd/4.0/
       evidence: https://testassets.dashif.org/
       attribution: DASH Industry Forum, Test Vector 1, DASH-IF IOP test case 5a
-      notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Alumbra streams this published vector and does not copy, cache or mirror it.
+      notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Lux streams this published vector and does not copy, cache or mirror it.
     redistributable: false
     protocol: dash
     container: mp4
@@ -780,7 +780,7 @@ entries:
       url: https://creativecommons.org/licenses/by/3.0/
       evidence: https://mango.blender.org/about/
       attribution: (CC) Blender Foundation | mango.blender.org
-      notes: Alumbra streams the published presentation and does not copy, cache or mirror the media.
+      notes: Lux streams the published presentation and does not copy, cache or mirror the media.
     redistributable: false
     protocol: dash
     container: mp4

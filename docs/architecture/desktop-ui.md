@@ -3,11 +3,11 @@
 [ADR-0030](../adr/0030-desktop-graphics-audio-and-ui-renderer.md) gives the desktop port its own UI renderer. This page
 describes what #98 builds: a renderer that draws the [headless UI machine](ui.md)'s ViewModel as an overlay on the
 video plane, on the same SDL_GPU device as video ([desktop video output](desktop-video.md)). Code comments are not used
-in Alumbra, so these rules live here.
+in Lux, so these rules live here.
 
-The code is in `antumbra/desktop_ui/` (target `alumbra::desktop_ui`, namespace `alumbra::desktop_ui`). It links
+The code is in `antumbra/desktop_ui/` (target `lux::desktop_ui`, namespace `lux::desktop_ui`). It links
 `umbra::ui`, the design tokens and the desktop port, so Umbra stays free of platform headers. It is built when
-`ALUMBRA_PORT` is `desktop` and `ALUMBRA_BUILD_UI` is on.
+`LUX_PORT` is `desktop` and `LUX_BUILD_UI` is on.
 
 ## Frame flow
 
@@ -52,7 +52,7 @@ Images are in ADR-0030's list of primitives but M1 draws none, so there is no im
 - Glyph origins are rounded to whole device pixels.
 
 The font is Inter Regular 4.1 under the SIL Open Font License, embedded at build time by
-`cmake/AlumbraEmbedBlob.cmake`. The token `typography.font_family.ui` is `system-ui`, which the desktop renderer maps to
+`cmake/LuxEmbedBlob.cmake`. The token `typography.font_family.ui` is `system-ui`, which the desktop renderer maps to
 the bundled font. All three weight tokens use the one regular file; a variable font is a follow-up.
 
 ## Icons
@@ -107,7 +107,7 @@ at once and the spinner stays still.
 
 ## Styling and the literal lint
 
-`StyleOf` is the one place that reads `alumbra::design_tokens`. Everything the renderer draws takes its colours,
+`StyleOf` is the one place that reads `lux::design_tokens`. Everything the renderer draws takes its colours,
 spacing, radii, type sizes, durations and easing from there. Hover, pressed, focus and disabled states use the
 `player.button.*` token states, the focus ring uses `player.focus.ring` and the seek bar uses `player.seekbar.*`.
 `DesktopUiOptions` takes a token context (theme, contrast, density, motion) and overrides, so changing a token value
@@ -170,9 +170,9 @@ frame. Comparison is calibrated for each path as ADR-0021 requires: a pixel coun
 differs by more than 24, the image fails when more than 0.4 % of its pixels differ or the mean channel difference is
 above 0.5. These numbers are #98's calibration for Metal and lavapipe, not a project-wide threshold. The references
 are rendered on macOS with Metal. To update them after an intended change, run the test with
-`ALUMBRA_UI_GOLDEN_UPDATE=1` and review the files; a failing run writes the actual image next to the build tree under
+`LUX_UI_GOLDEN_UPDATE=1` and review the files; a failing run writes the actual image next to the build tree under
 `test/antumbra/desktop_ui/actual/`. Like the video tests, the GPU tests skip when no device exists unless
-`ALUMBRA_REQUIRE_GPU=1`.
+`LUX_REQUIRE_GPU=1`.
 
 ## Stubs and follow-ups
 

@@ -44,7 +44,7 @@ int main() {
       !error.has_value() || !player->paused() ||
       result.code != umbra::player::PlayResultCode::kNotSupported ||
       error->code() != umbra::player::MediaErrorCode::kSrcNotSupported ||
-      error->message().rfind("ALUMBRA-", 0) != 0) {
+      error->message().rfind("LUX-", 0) != 0) {
     return 1;
   }
   std::cout << error->message() << "\n";

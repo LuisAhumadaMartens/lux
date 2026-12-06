@@ -1,6 +1,6 @@
 # Penumbra — the porting layer
 
-Alumbra's equivalent of Cobalt's Starboard: a narrow contract that each platform implements so that
+Lux's equivalent of Cobalt's Starboard: a narrow contract that each platform implements so that
 [Umbra](../umbra/) can run unchanged everywhere.
 
 | Backend | Decode | Render / audio | DRM | Ads |

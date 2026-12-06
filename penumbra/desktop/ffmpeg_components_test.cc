@@ -30,7 +30,7 @@ struct Cursor {
 };
 
 std::map<std::string, std::set<std::string>> ReadComponents() {
-  std::ifstream file(ALUMBRA_FFMPEG_COMPONENTS_FILE);
+  std::ifstream file(LUX_FFMPEG_COMPONENTS_FILE);
   std::map<std::string, std::set<std::string>> components;
   std::string line;
   while (std::getline(file, line)) {
@@ -42,7 +42,7 @@ std::map<std::string, std::set<std::string>> ReadComponents() {
                 (fields.size() == 3 && fields[2] == "patent"))
         << line;
     if (fields.size() >= 2) {
-      if (fields.size() == 3 && !ALUMBRA_FFMPEG_PATENT_DECODERS) {
+      if (fields.size() == 3 && !LUX_FFMPEG_PATENT_DECODERS) {
         continue;
       }
       components[fields[0]].insert(fields[1]);
@@ -59,7 +59,7 @@ std::set<std::string> Split(const char* names) {
 TEST(FfmpegComponentsTest, TheListFileIsNotEmpty) {
   const auto components = ReadComponents();
   EXPECT_EQ(components.at("decoder").size(),
-            ALUMBRA_FFMPEG_PATENT_DECODERS ? 13U : 8U);
+            LUX_FFMPEG_PATENT_DECODERS ? 13U : 8U);
   EXPECT_FALSE(components.at("parser").empty());
   EXPECT_FALSE(components.at("demuxer").empty());
 }

@@ -1,26 +1,26 @@
-set(ALUMBRA_LOG_FLOOR "" CACHE STRING
+set(LUX_LOG_FLOOR "" CACHE STRING
   "Build-time log floor: verbose, debug, info, warning, error or off. Empty selects verbose for Debug builds and info otherwise.")
-set_property(CACHE ALUMBRA_LOG_FLOOR PROPERTY STRINGS
+set_property(CACHE LUX_LOG_FLOOR PROPERTY STRINGS
   "" verbose debug info warning error off)
-option(ALUMBRA_TRACE "Compile trace instrumentation into the artifact" ON)
+option(LUX_TRACE "Compile trace instrumentation into the artifact" ON)
 
-set(_alumbra_log_floor "${ALUMBRA_LOG_FLOOR}")
-if(_alumbra_log_floor STREQUAL "")
+set(_lux_log_floor "${LUX_LOG_FLOOR}")
+if(_lux_log_floor STREQUAL "")
   if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(_alumbra_log_floor verbose)
+    set(_lux_log_floor verbose)
   else()
-    set(_alumbra_log_floor info)
+    set(_lux_log_floor info)
   endif()
 endif()
-set(_alumbra_log_floors verbose debug info warning error off)
-list(FIND _alumbra_log_floors "${_alumbra_log_floor}" _alumbra_log_floor_level)
-if(_alumbra_log_floor_level EQUAL -1)
-  message(FATAL_ERROR "Unsupported ALUMBRA_LOG_FLOOR: ${ALUMBRA_LOG_FLOOR}")
+set(_lux_log_floors verbose debug info warning error off)
+list(FIND _lux_log_floors "${_lux_log_floor}" _lux_log_floor_level)
+if(_lux_log_floor_level EQUAL -1)
+  message(FATAL_ERROR "Unsupported LUX_LOG_FLOOR: ${LUX_LOG_FLOOR}")
 endif()
-if(ALUMBRA_TRACE)
-  set(_alumbra_trace_enabled 1)
+if(LUX_TRACE)
+  set(_lux_trace_enabled 1)
 else()
-  set(_alumbra_trace_enabled 0)
+  set(_lux_trace_enabled 0)
 endif()
 
 add_library(umbra_observability STATIC
@@ -38,13 +38,13 @@ target_include_directories(umbra_observability PUBLIC
   "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/umbra/player/include>"
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_compile_definitions(umbra_observability PUBLIC
-  ALUMBRA_LOG_FLOOR_LEVEL=${_alumbra_log_floor_level}
-  ALUMBRA_TRACE_ENABLED=${_alumbra_trace_enabled})
+  LUX_LOG_FLOOR_LEVEL=${_lux_log_floor_level}
+  LUX_TRACE_ENABLED=${_lux_trace_enabled})
 target_link_libraries(umbra_observability
   PUBLIC umbra::base penumbra::interface Threads::Threads)
-alumbra_target_options(umbra_observability)
+lux_target_options(umbra_observability)
 target_compile_options(umbra_observability PRIVATE -fno-exceptions)
-install(TARGETS umbra_observability EXPORT AlumbraTargets
+install(TARGETS umbra_observability EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 
 add_library(umbra_observability_settings STATIC settings_binding.cc)
@@ -53,5 +53,5 @@ set_target_properties(umbra_observability_settings PROPERTIES
   EXPORT_NAME "umbra::observability_settings")
 target_link_libraries(umbra_observability_settings
   PUBLIC umbra::observability umbra::settings)
-alumbra_target_options(umbra_observability_settings)
+lux_target_options(umbra_observability_settings)
 target_compile_options(umbra_observability_settings PRIVATE -fno-exceptions)

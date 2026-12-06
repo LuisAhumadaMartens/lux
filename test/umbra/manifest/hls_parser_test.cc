@@ -27,7 +27,7 @@ namespace {
 
 std::string ReadFixture(std::string_view name) {
   const std::string path =
-      std::string(ALUMBRA_MANIFEST_FIXTURE_DIR) + "/" + std::string(name);
+      std::string(LUX_MANIFEST_FIXTURE_DIR) + "/" + std::string(name);
   std::ifstream input(path);
   return {std::istreambuf_iterator<char>(input),
           std::istreambuf_iterator<char>()};

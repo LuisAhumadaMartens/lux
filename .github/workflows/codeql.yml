@@ -74,7 +74,7 @@ jobs:
     env:
       CC: gcc-15
       CXX: g++-15
-      ALUMBRA_CODEQL_BUILD_DIR: ${{ github.workspace }}/codeql-build
+      LUX_CODEQL_BUILD_DIR: ${{ github.workspace }}/codeql-build
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
@@ -82,7 +82,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -119,7 +119,7 @@ jobs:
             vcpkg-linux-gcc-x64-linux-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-
             vcpkg-linux-gcc-x64-linux-${{ steps.toolchain.outputs.hash }}-
       - name: Configure debug and install dependencies before tracing
-        run: cmake --preset debug -B "$ALUMBRA_CODEQL_BUILD_DIR" -DALUMBRA_BUILD_UI=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+        run: cmake --preset debug -B "$LUX_CODEQL_BUILD_DIR" -DLUX_BUILD_UI=ON -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
       - name: Initialize CodeQL
         uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370
         with:
@@ -128,7 +128,7 @@ jobs:
           queries: security-extended
           source-root: src
       - name: Build debug under the CodeQL tracer
-        run: cmake --build "$ALUMBRA_CODEQL_BUILD_DIR"
+        run: cmake --build "$LUX_CODEQL_BUILD_DIR"
       - name: Analyze
         uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370
         with:

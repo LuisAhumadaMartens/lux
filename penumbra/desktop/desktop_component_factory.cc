@@ -127,7 +127,7 @@ absl::StatusOr<std::unique_ptr<Decoder>> DesktopComponentFactory::CreateDecoder(
   const AVCodec* codec = avcodec_find_decoder_by_name(name.c_str());
   if (codec == nullptr || av_codec_is_decoder(codec) == 0) {
     return absl::UnimplementedError(absl::StrCat(
-        "ALUMBRA-4001: FFmpeg was built without the ", name, " decoder"));
+        "LUX-4001: FFmpeg was built without the ", name, " decoder"));
   }
   return FfmpegDecoder::Create(*codec, config, ticket, std::move(callbacks),
                                {.video_threads = options_.video_threads});

@@ -12,21 +12,21 @@
 #include <variant>
 #include <vector>
 
-#include "alumbra/design_tokens/design_tokens.h"
-#include "alumbra/desktop_ui/animation.h"
-#include "alumbra/desktop_ui/compose.h"
-#include "alumbra/desktop_ui/draw_list.h"
-#include "alumbra/desktop_ui/embedded_font.h"
-#include "alumbra/desktop_ui/font_face.h"
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/glyph_atlas.h"
-#include "alumbra/desktop_ui/icons.h"
-#include "alumbra/desktop_ui/input_translator.h"
-#include "alumbra/desktop_ui/layout.h"
-#include "alumbra/desktop_ui/strings.h"
-#include "alumbra/desktop_ui/style.h"
-#include "alumbra/desktop_ui/text_shaper.h"
 #include "harness.h"
+#include "lux/design_tokens/design_tokens.h"
+#include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/compose.h"
+#include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/embedded_font.h"
+#include "lux/desktop_ui/font_face.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/glyph_atlas.h"
+#include "lux/desktop_ui/icons.h"
+#include "lux/desktop_ui/input_translator.h"
+#include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/strings.h"
+#include "lux/desktop_ui/style.h"
+#include "lux/desktop_ui/text_shaper.h"
 #include "scenarios.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
@@ -34,7 +34,7 @@
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 const TextShaper& Shaper() {
@@ -373,7 +373,7 @@ class LayoutTest : public ::testing::Test {
 
 TEST_F(LayoutTest, EveryControlMeetsTheMinimumTargetAndStaysInside) {
   const Layout layout = Compute(testing::Playing, Size{480, 270});
-  const auto target = static_cast<float>(tokens_.alumbra_token_target_sminimum);
+  const auto target = static_cast<float>(tokens_.lux_token_target_sminimum);
   ASSERT_GE(layout.controls.size(), 5U);
   for (const ControlLayout& control : layout.controls) {
     EXPECT_GE(control.hit.height, target);
@@ -686,7 +686,7 @@ TEST_F(ComposeTest, TheErrorPanelAndSpinnerComeFromTheModes) {
 
 TEST_F(ComposeTest, TheFocusedControlGetsARingInTheFocusToken) {
   const DrawList list = Run(testing::Focused, 1.0F);
-  const Rgba ring = FromToken(tokens_.alumbra_token_player_sfocus_sring);
+  const Rgba ring = FromToken(tokens_.lux_token_player_sfocus_sring);
   int rings = 0;
   for (const DrawCommand& command : list.Commands()) {
     if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {

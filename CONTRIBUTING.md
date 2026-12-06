@@ -1,6 +1,6 @@
-# Contributing to Alumbra
+# Contributing to Lux
 
-Thanks for your interest. Alumbra is designed in the open; contributions to the *design* are as welcome as
+Thanks for your interest. Lux is designed in the open; contributions to the *design* are as welcome as
 contributions to the code.
 
 ## Before you start
@@ -8,7 +8,7 @@ contributions to the code.
 1. Read the [vision](docs/vision.md), the [architecture overview](docs/architecture/overview.md) and
    [how we work](docs/process.md).
 2. Check the [board](https://github.com/users/LuisAhumadaMartens/projects) and the
-   [open definitions](https://github.com/LuisAhumadaMartens/alumbra/issues?q=is%3Aopen+label%3Atype%3Adefinition).
+   [open definitions](https://github.com/LuisAhumadaMartens/lux/issues?q=is%3Aopen+label%3Atype%3Adefinition).
    Work that is **blocked by** an open definition should not start until the definition is settled.
 
 ## Proposing a design change
@@ -28,7 +28,7 @@ diff and logs. Never post DRM licence URLs, tokens or ad unit credentials.
 - One logical change per pull request; link the issue it resolves.
 - Follow the [Google C++ Style Guide](https://google.github.io/styleguide/cppguide.html); run `clang-format` and
   `clang-tidy`.
-- Do not add comments to Alumbra-owned source or build code; put documentation in Markdown. Preserve mandatory
+- Do not add comments to Lux-owned source or build code; put documentation in Markdown. Preserve mandatory
   upstream legal notices and non-comment file directives.
 - Respect the layer rule: **Umbra must not include platform headers**; ports never depend on each other. The
   [layering checks](docs/architecture/layering.md) enforce it; changing their allowlist needs a rationale.
@@ -36,7 +36,7 @@ diff and logs. Never post DRM licence URLs, tokens or ad unit credentials.
 - New dependencies require a licence entry and must comply with [ADR-0010](docs/adr/0010-license-and-visibility.md).
 - Add tests: unit tests always; conformance/golden tests for media behaviour; fuzz targets for parsers
   ([fuzz targets](test/fuzz/README.md)). The [testing guide](docs/testing.md) covers the kinds, the CTest labels
-  (register new tests with `alumbra_add_test`) and the flaky-test policy.
+  (register new tests with `lux_add_test`) and the flaky-test policy.
 - Commit messages: imperative mood, ≤ 72-character subject, body explains *why*.
 
 ## Building the desktop skeleton
@@ -51,7 +51,7 @@ Prerequisites for macOS arm64 and Ubuntu LTS:
 - Git and a bootstrapped vcpkg checkout. Set `VCPKG_ROOT` to its absolute path;
   presets load `$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake`.
 - Python 3 (standard library only) for the layering tests; configuration fails
-  without it unless `ALUMBRA_BUILD_TESTS=OFF`.
+  without it unless `LUX_BUILD_TESTS=OFF`.
 
 For example, on Ubuntu 26.04 LTS install `build-essential`, `cmake`,
 `ninja-build`, `git`, `curl`, `zip`, `unzip`, `tar`, `pkg-config` and `python3`;
@@ -83,12 +83,12 @@ portable core free of media libraries:
 | vcpkg feature | Selected when | Dependencies |
 |---------------|---------------|--------------|
 | (core) | always | Abseil, SheenBidi, libunibreak |
-| `tests` | `ALUMBRA_BUILD_TESTS=ON` | GoogleTest, Google Benchmark |
-| `desktop` | `ALUMBRA_PORT=desktop` | dav1d, FFmpeg (`avcodec`, `avformat`, `swresample`; default features off), SDL3 (default features off) |
+| `tests` | `LUX_BUILD_TESTS=ON` | GoogleTest, Google Benchmark |
+| `desktop` | `LUX_PORT=desktop` | dav1d, FFmpeg (`avcodec`, `avformat`, `swresample`; default features off), SDL3 (default features off) |
 
 `CMakeLists.txt` selects the features from those options before `project()`, so
 the presets do not set `VCPKG_MANIFEST_FEATURES`. The `core` workflow
-(`ALUMBRA_PORT=none`, tests off) installs only the core dependencies and builds
+(`LUX_PORT=none`, tests off) installs only the core dependencies and builds
 Umbra and the Penumbra interface, proving they do not need desktop media
 libraries. SheenBidi and libunibreak are core dependencies because Umbra owns
 portable bidirectional analysis and line breaking under ADR-0035.
@@ -144,7 +144,7 @@ does not infer an SPDX expression from the `licenseDeclared` field or from
 copyright text.
 
 A dependency that only runs on the build host and is never linked into or
-distributed with Alumbra can be recorded with this classification:
+distributed with Lux can be recorded with this classification:
 
 ```json
 {"classification": "build-time host tool, not distributed"}
@@ -196,7 +196,7 @@ vcpkg community `wasm32-emscripten` triplet. Install that SDK outside the reposi
 shell before configuring:
 
 ```sh
-export EMSDK="${EMSDK:-$HOME/.cache/alumbra/emsdk}"
+export EMSDK="${EMSDK:-$HOME/.cache/lux/emsdk}"
 git clone https://github.com/emscripten-core/emsdk.git "$EMSDK"
 "$EMSDK/emsdk" install "$(cat cmake/emsdk-version.txt)"
 "$EMSDK/emsdk" activate "$(cat cmake/emsdk-version.txt)"
@@ -252,7 +252,7 @@ ASan/UBSan builds use `-fno-sanitize-recover=undefined` and
 printing a diagnostic. The `asan` and `tsan` CI legs use distinct overlay
 triplets and vcpkg cache identities, so Abseil, GoogleTest, Google Benchmark
 and their transitive dependencies are built with matching instrumentation.
-`ALUMBRA_SANITIZER_CANARIES` defaults to `OFF`; CI enables it only after the
+`LUX_SANITIZER_CANARIES` defaults to `OFF`; CI enables it only after the
 normal sanitizer build and suite, then checks that heap-buffer-overflow and
 signed-overflow canaries trigger ASan/UBSan and a two-thread data race triggers
 TSan. These are isolated test executables and are never built in normal presets.
@@ -276,14 +276,14 @@ CC=clang-21 CXX=clang++-21 cmake --workflow --preset fuzz
 ```
 
 Configuration prints the detected toolchain, for example
-`Alumbra toolchain: AppleClang 21.0.0 (Xcode 27.2), libc++ 220106, __cplusplus 202302L`,
+`Lux toolchain: AppleClang 21.0.0 (Xcode 27.2), libc++ 220106, __cplusplus 202302L`,
 and fails with a message naming the floor when the compiler, its standard library
 or the Xcode/Command Line Tools version is older. Those are the **requested**
 floors. The **verified** floors are the exact toolchains whose probe results
 [`docs/cpp-features.md`](docs/cpp-features.md) records; a requested floor that
 has not been probed does not make any feature usable.
 
-Alumbra's own targets build as C++23. Installed public headers must stay C++20:
+Lux's own targets build as C++23. Installed public headers must stay C++20:
 which C++23 features implementation files may use is decided feature by feature
 in [`docs/cpp-features.md`](docs/cpp-features.md), and nothing is allowed yet.
 
@@ -295,9 +295,9 @@ the `fuzz_replay.*` corpus replays of every fuzz target,
 `fake_clock_sleep_lint` (tests that use `FakeTickClock` or
 `TestTaskEnvironment` may not sleep in real time; see
 [threading](docs/architecture/threading.md)), a short `task_runner_benchmark`
-smoke run (label `benchmark`) and `alumbra_installed_consumer`. The
+smoke run (label `benchmark`) and `lux_installed_consumer`. The
 `core` workflow configures and builds only. The installed consumer installs to a
-private build-tree prefix, builds a separate `find_package(Alumbra)` consumer,
+private build-tree prefix, builds a separate `find_package(Lux)` consumer,
 and runs its link probe. It uses installed headers/archives, not `add_subdirectory`
 or the source-tree include paths. The consumer reuses the parent build's
 toolchain file, compiler, sysroot, macOS architecture/deployment target and
@@ -315,16 +315,16 @@ rule on includes and on the configured link graph
 The consumer compiles every installed public header in its own translation unit
 at exactly C++20 (`static_assert(__cplusplus == 202002L)`), so a newer compiler
 default cannot hide a C++23 dependency.
-`alumbra_installed_consumer_rejects_cxx23_header` proves the check by adding a
+`lux_installed_consumer_rejects_cxx23_header` proves the check by adding a
 fixture header that uses `std::expected` and requiring that build to fail.
 
 Installed headers may include only the C++20 standard library and other
-installed Alumbra headers: no Abseil and no internal engine header
+installed Lux headers: no Abseil and no internal engine header
 ([public headers](docs/architecture/overview.md#public-headers)). Put new
 public headers under a module's `include/` and internal ones under its
 `internal_include/`, which is not installed. The consumer scans every installed
 header's includes (`.h`, `.hpp`, `.hh` and `.hxx`), and the
-`alumbra_installed_consumer_rejects_abseil*_header` fixtures prove that a header
+`lux_installed_consumer_rejects_abseil*_header` fixtures prove that a header
 including Abseil fails for every supported extension, naming the header and the include.
 
 Fallible engine functions use nodiscard Abseil statuses and the typed helpers
@@ -334,11 +334,11 @@ with `python3 tools/errors/generate.py` (Python 3.11+); CI rejects stale outputs
 The exported static-library package also requires the producer's detected Abseil
 version exactly, because its release-specific symbols remain a link-time ABI
 dependency even without public Abseil headers. Set `absl_DIR` to that release's
-package directory or rebuild Alumbra with the consumer's release.
-`alumbra_installed_consumer_rejects_abseil_version` verifies an incompatible
+package directory or rebuild Lux with the consumer's release.
+`lux_installed_consumer_rejects_abseil_version` verifies an incompatible
 release fails during configuration; the normal installed consumer verifies the
 matching release configures and links.
-`alumbra_toolchain_floor_test` checks the floor rules with below- and at-floor
+`lux_toolchain_floor_test` checks the floor rules with below- and at-floor
 toolchain descriptions.
 
 The `cxx_probe` label runs `tools/cxx-probe` with the build's toolchain and
@@ -359,7 +359,7 @@ The design tokens in `design/tokens/` generate CSS, TypeScript, Swift, Kotlin
 and C++ outputs, which are committed. After editing a token, regenerate them
 with `python3 tools/design/generate_tokens.py` (Python 3.9+, standard library
 only); never edit a generated file. The C++ header is the header-only target
-`alumbra::design_tokens`, whose `design_tokens_test` and `design_tokens_golden`
+`lux::design_tokens`, whose `design_tokens_test` and `design_tokens_golden`
 CTest cases run with the desktop workflows. The other checks need Node.js 24,
 a JDK, the Kotlin compiler and, on macOS, Swift; the tools are pinned in
 `tools/design/package-lock.json` and the CI workflow.
@@ -406,14 +406,14 @@ Clang resource headers with the SDK from the compilation database.
 The profile enables `bugprone`, `cert`, `clang-analyzer`, `concurrency`,
 `cppcoreguidelines`, `google`, `misc`, `modernize`, `performance`,
 `portability` and `readability`, minus checks that conflict with idioms the
-Google C++ Style Guide accepts or with Alumbra's design. `.clang-tidy` cannot
+Google C++ Style Guide accepts or with Lux's design. `.clang-tidy` cannot
 carry comments, so the reasons live here:
 
 - `performance-enum-size`: shrinking enum underlying types would change public
   types for a negligible saving.
 - `cppcoreguidelines-avoid-do-while`: `do { … } while (false)` is the standard
   statement-macro idiom.
-- `bugprone-macro-parentheses`: `ALUMBRA_ASSIGN_OR_RETURN` takes a declaration
+- `bugprone-macro-parentheses`: `LUX_ASSIGN_OR_RETURN` takes a declaration
   (`auto value`) as its left-hand side, which cannot be parenthesised.
 - `misc-no-recursion`: error-cause chains are encoded recursively with a depth
   bound.
@@ -428,9 +428,9 @@ carry comments, so the reasons live here:
   `detail`), so those single-word and `set_*` names are exempt from the function-case rule. Add a name to the list
   only when an ADR fixes it that way; other functions stay CamelCase.
 
-Function-like macros are allowed only with the `ALUMBRA_` prefix. Fix findings
+Function-like macros are allowed only with the `LUX_` prefix. Fix findings
 in code rather than suppressing them: `NOLINT` markers are comments, which
-Alumbra-owned code does not contain, and generated files are fixed in their
+Lux-owned code does not contain, and generated files are fixed in their
 generator.
 
 The feature-policy check also replays those commands in strict C++20
@@ -453,26 +453,26 @@ Mechanical formatting belongs in its own commit, recorded in
 ### Individual build steps
 
 ```sh
-cmake --preset debug -DALUMBRA_WARNINGS_AS_ERRORS=ON
+cmake --preset debug -DLUX_WARNINGS_AS_ERRORS=ON
 cmake --build --preset debug
 ctest --preset debug
 cmake --install build/debug --prefix "$PWD/out/install"
 ```
 
-`ALUMBRA_BUILD_TESTS` defaults to `ON`; `ALUMBRA_PORT` accepts `desktop` (the
-default) or `none`, which builds only Umbra and the Penumbra interface. `ALUMBRA_WARNINGS_AS_ERRORS` defaults to `ON` when `CI` is set to a
+`LUX_BUILD_TESTS` defaults to `ON`; `LUX_PORT` accepts `desktop` (the
+default) or `none`, which builds only Umbra and the Penumbra interface. `LUX_WARNINGS_AS_ERRORS` defaults to `ON` when `CI` is set to a
 nonempty value other than `false` or `0`, and otherwise to `OFF`.
-`ALUMBRA_BUILD_UI` defaults to `OFF`, and every desktop preset turns it `ON`. It adds
+`LUX_BUILD_UI` defaults to `OFF`, and every desktop preset turns it `ON`. It adds
 the headless `umbra::ui` module and its tests; see [the UI page](docs/architecture/ui.md).
 Ads will receive their own opt-in option when that module arrives.
-`ALUMBRA_SANITIZER` accepts `none`, `address` or `thread`.
-`ALUMBRA_CONFORMANCE_ASSETS` defaults to `OFF`, which registers the
+`LUX_SANITIZER` accepts `none`, `address` or `thread`.
+`LUX_CONFORMANCE_ASSETS` defaults to `OFF`, which registers the
 `conformance.asset.*` tests as disabled; `ON` runs them, fetching or generating
 their media ([conformance assets](test/conformance/README.md#ctest-labels)).
-`ALUMBRA_FUZZING` defaults to `OFF`; it requires tests, `ALUMBRA_SANITIZER=address`
+`LUX_FUZZING` defaults to `OFF`; it requires tests, `LUX_SANITIZER=address`
 and upstream Clang, and adds the libFuzzer executables and `fuzz_smoke.*` tests.
-`ALUMBRA_FUZZ_RUNS`, `ALUMBRA_FUZZ_SEED`, `ALUMBRA_FUZZ_RSS_LIMIT_MB` and
-`ALUMBRA_FUZZ_TIMEOUT` hold the smoke budget, and `ALUMBRA_FUZZ_CANARIES`
+`LUX_FUZZ_RUNS`, `LUX_FUZZ_SEED`, `LUX_FUZZ_RSS_LIMIT_MB` and
+`LUX_FUZZ_TIMEOUT` hold the smoke budget, and `LUX_FUZZ_CANARIES`
 (default `OFF`) adds the deliberately failing fuzz canaries CI checks.
 These are build switches, not runtime settings.
 
@@ -483,7 +483,7 @@ above:
 
 ```sh
 cmake -S . -B build/manual -G Ninja -DCMAKE_BUILD_TYPE=Debug \
-  -DALUMBRA_BUILD_TESTS=OFF -DCMAKE_PREFIX_PATH=/path/to/abseil \
+  -DLUX_BUILD_TESTS=OFF -DCMAKE_PREFIX_PATH=/path/to/abseil \
   -DCMAKE_OSX_SYSROOT=macosx
 cmake --build build/manual
 ```
@@ -497,27 +497,27 @@ Local overrides belong in the git-ignored `CMakeUserPresets.json`. For example:
     {
       "name": "local-debug",
       "inherits": "debug",
-      "cacheVariables": { "ALUMBRA_BUILD_UI": true }
+      "cacheVariables": { "LUX_BUILD_UI": true }
     }
   ]
 }
 ```
 
 The installable package currently exports `umbra::base`, `penumbra::interface`,
-`penumbra::desktop` (with `ALUMBRA_PORT=desktop`), the header-only
-`alumbra::design_tokens` and optionally `umbra::ui`. None
+`penumbra::desktop` (with `LUX_PORT=desktop`), the header-only
+`lux::design_tokens` and optionally `umbra::ui`. None
 of them links a third-party package yet, so the package config declares no
 dependencies; the installed-consumer test fails if an exported target starts
-linking anything beyond `penumbra::interface`, or if `alumbra::design_tokens`
+linking anything beyond `penumbra::interface`, or if `lux::design_tokens`
 links anything at all. Version `0.0.0`, exact-version
 matching and these skeleton coordinates are provisional pending D-34. The
 temporary `umbra::base::detail` link probe is not a stable engine API.
-`antumbra/apps/alumbra-cli/` is reserved for the reference app; no executable or
+`antumbra/apps/lux-cli/` is reserved for the reference app; no executable or
 playback behaviour is implemented yet.
 
 ## Documentation site
 
-The [documentation site](https://luisahumadamartens.github.io/alumbra/) is built with Starlight
+The [documentation site](https://luisahumadamartens.github.io/lux/) is built with Starlight
 ([ADR-0022](docs/adr/0022-documentation-site-and-api-reference.md)) from `docs/`, which `tools/site/` reads in
 place. Keep writing plain GitHub Markdown: start each page with a single `#` heading, which becomes the page title,
 and link to other files with relative paths. Links to pages in `docs/` become site links; links to other
@@ -527,7 +527,7 @@ live only in `tools/site/src/site.mjs`.
 
 You need the Node version in `tools/site/.nvmrc` and pnpm; pnpm switches to the version pinned in
 `tools/site/package.json`. Install the dependencies and the headless Chromium that renders Mermaid, then preview
-(at `http://localhost:4321/alumbra/`) or build:
+(at `http://localhost:4321/lux/`) or build:
 
 ```sh
 cd tools/site
@@ -544,7 +544,7 @@ To check links as CI does, assemble the Pages artefact into an empty directory a
 ```sh
 pages="$(mktemp -d)"
 node scripts/assemble.mjs --output "$pages"
-lychee --config lychee.toml --offline --root-dir "$pages" "$pages/alumbra"
+lychee --config lychee.toml --offline --root-dir "$pages" "$pages/lux"
 ```
 
 [`.github/workflows/pages.yml`](.github/workflows/pages.yml) does the same in CI. `ci.yml` calls it when the
@@ -565,7 +565,7 @@ The **Check documentation prose** job runs two more checks:
   English check and from Vale; [`.typos-adr.toml`](.typos-adr.toml) still checks them for plain misspellings.
 - [Vale](https://vale.sh/) checks changed Markdown with the Google developer documentation style and the project
   vocabulary in
-  [`tools/vale/styles/config/vocabularies/Alumbra/accept.txt`](tools/vale/styles/config/vocabularies/Alumbra/accept.txt).
+  [`tools/vale/styles/config/vocabularies/Lux/accept.txt`](tools/vale/styles/config/vocabularies/Lux/accept.txt).
   Error-level rules block; warnings and suggestions are only reported. [`.vale.ini`](.vale.ini) turns off Vale's
   spelling rule and `Google.Spelling` (typos owns spelling, and they expect American English), and
   `Google.Quotes`, `Google.DateFormat` and `Google.EmDash`, which contradict British punctuation, dates and the
@@ -580,7 +580,7 @@ vale README.md docs/vision.md
 
 ## C++ API reference
 
-The [C++ API reference](https://luisahumadamartens.github.io/alumbra/api/cpp/) covers exactly the installed
+The [C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/) covers exactly the installed
 headers. Doxygen 1.18.0 builds it from those headers and from Markdown sidecars in
 [`docs/api/cpp/`](docs/api/cpp/); sources never carry documentation comments
 ([ADR-0022](docs/adr/0022-documentation-site-and-api-reference.md)). Each installed header has a sidecar at the
@@ -603,13 +603,13 @@ Returns `std::nullopt` for a zero denominator or when either term is `INT64_MIN`
 - `docs/api/cpp/umbra/base/error_codes.md` is generated with the error catalogue by
   `python3 tools/errors/generate.py`; do not edit it by hand.
 - Examples are whole programs in [`test/consumer/examples/`](test/consumer/examples/), included with
-  `\include <name>.cc`. `alumbra_installed_consumer` builds every file there against the installed package at
+  `\include <name>.cc`. `lux_installed_consumer` builds every file there against the installed package at
   exactly C++20 and runs it as a test, so an example that stops compiling or returns nonzero fails CI. Sidecars
   cannot contain code blocks, `\code`, `\snippet`, `\dontinclude` or lines indented as code.
 - Internal symbols are excluded by the inputs, not by markers: the Doxyfile reads only the installed include
   directories, and `EXCLUDE_SYMBOLS` drops their `internal` and `detail` namespaces.
-  `alumbra_installed_consumer` fails when the Doxyfile `INPUT` and the installed headers differ, as
-  `alumbra_installed_consumer_rejects_unreferenced_header` proves.
+  `lux_installed_consumer` fails when the Doxyfile `INPUT` and the installed headers differ, as
+  `lux_installed_consumer_rejects_unreferenced_header` proves.
 
 Install the pinned Doxygen, then build the reference into `build/api/cpp/` (or another directory with
 `--output`) and run the gate's own tests:

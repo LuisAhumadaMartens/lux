@@ -5,7 +5,7 @@ Caption accessibility settings are optional snapshots. An unset field means the 
 that field, so Umbra can retain author styling.
 
 The abstract interfaces that exchange these values are internal and not installed; the
-[port contract](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/port-contract.md)
+[port contract](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/port-contract.md)
 documents each call, its thread and its errors.
 
 \typedef penumbra::SeekTicket

@@ -3,7 +3,7 @@
 [ADR-0028](../adr/0028-headless-ui-state-machine.md) (D-28) chose a typed reducer over `std::variant` regions that
 publishes frame-coalesced snapshots. This page documents the `umbra::ui` module that implements it (#97): the
 regions, the order in which they reduce, timers, the ViewModel, the playhead, input, focus, accessibility, custom
-controls and the prototype-gate results. Code comments are not used in Alumbra, so these rules live here.
+controls and the prototype-gate results. Code comments are not used in Lux, so these rules live here.
 
 The headers are in `umbra/ui/internal_include/umbra/ui/`. They use Abseil and the injected `TickClock`, so they are
 not installed. The module depends on `umbra::base` and `penumbra::interface` only, and no renderer or platform code.
@@ -178,7 +178,7 @@ Effects a renderer or SDK applies:
 
 **Suspend.** While in PiP the chrome is hidden, so no control is visible or focusable. The modes section sets
 `suspended`, which tells the renderer to hide the controls and the caption overlay. An open menu is closed, a scrub
-ends and focus is cleared, and the PiP state keeps the menu and the focus target. Intents that address Alumbra's own
+ends and focus is cleared, and the PiP state keeps the menu and the focus target. Intents that address Lux's own
 surface (menu, focus, chrome, scrub, fullscreen and control activation) are dropped. Play, pause, seek, volume, mute,
 `Back` and `PassBack` still work, because a media key or a native PiP control can reach them.
 
@@ -190,7 +190,7 @@ reopens when it still exists and the machine is not in an ad break. Focus return
 made while an ad provider owns input, becomes `Held{automatic}` and nothing is emitted. When the break ends, the
 machine emits one `RequestPresentation{picture_in_picture}` if the request is still wanted. It is dropped when the
 user cancels it, when an automatic request meets `AppForegrounded`, when playback becomes unavailable and when the
-platform enters PiP on its own. The modes section exposes `pip.held`. [Erratum #326](https://github.com/LuisAhumadaMartens/alumbra/issues/326)
+platform enters PiP on its own. The modes section exposes `pip.held`. [Erratum #326](https://github.com/LuisAhumadaMartens/lux/issues/326)
 records that ADR-0040's "no PiP entry during breaks" means held and then entered, not dropped. If the platform enters
 PiP itself during a break, the machine records the fact and emits nothing.
 

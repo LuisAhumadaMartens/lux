@@ -117,13 +117,13 @@ def render(records):
         retryable = "retryable" if r["retryable"] else "not retryable"
         sidecar += [
             f'\\var umbra::base::ErrorCode::k{r["name"]}',
-            f'`ALUMBRA-{r["code"]}`: {r["description"]}.', "",
+            f'`LUX-{r["code"]}`: {r["description"]}.', "",
             f'Category {r["category"]}, default severity {r["severity"]}, '
             f'{retryable}, canonical code `{r["canonical"]}`, MediaError '
             f'{r["media_error"]}.', "",
         ]
     ts = ["export enum ErrorCode {"]
-    kotlin = ["package org.alumbra", "", "enum class ErrorCode(val code: Int) {"]
+    kotlin = ["package org.lux", "", "enum class ErrorCode(val code: Int) {"]
     swift = ["public enum ErrorCode: Int {"]
     for r in records:
         ts.append(f'  {r["name"]} = {r["code"]},')

@@ -10,13 +10,13 @@ the fake clock, so no test sleeps or reads a real clock.
 | Path | Purpose |
 |------|---------|
 | `wpt_media_elements_test.cc` | Web-platform-tests media cases ported to GoogleTest. Each suite is named after the WPT file it ports (`WptSeekingSeekToCurrentTime` ports `seeking/seek-to-currentTime.html`). |
-| `wpt-index.md` | The mapping file: every WPT case as adopted, adapted, deviation, not-applicable or deferred, with its reason and its Alumbra tests. |
+| `wpt-index.md` | The mapping file: every WPT case as adopted, adapted, deviation, not-applicable or deferred, with its reason and its Lux tests. |
 | `traces/*.trace` | Expected event sequences as data, replayed by `event_trace_test.cc`. |
 | `event_trace.h`, `event_trace.cc` | The trace parser and the sequence comparator. |
 | `element_harness.h`, `element_harness.cc` | `ElementHarness`: the fake-port fixture plus an event log and the trace step interpreter. |
 | `event_trace_test.cc` | Replays every trace, and tests the parser and the comparator. |
 
-`umbra_api_conformance` (alias `alumbra_test::api_conformance`) is the reusable library: the trace format, the comparator
+`umbra_api_conformance` (alias `lux_test::api_conformance`) is the reusable library: the trace format, the comparator
 and the harness. The SDK suites (#153, #191, #209) read the same `traces/` files and the same `wpt-index.md`, and drive
 their own player through the step vocabulary below; a binding does not link the C++ harness.
 
@@ -41,7 +41,7 @@ this suite.
   the state carried by the event, because events are queued and carry the values of the moment they fired.
 - A setter that throws in the browser (`TypeError`, `IndexSizeError`, `NotSupportedError`) returns `false` here, and the
   test asserts that the value is unchanged.
-- A case that fails on Alumbra today is ported with its original assertions under a `DISABLED_` name, listed as a
+- A case that fails on Lux today is ported with its original assertions under a `DISABLED_` name, listed as a
   `deviation` row, and linked from `conformance.toml` with an issue. Enabling the test is part of fixing the issue.
 - A case that needs a DOM, source children, text tracks, a manual check or a browser-only API is `not-applicable`
   with the reason written out. A case that needs decoded media on a real port is `deferred`.
@@ -50,13 +50,13 @@ this suite.
 
 | Issue | WPT case | Behaviour |
 |-------|----------|-----------|
-| [#408](https://github.com/LuisAhumadaMartens/alumbra/issues/408) | `error-sequence.html` | `loadstart` is queued synchronously instead of at a stable state. |
-| [#409](https://github.com/LuisAhumadaMartens/alumbra/issues/409) | `load-removes-queued-error-event.html` | `load()` from a listener cannot remove events already drained for delivery. |
-| [#410](https://github.com/LuisAhumadaMartens/alumbra/issues/410) | `offsets-into-the-media-resource/currentTime.html` | `currentTime` before metadata is clamped to the `MediaTime` range. |
-| [#411](https://github.com/LuisAhumadaMartens/alumbra/issues/411) | `loop-from-ended.tentative.html` | `ended` stays true after `loop` is set. |
-| [#412](https://github.com/LuisAhumadaMartens/alumbra/issues/412) | `resource-selection-invoke-{load,play,pause}.html` | No transient `NETWORK_NO_SOURCE`. |
-| [#414](https://github.com/LuisAhumadaMartens/alumbra/issues/414) | `mime-types/canPlayType.html` | A dangling or empty parameter answers the empty string instead of `maybe`. |
-| [#415](https://github.com/LuisAhumadaMartens/alumbra/issues/415) | `resource-selection-invoke-set-src-networkState.html` | `paused` stays false when `src` is set after `play()` without a source. |
+| [#408](https://github.com/LuisAhumadaMartens/lux/issues/408) | `error-sequence.html` | `loadstart` is queued synchronously instead of at a stable state. |
+| [#409](https://github.com/LuisAhumadaMartens/lux/issues/409) | `load-removes-queued-error-event.html` | `load()` from a listener cannot remove events already drained for delivery. |
+| [#410](https://github.com/LuisAhumadaMartens/lux/issues/410) | `offsets-into-the-media-resource/currentTime.html` | `currentTime` before metadata is clamped to the `MediaTime` range. |
+| [#411](https://github.com/LuisAhumadaMartens/lux/issues/411) | `loop-from-ended.tentative.html` | `ended` stays true after `loop` is set. |
+| [#412](https://github.com/LuisAhumadaMartens/lux/issues/412) | `resource-selection-invoke-{load,play,pause}.html` | No transient `NETWORK_NO_SOURCE`. |
+| [#414](https://github.com/LuisAhumadaMartens/lux/issues/414) | `mime-types/canPlayType.html` | A dangling or empty parameter answers the empty string instead of `maybe`. |
+| [#415](https://github.com/LuisAhumadaMartens/lux/issues/415) | `resource-selection-invoke-set-src-networkState.html` | `paused` stays false when `src` is set after `play()` without a source. |
 
 ## Event traces
 

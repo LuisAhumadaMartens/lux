@@ -18,7 +18,7 @@ The three SDKs differ:
   playhead. The app pauses content on `CONTENT_PAUSE_REQUESTED`, resumes it on `CONTENT_RESUME_REQUESTED` and calls
   `adsLoader.contentComplete()` for post-rolls. `AdDisplayContainer.initialize()` needs a user gesture on mobile.
 - **IMA Android** lets the app implement `VideoAdPlayer` (`loadAd`, `playAd`, `pauseAd`, `stopAd`, `getAdProgress`),
-  so Alumbra itself plays the ad media, as Media3 does. Since 3.16.2 it reads the IAB TCF string from shared
+  so Lux itself plays the ad media, as Media3 does. Since 3.16.2 it reads the IAB TCF string from shared
   preferences. Which signals each SDK reads itself is unverified per SDK.
 - **IMA iOS and tvOS** play ads themselves and take a content playhead. Their DAI accepts a custom
   `IMAVideoDisplay`, which matters for D-20 and D-26.
@@ -74,7 +74,7 @@ Who plays the ad media:
 | Platform | Ad media played by |
 |---|---|
 | Web | The IMA element |
-| Android | Alumbra, through `VideoAdPlayer` |
+| Android | Lux, through `VideoAdPlayer` |
 | iOS and tvOS | The IMA SDK |
 | Desktop | The built-in provider |
 
@@ -111,7 +111,7 @@ The AdManager owns snapback so desktop and IMA behave alike. `ads.seek.play_skip
 
 ### Consent and configuration
 
-- IMA reads the CMP storage (TCF) itself where it can. Alumbra passes GPP, the limited-ads flag, the
+- IMA reads the CMP storage (TCF) itself where it can. Lux passes GPP, the limited-ads flag, the
   child-directed flag and the PPID through settings only where the SDK does not read them itself.
 - The next ad loads ahead of the break, inside the ad budget that D-12 (#12) defines.
 - Companions are out of M5.
@@ -130,7 +130,7 @@ pre-, mid- and post-rolls. VPAID, OMID and companions are not included.
 - IMA stays reachable through the `unstable` escape hatch.
 
 **Negative / costs**
-- Alumbra owns ad-media behaviour on Android and desktop that the SDK would otherwise handle.
+- Lux owns ad-media behaviour on Android and desktop that the SDK would otherwise handle.
 - An in-place ad transition can stall briefly on Android.
 - A normalised contract trails new IMA features until the contract grows.
 - Each provider must be tested against ad-policy rules, since the player renders ads on two platforms.
@@ -161,7 +161,7 @@ pre-, mid- and post-rolls. VPAID, OMID and companions are not included.
 
 ### C — Player-rendered where possible
 - Good, because one decoder serves everything on TVs.
-- Bad, because Alumbra takes on ad-media behaviour and policy risk, and on the web it applies only to custom
+- Bad, because Lux takes on ad-media behaviour and policy risk, and on the web it applies only to custom
   playback.
 
 ### Android: same pipeline versus second instance

@@ -18,9 +18,9 @@ if(NOT _assets_result EQUAL 0)
 endif()
 include("${_assets_data}")
 
-foreach(_id IN LISTS ALUMBRA_CONFORMANCE_ASSET_IDS)
+foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
   set(_test "conformance.asset.${_id}")
-  if(ALUMBRA_CONFORMANCE_ASSET_KIND_${_id} STREQUAL "remote")
+  if(LUX_CONFORMANCE_ASSET_KIND_${_id} STREQUAL "remote")
     add_test(NAME "${_test}"
       COMMAND "${Python3_EXECUTABLE}" "${_assets}" probe --ids "${_id}")
     set_tests_properties("${_test}" PROPERTIES SKIP_RETURN_CODE 77)
@@ -29,14 +29,14 @@ foreach(_id IN LISTS ALUMBRA_CONFORMANCE_ASSET_IDS)
       COMMAND "${Python3_EXECUTABLE}" "${_assets}" fetch --ids "${_id}")
   endif()
   set_tests_properties("${_test}" PROPERTIES
-    LABELS "conformance;${ALUMBRA_CONFORMANCE_ASSET_TAGS_${_id}}"
+    LABELS "conformance;${LUX_CONFORMANCE_ASSET_TAGS_${_id}}"
     FIXTURES_SETUP "${_test}")
-  if(NOT ALUMBRA_CONFORMANCE_ASSETS)
+  if(NOT LUX_CONFORMANCE_ASSETS)
     set_tests_properties("${_test}" PROPERTIES DISABLED TRUE)
   endif()
 endforeach()
 
-if(ALUMBRA_CONFORMANCE_ASSETS AND TARGET ffmpeg_decoder_conformance_test)
+if(LUX_CONFORMANCE_ASSETS AND TARGET ffmpeg_decoder_conformance_test)
   foreach(_id IN ITEMS
       itu-h264-high-8bit-420
       itu-h265-main-8bit-420

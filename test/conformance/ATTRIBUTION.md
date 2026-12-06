@@ -3,8 +3,8 @@
 Generated from [`manifest.yaml`](manifest.yaml) by
 `python3 tools/conformance/assets.py attribution`; CI rejects a stale copy.
 
-Alumbra does not commit these works. The asset fetcher downloads them into a
-local cache, or the remote checks stream them from their publishers. Alumbra
+Lux does not commit these works. The asset fetcher downloads them into a
+local cache, or the remote checks stream them from their publishers. Lux
 uses every file and stream exactly as published and makes no adaptations.
 See the [conformance README](README.md) for the rules every entry follows.
 
@@ -61,7 +61,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd>
-- Notes: Alumbra streams the published presentation and does not copy, cache or mirror the media.
+- Notes: Lux streams the published presentation and does not copy, cache or mirror the media.
 
 ## Other third-party works
 
@@ -73,7 +73,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_adv_example_hevc/master.m3u8>
-- Notes: Apple grants no licence for these examples beyond its website terms. Alumbra only streams them from Apple for testing and never copies, caches or mirrors them.
+- Notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
 
 ### Apple Bip Bop basic 4:3 HLS example
 
@@ -83,7 +83,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8>
-- Notes: Apple grants no licence for these examples beyond its website terms. Alumbra only streams them from Apple for testing and never copies, caches or mirrors them.
+- Notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
 
 ### Apple Bip Bop basic 16:9 HLS example
 
@@ -93,7 +93,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8>
-- Notes: Apple grants no licence for these examples beyond its website terms. Alumbra only streams them from Apple for testing and never copies, caches or mirrors them.
+- Notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
 
 ### Apple Bip Bop advanced fragmented MP4 HLS example
 
@@ -103,7 +103,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8>
-- Notes: Apple grants no licence for these examples beyond its website terms. Alumbra only streams them from Apple for testing and never copies, caches or mirrors them.
+- Notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
 
 ### DASH-IF livesim2 testpic_2s on demand
 
@@ -113,7 +113,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://livesim.dashif.org/vod/testpic_2s/Manifest.mpd>
-- Notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Alumbra streams it from the DASH-IF service and does not mirror it.
+- Notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Lux streams it from the DASH-IF service and does not mirror it.
 
 ### DASH-IF livesim2 testpic_2s live
 
@@ -123,7 +123,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://livesim.dashif.org/livesim2/testpic_2s/Manifest.mpd>
-- Notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Alumbra streams it from the DASH-IF service and does not mirror it.
+- Notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Lux streams it from the DASH-IF service and does not mirror it.
 
 ### DASH-IF livesim2 segtimeline_1 testpic_2s live
 
@@ -133,7 +133,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://livesim2.dashif.org/livesim2/segtimeline_1/testpic_2s/Manifest.mpd>
-- Notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Alumbra streams it from the DASH-IF service and does not mirror it.
+- Notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Lux streams it from the DASH-IF service and does not mirror it.
 
 ### DASH-IF livesim2 testpic_2s live with a new period every minute
 
@@ -143,7 +143,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://livesim.dashif.org/livesim2/periods_60/testpic_2s/Manifest.mpd>
-- Notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Alumbra streams it from the DASH-IF service and does not mirror it.
+- Notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Lux streams it from the DASH-IF service and does not mirror it.
 
 ### DASH-IF livesim2 testpic_2s live with SegmentTimeline
 
@@ -153,7 +153,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://livesim.dashif.org/livesim2/segtimeline_1/testpic_2s/Manifest.mpd>
-- Notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Alumbra streams it from the DASH-IF service and does not mirror it.
+- Notes: The repository licence covers testpic_2s; its README names separate licences only for other assets. Lux streams it from the DASH-IF service and does not mirror it.
 
 ### DASH-IF AAC SegmentBase vector with SIDX index
 
@@ -163,7 +163,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://dash.akamaized.net/dash264/TestCases/3a/fraunhofer/aac-lc_stereo_without_video/ElephantsDream/elephants_dream_audio_only_aaclc_stereo_sidx.mpd>
-- Notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Alumbra streams this published vector and does not copy, cache or mirror it.
+- Notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Lux streams this published vector and does not copy, cache or mirror it.
 
 ### DASH-IF SegmentTemplate Number vector
 
@@ -173,7 +173,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://dash.akamaized.net/dash264/TestCases/1b/qualcomm/1/MultiRatePatched.mpd>
-- Notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Alumbra streams this published vector and does not copy, cache or mirror it.
+- Notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Lux streams this published vector and does not copy, cache or mirror it.
 
 ### DASH-IF SegmentTemplate time and SegmentTimeline vector
 
@@ -183,7 +183,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://dash.akamaized.net/dash264/TestCases/1c/qualcomm/1/MultiRate.mpd>
-- Notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Alumbra streams this published vector and does not copy, cache or mirror it.
+- Notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Lux streams this published vector and does not copy, cache or mirror it.
 
 ### DASH-IF two-period presentation vector
 
@@ -193,7 +193,7 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Verified redistribution permission: no
 - Use: streamed from the publisher at test time; never cached or mirrored
 - Source: <https://dash.akamaized.net/dash264/TestCases/5a/nomor/1.mpd>
-- Notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Alumbra streams this published vector and does not copy, cache or mirror it.
+- Notes: DASH-IF test vectors are made available under CC BY-NC-ND 4.0 for non-commercial use. Lux streams this published vector and does not copy, cache or mirror it.
 
 ### ITU-T H.264.1 High profile 8-bit 4:2:0 Panasonic
 

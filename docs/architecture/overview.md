@@ -29,22 +29,22 @@ flowchart TB
 ### Public headers
 
 Only headers under a module's `include/` directory are installed, and they are the public API that embedders and
-ports compile against. They use **the C++20 standard library and other installed Alumbra headers only**: no
+ports compile against. They use **the C++20 standard library and other installed Lux headers only**: no
 Abseil and no internal engine header, so embedders do not compile against Abseil headers or see engine
 internals. Linking the installed static libraries still requires the exact Abseil release used by the producer:
 release-specific `absl::lts_*` symbols are an ABI dependency. The exported package records the detected
 producer version and requires it with `find_dependency(absl <version> EXACT CONFIG)`. If configuration rejects
-an installed release, set `absl_DIR` to that exact release's CMake package directory or rebuild Alumbra with the
+an installed release, set `absl_DIR` to that exact release's CMake package directory or rebuild Lux with the
 consumer's Abseil release. Internal engine headers (for example the task runners in `umbra/base/internal_include/`) are visible
 inside the build but not installed. Abseil and `Threads::Threads` remain link-only dependencies of the installed
 static libraries. The installed-consumer test enforces the rule: it scans every installed header's includes and
-compiles each header alone at exactly C++20, and `alumbra_installed_consumer_rejects_abseil_header` proves that a
-header including Abseil is rejected. `alumbra_installed_consumer_rejects_abseil_version` proves that a
+compiles each header alone at exactly C++20, and `lux_installed_consumer_rejects_abseil_header` proves that a
+header including Abseil is rejected. `lux_installed_consumer_rejects_abseil_version` proves that a
 mismatched library release is rejected during configuration, before compilation or linking.
 
-The [C++ API reference](https://luisahumadamartens.github.io/alumbra/api/cpp/) documents every installed
+The [C++ API reference](https://luisahumadamartens.github.io/lux/api/cpp/) documents every installed
 header. It is generated from the headers and the Markdown sidecars in
-[`docs/api/cpp/`](https://github.com/LuisAhumadaMartens/alumbra/tree/main/docs/api/cpp), never from source
+[`docs/api/cpp/`](https://github.com/LuisAhumadaMartens/lux/tree/main/docs/api/cpp), never from source
 comments, and CI fails when a public symbol lacks documentation or an entry no longer matches a declaration
 ([ADR-0022](../adr/0022-documentation-site-and-api-reference.md)).
 
@@ -93,14 +93,14 @@ The [decoder chain](decoder-chain.md) describes how the shared reference player 
 
 ## 4. Antumbra — what users touch
 
-- **SDKs:** TypeScript (`<alumbra-player>` web component + typed API), Kotlin, Swift, and the C++ API itself
+- **SDKs:** TypeScript (`<lux-player>` web component + typed API), Kotlin, Swift, and the C++ API itself
   *(open: D-18)*.
 - **UI renderers:** thin, platform-native views (Web Components, Jetpack Compose, SwiftUI, a desktop renderer
   *(open: D-19)*) that draw what `umbra::ui` tells them to, styled exclusively by design tokens.
 - **Design tokens:** W3C Design Tokens (DTCG) JSON in [`design/tokens`](../../design/), generated into CSS,
   TypeScript, Swift, Kotlin and C++ ([generated outputs](../../design/README.md#generated-outputs)), and
   previewed live in the design playground ([ADR-0019](../adr/0019-design-tokens.md)).
-- **Demo apps:** `alumbra` desktop CLI/GUI, the web demo (GitHub Pages), Android/Google TV and iOS/tvOS apps.
+- **Demo apps:** `lux` desktop CLI/GUI, the web demo (GitHub Pages), Android/Google TV and iOS/tvOS apps.
 
 ## 5. Playback data flow (adaptive stream)
 

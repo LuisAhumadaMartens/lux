@@ -46,7 +46,7 @@ class PortSinkTest : public ::testing::Test {
 };
 
 TEST_F(PortSinkTest, FormatsOneRedactedLineAndMapsTheSeverity) {
-  ALUMBRA_LOG(kNet, kError)
+  LUX_LOG(kNet, kError)
           .Field("throughput_bps", 2'500'000)
           .Field("note", "two words")
           .Field("ok", false)
@@ -59,9 +59,9 @@ TEST_F(PortSinkTest, FormatsOneRedactedLineAndMapsTheSeverity) {
 }
 
 TEST_F(PortSinkTest, EverySeverityMapsToThePortLevel) {
-  ALUMBRA_LOG(kPort, kError) << "e";
-  ALUMBRA_LOG(kPort, kWarning) << "w";
-  ALUMBRA_LOG(kPort, kInfo) << "i";
+  LUX_LOG(kPort, kError) << "e";
+  LUX_LOG(kPort, kWarning) << "w";
+  LUX_LOG(kPort, kInfo) << "i";
   EXPECT_EQ(port_->levels,
             (std::vector<penumbra::LogLevel>{penumbra::LogLevel::kError,
                                              penumbra::LogLevel::kWarning,
@@ -72,7 +72,7 @@ TEST_F(PortSinkTest, CountsMessagesTheSinkRejects) {
   auto sink = std::make_shared<PortSink>(port_);
   SetSink(sink);
   port_->reject = true;
-  ALUMBRA_LOG(kPort, kError) << "dropped";
+  LUX_LOG(kPort, kError) << "dropped";
   EXPECT_EQ(sink->Rejected(), 1U);
 }
 

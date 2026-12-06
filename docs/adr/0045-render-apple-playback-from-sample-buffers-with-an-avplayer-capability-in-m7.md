@@ -111,7 +111,7 @@ path, and statistics come from the renderer.
 - M7 carries nearly a second playback stack, with its own events, errors and buffered ranges kept consistent with
   the first, and two paths to test.
 - `AVPlayer` sessions give less control: no custom ABR, no manual rendition selection, black-box metrics.
-- Alumbra reimplements what Apple's player does well on the pipeline path: HDR and Dolby Vision display matching,
+- Lux reimplements what Apple's player does well on the pipeline path: HDR and Dolby Vision display matching,
   tvOS frame-rate matching and output-protection signalling.
 
 **Follow-ups**

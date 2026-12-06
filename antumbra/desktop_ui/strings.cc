@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/strings.h"
+#include "lux/desktop_ui/strings.h"
 
 #include <array>
 #include <cmath>
@@ -11,10 +11,10 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
-#include "alumbra/desktop_ui/generated/strings.h"
+#include "lux/desktop_ui/generated/strings.h"
 #include "umbra/ui/types.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 std::string ArgumentText(const umbra::ui::TextArg& arg) {

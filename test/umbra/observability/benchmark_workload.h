@@ -34,10 +34,10 @@ inline constexpr std::size_t kFineUnitBytes = 256;
 
 [[gnu::noinline]] inline std::uint64_t ProcessUnitInstrumented(
     std::span<const std::uint8_t> bytes) {
-  ALUMBRA_TRACE(kDemux, "process_unit");
+  LUX_TRACE(kDemux, "process_unit");
   const std::uint64_t result = ParseUnit(bytes);
-  ALUMBRA_TRACE_COUNTER(kDemux, "unit_bytes", bytes.size());
-  ALUMBRA_LOG_EVERY_N(kDemux, kVerbose, 4096).Field("unit_bytes", bytes.size())
+  LUX_TRACE_COUNTER(kDemux, "unit_bytes", bytes.size());
+  LUX_LOG_EVERY_N(kDemux, kVerbose, 4096).Field("unit_bytes", bytes.size())
       << "unit processed";
   return result;
 }

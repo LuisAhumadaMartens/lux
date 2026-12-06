@@ -50,7 +50,7 @@ def parse_arguments(argv):
 
 
 def report_root(work_dir):
-    configured = os.environ.get("ALUMBRA_FUZZ_REPORT_DIR")
+    configured = os.environ.get("LUX_FUZZ_REPORT_DIR")
     return pathlib.Path(configured) if configured else work_dir / "reports"
 
 

@@ -1,6 +1,6 @@
-\mainpage Alumbra C++ API reference
+\mainpage Lux C++ API reference
 
-This reference covers every header that Alumbra installs:
+This reference covers every header that Lux installs:
 
 - the **Penumbra interface** (namespace penumbra, `penumbra/interface/…`): time, rational, sample, stream and
   decoded-output value types that cross the porting contract, the contract value types, and the thread
@@ -9,12 +9,12 @@ This reference covers every header that Alumbra installs:
   and URL redaction for diagnostics;
 - **Umbra's player** (namespace umbra::player, `umbra/player/…`): the `HTMLMediaElement`-shaped Player, its state
   enumerations, play results, media errors, time ranges and text tracks.
-- **Optional desktop UI** (namespace alumbra::desktop_ui, `alumbra/desktop_ui/…`): the host that connects the
+- **Optional desktop UI** (namespace lux::desktop_ui, `lux/desktop_ui/…`): the host that connects the
   Antumbra controls to a desktop player and presenter.
 - **C ABI** (`umbra/c_api/c_api.h`): the experimental versioned interface for
   language bindings.
 
-Installed headers use only the C++20 standard library and other installed Alumbra headers. Internal headers,
+Installed headers use only the C++20 standard library and other installed Lux headers. Internal headers,
 such as the abstract port interfaces, the task runners and the Abseil-based status helpers, are not installed
 and are not part of this reference; the guides below describe them.
 
@@ -39,12 +39,12 @@ a test, so the examples cannot drift from the API:
 
 ## Guides
 
-- [Architecture overview](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md)
-- [Media types](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/media-types.md)
-- [Penumbra interface](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/port-contract.md)
-- [Decoder chain](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/decoder-chain.md)
-- [Status, detail and diagnostic privacy](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/errors.md)
-- [Error catalogue](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/reference/error-catalogue.md)
+- [Architecture overview](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md)
+- [Media types](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/media-types.md)
+- [Penumbra interface](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/port-contract.md)
+- [Decoder chain](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/decoder-chain.md)
+- [Status, detail and diagnostic privacy](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/errors.md)
+- [Error catalogue](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/reference/error-catalogue.md)
 
 The reference documents the `main` branch. Version 0.0.0 and the package coordinates are provisional, and there
 is no stable binary interface yet. Its pages are styled with

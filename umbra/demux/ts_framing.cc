@@ -269,8 +269,8 @@ absl::StatusOr<penumbra::StreamInfo> BuildAdtsInfo(
   const std::array<uint8_t, 2> specific = {
       static_cast<uint8_t>((object_type << 3U) | (rate_index >> 1U)),
       static_cast<uint8_t>(((rate_index & 1U) << 7U) | (channels << 3U))};
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::AacConfig config,
-                           codec::ParseAudioSpecificConfig(specific));
+  LUX_ASSIGN_OR_RETURN(const codec::AacConfig config,
+                       codec::ParseAudioSpecificConfig(specific));
   penumbra::StreamInfo info;
   info.track_id = track_id;
   const codec::CodecDescription description = codec::ToCodec(config);
@@ -334,8 +334,8 @@ absl::StatusOr<penumbra::StreamInfo> BuildAc3Info(
   if (!bits.Ok()) {
     return bits.FirstError();
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::vector<uint8_t> record,
-                           codec::SerializeDac3(config));
+  LUX_ASSIGN_OR_RETURN(const std::vector<uint8_t> record,
+                       codec::SerializeDac3(config));
   const codec::CodecDescription description = codec::ToCodec(config);
   penumbra::StreamInfo info;
   info.track_id = track_id;
@@ -372,8 +372,8 @@ absl::StatusOr<penumbra::StreamInfo> BuildEac3Info(
                                    first.samples;
   config.data_rate = static_cast<uint16_t>(bits_per_second / 1000U);
   config.substreams.push_back(substream);
-  ALUMBRA_ASSIGN_OR_RETURN(const std::vector<uint8_t> record,
-                           codec::SerializeDec3(config));
+  LUX_ASSIGN_OR_RETURN(const std::vector<uint8_t> record,
+                       codec::SerializeDec3(config));
   const codec::CodecDescription description = codec::ToCodec(config);
   penumbra::StreamInfo info;
   info.track_id = track_id;
@@ -423,12 +423,12 @@ absl::StatusOr<penumbra::StreamInfo> BuildVideoInfo(
   info.time_base = kTimeBase;
   info.language = language;
   if (codec == CaptionCodec::kH264) {
-    ALUMBRA_ASSIGN_OR_RETURN(const codec::AvcConfig config,
-                             codec::AvcConfigFromAnnexB(payload));
-    ALUMBRA_ASSIGN_OR_RETURN(const codec::H264Sps sps,
-                             codec::ParseH264Sps(config.sps.front()));
-    ALUMBRA_ASSIGN_OR_RETURN(const std::vector<uint8_t> record,
-                             codec::SerializeAvcC(config));
+    LUX_ASSIGN_OR_RETURN(const codec::AvcConfig config,
+                         codec::AvcConfigFromAnnexB(payload));
+    LUX_ASSIGN_OR_RETURN(const codec::H264Sps sps,
+                         codec::ParseH264Sps(config.sps.front()));
+    LUX_ASSIGN_OR_RETURN(const std::vector<uint8_t> record,
+                         codec::SerializeAvcC(config));
     const codec::CodecDescription description = codec::ToCodec(config);
     info.codec = codec::CodecIdOf(description);
     info.codec_string = codec::FormatCodecString(description);
@@ -438,8 +438,8 @@ absl::StatusOr<penumbra::StreamInfo> BuildVideoInfo(
     info.format = codec::ToVideoInfo(sps);
     return info;
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::HevcConfig config,
-                           codec::HevcConfigFromAnnexB(payload));
+  LUX_ASSIGN_OR_RETURN(const codec::HevcConfig config,
+                       codec::HevcConfigFromAnnexB(payload));
   const codec::HevcNalArray* sps_array = nullptr;
   for (const codec::HevcNalArray& array : config.arrays) {
     if (array.nal_unit_type == codec::kHevcSpsNalType && !array.units.empty()) {
@@ -450,10 +450,10 @@ absl::StatusOr<penumbra::StreamInfo> BuildVideoInfo(
   if (sps_array == nullptr) {
     return codec::Corrupt("no HEVC SPS available");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::HevcSps sps,
-                           codec::ParseHevcSps(sps_array->units.front()));
-  ALUMBRA_ASSIGN_OR_RETURN(const std::vector<uint8_t> record,
-                           codec::SerializeHvcC(config));
+  LUX_ASSIGN_OR_RETURN(const codec::HevcSps sps,
+                       codec::ParseHevcSps(sps_array->units.front()));
+  LUX_ASSIGN_OR_RETURN(const std::vector<uint8_t> record,
+                       codec::SerializeHvcC(config));
   const codec::CodecDescription description = codec::ToCodec(config);
   info.codec = codec::CodecIdOf(description);
   info.codec_string = codec::FormatCodecString(description);

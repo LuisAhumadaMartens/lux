@@ -2,12 +2,12 @@ find_package(Python3 COMPONENTS Interpreter)
 if(NOT Python3_Interpreter_FOUND)
   message(FATAL_ERROR
     "The layering tests need a Python 3 interpreter. Install python3 or "
-    "configure with ALUMBRA_BUILD_TESTS=OFF.")
+    "configure with LUX_BUILD_TESTS=OFF.")
 endif()
 
-include("${PROJECT_SOURCE_DIR}/cmake/AlumbraLayering.cmake")
+include("${PROJECT_SOURCE_DIR}/cmake/LuxLayering.cmake")
 cmake_language(DEFER DIRECTORY "${PROJECT_SOURCE_DIR}"
-  CALL alumbra_write_link_graph
+  CALL lux_write_link_graph
   "${PROJECT_BINARY_DIR}/layering/link-graph-$<CONFIG>.tsv")
 
 set(_layering_check "${PROJECT_SOURCE_DIR}/tools/layering/check_layering.py")
@@ -20,7 +20,7 @@ add_test(NAME layering_target_graph_test
 set_tests_properties(layering_include_test layering_target_graph_test
   PROPERTIES LABELS layering)
 
-function(_alumbra_layering_fixture check fixture expect regex)
+function(_lux_layering_fixture check fixture expect regex)
   if(check STREQUAL "includes")
     set(_test "layering_include_test.${fixture}")
   else()
@@ -41,27 +41,27 @@ function(_alumbra_layering_fixture check fixture expect regex)
   set_tests_properties("${_test}" PROPERTIES LABELS layering)
 endfunction()
 
-_alumbra_layering_fixture(includes clean pass "")
-_alumbra_layering_fixture(includes umbra_platform_header fail
+_lux_layering_fixture(includes clean pass "")
+_lux_layering_fixture(includes umbra_platform_header fail
   "umbra/engine[.]cc:1: umbra may not include <pthread[.]h>")
-_alumbra_layering_fixture(includes umbra_relative_escape fail
+_lux_layering_fixture(includes umbra_relative_escape fail
   "umbra/engine[.]cc:1: umbra may not include .[.][.]/penumbra/desktop/desktop[.]h. [(]resolves to penumbra/desktop/desktop[.]h[)]")
-_alumbra_layering_fixture(includes interface_includes_umbra fail
+_lux_layering_fixture(includes interface_includes_umbra fail
   "penumbra/interface/include/penumbra/interface/interface[.]h:4: penumbra interface may not include .umbra/base/base[.]h.")
-_alumbra_layering_fixture(includes port_includes_port fail
+_lux_layering_fixture(includes port_includes_port fail
   "penumbra/desktop/desktop[.]cc:1: port desktop may not include .penumbra/web/web[.]h. from port web")
 
-_alumbra_layering_fixture(includes umbra_libavformat_header fail
+_lux_layering_fixture(includes umbra_libavformat_header fail
   "umbra/engine[.]cc:1: umbra may not include <libavformat/avformat[.]h>")
-_alumbra_layering_fixture(includes port_includes_libavformat pass "")
+_lux_layering_fixture(includes port_includes_libavformat pass "")
 
-_alumbra_layering_fixture(links clean pass "")
-_alumbra_layering_fixture(links umbra_links_port fail
+_lux_layering_fixture(links clean pass "")
+_lux_layering_fixture(links umbra_links_port fail
   "umbra: edge umbra::engine -> penumbra::desktop is not allowed")
-_alumbra_layering_fixture(links umbra_reaches_platform_library fail
+_lux_layering_fixture(links umbra_reaches_platform_library fail
   "umbra: edge umbra::helper -> SDL3::SDL3 is not allowed; path: umbra::engine -> umbra::helper -> SDL3::SDL3")
-_alumbra_layering_fixture(links port_links_port fail
+_lux_layering_fixture(links port_links_port fail
   "ports: edge penumbra::desktop -> penumbra::web links port penumbra::web from port penumbra::desktop")
-_alumbra_layering_fixture(links umbra_reaches_libavformat fail
+_lux_layering_fixture(links umbra_reaches_libavformat fail
   "umbra: edge umbra::helper -> avformat is not allowed; path: umbra::engine -> umbra::helper -> avformat")
-_alumbra_layering_fixture(links port_links_libavformat pass "")
+_lux_layering_fixture(links port_links_libavformat pass "")

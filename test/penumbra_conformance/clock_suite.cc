@@ -19,7 +19,7 @@ constexpr int kSteps = 10;
 }
 
 TEST_P(ClockConformance, MediaTimeNeverDecreasesWhilePlaying) {
-  ALUMBRA_PORT_REQUIRE(Capability::kClockAdvance);
+  LUX_PORT_REQUIRE(Capability::kClockAdvance);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(DoSeek(2, MediaTime::FromSeconds(10)).ok());
   std::vector<MediaTime> positions;
@@ -42,7 +42,7 @@ TEST_P(ClockConformance, MediaTimeNeverDecreasesWhilePlaying) {
 }
 
 TEST_P(ClockConformance, PausedPlayerDoesNotAdvance) {
-  ALUMBRA_PORT_REQUIRE(Capability::kClockAdvance);
+  LUX_PORT_REQUIRE(Capability::kClockAdvance);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(DoSeek(2, MediaTime::FromSeconds(3)).ok());
   absl::StatusOr<PlaybackSnapshot> snapshot;
@@ -57,7 +57,7 @@ TEST_P(ClockConformance, PausedPlayerDoesNotAdvance) {
 }
 
 TEST_P(ClockConformance, SeekAfterPlaybackResetsTheClock) {
-  ALUMBRA_PORT_REQUIRE(Capability::kClockAdvance);
+  LUX_PORT_REQUIRE(Capability::kClockAdvance);
   ASSERT_TRUE(Create().ok());
   Run([this] {
     EXPECT_TRUE(
@@ -71,7 +71,7 @@ TEST_P(ClockConformance, SeekAfterPlaybackResetsTheClock) {
 }
 
 TEST_P(ClockConformance, FlushAfterPlaybackPreservesTheClock) {
-  ALUMBRA_PORT_REQUIRE(Capability::kClockAdvance);
+  LUX_PORT_REQUIRE(Capability::kClockAdvance);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(DoSeek(2, MediaTime::FromSeconds(4)).ok());
   absl::StatusOr<PlaybackSnapshot> before;

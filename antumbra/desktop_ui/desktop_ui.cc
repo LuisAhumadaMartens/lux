@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/desktop_ui.h"
+#include "lux/desktop_ui/desktop_ui.h"
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
@@ -12,16 +12,16 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
-#include "alumbra/design_tokens/design_tokens.h"
-#include "alumbra/desktop_ui/animation.h"
-#include "alumbra/desktop_ui/compose.h"
-#include "alumbra/desktop_ui/embedded_font.h"
-#include "alumbra/desktop_ui/font_face.h"
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/gpu_renderer.h"
-#include "alumbra/desktop_ui/layout.h"
-#include "alumbra/desktop_ui/style.h"
-#include "alumbra/desktop_ui/text_shaper.h"
+#include "lux/design_tokens/design_tokens.h"
+#include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/compose.h"
+#include "lux/desktop_ui/embedded_font.h"
+#include "lux/desktop_ui/font_face.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/gpu_renderer.h"
+#include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/style.h"
+#include "lux/desktop_ui/text_shaper.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "umbra/player/text_track.h"
@@ -31,7 +31,7 @@
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 
 absl::StatusOr<std::unique_ptr<DesktopUi>> DesktopUi::Create(
     penumbra::desktop::GpuPresenter& presenter, umbra::ui::UiMachine& machine,

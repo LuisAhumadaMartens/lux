@@ -18,7 +18,7 @@ Every parser reads through the bounds-checked `ByteReader` and `BitReader` of
 take a `std::span<const std::uint8_t>`, copy only what they keep and never read past it.
 
 Errors follow [error conventions](errors.md) with the catalogue's canonical codes, and their messages start with
-the catalogue number (`ALUMBRA-3001`, `ALUMBRA-4001`):
+the catalogue number (`LUX-3001`, `LUX-4001`):
 
 | Situation | Status code | Catalogue entry |
 |-----------|-------------|-----------------|

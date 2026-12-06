@@ -1,14 +1,14 @@
-#include "alumbra/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/draw_list.h"
 
 #include <cstdint>
 #include <string>
 #include <variant>
 
 #include "absl/strings/str_cat.h"
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/icons.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/icons.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 std::string Format(const Rect& rect) {

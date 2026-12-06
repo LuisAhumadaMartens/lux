@@ -1,22 +1,22 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
-find_program(ALUMBRA_NODE_EXECUTABLE NAMES node)
-if(ALUMBRA_NODE_EXECUTABLE)
-  alumbra_add_test(NAME web_output_selection_test
-    COMMAND "${ALUMBRA_NODE_EXECUTABLE}" --test
+find_program(LUX_NODE_EXECUTABLE NAMES node)
+if(LUX_NODE_EXECUTABLE)
+  lux_add_test(NAME web_output_selection_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/output_selection.test.mjs"
     LABELS unit)
-  alumbra_add_test(NAME web_bindings_test
-    COMMAND "${ALUMBRA_NODE_EXECUTABLE}" --test
+  lux_add_test(NAME web_bindings_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/bindings.test.mjs"
     LABELS unit)
-  alumbra_add_test(NAME web_bindings_copy_benchmark
-    COMMAND "${ALUMBRA_NODE_EXECUTABLE}"
+  lux_add_test(NAME web_bindings_copy_benchmark
+    COMMAND "${LUX_NODE_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/web/bindings.copy-benchmark.mjs"
     LABELS benchmark)
 endif()
 
-alumbra_add_test(NAME web_bindings_codegen_test
+lux_add_test(NAME web_bindings_codegen_test
   COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tools/web/generate_bindings.py" --check
   LABELS unit)
@@ -24,7 +24,7 @@ alumbra_add_test(NAME web_bindings_codegen_test
 add_executable(umbra_base_smoke_test umbra_base_smoke_test.cc)
 target_link_libraries(umbra_base_smoke_test PRIVATE
   umbra::base GTest::gtest_main)
-alumbra_target_options(umbra_base_smoke_test)
+lux_target_options(umbra_base_smoke_test)
 gtest_discover_tests(umbra_base_smoke_test
   TEST_PREFIX "umbra_base_smoke_test.")
 
@@ -32,27 +32,27 @@ set(_manifest_check "${PROJECT_SOURCE_DIR}/cmake/check_vcpkg_manifest.cmake")
 add_test(NAME vcpkg_manifest_pinning_test
   COMMAND "${CMAKE_COMMAND}" -P "${_manifest_check}")
 
-function(alumbra_manifest_fixture name expected)
+function(lux_manifest_fixture name expected)
   add_test(NAME vcpkg_manifest_rejects_${name}
     COMMAND "${CMAKE_COMMAND}"
-      "-DALUMBRA_VCPKG_MANIFEST=${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/${name}.json"
+      "-DLUX_VCPKG_MANIFEST=${CMAKE_CURRENT_SOURCE_DIR}/vcpkg/${name}.json"
       -P "${_manifest_check}")
   set_tests_properties(vcpkg_manifest_rejects_${name} PROPERTIES
     PASS_REGULAR_EXPRESSION "${expected}")
 endfunction()
-alumbra_manifest_fixture(short_baseline
+lux_manifest_fixture(short_baseline
   "builtin-baseline must be a full 40-character commit SHA")
-alumbra_manifest_fixture(override
+lux_manifest_fixture(override
   "overrides need a recorded rationale")
-alumbra_manifest_fixture(unpinned_git_registry
+lux_manifest_fixture(unpinned_git_registry
   "registry baseline must be a full 40-character commit SHA")
-alumbra_manifest_fixture(filesystem_registry
+lux_manifest_fixture(filesystem_registry
   "registry kind 'filesystem' is not allowed")
-alumbra_manifest_fixture(escaping_overlay
+lux_manifest_fixture(escaping_overlay
   "overlay path '../triplets' must stay inside the repository")
-alumbra_manifest_fixture(ffmpeg_default_features
+lux_manifest_fixture(ffmpeg_default_features
   "ffmpeg must set default-features to false")
-alumbra_manifest_fixture(ffmpeg_gpl
+lux_manifest_fixture(ffmpeg_gpl
   "ffmpeg feature 'gpl' is not allowed")
 
 foreach(_dir IN ITEMS CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_INCLUDEDIR)
@@ -60,7 +60,7 @@ foreach(_dir IN ITEMS CMAKE_INSTALL_LIBDIR CMAKE_INSTALL_INCLUDEDIR)
   if(IS_ABSOLUTE "${${_dir}}" OR _normalized MATCHES "^\\.\\.(/|$)")
     message(FATAL_ERROR
       "${_dir} must be a relative path inside the install prefix when "
-      "ALUMBRA_BUILD_TESTS is ON because alumbra_installed_consumer installs "
+      "LUX_BUILD_TESTS is ON because lux_installed_consumer installs "
       "into a private prefix.")
   endif()
 endforeach()
@@ -92,75 +92,75 @@ file(WRITE "${_consumer_cache_file}" "${_consumer_cache}")
 
 set(_installed_consumer_command
   "${CMAKE_COMMAND}"
-  "-DALUMBRA_BINARY_DIR=${PROJECT_BINARY_DIR}"
-  "-DALUMBRA_CONSUMER_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/consumer"
-  "-DALUMBRA_CONFIG=$<CONFIG>"
-  "-DALUMBRA_GENERATOR=${CMAKE_GENERATOR}"
-  "-DALUMBRA_CONSUMER_CACHE=${_consumer_cache_file}"
-  "-DALUMBRA_BUILD_UI=${ALUMBRA_BUILD_UI}"
-  "-DALUMBRA_BUILD_ADS=${ALUMBRA_BUILD_ADS}"
-  "-DALUMBRA_PORT=${ALUMBRA_PORT}"
-  "-DALUMBRA_LAYERING_ALLOWLIST=${PROJECT_SOURCE_DIR}/tools/layering/allowlist.json")
-add_test(NAME alumbra_installed_consumer
+  "-DLUX_BINARY_DIR=${PROJECT_BINARY_DIR}"
+  "-DLUX_CONSUMER_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/consumer"
+  "-DLUX_CONFIG=$<CONFIG>"
+  "-DLUX_GENERATOR=${CMAKE_GENERATOR}"
+  "-DLUX_CONSUMER_CACHE=${_consumer_cache_file}"
+  "-DLUX_BUILD_UI=${LUX_BUILD_UI}"
+  "-DLUX_BUILD_ADS=${LUX_BUILD_ADS}"
+  "-DLUX_PORT=${LUX_PORT}"
+  "-DLUX_LAYERING_ALLOWLIST=${PROJECT_SOURCE_DIR}/tools/layering/allowlist.json")
+add_test(NAME lux_installed_consumer
   COMMAND ${_installed_consumer_command}
-    "-DALUMBRA_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer"
-    "-DALUMBRA_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
-    "-DALUMBRA_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
-    "-DALUMBRA_REFERENCE_DOXYFILE=${PROJECT_SOURCE_DIR}/tools/cpp-reference/Doxyfile"
+    "-DLUX_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer"
+    "-DLUX_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
+    "-DLUX_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-DLUX_REFERENCE_DOXYFILE=${PROJECT_SOURCE_DIR}/tools/cpp-reference/Doxyfile"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/installed_consumer.cmake")
-add_test(NAME alumbra_installed_consumer_rejects_unreferenced_header
+add_test(NAME lux_installed_consumer_rejects_unreferenced_header
   COMMAND ${_installed_consumer_command}
-    "-DALUMBRA_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-reference"
-    "-DALUMBRA_EXTRA_HEADERS=${CMAKE_CURRENT_SOURCE_DIR}/build/public_header_cxx23"
-    "-DALUMBRA_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
-    "-DALUMBRA_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
-    "-DALUMBRA_REFERENCE_DOXYFILE=${PROJECT_SOURCE_DIR}/tools/cpp-reference/Doxyfile"
-    "-DALUMBRA_EXPECT_REFERENCE_MISMATCH=umbra/fixture/cxx23_only.h"
+    "-DLUX_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-reference"
+    "-DLUX_EXTRA_HEADERS=${CMAKE_CURRENT_SOURCE_DIR}/build/public_header_cxx23"
+    "-DLUX_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
+    "-DLUX_SOURCE_DIR=${PROJECT_SOURCE_DIR}"
+    "-DLUX_REFERENCE_DOXYFILE=${PROJECT_SOURCE_DIR}/tools/cpp-reference/Doxyfile"
+    "-DLUX_EXPECT_REFERENCE_MISMATCH=umbra/fixture/cxx23_only.h"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/installed_consumer.cmake")
-add_test(NAME alumbra_installed_consumer_rejects_abseil_version
+add_test(NAME lux_installed_consumer_rejects_abseil_version
   COMMAND ${_installed_consumer_command}
-    "-DALUMBRA_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-abseil-version"
-    "-DALUMBRA_EXPECT_ABSL_VERSION=${ALUMBRA_ABSL_VERSION}"
-    "-DALUMBRA_PRODUCER_ABSL_DIR=${absl_DIR}"
+    "-DLUX_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-abseil-version"
+    "-DLUX_EXPECT_ABSL_VERSION=${LUX_ABSL_VERSION}"
+    "-DLUX_PRODUCER_ABSL_DIR=${absl_DIR}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/installed_consumer.cmake")
-add_test(NAME alumbra_installed_consumer_rejects_cxx23_header
+add_test(NAME lux_installed_consumer_rejects_cxx23_header
   COMMAND ${_installed_consumer_command}
-    "-DALUMBRA_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-cxx23"
-    "-DALUMBRA_EXTRA_HEADERS=${CMAKE_CURRENT_SOURCE_DIR}/build/public_header_cxx23"
-    "-DALUMBRA_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
-    "-DALUMBRA_EXPECT_HEADER_FAILURE=umbra/fixture/cxx23_only.h"
-    "-DALUMBRA_EXPECT_DIAGNOSTIC=Cxx23OnlyResult"
+    "-DLUX_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-cxx23"
+    "-DLUX_EXTRA_HEADERS=${CMAKE_CURRENT_SOURCE_DIR}/build/public_header_cxx23"
+    "-DLUX_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
+    "-DLUX_EXPECT_HEADER_FAILURE=umbra/fixture/cxx23_only.h"
+    "-DLUX_EXPECT_DIAGNOSTIC=Cxx23OnlyResult"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/installed_consumer.cmake")
-add_test(NAME alumbra_installed_consumer_rejects_abseil_header
+add_test(NAME lux_installed_consumer_rejects_abseil_header
   COMMAND ${_installed_consumer_command}
-    "-DALUMBRA_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-abseil"
-    "-DALUMBRA_EXTRA_HEADERS=${CMAKE_CURRENT_SOURCE_DIR}/build/public_header_abseil"
-    "-DALUMBRA_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
-    "-DALUMBRA_EXPECT_HEADER_FAILURE=umbra/fixture/uses_abseil.h"
-    "-DALUMBRA_EXPECT_DIAGNOSTIC=absl/strings/string_view.h"
+    "-DLUX_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-abseil"
+    "-DLUX_EXTRA_HEADERS=${CMAKE_CURRENT_SOURCE_DIR}/build/public_header_abseil"
+    "-DLUX_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
+    "-DLUX_EXPECT_HEADER_FAILURE=umbra/fixture/uses_abseil.h"
+    "-DLUX_EXPECT_DIAGNOSTIC=absl/strings/string_view.h"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/installed_consumer.cmake")
 set_tests_properties(
-  alumbra_installed_consumer alumbra_installed_consumer_rejects_abseil_version
-  alumbra_installed_consumer_rejects_unreferenced_header
-  alumbra_installed_consumer_rejects_cxx23_header
-  alumbra_installed_consumer_rejects_abseil_header
-  PROPERTIES RESOURCE_LOCK alumbra_install)
+  lux_installed_consumer lux_installed_consumer_rejects_abseil_version
+  lux_installed_consumer_rejects_unreferenced_header
+  lux_installed_consumer_rejects_cxx23_header
+  lux_installed_consumer_rejects_abseil_header
+  PROPERTIES RESOURCE_LOCK lux_install)
 
 foreach(_extension IN ITEMS hpp hh hxx)
-  add_test(NAME alumbra_installed_consumer_rejects_abseil_${_extension}_header
+  add_test(NAME lux_installed_consumer_rejects_abseil_${_extension}_header
     COMMAND ${_installed_consumer_command}
-      "-DALUMBRA_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-abseil-${_extension}"
-      "-DALUMBRA_EXTRA_HEADERS=${CMAKE_CURRENT_SOURCE_DIR}/build/public_header_abseil_${_extension}"
-      "-DALUMBRA_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
-      "-DALUMBRA_EXPECT_HEADER_FAILURE=umbra/fixture/uses_abseil.${_extension}"
-      "-DALUMBRA_EXPECT_DIAGNOSTIC=absl/strings/string_view.h"
+      "-DLUX_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/installed-consumer-abseil-${_extension}"
+      "-DLUX_EXTRA_HEADERS=${CMAKE_CURRENT_SOURCE_DIR}/build/public_header_abseil_${_extension}"
+      "-DLUX_INCLUDEDIR=${CMAKE_INSTALL_INCLUDEDIR}"
+      "-DLUX_EXPECT_HEADER_FAILURE=umbra/fixture/uses_abseil.${_extension}"
+      "-DLUX_EXPECT_DIAGNOSTIC=absl/strings/string_view.h"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/installed_consumer.cmake")
   set_tests_properties(
-    alumbra_installed_consumer_rejects_abseil_${_extension}_header
-    PROPERTIES RESOURCE_LOCK alumbra_install)
+    lux_installed_consumer_rejects_abseil_${_extension}_header
+    PROPERTIES RESOURCE_LOCK lux_install)
 endforeach()
 
-add_test(NAME alumbra_toolchain_floor_test
+add_test(NAME lux_toolchain_floor_test
   COMMAND "${CMAKE_COMMAND}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/build/toolchain_floor/toolchain_floor_test.cmake")
 
@@ -175,11 +175,11 @@ add_test(NAME cxx_probe
 foreach(_fixture IN ITEMS allowed_failure informative)
   add_test(NAME cxx_probe_fixture_${_fixture}
     COMMAND "${CMAKE_COMMAND}"
-      "-DALUMBRA_PROBE_SOURCE_DIR=${PROJECT_SOURCE_DIR}/tools/cxx-probe"
-      "-DALUMBRA_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/cxx-probe-fixtures"
-      "-DALUMBRA_GENERATOR=${CMAKE_GENERATOR}"
-      "-DALUMBRA_CONSUMER_CACHE=${_consumer_cache_file}"
-      "-DALUMBRA_FIXTURE=${_fixture}"
+      "-DLUX_PROBE_SOURCE_DIR=${PROJECT_SOURCE_DIR}/tools/cxx-probe"
+      "-DLUX_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/cxx-probe-fixtures"
+      "-DLUX_GENERATOR=${CMAKE_GENERATOR}"
+      "-DLUX_CONSUMER_CACHE=${_consumer_cache_file}"
+      "-DLUX_FIXTURE=${_fixture}"
       -P "${CMAKE_CURRENT_SOURCE_DIR}/build/cxx_probe/cxx_probe_fixture_test.cmake")
 endforeach()
 set_tests_properties(
@@ -189,16 +189,16 @@ set_tests_properties(
 add_subdirectory(build/layering)
 add_subdirectory(penumbra_conformance)
 add_subdirectory(penumbra_interface)
-if(ALUMBRA_PORT STREQUAL "desktop")
+if(LUX_PORT STREQUAL "desktop")
   add_subdirectory(penumbra_desktop)
 
   add_executable(av_sync_capture_runner
     "${PROJECT_SOURCE_DIR}/tools/av_sync/capture_runner.cc")
   target_link_libraries(av_sync_capture_runner PRIVATE
-    alumbra::player penumbra::desktop_port umbra::pipeline
+    lux::player penumbra::desktop_port umbra::pipeline
     umbra::observability)
-  alumbra_target_options(av_sync_capture_runner)
-  alumbra_add_test(NAME av_sync_capture_integration
+  lux_target_options(av_sync_capture_runner)
+  lux_add_test(NAME av_sync_capture_integration
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/av_sync/capture_integration.py"
       "$<TARGET_FILE:av_sync_capture_runner>"
@@ -211,7 +211,7 @@ add_subdirectory(penumbra_reference_player)
 add_subdirectory(umbra/base)
 add_subdirectory(umbra/text)
 add_subdirectory(umbra/settings)
-if(ALUMBRA_BUILD_UI)
+if(LUX_BUILD_UI)
   add_subdirectory(umbra/ui)
 endif()
 add_subdirectory(umbra/pipeline)
@@ -228,19 +228,19 @@ add_subdirectory(c_api)
 add_subdirectory(api_conformance)
 
 add_subdirectory(antumbra/design_tokens)
-if(ALUMBRA_BUILD_UI AND ALUMBRA_PORT STREQUAL "desktop")
+if(LUX_BUILD_UI AND LUX_PORT STREQUAL "desktop")
   add_subdirectory(antumbra/desktop_ui)
 endif()
-if(ALUMBRA_PORT STREQUAL "desktop")
+if(LUX_PORT STREQUAL "desktop")
   add_subdirectory(antumbra/apps)
 endif()
 add_subdirectory(fuzz)
-if(ALUMBRA_SANITIZER_CANARIES)
-  add_executable(alumbra_sanitizer_canaries sanitizers/canary.cc)
-  target_link_libraries(alumbra_sanitizer_canaries PRIVATE Threads::Threads)
-  alumbra_target_options(alumbra_sanitizer_canaries)
+if(LUX_SANITIZER_CANARIES)
+  add_executable(lux_sanitizer_canaries sanitizers/canary.cc)
+  target_link_libraries(lux_sanitizer_canaries PRIVATE Threads::Threads)
+  lux_target_options(lux_sanitizer_canaries)
 
-  if(ALUMBRA_SANITIZER STREQUAL "address")
+  if(LUX_SANITIZER STREQUAL "address")
     set(_sanitizer_canaries
       "heap-buffer-overflow|ERROR: AddressSanitizer: heap-buffer-overflow"
       "signed-overflow|runtime error: signed integer overflow")
@@ -257,7 +257,7 @@ if(ALUMBRA_SANITIZER_CANARIES)
     add_test(NAME sanitizer_canary_${_canary_name}
       COMMAND "${Python3_EXECUTABLE}"
         "${PROJECT_SOURCE_DIR}/tools/ci/run_sanitizer_canary.py"
-        --executable "$<TARGET_FILE:alumbra_sanitizer_canaries>"
+        --executable "$<TARGET_FILE:lux_sanitizer_canaries>"
         --case "${_canary_name}"
         --diagnostic "${_canary_diagnostic}")
   endforeach()
@@ -298,22 +298,22 @@ if(Python3_VERSION VERSION_GREATER_EQUAL 3.11)
   set_tests_properties(api_conformance_wpt_index api_conformance_wpt_index_checker
     PROPERTIES LABELS api_conformance)
   add_subdirectory(conformance)
-elseif(ALUMBRA_CONFORMANCE_ASSETS)
-  message(FATAL_ERROR "ALUMBRA_CONFORMANCE_ASSETS requires Python 3.11 or newer.")
+elseif(LUX_CONFORMANCE_ASSETS)
+  message(FATAL_ERROR "LUX_CONFORMANCE_ASSETS requires Python 3.11 or newer.")
 endif()
 add_test(NAME status_nodiscard
   COMMAND "${CMAKE_COMMAND}"
-    "-DALUMBRA_SOURCE=${PROJECT_SOURCE_DIR}"
-    "-DALUMBRA_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/status-nodiscard"
-    "-DALUMBRA_GENERATOR=${CMAKE_GENERATOR}"
-    "-DALUMBRA_CONSUMER_CACHE=${_consumer_cache_file}"
+    "-DLUX_SOURCE=${PROJECT_SOURCE_DIR}"
+    "-DLUX_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/status-nodiscard"
+    "-DLUX_GENERATOR=${CMAKE_GENERATOR}"
+    "-DLUX_CONSUMER_CACHE=${_consumer_cache_file}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/build/status_nodiscard/run.cmake")
 add_test(NAME settings_typed_get_rejects_wrong_type
   COMMAND "${CMAKE_COMMAND}"
-    "-DALUMBRA_SOURCE=${PROJECT_SOURCE_DIR}"
-    "-DALUMBRA_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/settings-typed-get"
-    "-DALUMBRA_GENERATOR=${CMAKE_GENERATOR}"
-    "-DALUMBRA_CONSUMER_CACHE=${_consumer_cache_file}"
+    "-DLUX_SOURCE=${PROJECT_SOURCE_DIR}"
+    "-DLUX_TEST_DIR=${CMAKE_CURRENT_BINARY_DIR}/settings-typed-get"
+    "-DLUX_GENERATOR=${CMAKE_GENERATOR}"
+    "-DLUX_CONSUMER_CACHE=${_consumer_cache_file}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/build/settings_typed_get/run.cmake")
 set(_fake_clock_lint "${PROJECT_SOURCE_DIR}/tools/testing/check_fake_clock_sleeps.py")
 add_test(NAME fake_clock_sleep_lint.unit
@@ -329,7 +329,7 @@ add_test(NAME fake_clock_sleep_lint.rejects_real_sleep
 set_tests_properties(fake_clock_sleep_lint.rejects_real_sleep PROPERTIES
   PASS_REGULAR_EXPRESSION
     "sleeping_test\\.cc:8: real sleep in a test that uses the fake clock")
-alumbra_add_test(NAME check_test_labels.unit
+lux_add_test(NAME check_test_labels.unit
   COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tools/testing/check_test_labels_test.py"
   LABELS unit)

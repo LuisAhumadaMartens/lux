@@ -7,7 +7,7 @@
 
 ## Context
 
-Alumbra follows Google C++ style and uses no exceptions, so errors travel as values across task boundaries
+Lux follows Google C++ style and uses no exceptions, so errors travel as values across task boundaries
 ([ADR-0015](0015-threading-and-task-runners.md)), the port contract ([ADR-0016](0016-penumbra-port-contract.md))
 and the language bindings (D-18, #18). They finally surface as an HTML-shaped `MediaError` (D-03, #3), whose four
 codes (1 ABORTED, 2 NETWORK, 3 DECODE, 4 SRC_NOT_SUPPORTED) are far too coarse to operate a service: a 403 on a
@@ -103,7 +103,7 @@ only if rebuilding keeps failing.
 ### `MediaError`
 
 `MediaError.code` and `MediaError.message` follow HTML. The message starts with the catalogue code, for example
-`ALUMBRA-4003: Video decoder failed to initialize (avc1.64001f)`. An Alumbra `detail` field alongside them exposes
+`LUX-4003: Video decoder failed to initialize (avc1.64001f)`. An Lux `detail` field alongside them exposes
 the catalogue code, category, severity, retryable flag and redacted context, so apps never parse strings. D-03
 (#3) fixes the exact public shape.
 
@@ -144,7 +144,7 @@ provisional keys are `abr.rendition_exclusion_ms`, `network.pathway_exclusion_ms
 
 ## References
 
-- [D-09 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/9)
+- [D-09 discussion](https://github.com/LuisAhumadaMartens/lux/issues/9)
 - [Abseil: Status guide](https://abseil.io/docs/cpp/guides/status)
 - [Chromium: media/base/status.h (TypedStatus)](https://chromium.googlesource.com/chromium/src/+/main/media/base/status.h)
 - [Media3: PlaybackException](https://developer.android.com/reference/androidx/media3/common/PlaybackException)

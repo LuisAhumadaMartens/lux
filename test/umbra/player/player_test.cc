@@ -52,7 +52,7 @@
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
 
-#ifdef ALUMBRA_PLAYER_DESKTOP_E2E
+#ifdef LUX_PLAYER_DESKTOP_E2E
 #include "penumbra/desktop/desktop_port.h"
 #endif
 
@@ -743,7 +743,7 @@ TEST_F(PlayerTest, ErrorCarriesCodeMessageAndDetail) {
   const std::optional<MediaError> error = player_->error();
   ASSERT_TRUE(error.has_value());
   EXPECT_EQ(error->code(), MediaErrorCode::kSrcNotSupported);
-  EXPECT_EQ(error->message().rfind("ALUMBRA-1003", 0), 0U);
+  EXPECT_EQ(error->message().rfind("LUX-1003", 0), 0U);
   EXPECT_EQ(error->detail().code, base::ErrorCode::kNetworkRequestFailed);
   EXPECT_EQ(player_->network_state(), NetworkState::kNoSource);
 }
@@ -840,7 +840,7 @@ TEST_F(PlayerTest, ObservabilitySinksArePerPlayer) {
   EXPECT_EQ(first_logs.size(), first_log_count);
 }
 
-#ifdef ALUMBRA_PLAYER_DESKTOP_E2E
+#ifdef LUX_PLAYER_DESKTOP_E2E
 class DrainingAudioSink final : public penumbra::AudioSink {
  public:
   DrainingAudioSink() = default;
@@ -1001,7 +1001,7 @@ class DefaultDesktopPlayerE2ETest
     double ended_position = -1.0;
     Subscription ended;
     const std::filesystem::path path =
-        std::filesystem::path(ALUMBRA_PROGRESSIVE_FIXTURE_DIR) / fixture_name;
+        std::filesystem::path(LUX_PROGRESSIVE_FIXTURE_DIR) / fixture_name;
     const std::string url =
         "file://" + std::filesystem::absolute(path).string();
     run_on_sequence([&] {

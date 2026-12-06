@@ -23,7 +23,7 @@ target_link_libraries(umbra_manifest
     "$<BUILD_INTERFACE:absl::status>"
     "$<BUILD_INTERFACE:absl::statusor>"
   PRIVATE umbra::observability absl::strings)
-alumbra_target_options(umbra_manifest)
+lux_target_options(umbra_manifest)
 target_compile_options(umbra_manifest PRIVATE -fno-exceptions)
-install(TARGETS umbra_manifest EXPORT AlumbraTargets
+install(TARGETS umbra_manifest EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

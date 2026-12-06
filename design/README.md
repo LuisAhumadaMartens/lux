@@ -16,7 +16,7 @@ one command generates the CSS, TypeScript, Swift, Kotlin and C++ outputs describ
 | Component | `components.tokens.json` | Player-owned UI contracts such as `player.button.background` | Aliases semantic or component tokens; declares `stable` or `experimental` |
 
 Semantic tokens require `$description`. Component descriptions and stability live in the vendor-namespaced
-`$extensions.com.alumbra` object. Caption-style tokens are reserved under `player.captions` for M3; ad chrome is
+`$extensions.com.lux` object. Caption-style tokens are reserved under `player.captions` for M3; ad chrome is
 reserved under `player.ad_chrome` for M5. Those namespaces are experimental until their renderer milestones.
 `player.ad_band.background` and `player.ad.band.background` are intentionally distinct public paths.
 Every token in primitive, semantic, component and context source files has a non-empty `$description`, as
@@ -25,17 +25,17 @@ required by ADR-0019's deprecation and lint contract.
 Names use dotted paths of lowercase ASCII letters, digits and single internal underscores. Each segment starts
 with a letter or is numeric; dots and hyphens separate path components. The chosen output mappings are:
 
-- CSS: `--alumbra-` plus path segments joined with hyphens; underscores within a segment stay unchanged.
-  `player.ad_band.background` maps to `--alumbra-player-ad_band-background`, while
-  `player.ad.band.background` maps to `--alumbra-player-ad-band-background`.
-- Flat SDK identifiers: prefix `alumbra_token_`, encode each source underscore as `_u`, and join path segments
-  with `_s`. The same paths map to `alumbra_token_player_sad_uband_sbackground` and
-  `alumbra_token_player_sad_sband_sbackground`.
+- CSS: `--lux-` plus path segments joined with hyphens; underscores within a segment stay unchanged.
+  `player.ad_band.background` maps to `--lux-player-ad_band-background`, while
+  `player.ad.band.background` maps to `--lux-player-ad-band-background`.
+- Flat SDK identifiers: prefix `lux_token_`, encode each source underscore as `_u`, and join path segments
+  with `_s`. The same paths map to `lux_token_player_sad_uband_sbackground` and
+  `lux_token_player_sad_sband_sbackground`.
 
 The resting value beside interaction states uses DTCG's `$root` token. Its DTCG reference path retains the
 `$root` segment; the public output mapping treats `$root` as structural and maps it to the enclosing group path.
 These mapping choices follow the companion contract selected for #58 and are recorded for owner review in the
-[issue discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/58#issuecomment-6554797534); they do not
+[issue discussion](https://github.com/LuisAhumadaMartens/lux/issues/58#issuecomment-6554797534); they do not
 amend accepted ADRs.
 
 ## Contexts and rollout
@@ -69,11 +69,11 @@ reference table, with deterministic ordering and formatting:
 
 | Output | File | Contents |
 |--------|------|----------|
-| CSS | [`antumbra/generated/design-tokens.css`](../antumbra/generated/design-tokens.css) | Every token as a `--alumbra-…` custom property, with one rule per context |
+| CSS | [`antumbra/generated/design-tokens.css`](../antumbra/generated/design-tokens.css) | Every token as a `--lux-…` custom property, with one rule per context |
 | TypeScript | [`antumbra/generated/DesignTokens.ts`](../antumbra/generated/DesignTokens.ts) | `Context`, `Tokens`, `Overrides`, `resolveTokens()`, and the names, CSS properties, types and aliases |
 | Swift | [`antumbra/generated/DesignTokens.swift`](../antumbra/generated/DesignTokens.swift) | `DesignTokens.Context`, `.Tokens`, `.Overrides` and SwiftUI colours |
-| Kotlin | [`antumbra/generated/DesignTokens.kt`](../antumbra/generated/DesignTokens.kt) | Package `org.alumbra.designtokens`: `Context`, `Tokens`, `Overrides` |
-| C++ | [`alumbra/design_tokens/design_tokens.h`](../antumbra/design_tokens/include/alumbra/design_tokens/design_tokens.h) | `constexpr` `Resolve()`, `Tokens`, `Overrides` and `VisitTokens()`; CMake target `alumbra::design_tokens` |
+| Kotlin | [`antumbra/generated/DesignTokens.kt`](../antumbra/generated/DesignTokens.kt) | Package `org.lux.designtokens`: `Context`, `Tokens`, `Overrides` |
+| C++ | [`lux/design_tokens/design_tokens.h`](../antumbra/design_tokens/include/lux/design_tokens/design_tokens.h) | `constexpr` `Resolve()`, `Tokens`, `Overrides` and `VisitTokens()`; CMake target `lux::design_tokens` |
 | Reference | [`docs/reference/design-tokens.md`](../docs/reference/design-tokens.md) | Every token's tier, type, names, alias, varying modifiers and default |
 
 ```sh
@@ -99,8 +99,8 @@ generated tables hold one value per combination of those modifiers. The referenc
 The base rule declares every default on `:root` and on `:host`. Each other context is a rule on the same element:
 
 ```html
-<html data-alumbra-theme="light" data-alumbra-density="tv">
-<alumbra-player data-alumbra-contrast="high"></alumbra-player>
+<html data-lux-theme="light" data-lux-density="tv">
+<lux-player data-lux-contrast="high"></lux-player>
 ```
 
 `theme`, `contrast` and `motion` follow `prefers-color-scheme: light`, `prefers-contrast: more` and

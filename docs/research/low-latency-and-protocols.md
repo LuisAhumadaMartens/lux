@@ -2,7 +2,7 @@
 
 Last verified: 2026-10-31
 
-This note covers the two HTTP low-latency profiles Alumbra must play (LL-HLS and LL-DASH) and the typical latency
+This note covers the two HTTP low-latency profiles Lux must play (LL-HLS and LL-DASH) and the typical latency
 each achieves. It also surveys the non-HTTP protocols in ADR 0011's source list (SRT, RTMP, RTSP, UDP/multicast) and
 WebRTC with WHIP/WHEP, separating what a browser can do from what needs a native port. It closes with library and
 licensing notes that feed D-13 (live model) and D-14 (protocol implementation and URL resolution).
@@ -123,7 +123,7 @@ Two unrelated technologies share the acronym:
 | Full name | Secure Reliable Transport (Haivision, open source) | SubRip Text |
 | What it is | UDP transport for live contribution and distribution | "A text-based file format" with the `.srt` extension ([Library of Congress FDD fdd000569](https://www.loc.gov/preservation/digital/formats/fdd/fdd000569.shtml)) |
 | Appears as | URL scheme `srt://host:port?...` | File extension or text track |
-| Alumbra layer | Umbra source and network (native only) | Umbra subtitles (all platforms) |
+| Lux layer | Umbra source and network (native only) | Umbra subtitles (all platforms) |
 
 Disambiguation rule for Umbra:
 
@@ -142,7 +142,7 @@ Disambiguation rule for Umbra:
 | librtmp (rtmpdump) | LGPL; the `rtmpdump` tool itself is GPLv2 ([rtmpdump](https://rtmpdump.mplayerhq.hu/)) | FFmpeg's native RTMP implementation avoids this dependency |
 | LibRtmp Client for Android | Repository LICENSE is Apache-2.0, but it bundles librtmp sources under LGPL 2.1 ([repo](https://github.com/ant-media/LibRtmp-Client-for-Android)) | The [Media3 RTMP README](https://github.com/androidx/media/blob/release/libraries/datasource_rtmp/README.md) says it "is licensed separately" from Media3's Apache 2.0 |
 
-FFmpeg licensing rules that affect Alumbra's builds:
+FFmpeg licensing rules that affect Lux's builds:
 
 - **LGPL checklist** ([legal page](https://ffmpeg.org/legal.html)):
   - build without `--enable-gpl` and `--enable-nonfree`;
@@ -152,10 +152,10 @@ FFmpeg licensing rules that affect Alumbra's builds:
   - x264, x265 and other GPL v2 libraries require `--enable-gpl`.
   - Apache-2.0 libraries (mbedTLS among them) require `--enable-version3`.
   - FDK AAC and OpenSSL require `--enable-nonfree`, which makes the binary "unredistributable".
-- **Alumbra's position.** Alumbra is Apache-2.0 (repository `LICENSE`). Any FFmpeg protocol use must stay within an
+- **Lux's position.** Lux is Apache-2.0 (repository `LICENSE`). Any FFmpeg protocol use must stay within an
   LGPL, dynamically linked configuration. Desktop TLS for `rtmps` needs a non-OpenSSL backend or a separate review.
 
-## 7. Implications for Alumbra
+## 7. Implications for Lux
 
 **D-13: live model**
 

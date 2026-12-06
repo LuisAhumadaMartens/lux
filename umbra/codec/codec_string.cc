@@ -99,8 +99,8 @@ absl::Status RequireFields(const Fields& fields,
 }
 
 absl::StatusOr<AvcCodec> ParseAvc(const Fields& fields) {
-  ALUMBRA_RETURN_IF_ERROR(RequireFields(fields, {2}));
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t packed, Hex(fields[1], 6, 6));
+  LUX_RETURN_IF_ERROR(RequireFields(fields, {2}));
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t packed, Hex(fields[1], 6, 6));
   AvcCodec codec;
   codec.sample_entry = std::string(fields[0]);
   codec.profile_idc = static_cast<std::uint8_t>(packed >> 16U);
@@ -132,12 +132,12 @@ absl::StatusOr<HevcCodec> ParseHevc(const Fields& fields) {
   }
   HevcCodec codec;
   codec.sample_entry = std::string(fields[0]);
-  ALUMBRA_RETURN_IF_ERROR(ParseHevcProfile(fields[1], codec));
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t reversed, Hex(fields[2], 1, 8));
+  LUX_RETURN_IF_ERROR(ParseHevcProfile(fields[1], codec));
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t reversed, Hex(fields[2], 1, 8));
   codec.compatibility_flags = ReverseBits(reversed);
-  ALUMBRA_RETURN_IF_ERROR(ParseHevcTierLevel(fields[3], codec));
+  LUX_RETURN_IF_ERROR(ParseHevcTierLevel(fields[3], codec));
   for (std::size_t i = 4; i < fields.size(); ++i) {
-    ALUMBRA_RETURN_IF_ERROR(
+    LUX_RETURN_IF_ERROR(
         Assign(codec.constraint_flags.at(i - 4), Hex(fields[i], 1, 2)));
   }
   return codec;
@@ -149,33 +149,31 @@ bool ValidBitDepth(std::uint32_t depth) {
 
 absl::Status ParseVp9Optional(const Fields& fields, Vp9Codec& codec) {
   codec.has_optional_fields = true;
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(
       Assign(codec.chroma_subsampling, Decimal(fields[4], 2, 2, 3)));
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(
       Assign(codec.colour_primaries, Decimal(fields[5], 2, 3, 255)));
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(
       Assign(codec.transfer_characteristics, Decimal(fields[6], 2, 3, 255)));
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(
       Assign(codec.matrix_coefficients, Decimal(fields[7], 2, 3, 255)));
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t range,
-                           Decimal(fields[8], 2, 2, 1));
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t range, Decimal(fields[8], 2, 2, 1));
   codec.full_range = range == 1;
   return absl::OkStatus();
 }
 
 absl::StatusOr<Vp9Codec> ParseVp9(const Fields& fields) {
-  ALUMBRA_RETURN_IF_ERROR(RequireFields(fields, {4, 9}));
+  LUX_RETURN_IF_ERROR(RequireFields(fields, {4, 9}));
   Vp9Codec codec;
-  ALUMBRA_RETURN_IF_ERROR(Assign(codec.profile, Decimal(fields[1], 2, 2, 3)));
-  ALUMBRA_RETURN_IF_ERROR(Assign(codec.level, Decimal(fields[2], 2, 3, 255)));
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t depth,
-                           Decimal(fields[3], 2, 2, 99));
+  LUX_RETURN_IF_ERROR(Assign(codec.profile, Decimal(fields[1], 2, 2, 3)));
+  LUX_RETURN_IF_ERROR(Assign(codec.level, Decimal(fields[2], 2, 3, 255)));
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t depth, Decimal(fields[3], 2, 2, 99));
   if (!ValidBitDepth(depth)) {
     return InvalidCodecString("VP9 bit depth must be 08, 10 or 12");
   }
   codec.bit_depth = static_cast<std::uint8_t>(depth);
   if (fields.size() == 9) {
-    ALUMBRA_RETURN_IF_ERROR(ParseVp9Optional(fields, codec));
+    LUX_RETURN_IF_ERROR(ParseVp9Optional(fields, codec));
   }
   return codec;
 }
@@ -197,70 +195,67 @@ absl::Status ParseAv1Subsampling(std::string_view text, Av1Codec& codec) {
 }
 
 absl::Status ParseAv1Optional(const Fields& fields, Av1Codec& codec) {
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t mono,
-                           Decimal(fields[4], 1, 1, 1));
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t mono, Decimal(fields[4], 1, 1, 1));
   codec.monochrome = mono == 1;
-  ALUMBRA_RETURN_IF_ERROR(ParseAv1Subsampling(fields[5], codec));
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(ParseAv1Subsampling(fields[5], codec));
+  LUX_RETURN_IF_ERROR(
       Assign(codec.colour_primaries, Decimal(fields[6], 2, 3, 255)));
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(
       Assign(codec.transfer_characteristics, Decimal(fields[7], 2, 3, 255)));
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(
       Assign(codec.matrix_coefficients, Decimal(fields[8], 2, 3, 255)));
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t range,
-                           Decimal(fields[9], 1, 1, 1));
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t range, Decimal(fields[9], 1, 1, 1));
   codec.full_range = range == 1;
   return absl::OkStatus();
 }
 
 absl::StatusOr<Av1Codec> ParseAv1(const Fields& fields) {
-  ALUMBRA_RETURN_IF_ERROR(RequireFields(fields, {4, 10}));
+  LUX_RETURN_IF_ERROR(RequireFields(fields, {4, 10}));
   Av1Codec codec;
-  ALUMBRA_RETURN_IF_ERROR(Assign(codec.profile, Decimal(fields[1], 1, 1, 2)));
+  LUX_RETURN_IF_ERROR(Assign(codec.profile, Decimal(fields[1], 1, 1, 2)));
   const std::string_view level = fields[2];
   if (level.size() != 3 || (level[2] != 'M' && level[2] != 'H')) {
     return InvalidCodecString("AV1 level and tier must look like 04M");
   }
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(
       Assign(codec.level, Decimal(level.substr(0, 2), 2, 2, 31)));
   codec.high_tier = level[2] == 'H';
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t depth,
-                           Decimal(fields[3], 2, 2, 99));
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t depth, Decimal(fields[3], 2, 2, 99));
   if (!ValidBitDepth(depth)) {
     return InvalidCodecString("AV1 bit depth must be 08, 10 or 12");
   }
   codec.bit_depth = static_cast<std::uint8_t>(depth);
   if (fields.size() == 10) {
-    ALUMBRA_RETURN_IF_ERROR(ParseAv1Optional(fields, codec));
+    LUX_RETURN_IF_ERROR(ParseAv1Optional(fields, codec));
   }
   return codec;
 }
 
 absl::StatusOr<Mp4aCodec> ParseMp4a(const Fields& fields) {
-  ALUMBRA_RETURN_IF_ERROR(RequireFields(fields, {2, 3}));
+  LUX_RETURN_IF_ERROR(RequireFields(fields, {2, 3}));
   Mp4aCodec codec;
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(
       Assign(codec.object_type_indication, Hex(fields[1], 2, 2)));
   if (fields.size() == 3) {
-    ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t type,
-                             Decimal(fields[2], 1, 2, kMaxAudioObjectType));
+    LUX_ASSIGN_OR_RETURN(const std::uint32_t type,
+                         Decimal(fields[2], 1, 2, kMaxAudioObjectType));
     codec.audio_object_type = static_cast<std::uint8_t>(type);
   }
   return codec;
 }
 
 absl::StatusOr<DolbyVisionCodec> ParseDolbyVision(const Fields& fields) {
-  ALUMBRA_RETURN_IF_ERROR(RequireFields(fields, {3}));
+  LUX_RETURN_IF_ERROR(RequireFields(fields, {3}));
   DolbyVisionCodec codec;
   codec.sample_entry = std::string(fields[0]);
-  ALUMBRA_RETURN_IF_ERROR(Assign(codec.profile, Decimal(fields[1], 2, 2, 99)));
-  ALUMBRA_RETURN_IF_ERROR(Assign(codec.level, Decimal(fields[2], 2, 3, 255)));
+  LUX_RETURN_IF_ERROR(Assign(codec.profile, Decimal(fields[1], 2, 2, 99)));
+  LUX_RETURN_IF_ERROR(Assign(codec.level, Decimal(fields[2], 2, 3, 255)));
   return codec;
 }
 
 absl::StatusOr<CodecDescription> WithoutFields(const Fields& fields,
                                                CodecDescription codec) {
-  ALUMBRA_RETURN_IF_ERROR(RequireFields(fields, {1}));
+  LUX_RETURN_IF_ERROR(RequireFields(fields, {1}));
   return codec;
 }
 
@@ -489,7 +484,7 @@ absl::StatusOr<std::vector<CodecDescription>> ParseCodecList(
   }
   for (std::string_view item : absl::StrSplit(trimmed, ',')) {
     item = absl::StripAsciiWhitespace(item);
-    ALUMBRA_ASSIGN_OR_RETURN(CodecDescription codec, ParseCodecString(item));
+    LUX_ASSIGN_OR_RETURN(CodecDescription codec, ParseCodecString(item));
     codecs.push_back(std::move(codec));
   }
   return codecs;

@@ -28,7 +28,7 @@ absl::Status MakeSourceError(base::ErrorCode code, absl::StatusCode status_code,
   return base::AttachErrorDetail(
       absl::Status(
           status_code,
-          absl::StrCat("ALUMBRA-", static_cast<uint32_t>(code), ": ", message)),
+          absl::StrCat("LUX-", static_cast<uint32_t>(code), ": ", message)),
       detail, redactor);
 }
 

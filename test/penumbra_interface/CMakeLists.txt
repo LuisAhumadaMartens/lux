@@ -13,30 +13,30 @@ target_link_libraries(penumbra_interface_test PRIVATE
   absl::str_format
   absl::strings
   GTest::gtest_main)
-alumbra_target_options(penumbra_interface_test)
+lux_target_options(penumbra_interface_test)
 gtest_discover_tests(penumbra_interface_test
   TEST_PREFIX "penumbra_interface_test.")
 
 add_library(penumbra_fake_port STATIC fake_network.cc fake_port.cc)
-add_library(alumbra_test::fake_port ALIAS penumbra_fake_port)
+add_library(lux_test::fake_port ALIAS penumbra_fake_port)
 target_include_directories(penumbra_fake_port PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(penumbra_fake_port PUBLIC
   penumbra::conformance_support penumbra::interface umbra::base_test_support)
-alumbra_target_options(penumbra_fake_port)
+lux_target_options(penumbra_fake_port)
 
 add_executable(penumbra_port_test fallback_demuxer_test.cc network_test.cc port_test.cc)
 target_link_libraries(penumbra_port_test PRIVATE
-  alumbra_test::fake_port umbra::base_test_support GTest::gtest_main)
-alumbra_target_options(penumbra_port_test)
+  lux_test::fake_port umbra::base_test_support GTest::gtest_main)
+lux_target_options(penumbra_port_test)
 gtest_discover_tests(penumbra_port_test TEST_PREFIX "penumbra_port_test.")
 
 add_executable(penumbra_fake_port_conformance_test
   fake_harness.cc fake_port_conformance_test.cc)
 target_link_libraries(penumbra_fake_port_conformance_test PRIVATE
   penumbra::conformance_kit penumbra::conformance_main
-  alumbra_test::fake_port penumbra::interface umbra::base_test_support GTest::gtest)
-alumbra_target_options(penumbra_fake_port_conformance_test)
+  lux_test::fake_port penumbra::interface umbra::base_test_support GTest::gtest)
+lux_target_options(penumbra_fake_port_conformance_test)
 gtest_discover_tests(penumbra_fake_port_conformance_test
   TEST_PREFIX "penumbra_conformance.")
 add_test(NAME penumbra_conformance_report
@@ -50,8 +50,8 @@ add_executable(penumbra_broken_port_conformance_test
   fake_harness.cc broken_port_conformance_test.cc)
 target_link_libraries(penumbra_broken_port_conformance_test PRIVATE
   penumbra::conformance_kit penumbra::conformance_main
-  alumbra_test::fake_port penumbra::interface umbra::base_test_support GTest::gtest)
-alumbra_target_options(penumbra_broken_port_conformance_test)
+  lux_test::fake_port penumbra::interface umbra::base_test_support GTest::gtest)
+lux_target_options(penumbra_broken_port_conformance_test)
 set(_broken_port_expectations
   "broken_reentrant_callback|CallbackThreadingConformance|EventsAreDeliveredInsideACallbackScope"
   "broken_ignored_seek_ticket|SeekTicketConformance|SeekRequiresAStrictlyIncreasingTicket"
@@ -81,6 +81,6 @@ foreach(_header IN LISTS _internal_headers)
 endforeach()
 add_library(penumbra_port_header_compile OBJECT ${_header_sources})
 target_link_libraries(penumbra_port_header_compile PRIVATE penumbra::interface)
-alumbra_target_options(penumbra_port_header_compile)
+lux_target_options(penumbra_port_header_compile)
 set_target_properties(penumbra_port_header_compile PROPERTIES
   CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

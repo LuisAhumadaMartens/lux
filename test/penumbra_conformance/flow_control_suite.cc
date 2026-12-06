@@ -29,7 +29,7 @@ MediaFragment MakeFragment(std::vector<uint32_t> tracks) {
 }
 
 TEST_P(FlowControlConformance, WriteWithoutGrantIsAFailedPrecondition) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   const auto sample = MakeSample(kVideoTrack, 0);
   Run([&] {
@@ -41,7 +41,7 @@ TEST_P(FlowControlConformance, WriteWithoutGrantIsAFailedPrecondition) {
 }
 
 TEST_P(FlowControlConformance, GrantNamesAKnownTrackWithAPositiveMaximum) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack, 3));
   Run([this] {
@@ -60,7 +60,7 @@ TEST_P(FlowControlConformance, GrantNamesAKnownTrackWithAPositiveMaximum) {
 }
 
 TEST_P(FlowControlConformance, OneGrantIsConsumedByOneWrite) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack, 2));
   const auto sample = MakeSample(kVideoTrack, 0);
@@ -75,7 +75,7 @@ TEST_P(FlowControlConformance, OneGrantIsConsumedByOneWrite) {
 }
 
 TEST_P(FlowControlConformance, InvalidWritesDoNotConsumeTheGrant) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack, 1));
   const std::array samples{MakeSample(kVideoTrack, 0),
@@ -101,7 +101,7 @@ TEST_P(FlowControlConformance, InvalidWritesDoNotConsumeTheGrant) {
 }
 
 TEST_P(FlowControlConformance, EndOfStreamIsPerTrackAndEventuallyAggregate) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   Run([this] {
     EXPECT_EQ(CurrentPlayer().EndOfStream(Ticket(), kVideoTrack).code(),
@@ -149,8 +149,8 @@ TEST_P(FlowControlConformance, EndOfStreamIsPerTrackAndEventuallyAggregate) {
 }
 
 TEST_P(FlowControlConformance, FragmentPlayersTakeOneGrantPerFragment) {
-  ALUMBRA_PORT_REQUIRE(Capability::kFragmentInput);
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kFragmentInput);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   auto config = DefaultPlayerConfig();
   config.input_mode = InputMode::kFragments;
   ASSERT_TRUE(Create(std::move(config)).ok());
@@ -178,7 +178,7 @@ TEST_P(FlowControlConformance, FragmentPlayersTakeOneGrantPerFragment) {
 }
 
 TEST_P(FlowControlConformance, SamplePlayersRejectFragments) {
-  ALUMBRA_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   const auto fragment = MakeFragment({kVideoTrack});

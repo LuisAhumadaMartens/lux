@@ -52,7 +52,7 @@ def documented(value, kind=None, **extra):
 
 def component(value):
     return documented(value, "color", **{
-        "$extensions": {"com.alumbra": {"tier": "component", "stability": "experimental"}}
+        "$extensions": {"com.lux": {"tier": "component", "stability": "experimental"}}
     })
 
 
@@ -65,18 +65,18 @@ class NamingTest(unittest.TestCase):
     def test_underscore_and_dot_paths_map_to_distinct_names(self):
         underscore = self.catalogue.by_name["player.ad_band.background"]
         dotted = self.catalogue.by_name["player.ad.band.background"]
-        self.assertEqual(underscore.css, "--alumbra-player-ad_band-background")
-        self.assertEqual(dotted.css, "--alumbra-player-ad-band-background")
-        self.assertEqual(underscore.identifier, "alumbra_token_player_sad_uband_sbackground")
-        self.assertEqual(dotted.identifier, "alumbra_token_player_sad_sband_sbackground")
+        self.assertEqual(underscore.css, "--lux-player-ad_band-background")
+        self.assertEqual(dotted.css, "--lux-player-ad-band-background")
+        self.assertEqual(underscore.identifier, "lux_token_player_sad_uband_sbackground")
+        self.assertEqual(dotted.identifier, "lux_token_player_sad_sband_sbackground")
 
     def test_every_output_names_both_example_paths(self):
         expected = {
-            token_model.CSS_PATH: ("--alumbra-player-ad_band-background",
-                                   "--alumbra-player-ad-band-background"),
+            token_model.CSS_PATH: ("--lux-player-ad_band-background",
+                                   "--lux-player-ad-band-background"),
         }
-        identifiers = ("alumbra_token_player_sad_uband_sbackground",
-                       "alumbra_token_player_sad_sband_sbackground")
+        identifiers = ("lux_token_player_sad_uband_sbackground",
+                       "lux_token_player_sad_sband_sbackground")
         for path in (token_model.TS_PATH, token_model.SWIFT_PATH, token_model.KOTLIN_PATH,
                      token_model.CPP_PATH, token_model.DOCS_PATH):
             expected[path] = identifiers
@@ -87,11 +87,11 @@ class NamingTest(unittest.TestCase):
 
     def test_identifier_encoding_is_injective(self):
         cases = {
-            ("a_b", "c"): "alumbra_token_a_ub_sc",
-            ("a", "b_c"): "alumbra_token_a_sb_uc",
-            ("a", "b", "c"): "alumbra_token_a_sb_sc",
-            ("a_b_c",): "alumbra_token_a_ub_uc",
-            ("color", "neutral", "900"): "alumbra_token_color_sneutral_s900",
+            ("a_b", "c"): "lux_token_a_ub_sc",
+            ("a", "b_c"): "lux_token_a_sb_uc",
+            ("a", "b", "c"): "lux_token_a_sb_sc",
+            ("a_b_c",): "lux_token_a_ub_uc",
+            ("color", "neutral", "900"): "lux_token_color_sneutral_s900",
         }
         for segments, expected in cases.items():
             self.assertEqual(token_model.identifier(segments), expected)
@@ -100,8 +100,8 @@ class NamingTest(unittest.TestCase):
     def test_root_maps_to_its_group_path(self):
         token = self.catalogue.by_path[("player", "button", "background", "$root")]
         self.assertEqual(token.name, "player.button.background")
-        self.assertEqual(token.css, "--alumbra-player-button-background")
-        self.assertEqual(token.identifier, "alumbra_token_player_sbutton_sbackground")
+        self.assertEqual(token.css, "--lux-player-button-background")
+        self.assertEqual(token.identifier, "lux_token_player_sbutton_sbackground")
         self.assertNotIn("$root", self.outputs[token_model.CSS_PATH])
         self.assertNotIn("_sroot", self.outputs[token_model.CPP_PATH])
 
@@ -135,7 +135,7 @@ class ModesTest(unittest.TestCase):
             for context in modifier.contexts:
                 with self.subTest(modifier=modifier.name, context=context):
                     if context != modifier.default:
-                        self.assertIn(f'[data-alumbra-{modifier.name}="{context}"]', css)
+                        self.assertIn(f'[data-lux-{modifier.name}="{context}"]', css)
                     self.assertIn(json.dumps(context), self.outputs[token_model.TS_PATH])
                     self.assertIn(f"case {token_model.camel(context, False)}",
                                   self.outputs[token_model.SWIFT_PATH])
@@ -190,13 +190,13 @@ class GoldenTest(unittest.TestCase):
 
     def test_css_mutations_are_detected(self):
         mutations = {
-            "value": self.css.replace("--alumbra-target-size-minimum: 72px;",
-                                      "--alumbra-target-size-minimum: 70px;"),
-            "context": self.css.replace('[data-alumbra-dynamic-range="hdr"]',
-                                        '[data-alumbra-dynamic-range="sdr"]'),
+            "value": self.css.replace("--lux-target-size-minimum: 72px;",
+                                      "--lux-target-size-minimum: 70px;"),
+            "context": self.css.replace('[data-lux-dynamic-range="hdr"]',
+                                        '[data-lux-dynamic-range="sdr"]'),
             "alias": self.css.replace(
-                "--alumbra-player-button-background-focus: var(--alumbra-color-control-background);",
-                "--alumbra-player-button-background-focus: var(--alumbra-color-control-hover);"),
+                "--lux-player-button-background-focus: var(--lux-color-control-background);",
+                "--lux-player-button-background-focus: var(--lux-color-control-hover);"),
         }
         for name, css in mutations.items():
             with self.subTest(name=name):
@@ -258,8 +258,8 @@ class FixtureTest(unittest.TestCase):
         self.assertTrue(all(0 <= part <= 1 for part in p3["srgb"]))
         css = outputs[token_model.CSS_PATH]
         self.assertIn("@media (color-gamut: p3) {\n  @supports (color: color(display-p3 0 0 0))", css)
-        self.assertIn("--alumbra-color-wide-p3: color(display-p3 1 0.2 0.1);", css)
-        self.assertIn("--alumbra-color-wide-rec: color(rec2020 0.1 0.8 0.3 / 50%);", css)
+        self.assertIn("--lux-color-wide-p3: color(display-p3 1 0.2 0.1);", css)
+        self.assertIn("--lux-color-wide-rec: color(rec2020 0.1 0.8 0.3 / 50%);", css)
         self.assertEqual(golden_tokens.check_css(catalogue, css), [])
         self.assertIn('wide("display-p3", 1.0, 0.2, 0.1, 1.0', outputs[token_model.TS_PATH])
         self.assertIn("wide(.displayP3, 1.0, 0.2, 0.1, 1.0", outputs[token_model.SWIFT_PATH])
@@ -281,9 +281,9 @@ class FixtureTest(unittest.TestCase):
         catalogue = self.fixture.load()
         css = generate_tokens.render(catalogue)[token_model.CSS_PATH]
         self.assertEqual(catalogue.by_name["spacing.huge"].table, [24.0])
-        self.assertIn("--alumbra-space-20: 1.5rem;", css)
+        self.assertIn("--lux-space-20: 1.5rem;", css)
         self.assertEqual(catalogue.by_name["motion.duration.slow"].table, [500.0])
-        self.assertIn("--alumbra-motion-time-slow: 0.5s;", css)
+        self.assertIn("--lux-motion-time-slow: 0.5s;", css)
         self.assertEqual(golden_tokens.check_css(catalogue, css), [])
 
     def test_deprecated_alias_forwards_overrides_to_its_replacement(self):
@@ -298,13 +298,13 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(deprecated.replacement, "color.surface.base")
         css = outputs[token_model.CSS_PATH]
         self.assertIn(
-            "--alumbra-color-surface-base: var(--alumbra-color-surface-canvas, "
-            "var(--alumbra-color-scheme-normal-surface));", css)
-        self.assertNotIn("--alumbra-color-surface-canvas:", css)
+            "--lux-color-surface-base: var(--lux-color-surface-canvas, "
+            "var(--lux-color-scheme-normal-surface));", css)
+        self.assertNotIn("--lux-color-surface-canvas:", css)
         self.assertEqual(golden_tokens.check_css(catalogue, css), [])
         self.assertIn(
-            "overrides.alumbra_token_color_ssurface_sbase ?? "
-            "overrides.alumbra_token_color_ssurface_scanvas ??", outputs[token_model.TS_PATH])
+            "overrides.lux_token_color_ssurface_sbase ?? "
+            "overrides.lux_token_color_ssurface_scanvas ??", outputs[token_model.TS_PATH])
         self.assertIn("kColorDeprecations", outputs[token_model.CPP_PATH])
         replaced = golden_tokens.expected_scenario(
             catalogue, {"color.surface.canvas": golden_tokens.sentinel("color.control.background")})

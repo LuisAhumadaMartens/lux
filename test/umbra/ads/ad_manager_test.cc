@@ -202,7 +202,7 @@ TEST_F(AdManagerTest, PrefetchesAtLeadAndDispatchesBreakTrackingInOrder) {
 }
 
 TEST_F(AdManagerTest, ManifestFixtureBreakFlowsThroughDesktopScheduler) {
-  std::ifstream file(std::string(ALUMBRA_ADS_FIXTURE_DIR) + "/live-events.mpd");
+  std::ifstream file(std::string(LUX_ADS_FIXTURE_DIR) + "/live-events.mpd");
   const std::string xml{std::istreambuf_iterator<char>(file),
                         std::istreambuf_iterator<char>()};
   auto presentation = umbra::manifest::ParseDashMpd(xml);

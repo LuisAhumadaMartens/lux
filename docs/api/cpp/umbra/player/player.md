@@ -1,10 +1,10 @@
 \file umbra/player/player.h
-The `HTMLMediaElement`-shaped player of [ADR-0023](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0023-public-api-surface-and-media-error.md).
+The `HTMLMediaElement`-shaped player of [ADR-0023](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0023-public-api-surface-and-media-error.md).
 
 Every member follows the WHATWG HTML algorithms for the media element: resource selection, the load algorithm,
 `readyState` transitions, seeking and the list of pending play promises. A member that is not built yet is absent,
 never stubbed. The
-[conformance table](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/reference/html-media-element-conformance.md)
+[conformance table](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/reference/html-media-element-conformance.md)
 lists every HTML member and event with its C++ name, stability label and covering tests.
 
 C++ names follow one mechanical rule: `Play()` is `play()`, `current_time()` is `currentTime`, and
@@ -117,7 +117,7 @@ Destroying the player from one of its own callbacks is allowed; the remaining ev
 \fn const std::string& umbra::player::Player::src() const
 Returns the current source URL, or an empty string before the first set_src().
 
-HTML counterpart: `src`, the reflecting content attribute. Alumbra has no attribute, so a source URL that was set
+HTML counterpart: `src`, the reflecting content attribute. Lux has no attribute, so a source URL that was set
 and an empty string that was set are told apart only by their effect on the load.
 
 \fn void umbra::player::Player::set_src(std::string src)
@@ -330,13 +330,13 @@ HTML counterpart: setting `AudioTrack.enabled`.
 Pins the listed video rendition. Returns false if the identifier is not in the current list or the source cannot
 switch to it. A successful change queues one `change` event on the video track list.
 
-Alumbra extension to the `VideoTrack.selected` model.
+Lux extension to the `VideoTrack.selected` model.
 
 \fn bool umbra::player::Player::ClearVideoTrackSelection()
 Clears a manually selected video rendition and returns control to automatic rendition selection. Returns false if
 the source cannot clear the selection.
 
-Alumbra extension. Clearing the selection allows the adaptive source's automatic quality policy to resume.
+Lux extension. Clearing the selection allows the adaptive source's automatic quality policy to resume.
 
 \fn StatisticsSnapshot umbra::player::Player::Statistics(bool include_unstable_debug) const
 Returns this player's event-derived statistics snapshot. Collection follows this player's `qoe.enabled` setting;
@@ -357,20 +357,20 @@ HTML counterpart: `addTextTrack()`.
 \fn std::shared_ptr<TextTrack> umbra::player::Player::AddTextTrackFromUrl(std::string url, std::string label, std::string language, TextTrackKind kind)
 Creates a text track and loads its payload from a `file:`, `http:` or `https:` URL. The parser is selected from the payload signature, independently of the URL extension and content type. The configured `text.sideload.max_bytes` setting bounds the read. The track is returned immediately; a failed read or parse removes it.
 
-Alumbra extension for side-loaded text tracks. The track's kind, label and language are supplied by the caller.
+Lux extension for side-loaded text tracks. The track's kind, label and language are supplied by the caller.
 
 \fn void umbra::player::Player::DispatchEvents()
 Delivers the queued events to their listeners and the queued play results to their callbacks, in the order they
 were queued.
 
-Alumbra extension, the "pull" of ADR-0015's notify-then-pull delivery. Call it from the task that
+Lux extension, the "pull" of ADR-0015's notify-then-pull delivery. Call it from the task that
 PlayerOptions::on_events_available posts. Listeners and callbacks may call any method, including destroying the
 player; entries that are still queued then are dropped, so no event is delivered after the player is destroyed.
 
 \fn template <typename Event> Subscription umbra::player::Player::AddEventListener(std::function<void(const Event&)> listener)
 Registers a listener for one event type and returns the handle that keeps it registered.
 
-Alumbra extension, the typed form of `addEventListener()`. `Event` is one of the event structs of events.h, such as
+Lux extension, the typed form of `addEventListener()`. `Event` is one of the event structs of events.h, such as
 LoadStartEvent. Listeners of an event run in registration order, from DispatchEvents(), after the state change
 that caused the event. A listener added while an event is delivered sees only later events, and one that is
 cancelled during delivery is not called.

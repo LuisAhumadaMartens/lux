@@ -58,7 +58,7 @@ std::string Wrapped(std::string_view uri) {
 }
 
 std::string ReadFixture(std::string_view name) {
-  std::ifstream input(std::string(ALUMBRA_VAST_FIXTURE_DIR) + "/" +
+  std::ifstream input(std::string(LUX_VAST_FIXTURE_DIR) + "/" +
                       std::string(name));
   return {std::istreambuf_iterator<char>(input),
           std::istreambuf_iterator<char>()};

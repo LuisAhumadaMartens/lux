@@ -279,13 +279,13 @@ def swift_string(value):
 def render(messages):
     locales = (*LOCALES, *PSEUDO_LOCALES)
     header = [
-        "#ifndef ALUMBRA_DESKTOP_UI_GENERATED_STRINGS_H_",
-        "#define ALUMBRA_DESKTOP_UI_GENERATED_STRINGS_H_",
+        "#ifndef LUX_DESKTOP_UI_GENERATED_STRINGS_H_",
+        "#define LUX_DESKTOP_UI_GENERATED_STRINGS_H_",
         "",
         "#include <array>",
         "#include <string_view>",
         "",
-        "namespace alumbra::desktop_ui::generated {",
+        "namespace lux::desktop_ui::generated {",
         "",
         "struct Message {",
         "  std::string_view key;",
@@ -336,7 +336,7 @@ def render(messages):
         "",
     ]
     kotlin = [
-        "package org.alumbra",
+        "package org.lux",
         "",
         "internal object UiStringCatalogue {",
         "  val localeDirections: Map<String, String> = mapOf(" +
@@ -366,7 +366,7 @@ def render(messages):
     swift.extend(["  ]", "}", ""])
 
     outputs = {
-        "antumbra/desktop_ui/internal_include/alumbra/desktop_ui/generated/strings.h":
+        "antumbra/desktop_ui/internal_include/lux/desktop_ui/generated/strings.h":
             "\n".join(header),
         "antumbra/generated/UiStringCatalogue.kt": "\n".join(kotlin),
         "antumbra/generated/UiStringCatalogue.swift": "\n".join(swift),

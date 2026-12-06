@@ -22,7 +22,7 @@ gpu_vendor = "acme"
 driver_min = "1.2"
 driver_max = "1.4.9"
 reason = "Green frames after a seek"
-evidence = "https://github.com/LuisAhumadaMartens/alumbra/issues/1"
+evidence = "https://github.com/LuisAhumadaMartens/lux/issues/1"
 since = "0.1.0"
 
 [[entry]]

@@ -1,4 +1,4 @@
-package org.alumbra
+package org.lux
 
 internal object UiStringCatalogue {
   val localeDirections: Map<String, String> = mapOf("en" to "ltr", "ru" to "ltr", "en-XA" to "ltr", "ar-XB" to "rtl")
