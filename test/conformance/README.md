@@ -82,7 +82,12 @@ Each entry has these fields:
 `text_golden_cases` registers rendered caption cases separately from media
 stream entries. Each record names its format, source, PNG reference and the
 style keys exercised by the case. The validator requires every supported text
-format and every display style key to appear in the registered corpus.
+format and every display style key to appear in the registered corpus, every
+referenced PNG to exist in `test/antumbra/desktop_ui/golden/`, every
+`caption_*.png` there to be registered, and `caption_golden_test.cc` to name
+each golden. Formats and style keys that the desktop renderer cannot draw yet
+are listed in `docs/architecture/text-golden-testing.md` instead of being
+claimed here.
 
 ## Rules for adding an entry
 
