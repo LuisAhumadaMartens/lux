@@ -30,6 +30,7 @@
 #include "absl/time/time.h"
 #include "penumbra/desktop/audio/audio_sink.h"
 #include "penumbra/desktop/audio_converter.h"
+#include "penumbra/desktop/audio_preferences.h"
 #include "penumbra/desktop/av_sync_capture.h"
 #include "penumbra/desktop/capability_provider.h"
 #include "penumbra/desktop/caption_preferences.h"
@@ -758,6 +759,10 @@ class DesktopPort final : public Port,
     control_runner_ = std::move(control);
   }
 
+  void SetMonotonicClock(std::function<int64_t()> monotonic_micros) {
+    monotonic_micros_ = std::move(monotonic_micros);
+  }
+
   bool AttachWindow(SDL_Window* window, std::shared_ptr<void> lifetime,
                     DesktopWindowObserver& observer) override {
     if (window == nullptr || lifetime == nullptr || binding_ != nullptr) {
@@ -802,6 +807,11 @@ class DesktopPort final : public Port,
     return absl::OkStatus();
   }
 
+  [[nodiscard]] absl::StatusOr<AudioPreferences> GetAudioPreferences()
+      const override {
+    return audio_preferences_->Read();
+  }
+
   absl::StatusOr<PortLimits> GetLimits() const override {
     const PortCallScope scope;
     return PortLimits{.api_version = kApiVersion, .max_players = 1};
@@ -828,8 +838,9 @@ class DesktopPort final : public Port,
         config.decoder.blocklist_ignored_entries.begin(),
         config.decoder.blocklist_ignored_entries.end());
     config.decoder = std::move(decoder);
-    auto player = CreateReferencePlayer(std::move(config), std::move(callbacks),
-                                        *this, control_runner_);
+    auto player =
+        CreateReferencePlayer(std::move(config), std::move(callbacks), *this,
+                              control_runner_, monotonic_micros_);
     if (!player.ok()) {
       return player.status();
     }
@@ -1090,7 +1101,7 @@ class DesktopPort final : public Port,
   }
 
  private:
-  class LeasedPlayer final : public Player {
+  class LeasedPlayer final : public Player, public ReferencePlayerTestHooks {
    public:
     LeasedPlayer(std::unique_ptr<Player> player, std::shared_ptr<int> lease)
         : player_(std::move(player)), lease_(std::move(lease)) {}
@@ -1134,6 +1145,13 @@ class DesktopPort final : public Port,
       return player_->GetCurrentFrame(track_id);
     }
     absl::Status Stop() override { return player_->Stop(); }
+    absl::Status InjectError(PortError error) override {
+      auto* hooks = dynamic_cast<ReferencePlayerTestHooks*>(player_.get());
+      if (hooks == nullptr) {
+        return absl::UnimplementedError("the player has no error injection");
+      }
+      return hooks->InjectError(std::move(error));
+    }
 
    private:
     std::unique_ptr<Player> player_;
@@ -1167,9 +1185,12 @@ class DesktopPort final : public Port,
   DesktopComponentFactory components_;
   DesktopCaptionPreferences caption_preferences_{
       CreateCaptionAppearanceSource()};
+  std::unique_ptr<AudioPreferenceSource> audio_preferences_ =
+      CreateAudioPreferenceSource();
   FfmpegFallbackProvider fallback_provider_;
   std::shared_ptr<MemoryPressureObserver> memory_pressure_observer_;
   std::shared_ptr<ControlTaskRunner> control_runner_;
+  std::function<int64_t()> monotonic_micros_;
   std::weak_ptr<int> active_player_;
   std::unordered_map<uint32_t, std::unique_ptr<AudioConverter>>
       audio_converters_;
@@ -1229,6 +1250,25 @@ absl::Status desktop::SetControlTaskRunnerForTesting(
   }
   desktop_port->SetControlRunner(std::move(control));
   return absl::OkStatus();
+}
+
+absl::Status desktop::SetMonotonicClockForTesting(
+    Port& port, std::function<int64_t()> monotonic_micros) {
+  auto* desktop_port = dynamic_cast<desktop::DesktopPort*>(&port);
+  if (desktop_port == nullptr || monotonic_micros == nullptr) {
+    return absl::InvalidArgumentError("invalid desktop clock");
+  }
+  desktop_port->SetMonotonicClock(std::move(monotonic_micros));
+  return absl::OkStatus();
+}
+
+absl::Status desktop::InjectPlayerErrorForTesting(Player& player,
+                                                  PortError error) {
+  auto* hooks = dynamic_cast<ReferencePlayerTestHooks*>(&player);
+  if (hooks == nullptr) {
+    return absl::InvalidArgumentError("not a desktop player");
+  }
+  return hooks->InjectError(std::move(error));
 }
 
 void desktop::SetDefaultAudioSinkFactoryForTesting(

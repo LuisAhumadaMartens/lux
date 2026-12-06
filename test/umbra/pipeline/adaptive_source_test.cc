@@ -13,6 +13,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -5334,6 +5335,443 @@ TEST(AdaptiveSourceTest, DynamicToStaticUpdateReportsTheFinalDuration) {
   ASSERT_TRUE(sink->changed_duration.has_value());
   EXPECT_EQ(*sink->changed_duration, penumbra::MediaTime::FromSeconds(12));
   source->Close();
+}
+
+class RoutingTransport final : public penumbra::HttpTransport {
+ public:
+  void Add(std::string url, std::vector<uint8_t> bytes) {
+    resources_.emplace(std::move(url), std::move(bytes));
+  }
+
+  absl::StatusOr<std::unique_ptr<penumbra::HttpRequestHandle>> Start(
+      penumbra::HttpRequest request,
+      std::shared_ptr<penumbra::HttpTransportCallbacks> callbacks) override {
+    penumbra::test::HttpScript script;
+    const auto found = resources_.find(request.url);
+    if (found == resources_.end()) {
+      script.status = 404;
+    } else {
+      script.completion = absl::Milliseconds(1);
+      script.chunks.push_back({.data = penumbra::SharedBytes::Adopt(
+                                   std::vector<uint8_t>(found->second)),
+                               .arrival_time = absl::Milliseconds(1)});
+    }
+    Request pending;
+    pending.url = request.url;
+    pending.transport = std::make_unique<penumbra::test::FakeHttpTransport>();
+    absl::Status status = pending.transport->SetScript(std::move(script));
+    if (!status.ok()) {
+      return status;
+    }
+    auto handle =
+        pending.transport->Start(std::move(request), std::move(callbacks));
+    if (handle.ok()) {
+      pending_.push_back(std::move(pending));
+    }
+    return handle;
+  }
+
+  absl::Status Stop() override { return absl::OkStatus(); }
+
+  std::string ReleaseNext() {
+    if (next_ >= pending_.size()) {
+      return {};
+    }
+    Request& request = pending_[next_++];
+    request.transport->Pump();
+    released_.push_back(request.url);
+    return request.url;
+  }
+
+  [[nodiscard]] std::string NextUrl() const {
+    return next_ < pending_.size() ? pending_[next_].url : std::string{};
+  }
+
+  [[nodiscard]] const std::vector<std::string>& Released() const {
+    return released_;
+  }
+
+ private:
+  struct Request {
+    std::string url;
+    std::unique_ptr<penumbra::test::FakeHttpTransport> transport;
+  };
+
+  std::map<std::string, std::vector<uint8_t>> resources_;
+  std::vector<Request> pending_;
+  size_t next_ = 0;
+  std::vector<std::string> released_;
+};
+
+struct CmafRendition {
+  std::vector<uint8_t> init;
+  std::vector<std::vector<uint8_t>> segments;
+};
+
+struct GoldenPacket {
+  int64_t pts = 0;
+  size_t size = 0;
+  bool key = false;
+};
+
+uint32_t ReadBigEndian32(const std::vector<uint8_t>& bytes, size_t offset) {
+  return (static_cast<uint32_t>(bytes[offset]) << 24) |
+         (static_cast<uint32_t>(bytes[offset + 1]) << 16) |
+         (static_cast<uint32_t>(bytes[offset + 2]) << 8) |
+         static_cast<uint32_t>(bytes[offset + 3]);
+}
+
+CmafRendition SplitFragmentedMp4(const std::vector<uint8_t>& file) {
+  CmafRendition rendition;
+  size_t offset = 0;
+  while (offset + 8 <= file.size()) {
+    const size_t size = ReadBigEndian32(file, offset);
+    if (size < 8 || offset + size > file.size()) {
+      break;
+    }
+    const std::string type(
+        file.begin() + static_cast<std::ptrdiff_t>(offset) + 4,
+        file.begin() + static_cast<std::ptrdiff_t>(offset) + 8);
+    const auto begin = file.begin() + static_cast<std::ptrdiff_t>(offset);
+    const auto end = begin + static_cast<std::ptrdiff_t>(size);
+    if (type == "ftyp" || type == "moov") {
+      rendition.init.insert(rendition.init.end(), begin, end);
+    } else if (type == "moof") {
+      rendition.segments.emplace_back(begin, end);
+    } else if (type == "mdat" && !rendition.segments.empty()) {
+      rendition.segments.back().insert(rendition.segments.back().end(), begin,
+                                       end);
+    }
+    offset += size;
+  }
+  return rendition;
+}
+
+std::vector<GoldenPacket> ReadGoldenPackets(const std::string& name) {
+  std::ifstream input(std::string(LUX_ADAPTIVE_FIXTURE_DIR) + "/" + name +
+                      ".packets");
+  std::vector<GoldenPacket> packets;
+  std::string line;
+  while (std::getline(input, line)) {
+    if (line.starts_with("stream ")) {
+      continue;
+    }
+    std::istringstream fields(line);
+    int64_t dts = 0;
+    int64_t duration = 0;
+    std::string flag;
+    GoldenPacket packet;
+    fields >> packet.pts >> dts >> duration >> packet.size >> flag;
+    packet.key = flag == "K";
+    packets.push_back(packet);
+  }
+  return packets;
+}
+
+std::string ForcedSwitchManifest(const std::vector<std::string>& ids,
+                                 size_t segment_count) {
+  std::string xml =
+      "<MPD type='static' mediaPresentationDuration='PT8S' "
+      "minBufferTime='PT1S'><Period id='p' duration='PT8S'>"
+      "<AdaptationSet id='v' mimeType='video/mp4' segmentAlignment='true' "
+      "startWithSAP='1'>";
+  for (const std::string& id : ids) {
+    const bool high = id == "high";
+    xml += "<Representation id='" + id + "' bandwidth='";
+    xml += high ? "600000" : "300000";
+    xml += "' width='";
+    xml += high ? "320" : "160";
+    xml += "' height='";
+    xml += high ? "180" : "90";
+    xml += "' frameRate='25' codecs='";
+    xml += high ? "avc1.64000d" : "avc1.42c00a";
+    xml +=
+        "'><SegmentList timescale='12800' duration='25600'>"
+        "<Initialization sourceURL='" +
+        id + "/init.mp4'/>";
+    for (size_t i = 0; i < segment_count; ++i) {
+      xml += "<SegmentURL media='" + id + "/" + std::to_string(i) + ".m4s'/>";
+    }
+    xml += "</SegmentList></Representation>";
+  }
+  xml += "</AdaptationSet></Period></MPD>";
+  return xml;
+}
+
+constexpr size_t kSwitchSegments = 4;
+constexpr size_t kSwitchFramesPerSegment = 50;
+constexpr int64_t kSwitchSegmentMs = 2000;
+constexpr int64_t kSwitchLeadMs = 900;
+constexpr int64_t kSwitchFrameUs = 40'000;
+
+struct SwitchRendition {
+  std::string id;
+  std::string fixture;
+  int32_t width = 0;
+  int32_t height = 0;
+  CmafRendition cmaf;
+  std::vector<GoldenPacket> golden;
+};
+
+std::vector<SwitchRendition> LoadSwitchRenditions(RoutingTransport& transport) {
+  std::vector<SwitchRendition> renditions;
+  renditions.push_back({.id = "low",
+                        .fixture = "abr_baseline_160x90.mp4",
+                        .width = 160,
+                        .height = 90,
+                        .cmaf = {},
+                        .golden = {}});
+  renditions.push_back({.id = "high",
+                        .fixture = "abr_high_320x180.mp4",
+                        .width = 320,
+                        .height = 180,
+                        .cmaf = {},
+                        .golden = {}});
+  for (SwitchRendition& rendition : renditions) {
+    const auto bytes = ReadFixture(rendition.fixture);
+    rendition.cmaf = SplitFragmentedMp4(bytes);
+    rendition.golden = ReadGoldenPackets(rendition.fixture);
+    if (rendition.cmaf.init.empty() ||
+        rendition.cmaf.segments.size() != kSwitchSegments ||
+        rendition.golden.size() != kSwitchSegments * kSwitchFramesPerSegment) {
+      return {};
+    }
+    const std::string base = "https://cdn.example/" + rendition.id;
+    transport.Add(base + "/init.mp4", rendition.cmaf.init);
+    for (size_t segment = 0; segment < kSwitchSegments; ++segment) {
+      transport.Add(base + "/" + std::to_string(segment) + ".m4s",
+                    rendition.cmaf.segments.at(segment));
+    }
+  }
+  return renditions;
+}
+
+class ForcedSwitchHarness {
+ public:
+  ForcedSwitchHarness(std::shared_ptr<RoutingTransport> transport,
+                      const std::vector<SwitchRendition>& renditions)
+      : transport_(std::move(transport)), renditions_(renditions) {}
+
+  ForcedSwitchHarness(const ForcedSwitchHarness&) = delete;
+  ForcedSwitchHarness& operator=(const ForcedSwitchHarness&) = delete;
+
+  ~ForcedSwitchHarness() {
+    if (runner_ != nullptr) {
+      runner_->PostTask([this] { machine_.reset(); });
+      environment_.RunUntilIdle();
+    }
+  }
+
+  bool Start() {
+    constexpr auto kManifestUrl = "https://cdn.example/manifest.mpd";
+    std::vector<std::string> ids;
+    ids.reserve(renditions_.size());
+    for (const SwitchRendition& rendition : renditions_) {
+      ids.push_back(rendition.id);
+    }
+    auto parsed = manifest::ParseDashMpd(
+        ForcedSwitchManifest(ids, kSwitchSegments), kManifestUrl);
+    if (!parsed.ok()) {
+      ADD_FAILURE() << parsed.status();
+      return false;
+    }
+    AdaptiveSourceConfig config = MakeConfig(environment_);
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(*parsed));
+    config.manifest_url = kManifestUrl;
+    config.transport = transport_;
+    config.fetch.max_concurrent_requests = 1;
+    config.buffer.forward_goal_ms = 1000;
+    runner_ = config.runner;
+    control_ = std::make_shared<penumbra::test::RunnerAdapter>(runner_);
+    port_ = std::make_unique<penumbra::test::FakePort>(control_);
+    auto created = AdaptiveSource::Create(std::move(config));
+    if (!created.ok()) {
+      ADD_FAILURE() << created.status();
+      return false;
+    }
+    PlaybackStateMachine::Config machine_config;
+    machine_config.buffer.forward_goal_ms = 1000;
+    machine_config.buffer.start_threshold_ms = 250;
+    machine_config.buffer.rebuffer_threshold_ms = 250;
+    runner_->PostTask([&] {
+      machine_ = std::make_unique<PlaybackStateMachine>(*port_, control_,
+                                                        machine_config);
+      machine_->Load([&]() -> std::unique_ptr<SampleSource> {
+        return std::move(*created);
+      });
+    });
+    environment_.RunUntilIdle();
+    return true;
+  }
+
+  bool PlayAllSegments() {
+    for (size_t segment = 0; segment < kSwitchSegments; ++segment) {
+      if (segment > 0) {
+        Grant(PositionBefore(segment));
+      }
+      ReleaseInits();
+      if (!transport_->NextUrl().ends_with(".m4s")) {
+        ADD_FAILURE() << "segment " << segment << " was not requested";
+        return false;
+      }
+      if (segment + 1 < kSwitchSegments) {
+        Select(segment + 1);
+      }
+      transport_->ReleaseNext();
+      environment_.RunUntilIdle();
+      if (segment == 0) {
+        StartPlayback();
+      }
+    }
+    Grant(PositionBefore(kSwitchSegments));
+    Grant(PositionBefore(kSwitchSegments));
+    return !machine_->GetError().has_value();
+  }
+
+  std::vector<std::string> Events() {
+    std::vector<std::string> names;
+    runner_->PostTask([&] {
+      for (auto& entry : machine_->Events().Drain()) {
+        if (const auto* event = std::get_if<MediaEvent>(&entry)) {
+          names.emplace_back(MediaEventName(event->type));
+        } else if (auto& completion = std::get<PlayCompletion>(entry);
+                   completion.callback) {
+          completion.callback(completion.result);
+        }
+      }
+    });
+    environment_.RunUntilIdle();
+    return names;
+  }
+
+  std::vector<penumbra::EncodedSample> Samples() {
+    std::vector<penumbra::EncodedSample> samples;
+    runner_->PostTask([&] { samples = port_->LatestPlayer()->Samples(); });
+    environment_.RunUntilIdle();
+    return samples;
+  }
+
+ private:
+  static int64_t PositionBefore(size_t segment) {
+    return (static_cast<int64_t>(segment) * kSwitchSegmentMs) - kSwitchLeadMs;
+  }
+
+  void Select(size_t index) {
+    const SwitchRendition& next = renditions_.at(index % renditions_.size());
+    runner_->PostTask([&] {
+      EXPECT_TRUE(machine_->SelectVideoTrack(
+          manifest::DashTrackId("v", next.id).Value()));
+    });
+    environment_.RunUntilIdle();
+  }
+
+  void ReleaseInits() {
+    while (transport_->NextUrl().ends_with("init.mp4")) {
+      transport_->ReleaseNext();
+      environment_.RunUntilIdle();
+    }
+  }
+
+  void Grant(int64_t position_ms) {
+    for (int round = 0; round < 2; ++round) {
+      runner_->PostTask([&] {
+        port_->LatestPlayer()->SetMediaTime(
+            penumbra::MediaTime::FromMilliseconds(position_ms));
+        static_cast<void>(
+            port_->LatestPlayer()->RequestData(1, kSwitchFramesPerSegment));
+      });
+      environment_.RunUntilIdle();
+    }
+  }
+
+  void StartPlayback() {
+    runner_->PostTask([&] {
+      EXPECT_TRUE(
+          port_->LatestPlayer()->EmitState(penumbra::PlayerState::kReady).ok());
+      machine_->Play([](const PlayResult&) {});
+    });
+    environment_.RunUntilIdle();
+    Grant(0);
+  }
+
+  base::TestTaskEnvironment environment_;
+  std::shared_ptr<RoutingTransport> transport_;
+  const std::vector<SwitchRendition>& renditions_;
+  std::shared_ptr<base::SequencedTaskRunner> runner_;
+  std::shared_ptr<penumbra::test::RunnerAdapter> control_;
+  std::unique_ptr<penumbra::test::FakePort> port_;
+  std::unique_ptr<PlaybackStateMachine> machine_;
+};
+
+void ExpectSwitchedSamples(const std::vector<penumbra::EncodedSample>& samples,
+                           const std::vector<SwitchRendition>& renditions) {
+  ASSERT_EQ(samples.size(), kSwitchSegments * kSwitchFramesPerSegment);
+  for (size_t index = 0; index < samples.size(); ++index) {
+    SCOPED_TRACE(index);
+    const penumbra::EncodedSample& sample = samples.at(index);
+    const size_t segment = index / kSwitchFramesPerSegment;
+    const SwitchRendition& rendition =
+        renditions.at(segment % renditions.size());
+    const GoldenPacket& expected = rendition.golden.at(index);
+    const auto pts =
+        penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
+    ASSERT_TRUE(pts.has_value());
+    EXPECT_EQ(pts->InMicroseconds(),
+              static_cast<int64_t>(index) * kSwitchFrameUs);
+    EXPECT_EQ(sample.dts, sample.pts);
+    EXPECT_EQ(sample.track_id, 1U);
+    EXPECT_EQ(sample.data.size(), expected.size);
+    EXPECT_EQ(sample.key_frame, expected.key);
+    const bool segment_start = index % kSwitchFramesPerSegment == 0;
+    EXPECT_EQ(sample.config_change != nullptr, segment > 0 && segment_start);
+    if (sample.config_change == nullptr) {
+      continue;
+    }
+    EXPECT_EQ(sample.config_change->codec, penumbra::CodecId::kH264);
+    EXPECT_EQ(sample.config_change->track_id, 1U);
+    const auto* video =
+        std::get_if<penumbra::VideoInfo>(&sample.config_change->format);
+    ASSERT_NE(video, nullptr);
+    EXPECT_EQ(video->display_width, rendition.width);
+    EXPECT_EQ(video->display_height, rendition.height);
+  }
+  for (size_t segment = 0; segment < kSwitchSegments; ++segment) {
+    EXPECT_TRUE(samples.at(segment * kSwitchFramesPerSegment).key_frame);
+  }
+}
+
+TEST(AdaptiveSourceTest, ForcedSwitchAtEverySegmentBoundaryKeepsTheTimeline) {
+  auto transport = std::make_shared<RoutingTransport>();
+  const std::vector<SwitchRendition> renditions =
+      LoadSwitchRenditions(*transport);
+  ASSERT_EQ(renditions.size(), 2U);
+  ForcedSwitchHarness harness(transport, renditions);
+  ASSERT_TRUE(harness.Start());
+  ASSERT_TRUE(harness.PlayAllSegments());
+
+  std::vector<std::string> media_urls;
+  std::vector<std::string> init_urls;
+  for (const std::string& url : transport->Released()) {
+    (url.ends_with("init.mp4") ? init_urls : media_urls).push_back(url);
+  }
+  EXPECT_EQ(
+      media_urls,
+      (std::vector<std::string>{
+          "https://cdn.example/low/0.m4s", "https://cdn.example/high/1.m4s",
+          "https://cdn.example/low/2.m4s", "https://cdn.example/high/3.m4s"}));
+  std::ranges::sort(init_urls);
+  EXPECT_EQ(init_urls,
+            (std::vector<std::string>{"https://cdn.example/high/init.mp4",
+                                      "https://cdn.example/low/init.mp4"}));
+
+  const std::vector<std::string> events = harness.Events();
+  const auto first_playing = std::ranges::find(events, std::string("playing"));
+  ASSERT_NE(first_playing, events.end());
+  EXPECT_EQ(std::count(first_playing, events.end(), "waiting"), 0);
+  EXPECT_EQ(std::count(events.begin(), events.end(), "error"), 0);
+  EXPECT_EQ(std::count(events.begin(), events.end(), "stalled"), 0);
+  ExpectSwitchedSamples(harness.Samples(), renditions);
 }
 
 }

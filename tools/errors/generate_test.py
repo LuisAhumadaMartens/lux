@@ -18,7 +18,7 @@ class GeneratorTest(unittest.TestCase):
     def test_outputs_cover_same_codes(self):
         records = generate.load(generate.ROOT / "errors/catalogue.toml")
         outputs = generate.render(records)
-        self.assertEqual(len(outputs), 8)
+        self.assertEqual(len(outputs), 9)
         for content in outputs.values():
             for record in records:
                 self.assertIn(str(record["code"]), content)

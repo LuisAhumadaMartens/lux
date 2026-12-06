@@ -337,6 +337,15 @@ jobs:
       - name: Test the isolation-aware loader
         working-directory: src/tools/site
         run: node scripts/wasm-loader.test.mjs
+      - name: Install the locked TypeScript compiler
+        working-directory: src/tools/web/types
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check the typed SDK declarations
+        working-directory: src/tools/web/types
+        run: node --test check.test.mjs
+      - name: Test the bindings generator
+        working-directory: src
+        run: python3 -m unittest discover -s tools/web -p 'test_*.py'
 
   settings:
     name: Validate settings

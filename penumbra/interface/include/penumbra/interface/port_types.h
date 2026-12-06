@@ -67,6 +67,11 @@ struct CaptionPreferences {
   std::optional<std::int32_t> position_offset_percent;
 };
 
+struct AudioPreferences {
+  std::vector<std::string> preferred_languages;
+  bool prefers_audio_descriptions = false;
+};
+
 struct OutputBounds {
   int32_t x = 0;
   int32_t y = 0;
