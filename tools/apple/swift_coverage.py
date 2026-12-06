@@ -56,6 +56,8 @@ PLAYER_BINDINGS = {
     "SelectAudioTrack": (None, "Excluded because the C ABI has no audio track selection entry point."),
     "SelectVideoTrack": (None, "Excluded because the C ABI has no video rendition selection entry point."),
     "ClearVideoTrackSelection": (None, "Excluded because the C ABI has no video rendition selection entry point."),
+    "GetStartDate": (None, "Excluded because the C ABI has no start-date entry point."),
+    "DateAt": (None, "Excluded because the C ABI has no time-to-date entry point."),
     "Statistics": (None, "Excluded because the C ABI has no statistics entry point."),
     "settings": ("LuxPlayer.setting/setSetting", "Bound through the C ABI settings getters and setters."),
     "DispatchEvents": ("LuxPlayer.drainEvents", "Bound as main-actor event draining."),

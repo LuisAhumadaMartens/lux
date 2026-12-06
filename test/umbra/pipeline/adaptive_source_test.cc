@@ -825,6 +825,101 @@ TEST(AdaptiveSourceTest, AutomaticRenditionRequiresPlaybackPosition) {
   }
 }
 
+std::shared_ptr<const manifest::Presentation> MakeDatedHlsPresentation(
+    absl::Time first_date) {
+  manifest::ExplicitSegmentIndexParameters parameters;
+  for (int64_t sequence = 0; sequence < 3; ++sequence) {
+    manifest::Segment segment;
+    segment.sequence_number = sequence;
+    segment.start = penumbra::MediaTime::FromSeconds(sequence * 4);
+    segment.duration = penumbra::TimeDelta::FromSeconds(4);
+    segment.uri =
+        "https://cdn.example/segment" + std::to_string(sequence) + ".ts";
+    segment.program_date_time = first_date + absl::Seconds(sequence * 4);
+    parameters.segments.push_back(std::move(segment));
+  }
+  auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+  EXPECT_TRUE(index.ok());
+  manifest::Track track = *MakeVideoTrack("ts", 1);
+  track.segments = manifest::SegmentIndexProvider::Resolved(*index);
+  manifest::Presentation presentation;
+  presentation.protocol = manifest::Protocol::kHls;
+  presentation.type = manifest::PresentationType::kStatic;
+  presentation.duration = penumbra::TimeDelta::FromSeconds(12);
+  manifest::SwitchingSet set;
+  set.id = manifest::SwitchingSetId("video");
+  set.type = penumbra::StreamType::kVideo;
+  set.tracks.push_back(manifest::Freeze(std::move(track)));
+  manifest::Period period;
+  period.id = manifest::PeriodId("period");
+  period.start = penumbra::MediaTime::Zero();
+  period.duration = presentation.duration;
+  period.switching_sets.push_back(manifest::Freeze(std::move(set)));
+  presentation.periods.push_back(manifest::Freeze(std::move(period)));
+  return std::make_shared<const manifest::Presentation>(
+      std::move(presentation));
+}
+
+TEST(AdaptiveSourceTest, MapsPositionsToHlsDatesAndFollowsPresentationUpdates) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  const absl::Time first = absl::FromUnixMillis(1'704'067'200'250);
+  config.presentation = MakeDatedHlsPresentation(first);
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  const std::vector<uint8_t> fixture = ReadFixture("h264_aac.ts");
+  ASSERT_FALSE(fixture.empty());
+  penumbra::test::HttpScript script;
+  script.request_start = absl::Milliseconds(0);
+  script.response_start = absl::Milliseconds(1);
+  script.completion = absl::Milliseconds(2);
+  penumbra::HttpChunk chunk;
+  chunk.data = penumbra::SharedBytes::Adopt(fixture);
+  chunk.arrival_time = absl::Milliseconds(2);
+  script.chunks.push_back(std::move(chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+
+  EXPECT_EQ(source->TimelineStartDate(), first);
+  EXPECT_EQ(source->DateAt(penumbra::MediaTime::FromMilliseconds(5'500)),
+            first + absl::Milliseconds(5'500));
+  EXPECT_FALSE(source->DateAt(penumbra::MediaTime::FromSeconds(40)));
+
+  const absl::Time refreshed = absl::FromUnixMillis(1'704'067'300'000);
+  runner->PostTask([&] {
+    EXPECT_TRUE(
+        source->UpdatePresentation(MakeDatedHlsPresentation(refreshed)).ok());
+  });
+  environment.RunUntilIdle();
+  EXPECT_EQ(source->TimelineStartDate(), refreshed);
+  EXPECT_EQ(source->DateAt(penumbra::MediaTime::FromSeconds(4)),
+            refreshed + absl::Seconds(4));
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
+TEST(AdaptiveSourceTest, DashPresentationsHaveNoProgramDates) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  EXPECT_FALSE(source->TimelineStartDate());
+  EXPECT_FALSE(source->DateAt(penumbra::MediaTime::Zero()));
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
 TEST(AdaptiveSourceTest, AutomaticHlsRenditionPreservesSelectedAudio) {
   struct Case {
     bool audio;

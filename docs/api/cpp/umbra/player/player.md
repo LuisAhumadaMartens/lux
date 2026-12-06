@@ -253,6 +253,22 @@ Returns the range of media that can be seeked to.
 HTML counterpart: `seekable`. It is empty before metadata and for a stream whose duration is unbounded, and
 otherwise covers 0 to `duration`. DVR windows of live streams follow with the live model (#91).
 
+\fn std::optional<std::chrono::system_clock::time_point> umbra::player::Player::GetStartDate() const
+Returns the wall-clock date of the start of the media timeline.
+
+The HTML counterpart is `getStartDate()`. The date is the one that `currentTime` zero maps to, derived from the
+earliest `EXT-X-PROGRAM-DATE-TIME` anchor of the loaded HLS presentation. The default HLS source uses the mapping
+from the initially loaded playlists. The result is empty before the source has opened, for DASH and progressive
+sources, for HLS playlists without an anchor, and for dates outside the system clock's range. An empty optional
+corresponds to HTML's invalid `Date`.
+
+\fn std::optional<std::chrono::system_clock::time_point> umbra::player::Player::DateAt(double seconds) const
+Returns the wall-clock date of a position on the media timeline.
+
+The position is a `currentTime` value in seconds. Each `EXT-X-PROGRAM-DATE-TIME` tag re-anchors the mapping, so the
+result stays exact across wall-clock jumps and discontinuities. The result is empty when the position is invalid or
+outside the loaded playlist, the source has no wall-clock mapping, or the date is outside the system clock's range.
+
 \fn ReadyState umbra::player::Player::ready_state() const
 Returns how much data the element has.
 
