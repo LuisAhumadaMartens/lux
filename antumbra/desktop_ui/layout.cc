@@ -14,6 +14,7 @@
 #include "lux/desktop_ui/structure.h"
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
+#include "lux/desktop_ui/text_wrap.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
@@ -83,6 +84,40 @@ TextBlock MakeBlock(const TextShaper& shaper, const StringCatalogue& catalogue,
   return block;
 }
 
+std::vector<TextBlock> MakeWrappedBlocks(const TextShaper& shaper,
+                                         const StringCatalogue& catalogue,
+                                         const std::string& text,
+                                         float font_size, float max_width) {
+  std::vector<TextBlock> blocks;
+  for (std::string& line :
+       WrapText(shaper, catalogue.Direction(), text, font_size, max_width)) {
+    blocks.push_back(MakeBlock(shaper, catalogue, std::move(line), font_size));
+  }
+  return blocks;
+}
+
+float WidestLine(const std::vector<TextBlock>& blocks) {
+  float widest = 0;
+  for (const TextBlock& block : blocks) {
+    widest = std::max(widest, block.shaped.advance * block.font_size);
+  }
+  return widest;
+}
+
+std::string ErrorCategoryName(umbra::base::ErrorCode code) {
+  const umbra::base::ErrorCatalogueEntry* entry = umbra::base::FindError(code);
+  if (entry == nullptr) {
+    return "other";
+  }
+  if (entry->category == umbra::base::ErrorCategory::kNetwork) {
+    return "network";
+  }
+  if (entry->category == umbra::base::ErrorCategory::kDecode) {
+    return "decode";
+  }
+  return "other";
+}
+
 std::optional<ErrorLayout> PlaceError(const LayoutInput& input,
                                       const Style& style,
                                       float layout_band_height) {
@@ -91,47 +126,35 @@ std::optional<ErrorLayout> PlaceError(const LayoutInput& input,
     return std::nullopt;
   }
   const FontMetrics metrics = input.shaper->Metrics();
+  const float max_content_width =
+      input.viewport.width - (2 * style.medium) - (2 * style.large);
   ErrorLayout error;
-  error.title =
-      MakeBlock(*input.shaper, *input.catalogue,
-                input.catalogue->Resolve("error.title", {}), style.font_title);
-  error.message = MakeBlock(
+  error.title = MakeWrappedBlocks(*input.shaper, *input.catalogue,
+                                  input.catalogue->Resolve("error.title", {}),
+                                  style.font_title, max_content_width);
+  error.message = MakeWrappedBlocks(
       *input.shaper, *input.catalogue,
       input.catalogue->Resolve(
           "error.message",
-          {umbra::ui::TextArg{
-               .name = "category",
-               .value =
-                   [&] {
-                     const umbra::base::ErrorCatalogueEntry* entry =
-                         umbra::base::FindError(modes.error->code);
-                     if (entry == nullptr) {
-                       return std::string("other");
-                     }
-                     if (entry->category ==
-                         umbra::base::ErrorCategory::kNetwork) {
-                       return std::string("network");
-                     }
-                     if (entry->category ==
-                         umbra::base::ErrorCategory::kDecode) {
-                       return std::string("decode");
-                     }
-                     return std::string("other");
-                   }()},
+          {umbra::ui::TextArg{.name = "category",
+                              .value = ErrorCategoryName(modes.error->code)},
            umbra::ui::TextArg{
                .name = "code",
                .value = static_cast<std::int64_t>(modes.error->code)}}),
-      style.font_body);
-  const float title_width = error.title.shaped.advance * style.font_title;
-  const float message_width = error.message.shaped.advance * style.font_body;
-  const float content_width = std::max(title_width, message_width);
+      style.font_body, max_content_width);
+  const float content_width =
+      std::max(WidestLine(error.title), WidestLine(error.message));
   const float panel_width =
       std::max(0.0F, std::min(content_width + (2 * style.large),
                               input.viewport.width - (2 * style.medium)));
   const float title_line = LineHeight(metrics, style.font_title);
   const float message_line = LineHeight(metrics, style.font_body);
+  const float title_height =
+      title_line * static_cast<float>(error.title.size());
+  const float message_height =
+      message_line * static_cast<float>(error.message.size());
   const float panel_height = style.large + style.target + style.medium +
-                             title_line + style.small + message_line +
+                             title_height + style.small + message_height +
                              style.large;
   const float free_height = input.viewport.height - layout_band_height;
   error.panel = Rect{(input.viewport.width - panel_width) / 2,
@@ -145,12 +168,18 @@ std::optional<ErrorLayout> PlaceError(const LayoutInput& input,
   };
   error.icon = Rect{start_x(style.target), error.panel.y + style.large,
                     style.target, style.target};
-  const float title_top = error.icon.Bottom() + style.medium;
-  error.title.origin = Point{start_x(title_width),
-                             title_top + (metrics.ascent * style.font_title)};
-  const float message_top = title_top + title_line + style.small;
-  error.message.origin = Point{
-      start_x(message_width), message_top + (metrics.ascent * style.font_body)};
+  float top = error.icon.Bottom() + style.medium;
+  for (TextBlock& line : error.title) {
+    line.origin = Point{start_x(line.shaped.advance * line.font_size),
+                        top + (metrics.ascent * style.font_title)};
+    top += title_line;
+  }
+  top += style.small;
+  for (TextBlock& line : error.message) {
+    line.origin = Point{start_x(line.shaped.advance * line.font_size),
+                        top + (metrics.ascent * style.font_body)};
+    top += message_line;
+  }
   return error;
 }
 

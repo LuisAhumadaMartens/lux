@@ -29,6 +29,7 @@
 #include "lux/desktop_ui/strings.h"
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
+#include "lux/desktop_ui/text_wrap.h"
 #include "penumbra/interface/port_types.h"
 #include "scenarios.h"
 #include "umbra/observability/log.h"
@@ -169,6 +170,29 @@ TEST(IconTest, SignedDistanceFieldsAreInsideAtTheirCentres) {
     EXPECT_GT(maximum, 128) << index;
     EXPECT_LT(minimum, 128) << index;
   }
+}
+
+TEST(StringsTest, SelectorsAcceptWhitespaceAfterTheLastBranch) {
+  const std::vector<umbra::ui::TextArg> args = {
+      umbra::ui::TextArg{.name = "seconds", .value = std::int64_t{2}}};
+  EXPECT_EQ(
+      FormatPattern("{seconds, plural, one {# second} other {# seconds} }",
+                    args, Locale::kEnglish),
+      "2 seconds");
+  EXPECT_EQ(
+      FormatPattern("{seconds, plural,\n one {# second}\n other {# seconds}\n}",
+                    args, Locale::kEnglish),
+      "2 seconds");
+  EXPECT_EQ(
+      FormatPattern(
+          "{seconds, plural, one {# second} other {# seconds} \t\n}",
+          {umbra::ui::TextArg{.name = "seconds", .value = std::int64_t{1}}},
+          Locale::kEnglish),
+      "1 second");
+  EXPECT_EQ(FormatPattern("{seconds, plural, one {# секунду} few {# секунды} "
+                          "many {# секунд} other {# секунды} }",
+                          args, Locale::kRussian),
+            "2 секунды");
 }
 
 TEST(StringsTest, FormatsClocksAndPlaceholders) {
@@ -591,11 +615,124 @@ TEST_F(LayoutTest, ErrorPanelIsCentredAndStartAligned) {
   EXPECT_NEAR(panel.Centre().x, 240.0F, 0.5F);
   EXPECT_NEAR(panel.Centre().y, layout.band.y / 2, 0.5F);
   EXPECT_LT(layout.error->icon.x, panel.Centre().x);
-  EXPECT_FALSE(layout.error->title.shaped.glyphs.empty());
+  ASSERT_FALSE(layout.error->title.empty());
+  EXPECT_FALSE(layout.error->title.front().shaped.glyphs.empty());
   const Layout mirrored =
       Compute(testing::Failed, Size{480, 270}, {}, Locale::kPseudoMirrored);
   ASSERT_TRUE(mirrored.error.has_value());
   EXPECT_GT(mirrored.error->icon.x, mirrored.error->panel.Centre().x);
+}
+
+TEST_F(LayoutTest, ErrorTextWrapsToStayInsideThePanelAtNarrowViewports) {
+  const std::vector<Locale> locales = {Locale::kEnglish, Locale::kRussian,
+                                       Locale::kPseudoAccented,
+                                       Locale::kPseudoMirrored};
+  for (const Locale locale : locales) {
+    for (const float width : {320.0F, 200.0F, 120.0F}) {
+      for (auto* scenario : {&testing::Failed, &testing::FailedOther}) {
+        SCOPED_TRACE(::testing::Message()
+                     << "locale " << static_cast<int>(locale) << " width "
+                     << width);
+        const Layout layout = Compute(scenario, Size{width, 270}, {}, locale);
+        ASSERT_TRUE(layout.error.has_value());
+        const ErrorLayout& error = *layout.error;
+        EXPECT_GE(error.panel.x, 0.0F);
+        EXPECT_LE(error.panel.Right(), width + 0.01F);
+        ASSERT_FALSE(error.title.empty());
+        ASSERT_FALSE(error.message.empty());
+        for (const std::vector<TextBlock>* group :
+             {&error.title, &error.message}) {
+          for (const TextBlock& line : *group) {
+            const float advance = line.shaped.advance * line.font_size;
+            EXPECT_GE(line.origin.x, error.panel.x) << line.text;
+            EXPECT_LE(line.origin.x + advance, error.panel.Right() + 0.01F)
+                << line.text;
+            EXPECT_LE(line.origin.y, error.panel.Bottom()) << line.text;
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_F(LayoutTest, WrappedErrorMessageKeepsTheTrailingErrorCode) {
+  const Layout layout =
+      Compute(testing::FailedOther, Size{320, 270}, {}, Locale::kRussian);
+  ASSERT_TRUE(layout.error.has_value());
+  EXPECT_GT(layout.error->message.size(), 1U);
+  std::string joined;
+  for (const TextBlock& line : layout.error->message) {
+    if (!joined.empty()) {
+      joined += ' ';
+    }
+    joined += line.text;
+  }
+  EXPECT_EQ(joined, "Воспроизведение остановлено. Ошибка 2001.");
+  const Layout wide =
+      Compute(testing::FailedOther, Size{1280, 270}, {}, Locale::kRussian);
+  ASSERT_TRUE(wide.error.has_value());
+  EXPECT_EQ(wide.error->message.size(), 1U);
+  EXPECT_GT(layout.error->panel.height, wide.error->panel.height);
+}
+
+TEST(TextWrapTest, KeepsShortTextOnOneLineAndWrapsAtSpaces) {
+  const TextShaper& shaper = Shaper();
+  const std::string text = "Playback stopped. Error 2001.";
+  const float full = shaper.Shape(text, TextDirection::kLeftToRight).advance;
+  EXPECT_EQ(WrapText(shaper, TextDirection::kLeftToRight, text, 1.0F, full + 1),
+            std::vector<std::string>{text});
+  EXPECT_EQ(WrapText(shaper, TextDirection::kLeftToRight, text, 1.0F, 0.0F),
+            std::vector<std::string>{text});
+  const std::vector<std::string> lines =
+      WrapText(shaper, TextDirection::kLeftToRight, text, 1.0F, full * 0.6F);
+  ASSERT_GT(lines.size(), 1U);
+  std::string joined;
+  for (const std::string& line : lines) {
+    EXPECT_LE(shaper.Shape(line, TextDirection::kLeftToRight).advance,
+              full * 0.6F);
+    joined += joined.empty() ? line : " " + line;
+  }
+  EXPECT_EQ(joined, text);
+}
+
+TEST(TextWrapTest, BreaksOverlongWordsOnCodePointBoundaries) {
+  const TextShaper& shaper = Shaper();
+  const std::string word = "Воспроизведение";
+  const float full = shaper.Shape(word, TextDirection::kLeftToRight).advance;
+  const std::vector<std::string> lines =
+      WrapText(shaper, TextDirection::kLeftToRight, word, 1.0F, full / 3);
+  ASSERT_GT(lines.size(), 1U);
+  std::string joined;
+  for (const std::string& line : lines) {
+    EXPECT_FALSE(line.empty());
+    EXPECT_NE(static_cast<unsigned char>(line.front()) & 0xC0, 0x80);
+    joined += line;
+  }
+  EXPECT_EQ(joined, word);
+}
+
+TEST(TextWrapTest, CollapsesRepeatedSpacesAndNeverReturnsNoLines) {
+  const TextShaper& shaper = Shaper();
+  EXPECT_EQ(
+      WrapText(shaper, TextDirection::kLeftToRight, "   ", 1.0F, 0.001F).size(),
+      1U);
+  const std::vector<std::string> lines =
+      WrapText(shaper, TextDirection::kLeftToRight, "aa    bb", 1.0F, 0.001F);
+  for (const std::string& line : lines) {
+    EXPECT_FALSE(line.empty());
+  }
+}
+
+TEST_F(LayoutTest, AnUnbreakableErrorWordIsBrokenAtCharacterBoundaries) {
+  const Layout layout =
+      Compute(testing::FailedOther, Size{60, 270}, {}, Locale::kRussian);
+  ASSERT_TRUE(layout.error.has_value());
+  std::string joined;
+  for (const TextBlock& line : layout.error->message) {
+    joined += line.text;
+    EXPECT_FALSE(line.text.empty());
+  }
+  EXPECT_NE(joined.find("Воспроизведение"), std::string::npos);
 }
 
 TEST_F(LayoutTest, SpinnerOnlyAppearsWhileBuffering) {

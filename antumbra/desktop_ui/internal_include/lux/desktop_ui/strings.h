@@ -32,6 +32,9 @@ class StringCatalogue {
 
 [[nodiscard]] std::string FormatClock(std::int64_t microseconds,
                                       bool with_hours);
+[[nodiscard]] std::string FormatPattern(
+    std::string_view pattern, const std::vector<umbra::ui::TextArg>& args,
+    Locale locale);
 [[nodiscard]] std::string PseudoAccent(std::string_view text);
 
 }

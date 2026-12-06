@@ -23,13 +23,20 @@ The platform outputs contain the same ICU pattern source:
 
 | Platform | Generated output |
 |----------|------------------|
-| C++ desktop | `antumbra/desktop_ui/internal_include/lux/desktop_ui/generated/strings.h` |
+| C++ desktop | `antumbra/desktop_ui/internal_include/lux/desktop_ui/ui_strings/generated/strings.h` |
 | TypeScript | `antumbra/generated/UiStringCatalogue.ts` |
 | Web resource | `antumbra/generated/ui-strings.json` |
 | Kotlin | `antumbra/generated/UiStringCatalogue.kt` |
-| Android resources | `antumbra/generated/android/res/values*/strings.xml` |
+| Android resources | `antumbra/generated/ui_strings/android/res/values*/strings.xml` |
 | Swift | `antumbra/generated/UiStringCatalogue.swift` |
 | Apple String Catalogue | `antumbra/generated/Localizable.xcstrings` |
+
+The catalogue owns the `ui_strings` output directories so that it does not collide with the icon generator, which
+rejects any file it does not own under its own directories. Android resource text is written with Android
+string-resource escaping on top of XML escaping: backslashes, double quotes and apostrophes are backslash-escaped, a
+leading `@` or `?` is escaped, newlines, tabs and carriage returns become `\n`, `\t` and `\u000d`, and a value with
+leading, trailing or repeated spaces is wrapped in double quotes so that resource compilation preserves the ICU
+pattern exactly. Apostrophe quoting is rejected in source patterns, so apostrophes never appear in shipped text.
 
 The C++ desktop resolver formats this subset. The Kotlin, Swift and TypeScript modules and Android and Apple resources
 currently expose pattern data only. Standard Android `getString`, Apple `String(localized:)`, and JavaScript string

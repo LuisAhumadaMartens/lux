@@ -5,6 +5,42 @@ import unittest
 import generate_catalogue
 
 
+def android_resource_value(text):
+    result = []
+    quoted = False
+    pending_space = False
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            if pending_space:
+                result.append(" ")
+                pending_space = False
+            index += 1
+            escape = text[index]
+            if escape == "u":
+                result.append(chr(int(text[index + 1:index + 5], 16)))
+                index += 4
+            else:
+                result.append({"n": "\n", "t": "\t"}.get(escape, escape))
+            pending_space = False
+        elif char == '"':
+            quoted = not quoted
+        elif char == "'" and not quoted:
+            raise ValueError("unescaped apostrophe")
+        elif char.isspace() and not quoted:
+            pending_space = bool(result)
+        else:
+            if pending_space:
+                result.append(" ")
+                pending_space = False
+            result.append(char)
+        index += 1
+    if quoted:
+        raise ValueError("unterminated quote")
+    return "".join(result)
+
+
 class CatalogueGeneratorTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -35,9 +71,9 @@ class CatalogueGeneratorTest(unittest.TestCase):
                 ("en", "values"), ("ru", "values-ru"),
                 ("en-XA", "values-en-rXA"), ("ar-XB", "values-ar-rXB")):
             root = ET.fromstring(self.outputs[
-                f"antumbra/generated/android/res/{directory}/strings.xml"])
+                f"antumbra/generated/ui_strings/android/res/{directory}/strings.xml"])
             android[locale] = {
-                item.attrib["name"]: item.text or ""
+                item.attrib["name"]: android_resource_value(item.text or "")
                 for item in root.findall("string")
             }
         for message in self.messages:
@@ -59,7 +95,7 @@ class CatalogueGeneratorTest(unittest.TestCase):
                         generate_catalogue.cpp_string(pattern),
                         self.outputs[
                             "antumbra/desktop_ui/internal_include/lux/"
-                            "desktop_ui/generated/strings.h"],
+                            "desktop_ui/ui_strings/generated/strings.h"],
                     )
                     self.assertIn(
                         json.dumps(pattern, ensure_ascii=False),
@@ -121,10 +157,42 @@ class CatalogueGeneratorTest(unittest.TestCase):
         self.assertIn(r"Pay \$price & <press>",
                       outputs["antumbra/generated/UiStringCatalogue.kt"])
         android = ET.fromstring(outputs[
-            "antumbra/generated/android/res/values/strings.xml"])
+            "antumbra/generated/ui_strings/android/res/values/strings.xml"])
         resource = android.find("string[@name='control_play']")
         self.assertIsNotNone(resource)
         self.assertEqual(resource.text, "Pay $price & <press>")
+
+    def test_android_resources_use_android_string_escaping(self):
+        cases = (
+            "Say \"hi\" it's",
+            "Back\\slash and \\n",
+            "@android:string/ok",
+            "?attr/colour",
+            "  padded  and  spaced  ",
+            "line\nbreak\ttab\rreturn",
+            "100% {count} \\u0041",
+        )
+        for text in cases:
+            with self.subTest(text=text):
+                escaped = generate_catalogue.android_escape(text)
+                self.assertEqual(android_resource_value(escaped), text)
+                root = ET.fromstring(
+                    f"<resources><string>{generate_catalogue.html.escape(escaped, quote=False)}"
+                    "</string></resources>")
+                self.assertEqual(android_resource_value(root[0].text), text)
+        self.assertNotIn("'", generate_catalogue.android_escape("it's").replace("\\'", ""))
+
+    def test_android_resources_carry_escaped_patterns(self):
+        source = json.loads(generate_catalogue.CATALOGUE.read_text(encoding="utf-8"))
+        message = next(item for item in source["messages"]
+                       if item["key"] == "control.play")
+        message["locales"]["en"] = "Do \"play\" \\ @now"
+        message["locales"]["ru"] = "Do \"play\" \\ @now"
+        outputs = generate_catalogue.render(generate_catalogue.validate(source))
+        android = ET.fromstring(outputs[
+            "antumbra/generated/ui_strings/android/res/values/strings.xml"])
+        resource = android.find("string[@name='control_play']")
+        self.assertEqual(android_resource_value(resource.text), "Do \"play\" \\ @now")
 
     def test_cpp_non_bmp_characters_use_valid_universal_escapes(self):
         self.assertEqual(generate_catalogue.cpp_string("Play \U0001f600"),

@@ -87,7 +87,9 @@ list is split into one draw call per clip change.
 - The volume slider is three targets wide. The clock reserves the width of its widest text. When the leading controls
   do not fit, the layout drops the volume slider first, then the clock.
 - The error panel is centred in the area above the band. Its icon and text are aligned to the start edge, which is the
-  right edge in the mirrored pseudo-locale.
+  right edge in the mirrored pseudo-locale. The title and message wrap at spaces so that every line, and therefore
+  the trailing error code, stays inside the panel at narrow viewports. A single word wider than the panel breaks at a
+  character boundary, and the panel grows taller to hold the wrapped lines.
 - The spinner is eight dots on a circle at the centre of the window.
 
 ## States

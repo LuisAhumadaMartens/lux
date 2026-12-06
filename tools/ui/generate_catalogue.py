@@ -366,7 +366,7 @@ def render(messages):
     swift.extend(["  ]", "}", ""])
 
     outputs = {
-        "antumbra/desktop_ui/internal_include/lux/desktop_ui/generated/strings.h":
+        "antumbra/desktop_ui/internal_include/lux/desktop_ui/ui_strings/generated/strings.h":
             "\n".join(header),
         "antumbra/generated/UiStringCatalogue.kt": "\n".join(kotlin),
         "antumbra/generated/UiStringCatalogue.swift": "\n".join(swift),
@@ -378,7 +378,7 @@ def render(messages):
     for locale, directory in (
             ("en", "values"), ("ru", "values-ru"),
             ("en-XA", "values-en-rXA"), ("ar-XB", "values-ar-rXB")):
-        outputs[f"antumbra/generated/android/res/{directory}/strings.xml"] = render_android(
+        outputs[f"antumbra/generated/ui_strings/android/res/{directory}/strings.xml"] = render_android(
             platform_data, locale)
     return outputs
 
@@ -402,11 +402,21 @@ def render_xcstrings(platform_data, locales):
     return {"sourceLanguage": "en", "strings": entries, "version": "1.0"}
 
 
+def android_escape(text):
+    escaped = (text.replace("\\", "\\\\").replace('"', '\\"').replace("'", "\\'")
+               .replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\u000d"))
+    if escaped[:1] in ("@", "?"):
+        escaped = "\\" + escaped
+    if re.search(r"^ | $|  ", escaped):
+        escaped = f'"{escaped}"'
+    return escaped
+
+
 def render_android(platform_data, locale):
     output = ['<?xml version="1.0" encoding="utf-8"?>', "<resources>"]
     for key, message in platform_data.items():
         name = key.replace(".", "_")
-        text = html.escape(message["locales"][locale], quote=False)
+        text = html.escape(android_escape(message["locales"][locale]), quote=False)
         output.append(f'  <string name="{name}" formatted="false">{text}</string>')
     output.extend(["</resources>", ""])
     return "\n".join(output)

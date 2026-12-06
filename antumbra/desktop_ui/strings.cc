@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
-#include "lux/desktop_ui/generated/strings.h"
+#include "lux/desktop_ui/ui_strings/generated/strings.h"
 #include "umbra/ui/types.h"
 
 namespace lux::desktop_ui {
@@ -148,6 +148,9 @@ std::vector<Branch> ParseBranches(std::string_view text) {
   while (index < text.size()) {
     while (index < text.size() && is_space(text[index])) {
       ++index;
+    }
+    if (index == text.size()) {
+      break;
     }
     const std::size_t selector_start = index;
     while (index < text.size() && !is_space(text[index]) &&
@@ -288,6 +291,12 @@ std::string_view Template(std::string_view key, Locale locale) {
   return key;
 }
 
+}
+
+std::string FormatPattern(std::string_view pattern,
+                          const std::vector<umbra::ui::TextArg>& args,
+                          Locale locale) {
+  return FormatMessage(pattern, args, locale);
 }
 
 std::string PseudoAccent(std::string_view text) {
