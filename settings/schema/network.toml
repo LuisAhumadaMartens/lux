@@ -92,6 +92,19 @@ since = "0.1.0"
 description = "Time the transport waits for a connection, including the TLS handshake, before it fails the request with a timeout. The transport enforces it because only the stack observes connection setup. Default 10 s follows ADR-0026 and #75."
 
 [[settings]]
+key = "network.tls.post_quantum"
+type = "enum"
+default = "prefer"
+values = [{ value = "prefer", description = "Offer X25519MLKEM768 before classical fallback groups when the TLS backend supports it." }, { value = "off", description = "Offer only classical key-exchange groups." }, { value = "require", description = "Require X25519MLKEM768 and fail if it cannot be negotiated." }]
+unit = ""
+platforms = ["linux", "macos"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Desktop TLS key-exchange policy. Apple URLSession and web fetch ignore this setting and use their platform TLS policy."
+
+[[settings]]
 key = "network.http.read_timeout_ms"
 type = "duration"
 default = 20000

@@ -80,9 +80,11 @@ registers an event watch that only sets an atomic flag, so it never consumes eve
   reports `kDeviceChanged` with the new route and logs a warning. On failure it returns
   `kUnavailable` with a message starting `capability changed`, calls `OnAudioError` with a `PortError` of category
   `kCapability` and recovery hint `kRecreate`, and logs an error. The sink then has no device: latency is unknown,
-  `GetPosition` keeps working on the frames already delivered, and the embedder recreates the sink. The current
-  catalogue has no dedicated capability-changed code ([port contract](port-contract.md#starboard-lesson-coverage-and-reserved-slots)); #332
-  assigns it, and this error moves to it then.
+  `GetPosition` keeps working on the frames already delivered, and the embedder recreates the sink. For a player
+  port forwarding this error, Umbra's playback state machine attempts recreation and maps an untagged error to
+  `CapabilityChanged` (4004) if the recreation budget is exhausted; an attached authenticated detail takes
+  precedence ([port contract](port-contract.md#starboard-lesson-coverage-and-reserved-slots)). The #69 sink
+  reports the port error without depending on Umbra's catalogue.
 
 With the system default device (`audio.output.device` empty), SDL migrates the stream itself when the default device
 changes or disappears, and the sink only sees the format event.

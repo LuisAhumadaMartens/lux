@@ -47,6 +47,7 @@ struct PlayerOptions {
   int text_cue_memory_budget_kb = 1024;
   double minimum_audible_rate = 0.25;
   double maximum_audible_rate = 4.0;
+  std::optional<std::string> ca_bundle_path;
 };
 
 class Player {

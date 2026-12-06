@@ -1,5 +1,6 @@
 add_library(umbra_pipeline STATIC
   buffer_manager.cc
+  dash_index_resolver.cc
   event_queue.cc
   memory_profile.cc
   media_events.cc
@@ -23,7 +24,9 @@ target_link_libraries(umbra_pipeline
     umbra::settings
     umbra::abr
     absl::status
-    absl::statusor)
+    absl::statusor
+  PRIVATE
+    absl::strings)
 lux_target_options(umbra_pipeline)
 lux_disable_exceptions(umbra_pipeline)
 install(TARGETS umbra_pipeline EXPORT LuxTargets

@@ -108,6 +108,7 @@ struct SettingInfo {
   double min_double;
   double max_double;
   std::string_view allowed;
+  std::string_view string_format;
   bool default_boolean;
   std::int64_t default_integer;
   double default_double;

@@ -152,13 +152,17 @@ TEST(VmapParserTest, ParsesInlineVastAndUsesSingleVastAsPreroll) {
   constexpr std::string_view inline_vmap = R"xml(
 <VMAP version="1.0"><AdBreak timeOffset="start" breakType="linear" breakId="inline">
 <AdSource><VASTAdData><VAST version="4.2"><Ad id="ad-one"><InLine>
-<Creatives><Creative><Linear><MediaFiles/></Linear></Creative></Creatives>
+<Creatives><Creative><Linear skipoffset="50%"><Duration>00:00:08</Duration><MediaFiles/></Linear></Creative></Creatives>
 </InLine></Ad></VAST></VASTAdData></AdSource></AdBreak></VMAP>)xml";
   auto embedded = ParseVmap(inline_vmap, penumbra::TimeDelta::FromSeconds(10));
   ASSERT_TRUE(embedded.ok()) << embedded.status();
   ASSERT_EQ(embedded->breaks.size(), 1U);
   ASSERT_EQ(embedded->breaks[0].pod.ads.size(), 1U);
   EXPECT_EQ(embedded->breaks[0].pod.ads[0].id, "ad-one");
+  EXPECT_EQ(embedded->breaks[0].pod.ads[0].duration,
+            penumbra::TimeDelta::FromSeconds(8));
+  EXPECT_EQ(embedded->breaks[0].pod.ads[0].skip_offset,
+            penumbra::TimeDelta::FromSeconds(4));
 
   constexpr std::string_view vast = R"xml(
 <VAST version="4.2"><Ad id="single"><InLine><Creatives>
@@ -168,6 +172,37 @@ TEST(VmapParserTest, ParsesInlineVastAndUsesSingleVastAsPreroll) {
   ASSERT_EQ(fallback->breaks.size(), 1U);
   EXPECT_EQ(fallback->breaks[0].offset.kind, OffsetKind::kStart);
   ASSERT_EQ(fallback->breaks[0].pod.ads.size(), 1U);
+}
+
+TEST(VmapParserTest, ResolvesLinearDurationAndSkipOffsets) {
+  constexpr std::string_view vast = R"xml(
+<VAST version="4.2"><Ad id="ad"><InLine><Creatives>
+<Creative><Linear skipoffset="25%"><Duration>00:00:20.000</Duration><MediaFiles/></Linear></Creative>
+<Creative><Linear skipoffset="00:00:03.500"><Duration>00:00:10</Duration><MediaFiles/></Linear></Creative>
+<Creative><Linear skipoffset="25%"><MediaFiles/></Linear></Creative>
+<Creative><Linear skipoffset="101%"><Duration>00:00:10</Duration><MediaFiles/></Linear></Creative>
+<Creative><Linear skipoffset="00:00:nan"><Duration>9999999999999999:00:00</Duration><MediaFiles/></Linear></Creative>
+<Creative><Linear skipoffset="00:00:00.290"><Duration>00:00:01</Duration><MediaFiles/></Linear></Creative>
+<Creative><Linear skipoffset="50%"><Duration>00:00:00.000003</Duration><MediaFiles/></Linear></Creative>
+<Creative><Linear skipoffset="25%"><Duration>00:00:00.000005</Duration><MediaFiles/></Linear></Creative>
+</Creatives></InLine></Ad></VAST>)xml";
+  auto result = ParseAdSchedule(vast, penumbra::TimeDelta::FromSeconds(60));
+  ASSERT_TRUE(result.ok()) << result.status();
+  const auto& ads = result->breaks.at(0).pod.ads;
+  ASSERT_EQ(ads.size(), 8U);
+  EXPECT_EQ(ads[0].duration, penumbra::TimeDelta::FromSeconds(20));
+  EXPECT_TRUE(ads[0].skippable);
+  EXPECT_EQ(ads[0].skip_offset, penumbra::TimeDelta::FromSeconds(5));
+  EXPECT_EQ(ads[1].duration, penumbra::TimeDelta::FromSeconds(10));
+  EXPECT_EQ(ads[1].skip_offset,
+            penumbra::TimeDelta::FromMicroseconds(3'500'000));
+  EXPECT_FALSE(ads[2].skippable);
+  EXPECT_FALSE(ads[3].skippable);
+  EXPECT_FALSE(ads[4].skippable);
+  EXPECT_TRUE(ads[4].duration.is_unknown());
+  EXPECT_EQ(ads[5].skip_offset, penumbra::TimeDelta::FromMicroseconds(290'000));
+  EXPECT_EQ(ads[6].skip_offset, penumbra::TimeDelta::FromMicroseconds(2));
+  EXPECT_EQ(ads[7].skip_offset, penumbra::TimeDelta::FromMicroseconds(1));
 }
 
 }

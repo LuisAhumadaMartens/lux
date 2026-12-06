@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,14 @@ enum class LoaderState : uint8_t {
 
 enum class SwitchMode : uint8_t { kAfterInFlight, kCancelInFlight };
 
+enum class CmcdFormat : uint8_t { kDash, kHls };
+
+struct CmcdConfig {
+  bool query = false;
+  std::string session_id;
+  CmcdFormat format = CmcdFormat::kDash;
+};
+
 struct FetchConfig {
   int max_concurrent_requests = 6;
   int max_concurrent_requests_per_host = 6;
@@ -48,6 +57,7 @@ struct FetchConfig {
   bool include_credentials = false;
   bool allow_insecure_key_uri = false;
   absl::Duration connect_timeout = absl::Seconds(10);
+  std::optional<CmcdConfig> cmcd;
 };
 
 [[nodiscard]] absl::Status ValidateFetchConfig(const FetchConfig& config);

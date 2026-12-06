@@ -52,6 +52,7 @@ struct GpuContext {
 
   SDL_GPUDevice* device = nullptr;
   SDL_Window* claimed_window = nullptr;
+  std::shared_ptr<void> window_lifetime;
   GpuResourceCounters counters;
 };
 
@@ -110,6 +111,7 @@ class GpuPresenter final : public Presenter {
   void SetObserver(std::shared_ptr<PresenterObserver> observer) override;
   void SetContentFrameRate(Rational frame_rate) override;
   void SetOverlay(std::shared_ptr<GpuOverlay> overlay);
+  void SetWindowLifetime(std::shared_ptr<void> lifetime);
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override;
   [[nodiscard]] PresenterStats Stats() const override;
   [[nodiscard]] PresenterCapabilities Capabilities() const override;

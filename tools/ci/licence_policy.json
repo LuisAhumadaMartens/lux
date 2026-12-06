@@ -352,10 +352,10 @@
         "x64-linux"
       ],
       "upstream": "https://github.com/harfbuzz/harfbuzz",
-      "version": "14.6.0",
+      "version": "15.2.0",
       "evidence": [
-        "Pinned vcpkg port manifest ports/harfbuzz/vcpkg.json (SHA-256 16fb8f54190f76dd94e853c661f2478e14befadbf06c2e37d6e5dd448ad16421) declares \"license\": \"MIT-Modern-Variant AND MIT\"; installed SPDX 2.3 licenseConcluded is MIT AND MIT-Modern-Variant.",
-        "The installed share/harfbuzz/copyright starts with HarfBuzz's COPYING, the 'Old MIT' licence: permission to use, copy, modify and distribute for any purpose without fee or written agreement, provided that the copyright notice and the two paragraphs (damages disclaimer and warranty disclaimer) appear in all copies. The second block is the MIT licence of the vcpkg port recipe.",
+        "Overlay port manifest cmake/ports/harfbuzz/vcpkg.json (SHA-256 ab5977025e0b2e4db73d19f33a6eeede4b9ceee0176490e60bd877775fd5d1f9) declares \"license\": \"MIT-Modern-Variant AND MIT\"; the arm64-osx and CI x64-linux installed SPDX inventories report MIT AND MIT-Modern-Variant with static linkage.",
+        "The installed arm64-osx share/harfbuzz/copyright contains HarfBuzz's COPYING, the 'Old MIT' licence, and src/ms-use/COPYING, the MIT licence. Both source files have identical SHA-256 hashes in releases 14.6.0 and 15.2.0. The Old MIT grant requires the copyright notice and two disclaimer paragraphs in all copies.",
         "The port is installed with default-features false, so the freetype, glib, icu, graphite2, cairo, png and zlib features are off; harfbuzz then has no dependency but the host-only vcpkg-tool-meson, and Lux reads fonts through HarfBuzz's own OpenType functions, so no GPL or LGPL component is pulled in (#329).",
         "Obligation: the notice and both paragraphs must accompany every distributed binary. THIRD_PARTY.md carries the text for source distributions; release packaging (D-34) must add it to binary notices.",
         "Evidence record: https://github.com/LuisAhumadaMartens/lux/issues/329."

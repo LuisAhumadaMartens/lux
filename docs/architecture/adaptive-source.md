@@ -7,14 +7,24 @@ manifest URL, the port's HTTP transport and the task runner.
 
 The source selects the first video switching set in the first available
 period. For audio it applies the player's configured preferred-language list
-using RFC 4647 basic filtering and truncation, then prefers the manifest's
-default, autoselect or main role, and otherwise takes the first playable set.
-An enabled audio-description preference selects a description role before
-language matching. It passes the selected tracks to `SegmentFetcher`, which resolves
+using RFC 4647 basic filtering and truncation. When the initial HLS video
+specifies an audio group, only renditions in that group are candidates. For
+that group, or a single HLS audio group, it then prefers the default over an
+autoselect rendition. Otherwise it takes the first default, autoselect or main
+role, or the first playable set.
+An enabled audio-description preference selects a description role in the
+selected language, including when the manifest default is used. It passes the
+selected tracks to `SegmentFetcher`, which resolves
 relative segment URLs, fetches initialisation and media segments, observes byte
 budgets and keeps delivery ordered. Its default load policy uses the supplied
 buffer forward goal and audio/video byte limits; an embedder may supply a
 `LoadPolicy` that also accounts for current port budgets and buffered samples.
+When a DASH manifest declares no base URL, relative segment references use the
+manifest URL, including when recovery is enabled. Static DASH manifests resolve
+relative base URLs against the manifest URL before constructing segment indexes.
+Dynamic manifests retain their existing relative URL identities across refreshes
+and redirects. Resolving their base URLs and alternative-base recovery remain
+follow-up work.
 Static presentations report their declared duration. Dynamic presentations
 report an infinite duration.
 
@@ -22,6 +32,35 @@ The source can select another track from the active switching set. The fetcher
 finishes requests already in flight, then fetches the new initialisation
 segment before its media segment. Decoder configuration changes are carried on
 the first affected sample.
+
+HLS audio recovery retains the selected track identity, including for
+content-steering clones when a pathway ID and resolved index are available.
+Manual audio selection rejects switching sets outside the selected HLS video
+track's nonempty allowed-audio list. Manual video selection likewise rejects
+tracks whose nonempty allowed-audio list excludes the current audio switching
+set. Automatic video selection filters candidates by the same compatibility
+check when audio is selected, preserving the selected audio. These checks do
+not distinguish renditions from different groups within the same switching
+set, nor reconcile audio across groups. Empty lists are not restricted by
+these checks. If the current video is incompatible, automatic selection can
+switch to an eligible compatible candidate; if none is eligible, it retains
+the current video and audio.
+For a muxed-only HLS audio group, the source does not select an unrelated
+audio rendition; playback of the muxed audio remains unsupported. Changing
+video between muxed-only and external-audio groups does not reconcile audio.
+Audio recovery uses the first track with the selected ID and does not add other
+same-ID period tracks as alternatives; lookup itself is not period-scoped. It
+does not switch to a corresponding rendition in another audio group because
+compatibility with the selected video is not yet established. HLS video
+recovery still searches across periods. Parsed audio renditions do not carry
+pathway IDs, so network failover between alternatives with empty pathway IDs is
+unavailable. Deferred HLS media-playlist indexes also have no default resolver.
+
+When a presentation refresh replaces the automatic video rendition while a
+manual quality is selected, the source retains the refreshed rendition for
+returning to automatic selection. If that rendition disappears or leaves the
+selected switching set, it resumes automatic selection from the still-selected
+manual rendition instead.
 
 For a dynamic DASH presentation, the source resolves UTC timing before it
 starts the segment fetcher. It then refreshes the MPD at its minimum update
@@ -40,6 +79,34 @@ Seeking uses each selected track's segment index. Accurate mode keeps the
 requested decode position so the playback state machine can discard frames
 until the target. Fast mode starts decoding at the preceding segment boundary,
 or at the nearest boundary when requested.
+For DASH, a seek selects tracks from the destination period, preferring the
+selected audio language and role where they are available, and retaining that
+preference across periods without audio. Language alone is preferred if the
+role is unavailable, with the previous adaptation set ID breaking ties among
+same-language sets. Language tags are compared case-insensitively in both
+cases. An exact role match is preferred; if none exists, a set containing all
+selected roles is preferred over a language-only match. Otherwise the first
+available set is used. Track lookup
+and refresh remain scoped to the owning period even when representation
+identifiers are reused. Seeking to a gap fails; a missing previously published
+stream ends for that seek. An initial position at the presentation end may
+fetch a segment to discover stream information.
+Seeks requested from demux callbacks are deferred until the current callback
+unwinds; a newer seek supersedes a pending one, and sample requests for the
+pending ticket are retained.
+Presentation updates superseded by a synchronous seek are retried against the
+selected tracks after that seek. Pending updates are coalesced to the newest
+snapshot rather than being treated as fatal refresh failures. Each queued
+snapshot retains its final manifest URL. Pending seeks use the committed URL;
+refresh fetches use the update's URL, and the snapshot and recovery URL are
+committed together after the selected streams have been updated.
+
+Automatic period-boundary transitions, decoder reconfiguration across
+periods, and updating the player's published track list after a seek are not
+yet implemented. Streams absent when the source first opens cannot be added
+to the existing player merely by seeking to a later period.
+Untimed early-available DASH periods at the end of a dynamic MPD are omitted
+until their timing becomes known; their initialisation data is not prefetched.
 When adjacent segments overlap in presentation time, video samples before the
 previous segment end are discarded and audio samples are trimmed at that
 boundary. A discontinuity starts a new overlap range.

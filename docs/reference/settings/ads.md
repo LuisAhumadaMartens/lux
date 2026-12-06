@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-21 settings in the `ads` namespace. See the [settings reference index](README.md).
+24 settings in the `ads` namespace. See the [settings reference index](README.md).
 
 <a id="ads.beacon.timeout_ms"></a>
 
@@ -113,6 +113,54 @@ Enables client-side ad requests and playback. The default is `true`; disabled ad
 | Type | `boolean` |
 | Default | `true` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="ads.ima.debug.enabled"></a>
+
+## `ads.ima.debug.enabled`
+
+Enables IMA SDK debug mode. The default is `false`; on the next load, apply it before creating the provider.
+
+| Field | Value |
+|-------|-------|
+| Type | `boolean` |
+| Default | `false` |
+| Platforms | Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="ads.ima.locale"></a>
+
+## `ads.ima.locale`
+
+IMA UI language. An empty value uses the browser or app language. On the next load, apply it before creating the provider.
+
+| Field | Value |
+|-------|-------|
+| Type | `string` |
+| Default | `""` |
+| Platforms | Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="ads.ima.ppid"></a>
+
+## `ads.ima.ppid`
+
+Publisher-provided identifier passed to IMA where the SDK does not read it itself. An empty value leaves the identifier unset. Changes apply on the next load.
+
+| Field | Value |
+|-------|-------|
+| Type | `string` |
+| Default | `""` |
+| Platforms | Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Next load |
 | Audience | Integrator |
 | Stability | Experimental |

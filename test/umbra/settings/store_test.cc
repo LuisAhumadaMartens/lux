@@ -67,6 +67,26 @@ TEST_F(StoreTest, ExplicitStyleValuesOverrideAuthorValuesFieldByField) {
   EXPECT_TRUE(opacity.default_is_unset);
 }
 
+TEST_F(StoreTest, CaptionColoursRequireSixHexDigits) {
+  for (const auto key :
+       {kTextTextColour, kTextBackgroundColour, kTextWindowColour}) {
+    ASSERT_TRUE(store_.Set(Layer::kUser, key, std::string("#aB12ef")).ok());
+    for (const char* invalid :
+         {"", "#123", "#12345678", "123456", "#12345g", "#12345\n"}) {
+      EXPECT_TRUE(absl::IsInvalidArgument(
+          store_.Set(Layer::kUser, key, std::string(invalid))))
+          << invalid;
+      EXPECT_EQ(store_.Get(key), "#aB12ef");
+    }
+  }
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.SetFromString(Layer::kUser, "text.text_colour", "#xyzxyz")));
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.SetTyped(
+      Layer::kUser, "text.background_colour", std::string("#1122"))));
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.SetFromAssignment(Layer::kUser, "text.window_colour=#11223344")));
+}
+
 TEST_F(StoreTest, EachLayerOverridesLowerOnesAndResetRestoresTheLowerValue) {
   const Key<std::int64_t> key = kNetworkRetryMaxAttempts;
   ASSERT_TRUE(store_.Set(Layer::kPortDefault, key, 5).ok());
@@ -106,6 +126,22 @@ TEST_F(StoreTest, ResetLayerClearsEveryKeyInThatLayerOnly) {
   store_.Reset(Layer::kUser);
   EXPECT_EQ(store_.Get(kNetworkRetryMaxAttempts), 4);
   EXPECT_EQ(store_.Get(kObservabilityLogLevel), ObservabilityLogLevel::kInfo);
+}
+
+TEST_F(StoreTest, ResetByNameClearsOnlyTheNamedLayerAndRejectsUnknownKeys) {
+  ASSERT_TRUE(store_.Set(Layer::kIntegrator, kTextFontSizePercent, 150).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 100).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextTextColour, "#112233").ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kTextFontSizePercent, 200).ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Reset(Layer::kUser, "missing")));
+  EXPECT_TRUE(store_.IsExplicitlySet(kTextFontSizePercent));
+  ASSERT_TRUE(store_.Reset(Layer::kUser, "text.font_size_percent").ok());
+  EXPECT_FALSE(store_.IsExplicitlySet(kTextFontSizePercent));
+  EXPECT_TRUE(store_.IsExplicitlySet(kTextTextColour));
+  EXPECT_EQ(store_.Get(kTextFontSizePercent), 200);
+  store_.Reset(Layer::kSource, kTextFontSizePercent);
+  EXPECT_EQ(store_.Get(kTextFontSizePercent), 150);
+  EXPECT_TRUE(store_.Reset(Layer::kUser, "text.font_size_percent").ok());
 }
 
 TEST_F(StoreTest, InvalidSetReturnsInvalidArgumentAndLeavesTheStoreUnchanged) {
@@ -420,6 +456,55 @@ TEST_F(ObserverTest, LockChangesNotifyWhenTheEffectiveValueChanges) {
             (std::vector<ObservabilityLogLevel>{
                 ObservabilityLogLevel::kDebug, ObservabilityLogLevel::kInfo,
                 ObservabilityLogLevel::kDebug}));
+}
+
+TEST_F(ObserverTest, ExplicitObserversReceiveSameValueSetResetAndLockChanges) {
+  std::vector<std::pair<std::int64_t, bool>> seen;
+  std::vector<std::int64_t> ordinary;
+  auto explicit_subscription = store_.ObserveWithExplicit<std::int64_t>(
+      kTextFontSizePercent, runner_,
+      [&](const std::int64_t& value, bool explicit_set) {
+        EXPECT_TRUE(runner_->RunsTasksInCurrentSequence());
+        seen.emplace_back(value, explicit_set);
+      });
+  auto ordinary_subscription = store_.Observe<std::int64_t>(
+      kTextFontSizePercent, runner_,
+      [&](const std::int64_t& value) { ordinary.push_back(value); });
+  ASSERT_TRUE(explicit_subscription.ok());
+  ASSERT_TRUE(ordinary_subscription.ok());
+
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 100).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 100).ok());
+  store_.SetUserLocked(kTextFontSizePercent, true);
+  store_.SetUserLocked(kTextFontSizePercent, true);
+  store_.SetUserLocked(kTextFontSizePercent, false);
+  ASSERT_TRUE(store_.Reset(Layer::kUser, "text.font_size_percent").ok());
+  EXPECT_TRUE(seen.empty());
+  environment_.RunUntilIdle();
+  EXPECT_EQ(seen, (std::vector<std::pair<std::int64_t, bool>>{
+                      {100, true}, {100, false}, {100, true}, {100, false}}));
+  EXPECT_TRUE(ordinary.empty());
+}
+
+TEST_F(ObserverTest, ExplicitObserversCaptureValueAndStateOncePerChange) {
+  std::vector<std::pair<std::int64_t, bool>> seen;
+  auto subscription = store_.ObserveWithExplicit<std::int64_t>(
+      kTextFontSizePercent, runner_,
+      [&](const std::int64_t& value, bool explicit_set) {
+        seen.emplace_back(value, explicit_set);
+      });
+  ASSERT_TRUE(subscription.ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kTextFontSizePercent, 150).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 120).ok());
+  store_.Reset(Layer::kUser);
+  store_.Reset(Layer::kSource);
+  environment_.RunUntilIdle();
+  EXPECT_EQ(seen, (std::vector<std::pair<std::int64_t, bool>>{
+                      {150, false}, {150, true}, {150, false}, {100, false}}));
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 120).ok());
+  subscription->Cancel();
+  environment_.RunUntilIdle();
+  EXPECT_EQ(seen.size(), 4);
 }
 
 TEST_F(ObserverTest, EachSubscriberIsDeliveredOnItsOwnRunnerAndCanCancel) {

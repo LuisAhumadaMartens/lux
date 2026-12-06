@@ -460,10 +460,12 @@ absl::Status FakePlayer::EmitState(PlayerState state,
 }
 
 FakeDecoder::FakeDecoder(StreamConfig config, SeekTicket ticket,
-                         std::shared_ptr<DecoderCallbacks> callbacks)
+                         std::shared_ptr<DecoderCallbacks> callbacks,
+                         FakeFaults faults)
     : config_(std::move(config)),
       ticket_(ticket),
-      callbacks_(std::move(callbacks)) {}
+      callbacks_(std::move(callbacks)),
+      faults_(faults) {}
 
 absl::Status FakeDecoder::CheckRunning() const {
   PortCallScope const scope;
@@ -525,7 +527,10 @@ absl::Status FakeDecoder::WriteSamples(SeekTicket ticket,
       DecodedAudioBuffer buffer;
       auto storage = std::make_shared<std::array<uint8_t, 8>>();
       buffer.storage = storage;
-      buffer.presentation_time = *presentation_time;
+      buffer.presentation_time =
+          faults_.shift_decoder_audio_timestamps
+              ? *presentation_time + TimeDelta::FromMicroseconds(1)
+              : *presentation_time;
       const auto& audio = std::get<AudioInfo>(config_.info.format);
       buffer.sample_rate = audio.sample_rate;
       buffer.channel_count = audio.channel_count;
@@ -574,7 +579,9 @@ absl::Status FakeDecoder::Flush(SeekTicket ticket) {
     return absl::InvalidArgumentError("decoder ticket must increase");
   }
   ticket_ = ticket;
-  grant_ = 0;
+  if (!faults_.retain_decoder_grant_on_flush) {
+    grant_ = 0;
+  }
   ended_ = false;
   return absl::OkStatus();
 }
@@ -747,7 +754,11 @@ size_t FakeAudioSink::Render(std::span<uint8_t> destination) {
 }
 
 FakePort::FakePort(std::shared_ptr<ControlTaskRunner> runner, FakeFaults faults)
-    : runner_(std::move(runner)), faults_(faults) {}
+    : runner_(std::move(runner)), faults_(faults) {
+  http_->SetFaults(
+      {.deliver_after_stop = faults.transport_callback_after_stop,
+       .regress_arrival_times = faults.transport_arrival_regresses});
+}
 
 absl::StatusOr<PortLimits> FakePort::GetLimits() const {
   PortCallScope const scope;
@@ -851,7 +862,7 @@ absl::StatusOr<std::unique_ptr<Decoder>> FakePort::CreateDecoder(
     return status;
   }
   return std::make_unique<FakeDecoder>(std::move(config), ticket,
-                                       std::move(callbacks));
+                                       std::move(callbacks), faults_);
 }
 
 absl::StatusOr<std::unique_ptr<VideoSink>> FakePort::CreateVideoSink(
@@ -911,8 +922,10 @@ absl::StatusOr<std::unique_ptr<FallbackDemuxer>> FakePort::OpenFallbackDemuxer(
     std::shared_ptr<FallbackDemuxerCallbacks> callbacks) {
   PortCallScope const scope;
   static_cast<void>(request);
-  static_cast<void>(source);
-  static_cast<void>(callbacks);
+  if (faults_.fallback_retains_recipients) {
+    retained_fallback_source_ = std::move(source);
+    retained_fallback_callbacks_ = std::move(callbacks);
+  }
   return absl::UnimplementedError("the port has no fallback demuxer");
 }
 

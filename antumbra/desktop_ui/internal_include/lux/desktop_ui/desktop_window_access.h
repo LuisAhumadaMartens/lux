@@ -1,0 +1,20 @@
+#ifndef LUX_DESKTOP_UI_DESKTOP_WINDOW_ACCESS_H_
+#define LUX_DESKTOP_UI_DESKTOP_WINDOW_ACCESS_H_
+
+namespace lux::desktop_ui {
+
+class DesktopWindow;
+class DrawList;
+
+namespace internal {
+
+class DesktopWindowAccess {
+ public:
+  [[nodiscard]] static const DrawList* DrawCommands(
+      const DesktopWindow& window);
+};
+
+}
+}
+
+#endif

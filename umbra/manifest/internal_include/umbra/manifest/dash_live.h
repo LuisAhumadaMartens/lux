@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -50,12 +51,20 @@ struct DashMpdRefreshUpdate {
   bool ended = false;
 };
 
+struct DashRefreshCmcd {
+  bool query = false;
+  std::string session_id;
+};
+
+[[nodiscard]] bool IsDashRefreshCmcdError(const absl::Status& status);
+
 struct DashMpdRefresherConfig {
   std::shared_ptr<const Presentation> presentation;
   std::string manifest_url;
   std::shared_ptr<penumbra::HttpTransport> transport;
   std::shared_ptr<base::SequencedTaskRunner> runner;
   std::size_t max_mpd_bytes = kDefaultDashMpdMaxBytes;
+  std::optional<DashRefreshCmcd> cmcd;
   std::function<void(absl::StatusOr<DashMpdRefreshUpdate>)> on_update;
 };
 

@@ -299,3 +299,13 @@ retryable = false
 media_error = 2
 canonical = "OutOfRange"
 description = "Server cannot satisfy the requested byte range"
+
+[[error]]
+code = 1014
+name = "NetworkTlsPostQuantumRequired"
+category = "network"
+severity = "fatal"
+retryable = false
+media_error = 2
+canonical = "FailedPrecondition"
+description = "TLS peer cannot negotiate the required post-quantum key exchange"

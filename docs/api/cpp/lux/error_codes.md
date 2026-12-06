@@ -1,0 +1,98 @@
+\file umbra/c_api/error_codes.h
+
+# C ABI error catalogue
+
+Catalogue codes for detailed errors, distinct from the HTML MediaError codes in `lux_event`.
+
+\def LUX_ERROR_NETWORK_TIMEOUT
+Catalogue code `LUX-1001`.
+
+\def LUX_ERROR_NETWORK_ACCESS_DENIED
+Catalogue code `LUX-1002`.
+
+\def LUX_ERROR_NETWORK_REQUEST_FAILED
+Catalogue code `LUX-1003`.
+
+\def LUX_ERROR_NETWORK_SCHEME_UNSUPPORTED
+Catalogue code `LUX-1004`.
+
+\def LUX_ERROR_NETWORK_URL_INVALID
+Catalogue code `LUX-1005`.
+
+\def LUX_ERROR_SOURCE_NOT_FOUND
+Catalogue code `LUX-1006`.
+
+\def LUX_ERROR_SOURCE_ACCESS_DENIED
+Catalogue code `LUX-1007`.
+
+\def LUX_ERROR_SOURCE_NOT_READABLE
+Catalogue code `LUX-1008`.
+
+\def LUX_ERROR_SOURCE_READ_FAILED
+Catalogue code `LUX-1009`.
+
+\def LUX_ERROR_NETWORK_SERVER_ERROR
+Catalogue code `LUX-1010`.
+
+\def LUX_ERROR_NETWORK_TLS_FAILED
+Catalogue code `LUX-1011`.
+
+\def LUX_ERROR_NETWORK_REDIRECT_REFUSED
+Catalogue code `LUX-1012`.
+
+\def LUX_ERROR_NETWORK_RANGE_UNSATISFIABLE
+Catalogue code `LUX-1013`.
+
+\def LUX_ERROR_NETWORK_TLS_POST_QUANTUM_REQUIRED
+Catalogue code `LUX-1014`.
+
+\def LUX_ERROR_MANIFEST_INVALID
+Catalogue code `LUX-2001`.
+
+\def LUX_ERROR_MEDIA_CORRUPT
+Catalogue code `LUX-3001`.
+
+\def LUX_ERROR_SOURCE_TYPE_UNSUPPORTED
+Catalogue code `LUX-3002`.
+
+\def LUX_ERROR_CODEC_UNSUPPORTED
+Catalogue code `LUX-4001`.
+
+\def LUX_ERROR_DECODER_FALLBACK
+Catalogue code `LUX-4002`.
+
+\def LUX_ERROR_DECODER_INITIALIZATION_FAILED
+Catalogue code `LUX-4003`.
+
+\def LUX_ERROR_CAPABILITY_CHANGED
+Catalogue code `LUX-4004`.
+
+\def LUX_ERROR_DRM_LICENSE_DENIED
+Catalogue code `LUX-5001`.
+
+\def LUX_ERROR_DRM_CONFIGURATION_UNSUPPORTED
+Catalogue code `LUX-5002`.
+
+\def LUX_ERROR_DRM_SESSION_INVALID_STATE
+Catalogue code `LUX-5003`.
+
+\def LUX_ERROR_DRM_BACKEND_FAILURE
+Catalogue code `LUX-5004`.
+
+\def LUX_ERROR_DRM_BACKEND_OPERATION_FAILED
+Catalogue code `LUX-5005`.
+
+\def LUX_ERROR_TEXT_INVALID
+Catalogue code `LUX-6001`.
+
+\def LUX_ERROR_ADS_UNAVAILABLE
+Catalogue code `LUX-7001`.
+
+\def LUX_ERROR_SETTINGS_INVALID
+Catalogue code `LUX-8001`.
+
+\def LUX_ERROR_PLAYER_CANCELLED
+Catalogue code `LUX-8002`.
+
+\def LUX_ERROR_PLAYER_INTERNAL
+Catalogue code `LUX-8003`.

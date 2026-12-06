@@ -39,8 +39,8 @@ duration and ratio, startup delay, switch count and rate, time-weighted and
 sustainable bitrates, bitrate efficiency, and the score `sum(log2(bitrate /
 300000) * segment_seconds) - 4.3 * rebuffer_seconds - switch_count`. The score
 is a linear utility and penalty model for comparing replays, not a user-facing
-QoE metric. The deterministic suite checks repeated reports byte for byte and
-runs every committed synthetic trace in CTest.
+QoE metric. The `SyntheticTraceReportsAreByteDeterministic` unit test compares
+repeated reports byte for byte for every committed synthetic trace.
 `--compare` reports the default policy configuration alongside a conservative
 throughput configuration using lower startup and steady-state safety factors;
 the production defaults are unchanged.
@@ -59,8 +59,8 @@ the lower limit for bitrate efficiency is 90% of baseline. These 10% margins
 are provisional starting points from D-11, not real-device calibration. A
 baseline value of zero produces a zero upper limit. `abr_simulator_synthetic_suite`
 runs all committed CSV traces in the existing debug CTest job and fails with a
-per-trace Markdown report when any limit is crossed. The test also checks that
-repeated runs produce byte-identical reports.
+per-trace Markdown report when any limit is crossed. The separate unit test
+checks that repeated runs produce byte-identical reports.
 
 After an intentional ABR change, build the simulator and regenerate the
 baseline with:

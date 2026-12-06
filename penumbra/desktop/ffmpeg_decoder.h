@@ -61,7 +61,8 @@ class FfmpegDecoder final : public WorkerDecoder {
  private:
   absl::Status Open(const AVCodec& codec, const StreamConfig& config,
                     const FfmpegDecoderOptions& options);
-  absl::Status ApplyConfigChange(AVPacket& packet, const EncodedSample& sample);
+  absl::Status ApplyConfigChange(AVPacket& packet,
+                                 std::vector<uint8_t>& new_extradata);
   [[nodiscard]] absl::Status PreparePacketData(
       const EncodedSample& sample, std::vector<uint8_t>& owned_data,
       std::span<const uint8_t>& data) const;
@@ -78,6 +79,7 @@ class FfmpegDecoder final : public WorkerDecoder {
   Rational frame_rate_;
   std::vector<uint8_t> extradata_;
   StreamInfo info_;
+  bool config_pending_ = false;
   MediaTime next_audio_time_ = MediaTime::Unknown();
 };
 

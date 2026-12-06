@@ -1,4 +1,12 @@
+#include <stddef.h>
+#include <stdint.h>
+
+#include "umbra/c_api/abi.h"
 #include "umbra/c_api/c_api.h"
+#include "umbra/c_api/error_codes.h"
+
+_Static_assert(LUX_ERROR_NETWORK_TIMEOUT == 1001U, "C catalogue code");
+_Static_assert(LUX_ERROR_PLAYER_INTERNAL == 8003U, "C catalogue code");
 
 static uint32_t notification_count;
 static lux_handle player_handle;
@@ -6,6 +14,25 @@ static lux_handle player_handle;
 static void Notify(void* user_data) {
   uint32_t* count = (uint32_t*)user_data;
   ++*count;
+}
+
+int RunCLegacyConfig(void) {
+  struct legacy_config {
+    uint32_t struct_size;
+    void (*notify)(void* user_data);
+    void* user_data;
+  };
+  _Static_assert(
+      sizeof(struct legacy_config) == offsetof(lux_player_config, headless),
+      "legacy config size");
+  struct legacy_config config = {.struct_size = sizeof(config)};
+  lux_handle player = 0;
+  if (lux_player_create((const lux_player_config*)&config, &player) !=
+          LUX_STATUS_OK ||
+      player == 0) {
+    return 1;
+  }
+  return lux_player_destroy(player) != LUX_STATUS_OK;
 }
 
 int RunCConsumerBegin(void) {
@@ -36,7 +63,7 @@ int RunCConsumerBegin(void) {
       .user_data = &notification_count,
   };
   player_handle = 0;
-  config.struct_size = sizeof(config) - 1;
+  config.struct_size = offsetof(lux_player_config, headless) - 1;
   if (lux_player_create(&config, &player_handle) !=
           LUX_STATUS_INVALID_ARGUMENT ||
       player_handle != 0) {
@@ -170,18 +197,28 @@ int RunCConsumerBegin(void) {
     return 1;
   }
 
-  if (lux_settings_set(player_handle, "player.events.timeupdate_interval_ms",
-                       sizeof("player.events.timeupdate_interval_ms") - 1,
-                       "100", 3) != LUX_STATUS_OK) {
-    return 1;
-  }
   char setting_value[16] = {0};
   size_t setting_size = sizeof(setting_value);
   if (lux_settings_get(player_handle, "player.events.timeupdate_interval_ms",
                        sizeof("player.events.timeupdate_interval_ms") - 1,
                        setting_value, &setting_size) != LUX_STATUS_OK ||
+      setting_size != 3 || setting_value[0] != '2' || setting_value[1] != '5' ||
+      setting_value[2] != '0' ||
+      lux_settings_set(player_handle, "player.events.timeupdate_interval_ms",
+                       sizeof("player.events.timeupdate_interval_ms") - 1,
+                       "100", 3) != LUX_STATUS_OK) {
+    return 1;
+  }
+  setting_size = sizeof(setting_value);
+  if (lux_settings_get(player_handle, "player.events.timeupdate_interval_ms",
+                       sizeof("player.events.timeupdate_interval_ms") - 1,
+                       setting_value, &setting_size) != LUX_STATUS_OK ||
       setting_size != 3 || setting_value[0] != '1' || setting_value[1] != '0' ||
-      setting_value[2] != '0') {
+      setting_value[2] != '0' ||
+      lux_settings_set(player_handle, "player.events.timeupdate_interval_ms",
+                       sizeof("player.events.timeupdate_interval_ms") - 1,
+                       "invalid",
+                       sizeof("invalid") - 1) != LUX_STATUS_INVALID_ARGUMENT) {
     return 1;
   }
   return 0;

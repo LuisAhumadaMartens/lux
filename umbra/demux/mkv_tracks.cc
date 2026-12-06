@@ -141,8 +141,19 @@ void ApplyContainerVideo(const MkvTrack& track, penumbra::VideoInfo& info) {
     info.sample_aspect_ratio = ratio;
     info.display_width = codec::ScaleByAspectRatio(info.display_width, ratio);
   }
-  if (info.color == penumbra::ColorSpace{}) {
-    info.color = ColorOf(track.video.colour);
+  const penumbra::ColorSpace container_color = ColorOf(track.video.colour);
+  if (info.color.primaries == penumbra::ColorSpace::kUnspecified) {
+    info.color.primaries = container_color.primaries;
+  }
+  if (info.color.transfer == penumbra::ColorSpace::kUnspecified) {
+    info.color.transfer = container_color.transfer;
+  }
+  if (info.color.matrix == penumbra::ColorSpace::kUnspecified) {
+    info.color.matrix = container_color.matrix;
+  }
+  if (!info.color.range_specified) {
+    info.color.full_range = container_color.full_range;
+    info.color.range_specified = container_color.range_specified;
   }
 }
 

@@ -18,5 +18,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   const std::span<const std::uint8_t> sample = input.subspan(1);
   static_cast<void>(
       umbra::demux::ExtractHdrDynamicMetadata(codec, length_size, sample));
+  static_cast<void>(
+      umbra::demux::ExtractCaptionData(codec, length_size, sample));
+  static_cast<void>(umbra::demux::ExtractCaptionDataAnnexB(codec, sample));
+  static_cast<void>(umbra::demux::ExtractCaptionDataFromSei(sample));
   return 0;
 }

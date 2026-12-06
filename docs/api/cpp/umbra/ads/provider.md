@@ -209,7 +209,7 @@ Pauses the active creative.
 Resumes the active creative.
 
 \fn ProviderResult umbra::ads::BuiltInAdProvider::SkipAd()
-Emits `adskip` for the active creative.
+Emits `adskip` only when the active creative is currently skippable; otherwise returns an error.
 
 \fn ProviderResult umbra::ads::BuiltInAdProvider::Resize(AdSize size)
 Validates a non-negative viewport size.
@@ -227,7 +227,7 @@ Sets the normalised event callback.
 Clears loaded breaks and the event callback.
 
 \fn void umbra::ads::BuiltInAdProvider::ReportProgress(penumbra::TimeDelta elapsed)
-Emits ad progress and each newly crossed 25, 50 or 75 per cent quartile.
+Emits ad progress, enables skipping at the configured offset and emits each newly crossed 25, 50 or 75 per cent quartile.
 
 \fn void umbra::ads::BuiltInAdProvider::ReportClick()
 Emits a click event for the active creative.
@@ -236,7 +236,7 @@ Emits a click event for the active creative.
 Emits a mute or unmute event for the active creative.
 
 \fn void umbra::ads::BuiltInAdProvider::SetSkippable(bool skippable)
-Emits a skip-state change when the active creative's availability changes.
+Emits a skip-state change when the active creative's availability changes. Enabling skipping requires a skippable creative and reported progress at or beyond its finite, non-negative skip offset.
 
 \fn void umbra::ads::BuiltInAdProvider::CompleteAd()
 Emits completion for the active creative.
@@ -245,7 +245,7 @@ Emits completion for the active creative.
 Emits the end of the active break.
 
 \fn void umbra::ads::BuiltInAdProvider::ReportError(std::string provider_code)
-Emits the provider error and ends an active break.
+Emits the provider error and ends the active break unless the callback starts a replacement.
 
 \fn const std::vector<AdBreak>& umbra::ads::BuiltInAdProvider::Breaks() const
 Returns the loaded break list.

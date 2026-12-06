@@ -76,6 +76,21 @@ TEST(UrlRedactionTest, HeaderLinesAndPairsInTextAreRedacted) {
   EXPECT_TRUE(Contains(output, "Authorization: [redacted]"));
 }
 
+TEST(UrlRedactionTest, PunctuatedConfiguredHeaderNamesAreRedactedInText) {
+  const UrlRedactor redactor(kKey, {"X-Session"});
+  for (const std::string name : {"X.Session", "X/Session", "X+Session"}) {
+    EXPECT_EQ(redactor.RedactText(name + ": secret"), name + ": [redacted]")
+        << name;
+  }
+}
+
+TEST(UrlRedactionTest, EqualsSeparatedAuthorizationRedactsSchemeAndCredential) {
+  const UrlRedactor redactor(kKey);
+  EXPECT_EQ(redactor.RedactText("Authorization=Bearer s3cr3t retry=3"),
+            "Authorization=[redacted] retry=3");
+  EXPECT_EQ(redactor.RedactText("password=\"hunter2\""), "password=[redacted]");
+}
+
 TEST(UrlRedactionTest, SrtPassphrasesAreNeverAllowlisted) {
   DebugUrlAllowlist allowlist;
   allowlist.query_values = {{"passphrase", {"secret-value"}},

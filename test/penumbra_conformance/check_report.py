@@ -43,6 +43,16 @@ def main():
     if len(names) != len(tests):
         print("duplicate test entries", file=sys.stderr)
         return 1
+    for path in (str(output.parent), ""):
+        failure = subprocess.run(
+            [args.executable, "--gtest_filter=ConformanceReportTest.*",
+             f"--conformance_report={path}"],
+            capture_output=True, text=True)
+        if failure.returncode == 0 or "Could not write conformance report" not in (
+                failure.stdout + failure.stderr):
+            print(f"report write failure was not reported for {path!r}",
+                  file=sys.stderr)
+            return 1
     return 0
 
 

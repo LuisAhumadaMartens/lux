@@ -2,6 +2,46 @@ schema_version = 1
 release = "0.1.0"
 
 [[settings]]
+key = "decode.video.threads"
+type = "integer"
+default = 0
+auto = { value = 0, policy = "decoder_default" }
+range = { min = 0, max = 64 }
+unit = ""
+platforms = ["linux", "macos", "windows"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Number of software video decoder threads. Zero lets the decoder choose automatically."
+
+[[settings]]
+key = "decode.av1.apply_film_grain"
+type = "boolean"
+default = true
+unit = ""
+platforms = ["linux", "macos", "windows"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Whether dav1d applies AV1 film grain to decoded pictures. The default is true."
+
+[[settings]]
+key = "decode.av1.max_frame_delay"
+type = "integer"
+default = 0
+auto = { value = 0, policy = "decoder_default" }
+range = { min = 0, max = 256 }
+unit = ""
+platforms = ["linux", "macos", "windows"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Maximum dav1d frame delay. Zero lets dav1d choose automatically; 1 selects low latency."
+
+[[settings]]
 key = "decode.prefer_hardware"
 type = "enum"
 default = "auto"

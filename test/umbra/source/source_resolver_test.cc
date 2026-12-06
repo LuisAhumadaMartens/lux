@@ -72,6 +72,20 @@ class FakeCatalogue final : public penumbra::StreamProviderCatalogue {
   }
 };
 
+class ConflictingCatalogue final : public penumbra::StreamProviderCatalogue {
+ public:
+  [[nodiscard]] std::vector<std::shared_ptr<penumbra::ByteStreamProvider>>
+  ByteStreamProviders() const override {
+    return {std::make_shared<FakeByteStreamProvider>(
+        std::vector<std::string>{"https"})};
+  }
+  [[nodiscard]] std::vector<std::shared_ptr<penumbra::ElementaryStreamProvider>>
+  ElementaryStreamProviders() const override {
+    return {std::make_shared<FakeElementaryProvider>(
+        std::vector<std::string>{"https"})};
+  }
+};
+
 std::shared_ptr<SchemeRegistry> DesktopRegistry() {
   auto registry = std::make_shared<SchemeRegistry>();
   EXPECT_TRUE(registry
@@ -108,6 +122,20 @@ TEST(SchemeRegistryTest, RegistersProvidersAndFindsSchemesCaseInsensitively) {
   EXPECT_EQ(rtsp->kind, ProviderKind::kElementaryStream);
   EXPECT_NE(rtsp->elementary_stream, nullptr);
   EXPECT_EQ(registry.Find("rtmp"), nullptr);
+}
+
+TEST(SchemeRegistryTest, FailedCatalogueRegistrationLeavesRegistryUnchanged) {
+  SchemeRegistry registry;
+  ASSERT_TRUE(registry
+                  .RegisterByteStream(std::make_shared<FakeByteStreamProvider>(
+                      std::vector<std::string>{"file"}))
+                  .ok());
+  EXPECT_EQ(registry.RegisterFrom(ConflictingCatalogue()).code(),
+            absl::StatusCode::kAlreadyExists);
+  EXPECT_EQ(registry.Schemes(), (std::vector<std::string>{"file"}));
+  EXPECT_EQ(registry.RegisterFrom(ConflictingCatalogue()).code(),
+            absl::StatusCode::kAlreadyExists);
+  EXPECT_EQ(registry.Schemes(), (std::vector<std::string>{"file"}));
 }
 
 TEST(SchemeRegistryTest, RejectsInvalidAndDuplicateRegistrations) {

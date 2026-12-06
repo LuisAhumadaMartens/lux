@@ -193,7 +193,8 @@ Optional maximum bytes for audio samples.
 Severity of a port log message, preserved into Umbra's logging (ADR-0020).
 
 Messages are already redacted: they never contain secrets, URL queries, fragments or user information, or
-credential bodies.
+credential bodies. Formatted log records escape carriage returns and newlines so each record remains on one
+physical line.
 
 \var penumbra::LogLevel::kVerbose
 The most detailed level.

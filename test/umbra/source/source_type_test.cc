@@ -183,6 +183,14 @@ TEST(SniffTest, ExtensionThenContentTypeBreakTiesWhenBytesLeaveTheTypeOpen) {
                 SourceType::kMp3, TypeSignal::kContentType);
 }
 
+TEST(SniffTest, RegisteredMatroskaContentTypesAreRecognised) {
+  const std::vector<uint8_t> binary = {1, 2, 3, 4, 5, 6, 7, 8};
+  for (const char* type : {"video/matroska", "audio/matroska"}) {
+    ExpectDecided(Sniff(binary, true, Hints({}, type)), SourceType::kMatroska,
+                  TypeSignal::kContentType);
+  }
+}
+
 TEST(SniffTest, TieBreakersMustAgreeWithTheKindOfBytes) {
   EXPECT_EQ(Sniff(Bytes("plain text, not a container\n"), true,
                   {.extension = "mp4", .content_type = "video/mp4"})
@@ -259,6 +267,18 @@ TEST(SniffTest, WhitespaceOnlyInputKeepsTheBudgetGrowing) {
   const auto result = Sniff(blanks, false);
   EXPECT_EQ(result.outcome, SniffOutcome::kNeedMoreBytes);
   EXPECT_EQ(Sniff(blanks, true).outcome, SniffOutcome::kUndecided);
+}
+
+TEST(SniffTest, PartialHlsAfterWhitespaceGrowsOrStopsAtTheLimit) {
+  const auto prefix = Bytes(std::string(kSniffBytes, ' ') + "#EXT");
+  const auto result = Sniff(prefix, false);
+  ASSERT_EQ(result.outcome, SniffOutcome::kNeedMoreBytes);
+  EXPECT_GT(result.wanted_bytes, prefix.size());
+  EXPECT_LE(result.wanted_bytes, kMaxSniffBytes);
+  EXPECT_EQ(Sniff(prefix, true).outcome, SniffOutcome::kUndecided);
+  const auto capped = Bytes(std::string(kMaxSniffBytes - 4, ' ') + "#EXT");
+  EXPECT_EQ(Sniff(capped, false).outcome, SniffOutcome::kUndecided);
+  EXPECT_EQ(Sniff(capped, true).outcome, SniffOutcome::kUndecided);
 }
 
 TEST(SniffTest, TextThatIsNotXmlOrHlsIsLeftToTieBreakers) {

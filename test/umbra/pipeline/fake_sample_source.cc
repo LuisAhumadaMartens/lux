@@ -60,7 +60,11 @@ void SourceControl::Deliver(const Request& request) {
     samples.push_back(std::move(sample));
     cursor += sample_ms;
   }
+  const bool partial = samples.size() < request.max_samples;
   sink->OnSamples(request.ticket, request.track_id, std::move(samples));
+  if (cursor >= total_ms && partial) {
+    sink->OnEndOfStream(request.ticket, request.track_id);
+  }
 }
 
 void FakeSampleSource::Open(std::shared_ptr<SampleSink> sink) {

@@ -124,12 +124,16 @@ def main():
         tokens = any(needs_tokens(path) for path in files)
         reference = any(is_reference_input(path) for path in files)
         site = any(is_site_input(path) for path in files)
-        wasm = any(path in {"CMakeLists.txt", "CMakePresets.json",
-                            ".github/workflows/ci.yml"}
-                   or path.startswith(("cmake/", "settings/schema/", "test/wasm/",
-                                       "web/", "penumbra/web/",
-                                       "tools/site/scripts/wasm-loader",
-                                       "tools/site/scripts/fetch-transport"))
+        wasm = any((not is_docs_only(path) or path.startswith(("tools/site/scripts/wasm-loader",
+                                                               "tools/site/scripts/wasm-startup-report",
+                                                               "tools/site/scripts/fetch-transport"))) and
+                   (path in {"CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
+                             ".github/workflows/ci.yml"}
+                    or path.startswith(("cmake/", "settings/schema/", "test/wasm/", "tools/wasm/",
+                                        "web/", "tools/site/scripts/wasm-loader",
+                                        "tools/site/scripts/wasm-startup-report", "umbra/",
+                                        "penumbra/interface/", "penumbra/web/", "errors/",
+                                        "tools/site/scripts/fetch-transport")))
                    for path in files)
         av_sync = any(is_av_sync_input(path) for path in files)
         reason = (f"{len(code)} of {len(files)} changed files need the C++ matrix"

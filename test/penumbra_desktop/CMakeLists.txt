@@ -5,23 +5,43 @@ lux_target_options(penumbra_desktop_video_test)
 gtest_discover_tests(penumbra_desktop_video_test
   TEST_PREFIX "penumbra_desktop_video_test.")
 
-add_executable(penumbra_desktop_port_test desktop_port_test.cc)
+find_package(OpenSSL REQUIRED)
+add_executable(penumbra_desktop_port_test
+  caption_preferences_test.cc
+  desktop_port_test.cc
+  http_test_server.cc)
+target_include_directories(penumbra_desktop_port_test PRIVATE
+  "${PROJECT_SOURCE_DIR}")
 target_link_libraries(penumbra_desktop_port_test PRIVATE
-  penumbra::desktop_port GTest::gtest_main)
+  penumbra::desktop_port OpenSSL::SSL OpenSSL::Crypto Threads::Threads
+  GTest::gtest_main)
 lux_target_options(penumbra_desktop_port_test)
 gtest_discover_tests(penumbra_desktop_port_test
   TEST_PREFIX "penumbra_desktop_port_test.")
 
 add_executable(penumbra_desktop_conformance_test
-  desktop_conformance_test.cc)
+  desktop_conformance_test.cc
+  http_test_server.cc)
 target_include_directories(penumbra_desktop_conformance_test PRIVATE
   "${PROJECT_SOURCE_DIR}/test/penumbra_conformance/include")
+target_compile_definitions(penumbra_desktop_conformance_test PRIVATE
+  "LUX_FALLBACK_FIXTURE_DIR=\"${PROJECT_SOURCE_DIR}/test/fixtures/fallback_demux\"")
 target_link_libraries(penumbra_desktop_conformance_test PRIVATE
-  penumbra::desktop_port penumbra::conformance_kit
-  penumbra::conformance_main umbra::base_test_support GTest::gtest)
+  penumbra::desktop_port penumbra_desktop_decode_testing penumbra::conformance_kit
+  penumbra::conformance_main umbra::base_test_support absl::strings
+  OpenSSL::SSL OpenSSL::Crypto Threads::Threads GTest::gtest)
 lux_target_options(penumbra_desktop_conformance_test)
 gtest_discover_tests(penumbra_desktop_conformance_test
-  TEST_PREFIX "penumbra_desktop_conformance.")
+  TEST_PREFIX "penumbra_desktop_conformance."
+  DISCOVERY_TIMEOUT 60
+  PROPERTIES TIMEOUT 300)
+add_test(NAME penumbra_desktop_conformance_report
+  COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/test/penumbra_conformance/check_report.py"
+    --executable "$<TARGET_FILE:penumbra_desktop_conformance_test>"
+    --output "${CMAKE_CURRENT_BINARY_DIR}/desktop_port_conformance_report.json"
+    --port desktop)
+set_tests_properties(penumbra_desktop_conformance_report PROPERTIES TIMEOUT 300)
 
 add_executable(penumbra_desktop_audio_test
   audio_renderer_test.cc
@@ -58,7 +78,7 @@ gtest_discover_tests(penumbra_desktop_file_test
   PROPERTIES TIMEOUT 300)
 
 find_package(CURL CONFIG REQUIRED)
-find_package(OpenSSL REQUIRED)
+find_package(OpenSSL 3.5 REQUIRED)
 add_executable(penumbra_desktop_http_test
   curl_http_transport_test.cc
   http_test_server.cc)

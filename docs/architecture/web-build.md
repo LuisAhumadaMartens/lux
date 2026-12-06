@@ -1,0 +1,68 @@
+# Web build size checks
+
+The WASM job builds both `wasm-release` and `wasm-threaded` and publishes `wasm-size-report`. It measures the
+production `lux_web_bindings.wasm` and its generated JavaScript glue, not the GoogleTest smoke binary. The report
+includes raw, gzip and Brotli bytes, and the 30 largest functions by binary bytes as reported by Binaryen
+`wasm-opt --func-metrics`. Release binaries do not retain function names, so these are generated indices rather
+than source symbols.
+
+To reproduce the size check, source the Emscripten environment, configure and build both presets, then run:
+
+```sh
+node --test tools/wasm/size-report.test.mjs
+node tools/wasm/size-report.mjs build build/wasm-size-report
+node tools/wasm/size-report.mjs build build/wasm-size-report ../base/build
+```
+
+`EMSDK` must name the SDK root. `tools/wasm/size-budgets.json` sets a maximum for each combination of build,
+artefact and encoding. The check fails with the measured size and limit for every exceeded budget; it writes the
+report before returning failure. Gzip uses level 9 and Brotli uses quality 11. The optional third argument is a
+baseline build root with the same artefact layout; missing baseline artefacts fail the check. The Markdown report
+shows signed current-minus-baseline byte deltas, and each variant in `sizes.json` adds `baseline` and `delta` objects
+alongside the existing `sizes` and `functions`. Baseline artefacts use the same compression settings. Budgets apply
+only to the current build; deltas are informational, not regression thresholds.
+
+On pull requests, the existing WASM job checks out the target base SHA separately and builds both release variants
+using the same installed SDK and vcpkg toolchain as the current checkout. Other events produce the original
+standalone report. Comparison requires the base revision to support those presets and produce the same artefacts;
+an incompatible or missing base build fails rather than silently omitting the comparison. Differences in source,
+build configuration or dependency manifests can contribute to the deltas.
+
+The initial limits use approximately 35% headroom, rounded up, over the Emscripten 6.0.13 macOS arm64 release
+baseline below. They are provisional until the Linux CI artefacts establish a runner baseline; changes to limits
+need a measured explanation in review. These are bundle-wide limits, not device memory budgets.
+
+| Build | Artefact | Raw bytes | Gzip bytes | Brotli bytes |
+|---|---|---:|---:|---:|
+| Single-threaded | WASM | 566656 | 197318 | 158131 |
+| Single-threaded | JavaScript | 33215 | 9457 | 8576 |
+| Threaded | WASM | 580566 | 204584 | 164184 |
+| Threaded | JavaScript | 47982 | 13266 | 12036 |
+
+The existing WASM job is path-gated, not run on every pull request. It also publishes `wasm-startup-report`,
+which measures both bundles in headless Chromium. Each sample uses a fresh browser context, a local HTTP server
+with caching disabled and an `application/wasm` response. The builds are sampled in alternating order. The
+report records five samples, their median and range for streaming instantiation and for the complete module
+factory call. The latter excludes importing the JavaScript glue and includes the streaming operation.
+Cross-origin isolation is enabled for both builds. To
+reproduce the report after building both variants and installing the locked site dependencies and Chromium:
+
+```sh
+LUX_TEST_WASM_STARTUP=1 node --test tools/site/scripts/wasm-startup-report.test.mjs
+node tools/site/scripts/wasm-startup-report.mjs build build/wasm-startup-report
+```
+
+These are informational local-server measurements, not controlled device benchmarks or budget gates; shared
+runner timing is not a stable budget under [ADR-0021](../adr/0021-testing-strategy.md). They do not measure first
+frame or peak memory. Playback measurements require a working web playback path and a controlled reference
+workload. Desktop, mobile and TV memory and startup budgets remain open.
+
+The current release preset uses `-O3` with SIMD; Emscripten performs its standard optimisation at link time.
+On the same macOS toolchain, setting `CMAKE_CXX_FLAGS_RELEASE` and `CMAKE_C_FLAGS_RELEASE` to `-Oz -DNDEBUG` for
+the single-threaded build reduced WASM from 566656 to 431253 raw bytes and from 197318 to 171665 gzip bytes.
+The vcpkg dependencies remained at their release defaults. The preset remains at `-O3` until playback speed and
+startup are measured; a size-only result cannot establish that the trade-off is safe.
+
+LTO, additional `wasm-opt` passes and `-sFILESYSTEM=0` have not yet been measured. Removing Embind is not an
+optimisation candidate for this binding, which uses a C ABI rather than Embind. TTML is not currently a separate
+loadable module. The FFmpeg add-on has its own scope and budget in #358.

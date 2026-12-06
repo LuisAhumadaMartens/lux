@@ -1,4 +1,5 @@
 import argparse
+from fractions import Fraction
 import json
 import math
 import pathlib
@@ -10,7 +11,7 @@ SOURCE = pathlib.Path('design/icons/icons.json')
 DESKTOP = pathlib.Path('antumbra/desktop_ui/generated')
 HEADERS = pathlib.Path('antumbra/desktop_ui/internal_include/lux/desktop_ui/generated')
 WEB = pathlib.Path('web/generated/icons')
-ANDROID = pathlib.Path('antumbra/generated/android/icons')
+ANDROID = pathlib.Path('antumbra/generated/android/res')
 APPLE = pathlib.Path('antumbra/generated/apple/LuxIcons.xcassets')
 GRID = 24
 CELL = 64
@@ -47,6 +48,39 @@ def load(root):
     return icons
 
 
+def orientation(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def on_segment(a, b, p):
+    return (orientation(a, b, p) == 0
+            and min(a[0], b[0]) <= p[0] <= max(a[0], b[0])
+            and min(a[1], b[1]) <= p[1] <= max(a[1], b[1]))
+
+
+def intersects(a, b, c, d):
+    ab_c, ab_d = orientation(a, b, c), orientation(a, b, d)
+    cd_a, cd_b = orientation(c, d, a), orientation(c, d, b)
+    return ((ab_c * ab_d < 0 and cd_a * cd_b < 0)
+            or on_segment(a, b, c) or on_segment(a, b, d)
+            or on_segment(c, d, a) or on_segment(c, d, b))
+
+
+def validate_simple(points):
+    count = len(points)
+    for i, a in enumerate(points):
+        b = points[(i + 1) % count]
+        c = points[(i + 2) % count]
+        if a == b or (orientation(a, b, c) == 0
+                      and (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]) > 0):
+            raise ValueError('polygon has a repeated or overlapping edge')
+        for j in range(i + 1, count):
+            if j == i + 1 or (i == 0 and j == count - 1):
+                continue
+            if intersects(a, b, points[j], points[(j + 1) % count]):
+                raise ValueError('polygon self-intersects')
+
+
 def polygons(path):
     if not PATH.fullmatch(path):
         raise ValueError('only absolute M/L closed polygons are supported')
@@ -56,16 +90,23 @@ def polygons(path):
         if not subpath:
             continue
         parts = subpath.strip().split(' ')
-        points = [(float(parts[i + 1]), float(parts[i + 2])) for i in range(0, len(parts), 3)]
+        points = [(Fraction(parts[i + 1]), Fraction(parts[i + 2])) for i in range(0, len(parts), 3)]
         if any(not (0 <= x <= GRID and 0 <= y <= GRID) for x, y in points):
             raise ValueError('point outside viewBox')
+        validate_simple(points)
         area = sum(points[i][0] * points[(i+1) % len(points)][1] - points[(i+1) % len(points)][0] * points[i][1] for i in range(len(points)))
         if len(set(points)) < 3 or area == 0:
             raise ValueError('degenerate polygon')
         if winding is not None and (area > 0) != winding:
             raise ValueError('polygon winding must agree')
         winding = area > 0
-        result.append(points)
+        raster_points = [(float(x), float(y)) for x, y in points]
+        raster_exact = [(Fraction(x), Fraction(y)) for x, y in raster_points]
+        validate_simple(raster_exact)
+        raster_area = sum(raster_exact[i][0] * raster_exact[(i+1) % len(points)][1] - raster_exact[(i+1) % len(points)][0] * raster_exact[i][1] for i in range(len(points)))
+        if raster_area == 0 or (raster_area > 0) != winding:
+            raise ValueError('polygon degenerates at raster precision')
+        result.append(raster_points)
     return result
 
 
@@ -112,7 +153,7 @@ def outputs(icons):
         svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{path}"/></svg>\n'
         android = f'<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FF000000" android:pathData="{path}"/></vector>\n'
         files[WEB / (name + '.svg')] = svg.encode()
-        files[ANDROID / ('icon_' + name + '.xml')] = android.encode()
+        files[ANDROID / 'drawable' / ('icon_' + name + '.xml')] = android.encode()
         asset = APPLE / ('icon_' + name + '.imageset')
         files[asset / (name + '.svg')] = svg.encode()
         files[asset / 'Contents.json'] = (json.dumps({'images': [{'filename': name + '.svg', 'idiom': 'universal'}], 'info': {'author': 'xcode', 'version': 1}, 'properties': {'preserves-vector-representation': True, 'template-rendering-intent': 'template'}}, separators=(',', ':')) + '\n').encode()
@@ -120,6 +161,14 @@ def outputs(icons):
     files[WEB / 'sheet.svg'] = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 ' + str(((len(icons) + 5) // 6) * 70) + '">' + ''.join(sheet) + '</svg>\n').encode()
     files[WEB / 'tokens.json'] = (json.dumps({f'icon.{name}': f'{icon["name"]}.svg' for icon in icons for name in [icon['name'], *icon.get('aliases', [])]}, indent=2) + '\n').encode()
     platform_tokens = (json.dumps({f'icon.{name}': f'icon_{icon["name"]}' for icon in icons for name in [icon['name'], *icon.get('aliases', [])]}, indent=2) + '\n').encode()
+    android_lookup = [(name, icon['name']) for icon in icons for name in [icon['name'], *icon.get('aliases', [])]]
+    names = ''.join(f'    <item>icon.{name}</item>\n' for name, _ in android_lookup)
+    drawables = ''.join(f'    <item>@drawable/icon_{name}</item>\n' for _, name in android_lookup)
+    files[ANDROID / 'values' / 'lux_icon_tokens.xml'] = (
+        '<resources>\n  <string-array name="lux_icon_tokens" translatable="false">\n'
+        + names + '  </string-array>\n  <array name="lux_icon_drawables">\n'
+        + drawables + '  </array>\n</resources>\n'
+    ).encode()
     files[ANDROID.parent / 'icon_tokens.json'] = platform_tokens
     files[APPLE.parent / 'icon_tokens.json'] = platform_tokens
     return files

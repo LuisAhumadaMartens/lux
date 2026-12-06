@@ -38,6 +38,16 @@ bool Contains(const SettingInfo& info, std::string_view value) {
   return ListIndexOf(info.allowed, value).has_value();
 }
 
+bool IsRgbHex(std::string_view value) {
+  if (value.size() != 7 || value.front() != '#') {
+    return false;
+  }
+  return std::ranges::all_of(value.substr(1), [](char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+           (c >= 'A' && c <= 'F');
+  });
+}
+
 std::string_view TypeName(ValueType type) {
   switch (type) {
     case ValueType::kBoolean:
@@ -164,6 +174,10 @@ std::optional<std::string> FindViolation(const SettingInfo& info,
       }
     }
   }
+  if (info.type == ValueType::kString && info.string_format == "rgb_hex" &&
+      !IsRgbHex(std::get<std::string>(value))) {
+    return "not a colour in #RRGGBB form";
+  }
   return std::nullopt;
 }
 
@@ -189,6 +203,9 @@ std::string DescribeAllowed(const SettingInfo& info) {
     case ValueType::kEnum:
       return absl::StrCat("one of: ", choices);
     case ValueType::kString:
+      if (info.string_format == "rgb_hex") {
+        return "a colour in #RRGGBB form";
+      }
       return info.allowed.empty() ? "any string"
                                   : absl::StrCat("one of: ", choices);
     case ValueType::kStringList:

@@ -24,5 +24,6 @@ Parsers are fuzzed with libFuzzer, CI runs ASan/UBSan/TSan, and network input is
 CodeQL scans the C++ code and the GitHub Actions workflows with the `security-extended` queries on every push to
 `main`, weekly and on demand from `main`. Dependabot proposes updates to the vcpkg baseline and to the
 commit-pinned actions; each goes through the full CI and licence review before merging. See
-[code scanning and dependency updates](docs/process.md#code-scanning) and the
-[dependency security process](docs/dependency-security.md).
+[code scanning and dependency updates](docs/process.md#code-scanning), the
+[dependency security process](docs/dependency-security.md) and the
+[cryptography inventory](docs/architecture/cryptography.md) for algorithm use and migration status.

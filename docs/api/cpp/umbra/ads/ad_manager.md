@@ -281,6 +281,8 @@ Destroys the scheduler.
 
 \fn ScheduleResult umbra::ads::AdManager::SetBreaks(std::vector<AdBreak> breaks, penumbra::TimeDelta content_duration)
 Validates break identifiers and offsets, resolves cue points, and installs the schedule.
+The manager rejects replacement while a break is active or content start is
+pending. The existing schedule and playback remain unchanged.
 
 \fn void umbra::ads::AdManager::StartContent(penumbra::MediaTime now)
 Starts content after any pre-roll break.

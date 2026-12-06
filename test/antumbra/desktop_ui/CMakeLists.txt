@@ -5,14 +5,16 @@ target_include_directories(desktop_ui_unit_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${PROJECT_SOURCE_DIR}/test/umbra/ui")
 target_link_libraries(desktop_ui_unit_test PRIVATE
-  lux::desktop_ui umbra::ui_test_support GTest::gtest_main)
+  lux::desktop_ui umbra::caption_preferences umbra::settings
+  umbra::observability umbra::ui_test_support
+  GTest::gtest_main)
 lux_target_options(desktop_ui_unit_test)
 gtest_discover_tests(desktop_ui_unit_test
   TEST_PREFIX "desktop_ui_unit_test."
   DISCOVERY_TIMEOUT 60)
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/actual")
-add_executable(desktop_ui_golden_test gpu_test.cc)
+add_executable(desktop_ui_golden_test gpu_test.cc window_test.cc)
 target_include_directories(desktop_ui_golden_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"
   "${PROJECT_SOURCE_DIR}/test/umbra/ui"
@@ -21,7 +23,8 @@ target_compile_definitions(desktop_ui_golden_test PRIVATE
   LUX_UI_GOLDEN_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden"
   LUX_UI_ACTUAL_DIR="${CMAKE_CURRENT_BINARY_DIR}/actual")
 target_link_libraries(desktop_ui_golden_test PRIVATE
-  lux::desktop_ui umbra::ui_test_support GTest::gtest_main ZLIB::ZLIB)
+  lux::desktop_ui umbra::observability umbra::pipeline umbra::ui_test_support
+  lux_test::fake_port GTest::gtest_main ZLIB::ZLIB)
 lux_target_options(desktop_ui_golden_test)
 set(_golden_properties LABELS golden)
 if(LUX_SANITIZER STREQUAL "thread")

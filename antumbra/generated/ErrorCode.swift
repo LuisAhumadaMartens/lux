@@ -12,6 +12,7 @@ public enum ErrorCode: Int {
   case networkTlsFailed = 1011
   case networkRedirectRefused = 1012
   case networkRangeUnsatisfiable = 1013
+  case networkTlsPostQuantumRequired = 1014
   case manifestInvalid = 2001
   case mediaCorrupt = 3001
   case sourceTypeUnsupported = 3002

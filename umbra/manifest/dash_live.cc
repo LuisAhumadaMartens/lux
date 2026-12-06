@@ -18,6 +18,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/cord.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/http_transport.h"
@@ -28,6 +29,7 @@
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment_index.h"
+#include "umbra/source/cmcd.h"
 
 namespace umbra::manifest {
 namespace {
@@ -38,6 +40,8 @@ constexpr std::string_view kHead = "urn:mpeg:dash:utc:http-head:2014";
 constexpr std::string_view kNtp = "urn:mpeg:dash:utc:http-ntp:2014";
 constexpr std::string_view kDirect = "urn:mpeg:dash:utc:direct:2014";
 constexpr std::string_view kRfc3339Full = "%Y-%m-%dT%H:%M:%E*S%Ez";
+constexpr std::string_view kCmcdErrorPayload =
+    "type.lux.dev/dash-refresh-cmcd-error";
 constexpr std::int64_t kNtpUnixEpoch = 2'208'988'800;
 
 std::optional<absl::Time> ParseTime(std::string_view text) {
@@ -430,6 +434,12 @@ absl::StatusOr<DashAvailabilityWindow> ComputeWindow(
   }
   if (tracks.empty()) {
     available_end = penumbra::MediaTime::Zero();
+    for (const auto& period : presentation.periods) {
+      if (period != nullptr) {
+        available_end = period->start;
+        break;
+      }
+    }
     earliest = available_end;
   }
   penumbra::MediaTime start = earliest;
@@ -644,6 +654,10 @@ DashRefreshPlan PlanDashRefresh(const Presentation& presentation,
   return plan;
 }
 
+bool IsDashRefreshCmcdError(const absl::Status& status) {
+  return status.GetPayload(kCmcdErrorPayload).has_value();
+}
+
 class DashMpdRefresher::Impl final
     : public std::enable_shared_from_this<DashMpdRefresher::Impl> {
  public:
@@ -763,6 +777,38 @@ class DashMpdRefresher::Impl final
     request.url = requested_url_;
     request.request_class = penumbra::RequestClass::kManifest;
     request.priority = penumbra::RequestPriority::kHigh;
+    injected_cmcd_.clear();
+    if (config_.cmcd.has_value()) {
+      source::CmcdData data;
+      data.object_type = source::CmcdObjectType::kManifest;
+      data.streaming_format = source::CmcdStreamingFormat::kDash;
+      data.session_id = config_.cmcd->session_id;
+      data.stream_type = source::CmcdStreamType::kLive;
+      if (config_.cmcd->query) {
+        auto query = source::SerializeCmcdQuery(data);
+        if (!query.ok()) {
+          NotifyCmcdError(query.status());
+          return;
+        }
+        absl::Status status = source::AddCmcdQuery(request.url, *query);
+        if (!status.ok()) {
+          NotifyCmcdError(std::move(status));
+          return;
+        }
+        injected_cmcd_ = std::move(*query);
+      } else {
+        auto headers = source::SerializeCmcdHeaders(data);
+        if (!headers.ok()) {
+          NotifyCmcdError(headers.status());
+          return;
+        }
+        for (auto& [name, value] : *headers) {
+          request.headers.push_back(
+              {.name = std::move(name), .value = std::move(value)});
+        }
+      }
+    }
+    wire_url_ = request.url;
     auto receiver =
         std::make_shared<Receiver>(weak_from_this(), request_generation);
     auto started = config_.transport->Start(std::move(request), receiver);
@@ -819,12 +865,25 @@ class DashMpdRefresher::Impl final
       ScheduleRetry();
       return;
     }
-    presentation_ = std::move(*refreshed);
+    std::string final_url = requested_url_;
     if (!response_url_.empty()) {
-      manifest_url_ = std::move(response_url_);
+      final_url = std::move(response_url_);
     } else if (!metrics.final_url.empty()) {
-      manifest_url_ = std::move(metrics.final_url);
+      final_url = std::move(metrics.final_url);
     }
+    if (!injected_cmcd_.empty() && final_url == wire_url_) {
+      final_url = requested_url_;
+    } else if (!injected_cmcd_.empty()) {
+      auto logical_url =
+          source::RemoveInjectedCmcdQuery(std::move(final_url), injected_cmcd_);
+      if (!logical_url.ok()) {
+        NotifyCmcdError(logical_url.status());
+        return;
+      }
+      final_url = std::move(*logical_url);
+    }
+    presentation_ = std::move(*refreshed);
+    manifest_url_ = std::move(final_url);
     config_.on_update(DashMpdRefreshUpdate{
         .presentation = presentation_,
         .manifest_url = manifest_url_,
@@ -843,6 +902,12 @@ class DashMpdRefresher::Impl final
 
   void Notify(absl::Status status) const {
     config_.on_update(std::move(status));
+  }
+
+  void NotifyCmcdError(absl::Status status) {
+    status.SetPayload(kCmcdErrorPayload, absl::Cord(""));
+    Stop();
+    Notify(std::move(status));
   }
 
   void ScheduleRetry() {
@@ -874,7 +939,9 @@ class DashMpdRefresher::Impl final
   std::shared_ptr<const Presentation> presentation_;
   std::string manifest_url_;
   std::string requested_url_;
+  std::string wire_url_;
   std::string response_url_;
+  std::string injected_cmcd_;
   std::vector<std::uint8_t> body_;
   std::unique_ptr<penumbra::HttpRequestHandle> handle_;
   std::uint64_t generation_ = 0;

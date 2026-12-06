@@ -142,6 +142,16 @@ TEST(CapabilityProviderTest, CodecIdAloneIsEnough) {
   }
 }
 
+TEST(CapabilityProviderTest, RegisteredMatroskaTypesAreSupported) {
+  const DesktopCapabilityProvider provider = MakeProvider();
+  auto video = Video(CodecId::kH264, "avc1.64001f", 1280, 720, 30);
+  video.mime_type = "video/matroska";
+  EXPECT_TRUE(Query(provider, video).supported);
+  auto audio = Audio(CodecId::kOpus, "opus");
+  audio.mime_type = "audio/matroska";
+  EXPECT_TRUE(Query(provider, audio).supported);
+}
+
 TEST(CapabilityProviderTest, UnknownCodecIsNotSupported) {
   const DesktopCapabilityProvider provider = MakeProvider();
   EXPECT_FALSE(

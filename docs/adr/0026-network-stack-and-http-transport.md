@@ -138,6 +138,25 @@ One desktop transport is the quickest reference to build and the easiest to reas
 - HTTP/3 is not part of the desktop transport. curl supports it through ngtcp2 and nghttp3, which would need their
   own review.
 
+### Amendment — post-quantum TLS (#616, 2026-12-05)
+
+The Linux and macOS OpenSSL-backed desktop client offers `X25519MLKEM768`
+(X25519 with ML-KEM-768, FIPS 203) before the classical fallback groups
+X25519, P-256 and P-384. The default `network.tls.post_quantum` mode is
+`prefer`; `off` configures only classical groups, while `require` uses TLS 1.3
+and fails with a catalogued error unless `X25519MLKEM768` is negotiated. If
+linked libcurl or OpenSSL cannot offer the hybrid group, `prefer` logs the
+capability reason and uses classical groups where explicit group selection is
+available. TLS version and negotiated key-exchange group are recorded in
+connection metrics and debug logs.
+
+This setting does not alter Apple URLSession or web `fetch`; those stacks
+negotiate groups according to the host OS or browser and Lux cannot force a
+group there. Windows continues to use Schannel as described above and does not
+expose this OpenSSL-specific setting. See the [cryptography
+inventory](../architecture/cryptography.md) for platform versions and other
+algorithms.
+
 ### Transport interface
 
 The interface joins the Penumbra port contract, next to the other port interfaces in the non-installed

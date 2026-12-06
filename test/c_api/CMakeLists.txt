@@ -6,9 +6,17 @@ set_target_properties(lux_c_api_consumer PROPERTIES
 lux_target_options(lux_c_api_consumer)
 lux_disable_exceptions(lux_c_api_consumer)
 target_link_libraries(lux_c_api_consumer PRIVATE
-  umbra::c_api umbra::manifest umbra::observability lux_test::fake_port GTest::gtest_main)
+  umbra::c_api umbra::manifest umbra::observability lux_test::fake_port
+  lux_test::fake_sample_source GTest::gtest_main)
 if(LUX_PORT STREQUAL "desktop")
-  target_link_libraries(lux_c_api_consumer PRIVATE lux::player)
+  target_sources(lux_c_api_consumer PRIVATE c_api_playback_consumer.c)
+  target_link_libraries(lux_c_api_consumer PRIVATE
+    lux::player umbra::base_test_support umbra::source)
+  target_include_directories(lux_c_api_consumer PRIVATE
+    "${PROJECT_SOURCE_DIR}/penumbra/desktop/internal_include")
+  target_compile_definitions(lux_c_api_consumer PRIVATE
+    LUX_C_API_DESKTOP_PLAYBACK=1
+    LUX_PROGRESSIVE_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures")
 endif()
 target_include_directories(lux_c_api_consumer PRIVATE
   "${PROJECT_SOURCE_DIR}/umbra/c_api/internal_include"

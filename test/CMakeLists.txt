@@ -1,5 +1,18 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
+if(CMAKE_SYSTEM_NAME MATCHES "^(Darwin|Linux)$")
+  lux_add_test(NAME lux_c_abi_stability
+    COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/tools/ci/check_c_abi.py"
+      --library "$<TARGET_FILE:umbra_c_api>" --version "${PROJECT_VERSION}"
+    LABELS integration)
+endif()
+
+lux_add_test(NAME android_elf_alignment_unit
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${PROJECT_SOURCE_DIR}/tools/android" -p "test_*.py"
+  LABELS unit)
+
 add_test(NAME shared_icons_codegen
   COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/icons/generate.py" --check)
 add_test(NAME shared_icons_golden
@@ -16,6 +29,10 @@ if(LUX_NODE_EXECUTABLE)
   lux_add_test(NAME web_bindings_test
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/bindings.test.mjs"
+    LABELS unit)
+  lux_add_test(NAME web_source_buffer_queue_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/source_buffer_queue.test.mjs"
     LABELS unit)
   lux_add_test(NAME web_bindings_copy_benchmark
     COMMAND "${LUX_NODE_EXECUTABLE}"
@@ -203,8 +220,13 @@ if(LUX_PORT STREQUAL "desktop")
     "${PROJECT_SOURCE_DIR}/tools/av_sync/capture_runner.cc")
   target_link_libraries(av_sync_capture_runner PRIVATE
     lux::player penumbra::desktop_port umbra::pipeline
-    umbra::observability)
+    umbra::observability absl::strings)
   lux_target_options(av_sync_capture_runner)
+  lux_add_test(NAME av_sync_capture_runner_cli
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/av_sync/capture_runner_cli_test.py"
+      "$<TARGET_FILE:av_sync_capture_runner>"
+    LABELS unit)
   lux_add_test(NAME av_sync_capture_integration
     COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/av_sync/capture_integration.py"
@@ -288,6 +310,12 @@ if(Python3_VERSION VERSION_GREATER_EQUAL 3.11)
   add_test(NAME settings_codegen_generator
     COMMAND "${Python3_EXECUTABLE}" -m unittest discover
       -s "${PROJECT_SOURCE_DIR}/tools/settings" -p "test_generate.py")
+  add_test(NAME abi_codegen_generator
+    COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+      -s "${PROJECT_SOURCE_DIR}/tools/settings" -p "test_abi.py")
+  add_test(NAME apple_framework_headers
+    COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+      -s "${PROJECT_SOURCE_DIR}/tools/apple" -p "test_build_xcframework.py")
   add_test(NAME error_catalogue_generator
     COMMAND "${Python3_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/tools/errors/generate_test.py")

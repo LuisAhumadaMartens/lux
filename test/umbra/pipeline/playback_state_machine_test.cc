@@ -87,6 +87,10 @@ class GatedRunner final : public penumbra::ControlTaskRunner {
     if (refuse) {
       return absl::UnavailableError("the sequence is stopped");
     }
+    if (delay ==
+        absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs)) {
+      ++progress_posts;
+    }
     return inner_->PostTask(std::move(task), delay);
   }
 
@@ -95,6 +99,7 @@ class GatedRunner final : public penumbra::ControlTaskRunner {
   }
 
   bool refuse = false;
+  int progress_posts = 0;
 
  private:
   std::shared_ptr<penumbra::ControlTaskRunner> inner_;
@@ -609,6 +614,41 @@ TEST_F(MachineTest, PreloadNoneStillDefersTheOpenAfterSelection) {
   EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kLoading);
 }
 
+TEST_F(MachineTest, ResumingDeferredOpenArmsStallTimer) {
+  Create();
+  source_ = std::make_shared<test::SourceControl>();
+  Do([this] {
+    machine_->SetPreload(player::Preload::kNone);
+    machine_->Load(
+        [this] { return std::make_unique<test::FakeSampleSource>(source_); });
+  });
+  EXPECT_EQ(Pull(), (Names{"loadstart", "suspend"}));
+  Do([this] { machine_->SetPreload(player::Preload::kAuto); });
+  ASSERT_TRUE(source_->opened);
+  env_.FastForwardBy(absl::Milliseconds(PlaybackStateMachine::kStalledAfterMs));
+  EXPECT_EQ(Pull(), (Names{"stalled"}));
+}
+
+TEST_F(MachineTest, ProgressTimerOnlyArmsForNewData) {
+  const auto gated = std::make_shared<GatedRunner>(control_);
+  Do([this, gated] {
+    machine_ = std::make_unique<PlaybackStateMachine>(port_, gated, config_);
+  });
+  Load();
+  env_.FastForwardBy(
+      absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs * 2));
+  EXPECT_EQ(gated->progress_posts, 0);
+  Open();
+  Grant(kVideoTrack);
+  EXPECT_EQ(gated->progress_posts, 1);
+  env_.FastForwardBy(
+      absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs));
+  EXPECT_EQ(gated->progress_posts, 1);
+  env_.FastForwardBy(
+      absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs));
+  EXPECT_EQ(gated->progress_posts, 1);
+}
+
 TEST_F(MachineTest, SeekBeforeSelectionBecomesTheDefaultStartPosition) {
   Create();
   source_ = std::make_shared<test::SourceControl>();
@@ -755,6 +795,134 @@ TEST_F(MachineTest, UnsolicitedSamplesAreIgnored) {
   EXPECT_TRUE(Fake()->Samples().empty());
 }
 
+TEST_F(MachineTest, SourceGrantAcceptsOneFullBatch) {
+  Create();
+  Load();
+  Open();
+  Grant(kVideoTrack, 3);
+  EXPECT_EQ(Fake()->Samples().size(), 3);
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, SourceGrantForwardsSmallerBatchesWithoutWaiting) {
+  Create();
+  Load();
+  Open();
+  source_->Hold();
+  Grant(kVideoTrack, 3);
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 1});
+  });
+  ASSERT_EQ(Fake()->Samples().size(), 1);
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
+  });
+  EXPECT_EQ(Fake()->Samples().size(), 1);
+  Grant(kVideoTrack, 1);
+  ASSERT_EQ(Fake()->Samples().size(), 2);
+  Grant(kVideoTrack, 1);
+  ASSERT_EQ(Fake()->Samples().size(), 3);
+  EXPECT_EQ(Fake()->Samples()[0].pts.value, 0);
+  EXPECT_EQ(Fake()->Samples()[1].pts.value, 100);
+  EXPECT_EQ(Fake()->Samples()[2].pts.value, 200);
+  EXPECT_EQ(source_->requests.size(), 1);
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, SourceGrantRejectsBatchExceedingRemainder) {
+  Create();
+  Load();
+  Open();
+  source_->Hold();
+  Grant(kVideoTrack, 3);
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
+  });
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
+  });
+  EXPECT_TRUE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, PartialSourceGrantFlushesBeforeEndOfStream) {
+  Create();
+  Load(200);
+  Open();
+  Grant(kVideoTrack, 3);
+  EXPECT_EQ(Fake()->Samples().size(), 2);
+  EXPECT_FALSE(machine_->GetError().has_value());
+  Grant(kVideoTrack, 3);
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, QueuedSamplesDrainBeforeEndOfStream) {
+  Create();
+  Load();
+  Open();
+  source_->Hold();
+  Grant(kVideoTrack, 4);
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 1});
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 3});
+    source_->sink->OnEndOfStream(1, kVideoTrack);
+  });
+  ASSERT_EQ(Fake()->Samples().size(), 1);
+  Grant(kVideoTrack, 1);
+  Grant(kVideoTrack, 2);
+  ASSERT_EQ(Fake()->Samples().size(), 4);
+  for (size_t i = 0; i < 4; ++i) {
+    EXPECT_EQ(Fake()->Samples()[i].pts.value, static_cast<int64_t>(i) * 100);
+  }
+  Grant(kVideoTrack, 1);
+  EXPECT_FALSE(machine_->GetError().has_value());
+  Do([this] { EXPECT_FALSE(Fake()->RequestData(kVideoTrack, 1).ok()); });
+}
+
+TEST_F(MachineTest, PortGrantWaitsForOutstandingSourceGrant) {
+  Create();
+  Load();
+  Open();
+  source_->Hold();
+  Grant(kVideoTrack, 3);
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 1});
+  });
+  Grant(kVideoTrack, 1);
+  EXPECT_EQ(source_->requests.size(), 1);
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
+  });
+  ASSERT_EQ(Fake()->Samples().size(), 2);
+  Grant(kVideoTrack, 1);
+  EXPECT_EQ(Fake()->Samples().size(), 3);
+  EXPECT_EQ(source_->requests.size(), 1);
+}
+
+TEST_F(MachineTest, SeekDiscardsPartialSourceGrant) {
+  Create();
+  Load();
+  Open();
+  source_->Hold();
+  Grant(kVideoTrack, 3);
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 1});
+  });
+  Do([this] {
+    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 1});
+  });
+  Seek(500);
+  Do([this] {
+    source_->sink->OnSamples(1, kVideoTrack, {penumbra::EncodedSample{}});
+  });
+  EXPECT_TRUE(Fake()->Samples().empty());
+  Grant(kVideoTrack, 2);
+  Do([this] {
+    source_->Deliver({.ticket = 2, .track_id = kVideoTrack, .max_samples = 2});
+  });
+  ASSERT_EQ(Fake()->Samples().size(), 2);
+  EXPECT_EQ(Fake()->Samples()[0].pts.value, 500);
+}
+
 TEST_F(MachineTest, PlayAfterPrerollFiresPlayThenPlayingThenResolves) {
   ToReady();
   StartPlayback();
@@ -894,6 +1062,48 @@ TEST_F(MachineTest, LifecycleTransitionsFollowTheTable) {
   EXPECT_EQ(TransitionNames(),
             (Names{"idle>loading", "loading>prerolling", "prerolling>ready",
                    "ready>playing", "playing>paused"}));
+}
+
+TEST_F(MachineTest, SourcePlaybackPositionFollowsThePortClockAndPause) {
+  ToPlaying();
+  const auto sink = source_->sink;
+  const auto ticket = Fake()->Ticket();
+  Do([&] {
+    Fake()->SetMediaTime(MediaTime::FromMilliseconds(100));
+    EXPECT_EQ(sink->PlaybackPosition(ticket), MediaTime::FromMilliseconds(100));
+    ASSERT_TRUE(Fake()->Advance(absl::Milliseconds(300)).ok());
+    EXPECT_EQ(sink->PlaybackPosition(ticket), MediaTime::FromMilliseconds(400));
+  });
+  Pause();
+  Do([&] {
+    ASSERT_TRUE(Fake()->Advance(absl::Seconds(2)).ok());
+    EXPECT_EQ(sink->PlaybackPosition(ticket), MediaTime::FromMilliseconds(400));
+    Fake()->SetMediaTime(MediaTime::Unknown());
+    EXPECT_FALSE(sink->PlaybackPosition(ticket).has_value());
+  });
+}
+
+TEST_F(MachineTest, SourcePlaybackPositionInvalidatesSeeksAndOldSources) {
+  ToReady();
+  const auto old_sink = source_->sink;
+  const auto old_ticket = Fake()->Ticket();
+  Do([&] {
+    Fake()->SetMediaTime(MediaTime::FromMilliseconds(200));
+    ASSERT_EQ(old_sink->PlaybackPosition(old_ticket),
+              MediaTime::FromMilliseconds(200));
+    ASSERT_TRUE(machine_->Seek(MediaTime::FromMilliseconds(1000)).ok());
+    EXPECT_FALSE(old_sink->PlaybackPosition(old_ticket).has_value());
+    EXPECT_FALSE(old_sink->PlaybackPosition(Fake()->Ticket()).has_value());
+  });
+  Preroll(1);
+  Do([&] {
+    Fake()->SetMediaTime(MediaTime::FromMilliseconds(1100));
+    EXPECT_FALSE(old_sink->PlaybackPosition(old_ticket).has_value());
+    EXPECT_EQ(old_sink->PlaybackPosition(Fake()->Ticket()),
+              MediaTime::FromMilliseconds(1100));
+  });
+  Load();
+  Do([&] { EXPECT_FALSE(old_sink->PlaybackPosition(old_ticket).has_value()); });
 }
 
 TEST_F(MachineTest, SeekWhilePausedFiresSeekingTimeUpdateSeekedCanPlay) {
@@ -1458,8 +1668,99 @@ TEST_F(MachineTest, RepeatedRecreationBecomesFatal) {
   EXPECT_FALSE(machine_->GetError().has_value());
   Do([this] { ReportRecreate(Fake()); });
   ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kPlayerInternal);
   EXPECT_EQ(machine_->GetState(), S::kError);
   EXPECT_EQ(port_.ActivePlayers(), 0);
+}
+
+TEST_F(MachineTest, CapabilityRecreateExhaustionReportsCapabilityChanged) {
+  config_.max_recreate_attempts = 1;
+  ToPlaying();
+  auto report = [this] {
+    ASSERT_TRUE(
+        Fake()
+            ->ReportError({.status = absl::UnavailableError("route lost"),
+                           .category = penumbra::PortErrorCategory::kCapability,
+                           .recovery = penumbra::RecoveryHint::kRecreate})
+            .ok());
+  };
+  Do(report);
+  EXPECT_EQ(port_.PlayersCreated(), 2);
+  EXPECT_FALSE(machine_->GetError().has_value());
+  Do(report);
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kCapabilityChanged);
+  EXPECT_EQ(machine_->GetError()->code, MediaErrorCode::kDecode);
+  EXPECT_EQ(machine_->GetState(), S::kError);
+  EXPECT_EQ(port_.ActivePlayers(), 0);
+}
+
+TEST_F(MachineTest, CapabilityFatalStillReportsCodecUnsupported) {
+  ToReady();
+  Do([this] {
+    ASSERT_TRUE(
+        Fake()
+            ->ReportError({.status = absl::UnavailableError("capability"),
+                           .category = penumbra::PortErrorCategory::kCapability,
+                           .recovery = penumbra::RecoveryHint::kFatal})
+            .ok());
+  });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kCodecUnsupported);
+}
+
+TEST_F(MachineTest, CapabilityTransientRemainsTelemetryOnly) {
+  ToPlaying();
+  Do([this] {
+    ASSERT_TRUE(
+        Fake()
+            ->ReportError({.status = absl::UnavailableError("capability"),
+                           .category = penumbra::PortErrorCategory::kCapability,
+                           .recovery = penumbra::RecoveryHint::kTransient})
+            .ok());
+  });
+  EXPECT_TRUE(Pull().empty());
+  EXPECT_FALSE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+}
+
+TEST_F(MachineTest, CapabilityRecreateExhaustionKeepsAttachedDetail) {
+  config_.max_recreate_attempts = 0;
+  ToReady();
+  const base::UrlRedactor redactor;
+  const auto status = base::AttachErrorDetail(
+      absl::PermissionDeniedError("license"),
+      Detail(base::ErrorCode::kDrmLicenseDenied), redactor);
+  Do([this, &status] {
+    ASSERT_TRUE(
+        Fake()
+            ->ReportError({.status = status,
+                           .category = penumbra::PortErrorCategory::kCapability,
+                           .recovery = penumbra::RecoveryHint::kRecreate})
+            .ok());
+  });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kDrmLicenseDenied);
+}
+
+TEST_F(MachineTest, CapabilityRecreateCreateFailureUsesCreateFailureDetail) {
+  ToPlaying();
+  port_.FailNextCreate(absl::UnavailableError("no decoder"));
+  Do([this] {
+    ASSERT_TRUE(
+        Fake()
+            ->ReportError({.status = absl::UnavailableError("route lost"),
+                           .category = penumbra::PortErrorCategory::kCapability,
+                           .recovery = penumbra::RecoveryHint::kRecreate})
+            .ok());
+  });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kDecoderInitializationFailed);
 }
 
 TEST_F(MachineTest, PresentingResetsTheRecreationBudget) {

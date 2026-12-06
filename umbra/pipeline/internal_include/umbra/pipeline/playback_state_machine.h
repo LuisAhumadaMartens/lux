@@ -99,6 +99,8 @@ class PlaybackStateMachine {
   void SetLoop(bool loop) { loop_ = loop; }
   void SetAutoplay(bool autoplay) { autoplay_ = autoplay; }
   void SetPreload(player::Preload preload);
+  void SetDecoderBlocklistOverrides(std::vector<std::string> extra_decoders,
+                                    std::vector<std::string> ignored_entries);
   [[nodiscard]] absl::Status SetBufferConfig(BufferManager::Config config);
   [[nodiscard]] BufferManager::Config GetBufferConfig() const;
   [[nodiscard]] absl::Status SetTimeUpdateInterval(int interval_ms);
@@ -148,6 +150,8 @@ class PlaybackStateMachine {
     bool eos_written = false;
     bool source_ended = false;
     size_t grant = 0;
+    size_t source_grant = 0;
+    std::vector<penumbra::EncodedSample> pending_samples;
   };
 
   struct Anchor {
@@ -214,6 +218,7 @@ class PlaybackStateMachine {
   void OnSourceDuration(penumbra::MediaTime duration);
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
+  bool WritePendingSamples(TrackState& track);
   void OnSourceEndOfStream(penumbra::SeekTicket ticket, uint32_t track_id);
   void OnSourceError(base::ErrorDetail detail);
 
@@ -228,6 +233,7 @@ class PlaybackStateMachine {
   penumbra::PlayerFactory& factory_;
   std::shared_ptr<penumbra::ControlTaskRunner> control_;
   Config config_;
+  penumbra::DecoderSettings decoder_settings_;
   BufferManager buffer_manager_;
   MemoryProfilePolicy memory_profile_;
   penumbra::Port* port_ = nullptr;

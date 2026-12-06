@@ -1,9 +1,16 @@
 #include "penumbra/desktop/curl_http_transport.h"
 
+#include <absl/strings/cord.h>
 #include <curl/curl.h>
+#include <curl/curlver.h>
 #include <curl/easy.h>
 #include <curl/multi.h>
 #include <curl/system.h>
+
+#ifdef LUX_DESKTOP_OPENSSL_API
+#include <openssl/crypto.h>
+#include <openssl/ssl.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -27,9 +34,11 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/http_transport.h"
+#include "penumbra/interface/port_types.h"
 #include "penumbra/interface/shared_bytes.h"
 
 namespace penumbra::desktop {
@@ -43,6 +52,10 @@ constexpr bool kSystemTrustStore = false;
 
 constexpr int kPollMilliseconds = 1000;
 constexpr std::string_view kStatusLinePrefix = "HTTP/";
+constexpr std::string_view kHybridTlsGroups =
+    "X25519MLKEM768:X25519:P-256:P-384";
+constexpr std::string_view kRequiredHybridTlsGroup = "X25519MLKEM768";
+constexpr std::string_view kClassicalTlsGroups = "X25519:P-256:P-384";
 
 absl::Duration Now() {
   return absl::FromChrono(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -187,6 +200,134 @@ std::string Lower(std::string text) {
   return text;
 }
 
+std::string CanonicalTlsGroupName(std::string_view group) {
+  const std::string lower = Lower(std::string(group));
+  if (lower == "x25519mlkem768") {
+    return "X25519MLKEM768";
+  }
+  if (lower == "x25519") {
+    return "X25519";
+  }
+  if (lower == "prime256v1" || lower == "secp256r1") {
+    return "P-256";
+  }
+  if (lower == "secp384r1") {
+    return "P-384";
+  }
+  return std::string(group);
+}
+
+struct TlsGroupSupport {
+  bool openssl_backend = false;
+  bool curve_option = false;
+  bool hybrid_group = false;
+  std::string reason;
+};
+
+bool OpenSslVersionAtLeast35(std::string_view version) {
+  constexpr std::string_view kPrefix = "OpenSSL/";
+  if (!version.starts_with(kPrefix)) {
+    return false;
+  }
+  version.remove_prefix(kPrefix.size());
+  const size_t dot = version.find('.');
+  if (dot == std::string_view::npos) {
+    return false;
+  }
+  int major = 0;
+  if (!absl::SimpleAtoi(version.substr(0, dot), &major)) {
+    return false;
+  }
+  version.remove_prefix(dot + 1);
+  const size_t minor_end = version.find('.');
+  int minor = 0;
+  if (!absl::SimpleAtoi(version.substr(0, minor_end), &minor)) {
+    return false;
+  }
+  return major > 3 || (major == 3 && minor >= 5);
+}
+
+TlsGroupSupport DetectTlsGroupSupport() {
+  const curl_version_info_data* info = curl_version_info(CURLVERSION_NOW);
+  if (info == nullptr) {
+    return {.openssl_backend = false,
+            .curve_option = false,
+            .hybrid_group = false,
+            .reason = "libcurl version information is unavailable"};
+  }
+  if ((info->features & CURL_VERSION_SSL) == 0 ||
+      info->ssl_version == nullptr) {
+    return {.openssl_backend = false,
+            .curve_option = false,
+            .hybrid_group = false,
+            .reason = "libcurl has no TLS backend"};
+  }
+  if (!std::string_view(info->ssl_version).starts_with("OpenSSL/")) {
+    return {.openssl_backend = false,
+            .curve_option = false,
+            .hybrid_group = false,
+            .reason = absl::StrCat("libcurl TLS backend is ", info->ssl_version,
+                                   ", not OpenSSL")};
+  }
+  TlsGroupSupport support;
+  support.openssl_backend = true;
+#if LIBCURL_VERSION_NUM >= 0x073100
+  support.curve_option = info->version_num >= 0x073100;
+#endif
+  if (!support.curve_option) {
+    support.reason = "libcurl does not support CURLOPT_SSL_EC_CURVES";
+    return support;
+  }
+#ifdef LUX_DESKTOP_OPENSSL_API
+  if (OpenSSL_version_num() < 0x30500000L ||
+      !OpenSslVersionAtLeast35(info->ssl_version)) {
+    support.reason = "the libcurl-linked OpenSSL version is older than 3.5";
+    return support;
+  }
+  SSL_CTX* context = SSL_CTX_new(TLS_client_method());
+  if (context == nullptr) {
+    support.reason = "OpenSSL could not create a TLS client context";
+    return support;
+  }
+  support.hybrid_group =
+      SSL_CTX_set1_groups_list(context, "X25519MLKEM768") == 1;
+  SSL_CTX_free(context);
+  if (!support.hybrid_group) {
+    support.reason =
+        "the linked OpenSSL provider does not expose X25519MLKEM768";
+  }
+#else
+  support.reason = "Lux was built without the OpenSSL TLS group API";
+#endif
+  return support;
+}
+
+std::pair<std::string, std::string> TlsConnectionDetails(CURL* easy) {
+#ifdef LUX_DESKTOP_OPENSSL_API
+  const curl_tlssessioninfo* session = nullptr;
+  if (curl_easy_getinfo(easy, CURLINFO_TLS_SSL_PTR, &session) != CURLE_OK ||
+      session == nullptr || session->backend != CURLSSLBACKEND_OPENSSL ||
+      session->internals == nullptr) {
+    return {};
+  }
+  auto* ssl = static_cast<SSL*>(session->internals);
+  const char* version = SSL_get_version(ssl);
+  const char* group = SSL_get0_group_name(ssl);
+  return {version == nullptr ? std::string() : std::string(version),
+          group == nullptr ? std::string() : CanonicalTlsGroupName(group)};
+#else
+  static_cast<void>(easy);
+  return {};
+#endif
+}
+
+absl::Status TlsPostQuantumRequiredError(std::string_view detail) {
+  absl::Status error = absl::FailedPreconditionError(
+      absl::StrCat("TLS post-quantum key exchange is required: ", detail));
+  error.SetPayload(kTlsPostQuantumRequiredPayload, absl::Cord());
+  return error;
+}
+
 }
 
 struct TransferControl {
@@ -202,7 +343,12 @@ class CurlHttpTransport::Core {
         ca_bundle_(options_.ca_bundle_path.has_value() ? options_.ca_bundle_path
                                                        : FindSystemCaBundle()),
         multi_(curl_multi_init()),
-        worker_([this] { Run(); }) {}
+        tls_group_support_(DetectTlsGroupSupport()) {
+    if (!tls_group_support_.hybrid_group) {
+      LogTlsFallback(tls_group_support_.reason);
+    }
+    worker_ = std::thread([this] { Run(); });
+  }
 
   Core(const Core&) = delete;
   Core& operator=(const Core&) = delete;
@@ -235,6 +381,8 @@ class CurlHttpTransport::Core {
     transfer->request = std::move(request);
     transfer->callbacks = std::move(callbacks);
     transfer->request_start = Now();
+    transfer->tls_post_quantum_mode =
+        tls_post_quantum_mode_.load(std::memory_order_relaxed);
     {
       const std::scoped_lock lock(mutex_);
       if (stopped_) {
@@ -268,6 +416,14 @@ class CurlHttpTransport::Core {
 
   void Wake() { curl_multi_wakeup(multi_); }
 
+  void SetTlsPostQuantumMode(TlsPostQuantumMode mode) {
+    tls_post_quantum_mode_.store(mode, std::memory_order_relaxed);
+    if (mode == TlsPostQuantumMode::kPrefer &&
+        !tls_group_support_.hybrid_group) {
+      LogTlsFallback(tls_group_support_.reason);
+    }
+  }
+
  private:
   struct Transfer {
     HttpRequest request;
@@ -283,10 +439,30 @@ class CurlHttpTransport::Core {
     absl::Duration request_start;
     std::optional<absl::Duration> first_arrival;
     uint64_t body_bytes = 0;
+    std::string tls_version;
+    std::string tls_key_exchange_group;
+    TlsPostQuantumMode tls_post_quantum_mode = TlsPostQuantumMode::kPrefer;
+    absl::Status configuration_error;
     bool head_sent = false;
     bool paused_applied = false;
     bool delivery_failed = false;
   };
+
+  void Log(LogLevel level, const std::string& message) const {
+    if (options_.log) {
+      options_.log(level, message);
+    }
+  }
+
+  void LogTlsFallback(std::string_view reason) {
+    if (fallback_logged_.exchange(true, std::memory_order_relaxed)) {
+      return;
+    }
+    Log(LogLevel::kWarning,
+        absl::StrCat("X25519MLKEM768 is unavailable; using classical TLS "
+                     "groups where supported: ",
+                     reason));
+  }
 
   class Handle final : public HttpRequestHandle {
    public:
@@ -410,6 +586,10 @@ class CurlHttpTransport::Core {
       return total;
     }
     if (line.starts_with(kStatusLinePrefix)) {
+      const auto [tls_version, tls_group] =
+          TlsConnectionDetails(transfer->easy);
+      transfer->tls_version = tls_version;
+      transfer->tls_key_exchange_group = tls_group;
       transfer->response_headers.clear();
       const std::string_view text(line);
       const size_t space = text.find(' ');
@@ -431,8 +611,82 @@ class CurlHttpTransport::Core {
     return total;
   }
 
+  bool ConfigureTlsGroups(Transfer& transfer, CURL* easy) {
+#if LIBCURL_VERSION_NUM >= 0x073100
+    const TlsPostQuantumMode mode = transfer.tls_post_quantum_mode;
+    std::string_view groups = kHybridTlsGroups;
+    if (mode == TlsPostQuantumMode::kRequire) {
+      groups = kRequiredHybridTlsGroup;
+    } else if (mode == TlsPostQuantumMode::kOff ||
+               !tls_group_support_.hybrid_group) {
+      groups = kClassicalTlsGroups;
+    }
+    const std::string group_list(groups);
+    if (curl_easy_setopt(easy, CURLOPT_SSL_EC_CURVES, group_list.c_str()) ==
+        CURLE_OK) {
+      return true;
+    }
+    if (mode == TlsPostQuantumMode::kPrefer &&
+        tls_group_support_.hybrid_group) {
+      const std::string classical_groups(kClassicalTlsGroups);
+      if (curl_easy_setopt(easy, CURLOPT_SSL_EC_CURVES,
+                           classical_groups.c_str()) != CURLE_OK) {
+        transfer.configuration_error = absl::UnavailableError(
+            "libcurl rejected hybrid and classical TLS group lists");
+        return false;
+      }
+      LogTlsFallback("libcurl rejected the hybrid group list");
+      return true;
+    }
+    if (mode == TlsPostQuantumMode::kRequire) {
+      transfer.configuration_error = TlsPostQuantumRequiredError(
+          "libcurl rejected the required hybrid group");
+    } else {
+      transfer.configuration_error = absl::UnavailableError(
+          "libcurl rejected the classical TLS group list");
+    }
+    return false;
+#else
+    static_cast<void>(easy);
+    transfer.configuration_error =
+        absl::UnavailableError("libcurl cannot configure TLS groups");
+    return false;
+#endif
+  }
+
+  bool ConfigureTls(Transfer& transfer, CURL* easy, bool https) {
+    const TlsPostQuantumMode mode = transfer.tls_post_quantum_mode;
+    if (!https) {
+      if (mode == TlsPostQuantumMode::kRequire) {
+        transfer.configuration_error =
+            TlsPostQuantumRequiredError("the request does not use HTTPS");
+        return false;
+      }
+      return true;
+    }
+    if (mode == TlsPostQuantumMode::kRequire &&
+        !tls_group_support_.hybrid_group) {
+      transfer.configuration_error =
+          TlsPostQuantumRequiredError(tls_group_support_.reason);
+      return false;
+    }
+    if (mode == TlsPostQuantumMode::kOff && !tls_group_support_.curve_option) {
+      transfer.configuration_error = absl::UnavailableError(
+          "libcurl cannot enforce classical-only TLS groups");
+      return false;
+    }
+    curl_easy_setopt(easy, CURLOPT_SSLVERSION,
+                     mode == TlsPostQuantumMode::kRequire
+                         ? CURL_SSLVERSION_TLSv1_3
+                         : CURL_SSLVERSION_TLSv1_2);
+    return !tls_group_support_.curve_option ||
+           ConfigureTlsGroups(transfer, easy);
+  }
+
   bool Configure(Transfer& transfer) {
     const HttpRequest& request = transfer.request;
+    const TlsPostQuantumMode mode = transfer.tls_post_quantum_mode;
+    const bool https = IsHttps(request.url);
     CURL* easy = curl_easy_init();
     if (easy == nullptr) {
       return false;
@@ -452,11 +706,11 @@ class CurlHttpTransport::Core {
     curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(easy, CURLOPT_MAXREDIRS,
                      static_cast<long>(request.redirects.max_redirects));
-    curl_easy_setopt(
-        easy, CURLOPT_REDIR_PROTOCOLS_STR,
-        IsHttps(request.url) && !request.redirects.allow_https_downgrade
-            ? "https"
-            : "http,https");
+    curl_easy_setopt(easy, CURLOPT_REDIR_PROTOCOLS_STR,
+                     (mode == TlsPostQuantumMode::kRequire ||
+                      (https && !request.redirects.allow_https_downgrade))
+                         ? "https"
+                         : "http,https");
     curl_easy_setopt(
         easy, CURLOPT_CONNECTTIMEOUT_MS,
         static_cast<long>(absl::ToInt64Milliseconds(request.connect_timeout)));
@@ -465,6 +719,9 @@ class CurlHttpTransport::Core {
     curl_easy_setopt(easy, CURLOPT_PIPEWAIT, 1L);
     curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, 1L);
     curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, 2L);
+    if (!ConfigureTls(transfer, easy, https)) {
+      return false;
+    }
     if (ca_bundle_.has_value()) {
       curl_easy_setopt(easy, CURLOPT_CAINFO, ca_bundle_->c_str());
     }
@@ -523,9 +780,21 @@ class CurlHttpTransport::Core {
       if (result == CURLE_OK) {
         Complete(t);
       } else {
-        absl::Status error =
-            StatusFromCurl(result, std::string_view(t.error.data()),
-                           t.status >= 300 && t.status < 400);
+        const bool after_redirect = t.status >= 300 && t.status < 400;
+        absl::Status error;
+        if (!t.configuration_error.ok()) {
+          error = t.configuration_error;
+        } else if (t.tls_post_quantum_mode == TlsPostQuantumMode::kRequire &&
+                   (result == CURLE_SSL_CONNECT_ERROR ||
+                    (after_redirect && result == CURLE_UNSUPPORTED_PROTOCOL))) {
+          const std::string_view detail(t.error.data());
+          error = TlsPostQuantumRequiredError(
+              detail.empty() ? "the TLS peer did not negotiate X25519MLKEM768"
+                             : detail);
+        } else {
+          error = StatusFromCurl(result, std::string_view(t.error.data()),
+                                 after_redirect);
+        }
         static_cast<void>(Invoke(t, [&](HttpTransportCallbacks& callbacks) {
           return callbacks.OnError(std::move(error));
         }));
@@ -541,6 +810,24 @@ class CurlHttpTransport::Core {
   }
 
   void Complete(Transfer& t) {
+    const auto [current_tls_version, current_tls_group] =
+        TlsConnectionDetails(t.easy);
+    const std::string& tls_version =
+        t.tls_version.empty() ? current_tls_version : t.tls_version;
+    const std::string& tls_group = t.tls_key_exchange_group.empty()
+                                       ? current_tls_group
+                                       : t.tls_key_exchange_group;
+    if (t.tls_post_quantum_mode == TlsPostQuantumMode::kRequire &&
+        tls_group != "X25519MLKEM768") {
+      static_cast<void>(Invoke(t, [&](HttpTransportCallbacks& callbacks) {
+        return callbacks.OnError(TlsPostQuantumRequiredError(
+            tls_group.empty()
+                ? "the negotiated TLS key-exchange group is unavailable"
+                : absl::StrCat("the negotiated TLS key-exchange group was ",
+                               tls_group)));
+      }));
+      return;
+    }
     if (!EnsureHead(t).ok()) {
       return;
     }
@@ -548,6 +835,8 @@ class CurlHttpTransport::Core {
     metrics.status = t.status;
     metrics.protocol = t.protocol;
     metrics.final_url = EffectiveUrl(t.easy, t.request.url);
+    metrics.tls_version = tls_version;
+    metrics.tls_key_exchange_group = tls_group;
     metrics.request_start = t.request_start;
     metrics.completion =
         std::max(Now(), t.first_arrival.value_or(t.request_start));
@@ -571,6 +860,14 @@ class CurlHttpTransport::Core {
     }
     if (tls.has_value() && connect.has_value() && *tls > *connect) {
       metrics.tls = *tls - *connect;
+    }
+    if (!metrics.tls_version.empty()) {
+      Log(LogLevel::kDebug,
+          absl::StrCat("TLS negotiated: ", metrics.tls_version,
+                       "; key-exchange group: ",
+                       metrics.tls_key_exchange_group.empty()
+                           ? "unavailable"
+                           : metrics.tls_key_exchange_group));
     }
     static_cast<void>(Invoke(t, [&](HttpTransportCallbacks& callbacks) {
       return callbacks.OnComplete(std::move(metrics));
@@ -619,7 +916,10 @@ class CurlHttpTransport::Core {
     }
     if (!Configure(*transfer)) {
       Release(*transfer);
-      absl::Status error = absl::InternalError("curl initialisation failed");
+      absl::Status error =
+          transfer->configuration_error.ok()
+              ? absl::InternalError("curl initialisation failed")
+              : transfer->configuration_error;
       static_cast<void>(Invoke(*transfer, [&](HttpTransportCallbacks& cb) {
         return cb.OnError(std::move(error));
       }));
@@ -664,6 +964,10 @@ class CurlHttpTransport::Core {
   std::vector<std::shared_ptr<TransferControl>> controls_;
   std::vector<std::shared_ptr<Transfer>> active_;
   int callbacks_in_flight_ = 0;
+  std::atomic<TlsPostQuantumMode> tls_post_quantum_mode_{
+      TlsPostQuantumMode::kPrefer};
+  TlsGroupSupport tls_group_support_;
+  std::atomic<bool> fallback_logged_{false};
   bool stopping_ = false;
   bool stopped_ = false;
   std::thread worker_;
@@ -684,6 +988,10 @@ CurlHttpTransport::~CurlHttpTransport() { static_cast<void>(core_->Stop()); }
 absl::StatusOr<std::unique_ptr<HttpRequestHandle>> CurlHttpTransport::Start(
     HttpRequest request, std::shared_ptr<HttpTransportCallbacks> callbacks) {
   return core_->Submit(std::move(request), std::move(callbacks), core_);
+}
+
+void CurlHttpTransport::SetTlsPostQuantumMode(TlsPostQuantumMode mode) {
+  core_->SetTlsPostQuantumMode(mode);
 }
 
 absl::Status CurlHttpTransport::Stop() { return core_->Stop(); }

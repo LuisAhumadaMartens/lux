@@ -193,7 +193,8 @@ async function startBridge(path) {
   await page.evaluate(async url => {
     const { default: createModule } = await import("/web_fetch_http_bridge.mjs");
     const module = await createModule();
-    module.onTransportTestEvent = () => {};
+    globalThis.bridgeNotifications = 0;
+    module.onTransportTestEvent = () => { ++globalThis.bridgeNotifications; };
     globalThis.bridgeReleased = false;
     module.onTransportTestDestroyed = () => { globalThis.bridgeReleased = true; };
     const size = module.lengthBytesUTF8(url) + 1;
@@ -249,12 +250,15 @@ test("destroying a WASM request during a browser body read releases its callback
   const stream = streams.get("/cancel");
   const result = await page.evaluate(() => {
     const { module, request } = globalThis.bridgeTest;
-    const result = [module._FetchTestCompletions(request), module._FetchTestErrors(request)];
+    const result = [module._FetchTestCompletions(request), module._FetchTestErrors(request),
+      globalThis.bridgeNotifications];
     module._FetchTestDestroy(request);
     return result;
   });
-  assert.deepEqual(result, [0, 0]);
+  assert.deepEqual(result.slice(0, 2), [0, 0]);
+  assert.ok(result[2] > 0);
   await stream.disconnected;
   assert.equal(stream.response.writableFinished, false);
   await page.waitForFunction(() => globalThis.bridgeReleased === true);
+  assert.equal(await page.evaluate(() => globalThis.bridgeNotifications), result[2]);
 });

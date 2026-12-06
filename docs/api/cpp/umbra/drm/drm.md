@@ -331,6 +331,7 @@ Returns a synchronised snapshot of lifecycle state.
 
 \fn std::vector<KeyInformation> umbra::drm::MediaKeySession::GetKeyStatuses() const
 Returns a copy of the latest statuses received from the backend.
+Buffered snapshots older than a published snapshot are discarded.
 
 \fn void umbra::drm::MediaKeySession::SetMessageHandler(MessageHandler handler)
 Replaces the per-session message handler. A copied handler already in flight may still run.

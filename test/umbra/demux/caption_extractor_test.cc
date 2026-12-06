@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -109,6 +110,23 @@ TEST(CaptionExtractorTest, FindsPrefixAndSuffixSeiInHevcSamples) {
   EXPECT_EQ(ExtractCaptionData(CaptionCodec::kHevc, 4, sample).size(), 2U);
 }
 
+TEST(CaptionExtractorTest, FindsAnnexBSeiForBothCodecs) {
+  const Bytes message = WithTrailingBits(SeiMessage(4, Ga94(kTwoTriplets)));
+  for (const auto& [codec, header] :
+       {std::pair{CaptionCodec::kH264, Bytes{0x06}},
+        std::pair{CaptionCodec::kHevc, Bytes{0x4E, 0x01}},
+        std::pair{CaptionCodec::kHevc, Bytes{0x50, 0x01}}}) {
+    Bytes sample = {0, 0, 0, 1};
+    sample.insert(sample.end(), header.begin(), header.end());
+    sample.insert(sample.end(), message.begin(), message.end());
+    const auto result = ExtractCaptionDataAnnexB(codec, sample);
+    ASSERT_EQ(result.size(), 1U);
+    EXPECT_EQ(result[0], (Bytes{0xFC, 0x80, 0x80, 0xFD, 0x81, 0x82}));
+  }
+  EXPECT_TRUE(
+      ExtractCaptionDataAnnexB(CaptionCodec::kH264, Bytes{6, 1}).empty());
+}
+
 TEST(CaptionExtractorTest, ExtractsHdr10PlusRegisteredUserData) {
   const std::vector<uint8_t> sample = {0,    0,    0,    11,   0x06,
                                        0x04, 0x07, 0xB5, 0x00, 0x3C,
@@ -155,6 +173,17 @@ TEST(CaptionExtractorTest, BoundsTheMessagesReadPerSample) {
     sei.insert(sei.end(), message.begin(), message.end());
   }
   EXPECT_LE(ExtractCaptionDataFromSei(WithTrailingBits(sei)).size(),
+            kMaxCaptionMessagesPerSample);
+}
+
+TEST(CaptionExtractorTest, BoundsMessagesAcrossMultipleNalUnits) {
+  const Bytes message = WithTrailingBits(SeiMessage(4, Ga94(kTwoTriplets)));
+  Bytes sample;
+  for (size_t i = 0; i < kMaxCaptionMessagesPerSample + 1; ++i) {
+    sample.insert(sample.end(), {0, 0, 0, 1, 0x06});
+    sample.insert(sample.end(), message.begin(), message.end());
+  }
+  EXPECT_EQ(ExtractCaptionDataAnnexB(CaptionCodec::kH264, sample).size(),
             kMaxCaptionMessagesPerSample);
 }
 

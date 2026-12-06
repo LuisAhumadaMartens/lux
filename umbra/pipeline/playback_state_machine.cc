@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -147,6 +149,21 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
  public:
   SourceReceiver(std::shared_ptr<Anchor> machine, uint64_t generation)
       : machine_(std::move(machine)), generation_(generation) {}
+
+  [[nodiscard]] std::optional<penumbra::MediaTime> PlaybackPosition(
+      penumbra::SeekTicket ticket) const override {
+    PlaybackStateMachine* machine = Live();
+    if (machine == nullptr || machine->shut_down_ || machine->seeking_ ||
+        machine->playback_ended_ || machine->error_.has_value() ||
+        machine->player_ == nullptr || machine->ticket_ != ticket) {
+      return std::nullopt;
+    }
+    const auto snapshot = machine->player_->GetSnapshot();
+    if (!snapshot.ok() || !snapshot->media_time.is_finite()) {
+      return std::nullopt;
+    }
+    return std::max(snapshot->media_time, penumbra::MediaTime::Zero());
+  }
 
   void OnOpened(SourceDescription description) override {
     if (PlaybackStateMachine* machine = Live()) {
@@ -364,6 +381,7 @@ void PlaybackStateMachine::SetPreload(player::Preload preload) {
   preload_ = preload;
   if (preload != player::Preload::kNone) {
     ResumeDeferredOpen();
+    UpdateState();
   }
 }
 
@@ -410,7 +428,7 @@ bool PlaybackStateMachine::Fetching() const {
     return true;
   }
   return std::ranges::any_of(tracks_, [](const TrackState& track) {
-    return track.grant > 0 && !track.eos_written;
+    return (track.grant > 0 || track.source_grant > 0) && !track.eos_written;
   });
 }
 
@@ -447,7 +465,7 @@ void PlaybackStateMachine::UpdateTimers() {
   }
   const bool loading = network_ == NetworkState::kLoading && !fetch_complete_ &&
                        !deferred_open_ && !error_.has_value();
-  if (!progress_armed_ && loading) {
+  if (!progress_armed_ && loading && data_since_progress_) {
     progress_armed_ = true;
     ArmTimer(TimerKind::kProgress, absl::Milliseconds(kProgressIntervalMs));
   }
@@ -533,6 +551,14 @@ void PlaybackStateMachine::CompletePendingPlays(
 
 bool PlaybackStateMachine::PlaybackAllowed() const {
   return !config_.allow_playback || config_.allow_playback();
+}
+
+void PlaybackStateMachine::SetDecoderBlocklistOverrides(
+    std::vector<std::string> extra_decoders,
+    std::vector<std::string> ignored_entries) {
+  assert(sequence_.CalledOnValidSequence());
+  decoder_settings_.blocklist_extra_decoders = std::move(extra_decoders);
+  decoder_settings_.blocklist_ignored_entries = std::move(ignored_entries);
 }
 
 void PlaybackStateMachine::Load(SourceFactory resolve_source) {
@@ -1149,6 +1175,7 @@ absl::Status PlaybackStateMachine::CreatePort() {
   config.playback_rate = playback_rate_;
   config.minimum_audible_rate = config_.minimum_audible_rate;
   config.maximum_audible_rate = config_.maximum_audible_rate;
+  config.decoder = decoder_settings_;
   ++port_generation_;
   auto receiver =
       std::make_shared<PortReceiver>(anchor_, control_, port_generation_);
@@ -1214,6 +1241,8 @@ void PlaybackStateMachine::ResetTracks(penumbra::MediaTime position) {
     track.eos_written = false;
     track.source_ended = false;
     track.grant = 0;
+    track.source_grant = 0;
+    track.pending_samples.clear();
   }
 }
 
@@ -1316,7 +1345,9 @@ void PlaybackStateMachine::OnSourceOpened(SourceDescription description) {
                        .buffered_end = position_,
                        .eos_written = false,
                        .source_ended = false,
-                       .grant = 0});
+                       .grant = 0,
+                       .source_grant = 0,
+                       .pending_samples = {}});
   }
   opened_ = true;
   if (duration_ != penumbra::MediaTime::Unknown()) {
@@ -1370,11 +1401,35 @@ void PlaybackStateMachine::OnSourceSamples(
     return;
   }
   TrackState* track = FindTrack(track_id);
-  if (track == nullptr || track->grant == 0 || track->eos_written) {
+  if (track == nullptr || track->source_grant == 0 || track->eos_written ||
+      track->source_ended) {
     return;
   }
-  const absl::Status status = player_->WriteSamples(
-      ticket_, track_id, std::span<const penumbra::EncodedSample>(samples));
+  if (samples.size() > track->source_grant) {
+    FailFatal(MakeDetail(base::ErrorCode::kPlayerInternal,
+                         {{"source_error", "sample batch exceeds grant"}}));
+    return;
+  }
+  track->source_grant -= samples.size();
+  track->pending_samples.insert(track->pending_samples.end(),
+                                std::make_move_iterator(samples.begin()),
+                                std::make_move_iterator(samples.end()));
+  if (track->grant != 0) {
+    static_cast<void>(WritePendingSamples(*track));
+  }
+}
+
+bool PlaybackStateMachine::WritePendingSamples(TrackState& track) {
+  const size_t count = std::min(track.grant, track.pending_samples.size());
+  const auto end =
+      track.pending_samples.begin() + static_cast<std::ptrdiff_t>(count);
+  std::vector<penumbra::EncodedSample> samples(
+      std::make_move_iterator(track.pending_samples.begin()),
+      std::make_move_iterator(end));
+  track.pending_samples.erase(track.pending_samples.begin(), end);
+  const absl::Status status =
+      player_->WriteSamples(ticket_, track.track_id,
+                            std::span<const penumbra::EncodedSample>(samples));
   if (!status.ok()) {
     HandlePortFailure(
         {.status = status,
@@ -1382,9 +1437,9 @@ void PlaybackStateMachine::OnSourceSamples(
          .recovery = status.code() == absl::StatusCode::kUnimplemented
                          ? penumbra::RecoveryHint::kRecreate
                          : penumbra::RecoveryHint::kFatal});
-    return;
+    return false;
   }
-  track->grant = 0;
+  track.grant = 0;
   buffer_manager_.RecordSamples(samples);
   data_since_progress_ = true;
   data_since_stall_check_ = true;
@@ -1402,11 +1457,12 @@ void PlaybackStateMachine::OnSourceSamples(
     if (length.has_value() && length->is_finite()) {
       end = end + *length;
     }
-    if (!track->buffered_end.is_finite() || end > track->buffered_end) {
-      track->buffered_end = end;
+    if (!track.buffered_end.is_finite() || end > track.buffered_end) {
+      track.buffered_end = end;
     }
   }
   Reevaluate();
+  return true;
 }
 
 void PlaybackStateMachine::OnSourceEndOfStream(penumbra::SeekTicket ticket,
@@ -1420,7 +1476,12 @@ void PlaybackStateMachine::OnSourceEndOfStream(penumbra::SeekTicket ticket,
     return;
   }
   track->source_ended = true;
-  if (track->grant == 0) {
+  track->source_grant = 0;
+  if (track->grant != 0 && !track->pending_samples.empty()) {
+    static_cast<void>(WritePendingSamples(*track));
+    return;
+  }
+  if (track->grant == 0 || !track->pending_samples.empty()) {
     return;
   }
   const absl::Status status = player_->EndOfStream(ticket_, track_id);
@@ -1477,9 +1538,14 @@ void PlaybackStateMachine::OnNeedsData(const penumbra::NeedsData& request) {
   if (track == nullptr || track->eos_written || source_ == nullptr) {
     return;
   }
-  if (track->source_ended) {
+  if (track->source_ended || !track->pending_samples.empty() ||
+      track->source_grant != 0) {
     track->grant = request.max_samples;
-    OnSourceEndOfStream(ticket_, request.track_id);
+    if (!track->pending_samples.empty()) {
+      static_cast<void>(WritePendingSamples(*track));
+    } else if (track->source_ended) {
+      OnSourceEndOfStream(ticket_, request.track_id);
+    }
     return;
   }
   RefreshPosition();
@@ -1489,6 +1555,8 @@ void PlaybackStateMachine::OnNeedsData(const penumbra::NeedsData& request) {
     return;
   }
   track->grant = request.max_samples;
+  track->source_grant = request.max_samples;
+  UpdateTimers();
   source_->RequestSamples(ticket_, request.track_id, request.max_samples);
 }
 
@@ -1542,8 +1610,11 @@ void PlaybackStateMachine::HandlePortFailure(const penumbra::PortError& error) {
         return;
       }
       if (++recreate_attempts_ > config_.max_recreate_attempts) {
-        FailFatal(
-            DetailForStatus(error.status, CodeForCategory(error.category)));
+        const auto fallback =
+            error.category == penumbra::PortErrorCategory::kCapability
+                ? base::ErrorCode::kCapabilityChanged
+                : CodeForCategory(error.category);
+        FailFatal(DetailForStatus(error.status, fallback));
         return;
       }
       RebuildPort();

@@ -9,8 +9,9 @@ memory as the browser reader yields them, then retained by `SharedBytes` for
 the duration of each callback.
 
 The transport preserves HTTP status as a response, passes the final redirected
-URL from `Response.url`, builds byte ranges as `Range` headers and streams each
-body chunk. `AbortController` cancels an active fetch and its body reader.
+URL from `Response.url` (or the hook-resolved request URL for synthetic
+responses with an empty URL), builds byte ranges as `Range` headers and streams
+each body chunk. `AbortController` cancels an active fetch and its body reader.
 Cancellation suppresses completion and error callbacks. `Pause` stops asking
 the reader for another chunk and `Resume` continues it; the browser may already
 have buffered a bounded amount in its stream queue.
@@ -20,8 +21,10 @@ Fetch does not expose a connect timeout. The transport applies the request's
 network-sequence read timer owns the idle timeout after the response begins.
 The browser follows redirects itself and applies its Fetch Standard redirect
 limit; it does not expose per-request redirect-count control. The response's
-final URL remains available for relative URL resolution. Fetch also does not
-expose a reliable negotiated protocol or exact network arrival time for each
+final URL remains available for relative URL resolution. HTTPS-to-HTTP
+downgrade checks use the hook-resolved request URL and run after fetch returns;
+they can reject delivery but cannot prevent the redirected request. Fetch also
+does not expose a reliable negotiated protocol or exact network arrival time for each
 stream chunk. The transport uses Resource Timing's `nextHopProtocol` where the
 browser exposes it and marks timing as coarse, so bandwidth estimation uses
 whole-request timing.

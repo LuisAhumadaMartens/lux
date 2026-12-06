@@ -11,6 +11,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/rational.h"
@@ -411,6 +412,114 @@ TEST(MergeSegmentIndexesTest, AGrowingWindowAppendsNewSegments) {
   const auto merged = MergeSegmentIndexes(Window(0, 4), Window(0, 7));
   ASSERT_TRUE(merged.ok());
   EXPECT_EQ((*merged)->size(), 7U);
+}
+
+TEST(MergeSegmentIndexesTest, CarriesDateMappingIntoAppendedSegments) {
+  ExplicitSegmentIndexParameters previous_parameters;
+  for (std::int64_t i = 10; i <= 12; ++i) {
+    Segment segment = MakeSegment(i, i * 4, 4);
+    segment.program_date_time = absl::FromUnixMillis(1'000'000 + (i * 4'000));
+    previous_parameters.segments.push_back(std::move(segment));
+  }
+  const auto previous =
+      ExplicitSegmentIndex::Create(std::move(previous_parameters));
+  ASSERT_TRUE(previous.ok()) << previous.status();
+  const auto next = Window(11, 4);
+  const auto merged = MergeSegmentIndexes(*previous, next);
+  ASSERT_TRUE(merged.ok()) << merged.status();
+  EXPECT_EQ((*merged)->At(2).program_date_time,
+            absl::FromUnixMillis(1'052'000));
+  EXPECT_EQ((*merged)->At(3).program_date_time,
+            absl::FromUnixMillis(1'056'000));
+  EXPECT_FALSE(next->At(2).program_date_time);
+  EXPECT_EQ((*previous)->At(2).program_date_time,
+            absl::FromUnixMillis(1'048'000));
+}
+
+TEST(MergeSegmentIndexesTest, UsesNewDateAnchorAndStopsAtDiscontinuity) {
+  ExplicitSegmentIndexParameters previous_parameters;
+  Segment old = MakeSegment(0, 0, 4);
+  old.program_date_time = absl::FromUnixMillis(1'000'000);
+  previous_parameters.segments.push_back(old);
+  const auto previous =
+      ExplicitSegmentIndex::Create(std::move(previous_parameters));
+  ASSERT_TRUE(previous.ok()) << previous.status();
+  ExplicitSegmentIndexParameters next_parameters;
+  next_parameters.segments.push_back(MakeSegment(0, 0, 4));
+  Segment anchored = MakeSegment(1, 4, 4);
+  anchored.program_date_time = absl::FromUnixMillis(2'000'000);
+  next_parameters.segments.push_back(anchored);
+  next_parameters.segments.push_back(MakeSegment(2, 8, 4));
+  Segment discontinuity = MakeSegment(3, 12, 4);
+  discontinuity.discontinuity_sequence = 1;
+  next_parameters.segments.push_back(discontinuity);
+  const auto next = ExplicitSegmentIndex::Create(std::move(next_parameters));
+  ASSERT_TRUE(next.ok()) << next.status();
+  const auto merged = MergeSegmentIndexes(*previous, *next);
+  ASSERT_TRUE(merged.ok()) << merged.status();
+  EXPECT_EQ((*merged)->At(1).program_date_time,
+            absl::FromUnixMillis(2'000'000));
+  EXPECT_EQ((*merged)->At(2).program_date_time,
+            absl::FromUnixMillis(2'004'000));
+  EXPECT_FALSE((*merged)->At(3).program_date_time);
+}
+
+TEST(MergeSegmentIndexesTest, RejectsChangedDiscontinuityOnOverlap) {
+  ExplicitSegmentIndexParameters previous_parameters;
+  for (std::int64_t i = 0; i < 3; ++i) {
+    Segment segment = MakeSegment(i, i * 4, 4);
+    segment.discontinuity_sequence = i == 0 ? 0 : 1;
+    segment.program_date_time = absl::FromUnixMillis(1'000'000 + (i * 4'000));
+    previous_parameters.segments.push_back(std::move(segment));
+  }
+  const auto previous =
+      ExplicitSegmentIndex::Create(std::move(previous_parameters));
+  ASSERT_TRUE(previous.ok()) << previous.status();
+
+  ExplicitSegmentIndexParameters next_parameters;
+  for (std::int64_t i = 1; i < 4; ++i) {
+    Segment segment = MakeSegment(i, i * 4, 4);
+    segment.discontinuity_sequence = i == 1 ? 1 : 2;
+    next_parameters.segments.push_back(std::move(segment));
+  }
+  const auto next = ExplicitSegmentIndex::Create(std::move(next_parameters));
+  ASSERT_TRUE(next.ok()) << next.status();
+  const auto merged = MergeSegmentIndexes(*previous, *next);
+  EXPECT_EQ(merged.status().code(), absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ((*previous)->At(2).discontinuity_sequence, 1);
+  EXPECT_EQ((*previous)->At(2).program_date_time,
+            absl::FromUnixMillis(1'008'000));
+}
+
+TEST(MergeSegmentIndexesTest, PreservesDiscontinuityAcrossSlidingWindow) {
+  ExplicitSegmentIndexParameters previous_parameters;
+  for (std::int64_t i = 0; i < 3; ++i) {
+    Segment segment = MakeSegment(i, i * 4, 4);
+    segment.discontinuity_sequence = i == 0 ? 0 : 1;
+    previous_parameters.segments.push_back(std::move(segment));
+  }
+  const auto previous =
+      ExplicitSegmentIndex::Create(std::move(previous_parameters));
+  ASSERT_TRUE(previous.ok()) << previous.status();
+  ExplicitSegmentIndexParameters next_parameters;
+  for (std::int64_t i = 1; i < 4; ++i) {
+    Segment segment = MakeSegment(i, i * 4, 4);
+    segment.discontinuity_sequence = i == 3 ? 2 : 1;
+    next_parameters.segments.push_back(std::move(segment));
+  }
+  const auto next = ExplicitSegmentIndex::Create(std::move(next_parameters));
+  ASSERT_TRUE(next.ok()) << next.status();
+  const auto merged = MergeSegmentIndexes(*previous, *next);
+  ASSERT_TRUE(merged.ok()) << merged.status();
+  EXPECT_EQ((*merged)->At(0).discontinuity_sequence, 1);
+  EXPECT_EQ((*merged)->At(1).discontinuity_sequence, 1);
+  EXPECT_EQ((*merged)->At(2).discontinuity_sequence, 2);
+}
+
+TEST(MergeSegmentIndexesTest, DoesNotInventDateMappingWithoutAnchor) {
+  const auto merged = MergeSegmentIndexes(Window(0, 1), Window(0, 2));
+  ASSERT_TRUE(merged.ok()) << merged.status();
+  EXPECT_FALSE((*merged)->At(1).program_date_time);
 }
 
 TEST(MergeSegmentIndexesTest, ADisjointWindowReplacesThePreviousOne) {

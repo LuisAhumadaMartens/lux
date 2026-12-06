@@ -1,6 +1,8 @@
 #ifndef PENUMBRA_REFERENCE_PLAYER_PLAYER_H_
 #define PENUMBRA_REFERENCE_PLAYER_PLAYER_H_
 
+#include <cstdint>
+#include <functional>
 #include <memory>
 
 #include "absl/status/statusor.h"
@@ -12,7 +14,8 @@ namespace penumbra {
 
 absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
     PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks, Port& port,
-    std::shared_ptr<ControlTaskRunner> control);
+    std::shared_ptr<ControlTaskRunner> control,
+    std::function<int64_t()> monotonic_micros = {});
 
 }
 

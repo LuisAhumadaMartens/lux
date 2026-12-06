@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/callback_dispatcher.h"
@@ -47,10 +48,38 @@ std::string CapabilityName(Capability capability) {
       return "texture-output";
     case Capability::kComponents:
       return "components";
+    case Capability::kDecoderVideoFixture:
+      return "decoder-video-fixture";
+    case Capability::kDecoderAudioFixture:
+      return "decoder-audio-fixture";
     case Capability::kVsyncDrive:
       return "vsync-drive";
     case Capability::kAudioRenderDrive:
       return "audio-render-drive";
+    case Capability::kHttpFixture:
+      return "http-fixture";
+    case Capability::kTransportStep:
+      return "transport-step";
+    case Capability::kCoarseHttpTiming:
+      return "coarse-http-timing";
+    case Capability::kFallbackDemuxer:
+      return "fallback-demuxer";
+    case Capability::kByteStreamFixture:
+      return "byte-stream-fixture";
+    case Capability::kByteStreamStep:
+      return "byte-stream-step";
+    case Capability::kByteStreamErrorFixture:
+      return "byte-stream-error-fixture";
+    case Capability::kByteStreamRangeFixture:
+      return "byte-stream-range-fixture";
+    case Capability::kByteStreamHttpRangeFixture:
+      return "byte-stream-http-range-fixture";
+    case Capability::kElementaryStreamFixture:
+      return "elementary-stream-fixture";
+    case Capability::kElementaryStreamStep:
+      return "elementary-stream-step";
+    case Capability::kElementaryStreamErrorFixture:
+      return "elementary-stream-error-fixture";
   }
   return "unknown";
 }
@@ -74,6 +103,14 @@ absl::Status PortHarness::RequestDecoderData([[maybe_unused]] Decoder& decoder,
   return absl::UnimplementedError("port has no decoder data request hook");
 }
 
+absl::StatusOr<DecoderVideoFixture> PortHarness::LoadDecoderVideoFixture() {
+  return absl::UnimplementedError("port has no decoder video fixture");
+}
+
+absl::StatusOr<DecoderAudioFixture> PortHarness::LoadDecoderAudioFixture() {
+  return absl::UnimplementedError("port has no decoder audio fixture");
+}
+
 absl::Status PortHarness::InjectError([[maybe_unused]] Player& player,
                                       [[maybe_unused]] const PortError& error) {
   return absl::UnimplementedError("port has no error injection hook");
@@ -92,6 +129,54 @@ std::optional<DecodedVideoFrame> PortHarness::DriveVsync(
 size_t PortHarness::DriveAudioRender(
     [[maybe_unused]] AudioSink& sink,
     [[maybe_unused]] std::span<uint8_t> destination) {
+  return 0;
+}
+
+absl::StatusOr<std::string> PortHarness::ServeHttp(
+    [[maybe_unused]] const HttpFixture& fixture) {
+  return absl::UnimplementedError("port has no HTTP fixture hook");
+}
+
+size_t PortHarness::StepTransport([[maybe_unused]] size_t max_events) {
+  return 0;
+}
+
+absl::StatusOr<FallbackClip> PortHarness::LoadFallbackClip() {
+  return absl::UnimplementedError("port has no fallback demuxer clip");
+}
+
+absl::StatusOr<ByteStreamFixture> PortHarness::LoadByteStreamFixture() {
+  return absl::UnimplementedError("port has no byte stream fixture");
+}
+
+absl::StatusOr<ByteStreamFixture> PortHarness::LoadByteStreamRangeFixture() {
+  return absl::UnimplementedError("port has no byte stream range fixture");
+}
+
+absl::StatusOr<ByteStreamFixture>
+PortHarness::LoadByteStreamHttpRangeFixture() {
+  return absl::UnimplementedError("port has no HTTP byte stream range fixture");
+}
+
+absl::StatusOr<std::string> PortHarness::LoadByteStreamErrorFixture() {
+  return absl::UnimplementedError("port has no byte stream error fixture");
+}
+
+size_t PortHarness::StepByteStream([[maybe_unused]] size_t max_events) {
+  return 0;
+}
+
+absl::StatusOr<ElementaryStreamFixture>
+PortHarness::LoadElementaryStreamFixture() {
+  return absl::UnimplementedError("port has no elementary stream fixture");
+}
+
+absl::StatusOr<std::string> PortHarness::LoadElementaryStreamErrorFixture() {
+  return absl::UnimplementedError(
+      "port has no elementary stream error fixture");
+}
+
+size_t PortHarness::StepElementaryStream([[maybe_unused]] size_t max_events) {
   return 0;
 }
 

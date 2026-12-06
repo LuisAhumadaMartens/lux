@@ -194,11 +194,20 @@ jobs:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
+      CMAKE_BUILD_PARALLEL_LEVEL: "3"
+      VCPKG_MAX_CONCURRENCY: "3"
     steps:
       - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
+          persist-credentials: false
+      - name: Check out pull request base
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
           persist-credentials: false
       - name: Read the pinned SDK and vcpkg baseline
         id: pins
@@ -249,6 +258,34 @@ jobs:
           test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.js
           test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.wasm
           test -f build/wasm-threaded/test/wasm/umbra_wasm_smoke_test.wasm
+      - name: Configure, build and test base WASM variants
+        if: github.event_name == 'pull_request'
+        env:
+          EMSDK: ${{ runner.temp }}/emsdk
+        working-directory: base
+        run: |
+          source "$EMSDK/emsdk_env.sh"
+          cmake --workflow --preset wasm-release
+          cmake --workflow --preset wasm-threaded
+      - name: Measure and check WASM bundle sizes
+        env:
+          EMSDK: ${{ runner.temp }}/emsdk
+          EVENT_NAME: ${{ github.event_name }}
+        working-directory: src
+        run: |
+          node --test tools/wasm/size-report.test.mjs
+          if [ "$EVENT_NAME" = pull_request ]; then
+            node tools/wasm/size-report.mjs build "$RUNNER_TEMP/wasm-size-report" ../base/build
+          else
+            node tools/wasm/size-report.mjs build "$RUNNER_TEMP/wasm-size-report"
+          fi
+      - name: Publish WASM size report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wasm-size-report
+          path: ${{ runner.temp }}/wasm-size-report
+          if-no-files-found: warn
       - name: Install pinned pnpm
         env:
           PNPM_VERSION: 12.16.1
@@ -272,11 +309,25 @@ jobs:
       - name: Install headless Chromium
         working-directory: src/tools/site
         run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Measure WASM startup
+        working-directory: src
+        run: |
+          LUX_TEST_WASM_STARTUP=1 node --test tools/site/scripts/wasm-startup-report.test.mjs
+          node tools/site/scripts/wasm-startup-report.mjs build "$RUNNER_TEMP/wasm-startup-report"
+      - name: Publish WASM startup report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wasm-startup-report
+          path: ${{ runner.temp }}/wasm-startup-report
+          if-no-files-found: warn
       - name: Test loader settings in Node.js
         working-directory: src/tools/site
         run: node scripts/wasm-loader.unit.test.mjs
       - name: Test media bindings in headless Chromium
         working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/bindings.browser.test.mjs
       - name: Test fetch transport in headless Chromium
         working-directory: src/tools/site
@@ -819,7 +870,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
-            mesa-vulkan-drivers libvulkan1
+            mesa-vulkan-drivers libvulkan1 xvfb xauth
       - name: Record the toolchain
         run: |
           mkdir -p "$RUNNER_TEMP/reports/junit"
@@ -854,19 +905,36 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Build debug
         run: cmake --build --preset debug
+      - name: Report C ABI changes
+        run: ctest --preset debug -R '^lux_c_abi_stability$' -V --no-tests=error
       - name: Test debug
-        run: ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+          else
+            ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+          fi
       - name: Check test labels and list quarantined tests
         run: python3 tools/testing/check_test_labels.py --test-dir build/debug >> "$GITHUB_STEP_SUMMARY"
       - name: Run quarantined tests without gating
         continue-on-error: true
-        run: ctest --test-dir build/debug -L '^quarantine$' --no-tests=ignore --output-on-failure
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --test-dir build/debug -L '^quarantine$' --no-tests=ignore --output-on-failure
+          else
+            ctest --test-dir build/debug -L '^quarantine$' --no-tests=ignore --output-on-failure
+          fi
       - name: Configure release
         run: cmake --preset release
       - name: Build release
         run: cmake --build --preset release
       - name: Test release
-        run: ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+          else
+            ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+          fi
       - name: Configure patent-free FFmpeg
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cmake --preset debug -B build/patent-free -DLUX_FFMPEG_PATENT_DECODERS=OFF
@@ -992,7 +1060,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
-            mesa-vulkan-drivers libvulkan1
+            mesa-vulkan-drivers libvulkan1 xvfb xauth
       - name: Keep the software Vulkan driver loaded for leak checks
         if: matrix.id == 'linux-asan'
         run: |
@@ -1039,7 +1107,21 @@ jobs:
           SANITIZER: ${{ matrix.sanitizer }}
         run: python3 tools/ci/verify_sanitizer_instrumentation.py --build-dir "build/${{ matrix.preset }}" --triplet "$TRIPLET" --sanitizer "$SANITIZER"
       - name: Test full sanitizer suite
-        run: ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+        env:
+          MATRIX_ID: ${{ matrix.id }}
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+          elif [ "$MATRIX_ID" = "macos-asan" ]; then
+            ctest --preset "${{ matrix.preset }}" -E '^desktop_ui_golden_test[.]DesktopWindowLifetimeTest[.]' --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+          else
+            ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+          fi
+      - name: Test macOS sanitizer window lifetime
+        if: matrix.id == 'macos-asan'
+        env:
+          ASAN_OPTIONS: ${{ matrix.asan_options }}:intercept_strndup=0
+        run: ctest --preset "${{ matrix.preset }}" -R '^desktop_ui_golden_test[.]DesktopWindowLifetimeTest[.]' --output-junit "$RUNNER_TEMP/reports/junit/sanitizer-window.xml"
       - name: Configure sanitizer canaries
         run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DLUX_SANITIZER_CANARIES=ON
       - name: Build sanitizer canaries

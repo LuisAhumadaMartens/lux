@@ -37,6 +37,11 @@ absl::StatusOr<MkvColour> ParseColour(EbmlBytes payload) {
   EbmlReader reader(payload);
   while (!reader.AtEnd()) {
     LUX_ASSIGN_OR_RETURN(const EbmlElement element, reader.Next());
+    if (element.id != kIdMatrixCoefficients &&
+        element.id != kIdTransferCharacteristics &&
+        element.id != kIdPrimaries && element.id != kIdRange) {
+      continue;
+    }
     LUX_ASSIGN_OR_RETURN(const uint64_t value,
                          ReadEbmlUnsigned(element.payload));
     if (element.id == kIdMatrixCoefficients) {

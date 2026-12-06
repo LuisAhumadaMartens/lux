@@ -148,6 +148,82 @@ test("rejects HTTPS downgrade redirects unless the request opts in", async () =>
   assert.equal(allowed.events[0][0], "response");
 });
 
+test("checks redirects against the hook-resolved URL", async () => {
+  const transport = createFetchTransport(async () => response({
+    url: "http://cdn.example/segment", body: null
+  }), { requestHook: () => ({ url: "https://secure.example/segment" }) });
+  const refused = recorder();
+  await transport.start(request({ url: "http://media.example/segment" }), refused.callbacks).completion;
+  assert.deepEqual(refused.events.map(event => event[0]), ["error"]);
+  assert.equal(refused.events[0][1], "FAILED_PRECONDITION");
+  const allowed = recorder();
+  await transport.start(request({ url: "http://media.example/segment", allowHttpsDowngrade: true }), allowed.callbacks).completion;
+  assert.deepEqual(allowed.events.map(event => event[0]), ["response", "complete"]);
+  const downgradedHook = createFetchTransport(async () => response({
+    url: "http://cdn.example/segment", body: null
+  }), { requestHook: () => ({ url: "http://media.example/segment" }) });
+  const http = recorder();
+  await downgradedHook.start(request(), http.callbacks).completion;
+  assert.deepEqual(http.events.map(event => event[0]), ["response", "complete"]);
+});
+
+test("uses the hook-resolved URL for synthetic responses", async () => {
+  const transport = createFetchTransport(async () => new Response("synthetic"), {
+    requestHook: () => ({ url: "https://signed.example/segment" })
+  });
+  const result = recorder();
+  await transport.start(request(), result.callbacks).completion;
+  assert.deepEqual(result.events.map(event => event[0]), ["response", "chunk", "complete"]);
+  assert.equal(result.events[0][1].finalUrl, "https://signed.example/segment");
+});
+
+test("reports unexpected response processing errors before ending", async () => {
+  for (const stage of ["response", "reader", "chunk"]) {
+    const body = { getReader() {
+      if (stage === "reader") throw new Error("reader failed");
+      return { read: async () => ({ value: new Uint8Array([1]), done: false }) };
+    } };
+    const transport = createFetchTransport(async () => response({ body }));
+    const result = recorder();
+    const callbacks = { ...result.callbacks, ended: () => result.events.push(["ended"]) };
+    if (stage === "response") callbacks.response = () => { throw new Error("response failed"); };
+    if (stage === "chunk") callbacks.chunk = () => { throw new Error("chunk failed"); };
+    await transport.start(request(), callbacks).completion;
+    assert.equal(result.events.filter(event => event[0] === "error").length, 1);
+    assert.equal(result.events.at(-2)[1], "UNAVAILABLE");
+    assert.equal(result.events.filter(event => event[0] === "ended").length, 1);
+    assert.equal(result.events.at(-1)[0], "ended");
+  }
+});
+
+test("suppresses unexpected errors after cancellation", async () => {
+  const transport = createFetchTransport(async () => response({ body: null }));
+  const result = recorder();
+  let handle;
+  const callbacks = { ...result.callbacks, response: () => {
+    handle.cancel();
+    throw new Error("response failed after cancellation");
+  } };
+  handle = transport.start(request(), callbacks);
+  await handle.completion;
+  await result.ended;
+  assert.deepEqual(result.events, []);
+});
+
+test("does not report an error twice if an error callback throws", async () => {
+  let errors = 0;
+  let ended = 0;
+  const transport = createFetchTransport(async () => { throw new Error("fetch failed"); });
+  const result = recorder();
+  const callbacks = { ...result.callbacks,
+    error: () => { errors += 1; throw new Error("callback failed"); },
+    ended: () => { ended += 1; }
+  };
+  await assert.rejects(transport.start(request(), callbacks).completion, /callback failed/);
+  assert.equal(errors, 1);
+  assert.equal(ended, 1);
+});
+
 test("cancel during a body read suppresses completion and reports no error", async () => {
   let readStarted;
   const waiting = new Promise(resolve => { readStarted = resolve; });
@@ -195,10 +271,11 @@ test("pause holds the next read until resume", async () => {
     if (reads === 1) assert.equal(handle.pause(), true);
   };
   handle = transport.start(request(), callbacks);
-  await new Promise(resolve => setImmediate(resolve));
+  for (let i = 0; i < 5; i += 1) {
+    await new Promise(resolve => setImmediate(resolve));
+  }
   assert.equal(reads, 1);
-  const count = result.events.filter(event => event[0] === "chunk").length;
-  assert.equal(result.events.filter(event => event[0] === "chunk").length, count);
+  assert.equal(result.events.filter(event => event[0] === "chunk").length, 1);
   assert.equal(handle.resume(), true);
   await handle.completion;
   await result.ended;

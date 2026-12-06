@@ -25,7 +25,7 @@ namespace {
 constexpr size_t kMaxCachedQueries = 512;
 constexpr double kAssumedFrameRate = 60.0;
 
-constexpr std::array<std::string_view, 14> kContainerTypes = {{
+constexpr std::array<std::string_view, 16> kContainerTypes = {{
     "video/mp4",
     "audio/mp4",
     "video/webm",
@@ -33,6 +33,8 @@ constexpr std::array<std::string_view, 14> kContainerTypes = {{
     "video/mp2t",
     "video/x-matroska",
     "audio/x-matroska",
+    "video/matroska",
+    "audio/matroska",
     "audio/mpeg",
     "audio/mp3",
     "audio/flac",

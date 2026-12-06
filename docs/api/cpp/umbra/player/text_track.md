@@ -221,6 +221,14 @@ Returns text cues in start-time order.
 \fn std::vector<TextCue> umbra::player::TextTrack::active_cues() const
 Returns active text cues in start-time order.
 
+\fn size_t umbra::player::TextTrack::ActiveCueCount() const
+Returns the number of active text cues without allocating.
+
+\fn const TextCue* umbra::player::TextTrack::ActiveCueAt(size_t index) const
+Borrows an active text cue in start-time order without allocating, or returns null for an out-of-range index.
+
+The track retains ownership. The pointer must not be retained across track mutations or destruction.
+
 \fn std::vector<BitmapCue> umbra::player::TextTrack::bitmap_cues() const
 Returns bitmap cues in start-time order.
 

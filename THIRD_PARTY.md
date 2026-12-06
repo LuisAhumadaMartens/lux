@@ -63,7 +63,7 @@ Rows include the complete installed dependency closure. Linkage is detected from
 | `ffmpeg-bin2c` | `9.1` | `MIT` | not applicable | desktop | build tool | Host tool bin2c for FFmpeg build | [source](https://github.com/ffmpeg/ffmpeg@n9.1) |
 | `freetype` | `2.15.0` | `(FTL OR GPL-2.0-or-later) (selected FTL; ADR-0030 and ADR-0014 (#330): FreeType rasterises the desktop UI's glyphs. Lux elects the FreeType License (FTL) branch and never the GPL branch, whose terms ADR-0014 denies.)` | static | desktop | target dependency | A library to render fonts. | [source](https://www.freetype.org/) |
 | `gtest` | `1.18.0` | `BSD-3-Clause` | static | tests | target dependency | Google Testing and Mocking Framework | [source](https://github.com/google/googletest) |
-| `harfbuzz` | `14.6.0` | `MIT AND MIT-Modern-Variant (reviewed as MIT, for the second term of the expression, and the 'Old MIT' grant of the installed copyright, whose only conditions are retaining its copyright notice and its two disclaimer paragraphs in all copies; no GPL or LGPL term is present; ADR-0030 and ADR-0014 (#329): HarfBuzz shapes the desktop UI's text. MIT-Modern-Variant is HarfBuzz's own permissive 'Old MIT' grant, outside the automatic list, reviewed here for this exact port version and feature set. The maintainer accepts this entry by merging the pull request.)` | static | desktop | target dependency | HarfBuzz OpenType text shaping engine | [source](https://github.com/harfbuzz/harfbuzz) |
+| `harfbuzz` | `15.2.0` | `MIT AND MIT-Modern-Variant (reviewed as MIT, for the second term of the expression, and the 'Old MIT' grant of the installed copyright, whose only conditions are retaining its copyright notice and its two disclaimer paragraphs in all copies; no GPL or LGPL term is present; ADR-0030 and ADR-0014 (#329): HarfBuzz shapes the desktop UI's text. MIT-Modern-Variant is HarfBuzz's own permissive 'Old MIT' grant, outside the automatic list, reviewed here for this exact port version and feature set. The maintainer accepts this entry by merging the pull request.)` | static | desktop | target dependency | HarfBuzz OpenType text shaping engine | [source](https://github.com/harfbuzz/harfbuzz) |
 | `libunibreak` | `7.0` | `zlib-acknowledgement (reviewed as zlib-acknowledgement; retain the copyright and permission notice, and mark altered source versions; ADR-0014 version-specific review for portable text layout; acceptance recorded by merging this issue.)` | static | core | target dependency | an implementation of the line breaking and word breaking algorithms as described in [Unicode Standard Annex 14] 1 and [Unicode Standard Annex 29] 2. Check the project's [home page] 3 for up-to-date information. | [source](https://github.com/adah1972/libunibreak) |
 | `nghttp2` | `1.70.0` | `MIT` | static | desktop | target dependency | Implementation of the Hypertext Transfer Protocol version 2 in C | [source](https://github.com/nghttp2/nghttp2) |
 | `openssl` | `3.5.10` | `Apache-2.0` | static | desktop | target dependency | OpenSSL is an open source project that provides a robust, commercial-grade, and full-featured toolkit for the Transport Layer Security (TLS) and Secure Sockets Layer (SSL) protocols. It is also a general-purpose cryptography library. | [source](https://www.openssl.org) |
@@ -234,7 +234,7 @@ FreeType and one bundled font. Both libraries are target dependencies of the `de
 
 | Field | Record |
 |-------|--------|
-| Keyed to | Baseline `9a5dfef5d1a0438a7d24856a85bd60f309d355e9`; port `harfbuzz` 15.2.0 on `arm64-osx` or 14.6.0 on `x64-linux`; no port features; owning feature `desktop`; target role; static linkage; expression `MIT AND MIT-Modern-Variant` |
+| Keyed to | Baseline `9a5dfef5d1a0438a7d24856a85bd60f309d355e9`; port `harfbuzz` 15.2.0 on `arm64-osx` and `x64-linux`; no port features; owning feature `desktop`; target role; static linkage; expression `MIT AND MIT-Modern-Variant` |
 | Terms | `MIT-Modern-Variant` is HarfBuzz's own permissive grant (its COPYING, the "Old MIT" licence). It is not on ADR-0014's automatic list, so the entry resolves the expression to `MIT` through the same `reviewed_exceptions` mechanism as `pkgconf`, and the policy check requires the installed copyright to contain the reviewed wording |
 | Features | None. `freetype`, `glib`, `icu`, `graphite2`, `cairo`, `png` and `zlib` are off, so no GPL or LGPL component is pulled in; fonts are read with HarfBuzz's own OpenType functions |
 | Notices | The copyright notice and both paragraphs of the grant must accompany every distributed binary. The text is in the installed `share/harfbuzz/copyright`; release packaging (D-34) must add it to the binary notices |
@@ -249,9 +249,8 @@ exception, rather than automatically allowing `MIT-Modern-Variant`: the
 policy still requires the exact version, feature set, triplet, linkage,
 expression, and copyright evidence. This change updates the version-specific
 review and does not add an automatic allowlist entry. Maintainer acceptance
-remains required. The x64 Linux row is the prior generated 14.6.0 inventory:
-the 15.2.0 installation, its version-specific review, and regenerated
-inventory await CI verification. The Linux licence gate fails until then.
+remains required. The x64 Linux inventory was generated from the CI installation;
+the policy check must verify the installed copyright against the reviewed terms.
 
 ### Reviewed choice: `freetype` 2.15.0 (#330)
 

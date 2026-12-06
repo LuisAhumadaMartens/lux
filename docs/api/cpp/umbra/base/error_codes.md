@@ -63,6 +63,11 @@ Category network, default severity fatal, not retryable, canonical code `FailedP
 
 Category network, default severity fatal, not retryable, canonical code `OutOfRange`, MediaError 2.
 
+\var umbra::base::ErrorCode::kNetworkTlsPostQuantumRequired
+`LUX-1014`: TLS peer cannot negotiate the required post-quantum key exchange.
+
+Category network, default severity fatal, not retryable, canonical code `FailedPrecondition`, MediaError 2.
+
 \var umbra::base::ErrorCode::kManifestInvalid
 `LUX-2001`: Manifest is invalid.
 

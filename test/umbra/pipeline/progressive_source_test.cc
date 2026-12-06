@@ -12,15 +12,24 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "fake_data_source.h"
+#include "fake_port.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
+#include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
+#include "penumbra/interface/task_runner.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/base/url_redactor.h"
+#include "umbra/pipeline/media_events.h"
+#include "umbra/pipeline/playback_state_machine.h"
 #include "umbra/pipeline/sample_source.h"
 
 namespace umbra::pipeline {
@@ -139,6 +148,148 @@ TEST_F(ProgressiveSourceTest, PlaysTransportStreamToEndOfStream) {
 
 TEST_F(ProgressiveSourceTest, PlaysMp3ToEndOfStream) {
   PlayFixture("packed_mp3.mp3", false);
+}
+
+class ProgressivePortFactory final : public penumbra::PlayerFactory {
+ public:
+  explicit ProgressivePortFactory(
+      std::shared_ptr<penumbra::ControlTaskRunner> runner)
+      : port_(std::move(runner)) {}
+
+  absl::StatusOr<penumbra::PortLimits> GetLimits() const override {
+    return port_.GetLimits();
+  }
+
+  absl::StatusOr<std::unique_ptr<penumbra::Player>> CreatePlayer(
+      penumbra::PlayerConfig config,
+      std::shared_ptr<penumbra::PlayerCallbacks> callbacks) override {
+    for (auto& stream : config.streams) {
+      if (stream.info.type() == penumbra::StreamType::kAudio) {
+        auto& audio = std::get<penumbra::AudioInfo>(stream.info.format);
+        audio.channel_count = 2;
+        audio.sample_format = penumbra::SampleFormat::kF32;
+      }
+    }
+    return port_.CreatePlayer(std::move(config), std::move(callbacks));
+  }
+
+  penumbra::test::FakePlayer* Player() { return port_.LatestPlayer(); }
+
+ private:
+  penumbra::test::FakePort port_;
+};
+
+class ProgressivePlaybackTest : public ProgressiveSourceTest {
+ protected:
+  ProgressivePlaybackTest()
+      : control_(std::make_shared<penumbra::test::RunnerAdapter>(runner_)),
+        factory_(control_) {}
+
+  void TearDown() override {
+    EXPECT_TRUE(
+        control_->PostTask([this] { machine_.reset(); }, absl::ZeroDuration())
+            .ok());
+    environment_.RunUntilIdle();
+  }
+
+  void PlayAndCount(std::string name, int video_count, int audio_count);
+
+  std::shared_ptr<penumbra::ControlTaskRunner> control_;
+  ProgressivePortFactory factory_;
+  std::unique_ptr<PlaybackStateMachine> machine_;
+};
+
+void ProgressivePlaybackTest::PlayAndCount(std::string name, int video_count,
+                                           int audio_count) {
+  const auto bytes = Fixture(std::move(name));
+  ASSERT_FALSE(bytes.empty());
+  source_data_ = std::make_shared<source::test::FakeDataSource>(bytes, true,
+                                                                true, runner_);
+  auto created = ProgressiveSource::Create(source_data_, runner_, redactor_);
+  ASSERT_TRUE(created.ok());
+  auto source = std::move(*created);
+  ASSERT_TRUE(control_
+                  ->PostTask(
+                      [this, &source] {
+                        machine_ = std::make_unique<PlaybackStateMachine>(
+                            factory_, control_, PlaybackStateMachine::Config{});
+                        machine_->Load([&source] { return std::move(source); });
+                      },
+                      absl::ZeroDuration())
+                  .ok());
+  Run();
+  ASSERT_NE(factory_.Player(), nullptr);
+  ASSERT_FALSE(machine_->GetError().has_value());
+  const auto& streams = machine_->GetSourceDescription().streams;
+  const auto video = std::ranges::find_if(streams, [](const auto& stream) {
+    return stream.info.type() == penumbra::StreamType::kVideo;
+  });
+  const auto audio = std::ranges::find_if(streams, [](const auto& stream) {
+    return stream.info.type() == penumbra::StreamType::kAudio;
+  });
+  ASSERT_EQ(video != streams.end(), video_count != 0);
+  ASSERT_EQ(audio != streams.end(), audio_count != 0);
+  for (size_t i = 0;
+       i < 200 && machine_->GetNetworkState() != NetworkState::kIdle; ++i) {
+    ASSERT_TRUE(
+        control_
+            ->PostTask(
+                [this, &streams] {
+                  for (const auto& stream : streams) {
+                    const size_t count =
+                        stream.info.type() == penumbra::StreamType::kVideo ? 8
+                                                                           : 16;
+                    const auto status = factory_.Player()->RequestData(
+                        stream.info.track_id, count);
+                    EXPECT_TRUE(status.ok() ||
+                                status.code() ==
+                                    absl::StatusCode::kFailedPrecondition);
+                  }
+                },
+                absl::ZeroDuration())
+            .ok());
+    Run();
+    ASSERT_NE(factory_.Player(), nullptr);
+    ASSERT_FALSE(machine_->GetError().has_value());
+  }
+  const auto& samples = factory_.Player()->Samples();
+  if (video != streams.end()) {
+    EXPECT_EQ(std::ranges::count_if(samples,
+                                    [video](const auto& sample) {
+                                      return sample.track_id ==
+                                             video->info.track_id;
+                                    }),
+              video_count);
+  }
+  if (audio != streams.end()) {
+    EXPECT_EQ(std::ranges::count_if(samples,
+                                    [audio](const auto& sample) {
+                                      return sample.track_id ==
+                                             audio->info.track_id;
+                                    }),
+              audio_count);
+  }
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kIdle);
+}
+
+TEST_F(ProgressivePlaybackTest, DeliversEveryFaststartSampleToPort) {
+  PlayAndCount("progressive_faststart.mp4", 50, 88);
+}
+
+TEST_F(ProgressivePlaybackTest, DeliversEveryTrailingMoovSampleToPort) {
+  PlayAndCount("progressive_moov_end.mp4", 50, 88);
+}
+
+TEST_F(ProgressivePlaybackTest, DeliversEveryWebmSampleToPort) {
+  PlayAndCount("webm_vp8_vorbis.webm", 50, 88);
+}
+
+TEST_F(ProgressivePlaybackTest, DeliversEveryTransportStreamSampleToPort) {
+  PlayAndCount("h264_aac.ts", 50, 95);
+}
+
+TEST_F(ProgressivePlaybackTest, DeliversEveryMp3SampleToPort) {
+  PlayAndCount("packed_mp3.mp3", 0, 13);
 }
 
 }

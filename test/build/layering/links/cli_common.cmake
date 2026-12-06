@@ -20,8 +20,6 @@ target_link_libraries(lux_player INTERFACE umbra::player penumbra::desktop)
 layering_fixture_library(lux_desktop_ui lux::desktop_ui)
 target_link_libraries(lux_desktop_ui INTERFACE umbra::player penumbra::desktop)
 
-layering_fixture_library(absl_strings absl::strings)
-
 add_library(lux_cli INTERFACE)
 set_target_properties(lux_cli PROPERTIES EXPORT_NAME "lux-cli")
-target_link_libraries(lux_cli INTERFACE lux::player lux::desktop_ui absl::strings)
+target_link_libraries(lux_cli INTERFACE lux::player lux::desktop_ui)

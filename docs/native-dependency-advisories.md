@@ -333,28 +333,32 @@ The [quiche recipe](https://github.com/openssl/openssl/blob/openssl-3.5.10/test/
 and its [build script](https://github.com/openssl/openssl/blob/openssl-3.5.10/test/recipes/95-test_external_cf_quiche_data/quiche-build.sh),
 and the [pyca recipe](https://github.com/openssl/openssl/blob/openssl-3.5.10/test/recipes/95-test_external_pyca.t),
 use these submodules for [external tests](https://github.com/openssl/openssl/blob/openssl-3.5.10/test/README-external.md).
-The inspected arm64 macOS release and debug OpenSSL configuration dumps show
-tests, apps, and external tests turned off. They show OpenSSL's own QUIC enabled;
-that does not establish a quiche build. This evidence excludes those external
-test paths in the inspected configurations. It does not cover all possible
-uses in other builds. Verify build artefacts and other triplets before any
-scoped exclusion.
+The [overlay](../cmake/ports/openssl/portfile.cmake) downloads a
+checksum-pinned source archive without the submodule sources and sets
+`no-tests`. The inspected arm64 macOS release and debug configurations also
+disable tests and external tests, and the installed package lists neither
+quiche nor cryptography. OpenSSL's own QUIC is enabled; that does not make
+it quiche. These submodules are not built or shipped by the inspected port
+configuration. Other triplets and downstream builds still need verification
+before a cross-platform exclusion.
 
 If either submodule is built or shipped, investigate the matching commit and
 update the parent pin or apply a verified upstream fix. Fixed versions below
-are advisory guidance, not a claim that the pinned commit has a particular
-release version or includes a fix.
+are advisory guidance, not a claim that the pinned commit includes a fix.
 
 | Advisory | Severity | Affected behaviour and upstream remediation |
 |---|---|---|
+| [CVE-2025-4820](https://osv.dev/vulnerability/CVE-2025-4820) | Medium 5.3 | quiche optimistic ACKs inflate congestion windows; the pinned source reports 0.18.0 and the fix is in 0.24.4. |
 | [CVE-2025-4821](https://osv.dev/vulnerability/CVE-2025-4821) | High 7.5, CVSS 3.1 | quiche congestion-window growth; fixed in quiche 0.24.4. |
 | [CVE-2026-12708](https://osv.dev/vulnerability/CVE-2026-12708) | High 8.7, CVSS 4 | tokio-quiche HTTP/3 datagram state exhaustion; fixed in tokio-quiche 0.23.0. Disabling datagrams is an upstream mitigation. Core quiche without this tokio-quiche path is not the affected component. |
+| [CVE-2023-23931](https://osv.dev/vulnerability/CVE-2023-23931) | Medium 4.8 OSV; medium 6.5 NVD | `Cipher.update_into` can mutate immutable buffers; the pinned source reports 39.0.0.dev1 and the fix is in 39.0.1. |
 | [CVE-2023-49083](https://osv.dev/vulnerability/CVE-2023-49083) | High 7.5 NVD; medium 5.9 CVE record, CVSS 3.1 | PKCS7 certificate loading crash; fixed in cryptography 41.0.6. Alias of PYSEC-2023-254. |
 | [PYSEC-2023-254](https://osv.dev/vulnerability/PYSEC-2023-254) | High 7.5, CVSS 3.1 | Same finding and fix as CVE-2023-49083; the two records have different CVSS vectors. |
 | [CVE-2023-50782](https://osv.dev/vulnerability/CVE-2023-50782) | High 7.5, CVSS 3.1 | RSA decryption timing oracle; fixed in cryptography 42.0.0. |
 | [CVE-2024-26130](https://osv.dev/vulnerability/CVE-2024-26130) | High 7.5, CVSS 3.1 | PKCS12 serialisation crash; fixed in cryptography 42.0.4. Alias of PYSEC-2024-225. |
 | [PYSEC-2024-225](https://osv.dev/vulnerability/PYSEC-2024-225) | High 7.5, CVSS 3.1 | Same finding and fix as CVE-2024-26130. |
 | [CVE-2026-26007](https://osv.dev/vulnerability/CVE-2026-26007) | High 8.2, CVSS 4 | Missing subgroup validation for SECT curves; fixed in cryptography 46.0.5. |
+| [CVE-2026-69248](https://osv.dev/vulnerability/CVE-2026-69248) | Medium 6.9 NVD | Wildcard DNS name-constraint validation. The OSV Git range matches the pinned 39.0.0.dev1 source, but the [upstream advisory](https://github.com/pyca/cryptography/security/advisories/GHSA-m2h6-j472-rp4c) specifies 45.0.0 to 48.0.0, fixed in 49.0.0. Applicability to the pin remains unresolved. |
 
 ### `nghttp2` mruby submodule
 
@@ -370,7 +374,9 @@ turns applications and examples off in library-only mode and sets
 the [app build](https://github.com/nghttp2/nghttp2/blob/v1.70.0/src/CMakeLists.txt)
 links mruby conditionally. The same recipe is selected for arm64, but its
 actual generated configuration was unavailable. Verify that configuration,
-other triplets, and built artefacts before drawing a broader conclusion.
+other triplets before drawing a broader conclusion. The inspected arm64 macOS
+installed nghttp2 package does not list mruby; the same library-only recipe
+and disabled tests apply to the pinned port on other triplets.
 
 All four OSS-Fuzz matches have unknown severity in OSV and remain fail-closed
 scan findings. If mruby is built or shipped, investigate the relevant source
@@ -392,6 +398,9 @@ OSV does not provide a fixed commit; do not assume one.
 - Shared-code reachability and many 9.1 fixes listed here remain unverified.
   Six remaining FFmpeg findings lack even a local component observation.
   No empty OSV result establishes that every advisory is fixed.
+- CVE-2026-95690 and the CVE-2026-69248 range conflict remain open; the
+  mitigation and other unresolved findings need the additional evidence
+  described above.
 - This review does not cover every native dependency. The preceding submodule
   matches remain scan findings; build inclusion, reachability, and fixes need
   verification within the stated configuration boundaries.

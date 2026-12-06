@@ -43,6 +43,12 @@ after the update period, with a one-second minimum. A static MPD stops the
 timer and updates the adaptive source so the fetcher can drain its final
 segments and end playback.
 
+For a `$Time$`-only segment template, a refresh retains the synthetic sequence
+number of the first overlapping segment. A disjoint forward window starts
+after the previous window's last sequence number. A backward window or a
+first start inside an existing segment is rejected. Templates using `$Number$`
+instead retain the MPD's numbering, which is part of their segment URLs.
+
 The refresh controller owns its timer and request cancellation. Tests use
 `TestTaskEnvironment`, the fake HTTP transport and fixed wall clocks; they do
 not wait on real time or contact a timing service.

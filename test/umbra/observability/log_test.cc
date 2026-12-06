@@ -144,6 +144,15 @@ TEST_F(LogTest, InvalidFieldNamesAreReplaced) {
   EXPECT_FALSE(internal::IsLowerSnakeCase(""));
 }
 
+TEST_F(LogTest, RedactsStringFieldsBeforeReplacingInvalidNames) {
+  LUX_LOG(kNet, kError).Field("Authorization", "Bearer abc");
+  const auto records = sink_->Records();
+  ASSERT_EQ(records.size(), 1U);
+  ASSERT_EQ(records[0].fields.size(), 1U);
+  EXPECT_EQ(records[0].fields[0].name, "invalid_field_name");
+  EXPECT_EQ(std::get<std::string>(records[0].fields[0].value), "[redacted]");
+}
+
 TEST_F(LogTest, RedactsUrlsAndCredentialsInMessagesAndFields) {
   LUX_LOG(kNet, kError)
           .Field(

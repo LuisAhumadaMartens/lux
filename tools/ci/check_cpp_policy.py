@@ -1,11 +1,14 @@
 import argparse
 import concurrent.futures
+import hashlib
+import json
 import os
 import pathlib
 import re
 import shlex
 import subprocess
 import sys
+import threading
 
 from quality import ROOT, is_source, source_files, translation_units
 
@@ -69,17 +72,105 @@ def owned_source_lines(preprocessed, directory):
     return lines
 
 
-def version_dependent_lines(entry, compiler):
-    def lines(standard):
-        result = subprocess.run(
-            preprocess_command(entry, compiler, standard),
-            cwd=entry["directory"], capture_output=True, text=True)
-        return owned_source_lines(result.stdout, entry["directory"])
+STANDARDS = ("c++20", "c++23")
 
+
+def preprocessed(entry, compiler, standard):
+    return subprocess.run(
+        preprocess_command(entry, compiler, standard),
+        cwd=entry["directory"], capture_output=True, text=True).stdout
+
+
+def version_dependent_lines(entry, compiler, texts=None):
+    if texts is None:
+        texts = {standard: preprocessed(entry, compiler, standard)
+                 for standard in STANDARDS}
+    lines = [owned_source_lines(texts[standard], entry["directory"])
+             for standard in STANDARDS]
     differences = {}
-    for name, number in sorted(lines("c++20") ^ lines("c++23")):
+    for name, number in sorted(lines[0] ^ lines[1]):
         differences.setdefault(name, []).append(number)
     return differences
+
+
+def included_files(text, directory):
+    files = set()
+    for line in text.splitlines():
+        marker = LINE_MARKER.match(line)
+        if not marker:
+            continue
+        path = pathlib.Path(marker.group(2).replace("\\\\", "\\"))
+        if not path.is_absolute():
+            path = pathlib.Path(directory) / path
+        if path.is_file():
+            files.add(path.resolve())
+    return files
+
+
+class ResultCache:
+    def __init__(self, directory, compiler):
+        self.directory = pathlib.Path(directory)
+        self.directory.mkdir(parents=True, exist_ok=True)
+        self.version = subprocess.check_output(
+            [compiler, "--version"], text=True)
+        self.digests = {}
+        self.lock = threading.Lock()
+
+    @staticmethod
+    def portable(path):
+        try:
+            return "ROOT/" + pathlib.Path(path).relative_to(ROOT).as_posix()
+        except ValueError:
+            return str(path)
+
+    @staticmethod
+    def local(name):
+        return ROOT / name[5:] if name.startswith("ROOT/") else pathlib.Path(
+            name)
+
+    def digest(self, path):
+        with self.lock:
+            known = self.digests.get(path)
+        if known is None:
+            try:
+                known = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                known = ""
+            with self.lock:
+                self.digests[path] = known
+        return known
+
+    def record(self, file, entry, compiler):
+        command = [*compatibility_command(entry, compiler),
+                   *preprocess_command(entry, compiler, "both")]
+        text = "\0".join(
+            [self.version, self.portable(file),
+             *[argument.replace(str(ROOT), "ROOT") for argument in command]])
+        return self.directory / (
+            hashlib.sha256(text.encode()).hexdigest() + ".json")
+
+    def passed(self, file, entry, compiler):
+        try:
+            dependencies = json.loads(
+                self.record(file, entry, compiler).read_text())
+        except (OSError, ValueError):
+            return False
+        return bool(dependencies) and all(
+            self.digest(self.local(name)) == digest and digest
+            for name, digest in dependencies.items())
+
+    def store(self, file, entry, compiler, texts):
+        files = {pathlib.Path(file).resolve()}
+        for text in texts.values():
+            files |= included_files(text, entry["directory"])
+        dependencies = {self.portable(path): self.digest(path)
+                        for path in sorted(files)}
+        if not all(dependencies.values()):
+            return
+        record = self.record(file, entry, compiler)
+        temporary = record.with_suffix(f".{os.getpid()}.{threading.get_ident()}")
+        temporary.write_text(json.dumps(dependencies))
+        temporary.replace(record)
 
 
 def resource_arguments():
@@ -103,6 +194,7 @@ def source_violations(text):
         (r"(?:^|\n)\s*(?:export\s+)?(?:import|module)\s+[^;]+;",
          "C++ modules"),
         (r"\[\[\s*(?:assume|gnu::assume)\b", "[[assume]]"),
+        (r"\bstd\s*::\s*to_underlying\b", "std::to_underlying"),
         (r"\bstd\s*::\s*(?:v?format(?:_to(?:_n)?)?|formatted_size)\b",
          "std::format (Apple-floor gated; use absl::StrFormat)"),
         (r"(?:^|\n)[ \t]*#[ \t]*"
@@ -142,9 +234,11 @@ def main():
             continue
         seen.add(file)
         units.append((file, entry))
+    directory = os.environ.get("LUX_POLICY_CACHE_DIR", "")
+    cache = ResultCache(directory, args.compiler) if directory else None
     with concurrent.futures.ThreadPoolExecutor(max(1, args.jobs)) as pool:
         results = pool.map(
-            lambda unit: check_unit(*unit, args.compiler), units)
+            lambda unit: check_unit(*unit, args.compiler, cache), units)
         for unit_failed, messages in results:
             for message in messages:
                 print(message, flush=True)
@@ -159,20 +253,29 @@ def default_jobs():
     return os.cpu_count() or 1
 
 
-def check_unit(file, entry, compiler):
+def check_unit(file, entry, compiler, cache=None):
     messages = [f"C++20 compatibility: {file.relative_to(ROOT)}"]
+    if cache is not None and cache.passed(file, entry, compiler):
+        return False, messages
+    texts = None
+    if cache is not None:
+        texts = {standard: preprocessed(entry, compiler, standard)
+                 for standard in STANDARDS}
     result = subprocess.run(
         compatibility_command(entry, compiler), cwd=entry["directory"],
         capture_output=True, text=True)
     messages += [text.rstrip("\n") for text in (result.stdout, result.stderr)
                  if text.strip()]
     failed = result.returncode != 0
-    for name, numbers in version_dependent_lines(entry, compiler).items():
+    for name, numbers in version_dependent_lines(
+            entry, compiler, texts).items():
         shown = ", ".join(str(number) for number in numbers[:5])
         messages.append(
             f"{name}: lines {shown} preprocess differently in C++20 and "
             "C++23; version-dependent code hides from the C++20 replay")
         failed = True
+    if cache is not None and not failed:
+        cache.store(file, entry, compiler, texts)
     return failed, messages
 
 

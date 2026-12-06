@@ -22,7 +22,7 @@ target_link_libraries(umbra_manifest
     "$<BUILD_INTERFACE:absl::time>"
     "$<BUILD_INTERFACE:absl::status>"
     "$<BUILD_INTERFACE:absl::statusor>"
-  PRIVATE umbra::observability absl::strings)
+  PRIVATE umbra::observability umbra::source absl::cord absl::strings)
 lux_target_options(umbra_manifest)
 lux_disable_exceptions(umbra_manifest)
 install(TARGETS umbra_manifest EXPORT LuxTargets

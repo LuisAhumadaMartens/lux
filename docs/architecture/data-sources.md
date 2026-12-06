@@ -27,7 +27,7 @@ relative references with the same code.
 | `Origin`, `PathExtension`, `WithoutUserInfo` | Helpers for credentials and type detection. |
 
 The parser fails fast with `kInvalidArgument` on a control character, a space, a byte above 0x7F or any of
-`"<>\^`{|}`, a malformed percent escape, a malformed scheme, host, IP literal or port, and a port above 65535.
+``"<>\^`{|}``, a malformed percent escape, a malformed scheme, host, IP literal or port, and a port above 65535.
 Callers percent-encode such characters. The last `@` in the authority ends the user information, as cameras
 need. The RFC 3986 §5.4 normal and abnormal examples run as unit tests, and `url_parser_fuzzer` checks that
 parsing and printing are stable, that resolution of any base and reference succeeds and leaves no `.` or `..`

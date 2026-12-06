@@ -155,8 +155,10 @@ register credential values in the debug allowlist.
 `tomllib` like the settings schema. Each record declares code, category,
 severity, retryability, canonical code, future MediaError code and plain text.
 The generator rejects duplicates, wrong ranges, incomplete category coverage,
-invalid metadata and unrecognised fields. Generated C++20 metadata, TypeScript,
-Kotlin and Swift enums and reference Markdown are committed:
+invalid metadata and unrecognised fields. Generated C++20 metadata, C ABI
+constants, TypeScript, Kotlin and Swift enums and reference Markdown are
+committed. Catalogue codes are distinct from the HTML MediaError codes carried
+by the current C event payload:
 
 ```sh
 python3 tools/errors/generate.py

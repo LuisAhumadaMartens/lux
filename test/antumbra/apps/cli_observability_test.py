@@ -23,6 +23,34 @@ def main():
     traced = run(executable, fixture, "--trace", "player")
     if traced.returncode != 0 or "player.load" not in traced.stderr:
         raise SystemExit("player trace category did not emit trace output")
+    settings = run(
+        executable,
+        fixture,
+        "--set",
+        "observability.log.level=error",
+        "--set",
+        "observability.trace.categories=player",
+    )
+    if settings.returncode != 0 or "load requested" in settings.stderr:
+        raise SystemExit("--set log level did not filter info logs")
+    if "player.load" not in settings.stderr:
+        raise SystemExit("--set trace categories did not emit trace output")
+    overridden = run(
+        executable,
+        fixture,
+        "--log-level",
+        "info",
+        "--trace",
+        "",
+        "--set",
+        "observability.log.level=error",
+        "--set",
+        "observability.trace.categories=player",
+    )
+    if overridden.returncode != 0 or "load requested" not in overridden.stderr:
+        raise SystemExit("--log-level did not override the setting")
+    if "player.load" in overridden.stderr:
+        raise SystemExit("--trace did not override the setting")
     configured = run(
         executable,
         fixture,

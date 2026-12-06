@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -19,7 +21,9 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/task_runner.h"
@@ -28,6 +32,7 @@
 #include "umbra/observability/metrics.h"
 #include "umbra/observability/statistics_model.h"
 #include "umbra/pipeline/buffer_manager.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/event_queue.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state_machine.h"
@@ -41,6 +46,7 @@
 #include "umbra/player/player_access.h"
 #include "umbra/player/port_access.h"
 #include "umbra/player/settings.h"
+#include "umbra/player/settings_access.h"
 #include "umbra/player/source_router.h"
 #include "umbra/player/statistics.h"
 #include "umbra/player/text_track.h"
@@ -60,13 +66,7 @@ constexpr double kMicrosecondsPerSecond = 1e6;
 constexpr double kMaxMicroseconds = 9.0e18;
 
 settings::Platform CurrentPlatform() {
-#ifdef __APPLE__
-  return settings::Platform::kMacos;
-#elif _WIN32
-  return settings::Platform::kWindows;
-#else
-  return settings::Platform::kLinux;
-#endif
+  return static_cast<settings::Platform>(LUX_SETTINGS_PLATFORM);
 }
 
 double ToSeconds(penumbra::MediaTime time) {
@@ -283,10 +283,52 @@ void Deliver(const pipeline::MediaEvent& event, const Registry& registry,
 class Settings::Impl {
  public:
   explicit Impl(settings::Platform platform)
-      : store_(settings::GetRegistry(), platform) {}
+      : store_(settings::GetRegistry(), platform) {
+    if (platform == settings::Platform::kWeb) {
+      const absl::Status status =
+          store_.Set(settings::Layer::kPortDefault, settings::kNetworkCmcdMode,
+                     settings::NetworkCmcdMode::kQuery);
+      if (!status.ok()) {
+        const std::string message = absl::StrCat(
+            "Cannot configure web CMCD default: ", status.ToString(), "\n");
+        static_cast<void>(std::fputs(message.c_str(), stderr));
+        std::abort();
+      }
+    }
+  }
 
   settings::Store& Store() { return store_; }
   const settings::Store& Store() const { return store_; }
+
+  std::optional<base::ErrorDetail> SetTyped(settings::Layer layer,
+                                            std::string_view key,
+                                            const SettingValue& value) {
+    return FinishChange(key, store_.SetTyped(layer, key, value));
+  }
+
+  std::optional<base::ErrorDetail> ResetUser(std::string_view key) {
+    return FinishChange(key, store_.Reset(settings::Layer::kUser, key));
+  }
+
+  std::optional<base::ErrorDetail> FinishChange(std::string_view key,
+                                                const absl::Status& status) {
+    if (!status.ok()) {
+      return base::ErrorDetail(base::ErrorCode::kSettingsInvalid,
+                               base::ErrorCategory::kPlayer,
+                               base::ErrorSeverity::kFatal, false,
+                               {{"key", std::string(key)},
+                                {"reason", std::string(status.message())}},
+                               nullptr);
+    }
+    if (change_handler_) {
+      const auto found = settings::FindSetting(store_.Schema(), key);
+      if (found.has_value()) {
+        change_handler_(store_.Schema().settings[found->index].name,
+                        store_.TakeSnapshot().GetValue(found->index));
+      }
+    }
+    return std::nullopt;
+  }
 
   std::function<void(std::string_view, const SettingValue&)> change_handler_;
 
@@ -373,19 +415,16 @@ Settings::~Settings() = default;
 
 std::optional<base::ErrorDetail> Settings::Set(std::string_view key,
                                                const SettingValue& value) {
-  const absl::Status status =
-      impl_->Store().SetTyped(settings::Layer::kIntegrator, key, value);
-  if (!status.ok()) {
-    return base::ErrorDetail(
-        base::ErrorCode::kSettingsInvalid, base::ErrorCategory::kPlayer,
-        base::ErrorSeverity::kFatal, false,
-        {{"key", std::string(key)}, {"reason", std::string(status.message())}},
-        nullptr);
-  }
-  if (impl_->change_handler_) {
-    impl_->change_handler_(key, value);
-  }
-  return std::nullopt;
+  return impl_->SetTyped(settings::Layer::kIntegrator, key, value);
+}
+
+std::optional<base::ErrorDetail> Settings::SetUser(std::string_view key,
+                                                   const SettingValue& value) {
+  return impl_->SetTyped(settings::Layer::kUser, key, value);
+}
+
+std::optional<base::ErrorDetail> Settings::ResetUser(std::string_view key) {
+  return impl_->ResetUser(key);
 }
 
 std::optional<SettingValue> Settings::Get(std::string_view key) const {
@@ -400,6 +439,27 @@ std::optional<SettingValue> Settings::Get(std::string_view key) const {
 void Settings::SetChangeHandler(
     std::function<void(std::string_view, const SettingValue&)> handler) {
   impl_->change_handler_ = std::move(handler);
+}
+
+absl::Status internal::SettingsAccess::SetUserFromString(
+    Settings& settings, std::string_view key, std::string_view value) {
+  auto& store = settings.impl_->Store();
+  absl::Status status = store.SetFromString(settings::Layer::kUser, key, value);
+  if (!status.ok()) {
+    return status;
+  }
+  const auto found = settings::FindSetting(store.Schema(), key);
+  if (found.has_value() && settings.impl_->change_handler_) {
+    settings.impl_->change_handler_(
+        store.Schema().settings[found->index].name,
+        store.TakeSnapshot().GetValue(found->index));
+  }
+  return absl::OkStatus();
+}
+
+settings::Snapshot internal::SettingsAccess::Snapshot(
+    const Settings& settings) {
+  return settings.impl_->Store().TakeSnapshot();
 }
 
 class Player::Impl {
@@ -429,20 +489,36 @@ class Player::Impl {
     if (options.on_events_available) {
       machine_.Events().SetNotifyHook(std::move(options.on_events_available));
     }
-    settings_.SetChangeHandler(
-        [this, alive = std::weak_ptr<int>(alive_)](std::string_view key,
-                                                   const SettingValue& value) {
-          if (control_ == nullptr) {
-            return;
-          }
+    settings_.SetChangeHandler([this, alive = std::weak_ptr<int>(alive_)](
+                                   std::string_view key,
+                                   const SettingValue& value) {
+      if (key == "network.tls.post_quantum") {
+        const absl::Status status = ConfigureTlsPostQuantumMode(value);
+        if (!status.ok() && control_ != nullptr) {
+          const std::string message = absl::StrCat(status.message());
           static_cast<void>(control_->PostTask(
-              [this, alive, owned_key = std::string(key), value] {
+              [this, alive, message] {
                 if (!alive.expired()) {
-                  ApplySetting(owned_key, value);
+                  Log(TraceCategory::kNet, LogLevel::kError,
+                      absl::StrCat("cannot configure TLS post-quantum mode: ",
+                                   message));
                 }
               },
               absl::ZeroDuration()));
-        });
+        }
+        return;
+      }
+      if (control_ == nullptr) {
+        return;
+      }
+      static_cast<void>(control_->PostTask(
+          [this, alive, owned_key = std::string(key), value] {
+            if (!alive.expired()) {
+              ApplySetting(owned_key, value);
+            }
+          },
+          absl::ZeroDuration()));
+    });
     text_track_events_ =
         tracks_.AddEventListener([this](TextTrackListEventType type) {
           switch (type) {
@@ -470,14 +546,22 @@ class Player::Impl {
   void Load() {
     Log(TraceCategory::kPlayer, LogLevel::kInfo, "load requested");
     Trace(TraceCategory::kPlayer, "player.load");
+    const auto settings = settings_.impl_->Store().TakeSnapshot();
+    machine_.SetDecoderBlocklistOverrides(
+        settings.Get(settings::kDecodeBlocklistExtraDecoders),
+        settings.Get(settings::kDecodeBlocklistIgnoredEntries));
     if (!src_set_) {
       machine_.Load(nullptr);
       return;
     }
-    machine_.Load([this] { return ResolveSource(); });
+    const auto max_mpd_bytes =
+        static_cast<std::size_t>(settings.Get(settings::kDashMpdMaxBytes));
+    machine_.Load(
+        [this, max_mpd_bytes] { return ResolveSource(max_mpd_bytes); });
   }
 
-  std::unique_ptr<pipeline::SampleSource> ResolveSource() {
+  std::unique_ptr<pipeline::SampleSource> ResolveSource(
+      std::size_t max_mpd_bytes) {
     if (src_.empty() || !resolve_source_) {
       return nullptr;
     }
@@ -492,8 +576,14 @@ class Player::Impl {
         descriptions.has_value() && std::holds_alternative<bool>(*descriptions)
             ? std::get<bool>(*descriptions)
             : false;
+    const auto snapshot = settings_.impl_->Store().TakeSnapshot();
+    const pipeline::CmcdOptions cmcd{
+        .enabled = snapshot.Get(settings::kNetworkCmcdEnabled),
+        .query = snapshot.Get(settings::kNetworkCmcdMode) ==
+                 settings::NetworkCmcdMode::kQuery};
     return resolve_source_(src_, &tracks_, TextTrackOptions(),
-                           preferred_languages, prefer_descriptions);
+                           preferred_languages, prefer_descriptions, cmcd,
+                           max_mpd_bytes);
   }
 
   CanPlayTypeResult CanPlayType(std::string_view type) const {
@@ -632,22 +722,23 @@ class Player::Impl {
   }
 
   bool ClearVideoTrackSelection() {
-    if (video_auto_selection_id_.empty()) {
-      return false;
-    }
-    const auto auto_track = std::ranges::find(
-        video_tracks_, video_auto_selection_id_, &VideoTrack::id);
-    if (auto_track == video_tracks_.end()) {
-      return false;
-    }
-    if (auto_track->selected) {
-      return machine_.ClearVideoTrackSelection();
-    }
     if (!machine_.ClearVideoTrackSelection()) {
       return false;
     }
+    const std::string automatic_id = machine_.SelectedVideoTrackId();
+    if (automatic_id.empty()) {
+      return true;
+    }
+    const auto auto_track =
+        std::ranges::find(video_tracks_, automatic_id, &VideoTrack::id);
+    if (auto_track == video_tracks_.end()) {
+      return true;
+    }
+    if (auto_track->selected) {
+      return true;
+    }
     for (VideoTrack& track : video_tracks_) {
-      track.selected = track.id == video_auto_selection_id_;
+      track.selected = track.id == automatic_id;
     }
     QueueTrackEvent(pipeline::MediaEventType::kVideoTracksChange);
     return true;
@@ -765,6 +856,9 @@ class Player::Impl {
   Settings& settings() { return settings_; }
   const Settings& settings() const { return settings_; }
   std::shared_ptr<penumbra::Port> GetPort() const { return port_; }
+  bool RunsOnControlSequence() const {
+    return control_ != nullptr && control_->RunsTasksInCurrentSequence();
+  }
 
   void Log(TraceCategory category, LogLevel level, std::string message) const {
     if (!log_sink_ ||
@@ -828,6 +922,34 @@ class Player::Impl {
                                 ? pipeline::FastSeekSnap::kNearest
                                 : pipeline::FastSeekSnap::kPrevious;
     return config;
+  }
+
+  absl::Status ConfigureTlsPostQuantumMode(const SettingValue& value) {
+    if (!std::holds_alternative<std::string>(value)) {
+      return absl::InvalidArgumentError(
+          "TLS post-quantum mode must be a string");
+    }
+    const auto& selected = std::get<std::string>(value);
+    auto mode = penumbra::TlsPostQuantumMode::kPrefer;
+    if (selected == "prefer") {
+      mode = penumbra::TlsPostQuantumMode::kPrefer;
+    } else if (selected == "off") {
+      mode = penumbra::TlsPostQuantumMode::kOff;
+    } else if (selected == "require") {
+      mode = penumbra::TlsPostQuantumMode::kRequire;
+    } else {
+      return absl::InvalidArgumentError(
+          absl::StrCat("unsupported TLS post-quantum mode: ", selected));
+    }
+    if (port_ == nullptr) {
+      return absl::OkStatus();
+    }
+    const auto transport = port_->GetHttpTransport();
+    if (!transport.ok()) {
+      return transport.status();
+    }
+    (*transport)->SetTlsPostQuantumMode(mode);
+    return absl::OkStatus();
   }
 
   void ApplySetting(std::string_view key, const SettingValue& value) {
@@ -955,13 +1077,6 @@ class Player::Impl {
         QueueTrackEvent(pipeline::MediaEventType::kVideoTrackRemove, track.id);
       }
     }
-    if (video_auto_selection_id_.empty()) {
-      const auto initially_selected = std::ranges::find_if(
-          next_video, [](const VideoTrack& track) { return track.selected; });
-      if (initially_selected != next_video.end()) {
-        video_auto_selection_id_ = initially_selected->id;
-      }
-    }
     const auto selected_video = std::ranges::find_if(
         next_video, [](const VideoTrack& track) { return track.selected; });
     const std::string new_video_id =
@@ -974,9 +1089,6 @@ class Player::Impl {
     }
     if (video_selection_changed) {
       QueueTrackEvent(pipeline::MediaEventType::kVideoTracksChange);
-    }
-    if (video_tracks_.empty()) {
-      video_auto_selection_id_.clear();
     }
   }
 
@@ -1009,7 +1121,6 @@ class Player::Impl {
   Subscription text_track_events_;
   std::vector<AudioTrack> audio_tracks_;
   std::vector<VideoTrack> video_tracks_;
-  std::string video_auto_selection_id_;
   int cue_budget_kb_;
 };
 
@@ -1040,8 +1151,16 @@ std::shared_ptr<penumbra::Port> PlayerAccess::GetPort(Player& player) {
   return player.impl_->GetPort();
 }
 
+bool PlayerAccess::RunsOnControlSequence(Player& player) {
+  return player.impl_->RunsOnControlSequence();
+}
+
 std::shared_ptr<penumbra::Port> GetPort(Player& player) {
   return PlayerAccess::GetPort(player);
+}
+
+bool RunsOnControlSequence(Player& player) {
+  return PlayerAccess::RunsOnControlSequence(player);
 }
 
 }

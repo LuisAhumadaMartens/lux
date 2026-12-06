@@ -64,6 +64,42 @@ since = "0.1.0"
 description = "Maximum time allowed for one tracking beacon request, in milliseconds. The default is 5000 and the supported range is 500 to 30000."
 
 [[settings]]
+key = "ads.ima.locale"
+type = "string"
+default = ""
+unit = ""
+platforms = ["android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "IMA UI language. An empty value uses the browser or app language. On the next load, apply it before creating the provider."
+
+[[settings]]
+key = "ads.ima.ppid"
+type = "string"
+default = ""
+unit = ""
+platforms = ["android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Publisher-provided identifier passed to IMA where the SDK does not read it itself. An empty value leaves the identifier unset. Changes apply on the next load."
+
+[[settings]]
+key = "ads.ima.debug.enabled"
+type = "boolean"
+default = false
+unit = ""
+platforms = ["android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Enables IMA SDK debug mode. The default is `false`; on the next load, apply it before creating the provider."
+
+[[settings]]
 key = "ads.consent.tcf_string"
 type = "string"
 default = ""

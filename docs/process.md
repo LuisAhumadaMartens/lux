@@ -152,9 +152,10 @@ NUL-delimited Git output preserves literal Unicode, tab and newline filenames.
 
 The classifier separately decides whether the **C++ API reference** job runs: for changes to `docs/api/**`, an `include/` directory under `umbra/` or `penumbra/`, `test/consumer/examples/**`, `tools/cpp-reference/**`, `errors/**`, `tools/errors/**` or the CI workflow, and, failing closed, for an empty diff or an event without a comparable base. On a labelled pull request, a change to the sidecars alone skips the C++ matrix but still builds the reference. `ci-ok` requires the job to succeed when it is needed and to be skipped otherwise.
 
-The WebAssembly job has its own fail-closed output, `wasm`. On labelled pull requests it runs for the CMake files and presets, the Emscripten
-version pin, settings schemas, the web loader and its smoke tests, or CI workflow changes. `ci-ok` requires success
-for those inputs and an explicit skip for unrelated changes.
+The WebAssembly job has its own fail-closed output, `wasm`. On labelled pull requests it runs for CMake files and presets, the vcpkg manifest,
+Umbra code, the Penumbra interface and web port code, error catalogues, settings schemas, WASM tools, the web loader and its
+smoke tests, or CI workflow changes. `ci-ok` requires success for those inputs and an explicit skip for unrelated
+changes. Its release bundle size report is described in the [web build guide](architecture/web-build.md).
 
 **Toolchains.** Runners are named explicitly, never `*-latest`. Linux uses `ubuntu-26.04` with `g++-15` and
 `clang++-21` (libstdc++ 15) plus `nasm` for the x64 FFmpeg and dav1d builds. macOS uses `macos-26` (arm64) with

@@ -2,6 +2,7 @@ import argparse
 import pathlib
 import sys
 
+import abi
 import emitters
 import model
 import validate
@@ -43,6 +44,9 @@ PROFILES = {
                            "all_types_registry.cc",
         },
     },
+    "abi": {
+        "schema": "tools/settings/abi/schema.toml",
+    },
 }
 
 
@@ -50,6 +54,13 @@ def render(profiles=None, root=ROOT):
     outputs = {}
     for name in profiles or PROFILES:
         profile = PROFILES[name]
+        if name == "abi":
+            rendered = abi.render_from_path(root / profile["schema"])
+            for path, content in rendered.items():
+                if path in outputs:
+                    raise emitters.EmitError(f"two outputs write {path}")
+                outputs[path] = content
+            continue
         emitter = emitters.EMITTERS[profile["emitter"]](profile["options"])
         for path, content in emitter.render(
                 model.build(root / profile["schema"])).items():
@@ -77,7 +88,8 @@ def main(argv=None):
                 path.write_text(content, encoding="utf-8")
         if stale:
             raise emitters.EmitError("stale generated files: " + ", ".join(stale))
-    except (emitters.EmitError, validate.ValidationError, OSError) as error:
+    except (abi.AbiError, emitters.EmitError, validate.ValidationError,
+            OSError) as error:
         print(f"settings generation failed: {error}", file=sys.stderr)
         return 1
     return 0
