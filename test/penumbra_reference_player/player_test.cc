@@ -12,6 +12,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -678,6 +679,57 @@ TEST(ReferencePlayerTest, SeekPreservesPlaybackAndPauseClockState) {
               absl::ZeroDuration())
           .ok());
   environment.RunUntilIdle();
+}
+
+TEST(ReferencePlayerTest, InjectedErrorsReachTheCallbacksWithTheCurrentTicket) {
+  umbra::base::TestTaskEnvironment environment;
+  auto control = std::make_shared<conformance::ControlRunnerAdapter>(
+      environment.CreateSequencedTaskRunner(
+          umbra::base::TaskPriority::kControl));
+  SyntheticPort port(control);
+  auto events = std::make_shared<Events>();
+  PlayerConfig config;
+  config.streams = {VideoConfig()};
+  std::unique_ptr<Player> player;
+  const auto run = [&](const std::function<void()>& task) {
+    ASSERT_TRUE(control->PostTask(task, absl::ZeroDuration()).ok());
+    environment.RunUntilIdle();
+  };
+  run([&] {
+    auto result = CreateReferencePlayer(config, events, port, control);
+    ASSERT_TRUE(result.ok()) << result.status();
+    player = std::move(*result);
+  });
+  ASSERT_NE(player, nullptr);
+  auto* hooks = dynamic_cast<ReferencePlayerTestHooks*>(player.get());
+  ASSERT_NE(hooks, nullptr);
+  const PortError failure = {.status = absl::DataLossError("corrupt"),
+                             .category = PortErrorCategory::kDecode,
+                             .recovery = RecoveryHint::kFatal};
+  run([&] {
+    EXPECT_EQ(hooks->InjectError({}).code(),
+              absl::StatusCode::kInvalidArgument);
+    ASSERT_TRUE(player->Seek(2, MediaTime::Zero()).ok());
+    EXPECT_TRUE(hooks->InjectError(failure).ok());
+  });
+  const PortError* delivered = nullptr;
+  SeekTicket ticket = 0;
+  for (const auto& event : events->events) {
+    if (const auto* error = std::get_if<PortError>(&event.detail)) {
+      delivered = error;
+      ticket = event.ticket;
+    }
+  }
+  ASSERT_NE(delivered, nullptr);
+  EXPECT_EQ(delivered->status.code(), absl::StatusCode::kDataLoss);
+  EXPECT_EQ(delivered->category, PortErrorCategory::kDecode);
+  EXPECT_EQ(delivered->recovery, RecoveryHint::kFatal);
+  EXPECT_EQ(ticket, 2U);
+  run([&] {
+    EXPECT_TRUE(player->Stop().ok());
+    EXPECT_EQ(hooks->InjectError(failure).code(),
+              absl::StatusCode::kFailedPrecondition);
+  });
 }
 
 class ReferenceAudioPlayerTest : public testing::Test {
