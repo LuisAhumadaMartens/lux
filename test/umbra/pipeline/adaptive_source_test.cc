@@ -562,6 +562,83 @@ TEST(AdaptiveSourceTest, HlsLiveSourceExposesFetchedSamplesAndSeekableRange) {
   EXPECT_FALSE(sink->error.has_value());
 }
 
+TEST(AdaptiveSourceTest, HlsLiveSeekableRangeRequiresValidBounds) {
+  struct Case {
+    penumbra::MediaTime start;
+    penumbra::MediaTime end;
+    bool valid = false;
+  };
+  const auto zero = penumbra::MediaTime::Zero();
+  const auto four = penumbra::MediaTime::FromSeconds(4);
+  const auto unknown = penumbra::MediaTime::Unknown();
+  const auto infinite = penumbra::MediaTime::Infinite();
+  const std::array<Case, 9> cases{{
+      {.start = unknown, .end = four, .valid = false},
+      {.start = zero, .end = unknown, .valid = false},
+      {.start = infinite, .end = four, .valid = false},
+      {.start = zero, .end = infinite, .valid = false},
+      {.start = penumbra::MediaTime::NegativeInfinite(),
+       .end = four,
+       .valid = false},
+      {.start = zero,
+       .end = penumbra::MediaTime::NegativeInfinite(),
+       .valid = false},
+      {.start = four, .end = zero, .valid = false},
+      {.start = zero, .end = zero, .valid = true},
+      {.start = zero, .end = four, .valid = true},
+  }};
+  for (const auto& test_case : cases) {
+    SCOPED_TRACE(test_case.start.InMicroseconds());
+    SCOPED_TRACE(test_case.end.InMicroseconds());
+    base::TestTaskEnvironment environment;
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    manifest::Presentation presentation = *config.presentation;
+    presentation.protocol = manifest::Protocol::kHls;
+    presentation.type = manifest::PresentationType::kDynamic;
+    manifest::LiveInfo live;
+    live.window_start = test_case.start;
+    live.window_end = test_case.end;
+    presentation.live = live;
+    manifest::Period period = *presentation.periods.front();
+    manifest::SwitchingSet set = *period.switching_sets.front();
+    set.tracks = {MakeVideoTrack("ts", 1)};
+    period.switching_sets = {manifest::Freeze(std::move(set))};
+    presentation.periods = {manifest::Freeze(std::move(period))};
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(presentation));
+
+    auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+    const auto fixture = ReadFixture("h264_aac.ts");
+    ASSERT_FALSE(fixture.empty());
+    penumbra::test::HttpScript script;
+    script.request_start = absl::Milliseconds(0);
+    script.response_start = absl::Milliseconds(1);
+    script.completion = absl::Milliseconds(2);
+    script.chunks.push_back({.data = penumbra::SharedBytes::Adopt(fixture),
+                             .arrival_time = absl::Milliseconds(2)});
+    ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+    config.transport = transport;
+    auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    auto sink = std::make_shared<RecordingSink>();
+    runner->PostTask([&source, sink] { source->Open(sink); });
+    environment.RunUntilIdle();
+    transport->Pump();
+    environment.RunUntilIdle();
+
+    ASSERT_TRUE(sink->opened);
+    ASSERT_EQ(sink->description.seekable_range.has_value(), test_case.valid);
+    if (test_case.valid) {
+      EXPECT_EQ(sink->description.seekable_range->start, test_case.start);
+      EXPECT_EQ(sink->description.seekable_range->end, test_case.end);
+    }
+    runner->PostTask([&source] { source->Close(); });
+    environment.RunUntilIdle();
+  }
+}
+
 TEST(AdaptiveSourceTest,
      HlsMuxedAudioGroupPreservesVideoWithoutUnrelatedAudio) {
   for (const bool unrelated_audio : {false, true}) {
