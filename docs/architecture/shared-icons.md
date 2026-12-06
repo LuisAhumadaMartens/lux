@@ -28,7 +28,9 @@ compare platform paths and token maps to the source, check the atlas silhouette 
 the reviewed golden image. `tools/icons/check_literals.py` checks renderer code for literal vector paths outside
 the generated set. The lint heuristically recognises literal Core Graphics path calls, Kotlin path calls including
 relative and named-coordinate curves, and Canvas path arcs, ellipses and rectangles; it is not a complete language
-parser and may miss other forms.
+parser and may miss other forms. It also recognises SwiftUI `Path` rectangle, rounded rectangle, and ellipse
+initialisers and path-adding operations with literal decimal rectangle coordinates; ordinary `CGRect` layout
+values are not checked.
 These checks also run in CTest.
 
 To compile and link the Android resources with the Android SDK, set `LUX_ANDROID_AAPT2` to the `aapt2`

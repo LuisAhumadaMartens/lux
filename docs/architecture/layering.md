@@ -9,8 +9,9 @@ fails CTest locally and in CI instead of waiting for review.
 |------|------------------|------------|
 | `layering_include_test` | `#include`, `#include_next` and `#import` directives in `umbra/`, `penumbra/interface/` and every port under `penumbra/` | Umbra or the interface includes a header outside its allowlist, uses a computed include, or a port includes another port |
 | `layering_target_graph_test` | The configured CMake link graph, after generator expressions are evaluated | An `umbra::*` target or `penumbra::interface` reaches a target or library outside its allowlist, directly or transitively; a port reaches another port; or `lux-cli` directly links anything outside the public player and desktop UI targets |
+| `layering_checker_unit_test` | Synthetic link graphs passed directly to the checker | A raw system-link item is missed, a third-party framework is treated as a system framework, or a target with a system-like name bypasses traversal |
 
-Both are labelled `layering`. Fixture tests named `layering_include_test.<case>` and
+All three are labelled `layering`. Fixture tests named `layering_include_test.<case>` and
 `layering_target_graph_test.<case>` prove that each check passes a clean input and rejects each kind of
 violation with the expected message.
 
@@ -32,10 +33,10 @@ them is still caught. Abseil and `Threads::Threads` are not: they encapsulate th
 The `lux-cli` scope is `direct_only`: it checks direct links against `lux::player` and `lux::desktop_ui`.
 The public targets' own links are not checked by this scope.
 System-link exceptions do not apply to it.
-The `links.system_links` rule also recognises operating-system link items, including Apple frameworks, thread
-runtimes, `libm`, `libdl`, `librt` and the Windows system libraries used by the build. These are terminal edges for
-all layered targets and ports. The rule does not match ordinary third-party libraries, which remain subject to
-the layer allowlists.
+The `links.system_links` rule recognises raw operating-system link items, including explicitly named Apple
+frameworks, POSIX thread runtimes, `libm`, `libdl`, `librt` and the Windows system libraries used by the build.
+`Threads::Threads` is an explicitly approved system target. These are terminal edges for all layered targets and
+ports. Ordinary third-party libraries remain subject to the layer allowlists.
 
 FFmpeg needs no entry. An Umbra scope allows only the entries above, so a libavformat header or library in `umbra/`
 fails both checks, and a port may use its platform libraries, so `penumbra/desktop` links libavformat for the

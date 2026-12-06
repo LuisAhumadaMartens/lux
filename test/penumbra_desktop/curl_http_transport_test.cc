@@ -260,6 +260,85 @@ TEST_F(CurlTransportTest, TheBuildHasOpenSslThreeAndHttp2) {
       << info->ssl_version;
 }
 
+TEST_F(CurlTransportTest, TimestampsEachGatedResponseBurst) {
+  struct Burst {
+    absl::Duration before_write;
+    absl::Duration after_delivery;
+    std::vector<absl::Duration> arrivals;
+  };
+  struct Observations {
+    bool done = false;
+    bool success = true;
+    std::vector<Burst> bursts;
+  };
+  const auto collector = std::make_shared<Collector>();
+  const auto observations = std::make_shared<Observations>();
+  const auto pieces = std::make_shared<const std::vector<std::string>>(
+      std::vector<std::string>{"first", "second", "third"});
+  StartServer([collector, observations, pieces](ServerConnection& connection,
+                                                const ServerRequest&) {
+    const auto now = [] {
+      return absl::FromChrono(
+          std::chrono::steady_clock::now().time_since_epoch());
+    };
+    bool success = test::SendHead(connection, 200,
+                                  {{.name = "Content-Length", .value = "16"}});
+    std::size_t expected_bytes = 0;
+    for (const auto& piece : *pieces) {
+      if (!success) {
+        break;
+      }
+      std::size_t previous_count = 0;
+      {
+        const std::scoped_lock lock(collector->mutex_);
+        previous_count = collector->arrivals.size();
+      }
+      const auto before_write = now();
+      expected_bytes += piece.size();
+      success = connection.Write(piece) && collector->WaitFor([&] {
+        return collector->body.size() >= expected_bytes;
+      });
+      if (!success) {
+        break;
+      }
+      const auto after_delivery = now();
+      const std::scoped_lock lock(collector->mutex_);
+      observations->bursts.push_back(
+          {.before_write = before_write,
+           .after_delivery = after_delivery,
+           .arrivals = std::vector<absl::Duration>(
+               collector->arrivals.begin() +
+                   static_cast<std::vector<absl::Duration>::difference_type>(
+                       previous_count),
+               collector->arrivals.end())});
+    }
+    {
+      const std::scoped_lock lock(collector->mutex_);
+      observations->success = success;
+      observations->done = true;
+      collector->wake_.notify_all();
+    }
+  });
+  auto handle =
+      transport_->Start(Get(server_->BaseUrl() + "/bursts"), collector);
+  ASSERT_TRUE(handle.ok());
+  handles_.push_back(*std::move(handle));
+  ASSERT_TRUE(collector->WaitFor([&] { return observations->done; }));
+  ASSERT_TRUE(collector->WaitTerminal());
+  const std::scoped_lock lock(collector->mutex_);
+  ASSERT_TRUE(observations->success);
+  ASSERT_EQ(collector->body, "firstsecondthird");
+  ASSERT_EQ(observations->bursts.size(), pieces->size());
+  EXPECT_TRUE(std::ranges::is_sorted(collector->arrivals));
+  for (const auto& burst : observations->bursts) {
+    ASSERT_FALSE(burst.arrivals.empty());
+    for (const auto arrival : burst.arrivals) {
+      EXPECT_GE(arrival, burst.before_write);
+      EXPECT_LE(arrival, burst.after_delivery);
+    }
+  }
+}
+
 TEST_F(CurlTransportTest, DeliversTheHeadChunksAndOrderedMetrics) {
   const std::string content = Pattern(300000);
   StartServer(FileHandler(content, false));

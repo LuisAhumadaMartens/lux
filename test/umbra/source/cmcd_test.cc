@@ -31,6 +31,7 @@ TEST(CmcdTest, SerializesV1FieldsInBothModes) {
   CmcdData data;
   data.object_type = CmcdObjectType::kVideo;
   data.bitrate_kbps = 3200;
+  data.duration_ms = 4004;
   data.buffer_length_ms = 11349;
   data.startup = true;
   data.session_id = "session";
@@ -41,25 +42,63 @@ TEST(CmcdTest, SerializesV1FieldsInBothModes) {
   ASSERT_TRUE(headers.ok()) << headers.status();
   EXPECT_EQ(
       *headers,
-      (CmcdHeaders{{"CMCD-Object", "br=3200,ot=v"},
+      (CmcdHeaders{{"CMCD-Object", "br=3200,d=4004,ot=v"},
                    {"CMCD-Request", "bl=11300,su"},
                    {"CMCD-Session", "cid=\"content\",sf=d,sid=\"session\""}}));
   const auto query = SerializeCmcdQuery(data);
   ASSERT_TRUE(query.ok()) << query.status();
-  EXPECT_EQ(*query,
-            "CMCD=bl%3D11300%2Cbr%3D3200%2Ccid%3D%22content%22%2Cot%3Dv%2C"
-            "sf%3Dd%2Csid%3D%22session%22%2Csu");
+  EXPECT_EQ(
+      *query,
+      "CMCD=bl%3D11300%2Cbr%3D3200%2Ccid%3D%22content%22%2Cd%3D4004%2Cot%3Dv%2C"
+      "sf%3Dd%2Csid%3D%22session%22%2Csu");
 }
 
 TEST(CmcdTest, OmissionAndRounding) {
   CmcdData data;
   EXPECT_EQ(*SerializeCmcdHeaders(data), CmcdHeaders{});
   EXPECT_EQ(*SerializeCmcdQuery(data), "");
+  data.object_type = CmcdObjectType::kAudio;
   data.buffer_length_ms = 49;
   data.bitrate_kbps = 0;
-  EXPECT_EQ(*SerializeCmcdQuery(data), "CMCD=bl%3D0%2Cbr%3D0");
+  EXPECT_EQ(*SerializeCmcdQuery(data), "CMCD=bl%3D0%2Cbr%3D0%2Cot%3Da");
   data.buffer_length_ms = 50;
-  EXPECT_EQ(*SerializeCmcdQuery(data), "CMCD=bl%3D100%2Cbr%3D0");
+  EXPECT_EQ(*SerializeCmcdQuery(data), "CMCD=bl%3D100%2Cbr%3D0%2Cot%3Da");
+}
+
+TEST(CmcdTest, BufferLengthAppliesOnlyToAudioAndVideoObjects) {
+  for (const auto& [type, token] :
+       {std::pair{CmcdObjectType::kAudio, "a"},
+        std::pair{CmcdObjectType::kVideo, "v"},
+        std::pair{CmcdObjectType::kMuxedAudioVideo, "av"}}) {
+    CmcdData data;
+    data.object_type = type;
+    data.buffer_length_ms = 12345;
+    EXPECT_EQ(*SerializeCmcdHeaders(data),
+              (CmcdHeaders{{"CMCD-Object", std::string("ot=") + token},
+                           {"CMCD-Request", "bl=12300"}}));
+    EXPECT_EQ(*SerializeCmcdQuery(data),
+              std::string("CMCD=bl%3D12300%2Cot%3D") + token);
+  }
+  for (const auto& [type, token] :
+       {std::pair{CmcdObjectType::kManifest, "m"},
+        std::pair{CmcdObjectType::kInitialization, "i"},
+        std::pair{CmcdObjectType::kCaption, "c"},
+        std::pair{CmcdObjectType::kTimedText, "tt"},
+        std::pair{CmcdObjectType::kKey, "k"},
+        std::pair{CmcdObjectType::kOther, "o"}}) {
+    CmcdData data;
+    data.object_type = type;
+    data.buffer_length_ms = 12345;
+    EXPECT_EQ(*SerializeCmcdHeaders(data),
+              (CmcdHeaders{{"CMCD-Object", std::string("ot=") + token}}));
+    EXPECT_EQ(*SerializeCmcdQuery(data), std::string("CMCD=ot%3D") + token);
+  }
+  CmcdData data;
+  data.buffer_length_ms = 12345;
+  data.session_id = "session";
+  EXPECT_EQ(*SerializeCmcdHeaders(data),
+            (CmcdHeaders{{"CMCD-Session", "sid=\"session\""}}));
+  EXPECT_EQ(*SerializeCmcdQuery(data), "CMCD=sid%3D%22session%22");
 }
 
 TEST(CmcdTest, SerializesObjectAndFormatTokens) {
@@ -147,6 +186,14 @@ TEST(CmcdTest, RejectsInvalidIdsAndNumbers) {
   data.bitrate_kbps = 1000000000000000;
   EXPECT_FALSE(SerializeCmcdQuery(data).ok());
   data.bitrate_kbps.reset();
+  data.duration_ms = -1;
+  EXPECT_FALSE(SerializeCmcdHeaders(data).ok());
+  data.duration_ms = 999999999999999;
+  EXPECT_TRUE(SerializeCmcdHeaders(data).ok());
+  data.duration_ms = 1000000000000000;
+  EXPECT_FALSE(SerializeCmcdQuery(data).ok());
+  data.duration_ms.reset();
+  data.object_type = CmcdObjectType::kAudio;
   data.buffer_length_ms = -1;
   EXPECT_FALSE(SerializeCmcdQuery(data).ok());
   data.buffer_length_ms = 999999999999949;

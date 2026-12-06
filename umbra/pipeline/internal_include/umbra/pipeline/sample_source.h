@@ -42,6 +42,11 @@ struct SourceDescription {
 class SampleSink {
  public:
   virtual ~SampleSink() = default;
+  [[nodiscard]] virtual std::optional<penumbra::MediaTime> PlaybackPosition(
+      penumbra::SeekTicket ticket) const {
+    static_cast<void>(ticket);
+    return std::nullopt;
+  }
   virtual void OnOpened(SourceDescription description) = 0;
   virtual void OnOpenFailed(base::ErrorDetail detail) = 0;
   virtual void OnDurationChanged(penumbra::MediaTime duration) = 0;

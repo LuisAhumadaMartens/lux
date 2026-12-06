@@ -8,6 +8,21 @@ const module = await createModule();
 const baseline = LuxPlayer.instances.size;
 
 {
+  const player = LuxPlayer.create(module);
+  const first = player.play();
+  const second = player.play();
+  const rejected = assert.rejects(first, { name: "AbortError" });
+  const rejectedSecond = assert.rejects(second, { name: "AbortError" });
+  player.pause();
+  await Promise.all([rejected, rejectedSecond]);
+  const third = player.play();
+  const rejectedThird = assert.rejects(third, { name: "AbortError" });
+  player.load();
+  await rejectedThird;
+  player.dispose();
+}
+
+{
   const first = LuxPlayer.create(module);
   const second = LuxPlayer.create(module);
   assert.equal(first.getSetting("network.cmcd.enabled"), "false");
@@ -17,6 +32,25 @@ const baseline = LuxPlayer.instances.size;
   assert.equal(second.getSetting("network.cmcd.mode"), "query");
   first.dispose();
   second.dispose();
+}
+
+{
+  const player = LuxPlayer.create(module);
+  const other = LuxPlayer.create(module);
+  const added = player.addTextTrack(0, "English", "en");
+  const [enumerated] = player.getTextTracks();
+  const independent = other.addTextTrack(0, "French", "fr");
+  player.dispose();
+  assert.equal(module._lux_text_track_release(added.handle), 2);
+  assert.equal(module._lux_text_track_release(enumerated.handle), 2);
+  assert.doesNotThrow(() => added.dispose());
+  assert.throws(() => enumerated.activeCues, /disposed text track access/);
+  assert.doesNotThrow(() => enumerated.dispose());
+  assert.doesNotThrow(() => added.dispose());
+  assert.throws(() => added.label, /disposed text track access/);
+  assert.equal(independent.label, "French");
+  independent.dispose();
+  other.dispose();
 }
 
 const initialMemory = module.HEAPU8.buffer.byteLength;
@@ -35,6 +69,9 @@ for (let index = 0; index < 500; index += 1) {
   const track = player.addTextTrack(0, "English", "en");
   assert.equal(track.label, "English");
   assert.equal(track.language, "en");
+  assert.deepEqual(track.activeCues, []);
+  track.mode = 1;
+  assert.deepEqual(track.getActiveCues(), []);
   track.dispose();
   player.dispose();
   assert.equal(module._lux_player_destroy(handle), 2);

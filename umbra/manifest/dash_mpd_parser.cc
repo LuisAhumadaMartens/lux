@@ -1185,12 +1185,17 @@ absl::StatusOr<DurationParts> ParseDurationParts(std::string_view text) {
 
 absl::StatusOr<std::int64_t> CalendarDurationMicros(const DurationParts& parts,
                                                     absl::Time anchor) {
-  if (parts.years > std::numeric_limits<std::int64_t>::max() / 12) {
+  constexpr std::int64_t kMaxCalendarMonths = 12LL * 100'000;
+  if (parts.years > kMaxCalendarMonths / 12 ||
+      parts.months > kMaxCalendarMonths) {
     return InvalidManifest("xs:duration calendar value overflows");
   }
   const absl::TimeZone utc = absl::UTCTimeZone();
   const absl::CivilSecond civil = absl::ToCivilSecond(anchor, utc);
   const std::int64_t total_months = (parts.years * 12) + parts.months;
+  if (total_months > kMaxCalendarMonths) {
+    return InvalidManifest("xs:duration calendar value overflows");
+  }
   const absl::CivilMonth month =
       absl::CivilMonth(civil.year(), civil.month()) + total_months;
   const absl::CivilDay month_end = absl::CivilDay(month + 1) - 1;
@@ -1426,6 +1431,8 @@ std::optional<Node> InheritedSegmentElement(
 absl::Status ReadTemplateInitialization(
     const Node& segment_template, std::string_view base_url,
     TemplateSegmentIndexParameters& parameters);
+absl::StatusOr<InitSection> ParseInitialization(const Node& initialization,
+                                                std::string_view base_url);
 absl::Status ReadTemplateRuns(
     const Node& segment_template, std::int64_t timescale, std::int64_t offset,
     penumbra::TimeDelta model_period_duration,
@@ -1577,10 +1584,12 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
   }
   const std::string* mpd_type = Attribute(mpd, "type");
   const bool is_dynamic = mpd_type != nullptr && *mpd_type == "dynamic";
-  std::optional<penumbra::TimeDelta> run_duration =
-      is_dynamic && model_period.duration.is_finite()
-          ? std::optional<penumbra::TimeDelta>(model_period.duration)
-          : availability_duration;
+  std::optional<penumbra::TimeDelta> run_duration;
+  if (is_dynamic && model_period.duration.is_finite()) {
+    run_duration.emplace(model_period.duration);
+  } else if (availability_duration.has_value()) {
+    run_duration.emplace(*availability_duration);
+  }
   if (is_dynamic && availability_offset != nullptr &&
       *availability_offset == "INF" && !model_period.duration.is_finite() &&
       run_duration.has_value() && run_duration->is_finite() &&
@@ -1646,16 +1655,11 @@ absl::Status ReadTemplateInitialization(
                                           .key_index = std::nullopt};
   } else if (const Node* initialization =
                  Child(segment_template, "Initialization")) {
-    const std::string* source = Attribute(*initialization, "sourceURL");
-    if (source != nullptr) {
-      auto uri = ResolveUri(base_url, *source);
-      if (!uri.ok()) {
-        return uri.status();
-      }
-      parameters.init_section = InitSection{.uri = std::move(*uri),
-                                            .byte_range = std::nullopt,
-                                            .key_index = std::nullopt};
+    auto init = ParseInitialization(*initialization, base_url);
+    if (!init.ok()) {
+      return init.status();
     }
+    parameters.init_section = std::move(*init);
   }
   return absl::OkStatus();
 }
@@ -1712,20 +1716,15 @@ absl::Status ReadTemplateRuns(
 
 std::optional<ByteRange> ParseByteRange(std::string_view text);
 
-absl::Status ReadSegmentBaseInitialization(const Node& segment_base,
-                                           std::string_view base_url,
-                                           IndexLocation& location) {
-  const Node* initialization = Child(segment_base, "Initialization");
-  if (initialization == nullptr) {
-    return absl::OkStatus();
-  }
-  const std::string* source = Attribute(*initialization, "sourceURL");
-  const std::string* range = Attribute(*initialization, "range");
+absl::StatusOr<InitSection> ParseInitialization(const Node& initialization,
+                                                std::string_view base_url) {
+  const std::string* source = Attribute(initialization, "sourceURL");
+  const std::string* range = Attribute(initialization, "range");
   std::optional<ByteRange> byte_range;
   if (range != nullptr) {
     byte_range = ParseByteRange(*range);
     if (!byte_range.has_value()) {
-      return InvalidManifest("invalid SegmentBase initialization range");
+      return InvalidManifest("invalid initialization range");
     }
   }
   std::string init_uri(base_url);
@@ -1736,9 +1735,23 @@ absl::Status ReadSegmentBaseInitialization(const Node& segment_base,
     }
     init_uri = std::move(*uri);
   }
-  location.init_section = InitSection{.uri = std::move(init_uri),
-                                      .byte_range = byte_range,
-                                      .key_index = std::nullopt};
+  return InitSection{.uri = std::move(init_uri),
+                     .byte_range = byte_range,
+                     .key_index = std::nullopt};
+}
+
+absl::Status ReadSegmentBaseInitialization(const Node& segment_base,
+                                           std::string_view base_url,
+                                           IndexLocation& location) {
+  const Node* initialization = Child(segment_base, "Initialization");
+  if (initialization == nullptr) {
+    return absl::OkStatus();
+  }
+  auto init = ParseInitialization(*initialization, base_url);
+  if (!init.ok()) {
+    return init.status();
+  }
+  location.init_section = std::move(*init);
   return absl::OkStatus();
 }
 
@@ -1835,25 +1848,11 @@ absl::Status ReadListInitialization(
   if (initialization == nullptr || base_urls.empty()) {
     return absl::OkStatus();
   }
-  const std::string* source = Attribute(*initialization, "sourceURL");
-  if (source == nullptr) {
-    return absl::OkStatus();
+  auto init = ParseInitialization(*initialization, base_urls.front());
+  if (!init.ok()) {
+    return init.status();
   }
-  const std::string* range = Attribute(*initialization, "range");
-  std::optional<ByteRange> byte_range;
-  if (range != nullptr) {
-    byte_range = ParseByteRange(*range);
-  }
-  if (range != nullptr && !byte_range.has_value()) {
-    return InvalidManifest("invalid initialization range");
-  }
-  auto uri = ResolveUri(base_urls.front(), *source);
-  if (!uri.ok()) {
-    return uri.status();
-  }
-  parameters.init_sections.push_back(InitSection{.uri = std::move(*uri),
-                                                 .byte_range = byte_range,
-                                                 .key_index = std::nullopt});
+  parameters.init_sections.push_back(std::move(*init));
   return absl::OkStatus();
 }
 
@@ -1906,8 +1905,8 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
   }
   const std::string* media = Attribute(segment_url, "media");
   const std::string* range = Attribute(segment_url, "mediaRange");
-  if (media == nullptr || position->second <= 0 || base_urls.empty()) {
-    return InvalidManifest("SegmentList URL or duration is missing");
+  if (position->second <= 0 || base_urls.empty()) {
+    return InvalidManifest("SegmentList base URL or duration is missing");
   }
   std::int64_t relative_tick = 0;
   if (__builtin_sub_overflow(position->first, offset, &relative_tick)) {
@@ -1929,7 +1928,7 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
   if (__builtin_add_overflow(sequence, std::int64_t{1}, &next_sequence)) {
     return InvalidManifest("SegmentList sequence number overflows");
   }
-  auto uri = ResolveUri(base_urls.front(), *media);
+  auto uri = ResolveUri(base_urls.front(), media == nullptr ? "" : *media);
   if (!uri.ok()) {
     return uri.status();
   }
@@ -1940,7 +1939,9 @@ absl::Status AppendSegmentUrl(const Node& segment_url,
       .duration = penumbra::TimeDelta::FromMicroseconds(*duration_micros),
       .uri = std::move(*uri),
       .byte_range = byte_range,
-      .init_index = std::nullopt,
+      .init_index = parameters.init_sections.empty()
+                        ? std::nullopt
+                        : std::optional<std::size_t>{0},
       .key_index = std::nullopt,
       .discontinuity_sequence = 0,
       .gap = false,
@@ -2088,9 +2089,11 @@ void ReadProfiles(const Node& root, DashPresentationExtension& extension);
 void ReadRootLocations(const Node& root, DashPresentationExtension& extension);
 void ReadUtcTimings(const Node& root, DashPresentationExtension& extension);
 absl::Status ReadCodecs(const Node& adaptation, const Node& representation,
+                        penumbra::StreamType type,
                         DashTrackExtension& extension, Track& track);
 absl::Status ReadTrackMetadata(const Node& adaptation,
                                const Node& representation,
+                               penumbra::StreamType type,
                                DashTrackExtension& extension, Track& track);
 
 absl::StatusOr<RootMetadata> ReadRootMetadata(const Node& root,
@@ -2259,7 +2262,6 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
           .value_or(Integer(adaptation_node, "bandwidth").value_or(0));
   DashTrackExtension extension;
   extension.base_urls = *bases;
-  ReadTrackFormat(adaptation_node, representation_node, set, track);
   ReadRepresentationDescriptors(representation_node, extension);
   const auto segment_template = InheritedSegmentElement(
       {&mpd_node, &period_node, &adaptation_node, &representation_node},
@@ -2289,10 +2291,11 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
     return status;
   }
   if (absl::Status status = ReadTrackMetadata(
-          adaptation_node, representation_node, extension, track);
+          adaptation_node, representation_node, set.type, extension, track);
       !status.ok()) {
     return status;
   }
+  ReadTrackFormat(adaptation_node, representation_node, set, track);
   track.timeline.presentation_origin = period.start;
   auto segments = ParseRepresentationIndex(
       mpd_node, period_node, adaptation_node, representation_node, *bases,
@@ -2308,6 +2311,7 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
 
 absl::Status ReadTrackMetadata(const Node& adaptation,
                                const Node& representation,
+                               penumbra::StreamType type,
                                DashTrackExtension& extension, Track& track) {
   const auto quality = Integer(representation, "qualityRanking");
   if (quality.has_value() &&
@@ -2322,10 +2326,11 @@ absl::Status ReadTrackMetadata(const Node& adaptation,
   if (mime != nullptr) {
     extension.mime_type = *mime;
   }
-  return ReadCodecs(adaptation, representation, extension, track);
+  return ReadCodecs(adaptation, representation, type, extension, track);
 }
 
 absl::Status ReadCodecs(const Node& adaptation, const Node& representation,
+                        penumbra::StreamType type,
                         DashTrackExtension& extension, Track& track) {
   const std::string* codecs = Attribute(representation, "codecs");
   if (codecs == nullptr) {
@@ -2334,7 +2339,7 @@ absl::Status ReadCodecs(const Node& adaptation, const Node& representation,
   if (codecs == nullptr) {
     return absl::OkStatus();
   }
-  if (std::holds_alternative<TextTrackFormat>(track.format) &&
+  if (type == penumbra::StreamType::kText &&
       (*codecs == "wvtt" || *codecs == "stpp")) {
     extension.text_codec = *codecs;
     return absl::OkStatus();
@@ -2541,6 +2546,11 @@ absl::Status ReadPeriods(const Node& root, const RootMetadata& metadata,
       break;
     }
     const penumbra::TimeDelta period_start = start->value();
+    if (!presentation.periods.empty() &&
+        period_start.InMicroseconds() <=
+            presentation.periods.back()->start.InMicroseconds()) {
+      return InvalidManifest("Period starts must be increasing");
+    }
     const std::optional<penumbra::TimeDelta> next_explicit_start =
         i + 1 < periods.size() ? explicit_starts[i + 1] : std::nullopt;
     auto duration =

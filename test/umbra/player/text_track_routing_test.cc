@@ -1,6 +1,8 @@
 #include "umbra/player/text_track_routing.h"
 
+#include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -10,10 +12,22 @@
 #include "gtest/gtest.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/observability/category.h"
+#include "umbra/observability/log.h"
 #include "umbra/player/text_track.h"
+#include "umbra/text/cea_decoder.h"
 
 namespace umbra::player::internal {
 namespace {
+
+class CaptionLogSink final : public observability::Sink {
+ public:
+  void Write(const observability::LogRecord& record) override {
+    records.push_back(record);
+  }
+
+  std::vector<observability::LogRecord> records;
+};
 
 TextCue Cue(double start, double end) {
   TextCue cue;
@@ -55,6 +69,280 @@ TEST(TextTrackRoutingTest, SniffsFormatsFromContent) {
   EXPECT_EQ(SniffTextFormat("<?xml version=\"1.0\"?><tt></tt>"),
             TextFormat::kTtml);
   EXPECT_EQ(SniffTextFormat("not a subtitle"), std::nullopt);
+}
+
+TEST(TextTrackRoutingTest, CaptionTimelineUpdatesStyledTextAndClosesOnHide) {
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  CaptionCueTimeline timeline;
+  text::CeaDecoder decoder;
+  const auto push = [&](std::vector<uint8_t> packet, double time) {
+    if (packet.size() % 2 == 0) {
+      packet.push_back(0);
+    }
+    std::vector<uint8_t> data = {
+        0xFF, static_cast<uint8_t>((packet.size() + 1) / 2), packet.front()};
+    for (size_t i = 1; i < packet.size(); i += 2) {
+      data.insert(data.end(), {0xFE, packet[i], packet[i + 1]});
+    }
+    for (const auto& snapshot : decoder.Push(data, time)) {
+      timeline.Apply(track, snapshot);
+    }
+  };
+  push({0x21, 'A'}, 1.0);
+  push({0x28, 0x90, 0x12, 0xC5, 0x91, 0x9C, 0x40, 0x03, 'B'}, 2.0);
+  push({0x21, 'C'}, 3.0);
+  push({0x22, 0x8A, 0x01}, 4.0);
+
+  track.Update(1.5);
+  ASSERT_EQ(track.active_cues().size(), 1U);
+  EXPECT_EQ(track.active_cues()[0].runs[0].text, "A");
+  track.Update(2.5);
+  auto active = track.active_cues();
+  ASSERT_EQ(active.size(), 1U);
+  ASSERT_EQ(active[0].runs.size(), 2U);
+  EXPECT_EQ(active[0].runs[0].text, "A");
+  EXPECT_EQ(active[0].runs[1].text, "B");
+  EXPECT_TRUE(active[0].runs[1].italic);
+  EXPECT_TRUE(active[0].runs[1].underline);
+  EXPECT_EQ(active[0].runs[1].foreground_argb, 0x8055FF00U);
+  track.Update(3.5);
+  active = track.active_cues();
+  ASSERT_EQ(active.size(), 1U);
+  EXPECT_EQ(active[0].runs[1].text, "BC");
+  track.Update(4.0);
+  EXPECT_TRUE(track.active_cues().empty());
+}
+
+TEST(TextTrackRoutingTest,
+     CaptionTimelineKeepsWindowsSeparateAndResetsOwnedCues) {
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  TextCue unrelated = Cue(1.0, 10.0);
+  unrelated.id = 0;
+  ASSERT_TRUE(track.AddCue(std::move(unrelated)));
+  CaptionCueTimeline timeline;
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = true;
+  snapshot.time = 2.0;
+  snapshot.text = "A";
+  timeline.Apply(track, snapshot);
+  snapshot.window = 1;
+  snapshot.text = "B";
+  timeline.Apply(track, snapshot);
+  snapshot.window = 0;
+  snapshot.text = "AC";
+  timeline.Apply(track, snapshot);
+  track.Update(2.5);
+  ASSERT_EQ(track.active_cues().size(), 3U);
+  snapshot.time = 3.0;
+  snapshot.text.clear();
+  timeline.Apply(track, snapshot);
+  track.Update(3.5);
+  ASSERT_EQ(track.active_cues().size(), 2U);
+  EXPECT_EQ(track.active_cues().back().runs[0].text, "B");
+  timeline.Reset(track);
+  ASSERT_EQ(track.cues().size(), 1U);
+  EXPECT_EQ(track.cues()[0].id, 0U);
+}
+
+TEST(TextTrackRoutingTest, CaptionTimelineInsertsOutOfOrderWithoutOverlap) {
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  CaptionCueTimeline timeline;
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = true;
+  const auto apply = [&](double time, const std::string& value) {
+    snapshot.time = time;
+    snapshot.text = value;
+    timeline.Apply(track, snapshot);
+  };
+  apply(2.0, "A");
+  apply(4.0, "C");
+  apply(5.0, "");
+  apply(3.0, "B");
+  apply(1.0, "X");
+  const auto expect_text = [&](double time, const std::string& value) {
+    track.Update(time);
+    const auto active = track.active_cues();
+    ASSERT_EQ(active.size(), 1U);
+    EXPECT_EQ(active[0].runs[0].text, value);
+  };
+  expect_text(1.5, "X");
+  expect_text(2.5, "A");
+  expect_text(3.5, "B");
+  expect_text(4.5, "C");
+  track.Update(5.0);
+  EXPECT_TRUE(track.active_cues().empty());
+  apply(3.0, "B2");
+  expect_text(3.5, "B2");
+  track.Update(5.0);
+  EXPECT_TRUE(track.active_cues().empty());
+}
+
+TEST(TextTrackRoutingTest, CaptionTimelineRetainsEarlierClearBeforeInsertion) {
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  CaptionCueTimeline timeline;
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = true;
+  snapshot.time = 3.0;
+  snapshot.text = "A";
+  timeline.Apply(track, snapshot);
+  snapshot.time = 2.0;
+  snapshot.text.clear();
+  timeline.Apply(track, snapshot);
+  snapshot.time = 1.0;
+  snapshot.text = "B";
+  timeline.Apply(track, snapshot);
+  track.Update(1.5);
+  ASSERT_EQ(track.active_cues().size(), 1U);
+  EXPECT_EQ(track.active_cues()[0].runs[0].text, "B");
+  track.Update(2.5);
+  EXPECT_TRUE(track.active_cues().empty());
+  track.Update(3.5);
+  ASSERT_EQ(track.active_cues().size(), 1U);
+  EXPECT_EQ(track.active_cues()[0].runs[0].text, "A");
+}
+
+TEST(TextTrackRoutingTest,
+     CaptionTimelinePreservesClearBoundariesAfterPruning) {
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  CaptionCueTimeline timeline;
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = true;
+  snapshot.time = 1.0;
+  snapshot.text = "A";
+  timeline.Apply(track, snapshot);
+  snapshot.text.clear();
+  for (int i = 0; i < 255; ++i) {
+    snapshot.time = 2.0 + i;
+    timeline.Apply(track, snapshot);
+  }
+  snapshot.time = 1.5;
+  snapshot.text = "B";
+  timeline.Apply(track, snapshot);
+  track.Update(1.75);
+  ASSERT_EQ(track.active_cues().size(), 1U);
+  EXPECT_EQ(track.active_cues()[0].runs[0].text, "B");
+  track.Update(2.5);
+  EXPECT_TRUE(track.active_cues().empty());
+}
+
+TEST(TextTrackRoutingTest, CaptionTimelineReportsUpdatesBeforeRetainedHistory) {
+  const auto old_level = observability::GetLogLevel();
+  const auto old_mask = observability::GetLogCategoryMask();
+  auto sink = std::make_shared<CaptionLogSink>();
+  observability::SetSink(sink);
+  observability::SetLogLevel(observability::Level::kInfo);
+  observability::SetLogCategoryMask(observability::kAllCategories);
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  CaptionCueTimeline timeline;
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = true;
+  for (int i = 1; i <= 4097; ++i) {
+    snapshot.time = i;
+    timeline.Apply(track, snapshot);
+  }
+  snapshot.time = 1.5;
+  snapshot.text = "old";
+  timeline.Apply(track, snapshot);
+  snapshot.time = 2.0;
+  snapshot.text = "retained";
+  timeline.Apply(track, snapshot);
+  observability::SetSink(nullptr);
+  observability::SetLogLevel(old_level);
+  observability::SetLogCategoryMask(old_mask);
+  ASSERT_EQ(sink->records.size(), 1U);
+  EXPECT_EQ(sink->records[0].message,
+            "Caption update precedes retained history");
+  track.Update(1.5);
+  EXPECT_TRUE(track.active_cues().empty());
+  track.Update(2.5);
+  ASSERT_EQ(track.active_cues().size(), 1U);
+  EXPECT_EQ(track.active_cues()[0].runs[0].text, "retained");
+  track.Update(3.5);
+  EXPECT_TRUE(track.active_cues().empty());
+}
+
+TEST(TextTrackRoutingTest, CaptionTimelineResetAllowsReentrantReset) {
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  track.Update(1.0);
+  CaptionCueTimeline timeline;
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = true;
+  snapshot.time = 1.0;
+  snapshot.text = "A";
+  timeline.Apply(track, snapshot);
+  snapshot.window = 1;
+  timeline.Apply(track, snapshot);
+  int callbacks = 0;
+  auto subscription = track.AddCueChangeListener([&] {
+    ++callbacks;
+    timeline.Reset(track);
+  });
+  timeline.Reset(track);
+  EXPECT_EQ(callbacks, 1);
+  EXPECT_TRUE(track.cues().empty());
+}
+
+TEST(TextTrackRoutingTest, CaptionTimelineApplyAllowsReentrantDestruction) {
+  for (int scenario = 0; scenario < 3; ++scenario) {
+    TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+    track.set_mode(TextTrackMode::kShowing);
+    track.Update(1.0);
+    auto timeline = std::make_unique<CaptionCueTimeline>();
+    text::CaptionSnapshot snapshot;
+    snapshot.digital = true;
+    snapshot.time = 1.0;
+    snapshot.text = "A";
+    if (scenario != 0) {
+      timeline->Apply(track, snapshot);
+    }
+    if (scenario == 2) {
+      track.Update(2.0);
+      snapshot.time = 2.0;
+    }
+    snapshot.text = "B";
+    bool called = false;
+    auto subscription = track.AddCueChangeListener([&] {
+      if (!called) {
+        called = true;
+        timeline->Reset(track);
+        timeline.reset();
+      }
+    });
+    timeline->Apply(track, snapshot);
+    EXPECT_TRUE(called) << scenario;
+    EXPECT_EQ(timeline, nullptr) << scenario;
+    EXPECT_TRUE(track.cues().empty()) << scenario;
+  }
+}
+
+TEST(TextTrackRoutingTest, CaptionTimelineLogsCueInsertionFailure) {
+  const auto old_level = observability::GetLogLevel();
+  const auto old_mask = observability::GetLogCategoryMask();
+  auto sink = std::make_shared<CaptionLogSink>();
+  observability::SetSink(sink);
+  observability::SetLogLevel(observability::Level::kInfo);
+  observability::SetLogCategoryMask(observability::kAllCategories);
+  TextTrack track(TextTrackKind::kCaptions, "", "", 1);
+  CaptionCueTimeline timeline;
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = true;
+  snapshot.time = 1.0;
+  snapshot.text = "A";
+  timeline.Apply(track, snapshot);
+  observability::SetSink(nullptr);
+  observability::SetLogLevel(old_level);
+  observability::SetLogCategoryMask(old_mask);
+  ASSERT_EQ(sink->records.size(), 1U);
+  EXPECT_EQ(sink->records[0].level, observability::Level::kWarning);
+  EXPECT_EQ(sink->records[0].message,
+            "Caption cue allocation or insertion failed");
 }
 
 TEST(TextTrackRoutingTest, ParsesTimestampMap) {

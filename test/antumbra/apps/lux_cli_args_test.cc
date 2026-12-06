@@ -2,7 +2,7 @@
 #include <_locale_posix2008.h>
 #include <_types/_locale_t.h>
 #else
-#include <clocale>
+#include <locale.h>
 #endif
 
 #include <cstdint>
@@ -36,6 +36,17 @@ TEST(ArgumentsTest, ParsesRepeatableSettingsAndOptions) {
 TEST(ArgumentsTest, RejectsMissingSource) {
   const ParseResult result = ParseArguments({"--headless"});
   EXPECT_EQ(result.error, "a URL or path is required");
+}
+
+TEST(ArgumentsTest, ObservabilityFlagsAreOptional) {
+  const ParseResult result = ParseArguments({"movie.mkv"});
+  ASSERT_TRUE(result.error.empty());
+  EXPECT_FALSE(result.options.log_level.has_value());
+  EXPECT_FALSE(result.options.trace_categories.has_value());
+  const ParseResult empty_trace = ParseArguments({"--trace", "", "movie.mkv"});
+  ASSERT_TRUE(empty_trace.error.empty());
+  ASSERT_TRUE(empty_trace.options.trace_categories.has_value());
+  EXPECT_TRUE(empty_trace.options.trace_categories->empty());
 }
 
 TEST(ArgumentsTest, EndsOptionsBeforeDashPrefixedSource) {

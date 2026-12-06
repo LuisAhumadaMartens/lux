@@ -34,7 +34,8 @@ target_link_libraries(umbra_player_unittests PRIVATE
   lux_test::player_fixture GTest::gtest_main)
 target_include_directories(umbra_player_unittests PRIVATE
   "${PROJECT_SOURCE_DIR}/test/umbra/source"
-  "${PROJECT_SOURCE_DIR}/test/umbra/demux")
+  "${PROJECT_SOURCE_DIR}/test/umbra/demux"
+  "${PROJECT_SOURCE_DIR}/umbra/text/internal_include")
 target_compile_definitions(umbra_player_unittests PRIVATE
   LUX_ROUTER_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/test/umbra/manifest/fixtures"
   LUX_ADAPTIVE_FIXTURE_DIR="${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures")

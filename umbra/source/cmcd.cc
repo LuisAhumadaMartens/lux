@@ -16,8 +16,6 @@
 namespace umbra::source {
 namespace {
 
-constexpr std::int64_t kMaxInteger = 999999999999999;
-
 struct Entry {
   std::string_view header;
   std::string key;
@@ -90,22 +88,37 @@ absl::StatusOr<std::string_view> StreamTypeToken(CmcdStreamType type) {
   return absl::InvalidArgumentError("Invalid CMCD stream type");
 }
 
+absl::Status AppendInteger(std::vector<Entry>& entries, std::string_view header,
+                           std::string key,
+                           const std::optional<std::int64_t>& value,
+                           std::string_view error) {
+  if (value) {
+    if (*value < 0 || *value > kCmcdMaxInteger) {
+      return absl::InvalidArgumentError(error);
+    }
+    entries.push_back({header, std::move(key), std::to_string(*value)});
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
   std::vector<Entry> entries;
   if (data.buffer_length_ms) {
     const std::int64_t value = *data.buffer_length_ms;
-    if (value < 0 || value > kMaxInteger - 50) {
+    if (value < 0 || value > kCmcdMaxInteger - 50) {
       return absl::InvalidArgumentError("Invalid CMCD buffer length");
     }
-    entries.push_back(
-        {"CMCD-Request", "bl", std::to_string((value + 50) / 100 * 100)});
-  }
-  if (data.bitrate_kbps) {
-    if (*data.bitrate_kbps < 0 || *data.bitrate_kbps > kMaxInteger) {
-      return absl::InvalidArgumentError("Invalid CMCD bitrate");
+    if (data.object_type == CmcdObjectType::kAudio ||
+        data.object_type == CmcdObjectType::kVideo ||
+        data.object_type == CmcdObjectType::kMuxedAudioVideo) {
+      entries.push_back(
+          {"CMCD-Request", "bl", std::to_string((value + 50) / 100 * 100)});
     }
-    entries.push_back(
-        {"CMCD-Object", "br", std::to_string(*data.bitrate_kbps)});
+  }
+  if (auto status = AppendInteger(entries, "CMCD-Object", "br",
+                                  data.bitrate_kbps, "Invalid CMCD bitrate");
+      !status.ok()) {
+    return status;
   }
   if (data.content_id) {
     auto id = QuotedId(*data.content_id);
@@ -113,6 +126,11 @@ absl::StatusOr<std::vector<Entry>> Entries(const CmcdData& data) {
       return id.status();
     }
     entries.push_back({"CMCD-Session", "cid", std::move(*id)});
+  }
+  if (auto status = AppendInteger(entries, "CMCD-Object", "d", data.duration_ms,
+                                  "Invalid CMCD object duration");
+      !status.ok()) {
+    return status;
   }
   if (data.object_type) {
     auto token = ObjectToken(*data.object_type);

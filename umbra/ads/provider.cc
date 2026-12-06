@@ -54,7 +54,9 @@ ProviderResult BuiltInAdProvider::StartAd(const Ad& ad) {
             .message = "provider has been destroyed"};
   }
   const std::uint64_t generation = ++ad_generation_;
+  ++break_generation_;
   active_ad_ = ad;
+  elapsed_ = penumbra::TimeDelta::Zero();
   active_break_ = true;
   active_break_id_ = breaks_.empty() ? std::string() : breaks_.front().id;
   active_pod_position_ = 0;
@@ -169,6 +171,7 @@ void BuiltInAdProvider::ReportProgress(penumbra::TimeDelta elapsed) {
       elapsed < penumbra::TimeDelta::Zero()) {
     return;
   }
+  elapsed_ = elapsed;
   AdProviderEvent progress = Event(AdProviderEvent::Type::kAdProgress);
   progress.current_time = elapsed;
   const std::uint64_t generation = ad_generation_;
@@ -226,6 +229,12 @@ void BuiltInAdProvider::SetSkippable(bool skippable) {
   if (destroyed_ || !active_ad_ || skippable_ == skippable) {
     return;
   }
+  if (skippable &&
+      (!active_ad_->skippable || !active_ad_->skip_offset.is_finite() ||
+       active_ad_->skip_offset < penumbra::TimeDelta::Zero() ||
+       elapsed_ < active_ad_->skip_offset)) {
+    return;
+  }
   skippable_ = skippable;
   AdProviderEvent event = Event(AdProviderEvent::Type::kAdSkippableStateChange);
   event.skippable = skippable_;
@@ -255,9 +264,9 @@ void BuiltInAdProvider::ReportError(std::string provider_code) {
   if (!destroyed_) {
     AdProviderEvent event = Event(AdProviderEvent::Type::kAdError);
     event.provider_code = std::move(provider_code);
-    const std::uint64_t generation = ad_generation_;
+    const std::uint64_t generation = break_generation_;
     Emit(event);
-    if (generation == ad_generation_) {
+    if (generation == break_generation_) {
       EndBreak();
     }
   }

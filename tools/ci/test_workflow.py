@@ -268,6 +268,24 @@ class WorkflowTest(unittest.TestCase):
             if step.get("name") == "Check out")
         self.assertRegex(checkout["uses"], r"\Aactions/checkout@[0-9a-f]{40}\Z")
 
+    def test_linux_gpu_suites_have_a_display_without_skipping_tests(self):
+        for job_name, suite_names in (
+                ("build", ("Test debug", "Test release",
+                           "Run quarantined tests without gating")),
+                ("sanitizers", ("Test full sanitizer suite",))):
+            with self.subTest(job=job_name):
+                job = self.workflow["jobs"][job_name]
+                self.assertIn("LUX_REQUIRE_GPU", job["env"])
+                steps = {step["name"]: step for step in job["steps"]}
+                packages = steps["Install Linux packages"]["run"]
+                self.assertIn("xvfb", packages)
+                self.assertIn("xauth", packages)
+                for name in suite_names:
+                    command = steps[name]["run"]
+                    self.assertIn('if [ "$RUNNER_OS" = "Linux" ]', command)
+                    self.assertIn("xvfb-run -a ctest ", command)
+                    self.assertIn("else\n  ctest ", command)
+
     def test_design_token_jobs_are_classified_pinned_and_required(self):
         jobs = self.workflow["jobs"]
         self.assertEqual(jobs["changes"]["outputs"]["tokens"],
@@ -565,9 +583,9 @@ class AppleWorkflowTest(unittest.TestCase):
 
     def test_pull_request_filter_includes_configuration_and_coverage_inputs(self):
         paths = self.workflow["on"]["pull_request"]["paths"]
-        for path in ("CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
-                     "umbra/player/include/umbra/player/player.h",
-                     "umbra/player/include/umbra/player/events.h"):
+        for path in ("CMakeLists.txt", "CMakePresets.json", "cmake/**", "vcpkg.json",
+                     "umbra/**", "penumbra/interface/**", "penumbra/apple/**",
+                     "antumbra/generated/*.swift", "tools/apple/**"):
             self.assertIn(path, paths)
 
     def test_main_pushes_can_save_cache_without_pull_request_writes(self):

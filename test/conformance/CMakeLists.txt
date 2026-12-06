@@ -47,6 +47,28 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
       LABELS "conformance"
       FIXTURES_REQUIRED "conformance.asset.frame-numbered-h264-mp4"
       TIMEOUT 40)
+  foreach(_transport IN ITEMS file http https)
+    lux_add_test(NAME "conformance.desktop_playback.frame-numbered-h264-mp4.${_transport}"
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/desktop_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>" --transport "${_transport}"
+      LABELS conformance
+      PROPERTIES
+        FIXTURES_REQUIRED "conformance.asset.frame-numbered-h264-mp4"
+        TIMEOUT 300)
+  endforeach()
+  foreach(_transport IN ITEMS file http https)
+    lux_add_test(NAME "conformance.desktop_playback.av-sync-flash-beep-h264-aac-mp4.${_transport}"
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/desktop_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>"
+        --asset-id av-sync-flash-beep-h264-aac-mp4
+        --transport "${_transport}"
+      LABELS conformance
+      PROPERTIES
+        FIXTURES_REQUIRED "conformance.asset.av-sync-flash-beep-h264-aac-mp4"
+        TIMEOUT 300)
+  endforeach()
   if(LUX_BUILD_UI)
     add_test(NAME conformance.desktop_playback.frame-numbered-h264-mp4.windowed
       COMMAND "${Python3_EXECUTABLE}"
@@ -82,6 +104,9 @@ add_test(NAME conformance_attribution_current
 add_test(NAME conformance_tools_unittests
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${_conformance_tools}" -p "test_*.py")
+add_test(NAME conformance_desktop_playback_unittests
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_desktop_playback.py")
 add_test(NAME conformance_tag_labels
   COMMAND "${Python3_EXECUTABLE}" "${_assets}" check-labels
     --ctest "${CMAKE_CTEST_COMMAND}"
@@ -90,5 +115,5 @@ add_test(NAME conformance_tag_labels
     --combination progressive,h264)
 set_tests_properties(
   conformance_manifest_validation conformance_attribution_current
-  conformance_tools_unittests conformance_tag_labels
+  conformance_tools_unittests conformance_desktop_playback_unittests conformance_tag_labels
   PROPERTIES LABELS conformance_tools)

@@ -172,6 +172,8 @@ are rendered on macOS with Metal. To update them after an intended change, run t
 ## Stubs and follow-ups
 
 - The string catalogue (#335) is the minimal stand-in above.
+- A single active caption keeps its scaled box height and bottom-anchor position even when taller than the viewport.
+  Multiple captions continue to use safe-area-clamped overlap layout.
 - Caption composition accepts supplied text cues, but player integration, control avoidance, complete format layout
   and style preferences remain open in #140. The settings menu (#160), ad chrome (#164) and image primitives are
   not drawn.

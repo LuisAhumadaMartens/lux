@@ -39,10 +39,23 @@ need a measured explanation in review. These are bundle-wide limits, not device 
 | Threaded | WASM | 580566 | 204584 | 164184 |
 | Threaded | JavaScript | 47982 | 13266 | 12036 |
 
-The existing WASM job is path-gated, not run on every pull request. This report does not measure browser startup,
-first frame or peak memory. Those measurements require a working web
-playback path and a controlled reference workload; shared-runner timing is not a stable budget under
-[ADR-0021](../adr/0021-testing-strategy.md). Desktop, mobile and TV memory and startup budgets remain open.
+The existing WASM job is path-gated, not run on every pull request. It also publishes `wasm-startup-report`,
+which measures both bundles in headless Chromium. Each sample uses a fresh browser context, a local HTTP server
+with caching disabled and an `application/wasm` response. The builds are sampled in alternating order. The
+report records five samples, their median and range for streaming instantiation and for the complete module
+factory call. The latter excludes importing the JavaScript glue and includes the streaming operation.
+Cross-origin isolation is enabled for both builds. To
+reproduce the report after building both variants and installing the locked site dependencies and Chromium:
+
+```sh
+LUX_TEST_WASM_STARTUP=1 node --test tools/site/scripts/wasm-startup-report.test.mjs
+node tools/site/scripts/wasm-startup-report.mjs build build/wasm-startup-report
+```
+
+These are informational local-server measurements, not controlled device benchmarks or budget gates; shared
+runner timing is not a stable budget under [ADR-0021](../adr/0021-testing-strategy.md). They do not measure first
+frame or peak memory. Playback measurements require a working web playback path and a controlled reference
+workload. Desktop, mobile and TV memory and startup budgets remain open.
 
 The current release preset uses `-O3` with SIMD; Emscripten performs its standard optimisation at link time.
 On the same macOS toolchain, setting `CMAKE_CXX_FLAGS_RELEASE` and `CMAKE_C_FLAGS_RELEASE` to `-Oz -DNDEBUG` for

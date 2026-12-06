@@ -101,6 +101,8 @@ class TextTrack {
   void Update(double media_time);
   [[nodiscard]] std::vector<TextCue> cues() const;
   [[nodiscard]] std::vector<TextCue> active_cues() const;
+  [[nodiscard]] size_t ActiveCueCount() const;
+  [[nodiscard]] const TextCue* ActiveCueAt(size_t index) const;
   [[nodiscard]] std::vector<BitmapCue> bitmap_cues() const;
   [[nodiscard]] size_t memory_usage_bytes() const;
   Subscription AddCueChangeListener(std::function<void()> listener);

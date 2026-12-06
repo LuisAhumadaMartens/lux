@@ -236,14 +236,14 @@ absl::Status GpuPresenter::Initialize() {
     return status;
   }
   if (options_.window != nullptr) {
-    if (!SDL_WindowSupportsGPUPresentMode(context_->device, options_.window,
-                                          SDL_GPU_PRESENTMODE_VSYNC)) {
-      return SdlError("SDL_WindowSupportsGPUPresentMode");
-    }
     if (!SDL_ClaimWindowForGPUDevice(context_->device, options_.window)) {
       return SdlError("SDL_ClaimWindowForGPUDevice");
     }
     context_->claimed_window = options_.window;
+    if (!SDL_WindowSupportsGPUPresentMode(context_->device, options_.window,
+                                          SDL_GPU_PRESENTMODE_VSYNC)) {
+      return SdlError("SDL_WindowSupportsGPUPresentMode");
+    }
     if (!SDL_SetGPUSwapchainParameters(context_->device, options_.window,
                                        SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
                                        SDL_GPU_PRESENTMODE_VSYNC)) {

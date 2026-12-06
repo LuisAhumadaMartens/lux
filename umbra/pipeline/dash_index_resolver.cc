@@ -104,6 +104,7 @@ absl::StatusOr<std::uint64_t> ValidateInput(
 struct LocatedSidx {
   demux::Sidx sidx;
   std::uint64_t box_end;
+  std::optional<manifest::ByteRange> inferred_init;
 };
 
 absl::StatusOr<demux::Sidx> ParseSidxBox(
@@ -122,6 +123,8 @@ absl::StatusOr<LocatedSidx> FindSidx(const manifest::IndexLocation& location,
                                      std::uint64_t base) {
   std::span<const std::uint8_t> remaining = bytes.span();
   std::optional<LocatedSidx> result;
+  bool prefix_ftyp = false;
+  std::optional<manifest::ByteRange> prefix_init;
   while (!remaining.empty()) {
     const auto header = demux::ParseBoxHeader(remaining);
     if (!header.ok()) {
@@ -135,6 +138,17 @@ absl::StatusOr<LocatedSidx> FindSidx(const manifest::IndexLocation& location,
         (header->type != demux::kBoxSidx || total != remaining.size())) {
       return absl::DataLossError("exact index range is not one sidx box");
     }
+    const std::uint64_t position = base + bytes.size() - remaining.size();
+    if (position == 0 && header->type == demux::kBoxFtyp) {
+      prefix_ftyp = true;
+    } else if (prefix_ftyp && !prefix_init.has_value() &&
+               header->type == demux::kBoxMoov) {
+      prefix_init = manifest::ByteRange{
+          .offset = 0, .length = static_cast<std::int64_t>(position + total)};
+      prefix_ftyp = false;
+    } else {
+      prefix_ftyp = false;
+    }
     if (header->type == demux::kBoxSidx) {
       if (result.has_value()) {
         return absl::UnimplementedError("multiple sidx boxes are unsupported");
@@ -143,9 +157,9 @@ absl::StatusOr<LocatedSidx> FindSidx(const manifest::IndexLocation& location,
       if (!parsed.ok()) {
         return parsed.status();
       }
-      result = LocatedSidx{
-          .sidx = std::move(*parsed),
-          .box_end = base + (bytes.size() - remaining.size()) + total};
+      result = LocatedSidx{.sidx = std::move(*parsed),
+                           .box_end = position + total,
+                           .inferred_init = prefix_init};
     }
     remaining = remaining.subspan(static_cast<std::size_t>(total));
   }
@@ -181,6 +195,11 @@ absl::StatusOr<std::shared_ptr<const manifest::SegmentIndex>> BuildIndex(
   parameters.first_sequence_number = 1;
   if (location.init_section.has_value()) {
     parameters.init_sections.push_back(*location.init_section);
+  } else if (located.inferred_init.has_value()) {
+    parameters.init_sections.push_back(
+        manifest::InitSection{.uri = url,
+                              .byte_range = located.inferred_init,
+                              .key_index = std::nullopt});
   }
   parameters.segments.reserve(sidx.references.size());
   for (const auto& reference : sidx.references) {
@@ -211,7 +230,7 @@ absl::StatusOr<std::shared_ptr<const manifest::SegmentIndex>> BuildIndex(
     segment.byte_range = manifest::ByteRange{
         .offset = static_cast<std::int64_t>(offset),
         .length = static_cast<std::int64_t>(reference.size)};
-    if (location.init_section.has_value()) {
+    if (!parameters.init_sections.empty()) {
       segment.init_index = 0;
     }
     parameters.segments.push_back(std::move(segment));

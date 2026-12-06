@@ -47,6 +47,105 @@ payload and may run on any engine thread; it should only schedule a drain on the
 owner thread. Polling dispatches queued C++ player events and returns their C
 payloads in order. Event sequence numbers increase for each event. Destroying a
 player releases its listeners, settings and queued events.
+`lux_player_load` and `lux_player_set_source` also discard undelivered events
+already buffered by C polling, while retaining play completions. Events queued
+by the new load remain available.
+
+`lux_player_play_with_id` associates a caller-chosen identifier with each play
+request. `lux_player_poll_entry` returns its completion in the same FIFO as
+events, in native dispatch order. Identifiers need only be unique among
+outstanding requests for a player. The notify hook signals native queue
+availability, including completion-only work; schedule a drain rather than
+polling inline from the hook. Poll until unavailable. Native dispatch may
+enqueue a batch before the caller handles the first entry. Destruction discards
+undelivered entries and pending callbacks; clients must settle their own
+outstanding requests. Use `lux_player_poll_entry_with_detail` to retain the
+optional diagnostic snapshot; `lux_player_poll_entry` consumes the same entries
+but discards their diagnostic snapshots.
+
+The diagnostic is a UTF-8 JSON object with `mediaCode`, `message`, and `detail`.
+The detail contains numeric `code`, `category` and `severity`, Boolean
+`retryable`, a `context` array of `[key, value]` string pairs, and `cause` in
+the same form or null. Categories are network, manifest, demux, decode, drm,
+text, ads and player numbered 0 through 7; severities are recoverable,
+degraded and fatal numbered 0 through 2. Context is redacted using the
+standard URL and secret redactor. Non-UTF-8 context bytes are replaced during
+serialisation. Cause chains are limited to 32 nodes; an omitted
+tail is represented by `{"truncated":true}`. Internal authentication
+provenance is not exposed.
+
+JavaScript rejects with the HTML exception name and, when a diagnostic is
+present, its message, a `LuxMediaError` in `cause`, and the snapshot in
+`detail` and `cause.detail`. These are taken from the individual completion,
+not the current player error, which may have changed before delivery.
+The `LuxMediaError` code is derived from the diagnostic's error catalogue
+mapping, independently of the promise outcome.
+Adjacent completions are settled together; before dispatching a subsequent
+event the binding yields to promise reactions. This is a microtask checkpoint,
+not a guarantee that every event is dispatched in a separate browser task.
+
+The original `lux_player_play` remains fire-and-forget and the original
+`lux_player_poll_event` returns only events. If mixed with the new API, legacy
+polling skips but retains completions and can therefore consume events ahead
+of them; use only `lux_player_poll_entry` when cross-kind ordering matters.
+
+\struct lux_queue_entry
+A tagged event or play completion pulled from the ordered player queue.
+
+\typedef lux_queue_entry
+The ordered queue entry structure.
+
+\var lux_queue_entry::struct_size
+The caller-supplied size, at least `sizeof(lux_queue_entry)`.
+
+\var lux_queue_entry::kind
+Either `LUX_QUEUE_EVENT` or `LUX_QUEUE_PLAY_RESULT`.
+
+\var lux_queue_entry::event
+The event payload when kind is `LUX_QUEUE_EVENT`.
+
+\var lux_queue_entry::request_id
+The caller's request identifier when kind is `LUX_QUEUE_PLAY_RESULT`.
+
+\var lux_queue_entry::play_result
+The result code when kind is `LUX_QUEUE_PLAY_RESULT`.
+
+\def LUX_QUEUE_EVENT
+An event queue entry.
+
+\def LUX_QUEUE_PLAY_RESULT
+A play completion queue entry.
+
+\def LUX_PLAY_OK
+Playback was accepted.
+
+\def LUX_PLAY_NOT_ALLOWED
+Playback was disallowed.
+
+\def LUX_PLAY_NOT_SUPPORTED
+The source is not supported.
+
+\def LUX_PLAY_ABORT
+The request was interrupted.
+
+\fn lux_status lux_player_play_with_id(lux_handle player, uint64_t request_id)
+Starts a play request whose completion is delivered with the supplied identifier.
+
+\fn lux_status lux_player_poll_entry(lux_handle player, lux_queue_entry* entry, uint8_t* available)
+Pumps player work and pulls the next ordered entry if available, discarding any
+diagnostic snapshot.
+
+\fn lux_status lux_player_poll_entry_with_detail(lux_handle player, lux_queue_entry* entry, char* detail, size_t* detail_size, uint8_t* available)
+Pumps player work and pulls the next ordered entry and its diagnostic snapshot.
+
+Set `*detail_size` to the buffer capacity. A null buffer requires zero
+capacity. If the buffer is too small, the function returns
+`LUX_STATUS_BUFFER_TOO_SMALL`, sets `*available` to 1 and `*detail_size` to
+the required bytes, and leaves the entry queued and the entry output untouched.
+Retry without consuming the queue through another poll. On success, the copied
+JSON is not zero-terminated. Events and results without details have size zero.
+An empty queue sets `*available` and `*detail_size` to zero. The caller owns
+the copied bytes; destroying the player discards undelivered snapshots.
 
 Strings are pointer and byte-count pairs. The byte count excludes a trailing
 zero byte, and input strings need not be zero terminated. The caller retains
@@ -64,8 +163,60 @@ handle becomes invalid when its player is destroyed. Media sample bytes remain
 owned by the WASM output pipeline; the JavaScript transfer helper passes a view
 to browser APIs without making an intermediate copy.
 
+Active-cue reads copy metadata and plain UTF-8 text into caller-owned storage.
+They allocate no memory and do not acquire cue handles. Text concatenates styled
+runs in order without adding separators or markup; styling and bitmap cues are
+not exposed by this slice. Disabled tracks return zero active cues; hidden and
+showing tracks use the C++ track's current active set. Calls do not advance the
+playhead or dispatch tasks, so count and indexed reads remain consistent until
+the owner thread changes the track or pumps player work. Copies remain valid
+after track release or player destruction.
+
+\struct lux_text_cue
+Caller-owned metadata for one active text cue.
+
+\typedef lux_text_cue
+The active text cue metadata structure.
+
+\var lux_text_cue::struct_size
+The caller-supplied structure size in bytes, at least `sizeof(lux_text_cue)`.
+
+\var lux_text_cue::reserved
+Reserved for future use and written as zero.
+
+\var lux_text_cue::id
+The C++ cue's unsigned 64-bit identifier, exposed as a bigint in JavaScript.
+
+\var lux_text_cue::start_time
+The cue's inclusive start time in media seconds.
+
+\var lux_text_cue::end_time
+The cue's exclusive end time in media seconds.
+
 \def LUX_C_API_VERSION
 The current C ABI revision.
+
+\fn lux_status lux_text_track_active_cue_count(lux_track_handle track, size_t* count)
+Returns the active text cue count through a non-null output pointer.
+
+\fn lux_status lux_text_track_active_cue_at(lux_track_handle track, size_t index, lux_text_cue* cue, char* text, size_t* text_size)
+Copies an indexed active cue's metadata and plain text in start-time order.
+
+Supply a non-null metadata structure with its size set, and a non-null text size
+pointer containing the buffer capacity. A null text buffer requires zero
+capacity. A size query or insufficient capacity reports the required byte count
+and metadata, returning `LUX_STATUS_BUFFER_TOO_SMALL` for non-empty text without
+writing any text. Empty text succeeds with a null buffer and zero capacity.
+Successful copies do not append a terminator, and preserve embedded zero bytes.
+An invalid index or output argument returns `LUX_STATUS_INVALID_ARGUMENT`
+without modifying outputs. Invalid or released handles and wrong-thread calls
+use the usual handle status codes. Larger structures keep their supplied size
+and any trailing storage unchanged.
+
+JavaScript exposes `LuxTextTrack.activeCues` and `getActiveCues()` as independent
+arrays of `LuxTextCue` records with `id`, `startTime`, `endTime`, and `text`.
+Disabled tracks return an empty array, not null. This is a plain-text snapshot,
+not a live browser `TextTrackCueList`.
 
 \typedef lux_handle
 An opaque, generation-checked player identifier.

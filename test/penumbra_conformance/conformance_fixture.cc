@@ -48,6 +48,8 @@ std::string CapabilityName(Capability capability) {
       return "texture-output";
     case Capability::kComponents:
       return "components";
+    case Capability::kDecoderVideoFixture:
+      return "decoder-video-fixture";
     case Capability::kVsyncDrive:
       return "vsync-drive";
     case Capability::kAudioRenderDrive:
@@ -70,6 +72,12 @@ std::string CapabilityName(Capability capability) {
       return "byte-stream-range-fixture";
     case Capability::kByteStreamHttpRangeFixture:
       return "byte-stream-http-range-fixture";
+    case Capability::kElementaryStreamFixture:
+      return "elementary-stream-fixture";
+    case Capability::kElementaryStreamStep:
+      return "elementary-stream-step";
+    case Capability::kElementaryStreamErrorFixture:
+      return "elementary-stream-error-fixture";
   }
   return "unknown";
 }
@@ -91,6 +99,10 @@ absl::Status PortHarness::RequestData([[maybe_unused]] Player& player,
 absl::Status PortHarness::RequestDecoderData([[maybe_unused]] Decoder& decoder,
                                              [[maybe_unused]] size_t count) {
   return absl::UnimplementedError("port has no decoder data request hook");
+}
+
+absl::StatusOr<DecoderVideoFixture> PortHarness::LoadDecoderVideoFixture() {
+  return absl::UnimplementedError("port has no decoder video fixture");
 }
 
 absl::Status PortHarness::InjectError([[maybe_unused]] Player& player,
@@ -145,6 +157,20 @@ absl::StatusOr<std::string> PortHarness::LoadByteStreamErrorFixture() {
 }
 
 size_t PortHarness::StepByteStream([[maybe_unused]] size_t max_events) {
+  return 0;
+}
+
+absl::StatusOr<ElementaryStreamFixture>
+PortHarness::LoadElementaryStreamFixture() {
+  return absl::UnimplementedError("port has no elementary stream fixture");
+}
+
+absl::StatusOr<std::string> PortHarness::LoadElementaryStreamErrorFixture() {
+  return absl::UnimplementedError(
+      "port has no elementary stream error fixture");
+}
+
+size_t PortHarness::StepElementaryStream([[maybe_unused]] size_t max_events) {
   return 0;
 }
 

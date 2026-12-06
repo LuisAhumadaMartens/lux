@@ -318,6 +318,48 @@ TEST_F(PlayerTest, TrackSelectionQueuesOneChangeAndQualityCanBeCleared) {
   EXPECT_TRUE(player_->video_tracks()[0].selected);
 }
 
+TEST_F(PlayerTest, TrackChangesAreDeliveredOncePerChangeOnDispatchSequence) {
+  Create();
+  SetSrc("https://example.test/manifest.mpd");
+  Open();
+  Dispatch();
+
+  size_t audio_changes = 0;
+  size_t video_changes = 0;
+  Subscription audio_change;
+  Subscription video_change;
+  Do([&] {
+    audio_change = player_->AddEventListener<AudioTracksChangeEvent>(
+        [&](const AudioTracksChangeEvent&) {
+          EXPECT_TRUE(sequence_runner_->RunsTasksInCurrentSequence());
+          ++audio_changes;
+        });
+    video_change = player_->AddEventListener<VideoTracksChangeEvent>(
+        [&](const VideoTracksChangeEvent&) {
+          EXPECT_TRUE(sequence_runner_->RunsTasksInCurrentSequence());
+          ++video_changes;
+        });
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-en"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-low"));
+    EXPECT_FALSE(player_->SelectAudioTrack("missing"));
+    EXPECT_FALSE(player_->SelectVideoTrack("missing"));
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-es"));
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-es"));
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-en"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-high"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-high"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-low"));
+    EXPECT_EQ(audio_changes, 0U);
+    EXPECT_EQ(video_changes, 0U);
+  });
+  Dispatch();
+  EXPECT_EQ(audio_changes, 2U);
+  EXPECT_EQ(video_changes, 2U);
+  Dispatch();
+  EXPECT_EQ(audio_changes, 2U);
+  EXPECT_EQ(video_changes, 2U);
+}
+
 TEST_F(PlayerTest, QualitySelectionCanBeClearedAfterSourceReplacement) {
   Create();
   SetSrc("https://example.test/first.mpd");
@@ -881,6 +923,84 @@ TEST_F(PlayerTest, UserSettingControlsBufferingOverLaterIntegratorSetting) {
   Open();
   Preroll(2);
   EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
+}
+
+TEST_F(PlayerTest, TypedUserCaptionPreferencesAreExplicitAndValidated) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    auto& settings = player_->settings();
+    ASSERT_FALSE(settings.Set("text.font_size_percent", std::int64_t{150}));
+    EXPECT_FALSE(internal::SettingsAccess::Snapshot(settings).IsExplicitlySet(
+        settings::kTextFontSizePercent));
+    ASSERT_FALSE(settings.SetUser("text.font_size_percent", std::int64_t{100}));
+    auto snapshot = internal::SettingsAccess::Snapshot(settings);
+    EXPECT_TRUE(snapshot.IsExplicitlySet(settings::kTextFontSizePercent));
+    EXPECT_EQ(snapshot.Get(settings::kTextFontSizePercent), 100);
+    ASSERT_FALSE(settings.Set("text.font_size_percent", std::int64_t{200}));
+    EXPECT_EQ(settings.Get("text.font_size_percent"),
+              SettingValue(std::int64_t{100}));
+    EXPECT_TRUE(settings.SetUser("text.font_size_percent", std::int64_t{0}));
+    EXPECT_TRUE(settings.SetUser("text.font_size_percent", std::string("100")));
+    EXPECT_TRUE(settings.SetUser("missing.key", true));
+    snapshot = internal::SettingsAccess::Snapshot(settings);
+    EXPECT_TRUE(snapshot.IsExplicitlySet(settings::kTextFontSizePercent));
+    EXPECT_EQ(snapshot.Get(settings::kTextFontSizePercent), 100);
+  });
+}
+
+TEST_F(PlayerTest, TypedUserSettingUpdatesPlaybackConfiguration) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    ASSERT_FALSE(player_->settings().SetUser("buffer.start_threshold_ms",
+                                             std::int64_t{10000}));
+    ASSERT_FALSE(
+        player_->settings().Set("buffer.start_threshold_ms", std::int64_t{0}));
+  });
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll(2);
+  EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
+}
+
+TEST_F(PlayerTest, ResetUserPreferenceRestoresLowerLayerAndExplicitState) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    auto& settings = player_->settings();
+    ASSERT_FALSE(settings.Set("text.font_size_percent", std::int64_t{150}));
+    ASSERT_FALSE(settings.SetUser("text.font_size_percent", std::int64_t{100}));
+    ASSERT_FALSE(settings.SetUser("text.text_colour", std::string("#112233")));
+    const auto error = settings.ResetUser("missing.key");
+    ASSERT_TRUE(error.has_value());
+    EXPECT_EQ(error->code, base::ErrorCode::kSettingsInvalid);
+    EXPECT_TRUE(internal::SettingsAccess::Snapshot(settings).IsExplicitlySet(
+        settings::kTextFontSizePercent));
+    ASSERT_FALSE(settings.ResetUser("text.font_size_percent"));
+    const auto snapshot = internal::SettingsAccess::Snapshot(settings);
+    EXPECT_FALSE(snapshot.IsExplicitlySet(settings::kTextFontSizePercent));
+    EXPECT_TRUE(snapshot.IsExplicitlySet(settings::kTextTextColour));
+    EXPECT_EQ(settings.Get("text.font_size_percent"),
+              SettingValue(std::int64_t{150}));
+    EXPECT_FALSE(settings.ResetUser("text.font_size_percent"));
+  });
+}
+
+TEST_F(PlayerTest, ResetUserSettingUpdatesPlaybackConfiguration) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    ASSERT_FALSE(
+        player_->settings().Set("buffer.start_threshold_ms", std::int64_t{0}));
+    ASSERT_FALSE(player_->settings().SetUser("buffer.start_threshold_ms",
+                                             std::int64_t{10000}));
+    ASSERT_FALSE(player_->settings().ResetUser("buffer.start_threshold_ms"));
+  });
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll(2);
+  EXPECT_GE(player_->ready_state(), ReadyState::kHaveFutureData);
 }
 
 TEST_F(PlayerTest, SettingsRejectUnknownWrongTypeAndOutOfRangeValues) {

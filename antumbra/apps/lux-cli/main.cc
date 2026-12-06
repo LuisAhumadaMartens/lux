@@ -20,8 +20,7 @@
 #endif
 
 #include "lux/cli/args.h"
-#include "umbra/player/media_error.h"
-#include "umbra/player/media_state.h"
+#include "playback_loop.h"
 #include "umbra/player/observability.h"
 #include "umbra/player/player.h"
 #include "umbra/player/statistics.h"
@@ -115,10 +114,6 @@ std::string ResolveSource(const std::string& source) {
   return FileUrl(source);
 }
 
-int ExitForError(umbra::player::MediaErrorCode code) {
-  return 10 + static_cast<int>(code);
-}
-
 std::vector<std::string> SplitCategories(std::string_view categories) {
   std::vector<std::string> result;
   std::size_t start = 0;
@@ -145,40 +140,23 @@ int RunPlayback(umbra::player::Player& player, TaskQueue& queue,
                 lux::desktop_ui::DesktopWindow* desktop_window
 #endif
 ) {
-  bool started = false;
-  while (!player.ended()) {
-    queue.RunReady();
-    player.DispatchEvents();
 #ifdef LUX_CLI_DESKTOP_UI
+  const bool windowed = !options.headless && desktop_window != nullptr;
+  const auto pump_window = [desktop_window] {
     if (desktop_window != nullptr) {
       if (!desktop_window->PumpEvents()) {
-        return 0;
+        return false;
       }
       static_cast<void>(desktop_window->RenderFrame());
     }
-#endif
-    if (!started &&
-        player.ready_state() >= umbra::player::ReadyState::kHaveMetadata) {
-      if (options.start_seconds) {
-        player.set_current_time(*options.start_seconds);
-      }
-      started = true;
-      player.Play([](const auto&) {});
-    }
-    if (const auto error = player.error()) {
-      std::cerr << error->message() << '\n';
-      return ExitForError(error->code());
-    }
-#ifdef LUX_CLI_DESKTOP_UI
-    if (!options.headless && desktop_window != nullptr) {
-      continue;
-    }
-    queue.Wait();
+    return true;
+  };
 #else
-    queue.Wait();
+  constexpr bool windowed = false;
+  const auto pump_window = [] { return true; };
 #endif
-  }
-  return 0;
+  return lux::cli::RunPlaybackLoop(player, queue, options.start_seconds,
+                                   windowed, pump_window, std::cerr);
 }
 
 int Run(const lux::cli::Options& options) {
@@ -231,14 +209,22 @@ int Run(const lux::cli::Options& options) {
       return 2;
     }
   }
-  const auto log_level_error =
-      player->settings().Set("observability.log.level", options.log_level);
-  const auto trace_categories_error =
-      player->settings().Set("observability.trace.categories",
-                             SplitCategories(options.trace_categories));
-  if (log_level_error.has_value() || trace_categories_error.has_value()) {
-    std::cerr << "invalid observability setting\n";
-    return 2;
+  if (options.log_level) {
+    const auto error =
+        player->settings().Set("observability.log.level", *options.log_level);
+    if (error.has_value()) {
+      std::cerr << "invalid observability setting\n";
+      return 2;
+    }
+  }
+  if (options.trace_categories) {
+    const auto error =
+        player->settings().Set("observability.trace.categories",
+                               SplitCategories(*options.trace_categories));
+    if (error.has_value()) {
+      std::cerr << "invalid observability setting\n";
+      return 2;
+    }
   }
   queue.RunReady();
 #ifdef LUX_CLI_DESKTOP_UI

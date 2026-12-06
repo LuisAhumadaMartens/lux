@@ -1,6 +1,8 @@
 import argparse
+import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 
@@ -29,20 +31,50 @@ def run(command, cwd, environment=None):
     subprocess.run(command, cwd=cwd, env=environment, check=True)
 
 
+def archive_closure(build_dir):
+    reply_dir = build_dir / ".cmake/api/v1/reply"
+    indexes = sorted(reply_dir.glob("index-*.json"), key=lambda path: path.stat().st_mtime_ns)
+    if not indexes:
+        raise RuntimeError("CMake did not produce an archive dependency codemodel")
+    index = json.loads(indexes[-1].read_text(encoding="utf-8"))
+    codemodel_file = index["reply"]["client-lux-xcframework"]["codemodel-v2"]["jsonFile"]
+    codemodel = json.loads((reply_dir / codemodel_file).read_text(encoding="utf-8"))
+    configurations = codemodel["configurations"]
+    if len(configurations) != 1:
+        raise RuntimeError("Expected a single CMake configuration for an Apple slice")
+    targets = {target["name"]: target for target in configurations[0]["targets"]}
+
+    def target_data(name):
+        return json.loads((reply_dir / targets[name]["jsonFile"]).read_text(encoding="utf-8"))
+
+    probe = target_data("lux_apple_archive_probe")
+    fragments = probe["link"]["commandFragments"]
+    archives = {
+        (build_dir / value).resolve()
+        for fragment in fragments
+        if fragment["role"] == "libraries"
+        for value in shlex.split(fragment["fragment"])
+        if value.endswith(".a")
+    }
+    api = target_data("umbra_c_api")
+    api_archive = (build_dir / api["artifacts"][0]["path"]).resolve()
+    if api_archive not in archives:
+        raise RuntimeError("C API archive is missing from its CMake link closure")
+    missing = sorted(path for path in archives if not path.is_file())
+    if missing:
+        raise RuntimeError(f"Static libraries are missing: {', '.join(map(str, missing))}")
+    return sorted(archives)
+
+
 def create_framework(source, build_root, slice_name, preset, sdk, platform, arch):
     build_dir = build_root / preset
-    run(["cmake", "--preset", preset], source)
+    query = build_dir / ".cmake/api/v1/query/client-lux-xcframework/codemodel-v2"
+    query.parent.mkdir(parents=True, exist_ok=True)
+    query.touch()
+    run(["cmake", "--preset", preset, "-DLUX_APPLE_ARCHIVE_PROBE=ON"], source)
     run(["cmake", "--build", "--preset", preset, "--target", "umbra_c_api"], source)
 
-    archives = sorted(
-        path
-        for path in build_dir.rglob("*.a")
-        if "debug" not in path.parts
-        and ("vcpkg_installed" in path.parts or path.parent.name != "CMakeFiles")
-    )
-    archives = [path for path in archives if "install" not in path.parts]
-    if not archives:
-        raise RuntimeError(f"No static libraries were built for {slice_name}")
+    archives = archive_closure(build_dir)
 
     slice_root = build_root / "framework-slices" / slice_name
     framework = slice_root / "Lux.framework"

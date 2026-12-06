@@ -38,9 +38,10 @@ without determinable starts, the parser omits that early-available tail from
 the presentation until a refresh supplies timing. The last timed period
 remains open-ended and uses the publish horizon for its index. An untimed
 period followed by a timed period is rejected, as is an indeterminate
-non-initial start in a static MPD. The parser still assumes a zero start for
-an initial dynamic period without `start`; it does not retain or prefetch
-initialisation data from omitted early-available periods.
+non-initial start in a static MPD. Period starts must be strictly increasing,
+including when durations are explicitly supplied. The parser still assumes a
+zero start for an initial dynamic period without `start`; it does not retain
+or prefetch initialisation data from omitted early-available periods.
 
 SegmentList tick advancement and presentation-time offset subtraction are
 checked for signed overflow, as are EventStream offsets and Period ends.
@@ -50,6 +51,12 @@ return an invalid-manifest error rather than wrapping or saturating.
 SegmentTemplate initialisation URLs expand representation identifiers,
 bandwidth and escaped dollar signs per representation before URL resolution.
 Segment number and time identifiers are invalid in an initialisation template.
+For SegmentTemplate, SegmentList and SegmentBase, an `Initialization` element
+without `sourceURL` uses the resolved base URL; its optional byte range is
+preserved and validated. An explicit SegmentTemplate `initialization` attribute
+takes precedence over the element.
+SegmentList entries without a `media` attribute also use the resolved base URL,
+including its query, and retain their `mediaRange`.
 The `ffmpeg-static.mpd` parser fixture was generated from
 `test/umbra/demux/fixtures/progressive_faststart.mp4` with
 `ffmpeg -i progressive_faststart.mp4 -c copy -f dash -seg_duration 1 index.mpd`.

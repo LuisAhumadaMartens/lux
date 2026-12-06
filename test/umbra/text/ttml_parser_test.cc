@@ -88,6 +88,303 @@ TEST(TtmlParserTest, PreservesMixedContentOrderAndStyles) {
   EXPECT_EQ(runs[7].text, " end");
 }
 
+TEST(TtmlParserTest, InheritsInlineStylesAndAllowsNestedOverrides) {
+  const auto parsed = ParseTtml(
+      "<tt><body fontWeight='bold'><div fontStyle='italic'>"
+      "<p dur='1s' textDecoration='underline'>one "
+      "<span fontWeight='normal' fontStyle='normal' "
+      "textDecoration='noUnderline'>two "
+      "<span fontWeight='bold' textDecoration='underline'>three</span>"
+      "</span> four</p></div></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 4U);
+  EXPECT_EQ(runs[0].text, "one ");
+  EXPECT_TRUE(runs[0].bold);
+  EXPECT_TRUE(runs[0].italic);
+  EXPECT_TRUE(runs[0].underline);
+  EXPECT_EQ(runs[1].text, "two ");
+  EXPECT_FALSE(runs[1].bold);
+  EXPECT_FALSE(runs[1].italic);
+  EXPECT_FALSE(runs[1].underline);
+  EXPECT_EQ(runs[2].text, "three");
+  EXPECT_TRUE(runs[2].bold);
+  EXPECT_FALSE(runs[2].italic);
+  EXPECT_TRUE(runs[2].underline);
+  EXPECT_EQ(runs[3].text, " four");
+  EXPECT_TRUE(runs[3].bold);
+  EXPECT_TRUE(runs[3].italic);
+  EXPECT_TRUE(runs[3].underline);
+}
+
+TEST(TtmlParserTest, ResolvesObliqueWithInheritanceAndOverrides) {
+  const auto parsed = ParseTtml(
+      "<tt><head><styling>"
+      "<style xml:id='slanted' fontStyle='oblique'/>"
+      "</styling></head><body style='slanted'><div>"
+      "<p dur='1s'>one<span fontStyle='normal'>two"
+      "<span fontStyle='oblique'>three</span>four</span>five</p>"
+      "</div></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 5U);
+  EXPECT_EQ(runs[0].text, "one");
+  EXPECT_TRUE(runs[0].italic);
+  EXPECT_EQ(runs[1].text, "two");
+  EXPECT_FALSE(runs[1].italic);
+  EXPECT_EQ(runs[2].text, "three");
+  EXPECT_TRUE(runs[2].italic);
+  EXPECT_EQ(runs[3].text, "four");
+  EXPECT_FALSE(runs[3].italic);
+  EXPECT_EQ(runs[4].text, "five");
+  EXPECT_TRUE(runs[4].italic);
+}
+
+TEST(TtmlParserTest, ResolvesReferencedStylesInOrderWithInlineOverrides) {
+  const auto parsed = ParseTtml(
+      "<tt xmlns:tts='http://www.w3.org/ns/ttml#styling'><head><styling>"
+      "<style xml:id='chain' style='base reset' tts:fontStyle='italic'/>"
+      "<style xml:id='base' tts:fontWeight='bold' "
+      "tts:fontStyle='normal' tts:textDecoration='underline'/>"
+      "<style xml:id='reset' tts:fontWeight='normal' "
+      "tts:textDecoration='noUnderline'/>"
+      "</styling></head><body style='base'><div style='chain'>"
+      "<p dur='1s'>one<span style='reset base' fontWeight='normal'>two"
+      "<span style='chain' textDecoration='underline'>three</span>"
+      "</span>four</p></div></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 4U);
+  EXPECT_EQ(runs[0].text, "one");
+  EXPECT_FALSE(runs[0].bold);
+  EXPECT_TRUE(runs[0].italic);
+  EXPECT_FALSE(runs[0].underline);
+  EXPECT_EQ(runs[1].text, "two");
+  EXPECT_FALSE(runs[1].bold);
+  EXPECT_FALSE(runs[1].italic);
+  EXPECT_TRUE(runs[1].underline);
+  EXPECT_EQ(runs[2].text, "three");
+  EXPECT_FALSE(runs[2].bold);
+  EXPECT_TRUE(runs[2].italic);
+  EXPECT_TRUE(runs[2].underline);
+  EXPECT_EQ(runs[3].text, "four");
+  EXPECT_FALSE(runs[3].bold);
+  EXPECT_TRUE(runs[3].italic);
+  EXPECT_FALSE(runs[3].underline);
+}
+
+TEST(TtmlParserTest, ResolvesSharedChainedReferencesAndXmlWhitespace) {
+  const auto parsed = ParseTtml(
+      "<tt><head><styling>"
+      "<style xml:id='shared' fontWeight='bold'/>"
+      "<style xml:id='first' style='shared' fontStyle='italic'/>"
+      "<style xml:id='second' style='shared' fontWeight='normal'/>"
+      "<style xml:id='combined' style='first&#x9;second'/>"
+      "</styling></head><body><p dur='1s' style='combined'>x</p>"
+      "</body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  ASSERT_EQ(parsed->text_cues[0].runs.size(), 1U);
+  const auto& run = parsed->text_cues[0].runs[0];
+  EXPECT_FALSE(run.bold);
+  EXPECT_TRUE(run.italic);
+}
+
+TEST(TtmlParserTest, InheritsPropertiesAbsentFromReferencedStyles) {
+  const auto parsed = ParseTtml(
+      "<tt><head><styling><style xml:id='italic' fontStyle='italic'/>"
+      "<style xml:id='reset' fontWeight='normal'/></styling></head>"
+      "<body fontWeight='bold' textDecoration='underline'>"
+      "<p dur='1s' style='italic'>a<span style='reset'>b</span>c</p>"
+      "</body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 3U);
+  EXPECT_TRUE(runs[0].bold);
+  EXPECT_TRUE(runs[0].italic);
+  EXPECT_TRUE(runs[0].underline);
+  EXPECT_FALSE(runs[1].bold);
+  EXPECT_TRUE(runs[1].italic);
+  EXPECT_TRUE(runs[1].underline);
+  EXPECT_TRUE(runs[2].bold);
+}
+
+TEST(TtmlParserTest, ResolvesAndInheritsParagraphDirection) {
+  const auto parsed = ParseTtml(
+      "<tt xmlns:tts='http://www.w3.org/ns/ttml#styling'><head><styling>"
+      "<style xml:id='rtl' tts:direction='rtl'/>"
+      "<style xml:id='ltr' tts:direction='ltr'/>"
+      "<style xml:id='chain' style='ltr rtl'/>"
+      "<style xml:id='unset' fontWeight='bold'/>"
+      "</styling></head><body style='chain'><div>"
+      "<p dur='1s'>inherited</p>"
+      "<p dur='1s' style='unset'>still inherited</p>"
+      "<p dur='1s' style='rtl ltr'>reference override</p>"
+      "<p dur='1s' style='ltr' tts:direction='rtl'>inline override</p>"
+      "<p dur='1s' tts:direction='ltr'>inline reset</p>"
+      "<p dur='1s' tts:direction='invalid'>fallback</p>"
+      "</div></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 6U);
+  EXPECT_TRUE(parsed->text_cues[0].right_to_left);
+  EXPECT_TRUE(parsed->text_cues[1].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[2].right_to_left);
+  EXPECT_TRUE(parsed->text_cues[3].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[4].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[5].right_to_left);
+}
+
+TEST(TtmlParserTest, ParagraphDirectionDefaultsAndDoesNotLeakAcrossSiblings) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'>default</p>"
+      "<div direction='rtl'><p dur='1s'>rtl</p>"
+      "<p dur='1s' direction='ltr'>ltr</p>"
+      "<p dur='1s'>rtl again</p></div>"
+      "<p dur='1s'>default again</p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 5U);
+  EXPECT_FALSE(parsed->text_cues[0].right_to_left);
+  EXPECT_TRUE(parsed->text_cues[1].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[2].right_to_left);
+  EXPECT_TRUE(parsed->text_cues[3].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[4].right_to_left);
+}
+
+TEST(TtmlParserTest, RejectsInvalidStyleReferenceGraphs) {
+  constexpr std::array<std::string_view, 7> invalid = {
+      "<tt><head><styling><style xml:id='a' style='a'/></styling></head></tt>",
+      "<tt><head><styling><style xml:id='a' style='b'/>"
+      "<style xml:id='b' style='a'/></styling></head></tt>",
+      "<tt><head><styling><style xml:id='a' style='missing'/>"
+      "</styling></head></tt>",
+      "<tt><head><styling><style xml:id='a'/><style xml:id='a'/>"
+      "</styling></head></tt>",
+      "<tt><body><p dur='1s' style='missing'>x</p></body></tt>",
+      "<tt><body><p dur='1s'>x<br style='missing'/></p></body></tt>",
+      "<tt><head><style xml:id='a'/></head>"
+      "<body><p dur='1s' style='a'>x</p></body></tt>"};
+  for (const auto input : invalid) {
+    EXPECT_FALSE(ParseTtml(input).ok()) << input;
+  }
+}
+
+TEST(TtmlParserTest, ResolvesLongStyleChainsWithoutRecursiveExpansion) {
+  std::string input = "<tt><head><styling>";
+  for (int i = 0; i < 5000; ++i) {
+    input += "<style xml:id='s" + std::to_string(i) + "'";
+    if (i != 0) {
+      input += " style='s" + std::to_string(i - 1) + "'";
+      if (i > 1) {
+        input.pop_back();
+        input += " s" + std::to_string(i - 2) + "'";
+      }
+    } else {
+      input += " fontWeight='bold'";
+    }
+    input += "/>";
+  }
+  input += "</styling></head><body><p dur='1s' style='s4999'>x</p></body></tt>";
+  const auto parsed = ParseTtml(input);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  ASSERT_EQ(parsed->text_cues[0].runs.size(), 1U);
+  EXPECT_TRUE(parsed->text_cues[0].runs[0].bold);
+}
+
+TEST(TtmlParserTest, ResolvesTextDecorationTokensWithoutSubstringMatches) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s' textDecoration='underline'>"
+      "<span textDecoration='lineThrough noUnderline'>one</span>"
+      "<span textDecoration='lineThrough'>two</span>"
+      "<span textDecoration='none'>three</span>"
+      "</p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 3U);
+  EXPECT_FALSE(runs[0].underline);
+  EXPECT_TRUE(runs[1].underline);
+  EXPECT_FALSE(runs[2].underline);
+}
+
+TEST(TtmlParserTest, CollapsesDefaultWhitespaceAcrossInlineBoundaries) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'> \t A \n <span fontStyle='italic'> \tB "
+      "<span/>  C </span>  D \r\n </p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 4U);
+  EXPECT_EQ(runs[0].text, "A ");
+  EXPECT_EQ(runs[1].text, "B ");
+  EXPECT_TRUE(runs[1].italic);
+  EXPECT_EQ(runs[2].text, "C ");
+  EXPECT_TRUE(runs[2].italic);
+  EXPECT_EQ(runs[3].text, "D");
+}
+
+TEST(TtmlParserTest, PreservesWhitespaceAndNormalizesXmlLineEndings) {
+  const auto parsed = ParseTtml(
+      "<tt xml:space='preserve'><body><p dur='1s'> \tA\r\nB\rC&#13;"
+      "<span>  D\n</span><br/>  E </p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 4U);
+  EXPECT_EQ(runs[0].text, " \tA\nB\nC\r");
+  EXPECT_EQ(runs[1].text, "  D\n");
+  EXPECT_EQ(runs[2].text, "\n");
+  EXPECT_EQ(runs[3].text, "  E ");
+}
+
+TEST(TtmlParserTest, InheritsAndResetsXmlSpace) {
+  const auto parsed = ParseTtml(
+      "<tt xml:space='preserve'><body><div><p dur='1s'> A "
+      "<span xml:space='default'>  B  <span> C </span> D  </span>"
+      "<span xml:space='preserve'>  E\n F  </span> G </p>"
+      "<p dur='1s' xml:space='default'>  H <span xml:space='preserve'>"
+      " I  </span>  J  </p></div></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 2U);
+  const auto& first = parsed->text_cues[0].runs;
+  ASSERT_EQ(first.size(), 6U);
+  EXPECT_EQ(first[0].text, " A ");
+  EXPECT_EQ(first[1].text, "B ");
+  EXPECT_EQ(first[2].text, "C ");
+  EXPECT_EQ(first[3].text, "D ");
+  EXPECT_EQ(first[4].text, "  E\n F  ");
+  EXPECT_EQ(first[5].text, " G ");
+  const auto& second = parsed->text_cues[1].runs;
+  ASSERT_EQ(second.size(), 3U);
+  EXPECT_EQ(second[0].text, "H ");
+  EXPECT_EQ(second[1].text, " I  ");
+  EXPECT_EQ(second[2].text, "J");
+  EXPECT_FALSE(ParseTtml("<tt xml:space='invalid'/>").ok());
+}
+
+TEST(TtmlParserTest, TreatsBreaksAndPreservedLinefeedsAsBoundaries) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'>  A <span>  <br/>  B  </span> <br/>"
+      " <span xml:space='preserve'>\n  C \n</span>  D "
+      "<span xml:space='preserve'>\n</span> E  </p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  const auto& runs = parsed->text_cues[0].runs;
+  ASSERT_EQ(runs.size(), 8U);
+  EXPECT_EQ(runs[0].text, "A");
+  EXPECT_EQ(runs[1].text, "\n");
+  EXPECT_EQ(runs[2].text, "B");
+  EXPECT_EQ(runs[3].text, "\n");
+  EXPECT_EQ(runs[4].text, "\n  C \n");
+  EXPECT_EQ(runs[5].text, "D");
+  EXPECT_EQ(runs[6].text, "\n");
+  EXPECT_EQ(runs[7].text, "E");
+}
+
 TEST(TtmlParserTest, PreservesNestedRubyAnnotationTextInOrder) {
   const auto parsed = ParseTtml(
       "<tt><body><p dur='1s'><span ruby='text'>before "
@@ -95,6 +392,15 @@ TEST(TtmlParserTest, PreservesNestedRubyAnnotationTextInOrder) {
   ASSERT_TRUE(parsed.ok()) << parsed.status();
   ASSERT_EQ(parsed->text_cues.size(), 1U);
   EXPECT_EQ(parsed->text_cues[0].ruby_annotation, "before nested after\nlast");
+}
+
+TEST(TtmlParserTest, NormalizesRubyAndKeepsNonXmlWhitespace) {
+  const auto parsed = ParseTtml(
+      "<tt><body><p dur='1s'><span ruby='text'>  A&#160;"
+      "  <span> B </span> <br/> C  </span></p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  EXPECT_EQ(parsed->text_cues[0].ruby_annotation, "A\xc2\xa0 B\nC");
 }
 
 TEST(TtmlParserTest, ResolvesEndAndDurationAgainstParentTiming) {
@@ -205,9 +511,10 @@ TEST(TtmlParserTest, DecodesNumericReferencesInTextAndAttributes) {
         std::pair{"&#000000000000000000065;&#x0004a;&#38;#60;&#60;&#34;"
                   "&#38;xxe;",
                   "AJ&#60;<\"&xxe;"}}) {
-    const std::string input = "<tt><body><p dur='1s' xml:lang='" +
-                              std::string(reference) + "'>" +
-                              std::string(reference) + "</p></body></tt>";
+    const std::string input =
+        "<tt><body><p dur='1s' xml:space='preserve' xml:lang='" +
+        std::string(reference) + "'>" + std::string(reference) +
+        "</p></body></tt>";
     const auto parsed = ParseTtml(input);
     ASSERT_TRUE(parsed.ok()) << reference << ": " << parsed.status();
     ASSERT_EQ(parsed->text_cues.size(), 1U);
@@ -264,6 +571,96 @@ TEST(TtmlParserTest, InheritsLanguageAndRegionFromAncestors) {
   EXPECT_EQ(parsed->text_cues[1].region, "local");
   EXPECT_EQ(parsed->text_cues[1].runs[0].language, "de");
   EXPECT_EQ(parsed->text_cues[2].region, "body");
+}
+
+TEST(TtmlParserTest, ResolvesRegionLayoutAndContentOverrides) {
+  const auto parsed = ParseTtml(
+      "<tt xmlns:tts='http://www.w3.org/ns/ttml#styling'><head><styling>"
+      "<style xml:id='chain' style='base later'/>"
+      "<style xml:id='later' tts:origin='30% 40%'/>"
+      "<style xml:id='base' tts:origin='10% 20%' "
+      "tts:writingMode='tbrl'/>"
+      "<style xml:id='horizontal' tts:writingMode='lrtb'/>"
+      "<style xml:id='place' tts:origin='60% 70%'/>"
+      "</styling><layout>"
+      "<region xml:id='a' style='chain' tts:origin=' 15%&#xA;25% '/>"
+      "<region xml:id='b' style='base'/>"
+      "<region xml:id='c' style='chain'/>"
+      "</layout></head><body region='a'><div>"
+      "<p dur='1s'>region</p>"
+      "<p dur='1s' style='horizontal place'>content</p>"
+      "<p dur='1s' region='b' writingMode='tblr'>other</p>"
+      "<p dur='1s' region='missing'>unknown</p>"
+      "<p dur='1s' region='c'>chained</p>"
+      "<p dur='1s' style='place' origin='5% 6%' "
+      "writingMode='lrtb'>inline</p>"
+      "</div><div style='horizontal'><p dur='1s'>inherited</p></div>"
+      "</body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 7U);
+  const auto& vertical = parsed->text_cues[0];
+  EXPECT_EQ(vertical.region, "a");
+  EXPECT_TRUE(vertical.vertical);
+  EXPECT_DOUBLE_EQ(vertical.position, 25);
+  EXPECT_DOUBLE_EQ(vertical.line, 15);
+  EXPECT_FALSE(vertical.snap_to_lines);
+  EXPECT_EQ(vertical.position_alignment, "line-left");
+  EXPECT_EQ(vertical.line_alignment, "start");
+  EXPECT_FALSE(parsed->text_cues[1].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[1].position, 60);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[1].line, 70);
+  EXPECT_TRUE(parsed->text_cues[2].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[2].position, 20);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[2].line, 10);
+  EXPECT_EQ(parsed->text_cues[3].region, "missing");
+  EXPECT_DOUBLE_EQ(parsed->text_cues[3].position, 50);
+  EXPECT_TRUE(parsed->text_cues[3].snap_to_lines);
+  EXPECT_TRUE(parsed->text_cues[4].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[4].position, 40);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[4].line, 30);
+  EXPECT_FALSE(parsed->text_cues[5].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[5].position, 5);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[5].line, 6);
+  EXPECT_FALSE(parsed->text_cues[6].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[6].position, 15);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[6].line, 25);
+}
+
+TEST(TtmlParserTest, ValidatesSupportedRegionOriginsAndWritingModes) {
+  for (const std::string_view origin :
+       {"", "10px 20px", "10% 20px", "10% 20% 30%", "nan% 20%", "1e2% 20%",
+        "10%20%", "10.% 20%"}) {
+    const auto parsed = ParseTtml(
+        "<tt><head><layout><region xml:id='r' origin='" + std::string(origin) +
+        "' writingMode='tbrl-invalid'/></layout></head>"
+        "<body region='r'><p dur='1s'>x</p></body></tt>");
+    ASSERT_TRUE(parsed.ok()) << origin << ": " << parsed.status();
+    ASSERT_EQ(parsed->text_cues.size(), 1U);
+    EXPECT_DOUBLE_EQ(parsed->text_cues[0].position, 50) << origin;
+    EXPECT_TRUE(parsed->text_cues[0].snap_to_lines) << origin;
+    EXPECT_FALSE(parsed->text_cues[0].vertical);
+  }
+  const auto parsed = ParseTtml(
+      "<tt><head><layout><region xml:id='r' origin='-.5% +120.5%' "
+      "writingMode='tb-lr'/></layout></head><body region='r'>"
+      "<p dur='1s'>x</p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  EXPECT_TRUE(parsed->text_cues[0].vertical);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[0].position, 100);
+  EXPECT_DOUBLE_EQ(parsed->text_cues[0].line, 0);
+}
+
+TEST(TtmlParserTest, RejectsInvalidRegionStyleReferencesAndDuplicateIds) {
+  for (const std::string_view input :
+       {"<tt><head><layout><region xml:id='r' style='missing'/></layout>"
+        "</head><body><p dur='1s'>x</p></body></tt>",
+        "<tt><head><layout><region xml:id='r'/><region xml:id='r'/>"
+        "</layout></head><body><p dur='1s'>x</p></body></tt>"}) {
+    const auto parsed = ParseTtml(input);
+    ASSERT_FALSE(parsed.ok());
+    EXPECT_EQ(parsed.status().code(), absl::StatusCode::kDataLoss);
+  }
 }
 
 TEST(TtmlParserTest, AppliesFrameRateMultiplierToClockTime) {

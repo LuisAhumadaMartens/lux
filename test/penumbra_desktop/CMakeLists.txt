@@ -27,7 +27,7 @@ target_include_directories(penumbra_desktop_conformance_test PRIVATE
 target_compile_definitions(penumbra_desktop_conformance_test PRIVATE
   "LUX_FALLBACK_FIXTURE_DIR=\"${PROJECT_SOURCE_DIR}/test/fixtures/fallback_demux\"")
 target_link_libraries(penumbra_desktop_conformance_test PRIVATE
-  penumbra::desktop_port penumbra::conformance_kit
+  penumbra::desktop_port penumbra_desktop_decode_testing penumbra::conformance_kit
   penumbra::conformance_main umbra::base_test_support absl::strings
   OpenSSL::SSL OpenSSL::Crypto Threads::Threads GTest::gtest)
 lux_target_options(penumbra_desktop_conformance_test)

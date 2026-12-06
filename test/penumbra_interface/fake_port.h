@@ -28,9 +28,13 @@ struct FakeFaults {
   bool deliver_outside_callback_scope = false;
   bool ignore_seek_ticket = false;
   bool regress_media_time = false;
+  bool retain_decoder_grant_on_flush = false;
   bool transport_callback_after_stop = false;
   bool transport_arrival_regresses = false;
   bool fallback_retains_recipients = false;
+  bool elementary_samples_before_streams = false;
+  bool elementary_duplicate_error = false;
+  bool elementary_ignore_pause = false;
 };
 
 class FakePlayer;
@@ -120,7 +124,8 @@ class FakePlayer final : public Player {
 class FakeDecoder final : public Decoder {
  public:
   FakeDecoder(StreamConfig config, SeekTicket ticket,
-              std::shared_ptr<DecoderCallbacks> callbacks);
+              std::shared_ptr<DecoderCallbacks> callbacks,
+              FakeFaults faults = {});
   absl::Status WriteSamples(SeekTicket ticket,
                             std::span<const EncodedSample> samples) override;
   absl::Status EndOfStream(SeekTicket ticket) override;
@@ -133,6 +138,7 @@ class FakeDecoder final : public Decoder {
   StreamConfig config_;
   SeekTicket ticket_;
   std::shared_ptr<DecoderCallbacks> callbacks_;
+  FakeFaults faults_;
   size_t grant_ = 0;
   bool ended_ = false;
   bool stopped_ = false;

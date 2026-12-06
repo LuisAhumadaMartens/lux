@@ -236,7 +236,7 @@ Emits a click event for the active creative.
 Emits a mute or unmute event for the active creative.
 
 \fn void umbra::ads::BuiltInAdProvider::SetSkippable(bool skippable)
-Emits a skip-state change when the active creative's availability changes.
+Emits a skip-state change when the active creative's availability changes. Enabling skipping requires a skippable creative and reported progress at or beyond its finite, non-negative skip offset.
 
 \fn void umbra::ads::BuiltInAdProvider::CompleteAd()
 Emits completion for the active creative.
@@ -245,7 +245,7 @@ Emits completion for the active creative.
 Emits the end of the active break.
 
 \fn void umbra::ads::BuiltInAdProvider::ReportError(std::string provider_code)
-Emits the provider error and ends an active break.
+Emits the provider error and ends the active break unless the callback starts a replacement.
 
 \fn const std::vector<AdBreak>& umbra::ads::BuiltInAdProvider::Breaks() const
 Returns the loaded break list.

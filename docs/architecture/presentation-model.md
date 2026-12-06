@@ -140,16 +140,24 @@ the latest tag as the segment's active key. Unsupported formats fail closed in t
 discover session protection before loading a media playlist.
 
 HLS `EXT-X-MEDIA` attributes are retained in typed rendition records, including muxed renditions without a URI.
-Renditions with media playlists become switching sets and tracks; renditions with the same type, name, language and
+Video rendition records and the variant's `VIDEO` group are retained as metadata; alternate video selection is not
+wired into playback. Other renditions with media playlists become switching sets and tracks; renditions with the same type, name, language and
 characteristics share a switching set across groups. Audio tracks on each variant remain constrained by its
 `AUDIO` group. `EXT-X-DATERANGE` retains every attribute by ID, including extension and SCTE-35 values. A refresh
 adds new attributes to the prior record; repeated tags in one playlist are merged by the same rule. Conflicting
 values fail when strict HLS parsing is enabled and otherwise use the update value while reporting a warning through
-the parser or refresh warning sink. An interstitial
+the parser or refresh warning sink. Date ranges without the optional `CLASS` are retained in strict mode as well,
+without being treated as interstitials. Strict validation also checks the combined attributes after a refresh, so
+an `END-ON-NEXT` range cannot acquire an `END-DATE` or `DURATION` in a later update. An interstitial
 `START-DATE` maps onto media time using the latest programme-date-time anchor at or before that date, or the first
 anchor if the date is earlier. Later anchors can change the mapping. Segments before the first programme-date-time
 tag are mapped backwards from that anchor using their presentation start times, including across discontinuities;
-without an anchor their wall-clock times remain unknown.
+without an anchor their wall-clock times remain unknown. Between tags, programme-date-time advances by the
+rounded presentation timeline rather than separately rounded segment durations, avoiding cumulative drift.
+
+When refreshing a parsed HLS media playlist, overlapping media sequence numbers must retain their discontinuity
+sequence even when a changed boundary would move a segment to another period. A change is rejected as an invalid
+manifest. Independent rendition playlists have separate sequence spaces and are not compared with one another.
 
 | Index | Storage | Use |
 |-------|---------|-----|

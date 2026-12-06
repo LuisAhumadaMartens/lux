@@ -99,10 +99,27 @@ CANVAS_PATTERNS = tuple(
 )
 
 
+SWIFT_NUMBER = r'[+-]?(?:\d[\d_]*(?:\.\d[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?'
+SWIFT_RECT = (
+    r'(?:CGRect|\.init)\s*\(\s*x\s*:\s*' + SWIFT_NUMBER
+    + r'\s*,\s*y\s*:\s*' + SWIFT_NUMBER
+    + r'\s*,\s*width\s*:\s*' + SWIFT_NUMBER
+    + r'\s*,\s*height\s*:\s*' + SWIFT_NUMBER + r'\s*\)'
+)
+SWIFT_PATTERNS = (
+    re.compile(r'\bPath\s*\(\s*(?:ellipseIn\s*:\s*)?' + SWIFT_RECT + r'\s*\)'),
+    re.compile(r'\bPath\s*\(\s*roundedRect\s*:\s*' + SWIFT_RECT + r'\s*,'),
+    re.compile(r'\.\s*(?:addRect|addEllipse|addRoundedRect)\s*\(\s*(?:in\s*:\s*)?'
+               + SWIFT_RECT + r'\s*[,)]'),
+)
+
+
 def violations(text, name):
     patterns = PATTERNS
     if str(name).endswith(('.js', '.jsx', '.mjs', '.ts', '.tsx')):
         patterns += CANVAS_PATTERNS
+    if str(name).endswith('.swift'):
+        patterns += SWIFT_PATTERNS
     return [f'{name}:{text.count(chr(10), 0, match.start()) + 1}: literal icon path' for pattern in patterns for match in pattern.finditer(text)]
 
 

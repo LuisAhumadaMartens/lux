@@ -5,7 +5,8 @@
 #include <_types/_locale_t.h>
 #include <xlocale/_stdlib.h>
 #else
-#include <clocale>
+#include <locale.h>
+#include <stdlib.h>
 #endif
 
 #include <array>
@@ -14,7 +15,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <iterator>
 #include <map>
 #include <memory>

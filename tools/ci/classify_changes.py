@@ -125,11 +125,13 @@ def main():
         reference = any(is_reference_input(path) for path in files)
         site = any(is_site_input(path) for path in files)
         wasm = any((not is_docs_only(path) or path.startswith(("tools/site/scripts/wasm-loader",
+                                                               "tools/site/scripts/wasm-startup-report",
                                                                "tools/site/scripts/fetch-transport"))) and
                    (path in {"CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
                              ".github/workflows/ci.yml"}
                     or path.startswith(("cmake/", "settings/schema/", "test/wasm/", "tools/wasm/",
-                                        "web/", "tools/site/scripts/wasm-loader", "umbra/",
+                                        "web/", "tools/site/scripts/wasm-loader",
+                                        "tools/site/scripts/wasm-startup-report", "umbra/",
                                         "penumbra/interface/", "penumbra/web/", "errors/",
                                         "tools/site/scripts/fetch-transport")))
                    for path in files)

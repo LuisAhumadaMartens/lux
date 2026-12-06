@@ -6,6 +6,10 @@
 #include "absl/status/status.h"
 #include "umbra/player/settings.h"
 
+namespace umbra::settings {
+class Snapshot;
+}
+
 namespace umbra::player::internal {
 
 class SettingsAccess {
@@ -13,6 +17,7 @@ class SettingsAccess {
   static absl::Status SetUserFromString(Settings& settings,
                                         std::string_view key,
                                         std::string_view value);
+  [[nodiscard]] static settings::Snapshot Snapshot(const Settings& settings);
 };
 
 }

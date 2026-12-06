@@ -376,6 +376,55 @@ TEST_F(AdManagerTest, ProviderFailuresAndTimeoutRestoreContentAndEmitAdErrors) {
   }
 }
 
+TEST_F(AdManagerTest, RejectsReplacementDuringPrerollAndPreservesQueue) {
+  SetBreaks({Break("first", {.kind = OffsetKind::kStart}),
+             Break("second", {.kind = OffsetKind::kStart})});
+  manager->StartContent(penumbra::MediaTime::Zero());
+  ASSERT_TRUE(manager->InAdBreak());
+  EXPECT_EQ(content.begins, 0);
+
+  EXPECT_FALSE(
+      manager
+          ->SetBreaks({Break("replacement", {.kind = OffsetKind::kEnd})},
+                      penumbra::TimeDelta::FromSeconds(10))
+          .ok);
+  EXPECT_EQ(manager->CuePoints().size(), 2U);
+  CompleteActive(penumbra::MediaTime::FromSeconds(1));
+  ASSERT_TRUE(manager->InAdBreak());
+  ASSERT_EQ(provider.started.size(), 2U);
+  EXPECT_EQ(provider.started.back(), "second-ad");
+  EXPECT_EQ(content.begins, 0);
+  CompleteActive(penumbra::MediaTime::FromSeconds(2));
+  EXPECT_FALSE(manager->InAdBreak());
+  EXPECT_EQ(content.restored.size(), 2U);
+  EXPECT_EQ(content.begins, 1);
+  EXPECT_TRUE(errors.empty());
+  EXPECT_TRUE(
+      manager
+          ->SetBreaks({Break("replacement", {.kind = OffsetKind::kEnd})},
+                      penumbra::TimeDelta::FromSeconds(10))
+          .ok);
+}
+
+TEST_F(AdManagerTest, RejectsReplacementDuringMidrollAndRestoresSnapshot) {
+  SetBreaks({Break("mid", {.kind = OffsetKind::kAbsolute, .value = 2.0})});
+  manager->StartContent(penumbra::MediaTime::Zero());
+  manager->OnContentTime(penumbra::MediaTime::FromSeconds(1),
+                         penumbra::MediaTime::FromSeconds(2),
+                         penumbra::MediaTime::FromSeconds(2));
+  ASSERT_TRUE(manager->InAdBreak());
+  content.position = penumbra::MediaTime::FromSeconds(8);
+  content.tracks.clear();
+  EXPECT_FALSE(manager->SetBreaks({}, penumbra::TimeDelta::FromSeconds(10)).ok);
+  ASSERT_EQ(manager->CuePoints().size(), 1U);
+  CompleteActive(penumbra::MediaTime::FromSeconds(3));
+  EXPECT_FALSE(manager->InAdBreak());
+  ASSERT_EQ(content.restored.size(), 1U);
+  EXPECT_EQ(content.position, penumbra::MediaTime::FromSeconds(3));
+  EXPECT_EQ(content.tracks,
+            (std::vector<std::string>{"audio-en", "video-main"}));
+}
+
 TEST_F(AdManagerTest, EmptyPodCompletesWithoutPausingContent) {
   AdBreak empty;
   empty.id = "empty";

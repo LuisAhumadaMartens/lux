@@ -1064,6 +1064,48 @@ TEST_F(MachineTest, LifecycleTransitionsFollowTheTable) {
                    "ready>playing", "playing>paused"}));
 }
 
+TEST_F(MachineTest, SourcePlaybackPositionFollowsThePortClockAndPause) {
+  ToPlaying();
+  const auto sink = source_->sink;
+  const auto ticket = Fake()->Ticket();
+  Do([&] {
+    Fake()->SetMediaTime(MediaTime::FromMilliseconds(100));
+    EXPECT_EQ(sink->PlaybackPosition(ticket), MediaTime::FromMilliseconds(100));
+    ASSERT_TRUE(Fake()->Advance(absl::Milliseconds(300)).ok());
+    EXPECT_EQ(sink->PlaybackPosition(ticket), MediaTime::FromMilliseconds(400));
+  });
+  Pause();
+  Do([&] {
+    ASSERT_TRUE(Fake()->Advance(absl::Seconds(2)).ok());
+    EXPECT_EQ(sink->PlaybackPosition(ticket), MediaTime::FromMilliseconds(400));
+    Fake()->SetMediaTime(MediaTime::Unknown());
+    EXPECT_FALSE(sink->PlaybackPosition(ticket).has_value());
+  });
+}
+
+TEST_F(MachineTest, SourcePlaybackPositionInvalidatesSeeksAndOldSources) {
+  ToReady();
+  const auto old_sink = source_->sink;
+  const auto old_ticket = Fake()->Ticket();
+  Do([&] {
+    Fake()->SetMediaTime(MediaTime::FromMilliseconds(200));
+    ASSERT_EQ(old_sink->PlaybackPosition(old_ticket),
+              MediaTime::FromMilliseconds(200));
+    ASSERT_TRUE(machine_->Seek(MediaTime::FromMilliseconds(1000)).ok());
+    EXPECT_FALSE(old_sink->PlaybackPosition(old_ticket).has_value());
+    EXPECT_FALSE(old_sink->PlaybackPosition(Fake()->Ticket()).has_value());
+  });
+  Preroll(1);
+  Do([&] {
+    Fake()->SetMediaTime(MediaTime::FromMilliseconds(1100));
+    EXPECT_FALSE(old_sink->PlaybackPosition(old_ticket).has_value());
+    EXPECT_EQ(old_sink->PlaybackPosition(Fake()->Ticket()),
+              MediaTime::FromMilliseconds(1100));
+  });
+  Load();
+  Do([&] { EXPECT_FALSE(old_sink->PlaybackPosition(old_ticket).has_value()); });
+}
+
 TEST_F(MachineTest, SeekWhilePausedFiresSeekingTimeUpdateSeekedCanPlay) {
   ToReady();
   Seek(500);

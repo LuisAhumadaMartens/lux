@@ -128,7 +128,7 @@ void DesktopCaptionPreferences::SetObserver(
 namespace {
 class EmptyCaptionAppearanceSource final : public CaptionAppearanceSource {
  public:
-  CaptionAppearance Read() const override { return {}; }
+  [[nodiscard]] CaptionAppearance Read() const override { return {}; }
   void Observe(std::function<void()> changed) override {
     static_cast<void>(changed);
   }

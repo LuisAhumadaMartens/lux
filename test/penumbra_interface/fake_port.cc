@@ -460,10 +460,12 @@ absl::Status FakePlayer::EmitState(PlayerState state,
 }
 
 FakeDecoder::FakeDecoder(StreamConfig config, SeekTicket ticket,
-                         std::shared_ptr<DecoderCallbacks> callbacks)
+                         std::shared_ptr<DecoderCallbacks> callbacks,
+                         FakeFaults faults)
     : config_(std::move(config)),
       ticket_(ticket),
-      callbacks_(std::move(callbacks)) {}
+      callbacks_(std::move(callbacks)),
+      faults_(faults) {}
 
 absl::Status FakeDecoder::CheckRunning() const {
   PortCallScope const scope;
@@ -574,7 +576,9 @@ absl::Status FakeDecoder::Flush(SeekTicket ticket) {
     return absl::InvalidArgumentError("decoder ticket must increase");
   }
   ticket_ = ticket;
-  grant_ = 0;
+  if (!faults_.retain_decoder_grant_on_flush) {
+    grant_ = 0;
+  }
   ended_ = false;
   return absl::OkStatus();
 }
@@ -855,7 +859,7 @@ absl::StatusOr<std::unique_ptr<Decoder>> FakePort::CreateDecoder(
     return status;
   }
   return std::make_unique<FakeDecoder>(std::move(config), ticket,
-                                       std::move(callbacks));
+                                       std::move(callbacks), faults_);
 }
 
 absl::StatusOr<std::unique_ptr<VideoSink>> FakePort::CreateVideoSink(

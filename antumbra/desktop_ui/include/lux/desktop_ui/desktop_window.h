@@ -9,6 +9,10 @@
 
 namespace lux::desktop_ui {
 
+namespace internal {
+class DesktopWindowAccess;
+}
+
 struct DesktopWindowOptions {
   std::string title = "Lux";
   std::int32_t width = 1280;
@@ -29,6 +33,7 @@ class DesktopWindow {
   [[nodiscard]] bool RenderFrame();
 
  private:
+  friend class internal::DesktopWindowAccess;
   class Impl;
   explicit DesktopWindow(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;

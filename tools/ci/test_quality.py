@@ -57,6 +57,14 @@ class QualityTest(unittest.TestCase):
             (quality.ROOT / ".clang-format").read_text()))[0]
         self.assertFalse(formatter["FixNamespaceComments"])
 
+    def test_c_api_consumers_use_the_c_header_check_exceptions(self):
+        source = yaml.safe_load(
+            (quality.ROOT / "umbra/c_api/.clang-tidy").read_text())
+        consumer = yaml.safe_load(
+            (quality.ROOT / "test/c_api/.clang-tidy").read_text())
+        self.assertTrue(consumer["InheritParentConfig"])
+        self.assertEqual(consumer["Checks"], source["Checks"])
+
 
 class FeaturePolicyTest(unittest.TestCase):
     def test_version_dependent_preprocessing_is_detected(self):

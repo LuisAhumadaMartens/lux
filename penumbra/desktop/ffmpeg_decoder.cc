@@ -240,6 +240,9 @@ absl::Status FfmpegDecoder::PreparePacketData(
   data = sample.data.span();
   if ((info_.codec == CodecId::kH264 || info_.codec == CodecId::kHevc) &&
       info_.nal_unit_framing == NalUnitFraming::kAnnexB) {
+    if (info_.codec_config.empty() && extradata_.empty()) {
+      return absl::OkStatus();
+    }
     if (info_.nal_length_size < 1 || info_.nal_length_size > 4) {
       return CorruptSampleError("an invalid NAL length size");
     }

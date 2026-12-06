@@ -112,6 +112,7 @@ struct TextTrackFormat {
 };
 
 struct HlsTrackExtension {
+  std::optional<std::string> video_group;
   std::optional<std::string> audio_group;
   std::optional<std::string> subtitle_group;
   std::optional<std::string> closed_captions_group;
@@ -365,6 +366,7 @@ struct Presentation {
   std::vector<std::shared_ptr<const Period>> periods;
   std::vector<AdBreak> ad_breaks;
   std::optional<HlsPresentationExtension> hls;
+  std::optional<bool> hls_strict_date_ranges;
   std::uint64_t generation = 0;
 
   [[nodiscard]] const Period* FindPeriod(penumbra::MediaTime time) const;

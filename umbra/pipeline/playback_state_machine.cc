@@ -150,6 +150,21 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
   SourceReceiver(std::shared_ptr<Anchor> machine, uint64_t generation)
       : machine_(std::move(machine)), generation_(generation) {}
 
+  [[nodiscard]] std::optional<penumbra::MediaTime> PlaybackPosition(
+      penumbra::SeekTicket ticket) const override {
+    PlaybackStateMachine* machine = Live();
+    if (machine == nullptr || machine->shut_down_ || machine->seeking_ ||
+        machine->playback_ended_ || machine->error_.has_value() ||
+        machine->player_ == nullptr || machine->ticket_ != ticket) {
+      return std::nullopt;
+    }
+    const auto snapshot = machine->player_->GetSnapshot();
+    if (!snapshot.ok() || !snapshot->media_time.is_finite()) {
+      return std::nullopt;
+    }
+    return std::max(snapshot->media_time, penumbra::MediaTime::Zero());
+  }
+
   void OnOpened(SourceDescription description) override {
     if (PlaybackStateMachine* machine = Live()) {
       machine->OnSourceOpened(std::move(description));

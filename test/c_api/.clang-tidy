@@ -1,0 +1,2 @@
+InheritParentConfig: true
+Checks: '-modernize-use-using,-cppcoreguidelines-macro-to-enum,-modernize-macro-to-enum'

@@ -722,6 +722,7 @@ class DesktopPort final : public Port,
           observer(&observer_in) {}
 
     void VideoSinkReleased() noexcept override {
+      sink = nullptr;
       presenter = nullptr;
       observer->PresenterReleased();
     }
@@ -730,6 +731,7 @@ class DesktopPort final : public Port,
     std::shared_ptr<void> lifetime;
     DesktopWindowObserver* observer;
     GpuPresenter* presenter = nullptr;
+    DesktopVideoSink* sink = nullptr;
   };
 
  public:
@@ -770,6 +772,14 @@ class DesktopPort final : public Port,
     if (binding_ != nullptr && binding_->window == window) {
       binding_.reset();
     }
+  }
+
+  absl::Status PresentWindowFrame(SDL_Window* window, MediaTime media_time) {
+    if (binding_ == nullptr || binding_->window != window ||
+        binding_->sink == nullptr) {
+      return absl::FailedPreconditionError("desktop video sink is unavailable");
+    }
+    return binding_->sink->RunFrame(media_time);
   }
 
   absl::Status SetControlTaskRunner(
@@ -897,8 +907,10 @@ class DesktopPort final : public Port,
     binding_->presenter = presenter_ptr;
     binding_->observer->PresenterAttached(*presenter_ptr);
     std::shared_ptr<Presenter> shared_presenter(std::move(*presenter));
-    return std::unique_ptr<VideoSink>(std::make_unique<DesktopVideoSink>(
-        std::move(shared_presenter), binding_));
+    auto sink = std::make_unique<DesktopVideoSink>(std::move(shared_presenter),
+                                                   binding_);
+    binding_->sink = sink.get();
+    return std::unique_ptr<VideoSink>(std::move(sink));
   }
 
   absl::StatusOr<std::unique_ptr<AudioSink>> CreateAudioSink() override {
@@ -1180,6 +1192,15 @@ absl::StatusOr<std::unique_ptr<Port>> CreatePort(DesktopPortOptions options) {
 
 DesktopWindowControl* GetDesktopWindowControl(Port& port) {
   return dynamic_cast<DesktopWindowControl*>(&port);
+}
+
+absl::Status PresentDesktopWindowFrame(Port& port, SDL_Window* window,
+                                       MediaTime media_time) {
+  auto* desktop = dynamic_cast<DesktopPort*>(&port);
+  if (desktop == nullptr) {
+    return absl::FailedPreconditionError("not a desktop port");
+  }
+  return desktop->PresentWindowFrame(window, media_time);
 }
 
 }

@@ -16,9 +16,10 @@ cmake --workflow --preset apple-xcframework
 ```
 
 The result is `build/apple/Lux.xcframework`. Each framework slice contains the static Lux archive, the
-public C ABI header, a Clang module map and `PrivacyInfo.xcprivacy`. The archive includes the portable engine and
-its static core dependencies. The Apple playback port, Swift API, SwiftUI UI product and IMA provider are separate
-work items; this package exposes the experimental C ABI defined by [ADR-0038](../adr/0038-sdk-bindings-through-a-public-c-abi.md).
+public C ABI header, a Clang module map and `PrivacyInfo.xcprivacy`. The archive includes the C ABI target and
+its static link dependencies as resolved by CMake, not unrelated archives from previous builds. The Apple
+playback port, Swift API, SwiftUI UI product and IMA provider are separate work items; this package exposes the
+experimental C ABI defined by [ADR-0038](../adr/0038-sdk-bindings-through-a-public-c-abi.md).
 
 The slice configure presets are also available individually for local work: `apple-ios-arm64`,
 `apple-ios-simulator-arm64`, `apple-tvos-arm64` and `apple-tvos-simulator-arm64`. Set
@@ -66,3 +67,41 @@ not be made unconditional required checks without a suitable gate.
 The Apple build selects only the manifest's core dependencies: Abseil, SheenBidi and libunibreak. It does not
 select the desktop feature or FFmpeg. Their notices and the applicable licence decisions remain in
 [`THIRD_PARTY.md`](../../THIRD_PARTY.md).
+
+## Swift playback example
+
+The experimental `LuxConsumer` wrapper is a packaging test harness, not a released Swift SDK. The following
+example uses its current string-based settings API, subscribes before requesting playback, and returns the
+observation task to the caller. Cancel the task when observation is no longer needed, and keep the player alive
+until then. `load()` and `play()` request operations; they do not wait for readiness or playback to complete.
+Actual playback also requires an Apple playback port, which is not yet available.
+
+```swift
+import LuxConsumer
+
+@MainActor
+func startPlayback(_ player: LuxPlayer, source: String) throws -> Task<Void, Never> {
+    try player.setSetting("true", for: "text.enabled")
+    try player.setSource(source)
+    let events = player.events
+    let observer = Task { @MainActor in
+        for await event in events {
+            if case let .timeUpdate(_, currentTime, duration) = event {
+                print(currentTime, duration)
+            }
+        }
+    }
+
+    do {
+        try player.load()
+        try player.play()
+        return observer
+    } catch {
+        observer.cancel()
+        throw error
+    }
+}
+```
+
+The Apple package workflow compiles this example with the consumer tests and checks that this copy matches the
+source. It does not run playback or establish that a `timeupdate` event is delivered.

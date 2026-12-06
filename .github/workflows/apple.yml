@@ -8,15 +8,16 @@ on:
       - CMakePresets.json
       - antumbra/generated/apple/LuxIcons.xcassets/**
       - antumbra/generated/apple/icon_tokens.json
-      - cmake/triplets/arm64-*-lux.cmake
+      - antumbra/generated/*.swift
+      - cmake/**
       - design/icons/icons.json
       - docs/architecture/apple-packaging.md
       - docs/api/swift/**
       - tools/apple/swift_coverage.py
       - tools/apple/**
-      - umbra/c_api/**
-      - umbra/player/include/umbra/player/events.h
-      - umbra/player/include/umbra/player/player.h
+      - penumbra/apple/**
+      - penumbra/interface/**
+      - umbra/**
       - vcpkg.json
   push:
     branches: [main]
@@ -26,15 +27,16 @@ on:
       - CMakePresets.json
       - antumbra/generated/apple/LuxIcons.xcassets/**
       - antumbra/generated/apple/icon_tokens.json
-      - cmake/triplets/arm64-*-lux.cmake
+      - antumbra/generated/*.swift
+      - cmake/**
       - design/icons/icons.json
       - docs/architecture/apple-packaging.md
       - docs/api/swift/**
       - tools/apple/swift_coverage.py
       - tools/apple/**
-      - umbra/c_api/**
-      - umbra/player/include/umbra/player/events.h
-      - umbra/player/include/umbra/player/player.h
+      - penumbra/apple/**
+      - penumbra/interface/**
+      - umbra/**
       - vcpkg.json
   schedule:
     - cron: "17 9 * * *"
@@ -91,6 +93,9 @@ jobs:
 
       - name: Check Swift binding coverage
         run: python3 tools/apple/swift_coverage.py --check docs/api/swift/bindings.md
+
+      - name: Check Swift playback example
+        run: python3 -m unittest discover -s tools/apple -p 'test_swift_example.py'
 
       - name: Package the simulator consumer
         run: tar -cf build/apple/consumer.tar -C build/apple/swiftpm-consumer Package.swift Sources Tests Frameworks

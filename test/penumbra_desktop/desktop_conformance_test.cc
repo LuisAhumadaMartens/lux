@@ -21,10 +21,14 @@
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "http_test_server.h"
+#include "penumbra/desktop/decode_test_util.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/interface/http_transport.h"
+#include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port.h"
+#include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra_conformance/conformance.h"
 #include "penumbra_conformance/control_runner_adapter.h"
@@ -67,6 +71,33 @@ class DesktopHarness final : public conformance::PortHarness {
   }
 
   Port& UnderTest() override { return *port_; }
+
+  absl::StatusOr<conformance::DecoderVideoFixture> LoadDecoderVideoFixture()
+      override {
+    auto stream = decode_test::ReadFirstStream("h264_high_bframes.mp4",
+                                               StreamType::kVideo);
+    if (!stream.ok()) {
+      return stream.status();
+    }
+    const auto times = decode_test::SortedPresentationMicros(*stream);
+    const auto& video = std::get<VideoInfo>(stream->info.format);
+    conformance::DecoderVideoFixture fixture;
+    fixture.config.info = stream->info;
+    fixture.config.output_mode = OutputMode::kTexture;
+    fixture.samples = std::move(stream->samples);
+    for (const int64_t time : times) {
+      fixture.presentation_times.push_back(MediaTime::FromMicroseconds(time));
+    }
+    fixture.width = video.coded_width;
+    fixture.height = video.coded_height;
+    fixture.frame_digests =
+        decode_test::ReadFrameMd5("h264_high_bframes.mp4.framemd5");
+    if (fixture.frame_digests.empty()) {
+      return absl::NotFoundError("decoder reference frame digests are missing");
+    }
+    fixture.digest_frame = decode_test::DigestVideoFrame;
+    return fixture;
+  }
 
   absl::StatusOr<std::string> ServeHttp(
       const conformance::HttpFixture& fixture) override {
@@ -231,6 +262,7 @@ const std::vector<conformance::PortCase>& Cases() {
            },
        .capabilities = {conformance::Capability::kTextureOutput,
                         conformance::Capability::kComponents,
+                        conformance::Capability::kDecoderVideoFixture,
                         conformance::Capability::kHttpFixture,
                         conformance::Capability::kFallbackDemuxer,
                         conformance::Capability::kByteStreamFixture,
@@ -248,10 +280,12 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
     return absl::OkStatus();
   }
 
-  absl::Status OnChunk([[maybe_unused]] HttpChunk chunk) override {
+  absl::Status OnChunk(HttpChunk chunk) override {
     std::unique_lock lock(mutex_);
     ++chunks_;
     after_barrier_ += barrier_ ? 1 : 0;
+    const auto bytes = chunk.data.span();
+    body_.append(bytes.begin(), bytes.end());
     const bool hold = chunks_ == 1;
     if (hold) {
       held_ = true;
@@ -306,6 +340,16 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
     barrier_ = true;
   }
 
+  void ClearBarrier() {
+    const std::scoped_lock lock(mutex_);
+    barrier_ = false;
+  }
+
+  std::string Body() const {
+    const std::scoped_lock lock(mutex_);
+    return body_;
+  }
+
   size_t CallbacksAfterBarrier() const {
     const std::scoped_lock lock(mutex_);
     return after_barrier_;
@@ -348,6 +392,7 @@ class StopBarrierRecorder final : public HttpTransportCallbacks {
   size_t terminals_ = 0;
   size_t errors_ = 0;
   size_t after_barrier_ = 0;
+  std::string body_;
   bool barrier_ = false;
   bool held_ = false;
   bool callback_released_ = false;
@@ -443,6 +488,7 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
   std::mutex gate_mutex;
   std::condition_variable gate_changed;
   bool released = false;
+  bool second_written = false;
   const std::string first_chunk(4096, 'a');
   const std::string second_chunk(4096, 'b');
   const std::vector<ServerHeader> head_headers = {
@@ -456,7 +502,12 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
         std::unique_lock lock(gate_mutex);
         gate_changed.wait(lock, [&] { return released; });
         lock.unlock();
-        connection.Write(second_chunk);
+        const bool written = connection.Write(second_chunk);
+        {
+          const std::scoped_lock guard(gate_mutex);
+          second_written = written;
+        }
+        gate_changed.notify_all();
       });
   ASSERT_TRUE(server.ok()) << server.status();
   BodyRelease release(gate_changed, released, gate_mutex);
@@ -471,6 +522,12 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
   ASSERT_EQ(recorder->Chunks(), 1U);
   EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
 
+  release.Release();
+  {
+    std::unique_lock lock(gate_mutex);
+    ASSERT_TRUE(gate_changed.wait_for(lock, std::chrono::seconds(30),
+                                      [&] { return second_written; }));
+  }
   const absl::Status in_flight =
       StopOnControl(**transport, *control, environment);
   EXPECT_EQ(in_flight.code(), absl::StatusCode::kUnavailable) << in_flight;
@@ -484,7 +541,17 @@ TEST(DesktopHttpTransportConformance, StopWaitsForAnInFlightCallback) {
   EXPECT_EQ(
       (*transport)->Start(std::move(late_request), recorder).status().code(),
       absl::StatusCode::kFailedPrecondition);
-  release.Release();
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (recorder.use_count() != 1 &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::yield();
+  }
+  EXPECT_EQ(recorder.use_count(), 1);
+  EXPECT_EQ(recorder->CallbacksAfterBarrier(), 0U);
+  EXPECT_EQ(recorder->Chunks(), 1U);
+  EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
+
   const std::weak_ptr<HttpTransport> transport_lifetime = *transport;
   handle->reset();
   transport->reset();
@@ -588,6 +655,100 @@ TEST(DesktopHttpTransportConformance,
   EXPECT_EQ(recorder->Chunks(), 1U);
   EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
   EXPECT_EQ(recorder.use_count(), 1);
+}
+
+TEST(DesktopHttpTransportConformance, PauseDuringCallbackPreservesBody) {
+  umbra::base::TestTaskEnvironment environment;
+  auto control = std::make_shared<conformance::ControlRunnerAdapter>(
+      environment.CreateSequencedTaskRunner(
+          umbra::base::TaskPriority::kControl));
+  auto harness = std::make_unique<DesktopHarness>(control);
+  absl::StatusOr<std::shared_ptr<HttpTransport>> transport;
+  ASSERT_TRUE(
+      control
+          ->PostTask(
+              [&] { transport = harness->UnderTest().GetHttpTransport(); },
+              absl::ZeroDuration())
+          .ok());
+  environment.RunUntilIdle();
+  ASSERT_TRUE(transport.ok()) << transport.status();
+  ASSERT_NE(*transport, nullptr);
+
+  std::mutex gate_mutex;
+  std::condition_variable gate_changed;
+  bool released = false;
+  bool second_written = false;
+  const std::string first_chunk(1, 'a');
+  const std::string second_chunk(4096, 'b');
+  const std::vector<ServerHeader> headers = {
+      {.name = "Content-Length", .value = "4097"}};
+  auto server = HttpTestServer::Start(false, [&](ServerConnection& connection,
+                                                 const ServerRequest& request) {
+    if (request.target == "/marker") {
+      SendResponse(connection, 200, {}, "");
+      return;
+    }
+    if (!SendHead(connection, 200, headers) || !connection.Write(first_chunk)) {
+      return;
+    }
+    std::unique_lock lock(gate_mutex);
+    gate_changed.wait(lock, [&] { return released; });
+    lock.unlock();
+    const bool written = connection.Write(second_chunk);
+    {
+      const std::scoped_lock guard(gate_mutex);
+      second_written = written;
+    }
+    gate_changed.notify_all();
+  });
+  ASSERT_TRUE(server.ok()) << server.status();
+  BodyRelease body_release(gate_changed, released, gate_mutex);
+
+  auto recorder = std::make_shared<StopBarrierRecorder>();
+  const CallbackRelease callback_release(*recorder);
+  HttpRequest request;
+  request.url = absl::StrCat((*server)->BaseUrl(), "/live");
+  auto handle = (*transport)->Start(std::move(request), recorder);
+  ASSERT_TRUE(handle.ok()) << handle.status();
+  ASSERT_TRUE(recorder->WaitForHeldCallback());
+  ASSERT_EQ(recorder->Body(), first_chunk);
+  ASSERT_TRUE((*handle)->Pause().ok());
+  recorder->MarkBarrier();
+  body_release.Release();
+  {
+    std::unique_lock lock(gate_mutex);
+    ASSERT_TRUE(gate_changed.wait_for(lock, std::chrono::seconds(30),
+                                      [&] { return second_written; }));
+  }
+  recorder->ReleaseCallback();
+  ASSERT_TRUE(recorder->WaitForCallbackExit());
+
+  auto marker = std::make_shared<StopBarrierRecorder>();
+  const CallbackRelease marker_release(*marker);
+  marker->ReleaseCallback();
+  HttpRequest marker_request;
+  marker_request.url = absl::StrCat((*server)->BaseUrl(), "/marker");
+  auto marker_handle = (*transport)->Start(std::move(marker_request), marker);
+  ASSERT_TRUE(marker_handle.ok()) << marker_handle.status();
+  ASSERT_TRUE(marker->WaitForTerminal());
+  ASSERT_EQ(marker->Errors(), 0U);
+  EXPECT_EQ(recorder->CallbacksAfterBarrier(), 0U);
+  EXPECT_EQ(recorder->Body(), first_chunk);
+  EXPECT_EQ(recorder->TerminalCallbacks(), 0U);
+
+  recorder->ClearBarrier();
+  ASSERT_TRUE((*handle)->Resume().ok());
+  ASSERT_TRUE(recorder->WaitForTerminal());
+  EXPECT_EQ(recorder->Errors(), 0U);
+  EXPECT_EQ(recorder->TerminalCallbacks(), 1U);
+  EXPECT_EQ(recorder->CallbacksAfterBarrier(), 0U);
+  EXPECT_EQ(recorder->Body(), first_chunk + second_chunk);
+  ASSERT_TRUE(StopTransport(**transport, *control, environment).ok());
+  handle->reset();
+  marker_handle->reset();
+  transport->reset();
+  harness.reset();
+  (*server)->Stop();
 }
 
 }

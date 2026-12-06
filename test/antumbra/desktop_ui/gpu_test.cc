@@ -4,25 +4,36 @@
 #include <SDL3/SDL_stdinc.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "fake_port.h"
 #include "golden_image.h"
 #include "harness.h"
 #include "lux/design_tokens/design_tokens.h"
+#include "lux/desktop_ui/caption_frame.h"
+#include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/layout.h"
 #include "lux/desktop_ui/strings.h"
+#include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/video/presenter.h"
+#include "penumbra/interface/port_types.h"
 #include "scenarios.h"
 #include "ui_rig.h"
+#include "umbra/player/player.h"
+#include "umbra/player/player_access.h"
+#include "umbra/player/settings_access.h"
 #include "umbra/player/text_track.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
@@ -169,6 +180,97 @@ TEST_F(DesktopUiGoldenTest, RightToLeftCaption) {
   umbra::player::TextCue cue = CaptionCue("abc");
   cue.right_to_left = true;
   RunCaptionGolden("caption_right_to_left", std::move(cue));
+}
+
+TEST_F(DesktopUiGoldenTest, CaptionPreferencesApplyOnTheNextFrame) {
+  std::unique_ptr<Rig> rig = MakeRig(Options());
+  if (rig == nullptr) {
+    return;
+  }
+  testing::Playing(rig->harness);
+  rig->ui->SetCaptionCues({CaptionCue("A")}, 500000);
+  rig->ui->Frame(0);
+  const DrawList visible = rig->ui->GetDrawList();
+  penumbra::CaptionPreferences preferences;
+  preferences.enabled = false;
+  rig->ui->SetCaptionPreferences(preferences);
+  rig->ui->Frame(0);
+  EXPECT_NE(rig->ui->GetDrawList(), visible);
+  preferences.enabled = true;
+  rig->ui->SetCaptionPreferences(preferences);
+  rig->ui->Frame(0);
+  EXPECT_EQ(rig->ui->GetDrawList(), visible);
+}
+
+TEST_F(DesktopUiGoldenTest, CaptionFramePollsPlatformAndPlayerSettings) {
+  std::unique_ptr<Rig> rig = MakeRig(Options());
+  if (rig == nullptr) {
+    return;
+  }
+  auto port = penumbra::desktop::CreatePort();
+  ASSERT_TRUE(port.ok()) << port.status();
+  umbra::player::PlayerOptions options;
+  options.post_task = [](const std::function<void()>&,
+                         std::chrono::microseconds) {};
+  auto player = umbra::player::internal::PlayerAccess::CreateWithPort(
+      std::move(options), std::move(*port));
+  ASSERT_NE(player, nullptr);
+  auto track = player->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
+                                    "captions", "en");
+  auto cue = CaptionCue("A");
+  cue.runs.front().font_size = 22;
+  ASSERT_TRUE(track->AddCue(std::move(cue)));
+  track->set_mode(umbra::player::TextTrackMode::kShowing);
+  testing::Playing(rig->harness);
+  penumbra::test::FakePort preferences_port(nullptr);
+  penumbra::CaptionPreferences platform;
+  platform.font_size_scale = 2;
+  platform.text_color =
+      penumbra::CaptionColor{.red = 255, .green = 0, .blue = 0};
+  std::thread changed([&] {
+    static_cast<void>(preferences_port.SignalCaptionPreferences(platform));
+  });
+  changed.join();
+  penumbra::CaptionPreferences cached;
+  const auto refresh = [&] {
+    RefreshCaptionFrame(*player, preferences_port, *rig->ui,
+                        player->current_time(), cached);
+    rig->ui->Frame(0);
+  };
+  const auto glyph = [&]() -> const GlyphCommand* {
+    for (const auto& command : rig->ui->GetDrawList().Commands()) {
+      const auto* value = std::get_if<GlyphCommand>(&command);
+      if (value != nullptr &&
+          (value->font_size == 44 || value->font_size == 22)) {
+        return value;
+      }
+    }
+    return nullptr;
+  };
+  refresh();
+  ASSERT_NE(glyph(), nullptr);
+  EXPECT_FLOAT_EQ(glyph()->font_size, 44);
+  EXPECT_FLOAT_EQ(glyph()->color.red, 1);
+  ASSERT_TRUE(umbra::player::internal::SettingsAccess::SetUserFromString(
+                  player->settings(), "text.text_colour", "#00FF00")
+                  .ok());
+  refresh();
+  ASSERT_NE(glyph(), nullptr);
+  EXPECT_FLOAT_EQ(glyph()->color.red, 0);
+  EXPECT_FLOAT_EQ(glyph()->color.green, 1);
+  ASSERT_TRUE(umbra::player::internal::SettingsAccess::SetUserFromString(
+                  player->settings(), "text.style_source", "settings")
+                  .ok());
+  refresh();
+  ASSERT_NE(glyph(), nullptr);
+  EXPECT_FLOAT_EQ(glyph()->font_size, 22);
+  platform.enabled = false;
+  ASSERT_TRUE(umbra::player::internal::SettingsAccess::SetUserFromString(
+                  player->settings(), "text.style_source", "platform")
+                  .ok());
+  static_cast<void>(preferences_port.SignalCaptionPreferences(platform));
+  refresh();
+  EXPECT_EQ(glyph(), nullptr);
 }
 
 TEST(DesktopUiGoldenComparisonTest, PngRoundTripsRgbPixels) {

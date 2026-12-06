@@ -10,6 +10,15 @@ lux_target_options(lux_cli_args_test)
 gtest_discover_tests(lux_cli_args_test
   TEST_PREFIX "lux_cli_args_test.")
 
+add_executable(lux_cli_playback_loop_test lux_cli_playback_loop_test.cc)
+target_include_directories(lux_cli_playback_loop_test PRIVATE
+  "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli")
+target_link_libraries(lux_cli_playback_loop_test PRIVATE
+  GTest::gtest_main lux::player)
+lux_target_options(lux_cli_playback_loop_test)
+gtest_discover_tests(lux_cli_playback_loop_test
+  TEST_PREFIX "lux_cli_playback_loop_test.")
+
 if(LUX_BUILD_UI)
   add_executable(lux_cli_no_ui
     "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/main.cc"
@@ -85,6 +94,35 @@ add_test(NAME lux_cli_headless_hls_gap
 set_tests_properties(lux_cli_headless_hls_gap PROPERTIES
   LABELS "cli_integration")
 
+foreach(_format IN ITEMS hls dash)
+  add_test(NAME lux_cli_headless_${_format}_plain
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+      "$<TARGET_FILE:lux-cli>"
+      "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "${_format}-plain")
+  set_tests_properties(lux_cli_headless_${_format}_plain PROPERTIES
+    LABELS "cli_integration")
+  if(LUX_BUILD_UI AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+    add_test(NAME lux_cli_windowed_${_format}_plain
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+        "$<TARGET_FILE:lux-cli>"
+        "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "${_format}-plain-windowed")
+    set_tests_properties(lux_cli_windowed_${_format}_plain PROPERTIES
+      LABELS "cli_integration"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 75)
+  endif()
+endforeach()
+
+add_test(NAME lux_cli_headless_plain_dash_segment_base
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+    "$<TARGET_FILE:lux-cli>"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "plain-dash")
+set_tests_properties(lux_cli_headless_plain_dash_segment_base PROPERTIES
+  LABELS "cli_integration")
+
 add_test(NAME lux_cli_headless_https
   COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
@@ -114,4 +152,10 @@ add_test(NAME lux_cli_unsupported_scheme_exit
     "${CMAKE_CURRENT_SOURCE_DIR}/cli_exit_test.py"
     "$<TARGET_FILE:lux-cli>" "custom-scheme://media" "14")
 set_tests_properties(lux_cli_unsupported_scheme_exit PROPERTIES
+  LABELS "cli_integration")
+
+add_test(NAME cli_http_integration_unittests
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_cli_http_integration.py")
+set_tests_properties(cli_http_integration_unittests PROPERTIES
   LABELS "cli_integration")

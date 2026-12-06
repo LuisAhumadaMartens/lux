@@ -6,22 +6,34 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <variant>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "lux/desktop_ui/caption_frame.h"
 #include "lux/desktop_ui/desktop_ui.h"
+#include "lux/desktop_ui/desktop_window_access.h"
+#include "lux/desktop_ui/structure.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/sdl_session.h"
+#include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port.h"
+#include "penumbra/interface/port_types.h"
 #include "umbra/base/tick_clock.h"
+#include "umbra/observability/log.h"
 #include "umbra/player/events.h"
 #include "umbra/player/port_access.h"
+#include "umbra/player/settings_access.h"
+#include "umbra/player/text_track.h"
 #include "umbra/player/time_ranges.h"
+#include "umbra/text/caption_preferences.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/machine.h"
@@ -33,6 +45,14 @@ namespace {
 std::int64_t ToMicros(double seconds) {
   if (!std::isfinite(seconds)) {
     return 0;
+  }
+  constexpr auto kMax = std::numeric_limits<std::int64_t>::max() - 2;
+  constexpr auto kMin = std::numeric_limits<std::int64_t>::min() + 2;
+  if (seconds >= static_cast<double>(kMax) / 1'000'000.0) {
+    return kMax;
+  }
+  if (seconds <= static_cast<double>(kMin) / 1'000'000.0) {
+    return kMin;
   }
   return static_cast<std::int64_t>(std::llround(seconds * 1'000'000.0));
 }
@@ -46,6 +66,37 @@ struct WindowLifetime {
   std::unique_ptr<penumbra::desktop::SdlWindow> window;
 };
 
+}
+
+void RefreshCaptionFrame(umbra::player::Player& player, penumbra::Port& port,
+                         DesktopUi& ui, double media_time,
+                         penumbra::CaptionPreferences& platform_preferences) {
+  const auto platform = port.GetCaptionPreferences();
+  if (platform.ok()) {
+    platform_preferences = *platform;
+  } else {
+    LUX_LOG_EVERY_MS(kText, kWarning, kCaptionDiagnosticIntervalMs)
+        << "Cannot read platform caption preferences: "
+        << platform.status().message();
+  }
+  ui.SetCaptionPreferences(umbra::text::ResolveCaptionPreferences(
+      umbra::player::internal::SettingsAccess::Snapshot(player.settings()),
+      platform_preferences));
+  std::vector<umbra::player::TextCue> cues;
+  auto& tracks = player.text_tracks();
+  for (std::size_t index = 0; index < tracks.length(); ++index) {
+    const auto track = tracks.item(index);
+    if (track == nullptr ||
+        track->mode() != umbra::player::TextTrackMode::kShowing ||
+        (track->kind() != umbra::player::TextTrackKind::kCaptions &&
+         track->kind() != umbra::player::TextTrackKind::kSubtitles)) {
+      continue;
+    }
+    auto active = track->active_cues();
+    cues.insert(cues.end(), std::make_move_iterator(active.begin()),
+                std::make_move_iterator(active.end()));
+  }
+  ui.SetCaptionCues(std::move(cues), ToMicros(media_time));
 }
 
 class DesktopWindow::Impl final
@@ -63,6 +114,7 @@ class DesktopWindow::Impl final
   Impl& operator=(const Impl&) = delete;
 
   ~Impl() override {
+    alive_.reset();
     if (control_ != nullptr) {
       control_->DetachWindow(window_->window->get());
     }
@@ -94,46 +146,92 @@ class DesktopWindow::Impl final
   }
 
   bool PumpEvents() {
+    const std::weak_ptr<int> alive = alive_;
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
-      if (event.type == SDL_EVENT_QUIT ||
-          event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+      if (alive.expired() || !HandleWindowEvent(event)) {
         return false;
-      }
-      if (presenter_ != nullptr) {
-        static_cast<void>(presenter_->HandleEvent(event));
-      }
-      if (ui_ != nullptr) {
-        static_cast<void>(ui_->HandleEvent(event));
-        RunEffects();
       }
     }
-    if (SDL_WaitEventTimeout(&event, 8)) {
-      if (event.type == SDL_EVENT_QUIT ||
-          event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+    if (alive.expired()) {
+      return false;
+    }
+    const bool received = SDL_WaitEventTimeout(&event, 8);
+    return !alive.expired() && (!received || HandleWindowEvent(event));
+  }
+
+  bool RenderFrame() {
+    const std::weak_ptr<int> alive = alive_;
+    if (ui_ == nullptr) {
+      return false;
+    }
+    const bool on_control_sequence =
+        umbra::player::internal::RunsOnControlSequence(player_);
+    if (alive.expired()) {
+      return false;
+    }
+    if (!on_control_sequence) {
+      LUX_LOG_EVERY_MS(kText, kWarning, kCaptionDiagnosticIntervalMs)
+          << "Desktop frame requested outside the player control sequence";
+      return false;
+    }
+    const auto generation = ui_generation_;
+    const double media_time = player_.current_time();
+    if (alive.expired() || ui_generation_ != generation || ui_ == nullptr) {
+      return false;
+    }
+    RefreshCaptionFrame(player_, *port_, *ui_, media_time,
+                        platform_preferences_);
+    const bool animated = ui_->Frame();
+    if (alive.expired()) {
+      return false;
+    }
+    RunEffects();
+    if (alive.expired()) {
+      return false;
+    }
+    if (ui_generation_ == generation && ui_ != nullptr) {
+      const auto status = penumbra::desktop::PresentDesktopWindowFrame(
+          *port_, window_->window->get(),
+          penumbra::MediaTime::FromMicroseconds(ToMicros(media_time)));
+      if (!status.ok() && !absl::IsFailedPrecondition(status)) {
+        LUX_LOG_EVERY_MS(kRender, kWarning, kCaptionDiagnosticIntervalMs)
+            << "Cannot present desktop frame: " << status.message();
+      }
+    }
+    return animated;
+  }
+
+  const DrawList* DrawCommands() const {
+    return ui_ == nullptr ? nullptr : &ui_->GetDrawList();
+  }
+
+ private:
+  bool HandleWindowEvent(const SDL_Event& event) {
+    const std::weak_ptr<int> alive = alive_;
+    if (event.type == SDL_EVENT_QUIT ||
+        event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) {
+      return false;
+    }
+    if (presenter_ != nullptr) {
+      static_cast<void>(presenter_->HandleEvent(event));
+      if (alive.expired()) {
         return false;
       }
-      if (presenter_ != nullptr) {
-        static_cast<void>(presenter_->HandleEvent(event));
+    }
+    if (ui_ != nullptr) {
+      static_cast<void>(ui_->HandleEvent(event));
+      if (alive.expired()) {
+        return false;
       }
-      if (ui_ != nullptr) {
-        static_cast<void>(ui_->HandleEvent(event));
-        RunEffects();
+      RunEffects();
+      if (alive.expired()) {
+        return false;
       }
     }
     return true;
   }
 
-  bool RenderFrame() {
-    if (ui_ == nullptr) {
-      return false;
-    }
-    const bool animated = ui_->Frame();
-    RunEffects();
-    return animated;
-  }
-
- private:
   void InitialiseUi() {
     DispatchUi(machine_, umbra::ui::LoadStarted{});
     UpdateState();
@@ -153,11 +251,12 @@ class DesktopWindow::Impl final
   }
 
   void RunEffects() {
+    const std::weak_ptr<int> alive = alive_;
     const auto generation = ui_generation_;
     auto effects = std::move(pending_effects_);
     pending_effects_.clear();
     for (const auto& sequenced : effects) {
-      if (ui_generation_ != generation) {
+      if (alive.expired() || ui_generation_ != generation) {
         break;
       }
       if (std::holds_alternative<umbra::ui::PlayerPlay>(sequenced.effect)) {
@@ -259,8 +358,10 @@ class DesktopWindow::Impl final
   }
 
   umbra::player::Player& player_;
+  std::shared_ptr<int> alive_ = std::make_shared<int>(0);
   std::shared_ptr<WindowLifetime> window_;
   std::shared_ptr<penumbra::Port> port_;
+  penumbra::CaptionPreferences platform_preferences_;
   penumbra::desktop::DesktopWindowControl* control_ = nullptr;
   penumbra::desktop::GpuPresenter* presenter_ = nullptr;
   umbra::ui::UiMachine machine_;
@@ -310,5 +411,10 @@ DesktopWindow::~DesktopWindow() = default;
 bool DesktopWindow::PumpEvents() { return impl_->PumpEvents(); }
 
 bool DesktopWindow::RenderFrame() { return impl_->RenderFrame(); }
+
+const DrawList* internal::DesktopWindowAccess::DrawCommands(
+    const DesktopWindow& window) {
+  return window.impl_->DrawCommands();
+}
 
 }
