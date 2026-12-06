@@ -366,6 +366,7 @@ struct Presentation {
   std::vector<std::shared_ptr<const Period>> periods;
   std::vector<AdBreak> ad_breaks;
   std::optional<HlsPresentationExtension> hls;
+  std::optional<bool> hls_strict_date_ranges;
   std::uint64_t generation = 0;
 
   [[nodiscard]] const Period* FindPeriod(penumbra::MediaTime time) const;

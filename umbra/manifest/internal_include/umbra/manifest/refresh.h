@@ -11,6 +11,8 @@
 
 namespace umbra::manifest {
 
+[[nodiscard]] bool HlsDateRangeEndOnNextValid(const HlsDateRange& range);
+
 [[nodiscard]] absl::Status MergeHlsDateRange(
     const HlsDateRange& previous, HlsDateRange& next, bool strict,
     const std::function<void(std::string_view)>& warning_sink = {});

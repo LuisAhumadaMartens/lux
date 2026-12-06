@@ -36,6 +36,20 @@ export interface LuxEventData {
   readonly error?: LuxMediaError;
 }
 
+export interface LuxErrorDetail {
+  readonly code: number;
+  readonly category: number;
+  readonly severity: number;
+  readonly retryable: boolean;
+  readonly context: readonly (readonly [string, string])[];
+  readonly cause: LuxErrorDetail | { readonly truncated: true } | null;
+}
+
+export interface LuxPlayError extends DOMException {
+  readonly cause?: LuxMediaError;
+  readonly detail?: LuxErrorDetail;
+}
+
 export interface LuxModule {
   LuxRequestHook?: LuxRequestHook | null;
   readonly HEAPU8: Uint8Array;
@@ -54,6 +68,7 @@ export interface LuxModule {
   readonly _lux_player_set_source: (handle: bigint, source: number, size: number) => number;
   readonly _lux_player_load: (handle: bigint) => number;
   readonly _lux_player_play: (handle: bigint) => number;
+  readonly _lux_player_play_with_id: (handle: bigint, requestId: bigint) => number;
   readonly _lux_player_pause: (handle: bigint) => number;
   readonly _lux_player_fast_seek: (handle: bigint, seconds: number) => number;
   readonly _lux_player_can_play_type: (handle: bigint, type: number, typeSize: number, result: number) => number;
@@ -86,6 +101,8 @@ export interface LuxModule {
   readonly _lux_player_get_statistics: (handle: bigint, statistics: number) => number;
   readonly _lux_player_get_error: (handle: bigint, info: number, message: number, size: number) => number;
   readonly _lux_player_poll_event: (handle: bigint, event: number, available: number) => number;
+  readonly _lux_player_poll_entry: (handle: bigint, entry: number, available: number) => number;
+  readonly _lux_player_poll_entry_with_detail: (handle: bigint, entry: number, detail: number, detailSize: number, available: number) => number;
   readonly _lux_settings_get: (handle: bigint, key: number, keySize: number, value: number, valueSize: number) => number;
   readonly _lux_settings_set: (handle: bigint, key: number, keySize: number, value: number, valueSize: number) => number;
   readonly _lux_player_text_track_count: (handle: bigint, count: number) => number;
@@ -122,6 +139,7 @@ export class LuxBindingError extends Error {
 export class LuxMediaError extends Error {
   readonly code: 1 | 2 | 3 | 4;
   readonly name: "MediaError";
+  readonly detail?: LuxErrorDetail;
 }
 
 export class LuxTextTrack {

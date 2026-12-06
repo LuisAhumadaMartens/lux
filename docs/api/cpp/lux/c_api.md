@@ -47,6 +47,105 @@ payload and may run on any engine thread; it should only schedule a drain on the
 owner thread. Polling dispatches queued C++ player events and returns their C
 payloads in order. Event sequence numbers increase for each event. Destroying a
 player releases its listeners, settings and queued events.
+`lux_player_load` and `lux_player_set_source` also discard undelivered events
+already buffered by C polling, while retaining play completions. Events queued
+by the new load remain available.
+
+`lux_player_play_with_id` associates a caller-chosen identifier with each play
+request. `lux_player_poll_entry` returns its completion in the same FIFO as
+events, in native dispatch order. Identifiers need only be unique among
+outstanding requests for a player. The notify hook signals native queue
+availability, including completion-only work; schedule a drain rather than
+polling inline from the hook. Poll until unavailable. Native dispatch may
+enqueue a batch before the caller handles the first entry. Destruction discards
+undelivered entries and pending callbacks; clients must settle their own
+outstanding requests. Use `lux_player_poll_entry_with_detail` to retain the
+optional diagnostic snapshot; `lux_player_poll_entry` consumes the same entries
+but discards their diagnostic snapshots.
+
+The diagnostic is a UTF-8 JSON object with `mediaCode`, `message`, and `detail`.
+The detail contains numeric `code`, `category` and `severity`, Boolean
+`retryable`, a `context` array of `[key, value]` string pairs, and `cause` in
+the same form or null. Categories are network, manifest, demux, decode, drm,
+text, ads and player numbered 0 through 7; severities are recoverable,
+degraded and fatal numbered 0 through 2. Context is redacted using the
+standard URL and secret redactor. Non-UTF-8 context bytes are replaced during
+serialisation. Cause chains are limited to 32 nodes; an omitted
+tail is represented by `{"truncated":true}`. Internal authentication
+provenance is not exposed.
+
+JavaScript rejects with the HTML exception name and, when a diagnostic is
+present, its message, a `LuxMediaError` in `cause`, and the snapshot in
+`detail` and `cause.detail`. These are taken from the individual completion,
+not the current player error, which may have changed before delivery.
+The `LuxMediaError` code is derived from the diagnostic's error catalogue
+mapping, independently of the promise outcome.
+Adjacent completions are settled together; before dispatching a subsequent
+event the binding yields to promise reactions. This is a microtask checkpoint,
+not a guarantee that every event is dispatched in a separate browser task.
+
+The original `lux_player_play` remains fire-and-forget and the original
+`lux_player_poll_event` returns only events. If mixed with the new API, legacy
+polling skips but retains completions and can therefore consume events ahead
+of them; use only `lux_player_poll_entry` when cross-kind ordering matters.
+
+\struct lux_queue_entry
+A tagged event or play completion pulled from the ordered player queue.
+
+\typedef lux_queue_entry
+The ordered queue entry structure.
+
+\var lux_queue_entry::struct_size
+The caller-supplied size, at least `sizeof(lux_queue_entry)`.
+
+\var lux_queue_entry::kind
+Either `LUX_QUEUE_EVENT` or `LUX_QUEUE_PLAY_RESULT`.
+
+\var lux_queue_entry::event
+The event payload when kind is `LUX_QUEUE_EVENT`.
+
+\var lux_queue_entry::request_id
+The caller's request identifier when kind is `LUX_QUEUE_PLAY_RESULT`.
+
+\var lux_queue_entry::play_result
+The result code when kind is `LUX_QUEUE_PLAY_RESULT`.
+
+\def LUX_QUEUE_EVENT
+An event queue entry.
+
+\def LUX_QUEUE_PLAY_RESULT
+A play completion queue entry.
+
+\def LUX_PLAY_OK
+Playback was accepted.
+
+\def LUX_PLAY_NOT_ALLOWED
+Playback was disallowed.
+
+\def LUX_PLAY_NOT_SUPPORTED
+The source is not supported.
+
+\def LUX_PLAY_ABORT
+The request was interrupted.
+
+\fn lux_status lux_player_play_with_id(lux_handle player, uint64_t request_id)
+Starts a play request whose completion is delivered with the supplied identifier.
+
+\fn lux_status lux_player_poll_entry(lux_handle player, lux_queue_entry* entry, uint8_t* available)
+Pumps player work and pulls the next ordered entry if available, discarding any
+diagnostic snapshot.
+
+\fn lux_status lux_player_poll_entry_with_detail(lux_handle player, lux_queue_entry* entry, char* detail, size_t* detail_size, uint8_t* available)
+Pumps player work and pulls the next ordered entry and its diagnostic snapshot.
+
+Set `*detail_size` to the buffer capacity. A null buffer requires zero
+capacity. If the buffer is too small, the function returns
+`LUX_STATUS_BUFFER_TOO_SMALL`, sets `*available` to 1 and `*detail_size` to
+the required bytes, and leaves the entry queued and the entry output untouched.
+Retry without consuming the queue through another poll. On success, the copied
+JSON is not zero-terminated. Events and results without details have size zero.
+An empty queue sets `*available` and `*detail_size` to zero. The caller owns
+the copied bytes; destroying the player discards undelivered snapshots.
 
 Strings are pointer and byte-count pairs. The byte count excludes a trailing
 zero byte, and input strings need not be zero terminated. The caller retains
