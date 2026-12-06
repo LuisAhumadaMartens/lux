@@ -953,5 +953,201 @@ TEST(DashMpdRefresherTest, AmbiguousRedirectCmcdFailureStopsRefresh) {
   EXPECT_EQ(notifications, 1);
 }
 
+const Track& FirstTrack(const Presentation& presentation) {
+  return *presentation.periods.front()->switching_sets.front()->tracks.front();
+}
+
+TEST(DashOpenSeriesTest, ParserMarksEpochPublishedDurationTemplatesAsOpen) {
+  const auto parsed = ParseDashMpd(ReadFixture("livesim2-testpic-2s.mpd"));
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  for (const auto& set : parsed->periods.front()->switching_sets) {
+    const auto* index = dynamic_cast<const TemplateSegmentIndex*>(
+        set->tracks.front()->segments.Index());
+    ASSERT_NE(index, nullptr);
+    ASSERT_TRUE(index->OpenSeries().has_value());
+    EXPECT_EQ(index->OpenSeries()->duration_ticks, 2);
+    EXPECT_EQ(index->OpenSeries()->first_sequence_number, 0);
+    EXPECT_FALSE(index->OpenSeries()->max_count.has_value());
+  }
+}
+
+TEST(DashOpenSeriesTest, ClosedPeriodsAndTimelinesAreNeverOpen) {
+  for (const std::string_view body :
+       {"<Period id='p' duration='PT20S'><AdaptationSet id='v' "
+        "mimeType='video/mp4'><Representation id='r' bandwidth='1'>"
+        "<SegmentTemplate media='$Number$.m4s' duration='2'/>"
+        "</Representation></AdaptationSet></Period>",
+        "<Period id='p'><AdaptationSet id='v' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='1'><SegmentTemplate "
+        "media='$Time$.m4s'><SegmentTimeline><S t='0' d='2' r='3'/>"
+        "</SegmentTimeline></SegmentTemplate></Representation>"
+        "</AdaptationSet></Period>"}) {
+    const std::string xml =
+        "<MPD type='dynamic' availabilityStartTime='1970-01-01T00:00:00Z' "
+        "publishTime='1970-01-01T00:00:10Z'>" +
+        std::string(body) + "</MPD>";
+    SCOPED_TRACE(xml);
+    const auto parsed = ParseDashMpd(xml);
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    const auto* index = dynamic_cast<const TemplateSegmentIndex*>(
+        FirstTrack(*parsed).segments.Index());
+    ASSERT_NE(index, nullptr);
+    EXPECT_FALSE(index->OpenSeries().has_value());
+  }
+}
+
+TEST(DashOpenSeriesTest, EpochPublishedManifestHasNoUsableRawWindow) {
+  const auto parsed = ParseDashMpd(ReadFixture("livesim2-testpic-2s.mpd"));
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_LE(FirstTrack(*parsed).segments.Index()->size(), 1U);
+}
+
+TEST(DashOpenSeriesTest, ExtensionFollowsTheCorrectedClockAndTimeShiftDepth) {
+  const auto parsed = ParseDashMpd(ReadFixture("livesim2-testpic-2s.mpd"));
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto raw = std::make_shared<const Presentation>(*parsed);
+  const absl::Time now = absl::UnixEpoch() + absl::Seconds(1'700'000'001);
+  const auto extended = ExtendDashLiveIndexes(raw, now);
+  ASSERT_TRUE(extended.ok()) << extended.status();
+  ASSERT_NE(*extended, raw);
+  for (const auto& set : (*extended)->periods.front()->switching_sets) {
+    const SegmentIndex& index = *set->tracks.front()->segments.Index();
+    ASSERT_EQ(index.size(), 30U);
+    EXPECT_EQ(index.End(), penumbra::MediaTime::FromSeconds(1'700'000'000));
+    EXPECT_EQ(index.Start(), penumbra::MediaTime::FromSeconds(1'699'999'940));
+    EXPECT_EQ(index.FirstSequenceNumber(), 849'999'970);
+    EXPECT_TRUE(index.At(0).uri.ends_with("/849999970.m4s"));
+  }
+}
+
+TEST(DashOpenSeriesTest,
+     UtcOffsetShiftsAvailabilityWithoutExposingFutureSegments) {
+  const auto parsed = ParseDashMpd(ReadFixture("livesim2-testpic-2s.mpd"));
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto raw = std::make_shared<const Presentation>(*parsed);
+  const absl::Time true_now = absl::UnixEpoch() + absl::Seconds(1'700'000'005);
+  for (const int skew : {-30, 0, 30}) {
+    SCOPED_TRACE(skew);
+    const absl::Time device_now = true_now + absl::Seconds(skew);
+    const auto extended =
+        ExtendDashLiveIndexes(raw, device_now, absl::Seconds(-skew));
+    ASSERT_TRUE(extended.ok()) << extended.status();
+    for (const auto& set : (*extended)->periods.front()->switching_sets) {
+      const SegmentIndex& index = *set->tracks.front()->segments.Index();
+      EXPECT_EQ(index.End(), penumbra::MediaTime::FromSeconds(1'700'000'004));
+    }
+    const auto window =
+        DashAvailableWindow(**extended, device_now, absl::Seconds(-skew));
+    ASSERT_TRUE(window.ok()) << window.status();
+    EXPECT_EQ(window->available_end,
+              penumbra::MediaTime::FromSeconds(1'700'000'004));
+  }
+}
+
+TEST(DashOpenSeriesTest, AvailabilityTimeOffsetExposesTheNextSegmentEarly) {
+  std::string xml = ReadFixture("livesim2-testpic-2s.mpd");
+  const std::string marker = R"(duration="2" startNumber="0")";
+  for (std::size_t at = xml.find(marker); at != std::string::npos;
+       at = xml.find(marker, at)) {
+    xml.replace(at, marker.size(),
+                R"(duration="2" startNumber="0" availabilityTimeOffset="1.5")");
+    at += marker.size();
+  }
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto raw = std::make_shared<const Presentation>(*parsed);
+  const auto extended = ExtendDashLiveIndexes(
+      raw, absl::UnixEpoch() + absl::Seconds(1'000) + absl::Milliseconds(500));
+  ASSERT_TRUE(extended.ok()) << extended.status();
+  EXPECT_EQ(FirstTrack(**extended).segments.Index()->End(),
+            penumbra::MediaTime::FromSeconds(1'002));
+  const auto before = ExtendDashLiveIndexes(
+      raw, absl::UnixEpoch() + absl::Seconds(1'000) + absl::Milliseconds(499));
+  ASSERT_TRUE(before.ok()) << before.status();
+  EXPECT_EQ(FirstTrack(**before).segments.Index()->End(),
+            penumbra::MediaTime::FromSeconds(1'000));
+}
+
+TEST(DashOpenSeriesTest, EndNumberBoundsTheExtendedSeries) {
+  std::string xml = ReadFixture("livesim2-testpic-2s.mpd");
+  const std::string marker = R"(startNumber="0")";
+  for (std::size_t at = xml.find(marker); at != std::string::npos;
+       at = xml.find(marker, at)) {
+    xml.replace(at, marker.size(), R"(startNumber="0" endNumber="9")");
+    at += marker.size();
+  }
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto extended =
+      ExtendDashLiveIndexes(std::make_shared<const Presentation>(*parsed),
+                            absl::UnixEpoch() + absl::Seconds(100'000));
+  ASSERT_TRUE(extended.ok()) << extended.status();
+  const SegmentIndex& index = *FirstTrack(**extended).segments.Index();
+  EXPECT_EQ(index.LastSequenceNumber(), 9);
+  EXPECT_EQ(index.size(), 10U);
+}
+
+TEST(DashOpenSeriesTest, ExtensionNeverDropsSegmentsThePublisherAdvertised) {
+  const auto parsed = ParseDashMpd(ReadFixture("dynamic-template.mpd"));
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto raw = std::make_shared<const Presentation>(*parsed);
+  const std::size_t advertised = FirstTrack(*raw).segments.Index()->size();
+  ASSERT_GT(advertised, 0U);
+  const auto extended = ExtendDashLiveIndexes(raw, absl::UnixEpoch());
+  ASSERT_TRUE(extended.ok()) << extended.status();
+  EXPECT_GE(FirstTrack(**extended).segments.Index()->size(), advertised);
+  EXPECT_EQ(FirstTrack(**extended).segments.Index()->End(),
+            FirstTrack(*raw).segments.Index()->End());
+}
+
+TEST(DashOpenSeriesTest, FuturePeriodsStayEmptyUntilTheyStart) {
+  const std::string xml =
+      "<MPD type='dynamic' availabilityStartTime='1970-01-01T00:00:00Z' "
+      "publishTime='1970-01-01T00:00:00Z' timeShiftBufferDepth='PT30S'>"
+      "<Period id='p' start='PT100S'><AdaptationSet id='v' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='1'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='2'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto raw = std::make_shared<const Presentation>(*parsed);
+  const auto before =
+      ExtendDashLiveIndexes(raw, absl::UnixEpoch() + absl::Seconds(99));
+  ASSERT_TRUE(before.ok()) << before.status();
+  EXPECT_TRUE(FirstTrack(**before).segments.Index()->empty());
+  const auto after =
+      ExtendDashLiveIndexes(raw, absl::UnixEpoch() + absl::Seconds(105));
+  ASSERT_TRUE(after.ok()) << after.status();
+  const SegmentIndex& index = *FirstTrack(**after).segments.Index();
+  ASSERT_EQ(index.size(), 2U);
+  EXPECT_EQ(index.Start(), penumbra::MediaTime::FromSeconds(100));
+  EXPECT_EQ(index.End(), penumbra::MediaTime::FromSeconds(104));
+}
+
+TEST(DashOpenSeriesTest, StaticAndNonDashPresentationsAreReturnedUnchanged) {
+  auto parsed = ParseDashMpd(ReadFixture("livesim2-testpic-2s.mpd"));
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  auto static_copy = std::make_shared<Presentation>(*parsed);
+  static_copy->type = PresentationType::kStatic;
+  const std::shared_ptr<const Presentation> unchanged = static_copy;
+  const auto result = ExtendDashLiveIndexes(unchanged, kLocalNow);
+  ASSERT_TRUE(result.ok());
+  EXPECT_EQ(*result, unchanged);
+  const auto null_result = ExtendDashLiveIndexes(nullptr, kLocalNow);
+  ASSERT_TRUE(null_result.ok());
+  EXPECT_EQ(*null_result, nullptr);
+}
+
+TEST(DashOpenSeriesTest, EqualWindowsKeepTheSamePresentationObject) {
+  const auto parsed = ParseDashMpd(ReadFixture("livesim2-testpic-2s.mpd"));
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto first = ExtendDashLiveIndexes(
+      std::make_shared<const Presentation>(*parsed), kLocalNow);
+  ASSERT_TRUE(first.ok()) << first.status();
+  const auto second = ExtendDashLiveIndexes(*first, kLocalNow);
+  ASSERT_TRUE(second.ok()) << second.status();
+  EXPECT_EQ(*second, *first);
+}
+
 }
 }

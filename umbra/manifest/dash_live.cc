@@ -23,6 +23,7 @@
 #include "absl/time/time.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
+#include "penumbra/interface/rational.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/manifest/manifest_error.h"
@@ -505,6 +506,126 @@ penumbra::MediaTime TrackAvailableEdge(const Track& track,
   return low == 0 ? penumbra::MediaTime::Zero() : index.EndOf(low - 1);
 }
 
+struct OpenWindowInput {
+  std::int64_t period_elapsed_micros = 0;
+  std::int64_t availability_offset_micros = 0;
+  std::optional<std::int64_t> time_shift_micros;
+};
+
+absl::StatusOr<std::shared_ptr<const Track>> ExtendOpenTrack(
+    const std::shared_ptr<const Track>& track, const OpenWindowInput& input) {
+  if (track == nullptr || !track->segments.is_resolved()) {
+    return track;
+  }
+  const auto* index =
+      dynamic_cast<const TemplateSegmentIndex*>(track->segments.Index());
+  if (index == nullptr || !index->OpenSeries().has_value()) {
+    return track;
+  }
+  const OpenTemplateSeries& series = *index->OpenSeries();
+  const penumbra::Rational& time_base = index->TimeBase();
+  std::int64_t available_micros = 0;
+  if (__builtin_add_overflow(input.period_elapsed_micros,
+                             input.availability_offset_micros,
+                             &available_micros)) {
+    available_micros = std::numeric_limits<std::int64_t>::max();
+  }
+  std::int64_t end = 0;
+  if (available_micros > 0) {
+    const std::optional<std::int64_t> ticks =
+        penumbra::Rescale(available_micros, penumbra::kMicrosecondTimeBase,
+                          time_base, penumbra::Rounding::kDown);
+    if (!ticks.has_value()) {
+      return InvalidManifest("DASH live availability overflows");
+    }
+    end = *ticks / series.duration_ticks;
+    while (end > 0) {
+      const std::optional<std::int64_t> end_micros = penumbra::Rescale(
+          end * series.duration_ticks, time_base,
+          penumbra::kMicrosecondTimeBase, penumbra::Rounding::kDown);
+      if (end_micros.has_value() && *end_micros <= available_micros) {
+        break;
+      }
+      --end;
+    }
+  }
+  if (series.max_count.has_value()) {
+    end = std::min(end, *series.max_count);
+  }
+  end = std::max(end, index->FirstSequenceNumber() +
+                          static_cast<std::int64_t>(index->size()) -
+                          series.first_sequence_number);
+  std::int64_t first = 0;
+  if (input.time_shift_micros.has_value()) {
+    const std::optional<std::int64_t> depth_ticks = penumbra::Rescale(
+        *input.time_shift_micros, penumbra::kMicrosecondTimeBase, time_base,
+        penumbra::Rounding::kDown);
+    if (!depth_ticks.has_value()) {
+      return InvalidManifest("DASH time shift depth overflows");
+    }
+    const std::int64_t window_start =
+        std::max<std::int64_t>(0, (end * series.duration_ticks) - *depth_ticks);
+    first = window_start / series.duration_ticks;
+  }
+  first = std::max(first, end - kMaxSegmentsPerIndex);
+  auto extended = index->WithOpenWindow(first, end);
+  if (!extended.ok()) {
+    return extended.status();
+  }
+  if ((*extended)->Equals(*index)) {
+    return track;
+  }
+  Track candidate = *track;
+  candidate.segments = track->segments.WithIndex(*std::move(extended));
+  return Freeze(std::move(candidate));
+}
+
+absl::StatusOr<std::shared_ptr<const Period>> ExtendOpenPeriod(
+    const std::shared_ptr<const Period>& period, absl::Duration elapsed,
+    std::optional<std::int64_t> time_shift_micros) {
+  if (period == nullptr) {
+    return period;
+  }
+  Period candidate = *period;
+  bool changed = false;
+  OpenWindowInput input;
+  input.period_elapsed_micros =
+      absl::ToInt64Microseconds(elapsed) - period->start.InMicroseconds();
+  input.time_shift_micros = time_shift_micros;
+  for (std::shared_ptr<const SwitchingSet>& set : candidate.switching_sets) {
+    if (set == nullptr) {
+      continue;
+    }
+    SwitchingSet updated_set = *set;
+    bool set_changed = false;
+    for (std::shared_ptr<const Track>& track : updated_set.tracks) {
+      const auto* extension =
+          track == nullptr ? nullptr
+                           : std::get_if<DashTrackExtension>(&track->extension);
+      input.availability_offset_micros =
+          extension != nullptr &&
+                  extension->availability_time_offset.has_value()
+              ? extension->availability_time_offset->InMicroseconds()
+              : 0;
+      auto extended = ExtendOpenTrack(track, input);
+      if (!extended.ok()) {
+        return extended.status();
+      }
+      if (*extended != track) {
+        track = *std::move(extended);
+        set_changed = true;
+      }
+    }
+    if (set_changed) {
+      set = Freeze(std::move(updated_set));
+      changed = true;
+    }
+  }
+  if (!changed) {
+    return period;
+  }
+  return Freeze(std::move(candidate));
+}
 }
 
 absl::Status TimingReceiver::OnResponse(penumbra::HttpResponseHead head) {
@@ -585,6 +706,41 @@ absl::StatusOr<DashAvailabilityWindow> DashAvailableWindow(
     const Presentation& presentation, absl::Time utc_now,
     absl::Duration utc_offset) {
   return ComputeWindow(presentation, utc_now, utc_offset);
+}
+
+absl::StatusOr<std::shared_ptr<const Presentation>> ExtendDashLiveIndexes(
+    std::shared_ptr<const Presentation> presentation, absl::Time utc_now,
+    absl::Duration utc_offset) {
+  if (presentation == nullptr || presentation->protocol != Protocol::kDash ||
+      presentation->type != PresentationType::kDynamic ||
+      !presentation->live.has_value() ||
+      !presentation->live->availability_start_time.has_value()) {
+    return presentation;
+  }
+  const LiveInfo& live = *presentation->live;
+  const absl::Duration elapsed =
+      utc_now + utc_offset - *live.availability_start_time;
+  std::optional<std::int64_t> time_shift_micros;
+  if (live.time_shift_depth.has_value() && live.time_shift_depth->is_finite()) {
+    time_shift_micros = live.time_shift_depth->InMicroseconds();
+  }
+  std::vector<std::shared_ptr<const Period>> periods;
+  periods.reserve(presentation->periods.size());
+  bool changed = false;
+  for (const std::shared_ptr<const Period>& period : presentation->periods) {
+    auto extended = ExtendOpenPeriod(period, elapsed, time_shift_micros);
+    if (!extended.ok()) {
+      return extended.status();
+    }
+    changed = changed || *extended != period;
+    periods.push_back(*std::move(extended));
+  }
+  if (!changed) {
+    return presentation;
+  }
+  auto result = std::make_shared<Presentation>(*presentation);
+  result->periods = std::move(periods);
+  return std::shared_ptr<const Presentation>(std::move(result));
 }
 
 absl::StatusOr<penumbra::MediaTime> DashLiveStartPosition(
