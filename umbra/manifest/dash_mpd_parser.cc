@@ -1618,6 +1618,14 @@ absl::StatusOr<SegmentIndexProvider> ParseTemplateIndex(
       !status.ok()) {
     return status;
   }
+  if (is_dynamic && !model_period.duration.is_finite() &&
+      Child(*segment_template, "SegmentTimeline") == nullptr &&
+      (availability_offset == nullptr || *availability_offset != "INF")) {
+    parameters.open_series = OpenTemplateSeries{
+        .duration_ticks = Integer(*segment_template, "duration").value_or(1),
+        .first_sequence_number = sequence,
+        .max_count = *segment_limit};
+  }
   const auto media_origin = penumbra::ToMediaTime(
       penumbra::Timestamp{.value = offset, .time_base = *time_base},
       penumbra::Rounding::kDown);
