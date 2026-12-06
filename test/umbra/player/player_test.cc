@@ -122,6 +122,31 @@ TEST_F(PlayerTest, DecoderBlocklistOverridesApplyOnNextLoad) {
   EXPECT_TRUE(Fake()->GetDecoderSettings().blocklist_ignored_entries.empty());
 }
 
+TEST_F(PlayerTest, SyncSettingsApplyOnNextLoad) {
+  Create();
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetSyncSettings().frame_drop_lateness_percent, 100);
+  EXPECT_EQ(Fake()->GetSyncSettings().audio_offset_ms, 0);
+
+  Do([&] {
+    ASSERT_FALSE(
+        player_->settings()
+            .Set("playback.sync.frame_drop_lateness_percent", std::int64_t{250})
+            .has_value());
+    ASSERT_FALSE(player_->settings()
+                     .Set("playback.sync.audio_offset_ms", std::int64_t{-80})
+                     .has_value());
+  });
+  EXPECT_EQ(Fake()->GetSyncSettings().audio_offset_ms, 0);
+  SetSrc("https://example.test/b.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetSyncSettings().frame_drop_lateness_percent, 250);
+  EXPECT_EQ(Fake()->GetSyncSettings().audio_offset_ms, -80);
+}
+
 TEST_F(PlayerTest, StatisticsAreIndependentAcrossPlayerInstances) {
   Create();
   settings::Store preview_settings(settings::GetRegistry(),

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -46,6 +47,8 @@ namespace {
 
 constexpr int64_t kAudioClockSlewMicros = 300'000;
 constexpr int64_t kLatencyChangeThresholdMicros = 1'000;
+constexpr int32_t kMaxLatenessPercent = 1000;
+constexpr int32_t kMaxAudioOffsetMs = 10'000;
 constexpr int64_t kPollIntervalMilliseconds = 10;
 constexpr int kStalledConsumerPolls = 50;
 constexpr int64_t kRingSeconds = 6;
@@ -72,7 +75,10 @@ class FrameQueue final : public VideoFrameSource {
  public:
   static constexpr size_t kCapacity = 16;
 
-  FrameQueue() : slots_(kCapacity), selection_frames_(kCapacity) {}
+  explicit FrameQueue(int32_t lateness_percent)
+      : slots_(kCapacity),
+        selection_frames_(kCapacity),
+        selector_(lateness_percent) {}
 
   void Push(DecodedVideoFrame frame) {
     const size_t head = head_.load(std::memory_order_relaxed);
@@ -495,15 +501,17 @@ void PlayerCore::FeedAudioClock(const Track& master,
   if (audio_engaged_ && latency.is_finite() && audio_latency_.is_finite() &&
       std::abs((latency - audio_latency_).InMicroseconds()) >
           kLatencyChangeThresholdMicros) {
-    clock_.SlewAudioLatency(latency, TimeDelta::Zero(), now_us,
-                            TimeDelta::FromMicroseconds(kAudioClockSlewMicros));
+    clock_.SlewAudioLatency(
+        latency, TimeDelta::FromMilliseconds(config_.sync.audio_offset_ms),
+        now_us, TimeDelta::FromMicroseconds(kAudioClockSlewMicros));
   }
   if (latency.is_finite()) {
     audio_latency_ = latency;
   }
   clock_.UpdateAudio({.media_time = record.media_time,
                       .output_latency = latency,
-                      .audio_offset = TimeDelta::Zero(),
+                      .audio_offset = TimeDelta::FromMilliseconds(
+                          config_.sync.audio_offset_ms),
                       .observed_at_us = record.observed_at_us},
                      now_us);
   audio_engaged_ = true;
@@ -624,7 +632,8 @@ absl::Status PlayerCore::InitialiseTrack(StreamConfig& stream) {
   Track track;
   track.stream = stream;
   if (stream.info.type() == StreamType::kVideo) {
-    track.frames = std::make_shared<FrameQueue>();
+    track.frames =
+        std::make_shared<FrameQueue>(config_.sync.frame_drop_lateness_percent);
     auto sink = port_.CreateVideoSink(stream.output_mode);
     if (!sink.ok()) {
       return sink.status();
@@ -1093,6 +1102,11 @@ absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
   if (config.api_version != kApiVersion || config.initial_ticket == 0 ||
       config.streams.empty() || callbacks == nullptr || control == nullptr) {
     return absl::InvalidArgumentError("invalid player configuration");
+  }
+  if (config.sync.frame_drop_lateness_percent < 0 ||
+      config.sync.frame_drop_lateness_percent > kMaxLatenessPercent ||
+      std::abs(config.sync.audio_offset_ms) > kMaxAudioOffsetMs) {
+    return absl::InvalidArgumentError("invalid synchronisation settings");
   }
   for (size_t i = 0; i < config.streams.size(); ++i) {
     if (std::ranges::any_of(

@@ -9,6 +9,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -684,6 +685,7 @@ class ReferenceAudioPlayerTest : public testing::Test {
  protected:
   static constexpr SeekTicket kTicket = 1;
   static constexpr uint32_t kAudioTrack = 8;
+  static constexpr uint32_t kVideoTrack = 7;
 
   ReferenceAudioPlayerTest()
       : control_(std::make_shared<conformance::ControlRunnerAdapter>(
@@ -699,7 +701,8 @@ class ReferenceAudioPlayerTest : public testing::Test {
 
   void Create(double rate = 1.0) {
     PlayerConfig config;
-    config.streams = {AudioConfig()};
+    config.streams = streams_;
+    config.sync = sync_;
     config.allow_preroll = allow_preroll_;
     Run([&] {
       auto result = CreateReferencePlayer(config, events_, port_, control_,
@@ -709,7 +712,46 @@ class ReferenceAudioPlayerTest : public testing::Test {
       ASSERT_TRUE(player_->SetPlaybackRate(rate).ok());
     });
     ASSERT_NE(player_, nullptr);
-    ASSERT_NE(port_.audio, nullptr);
+  }
+
+  void WriteVideo(int64_t first_frame, int count, SeekTicket ticket = kTicket) {
+    std::vector<EncodedSample> samples(static_cast<size_t>(count));
+    const std::array<uint8_t, 5> bytes{0, 0, 1, 0x65, 0x80};
+    for (int index = 0; index < count; ++index) {
+      auto& sample = samples[static_cast<size_t>(index)];
+      sample.track_id = kVideoTrack;
+      sample.data = SharedBytes::Copy(bytes);
+      sample.pts = {.value = (first_frame + index) * 3000,
+                    .time_base = Rational::Of(1, 90000)};
+      sample.key_frame = true;
+    }
+    Run([&] {
+      EXPECT_TRUE(player_->WriteSamples(ticket, kVideoTrack, samples).ok());
+    });
+  }
+
+  [[nodiscard]] bool TryWriteAudio(int64_t first_ms) {
+    EncodedSample sample;
+    const std::array<uint8_t, 3> bytes{1, 2, 3};
+    sample.track_id = kAudioTrack;
+    sample.data = SharedBytes::Copy(bytes);
+    sample.pts = {.value = first_ms * 48, .time_base = Rational::Of(1, 48000)};
+    sample.key_frame = true;
+    bool written = false;
+    Run([&] {
+      written = player_->WriteSamples(kTicket, kAudioTrack, {&sample, 1}).ok();
+    });
+    return written;
+  }
+
+  uint64_t DroppedFrames() {
+    uint64_t result = 0;
+    Run([&] {
+      auto snapshot = player_->GetSnapshot();
+      ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+      result = snapshot->frames.dropped;
+    });
+    return result;
   }
 
   void WriteAudio(int64_t first_ms, int count, SeekTicket ticket = kTicket) {
@@ -736,6 +778,7 @@ class ReferenceAudioPlayerTest : public testing::Test {
   }
 
   [[nodiscard]] size_t ReadFrames(size_t frames) const {
+    EXPECT_NE(port_.audio, nullptr);
     std::vector<uint8_t> bytes(frames * 2 * sizeof(float));
     return port_.audio->Read(bytes) / (2 * sizeof(float));
   }
@@ -778,6 +821,8 @@ class ReferenceAudioPlayerTest : public testing::Test {
   std::unique_ptr<Player> player_;
   int64_t now_us_ = 0;
   bool allow_preroll_ = false;
+  std::vector<StreamConfig> streams_ = {AudioConfig()};
+  SyncSettings sync_;
 };
 
 TEST_F(ReferenceAudioPlayerTest, MediaTimeFollowsTheAudioActuallyConsumed) {
@@ -966,5 +1011,194 @@ TEST_F(ReferenceAudioPlayerTest, SeekDiscardsBufferedAudio) {
   EXPECT_LT(time, MediaTime::FromMilliseconds(30100));
   Stop();
 }
+
+TEST_F(ReferenceAudioPlayerTest, DelaysTheClockByAPositiveAudioOffset) {
+  sync_.audio_offset_ms = 100;
+  Create();
+  WriteAudioSeconds(0, 10);
+  Advance(100);
+  for (int step = 0; step < 60; ++step) {
+    ASSERT_EQ(ReadFrames(480), 480U);
+    static_cast<void>(MediaTimeNow());
+    Advance(10);
+  }
+  const int64_t audio_ms = (now_us_ / 1000) - 100 - 10;
+  EXPECT_NEAR(static_cast<double>(MediaTimeNow().InMicroseconds()) / 1000.0,
+              static_cast<double>(audio_ms - 25 - 100), 10.0);
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, AdvancesTheClockByANegativeAudioOffset) {
+  sync_.audio_offset_ms = -40;
+  Create();
+  WriteAudioSeconds(0, 10);
+  Advance(100);
+  for (int step = 0; step < 60; ++step) {
+    ASSERT_EQ(ReadFrames(480), 480U);
+    static_cast<void>(MediaTimeNow());
+    Advance(10);
+  }
+  const int64_t audio_ms = (now_us_ / 1000) - 100 - 10;
+  EXPECT_NEAR(static_cast<double>(MediaTimeNow().InMicroseconds()) / 1000.0,
+              static_cast<double>(audio_ms - 25 + 40), 10.0);
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, RejectsOutOfRangeSyncSettings) {
+  for (const SyncSettings& sync :
+       {SyncSettings{.frame_drop_lateness_percent = -1, .audio_offset_ms = 0},
+        SyncSettings{.frame_drop_lateness_percent = 1001, .audio_offset_ms = 0},
+        SyncSettings{.frame_drop_lateness_percent = 100,
+                     .audio_offset_ms = 10001},
+        SyncSettings{.frame_drop_lateness_percent = 100,
+                     .audio_offset_ms = -10001}}) {
+    PlayerConfig config;
+    config.streams = {AudioConfig()};
+    config.sync = sync;
+    Run([&] {
+      auto result = CreateReferencePlayer(config, events_, port_, control_,
+                                          [this] { return now_us_; });
+      EXPECT_EQ(result.status().code(), absl::StatusCode::kInvalidArgument);
+    });
+  }
+}
+
+TEST_F(ReferenceAudioPlayerTest, VideoOnlyPlaybackFollowsTheSystemClock) {
+  streams_ = {VideoConfig()};
+  Create();
+  ASSERT_NE(port_.frames, nullptr);
+  Advance(1);
+  WriteVideo(0, 2);
+  MediaTime previous = MediaTime::Zero();
+  for (int64_t frame = 0; frame < 90; ++frame) {
+    if (frame + 2 < 90) {
+      WriteVideo(frame + 2, 1);
+    }
+    const MediaTime time = MediaTimeNow();
+    EXPECT_EQ(time, MediaTime::FromMicroseconds(now_us_));
+    EXPECT_GE(time, previous);
+    previous = time;
+    const auto presented = port_.frames->TakeDueFrame(time);
+    ASSERT_TRUE(presented.has_value()) << frame;
+    EXPECT_EQ(presented->presentation_time,
+              MediaTime::FromMicroseconds((frame * 100'000 + 1) / 3));
+    now_us_ += 33'333;
+  }
+  EXPECT_EQ(DroppedFrames(), 0U);
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, ASlowVideoDecoderDropsFramesButNotAudio) {
+  streams_ = {AudioConfig(), VideoConfig()};
+  Create();
+  ASSERT_NE(port_.frames, nullptr);
+  ASSERT_NE(port_.audio, nullptr);
+  int64_t next_audio_ms = 0;
+  for (int index = 0; index < 8; ++index) {
+    ASSERT_TRUE(TryWriteAudio(next_audio_ms));
+    next_audio_ms += 100;
+  }
+  Advance(100);
+  int64_t next_frame = 0;
+  int64_t last_presented_us = -1;
+  uint64_t presented_frames = 0;
+  MediaTime previous = MediaTime::Zero();
+  for (int step = 0; step < 150; ++step) {
+    ASSERT_EQ(ReadFrames(480), 480U) << step;
+    if (step % 15 == 0) {
+      WriteVideo(next_frame, 2);
+      next_frame += 2;
+    }
+    const MediaTime time = MediaTimeNow();
+    EXPECT_GE(time, previous);
+    previous = time;
+    const auto frame = port_.frames->TakeDueFrame(time);
+    if (frame.has_value()) {
+      EXPECT_GT(frame->presentation_time.InMicroseconds(), last_presented_us);
+      last_presented_us = frame->presentation_time.InMicroseconds();
+      ++presented_frames;
+    }
+    Advance(10);
+    if (step % 10 == 9) {
+      ASSERT_TRUE(TryWriteAudio(next_audio_ms)) << step;
+      next_audio_ms += 100;
+    }
+  }
+  EXPECT_GT(DroppedFrames(), 0U);
+  EXPECT_GT(presented_frames, 0U);
+  EXPECT_EQ(DroppedFrames() + presented_frames,
+            static_cast<uint64_t>(next_frame));
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, ALargerLatenessThresholdPresentsLateFrames) {
+  streams_ = {VideoConfig()};
+  sync_.frame_drop_lateness_percent = 1000;
+  Create();
+  ASSERT_NE(port_.frames, nullptr);
+  WriteVideo(0, 2);
+  Advance(250);
+  const auto frame = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_EQ(frame->presentation_time, MediaTime::FromMicroseconds(33'333));
+  EXPECT_EQ(DroppedFrames(), 0U);
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest,
+       ATightLatenessThresholdDropsSlightlyLateFrames) {
+  streams_ = {VideoConfig()};
+  sync_.frame_drop_lateness_percent = 0;
+  Create();
+  ASSERT_NE(port_.frames, nullptr);
+  WriteVideo(0, 2);
+  Advance(40);
+  EXPECT_FALSE(port_.frames->TakeDueFrame(MediaTimeNow()).has_value());
+  EXPECT_EQ(DroppedFrames(), 2U);
+  Stop();
+}
+
+class MonotonicCurrentTimeTest : public ReferenceAudioPlayerTest,
+                                 public testing::WithParamInterface<uint32_t> {
+};
+
+TEST_P(MonotonicCurrentTimeTest, NeverDecreasesDuringPlayback) {
+  std::mt19937 random(GetParam());
+  Create();
+  int64_t next_audio_ms = 0;
+  for (int index = 0; index < 8; ++index) {
+    ASSERT_TRUE(TryWriteAudio(next_audio_ms));
+    next_audio_ms += 100;
+  }
+  Advance(20);
+  MediaTime previous = MediaTimeNow();
+  bool playing = true;
+  for (int step = 0; step < 400; ++step) {
+    const uint32_t action = random() % 20;
+    if (action == 0) {
+      port_.latency =
+          TimeDelta::FromMilliseconds(static_cast<int64_t>(random() % 300));
+    } else if (action == 1) {
+      playing = !playing;
+      Run([&] {
+        ASSERT_TRUE(player_->SetPlaybackRate(playing ? 1.0 : 0.0).ok());
+      });
+    }
+    if (playing && action % 4 != 2) {
+      static_cast<void>(ReadFrames((random() % 1200) + 1));
+    }
+    if (random() % 3 == 0 && TryWriteAudio(next_audio_ms)) {
+      next_audio_ms += 100;
+    }
+    Advance(static_cast<int64_t>(random() % 40) + 1);
+    const MediaTime time = MediaTimeNow();
+    ASSERT_GE(time, previous) << "step " << step;
+    previous = time;
+  }
+  Stop();
+}
+
+INSTANTIATE_TEST_SUITE_P(Seeds, MonotonicCurrentTimeTest,
+                         testing::Range<uint32_t>(1, 33));
 
 }
