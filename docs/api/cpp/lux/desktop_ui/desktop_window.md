@@ -24,7 +24,12 @@ Owns the desktop window, platform event loop and UI wiring for one player. SDL a
 
 \fn static std::unique_ptr<DesktopWindow> lux::desktop_ui::DesktopWindow::Create(umbra::player::Player& player, const DesktopWindowOptions& options)
 Creates a desktop host and attaches its owned window to the player's desktop port. Returns null when the window,
-port attachment or UI renderer cannot be created.
+or port attachment cannot be created, including when a window is already attached. UI renderer creation occurs
+when a video sink is created.
+
+Create, use and destroy the window on the player's control sequence, which must also be the SDL main thread.
+The player must remain alive while the window is used. Either may be destroyed first; destroying the window
+detaches it, and an existing video sink retains its underlying SDL window until its GPU resources are released.
 
 \fn bool lux::desktop_ui::DesktopWindow::PumpEvents()
 Pumps platform events and returns false when the host should stop running.

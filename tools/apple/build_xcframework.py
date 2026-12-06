@@ -4,6 +4,8 @@ import pathlib
 import shutil
 import subprocess
 
+from icon_bundle import build_icon_bundle
+
 
 SLICES = {
     "ios-arm64": ("apple-ios-arm64", "iphoneos", "ios", "arm64"),
@@ -50,10 +52,11 @@ def create_framework(source, build_root, slice_name, preset, sdk, platform, arch
     (framework / "Modules").mkdir()
     library = framework / "Lux"
     run(["xcrun", "libtool", "-static", "-o", str(library), *map(str, archives)], source)
-    shutil.copy2(
-        source / "umbra/c_api/include/umbra/c_api/c_api.h",
-        framework / "Headers" / "c_api.h",
-    )
+    for header in ("abi.h", "c_api.h", "error_codes.h"):
+        shutil.copy2(
+            source / "umbra/c_api/include/umbra/c_api" / header,
+            framework / "Headers" / header,
+        )
     shutil.copy2(source / "tools/apple/Lux.h", framework / "Headers" / "Lux.h")
     shutil.copy2(source / "tools/apple/module.modulemap", framework / "Modules/module.modulemap")
     shutil.copy2(source / "tools/apple/PrivacyInfo.xcprivacy", framework / "PrivacyInfo.xcprivacy")
@@ -100,6 +103,7 @@ def main():
             args.source, args.build_root, slice_name, preset, sdk, platform, arch
         )
         frameworks.extend(["-framework", str(framework)])
+        build_icon_bundle(args.source, args.build_root / "ui" / slice_name / "LuxIcons.bundle", sdk)
 
     xcframework = args.build_root / "Lux.xcframework"
     if xcframework.exists():

@@ -22,6 +22,8 @@ CONTAINERS = {
 def command(args):
     rate, event_frames = RATES[args.fps]
     video_codec, audio_codec, muxer = CONTAINERS[args.container]
+    if args.vorbis_encoder is not None:
+        audio_codec = args.vorbis_encoder
     video_options = (
         ["-preset", "ultrafast"] if video_codec == "libx264"
         else ["-deadline", "realtime", "-cpu-used", "8"]
@@ -47,6 +49,8 @@ def command(args):
         "-c:a", audio_codec, "-ar", str(args.sample_rate), "-b:a", "128k",
         "-map_metadata", "-1", "-f", muxer, str(args.output),
     ]
+    if audio_codec == "vorbis":
+        result[-1:-1] = ["-strict", "experimental"]
     if args.container == "mp4":
         result[-1:-1] = ["-movflags", "+faststart"]
     return result
@@ -60,9 +64,12 @@ def main(argv=None):
     parser.add_argument("--sample-rate", choices=(44100, 48000), type=int, required=True)
     parser.add_argument("--duration", type=int, default=600)
     parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--vorbis-encoder", choices=("libvorbis", "vorbis"))
     args = parser.parse_args(argv)
     if args.duration < 1:
         parser.error("duration must be positive")
+    if args.vorbis_encoder is not None and args.container != "webm":
+        parser.error("--vorbis-encoder requires --container webm")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     invocation = command(args)
     try:

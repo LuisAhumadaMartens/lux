@@ -12,6 +12,7 @@ public enum ErrorCode: Int {
   case networkTlsFailed = 1011
   case networkRedirectRefused = 1012
   case networkRangeUnsatisfiable = 1013
+  case networkTlsPostQuantumRequired = 1014
   case manifestInvalid = 2001
   case mediaCorrupt = 3001
   case sourceTypeUnsupported = 3002
@@ -20,6 +21,10 @@ public enum ErrorCode: Int {
   case decoderInitializationFailed = 4003
   case capabilityChanged = 4004
   case drmLicenseDenied = 5001
+  case drmConfigurationUnsupported = 5002
+  case drmSessionInvalidState = 5003
+  case drmBackendFailure = 5004
+  case drmBackendOperationFailed = 5005
   case textInvalid = 6001
   case adsUnavailable = 7001
   case settingsInvalid = 8001

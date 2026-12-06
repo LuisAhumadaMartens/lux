@@ -282,6 +282,26 @@ bool LoadTextTrackPayload(TextTrack& track, std::string_view bytes,
   return true;
 }
 
+namespace {
+
+bool LoadStppSample(TextTrack& track, std::string_view bytes,
+                    double segment_start_seconds) {
+  text::TtmlParserOptions options;
+  options.sample_time_offset = segment_start_seconds;
+  auto parsed = text::ParseTtml(bytes, options);
+  if (!parsed.ok()) {
+    return false;
+  }
+  for (TextCue& cue : parsed->text_cues) {
+    if (!TextTrackCueIdAllocator::Add(track, std::move(cue))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}
+
 bool LoadTextTrackSample(TextTrack& track, const penumbra::StreamInfo& stream,
                          const penumbra::EncodedSample& sample,
                          double segment_start_seconds) {
@@ -338,7 +358,7 @@ bool LoadTextTrackSample(TextTrack& track, const penumbra::StreamInfo& stream,
     return track.AddCue(std::move(cue));
   }
   if (stream.codec_string == "stpp") {
-    return LoadTextTrackPayload(track, bytes, "", true, segment_start_seconds);
+    return LoadStppSample(track, bytes, segment_start_seconds);
   }
   if (stream.codec_string == "ass" || stream.codec_string == "ssa") {
     const std::string_view codec_private(

@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -53,6 +54,7 @@ ProviderResult BuiltInAdProvider::StartAd(const Ad& ad) {
             .message = "provider has been destroyed"};
   }
   active_ad_ = ad;
+  ++ad_generation_;
   active_break_ = true;
   active_break_id_ = breaks_.empty() ? std::string() : breaks_.front().id;
   active_pod_position_ = 0;
@@ -135,7 +137,9 @@ void BuiltInAdProvider::ContentComplete() {
 }
 
 void BuiltInAdProvider::SetEventCallback(AdProviderEventCallback callback) {
-  event_callback_ = std::move(callback);
+  event_callback_ =
+      callback ? std::make_shared<AdProviderEventCallback>(std::move(callback))
+               : nullptr;
 }
 
 void BuiltInAdProvider::Destroy() {
@@ -151,9 +155,13 @@ void BuiltInAdProvider::ReportProgress(penumbra::TimeDelta elapsed) {
       elapsed < penumbra::TimeDelta::Zero()) {
     return;
   }
+  const std::uint64_t generation = ad_generation_;
   AdProviderEvent progress = Event(AdProviderEvent::Type::kAdProgress);
   progress.current_time = elapsed;
   Emit(progress);
+  if (destroyed_ || !active_ad_ || ad_generation_ != generation) {
+    return;
+  }
   if (!active_ad_->duration.is_finite() ||
       active_ad_->duration <= penumbra::TimeDelta::Zero()) {
     return;
@@ -168,8 +176,11 @@ void BuiltInAdProvider::ReportProgress(penumbra::TimeDelta elapsed) {
     AdProviderEvent event = Event(AdProviderEvent::Type::kAdQuartile);
     event.current_time = elapsed;
     event.quartile = quartile;
-    Emit(event);
     last_quartile_ = quartile;
+    Emit(event);
+    if (destroyed_ || !active_ad_ || ad_generation_ != generation) {
+      return;
+    }
   }
 }
 
@@ -230,8 +241,9 @@ const std::vector<AdBreak>& BuiltInAdProvider::Breaks() const {
 }
 
 void BuiltInAdProvider::Emit(const AdProviderEvent& event) const {
-  if (event_callback_) {
-    event_callback_(event);
+  const std::shared_ptr<AdProviderEventCallback> callback = event_callback_;
+  if (callback) {
+    (*callback)(event);
   }
 }
 

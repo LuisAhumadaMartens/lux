@@ -31,6 +31,15 @@ decoder = "other.decoder"
 reason = "Hangs on start"
 evidence = "https://example.org/report"
 since = "0.2"
+
+[[entry]]
+id = "bad-refresh-driver"
+feature = "display_refresh_rate_matching"
+gpu_vendor = "acme"
+driver_max = "2.0"
+reason = "Broken refresh switching"
+evidence = "https://example.org/refresh"
+since = "0.2"
 """
 
 
@@ -48,23 +57,37 @@ class GeneratorTest(unittest.TestCase):
     def test_entries_are_sorted_and_rendered(self):
         records = parse(ENTRY)
         self.assertEqual([r["id"] for r in records],
-                         ["another-entry", "vendor-h264-crash"])
+                         ["another-entry", "bad-refresh-driver",
+                          "vendor-h264-crash"])
         outputs = generate.render(records)
         table = outputs[generate.TABLE]
         self.assertIn("std::array<BlocklistEntry, 2> kDecoderBlocklist{{",
                       table)
         self.assertIn('.id = "vendor-h264-crash",', table)
         self.assertIn('.driver_max = "1.4.9",', table)
+        self.assertIn('.gpu_device = "",', table)
+        self.assertNotIn("bad-refresh-driver", table)
+        feature_table = outputs[generate.FEATURE_TABLE]
+        self.assertIn("std::array<FeatureBlocklistEntry, 1>", feature_table)
+        self.assertIn("BlocklistedFeature::kDisplayRefreshRateMatching",
+                      feature_table)
+        self.assertIn('.id = "bad-refresh-driver",', feature_table)
+        self.assertIn('.decoder = "",', feature_table)
+        self.assertIn('.codec = "",', feature_table)
+        self.assertNotIn("vendor-h264-crash", feature_table)
         page = outputs[generate.PAGE]
         self.assertIn("`vendor-h264-crash`", page)
         self.assertIn("Green frames after a seek", page)
+        self.assertIn("display_refresh_rate_matching", page)
         self.assertEqual(outputs, generate.render(list(records)))
 
     def test_empty_blocklist_renders_an_empty_table(self):
         outputs = generate.render(parse("version = 1\n"))
         self.assertIn("std::array<BlocklistEntry, 0> kDecoderBlocklist{};",
                       outputs[generate.TABLE])
-        self.assertIn("No decoder is blocklisted yet.",
+        self.assertIn("std::array<FeatureBlocklistEntry, 0> kFeatureBlocklist{};",
+                      outputs[generate.FEATURE_TABLE])
+        self.assertIn("No decoder or feature is blocklisted yet.",
                       outputs[generate.PAGE])
 
     def test_comments_do_not_appear_in_generated_code(self):
@@ -85,6 +108,14 @@ class GeneratorTest(unittest.TestCase):
             ENTRY.replace('reason = "Hangs on start"', 'reason = "a\\"b"'),
             ENTRY + 'unknown = "x"\n',
             ENTRY.replace('since = "0.2"', "since = 2"),
+            ENTRY.replace('decoder = "other.decoder"\n', ""),
+            ENTRY.replace('decoder = "other.decoder"',
+                          'decoder = "other.decoder"\nfeature = "display_refresh_rate_matching"'),
+            ENTRY.replace("display_refresh_rate_matching", "unknown_feature"),
+            ENTRY.replace('feature = "display_refresh_rate_matching"',
+                          'feature = "display_refresh_rate_matching"\ncodec = "h264"'),
+            ENTRY.replace('driver_max = "2.0"',
+                          'driver_max = "18446744073709551616"'),
         ):
             with self.subTest(invalid=invalid[-120:]):
                 with self.assertRaises(ValueError):
@@ -106,6 +137,10 @@ class GeneratorTest(unittest.TestCase):
             self.assertEqual(run("--check"), 1)
             self.assertEqual(run(), 0)
             self.assertEqual(run("--check"), 0)
+            feature_table = root / generate.FEATURE_TABLE
+            feature_table.write_text(feature_table.read_text() + "\n")
+            self.assertEqual(run("--check"), 1)
+            self.assertEqual(run(), 0)
             table = root / generate.TABLE
             table.write_text(table.read_text() + "\n")
             self.assertEqual(run("--check"), 1)
@@ -113,6 +148,9 @@ class GeneratorTest(unittest.TestCase):
             self.assertEqual(run(), 0)
             source.write_text(ENTRY)
             self.assertEqual(run("--check"), 1)
+
+    def test_equal_versions_with_trailing_zeroes_are_valid(self):
+        parse(ENTRY.replace('os_min = "12"', 'os_min = "13.1.0"'))
 
 
 if __name__ == "__main__":

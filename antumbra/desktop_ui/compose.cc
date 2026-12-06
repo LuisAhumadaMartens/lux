@@ -15,12 +15,13 @@
 
 #include "lux/desktop_ui/animation.h"
 #include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/generated/icon_ids.h"
 #include "lux/desktop_ui/geometry.h"
-#include "lux/desktop_ui/icons.h"
 #include "lux/desktop_ui/layout.h"
 #include "lux/desktop_ui/structure.h"
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
+#include "umbra/observability/log.h"
 #include "umbra/player/text_track.h"
 #include "umbra/text/caption_layout.h"
 #include "umbra/ui/state.h"
@@ -100,19 +101,9 @@ Rgba CaptionColor(const umbra::player::StyledTextRun& run, const Style& style) {
 }
 
 void PaintLegacyCaption(DrawList* list, const FrameInput& input,
-                        const Style& style, const umbra::player::TextCue& cue) {
-  const float width =
-      input.viewport.width *
-      static_cast<float>(
-          std::clamp(cue.size * std::centi::num / std::centi::den, 0.0, 1.0));
-  const float height = style.large + style.medium;
-  const Rect box{
-      (input.viewport.width - width) / 2.0F,
-      (input.viewport.height *
-       static_cast<float>(std::clamp(
-           cue.position * std::centi::num / std::centi::den, 0.0, 1.0))) -
-          height,
-      width, height};
+                        const Style& style, const umbra::player::TextCue& cue,
+                        const umbra::text::CaptionRect& rect) {
+  const Rect box{rect.x, rect.y, rect.width, rect.height};
   list->FillRoundedRect(box, style.radius_small, style.scrim);
   float glyph_x = box.x + style.small;
   const float baseline = box.Bottom() - style.small;
@@ -241,39 +232,97 @@ void PaintPositionedCaption(DrawList* list, const FrameInput& input,
   }
 }
 
+umbra::text::CaptionCueLayout CaptionLayoutOf(const umbra::player::TextCue& cue,
+                                              Size viewport, float box_height) {
+  constexpr double kFullPercent = std::centi::den;
+  constexpr double kHalfPercent = kFullPercent / 2;
+  if (!std::isfinite(cue.size) || !std::isfinite(cue.position)) {
+    LUX_LOG(kText, kWarning) << "Non-finite caption coordinates";
+  }
+  const double size = std::isfinite(cue.size) ? cue.size : kFullPercent;
+  const double position =
+      std::isfinite(cue.position) ? cue.position : kHalfPercent;
+  umbra::text::CaptionCueLayout layout;
+  layout.width =
+      viewport.width * static_cast<float>(std::clamp(
+                           size * std::centi::num / std::centi::den, 0.0, 1.0));
+  layout.height = box_height;
+  layout.line_height = box_height;
+  layout.position_percent = static_cast<float>(kHalfPercent);
+  layout.size_percent = static_cast<float>(kFullPercent);
+  layout.line_percent =
+      static_cast<float>(std::clamp(position, 0.0, kFullPercent));
+  layout.alignment = umbra::text::CaptionAlignment::kCentre;
+  layout.bottom_anchored = true;
+  return layout;
+}
+
+int RegionId(const std::string& name, std::vector<std::string>& regions) {
+  if (name.empty()) {
+    return 0;
+  }
+  auto region = std::ranges::find(regions, name);
+  if (region == regions.end()) {
+    regions.push_back(name);
+    region = std::prev(regions.end());
+  }
+  return static_cast<int>(region - regions.begin()) + 1;
+}
+
 void PaintCaptions(DrawList* list, const FrameInput& input,
                    const Style& style) {
   if (input.captions == nullptr || input.captions->empty()) {
     return;
   }
   const double media_time = static_cast<double>(input.media_time_us) / 1.0e6;
-  std::vector<CaptionPaint> captions;
-  std::vector<umbra::text::CaptionCueLayout> layouts;
-  for (const umbra::player::TextCue& cue : *input.captions) {
-    if (media_time < cue.start_time || media_time >= cue.end_time ||
-        cue.ass_placement == umbra::player::AssCuePlacement::kNotAss) {
-      continue;
-    }
-    captions.push_back(ShapeCaption(cue, input, style, media_time));
-    layouts.push_back(CaptionLayoutOf(captions.back(), style));
-  }
-  umbra::text::CaptionLayoutInput layout_input;
-  layout_input.viewport_width = input.viewport.width;
-  layout_input.viewport_height = input.viewport.height;
-  layout_input.cues = layouts;
-  const auto positioned_captions = umbra::text::LayoutCaptions(layout_input);
-  std::size_t caption_index = 0;
+  struct ActiveCaption {
+    const umbra::player::TextCue* cue;
+    std::optional<CaptionPaint> paint;
+    std::size_t layout_index;
+  };
+  std::vector<ActiveCaption> active_cues;
+  std::vector<umbra::text::CaptionCueLayout> legacy_layouts;
+  std::vector<umbra::text::CaptionCueLayout> ass_layouts;
+  std::vector<std::string> regions;
+  const float box_height = style.large + style.medium;
   for (const umbra::player::TextCue& cue : *input.captions) {
     if (media_time < cue.start_time || media_time >= cue.end_time) {
       continue;
     }
     if (cue.ass_placement == umbra::player::AssCuePlacement::kNotAss) {
-      PaintLegacyCaption(list, input, style, cue);
-      continue;
+      auto layout = CaptionLayoutOf(cue, input.viewport, box_height);
+      layout.region_id = RegionId(cue.region, regions);
+      active_cues.push_back({&cue, std::nullopt, legacy_layouts.size()});
+      legacy_layouts.push_back(layout);
+    } else {
+      CaptionPaint paint = ShapeCaption(cue, input, style, media_time);
+      ass_layouts.push_back(CaptionLayoutOf(paint, style));
+      active_cues.push_back({&cue, std::move(paint), ass_layouts.size() - 1});
     }
-    const auto& positioned = positioned_captions[caption_index++];
-    PaintPositionedCaption(list, input, style, captions[positioned.cue_index],
-                           positioned.rect);
+  }
+  umbra::text::CaptionLayoutInput layout_input;
+  layout_input.viewport_width = input.viewport.width;
+  layout_input.viewport_height = input.viewport.height;
+  auto layout_rects = [&layout_input](
+                          const std::vector<umbra::text::CaptionCueLayout>&
+                              layouts) {
+    layout_input.cues = layouts;
+    std::vector<umbra::text::CaptionRect> rects(layouts.size());
+    for (const auto& positioned : umbra::text::LayoutCaptions(layout_input)) {
+      rects[positioned.cue_index] = positioned.rect;
+    }
+    return rects;
+  };
+  const auto legacy_rects = layout_rects(legacy_layouts);
+  const auto ass_rects = layout_rects(ass_layouts);
+  for (const ActiveCaption& caption : active_cues) {
+    if (caption.paint) {
+      PaintPositionedCaption(list, input, style, *caption.paint,
+                             ass_rects[caption.layout_index]);
+    } else {
+      PaintLegacyCaption(list, input, style, *caption.cue,
+                         legacy_rects[caption.layout_index]);
+    }
   }
 }
 

@@ -19,17 +19,16 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "umbra/c_api/abi.h"
 #include "umbra/c_api/testing.h"
 #include "umbra/player/events.h"
 #include "umbra/player/media_error.h"
 #include "umbra/player/media_state.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
+#include "umbra/player/settings_access.h"
 #include "umbra/player/text_track.h"
-#include "umbra/settings/platform.h"
 #include "umbra/settings/setting_value.h"
-#include "umbra/settings/settings_keys.h"
-#include "umbra/settings/store.h"
 
 namespace {
 
@@ -68,10 +67,6 @@ lux_status ToCStatus(const absl::Status& status) {
   }
 }
 
-umbra::settings::Platform CurrentPlatform() {
-  return static_cast<umbra::settings::Platform>(LUX_SETTINGS_PLATFORM);
-}
-
 struct PlayerContext {
   struct PostedTask {
     std::chrono::steady_clock::time_point due;
@@ -79,8 +74,6 @@ struct PlayerContext {
   };
 
   std::unique_ptr<umbra::player::Player> player;
-  umbra::settings::Store settings{umbra::settings::GetRegistry(),
-                                  CurrentPlatform()};
   std::vector<umbra::player::Subscription> subscriptions;
   std::mutex event_mutex;
   std::deque<lux_event> events;
@@ -1074,13 +1067,11 @@ lux_status lux_settings_get(lux_handle player, const char* key, size_t key_size,
     return status;
   }
   const std::string_view key_view(key, key_size);
-  const auto found =
-      umbra::settings::FindSetting(context->settings.Schema(), key_view);
-  if (!found.has_value()) {
+  const auto setting = context->player->settings().Get(key_view);
+  if (!setting.has_value()) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
-  const std::string text = umbra::settings::FormatValue(
-      context->settings.TakeSnapshot().GetValue(found->index));
+  const std::string text = umbra::settings::FormatValue(*setting);
   const std::size_t capacity = *value_size;
   *value_size = text.size();
   if (value == nullptr || capacity < text.size()) {
@@ -1103,9 +1094,10 @@ lux_status lux_settings_set(lux_handle player, const char* key, size_t key_size,
   if (const lux_status status = CheckOwner(context); status != 0) {
     return status;
   }
-  const lux_status status = ToCStatus(context->settings.SetFromString(
-      umbra::settings::Layer::kUser, std::string_view(key, key_size),
-      std::string_view(value == nullptr ? "" : value, value_size)));
+  const lux_status status =
+      ToCStatus(umbra::player::internal::SettingsAccess::SetUserFromString(
+          context->player->settings(), std::string_view(key, key_size),
+          std::string_view(value == nullptr ? "" : value, value_size)));
   PumpTasks(context);
   return status;
 }

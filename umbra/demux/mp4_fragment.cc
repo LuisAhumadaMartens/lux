@@ -14,6 +14,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "umbra/base/status.h"
+#include "umbra/codec/pssh.h"
 #include "umbra/codec/reader_util.h"
 #include "umbra/demux/mp4_box.h"
 #include "umbra/demux/mp4_types.h"
@@ -252,6 +253,10 @@ class MoofParser {
     for (const ChildBox& child : children) {
       if (child.type == kTraf) {
         LUX_RETURN_IF_ERROR(ParseTraf(child.payload));
+      } else if (child.type == kBoxPssh) {
+        LUX_ASSIGN_OR_RETURN(auto header,
+                             codec::ParseProtectionSystemHeader(child.payload));
+        fragment_.protection_headers.push_back(std::move(header));
       }
     }
     fragment_.moof_offset = moof_offset_;

@@ -12,6 +12,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -38,6 +39,8 @@
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
+#include "umbra/source/cmcd.h"
+#include "umbra/source/credentials.h"
 #include "umbra/source/url.h"
 
 namespace umbra::fetch {
@@ -65,6 +68,19 @@ absl::Status ValidateFetchConfig(const FetchConfig& config) {
   }
   if (config.connect_timeout <= absl::ZeroDuration()) {
     return absl::InvalidArgumentError("connect_timeout must be positive");
+  }
+  if (config.cmcd.has_value()) {
+    if (config.cmcd->session_id.empty() ||
+        (config.cmcd->format != CmcdFormat::kDash &&
+         config.cmcd->format != CmcdFormat::kHls)) {
+      return absl::InvalidArgumentError("invalid CMCD configuration");
+    }
+    source::CmcdData data;
+    data.session_id = config.cmcd->session_id;
+    auto headers = source::SerializeCmcdHeaders(data);
+    if (!headers.ok()) {
+      return headers.status();
+    }
   }
   return absl::OkStatus();
 }
@@ -231,6 +247,88 @@ absl::StatusOr<std::string> ResolveUrl(const std::string& base,
     return resolved.status();
   }
   return resolved->ToString();
+}
+
+absl::Status AddCmcdQuery(std::string& url, const std::string& cmcd) {
+  const size_t fragment = url.find('#');
+  const size_t end = fragment == std::string::npos ? url.size() : fragment;
+  const size_t query = url.find('?');
+  const bool has_query = query != std::string::npos && query < end;
+  if (has_query) {
+    size_t start = query + 1;
+    while (start < end) {
+      const size_t separator = url.find('&', start);
+      const size_t param_end =
+          separator == std::string::npos ? end : std::min(separator, end);
+      const auto parameter =
+          std::string_view(url).substr(start, param_end - start);
+      const size_t equals = parameter.find('=');
+      const auto name = source::PercentDecode(parameter.substr(0, equals));
+      if (name.has_value() && *name == "CMCD") {
+        return absl::InvalidArgumentError("URL already contains CMCD");
+      }
+      start = param_end + 1;
+    }
+  }
+  std::string prefix;
+  if (!has_query) {
+    prefix = "?";
+  } else if (end > query + 1 && url[end - 1] != '&') {
+    prefix = "&";
+  }
+  url.insert(end, prefix + cmcd);
+  return absl::OkStatus();
+}
+
+absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
+                     StreamKind kind, bool initialization,
+                     std::optional<std::int64_t> bandwidth) {
+  source::CmcdData data;
+  data.session_id = config.session_id;
+  data.streaming_format = config.format == CmcdFormat::kDash
+                              ? source::CmcdStreamingFormat::kDash
+                              : source::CmcdStreamingFormat::kHls;
+  if (initialization) {
+    data.object_type = source::CmcdObjectType::kInitialization;
+  } else {
+    if (kind == StreamKind::kAudio) {
+      data.object_type = source::CmcdObjectType::kAudio;
+    } else if (config.format == CmcdFormat::kDash) {
+      data.object_type = source::CmcdObjectType::kVideo;
+    }
+    if (bandwidth.has_value() && *bandwidth >= 0) {
+      data.bitrate_kbps =
+          (*bandwidth / 1000) + (*bandwidth % 1000 >= 500 ? 1 : 0);
+    }
+  }
+  if (config.query) {
+    auto query = source::SerializeCmcdQuery(data);
+    if (!query.ok()) {
+      return query.status();
+    }
+    return AddCmcdQuery(request.url, *query);
+  }
+  auto headers = source::SerializeCmcdHeaders(data);
+  if (!headers.ok()) {
+    return headers.status();
+  }
+  for (auto& [name, value] : *headers) {
+    request.headers.push_back(
+        {.name = std::move(name), .value = std::move(value)});
+  }
+  return absl::OkStatus();
+}
+
+absl::Status MaybeAddCmcd(penumbra::HttpRequest& request,
+                          const std::optional<CmcdConfig>& config,
+                          StreamKind kind, ItemKind item_kind,
+                          std::optional<std::int64_t> bandwidth) {
+  if (!config.has_value() ||
+      (item_kind != ItemKind::kInit && item_kind != ItemKind::kMedia)) {
+    return absl::OkStatus();
+  }
+  return AddCmcd(request, *config, kind, item_kind == ItemKind::kInit,
+                 bandwidth);
 }
 
 absl::Status HttpStatusError(int status) {
@@ -821,12 +919,14 @@ bool SegmentFetcher::Impl::PlanMedia(StreamKind kind, Stream& stream,
     if (segment.End() <= stream.frontier) {
       break;
     }
+    if (segment.start >= window.prefetch_until &&
+        (!segment.gap || stream.selection.dynamic)) {
+      break;
+    }
     if (segment.gap) {
       stream.frontier = segment.End();
+      changed = true;
       continue;
-    }
-    if (segment.start >= window.prefetch_until) {
-      break;
     }
     const uint64_t estimate = EstimateBytes(*stream.selection.track, segment);
     if (totals.bytes > 0 && totals.bytes + estimate > window.byte_budget) {
@@ -1073,6 +1173,12 @@ absl::Status SegmentFetcher::Impl::StartItem(StreamKind kind, Item& item,
   request.priority = PriorityFor(request_class);
   request.include_credentials = config_.include_credentials;
   request.connect_timeout = config_.connect_timeout;
+  absl::Status cmcd_status =
+      MaybeAddCmcd(request, config_.cmcd, kind, item.kind,
+                   StreamOf(kind).selection.track->bandwidth_bps);
+  if (!cmcd_status.ok()) {
+    return cmcd_status;
+  }
   Request tracked;
   tracked.kind = kind;
   tracked.request_class = request_class;

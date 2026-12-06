@@ -45,6 +45,124 @@ TEST(CaptionLayoutTest, MovesOverlappingBottomCuesTowardTheTop) {
   EXPECT_FLOAT_EQ(result[1].rect.y, 312.0F);
 }
 
+TEST(CaptionLayoutTest, MovesDownWhenBottomAnchoredCuesOverlapAtTopEdge) {
+  CaptionCueLayout cue;
+  cue.width = 100;
+  cue.height = 20;
+  cue.line_height = 20;
+  cue.line_percent = 0;
+  cue.bottom_anchored = true;
+  const std::array cues = {cue, cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 100;
+  input.safe_area.top = 10;
+  input.safe_area.bottom = 10;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 10.0F);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 30.0F);
+}
+
+TEST(CaptionLayoutTest, MovesUpWhenTopAnchoredCuesOverlapAtBottomEdge) {
+  CaptionCueLayout cue;
+  cue.width = 100;
+  cue.height = 20;
+  cue.line_height = 20;
+  cue.snap_line = 100;
+  const std::array cues = {cue, cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 100;
+  input.safe_area.top = 10;
+  input.safe_area.bottom = 10;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 70.0F);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 50.0F);
+}
+
+TEST(CaptionLayoutTest, PrefersOriginalDirectionWhenBothHaveRoom) {
+  CaptionCueLayout cue;
+  cue.width = 100;
+  cue.height = 20;
+  cue.line_height = 20;
+  cue.line_percent = 50;
+  cue.bottom_anchored = true;
+  const std::array cues = {cue, cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 100;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 30.0F);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 10.0F);
+}
+
+TEST(CaptionLayoutTest, TriesOtherDirectionWhenSearchHitsStepLimit) {
+  CaptionCueLayout first;
+  first.width = 100;
+  first.height = 200;
+  first.line_height = 1;
+  first.line_percent = 50;
+  first.bottom_anchored = true;
+  CaptionCueLayout second = first;
+  second.line_percent = 65;
+  const std::array cues = {first, second};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 1000;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 300.0F);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 500.0F);
+}
+
+TEST(CaptionLayoutTest, KeepsOriginalPositionWhenNeitherDirectionHasRoom) {
+  CaptionCueLayout cue;
+  cue.width = 100;
+  cue.height = 60;
+  cue.line_height = 10;
+  cue.line_percent = 20;
+  const std::array cues = {cue, cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 100;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 20.0F);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 20.0F);
+}
+
+TEST(CaptionLayoutTest, TriesOtherDirectionForVerticalCuesAtBoundary) {
+  CaptionCueLayout cue;
+  cue.width = 20;
+  cue.height = 50;
+  cue.line_height = 20;
+  cue.line_percent = 0;
+  cue.writing_mode = CaptionWritingMode::kVerticalRl;
+  const std::array cues = {cue, cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 100;
+  input.viewport_height = 100;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.x, 0.0F);
+  EXPECT_FLOAT_EQ(result[1].rect.x, 20.0F);
+}
+
 TEST(CaptionLayoutTest, ScrollsRegionCuesUpAndKeepsSeparateRegionsIndependent) {
   CaptionCueLayout first;
   first.width = 200;

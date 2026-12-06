@@ -91,11 +91,11 @@ class FrameQueue final : public VideoFrameSource {
     const VideoFrameSelection selection =
         selector_.Select({selection_frames_.data(), count}, time);
     if (!selection.frame_index.has_value()) {
-      if (selection.dropped_frames == count) {
+      if (selection.dropped_frames > 0) {
         size_t expected_tail = tail;
         static_cast<void>(tail_.compare_exchange_strong(
-            expected_tail, tail + count, std::memory_order_release,
-            std::memory_order_relaxed));
+            expected_tail, tail + selection.dropped_frames,
+            std::memory_order_release, std::memory_order_relaxed));
       }
       dropped_frames_.store(selector_.DroppedFrames(),
                             std::memory_order_relaxed);

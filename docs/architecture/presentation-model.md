@@ -127,15 +127,26 @@ indexes into the index's `InitSection` and `KeyReference` tables, a discontinuit
 optional program date-time. The sequence number is the identity of the segment: the HLS media sequence number or
 the DASH `$Number$`. Sequence numbers are contiguous within an index.
 
-`SegmentIndex` is immutable and has two implementations. Both return segments by value.
+`SegmentIndex` is immutable and has two implementations. Both return segments by value. Its `KeyReference` table
+retains HLS `METHOD`, the resolved key URI, IV, `KEYFORMAT`, and `KEYFORMATVERSIONS`. The key format is also mapped to
+identity, Widevine, FairPlay, PlayReady, or unknown. An absent `KEYFORMATVERSIONS` defaults to `1`, while an
+explicitly empty value is rejected. `SAMPLE-AES` and `SAMPLE-AES-CTR` remain distinct methods;
+container-specific scheme selection is left to the demuxing/protection layer. An unrecognised key format is retained
+as unknown and reported through the manifest warning log and any configured HLS parser warning sink rather than
+making the playlist invalid. Segment metadata currently has one `key_index`, so simultaneous `EXT-X-KEY` tags with
+different `KEYFORMAT` values cannot all be represented for one segment; the parser retains each key record but uses
+the latest tag as the segment's active key. Unsupported formats fail closed in the current fetch path. HLS
+`EXT-X-SESSION-KEY` entries use the same metadata in `HlsPresentationExtension::session_keys`, allowing consumers to
+discover session protection before loading a media playlist.
 
 HLS `EXT-X-MEDIA` attributes are retained in typed rendition records, including muxed renditions without a URI.
 Renditions with media playlists become switching sets and tracks; renditions with the same type, name, language and
 characteristics share a switching set across groups. Audio tracks on each variant remain constrained by its
 `AUDIO` group. `EXT-X-DATERANGE` retains every attribute by ID, including extension and SCTE-35 values. A refresh
 adds new attributes to the prior record; conflicting values fail when strict HLS parsing is enabled and otherwise
-use the update value while reporting a manifest warning through the refresh warning sink. A `START-DATE` is mapped onto media time using the nearest
-available program-date-time anchor.
+use the update value while reporting a manifest warning through the refresh warning sink. An interstitial
+`START-DATE` maps onto media time using the latest programme-date-time anchor at or before that date, or the first
+anchor if the date is earlier. Later anchors can change the mapping.
 
 | Index | Storage | Use |
 |-------|---------|-----|

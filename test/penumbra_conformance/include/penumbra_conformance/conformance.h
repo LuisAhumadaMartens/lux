@@ -113,7 +113,9 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   X(ErrorReportingConformance, __VA_ARGS__)    \
   X(CapabilityConformance, __VA_ARGS__)        \
   X(OutputConformance, __VA_ARGS__)            \
-  X(ComponentConformance, __VA_ARGS__)
+  X(ComponentConformance, __VA_ARGS__)         \
+  X(TransportConformance, __VA_ARGS__)         \
+  X(FallbackDemuxerConformance, __VA_ARGS__)
 
 #define LUX_PORT_CONFORMANCE_DECLARE(suite, ...) \
   class suite : public PortConformanceTest {};

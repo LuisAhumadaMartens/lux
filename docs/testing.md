@@ -48,14 +48,19 @@ Two systems provide conformance tests.
   `network` label and never gate a merge. See the [asset documentation](../test/conformance/README.md).
 - **Port conformance kit.** The kit of parameterised suites in `test/penumbra_conformance/` is what every Penumbra
   port instantiates with its own factory, as described in the [porting guide](architecture/porting-guide.md). The
-  fake port runs it in `penumbra_fake_port_conformance_test`, and deliberately broken fakes prove that the suites
-  fail when they should.
+  fake port runs it in `penumbra_fake_port_conformance_test`, the desktop port in
+  `penumbra_desktop_conformance_test`, and deliberately broken fakes prove that the suites fail when they should.
 
 The A/V synchronisation analyser consumes captures of presented flashes and audible beeps. Its input timestamps,
 calibration, output fields and synthetic-CI boundary are documented in [`test/av_sync/README.md`](../test/av_sync/README.md).
 The short Linux smoke job runs on pull requests and pushes only when the classifier detects A/V analyser, fixture or
 workflow changes. The full Linux/macOS container and rate matrix runs weekly and on manual dispatch through
 [`av-sync-full.yml`](../.github/workflows/av-sync-full.yml).
+Clip verification compares the reported frame rates with the exact intended rational rate, allowing a relative
+error of at most one part per million. WebM timestamp and frame-duration rounding can make FFprobe report a nearby
+rational instead of the source rate. This tolerance still distinguishes 60000/1001 fps from 60 fps.
+WebM generation defaults to `libvorbis`. When FFmpeg lacks that encoder, pass `--vorbis-encoder vorbis` to use its
+experimental native Vorbis encoder. The weekly macOS job uses this option because Homebrew FFmpeg omits `libvorbis`.
 
 Fake ports are test tools, not evidence that a real port conforms. A claimed platform needs the kit run against that
 port.

@@ -12,6 +12,7 @@
 #include "absl/functional/any_invocable.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/cord.h"
 #include "absl/time/time.h"
 #include "fake_http_transport.h"
 #include "gtest/gtest.h"
@@ -442,6 +443,12 @@ TEST_F(HttpProviderTest, TransportErrorsMapByCanonicalCode) {
                         ErrorCode::kNetworkRedirectRefused));
   cases.push_back(MakeTransportCase(absl::UnavailableError("reset"),
                                     ErrorCode::kNetworkRequestFailed));
+  absl::Status post_quantum_required =
+      absl::FailedPreconditionError("hybrid key exchange was not negotiated");
+  post_quantum_required.SetPayload(penumbra::kTlsPostQuantumRequiredPayload,
+                                   absl::Cord());
+  cases.push_back(MakeTransportCase(std::move(post_quantum_required),
+                                    ErrorCode::kNetworkTlsPostQuantumRequired));
   size_t index = 0;
   for (const TransportCase& test_case : cases) {
     const auto recorder = OpenUrl();

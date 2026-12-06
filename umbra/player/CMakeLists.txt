@@ -21,6 +21,23 @@ target_include_directories(umbra_player PUBLIC
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_include_directories(umbra_player PRIVATE
   "${PROJECT_SOURCE_DIR}/umbra/text/internal_include")
+if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+  set(_lux_settings_platform 8)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
+  set(_lux_settings_platform 3)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(_lux_settings_platform 5)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
+  set(_lux_settings_platform 7)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  set(_lux_settings_platform 2)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  set(_lux_settings_platform 1)
+else()
+  set(_lux_settings_platform 0)
+endif()
+target_compile_definitions(umbra_player PRIVATE
+  LUX_SETTINGS_PLATFORM=${_lux_settings_platform})
 target_link_libraries(umbra_player
   PUBLIC
     umbra::base

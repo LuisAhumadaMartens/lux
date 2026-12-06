@@ -63,6 +63,11 @@ Category network, default severity fatal, not retryable, canonical code `FailedP
 
 Category network, default severity fatal, not retryable, canonical code `OutOfRange`, MediaError 2.
 
+\var umbra::base::ErrorCode::kNetworkTlsPostQuantumRequired
+`LUX-1014`: TLS peer cannot negotiate the required post-quantum key exchange.
+
+Category network, default severity fatal, not retryable, canonical code `FailedPrecondition`, MediaError 2.
+
 \var umbra::base::ErrorCode::kManifestInvalid
 `LUX-2001`: Manifest is invalid.
 
@@ -102,6 +107,26 @@ Category decode, default severity degraded, retryable, canonical code `Unavailab
 `LUX-5001`: DRM licence denied.
 
 Category drm, default severity fatal, not retryable, canonical code `PermissionDenied`, MediaError 3.
+
+\var umbra::base::ErrorCode::kDrmConfigurationUnsupported
+`LUX-5002`: DRM configuration is unsupported.
+
+Category drm, default severity fatal, not retryable, canonical code `FailedPrecondition`, MediaError 3.
+
+\var umbra::base::ErrorCode::kDrmSessionInvalidState
+`LUX-5003`: DRM session operation is invalid in the current state.
+
+Category drm, default severity fatal, not retryable, canonical code `FailedPrecondition`, MediaError 3.
+
+\var umbra::base::ErrorCode::kDrmBackendFailure
+`LUX-5004`: DRM backend failed without an error detail.
+
+Category drm, default severity fatal, not retryable, canonical code `Internal`, MediaError 3.
+
+\var umbra::base::ErrorCode::kDrmBackendOperationFailed
+`LUX-5005`: DRM backend operation failed.
+
+Category drm, default severity fatal, not retryable, canonical code `Internal`, MediaError 3.
 
 \var umbra::base::ErrorCode::kTextInvalid
 `LUX-6001`: Caption data is invalid.

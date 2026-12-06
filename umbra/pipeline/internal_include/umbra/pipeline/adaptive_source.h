@@ -17,6 +17,7 @@
 #include "umbra/fetch/recovery_ladder.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/pipeline/buffer_manager.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/progressive_source.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/settings/store.h"
@@ -36,6 +37,7 @@ struct AdaptiveSourceConfig {
   fetch::FetchConfig fetch;
   fetch::RecoveryConfig recovery;
   std::optional<settings::Snapshot> settings;
+  std::optional<CmcdOptions> cmcd;
   const base::TickClock* clock = nullptr;
   std::shared_ptr<fetch::JitterSource> jitter;
   penumbra::MediaTime initial_position = penumbra::MediaTime::Zero();

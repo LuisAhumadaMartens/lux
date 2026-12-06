@@ -14,6 +14,11 @@
 
 namespace umbra::player::internal {
 
+class TextTrackCueIdAllocator {
+ public:
+  [[nodiscard]] static bool Add(TextTrack& track, TextCue cue);
+};
+
 enum class TextFormat { kWebVtt, kSubRip, kAss, kTtml };
 
 struct WebVttTimestampMap {

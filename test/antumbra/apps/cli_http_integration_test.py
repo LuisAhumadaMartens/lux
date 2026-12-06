@@ -6,6 +6,14 @@ import sys
 import threading
 
 
+MEDIA_FILES = (
+    "progressive_faststart.mp4",
+    "h264_aac.ts",
+    "webm_vp8_vorbis.webm",
+    "cli_h264_aac.mkv",
+)
+
+
 class RangeHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         return
@@ -46,35 +54,42 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(content[start : end + 1])
 
 
+def play(executable, urls):
+    for url in urls:
+        result = subprocess.run(
+            [executable, "--headless", url],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        if result.returncode != 0:
+            sys.stderr.write(f"Playback failed for {url}\n")
+            sys.stderr.write(result.stderr.decode(errors="replace"))
+            return result.returncode
+    return 0
+
+
 def main():
     executable = sys.argv[1]
     fixtures = pathlib.Path(sys.argv[2])
+    mode = sys.argv[3] if len(sys.argv) > 3 else "http"
+    if mode == "file":
+        urls = ((fixtures / name).resolve().as_uri() for name in MEDIA_FILES)
+        return play(executable, urls)
+    if mode != "http":
+        raise SystemExit(f"Unknown test mode: {mode}")
     handler = functools.partial(RangeHandler, directory=str(fixtures))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server_thread = threading.Thread(target=server.serve_forever)
     server_thread.start()
     try:
         address, port = server.server_address
-        for filename in (
-            "progressive_faststart.mp4",
-            "h264_aac.ts",
-            "webm_vp8_vorbis.webm",
-        ):
-            url = f"http://{address}:{port}/{filename}"
-            result = subprocess.run(
-                [executable, "--headless", url],
-                capture_output=True,
-                check=False,
-        timeout=60,
-            )
-            if result.returncode != 0:
-                sys.stderr.write(result.stderr.decode(errors="replace"))
-                return result.returncode or 1
+        urls = (f"http://{address}:{port}/{name}" for name in MEDIA_FILES)
+        return play(executable, urls)
     finally:
         server.shutdown()
         server.server_close()
         server_thread.join()
-    return 0
 
 
 if __name__ == "__main__":

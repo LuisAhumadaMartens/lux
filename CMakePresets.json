@@ -238,7 +238,7 @@
         "CMAKE_EXPORT_COMPILE_COMMANDS": true,
         "VCPKG_MANIFEST_MODE": true,
         "VCPKG_APPLOCAL_DEPS": false,
-        "VCPKG_TARGET_TRIPLET": "x64-windows"
+        "VCPKG_TARGET_TRIPLET": "x64-windows-clang"
       }
     },
     {

@@ -538,6 +538,9 @@ export class LuxPlayer extends EventTarget {
           this.pendingPlays = [];
         }
         this.dispatchEvent(new CustomEvent(data.type, { detail: data }));
+        if (this.disposed) {
+          break;
+        }
       }
     } finally {
       this.module._free(eventPointer);

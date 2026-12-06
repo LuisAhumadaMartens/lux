@@ -92,7 +92,7 @@ may differ from the default when recovery succeeds or playback degrades.
 | manifest (2xxx) | Invalid manifest supplied to a parser | `InvalidArgument` | `ManifestInvalid`, malformed playlist |
 | demux and media (3xxx) | Corrupt media bytes | `DataLoss` | `MediaCorrupt`, truncated media box |
 | decode (4xxx) | Unsupported codec | `Unimplemented` | `CodecUnsupported`, unsupported codec profile |
-| DRM (5xxx) | Licence access denied | `PermissionDenied` | `DrmLicenseDenied`, licence server rejection |
+| DRM (5xxx) | Licence denial, unsupported configuration, invalid session state or backend operation failure | `PermissionDenied`, `FailedPrecondition` or `Internal` | `DrmLicenseDenied`, `DrmConfigurationUnsupported`, `DrmSessionInvalidState`, `DrmBackendOperationFailed` |
 | text (6xxx) | Invalid optional captions | `InvalidArgument` | `TextInvalid`, malformed cue |
 | ads (7xxx) | Ad source unavailable | `Unavailable` | `AdsUnavailable`, failed optional ad request |
 | player, API and settings (8xxx) | Invalid setting | `InvalidArgument` | `SettingsInvalid`, value outside schema range |
@@ -155,8 +155,10 @@ register credential values in the debug allowlist.
 `tomllib` like the settings schema. Each record declares code, category,
 severity, retryability, canonical code, future MediaError code and plain text.
 The generator rejects duplicates, wrong ranges, incomplete category coverage,
-invalid metadata and unrecognised fields. Generated C++20 metadata, TypeScript,
-Kotlin and Swift enums and reference Markdown are committed:
+invalid metadata and unrecognised fields. Generated C++20 metadata, C ABI
+constants, TypeScript, Kotlin and Swift enums and reference Markdown are
+committed. Catalogue codes are distinct from the HTML MediaError codes carried
+by the current C event payload:
 
 ```sh
 python3 tools/errors/generate.py

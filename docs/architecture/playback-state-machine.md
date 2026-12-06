@@ -41,7 +41,10 @@ machine reuses. The sidecars in `docs/api/cpp/umbra/player/` document each publi
   player and dispatcher alive in a retry task (every 10 ms) until it succeeds, as the port contract requires.
 - Embedders read attributes through accessors, which reflect the machine immediately (`paused` after `pause()`,
   `currentTime` after a seek). Events are delivered through `EventQueue`: the first entry pushed into an empty queue
-  calls the notify hook, outside any lock, and the embedder drains with `Drain()`.
+  calls the notify hook, outside any lock, and the embedder drains with `Drain()`. The load algorithm removes the
+  queued events with `DropEvents()`, which also advances `DropCount()`. `Player::DispatchEvents()` reads the count
+  when it drains and again before each event, so a `Load()` made by a listener also removes the events that were
+  drained and not yet delivered. Play completions are never removed.
 
 ## States
 
@@ -52,7 +55,7 @@ state maps onto `networkState`, `readyState` and `paused`.
 | State | `networkState` | `readyState` | Meaning |
 |-------|----------------|--------------|---------|
 | `idle` | `NETWORK_EMPTY` | `HAVE_NOTHING` | No resource selected. Initial state, and the state after `Load(nullptr)` or a reset |
-| `loading` | `NETWORK_LOADING` | `HAVE_NOTHING` | Resource selected, the source has not reported its streams yet |
+| `loading` | `NO_SOURCE` or `LOADING` | `HAVE_NOTHING` | Waiting for resource selection or for the source to report its streams |
 | `prerolling` | `LOADING` or `IDLE` | 1 to 3 | Metadata known and the port player exists. Waiting for the first fill to `HAVE_FUTURE_DATA` |
 | `ready` | `LOADING` or `IDLE` | 3 or 4 | First preroll finished and `paused` is true. Playback has not been started since |
 | `playing` | `LOADING` or `IDLE` | 3 or 4 | `paused` is false and the element is potentially playing |
@@ -65,6 +68,12 @@ state maps onto `networkState`, `readyState` and `paused`.
 The derivation order is: error, empty, no metadata, seeking, not yet prerolled, ended, below `HAVE_FUTURE_DATA`,
 playing, then ready or paused. `ready` applies only when the previous state was `prerolling` or `ready`.
 
+The `ended` attribute is not the same as the `ended` state. As in HTML, the attribute is true only while playback has
+ended and `loop` is off. Setting `loop` on an element that has ended makes the attribute false at once, without an
+event and without leaving the `ended` state: the position stays at the end, `paused` stays true and the next `play()`
+still seeks to the start. Clearing `loop` again while the element is still at the end makes the attribute true again.
+The state carried by an event holds the attribute as it was when the event was queued.
+
 ## Transition table
 
 Any state except `idle` can move to `idle`: `Load()` resets the element first, as the HTML load algorithm does.
@@ -72,9 +81,9 @@ Self transitions never happen. The other legal transitions, and what causes them
 
 | From | To | Cause |
 |------|----|-------|
-| `idle` | `loading` | `Load()` with a source (resource selection, `loadstart`) |
+| `idle` | `loading` | `Load()` with a source, before resource selection queues `loadstart` |
 | `loading` | `prerolling` | The source reports its streams and the port player is created |
-| `loading` | `error` | The source fails to open, or no stream is playable, or the port cannot create the player |
+| `loading` | `error` | Resource selection finds no source, the source fails to open, no stream is playable, or the port cannot create the player |
 | `prerolling` | `ready` | `readyState` reaches `HAVE_FUTURE_DATA` while `paused` |
 | `prerolling` | `playing` | `readyState` reaches `HAVE_FUTURE_DATA` while not `paused` (`play()` before data, or autoplay) |
 | `prerolling` | `seeking` | A seek, or the default start position applied at metadata |
@@ -111,8 +120,6 @@ The reset transitions and every row above are exercised by `EveryLegalTransition
 independent copy of this table. Every transition is also reported to `Config::on_transition` as a
 `StateTransition`; #50's trace macros will subscribe to that hook when they land.
 
-## Port contract assumptions
-
 ## Seeking
 
 `currentTime` uses an accurate seek. The sample source resolves the requested presentation time and the decode
@@ -148,9 +155,14 @@ The Penumbra `Player` has no play or pause call, and `PlayerState` only has `kRe
 - Buffering holds the port at rate 0, so the machine, not the port, decides when to resume: playback restarts when
   `readyState` is back at `HAVE_FUTURE_DATA`, which needs the preroll amount of data after a stall.
 
-Writes follow the pull flow: `NeedsData{track, max}` is forwarded to the source with the current ticket, and the
-source answers with at most `max` samples or an end of stream, which the machine writes with the current ticket.
-Answers with an old ticket, or without an outstanding grant, are dropped.
+Writes follow the pull flow: `NeedsData{track, max}` is forwarded to the source with the current ticket. The source
+may deliver up to `max` samples in one or more batches; each sample consumes one unit of the source grant. It must
+signal end of stream if fewer than `max` samples remain. Each port grant permits one write, so the machine writes
+available samples promptly and retains the remaining source grant independently. Samples arriving without a port
+grant are queued and delivered in order on later grants, splitting them if necessary. End of stream follows any
+queued samples on a separate port grant. A batch exceeding the remaining source grant is a fatal source contract
+violation. Answers with an old ticket, or without an outstanding source grant, are dropped; seeking clears pending
+samples and grants.
 
 ## `readyState`
 
@@ -171,13 +183,31 @@ machine's own accounting: the end of the media written to the port per track, an
 
 ## Events
 
+`Load()` takes a factory for the source, not the source. It resets the element at once, as the load algorithm
+does, and with a factory it sets `networkState` to `NETWORK_NO_SOURCE` and posts resource selection to the control
+sequence. That task is the machine's form of HTML's "await a stable state": it sets `NETWORK_LOADING`, queues
+`loadstart`, calls the factory and opens the source. Events queued by the task that called `Load()` therefore come
+before `loadstart` (web-platform-tests `error-sequence.html`). A factory that returns no source fails the load with
+`CodecUnsupported`, whatever the `preload` hint.
+
+A browser runs the stable-state steps before it runs any other task, so no listener sees the element between the
+reset and the selection. The machine keeps that guarantee by holding delivery: from `Load()` until the selection
+task has run, `EventQueue::Drain()` returns nothing and the queue keeps its entries. When delivery resumes, the
+notify hook is called if an entry arrived in an empty queue, or a drain was refused, in the meantime. The hold ends
+with the selection task, with a later `Load()` (which supersedes the pending selection and starts its own), with a
+fatal error and with `Shutdown()`, so a queue can never stay held.
+
+`Play()` before the selection task sets `paused` to false and queues `play` and `waiting` first. The source is then
+opened even with `preload` `none`, and a failed selection rejects the pending play with `kNotSupported` after
+`error`.
+
 Events are queued as they are fired, each with the attribute values at that moment (`MediaElementState`), and a play
 callback is queued as a `PlayCompletion` between them. The order below is what the tests assert and what HTML's
 algorithms give.
 
 | Operation | Queue order |
 |-----------|-------------|
-| `Load(source)` from a loaded element | `play` rejections (`kAbort`) at once, then `abort` (if `LOADING` or `IDLE`), `emptied`, `timeupdate` (if the position was not 0), `ratechange` (if the rate changed to the default), `loadstart`. Events that were queued and not yet pulled are removed, play completions stay |
+| `Load(source)` from a loaded element | `play` rejections (`kAbort`) at once, then `abort` (if `LOADING` or `IDLE`), `emptied`, `timeupdate` (if the position was not 0), `ratechange` (if the rate changed to the default). Events that were queued and not yet delivered are removed, including those a running `DispatchEvents()` has already drained; play completions stay. `loadstart` follows from the selection task, after anything the calling task queued |
 | Metadata | `durationchange` (if known), `loadedmetadata` |
 | `readyState` rises | `loadedmetadata`, `loadeddata` (first time since load), `canplay` and `playing` with the resolved promises (when it passes `HAVE_FUTURE_DATA` and `paused` is false), `canplaythrough`, then autoplay `play` and `playing` |
 | `readyState` drops from `HAVE_FUTURE_DATA` or more | `timeupdate`, `waiting`, only if the element was potentially playing |

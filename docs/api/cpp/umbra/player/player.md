@@ -46,7 +46,8 @@ Optional check that the caller is on the player's sequence, used by debug assert
 assumed to be on the sequence.
 
 \var umbra::player::PlayerOptions::on_events_available
-Optional hook called when the event queue becomes non-empty ("notify, then pull", ADR-0015).
+Optional hook called when the event queue becomes non-empty ("notify, then pull", ADR-0015). It is also called
+when a load's resource selection has run and entries are queued that Player::DispatchEvents() had to hold back.
 
 The hook must be lightweight and must not call into the player. Typically it posts a task that calls
 Player::DispatchEvents(). It is never called while an internal lock is held.
@@ -70,6 +71,8 @@ Optional per-player sink for trace records. Enabled categories come from this pl
 
 \var umbra::player::PlayerOptions::headless
 Creates the build's default port without a visible window or audio device where supported. Defaults to false.
+With the desktop port and `headless = false`, create a `lux::desktop_ui::DesktopWindow` before loading video.
+Without an attached window, desktop video sink creation fails.
 
 \var umbra::player::PlayerOptions::preroll_ms
 Media duration required ahead of the play position before playback starts. It must be from 0 to 10000 milliseconds.
@@ -123,15 +126,23 @@ and an empty string that was set are told apart only by their effect on the load
 \fn void umbra::player::Player::set_src(std::string src)
 Sets the source URL and runs the media element load algorithm.
 
-HTML counterpart: setting `src`. An empty string selects no usable resource, so the load fails with
-`MEDIA_ERR_SRC_NOT_SUPPORTED`, as an empty `src` attribute does. Deviation: URLs are opaque strings resolved by the
-data sources, and a URL no source handles also fails with `MEDIA_ERR_SRC_NOT_SUPPORTED`.
+HTML counterpart: setting `src`. The element is reset at once and `network_state()` becomes
+NetworkState::kNoSource. Resource selection then awaits a stable state, as in HTML: it runs in the next task on the
+player's sequence, where it queues `loadstart` and resolves the URL that is current then. Events queued by the
+calling task therefore come before `loadstart`, and only the latest load of a task resolves a source.
+DispatchEvents() delivers nothing between the reset and the selection, so a listener for an earlier event already
+sees the outcome of the selection, such as `error()`.
+
+An empty string selects no usable resource, so the selection fails with `MEDIA_ERR_SRC_NOT_SUPPORTED`, as an empty
+`src` attribute does. Deviation: URLs are opaque strings resolved by the data sources, and a URL no source handles
+also fails with `MEDIA_ERR_SRC_NOT_SUPPORTED`, whatever the `preload` hint.
 
 \fn void umbra::player::Player::Load()
 Runs the media element load algorithm again with the current source.
 
 HTML counterpart: `load()`. It aborts pending play calls with PlayResultCode::kAbort, resets the element and clears
-the error. Without a source it only resets the element.
+the error. Without a source it only resets the element. With one, resource selection runs in the next task on the
+player's sequence, as described for set_src().
 
 \fn CanPlayTypeResult umbra::player::Player::CanPlayType(std::string_view type) const
 Reports how likely the player is to play a MIME type, with an optional `codecs` parameter.
@@ -167,9 +178,10 @@ Returns whether playback is paused.
 HTML counterpart: `paused`. It changes at once when Player::Play() or Player::Pause() is called.
 
 \fn bool umbra::player::Player::ended() const
-Returns whether playback has reached the end of the media.
+Returns true when playback has reached the end of the media and looping is off.
 
-HTML counterpart: `ended`.
+HTML counterpart: `ended`. Setting Player::set_loop() to true on an element that has ended makes this false at once;
+the position stays at the end and Player::paused() stays true.
 
 \fn bool umbra::player::Player::autoplay() const
 Returns whether playback starts as soon as enough data is buffered.
@@ -334,7 +346,8 @@ Lux extension to the `VideoTrack.selected` model.
 
 \fn bool umbra::player::Player::ClearVideoTrackSelection()
 Clears a manually selected video rendition and returns control to automatic rendition selection. Returns false if
-the source cannot clear the selection.
+the source cannot clear the selection. When the source reports its automatic choice, the video track list reflects
+that choice and queues one `change` event if it differs from the previous selection.
 
 Lux extension. Clearing the selection allows the adaptive source's automatic quality policy to resume.
 
@@ -363,9 +376,17 @@ Lux extension for side-loaded text tracks. The track's kind, label and language 
 Delivers the queued events to their listeners and the queued play results to their callbacks, in the order they
 were queued.
 
+A listener or play callback that calls Load() or set_src() removes the events that are still waiting in this
+dispatch, as the HTML load algorithm removes the element's pending event tasks. The event being delivered still
+reaches its remaining listeners, the events queued before the call are skipped, and play results are still
+delivered in order. The events of the new load are delivered by a subsequent dispatch, including one called
+from the listener.
+
 Lux extension, the "pull" of ADR-0015's notify-then-pull delivery. Call it from the task that
 PlayerOptions::on_events_available posts. Listeners and callbacks may call any method, including destroying the
 player; entries that are still queued then are dropped, so no event is delivered after the player is destroyed.
+Between a load with a source and its resource selection the call delivers nothing and keeps the queue;
+PlayerOptions::on_events_available is called again once the entries can be delivered.
 
 \fn template <typename Event> Subscription umbra::player::Player::AddEventListener(std::function<void(const Event&)> listener)
 Registers a listener for one event type and returns the handle that keeps it registered.

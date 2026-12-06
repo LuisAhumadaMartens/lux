@@ -3,6 +3,9 @@
 > This document describes the **intended** architecture. Statements marked *(open: D-NN)* are still being
 > debated in the matching [definition issue](../process.md#definitions); they change only through an ADR.
 
+See the [cryptography inventory](cryptography.md) for algorithms in use, post-quantum status and planned
+migrations.
+
 ## 1. Layers and the dependency rule
 
 ```mermaid

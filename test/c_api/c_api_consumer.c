@@ -1,4 +1,12 @@
+#include <stddef.h>
+#include <stdint.h>
+
+#include "umbra/c_api/abi.h"
 #include "umbra/c_api/c_api.h"
+#include "umbra/c_api/error_codes.h"
+
+_Static_assert(LUX_ERROR_NETWORK_TIMEOUT == 1001U, "C catalogue code");
+_Static_assert(LUX_ERROR_PLAYER_INTERNAL == 8003U, "C catalogue code");
 
 static uint32_t notification_count;
 static lux_handle player_handle;
@@ -170,18 +178,28 @@ int RunCConsumerBegin(void) {
     return 1;
   }
 
-  if (lux_settings_set(player_handle, "player.events.timeupdate_interval_ms",
-                       sizeof("player.events.timeupdate_interval_ms") - 1,
-                       "100", 3) != LUX_STATUS_OK) {
-    return 1;
-  }
   char setting_value[16] = {0};
   size_t setting_size = sizeof(setting_value);
   if (lux_settings_get(player_handle, "player.events.timeupdate_interval_ms",
                        sizeof("player.events.timeupdate_interval_ms") - 1,
                        setting_value, &setting_size) != LUX_STATUS_OK ||
+      setting_size != 3 || setting_value[0] != '2' || setting_value[1] != '5' ||
+      setting_value[2] != '0' ||
+      lux_settings_set(player_handle, "player.events.timeupdate_interval_ms",
+                       sizeof("player.events.timeupdate_interval_ms") - 1,
+                       "100", 3) != LUX_STATUS_OK) {
+    return 1;
+  }
+  setting_size = sizeof(setting_value);
+  if (lux_settings_get(player_handle, "player.events.timeupdate_interval_ms",
+                       sizeof("player.events.timeupdate_interval_ms") - 1,
+                       setting_value, &setting_size) != LUX_STATUS_OK ||
       setting_size != 3 || setting_value[0] != '1' || setting_value[1] != '0' ||
-      setting_value[2] != '0') {
+      setting_value[2] != '0' ||
+      lux_settings_set(player_handle, "player.events.timeupdate_interval_ms",
+                       sizeof("player.events.timeupdate_interval_ms") - 1,
+                       "invalid",
+                       sizeof("invalid") - 1) != LUX_STATUS_INVALID_ARGUMENT) {
     return 1;
   }
   return 0;

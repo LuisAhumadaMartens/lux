@@ -1,5 +1,9 @@
 # A/V synchronisation measurement
 
+Run `av_sync_capture_runner` with a working directory containing its clip and
+capture output. Paths must remain inside that directory after symlinks are
+resolved; parent traversal and symlink output files are rejected.
+
 `tools/av_sync/av_sync.py` analyses a capture produced by a real playback port or
 by a deterministic test. The capture timestamps must use one monotonic clock.
 `video_present_ms` is the instant a flash became visible, and
@@ -52,7 +56,11 @@ Frame luminance and audio levels are in the range zero to one. Frames use the
 band-limited RMS level per window rather than serialising every PCM sample. The
 analyser finds rising threshold edges, pairs flashes and beeps by order and
 rejects a capture when their counts differ. A detected frame may include the
-phase field; it defaults to steady state.
+phase field. Otherwise, when `metadata.startup_capture_ms` contains the first
+presented frame's capture-clock timestamp, frames presented less than five
+wall-clock seconds after it are startup; later frames are steady state. Without
+it, the phase defaults to
+steady state. An explicit frame phase takes precedence.
 
 A producer that has already detected onsets can instead supply paired events,
 as below. This form is used for injected-offset tests and lets a later port
@@ -85,7 +93,7 @@ measured using a zero-offset reference through the same capture path and is
 subtracted from every event. Its uncertainty is reported with the measurements.
 Phases are `startup`, `after_seek`, `after_rate_change` and `steady_state`; an
 omitted phase means steady state. Captures should omit the first five seconds
-after startup, a completed seek or a rate change from the steady-state phase.
+after the first frame, a completed seek or a rate change from steady state.
 
 For an event, the signed offset is `video_present_ms - audio_audible_ms -
 calibration.offset_ms`. A positive value means audio arrived first. The analyser
@@ -105,7 +113,13 @@ be recorded but are not used as a gating route. A route value in
 `metadata.route` containing `Bluetooth` marks the run exempt from failure while
 keeping measured threshold results in the report. The report includes the target
 and hard-bound results, the calibration uncertainty, route and display metadata,
-and drift metrics. The SVG plot draws the target and hard-bound lines.
+and drift metrics. The `steady_state_missing` field identifies captures without
+steady-state markers. Legacy `--enforce` alone can pass such a capture and
+therefore cannot establish the steady-state target. Add
+`--require-steady-state` to reject it, including on Bluetooth routes; this flag
+rejects missing steady state even without `--enforce`. Use both flags to require
+steady-state evidence and enforce the tolerance bounds. The SVG plot draws the
+target and hard-bound lines.
 
 Generate a ten-minute clip by default. The supported combinations are MP4 with
 H.264/AAC, MPEG-TS with H.264/AAC, and WebM with VP9/Vorbis. The flash and beep
@@ -128,7 +142,41 @@ runs with `--enforce`, and CI uploads its JSON and SVG report. The weekly/manual
 workflow runs the same real playback capture for each Linux and macOS runner and
 each MP4, MPEG-TS and WebM container, alongside the full clip-generation matrix.
 
-The CTest `av_sync_capture_integration` exercises the same capture runner with
-a short MP4 clip. It skips with a diagnostic when FFmpeg or an SDL GPU backend is
-unavailable. The CI workflows pass `--require-gpu` so GPU availability is a hard
-requirement there.
+The CTest `av_sync_capture_integration` exercises the capture runner at 1.0x.
+The same integration script accepts a final rate argument for 0.5x and 2.0x
+checks using a 12-second MP4. The runner accepts
+`--rate <rate>` (default 1.0) before the clip and capture paths and records the
+rate and the capture-clock time of the first presented frame in metadata. The
+explicit-rate integration checks require startup and steady-state markers and
+enforce the measured tolerances. The default CTest retains the legacy eight-second
+capture and `--enforce` behaviour. The checks skip with a diagnostic when FFmpeg
+or an SDL GPU backend is unavailable.
+The CI workflows pass `--require-gpu` so GPU availability is a hard requirement
+there; their existing capture runs use the default rate.
+
+Run strict real-playback checks explicitly:
+
+```sh
+TMPDIR="$PWD/build" python3 test/av_sync/capture_integration.py \
+  "$PWD/build/debug/test/av_sync_capture_runner" "$PWD/tools/av_sync/av_sync.py" 0.5
+TMPDIR="$PWD/build" python3 test/av_sync/capture_integration.py \
+  "$PWD/build/debug/test/av_sync_capture_runner" "$PWD/tools/av_sync/av_sync.py" 2.0
+```
+
+The current reference player can signal end of playback when decoding finishes
+before its output queues have been presented, and its bounded queues can discard
+decoded output. The progressive source can also send multiple sample batches
+against one grant, causing the playback state machine to discard later batches.
+These issues predate the rate harness. On the observed main baseline, an
+eight-second 1.0x capture produced only one startup marker; the old analyser
+accepted it without measuring steady state.
+
+The existing registered 1.0x CTest and direct CI capture checks retain legacy
+enforcement and can pass without steady-state evidence. Real-playback acceptance
+at 0.5x and 2.0x remains open; strict rate-specific integration checks are not
+registered as default CTests until playback can produce valid captures.
+
+The capture presenter uses its own fixed-rate monotonic clock, not the player's
+shared media clock. Even a passing capture cannot prove #92 clock-sync acceptance
+across startup, buffering, pause, seek or rate changes. That requires wiring
+the presenter to the real playback clock in #90.

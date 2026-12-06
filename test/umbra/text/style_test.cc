@@ -54,5 +54,39 @@ TEST(TextStyleTest, UnsetUserValueDoesNotOverridePlatformPreference) {
   EXPECT_TRUE(resolved.overridden);
 }
 
+TEST(TextStyleTest, SettingsSourceIgnoresPlatformAndCanBeChangedLive) {
+  settings::Store store(settings::GetRegistry(), settings::Platform::kMacos);
+  ASSERT_TRUE(store
+                  .Set(settings::Layer::kUser, settings::kTextStyleSource,
+                       settings::TextStyleSource::kSettings)
+                  .ok());
+  const auto settings_only = store.TakeSnapshot();
+  auto resolved = ResolveStyleField<std::int64_t>(
+      100, 120, settings_only, settings::kTextFontSizePercent);
+  EXPECT_EQ(resolved.value, 100);
+  EXPECT_FALSE(resolved.overridden);
+
+  ASSERT_TRUE(store
+                  .Set(settings::Layer::kUser, settings::kTextStyleSource,
+                       settings::TextStyleSource::kPlatform)
+                  .ok());
+  resolved = ResolveStyleField<std::int64_t>(100, 120, store.TakeSnapshot(),
+                                             settings::kTextFontSizePercent);
+  EXPECT_EQ(resolved.value, 120);
+  EXPECT_TRUE(resolved.overridden);
+}
+
+TEST(TextStyleTest, ExplicitDefaultStillOverridesPlatformAndAuthor) {
+  settings::Store store(settings::GetRegistry(), settings::Platform::kMacos);
+  ASSERT_TRUE(store
+                  .Set(settings::Layer::kUser, settings::kTextFontSizePercent,
+                       std::int64_t{100})
+                  .ok());
+  const auto resolved = ResolveStyleField<std::int64_t>(
+      80, 120, store.TakeSnapshot(), settings::kTextFontSizePercent);
+  EXPECT_EQ(resolved.value, 100);
+  EXPECT_TRUE(resolved.overridden);
+}
+
 }
 }

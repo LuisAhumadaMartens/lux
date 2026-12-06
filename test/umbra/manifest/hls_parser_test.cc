@@ -419,6 +419,105 @@ TEST(HlsParserTest, KeepsRangesKeysGapsAndOnlyInterstitialDateRanges) {
   EXPECT_EQ(parsed->hls->date_ranges[1].attributes.at("DURATION"), "2");
 }
 
+TEST(HlsParserTest, ParsesSampleEncryptionMethodsAndKeyFormatMetadata) {
+  constexpr std::string_view input =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:5\n"
+      "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"fairplay.key\","
+      "KEYFORMAT=\"com.apple.streamingkeydelivery\","
+      "KEYFORMATVERSIONS=\"1/2\"\n"
+      "#EXTINF:4,\nsegment.ts\n"
+      "#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"widevine.key\","
+      "KEYFORMAT=\"urn:uuid:EDEF8BA9-79D6-4ACE-A3C8-27DCD51D21ED\"\n"
+      "#EXTINF:4,\nsegment.m4s\n#EXT-X-ENDLIST\n";
+  const auto parsed = ParseHlsPlaylist(input);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const SegmentIndex& index = *parsed->periods.front()
+                                   ->switching_sets.front()
+                                   ->tracks.front()
+                                   ->segments.Index();
+  ASSERT_EQ(index.KeyReferences().size(), 2U);
+  const KeyReference& sample_aes = index.KeyReferences()[0];
+  EXPECT_EQ(sample_aes.method, KeyMethod::kSampleAes);
+  EXPECT_EQ(sample_aes.key_system, KeySystem::kFairPlay);
+  EXPECT_EQ(sample_aes.key_format, "com.apple.streamingkeydelivery");
+  EXPECT_EQ(sample_aes.key_format_versions, "1/2");
+  const KeyReference& sample_aes_ctr = index.KeyReferences()[1];
+  EXPECT_EQ(sample_aes_ctr.method, KeyMethod::kSampleAesCtr);
+  EXPECT_EQ(sample_aes_ctr.key_system, KeySystem::kWidevine);
+  EXPECT_EQ(sample_aes_ctr.key_format,
+            "urn:uuid:EDEF8BA9-79D6-4ACE-A3C8-27DCD51D21ED");
+  EXPECT_EQ(sample_aes_ctr.key_format_versions, "1");
+  EXPECT_EQ(index.At(0).key_index, 0U);
+  EXPECT_EQ(index.At(1).key_index, 1U);
+}
+
+TEST(HlsParserTest, MapsSessionKeyFormatsAndWarnsForUnknownFormats) {
+  constexpr std::string_view input =
+      "#EXTM3U\n"
+      "#EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"identity.key\"\n"
+      "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI=\"widevine.key\","
+      "KEYFORMAT=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\"\n"
+      "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI=\"fairplay.key\","
+      "KEYFORMAT=\"com.apple.streamingkeydelivery\"\n"
+      "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES-CTR,URI=\"playready.key\","
+      "KEYFORMAT=\"com.microsoft.playready\"\n"
+      "#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI=\"vendor.key\","
+      "KEYFORMAT=\"com.example.unknown\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "media.m3u8\n";
+  std::vector<std::string> warnings;
+  HlsParserOptions options;
+  options.warning_sink = [&warnings](std::string_view warning) {
+    warnings.emplace_back(warning);
+  };
+  const auto parsed = ParseHlsPlaylist(input, options);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  const std::vector<KeyReference>& keys = parsed->hls->session_keys;
+  ASSERT_EQ(keys.size(), 5U);
+  EXPECT_EQ(keys[0].key_format, "identity");
+  EXPECT_EQ(keys[0].key_format_versions, "1");
+  EXPECT_EQ(keys[0].key_system, KeySystem::kIdentity);
+  EXPECT_EQ(keys[1].key_system, KeySystem::kWidevine);
+  EXPECT_EQ(keys[2].key_system, KeySystem::kFairPlay);
+  EXPECT_EQ(keys[3].key_system, KeySystem::kPlayReady);
+  EXPECT_EQ(keys[4].key_system, KeySystem::kUnknown);
+  EXPECT_EQ(keys[4].key_format, "com.example.unknown");
+  ASSERT_EQ(warnings.size(), 1U);
+  EXPECT_NE(warnings.front().find("unknown key system"), std::string::npos);
+}
+
+TEST(HlsParserTest, RejectsEmptyKeyFormatVersions) {
+  for (const std::string_view tag : {"EXT-X-KEY", "EXT-X-SESSION-KEY"}) {
+    const std::string input =
+        "#EXTM3U\n#" + std::string(tag) +
+        ":METHOD=AES-128,URI=\"key\",KEYFORMATVERSIONS=\"\"\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=1000\nmedia.m3u8\n";
+    const auto parsed = ParseHlsPlaylist(input);
+    ASSERT_FALSE(parsed.ok()) << tag;
+    EXPECT_NE(parsed.status().message().find("KEYFORMATVERSIONS"),
+              std::string_view::npos);
+  }
+}
+
+TEST(HlsParserTest, RetainsUnknownKeyFormatAsEncryptedWithoutWarningSink) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"vendor.key\","
+      "KEYFORMAT=\"com.example.unknown\"\n"
+      "#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const SegmentIndex& index = *parsed->periods.front()
+                                   ->switching_sets.front()
+                                   ->tracks.front()
+                                   ->segments.Index();
+  const Segment segment = index.At(0);
+  ASSERT_TRUE(segment.key_index.has_value());
+  const KeyReference& key = index.KeyReferences()[*segment.key_index];
+  EXPECT_EQ(key.key_format, "com.example.unknown");
+  EXPECT_EQ(key.key_system, KeySystem::kUnknown);
+}
+
 TEST(HlsParserTest, ReanchorsDateRangesAndMergesUpdatesById) {
   const std::string first_playlist =
       "#EXTM3U\n"
@@ -503,6 +602,43 @@ TEST(HlsParserTest, ReanchorsDateRangesAndMergesUpdatesById) {
       strict_options);
   ASSERT_TRUE(strict_conflict.ok()) << strict_conflict.status();
   EXPECT_FALSE(RefreshPresentation(*base, *strict_conflict).ok());
+}
+
+TEST(HlsParserTest, MapsInterstitialDatesUsingTheLatestApplicableAnchor) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=first,CLASS=\"com.apple.hls.interstitial\","
+      "START-DATE=\"2024-01-01T00:00:01.250Z\"\n"
+      "#EXT-X-DATERANGE:ID=second,CLASS=\"com.apple.hls.interstitial\","
+      "START-DATE=\"2024-01-01T00:00:05.375Z\"\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00.000Z\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:05.250Z\n"
+      "#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->ad_breaks.size(), 2U);
+  EXPECT_EQ(parsed->ad_breaks[0].start,
+            penumbra::MediaTime::FromMicroseconds(1'250'000));
+  EXPECT_EQ(parsed->ad_breaks[1].start,
+            penumbra::MediaTime::FromMicroseconds(4'125'000));
+  EXPECT_EQ(ProgramDateTimeAt(*parsed, parsed->ad_breaks[1].start),
+            absl::FromUnixMillis(1'704'067'205'375));
+}
+
+TEST(HlsParserTest, MapsInterstitialDateBeforeTheFirstAnchor) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-DATERANGE:ID=ad,CLASS=\"com.apple.hls.interstitial\","
+      "START-DATE=\"2024-01-01T00:00:01.250Z\"\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:04.000Z\n"
+      "#EXTINF:4,second\nb.ts\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->ad_breaks.size(), 1U);
+  EXPECT_EQ(parsed->ad_breaks[0].start,
+            penumbra::MediaTime::FromMicroseconds(1'250'000));
 }
 
 TEST(HlsParserTest, CarriesActiveKeyIntoInitialisationSection) {

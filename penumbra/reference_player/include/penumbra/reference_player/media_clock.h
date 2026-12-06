@@ -46,6 +46,7 @@ class MediaClock {
     double playback_rate = 0.0;
     double resample_ratio = 1.0;
     bool audio_active = false;
+    bool holding_for_audio = false;
     bool paused = true;
   };
 
@@ -68,6 +69,7 @@ class MediaClock {
   std::atomic<double> playback_rate_{0.0};
   std::atomic<double> resample_ratio_{1.0};
   std::atomic<bool> audio_active_{false};
+  std::atomic<bool> holding_for_audio_{false};
   std::atomic<bool> paused_{true};
 };
 

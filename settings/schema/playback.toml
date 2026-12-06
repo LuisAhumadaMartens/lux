@@ -2,6 +2,56 @@ schema_version = 1
 release = "0.1.0"
 
 [[settings]]
+key = "playback.path"
+type = "enum"
+default = "auto"
+unit = ""
+values = [
+  { value = "auto", description = "Choose the path for the session." },
+  { value = "pipeline", description = "Use the sample-buffer pipeline." },
+  { value = "avplayer", description = "Use the AVPlayer URL capability." },
+]
+platforms = ["macos", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Playback path preference on ports with a URL-player capability."
+
+[[settings]]
+key = "playback.video.surface_type"
+type = "enum"
+default = "surface_view"
+unit = ""
+platforms = ["android", "google_tv"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Selects the Android video surface on the next load. SurfaceView is the default; TextureView requires explicit opt-in and must not be used for protected content."
+values = [
+  { value = "surface_view", description = "Use a SurfaceView." },
+  { value = "texture_view", description = "Use a TextureView for unprotected content." },
+]
+
+[[settings]]
+key = "playback.video.tunneling"
+type = "enum"
+default = "off"
+unit = ""
+platforms = ["android", "google_tv"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Selects Android tunnelled playback on the next load. The compiled default is off; the port should default to auto only on TV-class devices that pass the port conformance kit. Automatic mode enables tunnelling only on eligible TV-class devices."
+values = [
+  { value = "off", description = "Do not use tunnelled playback." },
+  { value = "auto", description = "Use tunnelled playback only on eligible TV-class devices." },
+  { value = "on", description = "Request tunnelled playback when supported." },
+]
+
+[[settings]]
 key = "playback.seek.default_mode"
 type = "enum"
 default = "accurate"

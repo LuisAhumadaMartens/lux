@@ -12,6 +12,10 @@
 
 namespace umbra::player {
 
+namespace internal {
+class TextTrackCueIdAllocator;
+}
+
 enum class TextTrackKind : uint8_t {
   kSubtitles,
   kCaptions,
@@ -105,6 +109,7 @@ class TextTrack {
   Subscription AddCueChangeListener(std::function<void()> listener);
 
  private:
+  friend class internal::TextTrackCueIdAllocator;
   class Impl;
   std::unique_ptr<Impl> impl_;
 };

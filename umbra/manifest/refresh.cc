@@ -1,9 +1,12 @@
 #include "umbra/manifest/refresh.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -77,16 +80,51 @@ std::map<Id, const std::shared_ptr<const T>*> IndexById(
   return index;
 }
 
+absl::StatusOr<std::shared_ptr<const SegmentIndex>> RebaseDashTimeIndex(
+    const SegmentIndex& before, std::shared_ptr<const SegmentIndex> next) {
+  const auto* old_template = dynamic_cast<const TemplateSegmentIndex*>(&before);
+  const auto* new_template =
+      dynamic_cast<const TemplateSegmentIndex*>(next.get());
+  if (old_template == nullptr || new_template == nullptr ||
+      !old_template->UsesTimeOnly() || !new_template->UsesTimeOnly() ||
+      old_template->empty() || new_template->empty()) {
+    return next;
+  }
+  std::optional<std::int64_t> first =
+      SequenceForStart(*old_template, new_template->Start());
+  if (!first.has_value() && new_template->Start() >= old_template->End() &&
+      old_template->LastSequenceNumber() <
+          std::numeric_limits<std::int64_t>::max()) {
+    first = old_template->LastSequenceNumber() + 1;
+  }
+  if (!first.has_value()) {
+    return InvalidManifest(
+        "a DASH time template refresh has no matching segment start");
+  }
+  auto rebased = new_template->WithFirstSequenceNumber(*first);
+  if (!rebased.ok()) {
+    return rebased.status();
+  }
+  return std::shared_ptr<const SegmentIndex>(*std::move(rebased));
+}
+
 absl::StatusOr<std::shared_ptr<const Track>> ShareTrack(
     const std::shared_ptr<const Track>& previous,
-    const std::shared_ptr<const Track>& next) {
+    const std::shared_ptr<const Track>& next, bool rebase_dash_time) {
   Track candidate = *next;
   const SegmentIndexProvider& before = previous->segments;
   if (next->segments.is_resolved()) {
     if (before.is_resolved()) {
+      auto next_index = next->segments.SharedIndex();
+      if (rebase_dash_time) {
+        auto rebased = RebaseDashTimeIndex(*before.Index(), next_index);
+        if (!rebased.ok()) {
+          return rebased.status();
+        }
+        next_index = *std::move(rebased);
+      }
       absl::StatusOr<std::shared_ptr<const SegmentIndex>> merged =
-          MergeSegmentIndexes(before.SharedIndex(),
-                              next->segments.SharedIndex());
+          MergeSegmentIndexes(before.SharedIndex(), next_index);
       if (!merged.ok()) {
         return merged.status();
       }
@@ -104,7 +142,8 @@ absl::StatusOr<std::shared_ptr<const Track>> ShareTrack(
 
 absl::StatusOr<std::vector<std::shared_ptr<const Track>>> ShareTracks(
     const std::vector<std::shared_ptr<const Track>>& previous,
-    const std::vector<std::shared_ptr<const Track>>& next) {
+    const std::vector<std::shared_ptr<const Track>>& next,
+    bool rebase_dash_time) {
   const auto before = IndexById<TrackId, Track>(previous);
   std::vector<std::shared_ptr<const Track>> shared;
   shared.reserve(next.size());
@@ -119,7 +158,7 @@ absl::StatusOr<std::vector<std::shared_ptr<const Track>>> ShareTracks(
       continue;
     }
     absl::StatusOr<std::shared_ptr<const Track>> result =
-        ShareTrack(*found->second, track);
+        ShareTrack(*found->second, track, rebase_dash_time);
     if (!result.ok()) {
       return result.status();
     }
@@ -130,9 +169,9 @@ absl::StatusOr<std::vector<std::shared_ptr<const Track>>> ShareTracks(
 
 absl::StatusOr<std::shared_ptr<const SwitchingSet>> ShareSet(
     const std::shared_ptr<const SwitchingSet>& previous,
-    const std::shared_ptr<const SwitchingSet>& next) {
+    const std::shared_ptr<const SwitchingSet>& next, bool rebase_dash_time) {
   absl::StatusOr<std::vector<std::shared_ptr<const Track>>> tracks =
-      ShareTracks(previous->tracks, next->tracks);
+      ShareTracks(previous->tracks, next->tracks, rebase_dash_time);
   if (!tracks.ok()) {
     return tracks.status();
   }
@@ -146,7 +185,7 @@ absl::StatusOr<std::shared_ptr<const SwitchingSet>> ShareSet(
 
 absl::StatusOr<std::shared_ptr<const Period>> SharePeriod(
     const std::shared_ptr<const Period>& previous,
-    const std::shared_ptr<const Period>& next) {
+    const std::shared_ptr<const Period>& next, bool rebase_dash_time) {
   const auto before =
       IndexById<SwitchingSetId, SwitchingSet>(previous->switching_sets);
   Period candidate = *next;
@@ -159,14 +198,14 @@ absl::StatusOr<std::shared_ptr<const Period>> SharePeriod(
       continue;
     }
     absl::StatusOr<std::shared_ptr<const SwitchingSet>> result =
-        ShareSet(*found->second, set);
+        ShareSet(*found->second, set, rebase_dash_time);
     if (!result.ok()) {
       return result.status();
     }
     set = *std::move(result);
   }
   absl::StatusOr<std::vector<std::shared_ptr<const Track>>> trick_play =
-      ShareTracks(previous->trick_play, next->trick_play);
+      ShareTracks(previous->trick_play, next->trick_play, rebase_dash_time);
   if (!trick_play.ok()) {
     return trick_play.status();
   }
@@ -207,7 +246,9 @@ absl::StatusOr<std::shared_ptr<const Presentation>> RefreshPresentation(
       continue;
     }
     absl::StatusOr<std::shared_ptr<const Period>> result =
-        SharePeriod(*found->second, period);
+        SharePeriod(*found->second, period,
+                    previous->protocol == Protocol::kDash &&
+                        previous->type == PresentationType::kDynamic);
     if (!result.ok()) {
       return result.status();
     }

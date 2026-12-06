@@ -1,5 +1,8 @@
 # Design tokens
 
+**Package and product names may change before 1.0.0.** No package will be published before then;
+see [ADR-0041](../docs/adr/0041-releases-and-package-publication.md).
+
 `tokens/` is the source of player design data in the stable DTCG 2025.10
 [Format](https://www.designtokens.org/TR/2025.10/format/),
 [Color](https://www.designtokens.org/TR/2025.10/color/) and

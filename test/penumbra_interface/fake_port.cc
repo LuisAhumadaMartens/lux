@@ -747,7 +747,11 @@ size_t FakeAudioSink::Render(std::span<uint8_t> destination) {
 }
 
 FakePort::FakePort(std::shared_ptr<ControlTaskRunner> runner, FakeFaults faults)
-    : runner_(std::move(runner)), faults_(faults) {}
+    : runner_(std::move(runner)), faults_(faults) {
+  http_->SetFaults(
+      {.deliver_after_stop = faults.transport_callback_after_stop,
+       .regress_arrival_times = faults.transport_arrival_regresses});
+}
 
 absl::StatusOr<PortLimits> FakePort::GetLimits() const {
   PortCallScope const scope;
@@ -911,8 +915,10 @@ absl::StatusOr<std::unique_ptr<FallbackDemuxer>> FakePort::OpenFallbackDemuxer(
     std::shared_ptr<FallbackDemuxerCallbacks> callbacks) {
   PortCallScope const scope;
   static_cast<void>(request);
-  static_cast<void>(source);
-  static_cast<void>(callbacks);
+  if (faults_.fallback_retains_recipients) {
+    retained_fallback_source_ = std::move(source);
+    retained_fallback_callbacks_ = std::move(callbacks);
+  }
   return absl::UnimplementedError("the port has no fallback demuxer");
 }
 

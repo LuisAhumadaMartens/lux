@@ -72,6 +72,7 @@ struct MkvTrackSpec {
   uint64_t height = 90;
   uint64_t channels = 2;
   Bytes codec_private;
+  Bytes colour;
 };
 
 struct MkvFileSpec {

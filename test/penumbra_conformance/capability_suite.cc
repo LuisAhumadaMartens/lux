@@ -1,7 +1,12 @@
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/player.h"
@@ -15,6 +20,8 @@ namespace {
 
 constexpr int kRepeats = 3;
 constexpr int kProbeCount = 16;
+constexpr int kSpeedBatches = 5;
+constexpr int kSpeedQueries = 64;
 
 CapabilityRequest RequestFor(const StreamConfig& config) {
   CapabilityRequest request;
@@ -92,6 +99,39 @@ TEST_P(CapabilityConformance, QueriesDoNotConsumePlayerInstances) {
     }
   });
   EXPECT_TRUE(Create().ok());
+}
+
+TEST_P(CapabilityConformance, RepeatedQueriesAnswerWithinTheBudget) {
+  std::vector<CapabilityRequest> requests;
+  for (const auto& config : {VideoStream(), AudioStream()}) {
+    requests.push_back(RequestFor(config));
+  }
+  auto unknown = VideoStream();
+  unknown.info.codec = CodecId::kUnknown;
+  unknown.info.codec_string = "unsupported.codec";
+  requests.push_back(RequestFor(unknown));
+  absl::Duration best = absl::InfiniteDuration();
+  Run([&] {
+    const Port& port = Harness().UnderTest();
+    for (const CapabilityRequest& request : requests) {
+      ASSERT_TRUE(port.QueryDecoding(request).ok());
+    }
+    for (int batch = 0; batch < kSpeedBatches; ++batch) {
+      const auto start = std::chrono::steady_clock::now();
+      for (int query = 0; query < kSpeedQueries; ++query) {
+        for (const CapabilityRequest& request : requests) {
+          ASSERT_TRUE(port.QueryDecoding(request).ok());
+        }
+      }
+      const absl::Duration elapsed =
+          absl::FromChrono(std::chrono::steady_clock::now() - start);
+      best = std::min(best, elapsed / (kSpeedQueries *
+                                       static_cast<int64_t>(requests.size())));
+    }
+  });
+  RecordProperty("mean_query_nanoseconds", absl::ToInt64Nanoseconds(best));
+  EXPECT_LE(best, GetParam().capability_query_budget)
+      << "a cached capability query took " << absl::FormatDuration(best);
 }
 
 TEST_P(CapabilityConformance, SupportedStreamsCanCreateAPlayer) {

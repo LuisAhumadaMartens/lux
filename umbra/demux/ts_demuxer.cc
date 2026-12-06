@@ -811,7 +811,7 @@ void TsDemuxer::EmitCaptions(Stream& stream, ts::EsKind kind,
     return;
   }
   std::vector<std::vector<uint8_t>> payloads =
-      ExtractCaptionData(caption_codec, 4, *prefixed);
+      ExtractCaptionDataAnnexB(caption_codec, sample.data.span());
   for (std::vector<uint8_t>& payload : payloads) {
     if (stream.caption_stream_id == 0) {
       MetadataStreamInfo info;

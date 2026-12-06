@@ -22,6 +22,7 @@ class ReportTextCoverageTest(unittest.TestCase):
                 executable.parent.mkdir(parents=True, exist_ok=True)
                 executable.write_bytes(b"executable")
             def output(command):
+                self.assertNotIn("-show-functions", command)
                 if command[1] == "merge":
                     return "merged"
                 target = pathlib.Path(command[-1]).name

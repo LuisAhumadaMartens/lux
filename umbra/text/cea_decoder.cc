@@ -1,6 +1,7 @@
 #include "umbra/text/cea_decoder.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -143,6 +144,7 @@ class CeaDecoder::Impl {
       Clear(channel.displayed);
       Clear(channel.non_displayed);
     }
+    selected_channels_ = {0, 2};
     windows_.assign(kWindows, Window{});
     packet_.clear();
     packet_size_ = 0;
@@ -257,9 +259,11 @@ class CeaDecoder::Impl {
 
   static void Handle608MiscControl(Channel& channel, uint8_t first,
                                    uint8_t second) {
-    if (first >= 0x11 && first <= 0x17 && (second & 0x40) != 0) {
-      channel.row = static_cast<uint8_t>(
-          std::min<size_t>(14, ((first & 0x07) * 2) + ((second >> 5) & 1)));
+    if (first >= 0x10 && first <= 0x17 && (second & 0x40) != 0) {
+      constexpr std::array<uint8_t, 16> kPacRows = {10, 10, 0, 1, 2, 3, 11, 12,
+                                                    13, 14, 4, 5, 6, 7, 8,  9};
+      const size_t index = ((first & 0x07) << 1) | ((second >> 5) & 0x01);
+      channel.row = kPacRows.at(index);
       channel.column = (second & 0x10) != 0
                            ? static_cast<uint8_t>(((second >> 1) & 7) * 4)
                            : 0;
@@ -284,10 +288,15 @@ class CeaDecoder::Impl {
     if (repeated) {
       return;
     }
-    if (first >= 0x14) {
-      Process608ControlCode(index, channel, second, time, output);
-    } else {
+    const bool misc_control =
+        first >= 0x10 && first <= 0x17 &&
+        ((second & 0x40) != 0 ||
+         (first == 0x11 && second >= 0x20 && second <= 0x2F) ||
+         (first == 0x17 && second >= 0x21 && second <= 0x23));
+    if (misc_control || first < 0x14) {
       Handle608MiscControl(channel, first, second);
+    } else if (first == 0x14 || first == 0x15) {
+      Process608ControlCode(index, channel, second, time, output);
     }
   }
 
@@ -300,13 +309,31 @@ class CeaDecoder::Impl {
     }
   }
 
+  static bool IsValid608ControlPair(uint8_t first, uint8_t second) {
+    return (first >= 0x10 && first <= 0x15 && second >= 0x20 &&
+            second <= 0x2F) ||
+           (first == 0x17 && second >= 0x21 && second <= 0x23) ||
+           (first >= 0x11 && first <= 0x13 && second >= 0x30 &&
+            second <= 0x3F) ||
+           (first >= 0x11 && first <= 0x17 && second >= 0x40 &&
+            second <= 0x7F) ||
+           (first == 0x10 && second >= 0x40 && second <= 0x5F);
+  }
+
   void Decode608(uint8_t field, uint8_t first, uint8_t second, double time,
                  std::vector<CaptionSnapshot>& output) {
-    size_t index = static_cast<size_t>(field) * 2;
+    size_t index = selected_channels_.at(field);
     const bool control = first >= 0x10 && first <= 0x1F;
-    if (control && first >= 0x18) {
-      ++index;
-      first -= 8;
+    if (control) {
+      index = static_cast<size_t>(field) * 2;
+      if (first >= 0x18) {
+        ++index;
+        first -= 8;
+      }
+      if (!IsValid608ControlPair(first, second)) {
+        return;
+      }
+      selected_channels_.at(field) = index;
     }
     Channel& channel = channels_[index];
     if (first == 0x11 && second >= 0x30 && second <= 0x3F) {
@@ -317,7 +344,7 @@ class CeaDecoder::Impl {
       }
       return;
     }
-    if (first == 0x12 || first == 0x13) {
+    if ((first == 0x12 || first == 0x13) && second >= 0x20 && second <= 0x3F) {
       Decode608Extended(index, channel, second, time, output);
       return;
     }
@@ -574,6 +601,7 @@ class CeaDecoder::Impl {
   }
 
   std::vector<Channel> channels_;
+  std::array<size_t, 2> selected_channels_ = {0, 2};
   std::vector<Window> windows_;
   std::vector<uint8_t> packet_;
   size_t packet_size_ = 0;

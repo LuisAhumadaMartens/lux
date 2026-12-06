@@ -22,7 +22,7 @@ exported CMake package, for these reasons:
 | CMake target | Contents |
 |--------------|----------|
 | `penumbra::conformance_support` | Static library with `ControlRunnerAdapter`, which wraps Umbra's `SequencedTaskRunner` as the contract's `ControlTaskRunner`. Safe to link into any test. |
-| `penumbra::conformance_kit` | Object library with the nine parameterised suites, the fixture and the report listener. |
+| `penumbra::conformance_kit` | Object library with the eleven parameterised suites, the fixture and the report listener. |
 | `penumbra::conformance_main` | Object library with `main`, which installs the report listener. |
 
 The kit and main targets are object libraries on purpose: a static library would let the linker drop suites that
@@ -32,7 +32,7 @@ nothing references, and an unreferenced suite would silently not run.
 
 A port provides one `PortHarness` and one `PortCase`, then instantiates the suites.
 
-1. Subclass `penumbra::conformance::PortHarness`. It owns the port under test and returns it from `port()`. The
+1. Subclass `penumbra::conformance::PortHarness`. It owns the port under test and returns it from `UnderTest()`. The
    constructor-side factory receives the `ControlTaskRunner` that the kit drives with Umbra's virtual clock
    (`TestTaskEnvironment`); the port must run its control sequence on it. All other virtual methods are optional
    hooks that default to `kUnimplemented`:
@@ -45,10 +45,19 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `AdvancePlayback` | Let the given amount of playback time pass for the player (a test-only clock step). | `kClockAdvance` |
    | `DriveVsync` | Make a started `VideoSink` call `TakeDueFrame` once, as its vsync thread would, and return the frame. | `kVsyncDrive` |
    | `DriveAudioRender` | Make a started `AudioSink` fill one buffer from its source, as its audio thread would. | `kAudioRenderDrive` |
+   | `ServeHttp` | Make an `HttpFixture` (a status and body chunks, or an unreachable peer) available to the port's transport and return the URL that requests it. A fake scripts its transport; a real port serves the fixture from a loopback server that the harness owns. | `kHttpFixture` |
+   | `StepTransport` | Deliver at most the given number of pending transport callbacks and return how many were delivered. Only for a transport that delivers nothing on its own. | `kTransportStep` |
+   | `LoadFallbackClip` | Return the bytes and name hint of a small clip that the port's fallback demuxer plays, with at least one audio or video stream and a few samples in each. | `kFallbackDemuxer` |
+
+   Two more capabilities are declarations without a hook. `kCoarseHttpTiming` says that the transport reports
+   `coarse_timing` in its metrics, as a `fetch` transport does; a port that does not claim it must report exact
+   chunk arrival times. `kFallbackDemuxer` also says that the port fills the optional fallback-demuxer slot; a port
+   that does not claim it must answer `kUnimplemented` from both calls of the slot.
 
 2. Describe the port with a `PortCase`: a `name` (letters, digits and underscores; it becomes the GoogleTest
-   parameter name and the port name in the report), the `factory`, and the set of `Capability` values the port
-   claims.
+   parameter name and the port name in the report), the `factory`, the set of `Capability` values the port
+   claims, and `capability_query_budget`, the maximum mean repeated-query time for the fastest measured batch
+   (1 ms unless the port sets another value).
 3. Write a test binary that links `penumbra::conformance_kit`, `penumbra::conformance_main` and the port, and
    instantiate every suite with one macro:
 
@@ -62,14 +71,20 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    LUX_INSTANTIATE_PORT_CONFORMANCE(Conformance, Cases());
    ```
 
-   The macro instantiates all nine suites. GoogleTest fails a binary that defines a parameterised suite and never
+   The macro instantiates all eleven suites. GoogleTest fails a binary that defines a parameterised suite and never
    instantiates it, so a port cannot skip a suite by leaving it out.
 4. Register the binary with `gtest_discover_tests` and run it in CI on every platform leg where the port builds
    ([ADR-0021](../adr/0021-testing-strategy.md) requires target-executable kit runs against fake and actual ports).
    `test/penumbra_interface/` is the worked example: `fake_harness.*` is the harness, and
-   `fake_port_conformance_test.cc` the instantiation.
+   `fake_port_conformance_test.cc` the instantiation. `test/penumbra_desktop/desktop_conformance_test.cc` is the
+   example for a real port: it serves the HTTP fixtures from an in-process loopback server and loads the fallback
+   clip from `test/fixtures/fallback_demux/`.
 
-Tests run on a deterministic in-process control sequence with a fake clock: no sleeps, no network and no real time.
+Player and component tests run on a deterministic in-process control sequence with a fake clock. Capability
+performance uses a monotonic wall clock. The transport and fallback-demuxer suites call the port from the test thread and
+record the callbacks that the port makes on its own threads. Against a stepped transport they are fully
+deterministic. Against a real port they wait on a condition variable for the next callback, with a 60 second
+deadline that only a failing port reaches, and use nothing beyond the loopback interface.
 The synthetic streams match the shape of the `frame-numbered-h264-mp4` and `tone-1khz-2khz-aac-m4a` clips of the
 [conformance manifest](../../test/conformance/README.md) (640x360 H.264 and 48 kHz stereo AAC); the payload bytes
 are synthetic because the kit exercises the port contract, not codecs.
@@ -82,7 +97,8 @@ a skipped CTest result), never passed. Claim a capability only when the hook wor
 underclaim shows up as skips in the report. Tests that make no assumption about hooks run for every port.
 
 Some tests also skip on a property of the port: the instance-limit test skips when `max_players` is too large to
-exhaust, and the supported-streams test skips when the port does not decode the synthetic clip codecs.
+exhaust, the supported-streams test skips when the port does not decode the synthetic clip codecs, and the test for a
+port without the fallback-demuxer slot skips on a port that claims `kFallbackDemuxer`.
 
 ## Suites
 
@@ -91,12 +107,24 @@ exhaust, and the supported-streams test skips when the port does not decode the 
 | `LifecycleConformance` | Limits and API version, create and destroy, terminal idempotent `Stop`, destruction with pending work, creation failure at the instance limit without retained callbacks, invalid configuration, unsupported codec. |
 | `FlowControlConformance` | Grants name a known track with a positive maximum, one write per grant, invalid writes keep the grant, per-track and aggregate end of stream, fragment input. |
 | `SeekTicketConformance` | Strictly increasing tickets for Seek and Flush, a failed Seek leaving the generation unchanged, clock reset on Seek and preserved on Flush, counters reset, stale and future tickets, grants and end of stream reset, late events filtered. |
-| `ClockConformance` | Media time never decreases while playing, a paused player holds its position, Seek and Flush after playback. |
+| `ClockConformance` | Media time never decreases while playing, a paused player holds its position, Seek and Flush after playback. The snapshot's audio output latency is the unknown sentinel or a finite, non-negative duration when the player is new, playing, held, sought and flushed. |
 | `CallbackThreadingConformance` | Delivery inside a `CallbackScope`, no events after `Stop`, control-sequence delivery through `CallbackDispatcher`, observable delivery failure. |
 | `ErrorReportingConformance` | `PortError` keeps status, category and recovery hint; Status payloads survive; OK is never reported as an error; errors carry the current ticket. |
-| `CapabilityConformance` | Unsupported is `false` and not an error, repeated queries agree, queries allocate no player, `CanChangeType` is stable, false across stream types and consistent with `config_change` writes. |
+| `CapabilityConformance` | Unsupported is `false` and not an error, repeated queries agree, queries allocate no player, a repeated query answers within the port's budget, `CanChangeType` is stable, false across stream types and consistent with `config_change` writes. |
 | `OutputConformance` | Bounds only on punch-out video, current frame only on texture video, playback rate and volume validation, initial counters. |
 | `ComponentConformance` | Video and audio sink lifecycle, vsync pulls only due frames and stops at the barrier, short audio reads fill with silence, output latency, decoder grants, flush tickets and output lifetime after destruction. |
+| `TransportConformance` | One shared transport, invalid requests rejected without a callback, the head before the body and exactly one completion, an HTTP error status as a response, a transport failure as exactly one error, concurrent requests, arrival times that never decrease and metrics ordered from request start to completion, the declared timing precision, idempotent `Cancel`, handle destruction as cancellation, `Pause` and `Resume` without loss or duplication and `kFailedPrecondition` once the request ended, and `Stop` as the barrier after which no callback begins and `Start` is rejected. |
+| `FallbackDemuxerConformance` | A port without the slot answers `kUnimplemented` and retains no recipient. A port with it recognises its clip and rejects unknown bytes, rejects a missing recipient or a zero ticket, reports distinct playable streams, answers one grant with one delivery of at most the granted samples, follows the ticket rules for grants and seeks, ends every track exactly once, reports unknown bytes with one `kInvalidArgument` error, and makes no callback after `Stop`, which also releases the recipients. |
+
+### Capability query speed
+
+`RepeatedQueriesAnswerWithinTheBudget` is the counterpart of NPLB's `ValidatePerformance` for
+`SbMediaCanPlayMimeAndKeySystem`. It asks each of three requests once, so that a port may fill its cache, then times
+five batches of 64 rounds on the monotonic clock and compares the fastest batch's mean time for one query with
+`PortCase::capability_query_budget`. Taking the fastest batch keeps scheduling noise out of the result, because
+noise only adds time. The measured mean is recorded as the GoogleTest property `mean_query_nanoseconds`. The desktop
+port answers a cached query in under a microsecond, so the default budget of 1 ms fails only a port that probes a
+decoder or does I/O on every query.
 
 ## Machine-readable report
 
@@ -120,7 +148,8 @@ future conformance dashboard (#268):
 ```
 
 `result` is `passed`, `failed` or `skipped`. `interface_version` is `penumbra::kApiVersion` at build time. The
-`penumbra_conformance_report` CTest runs the fake port and validates this shape.
+`penumbra_conformance_report` CTest runs the fake port and validates this shape, and
+`penumbra_desktop_conformance_report` does the same for the desktop port.
 
 ## Proving the kit detects broken ports
 
@@ -132,22 +161,31 @@ each named expectation as `WILL_FAIL`, so the kit regresses loudly if it stops d
 | `broken_reentrant_callback` (delivers events outside a `CallbackScope`, so receivers cannot detect re-entry) | `CallbackThreadingConformance.EventsAreDeliveredInsideACallbackScope` |
 | `broken_ignored_seek_ticket` (accepts Seek and Flush without advancing its generation) | `SeekTicketConformance.SeekRequiresAStrictlyIncreasingTicket`, `SeekTicketConformance.StaleWriteIsDiscardedWithoutConsumingTheGrant` |
 | `broken_non_monotonic_audio_position` (media clock steps backwards) | `ClockConformance.MediaTimeNeverDecreasesWhilePlaying` |
+| `broken_transport_callback_after_stop` (the transport's `Stop` succeeds but pending callbacks still arrive) | `TransportConformance.StopIsTheCallbackBarrier` |
+| `broken_transport_arrival_regresses` (chunk arrival times decrease) | `TransportConformance.ArrivalTimesNeverDecrease` |
+| `broken_fallback_retains_recipients` (answers `kUnimplemented` but keeps the source and the callbacks) | `FallbackDemuxerConformance.APortWithoutTheSlotAnswersUnimplemented` |
 
 A filter that matches no test makes GoogleTest exit successfully, which fails a `WILL_FAIL` test, so renaming a test
 without updating the table is caught.
 
 ## Not covered yet
 
-These cases wait for work that is not on `main`; each is tracked on #71:
+Each of these is tracked on #71:
 
-- Transport conformance (cancel and stop barriers, pause and resume, monotonic arrival times and declared timing
-  precision, ADR-0026) needs the transport interface of #73.
-- The fallback-demuxer slot answering `kUnimplemented` and a real result, and the latency and refresh-rate
-  reporting of ADR-0024 and ADR-0025, need #322 and the matching interface additions. Monotonic media time is
-  covered by `ClockConformance` for the existing snapshot.
-- Capability-query speed needs a clock policy that is deterministic for real ports; today only consistency is
-  checked.
-- Cases driven by decoded manifest streams need a demuxer; the kit uses synthetic samples until one exists.
-- The desktop port assembly now supplies the available components and providers, but has no player implementation
-  yet, so only the fake port runs the kit. The desktop harness and kit run follow the reference player and media-clock
-  work.
+- **The data path of a port that issues its own grants.** The flow-control, stale-write, clock-advance,
+  callback-threading and error-injection cases need the `kDataRequestHook`, `kClockAdvance` and `kErrorInjection`
+  hooks. The desktop port's reference player grants on its own once the rate is positive and decodes on workers, so
+  those cases report skipped for it. Running them needs the kit to wait for a port's own `NeedsData` events and to
+  feed real samples from the `frame-numbered-h264-mp4` and `tone-1khz-2khz-aac-m4a` clips of the conformance
+  manifest in place of the synthetic four-byte payloads, which a real decoder rejects.
+- **Refresh-rate reporting** ([ADR-0024](../adr/0024-media-clock-and-av-sync.md)). The contract has no refresh-rate
+  query: the desktop port reports the rate through its own presenter interface, which the kit cannot reach. A
+  conformance case needs a contract addition first.
+- **Stream providers.** `ByteStreamProvider` and `ElementaryStreamProvider` have no kit cases yet. The desktop `file`
+  and HTTP providers are covered by `penumbra_desktop_file_test` and `penumbra_desktop_http_test`.
+- **Scoped transport and demuxer callbacks.** The suites do not require a `CallbackScope` around transport or
+  fallback-demuxer callbacks, because the desktop transport and demuxer do not set one.
+- **Real transport cancellation and pause barriers.** The absence of callbacks after cancellation, and while paused,
+  is verified with the stepped fake transport. A desktop-specific loopback test holds a callback in flight and
+  checks that `Stop` cannot succeed until it finishes. It does not independently prove that later callbacks
+  cannot begin, or exercise cancellation or pause on desktop.

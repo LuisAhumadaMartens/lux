@@ -7,6 +7,7 @@
 
 #include "umbra/player/events.h"
 #include "umbra/player/media_error.h"
+#include "umbra/player/media_state.h"
 #include "umbra/player/player.h"
 
 int main() {
@@ -45,6 +46,9 @@ int main() {
           });
 
   player->set_src("unsupported://example.test/video.mp4");
+  for (auto& task : std::exchange(tasks, {})) {
+    task();
+  }
   player->DispatchEvents();
 
   if (seen != std::vector<std::string>{"loadstart", "error"} ||

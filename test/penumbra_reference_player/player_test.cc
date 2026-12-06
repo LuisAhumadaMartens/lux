@@ -40,11 +40,14 @@ namespace {
 
 class TestVideoSink final : public VideoSink {
  public:
+  explicit TestVideoSink(std::shared_ptr<VideoFrameSource>* source)
+      : source_(source) {}
   absl::Status Start(std::shared_ptr<VideoFrameSource> frames) override {
     if (frames == nullptr) {
       return absl::InvalidArgumentError("missing frames");
     }
     frames_ = std::move(frames);
+    *source_ = frames_;
     return absl::OkStatus();
   }
   absl::Status SetBounds(OutputBounds bounds) override {
@@ -57,6 +60,7 @@ class TestVideoSink final : public VideoSink {
   }
 
  private:
+  std::shared_ptr<VideoFrameSource>* source_;
   std::shared_ptr<VideoFrameSource> frames_;
 };
 
@@ -232,7 +236,7 @@ class SyntheticPort final : public Port {
     if (mode != OutputMode::kTexture) {
       return absl::UnimplementedError("unsupported output mode");
     }
-    return std::unique_ptr<VideoSink>(std::make_unique<TestVideoSink>());
+    return std::unique_ptr<VideoSink>(std::make_unique<TestVideoSink>(&frames));
   }
   absl::StatusOr<std::unique_ptr<AudioSink>> CreateAudioSink() override {
     return absl::UnimplementedError("not used");
@@ -275,6 +279,8 @@ class SyntheticPort final : public Port {
     static_cast<void>(redacted_message);
     return absl::OkStatus();
   }
+
+  std::shared_ptr<VideoFrameSource> frames;
 
  private:
   std::shared_ptr<ControlTaskRunner> control_;
@@ -372,6 +378,72 @@ TEST(ReferencePlayerTest, DecodesSyntheticSampleAndRetainsCurrentFrame) {
                         EXPECT_TRUE(player->Stop().ok());
                       },
                       absl::ZeroDuration())
+                  .ok());
+  environment.RunUntilIdle();
+}
+
+TEST(ReferencePlayerTest, RemovesLateFramesBeforeAnEarlyFrameOnlyOnce) {
+  umbra::base::TestTaskEnvironment environment;
+  auto control = std::make_shared<conformance::ControlRunnerAdapter>(
+      environment.CreateSequencedTaskRunner(
+          umbra::base::TaskPriority::kControl));
+  SyntheticPort port(control);
+  auto events = std::make_shared<Events>();
+  PlayerConfig config;
+  config.streams = {VideoConfig()};
+  std::unique_ptr<Player> player;
+  ASSERT_TRUE(control
+                  ->PostTask(
+                      [&] {
+                        auto result = CreateReferencePlayer(config, events,
+                                                            port, control);
+                        ASSERT_TRUE(result.ok()) << result.status();
+                        player = std::move(*result);
+                        EXPECT_TRUE(player->SetPlaybackRate(1).ok());
+                      },
+                      absl::ZeroDuration())
+                  .ok());
+  environment.RunUntilIdle();
+  ASSERT_NE(player, nullptr);
+  ASSERT_NE(port.frames, nullptr);
+
+  const std::array<uint8_t, 5> bytes{0, 0, 1, 0x65, 0x80};
+  std::array<EncodedSample, 2> samples;
+  for (auto& sample : samples) {
+    sample.track_id = 7;
+    sample.data = SharedBytes::Copy(bytes);
+    sample.key_frame = true;
+  }
+  samples[0].pts = {.value = 0, .time_base = Rational::Of(1, 90000)};
+  samples[1].pts = {.value = 90000, .time_base = Rational::Of(1, 90000)};
+  ASSERT_TRUE(
+      control
+          ->PostTask(
+              [&] { EXPECT_TRUE(player->WriteSamples(1, 7, samples).ok()); },
+              absl::ZeroDuration())
+          .ok());
+  environment.RunUntilIdle();
+
+  EXPECT_FALSE(
+      port.frames->TakeDueFrame(MediaTime::FromMilliseconds(100)).has_value());
+  EXPECT_FALSE(
+      port.frames->TakeDueFrame(MediaTime::FromMilliseconds(100)).has_value());
+  ASSERT_TRUE(control
+                  ->PostTask(
+                      [&] {
+                        auto snapshot = player->GetSnapshot();
+                        ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+                        EXPECT_EQ(snapshot->frames.dropped, 1U);
+                      },
+                      absl::ZeroDuration())
+                  .ok());
+  environment.RunUntilIdle();
+  auto frame = port.frames->TakeDueFrame(MediaTime::FromSeconds(1));
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_EQ(frame->presentation_time, MediaTime::FromSeconds(1));
+  ASSERT_TRUE(control
+                  ->PostTask([&] { EXPECT_TRUE(player->Stop().ok()); },
+                             absl::ZeroDuration())
                   .ok());
   environment.RunUntilIdle();
 }

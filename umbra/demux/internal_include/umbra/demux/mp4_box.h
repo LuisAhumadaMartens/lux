@@ -19,6 +19,7 @@ inline constexpr uint32_t kBoxMdat = FourCc('m', 'd', 'a', 't');
 inline constexpr uint32_t kBoxSidx = FourCc('s', 'i', 'd', 'x');
 inline constexpr uint32_t kBoxEmsg = FourCc('e', 'm', 's', 'g');
 inline constexpr uint32_t kBoxPrft = FourCc('p', 'r', 'f', 't');
+inline constexpr uint32_t kBoxPssh = FourCc('p', 's', 's', 'h');
 inline constexpr uint32_t kBoxUuid = FourCc('u', 'u', 'i', 'd');
 inline constexpr uint32_t kBoxFree = FourCc('f', 'r', 'e', 'e');
 inline constexpr uint32_t kBoxSkip = FourCc('s', 'k', 'i', 'p');

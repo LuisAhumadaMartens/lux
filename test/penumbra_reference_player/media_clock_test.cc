@@ -92,6 +92,135 @@ TEST(MediaClockTest, AudioPositionInterpolationDoesNotRewind) {
   }
 }
 
+TEST(MediaClockTest, BackwardAudioResyncHoldsUntilAudioCatchesUp) {
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::FromMilliseconds(100),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 100'000},
+                    100'000);
+  clock.UpdateAudio({.media_time = MediaTime::FromMilliseconds(100),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 200'000},
+                    200'000);
+  EXPECT_EQ(clock.Now(250'000), MediaTime::FromMilliseconds(200));
+  clock.UpdateAudio({.media_time = MediaTime::FromMilliseconds(150),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 250'000},
+                    250'000);
+  EXPECT_EQ(clock.Now(300'000), MediaTime::FromMilliseconds(200));
+  EXPECT_EQ(clock.Now(350'000), MediaTime::FromMilliseconds(250));
+  clock.UpdateAudio({.media_time = MediaTime::FromMilliseconds(250),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 350'000},
+                    350'000);
+  EXPECT_EQ(clock.Now(400'000), MediaTime::FromMilliseconds(300));
+}
+
+TEST(MediaClockTest, DisablingAudioReleasesBackwardResyncHold) {
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::Zero(),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 200'000},
+                    200'000);
+  EXPECT_EQ(clock.Now(250'000), MediaTime::FromMilliseconds(200));
+  clock.SetAudioActive(false, 250'000);
+  EXPECT_EQ(clock.Now(300'000), MediaTime::FromMilliseconds(250));
+}
+
+TEST(MediaClockTest, BackwardResyncHoldExcludesPausedTime) {
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::Zero(),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 200'000},
+                    200'000);
+  clock.SetPaused(true, 250'000);
+  clock.SetPaused(false, 2'250'000);
+  EXPECT_EQ(clock.Now(2'350'000), MediaTime::FromMilliseconds(200));
+  EXPECT_EQ(clock.Now(2'450'000), MediaTime::FromMilliseconds(250));
+}
+
+TEST(MediaClockTest, BackwardResyncHoldUsesUpdatedPlaybackRate) {
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::Zero(),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 200'000},
+                    200'000);
+  clock.SetRate(0.0, 250'000);
+  clock.SetRate(2.0, 1'250'000);
+  EXPECT_EQ(clock.Now(1'300'000), MediaTime::FromMilliseconds(200));
+  EXPECT_EQ(clock.Now(1'350'000), MediaTime::FromMilliseconds(250));
+}
+
+TEST(MediaClockTest, SeekClearsBackwardResyncHold) {
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::Zero(),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 200'000},
+                    200'000);
+  clock.Reset(MediaTime::FromSeconds(1), 250'000);
+  clock.SetPaused(false, 250'000);
+  EXPECT_EQ(clock.Now(300'000), MediaTime::FromMilliseconds(1050));
+}
+
+TEST(MediaClockTest, FutureAudioObservationDoesNotReleaseResyncHold) {
+  MediaClock clock;
+  clock.Reset(MediaTime::Zero(), 0);
+  clock.SetRate(1.0, 0);
+  clock.SetPaused(false, 0);
+  clock.UpdateAudio({.media_time = MediaTime::Zero(),
+                     .output_latency = TimeDelta::Zero(),
+                     .audio_offset = TimeDelta::Zero(),
+                     .observed_at_us = 300'000},
+                    200'000);
+  EXPECT_EQ(clock.Now(250'000), MediaTime::FromMilliseconds(200));
+}
+
+TEST(MediaClockTest, FrequentAudioUpdatesPreserveElapsedMediaTime) {
+  for (const double drift : {0.9999, 1.0, 1.0001}) {
+    MediaClock clock;
+    clock.Reset(MediaTime::Zero(), 0);
+    clock.SetRate(1.0, 0);
+    clock.SetPaused(false, 0);
+    int64_t previous = 0;
+    for (int64_t now = 10'000; now <= 600'000'000; now += 10'000) {
+      const auto audible = static_cast<int64_t>(
+          static_cast<long double>(now) * static_cast<long double>(drift));
+      clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(audible),
+                         .output_latency = TimeDelta::Zero(),
+                         .audio_offset = TimeDelta::Zero(),
+                         .observed_at_us = now},
+                        now);
+      const int64_t actual = clock.Now(now).InMicroseconds();
+      EXPECT_GE(actual, previous);
+      EXPECT_NEAR(actual, audible, 1'000);
+      previous = actual;
+    }
+  }
+}
+
 TEST(MediaClockTest, TracksOneHundredPartsPerMillionAudioDrift) {
   MediaClock clock;
   clock.Reset(MediaTime::Zero(), 20'000);

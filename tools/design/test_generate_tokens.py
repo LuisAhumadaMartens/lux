@@ -62,6 +62,13 @@ class NamingTest(unittest.TestCase):
         cls.catalogue = token_model.load(TOKENS)
         cls.outputs = generate_tokens.render(cls.catalogue)
 
+    def test_cpp_resolver_value_initializes_tokens(self):
+        self.assertIn("  Tokens tokens{};\n", self.outputs[token_model.CPP_PATH])
+
+    def test_cpp_alias_value_is_initialized(self):
+        self.assertIn("    T target{};\n    target = tokens.*entry.target;\n",
+                      self.outputs[token_model.CPP_PATH])
+
     def test_underscore_and_dot_paths_map_to_distinct_names(self):
         underscore = self.catalogue.by_name["player.ad_band.background"]
         dotted = self.catalogue.by_name["player.ad.band.background"]

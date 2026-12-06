@@ -44,7 +44,7 @@ static_assert(!std::is_abstract_v<FakePlayer>);
 static_assert(!std::is_abstract_v<FakeDecoder>);
 static_assert(!std::is_abstract_v<FakeAudioSink>);
 static_assert(!std::is_abstract_v<FakeVideoSink>);
-static_assert(kApiVersion == 12);
+static_assert(kApiVersion == 13);
 StreamConfig Video(uint32_t track = 7) {
   StreamConfig config;
   config.info.track_id = track;
@@ -425,6 +425,7 @@ TEST_F(PortTest, RecreateHintAndCanonicalStatusArePreserved) {
   ASSERT_EQ(events_->events.size(), 1);
   const auto& error = std::get<PortError>(events_->events[0].detail);
   EXPECT_EQ(error.status.code(), absl::StatusCode::kUnavailable);
+  EXPECT_EQ(error.category, PortErrorCategory::kCapability);
   EXPECT_EQ(error.recovery, RecoveryHint::kRecreate);
 }
 

@@ -159,6 +159,7 @@ elseif(LUX_PORT STREQUAL "apple")
   add_subdirectory(penumbra/apple)
 endif()
 add_subdirectory(umbra/base)
+add_subdirectory(umbra/drm)
 add_subdirectory(umbra/settings)
 add_subdirectory(umbra/pipeline)
 add_subdirectory(umbra/source)
@@ -221,6 +222,10 @@ if(LUX_BUILD_APPLE_XCFRAMEWORK)
       "${CMAKE_SOURCE_DIR}/tools/apple/verify_xcframework.py"
       "${CMAKE_SOURCE_DIR}/build/apple/Lux.xcframework"
       "--slices=${LUX_APPLE_SLICES}")
+  add_test(NAME apple_icon_bundles
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_SOURCE_DIR}/tools/apple/icon_bundle.py"
+      "${CMAKE_SOURCE_DIR}/build/apple/ui" ${LUX_APPLE_SLICES})
 endif()
 
 set(_lux_package_dir "${CMAKE_INSTALL_LIBDIR}/cmake/Lux")

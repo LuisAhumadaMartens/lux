@@ -1,15 +1,18 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <ios>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -23,6 +26,7 @@
 #include "penumbra/desktop/decode_test_util.h"
 #include "penumbra/desktop/decoder_probe.h"
 #include "penumbra/desktop/desktop_component_factory.h"
+#include "penumbra/desktop/worker_decoder.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
@@ -55,6 +59,105 @@ using decode_test::EventCollector;
 using decode_test::Load;
 using decode_test::Session;
 using ::testing::IsEmpty;
+
+class BlockingDrainDecoder final : public WorkerDecoder {
+ public:
+  explicit BlockingDrainDecoder(std::shared_ptr<DecoderCallbacks> callbacks)
+      : WorkerDecoder(StreamInfo{}, 1, std::move(callbacks), 1) {
+    Start();
+  }
+
+  BlockingDrainDecoder(const BlockingDrainDecoder&) = delete;
+  BlockingDrainDecoder& operator=(const BlockingDrainDecoder&) = delete;
+
+  ~BlockingDrainDecoder() override {
+    ReleaseDrain();
+    (void)Stop();
+  }
+
+  bool WaitForDrain() {
+    std::unique_lock lock(mutex_);
+    return condition_.wait_for(lock, std::chrono::seconds(5),
+                               [this] { return draining_; });
+  }
+
+  void ReleaseDrain() {
+    const std::scoped_lock lock(mutex_);
+    released_ = true;
+    condition_.notify_all();
+  }
+
+ private:
+  absl::Status Decode([[maybe_unused]] const EncodedSample& sample) override {
+    return absl::OkStatus();
+  }
+
+  absl::Status Drain() override {
+    std::unique_lock lock(mutex_);
+    draining_ = true;
+    condition_.notify_all();
+    condition_.wait(lock, [this] { return released_; });
+    return absl::OkStatus();
+  }
+
+  void Reset() override {}
+
+  absl::Status CheckConfigChange(
+      [[maybe_unused]] const StreamInfo& from,
+      [[maybe_unused]] const StreamInfo& to) const override {
+    return absl::OkStatus();
+  }
+
+  std::mutex mutex_;
+  std::condition_variable condition_;
+  bool draining_ = false;
+  bool released_ = false;
+};
+
+bool NextIsGrant(EventCollector& events, SeekTicket ticket) {
+  const auto event = events.Next(std::chrono::seconds(5));
+  return event.has_value() && event->ticket == ticket &&
+         std::holds_alternative<NeedsData>(event->detail);
+}
+
+bool NextIsEndOfStream(EventCollector& events, SeekTicket ticket) {
+  const auto event = events.Next(std::chrono::seconds(5));
+  if (!event.has_value() || event->ticket != ticket) {
+    return false;
+  }
+  const auto* state = std::get_if<StateChanged>(&event->detail);
+  return state != nullptr && state->state == PlayerState::kEndOfStream;
+}
+
+TEST(WorkerDecoderTest, FlushDuringDrainDoesNotSuppressNewEndOfStream) {
+  auto events = std::make_shared<EventCollector>();
+  BlockingDrainDecoder decoder(events);
+  ASSERT_TRUE(NextIsGrant(*events, 1));
+  ASSERT_TRUE(decoder.EndOfStream(1).ok());
+  ASSERT_TRUE(decoder.WaitForDrain());
+
+  absl::Status flush_status;
+  std::thread flush([&] { flush_status = decoder.Flush(2); });
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  absl::Status probe;
+  do {
+    probe = decoder.EndOfStream(2);
+    if (probe.code() != absl::StatusCode::kInvalidArgument) {
+      break;
+    }
+    std::this_thread::yield();
+  } while (std::chrono::steady_clock::now() < deadline);
+  decoder.ReleaseDrain();
+  flush.join();
+  ASSERT_EQ(probe.code(), absl::StatusCode::kFailedPrecondition);
+  ASSERT_TRUE(flush_status.ok());
+
+  ASSERT_TRUE(NextIsEndOfStream(*events, 1));
+  ASSERT_TRUE(NextIsGrant(*events, 2));
+  ASSERT_TRUE(decoder.EndOfStream(2).ok());
+  EXPECT_TRUE(NextIsEndOfStream(*events, 2));
+}
 
 bool SilenceFfmpegLogs() {
   av_log_set_level(AV_LOG_QUIET);

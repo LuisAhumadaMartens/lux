@@ -5,7 +5,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
 #include <iterator>
 #include <map>
 #include <optional>
@@ -17,6 +16,7 @@
 #include <vector>
 
 #include "absl/strings/charconv.h"
+#include "settings_index.h"
 
 namespace lux::cli {
 namespace {
@@ -27,7 +27,7 @@ struct Setting {
 };
 
 std::map<std::string, Setting> ReadSettings() {
-  std::ifstream input(LUX_CLI_SETTINGS_INDEX);
+  std::istringstream input{std::string(kSettingsIndex)};
   std::map<std::string, Setting> settings;
   std::string line;
   std::string key;

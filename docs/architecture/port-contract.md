@@ -18,12 +18,12 @@ installed header. The layering allowlist now checks the installed and internal d
 internal directory permits only standard headers, Abseil and Penumbra interface headers. Abseil links and
 internal include paths are build-only, never exported to installed consumers.
 
-`penumbra::kApiVersion` is **12**. Version 1 was the player, component and platform-hook contract. Version 2
+`penumbra::kApiVersion` is **13**. Version 1 was the player, component and platform-hook contract. Version 2
 (#84, #73, ADR-0026 and ADR-0027) replaced `ComponentFactory::CreateVideoDecoder` and `CreateAudioDecoder` with
 `GetDecoderCandidates` and `CreateDecoder`, added `PlayerConfig.decoder`, and added the HTTP transport and
 stream-provider interfaces below, whose new pure virtual methods on `Port` are source-incompatible.
 `PlayerConfig.api_version` and
-`PortLimits.api_version` must match it. Version 3 added a port byte-budget query and a normal memory-pressure signal. Version 4 (#322, ADR-0025) added the optional fallback-demuxer slot, `FallbackDemuxerProvider`, which `Port` implements. Version 5 added VP8, Vorbis and Theora codec identifiers. Version 6 added sample framing to `StreamInfo`: H.264 and HEVC declare Annex B or length-prefixed NAL units and their length-field size, while AAC declares raw access units or ADTS headers. Version 7 adds `Port::GetCryptoProvider`, an optional AES-128-CBC capability that returns null when unsupported. Version 8 adds H.273 colour, HDR static metadata and Dolby Vision configuration to `VideoInfo`, plus HDR dynamic metadata on encoded samples. Version 9 adds `PlayerConfig.allow_preroll` and `Port::SetControlTaskRunner` for control-sequence binding and preroll before playback. Version 10 adds pitch-preservation control to `Player` and the initial playback rate and audible playback-rate bounds to `PlayerConfig`. Version 11 adds caption preference queries and a change observer. Version 12 adds optional sibling-file enumeration to byte-stream providers for local subtitle discovery. Reject a mismatch with `kInvalidArgument`; never guess a compatible layout. A source-incompatible change (including a new pure virtual method, changed ownership/thread semantics or changed enum meaning) increments the integer. Additive optional value fields may keep the version only when their defaults preserve old behaviour. Enum values cannot be reused or silently reinterpreted. There is no
+`PortLimits.api_version` must match it. Version 3 added a port byte-budget query and a normal memory-pressure signal. Version 4 (#322, ADR-0025) added the optional fallback-demuxer slot, `FallbackDemuxerProvider`, which `Port` implements. Version 5 added VP8, Vorbis and Theora codec identifiers. Version 6 added sample framing to `StreamInfo`: H.264 and HEVC declare Annex B or length-prefixed NAL units and their length-field size, while AAC declares raw access units or ADTS headers. Version 7 adds `Port::GetCryptoProvider`, an optional AES-128-CBC capability that returns null when unsupported. Version 8 adds H.273 colour, HDR static metadata and Dolby Vision configuration to `VideoInfo`, plus HDR dynamic metadata on encoded samples. Version 9 adds `PlayerConfig.allow_preroll` and `Port::SetControlTaskRunner` for control-sequence binding and preroll before playback. Version 10 adds pitch-preservation control to `Player` and the initial playback rate and audible playback-rate bounds to `PlayerConfig`. Version 11 adds caption preference queries and a change observer. Version 12 adds optional sibling-file enumeration to byte-stream providers for local subtitle discovery. Version 13 adds `HttpTransport::SetTlsPostQuantumMode` and optional TLS version and key-exchange-group values to HTTP completion metrics. Reject a mismatch with `kInvalidArgument`; never guess a compatible layout. A source-incompatible change (including a new pure virtual method, changed ownership/thread semantics or changed enum meaning) increments the integer. Additive optional value fields may keep the version only when their defaults preserve old behaviour. Enum values cannot be reused or silently reinterpreted. There is no
 stable binary ABI: core and ports rebuild together with one toolchain. An out-of-tree installed port contract
 requires a separately reviewed packaging/ABI decision.
 
@@ -58,6 +58,20 @@ Unless a table overrides it:
   on later control tasks. On failed Stop retain the instance and its recipients. Destroy only after successful
   Stop. The platform implementation must cancel work and synchronise the barrier without holding locks while
   invoking recipients.
+
+## HTTP transport TLS policy
+
+`HttpTransport::SetTlsPostQuantumMode` applies to new connections; requests
+already in progress keep their captured mode. `prefer` offers
+`X25519MLKEM768` before X25519, P-256 and P-384 when the desktop libcurl
+backend supports explicit OpenSSL groups. `off` offers only the classical
+groups. `require` uses TLS 1.3 and only `X25519MLKEM768`, rejects non-HTTPS
+requests and HTTPS-to-HTTP redirects, and reports a catalogued
+`NetworkTlsPostQuantumRequired` error when the policy cannot be met. A
+transport that does not control TLS groups uses the default no-op method, so
+Apple URLSession and web `fetch` behaviour is unchanged. The optional
+`HttpMetrics.tls_version` and `HttpMetrics.tls_key_exchange_group` fields are
+empty when a transport cannot observe them.
 
 ## Caption preferences
 
@@ -338,7 +352,7 @@ reservation rather than modifying the accepted ADR body or designing the later f
 | MIME/key-system capability probe | CapabilityRequest and synchronous QueryDecoding, supported/smooth/power-efficient per ADR-0016. Speed budget/cache conformance is #71. |
 | In-place codec-switch query | CanChangeType and sample config_change, with recreate fallback for unsupported changes. |
 | Maximum video capabilities | PlayerConfig.video_ceiling before resource allocation. |
-| Capability changed/restart | PortErrorCategory::kCapability plus RecoveryHint::kRecreate and canonical non-OK Status. The catalogue code is `CapabilityChanged` (4004, category decode, degraded, MediaError 3), which Umbra maps to the recreate step of ADR-0018. |
+| Capability changed/restart | PortErrorCategory::kCapability plus RecoveryHint::kRecreate and canonical non-OK Status. Umbra attempts recreation and, if its attempt budget is exhausted, maps an untagged status to `CapabilityChanged` (4004, category decode, degraded, MediaError 3). An attached authenticated detail takes precedence; a failure to create the replacement uses the creation failure mapping instead. |
 | EME DRM handle/session model | ADR-0016 explicitly reserves CDM attachment to D-27; encryption metadata and StreamConfig scheme are present now, no invented CDM interface. |
 | Player instance limit | GetLimits and CreatePlayer's `kResourceExhausted`; one instance per playback. |
 | Local/remote audio latency | PlaybackSnapshot and AudioSink::GetOutputLatency. |
@@ -351,9 +365,9 @@ interfaces that D-08 (#8) and D-14 (#14) left open are declared in
 
 **Errors:** the existing Status boundary deliberately contains no new structured payload/catalogue. #49's merged
 `MakeError`/`GetErrorDetail` helpers and catalogue integrate without changing these interfaces; an integration
-test passes their `kDecoderFallback` ErrorDetail through both port events and delivery failures. Capability
-change/recreate and instance exhaustion still use canonical codes because the current catalogue has no dedicated
-entries for them. Assigning those codes is a catalogue/D-06 follow-up, not a second payload here.
+test passes their `kDecoderFallback` ErrorDetail through both port events and delivery failures. For capability
+change/recreate, the port supplies the canonical status and Umbra applies the catalogue fallback above without
+requiring Penumbra to depend on Umbra. Instance exhaustion uses the creation failure mapping.
 
 **API reference:** every call's semantics are documented here, without source comments. The installed value
 types (`port_types.h`, `interface.h` and the media types) are in the

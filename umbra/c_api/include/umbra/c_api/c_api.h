@@ -4,6 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "abi.h"
+#include "error_codes.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -12,14 +15,6 @@ extern "C" {
 
 typedef uint64_t lux_handle;
 typedef uint64_t lux_track_handle;
-typedef int32_t lux_status;
-
-#define LUX_STATUS_OK ((lux_status)0)
-#define LUX_STATUS_INVALID_ARGUMENT ((lux_status)1)
-#define LUX_STATUS_INVALID_HANDLE ((lux_status)2)
-#define LUX_STATUS_UNSUPPORTED ((lux_status)3)
-#define LUX_STATUS_BUFFER_TOO_SMALL ((lux_status)4)
-#define LUX_STATUS_WRONG_THREAD ((lux_status)5)
 
 typedef struct lux_version_info {
   uint32_t struct_size;
@@ -32,15 +27,6 @@ typedef struct lux_player_config {
   void (*notify)(void* user_data);
   void* user_data;
 } lux_player_config;
-
-typedef struct lux_event {
-  uint32_t struct_size;
-  uint32_t type;
-  uint64_t sequence;
-  double current_time;
-  double duration;
-  uint32_t error_code;
-} lux_event;
 
 typedef struct lux_error_info {
   uint32_t struct_size;
@@ -63,59 +49,6 @@ typedef struct lux_statistics {
   uint64_t dropped_frames;
   double live_latency_ms;
 } lux_statistics;
-
-#define LUX_EVENT_LOADSTART 0
-#define LUX_EVENT_PROGRESS 1
-#define LUX_EVENT_SUSPEND 2
-#define LUX_EVENT_ABORT 3
-#define LUX_EVENT_ERROR 4
-#define LUX_EVENT_EMPTIED 5
-#define LUX_EVENT_STALLED 6
-#define LUX_EVENT_LOADEDMETADATA 7
-#define LUX_EVENT_LOADEDDATA 8
-#define LUX_EVENT_CANPLAY 9
-#define LUX_EVENT_CANPLAYTHROUGH 10
-#define LUX_EVENT_PLAYING 11
-#define LUX_EVENT_WAITING 12
-#define LUX_EVENT_SEEKING 13
-#define LUX_EVENT_SEEKED 14
-#define LUX_EVENT_ENDED 15
-#define LUX_EVENT_DURATIONCHANGE 16
-#define LUX_EVENT_TIMEUPDATE 17
-#define LUX_EVENT_PLAY 18
-#define LUX_EVENT_PAUSE 19
-#define LUX_EVENT_RATECHANGE 20
-#define LUX_EVENT_RESIZE 21
-#define LUX_EVENT_VOLUMECHANGE 22
-#define LUX_EVENT_WARNING 23
-
-#define LUX_TEXT_TRACK_SUBTITLES 0
-#define LUX_TEXT_TRACK_CAPTIONS 1
-#define LUX_TEXT_TRACK_DESCRIPTIONS 2
-#define LUX_TEXT_TRACK_CHAPTERS 3
-#define LUX_TEXT_TRACK_METADATA 4
-
-#define LUX_TEXT_TRACK_DISABLED 0
-#define LUX_TEXT_TRACK_HIDDEN 1
-#define LUX_TEXT_TRACK_SHOWING 2
-
-#define LUX_PRELOAD_NONE 0
-#define LUX_PRELOAD_METADATA 1
-#define LUX_PRELOAD_AUTO 2
-
-#define LUX_TIME_RANGES_BUFFERED 0
-#define LUX_TIME_RANGES_SEEKABLE 1
-
-#define LUX_STATISTIC_AVERAGE_INITIAL_STARTUP_TIME 0
-#define LUX_STATISTIC_STARTUP_FAILURES 1
-#define LUX_STATISTIC_PLAYBACK_FAILURE_PERCENTAGE 2
-#define LUX_STATISTIC_AVERAGE_PLAYBACK_STALLED_COUNT 3
-#define LUX_STATISTIC_AVERAGE_STALLED_TIME_PERCENTAGE 4
-#define LUX_STATISTIC_AVERAGE_PLAYBACK_BITRATE 5
-#define LUX_STATISTIC_AVERAGE_SEGMENT_BITRATE 6
-#define LUX_STATISTIC_RENDITION_SWITCH_COUNT 7
-#define LUX_STATISTIC_DROPPED_FRAMES 8
-#define LUX_STATISTIC_LIVE_LATENCY 9
 
 uint32_t lux_c_api_version(void);
 lux_status lux_negotiate_version(lux_version_info* info);

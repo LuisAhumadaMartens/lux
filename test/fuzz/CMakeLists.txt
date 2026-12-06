@@ -145,6 +145,12 @@ if(LUX_FUZZING)
 endif()
 
 lux_add_fuzz_target(
+  NAME dash_index_resolver_fuzzer
+  SOURCES dash_index_resolver_fuzzer/dash_index_resolver_fuzzer.cc
+  CORPUS fmp4_fragment_fuzzer/corpus
+  LIBRARIES umbra::pipeline)
+
+lux_add_fuzz_target(
   NAME dash_mpd_update_fuzzer
   SOURCES dash_mpd_update_fuzzer/dash_mpd_update_fuzzer.cc
   CORPUS dash_mpd_update_fuzzer/corpus

@@ -77,10 +77,18 @@ board, the roadmap by milestone, the definitions queue, and work by platform.
 
 ## Continuous integration
 
-[`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every pull request (whatever its base branch,
-so stacked pull requests are checked too), including edits that retarget the base branch, on every push to
-`main` and on demand. Pull request runs share a per-PR concurrency group; push and manual runs have unique
-groups so pending runs are not displaced.
+Pull requests against any branch run change classification, workflow lint, settings, compatibility and
+conformance manifest checks and `ci-ok`. The changed paths select C++ formatting, the
+three design token checks, documentation prose and the site build. Apply `full-ci` to run both native licence
+inventories and the remote conformance probe, and to enable the builds, clang-tidy, sanitizers, libFuzzer,
+A/V smoke and the C++ API reference for the affected paths.
+
+Opening, reopening, labelling or pushing commits to a pull request starts CI and CodeQL change classification.
+CodeQL analysis runs only on trusted `main` revisions. Editing a pull request description does not restart
+either workflow. Each workflow cancels superseded runs for the same pull request. Pushes to `main` always
+select the full suite. Each workflow lets its active `main` run finish and keeps only the newest push pending.
+Weekly and manual runs select the full suite and have separate groups for each run. The CI schedule runs on
+Thursdays at 02:13 UTC. See the [CI workflow](../.github/workflows/ci.yml).
 
 [ADR-0021](adr/0021-testing-strategy.md) defines the testing strategy and the merge/release evidence
 boundary. The table below describes implemented jobs, not its staged future gates. Missing assets,
@@ -96,19 +104,25 @@ calibrated thresholds or real-device/output results remain explicit evidence gap
 | **Validate settings** | Runs the stdlib-only TOML validator, base-revision compatibility checks, validator unit tests and deterministic parser fuzz smoke; always contributes to `ci-ok`. See [`settings/README.md`](../settings/README.md#validation). |
 | **Validate compatibility matrix** | Validates the matrix data, tier rules and evidence for supported cells, runs generator regression tests and checks the generated documentation and release-testing input for drift. See [`tools/compatibility/`](../tools/compatibility/). |
 | **Validate conformance manifest** | Validates the conformance manifest with the stdlib-only checker, rejects a stale attribution page, runs the parser and fetcher unit tests (local HTTP fixture, PyYAML parity required) and generates and verifies the synthetic clips offline; always contributes to `ci-ok`. See [`test/conformance/README.md`](../test/conformance/README.md#continuous-integration). |
-| **A/V synchronisation smoke check** | In `ci.yml`, runs only when changed paths touch the analyser, fixtures or CI workflow. One Linux job tests the analyser, generates and probes one short clip per container, captures a short MP4 through the headless desktop player, enforces the measured tolerance and uploads its JSON/SVG report. The change classifier and `ci-ok` require success for relevant changes and accept a skip otherwise. |
+| **A/V synchronisation smoke check** | On labelled pull requests, runs for changes to the analyser, fixtures or CI workflow. One Linux job tests the analyser, generates and probes one short clip per container, captures a short MP4 through the headless desktop player, enforces the measured tolerance and uploads its JSON/SVG report. The change classifier and `ci-ok` require success for relevant changes and accept a skip otherwise. |
 | **A/V synchronisation full matrix** | In `av-sync-full.yml`, runs weekly and on manual dispatch: Linux and macOS generate and probe ten-minute MP4, MPEG-TS and WebM variants at all required frame and audio rates. Each platform/container job also captures short real playback and enforces the measured tolerance; JSON/SVG reports are uploaded. See [`test/av_sync/README.md`](../test/av_sync/README.md). |
-| **Probe remote conformance vectors** | Probes the remote HLS/DASH vectors and every download source, then fetches and verifies the small downloads. It is non-blocking (`continue-on-error`) and not required by `ci-ok`: a failure reports an outage or link rot, not merge evidence. |
+| **Probe remote conformance vectors** | Probes the remote HLS/DASH vectors and every download source, then fetches and verifies the small downloads. A failed or cancelled probe fails `ci-ok` on a full run. |
 | **Linux x64 GCC 15**, **Linux x64 Clang 21**, **macOS arm64 Xcode 26.6** | Configure, build and test the `debug` and `release` presets, including the layering, C++ feature probe, installed-consumer, vcpkg manifest and fuzz corpus replay tests. |
 | **Linux x64 Clang 21 ASan/UBSan**, **Linux x64 Clang 21 TSan**, **macOS arm64 Xcode 26.6 ASan/UBSan** | Run the complete CTest suite under each applicable sanitizer, verify instrumentation in Lux compile commands and dependency archives, and preserve the output of deliberately failing opt-in canaries. |
 | **Linux x64 Clang 21 libFuzzer smoke** | Builds the `fuzz` preset with the pinned Clang, libFuzzer and ASan/UBSan-instrumented dependencies, replays every corpus and runs every registered fuzz target with the fixed `-runs`, `-seed`, `-rss_limit_mb` and `-timeout` budget. It publishes per-target text-parser coverage reports and container-parser coverage, then proves with opt-in canaries that a crash, a leak, running out of memory and a timeout each fail the run and keep a reproducer. The `fuzz-reports` artefact contains logs, statistics, reproducers and coverage reports. See [fuzz targets](../test/fuzz/README.md). |
-| **Windows x64 clang-cl 21 MSVC STL** | Installs the manifest's test dependencies for the `x64-windows` overlay triplet, excluding the desktop-only FFmpeg dependency, then configures, builds and tests the engine (Umbra and the Penumbra interface, no port) with the `windows-debug` and `windows-release` presets, including the layering, C++ feature probe, installed-consumer and vcpkg manifest tests. It runs `tools/cxx-probe` on clang-cl itself, not `cl.exe`, and publishes the probe matrix and JUnit reports as `reports-windows-clang-cl`. Sanitizers are not run on Windows yet. |
-| **Check documentation prose** | Runs `typos` (`en-gb`) over every Markdown file and Vale with the Google style over changed Markdown; Vale's error-level rules block. See [CONTRIBUTING.md](../CONTRIBUTING.md#documentation-site). |
-| **Documentation site** | Calls [`.github/workflows/pages.yml`](../.github/workflows/pages.yml): builds the Starlight site with warnings as errors, assembles the Pages artefact, checks internal links and anchors with lychee and, on `main` only, deploys to GitHub Pages. |
-| **WebAssembly** | On Linux only, changes to CMake, presets, settings schemas or web loader inputs configure, build and run the `wasm-debug`, `wasm-release` and `wasm-threaded` presets with pinned Emscripten and Node.js, then run the Chromium isolation-aware loader smoke test. |
-| **ci-ok** | Aggregates the others except the remote conformance probe and the scheduled A/V full matrix. It fails if a mandatory job failed or was cancelled, and checks classifier-controlled skips for C++, design tokens, A/V synchronisation, the C++ API reference, documentation site, WebAssembly and Windows engine jobs. |
+| **Windows x64 clang-cl 21 MSVC STL** | Installs the manifest's desktop and test dependencies for the `x64-windows-clang` overlay triplet, then configures, builds and tests the engine (Umbra and the Penumbra interface, no port) with the `windows-debug` and `windows-release` presets, including the layering, C++ feature probe, installed-consumer and vcpkg manifest tests. Target dependencies and `tools/cxx-probe` use clang-cl with the MSVC STL. The job publishes the probe matrix and JUnit reports as `reports-windows-clang-cl`. Sanitizers are not run on Windows yet. |
 
-The A/V smoke check follows the classifier's `av_sync` output for changes to
+| **Check documentation prose** | Runs `typos` (`en-gb`) over every Markdown file and Vale with the Google style over changed Markdown; Vale's error-level rules block. See [CONTRIBUTING.md](../CONTRIBUTING.md#documentation-site). |
+| **Documentation site** | Calls [`.github/workflows/pages.yml`](../.github/workflows/pages.yml): builds the Starlight site with warnings as errors, assembles the Pages artefact and checks internal links and anchors with lychee. A separate job deploys on `main`. |
+| **WebAssembly** | On Linux only, changes to CMake, presets, settings schemas or web loader inputs configure, build and run the `wasm-debug`, `wasm-release` and `wasm-threaded` presets with pinned Emscripten and Node.js, then run the Chromium isolation-aware loader smoke test. |
+| **ci-ok** | Checks the result of every job in `ci.yml` against the event, label and changed paths. |
+
+The Windows job remains active but its failure is temporarily non-blocking for
+`ci-ok` on pushes to main while the compiler and STL floor conflict is resolved
+in [#608](https://github.com/LuisAhumadaMartens/lux/issues/608). Cancellation
+or an unexpected skip still fails the gate.
+
+On labelled pull requests the A/V smoke check follows the classifier's `av_sync` output for changes to
 `tools/av_sync/**`, `test/av_sync/**`, the classifier and the two A/V workflows.
 The scheduled/manual full matrix is a separate workflow, so it does not start
 with every pull request or push.
@@ -117,33 +131,31 @@ The classify job also checks the committed error catalogue and its generator
 tests with Python 3.11+, including documentation-only changes. This prevents
 catalogue/SDK/reference drift from escaping the C++ path filter.
 
-**Required check.** `ci-ok` is designed to be the always-present aggregate check. When the fail-closed classifier
-marks a change as C++-relevant, it requires the normal build matrix, every sanitizer leg, the fuzz smoke and the Windows engine job to succeed. It
-permits those jobs to skip only when the classifier marks every changed path as documentation. This preserves
-ADR-0012's platform/path filtering; an unrelated web or documentation change does not start Apple builds. This
-workflow does not configure branch protection or assert that a ruleset already requires the check. The coordinator
-merge gate must require it; maintainers may also add it to the `main` ruleset when available.
+**Required check.** `ci-ok` runs even when a dependency fails or is skipped. It requires each selected
+job to succeed and each unselected job to report a skip. A failure, cancellation or missing classifier
+decision fails the check. The coordinator merge gate must require it. Maintainers can also add it to the
+`main` ruleset.
 
 Linux ASan enables leak detection. Apple's ASan runtime reports that
 `detect_leaks` is unsupported, so that option is omitted on macOS.
 
-**Path filter (ADR-0012).** The C++ matrix is skipped only when every changed path is documentation: `docs/**`
+**Pull request path filters (ADR-0012).** A labelled pull request skips the C++ matrix when every changed path is documentation, including `docs/**`
 except `docs/cpp-features.md` (the C++ probes read it), top-level `*.md`, any `README.md`, `.github/ISSUE_TEMPLATE/**`,
 `.github/pull_request_template.md`, `.github/labels.yml`, `.github/CODEOWNERS`, `LICENSE`, `NOTICE`, the site
 project `tools/site/**` and the prose-check configuration (`.typos.toml`, `.typos-adr.toml`, `.vale.ini`,
 `tools/vale/**`). The
 documentation site and prose jobs run when any changed path is Markdown, `docs/**`, `tools/site/**`, prose-check
 configuration, a public header under a layer's `include/` directory, `settings/**`, `.github/workflows/**` or
-`tools/ci/**` ([ADR-0022](adr/0022-documentation-site-and-api-reference.md)). Any other path, an empty diff or an
-event without a comparable base runs everything. Pull requests compare against their
-base branch; pushes compare against the previous head. Renames classify both the deleted and added paths;
+`tools/ci/**` ([ADR-0022](adr/0022-documentation-site-and-api-reference.md)). An empty or unavailable diff selects every path category. Pull requests compare against their
+base branch. Renames classify both the deleted and added paths;
 NUL-delimited Git output preserves literal Unicode, tab and newline filenames.
 
-The classifier separately decides whether the **C++ API reference** job runs: for changes to `docs/api/**`, an `include/` directory under `umbra/` or `penumbra/`, `test/consumer/examples/**`, `tools/cpp-reference/**`, `errors/**`, `tools/errors/**` or the CI workflow, and, failing closed, for an empty diff or an event without a comparable base. A change to the sidecars alone therefore skips the C++ matrix but still builds the reference. `ci-ok` requires the job to succeed when it is needed and to be skipped otherwise.
+The classifier separately decides whether the **C++ API reference** job runs: for changes to `docs/api/**`, an `include/` directory under `umbra/` or `penumbra/`, `test/consumer/examples/**`, `tools/cpp-reference/**`, `errors/**`, `tools/errors/**` or the CI workflow, and, failing closed, for an empty diff or an event without a comparable base. On a labelled pull request, a change to the sidecars alone skips the C++ matrix but still builds the reference. `ci-ok` requires the job to succeed when it is needed and to be skipped otherwise.
 
-The WebAssembly job has its own fail-closed output, `wasm`. It runs for the CMake files and presets, the Emscripten
-version pin, settings schemas, the web loader and its smoke tests, or CI workflow changes. `ci-ok` requires success
-for those inputs and an explicit skip for unrelated changes.
+The WebAssembly job has its own fail-closed output, `wasm`. On labelled pull requests it runs for CMake files and presets, the vcpkg manifest,
+Umbra code, the Penumbra interface and web port code, error catalogues, settings schemas, WASM tools, the web loader and its
+smoke tests, or CI workflow changes. `ci-ok` requires success for those inputs and an explicit skip for unrelated
+changes. Its release bundle size report is described in the [web build guide](architecture/web-build.md).
 
 **Toolchains.** Runners are named explicitly, never `*-latest`. Linux uses `ubuntu-26.04` with `g++-15` and
 `clang++-21` (libstdc++ 15) plus `nasm` for the x64 FFmpeg and dav1d builds. macOS uses `macos-26` (arm64) with
@@ -152,19 +164,19 @@ compiler, CMake, Ninja and runner image versions and publishes its C++ feature p
 in the `reports-<leg>` artefact, together with the JUnit reports. The matrix describes that runner's toolchain only;
 [`docs/cpp-features.md`](cpp-features.md) decides what is allowed.
 
-**vcpkg.** Each job checks out `microsoft/vcpkg` at the manifest's `builtin-baseline` (read from `vcpkg.json`, so
-the pin lives in one place), bootstraps it, and uses the `files` binary cache stored with `actions/cache`. The cache
-key combines the leg, triplet, a hash of the compiler version (and Xcode version), the baseline and a hash of
+**vcpkg.** Each job checks out `microsoft/vcpkg` at a fixed commit verified against the manifest's
+`builtin-baseline`, bootstraps it, and uses the `files` binary cache stored with `actions/cache`. The cache
+key combines the leg, triplet, the fixed baseline and a hash of
 `vcpkg.json` and the overlay triplets. Sanitizer triplets are distinct from the ordinary build triplets and from
 each other; their cache keys cannot reuse unsanitized or differently instrumented binaries. Partial matches
 remain scoped to the same sanitizer leg, and vcpkg reuses or rebuilds packages by ABI hash. The fuzz smoke
-uses the `x64-linux-asan` triplet without the desktop port, under its own `vcpkg-fuzz-` cache key. The cache is saved
+uses the `x64-linux-asan` triplet without the desktop port, under its own `vcpkg-v2-fuzz-` cache key. The cache is saved
 right after the first configure, so a later test failure does not discard a cold build.
 
 **Other rules.** Default token permissions are `contents: read`, checkouts do not persist credentials, superseded
-pull request runs are cancelled, and every job has a timeout. Only the Pages workflow's deploy job requests
-`pages: write` and `id-token: write`; `ci.yml` grants them to the reusable workflow call because a called
-workflow can only narrow its caller's token.
+pull request runs are cancelled, and every job has a timeout. Only the main-only deploy jobs in CI and the
+manual Pages deployment workflow request `pages: write` and `id-token: write`; the reusable site build has
+only read permissions.
 
 **Pinned actions.** Every action is pinned to a full commit SHA. Workflow files carry no comments and this page
 does not repeat the pins, so neither can go stale: the release behind a pin is recorded in the pull request that
@@ -224,8 +236,8 @@ actionlint
 ### Code scanning
 
 [`.github/workflows/codeql.yml`](../.github/workflows/codeql.yml) runs CodeQL's advanced setup with the
-`security-extended` query suite on every pull request, on every push to `main`, weekly on Monday at 03:41 UTC
-and on demand. Results appear under the repository's code scanning alerts and on pull requests. Default token
+`security-extended` query suite on every push to `main`, weekly on Monday at 03:41 UTC
+and on demand from `main`. Pull requests do not run the privileged analysis jobs. Results appear under the repository's code scanning alerts. Default token
 permissions are `contents: read`; only the two analysis jobs add `security-events: write` to upload results.
 
 | Job | What it analyses |
@@ -246,10 +258,8 @@ probe. The sanitizer canaries, which contain deliberate defects, and the Clang-o
 either.
 
 The job restores, but never saves, the **Linux x64 GCC 15** leg's vcpkg binary cache, computing the same key from
-the same compiler, triplet, baseline and manifest. A cold cache only makes the job slower. On pull requests it
-reuses the CI change classifier and skips the C++ analysis when every changed path is documentation. Pushes,
-scheduled and manual runs always analyse. Pull request runs use the default activity types, so retargeting a pull
-request does not start an analysis until the next push.
+the same triplet, baseline and manifest. A cold cache only makes the job slower. Pushes to `main`, scheduled runs and
+manual runs from `main` analyse C++.
 
 #### Cache and checkout hardening
 
@@ -257,7 +267,10 @@ CodeQL's `actions/cache-poisoning` and `actions/untrusted-checkout` queries run 
 vcpkg binary cache is restored with `actions/cache/restore`. Only a push to `main` saves one, through
 `actions/cache/save` guarded by `github.event_name == 'push' && github.ref == 'refs/heads/main'`, so a pull
 request run can never create or overwrite an entry that `main` restores. Workflows use `pull_request`, never
-`pull_request_target`, so a pull request runs with a read-only token and no secrets.
+`pull_request_target`, so a pull request runs with a read-only token and no secrets. Fixed checkout refs
+cannot be redirected through a pull request's manifest, and cache keys use only static values, matrix values
+and file hashes. The setup-node automatic package-manager cache is disabled.
+CodeQL's TRAP and dependency caches are disabled as well.
 
 ### Dependency updates
 
@@ -268,7 +281,8 @@ ecosystem's updates are grouped into one pull request, labelled `type:chore` wit
 - **vcpkg** moves `builtin-baseline` to the full commit SHA of the newest vcpkg release tag. Dependabot cannot
   order an untagged baseline commit against release tags, so the configuration ignores tags dated on or before
   the current baseline commit (see [CONTRIBUTING](../CONTRIBUTING.md#dependencies-vcpkg) for raising that
-  bound). The pull request runs the full CI matrix; review the licence of every changed port before merging.
+  bound). Update the fixed workflow pins and cache key prefixes to match, apply `full-ci` to run the matrix
+  and review the licence of every changed port before merging.
 - **GitHub Actions** replaces each full-SHA pin with the full commit SHA of the action's newest release, so
   pins stay immutable and pass the pin check. The pull request's title and description name the releases, which
   is the record of each pin (see **Pinned actions** above).

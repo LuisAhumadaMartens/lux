@@ -7,6 +7,7 @@
 #include <openssl/ec.h>
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <openssl/prov_ssl.h>
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <sys/poll.h>
@@ -197,7 +198,7 @@ bool SendResponse(ServerConnection& connection, int status,
 }
 
 absl::StatusOr<std::unique_ptr<HttpTestServer>> HttpTestServer::Start(
-    bool tls, ServerHandler handler) {
+    bool tls, ServerHandler handler, const HttpTestServerOptions& options) {
   static_cast<void>(std::signal(kSigPipe, SIG_IGN));
   std::unique_ptr<HttpTestServer> server(
       new HttpTestServer(tls, std::move(handler)));
@@ -234,6 +235,15 @@ absl::StatusOr<std::unique_ptr<HttpTestServer>> HttpTestServer::Start(
         SSL_CTX_use_PrivateKey(state->context, state->key) != 1) {
       return absl::InternalError("cannot configure the test TLS context");
     }
+    if ((!options.tls_groups.empty() &&
+         SSL_CTX_set1_groups_list(state->context, options.tls_groups.c_str()) !=
+             1) ||
+        (options.tls13_only &&
+         (SSL_CTX_set_min_proto_version(state->context, TLS1_3_VERSION) != 1 ||
+          SSL_CTX_set_max_proto_version(state->context, TLS1_3_VERSION) !=
+              1))) {
+      return absl::InternalError("cannot configure the test TLS groups");
+    }
     server->tls_state_ = std::move(state);
   }
   server->listen_fd_ = ::socket(AF_INET, SOCK_STREAM, 0);
@@ -269,6 +279,11 @@ std::string HttpTestServer::BaseUrl() const {
 std::vector<ServerRequest> HttpTestServer::Requests() const {
   const std::scoped_lock lock(mutex_);
   return requests_;
+}
+
+std::string HttpTestServer::NegotiatedGroup() const {
+  const std::scoped_lock lock(mutex_);
+  return negotiated_group_;
 }
 
 void HttpTestServer::Stop() {
@@ -331,6 +346,10 @@ void HttpTestServer::Serve(int fd) {
       SSL_free(ssl);
       ::close(fd);
       return;
+    }
+    if (const char* group = SSL_get0_group_name(ssl); group != nullptr) {
+      const std::scoped_lock lock(mutex_);
+      negotiated_group_ = group;
     }
     connection = std::make_unique<TlsConnection>(ssl);
   } else {

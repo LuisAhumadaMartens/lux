@@ -18,6 +18,44 @@ constexpr int kSteps = 10;
 
 }
 
+TEST_P(ClockConformance, SnapshotLatencyIsUnknownOrNonNegative) {
+  ASSERT_TRUE(Create().ok());
+  absl::StatusOr<PlaybackSnapshot> created;
+  absl::StatusOr<PlaybackSnapshot> playing;
+  absl::StatusOr<PlaybackSnapshot> held;
+  Run([&] {
+    created = CurrentPlayer().GetSnapshot();
+    EXPECT_TRUE(CurrentPlayer().SetPlaybackRate(1).ok());
+    playing = CurrentPlayer().GetSnapshot();
+    EXPECT_TRUE(CurrentPlayer().SetPlaybackRate(0).ok());
+    held = CurrentPlayer().GetSnapshot();
+  });
+  for (const auto* snapshot : {&created, &playing, &held}) {
+    ASSERT_TRUE(snapshot->ok()) << snapshot->status();
+    const TimeDelta latency = (*snapshot)->audio_output_latency;
+    EXPECT_TRUE(latency.is_unknown() ||
+                (latency.is_finite() && latency >= TimeDelta::Zero()));
+    const MediaTime position = (*snapshot)->media_time;
+    EXPECT_TRUE(position.is_unknown() || position.is_finite());
+  }
+}
+
+TEST_P(ClockConformance, SnapshotLatencySurvivesSeekAndFlush) {
+  ASSERT_TRUE(Create().ok());
+  ASSERT_TRUE(DoSeek(2, MediaTime::FromSeconds(5)).ok());
+  absl::StatusOr<PlaybackSnapshot> sought;
+  Run([&] { sought = CurrentPlayer().GetSnapshot(); });
+  ASSERT_TRUE(DoFlush(3).ok());
+  absl::StatusOr<PlaybackSnapshot> flushed;
+  Run([&] { flushed = CurrentPlayer().GetSnapshot(); });
+  for (const auto* snapshot : {&sought, &flushed}) {
+    ASSERT_TRUE(snapshot->ok()) << snapshot->status();
+    const TimeDelta latency = (*snapshot)->audio_output_latency;
+    EXPECT_TRUE(latency.is_unknown() ||
+                (latency.is_finite() && latency >= TimeDelta::Zero()));
+  }
+}
+
 TEST_P(ClockConformance, MediaTimeNeverDecreasesWhilePlaying) {
   LUX_PORT_REQUIRE(Capability::kClockAdvance);
   ASSERT_TRUE(Create().ok());

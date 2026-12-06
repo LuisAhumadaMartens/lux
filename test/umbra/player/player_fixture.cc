@@ -15,12 +15,14 @@
 #include "gtest/gtest.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
+#include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
@@ -118,17 +120,20 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
     return settings.Get(settings::kQoeEnabled);
   };
   internal::PlayerDependencies dependencies;
+  dependencies.port = {std::shared_ptr<void>(),
+                       static_cast<penumbra::Port*>(&port_)};
   dependencies.factory = Borrow(port_);
   dependencies.capabilities = BorrowCapabilities(port_);
   dependencies.resolve_source =
-      [this](
-          std::string_view url, TextTrackList*,
-          const internal::TextTrackRoutingOptions&,
-          const std::vector<std::string>& preferred_languages,
-          bool prefer_descriptions) -> std::unique_ptr<pipeline::SampleSource> {
+      [this](std::string_view url, TextTrackList*,
+             const internal::TextTrackRoutingOptions&,
+             const std::vector<std::string>& preferred_languages,
+             bool prefer_descriptions, pipeline::CmcdOptions cmcd)
+      -> std::unique_ptr<pipeline::SampleSource> {
     resolved_.emplace_back(url);
     resolved_audio_languages_ = preferred_languages;
     resolved_prefer_descriptions_ = prefer_descriptions;
+    resolved_cmcd_.push_back(cmcd);
     if (source_factory_) {
       return source_factory_(url);
     }

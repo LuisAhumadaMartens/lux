@@ -2,6 +2,7 @@
 
 #include <absl/time/time.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <fstream>
 #include <iterator>
@@ -9,6 +10,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 
 #include "gtest/gtest.h"
@@ -19,6 +21,7 @@
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
+#include "umbra/manifest/validate.h"
 
 namespace umbra::manifest {
 namespace {
@@ -28,6 +31,69 @@ std::string ReadFixture(std::string_view name) {
                      std::string(name));
   return {std::istreambuf_iterator<char>(file),
           std::istreambuf_iterator<char>()};
+}
+
+TEST(DashMpdParserTest, ParsesFfmpegStaticManifest) {
+  const auto result = ParseDashMpd(ReadFixture("ffmpeg-static.mpd"));
+  ASSERT_TRUE(result.ok()) << result.status();
+  ASSERT_EQ(result->periods.size(), 1U);
+  ASSERT_EQ(result->periods[0]->switching_sets.size(), 2U);
+  ASSERT_EQ(result->periods[0]->switching_sets[0]->tracks.size(), 1U);
+  ASSERT_EQ(result->periods[0]->switching_sets[1]->tracks.size(), 1U);
+  const SegmentIndex* index =
+      result->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->At(0).uri, "chunk-stream0-00001.m4s");
+  ASSERT_FALSE(index->InitSections().empty());
+  EXPECT_EQ(index->InitSections()[0].uri, "init-stream0.m4s");
+  const SegmentIndex* audio =
+      result->periods[0]->switching_sets[1]->tracks[0]->segments.Index();
+  ASSERT_NE(audio, nullptr);
+  ASSERT_FALSE(audio->InitSections().empty());
+  EXPECT_EQ(audio->InitSections()[0].uri, "init-stream1.m4s");
+}
+
+TEST(DashMpdParserTest, ExpandsInheritedInitializationPerRepresentation) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<BaseURL>https://cdn.test/root/</BaseURL><Period id='p'>"
+      "<AdaptationSet id='a' mimeType='video/mp4'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='1' "
+      "initialization='init-$$-$RepresentationID$-$Bandwidth%05d$.mp4'/>"
+      "<Representation id='one' bandwidth='123'/>"
+      "<Representation id='two' bandwidth='456'/>"
+      "</AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  ASSERT_EQ(result->periods.size(), 1U);
+  ASSERT_EQ(result->periods[0]->switching_sets.size(), 1U);
+  const auto& tracks = result->periods[0]->switching_sets[0]->tracks;
+  ASSERT_EQ(tracks.size(), 2U);
+  const SegmentIndex* first = tracks[0]->segments.Index();
+  const SegmentIndex* second = tracks[1]->segments.Index();
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  ASSERT_EQ(first->InitSections().size(), 1U);
+  ASSERT_EQ(second->InitSections().size(), 1U);
+  EXPECT_EQ(first->InitSections()[0].uri,
+            "https://cdn.test/root/init-$-one-00123.mp4");
+  EXPECT_EQ(second->InitSections()[0].uri,
+            "https://cdn.test/root/init-$-two-00456.mp4");
+}
+
+TEST(DashMpdParserTest, RejectsInvalidInitializationTemplates) {
+  for (const char* value : {"$Number$", "$Time$", "$Unknown$", "$Bandwidth",
+                            "$RepresentationID%05d$"}) {
+    const std::string xml =
+        std::string(
+            "<MPD type='static' mediaPresentationDuration='PT2S'>"
+            "<Period id='p'><AdaptationSet id='a' "
+            "mimeType='video/mp4'><Representation id='r' "
+            "bandwidth='100'><SegmentTemplate media='$Number$.m4s' "
+            "duration='1' initialization='") +
+        value + "'/></Representation></AdaptationSet></Period></MPD>";
+    EXPECT_FALSE(ParseDashMpd(xml).ok()) << value;
+  }
 }
 
 std::string TimeText(penumbra::TimeDelta duration) {
@@ -536,6 +602,43 @@ TEST(DashMpdParserTest, RetainsSegmentBaseRangesAndInitializationLocation) {
   EXPECT_EQ(provider.Location()->init_section->byte_range->length, 100);
 }
 
+TEST(DashMpdParserTest, RetainsInheritedSegmentBaseTimelineMapping) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT12S'>"
+      "<BaseURL>https://cdn.example/video.mp4</BaseURL>"
+      "<Period id='p' start='PT10S' duration='PT2S'>"
+      "<AdaptationSet id='a' mimeType='video/mp4'>"
+      "<SegmentBase timescale='1000' presentationTimeOffset='500'/>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentBase indexRange='100-199'/></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto& location =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Location();
+  ASSERT_TRUE(location.has_value());
+  EXPECT_EQ(location->period_start.InMicroseconds(), 10000000);
+  EXPECT_EQ(location->timescale, 1000);
+  EXPECT_EQ(location->presentation_time_offset, 500);
+}
+
+TEST(DashMpdParserTest, RejectsInvalidSegmentBaseTimelineMapping) {
+  for (const std::string_view attributes :
+       {"timescale='0'", "timescale='4294967296'", "timescale='invalid'",
+        "presentationTimeOffset='-1'", "presentationTimeOffset='invalid'"}) {
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT2S'>"
+        "<BaseURL>https://cdn.example/video.mp4</BaseURL>"
+        "<Period id='p' duration='PT2S'>"
+        "<AdaptationSet id='a' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='100'><SegmentBase " +
+        std::string(attributes) +
+        " indexRange='100-199'/></Representation></AdaptationSet></Period></"
+        "MPD>";
+    EXPECT_FALSE(ParseDashMpd(xml).ok()) << attributes;
+  }
+}
+
 TEST(DashMpdParserTest, MatchesTemplateTimelineExpectedModelGolden) {
   ExpectGolden("template-timeline");
 }
@@ -546,6 +649,213 @@ TEST(DashMpdParserTest, MatchesSegmentListAndSidxExpectedModelGolden) {
 
 TEST(DashMpdParserTest, MatchesLiveEventsAndProtectionExpectedModelGolden) {
   ExpectGolden("live-events");
+}
+
+TEST(DashMpdParserTest, NormalisesProtectionSystemsAndRetainsPsshAndLicence) {
+  constexpr std::string_view xml = R"(
+    <MPD type="static" mediaPresentationDuration="PT1S">
+      <Period id="p" duration="PT1S"><AdaptationSet id="a" mimeType="video/mp4">
+        <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011"
+          value="cbcs" cenc:default_KID="00112233-4455-6677-8899-AABBCCDDEEFF"/>
+        <ContentProtection schemeIdUri="URN:UUID:EDEF8BA9-79D6-4ACE-A3C8-27DCD51D21ED">
+          <cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXN0</cenc:pssh>
+          <cenc:pssh>
+            AAAAOHBzc2gBAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAEAESIzRFVmd4iZqrvM3e7/AAAABHRlc3Q=
+          </cenc:pssh>
+          <cenc:pssh>AAAAAXBzc2gAAAAAAAAALAAAAADt74upedZKzqPIJ9zVHSHtAAAABHRlc3Q=</cenc:pssh>
+          <cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXN0</cenc:pssh>
+          <dashif:Laurl licenseUrl="https://example.test/licence?a=1&amp;b=2"/>
+        </ContentProtection>
+        <ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/>
+        <ContentProtection schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95"/>
+        <ContentProtection schemeIdUri="urn:uuid:94ce86fb-07ff-4f43-adb8-93d2fa968ca2"/>
+        <ContentProtection schemeIdUri="urn:uuid:1077efec-c0b2-4d02-ace3-3c1e52e2fb4b"/>
+        <Representation id="r" bandwidth="100"><SegmentBase/></Representation>
+      </AdaptationSet></Period>
+    </MPD>)";
+  auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto& protection = parsed->periods[0]->switching_sets[0]->protection;
+  ASSERT_TRUE(protection.has_value());
+  EXPECT_EQ(protection->scheme, penumbra::EncryptionScheme::kCbcs);
+  const SystemId kid = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+                        0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff};
+  EXPECT_EQ(protection->default_key_id, kid);
+  const SystemId widevine = {0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce,
+                             0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed};
+  ASSERT_EQ(protection->system_ids.size(), 4U);
+  EXPECT_EQ(protection->system_ids[0], widevine);
+  EXPECT_EQ(protection->system_ids[1],
+            (SystemId{0x9a, 0x04, 0xf0, 0x79, 0x98, 0x40, 0x42, 0x86, 0xab,
+                      0x92, 0xe6, 0x5b, 0xe0, 0x88, 0x5f, 0x95}));
+  EXPECT_EQ(protection->system_ids[2],
+            (SystemId{0x94, 0xce, 0x86, 0xfb, 0x07, 0xff, 0x4f, 0x43, 0xad,
+                      0xb8, 0x93, 0xd2, 0xfa, 0x96, 0x8c, 0xa2}));
+  EXPECT_EQ(protection->system_ids[3],
+            (SystemId{0x10, 0x77, 0xef, 0xec, 0xc0, 0xb2, 0x4d, 0x02, 0xac,
+                      0xe3, 0x3c, 0x1e, 0x52, 0xe2, 0xfb, 0x4b}));
+  ASSERT_EQ(protection->init_data.size(), 3U);
+  EXPECT_EQ(protection->init_data[0].system_id, widevine);
+  EXPECT_EQ(protection->init_data[0].data.size(), 36U);
+  EXPECT_EQ(protection->init_data[1].system_id, widevine);
+  EXPECT_EQ(protection->init_data[1].data.size(), 56U);
+  EXPECT_EQ(protection->init_data[2].system_id, widevine);
+  EXPECT_EQ(protection->init_data[2].data.size(), 44U);
+  EXPECT_EQ(protection->key_uri, "https://example.test/licence?a=1&b=2");
+}
+
+TEST(DashMpdParserTest, IgnoresMalformedOrMismatchedProtectionData) {
+  constexpr std::string_view xml = R"(
+    <MPD type="static" mediaPresentationDuration="PT1S">
+      <Period id="p" duration="PT1S"><AdaptationSet id="a" mimeType="video/mp4">
+        <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011"
+          default_KID="00112233-4455-6677-8899-aabbccddeef-">
+          <cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXN0=</cenc:pssh>
+          <cenc:pssh>AAAAIHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXN0</cenc:pssh>
+          <cenc:pssh>AAAAOHBzc2gBAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAIAESIzRFVmd4iZqrvM3e7/AAAABHRlc3Q=</cenc:pssh>
+          <cenc:pssh>AAAAJHBzc2gCAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXN0</cenc:pssh>
+        </ContentProtection>
+        <ContentProtection schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95">
+          <cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXN0</cenc:pssh>
+        </ContentProtection>
+        <ContentProtection schemeIdUri="urn:uuid:00000000-0000-0000-0000-000000000000">
+          <cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXN0</cenc:pssh>
+        </ContentProtection>
+        <Representation id="r" bandwidth="100"><SegmentBase/></Representation>
+      </AdaptationSet></Period>
+    </MPD>)";
+  auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const auto& protection = parsed->periods[0]->switching_sets[0]->protection;
+  ASSERT_TRUE(protection.has_value());
+  EXPECT_FALSE(protection->default_key_id.has_value());
+  EXPECT_EQ(protection->system_ids.size(), 1U);
+  EXPECT_TRUE(protection->init_data.empty());
+}
+
+TEST(DashMpdParserTest, LimitsDistinctProtectionInitDataDuringParsing) {
+  constexpr std::string_view alphabet =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::string xml =
+      "<MPD type='static' mediaPresentationDuration='PT1S'>"
+      "<Period id='p' duration='PT1S'><AdaptationSet id='a' "
+      "mimeType='video/mp4'><ContentProtection "
+      "schemeIdUri='urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed'>";
+  for (std::size_t i = 0; i < kMaxProtectionEntries; ++i) {
+    xml += "<cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZX";
+    xml += alphabet[i / alphabet.size()];
+    xml += alphabet[i % alphabet.size()];
+    xml += "</cenc:pssh>";
+  }
+  const std::string suffix =
+      "</ContentProtection><Representation id='r' bandwidth='100'>"
+      "<SegmentBase/></Representation></AdaptationSet></Period></MPD>";
+  const std::string duplicate =
+      "<cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXAA"
+      "</cenc:pssh>";
+  auto at_limit = ParseDashMpd(xml + duplicate + suffix);
+  ASSERT_TRUE(at_limit.ok()) << at_limit.status();
+  EXPECT_EQ(
+      at_limit->periods[0]->switching_sets[0]->protection->init_data.size(),
+      kMaxProtectionEntries);
+  auto over_limit =
+      ParseDashMpd(xml +
+                   "<cenc:pssh>AAAAJHBzc2gAAAAA7e+LqXnWSs6jyCfc1R0h7QAAAAR0ZXBA"
+                   "</cenc:pssh>" +
+                   suffix);
+  ASSERT_FALSE(over_limit.ok());
+  EXPECT_NE(over_limit.status().message().find("too many protection entries"),
+            std::string_view::npos);
+}
+
+TEST(DashMpdParserTest, RejectsUnsupportedMp4ProtectionSchemesAtEitherLevel) {
+  for (const std::string_view value :
+       {"cens", "cbc1", "", "cenc:", "cenc:123456789", "cenc:1g", "cenc:1:2"}) {
+    for (const bool representation_level : {false, true}) {
+      const std::string protection =
+          "<ContentProtection schemeIdUri='urn:mpeg:dash:mp4protection:2011' "
+          "value='" +
+          std::string(value) + "'/>";
+      const std::string xml =
+          "<MPD type='static' mediaPresentationDuration='PT1S'>"
+          "<Period id='p' duration='PT1S'><AdaptationSet id='a' "
+          "mimeType='video/mp4'><ContentProtection "
+          "schemeIdUri='urn:mpeg:dash:mp4protection:2011' value='cenc'/>" +
+          (representation_level ? "" : protection) +
+          "<Representation id='r' bandwidth='100'>" +
+          (representation_level ? protection : "") +
+          "<SegmentBase/></Representation></AdaptationSet></Period></MPD>";
+      auto parsed = ParseDashMpd(xml);
+      ASSERT_FALSE(parsed.ok()) << value << " " << representation_level;
+      EXPECT_NE(
+          parsed.status().message().find("unsupported DASH encryption scheme"),
+          std::string_view::npos);
+    }
+  }
+}
+
+TEST(DashMpdParserTest, AcceptsVersionQualifiedMp4ProtectionSchemes) {
+  for (const auto& [value, scheme] :
+       {std::pair{"cenc:00010000", penumbra::EncryptionScheme::kCenc},
+        std::pair{"CBCS:a", penumbra::EncryptionScheme::kCbcs}}) {
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT1S'>"
+        "<Period id='p' duration='PT1S'><AdaptationSet id='a' "
+        "mimeType='video/mp4'><ContentProtection "
+        "schemeIdUri='urn:mpeg:dash:mp4protection:2011' value='" +
+        std::string(value) +
+        "'/><Representation id='r' bandwidth='100'><SegmentBase/>"
+        "</Representation></AdaptationSet></Period></MPD>";
+    auto parsed = ParseDashMpd(xml);
+    ASSERT_TRUE(parsed.ok()) << value << " " << parsed.status();
+    const auto& protection = parsed->periods[0]->switching_sets[0]->protection;
+    ASSERT_TRUE(protection.has_value());
+    EXPECT_EQ(protection->scheme, scheme);
+  }
+}
+
+TEST(DashMpdParserTest, PreservesSplitLicenceText) {
+  for (const auto& [text, expected] :
+       {std::pair{" https://e.test/<!--x-->license?a=1&amp;<!--x-->b=2 ",
+                  "https://e.test/license?a=1&b=2"},
+        std::pair{" https://e.test/a <!--x--> b ", "https://e.test/a  b"}}) {
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT1S'>"
+        "<Period id='p' duration='PT1S'><AdaptationSet id='a' "
+        "mimeType='video/mp4'><ContentProtection "
+        "schemeIdUri='urn:mpeg:dash:mp4protection:2011' value='cenc'>"
+        "<Laurl>" +
+        std::string(text) +
+        "</Laurl></ContentProtection><Representation id='r' bandwidth='100'>"
+        "<SegmentBase/></Representation></AdaptationSet></Period></MPD>";
+    auto parsed = ParseDashMpd(xml);
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    const auto& protection = parsed->periods[0]->switching_sets[0]->protection;
+    ASSERT_TRUE(protection.has_value());
+    EXPECT_EQ(protection->key_uri, expected);
+  }
+}
+
+TEST(DashMpdParserTest, DecodesLicenceEntitiesExactlyOnce) {
+  for (const bool attribute : {false, true}) {
+    const std::string laurl =
+        attribute
+            ? "<dashif:Laurl licenseUrl='https://example.test/?x=&amp;amp;'/>"
+            : "<dashif:Laurl>https://example.test/?x=&amp;amp;</dashif:Laurl>";
+    const std::string xml =
+        "<MPD type='static' mediaPresentationDuration='PT1S'>"
+        "<Period id='p' duration='PT1S'><AdaptationSet id='a' "
+        "mimeType='video/mp4'><ContentProtection "
+        "schemeIdUri='urn:mpeg:dash:mp4protection:2011' value='cenc'>" +
+        laurl +
+        "</ContentProtection><Representation id='r' bandwidth='100'>"
+        "<SegmentBase/></Representation></AdaptationSet></Period></MPD>";
+    auto parsed = ParseDashMpd(xml);
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    const auto& protection = parsed->periods[0]->switching_sets[0]->protection;
+    ASSERT_TRUE(protection.has_value());
+    EXPECT_EQ(protection->key_uri, "https://example.test/?x=&amp;");
+  }
 }
 
 TEST(DashMpdParserTest, ExcludesAdaptationWithUnknownEssentialProperty) {

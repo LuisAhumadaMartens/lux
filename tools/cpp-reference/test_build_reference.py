@@ -145,6 +145,30 @@ class DoxygenInstallTest(unittest.TestCase):
             doxygen.archive_for("Windows", "AMD64")
 
 
+class FileScopeEnumTest(unittest.TestCase):
+    def test_undocumented_file_scope_enumerator_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "api.xml").write_text(
+                '<doxygen><compounddef kind="file">'
+                '<compoundname>api.h</compoundname>'
+                '<location file="api.h" />'
+                '<sectiondef><memberdef kind="enum" prot="public">'
+                '<name>Result</name><location file="api.h" line="12" />'
+                '<enumvalue><name>kGood</name><briefdescription>'
+                '<para>Good.</para></briefdescription></enumvalue>'
+                '<enumvalue><name>kMissing</name></enumvalue>'
+                '</memberdef></sectiondef></compounddef></doxygen>')
+            inputs = build_reference.Inputs(
+                headers=(root,), sidecars=root / "sidecars",
+                examples=root, excluded_symbols="")
+            errors, _, counts = build_reference.read_xml(root, inputs)
+            self.assertEqual(counts["Result::kGood"], 1)
+            self.assertEqual(errors, [
+                "api.h:12: enumerator Result::kMissing is not documented; "
+                "add a \\var entry"])
+
+
 class CoverageGateTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -227,6 +251,12 @@ class CoverageGateTest(unittest.TestCase):
         errors = self.build(sidecar=lambda text: text.replace(
             "\\var fixture::Mode::kSafe\nSafe mode.\n", ""))
         self.assertFailsWith(errors, "enumerator fixture::Mode::kSafe is not "
+                             "documented")
+
+    def test_undocumented_file_scope_enumerator_fails(self):
+        errors = self.build(
+            header=lambda text: text + "\nenum Result { kMissing };\n")
+        self.assertFailsWith(errors, "enumerator Result::kMissing is not "
                              "documented")
 
     def test_undocumented_namespace_fails(self):

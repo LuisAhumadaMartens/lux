@@ -24,6 +24,7 @@
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 
@@ -466,6 +467,110 @@ TEST(DashMpdRefresherTest, RefreshesAtMinimumUpdatePeriodAndEndsOnStaticMpd) {
       << (refresh_error.has_value() ? refresh_error->ToString() : "no update");
   EXPECT_TRUE(update->ended);
   EXPECT_EQ(update->presentation->type, PresentationType::kStatic);
+  (*refresher)->Stop();
+}
+
+std::string SlidingTimelineMpd(std::string_view media, int start, int duration,
+                               int repeats, int start_number) {
+  return "<MPD type='dynamic' availabilityStartTime='1970-01-01T00:00:00Z' "
+         "publishTime='1970-01-01T00:01:00Z' minimumUpdatePeriod='PT1S'>"
+         "<Period id='p'><AdaptationSet id='v' mimeType='video/mp4'>"
+         "<Representation id='r' bandwidth='100' codecs='avc1.640028'>"
+         "<SegmentTemplate timescale='1' media='" +
+         std::string(media) + "' startNumber='" + std::to_string(start_number) +
+         "'><SegmentTimeline><S t='" + std::to_string(start) + "' d='" +
+         std::to_string(duration) + "' r='" + std::to_string(repeats) +
+         "'/></SegmentTimeline></SegmentTemplate></Representation>"
+         "</AdaptationSet></Period></MPD>";
+}
+
+TEST(DashTimeTemplateRefreshTest, PreservesOverlappingAndDisjointIdentities) {
+  auto initial = ParseDashMpd(SlidingTimelineMpd("$Time$.m4s", 0, 2, 2, 1));
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  auto snapshot = RefreshPresentation(nullptr, std::move(*initial));
+  ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+  for (const int start : {2, 4, 12}) {
+    auto parsed =
+        ParseDashMpd(SlidingTimelineMpd("$Time$.m4s", start, 2, 2, 1));
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    snapshot = RefreshPresentation(*snapshot, std::move(*parsed));
+    ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+    const SegmentIndex* index =
+        (*snapshot)->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+    ASSERT_NE(index, nullptr);
+    EXPECT_EQ(index->FirstSequenceNumber(), start == 2   ? 2
+                                            : start == 4 ? 3
+                                                         : 6);
+    EXPECT_EQ(index->At(0).uri, std::to_string(start) + ".m4s");
+  }
+}
+
+TEST(DashTimeTemplateRefreshTest, RejectsChangedOverlapAndBackwardWindow) {
+  auto initial = ParseDashMpd(SlidingTimelineMpd("$Time$.m4s", 2, 2, 2, 1));
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  auto snapshot = RefreshPresentation(nullptr, std::move(*initial));
+  ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+  for (const auto& xml : {SlidingTimelineMpd("$Time$.m4s", 4, 3, 1, 1),
+                          SlidingTimelineMpd("$Time$.m4s", 0, 2, 2, 1),
+                          SlidingTimelineMpd("$Time$.m4s", 3, 2, 1, 1)}) {
+    auto parsed = ParseDashMpd(xml);
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    EXPECT_FALSE(RefreshPresentation(*snapshot, std::move(*parsed)).ok());
+  }
+}
+
+TEST(DashTimeTemplateRefreshTest, DoesNotRenumberNumberAddressedTemplates) {
+  auto initial =
+      ParseDashMpd(SlidingTimelineMpd("$Number$-$Time$.m4s", 0, 2, 2, 1));
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  auto snapshot = RefreshPresentation(nullptr, std::move(*initial));
+  ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+  auto parsed =
+      ParseDashMpd(SlidingTimelineMpd("$Number$-$Time$.m4s", 2, 2, 2, 1));
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_FALSE(RefreshPresentation(*snapshot, std::move(*parsed)).ok());
+}
+
+TEST(DashTimeTemplateRefreshTest, RefresherPublishesSlidingWindow) {
+  auto initial = ParseDashMpd(SlidingTimelineMpd("$Time$.m4s", 0, 2, 2, 1));
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  base::TestTaskEnvironment environment;
+  auto transport = std::make_shared<FakeHttpTransport>();
+  std::optional<DashMpdRefreshUpdate> update;
+  std::optional<absl::Status> error;
+  auto refresher = DashMpdRefresher::Create(
+      {.presentation =
+           std::make_shared<const Presentation>(std::move(*initial)),
+       .manifest_url = "https://example.test/live.mpd",
+       .transport = transport,
+       .runner =
+           environment.CreateSequencedTaskRunner(base::TaskPriority::kControl),
+       .on_update = [&update,
+                     &error](absl::StatusOr<DashMpdRefreshUpdate> result) {
+         if (result.ok()) {
+           update = std::move(*result);
+         } else {
+           error = result.status();
+         }
+       }});
+  ASSERT_TRUE(refresher.ok()) << refresher.status();
+  (*refresher)->Start();
+  environment.FastForwardBy(absl::Seconds(1));
+  ASSERT_EQ(transport->Requests().size(), 1U);
+  const std::string xml = SlidingTimelineMpd("$Time$.m4s", 2, 2, 2, 1);
+  transport->Respond(0, 200, {});
+  transport->Chunk(0, std::vector<std::uint8_t>(xml.begin(), xml.end()));
+  transport->Complete(0, 200, xml.size());
+  environment.RunUntilIdle();
+  ASSERT_TRUE(update.has_value())
+      << (error.has_value() ? error->ToString() : "no update");
+  const SegmentIndex* index = update->presentation->periods[0]
+                                  ->switching_sets[0]
+                                  ->tracks[0]
+                                  ->segments.Index();
+  ASSERT_NE(index, nullptr);
+  EXPECT_EQ(index->FirstSequenceNumber(), 2);
+  EXPECT_EQ(index->At(0).uri, "2.m4s");
   (*refresher)->Stop();
 }
 

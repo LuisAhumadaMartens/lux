@@ -23,8 +23,8 @@ current contract is version 9; `StreamInfo` carries H.264, HEVC and AAC sample f
 | `HardwarePreference` | `decode.prefer_hardware`: `kAuto`, `kAlways` or `kNever` |
 | `DecoderSettings` | `prefer_hardware`, `fallback_enabled`, `dropped_frames_max_percent`, `dropped_frames_window_ms`, `preferred_decoders`, `blocklist_extra_decoders`, `blocklist_ignored_entries` |
 
-The settings keys themselves (`decode.*`) are added to the schema by #327 and resolved by Umbra's settings runtime
-(#54). Until then callers fill `DecoderSettings` directly; the defaults equal the keys' defaults.
+The settings schema defines the `decode.*` keys. Umbra passes the blocklist overrides to the port at each load;
+other decoder settings still need wiring.
 
 ## Selection
 
@@ -123,7 +123,8 @@ dropped-frames statistic is the sum; the split belongs to the debug extension.
 ## Blocklist
 
 The blocklist is the reviewed file [`decoders/blocklist.toml`](../../decoders/blocklist.toml). `tools/decoders/generate_blocklist.py`
-validates it and writes the C++ table `penumbra/reference_player/include/penumbra/reference_player/decoder_blocklist_table.h`
+validates it and writes the decoder table `penumbra/reference_player/include/penumbra/reference_player/decoder_blocklist_table.h`,
+the internal feature table `penumbra/reference_player/internal_include/penumbra/reference_player/feature_blocklist_table.h`,
 and the [reference page](../reference/decoder-blocklist.md). CTest runs `decoder_blocklist_drift`
 (`generate_blocklist.py --check`) and `decoder_blocklist_generator`. The generated files are committed.
 
@@ -147,19 +148,34 @@ evidence = "https://github.com/LuisAhumadaMartens/lux/issues/1"
 since = "0.1.0"
 ```
 
-`id`, `decoder`, `reason`, `evidence` (an https link) and `since` are required. The other fields narrow the match
+Feature entries use the same device fields, but specify `feature` instead of `decoder` and cannot specify `codec`:
+
+```toml
+[[entry]]
+id = "vendor-refresh-driver"
+feature = "display_refresh_rate_matching"
+gpu_vendor = "acme"
+driver_max = "2.0"
+reason = "Refresh switching fails"
+evidence = "https://example.org/report"
+since = "0.1.0"
+```
+
+These are illustrative examples, not shipped entries. `id`, `reason`, `evidence` (an https link) and `since` are
+required, along with exactly one of `decoder` and `feature`. The only supported feature is
+`display_refresh_rate_matching`. The other fields narrow the match
 and an empty field matches everything: `codec` (a lowercase codec name), `port`, `os_min` and `os_max`,
 `device_model`, `gpu_vendor`, `gpu_device`, `driver_min` and `driver_max`. Versions are dotted digits and ranges are
 inclusive. IDs are unique kebab-case. An entry whose range or text field the device profile cannot confirm (an empty
-or malformed value) does not match, so an unknown device keeps its decoders. The file is empty today: no decoder is
-known to be bad yet. Integrators exclude more decoders with `blocklist_extra_decoders` and ignore built-in entries
+or malformed value) does not match, so an unknown device keeps its decoders and features. The file is empty today.
+Integrators exclude more decoders with `blocklist_extra_decoders` and ignore built-in entries
 with `blocklist_ignored_entries`; Lux fetches nothing.
 
 The port supplies the `DeviceProfile` (port, OS version, device model, GPU vendor and device, driver version) in
-`DecoderChainConfig`. This change delivers most of #334: the TOML format, the generator with its drift check, the generated reference page
-and matching in the decoder chain. What remains of #334 is the entries that switch off a non-decoder feature, such as
-display rate matching for known-bad variable-refresh-rate drivers (used by #68), and exposing
-`decode.blocklist.extra_decoders` and `decode.blocklist.ignored_entries` as settings keys, which #327 adds.
+`DecoderChainConfig`. The non-installed internal `FindFeatureBlocklistEntry` API queries the generated feature table
+using a typed feature, device profile and ignored entry IDs; an overload accepts a table for testing. Feature entries
+are separate from decoder entries and cannot remove decoder candidates. Display refresh-rate matching does not yet
+consume this API; display integration remains in #379.
 
 ## Verification
 

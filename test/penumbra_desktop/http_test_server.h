@@ -41,6 +41,11 @@ struct ServerHeader {
   std::string value;
 };
 
+struct HttpTestServerOptions {
+  std::string tls_groups;
+  bool tls13_only = false;
+};
+
 bool SendResponse(ServerConnection& connection, int status,
                   const std::vector<ServerHeader>& headers,
                   std::string_view body);
@@ -51,7 +56,8 @@ bool SendHead(ServerConnection& connection, int status,
 class HttpTestServer {
  public:
   static absl::StatusOr<std::unique_ptr<HttpTestServer>> Start(
-      bool tls, ServerHandler handler);
+      bool tls, ServerHandler handler,
+      const HttpTestServerOptions& options = {});
 
   HttpTestServer(const HttpTestServer&) = delete;
   HttpTestServer& operator=(const HttpTestServer&) = delete;
@@ -62,6 +68,7 @@ class HttpTestServer {
   [[nodiscard]] int Port() const { return port_; }
   [[nodiscard]] std::string BaseUrl() const;
   [[nodiscard]] std::vector<ServerRequest> Requests() const;
+  [[nodiscard]] std::string NegotiatedGroup() const;
   [[nodiscard]] const std::string& CertificatePem() const { return pem_; }
   [[nodiscard]] bool Stopping() const { return stopping_.load(); }
 
@@ -85,6 +92,7 @@ class HttpTestServer {
   std::vector<std::thread> workers_;
   std::vector<int> open_fds_;
   std::vector<ServerRequest> requests_;
+  std::string negotiated_group_;
 };
 
 }

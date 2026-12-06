@@ -233,6 +233,16 @@
       "type": "string",
       "url": "reference/settings/decode/#decode.addon_url"
     },
+    "decode.av1.apply_film_grain": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/decode/#decode.av1.apply_film_grain"
+    },
+    "decode.av1.max_frame_delay": {
+      "default": 0,
+      "type": "integer",
+      "url": "reference/settings/decode/#decode.av1.max_frame_delay"
+    },
     "decode.blocklist.extra_decoders": {
       "default": [],
       "type": "string_list",
@@ -283,6 +293,11 @@
       "type": "string_list",
       "url": "reference/settings/decode/#decode.video.preferred_decoders"
     },
+    "decode.video.threads": {
+      "default": 0,
+      "type": "integer",
+      "url": "reference/settings/decode/#decode.video.threads"
+    },
     "demux.ffmpeg.mode": {
       "default": "fallback",
       "type": "enum",
@@ -297,6 +312,16 @@
       "default": 0,
       "type": "integer",
       "url": "reference/settings/demux/#demux.ts.program_number"
+    },
+    "engine.mse.airplay_alternate_source.enabled": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/engine/#engine.mse.airplay_alternate_source.enabled"
+    },
+    "engine.mse.managed_media_source": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/engine/#engine.mse.managed_media_source"
     },
     "engine.output_path": {
       "default": "auto",
@@ -347,6 +372,21 @@
       "default": false,
       "type": "boolean",
       "url": "reference/settings/hls/#hls.parser.strict"
+    },
+    "live.catchup.max_rate_percent": {
+      "default": 103,
+      "type": "integer",
+      "url": "reference/settings/live/#live.catchup.max_rate_percent"
+    },
+    "live.catchup.min_rate_percent": {
+      "default": 97,
+      "type": "integer",
+      "url": "reference/settings/live/#live.catchup.min_rate_percent"
+    },
+    "live.low_latency.enabled": {
+      "default": false,
+      "type": "boolean",
+      "url": "reference/settings/live/#live.low_latency.enabled"
     },
     "network.cmcd.enabled": {
       "default": false,
@@ -413,6 +453,21 @@
       "type": "duration",
       "url": "reference/settings/network/#network.pathway_exclusion_ms"
     },
+    "network.protocol.clock_recovery": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/network/#network.protocol.clock_recovery"
+    },
+    "network.protocol.reconnect.backoff_ms": {
+      "default": 1000,
+      "type": "duration",
+      "url": "reference/settings/network/#network.protocol.reconnect.backoff_ms"
+    },
+    "network.protocol.reconnect.max_attempts": {
+      "default": 5,
+      "type": "integer",
+      "url": "reference/settings/network/#network.protocol.reconnect.max_attempts"
+    },
     "network.retry.initial_backoff_ms": {
       "default": 500,
       "type": "duration",
@@ -427,6 +482,56 @@
       "default": 8000,
       "type": "duration",
       "url": "reference/settings/network/#network.retry.max_backoff_ms"
+    },
+    "network.rtmp.connect_timeout_ms": {
+      "default": 10000,
+      "type": "duration",
+      "url": "reference/settings/network/#network.rtmp.connect_timeout_ms"
+    },
+    "network.rtsp.transport": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/network/#network.rtsp.transport"
+    },
+    "network.rtsp.udp_fallback_timeout_ms": {
+      "default": 3000,
+      "type": "duration",
+      "url": "reference/settings/network/#network.rtsp.udp_fallback_timeout_ms"
+    },
+    "network.srt.connect_timeout_ms": {
+      "default": 3000,
+      "type": "duration",
+      "url": "reference/settings/network/#network.srt.connect_timeout_ms"
+    },
+    "network.srt.latency_ms": {
+      "default": 120,
+      "type": "duration",
+      "url": "reference/settings/network/#network.srt.latency_ms"
+    },
+    "network.srt.mode": {
+      "default": "caller",
+      "type": "enum",
+      "url": "reference/settings/network/#network.srt.mode"
+    },
+    "network.srt.pbkeylen": {
+      "default": "0",
+      "type": "enum",
+      "url": "reference/settings/network/#network.srt.pbkeylen"
+    },
+    "network.tls.post_quantum": {
+      "default": "prefer",
+      "type": "enum",
+      "url": "reference/settings/network/#network.tls.post_quantum"
+    },
+    "network.udp.multicast.source_filter": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/network/#network.udp.multicast.source_filter"
+    },
+    "network.udp.multicast_interface": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/network/#network.udp.multicast_interface"
     },
     "observability.log.categories": {
       "default": [],
@@ -457,6 +562,11 @@
       "default": "seamless",
       "type": "enum",
       "url": "reference/settings/playback/#playback.display.rate_match"
+    },
+    "playback.path": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/playback/#playback.path"
     },
     "playback.preserves_pitch": {
       "default": true,
@@ -507,6 +617,16 @@
       "default": 1.0,
       "type": "double",
       "url": "reference/settings/playback/#playback.sync.resample_max_change_percent"
+    },
+    "playback.video.surface_type": {
+      "default": "surface_view",
+      "type": "enum",
+      "url": "reference/settings/playback/#playback.video.surface_type"
+    },
+    "playback.video.tunneling": {
+      "default": "off",
+      "type": "enum",
+      "url": "reference/settings/playback/#playback.video.tunneling"
     },
     "player.events.timeupdate_interval_ms": {
       "default": 250,
@@ -712,6 +832,31 @@
       "default": true,
       "type": "boolean",
       "url": "reference/settings/ui/#ui.double_tap_seek.enabled"
+    },
+    "ui.fullscreen.lock_orientation": {
+      "default": "none",
+      "type": "enum",
+      "url": "reference/settings/ui/#ui.fullscreen.lock_orientation"
+    },
+    "ui.fullscreen.mode": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/ui/#ui.fullscreen.mode"
+    },
+    "ui.pip.auto_enter": {
+      "default": false,
+      "type": "boolean",
+      "url": "reference/settings/ui/#ui.pip.auto_enter"
+    },
+    "ui.pip.enabled": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/ui/#ui.pip.enabled"
+    },
+    "ui.pip.mirror_captions": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/ui/#ui.pip.mirror_captions"
     },
     "ui.spinner.delay_ms": {
       "default": 500,

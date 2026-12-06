@@ -1,5 +1,8 @@
 # Antumbra — what users touch
 
+**Package and product names may change before 1.0.0.** No package will be published before then;
+see [ADR-0041](../docs/adr/0041-releases-and-package-publication.md).
+
 - `sdk/` — bindings: TypeScript, Kotlin, Swift and C++.
 - `ui/` — thin renderers of the headless UI state machine: Web Components, Compose, SwiftUI, desktop.
 - `apps/` — reference embedders: `lux-cli`, the web demo and design playground, Android/Google TV and

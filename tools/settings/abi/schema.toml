@@ -1,0 +1,217 @@
+version = 1
+
+[[enums]]
+name = "LuxStatus"
+c_prefix = "LUX_STATUS_"
+c_type = "lux_status"
+swift_type = "Int32"
+values = [
+  { name = "Ok", c_name = "OK", value = 0 },
+  { name = "InvalidArgument", c_name = "INVALID_ARGUMENT", value = 1 },
+  { name = "InvalidHandle", c_name = "INVALID_HANDLE", value = 2 },
+  { name = "Unsupported", c_name = "UNSUPPORTED", value = 3 },
+  { name = "BufferTooSmall", c_name = "BUFFER_TOO_SMALL", value = 4 },
+  { name = "WrongThread", c_name = "WRONG_THREAD", value = 5 },
+]
+
+[[enums]]
+name = "LuxEventType"
+c_prefix = "LUX_EVENT_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "LoadStart", c_name = "LOADSTART", value = 0 },
+  { name = "Progress", c_name = "PROGRESS", value = 1 },
+  { name = "Suspend", c_name = "SUSPEND", value = 2 },
+  { name = "Abort", c_name = "ABORT", value = 3 },
+  { name = "Error", c_name = "ERROR", value = 4 },
+  { name = "Emptied", c_name = "EMPTIED", value = 5 },
+  { name = "Stalled", c_name = "STALLED", value = 6 },
+  { name = "LoadedMetadata", c_name = "LOADEDMETADATA", value = 7 },
+  { name = "LoadedData", c_name = "LOADEDDATA", value = 8 },
+  { name = "CanPlay", c_name = "CANPLAY", value = 9 },
+  { name = "CanPlayThrough", c_name = "CANPLAYTHROUGH", value = 10 },
+  { name = "Playing", c_name = "PLAYING", value = 11 },
+  { name = "Waiting", c_name = "WAITING", value = 12 },
+  { name = "Seeking", c_name = "SEEKING", value = 13 },
+  { name = "Seeked", c_name = "SEEKED", value = 14 },
+  { name = "Ended", c_name = "ENDED", value = 15 },
+  { name = "DurationChange", c_name = "DURATIONCHANGE", value = 16 },
+  { name = "TimeUpdate", c_name = "TIMEUPDATE", value = 17 },
+  { name = "Play", c_name = "PLAY", value = 18 },
+  { name = "Pause", c_name = "PAUSE", value = 19 },
+  { name = "RateChange", c_name = "RATECHANGE", value = 20 },
+  { name = "Resize", c_name = "RESIZE", value = 21 },
+  { name = "VolumeChange", c_name = "VOLUMECHANGE", value = 22 },
+  { name = "Warning", c_name = "WARNING", value = 23 },
+]
+
+[[enums]]
+name = "LuxTextTrackKind"
+c_prefix = "LUX_TEXT_TRACK_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "Subtitles", c_name = "SUBTITLES", value = 0 },
+  { name = "Captions", c_name = "CAPTIONS", value = 1 },
+  { name = "Descriptions", c_name = "DESCRIPTIONS", value = 2 },
+  { name = "Chapters", c_name = "CHAPTERS", value = 3 },
+  { name = "Metadata", c_name = "METADATA", value = 4 },
+]
+
+[[enums]]
+name = "LuxTextTrackMode"
+c_prefix = "LUX_TEXT_TRACK_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "Disabled", c_name = "DISABLED", value = 0 },
+  { name = "Hidden", c_name = "HIDDEN", value = 1 },
+  { name = "Showing", c_name = "SHOWING", value = 2 },
+]
+
+[[enums]]
+name = "LuxPreload"
+c_prefix = "LUX_PRELOAD_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "None", c_name = "NONE", value = 0 },
+  { name = "Metadata", c_name = "METADATA", value = 1 },
+  { name = "Auto", c_name = "AUTO", value = 2 },
+]
+
+[[enums]]
+name = "LuxTimeRangeKind"
+c_prefix = "LUX_TIME_RANGES_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "Buffered", c_name = "BUFFERED", value = 0 },
+  { name = "Seekable", c_name = "SEEKABLE", value = 1 },
+]
+
+[[enums]]
+name = "LuxStatistic"
+c_prefix = "LUX_STATISTIC_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "AverageInitialStartupTime", c_name = "AVERAGE_INITIAL_STARTUP_TIME", value = 0 },
+  { name = "StartupFailures", c_name = "STARTUP_FAILURES", value = 1 },
+  { name = "PlaybackFailurePercentage", c_name = "PLAYBACK_FAILURE_PERCENTAGE", value = 2 },
+  { name = "AveragePlaybackStalledCount", c_name = "AVERAGE_PLAYBACK_STALLED_COUNT", value = 3 },
+  { name = "AverageStalledTimePercentage", c_name = "AVERAGE_STALLED_TIME_PERCENTAGE", value = 4 },
+  { name = "AveragePlaybackBitrate", c_name = "AVERAGE_PLAYBACK_BITRATE", value = 5 },
+  { name = "AverageSegmentBitrate", c_name = "AVERAGE_SEGMENT_BITRATE", value = 6 },
+  { name = "RenditionSwitchCount", c_name = "RENDITION_SWITCH_COUNT", value = 7 },
+  { name = "DroppedFrames", c_name = "DROPPED_FRAMES", value = 8 },
+  { name = "LiveLatency", c_name = "LIVE_LATENCY", value = 9 },
+]
+
+[event_struct]
+name = "lux_event"
+fields = [
+  { name = "struct_size", c_type = "uint32_t", ts_name = "structSize", ts_type = "number", kotlin_name = "structSize", kotlin_type = "UInt", swift_name = "structSize", swift_type = "UInt32" },
+  { name = "type", c_type = "uint32_t", ts_name = "type", ts_type = "number", kotlin_name = "type", kotlin_type = "UInt", swift_name = "type", swift_type = "UInt32" },
+  { name = "sequence", c_type = "uint64_t", ts_name = "sequence", ts_type = "bigint", kotlin_name = "sequence", kotlin_type = "ULong", swift_name = "sequence", swift_type = "UInt64" },
+  { name = "current_time", c_type = "double", ts_name = "currentTime", ts_type = "number", kotlin_name = "currentTime", kotlin_type = "Double", swift_name = "currentTime", swift_type = "Double" },
+  { name = "duration", c_type = "double", ts_name = "duration", ts_type = "number", kotlin_name = "duration", kotlin_type = "Double", swift_name = "duration", swift_type = "Double" },
+  { name = "error_code", c_type = "uint32_t", ts_name = "errorCode", ts_type = "number", kotlin_name = "errorCode", kotlin_type = "UInt", swift_name = "errorCode", swift_type = "UInt32" },
+]
+
+[[events]]
+name = "LoadStart"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Progress"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Suspend"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Abort"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Error"
+payload_fields = ["sequence", "current_time", "duration", "error_code"]
+
+[[events]]
+name = "Emptied"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Stalled"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "LoadedMetadata"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "LoadedData"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "CanPlay"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "CanPlayThrough"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Playing"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Waiting"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Seeking"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Seeked"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Ended"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "DurationChange"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "TimeUpdate"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Play"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Pause"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "RateChange"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Resize"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "VolumeChange"
+payload_fields = ["sequence", "current_time", "duration"]
+
+[[events]]
+name = "Warning"
+payload_fields = ["sequence", "current_time", "duration", "error_code"]

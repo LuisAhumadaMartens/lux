@@ -4,12 +4,38 @@ on:
   pull_request:
     paths:
       - .github/workflows/apple.yml
+      - CMakeLists.txt
+      - CMakePresets.json
+      - antumbra/generated/apple/LuxIcons.xcassets/**
+      - antumbra/generated/apple/icon_tokens.json
       - cmake/triplets/arm64-*-lux.cmake
+      - design/icons/icons.json
       - docs/architecture/apple-packaging.md
       - docs/api/swift/**
       - tools/apple/swift_coverage.py
       - tools/apple/**
       - umbra/c_api/**
+      - umbra/player/include/umbra/player/events.h
+      - umbra/player/include/umbra/player/player.h
+      - vcpkg.json
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/apple.yml
+      - CMakeLists.txt
+      - CMakePresets.json
+      - antumbra/generated/apple/LuxIcons.xcassets/**
+      - antumbra/generated/apple/icon_tokens.json
+      - cmake/triplets/arm64-*-lux.cmake
+      - design/icons/icons.json
+      - docs/architecture/apple-packaging.md
+      - docs/api/swift/**
+      - tools/apple/swift_coverage.py
+      - tools/apple/**
+      - umbra/c_api/**
+      - umbra/player/include/umbra/player/events.h
+      - umbra/player/include/umbra/player/player.h
+      - vcpkg.json
   schedule:
     - cron: "17 9 * * *"
   workflow_dispatch:
@@ -21,6 +47,8 @@ jobs:
   apple-xcframework:
     runs-on: macos-26
     timeout-minutes: 60
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
@@ -31,14 +59,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Read vcpkg baseline
-        id: baseline
-        run: python3 -c 'import json; print("value=" + json.load(open("vcpkg.json"))["builtin-baseline"])' >> "$GITHUB_OUTPUT"
+      - name: Select available simulator matrix
+        id: matrix
+        run: |
+          set -euo pipefail
+          matrix=$(python3 tools/apple/simulator_ci.py matrix)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
+      - name: Verify vcpkg baseline
+        run: test "$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.value }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
 
@@ -47,7 +81,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-apple-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
+          key: vcpkg-v2-apple-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
 
       - name: Bootstrap vcpkg
         run: ./vcpkg/bootstrap-vcpkg.sh -disableMetrics
@@ -58,9 +92,100 @@ jobs:
       - name: Check Swift binding coverage
         run: python3 tools/apple/swift_coverage.py --check docs/api/swift/bindings.md
 
+      - name: Package the simulator consumer
+        run: tar -cf build/apple/consumer.tar -C build/apple/swiftpm-consumer Package.swift Sources Tests Frameworks
+
+      - name: Share built Apple slices
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: apple-simulator-consumer
+          path: build/apple/consumer.tar
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Save the vcpkg binary cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
           key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  simulator-matrix:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check simulator matrix and selection
+        run: python3 -m unittest discover -s tools/apple -p 'test_simulator_ci.py'
+      - name: Check XCTest JUnit conversion
+        run: python3 -m unittest discover -s tools/apple -p 'test_xcresult_junit.py'
+
+  simulator:
+    needs: [apple-xcframework, simulator-matrix]
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.apple-xcframework.outputs.matrix) }}
+    name: Simulator ${{ matrix.device }} ${{ matrix.runtime }} ${{ matrix.sanitizer }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVICE: ${{ matrix.device }}
+      RUNTIME: ${{ matrix.runtime }}
+      SANITIZER: ${{ matrix.sanitizer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: apple-simulator-consumer
+          path: build/apple
+      - name: Unpack consumer
+        run: mkdir -p build/apple/swiftpm-consumer && tar -xf build/apple/consumer.tar -C build/apple/swiftpm-consumer
+      - name: Select runtime and device
+        id: select
+        run: python3 tools/apple/simulator_ci.py select "$DEVICE" "$RUNTIME" >> "$GITHUB_OUTPUT"
+      - name: Run XCTest
+        env:
+          RUNTIME_ID: ${{ steps.select.outputs.runtime_id }}
+          DEVICE_TYPE: ${{ steps.select.outputs.device_type }}
+        run: |
+          set -euo pipefail
+          udid=$(xcrun simctl create "Lux CI" "$DEVICE_TYPE" "$RUNTIME_ID")
+          trap 'xcrun simctl delete "$udid" || true' EXIT
+          args=()
+          if [[ "$SANITIZER" == address ]]; then
+            args+=(-enableAddressSanitizer YES)
+          elif [[ "$SANITIZER" == thread ]]; then
+            args+=(-enableThreadSanitizer YES)
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/build/apple/results"
+          cd build/apple/swiftpm-consumer
+          xcodebuild test -scheme LuxConsumer -destination "platform=${{ matrix.platform }},id=$udid" \
+            -resultBundlePath "$GITHUB_WORKSPACE/build/apple/results/Tests.xcresult" \
+            -derivedDataPath "$GITHUB_WORKSPACE/build/apple/DerivedData" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 120 \
+            -maximum-test-execution-time-allowance 180 \
+            "${args[@]}"
+          xcrun xcresulttool get test-results summary --path "$GITHUB_WORKSPACE/build/apple/results/Tests.xcresult" |
+            python3 -c 'import json, sys; data = json.load(sys.stdin); print("Passed tests:", data["passedTests"]); sys.exit(0 if data["passedTests"] > 0 and data["failedTests"] == 0 else 1)'
+      - name: Convert XCTest results to JUnit
+        if: always()
+        run: |
+          if [[ -d build/apple/results/Tests.xcresult ]]; then
+            python3 tools/apple/xcresult_junit.py build/apple/results/Tests.xcresult build/apple/results/junit.xml
+          else
+            echo "::warning::No XCTest result bundle was produced."
+          fi
+      - name: Upload XCTest results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: apple-results-${{ matrix.device }}-${{ matrix.runtime }}-${{ matrix.sanitizer }}
+          path: |
+            build/apple/results/*.xcresult
+            build/apple/results/junit.xml
+          if-no-files-found: warn
+          retention-days: 14

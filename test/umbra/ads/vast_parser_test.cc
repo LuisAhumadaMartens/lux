@@ -35,8 +35,10 @@ constexpr std::string_view kInline =
     "</VideoClicks></Linear></Creative></"
     "Creatives><AdVerifications><Verification "
     "vendor=\"vendor\"><JavaScriptResource>https://example.test/verify.js"
-    "</JavaScriptResource><Tracking event=\"verificationNotExecuted\">"
-    "https://example.test/not-executed</Tracking></Verification></"
+    "</JavaScriptResource><TrackingEvents>"
+    "<Tracking event=\"verificationNotExecuted\">"
+    "https://example.test/not-executed</Tracking></TrackingEvents></"
+    "Verification></"
     "AdVerifications>"
     "<Extensions><Extension type=\"sample\"><Value>raw</Value></Extension>"
     "</Extensions></InLine></Ad></VAST>";
@@ -122,6 +124,8 @@ TEST(VastParserTest, ParsesInlineMediaTrackingVerificationAndExtensions) {
   EXPECT_EQ(ad.universal_ad_ids[0].id, "universal-1");
   ASSERT_EQ(ad.verifications.size(), 1);
   EXPECT_EQ(ad.verifications[0].not_executed_reason, 2);
+  EXPECT_EQ(ad.verifications[0].tracking_events,
+            (std::vector<std::string>{"https://example.test/not-executed"}));
   ASSERT_EQ(ad.extensions_xml.size(), 1);
   EXPECT_EQ(ad.extensions_xml[0],
             "<Extension type=\"sample\"><Value>raw</Value></Extension>");

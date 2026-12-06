@@ -8,6 +8,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "umbra/observability/log.h"
 #include "umbra/player/events.h"
 #include "umbra/player/srt_parser.h"
+#include "umbra/player/text_track_routing.h"
 
 namespace umbra::player {
 namespace {
@@ -111,6 +113,7 @@ class TextTrack::Impl {
   double playhead = 0.0;
   std::vector<TextCue> text;
   std::vector<BitmapCue> bitmaps;
+  std::optional<uint64_t> next_generated_cue_id = 1;
   std::vector<uint64_t> active_ids;
   std::vector<std::shared_ptr<Listener>> listeners;
   std::string subrip_bytes;
@@ -278,6 +281,30 @@ bool TextTrack::AddCue(TextCue cue) {
                    });
   Update(impl_->playhead);
   return true;
+}
+
+bool internal::TextTrackCueIdAllocator::Add(TextTrack& track, TextCue cue) {
+  auto& next_id = track.impl_->next_generated_cue_id;
+  while (next_id.has_value()) {
+    const uint64_t id = *next_id;
+    if (id == std::numeric_limits<uint64_t>::max()) {
+      next_id.reset();
+    } else {
+      ++*next_id;
+    }
+    const bool used =
+        std::ranges::any_of(
+            track.impl_->text,
+            [id](const TextCue& item) { return item.id == id; }) ||
+        std::ranges::any_of(track.impl_->bitmaps, [id](const BitmapCue& item) {
+          return item.id == id;
+        });
+    if (!used) {
+      cue.id = id;
+      return track.AddCue(std::move(cue));
+    }
+  }
+  return false;
 }
 
 bool TextTrack::AddBitmapCue(BitmapCue cue) {

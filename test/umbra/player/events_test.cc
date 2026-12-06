@@ -614,6 +614,158 @@ TEST_F(EventsTest, ListenersMayCallBackIntoThePlayer) {
   EXPECT_TRUE(player_->paused());
 }
 
+TEST_F(EventsTest, LoadFromAListenerRemovesTheEventsWaitingInTheDispatch) {
+  Start("");
+  bool reloaded = false;
+  const Subscription subscription =
+      player_->AddEventListener<LoadStartEvent>([&](const LoadStartEvent&) {
+        if (!reloaded) {
+          reloaded = true;
+          player_->Load();
+        }
+      });
+  EXPECT_EQ(Pull(), (Names{"loadstart"}));
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart", "error"}));
+  EXPECT_TRUE(Pull().empty());
+  ASSERT_TRUE(player_->error().has_value());
+  EXPECT_EQ(player_->error()->code(), MediaErrorCode::kSrcNotSupported);
+}
+
+TEST_F(EventsTest, ANewSrcFromAListenerRemovesTheEventsWaitingInTheDispatch) {
+  Start("");
+  bool replaced = false;
+  const Subscription subscription =
+      player_->AddEventListener<LoadStartEvent>([&](const LoadStartEvent&) {
+        if (!replaced) {
+          replaced = true;
+          player_->set_src("https://example.test/b.mp4");
+        }
+      });
+  EXPECT_EQ(Pull(), (Names{"loadstart"}));
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart"}));
+  EXPECT_FALSE(player_->error().has_value());
+  EXPECT_EQ(resolved_, (Names{"https://example.test/b.mp4"}));
+  Open();
+  EXPECT_EQ(Pull(), (Names{"durationchange", "resize", "loadedmetadata"}));
+}
+
+TEST_F(EventsTest, TheEventThatReloadsStillReachesItsLaterListeners) {
+  Start("");
+  bool reloaded = false;
+  const Subscription first =
+      player_->AddEventListener<LoadStartEvent>([&](const LoadStartEvent&) {
+        if (!reloaded) {
+          reloaded = true;
+          player_->Load();
+        }
+      });
+  const Subscription second = player_->AddEventListener<LoadStartEvent>(
+      [&](const LoadStartEvent&) { recorder_->Add("later listener"); });
+  EXPECT_EQ(Pull(), (Names{"loadstart", "later listener"}));
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart", "later listener", "error"}));
+}
+
+TEST_F(EventsTest, LoadFromAListenerRemovesWaitingEventsOfEveryKind) {
+  Start("");
+  Do([this] {
+    player_->set_muted(true);
+    player_->set_volume(0.5);
+  });
+  bool reloaded = false;
+  const Subscription subscription =
+      player_->AddEventListener<ErrorEvent>([&](const ErrorEvent&) {
+        if (!reloaded) {
+          reloaded = true;
+          player_->Load();
+        }
+      });
+  EXPECT_EQ(Pull(), (Names{"loadstart", "error"}));
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart", "error"}));
+  EXPECT_TRUE(player_->muted());
+  EXPECT_DOUBLE_EQ(player_->volume(), 0.5);
+}
+
+TEST_F(EventsTest, LoadFromTheLastListenerRemovesNothing) {
+  Start("");
+  bool reloaded = false;
+  const Subscription subscription =
+      player_->AddEventListener<ErrorEvent>([&](const ErrorEvent&) {
+        if (!reloaded) {
+          reloaded = true;
+          player_->Load();
+        }
+      });
+  EXPECT_EQ(Pull(), (Names{"loadstart", "error"}));
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart", "error"}));
+  EXPECT_TRUE(Pull().empty());
+}
+
+TEST_F(EventsTest, LoadBetweenDispatchesKeepsTheEventsOfTheNewLoad) {
+  Start("");
+  Do([this] { player_->Load(); });
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart", "error"}));
+  Do([this] { player_->Load(); });
+  Do([this] { player_->Load(); });
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart", "error"}));
+}
+
+TEST_F(EventsTest, ADispatchNestedAfterLoadWaitsForNewSelection) {
+  Start("");
+  bool reloaded = false;
+  const Subscription subscription =
+      player_->AddEventListener<LoadStartEvent>([&](const LoadStartEvent&) {
+        if (!reloaded) {
+          reloaded = true;
+          player_->Load();
+          player_->DispatchEvents();
+        }
+      });
+  EXPECT_EQ(Pull(), (Names{"loadstart"}));
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart", "error"}));
+  EXPECT_TRUE(Pull().empty());
+}
+
+TEST_F(EventsTest, LoadFromAPlayCallbackKeepsSettledPlayResults) {
+  Start("");
+  Do([this] {
+    player_->Play([this](const PlayResult& result) {
+      EXPECT_EQ(result.code, PlayResultCode::kNotSupported);
+      recorder_->Add("first result");
+      player_->Load();
+    });
+    player_->set_muted(true);
+    player_->Play([this](const PlayResult& result) {
+      EXPECT_EQ(result.code, PlayResultCode::kNotSupported);
+      recorder_->Add("second result");
+    });
+  });
+  EXPECT_EQ(Pull(),
+            (Names{"loadstart", "error", "first result", "second result"}));
+  EXPECT_EQ(Pull(), (Names{"emptied", "loadstart", "error"}));
+  EXPECT_TRUE(Pull().empty());
+}
+
+TEST_F(EventsTest, LoadFromAListenerAbortsAPendingPlayAfterEarlierResults) {
+  Start();
+  Do([this] {
+    player_->Play([this](const PlayResult& result) {
+      recorder_->Add(result.code == PlayResultCode::kAbort ? "aborted"
+                                                           : "settled");
+    });
+  });
+  bool reloaded = false;
+  const Subscription subscription =
+      player_->AddEventListener<LoadStartEvent>([&](const LoadStartEvent&) {
+        if (!reloaded) {
+          reloaded = true;
+          player_->Load();
+        }
+      });
+  EXPECT_EQ(Pull(), (Names{"loadstart"}));
+  EXPECT_EQ(Pull(), (Names{"aborted", "abort", "emptied", "loadstart"}));
+  EXPECT_TRUE(player_->paused());
+}
+
 TEST_F(EventsTest, NoEventIsDeliveredAfterThePlayerIsDestroyed) {
   Create();
   int calls = 0;

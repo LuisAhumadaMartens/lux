@@ -65,6 +65,10 @@ def signal_events(capture, flash_threshold, beep_threshold):
     if (sample_rate <= 0 or not sample_rate.is_integer() or first_sample < 0
             or not first_sample.is_integer()):
         raise CaptureError("audio sample rate and first sample position must be valid")
+    metadata = capture.get("metadata", {})
+    startup_ms = None
+    if isinstance(metadata, dict) and "startup_capture_ms" in metadata:
+        startup_ms = number(metadata["startup_capture_ms"], "metadata.startup_capture_ms")
     video_onsets = []
     previous_bright = False
     for index, frame in enumerate(frames):
@@ -76,10 +80,16 @@ def signal_events(capture, flash_threshold, beep_threshold):
             raise CaptureError(f"frames[{index}].luma must be between zero and one")
         bright = luma >= flash_threshold
         if bright and not previous_bright:
+            if "phase" in frame:
+                phase = frame["phase"]
+            elif startup_ms is not None:
+                phase = "startup" if present_time - startup_ms < 5000 else "steady_state"
+            else:
+                phase = "steady_state"
             video_onsets.append((
                 number(frame.get("media_time_ms"), f"frames[{index}].media_time_ms"),
                 present_time,
-                frame.get("phase", "steady_state"),
+                phase,
             ))
         previous_bright = bright
     audio_onsets = []
@@ -280,8 +290,13 @@ def analyse(args):
     if isinstance(route, dict):
         route = f"{route.get('name', '')} {route.get('kind', '')}"
     report["gating_exempt"] = "bluetooth" in str(route).casefold()
-    report["gating_failure"] = not report["gating_exempt"] and (
-        report["hard_failure"] or report["target_exceeded"]
+    report["steady_state_missing"] = "steady_state" not in report["phases"]
+    report["gating_failure"] = (
+        not report["gating_exempt"] and (
+            report["hard_failure"] or report["target_exceeded"]
+        )
+    ) or (
+        args.require_steady_state and report["steady_state_missing"]
     )
     report["metadata"] = metadata
     report["calibration"] = capture.get("calibration", {})
@@ -293,7 +308,8 @@ def analyse(args):
         plot.parent.mkdir(parents=True, exist_ok=True)
         svg_plot(events, plot)
     print(json.dumps(report, sort_keys=True))
-    return 1 if args.enforce and report["gating_failure"] else 0
+    return 1 if ((args.enforce and report["gating_failure"])
+                 or (args.require_steady_state and report["steady_state_missing"])) else 0
 
 
 def parser():
@@ -307,6 +323,7 @@ def parser():
     command.add_argument("--flash-threshold", type=float, default=DEFAULT_FLASH_THRESHOLD)
     command.add_argument("--beep-threshold", type=float, default=DEFAULT_BEEP_THRESHOLD)
     command.add_argument("--enforce", action="store_true")
+    command.add_argument("--require-steady-state", action="store_true")
     command.set_defaults(handler=analyse)
     return result
 

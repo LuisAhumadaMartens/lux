@@ -377,9 +377,9 @@ SignatureResult MatchText(std::span<const uint8_t> bytes, bool end_of_source) {
     if (rest.starts_with(kHlsSignature)) {
       return Found(SourceType::kHls);
     }
-    if (!end_of_source && rest.size() < kHlsSignature.size() &&
-        kHlsSignature.starts_with(rest)) {
-      return NeedMore(kSniffBytes);
+    if (!end_of_source && bytes.size() < kMaxSniffBytes &&
+        rest.size() < kHlsSignature.size() && kHlsSignature.starts_with(rest)) {
+      return NeedMoreTextBudget(bytes.size());
     }
     return {};
   }

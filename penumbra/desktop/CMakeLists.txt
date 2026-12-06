@@ -19,6 +19,7 @@ add_library(penumbra_desktop STATIC
   av_sync_capture.cc
   audio_converter.cc
   desktop.cc
+  video/presentation_timing.cc
   audio/audio_renderer.cc
   stderr_log_sink.cc
   video/color_conversion.cc
@@ -130,6 +131,7 @@ install(TARGETS penumbra_desktop_file EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 
 find_package(CURL CONFIG REQUIRED)
+find_package(OpenSSL 3.2 QUIET)
 add_library(penumbra_desktop_http STATIC curl_http_transport.cc)
 add_library(penumbra::desktop_http ALIAS penumbra_desktop_http)
 target_include_directories(penumbra_desktop_http PUBLIC
@@ -143,15 +145,31 @@ target_link_libraries(penumbra_desktop_http
     absl::strings
     absl::time
     CURL::libcurl)
+if(OpenSSL_FOUND)
+  target_link_libraries(penumbra_desktop_http PRIVATE OpenSSL::SSL)
+  target_compile_definitions(penumbra_desktop_http
+    PRIVATE LUX_DESKTOP_OPENSSL_API=1)
+endif()
 lux_target_options(penumbra_desktop_http)
 install(TARGETS penumbra_desktop_http EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 
 add_library(penumbra_desktop_port STATIC
   audio/audio_sink.cc
+  caption_preferences.cc
   desktop_port.cc
   video/gpu_presenter.cc
   video/sdl_session.cc)
+set_source_files_properties(caption_preferences.cc PROPERTIES
+  COMPILE_OPTIONS "-fvisibility=hidden")
+if(APPLE)
+  target_sources(penumbra_desktop_port PRIVATE caption_preferences_mac.mm)
+  set_source_files_properties(caption_preferences_mac.mm PROPERTIES
+    COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
+  target_link_libraries(penumbra_desktop_port PRIVATE
+    "-framework Foundation" "-framework CoreGraphics"
+    "-framework MediaAccessibility")
+endif()
 add_library(penumbra::desktop_port ALIAS penumbra_desktop_port)
 target_include_directories(penumbra_desktop_port PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")
@@ -173,6 +191,13 @@ install(TARGETS penumbra_desktop_port EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 
 if(LUX_BUILD_TESTS)
+  add_executable(presentation_timing_test presentation_timing_test.cc)
+  target_link_libraries(presentation_timing_test PRIVATE
+    penumbra::desktop GTest::gtest_main)
+  lux_target_options(presentation_timing_test)
+  gtest_discover_tests(presentation_timing_test
+    TEST_PREFIX "presentation_timing_test.")
+
   add_executable(audio_converter_test audio_converter_test.cc)
   target_include_directories(audio_converter_test SYSTEM PRIVATE
     ${FFMPEG_INCLUDE_DIRS})

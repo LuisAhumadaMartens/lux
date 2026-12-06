@@ -112,10 +112,10 @@ absl::Status WorkerDecoder::Flush(SeekTicket ticket) {
   ticket_ = ticket;
   queue_.clear();
   eos_requested_ = false;
-  eos_done_ = false;
   failed_ = false;
   outstanding_grant_ = 0;
   idle_.wait(lock, [this] { return !busy_; });
+  eos_done_ = false;
   Reset();
   grant_pending_ = true;
   wake_.notify_all();

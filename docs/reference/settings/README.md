@@ -13,14 +13,15 @@ The same keys are available to tools as `index.json` in this directory.
 | [audio](audio.md) | 4 | 0 |
 | [buffer](buffer.md) | 6 | 0 |
 | [dash](dash.md) | 3 | 0 |
-| [decode](decode.md) | 12 | 0 |
+| [decode](decode.md) | 15 | 0 |
 | [demux](demux.md) | 3 | 0 |
-| [engine](engine.md) | 6 | 0 |
+| [engine](engine.md) | 8 | 0 |
 | [hls](hls.md) | 4 | 0 |
-| [network](network.md) | 16 | 0 |
+| [live](live.md) | 3 | 0 |
+| [network](network.md) | 29 | 0 |
 | [observability](observability.md) | 3 | 0 |
 | [perf](perf.md) | 2 | 0 |
-| [playback](playback.md) | 11 | 0 |
+| [playback](playback.md) | 14 | 0 |
 | [player](player.md) | 1 | 0 |
 | [qoe](qoe.md) | 2 | 0 |
 | [render](render.md) | 1 | 0 |
@@ -28,4 +29,4 @@ The same keys are available to tools as `index.json` in this directory.
 | [streaming](streaming.md) | 2 | 0 |
 | [text](text.md) | 24 | 0 |
 | [tracks](tracks.md) | 2 | 0 |
-| [ui](ui.md) | 7 | 0 |
+| [ui](ui.md) | 12 | 0 |

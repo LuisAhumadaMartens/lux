@@ -43,11 +43,15 @@ something changes (a completion, `Seek`, `SelectTrack`, `UpdateTrack`, `OnBuffer
 
 1. The frontier is the presentation time at which loading continues. After a seek it is the target. Afterwards it is
    the end of the last queued segment. `LocateNext` finds the segment that holds it, the first one after a gap, or
-   the first one when the frontier lies before the window. Segments flagged as gaps are skipped. Choosing by time,
-   not sequence number, keeps an ABR switch correct when the tracks number their segments differently.
+   the first one when the frontier lies before the window. Segments flagged as gaps are skipped without requests.
+   In a dynamic playlist a gap beyond the prefetch window is not consumed, so a refresh can fill it before loading
+   reaches it. Static gaps are skipped even beyond the window, allowing a trailing gap to reach end of stream.
+   Choosing by time, not sequence number, keeps an ABR switch correct when the tracks number their segments
+   differently.
 2. The `LoadPolicy` returns a `LoadWindow` for the stream. Planning stops at the first segment that starts at or
-   after `prefetch_until`, and when the estimated bytes of the queue would exceed `byte_budget`. The estimate is the
-   byte range length if there is one, otherwise `bandwidth * duration`. The first queued segment is always allowed,
+   after `prefetch_until`, except for static gaps, and when the estimated bytes of the queue would exceed
+   `byte_budget`. The estimate is the byte range length if there is one, otherwise `bandwidth * duration`. The first
+   queued segment is always allowed,
    which keeps the goal at no less than one segment ([ADR-0034](../adr/0034-buffer-model-and-memory-budgets.md)).
    The buffer manager (#124) implements `LoadPolicy` and calls `OnBufferChanged` when the buffer drains.
 3. A segment whose `init_index` names a section that differs from the last queued one is preceded by an init item.
@@ -91,6 +95,21 @@ ranges. The defaults are starting values. The settings keys `streaming.fetch.max
 `streaming.fetch.max_concurrent_requests_per_host` and `streaming.init_cache.max_entries` map onto `FetchConfig`
 when the player wires the engine; the fetcher takes a plain struct and reads no settings itself.
 
+## CMCD
+
+When `network.cmcd.enabled` is set, the adaptive source assigns a random
+session identifier per load and sends CMCD on initialisation and media segment
+requests. `network.cmcd.mode` selects headers or a query argument. The request
+includes the streaming format, session identifier and, for media, the declared
+bitrate when known. DASH video and audio requests identify their object type;
+HLS video requests omit it because the selected variant can be multiplexed.
+Initialisation requests use the initialisation object type. Key and index
+requests do not carry CMCD. Existing URL query arguments and fragments are
+preserved.
+
+Manifest requests, buffer and startup state, integrator-supplied content IDs,
+the web port default and CMSD response hints are not yet connected.
+
 ## Cancel on supersede
 
 - `Seek(position)` bumps the generation, cancels every request of every stream, discards partial and completed but
@@ -118,15 +137,24 @@ response is accepted only when it contains exactly 16 bytes.
 
 ## Deferred indexes and live
 
-A track whose provider is deferred makes the loader fetch the index through `IndexResolver::ParseIndex`, which the
-HLS (#106) and DASH (#113) parsers implement. The loader keeps the resolved provider (`WithIndex`) and reports it
-through `SegmentSink::OnIndexResolved`, so the owner can publish a new immutable snapshot with
-`RefreshPresentation`. The fetcher never mutates a presentation.
+A track whose provider is deferred makes the loader fetch the index through `IndexResolver::ParseIndex`. The adaptive
+source supplies a DASH resolver by default and permits callers to provide another resolver. The loader keeps the
+resolved provider (`WithIndex`) and reports it through `SegmentSink::OnIndexResolved`. The fetcher never mutates a
+presentation.
+
+`umbra/pipeline/dash_index_resolver.h` exposes `CreateDashIndexResolver()`. It accepts DASH SegmentBase
+locations, not HLS playlists. The supplied bytes must be the complete requested range (or the complete resource when
+there is no range); a non-exact range must contain complete top-level boxes and exactly one `sidx`. Exact ranges
+must contain only that box. Media byte offsets are relative to the actual end of the `sidx`. Period start and
+SegmentBase presentation-time offset are retained by the MPD parser and applied using their respective timescales.
+Hierarchical references, multiple indexes, unbounded boxes and sub-microsecond segments are rejected. Initialisation
+metadata is preserved when specified; absent initialisation metadata is not inferred. Index and initialisation
+fetches are separate requests, and a SegmentBase without an index range fetches the complete resource.
 
 For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
 frontier that fell behind the window jumps to its first segment. Scheduling the refreshes is the parser's job. The
-stream reports `OnEndOfStream` only for a static presentation.
+stream reports `OnEndOfStream` only for a static presentation, including when its last segments are gaps.
 
 ## Hand-off to the demuxer
 

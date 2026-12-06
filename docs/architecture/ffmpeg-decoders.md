@@ -160,6 +160,8 @@ the H.265 Main 10 stream exercises 10-bit 4:2:0 output. When
 `LUX_CONFORMANCE_ASSETS=ON`, CTest fetches each archive to a temporary
 directory, verifies its SHA-256 and the published reference MD5, then compares
 the FFmpeg decoder output with that MD5. The files are not cached or committed.
+The decoder test runs with that directory as its working directory and accepts
+bitstream paths only inside it, after resolving symlinks.
 
 The selection omits the remaining standard vectors from routine tests. H.264
 4:2:2, 4:4:4, scalable and multiview profiles are outside the selected 4:2:0

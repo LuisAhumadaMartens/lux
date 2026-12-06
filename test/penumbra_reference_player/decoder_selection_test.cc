@@ -11,6 +11,8 @@
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/reference_player/decoder_blocklist.h"
+#include "penumbra/reference_player/feature_blocklist.h"
+#include "penumbra/reference_player/feature_blocklist_table.h"
 
 namespace penumbra {
 namespace {
@@ -118,6 +120,34 @@ constexpr BlocklistEntry PlatformEntry() {
 }
 
 constexpr std::array kBlocklist = {HardwareEntry(), PlatformEntry()};
+
+constexpr FeatureBlocklistEntry RefreshEntry() {
+  FeatureBlocklistEntry entry;
+  entry.feature = BlocklistedFeature::kDisplayRefreshRateMatching;
+  entry.match.id = "refresh-old-driver";
+  entry.match.port = "desktop";
+  entry.match.os_min = "12";
+  entry.match.os_max = "13";
+  entry.match.device_model = "Model X";
+  entry.match.gpu_vendor = "acme";
+  entry.match.gpu_device = "1234";
+  entry.match.driver_min = "1.0";
+  entry.match.driver_max = "2.5";
+  return entry;
+}
+
+constexpr std::array kFeatureEntries = {RefreshEntry()};
+
+DeviceProfile RefreshDevice() {
+  DeviceProfile device;
+  device.port = "desktop";
+  device.os_version = "12";
+  device.device_model = "Model X";
+  device.gpu_vendor = "acme";
+  device.gpu_device = "1234";
+  device.driver_version = "1.0";
+  return device;
+}
 
 using Names_t = std::vector<std::string>;
 
@@ -275,6 +305,98 @@ TEST(BlocklistTest, ReturnsTheMatchingEntry) {
   ASSERT_NE(entry, nullptr);
   EXPECT_EQ(entry->id, "hardware-a-old-driver");
   EXPECT_EQ(entry->reason, "Corrupt output");
+}
+
+TEST(FeatureBlocklistTest, MatchesDeviceAndInclusiveVersionBounds) {
+  auto device = RefreshDevice();
+  const auto feature = BlocklistedFeature::kDisplayRefreshRateMatching;
+  EXPECT_EQ(FindFeatureBlocklistEntry(kFeatureEntries, feature, device, {}),
+            kFeatureEntries.data());
+  device.os_version = "13.0";
+  device.driver_version = "2.5.0";
+  EXPECT_NE(FindFeatureBlocklistEntry(kFeatureEntries, feature, device, {}),
+            nullptr);
+  device.driver_version = "2.5.1";
+  EXPECT_EQ(FindFeatureBlocklistEntry(kFeatureEntries, feature, device, {}),
+            nullptr);
+  device.driver_version = "0.9";
+  EXPECT_EQ(FindFeatureBlocklistEntry(kFeatureEntries, feature, device, {}),
+            nullptr);
+  device.driver_version = "1.0";
+  device.os_version = "11.9";
+  EXPECT_EQ(FindFeatureBlocklistEntry(kFeatureEntries, feature, device, {}),
+            nullptr);
+  device.os_version = "13.1";
+  EXPECT_EQ(FindFeatureBlocklistEntry(kFeatureEntries, feature, device, {}),
+            nullptr);
+}
+
+TEST(FeatureBlocklistTest, RequiresKnownMatchingDeviceFields) {
+  const auto feature = BlocklistedFeature::kDisplayRefreshRateMatching;
+  auto device = RefreshDevice();
+  for (auto field :
+       {&DeviceProfile::port, &DeviceProfile::device_model,
+        &DeviceProfile::gpu_vendor, &DeviceProfile::gpu_device,
+        &DeviceProfile::os_version, &DeviceProfile::driver_version}) {
+    auto other = device;
+    other.*field = "";
+    EXPECT_EQ(FindFeatureBlocklistEntry(kFeatureEntries, feature, other, {}),
+              nullptr);
+    other.*field = "wrong";
+    EXPECT_EQ(FindFeatureBlocklistEntry(kFeatureEntries, feature, other, {}),
+              nullptr);
+  }
+  device.driver_version = "18446744073709551616";
+  EXPECT_EQ(FindFeatureBlocklistEntry(kFeatureEntries, feature, device, {}),
+            nullptr);
+  EXPECT_EQ(FindFeatureBlocklistEntry(kFeatureEntries,
+                                      static_cast<BlocklistedFeature>(100),
+                                      RefreshDevice(), {}),
+            nullptr);
+}
+
+TEST(FeatureBlocklistTest, UnspecifiedDeviceFieldsMatchAnyDevice) {
+  FeatureBlocklistEntry entry;
+  entry.feature = BlocklistedFeature::kDisplayRefreshRateMatching;
+  entry.match.id = "all-devices";
+  const std::array entries = {entry};
+  EXPECT_EQ(FindFeatureBlocklistEntry(entries, entry.feature, {}, {}),
+            entries.data());
+}
+
+TEST(FeatureBlocklistTest, GeneratedTableOverloadUsesSameMatchingRules) {
+  const auto feature = BlocklistedFeature::kDisplayRefreshRateMatching;
+  const auto device = RefreshDevice();
+  const std::vector<std::string> ignored = {"refresh-old-driver"};
+  EXPECT_EQ(
+      FindFeatureBlocklistEntry(feature, device, ignored),
+      FindFeatureBlocklistEntry(kFeatureBlocklist, feature, device, ignored));
+}
+
+TEST(FeatureBlocklistTest, IgnoredEntriesSkipOnlyThoseIds) {
+  auto second = RefreshEntry();
+  second.match.id = "other-refresh-entry";
+  const std::array entries = {RefreshEntry(), second};
+  const auto feature = BlocklistedFeature::kDisplayRefreshRateMatching;
+  const std::vector<std::string> ignored = {"refresh-old-driver"};
+  EXPECT_EQ(
+      FindFeatureBlocklistEntry(entries, feature, RefreshDevice(), ignored),
+      &entries[1]);
+  const std::vector<std::string> all_ignored = {"refresh-old-driver",
+                                                "other-refresh-entry"};
+  EXPECT_EQ(
+      FindFeatureBlocklistEntry(entries, feature, RefreshDevice(), all_ignored),
+      nullptr);
+}
+
+TEST(FeatureBlocklistTest, FeatureEntriesCannotBlockDecoders) {
+  const std::array entries = {RefreshEntry().match};
+  EXPECT_EQ(
+      FindBlocklistEntry(entries, "", CodecId::kH264, RefreshDevice(), {}),
+      nullptr);
+  EXPECT_EQ(FindBlocklistEntry(entries, "hardware.a", CodecId::kH264,
+                               RefreshDevice(), {}),
+            nullptr);
 }
 
 }

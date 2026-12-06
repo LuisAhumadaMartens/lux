@@ -92,6 +92,19 @@ since = "0.1.0"
 description = "Time the transport waits for a connection, including the TLS handshake, before it fails the request with a timeout. The transport enforces it because only the stack observes connection setup. Default 10 s follows ADR-0026 and #75."
 
 [[settings]]
+key = "network.tls.post_quantum"
+type = "enum"
+default = "prefer"
+values = [{ value = "prefer", description = "Offer X25519MLKEM768 before classical fallback groups when the TLS backend supports it." }, { value = "off", description = "Offer only classical key-exchange groups." }, { value = "require", description = "Require X25519MLKEM768 and fail if it cannot be negotiated." }]
+unit = ""
+platforms = ["linux", "macos"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Desktop TLS key-exchange policy. Apple URLSession and web fetch ignore this setting and use their platform TLS policy."
+
+[[settings]]
 key = "network.http.read_timeout_ms"
 type = "duration"
 default = 20000
@@ -201,3 +214,157 @@ stability = "experimental"
 apply = "restart"
 since = "0.1.0"
 description = "Whether Apple URLSession requests may assume the client supports HTTP/3. The default lets URLSession negotiate normally. Other platforms do not support this policy."
+
+[[settings]]
+key = "network.protocol.reconnect.max_attempts"
+type = "integer"
+default = 5
+range = { min = 0, max = 100 }
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Maximum reconnect attempts for live protocol sources."
+
+[[settings]]
+key = "network.protocol.reconnect.backoff_ms"
+type = "duration"
+default = 1000
+range = { min = 100, max = 60000 }
+unit = "ms"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Initial reconnect backoff for live protocol sources."
+
+[[settings]]
+key = "network.protocol.clock_recovery"
+type = "enum"
+default = "auto"
+values = [{ value = "auto", description = "Choose a clock from the source." }, { value = "pcr", description = "Use MPEG-TS programme clock references." }, { value = "rtcp", description = "Use RTCP sender reports." }, { value = "none", description = "Disable protocol clock recovery." }]
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Clock recovery strategy for live protocol sources."
+
+[[settings]]
+key = "network.srt.mode"
+type = "enum"
+default = "caller"
+values = [{ value = "caller", description = "Connect to a listening peer." }, { value = "listener", description = "Listen for a caller." }, { value = "rendezvous", description = "Connect using rendezvous mode." }]
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "SRT connection mode."
+
+[[settings]]
+key = "network.srt.latency_ms"
+type = "duration"
+default = 120
+range = { min = 20, max = 8000 }
+unit = "ms"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "SRT receive latency in milliseconds, not FFmpeg microseconds. The default follows ADR-0027."
+
+[[settings]]
+key = "network.srt.pbkeylen"
+type = "enum"
+default = "0"
+values = [{ value = "0", description = "Use the library default." }, { value = "16", description = "Use a 16-byte key." }, { value = "24", description = "Use a 24-byte key." }, { value = "32", description = "Use a 32-byte key." }]
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "SRT encryption key length in bytes. Passphrases are credentials, not settings."
+
+[[settings]]
+key = "network.srt.connect_timeout_ms"
+type = "duration"
+default = 3000
+range = { min = 100, max = 60000 }
+unit = "ms"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "SRT connection timeout."
+
+[[settings]]
+key = "network.rtmp.connect_timeout_ms"
+type = "duration"
+default = 10000
+range = { min = 1000, max = 60000 }
+unit = "ms"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "RTMP connection timeout."
+
+[[settings]]
+key = "network.rtsp.transport"
+type = "enum"
+default = "auto"
+values = [{ value = "auto", description = "Choose the transport automatically." }, { value = "udp", description = "Use UDP, including multicast." }, { value = "tcp", description = "Interleave RTP over TCP." }]
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "RTSP transport selection under ADR-0027."
+
+[[settings]]
+key = "network.rtsp.udp_fallback_timeout_ms"
+type = "duration"
+default = 3000
+range = { min = 500, max = 30000 }
+unit = "ms"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Time to wait for UDP media before RTSP transport fallback."
+
+[[settings]]
+key = "network.udp.multicast_interface"
+type = "string"
+default = ""
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Multicast interface; empty selects the system default."
+
+[[settings]]
+key = "network.udp.multicast.source_filter"
+type = "string"
+default = ""
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Comma-separated multicast source addresses; empty applies no source filter."

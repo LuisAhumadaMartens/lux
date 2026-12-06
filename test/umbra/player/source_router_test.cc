@@ -34,6 +34,7 @@
 #include "umbra/manifest/hls_parser.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
@@ -104,7 +105,7 @@ class SourceRouterTest : public ::testing::Test {
         std::static_pointer_cast<penumbra::HttpTransport>(transport_),
         redactor_);
     const std::unique_ptr<pipeline::SampleSource> routed =
-        create(url, nullptr, DefaultTextOptions(), {}, false);
+        create(url, nullptr, DefaultTextOptions(), {}, false, {});
     ASSERT_NE(routed, nullptr);
     auto sink = std::make_shared<RecordingSink>();
     ASSERT_TRUE(runner_->PostTask(
@@ -132,6 +133,111 @@ TEST_F(SourceRouterTest, RoutesHlsManifestToAdaptiveFetching) {
 
 TEST_F(SourceRouterTest, RoutesDashManifestToAdaptiveFetching) {
   VerifyAdaptiveRoute("list-and-sidx.mpd", "fake://example.test/manifest.mpd");
+}
+
+TEST_F(SourceRouterTest, PrefersDescriptionInDefaultOrPreferredLanguage) {
+  const std::string mpd =
+      "<MPD type=\"static\" mediaPresentationDuration=\"PT6S\">"
+      "<BaseURL>https://media.example.test/</BaseURL>"
+      "<Period duration=\"PT6S\">"
+      "<AdaptationSet id=\"main\" mimeType=\"audio/mp4\" lang=\"en-US\">"
+      "<Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"main\"/>"
+      "<Representation id=\"main\" bandwidth=\"64000\">"
+      "<SegmentTemplate duration=\"2\" media=\"main-$Number$.m4s\"/>"
+      "</Representation></AdaptationSet>"
+      "<AdaptationSet id=\"description\" mimeType=\"audio/mp4\" lang=\"EN-us\">"
+      "<Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"description\"/>"
+      "<Representation id=\"description\" bandwidth=\"64000\">"
+      "<SegmentTemplate duration=\"2\" media=\"description-$Number$.m4s\"/>"
+      "</Representation></AdaptationSet>"
+      "<AdaptationSet id=\"spanish\" mimeType=\"audio/mp4\" lang=\"es\">"
+      "<Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"description\"/>"
+      "<Representation id=\"spanish\" bandwidth=\"64000\">"
+      "<SegmentTemplate duration=\"2\" media=\"spanish-$Number$.m4s\"/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  struct SelectionCase {
+    std::vector<std::string> preferences;
+    bool prefer_descriptions;
+    std::string expected;
+  };
+  const std::vector<SelectionCase> cases = {
+      {{}, true, "description-"},     {{"fr"}, true, "description-"},
+      {{"en"}, true, "description-"}, {{}, false, "main-"},
+      {{"es"}, true, "spanish-"},
+  };
+  for (const auto& test_case : cases) {
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        std::vector<uint8_t>(mpd.begin(), mpd.end()), true, true, 4096);
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    auto routed = create("fake://example.test/manifest.mpd", nullptr,
+                         DefaultTextOptions(), test_case.preferences,
+                         test_case.prefer_descriptions, {});
+    ASSERT_NE(routed, nullptr);
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get(), sink] { source->Open(sink); }));
+    for (size_t attempt = 0; attempt < 20 && transport_->Requests().empty();
+         ++attempt) {
+      environment_.RunUntilIdle();
+      provider_->StepAll();
+    }
+    ASSERT_FALSE(sink->error.has_value());
+    ASSERT_FALSE(transport_->Requests().empty());
+    EXPECT_NE(
+        transport_->Requests().front()->request.url.find(test_case.expected),
+        std::string::npos);
+    ASSERT_TRUE(
+        runner_->PostTask([source = routed.get()] { source->Close(); }));
+    environment_.RunUntilIdle();
+  }
+}
+
+TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
+  const std::string manifest =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n";
+  for (int mode = 0; mode != 3; ++mode) {
+    pipeline::CmcdOptions options{.enabled = mode != 0, .query = mode == 2};
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        std::vector<uint8_t>(manifest.begin(), manifest.end()), true, true,
+        4096);
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    auto routed = create("fake://example.test/playlist.m3u8", nullptr,
+                         DefaultTextOptions(), {}, false, options);
+    ASSERT_NE(routed, nullptr);
+    options.enabled = mode == 0;
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask(
+        [source = routed.get(), sink] { source->Open(sink); }));
+    environment_.RunUntilIdle();
+    for (size_t i = 0; i < 20 && transport_->Requests().empty(); ++i) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+    }
+    ASSERT_FALSE(transport_->Requests().empty());
+    const auto& request = transport_->Requests().front()->request;
+    const bool has_header = std::ranges::any_of(
+        request.headers, [](const penumbra::HttpHeader& header) {
+          return header.name == "CMCD-Session";
+        });
+    EXPECT_EQ(has_header, mode == 1);
+    EXPECT_EQ(request.url.find("CMCD=") != std::string::npos, mode == 2);
+    ASSERT_TRUE(
+        runner_->PostTask([source = routed.get()] { source->Close(); }));
+    environment_.RunUntilIdle();
+  }
 }
 
 TEST_F(SourceRouterTest, LoadsWrongExtensionTextUrlByPayloadSignature) {
@@ -172,7 +278,8 @@ TEST_F(SourceRouterTest, DiscoversHlsSubtitleRenditionMetadata) {
       playlist, {.base_uri = "https://media.example.test/master.m3u8",
                  .query_parameters = {},
                  .imported_variables = {},
-                 .strict = false});
+                 .strict = false,
+                 .warning_sink = {}});
   ASSERT_TRUE(parsed.ok()) << parsed.status();
   const auto found = std::ranges::find_if(
       parsed->hls->renditions, [](const manifest::HlsRendition& rendition) {
@@ -228,7 +335,7 @@ TEST_F(SourceRouterTest, AddsHlsTextRenditionsToPlayerTrackList) {
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
   TextTrackList tracks;
   auto routed = create("fake://example.test/master.m3u8", &tracks,
-                       DefaultTextOptions(), {}, false);
+                       DefaultTextOptions(), {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -267,7 +374,8 @@ TEST_F(SourceRouterTest, DiscoversSiblingSubtitleFilesWhenEnabled) {
   options.cue_memory_budget_bytes = size_t{1024} * 1024;
   options.max_payload_bytes = 1024;
   options.auto_discover_siblings = true;
-  auto routed = create("file:///media/movie.mkv", &tracks, options, {}, false);
+  auto routed =
+      create("file:///media/movie.mkv", &tracks, options, {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -307,7 +415,8 @@ TEST_F(SourceRouterTest, DoesNotDiscoverSiblingFilesWhenDisabled) {
   options.cue_memory_budget_bytes = size_t{1024} * 1024;
   options.max_payload_bytes = 1024;
   options.auto_discover_siblings = false;
-  auto routed = create("file:///media/movie.mkv", &tracks, options, {}, false);
+  auto routed =
+      create("file:///media/movie.mkv", &tracks, options, {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -362,7 +471,7 @@ TEST_F(SourceRouterTest, RoutesMatroskaSubtitleSamplesIntoTextCues) {
       loader);
   TextTrackList tracks;
   auto routed = create("file:///media/movie.mkv", &tracks, DefaultTextOptions(),
-                       {}, false);
+                       {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -412,7 +521,7 @@ TEST_F(SourceRouterTest, ExposesInBandCeaCaptionsAsCaptionTracks) {
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
   TextTrackList tracks;
   auto routed = create("fake://example.test/captions.ts", &tracks,
-                       DefaultTextOptions(), {}, false);
+                       DefaultTextOptions(), {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -476,7 +585,7 @@ TEST_F(SourceRouterTest, LoadsHlsTextRenditionCues) {
       loader);
   TextTrackList tracks;
   auto routed = create("fake://example.test/master.m3u8", &tracks,
-                       DefaultTextOptions(), {}, false);
+                       DefaultTextOptions(), {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -521,7 +630,7 @@ TEST_F(SourceRouterTest, LoadsDashTextAdaptationSetCues) {
       loader);
   TextTrackList tracks;
   auto routed = create("fake://example.test/manifest.mpd", &tracks,
-                       DefaultTextOptions(), {}, false);
+                       DefaultTextOptions(), {}, false, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(

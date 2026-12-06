@@ -442,6 +442,22 @@ std::size_t TemplateSegmentIndex::ApproximateBytes() const {
          media_template_.Text().capacity() + representation_id_.capacity();
 }
 
+absl::StatusOr<std::shared_ptr<const TemplateSegmentIndex>>
+TemplateSegmentIndex::WithFirstSequenceNumber(
+    std::int64_t first_sequence_number) const {
+  return Create(TemplateSegmentIndexParameters{
+      .media_template = media_template_.Text(),
+      .init_section = init_section_,
+      .representation_id = representation_id_,
+      .bandwidth = bandwidth_,
+      .first_sequence_number = first_sequence_number,
+      .time_base = time_base_,
+      .runs = runs_,
+      .presentation_time_offset_ticks = presentation_time_offset_ticks_,
+      .period_start = period_start_,
+      .discontinuity_sequence = discontinuity_sequence_});
+}
+
 SegmentIndexProvider SegmentIndexProvider::Resolved(
     std::shared_ptr<const SegmentIndex> index) {
   SegmentIndexProvider provider;

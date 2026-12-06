@@ -140,6 +140,11 @@ class TemplateSegmentIndex final : public SegmentIndex {
   [[nodiscard]] std::size_t ApproximateBytes() const override;
 
   [[nodiscard]] const std::vector<TimelineRun>& Runs() const { return runs_; }
+  [[nodiscard]] bool UsesTimeOnly() const {
+    return media_template_.UsesTime() && !media_template_.UsesNumber();
+  }
+  [[nodiscard]] absl::StatusOr<std::shared_ptr<const TemplateSegmentIndex>>
+  WithFirstSequenceNumber(std::int64_t first_sequence_number) const;
 
  private:
   TemplateSegmentIndex(TemplateSegmentIndexParameters parameters,
@@ -175,6 +180,9 @@ struct IndexLocation {
   std::optional<ByteRange> byte_range;
   std::optional<InitSection> init_section;
   bool index_range_exact = false;
+  penumbra::MediaTime period_start;
+  std::uint64_t presentation_time_offset = 0;
+  std::uint32_t timescale = 1;
 
   friend bool operator==(const IndexLocation&, const IndexLocation&) = default;
 };

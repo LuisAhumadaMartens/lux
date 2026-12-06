@@ -410,4 +410,6 @@ A transport stream has no index, so the demuxer builds one from timestamps.
   `trim_start`, and ID3 frames as `kId3` streams.
 - **Pipeline:** a driver that connects `Demuxer` to the buffered reader and posts `kYield` steps, and wires
   `demux.mp4.edit_lists.enabled`.
-- **#236:** `senc`, `saiz`, `saio`, `pssh` and `tenc` into `EncryptionInfo` (the boxes are skipped today).
+- **#236:** `pssh` versions 0 and 1 are parsed in movie and fragment boxes, preserving the system ID, key IDs,
+  data and original payload. Unknown versions remain opaque. These headers are not yet delivered to a DRM
+  consumer; encrypted sample entries and per-sample `senc`, `saiz`, `saio` and `tenc` metadata remain open.

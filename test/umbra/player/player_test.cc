@@ -14,14 +14,17 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "fake_sample_source.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
@@ -36,6 +39,7 @@
 #include "umbra/player/observability.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player_access.h"
+#include "umbra/player/settings_access.h"
 #include "umbra/player/statistics.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/tracks.h"
@@ -78,6 +82,44 @@ TEST_F(PlayerTest, InitialStateMatchesTheHtmlDefaults) {
   double time = -1.0;
   Do([&] { time = player_->current_time(); });
   EXPECT_EQ(time, 0.0);
+}
+
+TEST_F(PlayerTest, DecoderBlocklistOverridesApplyOnNextLoad) {
+  Create();
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.extra_decoders",
+                          std::vector<std::string>{"hardware.a:h264"})
+                     .has_value());
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.ignored_entries",
+                          std::vector<std::string>{"old-driver"})
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.mp4");
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.blocklist.extra_decoders",
+                          std::vector<std::string>{"hardware.b"})
+                     .has_value());
+    ASSERT_FALSE(
+        player_->settings()
+            .Set("decode.blocklist.ignored_entries", std::vector<std::string>{})
+            .has_value());
+  });
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_extra_decoders,
+            (std::vector<std::string>{"hardware.a:h264"}));
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_ignored_entries,
+            (std::vector<std::string>{"old-driver"}));
+
+  SetSrc("https://example.test/b.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_extra_decoders,
+            (std::vector<std::string>{"hardware.b"}));
+  EXPECT_TRUE(Fake()->GetDecoderSettings().blocklist_ignored_entries.empty());
 }
 
 TEST_F(PlayerTest, StatisticsAreIndependentAcrossPlayerInstances) {
@@ -276,6 +318,55 @@ TEST_F(PlayerTest, TrackSelectionQueuesOneChangeAndQualityCanBeCleared) {
   EXPECT_TRUE(player_->video_tracks()[0].selected);
 }
 
+TEST_F(PlayerTest, QualitySelectionCanBeClearedAfterSourceReplacement) {
+  Create();
+  SetSrc("https://example.test/first.mpd");
+  Open();
+  Dispatch();
+
+  SetSrc("https://example.test/second.mpd");
+  source_->description.video_tracks[0].id = "second-low";
+  source_->description.video_tracks[1].id = "second-high";
+  Open();
+  Dispatch();
+
+  size_t changes = 0;
+  Subscription subscription;
+  Do([&] {
+    subscription = player_->AddEventListener<VideoTracksChangeEvent>(
+        [&](const VideoTracksChangeEvent&) { ++changes; });
+    EXPECT_TRUE(player_->SelectVideoTrack("second-high"));
+    EXPECT_TRUE(player_->ClearVideoTrackSelection());
+  });
+  Dispatch();
+  EXPECT_EQ(source_->video_selection_clears, 1U);
+  EXPECT_TRUE(player_->video_tracks()[0].selected);
+  EXPECT_FALSE(player_->video_tracks()[1].selected);
+  EXPECT_EQ(changes, 2U);
+}
+
+TEST_F(PlayerTest, ClearingQualityReflectsTheSourcesAutomaticChoice) {
+  Create();
+  SetSrc("https://example.test/manifest.mpd");
+  source_->description.video_tracks[0].selected = false;
+  source_->description.video_tracks[1].selected = true;
+  Open();
+  Dispatch();
+
+  size_t changes = 0;
+  Subscription subscription;
+  Do([&] {
+    subscription = player_->AddEventListener<VideoTracksChangeEvent>(
+        [&](const VideoTracksChangeEvent&) { ++changes; });
+    EXPECT_TRUE(player_->SelectVideoTrack("video-high"));
+    EXPECT_TRUE(player_->ClearVideoTrackSelection());
+  });
+  Dispatch();
+  EXPECT_TRUE(player_->video_tracks()[0].selected);
+  EXPECT_FALSE(player_->video_tracks()[1].selected);
+  EXPECT_EQ(changes, 1U);
+}
+
 TEST_F(PlayerTest, AdaptiveAudioSwitchKeepsTheVideoPipelineRunning) {
   Create();
   SetSrc("https://example.test/two-language.mpd");
@@ -343,6 +434,43 @@ TEST_F(PlayerTest, SettingSrcRunsTheLoadAlgorithm) {
   EXPECT_EQ(resolved_.size(), 2U);
 }
 
+TEST_F(PlayerTest, ReplacingTheSourceBeforeSelectionResolvesOnlyTheLastUrl) {
+  Create();
+  source_ = std::make_shared<pipeline::test::SourceControl>();
+  Do([this] {
+    player_->set_src("https://example.test/first.mp4");
+    player_->set_src("https://example.test/second.mp4");
+    EXPECT_TRUE(resolved_.empty());
+    EXPECT_EQ(player_->network_state(), NetworkState::kNoSource);
+  });
+  EXPECT_EQ(resolved_,
+            (std::vector<std::string>{"https://example.test/second.mp4"}));
+  EXPECT_TRUE(source_->opened);
+}
+
+TEST_F(PlayerTest, DestroyingThePlayerCancelsPendingSelection) {
+  Create();
+  Do([this] {
+    player_->set_src("https://example.test/media.mp4");
+    player_.reset();
+  });
+  EXPECT_TRUE(resolved_.empty());
+  EXPECT_EQ(notifications_, 0U);
+}
+
+TEST_F(PlayerTest, PlayBeforeSelectionOpensTheSourceWithPreloadNone) {
+  Create();
+  source_ = std::make_shared<pipeline::test::SourceControl>();
+  Do([this] {
+    player_->set_preload(Preload::kNone);
+    player_->set_src("https://example.test/media.mp4");
+    player_->Play([](const PlayResult&) {});
+    EXPECT_FALSE(source_->opened);
+  });
+  EXPECT_TRUE(source_->opened);
+  EXPECT_EQ(player_->network_state(), NetworkState::kLoading);
+}
+
 TEST_F(PlayerTest, AudioPreferencesArePassedToTheAdaptiveSourceOnLoad) {
   Create();
   Do([this] {
@@ -358,6 +486,29 @@ TEST_F(PlayerTest, AudioPreferencesArePassedToTheAdaptiveSourceOnLoad) {
   EXPECT_EQ(resolved_audio_languages_,
             (std::vector<std::string>{"es-MX", "en"}));
   EXPECT_TRUE(resolved_prefer_descriptions_);
+}
+
+TEST_F(PlayerTest, LoadPassesCmcdOptionsToResolver) {
+  Create();
+  SetSrc("https://example.test/a.m3u8");
+  ASSERT_EQ(resolved_cmcd_.size(), 1U);
+  EXPECT_FALSE(resolved_cmcd_[0].enabled);
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("network.cmcd.enabled", true));
+    ASSERT_FALSE(
+        player_->settings().Set("network.cmcd.mode", std::string("query")));
+    player_->Load();
+  });
+  ASSERT_EQ(resolved_cmcd_.size(), 2U);
+  EXPECT_FALSE(resolved_cmcd_[0].enabled);
+  EXPECT_TRUE(resolved_cmcd_[1].enabled);
+  EXPECT_TRUE(resolved_cmcd_[1].query);
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("network.cmcd.enabled", false));
+    player_->Load();
+  });
+  ASSERT_EQ(resolved_cmcd_.size(), 3U);
+  EXPECT_FALSE(resolved_cmcd_[2].enabled);
 }
 
 TEST_F(PlayerTest, LoadWithoutSrcSelectsNoResource) {
@@ -698,6 +849,23 @@ TEST_F(PlayerTest, IntegratorSettingChangesBufferingBehaviour) {
   EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
 }
 
+TEST_F(PlayerTest, UserSettingControlsBufferingOverLaterIntegratorSetting) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    ASSERT_TRUE(internal::SettingsAccess::SetUserFromString(
+                    player_->settings(), "buffer.start_threshold_ms", "10000")
+                    .ok());
+    ASSERT_FALSE(player_->settings()
+                     .Set("buffer.start_threshold_ms", std::int64_t{0})
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll(2);
+  EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
+}
+
 TEST_F(PlayerTest, SettingsRejectUnknownWrongTypeAndOutOfRangeValues) {
   Create();
   ASSERT_NE(player_, nullptr);
@@ -712,6 +880,30 @@ TEST_F(PlayerTest, SettingsRejectUnknownWrongTypeAndOutOfRangeValues) {
   });
 }
 
+TEST_F(PlayerTest, TlsPostQuantumSettingDefaultsToPreferAndAcceptsEachMode) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  const auto initial = player_->settings().Get("network.tls.post_quantum");
+  ASSERT_TRUE(initial.has_value());
+  ASSERT_TRUE(std::holds_alternative<std::string>(*initial));
+  EXPECT_EQ(std::get<std::string>(*initial), "prefer");
+  for (const std::string mode : {"prefer", "off", "require"}) {
+    EXPECT_FALSE(
+        player_->settings().Set("network.tls.post_quantum", mode).has_value());
+    penumbra::TlsPostQuantumMode expected =
+        penumbra::TlsPostQuantumMode::kRequire;
+    if (mode == "prefer") {
+      expected = penumbra::TlsPostQuantumMode::kPrefer;
+    } else if (mode == "off") {
+      expected = penumbra::TlsPostQuantumMode::kOff;
+    }
+    EXPECT_EQ(port_.Http().GetTlsPostQuantumMode(), expected);
+  }
+  EXPECT_TRUE(player_->settings()
+                  .Set("network.tls.post_quantum", std::string("invalid"))
+                  .has_value());
+}
+
 TEST_F(PlayerTest, EndedIsTrueAfterPlaybackReachesTheEnd) {
   Create();
   SetSrc("https://example.test/a.mp4", 600);
@@ -721,6 +913,29 @@ TEST_F(PlayerTest, EndedIsTrueAfterPlaybackReachesTheEnd) {
   PortState(PlayerState::kPresenting);
   Grant(test::kVideoTrack);
   Grant(test::kAudioTrack);
+  EXPECT_TRUE(player_->ended());
+  EXPECT_TRUE(player_->paused());
+}
+
+TEST_F(PlayerTest, EndedFollowsLoopAfterPlaybackReachesTheEnd) {
+  Create();
+  SetSrc("https://example.test/a.mp4", 600);
+  Open();
+  Preroll();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Grant(test::kVideoTrack);
+  Grant(test::kAudioTrack);
+  ASSERT_TRUE(player_->ended());
+  double time = 0.0;
+  Do([&] {
+    player_->set_loop(true);
+    time = player_->current_time();
+  });
+  EXPECT_FALSE(player_->ended());
+  EXPECT_TRUE(player_->paused());
+  EXPECT_EQ(time, player_->duration());
+  Do([this] { player_->set_loop(false); });
   EXPECT_TRUE(player_->ended());
   EXPECT_TRUE(player_->paused());
 }
@@ -766,9 +981,14 @@ TEST_F(PlayerTest, PublicCreateBuildsAPlayerThatResolvesSourceProviders) {
   };
   const std::unique_ptr<Player> player = Player::Create(std::move(options));
   ASSERT_NE(player, nullptr);
+  player->set_preload(Preload::kNone);
   player->set_src("https://example.test/a.mp4");
+  EXPECT_EQ(player->network_state(), NetworkState::kNoSource);
+  for (auto& task : std::exchange(posted, {})) {
+    task();
+  }
   EXPECT_FALSE(player->error().has_value());
-  EXPECT_EQ(player->network_state(), NetworkState::kLoading);
+  EXPECT_EQ(player->network_state(), NetworkState::kIdle);
   EXPECT_EQ(player->CanPlayType("video/mp4"), CanPlayTypeResult::kMaybe);
 }
 

@@ -22,6 +22,10 @@ namespace umbra::player::internal {
     std::span<const std::string> languages,
     std::span<const std::uint8_t> descriptions, bool prefer_descriptions);
 
+[[nodiscard]] std::size_t PreferDescriptionForLanguage(
+    std::size_t selected, std::span<const std::string> languages,
+    std::span<const std::uint8_t> descriptions);
+
 }
 
 #endif

@@ -22,6 +22,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/status.h"
 #include "umbra/fetch/fetch_types.h"
+#include "umbra/manifest/hls_parser.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 
@@ -153,6 +154,102 @@ TEST(FetchConfigTest, RejectsOutOfRangeValues) {
   config = FetchConfig{};
   config.init_cache_max_entries = 257;
   EXPECT_FALSE(ValidateFetchConfig(config).ok());
+  config = FetchConfig{};
+  config.cmcd = CmcdConfig{.query = false,
+                           .session_id = std::string(65, 'x'),
+                           .format = CmcdFormat::kDash};
+  EXPECT_FALSE(ValidateFetchConfig(config).ok());
+  config.cmcd->session_id = "valid";
+  config.cmcd->format = static_cast<CmcdFormat>(255);
+  EXPECT_FALSE(ValidateFetchConfig(config).ok());
+}
+
+TEST(SegmentFetcherTest, SendsCmcdHeadersOnlyWhenEnabled) {
+  Fixture disabled;
+  disabled.Create();
+  disabled.Select(StreamKind::kVideo,
+                  MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  ASSERT_FALSE(disabled.transport->Requests().empty());
+  EXPECT_TRUE(disabled.transport->Requests().front().headers.empty());
+
+  Fixture enabled;
+  FetchConfig config;
+  config.cmcd = CmcdConfig{
+      .query = false, .session_id = "session", .format = CmcdFormat::kDash};
+  enabled.Create(config);
+  enabled.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  const auto requests = enabled.transport->Requests();
+  ASSERT_GE(requests.size(), 2U);
+  ASSERT_EQ(requests[0].headers.size(), 2U);
+  EXPECT_EQ(requests[0].headers[0].name, "CMCD-Object");
+  EXPECT_EQ(requests[0].headers[0].value, "ot=i");
+  EXPECT_EQ(requests[0].headers[1].value, "sf=d,sid=\"session\"");
+  ASSERT_EQ(requests[1].headers.size(), 2U);
+  EXPECT_EQ(requests[1].headers[0].value, "br=2000,ot=v");
+  EXPECT_EQ(requests[1].headers[1].value, "sf=d,sid=\"session\"");
+}
+
+TEST(SegmentFetcherTest, AppendsCmcdQueryBeforeFragmentAndKeepsExistingQuery) {
+  Fixture fixture;
+  FetchConfig config;
+  config.cmcd = CmcdConfig{
+      .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+  fixture.Create(config);
+  fixture.Select(
+      StreamKind::kAudio,
+      MakeTrack(
+          "a1", StreamKind::kAudio,
+          MakeIndex(
+              IndexOptions().Base("https://cdn.test/a?token=x#f").NoInit())));
+  const auto requests = fixture.transport->Requests();
+  ASSERT_FALSE(requests.empty());
+  EXPECT_TRUE(requests[0].headers.empty());
+  EXPECT_NE(requests[0].url.find("&CMCD=br%3D2000%2Cot%3Da%2Csf%3Dh%2C"
+                                 "sid%3D%22session%22#"),
+            std::string::npos);
+}
+
+TEST(SegmentFetcherTest,
+     HandlesExistingQuerySeparatorsAndRejectsDuplicateCmcd) {
+  for (const auto& [suffix, expected] :
+       {std::pair{"?", "?CMCD="}, std::pair{"?x=1&", "?x=1&CMCD="},
+        std::pair{"#f", "?CMCD="}}) {
+    manifest::ExplicitSegmentIndexParameters parameters;
+    manifest::Segment segment;
+    segment.duration = penumbra::TimeDelta::FromSeconds(4);
+    segment.uri = std::string("https://cdn.test/media") + suffix;
+    parameters.segments.push_back(segment);
+    auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+    ASSERT_TRUE(index.ok()) << index.status();
+    Fixture fixture;
+    FetchConfig config;
+    config.cmcd = CmcdConfig{
+        .query = true, .session_id = "session", .format = CmcdFormat::kDash};
+    fixture.Create(config);
+    fixture.Select(StreamKind::kVideo,
+                   MakeTrack("v1", StreamKind::kVideo, *index));
+    const auto requests = fixture.transport->Requests();
+    ASSERT_EQ(requests.size(), 1U);
+    EXPECT_NE(requests[0].url.find(expected), std::string::npos);
+  }
+  manifest::ExplicitSegmentIndexParameters parameters;
+  manifest::Segment segment;
+  segment.duration = penumbra::TimeDelta::FromSeconds(4);
+  segment.uri = "https://cdn.test/media?%43MCD=old";
+  parameters.segments.push_back(segment);
+  auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+  ASSERT_TRUE(index.ok()) << index.status();
+  Fixture fixture;
+  FetchConfig config;
+  config.cmcd = CmcdConfig{
+      .query = true, .session_id = "session", .format = CmcdFormat::kDash};
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, *index));
+  EXPECT_TRUE(fixture.transport->Requests().empty());
+  ASSERT_EQ(fixture.sink->errors.size(), 1U);
+  EXPECT_EQ(fixture.sink->errors[0].code(), absl::StatusCode::kInvalidArgument);
 }
 
 TEST(SegmentFetcherTest, VodRequestSequenceMatchesGoldenLog) {
@@ -201,6 +298,86 @@ TEST(SegmentFetcherTest, GapSegmentsAreSkippedWithoutRequests) {
   for (const std::string& request : fixture.Log()) {
     EXPECT_EQ(request.find("seg1.m4s"), std::string::npos);
   }
+}
+
+TEST(SegmentFetcherTest, HlsTrailingGapsReachEndWithoutRequests) {
+  const auto playlist = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/first.ts\n"
+      "#EXT-X-GAP\n#EXTINF:4,\nhttps://cdn.test/gap1.ts\n"
+      "#EXT-X-GAP\n#EXTINF:4,\nhttps://cdn.test/gap2.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(playlist.ok()) << playlist.status();
+  const auto& index =
+      playlist->periods.at(0)->switching_sets.at(0)->tracks.at(0)->segments;
+  ASSERT_TRUE(index.is_resolved());
+  Fixture fixture;
+  fixture.policy->Set(Seconds(4), Seconds(4));
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, index.SharedIndex()));
+  fixture.Settle();
+  EXPECT_THAT(fixture.Log(), ElementsAre("media https://cdn.test/first.ts"));
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo), ElementsAre(0));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+}
+
+TEST(SegmentFetcherTest, AllGapHlsPlaylistReachesEndWithoutRequests) {
+  const auto playlist = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-GAP\n#EXTINF:4,\nhttps://cdn.test/gap.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(playlist.ok()) << playlist.status();
+  const auto& index =
+      playlist->periods.at(0)->switching_sets.at(0)->tracks.at(0)->segments;
+  ASSERT_TRUE(index.is_resolved());
+  Fixture fixture;
+  fixture.policy->Set(Seconds(0), Seconds(0));
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, index.SharedIndex()));
+  EXPECT_TRUE(fixture.Log().empty());
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+}
+
+TEST(SegmentFetcherTest, FutureGapCanBeFilledBeforePrefetchWindowReachesIt) {
+  manifest::ExplicitSegmentIndexParameters parameters;
+  parameters.first_sequence_number = 0;
+  for (std::int64_t sequence = 0; sequence < 2; ++sequence) {
+    manifest::Segment segment;
+    segment.sequence_number = sequence;
+    segment.start = Seconds(sequence * 4);
+    segment.duration = penumbra::TimeDelta::FromSeconds(4);
+    segment.uri = absl::StrCat("https://cdn.test/seg", sequence, ".m4s");
+    segment.gap = sequence == 1;
+    parameters.segments.push_back(std::move(segment));
+  }
+  const auto initial = manifest::ExplicitSegmentIndex::Create(parameters);
+  ASSERT_TRUE(initial.ok()) << initial.status();
+  Fixture fixture;
+  fixture.policy->Set(Seconds(4), Seconds(4));
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, *initial),
+                 SwitchMode::kAfterInFlight, true);
+  fixture.Settle();
+  parameters.segments[1].gap = false;
+  const auto updated = manifest::ExplicitSegmentIndex::Create(parameters);
+  ASSERT_TRUE(updated.ok()) << updated.status();
+  fixture.Run([&] {
+    EXPECT_TRUE(fixture.fetcher
+                    ->UpdateTrack(StreamKind::kVideo,
+                                  MakeTrack("v1", StreamKind::kVideo, *updated),
+                                  true)
+                    .ok());
+    fixture.policy->Set(Seconds(8), Seconds(8));
+    fixture.fetcher->OnBufferChanged();
+  });
+  fixture.Settle();
+  EXPECT_THAT(fixture.Log(), ElementsAre("media https://cdn.test/seg0.m4s",
+                                         "media https://cdn.test/seg1.m4s"));
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1));
 }
 
 TEST(SegmentFetcherTest, SharedKeyUriIsFetchedOnceAcrossStreams) {

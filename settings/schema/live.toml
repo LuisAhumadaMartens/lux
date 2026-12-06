@@ -1,0 +1,40 @@
+schema_version = 1
+release = "0.1.0"
+
+[[settings]]
+key = "live.catchup.min_rate_percent"
+type = "integer"
+default = 97
+range = { min = 50, max = 100 }
+unit = "percent"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Lower catch-up rate as a percentage of normal speed. ADR-0046 sets the default to 97; a manifest may narrow the configured band."
+
+[[settings]]
+key = "live.catchup.max_rate_percent"
+type = "integer"
+default = 103
+range = { min = 100, max = 200 }
+unit = "percent"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Upper catch-up rate as a percentage of normal speed. ADR-0046 sets the default to 103; a manifest may narrow the configured band."
+
+[[settings]]
+key = "live.low_latency.enabled"
+type = "boolean"
+default = false
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Whether low-latency mode may be used when the server profile qualifies. The provisional default is off; incomplete profiles fall back to standard latency."

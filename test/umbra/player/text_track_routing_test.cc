@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -130,6 +131,46 @@ TEST(TextTrackRoutingTest, RoutesWvttSampleToTimedCue) {
   EXPECT_DOUBLE_EQ(track.cues().front().start_time, 2.0);
   EXPECT_DOUBLE_EQ(track.cues().front().end_time, 3.0);
   EXPECT_EQ(track.cues().front().runs.front().text, "wvtt");
+}
+
+TEST(TextTrackRoutingTest, RoutesStppDocumentsWithUniqueCueIds) {
+  TextTrack track(TextTrackKind::kSubtitles, "stpp", "en", 4096);
+  BitmapCue bitmap;
+  bitmap.id = 1;
+  bitmap.width = 1;
+  bitmap.height = 1;
+  bitmap.rgba = {0, 0, 0, 255};
+  ASSERT_TRUE(track.AddBitmapCue(std::move(bitmap)));
+  penumbra::StreamInfo stream;
+  stream.track_id = 1;
+  stream.codec_string = "stpp";
+  stream.time_base = penumbra::Rational::Of(1, 1000);
+  stream.format = penumbra::TextInfo{};
+  const std::string payload =
+      "<tt><body><div><p begin=\"0.25s\" end=\"0.75s\">caption</p>"
+      "</div></body></tt>";
+  const std::vector<uint8_t> bytes(payload.begin(), payload.end());
+  auto first = TextSample(bytes);
+  auto second = TextSample(bytes);
+  second.pts.value = 4000;
+  ASSERT_TRUE(LoadTextTrackSample(track, stream, first, 10.0));
+  ASSERT_TRUE(LoadTextTrackSample(track, stream, second, 12.0));
+  ASSERT_EQ(track.cues().size(), 2U);
+  EXPECT_NE(track.cues()[0].id, 1U);
+  EXPECT_NE(track.cues()[1].id, 1U);
+  EXPECT_NE(track.cues()[0].id, track.cues()[1].id);
+  EXPECT_DOUBLE_EQ(track.cues()[0].start_time, 10.25);
+  EXPECT_DOUBLE_EQ(track.cues()[0].end_time, 10.75);
+  EXPECT_DOUBLE_EQ(track.cues()[1].start_time, 12.25);
+  EXPECT_DOUBLE_EQ(track.cues()[1].end_time, 12.75);
+  const uint64_t first_id = track.cues()[0].id;
+  const uint64_t second_id = track.cues()[1].id;
+  track.RemoveCue(first_id);
+  track.RemoveCue(second_id);
+  ASSERT_TRUE(LoadTextTrackSample(track, stream, first, 20.0));
+  ASSERT_EQ(track.cues().size(), 1U);
+  EXPECT_NE(track.cues()[0].id, first_id);
+  EXPECT_NE(track.cues()[0].id, second_id);
 }
 
 }

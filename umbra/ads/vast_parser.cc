@@ -501,9 +501,12 @@ void ParseVerifications(const XmlNode& content, VastAd& ad) {
          Children(*verification, "ExecutableResource")) {
       item.resource = resource->text;
     }
-    for (const XmlNode* event : Children(*verification, "Tracking")) {
-      if (!event->text.empty()) {
-        item.tracking_events.push_back(event->text);
+    if (const XmlNode* tracking = Child(*verification, "TrackingEvents")) {
+      for (const XmlNode* event : Children(*tracking, "Tracking")) {
+        if (Attribute(*event, "event") == "verificationNotExecuted" &&
+            !event->text.empty()) {
+          item.tracking_events.push_back(event->text);
+        }
       }
     }
     ad.verifications.push_back(std::move(item));

@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -120,12 +121,13 @@ class BuiltInAdProvider final : public ProviderLifecycle {
   [[nodiscard]] AdProviderEvent Event(AdProviderEvent::Type type) const;
 
   RequestHandler request_handler_;
-  AdProviderEventCallback event_callback_;
+  std::shared_ptr<AdProviderEventCallback> event_callback_;
   std::vector<AdBreak> breaks_;
   std::optional<Ad> active_ad_;
   std::string active_break_id_;
   std::size_t active_pod_position_ = 0;
   std::size_t active_pod_size_ = 0;
+  std::uint64_t ad_generation_ = 0;
   std::uint8_t last_quartile_ = 0;
   bool skippable_ = false;
   bool active_break_ = false;

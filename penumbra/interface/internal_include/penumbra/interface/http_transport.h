@@ -18,6 +18,10 @@ enum class RequestClass { kManifest, kLicence, kInit, kMedia, kPrefetch };
 enum class HttpMethod { kGet, kHead, kPost };
 enum class RequestPriority { kLow, kNormal, kHigh };
 enum class HttpProtocol { kUnknown, kHttp1_0, kHttp1_1, kHttp2, kHttp3 };
+enum class TlsPostQuantumMode { kPrefer, kOff, kRequire };
+
+inline constexpr std::string_view kTlsPostQuantumRequiredPayload =
+    "type.lux.cat/network/tls-post-quantum-required";
 
 struct HttpHeader {
   std::string name;
@@ -63,6 +67,8 @@ struct HttpMetrics {
   int status = 0;
   HttpProtocol protocol = HttpProtocol::kUnknown;
   std::string final_url;
+  std::string tls_version;
+  std::string tls_key_exchange_group;
   absl::Duration request_start;
   absl::Duration response_start;
   absl::Duration completion;
@@ -94,6 +100,9 @@ class HttpRequestHandle {
 class HttpTransport {
  public:
   virtual ~HttpTransport() = default;
+  virtual void SetTlsPostQuantumMode(TlsPostQuantumMode mode) {
+    static_cast<void>(mode);
+  }
   virtual absl::StatusOr<std::unique_ptr<HttpRequestHandle>> Start(
       HttpRequest request,
       std::shared_ptr<HttpTransportCallbacks> callbacks) = 0;

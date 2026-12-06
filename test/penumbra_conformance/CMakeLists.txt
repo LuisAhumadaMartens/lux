@@ -17,7 +17,9 @@ add_library(penumbra_conformance_kit OBJECT
   error_reporting_suite.cc
   capability_suite.cc
   output_suite.cc
-  component_suite.cc)
+  component_suite.cc
+  transport_suite.cc
+  fallback_demuxer_suite.cc)
 add_library(penumbra::conformance_kit ALIAS penumbra_conformance_kit)
 target_link_libraries(penumbra_conformance_kit PUBLIC
   penumbra::conformance_support penumbra::interface umbra::base_test_support GTest::gtest)

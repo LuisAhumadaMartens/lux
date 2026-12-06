@@ -19,6 +19,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/test_support/test_task_environment.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
@@ -64,6 +65,7 @@ class PlayerFixture : public ::testing::Test {
   std::vector<std::string> resolved_;
   std::vector<std::string> resolved_audio_languages_;
   bool resolved_prefer_descriptions_ = false;
+  std::vector<pipeline::CmcdOptions> resolved_cmcd_;
   std::function<std::unique_ptr<pipeline::SampleSource>(std::string_view)>
       source_factory_;
   std::vector<PlayResult> results_;

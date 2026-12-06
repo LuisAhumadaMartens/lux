@@ -125,5 +125,45 @@ TEST(VastTrackingTest, SendsErrorToEveryResolvedWrapperLevel) {
                                       "https://track.test/inner?code=301"}));
 }
 
+TEST(VastTrackingTest, ReportsUnsupportedVerificationFromEveryWrapperOnce) {
+  const std::string wrapper =
+      "<VAST version=\"4.3\"><Ad id=\"outer\"><Wrapper>"
+      "<VASTAdTagURI>https://ads.test/inline</VASTAdTagURI>"
+      "<AdVerifications><Verification vendor=\"outer\"><TrackingEvents>"
+      "<Tracking event=\"verificationNotExecuted\">"
+      "https://track.test/outer?reason=[REASON]</Tracking>"
+      "<Tracking event=\"other\">https://track.test/ignore</Tracking>"
+      "</TrackingEvents></Verification></AdVerifications>"
+      "</Wrapper></Ad></VAST>";
+  const std::string inline_xml =
+      "<VAST version=\"4.3\"><Ad id=\"inner\"><InLine>"
+      "<Creatives><Creative><Linear/></Creative></Creatives>"
+      "<AdVerifications><Verification vendor=\"inner\"><TrackingEvents>"
+      "<Tracking event=\"verificationNotExecuted\">"
+      "https://track.test/inner?reason=[REASON]</Tracking>"
+      "</TrackingEvents></Verification></AdVerifications>"
+      "</InLine></Ad></VAST>";
+  auto resolved = ResolveVastWrappers(
+      wrapper,
+      [&inline_xml](std::string_view, std::uint32_t)
+          -> absl::StatusOr<std::string> { return inline_xml; });
+  ASSERT_TRUE(resolved.ok()) << resolved.status();
+  ASSERT_EQ(resolved->ads.size(), 1U);
+  const VastAd& ad = resolved->ads[0];
+  ASSERT_EQ(ad.creatives.size(), 1U);
+  std::vector<std::string> beacons;
+  VastTrackingSession session(
+      [&beacons](std::string url) { beacons.push_back(std::move(url)); });
+  AdProviderEvent event;
+  event.type = AdProviderEvent::Type::kAdStart;
+  TrackingMacroContext context;
+  context.reason = "1";
+  session.HandleEvent(event, ad, ad.creatives[0], context);
+  session.HandleEvent(event, ad, ad.creatives[0], context);
+  EXPECT_EQ(beacons,
+            (std::vector<std::string>{"https://track.test/outer?reason=2",
+                                      "https://track.test/inner?reason=2"}));
+}
+
 }
 }

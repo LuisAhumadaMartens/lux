@@ -17,11 +17,7 @@
 
 namespace umbra::player::internal {
 
-using SourceResolver = std::function<std::unique_ptr<pipeline::SampleSource>(
-    std::string_view url, TextTrackList* text_tracks,
-    TextTrackRoutingOptions text_track_options,
-    const std::vector<std::string>& preferred_languages,
-    bool prefer_descriptions)>;
+using SourceResolver = SourceResolverCallback;
 
 struct PlayerDependencies {
   std::shared_ptr<penumbra::PlayerFactory> factory;

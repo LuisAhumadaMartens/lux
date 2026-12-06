@@ -23,6 +23,7 @@
 #include "penumbra/interface/stream_info.h"
 #include "test_support.h"
 #include "umbra/demux/demuxer.h"
+#include "umbra/demux/ebml.h"
 
 namespace umbra::demux::test {
 namespace {
@@ -141,6 +142,39 @@ TEST(MatroskaDemuxerTest, DescribesTheStreams) {
   EXPECT_EQ(output.stream_announcements, 1U);
   ASSERT_NE(output.seek_map, nullptr);
   EXPECT_EQ(output.seek_map->Duration(), penumbra::TimeDelta::FromSeconds(3));
+}
+
+TEST(MatroskaDemuxerTest, OpensVideoWithMasteringMetadata) {
+  MkvFileSpec spec = BasicSpec();
+  Writer mastering;
+  mastering.Add(FloatElement(0x55D1, 0.68));
+  mastering.Add(FloatElement(0x55D2, 0.32));
+  Writer colour;
+  colour.Add(UintElement(kIdMatrixCoefficients, 9));
+  colour.Add(Element(0x55D0, mastering.Data()));
+  colour.Add(UintElement(kIdPrimaries, 9));
+  colour.Add(UintElement(kIdTransferCharacteristics, 16));
+  colour.Add(UintElement(kIdRange, 2));
+  spec.tracks[0].colour = colour.Data();
+
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, kWholeFile).ok());
+  ASSERT_EQ(session.output.streams.size(), 2U);
+  const auto* video =
+      std::get_if<penumbra::VideoInfo>(&session.output.streams[0].format);
+  ASSERT_NE(video, nullptr);
+  EXPECT_EQ(video->color.matrix, 9);
+  EXPECT_EQ(video->color.primaries, 9);
+  EXPECT_EQ(video->color.transfer, 16);
+  EXPECT_TRUE(video->color.full_range);
+}
+
+TEST(MatroskaDemuxerTest, RejectsInvalidKnownColourField) {
+  MkvFileSpec spec = BasicSpec();
+  spec.tracks[0].colour = Element(kIdPrimaries, Bytes(9, 0));
+
+  Session session;
+  EXPECT_FALSE(Feed(session, BuildMkv(spec).bytes, kWholeFile).ok());
 }
 
 TEST(MatroskaDemuxerTest, DeliversExactTimestampsAndKeyFrames) {

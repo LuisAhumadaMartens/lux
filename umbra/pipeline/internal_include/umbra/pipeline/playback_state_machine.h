@@ -77,7 +77,9 @@ class PlaybackStateMachine {
   PlaybackStateMachine& operator=(const PlaybackStateMachine&) = delete;
   ~PlaybackStateMachine();
 
-  void Load(std::unique_ptr<SampleSource> source);
+  using SourceFactory = std::function<std::unique_ptr<SampleSource>()>;
+
+  void Load(SourceFactory resolve_source);
   [[nodiscard]] bool SelectAudioTrack(std::string_view id);
   [[nodiscard]] bool SelectVideoTrack(std::string_view id);
   [[nodiscard]] bool ClearVideoTrackSelection();
@@ -86,7 +88,9 @@ class PlaybackStateMachine {
   void Play(PlayCallback done);
   void Pause();
   absl::Status Seek(penumbra::MediaTime position);
+  absl::Status Seek(penumbra::MediaTime position, double requested_seconds);
   absl::Status FastSeek(penumbra::MediaTime position);
+  absl::Status FastSeek(penumbra::MediaTime position, double requested_seconds);
   absl::Status SetPlaybackRate(double rate);
   absl::Status SetPreservesPitch(bool preserves_pitch);
   absl::Status SetDefaultPlaybackRate(double rate);
@@ -95,6 +99,8 @@ class PlaybackStateMachine {
   void SetLoop(bool loop) { loop_ = loop; }
   void SetAutoplay(bool autoplay) { autoplay_ = autoplay; }
   void SetPreload(player::Preload preload);
+  void SetDecoderBlocklistOverrides(std::vector<std::string> extra_decoders,
+                                    std::vector<std::string> ignored_entries);
   [[nodiscard]] absl::Status SetBufferConfig(BufferManager::Config config);
   [[nodiscard]] BufferManager::Config GetBufferConfig() const;
   [[nodiscard]] absl::Status SetTimeUpdateInterval(int interval_ms);
@@ -108,7 +114,7 @@ class PlaybackStateMachine {
   [[nodiscard]] ReadyState GetReadyState() const { return ready_; }
   [[nodiscard]] bool IsPaused() const { return paused_; }
   [[nodiscard]] bool IsSeeking() const { return seeking_; }
-  [[nodiscard]] bool IsEnded() const { return playback_ended_; }
+  [[nodiscard]] bool IsEnded() const { return playback_ended_ && !loop_; }
   [[nodiscard]] bool GetLoop() const { return loop_; }
   [[nodiscard]] bool GetAutoplay() const { return autoplay_; }
   [[nodiscard]] player::Preload GetPreload() const { return preload_; }
@@ -125,6 +131,9 @@ class PlaybackStateMachine {
     return error_;
   }
   [[nodiscard]] penumbra::MediaTime CurrentTime();
+  [[nodiscard]] std::optional<double> DefaultStartPositionSeconds() const {
+    return default_start_position_seconds_;
+  }
   [[nodiscard]] std::optional<BufferedRange> GetBufferedRange() const;
   [[nodiscard]] const SourceDescription& GetSourceDescription() const {
     return description_;
@@ -141,6 +150,8 @@ class PlaybackStateMachine {
     bool eos_written = false;
     bool source_ended = false;
     size_t grant = 0;
+    size_t source_grant = 0;
+    std::vector<penumbra::EncodedSample> pending_samples;
   };
 
   struct Anchor {
@@ -170,9 +181,13 @@ class PlaybackStateMachine {
                             const std::optional<base::ErrorDetail>& detail);
 
   void AbortAndReset();
-  void SelectResource(std::unique_ptr<SampleSource> source);
+  void SelectResource(const SourceFactory& resolve_source);
+  void SetNoSourceForCurrentTask();
   void InternalPlay();
   void InternalPause();
+  absl::Status SeekInternal(penumbra::MediaTime position,
+                            std::optional<double> requested_seconds,
+                            SeekMode mode);
   void RunSeek(penumbra::MediaTime target, SeekMode mode = SeekMode::kAccurate);
   void CompleteSeek();
   void HandleEndOfPlayback();
@@ -203,6 +218,7 @@ class PlaybackStateMachine {
   void OnSourceDuration(penumbra::MediaTime duration);
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
+  bool WritePendingSamples(TrackState& track);
   void OnSourceEndOfStream(penumbra::SeekTicket ticket, uint32_t track_id);
   void OnSourceError(base::ErrorDetail detail);
 
@@ -217,6 +233,7 @@ class PlaybackStateMachine {
   penumbra::PlayerFactory& factory_;
   std::shared_ptr<penumbra::ControlTaskRunner> control_;
   Config config_;
+  penumbra::DecoderSettings decoder_settings_;
   BufferManager buffer_manager_;
   MemoryProfilePolicy memory_profile_;
   penumbra::Port* port_ = nullptr;
@@ -227,6 +244,7 @@ class PlaybackStateMachine {
 
   std::unique_ptr<SampleSource> source_;
   uint64_t source_generation_ = 0;
+  uint64_t no_source_generation_ = 0;
   std::unique_ptr<penumbra::Player> player_;
   std::shared_ptr<penumbra::CallbackDispatcher> dispatcher_;
   uint64_t port_generation_ = 0;
@@ -270,6 +288,7 @@ class PlaybackStateMachine {
   penumbra::MediaTime buffered_start_ = penumbra::MediaTime::Zero();
   penumbra::MediaTime duration_ = penumbra::MediaTime::Unknown();
   std::optional<penumbra::MediaTime> default_start_position_;
+  std::optional<double> default_start_position_seconds_;
   SeekMode default_start_mode_ = SeekMode::kAccurate;
   std::optional<MediaError> error_;
   std::vector<PlayCallback> pending_plays_;

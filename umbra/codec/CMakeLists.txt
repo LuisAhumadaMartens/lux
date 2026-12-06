@@ -8,6 +8,7 @@ add_library(umbra_codec STATIC
   hevc.cc
   nal_unit.cc
   opus.cc
+  pssh.cc
   reader_util.cc
   video_geometry.cc
   vp9.cc)

@@ -4,6 +4,22 @@
 
 **Stability: experimental.** The C ABI may change in any release before 1.0.
 
+The Linux and macOS debug tests compare the built C ABI archive and the public
+header against `tools/ci/c_abi_baseline.json`. Before 1.0, changes to the
+baseline are reported without failing the stability check. From 1.0, removing
+an entry point or changing its declared signature fails the check; additions
+are reported. The release version comes from the CMake project version. The
+release pipeline in #273 must retain a reviewed baseline when moving to 1.0.
+The check does not prove binary compatibility: it does not inspect structure
+layout, constant values, calling conventions, external typedefs or compiled
+function types. It compares declaration tokens and typedef chains, so
+equivalent type spellings and typedef refactors can also be reported as changes.
+
+After reviewing an intentional ABI change, build the debug archive and run
+`python3 tools/ci/check_c_abi.py --library build/debug/umbra/c_api/libumbra_c_api.a --version 0.0.0 --update`.
+Use the CMake project version in place of `0.0.0` if it has changed. Commit the
+regenerated baseline with the change.
+
 The installed `umbra/c_api/c_api.h` header is valid C11 and C++. Exported names
 begin with `lux_`. Call `lux_negotiate_version` before any other entry
 point.
@@ -365,7 +381,7 @@ Returns the support level for a media type.
 Reads whether playback is paused.
 
 \fn lux_status lux_player_get_ended(lux_handle player, uint8_t* ended)
-Reads whether playback reached the end.
+Reads whether playback reached the end and looping is off.
 
 \fn lux_status lux_player_get_autoplay(lux_handle player, uint8_t* autoplay)
 Reads the autoplay flag.

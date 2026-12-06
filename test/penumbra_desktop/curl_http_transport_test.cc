@@ -46,6 +46,7 @@ namespace penumbra::desktop {
 namespace {
 
 using test::HttpTestServer;
+using test::HttpTestServerOptions;
 using test::ServerConnection;
 using test::ServerHeader;
 using test::ServerRequest;
@@ -205,8 +206,9 @@ class CurlTransportTest : public ::testing::Test {
     }
   }
 
-  void StartServer(test::ServerHandler handler, bool tls = false) {
-    auto server = HttpTestServer::Start(tls, std::move(handler));
+  void StartServer(test::ServerHandler handler, bool tls = false,
+                   const HttpTestServerOptions& options = {}) {
+    auto server = HttpTestServer::Start(tls, std::move(handler), options);
     ASSERT_TRUE(server.ok());
     server_ = *std::move(server);
   }
@@ -239,7 +241,7 @@ class CurlTransportTest : public ::testing::Test {
       out << server_->CertificatePem();
     }
     auto transport =
-        CurlHttpTransport::Create({.ca_bundle_path = path.string()});
+        CurlHttpTransport::Create({.ca_bundle_path = path.string(), .log = {}});
     EXPECT_TRUE(transport.ok());
     return *std::move(transport);
   }
@@ -451,6 +453,59 @@ TEST_F(CurlTransportTest, ATrustedCertificateServesOverTls) {
   EXPECT_EQ(collector->head->status, 200);
   EXPECT_EQ(collector->body, Pattern(2000));
   EXPECT_TRUE(collector->metrics->tls.has_value());
+}
+
+TEST_F(CurlTransportTest, PreferNegotiatesHybridAndReportsTlsDetails) {
+  StartServer(FileHandler(Pattern(200), false), true,
+              {.tls_groups = "X25519MLKEM768", .tls13_only = true});
+  const auto transport = TrustingTransport();
+  const auto collector =
+      Fetch(Get(server_->BaseUrl() + "/media.mp4"), transport.get());
+  ASSERT_TRUE(collector->metrics.has_value())
+      << collector->error.value_or(absl::OkStatus());
+  EXPECT_EQ(collector->metrics->tls_version, "TLSv1.3");
+  EXPECT_EQ(collector->metrics->tls_key_exchange_group, "X25519MLKEM768");
+  EXPECT_EQ(server_->NegotiatedGroup(), "X25519MLKEM768");
+}
+
+TEST_F(CurlTransportTest, PreferFallsBackToClassicalTlsGroups) {
+  StartServer(FileHandler(Pattern(200), false), true,
+              {.tls_groups = "X25519", .tls13_only = true});
+  const auto transport = TrustingTransport();
+  const auto collector =
+      Fetch(Get(server_->BaseUrl() + "/media.mp4"), transport.get());
+  ASSERT_TRUE(collector->metrics.has_value())
+      << collector->error.value_or(absl::OkStatus());
+  EXPECT_EQ(collector->metrics->tls_version, "TLSv1.3");
+  EXPECT_EQ(collector->metrics->tls_key_exchange_group, "X25519");
+  EXPECT_EQ(server_->NegotiatedGroup(), "x25519");
+}
+
+TEST_F(CurlTransportTest, RequireFailsWhenTheServerOnlySupportsClassicalTls) {
+  StartServer(FileHandler(Pattern(200), false), true,
+              {.tls_groups = "X25519", .tls13_only = true});
+  const auto transport = TrustingTransport();
+  transport->SetTlsPostQuantumMode(TlsPostQuantumMode::kRequire);
+  const auto collector =
+      Fetch(Get(server_->BaseUrl() + "/media.mp4"), transport.get());
+  ASSERT_TRUE(collector->error.has_value());
+  EXPECT_EQ(collector->error->code(), absl::StatusCode::kFailedPrecondition);
+  EXPECT_TRUE(
+      collector->error->GetPayload(kTlsPostQuantumRequiredPayload).has_value());
+  EXPECT_TRUE(server_->Requests().empty());
+}
+
+TEST_F(CurlTransportTest, OffOffersOnlyClassicalTlsGroups) {
+  StartServer(FileHandler(Pattern(200), false), true,
+              {.tls_groups = "X25519MLKEM768:X25519", .tls13_only = true});
+  const auto transport = TrustingTransport();
+  transport->SetTlsPostQuantumMode(TlsPostQuantumMode::kOff);
+  const auto collector =
+      Fetch(Get(server_->BaseUrl() + "/media.mp4"), transport.get());
+  ASSERT_TRUE(collector->metrics.has_value())
+      << collector->error.value_or(absl::OkStatus());
+  EXPECT_EQ(collector->metrics->tls_key_exchange_group, "X25519");
+  EXPECT_EQ(server_->NegotiatedGroup(), "x25519");
 }
 
 TEST_F(CurlTransportTest, AnHttpsToHttpRedirectIsRefusedByDefault) {

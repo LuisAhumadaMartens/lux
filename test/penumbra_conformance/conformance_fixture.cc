@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/callback_dispatcher.h"
@@ -51,6 +52,14 @@ std::string CapabilityName(Capability capability) {
       return "vsync-drive";
     case Capability::kAudioRenderDrive:
       return "audio-render-drive";
+    case Capability::kHttpFixture:
+      return "http-fixture";
+    case Capability::kTransportStep:
+      return "transport-step";
+    case Capability::kCoarseHttpTiming:
+      return "coarse-http-timing";
+    case Capability::kFallbackDemuxer:
+      return "fallback-demuxer";
   }
   return "unknown";
 }
@@ -93,6 +102,19 @@ size_t PortHarness::DriveAudioRender(
     [[maybe_unused]] AudioSink& sink,
     [[maybe_unused]] std::span<uint8_t> destination) {
   return 0;
+}
+
+absl::StatusOr<std::string> PortHarness::ServeHttp(
+    [[maybe_unused]] const HttpFixture& fixture) {
+  return absl::UnimplementedError("port has no HTTP fixture hook");
+}
+
+size_t PortHarness::StepTransport([[maybe_unused]] size_t max_events) {
+  return 0;
+}
+
+absl::StatusOr<FallbackClip> PortHarness::LoadFallbackClip() {
+  return absl::UnimplementedError("port has no fallback demuxer clip");
 }
 
 StreamConfig VideoStream(uint32_t track) {

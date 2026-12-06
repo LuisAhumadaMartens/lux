@@ -142,7 +142,7 @@ def check_includes(arguments):
 
 
 def read_graph(path):
-    names, links, aliases = {}, {}, {}
+    names, links, direct_links, aliases = {}, {}, {}, {}
     for number, line in enumerate(
             pathlib.Path(path).read_text(encoding="utf-8").splitlines(), 1):
         fields = line.split("\t")
@@ -153,27 +153,31 @@ def read_graph(path):
             links.setdefault(fields[1], []).extend(
                 item for item in fields[2].split(";")
                 if item and not item.startswith("::@"))
+        elif fields[0] == "direct_link" and len(fields) == 3:
+            direct_links.setdefault(fields[1], []).extend(
+                item for item in fields[2].split(";")
+                if item and not item.startswith("::@"))
         elif fields[0] == "alias" and len(fields) == 3:
             aliases[fields[1]] = fields[2]
         elif line:
             raise SystemExit(f"{path}:{number}: unrecognised graph record")
-    return names, links, aliases
+    return names, links, direct_links, aliases
 
 
 def check_links(arguments):
     allowlist = Allowlist(arguments.allowlist, "links")
-    names, links, aliases = read_graph(arguments.graph)
+    names, links, direct_links, aliases = read_graph(arguments.graph)
 
     def resolve(item):
         target = aliases.get(item, item)
         return target, names.get(target, item)
 
-    def walk(root, visit):
+    def walk(root, visit, graph=links):
         stack = [(root, (names[root],))]
         visited = {root}
         while stack:
             current, path = stack.pop()
-            for item in links.get(current, ()):
+            for item in graph.get(current, ()):
                 child, name = resolve(item)
                 if child == current:
                     continue
@@ -190,9 +194,15 @@ def check_links(arguments):
                        for pattern in scope["targets"]):
                 continue
             roots += 1
+            if scope.get("direct_only", False) and target not in direct_links:
+                violations.add(
+                    f"{scope['name']}: direct link graph is missing for "
+                    f"{names[target]}")
+                continue
 
             def visit_scope(path, name, scope=scope):
-                if allowlist.is_system_link(name):
+                if not scope.get("direct_only", False) \
+                        and allowlist.is_system_link(name):
                     return False
                 entry = allowlist.allowed(scope, name)
                 if entry is None:
@@ -202,7 +212,8 @@ def check_links(arguments):
                     return False
                 return bool(entry.get("traverse", False))
 
-            walk(target, visit_scope)
+            graph = direct_links if scope.get("direct_only", False) else links
+            walk(target, visit_scope, graph)
     port_entry = {"patterns": allowlist.ports["targets"]}
     shared = set(allowlist.ports["shared"])
 

@@ -7,8 +7,33 @@ set(_lux_web_exports
   "['_main','_malloc','_free','_lux_c_api_version','_lux_negotiate_version','_lux_player_create','_lux_player_destroy','_lux_player_get_source','_lux_player_set_source','_lux_player_load','_lux_player_play','_lux_player_pause','_lux_player_fast_seek','_lux_player_can_play_type','_lux_player_get_paused','_lux_player_get_ended','_lux_player_get_autoplay','_lux_player_set_autoplay','_lux_player_get_loop','_lux_player_set_loop','_lux_player_get_duration','_lux_player_get_preload','_lux_player_set_preload','_lux_player_get_default_playback_rate','_lux_player_set_default_playback_rate','_lux_player_get_preserves_pitch','_lux_player_set_preserves_pitch','_lux_player_get_time_ranges','_lux_player_get_time_range','_lux_player_get_current_time','_lux_player_set_current_time','_lux_player_get_seeking','_lux_player_get_volume','_lux_player_set_volume','_lux_player_get_muted','_lux_player_set_muted','_lux_player_get_playback_rate','_lux_player_set_playback_rate','_lux_player_get_ready_state','_lux_player_get_network_state','_lux_player_get_statistics','_lux_player_get_error','_lux_player_poll_event','_lux_settings_get','_lux_settings_set','_lux_player_text_track_count','_lux_player_text_track_at','_lux_player_add_text_track','_lux_text_track_release','_lux_text_track_get_kind','_lux_text_track_get_mode','_lux_text_track_set_mode','_lux_text_track_get_id','_lux_text_track_get_label','_lux_text_track_get_language']")
 target_link_options(lux_web_bindings PRIVATE
   "-sEXPORTED_FUNCTIONS=${_lux_web_exports}"
-  "-sEXPORTED_RUNTIME_METHODS=['addFunction','removeFunction','UTF8ToString','stringToUTF8','lengthBytesUTF8']"
+  "-sEXPORTED_RUNTIME_METHODS=['addFunction','removeFunction','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAPU64','HEAPF64']"
   -sALLOW_TABLE_GROWTH=1
   -sMODULARIZE
   -sEXPORT_ES6
   -sNO_EXIT_RUNTIME=1)
+
+set(_icon_source "${CMAKE_CURRENT_SOURCE_DIR}/generated/icons")
+set(_icon_output "${CMAKE_CURRENT_BINARY_DIR}/ui/icons")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_icon_source}/tokens.json")
+file(READ "${_icon_source}/tokens.json" _icon_tokens)
+configure_file(icon-url.mjs.in "${CMAKE_CURRENT_BINARY_DIR}/ui/icon-url.mjs" @ONLY)
+string(JSON _token_count LENGTH "${_icon_tokens}")
+math(EXPR _last_token "${_token_count} - 1")
+set(_icon_files tokens.json)
+foreach(_index RANGE ${_last_token})
+  string(JSON _token MEMBER "${_icon_tokens}" ${_index})
+  string(JSON _file GET "${_icon_tokens}" "${_token}")
+  list(APPEND _icon_files "${_file}")
+endforeach()
+list(REMOVE_DUPLICATES _icon_files)
+list(TRANSFORM _icon_files PREPEND "${_icon_source}/" OUTPUT_VARIABLE _icon_inputs)
+list(TRANSFORM _icon_files PREPEND "${_icon_output}/" OUTPUT_VARIABLE _icon_outputs)
+add_custom_command(OUTPUT ${_icon_outputs}
+  COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_icon_output}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${_icon_output}"
+  COMMAND "${CMAKE_COMMAND}" -E copy ${_icon_inputs} "${_icon_output}"
+  DEPENDS ${_icon_inputs}
+  VERBATIM)
+add_custom_target(lux_web_ui_icons ALL DEPENDS ${_icon_outputs})
+add_dependencies(lux_web_bindings lux_web_ui_icons)

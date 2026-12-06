@@ -168,6 +168,15 @@ stream. `ffprobe` rounds an Opus `CodecDelay` of 6.5 ms to 7 ms before it subtra
 millisecond on Opus. `dts` is not compared because Matroska has no decode time. The last-packet durations of MP3 and
 AC-3 differ because `ffprobe` takes them from its parsers.
 
+The CLI integration fixture `cli_h264_aac.mkv` remuxes the generated `progressive_faststart.mp4` fixture without
+re-encoding. Its H.264 and AAC tracks exercise Matroska playback over paths, file URLs and HTTP:
+
+```sh
+ffmpeg -v error -i test/umbra/demux/fixtures/progressive_faststart.mp4 -map 0:v:0 -map 0:a:0 -c copy \
+  -map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact \
+  test/umbra/demux/fixtures/cli_h264_aac.mkv
+```
+
 The eight files of the Matroska test suite were checked by hand with the same comparison, outside CI, because they
 are about 200 MB and their licence is not in the conformance manifest. `test1` to `test3` and `test5` to `test8`
 parse without error and match `ffprobe` on the `pts`, size and key flag of every packet of the tracks the demuxer

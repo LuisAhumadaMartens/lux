@@ -7,7 +7,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PLAYER_HEADER = ROOT / "umbra/player/include/umbra/player/player.h"
 EVENTS_HEADER = ROOT / "umbra/player/include/umbra/player/events.h"
-ABI_HEADER = ROOT / "umbra/c_api/include/umbra/c_api/c_api.h"
+ABI_HEADER = ROOT / "umbra/c_api/include/umbra/c_api/abi.h"
 SWIFT_HEADER = ROOT / "tools/apple/swiftpm-consumer/Sources/LuxConsumer/LuxPlayer.swift"
 PLAYER_BINDINGS = {
     "Create": ("LuxPlayer.init", "Bound through lux_player_create."),
@@ -17,39 +17,39 @@ PLAYER_BINDINGS = {
     "src": ("LuxPlayer.source", "Bound through the C ABI source getter."),
     "set_src": ("LuxPlayer.source", "Bound through the C ABI source setter."),
     "Load": ("LuxPlayer.load", "Bound."),
-    "CanPlayType": (None, "Excluded because the C ABI has no canPlayType entry point."),
+    "CanPlayType": ("LuxPlayer.canPlayType", "Bound as LuxCanPlayTypeResult."),
     "network_state": ("LuxPlayer.networkState", "Bound."),
     "Play": ("LuxPlayer.play", "Bound."),
     "Pause": ("LuxPlayer.pause", "Bound."),
-    "paused": (None, "Excluded because the C ABI has no paused entry point."),
-    "ended": (None, "Excluded because the C ABI has no ended entry point."),
-    "autoplay": (None, "Excluded because the C ABI has no autoplay entry point."),
-    "set_autoplay": (None, "Excluded because the C ABI has no autoplay entry point."),
-    "loop": (None, "Excluded because the C ABI has no loop entry point."),
-    "set_loop": (None, "Excluded because the C ABI has no loop entry point."),
+    "paused": ("LuxPlayer.isPaused", "Bound."),
+    "ended": ("LuxPlayer.hasEnded", "Bound."),
+    "autoplay": ("LuxPlayer.autoplay", "Bound."),
+    "set_autoplay": ("LuxPlayer.setAutoplay", "Bound."),
+    "loop": ("LuxPlayer.loop", "Bound."),
+    "set_loop": ("LuxPlayer.setLoop", "Bound."),
     "current_time": ("LuxPlayer.currentTime", "Bound."),
     "set_current_time": ("LuxPlayer.currentTime", "Bound."),
-    "FastSeek": (None, "Excluded because the C ABI has no fastSeek entry point."),
+    "FastSeek": ("LuxPlayer.fastSeek", "Bound through the C ABI's configured snap mode."),
     "seeking": ("LuxPlayer.isSeeking", "Bound."),
-    "duration": (None, "Excluded because the C ABI has no duration entry point."),
-    "buffered": (None, "Excluded because the C ABI has no TimeRanges entry point."),
-    "seekable": (None, "Excluded because the C ABI has no TimeRanges entry point."),
+    "duration": ("LuxPlayer.duration", "Bound."),
+    "buffered": ("LuxPlayer.buffered", "Bound as an array of LuxTimeRange values."),
+    "seekable": ("LuxPlayer.seekable", "Bound as an array of LuxTimeRange values."),
     "ready_state": ("LuxPlayer.readyState", "Bound."),
-    "preload": (None, "Excluded because the C ABI has no preload entry point."),
-    "set_preload": (None, "Excluded because the C ABI has no preload entry point."),
+    "preload": ("LuxPlayer.preload", "Bound as LuxPreload."),
+    "set_preload": ("LuxPlayer.setPreload", "Bound as LuxPreload."),
     "playback_rate": ("LuxPlayer.playbackRate", "Bound."),
     "set_playback_rate": ("LuxPlayer.playbackRate", "Bound."),
-    "default_playback_rate": (None, "Excluded because the C ABI has no default playback rate entry point."),
-    "set_default_playback_rate": (None, "Excluded because the C ABI has no default playback rate entry point."),
-    "preserves_pitch": (None, "Excluded because the C ABI has no preservesPitch entry point."),
-    "set_preserves_pitch": (None, "Excluded because the C ABI has no preservesPitch entry point."),
+    "default_playback_rate": ("LuxPlayer.defaultPlaybackRate", "Bound."),
+    "set_default_playback_rate": ("LuxPlayer.setDefaultPlaybackRate", "Bound."),
+    "preserves_pitch": ("LuxPlayer.preservesPitch", "Bound."),
+    "set_preserves_pitch": ("LuxPlayer.setPreservesPitch", "Bound."),
     "volume": ("LuxPlayer.volume", "Bound."),
     "set_volume": ("LuxPlayer.volume", "Bound."),
     "muted": ("LuxPlayer.isMuted", "Bound."),
     "set_muted": ("LuxPlayer.isMuted", "Bound."),
     "error": ("LuxPlayer.mediaError", "Bound as a Swift error value."),
-    "text_tracks": (None, "Excluded because the C ABI has no text-track handle model."),
-    "AddTextTrack": (None, "Excluded because the C ABI has no text-track handle model."),
+    "text_tracks": (None, "Excluded because the Swift wrapper does not expose text-track handles."),
+    "AddTextTrack": (None, "Excluded because the Swift wrapper does not expose text-track handles."),
     "AddTextTrackFromUrl": (None, "Excluded because the C ABI has no entry point that loads a text track from a URL."),
     "audio_tracks": (None, "Excluded because the C ABI has no audio track list entry point."),
     "video_tracks": (None, "Excluded because the C ABI has no video track list entry point."),
@@ -57,6 +57,7 @@ PLAYER_BINDINGS = {
     "SelectVideoTrack": (None, "Excluded because the C ABI has no video rendition selection entry point."),
     "ClearVideoTrackSelection": (None, "Excluded because the C ABI has no video rendition selection entry point."),
     "Statistics": (None, "Excluded because the C ABI has no statistics entry point."),
+    "settings": ("LuxPlayer.setting/setSetting", "Bound through the C ABI settings getters and setters."),
     "DispatchEvents": ("LuxPlayer.drainEvents", "Bound as main-actor event draining."),
     "AddEventListener": ("LuxPlayer.events", "Bound as a main-actor AsyncStream."),
 }
@@ -75,10 +76,10 @@ EXCLUDED_EVENT_TYPES = [
 ]
 EXTRA_PUBLIC_TYPES = {
     "PlayerOptions": "Excluded because the C ABI owns task-runner configuration and does not accept C++ callbacks.",
-    "FastSeekSnap": "Excluded because fastSeek is not exposed by the current C ABI.",
+    "FastSeekSnap": "Excluded because the C ABI does not expose a fast-seek snap configuration.",
     "NetworkState": "Bound as the numeric LuxPlayer.networkState value.",
     "ReadyState": "Bound as the numeric LuxPlayer.readyState value.",
-    "Preload": "Excluded because preload is not exposed by the current C ABI.",
+    "Preload": "Bound as LuxPreload.",
     "MediaErrorCode": "Bound as LuxMediaError.code.",
     "MediaError": "Bound as LuxMediaError; catalogue detail fields are absent from the current C ABI.",
     "PlayResultCode": "Excluded because play completion results are not exposed by the current C ABI.",
@@ -87,17 +88,17 @@ EXTRA_PUBLIC_TYPES = {
     "ElementState": "Excluded because the C ABI event payload contains only sequence, current time and duration.",
     "EventType": "Bound as LuxEvent cases.",
     "Subscription": "Excluded because Swift AsyncStream owns event observation lifetime.",
-    "CanPlayTypeResult": "Excluded because canPlayType is not exposed by the current C ABI.",
-    "TimeRange": "Excluded because range accessors are not exposed by the current C ABI.",
-    "TimeRanges": "Excluded because range accessors are not exposed by the current C ABI.",
-    "TextTrackKind": "Excluded because text-track handles are not exposed by the current C ABI.",
-    "TextTrackMode": "Excluded because text-track handles are not exposed by the current C ABI.",
-    "TextTrackListEventType": "Excluded because text-track handles are not exposed by the current C ABI.",
-    "StyledTextRun": "Excluded because text-track handles are not exposed by the current C ABI.",
-    "TextCue": "Excluded because text-track handles are not exposed by the current C ABI.",
-    "BitmapCue": "Excluded because text-track handles are not exposed by the current C ABI.",
-    "TextTrack": "Excluded because text-track handles are not exposed by the current C ABI.",
-    "TextTrackList": "Excluded because text-track handles are not exposed by the current C ABI.",
+    "CanPlayTypeResult": "Bound as LuxCanPlayTypeResult.",
+    "TimeRange": "Bound as LuxTimeRange.",
+    "TimeRanges": "Bound as arrays of LuxTimeRange values.",
+    "TextTrackKind": "Excluded because text tracks are not exposed by the Swift wrapper.",
+    "TextTrackMode": "Excluded because text tracks are not exposed by the Swift wrapper.",
+    "TextTrackListEventType": "Excluded because text-track list events are not exposed by the C ABI.",
+    "StyledTextRun": "Excluded because text cues are not exposed by the C ABI.",
+    "TextCue": "Excluded because text cues are not exposed by the C ABI.",
+    "BitmapCue": "Excluded because text cues are not exposed by the C ABI.",
+    "TextTrack": "Excluded because text tracks are not exposed by the Swift wrapper.",
+    "TextTrackList": "Excluded because text tracks are not exposed by the Swift wrapper.",
     "MetricStability": "Excluded because statistics are not exposed by the current C ABI.",
     "Statistic": "Excluded because statistics are not exposed by the current C ABI.",
     "UnstableDebugStatistics": "Excluded because statistics are not exposed by the current C ABI.",
@@ -109,7 +110,10 @@ def declarations(header):
     content = header.read_text(encoding="utf-8")
     if header == PLAYER_HEADER:
         content = content.split(" public:", 1)[-1].split(" private:", 1)[0]
-    return set(re.findall(r"\b(?:void|bool|double|size_t|std::\w+(?:<[^;{}]+>)?|[A-Z]\w+)\s+(\w+)\s*\(", content))
+    return set(re.findall(
+        r"\b(?:void|bool|char|short|int|long|float|double|size_t|"
+        r"u?int(?:8|16|32|64)_t|std::\w+(?:<[^;{}]+>)?|[A-Z]\w+)"
+        r"(?:(?:\s*[*&]\s*)+|\s+)(\w+)\s*\(", content))
 
 
 def report():
@@ -117,6 +121,10 @@ def report():
     missing = sorted(player_declarations - set(PLAYER_BINDINGS) - {"Create", "Player"})
     if missing:
         raise RuntimeError("Unclassified Player declarations: " + ", ".join(missing))
+    unparsed = {"~Player", "Player(const Player&)", "operator=(const Player&)"}
+    stale = sorted(set(PLAYER_BINDINGS) - player_declarations - unparsed)
+    if stale:
+        raise RuntimeError("Stale Player classifications: " + ", ".join(stale))
     event_declarations = set(re.findall(r"struct (\w+Event)\s*\{", EVENTS_HEADER.read_text(encoding="utf-8")))
     if event_declarations != set(EVENT_TYPES) | set(EXCLUDED_EVENT_TYPES):
         raise RuntimeError("Event type inventory differs from events.h")
@@ -151,6 +159,9 @@ def report():
     lines.extend([
         "",
         "Track list events are excluded because the C ABI has no audio, video or text track list events.",
+        "Each `events` stream receives subsequent events independently. Cancelling one stream does not cancel",
+        "others. `close()` finishes all streams and releases the player; streams created after close finish",
+        "immediately. Destruction also finishes streams. Player operations are confined to the main actor.",
     ])
     lines.extend(["", "## Public types", "", "| C++ type | Status | Reason |", "|---|---|---|"])
     for name, reason in sorted(EXTRA_PUBLIC_TYPES.items()):

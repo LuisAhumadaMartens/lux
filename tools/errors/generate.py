@@ -58,6 +58,10 @@ def load(path):
 
 
 def render(records):
+    def c_name(record):
+        return "LUX_ERROR_" + re.sub(
+            r"(?<!^)(?=[A-Z])", "_", record["name"]).upper()
+
     header = [
         "#ifndef UMBRA_BASE_ERROR_CATALOGUE_H_",
         "#define UMBRA_BASE_ERROR_CATALOGUE_H_", "",
@@ -85,14 +89,21 @@ def render(records):
             f'.retryable = {str(r["retryable"]).lower()},',
             f'.media_error = {r["media_error"]},',
             f'.canonical = {json.dumps(r["canonical"])},',
-            f'.description = {json.dumps(r["description"])}}},',
+            f'.description = {json.dumps(r["description"])}',
         ]
-        single = "    " + " ".join(fields)
+        single = "    " + " ".join(fields) + "},"
         if len(single) <= 80:
             header.append(single)
         else:
             header.append("    " + fields[0])
-            header.extend("     " + field for field in fields[1:])
+            header.extend("     " + field for field in fields[1:-1])
+            description = fields[-1]
+            if len("     " + description + "},") > 80:
+                header.append("     .description =")
+                header.append(
+                    f'         {json.dumps(r["description"])}}},')
+            else:
+                header.append("     " + description + "},")
     header += ["}};", "",
                "[[nodiscard]] constexpr const ErrorCatalogueEntry* FindError(ErrorCode code) {",
                "  for (const auto& entry : kErrorCatalogue) {",
@@ -125,10 +136,19 @@ def render(records):
     ts = ["export enum ErrorCode {"]
     kotlin = ["package cat.lux", "", "enum class ErrorCode(val code: Int) {"]
     swift = ["public enum ErrorCode: Int {"]
+    c_header = ["#ifndef LUX_C_API_ERROR_CODES_H_",
+                "#define LUX_C_API_ERROR_CODES_H_", ""]
+    c_sidecar = [r"\file umbra/c_api/error_codes.h", "",
+                 "# C ABI error catalogue", "",
+                 "Catalogue codes for detailed errors, distinct from the "
+                 "HTML MediaError codes in `lux_event`.", ""]
     for r in records:
         ts.append(f'  {r["name"]} = {r["code"]},')
         kotlin.append(f'  {r["name"]}({r["code"]}),')
         swift.append(f'  case {r["name"][0].lower() + r["name"][1:]} = {r["code"]}')
+        c_header.append(f'#define {c_name(r)} {r["code"]}u')
+        c_sidecar.extend([f'\\def {c_name(r)}',
+                          f'Catalogue code `LUX-{r["code"]}`.', ""])
     return {
         "umbra/base/include/umbra/base/error_catalogue.h": "\n".join(header),
         "docs/reference/error-catalogue.md": "\n".join(docs) + "\n",
@@ -136,6 +156,9 @@ def render(records):
         "antumbra/generated/ErrorCode.ts": "\n".join(ts + ["}", ""]),
         "antumbra/generated/ErrorCode.kt": "\n".join(kotlin + ["}", ""]),
         "antumbra/generated/ErrorCode.swift": "\n".join(swift + ["}", ""]),
+        "umbra/c_api/include/umbra/c_api/error_codes.h": "\n".join(
+            c_header + ["", "#endif", ""]),
+        "docs/api/cpp/lux/error_codes.md": "\n".join(c_sidecar),
     }
 
 

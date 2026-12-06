@@ -12,6 +12,7 @@
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/stream_provider.h"
 #include "umbra/base/task_runner.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/text_track.h"
 
@@ -39,7 +40,7 @@ using TextTrackUrlLoader =
 using SourceResolverCallback =
     std::function<std::unique_ptr<pipeline::SampleSource>(
         std::string_view, TextTrackList*, TextTrackRoutingOptions,
-        const std::vector<std::string>&, bool)>;
+        const std::vector<std::string>&, bool, pipeline::CmcdOptions)>;
 
 SourceResolverCallback CreateSourceResolver(
     std::shared_ptr<const source::SourceResolver> resolver,

@@ -18,3 +18,7 @@ focused case with `LUX_UI_GOLDEN_UPDATE=1`, review the changed PNG, and run
 the complete `golden` label. Do not update references to make a regression
 pass. The conformance manifest records text format, source and style-key
 coverage.
+
+Linux address-sanitizer CI keeps the lavapipe driver loaded for GPU tests via
+`LUX_LAVAPIPE_LIBRARY`. This retains the driver's process-lifetime state and
+its symbols through the leak check; leak detection remains enabled.

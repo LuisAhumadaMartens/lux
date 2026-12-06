@@ -236,6 +236,16 @@ TEST_F(BufferedReaderTest, ReadAheadFailureWaitsForTheNextReadThatNeedsData) {
   EXPECT_EQ(ToVector(*retried), Slice(content_, 100000, 100));
 }
 
+TEST_F(BufferedReaderTest, DistantSeekDiscardsReadAheadFailure) {
+  Make(900000, true, true);
+  ASSERT_TRUE(ReadAndWait(0, 100).ok());
+  source_->FailNext(absl::DataLossError("late"));
+  ASSERT_TRUE(ReadAndWait(60000, 100).ok());
+  const auto distant = ReadAndWait(500000, 100);
+  ASSERT_TRUE(distant.ok()) << distant.status();
+  EXPECT_EQ(ToVector(*distant), Slice(content_, 500000, 100));
+}
+
 TEST_F(BufferedReaderTest, CancellingBeforeCompletionDeliversNothing) {
   Make(100000, true, true);
   auto request = StartRead(0, 100);

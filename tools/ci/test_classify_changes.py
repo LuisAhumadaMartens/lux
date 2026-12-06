@@ -79,7 +79,14 @@ class ClassifyChangesTest(unittest.TestCase):
                         paths = self.compare(head, event)
                         self.assertIn(source, paths)
                         self.assertIn(destination, paths)
-                        self.assertEqual(self.output(), CODE)
+                        self.assertEqual(self.output(), CODE if event == "pull_request" else FULL)
+
+    def test_main_push_selects_every_job_even_for_documentation(self):
+        self.write("README.md")
+        self.compare(self.commit(), "push")
+        self.assertEqual(self.decisions(), dict.fromkeys(
+            ("cxx", "wasm", "tokens", "cpp_reference", "site", "av_sync"), "true"))
+        self.assertEqual(classify_changes.changed_markdown(), ["README.md"])
 
     def test_literal_unicode_and_newline_documentation_paths(self):
         names = [
@@ -130,17 +137,29 @@ class ClassifyChangesTest(unittest.TestCase):
 
     def test_wasm_classifier_selects_build_and_loader_inputs(self):
         for path in ("CMakePresets.json", "cmake/emsdk-version.txt",
-                     "test/wasm/CMakeLists.txt", "web/wasm-loader.mjs",
-                     "settings/schema/engine.toml"):
+                     "test/wasm/CMakeLists.txt", "web/wasm-loader.mjs", "tools/wasm/size-report.mjs",
+                     "settings/schema/engine.toml", "tools/site/scripts/wasm-loader.test.mjs",
+                     "umbra/base/example.cc",
+                     "penumbra/interface/example.h", "vcpkg.json"):
             with self.subTest(path=path):
                 self.write(path)
                 self.compare(self.commit())
                 self.assertEqual(self.decisions()["wasm"], "true")
 
     def test_wasm_classifier_skips_unrelated_paths(self):
-        self.write("umbra/base/example.cc")
-        self.compare(self.commit())
-        self.assertEqual(self.decisions()["wasm"], "false")
+        for path in ("penumbra/desktop/example.cc", "umbra/README.md",
+                     "penumbra/interface/README.md"):
+            with self.subTest(path=path):
+                self.write(path)
+                self.compare(self.commit())
+                self.assertEqual(self.decisions()["wasm"], "false")
+
+    def test_wasm_classifier_selects_fetch_transport_inputs(self):
+        for path in ("penumbra/web/fetch_http_transport.cc",
+                     "tools/site/scripts/fetch-transport.browser.test.mjs"):
+            with self.subTest(path=path), mock.patch.object(
+                    classify_changes, "changed_files", return_value=[path]):
+                self.assertEqual(self.decisions()["wasm"], "true")
 
     def test_reference_inputs_run_the_reference_job(self):
         reference = [
@@ -312,7 +331,7 @@ class ClassifyChangesTest(unittest.TestCase):
             self.assertIsNone(self.compare("invalid-revision"))
         self.assertIn("invalid-revision", errors.getvalue())
         self.assertEqual(self.output(), FULL)
-        for event in ("workflow_dispatch", "push", ""):
+        for event in ("workflow_dispatch", "schedule", "push", ""):
             with self.subTest(event=event):
                 os.environ.update(EVENT=event, BEFORE=classify_changes.ZERO_SHA)
                 self.assertIsNone(classify_changes.changed_files())

@@ -1,5 +1,6 @@
 add_library(umbra_pipeline STATIC
   buffer_manager.cc
+  dash_index_resolver.cc
   event_queue.cc
   memory_profile.cc
   media_events.cc

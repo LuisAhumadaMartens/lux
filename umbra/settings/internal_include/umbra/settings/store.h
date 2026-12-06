@@ -36,7 +36,8 @@ namespace internal {
 
 struct ObserverState {
   std::shared_ptr<base::SequencedTaskRunner> runner;
-  absl::AnyInvocable<void(const Value&)> deliver;
+  absl::AnyInvocable<void(const Value&, bool)> deliver;
+  bool include_explicit = false;
   std::atomic<bool> active{true};
 };
 
@@ -154,9 +155,21 @@ class Store {
       Key<T> key, std::shared_ptr<base::SequencedTaskRunner> runner,
       absl::AnyInvocable<void(const T&)> callback) {
     return AddObserver(
-        key.Index(), ValueTraits<T>::kType, std::move(runner),
-        [callback = std::move(callback)](const Value& value) mutable {
+        key.Index(), ValueTraits<T>::kType, std::move(runner), false,
+        [callback = std::move(callback)](const Value& value, bool) mutable {
           callback(ValueTraits<T>::FromValue(value));
+        });
+  }
+
+  template <typename T>
+  [[nodiscard]] absl::StatusOr<Subscription> ObserveWithExplicit(
+      Key<T> key, std::shared_ptr<base::SequencedTaskRunner> runner,
+      absl::AnyInvocable<void(const T&, bool)> callback) {
+    return AddObserver(
+        key.Index(), ValueTraits<T>::kType, std::move(runner), true,
+        [callback = std::move(callback)](const Value& value,
+                                         bool explicit_set) mutable {
+          callback(ValueTraits<T>::FromValue(value), explicit_set);
         });
   }
 
@@ -167,6 +180,8 @@ class Store {
  private:
   [[nodiscard]] Value GetValue(std::size_t index) const;
   [[nodiscard]] bool IsExplicitlySetValue(std::size_t index) const;
+  [[nodiscard]] bool ExplicitValue(std::size_t index) const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(lock_);
   [[nodiscard]] std::vector<bool> ExplicitValues() const
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(lock_);
   [[nodiscard]] absl::Status SetValue(Layer layer, std::size_t index,
@@ -176,11 +191,12 @@ class Store {
   void SetLocked(std::size_t index, bool locked);
   [[nodiscard]] absl::StatusOr<Subscription> AddObserver(
       std::size_t index, ValueType type,
-      std::shared_ptr<base::SequencedTaskRunner> runner,
-      absl::AnyInvocable<void(const Value&)> deliver);
+      std::shared_ptr<base::SequencedTaskRunner> runner, bool include_explicit,
+      absl::AnyInvocable<void(const Value&, bool)> deliver);
   [[nodiscard]] Value Resolve(std::size_t index) const
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(lock_);
-  void Refresh(std::size_t index) ABSL_EXCLUSIVE_LOCKS_REQUIRED(lock_);
+  void Refresh(std::size_t index, bool previous_explicit)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(lock_);
 
   const Registry registry_;
   const Platform platform_;

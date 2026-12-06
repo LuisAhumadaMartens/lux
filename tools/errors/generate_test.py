@@ -1,6 +1,8 @@
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import generate
 
@@ -16,11 +18,34 @@ class GeneratorTest(unittest.TestCase):
     def test_outputs_cover_same_codes(self):
         records = generate.load(generate.ROOT / "errors/catalogue.toml")
         outputs = generate.render(records)
-        self.assertEqual(len(outputs), 6)
+        self.assertEqual(len(outputs), 8)
         for content in outputs.values():
             for record in records:
                 self.assertIn(str(record["code"]), content)
         self.assertEqual(outputs, generate.render(list(records)))
+
+    def test_c_catalogue_matches_other_surfaces(self):
+        records = generate.load(generate.ROOT / "errors/catalogue.toml")
+        outputs = generate.render(records)
+        header = outputs["umbra/c_api/include/umbra/c_api/error_codes.h"]
+        self.assertIn("#define LUX_ERROR_NETWORK_TIMEOUT 1001u", header)
+        self.assertIn("#define LUX_ERROR_PLAYER_INTERNAL 8003u", header)
+        docs = outputs["docs/api/cpp/lux/error_codes.md"]
+        self.assertIn("\\def LUX_ERROR_NETWORK_TIMEOUT", docs)
+
+    def test_check_rejects_modified_c_catalogue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "errors").mkdir()
+            shutil.copy(generate.ROOT / "errors/catalogue.toml",
+                        root / "errors/catalogue.toml")
+            with mock.patch.object(generate, "ROOT", root):
+                with mock.patch("sys.argv", ["generate.py"]):
+                    self.assertEqual(generate.main(), 0)
+                header = root / "umbra/c_api/include/umbra/c_api/error_codes.h"
+                header.write_text(header.read_text().replace("1001u", "1002u"))
+                with mock.patch("sys.argv", ["generate.py", "--check"]):
+                    self.assertEqual(generate.main(), 1)
 
     def test_capability_changed_code(self):
         records = generate.load(generate.ROOT / "errors/catalogue.toml")
