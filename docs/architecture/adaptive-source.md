@@ -31,7 +31,12 @@ report an infinite duration.
 The source can select another track from the active switching set. The fetcher
 finishes requests already in flight, then fetches the new initialisation
 segment before its media segment. Decoder configuration changes are carried on
-the first affected sample.
+the first affected sample. A demuxer announces its configuration again whenever
+it re-reads an initialisation segment, for example after a seek. The source
+compares each announcement with the configuration it last delivered for that
+stream type and drops it when codec, codec string, decoder configuration, framing,
+time base, language and video or audio format are all identical, so a port is
+asked to reconfigure only when something changed.
 
 HLS audio recovery retains the selected track identity, including for
 content-steering clones when a pathway ID and resolved index are available.
