@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -10,6 +11,7 @@
 
 #include "absl/status/statusor.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/manifest/segment_index.h"
 
 namespace umbra::manifest {
 
@@ -31,6 +33,14 @@ struct HlsParserOptions {
     std::string_view input);
 
 [[nodiscard]] absl::StatusOr<Presentation> ParseHlsPlaylist(
+    std::string_view input, const HlsParserOptions& options = {});
+
+struct HlsMediaPlaylist {
+  std::shared_ptr<const SegmentIndex> index;
+  PresentationType type = PresentationType::kStatic;
+};
+
+[[nodiscard]] absl::StatusOr<HlsMediaPlaylist> ParseHlsMediaPlaylist(
     std::string_view input, const HlsParserOptions& options = {});
 
 [[nodiscard]] absl::Status SetHlsPresentationTypeFromMediaPlaylists(
