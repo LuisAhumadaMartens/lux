@@ -265,6 +265,7 @@ class DependabotTest(unittest.TestCase):
             ("github-actions", "/"),
             ("npm", "/tools/design"),
             ("npm", "/tools/site"),
+            ("npm", "/tools/web/types"),
             ("pip", "/tools/ci"),
             ("swift", "/tools/apple/swiftpm-consumer"),
         }

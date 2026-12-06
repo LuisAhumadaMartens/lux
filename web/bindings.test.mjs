@@ -8,6 +8,7 @@ import {
   mapMediaErrorCode,
   setRequestHook
 } from "./lux.mjs";
+import { settingKinds } from "./generated/settings.mjs";
 
 function createModule() {
   const memory = new ArrayBuffer(1024 * 1024);
@@ -899,4 +900,103 @@ test("SDK request hooks can be configured and cleared", () => {
   setRequestHook(module, null);
   assert.equal(module.LuxRequestHook, null);
   assert.throws(() => setRequestHook(module, "invalid"), TypeError);
+});
+
+function createSettingsModule() {
+  const module = createModule();
+  module.stored = new Map();
+  module._lux_settings_set = function (handle, key, keySize, value, valueSize) {
+    this.stored.set(this.UTF8ToString(key, keySize), this.UTF8ToString(value, valueSize));
+    return 0;
+  };
+  module._lux_settings_get = function (handle, key, keySize, output, sizePointer) {
+    const text = this.stored.get(this.UTF8ToString(key, keySize));
+    if (text === undefined) return 1;
+    const bytes = new TextEncoder().encode(text);
+    const capacity = this.HEAPU32[sizePointer >>> 2];
+    this.HEAPU32[sizePointer >>> 2] = bytes.length;
+    if (output === 0 || capacity < bytes.length) return bytes.length === 0 ? 0 : 4;
+    this.HEAPU8.set(bytes, output);
+    return 0;
+  };
+  module.UTF8ToString = (pointer, size) => new TextDecoder().decode(module.HEAPU8.subarray(pointer, pointer + size));
+  module.lengthBytesUTF8 = (value) => new TextEncoder().encode(value).length;
+  module.stringToUTF8 = (value, pointer, capacity) => {
+    const bytes = new TextEncoder().encode(value);
+    module.HEAPU8.set(bytes.subarray(0, capacity - 1), pointer);
+    module.HEAPU8[pointer + Math.min(bytes.length, capacity - 1)] = 0;
+    return bytes.length;
+  };
+  return module;
+}
+
+test("typed settings are encoded to and decoded from the C text form", () => {
+  const module = createSettingsModule();
+  const player = LuxPlayer.create(module);
+  const cases = [
+    ["network.cmcd.enabled", true, "true"],
+    ["network.cmcd.mode", "header", "header"],
+    ["abr.max_height", 720, "720"],
+    ["abr.cap_to_viewport", false, "false"]
+  ];
+  for (const [key, value, text] of cases) {
+    player.setSetting(key, value);
+    assert.equal(module.stored.get(key), text);
+    assert.deepEqual(player.getSetting(key), value);
+  }
+  player.dispose();
+});
+
+test("typed settings reject values of the wrong type before calling the module", () => {
+  const module = createSettingsModule();
+  const player = LuxPlayer.create(module);
+  assert.throws(() => player.setSetting("network.cmcd.enabled", "true"), TypeError);
+  assert.throws(() => player.setSetting("abr.max_height", "720"), TypeError);
+  assert.throws(() => player.setSetting("abr.max_height", 720.5), TypeError);
+  assert.throws(() => player.setSetting("abr.max_height", Number.NaN), TypeError);
+  assert.throws(() => player.setSetting("network.cmcd.mode", 3), TypeError);
+  assert.equal(module.stored.size, 0);
+  player.dispose();
+});
+
+test("list, double and duration settings round trip", () => {
+  const module = createSettingsModule();
+  const player = LuxPlayer.create(module);
+  const lists = Object.entries(settingKinds).filter(([, kind]) => kind === "string_list");
+  const doubles = Object.entries(settingKinds).filter(([, kind]) => kind === "double");
+  const durations = Object.entries(settingKinds).filter(([, kind]) => kind === "duration");
+  assert.ok(lists.length > 0 && doubles.length > 0 && durations.length > 0);
+  player.setSetting(lists[0][0], ["en", "fr"]);
+  assert.equal(module.stored.get(lists[0][0]), "en,fr");
+  assert.deepEqual(player.getSetting(lists[0][0]), ["en", "fr"]);
+  player.setSetting(lists[0][0], []);
+  assert.deepEqual(player.getSetting(lists[0][0]), []);
+  assert.throws(() => player.setSetting(lists[0][0], ["a,b"]), TypeError);
+  assert.throws(() => player.setSetting(lists[0][0], "en"), TypeError);
+  player.setSetting(doubles[0][0], 1.5);
+  assert.equal(player.getSetting(doubles[0][0]), 1.5);
+  assert.throws(() => player.setSetting(doubles[0][0], Number.POSITIVE_INFINITY), TypeError);
+  player.setSetting(durations[0][0], 250);
+  assert.equal(module.stored.get(durations[0][0]), "250");
+  assert.equal(player.getSetting(durations[0][0]), 250);
+  player.dispose();
+});
+
+test("unknown setting keys pass their text through for the native registry to judge", () => {
+  const module = createSettingsModule();
+  const player = LuxPlayer.create(module);
+  player.setSetting("vendor.unknown", "text");
+  assert.equal(module.stored.get("vendor.unknown"), "text");
+  assert.equal(player.getSetting("vendor.unknown"), "text");
+  player.dispose();
+});
+
+test("generated setting kinds cover every web setting and nothing else", () => {
+  const kinds = new Set(Object.values(settingKinds));
+  assert.deepEqual([...kinds].sort(), [
+    "boolean", "byte_size", "double", "duration", "enum", "integer", "string", "string_list"
+  ]);
+  assert.equal(Object.isFrozen(settingKinds), true);
+  assert.equal(settingKinds["network.cmcd.enabled"], "boolean");
+  assert.equal(settingKinds["network.cmcd.mode"], "enum");
 });

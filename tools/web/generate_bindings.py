@@ -7,7 +7,11 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SPEC = ROOT / "web/bindings.json"
 OUTPUT = ROOT / "web/lux.d.ts"
-HEADER = """export type LuxStatus = 0 | 1 | 2 | 3 | 4 | 5;
+HEADER = """import type { LuxSettingKey, LuxSettingValues } from "./generated/settings.mjs";
+
+export type { LuxSettingKey, LuxSettingKind, LuxSettingValues } from "./generated/settings.mjs";
+
+export type LuxStatus = 0 | 1 | 2 | 3 | 4 | 5;
 export type LuxTextTrackKind = 0 | 1 | 2 | 3 | 4;
 export type LuxTextTrackMode = 0 | 1 | 2;
 export type LuxPreload = 0 | 1 | 2;
@@ -37,8 +41,8 @@ export interface LuxStatistics {
   readonly liveLatencyMs: number | null;
 }
 
-export interface LuxEventData {
-  readonly type: string;
+export interface LuxEventData<T extends string = string> {
+  readonly type: T;
   readonly sequence: bigint;
   readonly currentTime: number;
   readonly duration: number;
@@ -193,10 +197,27 @@ export function mapErrorCategory(category: string): 2 | 3 | 4;
 """
 
 
+def render_event_map(events):
+    entries = "\n".join(
+        f"  {name}: CustomEvent<LuxEventData<\"{name}\">>;" for name in events)
+    return f"export interface LuxPlayerEventMap {{\n{entries}\n}}\n\n"
+
+
+def render_listener_methods(class_name):
+    listener = (f"((this: {class_name}, event: LuxPlayerEventMap[K]) => void)"
+                " | { handleEvent(event: LuxPlayerEventMap[K]): void } | null")
+    return (
+        f"  addEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: {listener}, options?: boolean | AddEventListenerOptions): void;\n"
+        f"  removeEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: {listener}, options?: boolean | EventListenerOptions): void;"
+    )
+
+
 def render():
     spec = json.loads(SPEC.read_text())
     methods = "\n".join(f"  {name}{signature};" for name, signature in spec["methods"])
-    return f"{HEADER}export class {spec['class']} extends EventTarget {{\n  private constructor(module: LuxModule, handle: bigint, notifyPointer: number);\n  private readonly module: LuxModule;\n  private readonly handle: bigint;\n{methods}\n}}{TAIL}"
+    event_map = render_event_map(spec["events"])
+    listeners = render_listener_methods(spec["class"])
+    return f"{HEADER}{event_map}export class {spec['class']} extends EventTarget {{\n  private constructor(module: LuxModule, handle: bigint, notifyPointer: number);\n  private readonly module: LuxModule;\n  private readonly handle: bigint;\n{listeners}\n{methods}\n}}{TAIL}"
 
 
 def main():

@@ -130,7 +130,7 @@ def main():
                    (path in {"CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
                              ".github/workflows/ci.yml"}
                     or path.startswith(("cmake/", "settings/schema/", "test/wasm/", "tools/wasm/",
-                                        "web/", "tools/site/scripts/wasm-loader",
+                                        "tools/web/", "web/", "tools/site/scripts/wasm-loader",
                                         "tools/site/scripts/wasm-startup-report", "umbra/",
                                         "penumbra/interface/", "penumbra/web/", "errors/",
                                         "tools/site/scripts/fetch-transport")))

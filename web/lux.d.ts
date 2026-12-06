@@ -1,3 +1,7 @@
+import type { LuxSettingKey, LuxSettingValues } from "./generated/settings.mjs";
+
+export type { LuxSettingKey, LuxSettingKind, LuxSettingValues } from "./generated/settings.mjs";
+
 export type LuxStatus = 0 | 1 | 2 | 3 | 4 | 5;
 export type LuxTextTrackKind = 0 | 1 | 2 | 3 | 4;
 export type LuxTextTrackMode = 0 | 1 | 2;
@@ -28,8 +32,8 @@ export interface LuxStatistics {
   readonly liveLatencyMs: number | null;
 }
 
-export interface LuxEventData {
-  readonly type: string;
+export interface LuxEventData<T extends string = string> {
+  readonly type: T;
   readonly sequence: bigint;
   readonly currentTime: number;
   readonly duration: number;
@@ -156,10 +160,39 @@ export class LuxTextTrack {
   getActiveCues(): readonly LuxTextCue[];
 }
 
+export interface LuxPlayerEventMap {
+  loadstart: CustomEvent<LuxEventData<"loadstart">>;
+  progress: CustomEvent<LuxEventData<"progress">>;
+  suspend: CustomEvent<LuxEventData<"suspend">>;
+  abort: CustomEvent<LuxEventData<"abort">>;
+  error: CustomEvent<LuxEventData<"error">>;
+  emptied: CustomEvent<LuxEventData<"emptied">>;
+  stalled: CustomEvent<LuxEventData<"stalled">>;
+  loadedmetadata: CustomEvent<LuxEventData<"loadedmetadata">>;
+  loadeddata: CustomEvent<LuxEventData<"loadeddata">>;
+  canplay: CustomEvent<LuxEventData<"canplay">>;
+  canplaythrough: CustomEvent<LuxEventData<"canplaythrough">>;
+  playing: CustomEvent<LuxEventData<"playing">>;
+  waiting: CustomEvent<LuxEventData<"waiting">>;
+  seeking: CustomEvent<LuxEventData<"seeking">>;
+  seeked: CustomEvent<LuxEventData<"seeked">>;
+  ended: CustomEvent<LuxEventData<"ended">>;
+  durationchange: CustomEvent<LuxEventData<"durationchange">>;
+  timeupdate: CustomEvent<LuxEventData<"timeupdate">>;
+  play: CustomEvent<LuxEventData<"play">>;
+  pause: CustomEvent<LuxEventData<"pause">>;
+  ratechange: CustomEvent<LuxEventData<"ratechange">>;
+  resize: CustomEvent<LuxEventData<"resize">>;
+  volumechange: CustomEvent<LuxEventData<"volumechange">>;
+  warning: CustomEvent<LuxEventData<"warning">>;
+}
+
 export class LuxPlayer extends EventTarget {
   private constructor(module: LuxModule, handle: bigint, notifyPointer: number);
   private readonly module: LuxModule;
   private readonly handle: bigint;
+  addEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: ((this: LuxPlayer, event: LuxPlayerEventMap[K]) => void) | { handleEvent(event: LuxPlayerEventMap[K]): void } | null, options?: boolean | AddEventListenerOptions): void;
+  removeEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: ((this: LuxPlayer, event: LuxPlayerEventMap[K]) => void) | { handleEvent(event: LuxPlayerEventMap[K]): void } | null, options?: boolean | EventListenerOptions): void;
   static create(module: LuxModule): LuxPlayer;
   get src(): string;
   set src(source: string);
@@ -228,8 +261,8 @@ export class LuxPlayer extends EventTarget {
   getStatistics(): LuxStatistics;
   getTextTracks(): LuxTextTrack[];
   addTextTrack(kind: LuxTextTrackKind, label: string, language: string): LuxTextTrack;
-  getSetting(key: string): string;
-  setSetting(key: string, value: string): void;
+  getSetting<K extends LuxSettingKey>(key: K): LuxSettingValues[K];
+  setSetting<K extends LuxSettingKey>(key: K, value: LuxSettingValues[K]): void;
 }
 
 export interface MediaPayloadCopyStats {
