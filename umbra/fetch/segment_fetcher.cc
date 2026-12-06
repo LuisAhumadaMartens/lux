@@ -40,6 +40,7 @@
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/source/cmcd.h"
+#include "umbra/source/cmsd.h"
 #include "umbra/source/url.h"
 
 namespace umbra::fetch {
@@ -160,6 +161,8 @@ struct Request {
   bool decrypting = false;
   bool stream_media = false;
   uint64_t bytes = 0;
+  std::optional<std::int64_t> cmsd_estimated_throughput_kbps;
+  std::optional<std::int64_t> cmsd_max_bitrate_kbps;
 };
 
 struct CachedKey {
@@ -1589,6 +1592,9 @@ void SegmentFetcher::Impl::HandleResponse(
     return;
   }
   found->second.response_url = head.final_url;
+  const source::CmsdHints cmsd = source::CmsdHintsFromHeaders(head.headers);
+  found->second.cmsd_estimated_throughput_kbps = cmsd.estimated_throughput_kbps;
+  found->second.cmsd_max_bitrate_kbps = cmsd.max_bitrate_kbps;
 }
 
 void SegmentFetcher::Impl::HandleChunk(uint64_t id, penumbra::HttpChunk chunk) {
@@ -1666,6 +1672,9 @@ void SegmentFetcher::Impl::RecordTransferSample(
                                   absl::ZeroDuration());
   sample.coarse_timing = metrics.coarse_timing;
   sample.chunks = request.chunks;
+  sample.cmsd_estimated_throughput_kbps =
+      request.cmsd_estimated_throughput_kbps;
+  sample.cmsd_max_bitrate_kbps = request.cmsd_max_bitrate_kbps;
   deps_.timing->OnTransferSample(sample);
 }
 

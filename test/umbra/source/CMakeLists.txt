@@ -2,6 +2,7 @@ add_executable(umbra_source_unittests
   buffered_reader_test.cc
   byte_stream_data_source_test.cc
   cmcd_test.cc
+  cmsd_test.cc
   fake_data_source.cc
   fake_http_transport.cc
   fake_stream_provider.cc
