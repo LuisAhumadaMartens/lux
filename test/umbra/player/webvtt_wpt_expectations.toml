@@ -2,229 +2,169 @@ source = "https://github.com/web-platform-tests/wpt/tree/master/webvtt/parsing/f
 format = 1
 
 [[passed]]
-case = "support/header-garbage.test"
-test = "WebVttWptFileParsingTest.ParserCases"
-
-[[passed]]
-case = "support/ids.test"
-test = "WebVttWptFileParsingTest.ParserCases"
-
-[[passed]]
-case = "support/timings-omitted-hours.test"
-test = "WebVttWptFileParsingTest.ParserCases"
-
-[[passed]]
-case = "support/settings-position.test"
-test = "WebVttWptFileParsingTest.ParserCases"
-
-[[passed]]
-case = "support/settings-size.test"
-test = "WebVttWptFileParsingTest.ParserCases"
-
-[[passed]]
-case = "support/settings-vertical.test"
-test = "WebVttWptFileParsingTest.ParserCases"
-
-[[passed]]
-case = "support/comment-in-cue-text.test"
-test = "WebVttWptFileParsingTest.ParserCases"
-
-[[passed]]
-case = "support/regions-id.test"
-test = "WebVttWptFileParsingTest.ParserCases"
-
-[[passed]]
-case = "support/settings-align.test"
-test = "WebVttWptFileParsingTest.CueSettingsRetainAlignmentAndLineMode"
-
-[[passed]]
-case = "support/comment-in-cue-text.test"
-test = "WebVttWptFileParsingTest.CueTextTagsMapToStyledRuns"
-
-[[passed]]
 case = "arrows.html"
-test = "WebVttWptFileParsingTest.RecoversFromMalformedArrowBlocks"
+test = "WebVttWptFileParsingTest.ArrowsRecoverAtTheNextTimingLine"
+
+[[passed]]
+case = "comment-in-cue-text.html"
+test = "WebVttWptFileParsingTest.CommentsAndCueTextBeginningWithNote"
+
+[[passed]]
+case = "header-garbage.html"
+test = "WebVttWptFileParsingTest.HeaderLinesDoNotBecomeCues"
 
 [[passed]]
 case = "header-space.html"
-test = "WebVttWptFileParsingTest.RecoversHeadersAndLineTerminators"
+test = "WebVttWptFileParsingTest.HeaderLinesDoNotBecomeCues"
 
 [[passed]]
 case = "header-tab.html"
-test = "WebVttWptFileParsingTest.RecoversHeadersAndLineTerminators"
+test = "WebVttWptFileParsingTest.HeaderLinesDoNotBecomeCues"
 
 [[passed]]
 case = "header-timings.html"
-test = "WebVttWptFileParsingTest.RecoversHeadersAndLineTerminators"
+test = "WebVttWptFileParsingTest.HeaderLinesDoNotBecomeCues"
+
+[[passed]]
+case = "ids-across-region-block.html"
+test = "WebVttWptFileParsingTest.StrayLinesBeforeBlocksAreNotIdentifiers"
+
+[[passed]]
+case = "ids-across-style-block.html"
+test = "WebVttWptFileParsingTest.StrayLinesBeforeBlocksAreNotIdentifiers"
+
+[[passed]]
+case = "ids.html"
+test = "WebVttWptFileParsingTest.IdentifiersAreRetainedVerbatim"
 
 [[passed]]
 case = "newlines.html"
-test = "WebVttWptFileParsingTest.RecoversHeadersAndLineTerminators"
+test = "WebVttWptFileParsingTest.NewlinesAcceptCarriageReturnAndLineFeed"
 
 [[passed]]
-case = "whitespace-chars.html"
-test = "WebVttWptFileParsingTest.RecoversHeadersAndLineTerminators"
+case = "nulls.html"
+test = "WebVttWptFileParsingTest.NullsBecomeReplacementCharacters"
 
 [[passed]]
-case = "signature-invalid.html"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
+case = "settings-align.html"
+test = "WebVttWptFileParsingTest.AlignSettingsKeepTheLastValidKeyword"
+
+[[passed]]
+case = "settings-multiple.html"
+test = "WebVttWptFileParsingTest.MultipleSettingsApplyTogether"
+
+[[passed]]
+case = "settings-position.html"
+test = "WebVttWptFileParsingTest.PositionSettingsAreAppliedAtomically"
+
+[[passed]]
+case = "settings-size.html"
+test = "WebVttWptFileParsingTest.SizeSettingsRequireAPercentageUpToOneHundred"
+
+[[passed]]
+case = "settings-vertical.html"
+test = "WebVttWptFileParsingTest.VerticalSettingsIgnoreInvalidKeywords"
+
+[[passed]]
+case = "signature-bom.html"
+test = "WebVttWptFileParsingTest.SignatureWithTrailingWhitespaceIsAccepted"
 
 [[passed]]
 case = "signature-no-newline.html"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
+test = "WebVttWptFileParsingTest.SignatureWithTrailingWhitespaceIsAccepted"
 
 [[passed]]
 case = "signature-space-no-newline.html"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
+test = "WebVttWptFileParsingTest.SignatureWithTrailingWhitespaceIsAccepted"
 
 [[passed]]
 case = "signature-space.html"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
+test = "WebVttWptFileParsingTest.SignatureWithTrailingWhitespaceIsAccepted"
 
 [[passed]]
 case = "signature-tab-no-newline.html"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
+test = "WebVttWptFileParsingTest.SignatureWithTrailingWhitespaceIsAccepted"
 
 [[passed]]
 case = "signature-tab.html"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
+test = "WebVttWptFileParsingTest.SignatureWithTrailingWhitespaceIsAccepted"
 
 [[passed]]
 case = "signature-timings.html"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
-
-[[passed]]
-case = "support/signature-formfeed.vtt"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
-
-[[passed]]
-case = "support/signature-invalid-whitespace.vtt"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
-
-[[passed]]
-case = "support/signature-invalid.vtt"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
-
-[[passed]]
-case = "support/signature-lowercase.vtt"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
-
-[[passed]]
-case = "support/signature-missing-whitespace.vtt"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
-
-[[passed]]
-case = "support/signature-missing.vtt"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
-
-[[passed]]
-case = "support/signature-partial.vtt"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
-
-[[passed]]
-case = "support/signature-websrt.vtt"
-test = "WebVttWptFileParsingTest.HandlesSignatureRecoveryCases"
+test = "WebVttWptFileParsingTest.SignatureWithTrailingWhitespaceIsAccepted"
 
 [[passed]]
 case = "timings-60.html"
-test = "WebVttWptFileParsingTest.RetainsMalformedTimingRecoveryCases"
+test = "WebVttWptFileParsingTest.TimingsAbove59UseTheHoursField"
 
 [[passed]]
 case = "timings-eof.html"
-test = "WebVttWptFileParsingTest.RetainsMalformedTimingRecoveryCases"
+test = "WebVttWptFileParsingTest.TruncatedAndGarbledTimingsProduceNoCues"
 
 [[passed]]
 case = "timings-garbage.html"
-test = "WebVttWptFileParsingTest.RetainsMalformedTimingRecoveryCases"
+test = "WebVttWptFileParsingTest.TruncatedAndGarbledTimingsProduceNoCues"
 
 [[passed]]
 case = "timings-negative.html"
-test = "WebVttWptFileParsingTest.RetainsMalformedTimingRecoveryCases"
+test = "WebVttWptFileParsingTest.EndBeforeStartCuesAreRetained"
+
+[[passed]]
+case = "timings-omitted-hours.html"
+test = "WebVttWptFileParsingTest.OmittedHoursAreAccepted"
 
 [[passed]]
 case = "timings-too-long.html"
-test = "WebVttWptFileParsingTest.RetainsMalformedTimingRecoveryCases"
+test = "WebVttWptFileParsingTest.OverlongTimestampFieldsAreRejected"
 
 [[passed]]
 case = "timings-too-short.html"
-test = "WebVttWptFileParsingTest.RetainsMalformedTimingRecoveryCases"
+test = "WebVttWptFileParsingTest.UnderlongTimestampFieldsAreRejected"
 
-[[excluded]]
-case = "signature-bom.html"
-reason = "The UTF-8 decoder owns leading byte-order-mark handling; see docs/reference/webvtt-file-parsing.md."
-
-[[excluded]]
-case = "signature-null.vtt"
-reason = "The UTF-8 decoder owns NUL replacement; see docs/reference/webvtt-file-parsing.md."
-
-[[excluded]]
-case = "signature-two-boms.vtt"
-reason = "The UTF-8 decoder owns repeated byte-order-mark handling; see docs/reference/webvtt-file-parsing.md."
-
-[[excluded]]
-case = "stylesheets.test"
-reason = "Browser CSS cascade behaviour is outside the cue model; see docs/reference/webvtt-file-parsing.md."
-
-[[excluded]]
-case = "regions-old.test"
-reason = "Legacy region syntax is outside the current WebVTT region model; see docs/reference/webvtt-file-parsing.md."
-
-[[excluded]]
-case = "nulls.test"
-reason = "The UTF-8 decoder owns NUL replacement; see docs/reference/webvtt-file-parsing.md."
+[[passed]]
+case = "whitespace-chars.html"
+test = "WebVttWptFileParsingTest.WhitespaceAroundTimingsFollowsTheSpecSet"
 
 [[excluded]]
 case = "header-regions.html"
-reason = "Browser VTTRegion attachment is outside the cue model; see docs/reference/webvtt-file-parsing.md."
-
-[[excluded]]
-case = "ids-across-region-block.html"
-reason = "Browser VTTRegion attachment is outside the cue model; see docs/reference/webvtt-file-parsing.md."
-
-[[excluded]]
-case = "ids-across-style-block.html"
-reason = "Browser CSS cascade behaviour is outside the cue model; see docs/reference/webvtt-file-parsing.md."
+reason = "Asserts through the cue's VTTRegion object. TextCue keeps the region identifier and WebVttResult keeps the parsed region records; see docs/reference/webvtt-file-parsing.md."
 
 [[excluded]]
 case = "regions-edge-case.html"
-reason = "Browser VTTRegion attachment is outside the cue model; see docs/reference/webvtt-file-parsing.md."
+reason = "Asserts through the cue's VTTRegion object. TextCue keeps the region identifier and WebVttResult keeps the parsed region records; see docs/reference/webvtt-file-parsing.md."
+
+[[excluded]]
+case = "regions-id.html"
+reason = "Asserts through the cue's VTTRegion object. TextCue keeps the region identifier and WebVttResult keeps the parsed region records; see docs/reference/webvtt-file-parsing.md."
 
 [[excluded]]
 case = "regions-lines.html"
-reason = "Browser VTTRegion attachment is outside the cue model; see docs/reference/webvtt-file-parsing.md."
+reason = "Asserts through the cue's VTTRegion object. TextCue keeps the region identifier and WebVttResult keeps the parsed region records; see docs/reference/webvtt-file-parsing.md."
+
+[[excluded]]
+case = "regions-old.html"
+reason = "Asserts that a cue naming an undefined region has a null region. TextCue retains the identifier without resolving it against region definitions; see docs/reference/webvtt-file-parsing.md."
 
 [[excluded]]
 case = "regions-regionanchor.html"
-reason = "Browser VTTRegion attachment is outside the cue model; see docs/reference/webvtt-file-parsing.md."
+reason = "Asserts through the cue's VTTRegion object. TextCue keeps the region identifier and WebVttResult keeps the parsed region records; see docs/reference/webvtt-file-parsing.md."
 
 [[excluded]]
 case = "regions-scroll.html"
-reason = "Browser VTTRegion attachment is outside the cue model; see docs/reference/webvtt-file-parsing.md."
+reason = "Asserts through the cue's VTTRegion object. TextCue keeps the region identifier and WebVttResult keeps the parsed region records; see docs/reference/webvtt-file-parsing.md."
 
 [[excluded]]
 case = "regions-viewportanchor.html"
-reason = "Browser VTTRegion attachment is outside the cue model; see docs/reference/webvtt-file-parsing.md."
+reason = "Asserts through the cue's VTTRegion object. TextCue keeps the region identifier and WebVttResult keeps the parsed region records; see docs/reference/webvtt-file-parsing.md."
 
 [[excluded]]
 case = "settings-line.html"
-reason = "Browser auto-value semantics are outside the cue model; see docs/reference/webvtt-file-parsing.md."
-
-[[excluded]]
-case = "settings-multiple.html"
-reason = "Browser auto-value semantics are outside the cue model; see docs/reference/webvtt-file-parsing.md."
+reason = "Asserts the DOM auto line value and Number.MIN_VALUE. TextCue::line has no auto state and the decimal parser does not preserve subnormal magnitudes; see docs/reference/webvtt-file-parsing.md."
 
 [[excluded]]
 case = "settings-region.html"
-reason = "Browser VTTRegion attachment is outside the cue model; see docs/reference/webvtt-file-parsing.md."
+reason = "Asserts through the cue's VTTRegion object. TextCue keeps the region identifier and WebVttResult keeps the parsed region records; see docs/reference/webvtt-file-parsing.md."
 
 [[excluded]]
 case = "stylesheets.html"
-reason = "Browser CSS cascade behaviour is outside the cue model; see docs/reference/webvtt-file-parsing.md."
-
-[[excluded]]
-case = "nulls.html"
-reason = "The UTF-8 decoder owns NUL replacement; see docs/reference/webvtt-file-parsing.md."
-
-[[excluded]]
-case = "support/signature-two-boms.vtt"
-reason = "The UTF-8 decoder owns repeated byte-order-mark handling; see docs/reference/webvtt-file-parsing.md."
+reason = "Asserts document.styleSheets, which has no equivalent outside a browser DOM; see docs/reference/webvtt-file-parsing.md."
