@@ -221,6 +221,44 @@ TEST(SegmentFetcherTest, CmcdMediaDurationRoundsAndOmitsUnrepresentableValues) {
   }
 }
 
+TEST(SegmentFetcherTest, CmcdBitrateRoundsAndOmitsUnrepresentableValues) {
+  for (const bool query : {false, true}) {
+    for (const auto& [bandwidth, bitrate] :
+         {std::pair{int64_t{1499}, "br=1"}, std::pair{int64_t{1500}, "br=2"},
+          std::pair{int64_t{999999999999999499}, "br=999999999999999"},
+          std::pair{int64_t{999999999999999500}, ""},
+          std::pair{std::numeric_limits<int64_t>::max(), ""}}) {
+      SCOPED_TRACE(absl::StrCat("query=", query, ", bandwidth=", bandwidth));
+      Fixture fixture;
+      FetchConfig config;
+      config.cmcd = CmcdConfig{
+          .query = query, .session_id = "session", .format = CmcdFormat::kDash};
+      fixture.Create(config);
+      fixture.Select(
+          StreamKind::kVideo,
+          MakeTrack("v1", StreamKind::kVideo,
+                    MakeIndex(IndexOptions().Count(1).NoInit()), bandwidth));
+      const auto requests = fixture.transport->Requests();
+      ASSERT_EQ(requests.size(), 1U);
+      EXPECT_TRUE(fixture.sink->errors.empty());
+      const std::string bitrate_field = bitrate;
+      if (query) {
+        const std::string expected =
+            bitrate_field.empty()
+                ? "CMCD=d%3D4000%2Cot%3Dv"
+                : absl::StrCat("CMCD=br%3D", bitrate_field.substr(3),
+                               "%2Cd%3D4000%2Cot%3Dv");
+        EXPECT_NE(requests[0].url.find(expected), std::string::npos);
+      } else {
+        ASSERT_EQ(requests[0].headers.size(), 2U);
+        EXPECT_EQ(requests[0].headers[0].value,
+                  absl::StrCat(bitrate_field, bitrate_field.empty() ? "" : ",",
+                               "d=4000,ot=v"));
+      }
+    }
+  }
+}
+
 TEST(SegmentFetcherTest, AppendsCmcdQueryBeforeFragmentAndKeepsExistingQuery) {
   Fixture fixture;
   FetchConfig config;
