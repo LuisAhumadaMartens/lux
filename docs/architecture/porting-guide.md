@@ -108,8 +108,12 @@ A test that needs a hook or an optional path begins with `LUX_PORT_REQUIRE(capab
 grant to exist begins with `LUX_PORT_REQUIRE_GRANTS()`, which passes for a port that claims `kDataRequestHook` or
 `kAsyncGrants`. Such a test never asserts that a grant is absent outside one control-sequence task, because a port
 that grants on its own may already have issued it. It checks the rule inside a single task, in which no event is
-processed, instead. Tests that must observe the absence of a grant or count the grants issued (a write before any
-grant, `GrantNamesAKnownTrackWithAPositiveMaximum`, events queued before a seek) still need `kDataRequestHook`. When the port does not
+processed, instead. Tests that must observe the absence of a grant, count the grants issued, or inject a failing receiver
+(a write before any grant, `DeliveryFailureIsObservable`) still need `kDataRequestHook`.
+`GrantNamesAKnownTrackWithAPositiveMaximum`, `EventsQueuedBeforeASeekAreNeverDelivered`,
+`EventsAreDeliveredInsideACallbackScope` and `NoEventIsDeliveredAfterStop` also run for a port with `kAsyncGrants`.
+They then wait for the grants the port issues itself, accept more than the minimum number of events, and compare
+each event count against a snapshot taken at the seek or the stop. When the port does not
 claim the capability, the test reports **skipped** (GoogleTest `GTEST_SKIP`, shown as `[  SKIPPED ]` and mapped to
 a skipped CTest result), never passed. Claim a capability only when the hook works: an overclaim fails tests, an
 underclaim shows up as skips in the report. Tests that make no assumption about hooks run for every port.
@@ -203,9 +207,9 @@ Each of these is tracked on #71:
   error-reporting cases run against its reference player and real decoders, with the synthetic payloads: the decoder
   reports errors for them, which these cases ignore. The desktop harness replaces the reference player's monotonic
   clock with a counter that `AdvancePlayback` moves, and `InjectError` reaches the player through a test-only hook.
-  The callback-threading cases that call `RequestData` directly still need the `kDataRequestHook` hook and report
-  skipped for desktop. Running them needs real samples from the `frame-numbered-h264-mp4` and
-  `tone-1khz-2khz-aac-m4a` clips of the conformance manifest.
+  The callback-scope, stop-barrier, grant-naming and seek-ticket cases that used to require `kDataRequestHook` now
+  run against the desktop player too. A write before any grant and `DeliveryFailureIsObservable` still need the hook
+  and report skipped for desktop, because its player issues the first grant on its own.
 - **Further decoder data paths.** Fixture-backed component tests cover desktop H.264 video, including reordered
   frames and reference pixel digests, desktop FLAC audio against a reference decode, and the synthetic fake decoder.
   The same fixtures check a decoder restarting after a mid-stream flush. Other codecs and decoder error cases are

@@ -72,6 +72,40 @@ constexpr size_t kMaxDemuxSteps = 100000;
 constexpr uint32_t kVideoPipelineTrack = 1;
 constexpr uint32_t kAudioPipelineTrack = 2;
 
+bool SameVideoInfo(const penumbra::VideoInfo& a, const penumbra::VideoInfo& b) {
+  return a.coded_width == b.coded_width && a.coded_height == b.coded_height &&
+         a.display_width == b.display_width &&
+         a.display_height == b.display_height &&
+         a.sample_aspect_ratio == b.sample_aspect_ratio &&
+         a.frame_rate == b.frame_rate && a.color == b.color &&
+         a.hdr_static_metadata == b.hdr_static_metadata &&
+         a.dolby_vision == b.dolby_vision;
+}
+
+bool SameAudioInfo(const penumbra::AudioInfo& a, const penumbra::AudioInfo& b) {
+  return a.sample_rate == b.sample_rate && a.channel_count == b.channel_count &&
+         a.channel_mask == b.channel_mask && a.sample_format == b.sample_format;
+}
+
+bool SameStreamConfiguration(const penumbra::StreamInfo& a,
+                             const penumbra::StreamInfo& b) {
+  if (a.codec != b.codec || a.codec_string != b.codec_string ||
+      !std::ranges::equal(a.codec_config.span(), b.codec_config.span()) ||
+      a.nal_unit_framing != b.nal_unit_framing ||
+      a.nal_length_size != b.nal_length_size ||
+      a.aac_framing != b.aac_framing || a.time_base != b.time_base ||
+      a.language != b.language || a.type() != b.type()) {
+    return false;
+  }
+  if (const auto* video = std::get_if<penumbra::VideoInfo>(&a.format)) {
+    return SameVideoInfo(*video, std::get<penumbra::VideoInfo>(b.format));
+  }
+  if (const auto* audio = std::get_if<penumbra::AudioInfo>(&a.format)) {
+    return SameAudioInfo(*audio, std::get<penumbra::AudioInfo>(b.format));
+  }
+  return true;
+}
+
 base::ErrorDetail ErrorFor(const absl::Status& status) {
   const base::ErrorCode code =
       status.code() == absl::StatusCode::kInvalidArgument ||
@@ -2110,7 +2144,15 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           std::make_shared<penumbra::StreamInfo>(*sample.config_change);
       demux_tracks_.at(static_cast<size_t>(kind))[demux_track_id] = type;
       updated->track_id = id;
-      sample.config_change = std::move(updated);
+      std::optional<penumbra::StreamInfo>& delivered =
+          delivered_config_.at(static_cast<size_t>(type));
+      if (delivered.has_value() &&
+          SameStreamConfiguration(*delivered, *updated)) {
+        sample.config_change = nullptr;
+      } else {
+        delivered = *updated;
+        sample.config_change = std::move(updated);
+      }
     }
     Queue& queue = QueueFor(id);
     const std::optional<manifest::TimelineMapping> timeline =
@@ -2688,6 +2730,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
            .encryption_scheme = std::nullopt,
            .output_mode = penumbra::OutputMode::kTexture});
     }
+    for (const penumbra::StreamConfig& stream : description.streams) {
+      std::optional<penumbra::StreamInfo>& delivered =
+          delivered_config_.at(static_cast<size_t>(stream.info.type()));
+      if (!delivered.has_value()) {
+        delivered = stream.info;
+      }
+    }
     if (!published_video_ && !published_audio_) {
       published_video_ = video_info.has_value() && video_track_ != nullptr;
       published_audio_ = audio_info.has_value() && audio_track_ != nullptr;
@@ -2863,6 +2912,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       demuxers_;
   std::array<std::unique_ptr<OutputAdapter>, fetch::kStreamKindCount> outputs_;
   std::array<std::optional<penumbra::StreamInfo>, 3> stream_info_;
+  std::array<std::optional<penumbra::StreamInfo>, 3> delivered_config_;
   std::array<std::map<uint32_t, penumbra::StreamType>, fetch::kStreamKindCount>
       demux_tracks_;
   std::array<std::map<uint32_t, penumbra::StreamInfo>, fetch::kStreamKindCount>

@@ -3137,6 +3137,141 @@ TEST(AdaptiveSourceTest, CachedInitSeekRetainsReentrantPresentationUpdate) {
   RunDashCachedInitialisationSeek(-1);
 }
 
+void RunSeekAcrossPeriodsWithInit(bool second_init_differs) {
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  const std::array<uint8_t, 4> moof = {'m', 'o', 'o', 'f'};
+  const auto box = std::ranges::search(fixture, moof).begin();
+  ASSERT_NE(box, fixture.end());
+  const auto media_begin = box - 4;
+  std::vector<uint8_t> first_init(fixture.begin(), media_begin);
+  std::vector<uint8_t> second_init = first_init;
+  const std::array<uint8_t, 4> mdhd = {'m', 'd', 'h', 'd'};
+  const auto header = std::ranges::search(second_init, mdhd).begin();
+  ASSERT_NE(header, second_init.end());
+  const auto language = header + 4 + 4 + 4 + 4 + 4 + 4;
+  ASSERT_EQ(*(header + 4), 0);
+  ASSERT_LT(language + 2, second_init.end());
+  if (second_init_differs) {
+    constexpr uint16_t kFrench =
+        ((('f' - 0x60) << 10) | (('r' - 0x60) << 5) | ('a' - 0x60));
+    *language = static_cast<uint8_t>(kFrench >> 8);
+    *(language + 1) = static_cast<uint8_t>(kFrench & 0xFF);
+  }
+
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeTwoPeriodVideoConfig(environment);
+  manifest::Presentation presentation = *config.presentation;
+  for (size_t i = 0; i < presentation.periods.size(); ++i) {
+    manifest::Period period = *presentation.periods[i];
+    manifest::SwitchingSet set = *period.switching_sets.front();
+    manifest::Track track = *set.tracks.front();
+    track.id = manifest::TrackId(i == 0 ? "first" : "second");
+    track.timeline = {.media_origin = penumbra::MediaTime::Zero(),
+                      .presentation_origin = penumbra::MediaTime::FromSeconds(
+                          static_cast<int64_t>(i) * 4)};
+    manifest::ExplicitSegmentIndexParameters parameters;
+    parameters.init_sections.push_back(
+        {.uri = i == 0 ? "https://primary.example/init.mp4"
+                       : "https://steering.example/init.mp4",
+         .byte_range = std::nullopt,
+         .key_index = std::nullopt});
+    manifest::Segment segment;
+    segment.start = period.start;
+    segment.duration = period.duration;
+    segment.init_index = 0;
+    segment.uri = i == 0 ? "https://media.example/first.m4s"
+                         : "https://media.example/second.m4s";
+    parameters.segments.push_back(std::move(segment));
+    auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+    ASSERT_TRUE(index.ok()) << index.status();
+    track.segments = manifest::SegmentIndexProvider::Resolved(*index);
+    set.tracks.front() = manifest::Freeze(std::move(track));
+    period.switching_sets.front() = manifest::Freeze(std::move(set));
+    presentation.periods[i] = manifest::Freeze(std::move(period));
+  }
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  auto transport = std::make_shared<RoutedTransport>();
+  transport->primary = std::make_shared<penumbra::test::FakeHttpTransport>();
+  transport->alternative =
+      std::make_shared<penumbra::test::FakeHttpTransport>();
+  transport->steering = std::make_shared<penumbra::test::FakeHttpTransport>();
+  const auto script_for = [](std::vector<uint8_t> bytes) {
+    penumbra::test::HttpScript script;
+    penumbra::HttpChunk chunk;
+    chunk.data = penumbra::SharedBytes::Adopt(std::move(bytes));
+    script.chunks.push_back(std::move(chunk));
+    return script;
+  };
+  ASSERT_TRUE(
+      transport->primary->SetScript(script_for(std::move(first_init))).ok());
+  ASSERT_TRUE(
+      transport->steering->SetScript(script_for(std::move(second_init))).ok());
+  ASSERT_TRUE(transport->alternative
+                  ->SetScript(script_for(
+                      std::vector<uint8_t>(media_begin, fixture.end())))
+                  .ok());
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  const auto settle = [&] {
+    for (int i = 0; i < 3; ++i) {
+      transport->primary->Pump();
+      transport->steering->Pump();
+      transport->alternative->Pump();
+      environment.RunUntilIdle();
+    }
+  };
+  runner->PostTask([&] { source->Open(sink); });
+  environment.RunUntilIdle();
+  settle();
+  ASSERT_TRUE(sink->opened);
+  runner->PostTask([&] {
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  ASSERT_FALSE(sink->samples.empty());
+  EXPECT_EQ(sink->samples.front().config_change, nullptr);
+
+  const std::array<std::pair<penumbra::SeekTicket, int64_t>, 3> seeks = {
+      {{2, 0}, {3, 4}, {4, 0}}};
+  for (const auto& [ticket, seconds] : seeks) {
+    SCOPED_TRACE(ticket);
+    sink->samples.clear();
+    runner->PostTask([&] {
+      source->Seek(ticket, penumbra::MediaTime::FromSeconds(seconds));
+      source->RequestSamples(ticket, 1, std::numeric_limits<size_t>::max());
+    });
+    environment.RunUntilIdle();
+    settle();
+    ASSERT_FALSE(sink->error.has_value());
+    ASSERT_FALSE(sink->samples.empty());
+    const auto& change = sink->samples.front().config_change;
+    const bool language_changes =
+        second_init_differs && seconds != 0 && ticket == 3;
+    const bool back_to_first = second_init_differs && ticket == 4;
+    if (language_changes || back_to_first) {
+      ASSERT_NE(change, nullptr);
+      EXPECT_EQ(change->track_id, 1U);
+      EXPECT_EQ(change->language, language_changes ? "fra" : "und");
+    } else {
+      EXPECT_EQ(change, nullptr);
+    }
+  }
+  source->Close();
+}
+
+TEST(AdaptiveSourceTest, SeekDropsAnUnchangedConfigurationAnnouncement) {
+  RunSeekAcrossPeriodsWithInit(false);
+}
+
+TEST(AdaptiveSourceTest, SeekForwardsAChangedConfigurationAnnouncement) {
+  RunSeekAcrossPeriodsWithInit(true);
+}
+
 void ScriptRefreshMedia(RefreshTransport& transport) {
   const auto fixture = ReadFixture("fragmented_sidx.mp4");
   const std::array<uint8_t, 4> moof = {'m', 'o', 'o', 'f'};
@@ -6229,17 +6364,7 @@ TEST(AdaptiveSourceTest, AudioLanguageSwitchKeepsVideoOnItsTimeline) {
                   .value = static_cast<int64_t>(index) * kAudioFrameTicks,
                   .time_base = penumbra::Rational::Of(1, 48000)}));
     EXPECT_EQ(sample.data.size(), language.golden.at(index).size);
-    EXPECT_EQ(sample.config_change != nullptr, index == switch_index);
-    if (sample.config_change == nullptr) {
-      continue;
-    }
-    EXPECT_EQ(sample.config_change->codec, penumbra::CodecId::kAac);
-    EXPECT_EQ(sample.config_change->track_id, kAudioPipelineTrackId);
-    const auto* audio =
-        std::get_if<penumbra::AudioInfo>(&sample.config_change->format);
-    ASSERT_NE(audio, nullptr);
-    EXPECT_EQ(audio->sample_rate, 48000);
-    EXPECT_EQ(audio->channel_count, 2);
+    EXPECT_EQ(sample.config_change, nullptr);
   }
 }
 

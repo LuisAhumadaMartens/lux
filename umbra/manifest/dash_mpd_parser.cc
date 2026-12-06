@@ -23,6 +23,7 @@
 #include <variant>
 #include <vector>
 
+#include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/encryption_info.h"
 #include "penumbra/interface/media_time.h"
@@ -106,6 +107,9 @@ class XmlReader {
   explicit XmlReader(std::string_view input) : input_(input) {}
 
   absl::StatusOr<Node> Read() {
+    if (input_.starts_with("\xEF\xBB\xBF")) {
+      position_ = 3;
+    }
     SkipSpace();
     if (absl::Status status = SkipComments(); !status.ok()) {
       return status;
@@ -1114,13 +1118,18 @@ absl::StatusOr<std::pair<std::int64_t, std::int64_t>> ParseDurationNumber(
   std::int64_t fraction_micros = 0;
   if (dot != std::string_view::npos) {
     const std::string_view fraction = number.substr(dot + 1);
-    if (!seconds || fraction.empty() || fraction.size() > 6) {
-      return InvalidManifest("xs:duration precision exceeds microseconds");
-    }
-    if (!absl::SimpleAtoi(fraction, &fraction_micros)) {
+    if (!seconds || fraction.empty()) {
       return InvalidManifest("invalid xs:duration fraction");
     }
-    for (std::size_t i = fraction.size(); i < 6; ++i) {
+    if (!std::ranges::all_of(fraction,
+                             [](char c) { return c >= '0' && c <= '9'; })) {
+      return InvalidManifest("invalid xs:duration fraction");
+    }
+    const std::string_view kept = fraction.substr(0, 6);
+    if (!absl::SimpleAtoi(kept, &fraction_micros)) {
+      return InvalidManifest("invalid xs:duration fraction");
+    }
+    for (std::size_t i = kept.size(); i < 6; ++i) {
       fraction_micros *= 10;
     }
   }
@@ -2263,7 +2272,8 @@ absl::StatusOr<SegmentIndexProvider> ParseRepresentationIndex(
 
 absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
     const Node& mpd_node, const Node& period_node, const Node& adaptation_node,
-    const Node& representation_node, const Period& period,
+    const Node& representation_node, std::string_view adaptation_id,
+    const Period& period,
     const std::optional<penumbra::TimeDelta>& period_duration,
     const std::vector<std::string>& adaptation_bases,
     std::string_view manifest_url, SwitchingSet& set) {
@@ -2272,9 +2282,8 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
         << "DASH Representation excluded for unknown EssentialProperty";
     return std::shared_ptr<const Track>();
   }
-  const std::string* adaptation_id = Attribute(adaptation_node, "id");
   const std::string* representation_id = Attribute(representation_node, "id");
-  if (adaptation_id == nullptr || representation_id == nullptr) {
+  if (representation_id == nullptr) {
     return InvalidManifest("Representation requires id");
   }
   auto bases =
@@ -2283,7 +2292,7 @@ absl::StatusOr<std::shared_ptr<const Track>> ParseRepresentation(
     return bases.status();
   }
   Track track;
-  track.id = DashTrackId(*adaptation_id, *representation_id);
+  track.id = DashTrackId(adaptation_id, *representation_id);
   track.bandwidth_bps =
       Integer(representation_node, "bandwidth")
           .value_or(Integer(adaptation_node, "bandwidth").value_or(0));
@@ -2381,7 +2390,7 @@ absl::Status ReadCodecs(const Node& adaptation, const Node& representation,
 
 absl::StatusOr<std::shared_ptr<const SwitchingSet>> ParseAdaptationSet(
     const Node& mpd_node, const Node& period_node, const Node& adaptation_node,
-    const Period& period,
+    std::size_t adaptation_index, const Period& period,
     const std::optional<penumbra::TimeDelta>& period_duration,
     const std::vector<std::string>& period_bases,
     std::string_view manifest_url) {
@@ -2390,16 +2399,16 @@ absl::StatusOr<std::shared_ptr<const SwitchingSet>> ParseAdaptationSet(
         << "DASH AdaptationSet excluded for unknown EssentialProperty";
     return std::shared_ptr<const SwitchingSet>();
   }
-  const std::string* id = Attribute(adaptation_node, "id");
-  if (id == nullptr) {
-    return InvalidManifest("AdaptationSet requires id");
-  }
+  const std::string* declared_id = Attribute(adaptation_node, "id");
+  const std::string id = declared_id == nullptr
+                             ? absl::StrCat("#", adaptation_index)
+                             : *declared_id;
   auto bases = ResolveBaseUrls(adaptation_node, period_bases, manifest_url);
   if (!bases.ok()) {
     return bases.status();
   }
   SwitchingSet set;
-  set.id = DashSwitchingSetId(*id);
+  set.id = DashSwitchingSetId(id);
   set.type = ParseStreamType(adaptation_node);
   if (const std::string* lang = Attribute(adaptation_node, "lang")) {
     set.language = *lang;
@@ -2411,9 +2420,9 @@ absl::StatusOr<std::shared_ptr<const SwitchingSet>> ParseAdaptationSet(
   }
   for (const Node* representation :
        Children(adaptation_node, "Representation")) {
-    auto track = ParseRepresentation(mpd_node, period_node, adaptation_node,
-                                     *representation, period, period_duration,
-                                     *bases, manifest_url, set);
+    auto track = ParseRepresentation(
+        mpd_node, period_node, adaptation_node, *representation, id, period,
+        period_duration, *bases, manifest_url, set);
     if (!track.ok()) {
       return track.status();
     }
@@ -2457,9 +2466,11 @@ absl::StatusOr<Period> ParsePeriod(
   if (!bases.ok()) {
     return bases.status();
   }
+  std::size_t adaptation_index = 0;
   for (const Node* adaptation : Children(period_node, "AdaptationSet")) {
-    auto set = ParseAdaptationSet(mpd_node, period_node, *adaptation, period,
-                                  index_duration, *bases, manifest_url);
+    auto set = ParseAdaptationSet(mpd_node, period_node, *adaptation,
+                                  adaptation_index++, period, index_duration,
+                                  *bases, manifest_url);
     if (!set.ok()) {
       return set.status();
     }
