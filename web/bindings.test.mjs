@@ -1025,6 +1025,8 @@ test("list, double and duration settings round trip", () => {
   player.setSetting(lists[0][0], []);
   assert.deepEqual(player.getSetting(lists[0][0]), []);
   assert.throws(() => player.setSetting(lists[0][0], ["a,b"]), TypeError);
+  assert.throws(() => player.setSetting(lists[0][0], [""]), TypeError);
+  assert.throws(() => player.setSetting(lists[0][0], ["en", ""]), TypeError);
   assert.throws(() => player.setSetting(lists[0][0], "en"), TypeError);
   player.setSetting(doubles[0][0], 1.5);
   assert.equal(player.getSetting(doubles[0][0]), 1.5);

@@ -113,8 +113,8 @@ function encodeSetting(key, value) {
       }
       return String(value);
     case "string_list":
-      if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || entry.includes(","))) {
-        throw new TypeError(`Setting ${key} requires an array of strings without commas`);
+      if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || entry === "" || entry.includes(","))) {
+        throw new TypeError(`Setting ${key} requires an array of non-empty strings without commas`);
       }
       return value.join(",");
     default:

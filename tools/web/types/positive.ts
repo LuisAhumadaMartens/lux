@@ -31,7 +31,7 @@ void mode;
 
 type EventNames = keyof LuxPlayerEventMap;
 type EventTypesMatchNames = Assert<
-  Equal<{ [K in EventNames]: LuxPlayerEventMap[K]["detail"]["type"] }[EventNames], EventNames>
+  Equal<{ [K in EventNames]: Equal<LuxPlayerEventMap[K]["detail"]["type"], K> }[EventNames], true>
 >;
 type EveryKeyHasAValue = Assert<Equal<LuxSettingKey, keyof LuxSettingValues>>;
 type BooleanSetting = Assert<Equal<LuxSettingValues["abr.enabled"], boolean>>;
