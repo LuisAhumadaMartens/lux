@@ -139,7 +139,7 @@ class ClassifyChangesTest(unittest.TestCase):
         for path in ("CMakePresets.json", "cmake/emsdk-version.txt",
                      "test/wasm/CMakeLists.txt", "web/wasm-loader.mjs", "tools/wasm/size-report.mjs",
                      "settings/schema/engine.toml", "tools/site/scripts/wasm-loader.test.mjs",
-                     "umbra/base/example.cc",
+                     "tools/web/types/positive.ts", "umbra/base/example.cc",
                      "penumbra/interface/example.h", "vcpkg.json"):
             with self.subTest(path=path):
                 self.write(path)
