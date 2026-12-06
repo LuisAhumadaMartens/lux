@@ -435,6 +435,84 @@ TEST_F(PlayerTest, AdaptiveAudioSwitchKeepsTheVideoPipelineRunning) {
   EXPECT_TRUE(player_->audio_tracks()[1].enabled);
 }
 
+TEST_F(PlayerTest, StartDateAndDateAtAreAbsentBeforeTheSourceOpens) {
+  Create();
+  Do([&] {
+    EXPECT_FALSE(player_->GetStartDate().has_value());
+    EXPECT_FALSE(player_->DateAt(0.0).has_value());
+  });
+  SetSrc("https://example.test/live.m3u8");
+  source_->timeline_start = absl::FromUnixMillis(1'704'067'200'375);
+  Do([&] {
+    EXPECT_FALSE(player_->GetStartDate().has_value());
+    EXPECT_FALSE(player_->DateAt(0.0).has_value());
+  });
+}
+
+TEST_F(PlayerTest, StartDateAndDateAtFollowTheSourceTimeline) {
+  Create();
+  SetSrc("https://example.test/live.m3u8");
+  source_->timeline_start = absl::FromUnixMillis(1'704'067'200'375);
+  Open();
+  Do([&] {
+    const auto start = player_->GetStartDate();
+    ASSERT_TRUE(start.has_value());
+    EXPECT_EQ(std::chrono::duration_cast<std::chrono::milliseconds>(
+                  start->time_since_epoch())
+                  .count(),
+              1'704'067'200'375);
+    const auto later = player_->DateAt(2.625);
+    ASSERT_TRUE(later.has_value());
+    EXPECT_EQ(std::chrono::duration_cast<std::chrono::milliseconds>(
+                  later->time_since_epoch())
+                  .count(),
+              1'704'067'203'000);
+  });
+}
+
+TEST_F(PlayerTest, StartDateIsAbsentWithoutWallClockMapping) {
+  Create();
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Do([&] {
+    EXPECT_FALSE(player_->GetStartDate().has_value());
+    EXPECT_FALSE(player_->DateAt(1.0).has_value());
+  });
+}
+
+TEST_F(PlayerTest, DateAtRejectsInvalidPositions) {
+  Create();
+  SetSrc("https://example.test/live.m3u8");
+  source_->timeline_start = absl::FromUnixMillis(1'704'067'200'000);
+  Open();
+  Do([&] {
+    EXPECT_FALSE(
+        player_->DateAt(std::numeric_limits<double>::quiet_NaN()).has_value());
+    EXPECT_FALSE(
+        player_->DateAt(std::numeric_limits<double>::infinity()).has_value());
+    EXPECT_FALSE(
+        player_->DateAt(-std::numeric_limits<double>::infinity()).has_value());
+    EXPECT_FALSE(player_->DateAt(-0.0000001).has_value());
+    EXPECT_FALSE(
+        player_->DateAt(std::numeric_limits<double>::max()).has_value());
+  });
+}
+
+TEST_F(PlayerTest, DatesOutsideTheSystemClockRangeAreAbsent) {
+  using TimePoint = std::chrono::system_clock::time_point;
+  Create();
+  SetSrc("https://example.test/live.m3u8");
+  Open();
+  Do([&] {
+    source_->timeline_start =
+        absl::FromChrono(TimePoint::min()) - absl::Seconds(1);
+    EXPECT_FALSE(player_->GetStartDate().has_value());
+    source_->timeline_start = absl::FromChrono(TimePoint::max());
+    EXPECT_EQ(player_->GetStartDate(), TimePoint::max());
+    EXPECT_FALSE(player_->DateAt(1.0).has_value());
+  });
+}
+
 TEST_F(PlayerTest, AddTextTrackFromUrlLoadsAndParsesItsPayload) {
   Create();
   auto track = player_->AddTextTrackFromUrl(

@@ -76,10 +76,10 @@ std::optional<DecoderCandidate> FirstCandidate(ComponentFactory& factory,
   return std::move(candidates->front());
 }
 
-absl::StatusOr<std::unique_ptr<Decoder>> CreateVideoDecoder(
+absl::StatusOr<std::unique_ptr<Decoder>> CreateDecoder(
     ComponentFactory& factory, StreamConfig config, SeekTicket ticket,
     std::shared_ptr<DecoderCallbacks> callbacks) {
-  auto candidates = factory.GetDecoderCandidates(StreamType::kVideo);
+  auto candidates = factory.GetDecoderCandidates(config.info.type());
   if (!candidates.ok()) {
     return candidates.status();
   }
@@ -89,7 +89,7 @@ absl::StatusOr<std::unique_ptr<Decoder>> CreateVideoDecoder(
                value.codecs.end();
       });
   if (candidate == candidates->end()) {
-    return absl::UnimplementedError("port has no matching video decoder");
+    return absl::UnimplementedError("port has no matching decoder");
   }
   return factory.CreateDecoder(*candidate, std::move(config), ticket,
                                std::move(callbacks));
@@ -98,24 +98,41 @@ absl::StatusOr<std::unique_ptr<Decoder>> CreateVideoDecoder(
 class FixtureDecodeDriver {
  public:
   FixtureDecodeDriver(PortHarness& harness, Decoder& decoder,
-                      DecoderEventQueue& receiver,
-                      const DecoderVideoFixture& fixture, bool request_hook,
-                      std::function<void(ControlTaskRunner::Task)> run)
+                      DecoderEventQueue& receiver, const StreamConfig& config,
+                      const std::vector<EncodedSample>& samples,
+                      bool request_hook,
+                      std::function<void(ControlTaskRunner::Task)> run,
+                      SeekTicket ticket = 1)
       : harness_(&harness),
         decoder_(&decoder),
         receiver_(&receiver),
-        fixture_(&fixture),
+        config_(&config),
+        samples_(&samples),
         request_hook_(request_hook),
-        run_(std::move(run)) {}
+        run_(std::move(run)),
+        ticket_(ticket) {}
 
-  void Drive() {
+  void Drive() { Loop(); }
+
+  void DrivePrefix(size_t count) {
+    prefix_only_ = true;
+    limit_ = count;
+    Loop();
+  }
+
+  [[nodiscard]] bool Ended() const { return ended_; }
+  std::vector<DecodedVideoFrame> TakeFrames() { return std::move(frames_); }
+  std::vector<DecodedAudioBuffer> TakeAudio() { return std::move(audio_); }
+
+ private:
+  void Loop() {
     if (request_hook_) {
       run_([this] { status_ = harness_->RequestDecoderData(*decoder_, 1); });
       EXPECT_TRUE(status_.ok()) << status_;
     }
     const auto deadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(20);
-    while (status_.ok() && !ended_) {
+    while (status_.ok() && !ended_ && !PrefixWritten()) {
       if (std::chrono::steady_clock::now() >= deadline) {
         ADD_FAILURE() << "timed out waiting for decoder output";
         break;
@@ -131,20 +148,22 @@ class FixtureDecodeDriver {
     }
   }
 
-  [[nodiscard]] bool Ended() const { return ended_; }
-  std::vector<DecodedVideoFrame> TakeFrames() { return std::move(frames_); }
+  [[nodiscard]] bool PrefixWritten() const {
+    return prefix_only_ && next_ >= limit_;
+  }
 
- private:
   void WriteGrant(size_t maximum) {
-    if (next_ == fixture_->samples.size()) {
-      status_ = decoder_->EndOfStream(1);
+    if (next_ == samples_->size()) {
+      status_ = decoder_->EndOfStream(ticket_);
       end_sent_ = status_.ok();
       return;
     }
-    const size_t count = std::min(maximum, fixture_->samples.size() - next_);
+    const size_t available =
+        prefix_only_ ? std::min(limit_, samples_->size()) : samples_->size();
+    const size_t count = std::min(maximum, available - next_);
     status_ = decoder_->WriteSamples(
-        1, std::span<const EncodedSample>(fixture_->samples)
-               .subspan(next_, count));
+        ticket_,
+        std::span<const EncodedSample>(*samples_).subspan(next_, count));
     if (status_.ok()) {
       next_ += count;
       if (request_hook_) {
@@ -154,8 +173,8 @@ class FixtureDecodeDriver {
   }
 
   bool HandleGrant(const NeedsData& grant) {
-    if (grant.track_id != fixture_->config.info.track_id ||
-        grant.max_samples == 0 || end_sent_) {
+    if (grant.track_id != config_->info.track_id || grant.max_samples == 0 ||
+        end_sent_) {
       ADD_FAILURE() << "invalid decoder grant";
       return false;
     }
@@ -165,7 +184,10 @@ class FixtureDecodeDriver {
   }
 
   bool HandleEvent(DecoderEvent& event) {
-    if (event.ticket != 1) {
+    if (event.ticket < ticket_) {
+      return true;
+    }
+    if (event.ticket != ticket_) {
       ADD_FAILURE() << "unexpected decoder ticket " << event.ticket;
       return false;
     }
@@ -173,12 +195,24 @@ class FixtureDecodeDriver {
       return HandleGrant(*grant);
     }
     if (auto* frame = std::get_if<DecodedVideoFrame>(&event.detail)) {
+      if (config_->info.type() != StreamType::kVideo) {
+        ADD_FAILURE() << "unexpected video output";
+        return false;
+      }
       frames_.push_back(std::move(*frame));
+      return true;
+    }
+    if (auto* buffer = std::get_if<DecodedAudioBuffer>(&event.detail)) {
+      if (config_->info.type() != StreamType::kAudio) {
+        ADD_FAILURE() << "unexpected audio output";
+        return false;
+      }
+      audio_.push_back(std::move(*buffer));
       return true;
     }
     if (const auto* state = std::get_if<StateChanged>(&event.detail)) {
       EXPECT_EQ(state->state, PlayerState::kEndOfStream);
-      EXPECT_EQ(state->track_id, fixture_->config.info.track_id);
+      EXPECT_EQ(state->track_id, config_->info.track_id);
       EXPECT_TRUE(end_sent_);
       ended_ = true;
       return true;
@@ -194,14 +228,19 @@ class FixtureDecodeDriver {
   PortHarness* harness_;
   Decoder* decoder_;
   DecoderEventQueue* receiver_;
-  const DecoderVideoFixture* fixture_;
+  const StreamConfig* config_;
+  const std::vector<EncodedSample>* samples_;
   bool request_hook_;
   std::function<void(ControlTaskRunner::Task)> run_;
+  SeekTicket ticket_;
+  bool prefix_only_ = false;
+  size_t limit_ = 0;
   absl::Status status_;
   size_t next_ = 0;
   bool end_sent_ = false;
   bool ended_ = false;
   std::vector<DecodedVideoFrame> frames_;
+  std::vector<DecodedAudioBuffer> audio_;
 };
 
 std::optional<uint8_t> FirstPixel(
@@ -233,6 +272,79 @@ void CheckFixtureFrames(const DecoderVideoFixture& fixture,
           << "frame " << i;
     }
   }
+}
+
+void CheckFixtureAudio(const DecoderAudioFixture& fixture,
+                       const std::vector<DecodedAudioBuffer>& audio) {
+  ASSERT_EQ(audio.size(), fixture.frame_counts.size());
+  for (size_t i = 0; i < audio.size(); ++i) {
+    const auto& buffer = audio.at(i);
+    EXPECT_EQ(buffer.presentation_time, fixture.presentation_times.at(i));
+    ASSERT_EQ(buffer.frame_count, fixture.frame_counts.at(i));
+    ASSERT_GT(buffer.frame_count, 0);
+    EXPECT_EQ(buffer.sample_rate, fixture.sample_rate);
+    ASSERT_EQ(buffer.channel_count, fixture.channel_count);
+    ASSERT_EQ(buffer.format, fixture.format);
+    ASSERT_NE(buffer.storage, nullptr);
+    const bool planar = buffer.format == SampleFormat::kU8Planar ||
+                        buffer.format == SampleFormat::kS16Planar ||
+                        buffer.format == SampleFormat::kS32Planar ||
+                        buffer.format == SampleFormat::kF32Planar;
+    const size_t planes =
+        planar ? static_cast<size_t>(buffer.channel_count) : 1;
+    for (size_t plane = 0; plane < planes; ++plane) {
+      ASSERT_NE(buffer.planes.at(plane), nullptr);
+    }
+    if (!fixture.buffer_digests.empty()) {
+      EXPECT_EQ(fixture.digest_buffer(buffer), fixture.buffer_digests.at(i))
+          << "buffer " << i;
+    }
+  }
+}
+
+struct FlushRestartResult {
+  bool ended = false;
+  std::vector<DecodedVideoFrame> frames;
+  std::vector<DecodedAudioBuffer> audio;
+};
+
+FlushRestartResult DecodeFixtureAfterFlush(
+    PortHarness& harness, const StreamConfig& config,
+    const std::vector<EncodedSample>& samples, bool request_hook,
+    const std::function<void(ControlTaskRunner::Task)>& run) {
+  FlushRestartResult result;
+  auto receiver = std::make_shared<DecoderEventQueue>();
+  absl::StatusOr<std::unique_ptr<Decoder>> created =
+      absl::UnimplementedError("decoder creation was not attempted");
+  run([&] {
+    created = CreateDecoder(harness.UnderTest(), config, 1, receiver);
+  });
+  if (!created.ok()) {
+    ADD_FAILURE() << created.status();
+    return result;
+  }
+  auto decoder = std::move(*created);
+  {
+    FixtureDecodeDriver first(harness, *decoder, *receiver, config, samples,
+                              request_hook, run, 1);
+    first.DrivePrefix(std::max<size_t>(1, samples.size() / 2));
+  }
+  absl::Status flush;
+  run([&] { flush = decoder->Flush(2); });
+  EXPECT_TRUE(flush.ok()) << flush;
+  if (flush.ok()) {
+    FixtureDecodeDriver second(harness, *decoder, *receiver, config, samples,
+                               request_hook, run, 2);
+    second.Drive();
+    result.ended = second.Ended();
+    result.frames = second.TakeFrames();
+    result.audio = second.TakeAudio();
+  }
+  run([&] {
+    EXPECT_TRUE(decoder->Stop().ok());
+    decoder.reset();
+  });
+  return result;
 }
 
 class DueFrameSource final : public VideoFrameSource {
@@ -440,7 +552,7 @@ TEST_P(ComponentConformance, DecoderFollowsGrantsAndKeepsOutputAlive) {
   const auto sample = MakeSample(kVideoTrack, 0);
   Run([&] {
     auto result =
-        CreateVideoDecoder(Harness().UnderTest(), VideoStream(), 1, receiver);
+        CreateDecoder(Harness().UnderTest(), VideoStream(), 1, receiver);
     ASSERT_TRUE(result.ok()) << result.status();
     decoder = std::move(*result);
     EXPECT_EQ(decoder->WriteSamples(1, {&sample, 1}).code(),
@@ -492,8 +604,7 @@ TEST_P(ComponentConformance, DecoderProducesFixtureVideo) {
   absl::StatusOr<std::unique_ptr<Decoder>> result =
       absl::UnimplementedError("decoder creation was not attempted");
   Run([&] {
-    result =
-        CreateVideoDecoder(Harness().UnderTest(), fixture->config, 1, receiver);
+    result = CreateDecoder(Harness().UnderTest(), fixture->config, 1, receiver);
   });
   ASSERT_TRUE(result.ok()) << result.status();
   auto decoder = std::move(*result);
@@ -501,7 +612,7 @@ TEST_P(ComponentConformance, DecoderProducesFixtureVideo) {
   std::vector<DecodedVideoFrame> frames;
   {
     FixtureDecodeDriver driver(
-        Harness(), *decoder, *receiver, *fixture,
+        Harness(), *decoder, *receiver, fixture->config, fixture->samples,
         Has(Capability::kDataRequestHook),
         [this](ControlTaskRunner::Task task) { Run(std::move(task)); });
     driver.Drive();
@@ -519,12 +630,92 @@ TEST_P(ComponentConformance, DecoderProducesFixtureVideo) {
   EXPECT_EQ(*frames.front().planes[0].data, *first_pixel);
 }
 
+TEST_P(ComponentConformance, DecoderProducesFixtureAudio) {
+  LUX_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kDecoderAudioFixture);
+  auto fixture = Harness().LoadDecoderAudioFixture();
+  ASSERT_TRUE(fixture.ok()) << fixture.status();
+  ASSERT_FALSE(fixture->samples.empty());
+  ASSERT_FALSE(fixture->presentation_times.empty());
+  ASSERT_EQ(fixture->frame_counts.size(), fixture->presentation_times.size());
+  ASSERT_GT(fixture->sample_rate, 0);
+  ASSERT_GT(fixture->channel_count, 0);
+  ASSERT_LE(fixture->channel_count,
+            static_cast<int32_t>(DecodedAudioBuffer::kMaxPlanes));
+  ASSERT_NE(fixture->format, SampleFormat::kUnknown);
+  ASSERT_EQ(static_cast<bool>(fixture->digest_buffer),
+            !fixture->buffer_digests.empty());
+  if (!fixture->buffer_digests.empty()) {
+    ASSERT_EQ(fixture->buffer_digests.size(), fixture->frame_counts.size());
+  }
+  auto receiver = std::make_shared<DecoderEventQueue>();
+  absl::StatusOr<std::unique_ptr<Decoder>> result =
+      absl::UnimplementedError("decoder creation was not attempted");
+  Run([&] {
+    result = CreateDecoder(Harness().UnderTest(), fixture->config, 1, receiver);
+  });
+  ASSERT_TRUE(result.ok()) << result.status();
+  auto decoder = std::move(*result);
+  FixtureDecodeDriver driver(
+      Harness(), *decoder, *receiver, fixture->config, fixture->samples,
+      Has(Capability::kDataRequestHook),
+      [this](ControlTaskRunner::Task task) { Run(std::move(task)); });
+  driver.Drive();
+  auto audio = driver.TakeAudio();
+  std::optional<uint8_t> first_byte;
+  if (!audio.empty() && audio.front().frame_count > 0 &&
+      audio.front().frame_count == fixture->frame_counts.front() &&
+      audio.front().channel_count == fixture->channel_count &&
+      audio.front().format == fixture->format &&
+      audio.front().storage != nullptr && audio.front().planes[0] != nullptr) {
+    first_byte = *audio.front().planes[0];
+  }
+  Run([&] {
+    EXPECT_TRUE(decoder->Stop().ok());
+    decoder.reset();
+  });
+  ASSERT_TRUE(driver.Ended());
+  ASSERT_TRUE(first_byte.has_value());
+  ASSERT_NO_FATAL_FAILURE(CheckFixtureAudio(*fixture, audio));
+  EXPECT_EQ(*audio.front().planes[0], *first_byte);
+}
+
+TEST_P(ComponentConformance, DecoderRestartsFixtureVideoAfterFlush) {
+  LUX_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kDecoderVideoFixture);
+  auto fixture = Harness().LoadDecoderVideoFixture();
+  ASSERT_TRUE(fixture.ok()) << fixture.status();
+  ASSERT_FALSE(fixture->samples.empty());
+  const auto result = DecodeFixtureAfterFlush(
+      Harness(), fixture->config, fixture->samples,
+      Has(Capability::kDataRequestHook),
+      [this](ControlTaskRunner::Task task) { Run(std::move(task)); });
+  ASSERT_TRUE(result.ended);
+  ASSERT_TRUE(result.audio.empty());
+  ASSERT_NO_FATAL_FAILURE(CheckFixtureFrames(*fixture, result.frames));
+}
+
+TEST_P(ComponentConformance, DecoderRestartsFixtureAudioAfterFlush) {
+  LUX_PORT_REQUIRE(Capability::kComponents);
+  LUX_PORT_REQUIRE(Capability::kDecoderAudioFixture);
+  auto fixture = Harness().LoadDecoderAudioFixture();
+  ASSERT_TRUE(fixture.ok()) << fixture.status();
+  ASSERT_FALSE(fixture->samples.empty());
+  const auto result = DecodeFixtureAfterFlush(
+      Harness(), fixture->config, fixture->samples,
+      Has(Capability::kDataRequestHook),
+      [this](ControlTaskRunner::Task task) { Run(std::move(task)); });
+  ASSERT_TRUE(result.ended);
+  ASSERT_TRUE(result.frames.empty());
+  ASSERT_NO_FATAL_FAILURE(CheckFixtureAudio(*fixture, result.audio));
+}
+
 TEST_P(ComponentConformance, DecoderFlushRequiresAnIncreasingTicket) {
   LUX_PORT_REQUIRE(Capability::kComponents);
   auto receiver = std::make_shared<RecordingDecoderReceiver>();
   Run([&] {
     auto result =
-        CreateVideoDecoder(Harness().UnderTest(), VideoStream(), 1, receiver);
+        CreateDecoder(Harness().UnderTest(), VideoStream(), 1, receiver);
     ASSERT_TRUE(result.ok()) << result.status();
     auto decoder = std::move(*result);
     EXPECT_EQ(decoder->Flush(1).code(), absl::StatusCode::kInvalidArgument);
@@ -543,8 +734,7 @@ TEST_P(ComponentConformance, DecoderFlushInvalidatesOutstandingGrant) {
   absl::StatusOr<std::unique_ptr<Decoder>> result =
       absl::UnimplementedError("video decoder creation was not attempted");
   Run([&] {
-    result =
-        CreateVideoDecoder(Harness().UnderTest(), VideoStream(), 1, receiver);
+    result = CreateDecoder(Harness().UnderTest(), VideoStream(), 1, receiver);
   });
   ASSERT_TRUE(result.ok()) << result.status();
   auto decoder = std::move(*result);

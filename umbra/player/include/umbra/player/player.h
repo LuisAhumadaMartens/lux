@@ -80,6 +80,10 @@ class Player {
   [[nodiscard]] double duration() const;
   [[nodiscard]] TimeRanges buffered() const;
   [[nodiscard]] TimeRanges seekable() const;
+  [[nodiscard]] std::optional<std::chrono::system_clock::time_point>
+  GetStartDate() const;
+  [[nodiscard]] std::optional<std::chrono::system_clock::time_point> DateAt(
+      double seconds) const;
 
   [[nodiscard]] ReadyState ready_state() const;
   [[nodiscard]] Preload preload() const;
