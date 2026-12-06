@@ -131,15 +131,15 @@
         "x64-linux"
       ],
       "upstream": "https://ffmpeg.org",
-      "version": "9.0.2#5",
+      "version": "9.1",
       "evidence": [
         "Pinned vcpkg port manifest has an explicit null license field.",
-        "The overlay port in cmake/ports/ffmpeg keeps the pinned FFmpeg 9.0.2 source and patches, offers only the avcodec, avformat and swresample features and carries port-version 5.",
+        "The overlay port in cmake/ports/ffmpeg pins FFmpeg 9.1 source and patches and offers only the avcodec, avformat and swresample features.",
         "The overlay configure command passes --disable-gpl, --disable-version3, --disable-nonfree, --disable-autodetect, --disable-network, --disable-protocols and --disable-everything, then enables only the decoders, parsers and demuxers of components.txt; the portfile rejects any gpl, version3, nonfree, protocol, encoder, muxer, hwaccel or external library option.",
         "Selected manifest features are avcodec, avformat and swresample with default features disabled.",
         "Installed per-port SPDX 2.3 licenseConcluded is LicenseRef-vcpkg-null.",
         "Installed per-port copyright names COPYING.LGPLv2.1 and states LGPL Version 2.1.",
-        "The package's installed library files are dynamic on each inventoried triplet."
+        "The overlay requires dynamic linkage on both inventoried triplets; the installed arm64-osx library files are dynamic. The 9.1 Linux build has not been verified locally."
       ]
     },
     {
@@ -353,10 +353,10 @@
         "x64-linux"
       ],
       "upstream": "https://github.com/harfbuzz/harfbuzz",
-      "version": "14.6.0",
+      "version": "15.2.0",
       "evidence": [
-        "Pinned vcpkg port manifest ports/harfbuzz/vcpkg.json (SHA-256 16fb8f54190f76dd94e853c661f2478e14befadbf06c2e37d6e5dd448ad16421) declares \"license\": \"MIT-Modern-Variant AND MIT\"; installed SPDX 2.3 licenseConcluded is MIT AND MIT-Modern-Variant.",
-        "The installed share/harfbuzz/copyright starts with HarfBuzz's COPYING, the 'Old MIT' licence: permission to use, copy, modify and distribute for any purpose without fee or written agreement, provided that the copyright notice and the two paragraphs (damages disclaimer and warranty disclaimer) appear in all copies. The second block is the MIT licence of the vcpkg port recipe.",
+        "Overlay port manifest cmake/ports/harfbuzz/vcpkg.json (SHA-256 ab5977025e0b2e4db73d19f33a6eeede4b9ceee0176490e60bd877775fd5d1f9) declares \"license\": \"MIT-Modern-Variant AND MIT\"; the arm64-osx and CI x64-linux installed SPDX inventories report MIT AND MIT-Modern-Variant with static linkage.",
+        "The installed arm64-osx share/harfbuzz/copyright contains HarfBuzz's COPYING, the 'Old MIT' licence, and src/ms-use/COPYING, the MIT licence. Both source files have identical SHA-256 hashes in releases 14.6.0 and 15.2.0. The Old MIT grant requires the copyright notice and two disclaimer paragraphs in all copies.",
         "The port is installed with default-features false, so the freetype, glib, icu, graphite2, cairo, png and zlib features are off; harfbuzz then has no dependency but the host-only vcpkg-tool-meson, and Lux reads fonts through HarfBuzz's own OpenType functions, so no GPL or LGPL component is pulled in (#329).",
         "Obligation: the notice and both paragraphs must accompany every distributed binary. THIRD_PARTY.md carries the text for source distributions; release packaging (D-34) must add it to binary notices.",
         "Evidence record: https://github.com/LuisAhumadaMartens/lux/issues/329."
@@ -414,13 +414,13 @@
         "arm64-osx",
         "x64-linux"
       ],
-      "version": "2.14.3",
+      "version": "2.15.0",
       "evidence": [
-        "Pinned vcpkg port manifest ports/freetype/vcpkg.json (SHA-256 b7f78e54eb8235736e968a1b59bc2eb93e3ac306fb4f19b5b7610d8c7ef518e8) declares \"license\": \"FTL OR GPL-2.0-or-later\"; installed SPDX 2.3 licenseConcluded is (FTL OR GPL-2.0-or-later).",
+        "Overlay port manifest cmake/ports/freetype/vcpkg.json (SHA-256 285f5be94ccae9d6393843227432606c6d12a6887940cc099723a04c63ec46c0) declares \"license\": \"FTL OR GPL-2.0-or-later\"; installed SPDX 2.3 licenseConcluded is (FTL OR GPL-2.0-or-later).",
         "The installed share/freetype/copyright is FreeType's LICENSE.TXT: the two licences are mutually exclusive and the user must choose one. Lux chooses the FreeType License, docs/FTL.TXT.",
         "The port is installed with default-features false: the brotli, bzip2, png and zlib features are all off, so bzip2 (bzip2-1.0.6) and libpng (libpng-2.0), neither on the automatic list, and brotli and zlib are not built. FreeType uses its internal DEFLATE code and has no dependency but host-only vcpkg tools.",
         "FTL obligation: the credit text 'Portions of this software are copyright (c) <year> The FreeType Project (www.freetype.org). All rights reserved.' must appear in the documentation of every distributed product; THIRD_PARTY.md carries it, and release packaging (D-34) must repeat it in the product's documentation.",
-        "The port builds from source on every desktop triplet with the stock recipe, including x64-windows, so the Windows x64 port of ADR-0031 can build it; no Windows triplet is built in CI yet, so that part is recorded from the recipe and not from a build.",
+        "The overlay uses the upstream vcpkg source-build recipe, including for x64-windows; no Windows triplet is built in CI yet, so Windows support is recorded from the recipe and not from a build.",
         "Evidence record: https://github.com/LuisAhumadaMartens/lux/issues/330."
       ]
     }
