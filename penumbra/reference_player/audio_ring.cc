@@ -126,9 +126,9 @@ void AudioRing::Publish(MediaTime media_time, int64_t frames,
   record_sequence_.store(sequence + 1, std::memory_order_release);
   record_media_us_.store(media_time.is_finite() ? media_time.InMicroseconds()
                                                 : kUnknownSegmentTime,
-                         std::memory_order_relaxed);
-  record_frames_.store(frames, std::memory_order_relaxed);
-  record_observed_us_.store(observed_at_us, std::memory_order_relaxed);
+                         std::memory_order_release);
+  record_frames_.store(frames, std::memory_order_release);
+  record_observed_us_.store(observed_at_us, std::memory_order_release);
   record_sequence_.store(sequence + 2, std::memory_order_release);
 }
 
@@ -205,12 +205,12 @@ AudioReadRecord AudioRing::LatestRead() const noexcept {
     }
     AudioReadRecord record;
     record.sequence = before / 2;
-    const int64_t media_us = record_media_us_.load(std::memory_order_relaxed);
+    const int64_t media_us = record_media_us_.load(std::memory_order_acquire);
     record.media_time = media_us == kUnknownSegmentTime
                             ? MediaTime::Unknown()
                             : MediaTime::FromMicroseconds(media_us);
-    record.frames = record_frames_.load(std::memory_order_relaxed);
-    record.observed_at_us = record_observed_us_.load(std::memory_order_relaxed);
+    record.frames = record_frames_.load(std::memory_order_acquire);
+    record.observed_at_us = record_observed_us_.load(std::memory_order_acquire);
     if (before == record_sequence_.load(std::memory_order_acquire)) {
       return record;
     }
