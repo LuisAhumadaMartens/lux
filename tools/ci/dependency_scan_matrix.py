@@ -31,7 +31,7 @@ EXTENDED_UNIX = [
 
 WINDOWS = [{"id": "x64-windows-clang", "triplet": "x64-windows-clang",
             "features": "tests"}]
-EXTENDED_WINDOWS = [{"id": "x64-windows-desktop", "triplet": "x64-windows",
+EXTENDED_WINDOWS = [{"id": "x64-windows-clang-desktop", "triplet": "x64-windows-clang",
                      "features": "desktop tests"}]
 
 
