@@ -48,6 +48,7 @@
 #include "umbra/player/text_track_routing.h"
 #include "umbra/source/buffered_reader.h"
 #include "umbra/source/byte_stream_data_source.h"
+#include "umbra/source/cmcd.h"
 #include "umbra/source/data_source.h"
 #include "umbra/source/read_request.h"
 #include "umbra/source/scheme_registry.h"
@@ -196,6 +197,8 @@ class RoutedSource final : public pipeline::SampleSource {
           preferred_languages_(std::move(preferred_languages)),
           prefer_descriptions_(prefer_descriptions),
           cmcd_(std::move(cmcd)),
+          cmcd_session_id_(cmcd_.enabled ? source::NewCmcdSessionId()
+                                         : std::string()),
           max_mpd_bytes_(max_mpd_bytes) {}
 
     void Open(std::shared_ptr<pipeline::SampleSink> sink) {
@@ -210,6 +213,10 @@ class RoutedSource final : public pipeline::SampleSource {
       if (resolved_.credential.has_value()) {
         request.credential = resolved_.credential->credential;
       }
+      if (const absl::Status status = AddManifestCmcd(request); !status.ok()) {
+        Fail(status);
+        return;
+      }
       const std::weak_ptr<Impl> weak = shared_from_this();
       open_request_ = source::ByteStreamDataSource::Open(
           resolved_.byte_stream, std::move(request), runner_, redactor_, {},
@@ -218,6 +225,62 @@ class RoutedSource final : public pipeline::SampleSource {
               self->OnDataSource(std::move(result));
             }
           });
+    }
+
+    [[nodiscard]] std::optional<source::CmcdStreamingFormat>
+    ManifestFormatFromExtension() const {
+      if (!resolved_.url.scheme.has_value() ||
+          (*resolved_.url.scheme != "http" &&
+           *resolved_.url.scheme != "https")) {
+        return std::nullopt;
+      }
+      const std::string extension = resolved_.url.PathExtension();
+      if (extension == "mpd") {
+        return source::CmcdStreamingFormat::kDash;
+      }
+      if (extension == "m3u8" || extension == "m3u") {
+        return source::CmcdStreamingFormat::kHls;
+      }
+      return std::nullopt;
+    }
+
+    absl::Status AddManifestCmcd(penumbra::ByteStreamRequest& request) {
+      if (!cmcd_.enabled) {
+        return absl::OkStatus();
+      }
+      const auto format = ManifestFormatFromExtension();
+      if (!format.has_value()) {
+        return absl::OkStatus();
+      }
+      source::CmcdData data;
+      data.object_type = source::CmcdObjectType::kManifest;
+      data.streaming_format = format;
+      data.session_id = cmcd_session_id_;
+      data.startup = true;
+      if (!cmcd_.content_id.empty()) {
+        data.content_id = cmcd_.content_id;
+      }
+      if (cmcd_.query) {
+        auto query = source::SerializeCmcdQuery(data);
+        if (!query.ok()) {
+          return query.status();
+        }
+        if (absl::Status status = source::AddCmcdQuery(request.url, *query);
+            !status.ok()) {
+          return status;
+        }
+        injected_cmcd_ = std::move(*query);
+        return absl::OkStatus();
+      }
+      auto headers = source::SerializeCmcdHeaders(data);
+      if (!headers.ok()) {
+        return headers.status();
+      }
+      for (auto& [name, value] : *headers) {
+        request.headers.push_back(
+            {.name = std::move(name), .value = std::move(value)});
+      }
+      return absl::OkStatus();
     }
 
     void OnDataSource(
@@ -690,6 +753,15 @@ class RoutedSource final : public pipeline::SampleSource {
       if (manifest_type_ == source::SourceType::kDash &&
           !data_source_->Info().final_url.empty()) {
         manifest_url = data_source_->Info().final_url;
+        if (!injected_cmcd_.empty()) {
+          auto logical = source::RemoveInjectedCmcdQuery(
+              std::move(manifest_url), injected_cmcd_);
+          if (!logical.ok()) {
+            Fail(logical.status());
+            return;
+          }
+          manifest_url = std::move(*logical);
+        }
       }
       absl::StatusOr<manifest::Presentation> presentation =
           manifest_type_ == source::SourceType::kHls
@@ -718,6 +790,7 @@ class RoutedSource final : public pipeline::SampleSource {
       config.transport = transport_;
       config.runner = runner_;
       config.cmcd = cmcd_;
+      config.cmcd_session_id = cmcd_session_id_;
       config.max_mpd_bytes = max_mpd_bytes_;
       config.text_observer = shared_from_this();
       auto created = pipeline::AdaptiveSource::Create(std::move(config));
@@ -1265,6 +1338,8 @@ class RoutedSource final : public pipeline::SampleSource {
     std::vector<std::string> preferred_languages_;
     bool prefer_descriptions_;
     pipeline::CmcdOptions cmcd_;
+    std::string cmcd_session_id_;
+    std::string injected_cmcd_;
     std::size_t max_mpd_bytes_;
     std::optional<manifest::TrackId> initial_audio_track_;
     std::shared_ptr<pipeline::SampleSink> sink_;

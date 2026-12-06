@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -61,7 +62,16 @@ FakeStreamProvider::FakeStreamProvider(std::vector<uint8_t> content,
       chunk_bytes_(chunk_bytes) {}
 
 std::vector<std::string> FakeStreamProvider::Schemes() const {
-  return {"fake", "file"};
+  return schemes_;
+}
+
+void FakeStreamProvider::SetSchemes(std::vector<std::string> schemes) {
+  schemes_ = std::move(schemes);
+}
+
+void FakeStreamProvider::SetFinalUrlTransform(
+    std::function<std::string(std::string)> transform) {
+  final_url_transform_ = std::move(transform);
 }
 
 void FakeStreamProvider::ListSiblingFileUrls(
@@ -108,7 +118,9 @@ bool FakeStreamProvider::Step(size_t stream_index) {
       info.size = content_.size();
     }
     info.content_type = "video/mp4";
-    info.final_url = state->request.url;
+    info.final_url = final_url_transform_ != nullptr
+                         ? final_url_transform_(state->request.url)
+                         : state->request.url;
     static_cast<void>(state->callbacks->OnOpen(std::move(info)));
     return true;
   }

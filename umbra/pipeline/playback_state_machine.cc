@@ -165,6 +165,26 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
     return std::max(snapshot->media_time, penumbra::MediaTime::Zero());
   }
 
+  [[nodiscard]] std::optional<double> PlaybackRate(
+      penumbra::SeekTicket ticket) const override {
+    const PlaybackStateMachine* machine = Live();
+    if (machine == nullptr || machine->shut_down_ ||
+        machine->error_.has_value() || machine->ticket_ != ticket) {
+      return std::nullopt;
+    }
+    return machine->paused_ ? 0.0 : machine->playback_rate_;
+  }
+
+  [[nodiscard]] bool TakeBufferStarvation(
+      penumbra::SeekTicket ticket) override {
+    PlaybackStateMachine* machine = Live();
+    if (machine == nullptr || machine->shut_down_ ||
+        machine->ticket_ != ticket) {
+      return false;
+    }
+    return std::exchange(machine->buffer_starved_, false);
+  }
+
   void OnOpened(SourceDescription description) override {
     if (PlaybackStateMachine* machine = Live()) {
       machine->OnSourceOpened(std::move(description));
@@ -559,6 +579,11 @@ void PlaybackStateMachine::SetDecoderBlocklistOverrides(
   assert(sequence_.CalledOnValidSequence());
   decoder_settings_.blocklist_extra_decoders = std::move(extra_decoders);
   decoder_settings_.blocklist_ignored_entries = std::move(ignored_entries);
+}
+
+void PlaybackStateMachine::SetSyncSettings(const penumbra::SyncSettings& sync) {
+  assert(sequence_.CalledOnValidSequence());
+  sync_settings_ = sync;
 }
 
 void PlaybackStateMachine::Load(SourceFactory resolve_source) {
@@ -1024,6 +1049,7 @@ void PlaybackStateMachine::SetReadyState(ReadyState next) {
   }
   if (previous >= ReadyState::kHaveFutureData &&
       next <= ReadyState::kHaveCurrentData && was_potentially_playing) {
+    buffer_starved_ = buffer_starved_ || !seeking_;
     Fire(MediaEventType::kTimeUpdate);
     Fire(MediaEventType::kWaiting);
   }
@@ -1086,11 +1112,17 @@ void PlaybackStateMachine::Reevaluate() {
   }
   RefreshPosition();
   const ReadyState target = ComputeReadyState();
-  if (seeking_ && target >= ReadyState::kHaveCurrentData) {
+  const bool starved_before = buffer_starved_;
+  const bool completes_seek =
+      seeking_ && target >= ReadyState::kHaveCurrentData;
+  if (completes_seek) {
     SetReadyState(std::max(ready_, ReadyState::kHaveCurrentData));
     CompleteSeek();
   }
   SetReadyState(target);
+  if (completes_seek) {
+    buffer_starved_ = starved_before;
+  }
   SyncPortRateOrFail();
   UpdateState();
 }
@@ -1189,6 +1221,7 @@ absl::Status PlaybackStateMachine::CreatePort() {
   config.minimum_audible_rate = config_.minimum_audible_rate;
   config.maximum_audible_rate = config_.maximum_audible_rate;
   config.decoder = decoder_settings_;
+  config.sync = sync_settings_;
   ++port_generation_;
   auto receiver =
       std::make_shared<PortReceiver>(anchor_, control_, port_generation_);
@@ -1300,6 +1333,7 @@ void PlaybackStateMachine::StopPort() {
 }
 
 void PlaybackStateMachine::TearDownPipeline() {
+  buffer_starved_ = false;
   ++source_generation_;
   ++port_generation_;
   events_.SetDeliveryPaused(false);

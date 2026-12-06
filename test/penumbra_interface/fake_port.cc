@@ -54,7 +54,9 @@ absl::Status CheckConfig(const StreamConfig& config) {
   if (config.info.type() == StreamType::kAudio) {
     const auto& format = std::get<AudioInfo>(config.info.format);
     if (format.sample_rate <= 0 || format.channel_count != 2 ||
-        format.sample_format != SampleFormat::kF32) {
+        (format.sample_format != SampleFormat::kF32 &&
+         format.sample_format != SampleFormat::kF32Planar &&
+         format.sample_format != SampleFormat::kUnknown)) {
       return absl::UnimplementedError(
           "fake decoder emits stereo float audio only");
     }
@@ -552,7 +554,7 @@ absl::Status FakeDecoder::EmitOutput(MediaTime presentation_time) {
     const auto& audio = std::get<AudioInfo>(config_.info.format);
     buffer.sample_rate = audio.sample_rate;
     buffer.channel_count = audio.channel_count;
-    buffer.format = audio.sample_format;
+    buffer.format = SampleFormat::kF32;
     buffer.frame_count = 1;
     buffer.planes[0] = storage->data();
     status =

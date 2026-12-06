@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -60,6 +61,7 @@
 #include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
+#include "umbra/source/cmcd.h"
 #include "umbra/source/url.h"
 
 namespace umbra::pipeline {
@@ -101,18 +103,6 @@ bool SameStreamConfiguration(const penumbra::StreamInfo& a,
     return SameAudioInfo(*audio, std::get<penumbra::AudioInfo>(b.format));
   }
   return true;
-}
-
-std::string NewCmcdSessionId() {
-  constexpr std::string_view kHex = "0123456789abcdef";
-  std::random_device random;
-  std::uniform_int_distribution<int> digit(0, 15);
-  std::string id;
-  id.reserve(32);
-  for (int i = 0; i < 32; ++i) {
-    id.push_back(kHex[static_cast<size_t>(digit(random))]);
-  }
-  return id;
 }
 
 base::ErrorDetail ErrorFor(const absl::Status& status) {
@@ -1409,6 +1399,26 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return (queue.last_end - position).InMicroseconds() / 1000;
   }
 
+  void AddCmcdRate(fetch::CmcdPlaybackState& state,
+                   penumbra::SeekTicket ticket) const {
+    constexpr double kMilliPerUnit = 1000.0;
+    constexpr double kMaxRate = 1000000.0;
+    const std::optional<double> rate = sink_->PlaybackRate(ticket);
+    if (!rate.has_value() || !std::isfinite(*rate) || *rate < 0.0 ||
+        *rate > kMaxRate) {
+      return;
+    }
+    const auto milli =
+        static_cast<std::int64_t>(std::llround(*rate * kMilliPerUnit));
+    if (milli != static_cast<std::int64_t>(kMilliPerUnit)) {
+      state.playback_rate_milli = milli;
+    }
+    if (milli > 0 && state.buffer_length_ms.has_value()) {
+      state.deadline_ms = *state.buffer_length_ms *
+                          static_cast<std::int64_t>(kMilliPerUnit) / milli;
+    }
+  }
+
   fetch::CmcdPlaybackState CmcdState(fetch::StreamKind kind) {
     fetch::CmcdPlaybackState state;
     penumbra::MediaTime position = active_position_;
@@ -1419,6 +1429,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
     }
     state.buffer_length_ms = CmcdBufferMs(QueueFor(kind), position);
+    if (sink_ != nullptr && ticket_.has_value()) {
+      AddCmcdRate(state, *ticket_);
+      state.buffer_starvation = sink_->TakeBufferStarvation(*ticket_);
+    }
     if (!cmcd_startup_complete_) {
       const Queue& primary =
           video_track_ != nullptr ? video_queue_ : audio_queue_;
@@ -2000,6 +2014,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (media_track != nullptr) {
       timelines_.at(static_cast<size_t>(media.kind)) = media_track->timeline;
     }
+    BeginDiscontinuityRebase(media.kind, media_track.get(), media.segment);
     const std::string_view extension = Extension(media.segment.uri);
     demux::Demuxer* demuxer = GetDemuxer(media.kind, media.bytes, extension);
     if (demuxer == nullptr) {
@@ -2102,8 +2117,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       type = found->second;
     }
     if (type == penumbra::StreamType::kText) {
-      const std::optional<manifest::TimelineMapping>& timeline =
-          timelines_.at(static_cast<size_t>(kind));
+      const std::optional<manifest::TimelineMapping> timeline =
+          RebasedTimeline(kind, sample.pts, sample.dts, false);
       if (timeline.has_value()) {
         MapTimestamp(sample.pts, *timeline);
         MapTimestamp(sample.dts, *timeline);
@@ -2137,8 +2152,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
     }
     Queue& queue = QueueFor(id);
-    const std::optional<manifest::TimelineMapping>& timeline =
-        timelines_.at(static_cast<size_t>(kind));
+    const std::optional<manifest::TimelineMapping> timeline =
+        RebasedTimeline(kind, sample.pts, sample.dts, true);
     if (timeline.has_value()) {
       MapTimestamp(sample.pts, *timeline);
       MapTimestamp(sample.dts, *timeline);
@@ -2157,8 +2172,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         config_.text_observer == nullptr) {
       return;
     }
-    const std::optional<manifest::TimelineMapping>& timeline =
-        timelines_.at(static_cast<size_t>(kind));
+    const std::optional<manifest::TimelineMapping> timeline =
+        RebasedTimeline(kind, item.time, penumbra::Timestamp{}, false);
     if (timeline.has_value()) {
       MapTimestamp(item.time, *timeline);
     }
@@ -2210,6 +2225,17 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
  private:
+  struct DiscontinuityRebase {
+    std::optional<std::int64_t> anchor;
+    std::int64_t sequence = 0;
+    penumbra::MediaTime target = penumbra::MediaTime::Zero();
+    penumbra::TimeDelta shift = penumbra::TimeDelta::Zero();
+    std::optional<penumbra::TimeDelta> skew;
+    bool pending = false;
+    bool measuring = false;
+    std::map<std::int64_t, penumbra::TimeDelta> shifts;
+  };
+
   struct Queue {
     std::deque<penumbra::EncodedSample> samples;
     penumbra::SeekTicket ticket = 0;
@@ -2485,6 +2511,72 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return kAudioPipelineTrack;
     }
     return 0;
+  }
+
+  void BeginDiscontinuityRebase(fetch::StreamKind kind,
+                                const manifest::Track* track,
+                                const manifest::Segment& segment) {
+    if (config_.presentation->protocol != manifest::Protocol::kHls) {
+      return;
+    }
+    DiscontinuityRebase& rebase = rebases_.at(static_cast<size_t>(kind));
+    if (!rebase.anchor.has_value()) {
+      std::int64_t anchor = segment.discontinuity_sequence;
+      if (track != nullptr) {
+        const manifest::SegmentIndex* index = track->segments.Index();
+        if (index != nullptr && !index->empty()) {
+          anchor = index->At(0).discontinuity_sequence;
+        }
+      }
+      rebase.anchor = anchor;
+    }
+    rebase.pending = false;
+    rebase.measuring = false;
+    rebase.shift = penumbra::TimeDelta::Zero();
+    rebase.target = segment.start;
+    if (segment.discontinuity_sequence == *rebase.anchor) {
+      rebase.measuring = !rebase.skew.has_value() && segment.start.is_finite();
+      return;
+    }
+    const auto known = rebase.shifts.find(segment.discontinuity_sequence);
+    if (known != rebase.shifts.end()) {
+      rebase.shift = known->second;
+      return;
+    }
+    rebase.pending = true;
+    rebase.sequence = segment.discontinuity_sequence;
+  }
+
+  std::optional<manifest::TimelineMapping> RebasedTimeline(
+      fetch::StreamKind kind, const penumbra::Timestamp& pts,
+      const penumbra::Timestamp& dts, bool resolve) {
+    std::optional<manifest::TimelineMapping> mapping =
+        timelines_.at(static_cast<size_t>(kind));
+    if (!mapping.has_value()) {
+      return mapping;
+    }
+    DiscontinuityRebase& rebase = rebases_.at(static_cast<size_t>(kind));
+    if (resolve && (rebase.pending || rebase.measuring)) {
+      const penumbra::Timestamp& reference = dts.is_known() ? dts : pts;
+      const std::optional<penumbra::MediaTime> media =
+          reference.is_known()
+              ? penumbra::ToMediaTime(reference, penumbra::Rounding::kNearest)
+              : std::nullopt;
+      if (media.has_value() && rebase.target.is_finite()) {
+        if (rebase.measuring) {
+          rebase.skew = mapping->ToPresentation(*media) - rebase.target;
+          rebase.measuring = false;
+        } else {
+          const penumbra::MediaTime target =
+              rebase.target + rebase.skew.value_or(penumbra::TimeDelta::Zero());
+          rebase.shift = mapping->ToMedia(target) - *media;
+          rebase.shifts[rebase.sequence] = rebase.shift;
+          rebase.pending = false;
+        }
+      }
+    }
+    mapping->media_origin = mapping->media_origin - rebase.shift;
+    return mapping;
   }
 
   static void MapTimestamp(penumbra::Timestamp& timestamp,
@@ -2824,6 +2916,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       demux_stream_info_;
   std::array<std::optional<manifest::TimelineMapping>, fetch::kStreamKindCount>
       timelines_;
+  std::array<DiscontinuityRebase, fetch::kStreamKindCount> rebases_;
   std::array<std::optional<ResolvedIndex>, fetch::kStreamKindCount>
       resolved_indexes_;
   std::shared_ptr<const manifest::Track> video_track_;
@@ -2879,7 +2972,9 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
     if (cmcd->enabled) {
       config.fetch.cmcd = fetch::CmcdConfig{
           .query = cmcd->query,
-          .session_id = NewCmcdSessionId(),
+          .session_id = config.cmcd_session_id.empty()
+                            ? source::NewCmcdSessionId()
+                            : config.cmcd_session_id,
           .format = config.presentation->protocol == manifest::Protocol::kDash
                         ? fetch::CmcdFormat::kDash
                         : fetch::CmcdFormat::kHls,

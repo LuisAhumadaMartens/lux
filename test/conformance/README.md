@@ -82,7 +82,12 @@ Each entry has these fields:
 `text_golden_cases` registers rendered caption cases separately from media
 stream entries. Each record names its format, source, PNG reference and the
 style keys exercised by the case. The validator requires every supported text
-format and every display style key to appear in the registered corpus.
+format and every display style key to appear in the registered corpus, every
+referenced PNG to exist in `test/antumbra/desktop_ui/golden/`, every
+`caption_*.png` there to be registered, and `caption_golden_test.cc` to name
+each golden. Formats and style keys that the desktop renderer cannot draw yet
+are listed in `docs/architecture/text-golden-testing.md` instead of being
+claimed here.
 
 ## Rules for adding an entry
 
@@ -159,7 +164,7 @@ committed. CI installs the Ubuntu `ffmpeg` package for this.
 | [`frame_numbered.sh`](generators/frame_numbered.sh) | `frame-numbered-h264-mp4` | 300 frames of 640x360 at 30 fps; FFmpeg's `testsrc` counter shows each frame's index. H.264 High 3.0 with a key frame every second and no B-frames. |
 | [`tone.sh`](generators/tone.sh) | `tone-1khz-2khz-aac-m4a` | 10 s of 48 kHz stereo at -20 dBFS, 1 kHz on the left and 2 kHz on the right, in AAC-LC. |
 | [`av_sync.sh`](generators/av_sync.sh) | `av-sync-flash-beep-h264-aac-mp4` | The frame counter with a full white frame on every 30th frame, and a one-frame (1600-sample) 1 kHz beep that starts at the same instant, for 10 s. |
-| [`hls_fixtures.sh`](generators/hls_fixtures.sh) | `hls-aes128-generated`, `hls-discontinuity-generated`, `hls-packed-audio-generated`, `hls-gap-generated`, `hls-byte-range-generated`, `hls-live-simulator-generated` | Short H.264/AAC HLS playlists with AES-128 encryption, discontinuities, packed AAC audio, a gap marker, single-file byte ranges and a bounded sliding-window simulator state. The playlist, key and media segments are generated into the local cache and are never committed. |
+| [`hls_fixtures.sh`](generators/hls_fixtures.sh) | `hls-aes128-generated`, `hls-discontinuity-generated`, `hls-timestamp-rebase-generated`, `hls-packed-audio-generated`, `hls-gap-generated`, `hls-byte-range-generated`, `hls-live-simulator-generated` | Short H.264/AAC HLS playlists with AES-128 encryption, discontinuities, a discontinuity between two encodes whose timestamps are an hour apart, packed AAC audio, a gap marker, single-file byte ranges and a bounded sliding-window simulator state. The playlist, key and media segments are generated into the local cache and are never committed. |
 
 `testsrc` draws its counter with built-in segments, so no font is involved.
 

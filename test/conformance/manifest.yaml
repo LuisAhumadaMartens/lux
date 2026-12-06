@@ -486,6 +486,33 @@ entries:
           codec: mp4a.40.2
           sample_rate: 48000
           channels: 1
+  - id: hls-timestamp-rebase-generated
+    title: Generated HLS discontinuity between two timestamp bases
+    kind: generated
+    generator: test/conformance/generators/hls_fixtures.sh
+    file: hls-timestamp-rebase.m3u8
+    provenance: Synthetic H.264 and AAC media generated locally by the committed FFmpeg script, as two encodes whose MPEG-TS timestamps differ by one hour.
+    licence:
+      url: https://www.apache.org/licenses/LICENSE-2.0
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
+      spdx: Apache-2.0
+    redistributable: true
+    protocol: hls
+    container: hls
+    codecs: [avc1.42c01e, mp4a.40.2]
+    tags: [hls, ts, h264, aac, discontinuities, media-playlist, generated]
+    platforms: [linux, macos]
+    expected:
+      outcome: plays
+      tracks:
+        - type: video
+          codec: avc1.42c01e
+          width: 320
+          height: 180
+        - type: audio
+          codec: mp4a.40.2
+          sample_rate: 48000
+          channels: 1
   - id: hls-packed-audio-generated
     title: Generated HLS packed AAC audio
     kind: generated
@@ -884,44 +911,94 @@ text_golden_cases:
     format: webvtt
     source: sidecar
     golden: caption_webvtt_sidecar.png
-    style_keys: [text.background_colour, text.background_opacity_percent, text.edge, text.font_family, text.font_size_percent, text.position_offset_percent, text.text_colour, text.text_opacity_percent, text.window_colour, text.window_opacity_percent, bidi, cjk, vertical]
-  - id: text-golden-subrip
-    format: subrip
-    source: sidecar
-    golden: caption_subrip.png
-    style_keys: [text.background_colour, text.background_opacity_percent, text.edge, text.font_family, text.font_size_percent, text.position_offset_percent, text.text_colour, text.text_opacity_percent, text.window_colour, text.window_opacity_percent]
+    style_keys: []
   - id: text-golden-webvtt-hls
     format: webvtt
     source: hls
     golden: caption_hls_webvtt.png
-    style_keys: [text.text_colour]
+    style_keys: []
   - id: text-golden-webvtt-mp4
     format: webvtt
     source: mp4
     golden: caption_mp4_webvtt.png
-    style_keys: [text.text_opacity_percent]
+    style_keys: []
+  - id: text-golden-subrip
+    format: subrip
+    source: sidecar
+    golden: caption_subrip.png
+    style_keys: []
   - id: text-golden-imsc-text
     format: imsc-text
-    source: mp4
+    source: sidecar
     golden: caption_imsc_text.png
-    style_keys: [text.font_size_percent, text.position_offset_percent]
-  - id: text-golden-imsc-image
-    format: imsc-image
+    style_keys: []
+  - id: text-golden-imsc-text-mp4
+    format: imsc-text
     source: mp4
-    golden: caption_imsc_image.png
-    style_keys: [text.position_offset_percent]
+    golden: caption_imsc_text_mp4.png
+    style_keys: []
   - id: text-golden-ass-subset
     format: ass
-    source: matroska
+    source: sidecar
     golden: caption_ass_subset.png
-    style_keys: [text.text_colour, text.font_size_percent]
-  - id: text-golden-cea608
+    style_keys: []
+  - id: text-golden-cea608-pop-on
     format: cea-608
     source: elementary
-    golden: caption_cea608.png
-    style_keys: [text.background_colour, text.edge, text.font_size_percent, text.position_offset_percent]
-  - id: text-golden-cea708
+    golden: caption_cea608_pop_on.png
+    style_keys: []
+  - id: text-golden-cea608-roll-up
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_roll_up.png
+    style_keys: []
+  - id: text-golden-cea608-paint-on
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_paint_on.png
+    style_keys: []
+  - id: text-golden-cea708-window
     format: cea-708
     source: elementary
-    golden: caption_cea708.png
-    style_keys: [text.window_colour, text.window_opacity_percent, text.position_offset_percent]
+    golden: caption_cea708_window.png
+    style_keys: []
+  - id: text-golden-right-to-left
+    format: cue
+    source: api
+    golden: caption_right_to_left.png
+    style_keys: [bidi]
+  - id: text-golden-style-text-colour
+    format: cue
+    source: api
+    golden: caption_style_text_colour.png
+    style_keys: [text.text_colour]
+  - id: text-golden-style-text-opacity
+    format: cue
+    source: api
+    golden: caption_style_text_opacity.png
+    style_keys: [text.text_opacity_percent]
+  - id: text-golden-style-background-colour
+    format: cue
+    source: api
+    golden: caption_style_background_colour.png
+    style_keys: [text.background_colour]
+  - id: text-golden-style-background-opacity
+    format: cue
+    source: api
+    golden: caption_style_background_opacity.png
+    style_keys: [text.background_opacity_percent]
+  - id: text-golden-style-font-size
+    format: cue
+    source: api
+    golden: caption_style_font_size.png
+    style_keys: [text.font_size_percent]
+  - id: text-golden-style-position-offset
+    format: cue
+    source: api
+    golden: caption_style_position_offset.png
+    style_keys: [text.position_offset_percent]
+  - id: text-golden-style-disabled
+    format: cue
+    source: api
+    golden: caption_style_disabled.png
+    style_keys: []
