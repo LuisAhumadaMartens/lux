@@ -17,7 +17,10 @@ To update a reference, first inspect the rendered output from a failed test.
 Then run the focused case with `LUX_UI_GOLDEN_UPDATE=1`, review the changed
 PNG, and run the complete `golden` label. Do not update references to make a
 regression pass. The conformance manifest records each text format, source and
-style-key coverage.
+style-key coverage, and its validator checks that each registered golden exists
+and is rendered by `caption_golden_test.cc`. The corpus, the regression proof and
+the known gaps are described in
+[text golden testing](../../docs/architecture/text-golden-testing.md).
 
 The desktop video output's golden-frame tests are in `test/penumbra_desktop/`
 (target `penumbra_desktop_golden_test`, CTest label `golden`). Their references

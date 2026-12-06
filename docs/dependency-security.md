@@ -66,6 +66,10 @@ Generate the Swift dump using
 The inventory reports native versions and licences from the installed vcpkg
 status and SPDX files; one build does not cover every triplet.
 
+Dependabot has no Swift entry. The consumer package declares no external
+dependencies and its binary target is built in CI, so Dependabot cannot resolve
+the package and the update job fails.
+
 ## Review
 
 Check advisory aliases and fixed version ranges against the exact resolved
