@@ -31,7 +31,12 @@ report an infinite duration.
 The source can select another track from the active switching set. The fetcher
 finishes requests already in flight, then fetches the new initialisation
 segment before its media segment. Decoder configuration changes are carried on
-the first affected sample.
+the first affected sample. A demuxer announces its configuration again whenever
+it re-reads an initialisation segment, for example after a seek. The source
+compares each announcement with the configuration it last delivered for that
+stream type and drops it when codec, codec string, decoder configuration, framing,
+time base, language and video or audio format are all identical, so a port is
+asked to reconfigure only when something changed.
 
 HLS audio recovery retains the selected track identity, including for
 content-steering clones when a pathway ID and resolved index are available.
@@ -54,7 +59,20 @@ does not switch to a corresponding rendition in another audio group because
 compatibility with the selected video is not yet established. HLS video
 recovery still searches across periods. Parsed audio renditions do not carry
 pathway IDs, so network failover between alternatives with empty pathway IDs is
-unavailable. Deferred HLS media-playlist indexes also have no default resolver.
+unavailable.
+
+A multivariant HLS presentation defers the segment index of every variant and
+rendition to its media playlist. Unless the configuration supplies an index
+resolver, the source uses the default HLS resolver
+(`umbra/pipeline/hls_index_resolver.h`). It parses the fetched playlist with
+`manifest::ParseHlsMediaPlaylist`, resolving segment, initialisation-section
+and key URIs against the final playlist URL, and returns one index for the
+whole playlist. Segments keep their discontinuity sequence in that index, so
+the rebasing rules below apply unchanged. A multivariant playlist, or a
+playlist that does not parse, fails the stream. The index is not cached: a
+playlist is fetched again each time its track is selected, and the presentation
+type of a multivariant playlist is not updated from the media playlists it
+loads.
 
 When a presentation refresh replaces the automatic video rendition while a
 manual quality is selected, the source retains the refreshed rendition for
@@ -124,9 +142,15 @@ again after a seek, use it unchanged. Timed metadata and text samples use the
 shift but never establish it. DASH presentations are not rebased, because
 their period timeline mapping already does this.
 
-Seeking within an HLS MPEG-TS stream does not yet deliver samples: the source
-clears its stream information on a seek and the MPEG-TS demuxer does not
-announce its streams again after `Reset`, so the source is never reopened.
+A seek clears the stream information of each kind and waits for the demuxer to
+announce its streams again, which an MP4 demuxer does when the initialisation
+segment is replayed. The MPEG-TS demuxer keeps its stream description across
+`Reset` and announces nothing, so the source keeps the stream information of
+every kind that uses an MPEG-TS demuxer, as long as the seek does not change the
+selected tracks, and offers the description to the sink again once the seek has
+started. A seek within an HLS MPEG-TS stream therefore delivers samples for the
+new ticket, flags the first one as a discontinuity and keeps the timestamp
+shift of the discontinuity sequence that it lands in.
 
 `test/umbra/pipeline/adaptive_source_test.cc` covers accurate and fast segment
 lookup, live duration, and a scripted HLS TS segment fetched through the fake
@@ -148,9 +172,14 @@ test checks that the delivered video samples keep a continuous 40 ms timeline
 whose sizes and key flags match the `ffprobe` goldens of the rendition each
 segment came from, that every switch carries a configuration change with the new
 dimensions on the first sample of the segment, and that no `waiting` event
-follows the first `playing` event. This is the Umbra half of the forced-switch
-acceptance criterion of issue 104; the golden frame log of the desktop decoder
-and the Apple and DASH-IF conformance sets remain open.
+follows the first `playing` event. A second test runs the same renditions as an
+HLS fMP4 presentation: a multivariant playlist, one media playlist per variant
+with `EXT-X-MAP`, and the default HLS index resolver. It expects the same media
+requests, one initialisation segment per rendition, one playlist request each
+time a variant is selected, and the same samples and events. This is the Umbra
+half of the forced-switch acceptance criterion of issue 104; HLS MPEG-TS
+switching, the golden frame log of the desktop decoder and the Apple and DASH-IF
+conformance sets remain open.
 
 The same file switches the audio language of a DASH presentation while playing.
 One 160x90 video representation and two stereo AAC language sets (English with
@@ -159,8 +188,8 @@ as 94-frame fragments) are served as separate initialisation and media segments.
 The test selects the Spanish track after the second segment has been fetched and
 checks, through the playback state machine and the fake port, that segments two
 and three come from the Spanish set after its own initialisation segment, that
-the first Spanish sample alone carries a configuration change and that the audio
-timeline stays contiguous. It also checks that the video samples keep their
+no audio sample carries a configuration change, because both language sets share
+one AAC configuration, and that the audio timeline stays contiguous. It also checks that the video samples keep their
 40 ms timeline with no configuration change, that no `waiting` event follows the
 first `playing` event, and that the video track selection is unchanged. This is
 the Umbra half of the audio-switch acceptance criterion of issue 125; the Apple

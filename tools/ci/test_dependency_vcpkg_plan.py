@@ -1,3 +1,4 @@
+import json
 import pathlib
 import subprocess
 import unittest
@@ -79,6 +80,19 @@ class VcpkgPlanTest(unittest.TestCase):
             read.return_value = status + feature + feature.replace("tls", "extra")
             with self.assertRaisesRegex(ValueError, "feature mismatch"):
                 dependency_vcpkg_plan.verify_installed(plan, installed)
+
+    def test_workflows_check_out_the_pinned_vcpkg_baseline_literally(self):
+        root = pathlib.Path(__file__).resolve().parents[2]
+        baseline = json.loads((root / "vcpkg.json").read_text(encoding="utf-8"))["builtin-baseline"]
+        checkouts = 0
+        for path in sorted((root / ".github/workflows").glob("*.yml")):
+            workflow = yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+            for job in workflow["jobs"].values():
+                for step in job.get("steps", []):
+                    if step.get("with", {}).get("repository") == "microsoft/vcpkg":
+                        checkouts += 1
+                        self.assertEqual(step["with"]["ref"], baseline, path.name)
+        self.assertGreater(checkouts, 0)
 
     def test_workflow_scans_closures_only_on_labeled_pull_requests(self):
         path = pathlib.Path(__file__).resolve().parents[2] / ".github/workflows/dependency-scan.yml"

@@ -212,14 +212,12 @@ jobs:
         with:
           path: src
           persist-credentials: false
-      - name: Read pinned vcpkg baseline
-        id: baseline
-        run: |
-          python3 -c 'import json,re; s=json.load(open("vcpkg.json"))["builtin-baseline"]; assert re.fullmatch(r"[0-9a-f]{40}",s); print("sha="+s)' >> "$GITHUB_OUTPUT"
+      - name: Verify vcpkg baseline
+        run: test "$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install existing CI dependencies
@@ -325,12 +323,12 @@ jobs:
       - name: Read pinned versions
         id: pins
         run: |
-          python3 -c 'import json,re; s=json.load(open("vcpkg.json"))["builtin-baseline"]; assert re.fullmatch(r"[0-9a-f]{40}",s); print("sha="+s)' >> "$GITHUB_OUTPUT"
+          test "$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
           python3 -c 'import pathlib,re; s=pathlib.Path("cmake/emsdk-version.txt").read_text().strip(); assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",s); print("emsdk="+s)' >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.pins.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install Linux prerequisites
@@ -469,14 +467,12 @@ jobs:
         with:
           path: src
           persist-credentials: false
-      - name: Read pinned vcpkg baseline
-        id: baseline
-        run: |
-          python -c 'import json,re; s=json.load(open("vcpkg.json"))["builtin-baseline"]; assert re.fullmatch(r"[0-9a-f]{40}",s); print("sha="+s)' >> "$GITHUB_OUTPUT"
+      - name: Verify vcpkg baseline
+        run: test "$(python -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install pinned LLVM

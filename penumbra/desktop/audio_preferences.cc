@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <cstdlib>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -13,6 +12,8 @@
 #include "penumbra/interface/port_types.h"
 
 #ifndef __APPLE__
+#include <SDL3/SDL_stdinc.h>
+
 #include <memory>
 #endif
 
@@ -109,7 +110,8 @@ AudioPreferences ReadPosixAudioPreferences(const EnvironmentReader& reader) {
 namespace {
 std::optional<std::string> ReadProcessEnvironment(std::string_view name) {
   const std::string key(name);
-  const char* value = std::getenv(key.c_str());
+  const char* value =
+      SDL_GetEnvironmentVariable(SDL_GetEnvironment(), key.c_str());
   if (value == nullptr) {
     return std::nullopt;
   }

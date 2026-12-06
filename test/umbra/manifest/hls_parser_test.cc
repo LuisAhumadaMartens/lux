@@ -232,6 +232,37 @@ TEST(HlsParserTest, ParsesMultivariantPlaylistAndDeferredMedia) {
             "https://example.test/path/video.m3u8");
 }
 
+TEST(HlsParserTest,
+     ParseMediaPlaylistReturnsTheWholeIndexAcrossDiscontinuities) {
+  constexpr std::string_view input =
+      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n"
+      "#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXTINF:2.0,\na.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\nb.ts\n"
+      "#EXT-X-ENDLIST\n";
+  HlsParserOptions options;
+  options.base_uri = "https://example.test/path/media.m3u8";
+  const auto media = ParseHlsMediaPlaylist(input, options);
+  ASSERT_TRUE(media.ok()) << media.status();
+  EXPECT_EQ(media->type, PresentationType::kStatic);
+  ASSERT_EQ(media->index->size(), 2U);
+  EXPECT_EQ(media->index->At(1).uri, "https://example.test/path/b.ts");
+  EXPECT_EQ(media->index->At(1).discontinuity_sequence, 1);
+  EXPECT_EQ(media->index->At(1).start.InMicroseconds(), 2'000'000);
+}
+
+TEST(HlsParserTest, ParseMediaPlaylistReportsLivePlaylistsAsDynamic) {
+  const auto media = ParseHlsMediaPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\na.ts\n");
+  ASSERT_TRUE(media.ok()) << media.status();
+  EXPECT_EQ(media->type, PresentationType::kDynamic);
+}
+
+TEST(HlsParserTest, ParseMediaPlaylistRejectsMultivariantPlaylists) {
+  EXPECT_FALSE(ParseHlsMediaPlaylist("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n"
+                                     "low.m3u8\n")
+                   .ok());
+}
+
 TEST(HlsParserTest, MapsAppleHdrVideoRangeToH273TransferCodePoints) {
   constexpr std::string_view input =
       "#EXTM3U\n"
