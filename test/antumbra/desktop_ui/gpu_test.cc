@@ -1,7 +1,6 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_mouse.h>
-#include <SDL3/SDL_stdinc.h>
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -19,6 +18,7 @@
 
 #include "absl/status/statusor.h"
 #include "fake_port.h"
+#include "golden_expect.h"
 #include "golden_image.h"
 #include "harness.h"
 #include "lux/design_tokens/design_tokens.h"
@@ -43,61 +43,12 @@ namespace lux::desktop_ui {
 namespace {
 
 using penumbra::desktop::RgbaImage;
+using testing::ExpectGolden;
+using testing::kExceedingFractionLimit;
+using testing::kMeanLimit;
 using testing::Rig;
 using testing::RigOptions;
 using testing::UiGpuTest;
-
-constexpr int kPerPixelThreshold = 24;
-constexpr double kExceedingFractionLimit = 0.004;
-constexpr double kMeanLimit = 0.5;
-
-void ExpectGolden(const std::string& name, const RgbaImage& actual) {
-  const std::string golden_path =
-      std::string(LUX_UI_GOLDEN_DIR) + "/" + name + ".png";
-  const std::string actual_path =
-      std::string(LUX_UI_ACTUAL_DIR) + "/" + name + ".png";
-  const char* update = SDL_getenv("LUX_UI_GOLDEN_UPDATE");
-  if (update != nullptr && std::string(update) == "1") {
-    ASSERT_TRUE(testing::WriteFile(golden_path, testing::ToPng(actual)));
-    return;
-  }
-  const std::optional<std::string> bytes = testing::ReadFile(golden_path);
-  if (!bytes.has_value()) {
-    testing::WriteFile(actual_path, testing::ToPng(actual));
-    FAIL() << "Missing golden " << golden_path << "; review " << actual_path
-           << " and commit it with LUX_UI_GOLDEN_UPDATE=1";
-  }
-  const std::optional<RgbaImage> expected = testing::FromPng(*bytes);
-  ASSERT_TRUE(expected.has_value()) << golden_path;
-  ASSERT_EQ(actual.size, expected->size);
-  const testing::Comparison result =
-      testing::Compare(actual, *expected, kPerPixelThreshold);
-  const bool within = result.exceeding_fraction <= kExceedingFractionLimit &&
-                      result.mean_difference <= kMeanLimit;
-  if (!within) {
-    testing::WriteFile(actual_path, testing::ToPng(actual));
-    RgbaImage diff = actual;
-    for (std::size_t pixel = 0; pixel < actual.pixels.size() / 4; ++pixel) {
-      const bool changed =
-          actual.pixels.at(pixel * 4) != expected->pixels.at(pixel * 4) ||
-          actual.pixels.at((pixel * 4) + 1) !=
-              expected->pixels.at((pixel * 4) + 1) ||
-          actual.pixels.at((pixel * 4) + 2) !=
-              expected->pixels.at((pixel * 4) + 2);
-      diff.pixels.at(pixel * 4) = changed ? 255 : 0;
-      diff.pixels.at((pixel * 4) + 1) = 0;
-      diff.pixels.at((pixel * 4) + 2) = 0;
-      diff.pixels.at((pixel * 4) + 3) = 255;
-    }
-    testing::WriteFile(
-        std::string(LUX_UI_ACTUAL_DIR) + "/diff-" + name + ".png",
-        testing::ToPng(diff));
-  }
-  EXPECT_TRUE(within) << name << ": max " << result.max_difference << ", mean "
-                      << result.mean_difference << ", exceeding "
-                      << result.exceeding_fraction << "; actual image in "
-                      << actual_path;
-}
 
 RigOptions Options() { return RigOptions{}; }
 
@@ -126,17 +77,6 @@ class DesktopUiGoldenTest : public UiGpuTest {
     scenario(rig->harness);
     ExpectGolden(name, rig->Render());
   }
-
-  static void RunCaptionGolden(const std::string& name,
-                               umbra::player::TextCue cue) {
-    std::unique_ptr<Rig> rig = MakeRig(Options());
-    if (rig == nullptr) {
-      return;
-    }
-    testing::Playing(rig->harness);
-    rig->ui->SetCaptionCues({std::move(cue)}, 500000);
-    ExpectGolden(name, rig->Render());
-  }
 };
 
 umbra::player::TextCue CaptionCue(std::string text) {
@@ -147,39 +87,6 @@ umbra::player::TextCue CaptionCue(std::string text) {
   run.text = std::move(text);
   cue.runs.push_back(std::move(run));
   return cue;
-}
-
-TEST_F(DesktopUiGoldenTest, WebVttSidecarCaption) {
-  RunCaptionGolden("caption_webvtt_sidecar", CaptionCue("WebVTT sidecar"));
-}
-
-TEST_F(DesktopUiGoldenTest, HlsWebVttCaption) {
-  RunCaptionGolden("caption_hls_webvtt", CaptionCue("HLS WebVTT"));
-}
-
-TEST_F(DesktopUiGoldenTest, Mp4WebVttCaption) {
-  RunCaptionGolden("caption_mp4_webvtt", CaptionCue("MP4 WebVTT"));
-}
-
-TEST_F(DesktopUiGoldenTest, SubRipCaption) {
-  RunCaptionGolden("caption_subrip", CaptionCue("SubRip caption"));
-}
-
-TEST_F(DesktopUiGoldenTest, ImscTextCaption) {
-  RunCaptionGolden("caption_imsc_text", CaptionCue("IMSC text profile"));
-}
-
-TEST_F(DesktopUiGoldenTest, AssSubsetCaption) {
-  umbra::player::TextCue cue = CaptionCue("ASS subset");
-  cue.runs.front().has_foreground_color = true;
-  cue.runs.front().foreground_argb = 0xffffd060;
-  RunCaptionGolden("caption_ass_subset", std::move(cue));
-}
-
-TEST_F(DesktopUiGoldenTest, RightToLeftCaption) {
-  umbra::player::TextCue cue = CaptionCue("abc");
-  cue.right_to_left = true;
-  RunCaptionGolden("caption_right_to_left", std::move(cue));
 }
 
 TEST_F(DesktopUiGoldenTest, CaptionPreferencesApplyOnTheNextFrame) {

@@ -85,6 +85,7 @@ class FakePlayer final : public Player {
   bool IsStopped() const { return stopped_; }
   bool PreservesPitch() const { return preserves_pitch_; }
   const DecoderSettings& GetDecoderSettings() const { return config_.decoder; }
+  const SyncSettings& GetSyncSettings() const { return config_.sync; }
   const std::vector<double>& Rates() const { return rates_; }
   const std::vector<double>& Volumes() const { return volumes_; }
   const std::vector<MediaTime>& Seeks() const { return seeks_; }

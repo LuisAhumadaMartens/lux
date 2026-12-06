@@ -267,7 +267,6 @@ class DependabotTest(unittest.TestCase):
             ("npm", "/tools/site"),
             ("npm", "/tools/web/types"),
             ("pip", "/tools/ci"),
-            ("swift", "/tools/apple/swiftpm-consumer"),
         }
         self.assertEqual(len(self.updates_by_key), len(self.updates))
         self.assertEqual(set(self.updates_by_key), expected)

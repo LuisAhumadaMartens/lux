@@ -350,6 +350,8 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
     state = config.playback_state(kind);
   }
   data.startup = state.startup;
+  data.buffer_starvation = state.buffer_starvation;
+  data.playback_rate_milli = state.playback_rate_milli;
   data.streaming_format = config.format == CmcdFormat::kDash
                               ? source::CmcdStreamingFormat::kDash
                               : source::CmcdStreamingFormat::kHls;
@@ -375,6 +377,7 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
     data.measured_throughput_kbps =
         RepresentableCmcdInteger(state.measured_throughput_kbps);
     data.top_bitrate_kbps = RepresentableCmcdInteger(state.top_bitrate_kbps);
+    data.deadline_ms = RepresentableCmcdInteger(state.deadline_ms);
   }
   if (config.query) {
     auto query = source::SerializeCmcdQuery(data);
