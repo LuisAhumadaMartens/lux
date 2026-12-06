@@ -2531,8 +2531,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return std::nullopt;
     }
     if (config_.presentation->protocol != manifest::Protocol::kDash) {
-      return SeekableRange{.start = config_.presentation->live->window_start,
-                           .end = config_.presentation->live->window_end};
+      const auto& live = *config_.presentation->live;
+      if (!live.window_start.is_finite() || !live.window_end.is_finite() ||
+          live.window_end < live.window_start) {
+        return std::nullopt;
+      }
+      return SeekableRange{.start = live.window_start, .end = live.window_end};
     }
     const std::function<absl::Time()> wall_clock =
         config_.wall_clock == nullptr
