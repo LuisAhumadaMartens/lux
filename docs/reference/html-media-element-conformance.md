@@ -11,7 +11,7 @@ The C++ names map mechanically to the bindings: `Play()` becomes `play()`, `curr
 The API conformance suite (`test/api_conformance`) ports web-platform-tests media cases and replays event traces against the fake port. Its WPT index is `test/api_conformance/wpt-index.md`.
 
 - 20 of 22 implemented attributes are covered by the API conformance suite; 0 carry a known deviation.
-- 5 of 7 implemented methods are covered by the API conformance suite; 0 carry a known deviation.
+- 6 of 8 implemented methods are covered by the API conformance suite; 0 carry a known deviation.
 - 26 of 26 implemented events are covered by the API conformance suite; 0 carry a known deviation.
 
 A known deviation is a web-platform-tests case that Lux fails today. Its test is disabled, named in the Notes column and tracked by an issue.
@@ -59,7 +59,7 @@ A known deviation is a web-platform-tests case that Lux fails today. Its test is
 | `pause` | `Pause` | `pause` | implemented since M1 | stable | `PlayerTest.PauseAbortsAPendingPlay`<br>`WptEventPause.FiresWhenPlaybackIsPaused`<br>`WptPausedDuringEvents.IsFalseDuringPlayAndTrueDuringPause`<br>`WptResourceSelectionInvoke.PauseWithoutSrcSettlesAtNetworkEmpty`<br>`WptResourceSelectionInvoke.PauseWithoutSrcIsNoSourceUntilTheTaskEnds`<br>`WptResourceSelectionInvoke.PauseWhenNetworkStateIsNotEmptyDoesNotReload`<br>`WptReadyStatesAutoplay.AutoplayAndPauseDoNotStartPlayback`<br>`TraceReplayTest.ReplaysWithoutDifference` |  |
 | `fastSeek` | `FastSeek` | `fastSeek` | implemented since M1 | experimental | `PlayerTest.FastSeekSeeksLikeTheCurrentTimeSetter` | Seeks exactly until #91 adds a keyframe index. |
 | `getVideoPlaybackQuality` | - | - | absent | - | - | Dropped from M1 by ADR-0023; dropped frames come from `stats()` meanwhile. |
-| `getStartDate` | - | - | absent | - | - | Joins the subset with the live sources (#107, #116). |
+| `getStartDate` | `GetStartDate` | `getStartDate` | implemented since M2 | experimental | `TimelineDateConformance.StartDateIsUnavailableUntilTheTimelineHasAWallClockMapping`<br>`TimelineDateConformance.StartDateMatchesTheSourceTimelineToTheMillisecond`<br>`PlayerTest.StartDateAndDateAtAreAbsentBeforeTheSourceOpens`<br>`PlayerTest.StartDateAndDateAtFollowTheSourceTimeline`<br>`PlayerTest.StartDateIsAbsentWithoutWallClockMapping`<br>`PlayerTest.DatesOutsideTheSystemClockRangeAreAbsent`<br>`SourceRouterTest.ForwardsTimelineDateQueriesForDatedHls`<br>`AdaptiveSourceTest.MapsPositionsToHlsDatesAndFollowsPresentationUpdates`<br>`HlsParserTest.TimelineStartDateIsTheDateOfPresentationTimeZero` | The C++ Player returns an optional time point, which is absent where the source has no wall-clock mapping (non-HLS sources and HLS without EXT-X-PROGRAM-DATE-TIME). The C ABI, Swift and web bindings do not expose this method. |
 | `addTextTrack` | `AddTextTrack` | `addTextTrack` | implemented since M3 | experimental | `PlayerTest.AddTextTrackAddsAnAppGeneratedTrack` |  |
 | `addTextTrackFromUrl` | `AddTextTrackFromUrl` | `addTextTrackFromUrl` | implemented since M3 | experimental | `WptPublicPlayer.AddTextTrackFromUrlAddsTrackToList`<br>`PlayerTest.AddTextTrackFromUrlLoadsAndParsesItsPayload`<br>`SourceRouterTest.LoadsWrongExtensionTextUrlByPayloadSignature` |  |
 
@@ -98,6 +98,7 @@ A known deviation is a web-platform-tests case that Lux fails today. Its test is
 
 | Name | C++ | Binding | Status | Stability | Tests | Notes |
 |------|-----|---------|--------|-----------|-------|-------|
+| `DateAt` | `DateAt` | `dateAt` | implemented since M2 | experimental | `PlayerTest.StartDateAndDateAtFollowTheSourceTimeline`<br>`PlayerTest.DateAtRejectsInvalidPositions`<br>`PlayerTest.DatesOutsideTheSystemClockRangeAreAbsent`<br>`SourceRouterTest.ForwardsTimelineDateQueriesForDatedHls`<br>`AdaptiveSourceTest.MapsPositionsToHlsDatesAndFollowsPresentationUpdates`<br>`AdaptiveSourceTest.DashPresentationsHaveNoProgramDates`<br>`HlsParserTest.MapsSegmentsBeforeTheFirstProgramDateTime` | Maps a currentTime value to its EXT-X-PROGRAM-DATE-TIME wall-clock date in the C++ Player. The C ABI, Swift and web bindings do not expose this method. |
 | `SelectAudioTrack` | `SelectAudioTrack` | `selectAudioTrack` | implemented since M2 | experimental | `TrackListConformance.TrackSelectionDispatchesListChangeEvents`<br>`PlayerTest.TrackSelectionQueuesOneChangeAndQualityCanBeCleared`<br>`PlayerTest.AdaptiveAudioSwitchKeepsTheVideoPipelineRunning`<br>`AdaptiveSourceTest.AudioSelectionLeavesTheVideoRenditionSelected` |  |
 | `SelectVideoTrack` | `SelectVideoTrack` | `selectVideoTrack` | implemented since M2 | experimental | `TrackListConformance.TrackSelectionDispatchesListChangeEvents`<br>`PlayerTest.TrackSelectionQueuesOneChangeAndQualityCanBeCleared` |  |
 | `ClearVideoTrackSelection` | `ClearVideoTrackSelection` | `clearVideoTrackSelection` | implemented since M2 | experimental | `TrackListConformance.TrackSelectionDispatchesListChangeEvents`<br>`PlayerTest.TrackSelectionQueuesOneChangeAndQualityCanBeCleared`<br>`AbrPolicyTest.ManualRenditionPinHoldsUntilClearedThenAbrResumes` |  |

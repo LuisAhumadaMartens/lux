@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "fake_http_transport.h"
 #include "fake_stream_provider.h"
 #include "gtest/gtest.h"
@@ -176,6 +177,69 @@ class SourceRouterTest : public ::testing::Test {
 TEST_F(SourceRouterTest, RoutesHlsManifestToAdaptiveFetching) {
   VerifyAdaptiveRoute("apple_low_latency_media.m3u8",
                       "fake://example.test/playlist.m3u8");
+}
+
+TEST_F(SourceRouterTest, ForwardsTimelineDateQueriesForDatedHls) {
+  constexpr std::string_view playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00.250Z\n"
+      "#EXTINF:4,\nhttps://media.test/segment.ts\n#EXT-X-ENDLIST\n";
+  const absl::Time start = absl::FromUnixMillis(1'704'067'200'250);
+  std::ifstream input(std::string(LUX_ADAPTIVE_FIXTURE_DIR) + "/h264_aac.ts",
+                      std::ios::binary);
+  const std::vector<uint8_t> media{std::istreambuf_iterator<char>(input),
+                                   std::istreambuf_iterator<char>()};
+  ASSERT_FALSE(media.empty());
+
+  for (const bool hls : {true, false}) {
+    SCOPED_TRACE(hls);
+    auto bytes =
+        hls ? std::vector<uint8_t>(playlist.begin(), playlist.end()) : media;
+    provider_ = std::make_shared<source::test::FakeStreamProvider>(
+        std::move(bytes), true, true, 4096);
+    transport_ = std::make_shared<source::test::FakeHttpTransport>();
+    auto registry = std::make_shared<source::SchemeRegistry>();
+    ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+    auto resolver =
+        std::make_shared<source::SourceResolver>(registry, redactor_);
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_);
+    auto routed = create(hls ? "fake://example.test/playlist.m3u8"
+                             : "fake://example.test/video.ts",
+                         nullptr, DefaultTextOptions(), {}, false, {},
+                         manifest::kDefaultDashMpdMaxBytes);
+    ASSERT_NE(routed, nullptr);
+    auto sink = std::make_shared<RecordingSink>();
+    ASSERT_TRUE(runner_->PostTask([&] { routed->Open(sink); }));
+    environment_.RunUntilIdle();
+    for (size_t attempt = 0;
+         attempt < 30 && !sink->description.has_value() &&
+         !sink->error.has_value() && transport_->Requests().empty();
+         ++attempt) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+    }
+    if (hls) {
+      ASSERT_EQ(transport_->Requests().size(), 1U);
+      EXPECT_EQ(transport_->Requests().front()->request.url,
+                "https://media.test/segment.ts");
+      transport_->Respond(0, 200, {});
+      transport_->Chunk(0, media);
+      transport_->Complete(0, 200, media.size());
+      environment_.RunUntilIdle();
+    }
+    ASSERT_FALSE(sink->error.has_value());
+    ASSERT_TRUE(sink->description.has_value());
+    ASSERT_TRUE(runner_->PostTask([&] {
+      EXPECT_EQ(routed->TimelineStartDate(),
+                hls ? std::optional{start} : std::nullopt);
+      EXPECT_EQ(
+          routed->DateAt(penumbra::MediaTime::FromMilliseconds(1500)),
+          hls ? std::optional{start + absl::Milliseconds(1500)} : std::nullopt);
+      routed->Close();
+    }));
+    environment_.RunUntilIdle();
+  }
 }
 
 TEST_F(SourceRouterTest, RoutesDashManifestToAdaptiveFetching) {

@@ -262,6 +262,29 @@ std::optional<absl::Time> ProgramDateTimeAt(const Presentation& presentation,
   return std::nullopt;
 }
 
+std::optional<absl::Time> TimelineStartDate(const Presentation& presentation) {
+  if (presentation.protocol != Protocol::kHls) {
+    return std::nullopt;
+  }
+  for (const std::shared_ptr<const Period>& period : presentation.periods) {
+    for (const std::shared_ptr<const SwitchingSet>& set :
+         period->switching_sets) {
+      for (const std::shared_ptr<const Track>& track : set->tracks) {
+        const SegmentIndex* index = track->segments.Index();
+        if (index == nullptr || index->empty()) {
+          continue;
+        }
+        const Segment first = index->At(0);
+        if (first.program_date_time) {
+          return *first.program_date_time -
+                 absl::Microseconds(first.start.InMicroseconds());
+        }
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 bool operator==(const SwitchingSet& a, const SwitchingSet& b) {
   return a.id == b.id && a.type == b.type && a.language == b.language &&
          a.roles == b.roles && a.label == b.label && a.channels == b.channels &&
