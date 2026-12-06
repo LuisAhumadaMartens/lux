@@ -212,10 +212,9 @@ jobs:
         with:
           path: src
           persist-credentials: false
-      - name: Verify the vcpkg baseline
-        run: python3 -c 'import json; assert json.load(open("vcpkg.json"))["builtin-baseline"] == "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"'
-      - name: Check out vcpkg at the baseline
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Verify vcpkg baseline
+        run: test "$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
           ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
@@ -324,10 +323,9 @@ jobs:
       - name: Read pinned versions
         id: pins
         run: |
-          python3 -c 'import json; assert json.load(open("vcpkg.json"))["builtin-baseline"] == "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"'
+          test "$(python3 -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
           python3 -c 'import pathlib,re; s=pathlib.Path("cmake/emsdk-version.txt").read_text().strip(); assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+",s); print("emsdk="+s)' >> "$GITHUB_OUTPUT"
-      - name: Check out vcpkg at the baseline
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
           ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
@@ -469,10 +467,9 @@ jobs:
         with:
           path: src
           persist-credentials: false
-      - name: Verify the vcpkg baseline
-        run: python -c 'import json; assert json.load(open("vcpkg.json"))["builtin-baseline"] == "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"'
-      - name: Check out vcpkg at the baseline
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Verify vcpkg baseline
+        run: test "$(python -c 'import json; print(json.load(open("vcpkg.json"))["builtin-baseline"])')" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
           ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
