@@ -42,3 +42,16 @@ aac=(-c:a aac -b:a 64k)
   -c:a:1 ac3 -b:a:1 96k \
   -c:a:2 eac3 -b:a:2 96k \
   "${bitexact[@]}" -strict -2 "$out/multi_codec.mp4"
+
+abr_flags=(-movflags +frag_keyframe+empty_moov+default_base_moof)
+abr_x264=(-c:v libx264 -preset veryfast -threads 1 -crf 28 -g 50 -bf 0)
+
+"$ffmpeg" "${quiet[@]}" \
+  -f lavfi -i "testsrc=size=160x90:rate=25:duration=8,format=yuv420p" \
+  "${abr_x264[@]}" -profile:v baseline "${bitexact[@]}" "${abr_flags[@]}" \
+  "$out/abr_baseline_160x90.mp4"
+
+"$ffmpeg" "${quiet[@]}" \
+  -f lavfi -i "testsrc=size=320x180:rate=25:duration=8,format=yuv420p" \
+  "${abr_x264[@]}" -profile:v high "${bitexact[@]}" "${abr_flags[@]}" \
+  "$out/abr_high_320x180.mp4"
