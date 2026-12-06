@@ -306,6 +306,15 @@ std::optional<std::int64_t> CmcdDuration(penumbra::TimeDelta duration) {
   return millis;
 }
 
+std::optional<std::int64_t> CmcdBitrate(std::optional<std::int64_t> bandwidth) {
+  if (!bandwidth.has_value() || *bandwidth < 0) {
+    return std::nullopt;
+  }
+  const auto bitrate = (*bandwidth / 1000) + (*bandwidth % 1000 >= 500 ? 1 : 0);
+  return bitrate <= source::kCmcdMaxInteger ? std::make_optional(bitrate)
+                                            : std::nullopt;
+}
+
 bool SameResolvedUrl(const std::string& first_base,
                      const std::string& second_base,
                      const std::string& reference) {
@@ -339,10 +348,7 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
     } else if (config.format == CmcdFormat::kDash) {
       data.object_type = source::CmcdObjectType::kVideo;
     }
-    if (bandwidth.has_value() && *bandwidth >= 0) {
-      data.bitrate_kbps =
-          (*bandwidth / 1000) + (*bandwidth % 1000 >= 500 ? 1 : 0);
-    }
+    data.bitrate_kbps = CmcdBitrate(bandwidth);
     data.duration_ms = CmcdDuration(item.segment.duration);
   }
   if (config.query) {

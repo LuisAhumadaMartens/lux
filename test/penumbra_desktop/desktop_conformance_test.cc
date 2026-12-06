@@ -99,6 +99,34 @@ class DesktopHarness final : public conformance::PortHarness {
     return fixture;
   }
 
+  absl::StatusOr<conformance::DecoderAudioFixture> LoadDecoderAudioFixture()
+      override {
+    auto stream = decode_test::ReadFirstStream("flac.flac", StreamType::kAudio);
+    if (!stream.ok()) {
+      return stream.status();
+    }
+    auto reference = decode_test::ReferenceDecode(*stream);
+    if (!reference.ok()) {
+      return reference.status();
+    }
+    if (reference->audio.empty()) {
+      return absl::InvalidArgumentError("audio fixture has no decoded output");
+    }
+    conformance::DecoderAudioFixture fixture;
+    fixture.config.info = stream->info;
+    fixture.samples = std::move(stream->samples);
+    fixture.sample_rate = reference->audio.front().sample_rate;
+    fixture.channel_count = reference->audio.front().channel_count;
+    fixture.format = reference->audio.front().format;
+    for (const auto& buffer : reference->audio) {
+      fixture.presentation_times.push_back(buffer.presentation_time);
+      fixture.frame_counts.push_back(buffer.frame_count);
+      fixture.buffer_digests.push_back(decode_test::DigestAudioBuffer(buffer));
+    }
+    fixture.digest_buffer = decode_test::DigestAudioBuffer;
+    return fixture;
+  }
+
   absl::StatusOr<std::string> ServeHttp(
       const conformance::HttpFixture& fixture) override {
     const bool unreachable = fixture.unreachable;
@@ -263,6 +291,7 @@ const std::vector<conformance::PortCase>& Cases() {
        .capabilities = {conformance::Capability::kTextureOutput,
                         conformance::Capability::kComponents,
                         conformance::Capability::kDecoderVideoFixture,
+                        conformance::Capability::kDecoderAudioFixture,
                         conformance::Capability::kHttpFixture,
                         conformance::Capability::kFallbackDemuxer,
                         conformance::Capability::kByteStreamFixture,

@@ -105,8 +105,9 @@ encryption-key, initialisation and media segment requests, DASH SegmentBase defe
 requests. `network.cmcd.mode` selects headers or a query argument. A refresh carries `ot=m`, `sf=d` and the same
 session identifier as its segments. The segment request
 includes the streaming format, session identifier and, for media, the declared
-bitrate and playback duration when known. Duration is rounded to the nearest
-millisecond and omitted when it cannot be represented as a CMCD integer.
+bitrate and playback duration when known. Bitrate is rounded to the nearest
+kilobit per second and duration to the nearest millisecond. Either is omitted
+when it cannot be represented as a CMCD integer.
 Segment requests also identify the presentation as live
 (`st=l`) or VOD (`st=v`) using the selected track's current presentation type;
 live DASH refreshes carry `st=l`. A presentation update from dynamic to static
