@@ -349,46 +349,13 @@
       ],
       "selected_terms": "MIT, for the second term of the expression, and the 'Old MIT' grant of the installed copyright, whose only conditions are retaining its copyright notice and its two disclaimer paragraphs in all copies; no GPL or LGPL term is present",
       "triplets": [
+        "arm64-osx",
         "x64-linux"
       ],
       "upstream": "https://github.com/harfbuzz/harfbuzz",
       "version": "15.2.0",
       "evidence": [
         "Overlay port manifest cmake/ports/harfbuzz/vcpkg.json (SHA-256 ab5977025e0b2e4db73d19f33a6eeede4b9ceee0176490e60bd877775fd5d1f9) declares \"license\": \"MIT-Modern-Variant AND MIT\"; the arm64-osx and CI x64-linux installed SPDX inventories report MIT AND MIT-Modern-Variant with static linkage.",
-        "The installed arm64-osx share/harfbuzz/copyright contains HarfBuzz's COPYING, the 'Old MIT' licence, and src/ms-use/COPYING, the MIT licence. Both source files have identical SHA-256 hashes in releases 14.6.0 and 15.2.0. The Old MIT grant requires the copyright notice and two disclaimer paragraphs in all copies.",
-        "The port is installed with default-features false, so the freetype, glib, icu, graphite2, cairo, png and zlib features are off; harfbuzz then has no dependency but the host-only vcpkg-tool-meson, and Lux reads fonts through HarfBuzz's own OpenType functions, so no GPL or LGPL component is pulled in (#329).",
-        "Obligation: the notice and both paragraphs must accompany every distributed binary. THIRD_PARTY.md carries the text for source distributions; release packaging (D-34) must add it to binary notices.",
-        "Evidence record: https://github.com/LuisAhumadaMartens/lux/issues/329."
-      ]
-    },
-    {
-      "baseline": "9a5dfef5d1a0438a7d24856a85bd60f309d355e9",
-      "copyright_contains": [
-        "HarfBuzz is licensed under the so-called \"Old MIT\" license.",
-        "above copyright notice and the following two paragraphs appear in\nall copies of this software."
-      ],
-      "expected_manifest_license": "MIT-Modern-Variant AND MIT",
-      "expression": "MIT AND MIT-Modern-Variant",
-      "expression_present": true,
-      "linkage": "static",
-      "owner_features": [
-        "desktop"
-      ],
-      "port": "harfbuzz",
-      "port_features": [],
-      "resolved_expression": "MIT",
-      "review": "ADR-0030 and ADR-0014 (#329): HarfBuzz shapes the desktop UI's text. MIT-Modern-Variant is HarfBuzz's own permissive 'Old MIT' grant, outside the automatic list, reviewed here for this exact port version and feature set. The maintainer accepts this entry by merging the pull request.",
-      "roles": [
-        "target"
-      ],
-      "selected_terms": "MIT, for the second term of the expression, and the 'Old MIT' grant of the installed copyright, whose only conditions are retaining its copyright notice and its two disclaimer paragraphs in all copies; no GPL or LGPL term is present",
-      "triplets": [
-        "arm64-osx"
-      ],
-      "upstream": "https://github.com/harfbuzz/harfbuzz",
-      "version": "15.2.0",
-      "evidence": [
-        "Overlay port manifest cmake/ports/harfbuzz/vcpkg.json (SHA-256 ab5977025e0b2e4db73d19f33a6eeede4b9ceee0176490e60bd877775fd5d1f9) declares \"license\": \"MIT-Modern-Variant AND MIT\"; the installed arm64-osx SPDX 2.3 licenseConcluded is MIT AND MIT-Modern-Variant. The x64-linux install has not been verified locally.",
         "The installed arm64-osx share/harfbuzz/copyright contains HarfBuzz's COPYING, the 'Old MIT' licence, and src/ms-use/COPYING, the MIT licence. Both source files have identical SHA-256 hashes in releases 14.6.0 and 15.2.0. The Old MIT grant requires the copyright notice and two disclaimer paragraphs in all copies.",
         "The port is installed with default-features false, so the freetype, glib, icu, graphite2, cairo, png and zlib features are off; harfbuzz then has no dependency but the host-only vcpkg-tool-meson, and Lux reads fonts through HarfBuzz's own OpenType functions, so no GPL or LGPL component is pulled in (#329).",
         "Obligation: the notice and both paragraphs must accompany every distributed binary. THIRD_PARTY.md carries the text for source distributions; release packaging (D-34) must add it to binary notices.",

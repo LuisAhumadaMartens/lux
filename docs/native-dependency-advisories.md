@@ -390,6 +390,30 @@ OSV does not provide a fixed commit; do not assume one.
 | [OSV-2022-679](https://osv.dev/vulnerability/OSV-2022-679) | Unknown | Heap-buffer-overflow in `udiv`; no fixed commit recorded. |
 | [OSV-2026-1220](https://osv.dev/vulnerability/OSV-2026-1220) | Unknown | Uninitialized value in `str_escape`; OSV records [fix commit](https://github.com/mruby/mruby/commit/cafbd6691d971b110dcaedf64b37833d7a4f34cf), but a fixed release was not verified. |
 
+## Other dependency findings fixed by the resolved versions
+
+These advisories matched earlier versions of dependencies that are not part of
+the FFmpeg and OpenSSL overlays. Each is closed by the version now resolved on
+`main`, checked against the upstream fix rather than inferred from a database
+range. The advisory databases, not the table, remain the authority for the
+affected ranges.
+
+| Dependency | Resolved version | Advisory | Fix evidence |
+|---|---|---|---|
+| FreeType | 2.15.0 | [CVE-2026-50811](https://osv.dev/vulnerability/CVE-2026-50811) | The [fix commit](https://github.com/freetype/freetype/commit/5a280ecde6f324de0d226261036e736e0cb49a71) is an ancestor of `VER-2-15-0` according to a GitHub compare. |
+| FreeType | 2.15.0 | [CVE-2026-95512](https://osv.dev/vulnerability/CVE-2026-95512) | The [fix commit](https://github.com/freetype/freetype/commit/f3ca71c9900fe860849b3163a6e2c1e765b291d9) is an ancestor of `VER-2-15-0` according to a GitHub compare. |
+| zlib | 1.4 | [CVE-2026-85091](https://osv.dev/vulnerability/CVE-2026-85091) | The [fix commit](https://github.com/madler/zlib/commit/df84af25dc1942490e1d1c899a07619152a46148) is an ancestor of `v1.4` according to a GitHub compare. |
+| curl | 8.23.0 | [CVE-2026-92392](https://curl.se/docs/CVE-2026-92392.html) | The curl advisory lists 8.12.0 to 8.22.0 as affected and 8.23.0 and later as not affected; the vcpkg baseline port is 8.23.0. |
+| dav1d | 1.5.4 | [CVE-2024-1580](https://osv.dev/vulnerability/CVE-2024-1580) | The advisory recommends upgrading past 1.4.0; the vcpkg baseline port is 1.5.4. |
+| nghttp2 | 1.70.0 | [CVE-2026-27135](https://osv.dev/vulnerability/CVE-2026-27135) | The GitHub advisory GHSA-6933-cjhr-5qg6 lists 1.68.1 as the patched release and 1.68.0 as the last affected one; the vcpkg baseline port is 1.70.0. Upstream tags diverge from the fix commits, so the release number is the evidence. |
+| Astro | 7.4.7 | [CVE-2026-126361](https://osv.dev/vulnerability/CVE-2026-126361), [CVE-2026-126364](https://osv.dev/vulnerability/CVE-2026-126364) | `tools/site/pnpm-lock.yaml` resolves `astro@7.4.7` after #617. |
+| DOMPurify | 3.5.1 | [CVE-2026-140391](https://osv.dev/vulnerability/CVE-2026-140391), [CVE-2026-144292](https://osv.dev/vulnerability/CVE-2026-144292) | `tools/site/pnpm-lock.yaml` resolves `dompurify@3.5.1` after #617. |
+
+Other advisories matched on those dependencies in the same scans were not
+individually reviewed. The rows for curl, dav1d and nghttp2 record only the
+advisories listed in the table, so the review of their full advisory history
+remains open.
+
 ## Outstanding coverage
 
 - Other triplets and downstream builds need their own component and
