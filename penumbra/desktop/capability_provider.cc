@@ -25,7 +25,7 @@ namespace {
 constexpr size_t kMaxCachedQueries = 512;
 constexpr double kAssumedFrameRate = 60.0;
 
-constexpr std::array<std::string_view, 14> kContainerTypes = {{
+constexpr std::array<std::string_view, 16> kContainerTypes = {{
     "video/mp4",
     "audio/mp4",
     "video/webm",
@@ -33,6 +33,8 @@ constexpr std::array<std::string_view, 14> kContainerTypes = {{
     "video/mp2t",
     "video/x-matroska",
     "audio/x-matroska",
+    "video/matroska",
+    "audio/matroska",
     "audio/mpeg",
     "audio/mp3",
     "audio/flac",
@@ -217,9 +219,24 @@ absl::StatusOr<DecodingCapability> DesktopCapabilityProvider::Evaluate(
 }
 
 absl::StatusOr<bool> DesktopCapabilityProvider::CanChangeType(
-    [[maybe_unused]] const StreamConfig& from,
-    [[maybe_unused]] const StreamConfig& to) const {
-  return false;
+    const StreamConfig& from, const StreamConfig& to) const {
+  if (from.info.track_id != to.info.track_id ||
+      from.info.codec != CodecId::kH264 || to.info.codec != CodecId::kH264 ||
+      from.info.type() != StreamType::kVideo ||
+      to.info.type() != StreamType::kVideo ||
+      from.encryption_scheme != to.encryption_scheme ||
+      from.output_mode != OutputMode::kTexture ||
+      to.output_mode != OutputMode::kTexture) {
+    return false;
+  }
+  CapabilityRequest request;
+  request.stream = to.info;
+  request.encryption_scheme = to.encryption_scheme;
+  auto capability = QueryDecoding(request);
+  if (!capability.ok()) {
+    return capability.status();
+  }
+  return capability->supported;
 }
 
 }

@@ -69,15 +69,24 @@ class FakeHttpTransport final : public HttpTransport {
   absl::StatusOr<std::unique_ptr<HttpRequestHandle>> Start(
       HttpRequest request,
       std::shared_ptr<HttpTransportCallbacks> callbacks) override;
+  void SetTlsPostQuantumMode(TlsPostQuantumMode mode) override {
+    const std::scoped_lock lock(mutex_);
+    tls_post_quantum_mode_ = mode;
+  }
   absl::Status Stop() override;
 
   absl::Status SetScript(HttpScript script);
   void SetFaults(FakeHttpFaults faults);
   size_t Pump(size_t max_events = static_cast<size_t>(-1));
   [[nodiscard]] std::vector<HttpRequest> Requests() const;
+  [[nodiscard]] TlsPostQuantumMode GetTlsPostQuantumMode() const {
+    const std::scoped_lock lock(mutex_);
+    return tls_post_quantum_mode_;
+  }
 
  private:
   mutable std::mutex mutex_;
+  TlsPostQuantumMode tls_post_quantum_mode_ = TlsPostQuantumMode::kPrefer;
   HttpScript script_;
   FakeHttpFaults faults_;
   std::vector<HttpRequest> requests_;
@@ -115,6 +124,10 @@ struct ElementaryStreamScript {
   std::vector<StreamInfo> streams;
   std::vector<EncodedSample> samples;
   std::optional<absl::Status> failure;
+  bool samples_before_streams = false;
+  bool error_before_streams = false;
+  bool duplicate_error = false;
+  bool ignore_pause = false;
 };
 
 class FakeElementaryStreamProvider final : public ElementaryStreamProvider {

@@ -1,7 +1,18 @@
+import type { LuxSettingKey, LuxSettingValues } from "./generated/settings.mjs";
+
+export type { LuxSettingKey, LuxSettingKind, LuxSettingValues } from "./generated/settings.mjs";
+
 export type LuxStatus = 0 | 1 | 2 | 3 | 4 | 5;
 export type LuxTextTrackKind = 0 | 1 | 2 | 3 | 4;
 export type LuxTextTrackMode = 0 | 1 | 2;
 export type LuxPreload = 0 | 1 | 2;
+
+export interface LuxTextCue {
+  readonly id: bigint;
+  readonly startTime: number;
+  readonly endTime: number;
+  readonly text: string;
+}
 
 export interface LuxTimeRange {
   readonly start: number;
@@ -21,12 +32,26 @@ export interface LuxStatistics {
   readonly liveLatencyMs: number | null;
 }
 
-export interface LuxEventData {
-  readonly type: string;
+export interface LuxEventData<T extends string = string> {
+  readonly type: T;
   readonly sequence: bigint;
   readonly currentTime: number;
   readonly duration: number;
   readonly error?: LuxMediaError;
+}
+
+export interface LuxErrorDetail {
+  readonly code: number;
+  readonly category: number;
+  readonly severity: number;
+  readonly retryable: boolean;
+  readonly context: readonly (readonly [string, string])[];
+  readonly cause: LuxErrorDetail | { readonly truncated: true } | null;
+}
+
+export interface LuxPlayError extends DOMException {
+  readonly cause?: LuxMediaError;
+  readonly detail?: LuxErrorDetail;
 }
 
 export interface LuxModule {
@@ -47,6 +72,7 @@ export interface LuxModule {
   readonly _lux_player_set_source: (handle: bigint, source: number, size: number) => number;
   readonly _lux_player_load: (handle: bigint) => number;
   readonly _lux_player_play: (handle: bigint) => number;
+  readonly _lux_player_play_with_id: (handle: bigint, requestId: bigint) => number;
   readonly _lux_player_pause: (handle: bigint) => number;
   readonly _lux_player_fast_seek: (handle: bigint, seconds: number) => number;
   readonly _lux_player_can_play_type: (handle: bigint, type: number, typeSize: number, result: number) => number;
@@ -57,6 +83,8 @@ export interface LuxModule {
   readonly _lux_player_get_loop: (handle: bigint, value: number) => number;
   readonly _lux_player_set_loop: (handle: bigint, value: number) => number;
   readonly _lux_player_get_duration: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_start_date: (handle: bigint, milliseconds: number, available: number) => number;
+  readonly _lux_player_date_at: (handle: bigint, seconds: number, milliseconds: number, available: number) => number;
   readonly _lux_player_get_preload: (handle: bigint, value: number) => number;
   readonly _lux_player_set_preload: (handle: bigint, value: number) => number;
   readonly _lux_player_get_default_playback_rate: (handle: bigint, value: number) => number;
@@ -79,6 +107,8 @@ export interface LuxModule {
   readonly _lux_player_get_statistics: (handle: bigint, statistics: number) => number;
   readonly _lux_player_get_error: (handle: bigint, info: number, message: number, size: number) => number;
   readonly _lux_player_poll_event: (handle: bigint, event: number, available: number) => number;
+  readonly _lux_player_poll_entry: (handle: bigint, entry: number, available: number) => number;
+  readonly _lux_player_poll_entry_with_detail: (handle: bigint, entry: number, detail: number, detailSize: number, available: number) => number;
   readonly _lux_settings_get: (handle: bigint, key: number, keySize: number, value: number, valueSize: number) => number;
   readonly _lux_settings_set: (handle: bigint, key: number, keySize: number, value: number, valueSize: number) => number;
   readonly _lux_player_text_track_count: (handle: bigint, count: number) => number;
@@ -91,6 +121,8 @@ export interface LuxModule {
   readonly _lux_text_track_get_id: (track: bigint, id: number, size: number) => number;
   readonly _lux_text_track_get_label: (track: bigint, label: number, size: number) => number;
   readonly _lux_text_track_get_language: (track: bigint, language: number, size: number) => number;
+  readonly _lux_text_track_active_cue_count: (track: bigint, count: number) => number;
+  readonly _lux_text_track_active_cue_at: (track: bigint, index: number, cue: number, text: number, size: number) => number;
   readonly UTF8ToString: (pointer: number, maxBytesToRead?: number) => string;
   readonly stringToUTF8: (value: string, pointer: number, maxBytesToWrite: number) => number;
   readonly lengthBytesUTF8: (value: string) => number;
@@ -113,6 +145,7 @@ export class LuxBindingError extends Error {
 export class LuxMediaError extends Error {
   readonly code: 1 | 2 | 3 | 4;
   readonly name: "MediaError";
+  readonly detail?: LuxErrorDetail;
 }
 
 export class LuxTextTrack {
@@ -125,12 +158,43 @@ export class LuxTextTrack {
   readonly id: string;
   readonly label: string;
   readonly language: string;
+  readonly activeCues: readonly LuxTextCue[];
+  getActiveCues(): readonly LuxTextCue[];
+}
+
+export interface LuxPlayerEventMap {
+  loadstart: CustomEvent<LuxEventData<"loadstart">>;
+  progress: CustomEvent<LuxEventData<"progress">>;
+  suspend: CustomEvent<LuxEventData<"suspend">>;
+  abort: CustomEvent<LuxEventData<"abort">>;
+  error: CustomEvent<LuxEventData<"error">>;
+  emptied: CustomEvent<LuxEventData<"emptied">>;
+  stalled: CustomEvent<LuxEventData<"stalled">>;
+  loadedmetadata: CustomEvent<LuxEventData<"loadedmetadata">>;
+  loadeddata: CustomEvent<LuxEventData<"loadeddata">>;
+  canplay: CustomEvent<LuxEventData<"canplay">>;
+  canplaythrough: CustomEvent<LuxEventData<"canplaythrough">>;
+  playing: CustomEvent<LuxEventData<"playing">>;
+  waiting: CustomEvent<LuxEventData<"waiting">>;
+  seeking: CustomEvent<LuxEventData<"seeking">>;
+  seeked: CustomEvent<LuxEventData<"seeked">>;
+  ended: CustomEvent<LuxEventData<"ended">>;
+  durationchange: CustomEvent<LuxEventData<"durationchange">>;
+  timeupdate: CustomEvent<LuxEventData<"timeupdate">>;
+  play: CustomEvent<LuxEventData<"play">>;
+  pause: CustomEvent<LuxEventData<"pause">>;
+  ratechange: CustomEvent<LuxEventData<"ratechange">>;
+  resize: CustomEvent<LuxEventData<"resize">>;
+  volumechange: CustomEvent<LuxEventData<"volumechange">>;
+  warning: CustomEvent<LuxEventData<"warning">>;
 }
 
 export class LuxPlayer extends EventTarget {
   private constructor(module: LuxModule, handle: bigint, notifyPointer: number);
   private readonly module: LuxModule;
   private readonly handle: bigint;
+  addEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: ((this: LuxPlayer, event: LuxPlayerEventMap[K]) => void) | { handleEvent(event: LuxPlayerEventMap[K]): void } | null, options?: boolean | AddEventListenerOptions): void;
+  removeEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: ((this: LuxPlayer, event: LuxPlayerEventMap[K]) => void) | { handleEvent(event: LuxPlayerEventMap[K]): void } | null, options?: boolean | EventListenerOptions): void;
   static create(module: LuxModule): LuxPlayer;
   get src(): string;
   set src(source: string);
@@ -179,6 +243,8 @@ export class LuxPlayer extends EventTarget {
   getLoop(): boolean;
   setLoop(loop: boolean): void;
   getDuration(): number;
+  getStartDate(): Date;
+  dateAt(seconds: number): Date;
   getBuffered(): readonly LuxTimeRange[];
   getSeekable(): readonly LuxTimeRange[];
   getPreload(): LuxPreload;
@@ -199,8 +265,8 @@ export class LuxPlayer extends EventTarget {
   getStatistics(): LuxStatistics;
   getTextTracks(): LuxTextTrack[];
   addTextTrack(kind: LuxTextTrackKind, label: string, language: string): LuxTextTrack;
-  getSetting(key: string): string;
-  setSetting(key: string, value: string): void;
+  getSetting<K extends LuxSettingKey>(key: K): LuxSettingValues[K];
+  setSetting<K extends LuxSettingKey>(key: K, value: LuxSettingValues[K]): void;
 }
 
 export interface MediaPayloadCopyStats {

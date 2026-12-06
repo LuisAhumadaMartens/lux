@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -50,12 +51,21 @@ struct DashMpdRefreshUpdate {
   bool ended = false;
 };
 
+struct DashRefreshCmcd {
+  bool query = false;
+  std::string session_id;
+  std::string content_id;
+};
+
+[[nodiscard]] bool IsDashRefreshCmcdError(const absl::Status& status);
+
 struct DashMpdRefresherConfig {
   std::shared_ptr<const Presentation> presentation;
   std::string manifest_url;
   std::shared_ptr<penumbra::HttpTransport> transport;
   std::shared_ptr<base::SequencedTaskRunner> runner;
   std::size_t max_mpd_bytes = kDefaultDashMpdMaxBytes;
+  std::optional<DashRefreshCmcd> cmcd;
   std::function<void(absl::StatusOr<DashMpdRefreshUpdate>)> on_update;
 };
 
@@ -79,6 +89,11 @@ class DashMpdRefresher {
 [[nodiscard]] absl::StatusOr<DashAvailabilityWindow> DashAvailableWindow(
     const Presentation& presentation, absl::Time utc_now,
     absl::Duration utc_offset = absl::ZeroDuration());
+
+[[nodiscard]] absl::StatusOr<std::shared_ptr<const Presentation>>
+ExtendDashLiveIndexes(std::shared_ptr<const Presentation> presentation,
+                      absl::Time utc_now,
+                      absl::Duration utc_offset = absl::ZeroDuration());
 
 [[nodiscard]] absl::StatusOr<penumbra::MediaTime> DashLiveStartPosition(
     const Presentation& presentation, absl::Time utc_now,

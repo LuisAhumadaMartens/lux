@@ -7,7 +7,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -35,12 +37,21 @@
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra/reference_player/audio_converter_provider.h"
+#include "penumbra/reference_player/audio_ring.h"
 #include "penumbra/reference_player/decoder_chain.h"
 #include "penumbra/reference_player/media_clock.h"
 #include "penumbra/reference_player/video_frame_selector.h"
 
 namespace penumbra {
 namespace {
+
+constexpr int64_t kAudioClockSlewMicros = 300'000;
+constexpr int64_t kLatencyChangeThresholdMicros = 1'000;
+constexpr int32_t kMaxLatenessPercent = 1000;
+constexpr int32_t kMaxAudioOffsetMs = 10'000;
+constexpr int64_t kPollIntervalMilliseconds = 10;
+constexpr int kStalledConsumerPolls = 50;
+constexpr int64_t kRingSeconds = 6;
 
 int64_t MonotonicMicros() {
   return std::chrono::duration_cast<std::chrono::microseconds>(
@@ -64,12 +75,16 @@ class FrameQueue final : public VideoFrameSource {
  public:
   static constexpr size_t kCapacity = 16;
 
-  FrameQueue() : slots_(kCapacity), selection_frames_(kCapacity) {}
+  explicit FrameQueue(int32_t lateness_percent)
+      : slots_(kCapacity),
+        selection_frames_(kCapacity),
+        selector_(lateness_percent) {}
 
   void Push(DecodedVideoFrame frame) {
     const size_t head = head_.load(std::memory_order_relaxed);
     const size_t tail = tail_.load(std::memory_order_acquire);
     if (head - tail == kCapacity) {
+      ++overflow_drops_;
       return;
     }
     slots_[head % kCapacity] = frame;
@@ -91,11 +106,11 @@ class FrameQueue final : public VideoFrameSource {
     const VideoFrameSelection selection =
         selector_.Select({selection_frames_.data(), count}, time);
     if (!selection.frame_index.has_value()) {
-      if (selection.dropped_frames == count) {
+      if (selection.dropped_frames > 0) {
         size_t expected_tail = tail;
         static_cast<void>(tail_.compare_exchange_strong(
-            expected_tail, tail + count, std::memory_order_release,
-            std::memory_order_relaxed));
+            expected_tail, tail + selection.dropped_frames,
+            std::memory_order_release, std::memory_order_relaxed));
       }
       dropped_frames_.store(selector_.DroppedFrames(),
                             std::memory_order_relaxed);
@@ -127,10 +142,11 @@ class FrameQueue final : public VideoFrameSource {
     latest_.reset();
     selector_.Reset();
     dropped_frames_.store(0, std::memory_order_relaxed);
+    overflow_drops_ = 0;
   }
 
   [[nodiscard]] uint64_t DroppedFrames() const {
-    return dropped_frames_.load(std::memory_order_relaxed);
+    return dropped_frames_.load(std::memory_order_relaxed) + overflow_drops_;
   }
 
  private:
@@ -141,64 +157,22 @@ class FrameQueue final : public VideoFrameSource {
   std::optional<DecodedVideoFrame> latest_;
   VideoFrameSelector selector_;
   std::atomic<uint64_t> dropped_frames_{0};
-};
-
-class PcmRing final : public AudioSource {
- public:
-  explicit PcmRing(size_t channels)
-      : channels_(channels), samples_(channels * 48000 * 4) {}
-
-  void Push(std::span<const float> samples) noexcept {
-    const size_t head = head_.load(std::memory_order_relaxed);
-    const size_t tail = tail_.load(std::memory_order_acquire);
-    const size_t available = samples_.size() - (head - tail);
-    const size_t count = std::min(samples.size(), available) -
-                         (std::min(samples.size(), available) % channels_);
-    for (size_t index = 0; index < count; ++index) {
-      samples_[(head + index) % samples_.size()] = samples[index];
-    }
-    head_.store(head + count, std::memory_order_release);
-  }
-
-  size_t Read(std::span<uint8_t> destination) noexcept override {
-    const size_t frame_bytes = channels_ * sizeof(float);
-    const size_t wanted =
-        destination.size() - (destination.size() % frame_bytes);
-    const size_t tail = tail_.load(std::memory_order_relaxed);
-    const size_t head = head_.load(std::memory_order_acquire);
-    const size_t available = (head - tail) * sizeof(float);
-    const size_t count =
-        std::min(wanted, available - (available % frame_bytes));
-    const size_t samples = count / sizeof(float);
-    for (size_t index = 0; index < samples; ++index) {
-      const float sample = samples_[(tail + index) % samples_.size()];
-      std::memcpy(
-          destination.subspan(index * sizeof(float), sizeof(float)).data(),
-          &sample, sizeof(float));
-    }
-    tail_.store(tail + samples, std::memory_order_release);
-    return count;
-  }
-
-  void Clear() { tail_.store(head_.load(std::memory_order_acquire)); }
-
- private:
-  size_t channels_;
-  std::vector<float> samples_;
-  std::atomic<size_t> head_{0};
-  std::atomic<size_t> tail_{0};
+  uint64_t overflow_drops_ = 0;
 };
 
 class PlayerCore final : public Player,
                          public std::enable_shared_from_this<PlayerCore> {
  public:
   PlayerCore(PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks,
-             Port& port, std::shared_ptr<ControlTaskRunner> control)
+             Port& port, std::shared_ptr<ControlTaskRunner> control,
+             std::function<int64_t()> monotonic_micros)
       : config_(std::move(config)),
         callbacks_(std::move(callbacks)),
         port_(port),
         control_(std::move(control)),
-        ticket_(config_.initial_ticket) {}
+        ticket_(config_.initial_ticket),
+        monotonic_micros_(monotonic_micros ? std::move(monotonic_micros)
+                                           : MonotonicMicros) {}
 
   absl::Status Initialise();
   absl::Status WriteSamples(SeekTicket ticket, uint32_t track_id,
@@ -216,6 +190,7 @@ class PlayerCore final : public Player,
   absl::StatusOr<std::optional<DecodedVideoFrame>> GetCurrentFrame(
       uint32_t track_id) const override;
   absl::Status Stop() override;
+  absl::Status InjectError(PortError error);
 
  private:
   struct Track {
@@ -224,7 +199,10 @@ class PlayerCore final : public Player,
     std::unique_ptr<VideoSink> video_sink;
     std::unique_ptr<AudioSink> audio_sink;
     std::shared_ptr<FrameQueue> frames;
-    std::shared_ptr<PcmRing> audio;
+    std::shared_ptr<AudioRing> audio;
+    std::optional<StateChanged> pending_end_of_stream;
+    uint64_t observed_read_calls = 0;
+    int idle_polls = 0;
     bool granted = false;
     size_t grant_max = 0;
     bool ended = false;
@@ -253,6 +231,18 @@ class PlayerCore final : public Player,
   void HandleVideoFrame(Track& track, DecodedVideoFrame frame);
   void HandleAudioBuffer(Track& track, const DecodedAudioBuffer& buffer);
   void HandleStateChanged(Track& track, const StateChanged& state);
+  void CompleteEndOfStream(Track& track, const StateChanged& state);
+  void TryGrant(Track& track);
+  void SchedulePoll();
+  void PollOutput();
+  [[nodiscard]] static bool ConsumerStalled(const Track& track);
+  [[nodiscard]] static bool AudioIsDraining(const Track& track);
+  void RefreshAudioClock() const;
+  void ReleaseAudioClock(int64_t now_us, bool resume) const;
+  void FeedAudioClock(const Track& master, const AudioReadRecord& record,
+                      int64_t now_us) const;
+  void ApplyRateToTrack(Track& track, bool rate_state_changed);
+  [[nodiscard]] const Track* AudioMaster() const;
   absl::Status InitialiseTrack(StreamConfig& stream);
   absl::Status InitialiseDecoders();
   absl::Status ValidateSample(const Track& track,
@@ -265,13 +255,19 @@ class PlayerCore final : public Player,
   std::shared_ptr<ControlTaskRunner> control_;
   std::vector<Track> tracks_;
   SeekTicket ticket_;
+  std::function<int64_t()> monotonic_micros_;
   double rate_ = 1.0;
   double volume_ = 1.0;
   bool stopped_ = false;
   bool playback_active_ = false;
   bool aggregate_eos_ = false;
   PlaybackSnapshot snapshot_;
-  MediaClock clock_;
+  mutable MediaClock clock_;
+  mutable uint64_t audio_record_sequence_ = 0;
+  mutable bool audio_engaged_ = false;
+  mutable bool audio_stalled_ = false;
+  mutable TimeDelta audio_latency_ = TimeDelta::Unknown();
+  bool poll_scheduled_ = false;
   ReferenceAudioConverterProvider* audio_converter_ = nullptr;
 };
 
@@ -357,15 +353,169 @@ void PlayerCore::HandleNeedsData(Track& track, const NeedsData& needs) {
   if (track.ended || track.granted || needs.max_samples == 0) {
     return;
   }
+  track.needs_data_pending = true;
+  track.grant_max = needs.max_samples;
+  TryGrant(track);
+}
+
+void PlayerCore::TryGrant(Track& track) {
+  if (track.ended || track.granted || !track.needs_data_pending) {
+    return;
+  }
   if (!playback_active_ && !config_.allow_preroll) {
-    track.needs_data_pending = true;
-    track.grant_max = needs.max_samples;
+    return;
+  }
+  if (playback_active_ && AudioIsDraining(track) && !ConsumerStalled(track) &&
+      track.audio->BufferedFrames() >
+          static_cast<size_t>(
+              std::get<AudioInfo>(track.stream.info.format).sample_rate)) {
+    SchedulePoll();
     return;
   }
   track.needs_data_pending = false;
   track.granted = true;
-  track.grant_max = needs.max_samples;
-  static_cast<void>(Deliver({.ticket = ticket_, .detail = needs}));
+  static_cast<void>(
+      Deliver({.ticket = ticket_,
+               .detail = NeedsData{.track_id = track.stream.info.track_id,
+                                   .max_samples = track.grant_max}}));
+}
+
+bool PlayerCore::AudioIsDraining(const Track& track) {
+  return track.audio != nullptr && track.audio->ReadCalls() > 0;
+}
+
+bool PlayerCore::ConsumerStalled(const Track& track) {
+  return track.idle_polls >= kStalledConsumerPolls;
+}
+
+void PlayerCore::SchedulePoll() {
+  if (poll_scheduled_ || stopped_) {
+    return;
+  }
+  poll_scheduled_ = true;
+  static_cast<void>(control_->PostTask(
+      [weak = weak_from_this()] {
+        if (auto player = weak.lock()) {
+          player->PollOutput();
+        }
+      },
+      absl::Milliseconds(kPollIntervalMilliseconds)));
+}
+
+void PlayerCore::PollOutput() {
+  poll_scheduled_ = false;
+  if (stopped_) {
+    return;
+  }
+  RefreshAudioClock();
+  bool again = false;
+  for (auto& track : tracks_) {
+    if (track.audio == nullptr) {
+      continue;
+    }
+    const uint64_t calls = track.audio->ReadCalls();
+    if (calls != track.observed_read_calls) {
+      track.observed_read_calls = calls;
+      track.idle_polls = 0;
+    } else if (track.idle_polls < kStalledConsumerPolls) {
+      ++track.idle_polls;
+    }
+    if (track.pending_end_of_stream.has_value()) {
+      if (track.audio->BufferedFrames() == 0 || ConsumerStalled(track)) {
+        const StateChanged state = *track.pending_end_of_stream;
+        track.pending_end_of_stream.reset();
+        CompleteEndOfStream(track, state);
+      } else if (playback_active_) {
+        again = true;
+      }
+    }
+    if (track.needs_data_pending && !track.granted) {
+      TryGrant(track);
+      if (track.needs_data_pending && playback_active_) {
+        again = true;
+      }
+    }
+  }
+  if (again) {
+    SchedulePoll();
+  }
+}
+
+const PlayerCore::Track* PlayerCore::AudioMaster() const {
+  const auto it = std::ranges::find_if(
+      tracks_, [](const Track& track) { return track.audio != nullptr; });
+  return it == tracks_.end() ? nullptr : &*it;
+}
+
+void PlayerCore::RefreshAudioClock() const {
+  const Track* master = AudioMaster();
+  if (master == nullptr || master->audio == nullptr) {
+    return;
+  }
+  const int64_t now_us = monotonic_micros_();
+  const bool audible = playback_active_ &&
+                       rate_ >= config_.minimum_audible_rate &&
+                       rate_ <= config_.maximum_audible_rate;
+  const AudioRing& ring = *master->audio;
+  if (!audible || (master->ended && ring.BufferedFrames() == 0)) {
+    ReleaseAudioClock(now_us, playback_active_);
+    return;
+  }
+  const AudioReadRecord record = ring.LatestRead();
+  if (record.sequence != audio_record_sequence_ &&
+      record.media_time.is_finite()) {
+    audio_record_sequence_ = record.sequence;
+    FeedAudioClock(*master, record, now_us);
+    return;
+  }
+  if (ring.Starved() && !audio_stalled_) {
+    clock_.SetPaused(true, now_us);
+    audio_stalled_ = true;
+  }
+}
+
+void PlayerCore::ReleaseAudioClock(int64_t now_us, bool resume) const {
+  if (resume && audio_stalled_) {
+    clock_.SetPaused(false, now_us);
+  }
+  audio_stalled_ = false;
+  if (audio_engaged_) {
+    clock_.SetAudioActive(false, now_us);
+    audio_engaged_ = false;
+  }
+}
+
+void PlayerCore::FeedAudioClock(const Track& master,
+                                const AudioReadRecord& record,
+                                int64_t now_us) const {
+  if (audio_stalled_) {
+    clock_.SetPaused(false, now_us);
+    audio_stalled_ = false;
+  }
+  TimeDelta latency = TimeDelta::Unknown();
+  if (master.audio_sink != nullptr) {
+    const auto reported = master.audio_sink->GetOutputLatency();
+    if (reported.ok()) {
+      latency = *reported;
+    }
+  }
+  if (audio_engaged_ && latency.is_finite() && audio_latency_.is_finite() &&
+      std::abs((latency - audio_latency_).InMicroseconds()) >
+          kLatencyChangeThresholdMicros) {
+    clock_.SlewAudioLatency(
+        latency, TimeDelta::FromMilliseconds(config_.sync.audio_offset_ms),
+        now_us, TimeDelta::FromMicroseconds(kAudioClockSlewMicros));
+  }
+  if (latency.is_finite()) {
+    audio_latency_ = latency;
+  }
+  clock_.UpdateAudio({.media_time = record.media_time,
+                      .output_latency = latency,
+                      .audio_offset = TimeDelta::FromMilliseconds(
+                          config_.sync.audio_offset_ms),
+                      .observed_at_us = record.observed_at_us},
+                     now_us);
+  audio_engaged_ = true;
 }
 
 void PlayerCore::HandleVideoFrame(Track& track, DecodedVideoFrame frame) {
@@ -385,7 +535,18 @@ void PlayerCore::HandleAudioBuffer(Track& track,
   }
   auto converted = audio_converter_->ConvertAudio(track.stream, buffer);
   if (converted.ok()) {
-    track.audio->Push(*converted);
+    const size_t channels = static_cast<size_t>(std::max(
+        std::get<AudioInfo>(track.stream.info.format).channel_count, 1));
+    const size_t output_frames = converted->size() / channels;
+    double microseconds_per_frame = 0.0;
+    if (output_frames > 0 && buffer.sample_rate > 0 && buffer.frame_count > 0) {
+      microseconds_per_frame = static_cast<double>(buffer.frame_count) *
+                               1'000'000.0 /
+                               static_cast<double>(buffer.sample_rate) /
+                               static_cast<double>(output_frames);
+    }
+    track.audio->Push(*converted, buffer.presentation_time,
+                      microseconds_per_frame);
     return;
   }
   static_cast<void>(
@@ -399,6 +560,16 @@ void PlayerCore::HandleStateChanged(Track& track, const StateChanged& state) {
   if (state.state != PlayerState::kEndOfStream) {
     return;
   }
+  if (playback_active_ && AudioIsDraining(track) &&
+      track.audio->BufferedFrames() > 0 && !ConsumerStalled(track)) {
+    track.pending_end_of_stream = state;
+    SchedulePoll();
+    return;
+  }
+  CompleteEndOfStream(track, state);
+}
+
+void PlayerCore::CompleteEndOfStream(Track& track, const StateChanged& state) {
   track.eos_notified = true;
   static_cast<void>(Deliver({.ticket = ticket_, .detail = state}));
   const bool all_drained = std::ranges::all_of(
@@ -462,7 +633,8 @@ absl::Status PlayerCore::InitialiseTrack(StreamConfig& stream) {
   Track track;
   track.stream = stream;
   if (stream.info.type() == StreamType::kVideo) {
-    track.frames = std::make_shared<FrameQueue>();
+    track.frames =
+        std::make_shared<FrameQueue>(config_.sync.frame_drop_lateness_percent);
     auto sink = port_.CreateVideoSink(stream.output_mode);
     if (!sink.ok()) {
       return sink.status();
@@ -474,8 +646,10 @@ absl::Status PlayerCore::InitialiseTrack(StreamConfig& stream) {
     track.video_sink = std::move(*sink);
   } else if (stream.info.type() == StreamType::kAudio) {
     const auto& audio = std::get<AudioInfo>(stream.info.format);
-    track.audio = std::make_shared<PcmRing>(
-        static_cast<size_t>(std::max(audio.channel_count, 1)));
+    track.audio = std::make_shared<AudioRing>(
+        static_cast<size_t>(std::max(audio.channel_count, 1)),
+        static_cast<size_t>(std::max(audio.sample_rate, 1)) * kRingSeconds,
+        audio.sample_rate, false, monotonic_micros_);
     auto sink = port_.CreateAudioSink();
     if (!sink.ok()) {
       return sink.status();
@@ -675,6 +849,8 @@ void PlayerCore::ResetGeneration(SeekTicket ticket, bool reset_clock,
                                  MediaTime position) {
   ticket_ = ticket;
   aggregate_eos_ = false;
+  audio_engaged_ = false;
+  audio_stalled_ = false;
   snapshot_.frames = {};
   if (audio_converter_ != nullptr) {
     audio_converter_->ResetAudioConverters();
@@ -688,15 +864,21 @@ void PlayerCore::ResetGeneration(SeekTicket ticket, bool reset_clock,
     if (track.frames != nullptr) {
       track.frames->Clear();
     }
+    track.pending_end_of_stream.reset();
     if (track.audio != nullptr) {
       track.audio->Clear();
+      audio_record_sequence_ = track.audio->LatestRead().sequence;
     }
     if (track.decoder != nullptr) {
       static_cast<void>(track.decoder->Flush(ticket));
     }
   }
   if (reset_clock) {
-    clock_.Reset(position, MonotonicMicros());
+    const int64_t now_us = monotonic_micros_();
+    clock_.Reset(position, now_us);
+    if (playback_active_) {
+      clock_.SetPaused(false, now_us);
+    }
   }
 }
 
@@ -722,13 +904,27 @@ absl::Status PlayerCore::Flush(SeekTicket ticket) {
   if (ticket == 0 || ticket <= ticket_) {
     return absl::InvalidArgumentError("invalid flush ticket");
   }
-  const MediaTime position = clock_.Now(MonotonicMicros());
+  const MediaTime position = clock_.Now(monotonic_micros_());
   ResetGeneration(ticket, true, position);
-  if (playback_active_) {
-    clock_.SetRate(rate_, MonotonicMicros());
-    clock_.SetPaused(rate_ == 0, MonotonicMicros());
-  }
   return absl::OkStatus();
+}
+
+void PlayerCore::ApplyRateToTrack(Track& track, bool rate_state_changed) {
+  if (track.audio_sink != nullptr &&
+      track.stream.info.type() == StreamType::kAudio) {
+    static_cast<void>(track.audio_sink->GetOutputLatency());
+  }
+  if (track.audio != nullptr) {
+    if (rate_state_changed) {
+      track.audio->SetPaused(!playback_active_);
+    }
+    if (playback_active_ && track.pending_end_of_stream.has_value()) {
+      SchedulePoll();
+    }
+  }
+  if (playback_active_) {
+    TryGrant(track);
+  }
 }
 
 absl::Status PlayerCore::SetPlaybackRate(double rate) {
@@ -748,9 +944,13 @@ absl::Status PlayerCore::SetPlaybackRate(double rate) {
       return status;
     }
   }
-  clock_.SetRate(rate, MonotonicMicros());
-  clock_.SetPaused(rate == 0, MonotonicMicros());
+  const int64_t now_us = monotonic_micros_();
+  clock_.SetRate(rate, now_us);
   playback_active_ = rate > 0;
+  if (!playback_active_) {
+    audio_stalled_ = false;
+  }
+  clock_.SetPaused(!playback_active_ || audio_stalled_, now_us);
   if (was_active != playback_active_) {
     static_cast<void>(
         Deliver({.ticket = ticket_,
@@ -760,19 +960,9 @@ absl::Status PlayerCore::SetPlaybackRate(double rate) {
                                         .track_id = std::nullopt}}));
   }
   for (auto& track : tracks_) {
-    if (track.audio_sink != nullptr &&
-        track.stream.info.type() == StreamType::kAudio) {
-      static_cast<void>(track.audio_sink->GetOutputLatency());
-    }
-    if (playback_active_ && track.needs_data_pending) {
-      track.needs_data_pending = false;
-      track.granted = true;
-      static_cast<void>(
-          Deliver({.ticket = ticket_,
-                   .detail = NeedsData{.track_id = track.stream.info.track_id,
-                                       .max_samples = track.grant_max}}));
-    }
+    ApplyRateToTrack(track, was_active != playback_active_);
   }
+  RefreshAudioClock();
   return absl::OkStatus();
 }
 
@@ -832,7 +1022,9 @@ absl::StatusOr<PlaybackSnapshot> PlayerCore::GetSnapshot() const {
     return status;
   }
   PlaybackSnapshot result = snapshot_;
-  result.media_time = clock_.Now(MonotonicMicros());
+  RefreshAudioClock();
+  result.media_time = clock_.Now(monotonic_micros_());
+  bool found_audio_sink = false;
   for (const auto& track : tracks_) {
     if (track.frames != nullptr) {
       result.frames.dropped += track.frames->DroppedFrames();
@@ -842,12 +1034,12 @@ absl::StatusOr<PlaybackSnapshot> PlayerCore::GetSnapshot() const {
       result.frames.dropped += stats.Dropped();
       result.frames.corrupted += stats.corrupted;
     }
-    if (track.audio_sink != nullptr) {
+    if (track.audio_sink != nullptr && !found_audio_sink) {
+      found_audio_sink = true;
       auto latency = track.audio_sink->GetOutputLatency();
       if (latency.ok()) {
         result.audio_output_latency = *latency;
       }
-      break;
     }
   }
   return result;
@@ -867,6 +1059,18 @@ absl::StatusOr<std::optional<DecodedVideoFrame>> PlayerCore::GetCurrentFrame(
         "current frame requires a texture video track");
   }
   return track->current_frame;
+}
+
+absl::Status PlayerCore::InjectError(PortError error) {
+  PortCallScope const scope;
+  auto status = Check();
+  if (!status.ok()) {
+    return status;
+  }
+  if (error.status.ok()) {
+    return absl::InvalidArgumentError("an injected error needs a failure");
+  }
+  return Deliver({.ticket = ticket_, .detail = std::move(error)});
 }
 
 absl::Status PlayerCore::Stop() {
@@ -906,10 +1110,16 @@ absl::Status PlayerCore::Stop() {
 
 absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
     PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks, Port& port,
-    std::shared_ptr<ControlTaskRunner> control) {
+    std::shared_ptr<ControlTaskRunner> control,
+    std::function<int64_t()> monotonic_micros) {
   if (config.api_version != kApiVersion || config.initial_ticket == 0 ||
       config.streams.empty() || callbacks == nullptr || control == nullptr) {
     return absl::InvalidArgumentError("invalid player configuration");
+  }
+  if (config.sync.frame_drop_lateness_percent < 0 ||
+      config.sync.frame_drop_lateness_percent > kMaxLatenessPercent ||
+      std::abs(config.sync.audio_offset_ms) > kMaxAudioOffsetMs) {
+    return absl::InvalidArgumentError("invalid synchronisation settings");
   }
   for (size_t i = 0; i < config.streams.size(); ++i) {
     if (std::ranges::any_of(
@@ -922,13 +1132,14 @@ absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
     }
   }
   auto player = std::make_shared<PlayerCore>(
-      std::move(config), std::move(callbacks), port, std::move(control));
+      std::move(config), std::move(callbacks), port, std::move(control),
+      std::move(monotonic_micros));
   auto status = player->Initialise();
   if (!status.ok()) {
     static_cast<void>(player->Stop());
     return status;
   }
-  class SharedPlayer final : public Player {
+  class SharedPlayer final : public Player, public ReferencePlayerTestHooks {
    public:
     explicit SharedPlayer(std::shared_ptr<PlayerCore> core)
         : core_(std::move(core)) {}
@@ -969,6 +1180,9 @@ absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
       return core_->GetCurrentFrame(track_id);
     }
     absl::Status Stop() override { return core_->Stop(); }
+    absl::Status InjectError(PortError error) override {
+      return core_->InjectError(std::move(error));
+    }
 
    private:
     std::shared_ptr<PlayerCore> core_;

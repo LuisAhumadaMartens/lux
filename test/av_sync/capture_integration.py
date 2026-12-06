@@ -1,3 +1,4 @@
+import json
 import pathlib
 import shutil
 import subprocess
@@ -16,7 +17,11 @@ def main():
     if shutil.which("ffmpeg") is None:
         print("SKIP: ffmpeg is unavailable for A/V capture generation")
         return 77
-    runner, analyser = sys.argv[1:]
+    if len(sys.argv) not in (3, 4):
+        print("usage: capture_integration.py <runner> <analyser> [rate]", file=sys.stderr)
+        return 2
+    runner, analyser = sys.argv[1:3]
+    rate = sys.argv[3] if len(sys.argv) == 4 else None
     runner = str(pathlib.Path(runner).resolve())
     with tempfile.TemporaryDirectory(prefix="lux-av-sync-") as directory:
         root = pathlib.Path(directory)
@@ -30,19 +35,33 @@ def main():
             "--container", "mp4",
             "--fps", "25",
             "--sample-rate", "48000",
-            "--duration", "8",
+            "--duration", "12" if rate is not None else "8",
         ])
         if result != 0:
             return result
-        result = run([runner, str(clip), str(capture)], cwd=root)
+        invocation = [runner]
+        if rate is not None:
+            invocation += ["--rate", rate]
+        result = run([*invocation, str(clip), str(capture)], cwd=root)
         if result != 0:
             return result
-        return run([
+        invocation = [
             sys.executable,
             analyser,
             "analyse", str(capture), "--json", str(report),
             "--plot", str(root / "report.svg"), "--enforce",
-        ])
+        ]
+        if rate is not None:
+            invocation.append("--require-steady-state")
+        result = run(invocation)
+        if result != 0 or rate is None:
+            return result
+        data = json.loads(report.read_text(encoding="utf-8"))
+        if (data["metadata"].get("playback_rate") != float(rate)
+                or not {"startup", "steady_state"} <= data["phases"].keys()):
+            print(f"capture at {rate}x lacks rate metadata or both phases", file=sys.stderr)
+            return 1
+        return 0
 
 
 if __name__ == "__main__":

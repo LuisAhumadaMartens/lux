@@ -1,4 +1,5 @@
 add_library(penumbra_reference_player STATIC
+  audio_ring.cc
   decoder_blocklist.cc
   decoder_chain.cc
   decoder_selection.cc
@@ -19,7 +20,8 @@ target_link_libraries(penumbra_reference_player PUBLIC
   absl::status
   absl::statusor
   absl::strings
-  absl::time)
+  absl::time
+  PRIVATE absl::int128)
 lux_target_options(penumbra_reference_player)
 install(TARGETS penumbra_reference_player EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

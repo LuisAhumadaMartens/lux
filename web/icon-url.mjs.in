@@ -1,0 +1,6 @@
+const tokens = @_icon_tokens@;
+
+export function iconUrl(token) {
+  if (!Object.prototype.hasOwnProperty.call(tokens, token)) return null;
+  return new URL(`./icons/${tokens[token]}`, import.meta.url);
+}

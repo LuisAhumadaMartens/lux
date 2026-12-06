@@ -19,6 +19,14 @@ lux_add_fuzz_target(
   DICT codec_config_fuzzer/codec_config_fuzzer.dict
   LIBRARIES umbra::codec)
 
+if(TARGET penumbra::desktop_http_range)
+  lux_add_fuzz_target(
+    NAME http_content_range_fuzzer
+    SOURCES http_content_range_fuzzer/http_content_range_fuzzer.cc
+    CORPUS http_content_range_fuzzer/corpus
+    LIBRARIES penumbra::desktop_http_range)
+endif()
+
 if(LUX_FUZZING)
   lux_add_fuzz_target(
     NAME ffmpeg_decoder_fuzzer
@@ -143,6 +151,12 @@ if(LUX_FUZZING)
   target_include_directories(dash_template_fuzzer PRIVATE
     "${PROJECT_SOURCE_DIR}/umbra/manifest/internal_include")
 endif()
+
+lux_add_fuzz_target(
+  NAME dash_index_resolver_fuzzer
+  SOURCES dash_index_resolver_fuzzer/dash_index_resolver_fuzzer.cc
+  CORPUS fmp4_fragment_fuzzer/corpus
+  LIBRARIES umbra::pipeline)
 
 lux_add_fuzz_target(
   NAME dash_mpd_update_fuzzer

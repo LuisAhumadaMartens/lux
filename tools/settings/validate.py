@@ -118,6 +118,11 @@ def validate_setting(record, release):
         require(isinstance(value, str), f"{kind} default must be a string")
     elif kind == "string_list":
         string_set(value)
+    if "format" in record:
+        require(kind == "string" and record["format"] == "rgb_hex",
+                "format must be rgb_hex on a string setting")
+        require(re.fullmatch(r"#[0-9a-fA-F]{6}", value) is not None,
+                "rgb_hex default must be #RRGGBB")
     if numeric:
         require("range" in record, "numeric setting requires a range")
         bounds = record["range"]
@@ -141,6 +146,7 @@ def validate_setting(record, release):
         require(type(auto["value"]) is int and auto["value"] == 0 and value == 0,
                 "auto must reserve integer zero and use it as the default")
         require((kind == "integer" and record["unit"] == "" and record["range"]["min"] == 0
+                 and isinstance(auto["policy"], str)
                  and auto["policy"] in {"hardware_concurrency_budget", "decoder_default"})
                 or (kind == "duration" and auto["policy"] == "half_frame_interval_capped"
                     and record["range"] == {"min": 0, "max": 8}),

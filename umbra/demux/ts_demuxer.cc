@@ -696,6 +696,11 @@ void TsDemuxer::HandlePes(Stream& stream, std::span<const uint8_t> pes,
   }
   const std::span<const uint8_t> payload =
       pes.subspan(header->payload_offset, end - header->payload_offset);
+  if (IsVideo(stream.kind) && payload.empty()) {
+    ++stats_.dropped_pes;
+    stream.discontinuity_pending = true;
+    return;
+  }
   std::optional<int64_t> dts;
   std::optional<int64_t> pts;
   if (header->dts.has_value()) {
@@ -811,7 +816,7 @@ void TsDemuxer::EmitCaptions(Stream& stream, ts::EsKind kind,
     return;
   }
   std::vector<std::vector<uint8_t>> payloads =
-      ExtractCaptionData(caption_codec, 4, *prefixed);
+      ExtractCaptionDataAnnexB(caption_codec, sample.data.span());
   for (std::vector<uint8_t>& payload : payloads) {
     if (stream.caption_stream_id == 0) {
       MetadataStreamInfo info;

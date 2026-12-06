@@ -202,6 +202,7 @@ struct MediaKeySession::State {
   struct StatusSink {
     struct PendingStatuses {
       uint64_t close_epoch = 0;
+      uint64_t receipt_serial = 0;
       std::vector<KeyInformation> statuses;
     };
 
@@ -230,6 +231,8 @@ struct MediaKeySession::State {
   uint64_t operation_serial = 0;
   uint64_t generation_serial = 0;
   uint64_t close_epoch = 0;
+  uint64_t status_receipt_serial = 0;
+  uint64_t published_status_serial = 0;
   std::vector<MessageEvent> messages_before_generation;
   std::vector<KeyInformation> statuses;
   MessageHandler message_handler;
@@ -255,8 +258,10 @@ struct MediaKeySession::State {
         }
         return;
       }
-      ++pending_messages;
       handler = message_handler;
+      if (handler) {
+        ++pending_messages;
+      }
     }
     if (handler) {
       handler(event);
@@ -285,8 +290,10 @@ struct MediaKeySession::State {
         const std::scoped_lock lock(mutex);
         if (session_state == SessionState::kCreated && !close_in_flight &&
             pending.close_epoch == close_epoch) {
-          ++pending_messages;
           handler = message_handler;
+          if (handler) {
+            ++pending_messages;
+          }
         }
       }
       if (handler) {
@@ -304,8 +311,9 @@ struct MediaKeySession::State {
           (sink->resolved && !sink->active)) {
         return;
       }
-      sink->events.push_back(
-          {.close_epoch = close_epoch, .statuses = std::move(reported)});
+      sink->events.push_back({.close_epoch = close_epoch,
+                              .receipt_serial = ++status_receipt_serial,
+                              .statuses = std::move(reported)});
       if (sink->resolved && sink->active && !sink->draining) {
         sink->draining = true;
         drain = true;
@@ -348,13 +356,16 @@ struct MediaKeySession::State {
           return;
         }
         const uint64_t event_epoch = sink->events.front().close_epoch;
+        const uint64_t receipt_serial = sink->events.front().receipt_serial;
         reported = std::move(sink->events.front().statuses);
         sink->events.pop_front();
 
         if (session_state != SessionState::kCreated || close_in_flight ||
-            event_epoch != close_epoch) {
+            event_epoch != close_epoch ||
+            receipt_serial < published_status_serial) {
           continue;
         }
+        published_status_serial = receipt_serial;
         statuses = reported;
         handler = statuses_handler;
       }
@@ -417,13 +428,21 @@ std::vector<KeyInformation> MediaKeySession::GetKeyStatuses() const {
 }
 
 void MediaKeySession::SetMessageHandler(MessageHandler handler) {
-  std::scoped_lock const lock(state_->mutex);
-  state_->message_handler = std::move(handler);
+  std::shared_ptr<State> const state = state_;
+  {
+    std::scoped_lock const lock(state->mutex);
+    state->message_handler.swap(handler);
+  }
+  handler = {};
 }
 
 void MediaKeySession::SetKeyStatusesHandler(KeyStatusesHandler handler) {
-  std::scoped_lock const lock(state_->mutex);
-  state_->statuses_handler = std::move(handler);
+  std::shared_ptr<State> const state = state_;
+  {
+    std::scoped_lock const lock(state->mutex);
+    state->statuses_handler.swap(handler);
+  }
+  handler = {};
 }
 
 void MediaKeySession::GenerateRequest(InitDataType init_data_type,

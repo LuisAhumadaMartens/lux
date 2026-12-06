@@ -212,6 +212,7 @@ void BufferedReader::ResetBufferAt(uint64_t offset) {
   }
   buffer_.clear();
   buffer_start_ = offset;
+  deferred_error_ = absl::OkStatus();
 }
 
 void BufferedReader::TrimBefore(uint64_t offset) {

@@ -2,7 +2,23 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-28 settings in the `network` namespace. See the [settings reference index](README.md).
+30 settings in the `network` namespace. See the [settings reference index](README.md).
+
+<a id="network.cmcd.content_id"></a>
+
+## `network.cmcd.content_id`
+
+Content identifier sent as the CMCD cid key when CMCD is enabled. The default is empty, which omits the key, following ADR-0020: Umbra never invents a content identifier. A value must be 1 to 64 printable ASCII characters or loading fails when CMCD is enabled.
+
+| Field | Value |
+|-------|-------|
+| Type | `string` |
+| Default | `""` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
 
 <a id="network.cmcd.enabled"></a>
 
@@ -479,6 +495,28 @@ SRT encryption key length in bytes. Passphrases are credentials, not settings.
 | `16` | Use a 16-byte key. |
 | `24` | Use a 24-byte key. |
 | `32` | Use a 32-byte key. |
+
+<a id="network.tls.post_quantum"></a>
+
+## `network.tls.post_quantum`
+
+Desktop TLS key-exchange policy. Apple URLSession and web fetch ignore this setting and use their platform TLS policy.
+
+| Field | Value |
+|-------|-------|
+| Type | `enum` |
+| Default | `"prefer"` |
+| Platforms | Linux, macOS |
+| Mutability | Live |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+| Value | Meaning |
+|-------|---------|
+| `prefer` | Offer X25519MLKEM768 before classical fallback groups when the TLS backend supports it. |
+| `off` | Offer only classical key-exchange groups. |
+| `require` | Require X25519MLKEM768 and fail if it cannot be negotiated. |
 
 <a id="network.udp.multicast.source_filter"></a>
 

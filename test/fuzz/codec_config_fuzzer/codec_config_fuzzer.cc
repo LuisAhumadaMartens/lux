@@ -232,7 +232,7 @@ void FuzzDec3(Bytes data) {
   if (box.ok()) {
     const absl::StatusOr<umbra::codec::Eac3Config> again =
         umbra::codec::ParseDec3(*box);
-    Check(again.ok());
+    Check(again.ok() && *again == *config);
   }
   CheckCodecStringRoundTrip(umbra::codec::ToCodec(*config));
   Check(umbra::codec::ToAudioInfo(*config).channel_count > 0);

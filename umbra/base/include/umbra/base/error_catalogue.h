@@ -38,6 +38,7 @@ enum class ErrorCode : std::uint32_t {
   kNetworkTlsFailed = 1011,
   kNetworkRedirectRefused = 1012,
   kNetworkRangeUnsatisfiable = 1013,
+  kNetworkTlsPostQuantumRequired = 1014,
   kManifestInvalid = 2001,
   kMediaCorrupt = 3001,
   kSourceTypeUnsupported = 3002,
@@ -68,7 +69,7 @@ struct ErrorCatalogueEntry {
   std::string_view description;
 };
 
-inline constexpr std::array<ErrorCatalogueEntry, 30> kErrorCatalogue{{
+inline constexpr std::array<ErrorCatalogueEntry, 31> kErrorCatalogue{{
     {.code = ErrorCode::kNetworkTimeout,
      .name = "NetworkTimeout",
      .category = ErrorCategory::kNetwork,
@@ -173,6 +174,15 @@ inline constexpr std::array<ErrorCatalogueEntry, 30> kErrorCatalogue{{
      .media_error = 2,
      .canonical = "OutOfRange",
      .description = "Server cannot satisfy the requested byte range"},
+    {.code = ErrorCode::kNetworkTlsPostQuantumRequired,
+     .name = "NetworkTlsPostQuantumRequired",
+     .category = ErrorCategory::kNetwork,
+     .severity = ErrorSeverity::kFatal,
+     .retryable = false,
+     .media_error = 2,
+     .canonical = "FailedPrecondition",
+     .description =
+         "TLS peer cannot negotiate the required post-quantum key exchange"},
     {.code = ErrorCode::kManifestInvalid,
      .name = "ManifestInvalid",
      .category = ErrorCategory::kManifest,

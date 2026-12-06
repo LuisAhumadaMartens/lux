@@ -505,13 +505,14 @@ TEST_F(NetworkTest, ByteStreamReportsSeekabilityAndSizeThenDeliversBytes) {
        .request_class = RequestClass::kInit},
       recorder);
   ASSERT_TRUE(stream.ok());
-  EXPECT_EQ(port_.ByteStreams().Pump(), 4U);
-  ASSERT_EQ(recorder->events.size(), 4U);
+  EXPECT_EQ(port_.ByteStreams().Pump(), 3U);
+  ASSERT_EQ(recorder->events.size(), 3U);
   EXPECT_EQ(recorder->events[0].kind, ByteEvent::Kind::kOpen);
   EXPECT_TRUE(recorder->events[0].info->seekable);
   EXPECT_EQ(recorder->events[0].info->size, 6U);
   EXPECT_EQ(recorder->events[1].chunk->data.size(), 3U);
-  EXPECT_EQ(recorder->events[3].kind, ByteEvent::Kind::kEnd);
+  EXPECT_EQ(recorder->events[1].chunk->data.span()[0], 4);
+  EXPECT_EQ(recorder->events[2].kind, ByteEvent::Kind::kEnd);
   const auto requests = port_.ByteStreams().Requests();
   ASSERT_EQ(requests.size(), 1U);
   EXPECT_EQ(requests[0].offset, 3U);

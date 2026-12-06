@@ -17,7 +17,11 @@ add_test(NAME layering_include_test
 add_test(NAME layering_target_graph_test
   COMMAND "${Python3_EXECUTABLE}" "${_layering_check}"
     links --graph "${PROJECT_BINARY_DIR}/layering/link-graph-$<CONFIG>.tsv")
+add_test(NAME layering_checker_unit_test
+  COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/tools/layering/test_check_layering.py")
 set_tests_properties(layering_include_test layering_target_graph_test
+  layering_checker_unit_test
   PROPERTIES LABELS layering)
 
 function(_lux_layering_fixture check fixture expect regex)
@@ -70,7 +74,7 @@ _lux_layering_fixture(links cli_cross_directory pass "")
 _lux_layering_fixture(links cli_links_internal_target fail
   "lux-cli: edge lux-cli -> umbra::player is not allowed")
 _lux_layering_fixture(links cli_links_other_abseil fail
-  "lux-cli: edge lux-cli -> absl::base is not allowed")
+  "lux-cli: edge lux-cli -> absl::strings is not allowed")
 _lux_layering_fixture(links cli_system_link fail
   "lux-cli: edge lux-cli -> -pthread is not allowed")
 _lux_layering_fixture(links cli_conditional_active fail

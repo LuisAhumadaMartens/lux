@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,9 +29,15 @@ struct FakeFaults {
   bool deliver_outside_callback_scope = false;
   bool ignore_seek_ticket = false;
   bool regress_media_time = false;
+  bool retain_decoder_grant_on_flush = false;
+  bool shift_decoder_audio_timestamps = false;
+  bool leak_stale_output_after_flush = false;
   bool transport_callback_after_stop = false;
   bool transport_arrival_regresses = false;
   bool fallback_retains_recipients = false;
+  bool elementary_samples_before_streams = false;
+  bool elementary_duplicate_error = false;
+  bool elementary_ignore_pause = false;
 };
 
 class FakePlayer;
@@ -77,6 +84,8 @@ class FakePlayer final : public Player {
   SeekTicket Ticket() const { return ticket_; }
   bool IsStopped() const { return stopped_; }
   bool PreservesPitch() const { return preserves_pitch_; }
+  const DecoderSettings& GetDecoderSettings() const { return config_.decoder; }
+  const SyncSettings& GetSyncSettings() const { return config_.sync; }
   const std::vector<double>& Rates() const { return rates_; }
   const std::vector<double>& Volumes() const { return volumes_; }
   const std::vector<MediaTime>& Seeks() const { return seeks_; }
@@ -119,7 +128,8 @@ class FakePlayer final : public Player {
 class FakeDecoder final : public Decoder {
  public:
   FakeDecoder(StreamConfig config, SeekTicket ticket,
-              std::shared_ptr<DecoderCallbacks> callbacks);
+              std::shared_ptr<DecoderCallbacks> callbacks,
+              FakeFaults faults = {});
   absl::Status WriteSamples(SeekTicket ticket,
                             std::span<const EncodedSample> samples) override;
   absl::Status EndOfStream(SeekTicket ticket) override;
@@ -129,9 +139,13 @@ class FakeDecoder final : public Decoder {
 
  private:
   absl::Status CheckRunning() const;
+  absl::Status EmitOutput(MediaTime presentation_time);
   StreamConfig config_;
   SeekTicket ticket_;
   std::shared_ptr<DecoderCallbacks> callbacks_;
+  FakeFaults faults_;
+  std::optional<MediaTime> last_output_;
+  std::optional<MediaTime> stale_output_;
   size_t grant_ = 0;
   bool ended_ = false;
   bool stopped_ = false;
@@ -221,6 +235,9 @@ class FakePort final : public Port {
       const override;
   absl::Status SetCaptionPreferencesObserver(
       std::shared_ptr<CaptionPreferencesObserver> observer) override;
+  [[nodiscard]] absl::StatusOr<AudioPreferences> GetAudioPreferences()
+      const override;
+  void SetAudioPreferences(AudioPreferences preferences);
   absl::StatusOr<std::shared_ptr<HttpTransport>> GetHttpTransport() override;
   [[nodiscard]] std::vector<std::shared_ptr<ByteStreamProvider>>
   ByteStreamProviders() const override;
@@ -249,6 +266,7 @@ class FakePort final : public Port {
   std::shared_ptr<MemoryPressureObserver> memory_observer_;
   std::shared_ptr<CaptionPreferencesObserver> caption_preferences_observer_;
   CaptionPreferences caption_preferences_;
+  AudioPreferences audio_preferences_;
   BufferBudgets buffer_budgets_;
   mutable std::mutex hooks_mutex_;
   size_t memory_callbacks_ = 0;

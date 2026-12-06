@@ -3,6 +3,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -24,10 +25,12 @@
 #include "lux/desktop_ui/text_shaper.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/interface/port_types.h"
 #include "umbra/player/text_track.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/machine.h"
+#include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
@@ -83,6 +86,11 @@ void DesktopUi::SetCaptionCues(std::vector<umbra::player::TextCue> cues,
   caption_media_time_us_ = media_time_us;
 }
 
+void DesktopUi::SetCaptionPreferences(
+    penumbra::CaptionPreferences preferences) {
+  caption_preferences_ = preferences;
+}
+
 void DesktopUi::Apply(const std::vector<umbra::ui::SequencedEffect>& effects) {
   std::vector<umbra::ui::SequencedEffect> forwarded;
   for (const umbra::ui::SequencedEffect& sequenced : effects) {
@@ -119,8 +127,8 @@ bool DesktopUi::HandleEvent(const SDL_Event& event) {
   const bool chrome_visible =
       snapshot_ != nullptr && snapshot_->modes.chrome_visible;
   const bool fullscreen =
-      snapshot_ != nullptr &&
-      snapshot_->modes.presentation == umbra::ui::PresentationMode::kFullscreen;
+      std::holds_alternative<umbra::ui::presentation::Fullscreen>(
+          machine_.State().presentation);
   const std::vector<umbra::ui::Input> inputs =
       translator_.Translate(event, layout_, chrome_visible, fullscreen);
   Dispatch(inputs);
@@ -162,7 +170,8 @@ bool DesktopUi::Frame(std::int64_t now_us) {
   }
   const penumbra::desktop::PixelSize pixels = presenter_.TargetPixels();
   const float density = presenter_.PixelDensity();
-  if (pixels.width <= 0 || pixels.height <= 0 || density <= 0) {
+  if (pixels.width <= 0 || pixels.height <= 0 || !std::isfinite(density) ||
+      density <= 0) {
     return false;
   }
   const Size logical{static_cast<float>(pixels.width) / density,
@@ -186,8 +195,10 @@ bool DesktopUi::Frame(std::int64_t now_us) {
   input.chrome_alpha =
       fade_.Advance(snapshot_->modes.chrome_visible, now_us, style);
   input.viewport = logical;
+  input.pixel_density = density;
   input.captions = &caption_cues_;
   input.media_time_us = caption_media_time_us_;
+  input.caption_preferences = caption_preferences_;
   draw_list_ = Compose(input);
   renderer_->SetDrawList(draw_list_);
   const umbra::ui::SeekBarSection& seek = snapshot_->seek_bar;

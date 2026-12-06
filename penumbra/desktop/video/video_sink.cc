@@ -15,10 +15,17 @@
 
 namespace penumbra::desktop {
 
-DesktopVideoSink::DesktopVideoSink(std::shared_ptr<Presenter> presenter)
-    : presenter_(std::move(presenter)) {}
+DesktopVideoSink::DesktopVideoSink(
+    std::shared_ptr<Presenter> presenter,
+    std::weak_ptr<DesktopVideoSinkObserver> observer)
+    : presenter_(std::move(presenter)), observer_(std::move(observer)) {}
+
+DesktopVideoSink::~DesktopVideoSink() { Release(); }
 
 absl::Status DesktopVideoSink::Start(std::shared_ptr<VideoFrameSource> frames) {
+  if (presenter_ == nullptr) {
+    return absl::FailedPreconditionError("The video sink is stopped");
+  }
   if (frames == nullptr) {
     return absl::InvalidArgumentError("A video sink needs a frame source");
   }
@@ -39,11 +46,24 @@ absl::Status DesktopVideoSink::SetBounds(OutputBounds bounds) {
 }
 
 absl::Status DesktopVideoSink::Stop() {
-  frames_.reset();
+  Release();
   return absl::OkStatus();
 }
 
+void DesktopVideoSink::Release() noexcept {
+  frames_.reset();
+  auto observer = observer_.lock();
+  observer_.reset();
+  if (observer != nullptr) {
+    observer->VideoSinkReleased();
+  }
+  presenter_.reset();
+}
+
 void DesktopVideoSink::SetVideoInfo(const VideoInfo& info) {
+  if (presenter_ == nullptr) {
+    return;
+  }
   sample_aspect_ratio_ = info.sample_aspect_ratio.is_positive()
                              ? info.sample_aspect_ratio
                              : Rational::Of(1, 1);
@@ -63,6 +83,9 @@ absl::Status DesktopVideoSink::RunFrame(MediaTime media_time) {
 }
 
 VideoPlaybackQuality DesktopVideoSink::PlaybackQuality() const {
+  if (presenter_ == nullptr) {
+    return {};
+  }
   const PresenterStats stats = presenter_->Stats();
   return VideoPlaybackQuality{.presented_frames = stats.presented_frames,
                               .dropped_frames = stats.dropped_frames};

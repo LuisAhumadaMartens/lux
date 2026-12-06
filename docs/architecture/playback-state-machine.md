@@ -120,8 +120,6 @@ The reset transitions and every row above are exercised by `EveryLegalTransition
 independent copy of this table. Every transition is also reported to `Config::on_transition` as a
 `StateTransition`; #50's trace macros will subscribe to that hook when they land.
 
-## Port contract assumptions
-
 ## Seeking
 
 `currentTime` uses an accurate seek. The sample source resolves the requested presentation time and the decode
@@ -157,9 +155,14 @@ The Penumbra `Player` has no play or pause call, and `PlayerState` only has `kRe
 - Buffering holds the port at rate 0, so the machine, not the port, decides when to resume: playback restarts when
   `readyState` is back at `HAVE_FUTURE_DATA`, which needs the preroll amount of data after a stall.
 
-Writes follow the pull flow: `NeedsData{track, max}` is forwarded to the source with the current ticket, and the
-source answers with at most `max` samples or an end of stream, which the machine writes with the current ticket.
-Answers with an old ticket, or without an outstanding grant, are dropped.
+Writes follow the pull flow: `NeedsData{track, max}` is forwarded to the source with the current ticket. The source
+may deliver up to `max` samples in one or more batches; each sample consumes one unit of the source grant. It must
+signal end of stream if fewer than `max` samples remain. Each port grant permits one write, so the machine writes
+available samples promptly and retains the remaining source grant independently. Samples arriving without a port
+grant are queued and delivered in order on later grants, splitting them if necessary. End of stream follows any
+queued samples on a separate port grant. A batch exceeding the remaining source grant is a fatal source contract
+violation. Answers with an old ticket, or without an outstanding source grant, are dropped; seeking clears pending
+samples and grants.
 
 ## `readyState`
 

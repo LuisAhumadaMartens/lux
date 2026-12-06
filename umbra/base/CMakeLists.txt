@@ -10,7 +10,8 @@ add_library(umbra_base STATIC
   thread_pool.cc
   tick_clock.cc
   status.cc
-  url_redactor.cc)
+  url_redactor.cc
+  xml_character_reference.cc)
 add_library(umbra::base ALIAS umbra_base)
 set_target_properties(umbra_base PROPERTIES EXPORT_NAME "umbra::base")
 target_include_directories(umbra_base PUBLIC

@@ -98,6 +98,19 @@ the generated `avc1` digits are lowercase and the `hvc1` digits uppercase. VP9 a
 generated with two digits and accepted with two or three, so a reserved code point above 99 still round-trips.
 The optional groups of VP9 and AV1 are all-or-none, as their bindings require.
 
+HLS `SUPPLEMENTAL-CODECS` entries retain their slash-separated compatibility brands. When Dolby Vision
+decoding is unsupported, the rendition filter queries the declared base codec only for profile 8 with HEVC
+or profile 10 with AV1, and only when a single `db1p` brand agrees with `VIDEO-RANGE=PQ` or a single `db4h`
+brand agrees with `VIDEO-RANGE=HLG`. Other profiles and missing or ambiguous brands do not trigger fallback.
+This conservative policy can exclude valid streams with incomplete or additional
+signalling; it trusts the manifest and does not verify the media bitstream.
+The capability query helper is not yet wired into adaptive playback, so this
+fallback does not yet affect production rendition selection.
+
+The [HLS draft](https://datatracker.ietf.org/doc/html/draft-pantos-hls-rfc8216bis-21#section-4.4.6.2)
+defines supplemental codecs and optional brands. [Dolby's profile specification](https://ott.dolby.com/OnDelKits/Dolby_Vision_Online_Delivery_Kit/v1/Documentation/Specs/Visio_Profiles/help_files/topics/c_dovi_profiles_public.html)
+distinguishes HDR10 and HLG compatibility from proprietary base layers.
+
 Strings generated from the sample media of the repository's tests match the `CODECS` values that ffmpeg's DASH
 muxer writes for the same files (`avc1.640028`, `mp4a.40.2`, `ac-3`, `ec-3`, `opus`, `av01.0.01M.08`), and the
 HEVC, VP9 and AV1 strings reproduce the examples of their bindings.

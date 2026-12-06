@@ -23,8 +23,15 @@ policy check cover generated files like hand-written ones. Generated files conta
 | `umbra` | `settings/schema/` | `umbra/settings/internal_include/umbra/settings/settings_keys.h`, `umbra/settings/settings_registry.cc`, `umbra/settings/internal_include/umbra/settings/platform.h` |
 | `reference` | `settings/schema/` | `docs/reference/settings/`: the [settings reference](../reference/settings/README.md) pages and `index.json` |
 | `test_all_types` | `tools/settings/fixtures/valid/` | `test/umbra/settings/all_types/`: a registry that exercises all eight types, an alias and a deprecation |
+| `abi` | `tools/settings/abi/schema.toml` | C ABI constants and event payload, plus TypeScript, Kotlin and Swift types under `antumbra/generated/` |
 
-Never edit an output. Fix `tools/settings/emitters/cpp.py` and regenerate.
+Never edit an output. Fix the relevant schema or generator and regenerate.
+
+The ABI schema describes the existing C event layout and constant values.
+The language event types model the payload, not the native structure's memory
+layout; bindings must read the C fields rather than assume a shared layout.
+The separate [error catalogue](errors.md#catalogue-maintenance) supplies error
+codes for all four languages.
 
 ### Pluggable emitters
 
@@ -109,7 +116,7 @@ store.Reset(Layer::kUser, kNetworkRetryMaxAttempts);
 - **Snapshots.** `TakeSnapshot()` returns an immutable copy of every effective value. A player takes one at creation
   and reads `restart` keys from it (and `next_load` keys when a source loads), so later writes do not change a running
   player.
-- **Explicit user values.** `Store::IsExplicit(key)` and `Snapshot::IsExplicit(key)` report whether the user layer
+- **Explicit user values.** `Store::IsExplicitlySet(key)` and `Snapshot::IsExplicitlySet(key)` report whether the user layer
   currently supplies the key, even when its value equals the compiled default. Locks suppress this state. Live
   `ObserveWithExplicit` subscribers are notified when explicitness changes, including a same-value set or reset, so
   a consumer can re-resolve field-by-field preferences. Ordinary observers retain effective-value-only behaviour.
@@ -125,10 +132,11 @@ auto subscription = store.Observe<ObservabilityLogLevel>(
     [](const ObservabilityLogLevel& level) { /* on `runner` */ });
 ```
 
-Only `live` keys can be observed; others return `FailedPrecondition` (read them through a snapshot). A notification is
+Only `live` keys can be observed; others return `FailedPrecondition` (read them through a snapshot). An ordinary notification is
 posted to the subscriber's `SequencedTaskRunner` whenever the **effective** value changes and never otherwise: a write
 that is shadowed by a higher layer, repeats the current value or is rejected posts nothing, and one `Reset(layer)`
-posts one notification per key that actually changed. Delivery is asynchronous (ADR-0015, and the `live` proposal in the
+posts one notification per key that actually changed. `ObserveWithExplicit` also delivers when the explicit user
+state changes, with both the effective value and explicit state captured at the change. Delivery is asynchronous (ADR-0015, and the `live` proposal in the
 [implementation contract](adr-0017-0019-implementation-contract.md#live-apply-mode-proposal-for-54-and-160)); a callback
 never runs inside the call that changed the value, and tests drive it with `TestTaskEnvironment::RunUntilIdle()`.
 Notifications are posted while the store lock is held so that a subscriber sees values in the order they took effect;

@@ -8,6 +8,7 @@ lux_disable_exceptions(umbra_pipeline_test_support)
 
 add_executable(umbra_pipeline_unittests
   buffer_manager_test.cc
+  dash_index_resolver_test.cc
   adaptive_source_test.cc
   memory_profile_test.cc
   event_queue_test.cc

@@ -75,17 +75,22 @@ class PostedRunner final : public penumbra::ControlTaskRunner,
 }
 
 std::unique_ptr<Player> Player::Create(PlayerOptions options) {
-  if (!options.post_task) {
+  if (!options.post_task ||
+      (options.ca_bundle_path.has_value() && options.ca_bundle_path->empty())) {
     return nullptr;
   }
 #ifdef LUX_DEFAULT_DESKTOP_PORT
-  auto created = penumbra::CreateDefaultPort(options.headless);
+  auto created =
+      penumbra::CreateDefaultPort(options.headless, options.ca_bundle_path);
   if (!created.ok()) {
     return nullptr;
   }
   return internal::PlayerAccess::CreateWithPort(std::move(options),
                                                 std::move(*created));
 #else
+  if (options.ca_bundle_path.has_value()) {
+    return nullptr;
+  }
   auto control = std::make_shared<PostedRunner>(options);
   internal::PlayerDependencies dependencies;
   dependencies.factory = std::make_shared<UnavailableFactory>();

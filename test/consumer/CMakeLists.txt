@@ -116,6 +116,12 @@ foreach(_include_dir IN LISTS _include_dirs)
       if(_included IN_LIST _standard_headers)
         continue()
       endif()
+      get_filename_component(_header_dir "${_header}" DIRECTORY)
+      if(_directive MATCHES "include[ \t]*\"" AND
+          _included MATCHES "^[A-Za-z0-9_]+\\.(h|hpp|hh|hxx)$" AND
+          EXISTS "${_include_dir}/${_header_dir}/${_included}")
+        continue()
+      endif()
       if(_included MATCHES "^(umbra|penumbra)/")
         set(_installed FALSE)
         foreach(_candidate_dir IN LISTS _include_dirs)

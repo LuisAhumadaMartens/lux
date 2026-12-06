@@ -12,6 +12,7 @@ export enum ErrorCode {
   NetworkTlsFailed = 1011,
   NetworkRedirectRefused = 1012,
   NetworkRangeUnsatisfiable = 1013,
+  NetworkTlsPostQuantumRequired = 1014,
   ManifestInvalid = 2001,
   MediaCorrupt = 3001,
   SourceTypeUnsupported = 3002,

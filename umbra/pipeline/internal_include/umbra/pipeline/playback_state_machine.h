@@ -85,6 +85,9 @@ class PlaybackStateMachine {
   [[nodiscard]] bool ClearVideoTrackSelection();
   [[nodiscard]] std::string SelectedAudioTrackId() const;
   [[nodiscard]] std::string SelectedVideoTrackId() const;
+  [[nodiscard]] std::optional<absl::Time> DateAt(
+      penumbra::MediaTime position) const;
+  [[nodiscard]] std::optional<absl::Time> TimelineStartDate() const;
   void Play(PlayCallback done);
   void Pause();
   absl::Status Seek(penumbra::MediaTime position);
@@ -99,6 +102,9 @@ class PlaybackStateMachine {
   void SetLoop(bool loop) { loop_ = loop; }
   void SetAutoplay(bool autoplay) { autoplay_ = autoplay; }
   void SetPreload(player::Preload preload);
+  void SetDecoderBlocklistOverrides(std::vector<std::string> extra_decoders,
+                                    std::vector<std::string> ignored_entries);
+  void SetSyncSettings(const penumbra::SyncSettings& sync);
   [[nodiscard]] absl::Status SetBufferConfig(BufferManager::Config config);
   [[nodiscard]] BufferManager::Config GetBufferConfig() const;
   [[nodiscard]] absl::Status SetTimeUpdateInterval(int interval_ms);
@@ -148,6 +154,8 @@ class PlaybackStateMachine {
     bool eos_written = false;
     bool source_ended = false;
     size_t grant = 0;
+    size_t source_grant = 0;
+    std::vector<penumbra::EncodedSample> pending_samples;
   };
 
   struct Anchor {
@@ -214,6 +222,7 @@ class PlaybackStateMachine {
   void OnSourceDuration(penumbra::MediaTime duration);
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
+  bool WritePendingSamples(TrackState& track);
   void OnSourceEndOfStream(penumbra::SeekTicket ticket, uint32_t track_id);
   void OnSourceError(base::ErrorDetail detail);
 
@@ -228,6 +237,8 @@ class PlaybackStateMachine {
   penumbra::PlayerFactory& factory_;
   std::shared_ptr<penumbra::ControlTaskRunner> control_;
   Config config_;
+  penumbra::DecoderSettings decoder_settings_;
+  penumbra::SyncSettings sync_settings_;
   BufferManager buffer_manager_;
   MemoryProfilePolicy memory_profile_;
   penumbra::Port* port_ = nullptr;
@@ -260,6 +271,7 @@ class PlaybackStateMachine {
   bool autoplay_ = false;
   bool loop_ = false;
   bool underflowed_ = false;
+  bool buffer_starved_ = false;
   bool rate_changed_since_presenting_ = true;
   bool shut_down_ = false;
   player::Preload preload_ = player::Preload::kMetadata;

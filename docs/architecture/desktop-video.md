@@ -128,6 +128,8 @@ lavapipe (`mesa-vulkan-drivers`, `libvulkan1`) because CI has no GPU.
 
 The GPU tests run through the same SDL_GPU code path on Metal (macOS) and on lavapipe (Linux, selected through SDL's
 `offscreen` video driver). They skip when no device exists, unless `LUX_REQUIRE_GPU=1`, which CI sets on Linux.
+Linux CI runs the native and sanitizer suites under Xvfb so that tests of windowed presentation also have an X11
+display. Those tests still require a working GPU device.
 The tolerances cover 8-bit quantisation of the encoded bars and the filtering precision of each GPU. ADR-0021 leaves
 numeric image thresholds to per-case review, so these values are #68's calibration for Metal and lavapipe, not a
 project-wide threshold. Leak freedom is checked by `GpuResourceCounters` (`Live()`) (every texture, transfer buffer, shader,

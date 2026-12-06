@@ -80,11 +80,17 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       ? new Promise(resolve => { transfer.resume = resolve; })
       : Promise.resolve();
 
+    const fail = (code, detail) => {
+      if (transfer.cancelled || transfer.terminal) return;
+      transfer.terminal = true;
+      callbacks.error(code, detail);
+    };
+
     const run = async () => {
       let response;
+      let url = request.url;
       let requestHookFinished = configuration.requestHook === null;
       try {
-        let url = request.url;
         if (configuration.requestHook) {
           const hooked = await configuration.requestHook({ url, init });
           if (hooked) {
@@ -104,7 +110,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       } catch (error) {
         if (transfer.cancelled || controller.signal.aborted) {
           if (!transfer.cancelled && controller.signal.reason === "connect timeout") {
-            callbacks.error("DEADLINE_EXCEEDED", "fetch request timed out before response headers");
+            fail("DEADLINE_EXCEEDED", "fetch request timed out before response headers");
           }
           return;
         }
@@ -113,7 +119,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
           : error instanceof TypeError
           ? `probable CORS failure or network error: ${error.message}`
           : `network error: ${String(error)}`;
-        callbacks.error("UNAVAILABLE", diagnostic);
+        fail("UNAVAILABLE", diagnostic);
         return;
       } finally {
         clearTimeout(transfer.timeout);
@@ -122,10 +128,11 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       if (transfer.cancelled) {
         return;
       }
-      if (new URL(request.url).protocol === "https:" &&
-          new URL(response.url).protocol === "http:" &&
+      const finalUrl = response.url || url;
+      if (new URL(url).protocol === "https:" &&
+          new URL(finalUrl).protocol === "http:" &&
           !request.allowHttpsDowngrade) {
-        callbacks.error("FAILED_PRECONDITION", "HTTPS to HTTP redirect refused");
+        fail("FAILED_PRECONDITION", "HTTPS to HTTP redirect refused");
         return;
       }
       transfer.responseStart = performance.now();
@@ -133,8 +140,8 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       callbacks.response({
         status: response.status,
         headers: Array.from(response.headers.entries()),
-        finalUrl: response.url,
-        protocol: protocolFor(response.url)
+        finalUrl,
+        protocol: protocolFor(finalUrl)
       });
       if (!response.body || request.method === "HEAD") {
         finish();
@@ -151,7 +158,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
           result = await transfer.reader.read();
         } catch (error) {
           if (!transfer.cancelled) {
-            callbacks.error("UNAVAILABLE", `response body read failed: ${String(error)}`);
+            fail("UNAVAILABLE", `response body read failed: ${String(error)}`);
           }
           return;
         }
@@ -186,7 +193,10 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       });
     };
 
-    const task = run().finally(() => {
+    const task = run().catch(error => {
+      if (transfer.terminal) throw error;
+      fail("UNAVAILABLE", `fetch transport failure: ${String(error)}`);
+    }).finally(() => {
       transfer.terminal = true;
       transfers.delete(transfer);
       callbacks.ended?.();

@@ -18,6 +18,7 @@
 #include "umbra/codec/reader_util.h"
 #include "umbra/demux/mp4_box.h"
 #include "umbra/demux/mp4_types.h"
+#include "umbra/observability/log.h"
 
 namespace umbra::demux {
 namespace {
@@ -254,9 +255,16 @@ class MoofParser {
       if (child.type == kTraf) {
         LUX_RETURN_IF_ERROR(ParseTraf(child.payload));
       } else if (child.type == kBoxPssh) {
-        LUX_ASSIGN_OR_RETURN(auto header,
-                             codec::ParseProtectionSystemHeader(child.payload));
-        fragment_.protection_headers.push_back(std::move(header));
+        auto header = codec::ParseProtectionSystemHeader(child.payload);
+        if (!header.ok()) {
+          if (header.status().code() != absl::StatusCode::kDataLoss) {
+            return header.status();
+          }
+          LUX_LOG(kDemux, kWarning).Field("status", header.status().ToString())
+              << "skipping malformed fragment pssh";
+          continue;
+        }
+        fragment_.protection_headers.push_back(std::move(*header));
       }
     }
     fragment_.moof_offset = moof_offset_;

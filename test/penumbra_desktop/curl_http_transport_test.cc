@@ -46,6 +46,7 @@ namespace penumbra::desktop {
 namespace {
 
 using test::HttpTestServer;
+using test::HttpTestServerOptions;
 using test::ServerConnection;
 using test::ServerHeader;
 using test::ServerRequest;
@@ -205,8 +206,9 @@ class CurlTransportTest : public ::testing::Test {
     }
   }
 
-  void StartServer(test::ServerHandler handler, bool tls = false) {
-    auto server = HttpTestServer::Start(tls, std::move(handler));
+  void StartServer(test::ServerHandler handler, bool tls = false,
+                   const HttpTestServerOptions& options = {}) {
+    auto server = HttpTestServer::Start(tls, std::move(handler), options);
     ASSERT_TRUE(server.ok());
     server_ = *std::move(server);
   }
@@ -239,7 +241,7 @@ class CurlTransportTest : public ::testing::Test {
       out << server_->CertificatePem();
     }
     auto transport =
-        CurlHttpTransport::Create({.ca_bundle_path = path.string()});
+        CurlHttpTransport::Create({.ca_bundle_path = path.string(), .log = {}});
     EXPECT_TRUE(transport.ok());
     return *std::move(transport);
   }
@@ -256,6 +258,85 @@ TEST_F(CurlTransportTest, TheBuildHasOpenSslThreeAndHttp2) {
   ASSERT_NE(info->ssl_version, nullptr);
   EXPECT_NE(std::string(info->ssl_version).find("OpenSSL/3"), std::string::npos)
       << info->ssl_version;
+}
+
+TEST_F(CurlTransportTest, TimestampsEachGatedResponseBurst) {
+  struct Burst {
+    absl::Duration before_write;
+    absl::Duration after_delivery;
+    std::vector<absl::Duration> arrivals;
+  };
+  struct Observations {
+    bool done = false;
+    bool success = true;
+    std::vector<Burst> bursts;
+  };
+  const auto collector = std::make_shared<Collector>();
+  const auto observations = std::make_shared<Observations>();
+  const auto pieces = std::make_shared<const std::vector<std::string>>(
+      std::vector<std::string>{"first", "second", "third"});
+  StartServer([collector, observations, pieces](ServerConnection& connection,
+                                                const ServerRequest&) {
+    const auto now = [] {
+      return absl::FromChrono(
+          std::chrono::steady_clock::now().time_since_epoch());
+    };
+    bool success = test::SendHead(connection, 200,
+                                  {{.name = "Content-Length", .value = "16"}});
+    std::size_t expected_bytes = 0;
+    for (const auto& piece : *pieces) {
+      if (!success) {
+        break;
+      }
+      std::size_t previous_count = 0;
+      {
+        const std::scoped_lock lock(collector->mutex_);
+        previous_count = collector->arrivals.size();
+      }
+      const auto before_write = now();
+      expected_bytes += piece.size();
+      success = connection.Write(piece) && collector->WaitFor([&] {
+        return collector->body.size() >= expected_bytes;
+      });
+      if (!success) {
+        break;
+      }
+      const auto after_delivery = now();
+      const std::scoped_lock lock(collector->mutex_);
+      observations->bursts.push_back(
+          {.before_write = before_write,
+           .after_delivery = after_delivery,
+           .arrivals = std::vector<absl::Duration>(
+               collector->arrivals.begin() +
+                   static_cast<std::vector<absl::Duration>::difference_type>(
+                       previous_count),
+               collector->arrivals.end())});
+    }
+    {
+      const std::scoped_lock lock(collector->mutex_);
+      observations->success = success;
+      observations->done = true;
+      collector->wake_.notify_all();
+    }
+  });
+  auto handle =
+      transport_->Start(Get(server_->BaseUrl() + "/bursts"), collector);
+  ASSERT_TRUE(handle.ok());
+  handles_.push_back(*std::move(handle));
+  ASSERT_TRUE(collector->WaitFor([&] { return observations->done; }));
+  ASSERT_TRUE(collector->WaitTerminal());
+  const std::scoped_lock lock(collector->mutex_);
+  ASSERT_TRUE(observations->success);
+  ASSERT_EQ(collector->body, "firstsecondthird");
+  ASSERT_EQ(observations->bursts.size(), pieces->size());
+  EXPECT_TRUE(std::ranges::is_sorted(collector->arrivals));
+  for (const auto& burst : observations->bursts) {
+    ASSERT_FALSE(burst.arrivals.empty());
+    for (const auto arrival : burst.arrivals) {
+      EXPECT_GE(arrival, burst.before_write);
+      EXPECT_LE(arrival, burst.after_delivery);
+    }
+  }
 }
 
 TEST_F(CurlTransportTest, DeliversTheHeadChunksAndOrderedMetrics) {
@@ -451,6 +532,59 @@ TEST_F(CurlTransportTest, ATrustedCertificateServesOverTls) {
   EXPECT_EQ(collector->head->status, 200);
   EXPECT_EQ(collector->body, Pattern(2000));
   EXPECT_TRUE(collector->metrics->tls.has_value());
+}
+
+TEST_F(CurlTransportTest, PreferNegotiatesHybridAndReportsTlsDetails) {
+  StartServer(FileHandler(Pattern(200), false), true,
+              {.tls_groups = "X25519MLKEM768", .tls13_only = true});
+  const auto transport = TrustingTransport();
+  const auto collector =
+      Fetch(Get(server_->BaseUrl() + "/media.mp4"), transport.get());
+  ASSERT_TRUE(collector->metrics.has_value())
+      << collector->error.value_or(absl::OkStatus());
+  EXPECT_EQ(collector->metrics->tls_version, "TLSv1.3");
+  EXPECT_EQ(collector->metrics->tls_key_exchange_group, "X25519MLKEM768");
+  EXPECT_EQ(server_->NegotiatedGroup(), "X25519MLKEM768");
+}
+
+TEST_F(CurlTransportTest, PreferFallsBackToClassicalTlsGroups) {
+  StartServer(FileHandler(Pattern(200), false), true,
+              {.tls_groups = "X25519", .tls13_only = true});
+  const auto transport = TrustingTransport();
+  const auto collector =
+      Fetch(Get(server_->BaseUrl() + "/media.mp4"), transport.get());
+  ASSERT_TRUE(collector->metrics.has_value())
+      << collector->error.value_or(absl::OkStatus());
+  EXPECT_EQ(collector->metrics->tls_version, "TLSv1.3");
+  EXPECT_EQ(collector->metrics->tls_key_exchange_group, "X25519");
+  EXPECT_EQ(server_->NegotiatedGroup(), "x25519");
+}
+
+TEST_F(CurlTransportTest, RequireFailsWhenTheServerOnlySupportsClassicalTls) {
+  StartServer(FileHandler(Pattern(200), false), true,
+              {.tls_groups = "X25519", .tls13_only = true});
+  const auto transport = TrustingTransport();
+  transport->SetTlsPostQuantumMode(TlsPostQuantumMode::kRequire);
+  const auto collector =
+      Fetch(Get(server_->BaseUrl() + "/media.mp4"), transport.get());
+  ASSERT_TRUE(collector->error.has_value());
+  EXPECT_EQ(collector->error->code(), absl::StatusCode::kFailedPrecondition);
+  EXPECT_TRUE(
+      collector->error->GetPayload(kTlsPostQuantumRequiredPayload).has_value());
+  EXPECT_TRUE(server_->Requests().empty());
+}
+
+TEST_F(CurlTransportTest, OffOffersOnlyClassicalTlsGroups) {
+  StartServer(FileHandler(Pattern(200), false), true,
+              {.tls_groups = "X25519MLKEM768:X25519", .tls13_only = true});
+  const auto transport = TrustingTransport();
+  transport->SetTlsPostQuantumMode(TlsPostQuantumMode::kOff);
+  const auto collector =
+      Fetch(Get(server_->BaseUrl() + "/media.mp4"), transport.get());
+  ASSERT_TRUE(collector->metrics.has_value())
+      << collector->error.value_or(absl::OkStatus());
+  EXPECT_EQ(collector->metrics->tls_key_exchange_group, "X25519");
+  EXPECT_EQ(server_->NegotiatedGroup(), "x25519");
 }
 
 TEST_F(CurlTransportTest, AnHttpsToHttpRedirectIsRefusedByDefault) {

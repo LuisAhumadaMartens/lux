@@ -62,6 +62,7 @@ class DesktopUi {
                  const design_tokens::Overrides& overrides);
   void SetCaptionCues(std::vector<umbra::player::TextCue> cues,
                       std::int64_t media_time_us);
+  void SetCaptionPreferences(penumbra::CaptionPreferences preferences);
 
  private:
   struct PendingTimer {
@@ -90,6 +91,7 @@ class DesktopUi {
   DrawList draw_list_;
   std::vector<umbra::player::TextCue> caption_cues_;
   std::int64_t caption_media_time_us_ = 0;
+  penumbra::CaptionPreferences caption_preferences_;
   std::vector<PendingTimer> timers_;
   EffectSink sink_;
   bool animating_ = false;

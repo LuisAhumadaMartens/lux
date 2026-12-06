@@ -98,5 +98,21 @@ TEST(LanguagePreferencesTest, KeepsMainTrackWhenLanguageHasNoDescription) {
             0U);
 }
 
+TEST(LanguagePreferencesTest, DescriptionLanguageTagsIgnoreCase) {
+  const std::vector<std::string> preferences = {"en"};
+  const std::vector<std::string> languages = {"en-US", "EN-us", "en-GB"};
+  const std::vector<std::uint8_t> descriptions = {0, 1, 1};
+
+  EXPECT_EQ(FindPreferredAudioTrack(preferences, languages, descriptions, true),
+            1U);
+}
+
+TEST(LanguagePreferencesTest, DescriptionDoesNotAssumeMissingLanguagesMatch) {
+  const std::vector<std::string> languages = {"", ""};
+  const std::vector<std::uint8_t> descriptions = {0, 1};
+
+  EXPECT_EQ(PreferDescriptionForLanguage(0, languages, descriptions), 0U);
+}
+
 }
 }

@@ -8,9 +8,10 @@ fails CTest locally and in CI instead of waiting for review.
 | Test | What it inspects | Fails when |
 |------|------------------|------------|
 | `layering_include_test` | `#include`, `#include_next` and `#import` directives in `umbra/`, `penumbra/interface/` and every port under `penumbra/` | Umbra or the interface includes a header outside its allowlist, uses a computed include, or a port includes another port |
-| `layering_target_graph_test` | The configured CMake link graph, after generator expressions are evaluated | An `umbra::*` target or `penumbra::interface` reaches a target or library outside its allowlist, directly or transitively; a port reaches another port; or `lux-cli` directly links anything outside the public player, desktop UI and `absl::strings` targets |
+| `layering_target_graph_test` | The configured CMake link graph, after generator expressions are evaluated | An `umbra::*` target or `penumbra::interface` reaches a target or library outside its allowlist, directly or transitively; a port reaches another port; or `lux-cli` directly links anything outside the public player and desktop UI targets |
+| `layering_checker_unit_test` | Synthetic link graphs passed directly to the checker | A raw system-link item is missed, a third-party framework is treated as a system framework, or a target with a system-like name bypasses traversal |
 
-Both are labelled `layering`. Fixture tests named `layering_include_test.<case>` and
+All three are labelled `layering`. Fixture tests named `layering_include_test.<case>` and
 `layering_target_graph_test.<case>` prove that each check passes a clean input and rejects each kind of
 violation with the expected message.
 
@@ -29,14 +30,13 @@ a `links` section, each with:
 
 Link entries also set `traverse`. Umbra targets and `penumbra::interface` are traversed, so a port reached through
 them is still caught. Abseil and `Threads::Threads` are not: they encapsulate their own platform dependencies.
-The `lux-cli` scope is `direct_only`: it checks direct links against `lux::player`, `lux::desktop_ui` and
-`absl::strings`. The Abseil exception supports floating-point parsing on the Apple deployment floors; the
-public-only link criterion in #99 remains open. The public targets' own links are not checked by this scope.
+The `lux-cli` scope is `direct_only`: it checks direct links against `lux::player` and `lux::desktop_ui`.
+The public targets' own links are not checked by this scope.
 System-link exceptions do not apply to it.
-The `links.system_links` rule also recognises operating-system link items, including Apple frameworks, thread
-runtimes, `libm`, `libdl`, `librt` and the Windows system libraries used by the build. These are terminal edges for
-all layered targets and ports. The rule does not match ordinary third-party libraries, which remain subject to
-the layer allowlists.
+The `links.system_links` rule recognises raw operating-system link items, including explicitly named Apple
+frameworks, POSIX thread runtimes, `libm`, `libdl`, `librt` and the Windows system libraries used by the build.
+`Threads::Threads` is an explicitly approved system target. These are terminal edges for all layered targets and
+ports. Ordinary third-party libraries remain subject to the layer allowlists.
 
 FFmpeg needs no entry. An Umbra scope allows only the entries above, so a libavformat header or library in `umbra/`
 fails both checks, and a port may use its platform libraries, so `penumbra/desktop` links libavformat for the
@@ -104,10 +104,10 @@ is part of the production build.
 | `links/umbra_links_port` | A static `umbra::engine` privately linking `penumbra::desktop` |
 | `links/umbra_reaches_platform_library` | `umbra::engine -> umbra::helper -> SDL3::SDL3` |
 | `links/port_links_port` | `penumbra::desktop -> penumbra::web` |
-| `links/cli_clean` | `lux-cli` links the public player and desktop UI targets and `absl::strings`; the public targets link Umbra and desktop-port implementation targets |
+| `links/cli_clean` | `lux-cli` links the public player and desktop UI targets; the public targets link Umbra and desktop-port implementation targets |
 | `links/cli_cross_directory` | `lux-cli` links a public target from another CMake directory |
 | `links/cli_links_internal_target` | `lux-cli` directly links `umbra::player` |
-| `links/cli_links_other_abseil` | `lux-cli` directly links an Abseil target other than `absl::strings` |
+| `links/cli_links_other_abseil` | `lux-cli` directly links `absl::strings` |
 | `links/cli_system_link` | `lux-cli` directly links the otherwise permitted `-pthread` system link |
 | `links/cli_conditional_active` and `links/cli_conditional_inactive` | A configuration-dependent direct link is checked when active and omitted when inactive |
 | `links/cli_absent` | Pass: no CLI target is present, as in a port-none build |

@@ -3,6 +3,9 @@
 
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
-  penumbra::conformance::InstallReportFromArguments(argc, argv);
-  return RUN_ALL_TESTS();
+  bool report_write_failed = false;
+  penumbra::conformance::InstallReportFromArguments(argc, argv,
+                                                    report_write_failed);
+  const int result = RUN_ALL_TESTS();
+  return report_write_failed ? 1 : result;
 }

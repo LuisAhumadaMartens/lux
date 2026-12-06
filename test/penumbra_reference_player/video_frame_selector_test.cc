@@ -63,5 +63,36 @@ TEST(VideoFrameSelectorTest, CountersResetForANewPlaybackGeneration) {
   EXPECT_EQ(selector.DroppedFrames(), 0U);
 }
 
+TEST(VideoFrameSelectorTest, DoesNotCountLateFramesBeyondAnEarlyFrame) {
+  VideoFrameSelector selector;
+  const std::array frames{Frame(0, 40'000), Frame(200'000, 40'000),
+                          Frame(40'000, 40'000)};
+  const auto selection =
+      selector.Select(frames, MediaTime::FromMilliseconds(100));
+  EXPECT_FALSE(selection.frame_index.has_value());
+  EXPECT_EQ(selection.dropped_frames, 1U);
+  EXPECT_EQ(selector.DroppedFrames(), 1U);
+}
+
+TEST(VideoFrameSelectorTest, DoesNotCountLateFramesBeyondSelectedFrame) {
+  VideoFrameSelector selector;
+  const std::array frames{Frame(80'000, 40'000), Frame(0, 40'000)};
+  const auto selection =
+      selector.Select(frames, MediaTime::FromMilliseconds(100));
+  ASSERT_TRUE(selection.frame_index.has_value());
+  EXPECT_EQ(*selection.frame_index, 0U);
+  EXPECT_EQ(selection.dropped_frames, 0U);
+}
+
+TEST(VideoFrameSelectorTest, FindsDueFrameAfterAnEarlyFrame) {
+  VideoFrameSelector selector;
+  const std::array frames{Frame(200'000, 40'000), Frame(80'000, 40'000)};
+  const auto selection =
+      selector.Select(frames, MediaTime::FromMilliseconds(100));
+  ASSERT_TRUE(selection.frame_index.has_value());
+  EXPECT_EQ(*selection.frame_index, 1U);
+  EXPECT_EQ(selection.dropped_frames, 0U);
+}
+
 }
 }

@@ -371,8 +371,8 @@ bool FieldsInRange(const HevcConfig& config) {
          config.nal_length_size <= 4 &&
          config.min_spatial_segmentation_idc <= 0xfff &&
          config.parallelism_type <= 3 && config.chroma_format <= 3 &&
-         config.bit_depth_luma >= 8 && config.bit_depth_luma <= 16 &&
-         config.bit_depth_chroma >= 8 && config.bit_depth_chroma <= 16 &&
+         config.bit_depth_luma >= 8 && config.bit_depth_luma <= 15 &&
+         config.bit_depth_chroma >= 8 && config.bit_depth_chroma <= 15 &&
          config.constant_frame_rate <= 3;
 }
 

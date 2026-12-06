@@ -48,6 +48,8 @@ target_link_libraries(antumbra_desktop_ui
     absl::statusor
   PRIVATE
     umbra::caption_layout
+    umbra::caption_preferences
+    umbra::settings
     umbra::observability
     Freetype::Freetype
     harfbuzz::harfbuzz

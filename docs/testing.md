@@ -55,7 +55,8 @@ The A/V synchronisation analyser consumes captures of presented flashes and audi
 calibration, output fields and synthetic-CI boundary are documented in [`test/av_sync/README.md`](../test/av_sync/README.md).
 The short Linux smoke job runs on pull requests and pushes only when the classifier detects A/V analyser, fixture or
 workflow changes. The full Linux/macOS container and rate matrix runs weekly and on manual dispatch through
-[`av-sync-full.yml`](../.github/workflows/av-sync-full.yml).
+[`av-sync-full.yml`](../.github/workflows/av-sync-full.yml). Its eight-second playback captures must contain
+steady-state markers; they are not evidence of ten-minute playback.
 Clip verification compares the reported frame rates with the exact intended rational rate, allowing a relative
 error of at most one part per million. WebM timestamp and frame-duration rounding can make FFprobe report a nearby
 rational instead of the source rate. This tolerance still distinguishes 60000/1001 fps from 60 fps.

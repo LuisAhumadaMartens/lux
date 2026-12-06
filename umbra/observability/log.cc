@@ -99,14 +99,14 @@ void Emit(Category category, Level level, const std::string& message,
       .thread = CurrentThread()};
   record.fields.reserve(fields.size());
   for (LogField& field : fields) {
+    FieldValue value = std::move(field.value);
+    if (const auto* text = std::get_if<std::string>(&value)) {
+      value = active.RedactField(field.name, *text);
+    }
     std::string name = IsLowerSnakeCase(field.name)
                            ? std::move(field.name)
                            : std::string("invalid_field_name");
-    if (const auto* text = std::get_if<std::string>(&field.value)) {
-      record.fields.push_back({name, active.RedactField(name, *text)});
-    } else {
-      record.fields.push_back({std::move(name), std::move(field.value)});
-    }
+    record.fields.push_back({std::move(name), std::move(value)});
   }
   sink->Write(record);
 }

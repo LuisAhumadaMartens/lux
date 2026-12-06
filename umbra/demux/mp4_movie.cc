@@ -17,6 +17,7 @@
 #include "umbra/demux/mp4_sample_entry.h"
 #include "umbra/demux/mp4_tables.h"
 #include "umbra/demux/mp4_types.h"
+#include "umbra/observability/log.h"
 
 namespace umbra::demux {
 namespace {
@@ -101,9 +102,16 @@ class MovieParser {
 
   absl::Status Dispatch(const ChildBox& box, size_t depth) {
     if (box.type == kBoxPssh && depth == 1) {
-      LUX_ASSIGN_OR_RETURN(auto header,
-                           codec::ParseProtectionSystemHeader(box.payload));
-      movie_.protection_headers.push_back(std::move(header));
+      auto header = codec::ParseProtectionSystemHeader(box.payload);
+      if (!header.ok()) {
+        if (header.status().code() != absl::StatusCode::kDataLoss) {
+          return header.status();
+        }
+        LUX_LOG(kDemux, kWarning).Field("status", header.status().ToString())
+            << "skipping malformed movie pssh";
+        return absl::OkStatus();
+      }
+      movie_.protection_headers.push_back(std::move(*header));
       return absl::OkStatus();
     }
     if (box.type == kTrak) {

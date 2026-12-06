@@ -155,14 +155,23 @@ register credential values in the debug allowlist.
 `tomllib` like the settings schema. Each record declares code, category,
 severity, retryability, canonical code, future MediaError code and plain text.
 The generator rejects duplicates, wrong ranges, incomplete category coverage,
-invalid metadata and unrecognised fields. Generated C++20 metadata, TypeScript,
-Kotlin and Swift enums and reference Markdown are committed:
+invalid metadata and unrecognised fields. Generated C++20 metadata, C ABI
+constants, TypeScript, Kotlin and Swift enums, a JSON table for the web binding
+tests (`web/generated/error_catalogue.json`) and reference Markdown are
+committed. Catalogue codes are distinct from the HTML MediaError codes carried
+by the current C event payload:
 
 ```sh
 python3 tools/errors/generate.py
 python3 tools/errors/generate.py --check
 python3 tools/errors/generate_test.py
 ```
+
+Every catalogue entry is tested at each boundary. The C++ mapping test checks that
+`MediaErrorCodeFor` returns the declared MediaError code. A parameterised C ABI test
+fails a source open with each entry and checks that the play diagnostic carries the
+same `mediaCode`. The JavaScript binding test reads the generated table and checks
+that `LuxMediaError` reports the declared code for every entry.
 
 CI runs the drift check explicitly. Ordinary builds need no generator or
 Python 3.11; CTest also runs generator checks when a suitable interpreter is

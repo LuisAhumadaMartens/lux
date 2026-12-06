@@ -21,7 +21,7 @@ extend-ignore-re = [
   "\\[Color\\]",
   "\\bColor (?:[Mm]odule|\\(colour)",
   "\\bdocumentation catalog\\b",
-  "(?m)^\\\\(?:var|fn|enum|class|struct|typedef|file|namespace)\\b.*$",
+  "(?m)^\\\\(?:var|fn|enum|class|struct|typedef|file|namespace|def)\\b.*$",
 ]
 
 [default.extend-words]

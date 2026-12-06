@@ -313,6 +313,8 @@ TEST(DrmSessionTest, FailedOperationsDiscardAndDeactivateTheirStatusCallbacks) {
   EXPECT_EQ(session.GetState(), SessionState::kCreated);
 
   bool generated = false;
+  int messages = 0;
+  session.SetMessageHandler([&](const MessageEvent&) { ++messages; });
   session.GenerateRequest(
       InitDataType::kCenc, {1, 2, 3},
       [&](const OperationResult& result) { generated = result.Succeeded(); });
@@ -320,6 +322,7 @@ TEST(DrmSessionTest, FailedOperationsDiscardAndDeactivateTheirStatusCallbacks) {
   backend->EmitMessage();
   backend->FinishGenerate();
   EXPECT_TRUE(generated);
+  ASSERT_EQ(messages, 1);
   EXPECT_EQ(status_events, 1);
   EXPECT_EQ(session.GetKeyStatuses()[0].status, KeyStatus::kUsable);
 
@@ -400,6 +403,90 @@ TEST(DrmSessionTest, EarlyMessageWaitsForGenerationAndCanReenterWithUpdate) {
   EXPECT_TRUE(update_completed);
 }
 
+TEST(DrmSessionTest, UndeliveredMessagesDoNotPermitUpdates) {
+  for (const bool early : {false, true}) {
+    SCOPED_TRACE(early);
+    const auto backend = std::make_shared<FakeBackend>();
+    const AccessResult access = RequestAccess(backend);
+    ASSERT_TRUE(access.Succeeded());
+    const SessionCreateResult created =
+        access.access->CreateMediaKeys().CreateSession(SessionType::kTemporary);
+    ASSERT_TRUE(created.Succeeded());
+    MediaKeySession session = *created.session;
+    session.GenerateRequest(InitDataType::kCenc, {1, 2, 3}, {});
+    if (early) {
+      backend->EmitMessage();
+    }
+    backend->FinishGenerate();
+    if (!early) {
+      backend->EmitMessage();
+    }
+    bool rejected = false;
+    session.Update({4, 5}, [&](const OperationResult& result) {
+      rejected = !result.Succeeded() && result.error.has_value() &&
+                 result.error->code == base::ErrorCode::kDrmSessionInvalidState;
+    });
+    EXPECT_TRUE(rejected);
+    EXPECT_EQ(backend->update_calls, 0);
+  }
+}
+
+TEST(DrmSessionTest, BufferedStatusesDoNotReplaceNewerSnapshots) {
+  const auto backend = std::make_shared<FakeBackend>();
+  const AccessResult access = RequestAccess(backend);
+  ASSERT_TRUE(access.Succeeded());
+  const SessionCreateResult created =
+      access.access->CreateMediaKeys().CreateSession(SessionType::kTemporary);
+  ASSERT_TRUE(created.Succeeded());
+  MediaKeySession session = *created.session;
+  session.SetMessageHandler([](const MessageEvent&) {});
+  std::vector<KeyStatus> delivered;
+  session.SetKeyStatusesHandler([&](const auto& statuses) {
+    ASSERT_EQ(statuses.size(), 1U);
+    delivered.push_back(statuses[0].status);
+  });
+  session.GenerateRequest(InitDataType::kCenc, {1, 2, 3}, {});
+  backend->FinishGenerate();
+  backend->EmitMessage();
+  session.Update({4, 5}, {});
+  backend->EmitUpdateStatuses({{{7, 6}, KeyStatus::kUsable}});
+  backend->EmitGenerateStatuses({{{7, 6}, KeyStatus::kExpired}});
+  backend->FinishUpdate();
+  ASSERT_EQ(session.GetKeyStatuses().size(), 1U);
+  EXPECT_EQ(session.GetKeyStatuses()[0].status, KeyStatus::kExpired);
+  EXPECT_EQ(delivered, (std::vector<KeyStatus>{KeyStatus::kExpired}));
+  backend->EmitUpdateStatuses({{{7, 6}, KeyStatus::kOutputRestricted}});
+  EXPECT_EQ(session.GetKeyStatuses()[0].status, KeyStatus::kOutputRestricted);
+}
+
+TEST(DrmSessionTest, ReplacedHandlerCaptureCanReenterSession) {
+  for (const bool statuses : {false, true}) {
+    SCOPED_TRACE(statuses);
+    const auto backend = std::make_shared<FakeBackend>();
+    const AccessResult access = RequestAccess(backend);
+    ASSERT_TRUE(access.Succeeded());
+    const SessionCreateResult created =
+        access.access->CreateMediaKeys().CreateSession(SessionType::kTemporary);
+    ASSERT_TRUE(created.Succeeded());
+    MediaKeySession session = *created.session;
+    bool destroyed = false;
+    auto resource = std::shared_ptr<void>(nullptr, [&](void*) {
+      EXPECT_EQ(session.GetState(), SessionState::kCreated);
+      destroyed = true;
+    });
+    if (statuses) {
+      session.SetKeyStatusesHandler([resource](const auto&) {});
+      resource.reset();
+      session.SetKeyStatusesHandler({});
+    } else {
+      session.SetMessageHandler([resource](const MessageEvent&) {});
+      resource.reset();
+      session.SetMessageHandler({});
+    }
+    EXPECT_TRUE(destroyed);
+  }
+}
+
 TEST(DrmSessionTest, CompletionIsOnceOnlyAndSafeToReenterFromAnotherThread) {
   const auto backend = std::make_shared<FakeBackend>();
   const AccessResult access = RequestAccess(backend);
@@ -410,13 +497,12 @@ TEST(DrmSessionTest, CompletionIsOnceOnlyAndSafeToReenterFromAnotherThread) {
   MediaKeySession session = *created.session;
 
   std::atomic_int completions = 0;
-  session.GenerateRequest(InitDataType::kCenc, {1, 2, 3},
-                          [&](const OperationResult& result) {
-                            if (result.Succeeded() &&
-                                session.GetState() == SessionState::kCreated) {
-                              ++completions;
-                            }
-                          });
+  session.GenerateRequest(
+      InitDataType::kCenc, {1, 2, 3}, [&](const OperationResult& result) {
+        ++completions;
+        EXPECT_TRUE(result.Succeeded());
+        EXPECT_EQ(session.GetState(), SessionState::kCreated);
+      });
   std::thread backend_thread([&] {
     backend->FinishGenerate();
     backend->FinishGenerate();
@@ -525,7 +611,10 @@ TEST(DrmSessionTest, CompletedOperationClosuresDoNotRetainTheBackend) {
 
     session.GenerateRequest(InitDataType::kCenc, {1, 2, 3}, {});
     backend->FinishGenerate();
+    int messages = 0;
+    session.SetMessageHandler([&](const MessageEvent&) { ++messages; });
     backend->EmitMessage();
+    ASSERT_EQ(messages, 1);
     session.Update({4, 5}, {});
     backend->FinishUpdate();
     session.Close({});
@@ -597,7 +686,10 @@ TEST(DrmSessionTest, FailedCloseDoesNotReviveQueuedStatusEvents) {
     MediaKeySession session = *created.session;
     session.GenerateRequest(InitDataType::kCenc, {1, 2, 3}, {});
     backend->FinishGenerate();
+    int messages = 0;
+    session.SetMessageHandler([&](const MessageEvent&) { ++messages; });
     backend->EmitMessage();
+    ASSERT_EQ(messages, 1);
     session.Update({4, 5}, {});
     backend->FinishUpdate();
 

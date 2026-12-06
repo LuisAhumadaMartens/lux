@@ -7,7 +7,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PLAYER_HEADER = ROOT / "umbra/player/include/umbra/player/player.h"
 EVENTS_HEADER = ROOT / "umbra/player/include/umbra/player/events.h"
-ABI_HEADER = ROOT / "umbra/c_api/include/umbra/c_api/c_api.h"
+ABI_HEADER = ROOT / "umbra/c_api/include/umbra/c_api/abi.h"
 SWIFT_HEADER = ROOT / "tools/apple/swiftpm-consumer/Sources/LuxConsumer/LuxPlayer.swift"
 PLAYER_BINDINGS = {
     "Create": ("LuxPlayer.init", "Bound through lux_player_create."),
@@ -56,7 +56,10 @@ PLAYER_BINDINGS = {
     "SelectAudioTrack": (None, "Excluded because the C ABI has no audio track selection entry point."),
     "SelectVideoTrack": (None, "Excluded because the C ABI has no video rendition selection entry point."),
     "ClearVideoTrackSelection": (None, "Excluded because the C ABI has no video rendition selection entry point."),
+    "GetStartDate": ("LuxPlayer.startDate", "Bound as an optional Date that is absent without a wall-clock mapping."),
+    "DateAt": ("LuxPlayer.date(at:)", "Bound as an optional Date that is absent without a wall-clock mapping."),
     "Statistics": (None, "Excluded because the C ABI has no statistics entry point."),
+    "settings": ("LuxPlayer.setting/setSetting", "Bound through the C ABI settings getters and setters."),
     "DispatchEvents": ("LuxPlayer.drainEvents", "Bound as main-actor event draining."),
     "AddEventListener": ("LuxPlayer.events", "Bound as a main-actor AsyncStream."),
 }
@@ -109,7 +112,10 @@ def declarations(header):
     content = header.read_text(encoding="utf-8")
     if header == PLAYER_HEADER:
         content = content.split(" public:", 1)[-1].split(" private:", 1)[0]
-    return set(re.findall(r"\b(?:void|bool|double|size_t|std::\w+(?:<[^;{}]+>)?|[A-Z]\w+)\s+(\w+)\s*\(", content))
+    return set(re.findall(
+        r"\b(?:void|bool|char|short|int|long|float|double|size_t|"
+        r"u?int(?:8|16|32|64)_t|std::\w+(?:<[^;{}]+>)?|[A-Z]\w+)"
+        r"(?:(?:\s*[*&]\s*)+|\s+)(\w+)\s*\(", content))
 
 
 def report():
@@ -117,6 +123,10 @@ def report():
     missing = sorted(player_declarations - set(PLAYER_BINDINGS) - {"Create", "Player"})
     if missing:
         raise RuntimeError("Unclassified Player declarations: " + ", ".join(missing))
+    unparsed = {"~Player", "Player(const Player&)", "operator=(const Player&)"}
+    stale = sorted(set(PLAYER_BINDINGS) - player_declarations - unparsed)
+    if stale:
+        raise RuntimeError("Stale Player classifications: " + ", ".join(stale))
     event_declarations = set(re.findall(r"struct (\w+Event)\s*\{", EVENTS_HEADER.read_text(encoding="utf-8")))
     if event_declarations != set(EVENT_TYPES) | set(EXCLUDED_EVENT_TYPES):
         raise RuntimeError("Event type inventory differs from events.h")

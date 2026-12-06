@@ -7,10 +7,21 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SPEC = ROOT / "web/bindings.json"
 OUTPUT = ROOT / "web/lux.d.ts"
-HEADER = """export type LuxStatus = 0 | 1 | 2 | 3 | 4 | 5;
+HEADER = """import type { LuxSettingKey, LuxSettingValues } from "./generated/settings.mjs";
+
+export type { LuxSettingKey, LuxSettingKind, LuxSettingValues } from "./generated/settings.mjs";
+
+export type LuxStatus = 0 | 1 | 2 | 3 | 4 | 5;
 export type LuxTextTrackKind = 0 | 1 | 2 | 3 | 4;
 export type LuxTextTrackMode = 0 | 1 | 2;
 export type LuxPreload = 0 | 1 | 2;
+
+export interface LuxTextCue {
+  readonly id: bigint;
+  readonly startTime: number;
+  readonly endTime: number;
+  readonly text: string;
+}
 
 export interface LuxTimeRange {
   readonly start: number;
@@ -30,12 +41,26 @@ export interface LuxStatistics {
   readonly liveLatencyMs: number | null;
 }
 
-export interface LuxEventData {
-  readonly type: string;
+export interface LuxEventData<T extends string = string> {
+  readonly type: T;
   readonly sequence: bigint;
   readonly currentTime: number;
   readonly duration: number;
   readonly error?: LuxMediaError;
+}
+
+export interface LuxErrorDetail {
+  readonly code: number;
+  readonly category: number;
+  readonly severity: number;
+  readonly retryable: boolean;
+  readonly context: readonly (readonly [string, string])[];
+  readonly cause: LuxErrorDetail | { readonly truncated: true } | null;
+}
+
+export interface LuxPlayError extends DOMException {
+  readonly cause?: LuxMediaError;
+  readonly detail?: LuxErrorDetail;
 }
 
 export interface LuxModule {
@@ -56,6 +81,7 @@ export interface LuxModule {
   readonly _lux_player_set_source: (handle: bigint, source: number, size: number) => number;
   readonly _lux_player_load: (handle: bigint) => number;
   readonly _lux_player_play: (handle: bigint) => number;
+  readonly _lux_player_play_with_id: (handle: bigint, requestId: bigint) => number;
   readonly _lux_player_pause: (handle: bigint) => number;
   readonly _lux_player_fast_seek: (handle: bigint, seconds: number) => number;
   readonly _lux_player_can_play_type: (handle: bigint, type: number, typeSize: number, result: number) => number;
@@ -66,6 +92,8 @@ export interface LuxModule {
   readonly _lux_player_get_loop: (handle: bigint, value: number) => number;
   readonly _lux_player_set_loop: (handle: bigint, value: number) => number;
   readonly _lux_player_get_duration: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_start_date: (handle: bigint, milliseconds: number, available: number) => number;
+  readonly _lux_player_date_at: (handle: bigint, seconds: number, milliseconds: number, available: number) => number;
   readonly _lux_player_get_preload: (handle: bigint, value: number) => number;
   readonly _lux_player_set_preload: (handle: bigint, value: number) => number;
   readonly _lux_player_get_default_playback_rate: (handle: bigint, value: number) => number;
@@ -88,6 +116,8 @@ export interface LuxModule {
   readonly _lux_player_get_statistics: (handle: bigint, statistics: number) => number;
   readonly _lux_player_get_error: (handle: bigint, info: number, message: number, size: number) => number;
   readonly _lux_player_poll_event: (handle: bigint, event: number, available: number) => number;
+  readonly _lux_player_poll_entry: (handle: bigint, entry: number, available: number) => number;
+  readonly _lux_player_poll_entry_with_detail: (handle: bigint, entry: number, detail: number, detailSize: number, available: number) => number;
   readonly _lux_settings_get: (handle: bigint, key: number, keySize: number, value: number, valueSize: number) => number;
   readonly _lux_settings_set: (handle: bigint, key: number, keySize: number, value: number, valueSize: number) => number;
   readonly _lux_player_text_track_count: (handle: bigint, count: number) => number;
@@ -100,6 +130,8 @@ export interface LuxModule {
   readonly _lux_text_track_get_id: (track: bigint, id: number, size: number) => number;
   readonly _lux_text_track_get_label: (track: bigint, label: number, size: number) => number;
   readonly _lux_text_track_get_language: (track: bigint, language: number, size: number) => number;
+  readonly _lux_text_track_active_cue_count: (track: bigint, count: number) => number;
+  readonly _lux_text_track_active_cue_at: (track: bigint, index: number, cue: number, text: number, size: number) => number;
   readonly UTF8ToString: (pointer: number, maxBytesToRead?: number) => string;
   readonly stringToUTF8: (value: string, pointer: number, maxBytesToWrite: number) => number;
   readonly lengthBytesUTF8: (value: string) => number;
@@ -122,6 +154,7 @@ export class LuxBindingError extends Error {
 export class LuxMediaError extends Error {
   readonly code: 1 | 2 | 3 | 4;
   readonly name: "MediaError";
+  readonly detail?: LuxErrorDetail;
 }
 
 export class LuxTextTrack {
@@ -134,6 +167,8 @@ export class LuxTextTrack {
   readonly id: string;
   readonly label: string;
   readonly language: string;
+  readonly activeCues: readonly LuxTextCue[];
+  getActiveCues(): readonly LuxTextCue[];
 }
 
 """
@@ -164,10 +199,27 @@ export function mapErrorCategory(category: string): 2 | 3 | 4;
 """
 
 
+def render_event_map(events):
+    entries = "\n".join(
+        f"  {name}: CustomEvent<LuxEventData<\"{name}\">>;" for name in events)
+    return f"export interface LuxPlayerEventMap {{\n{entries}\n}}\n\n"
+
+
+def render_listener_methods(class_name):
+    listener = (f"((this: {class_name}, event: LuxPlayerEventMap[K]) => void)"
+                " | { handleEvent(event: LuxPlayerEventMap[K]): void } | null")
+    return (
+        f"  addEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: {listener}, options?: boolean | AddEventListenerOptions): void;\n"
+        f"  removeEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: {listener}, options?: boolean | EventListenerOptions): void;"
+    )
+
+
 def render():
     spec = json.loads(SPEC.read_text())
     methods = "\n".join(f"  {name}{signature};" for name, signature in spec["methods"])
-    return f"{HEADER}export class {spec['class']} extends EventTarget {{\n  private constructor(module: LuxModule, handle: bigint, notifyPointer: number);\n  private readonly module: LuxModule;\n  private readonly handle: bigint;\n{methods}\n}}{TAIL}"
+    event_map = render_event_map(spec["events"])
+    listeners = render_listener_methods(spec["class"])
+    return f"{HEADER}{event_map}export class {spec['class']} extends EventTarget {{\n  private constructor(module: LuxModule, handle: bigint, notifyPointer: number);\n  private readonly module: LuxModule;\n  private readonly handle: bigint;\n{listeners}\n{methods}\n}}{TAIL}"
 
 
 def main():

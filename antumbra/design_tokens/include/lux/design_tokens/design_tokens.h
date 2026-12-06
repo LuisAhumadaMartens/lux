@@ -387,7 +387,8 @@ template <typename T, std::size_t N>
 constexpr void ResolveAliases(const AliasTable<T, N>& entries,
                               const Overrides& overrides, Tokens& tokens) {
   for (const AliasEntry<T>& entry : entries) {
-    const T target = tokens.*entry.target;
+    T target{};
+    target = tokens.*entry.target;
     tokens.*entry.token = entry.value == nullptr
                               ? target
                               : (overrides.*entry.value).value_or(target);
