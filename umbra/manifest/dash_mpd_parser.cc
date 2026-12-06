@@ -1285,7 +1285,8 @@ std::optional<std::int64_t> TicksToMicros(std::int64_t ticks,
 absl::StatusOr<std::int64_t> NegativeRepeatCount(
     const Node& entry, const Node* next_entry, std::int64_t timescale,
     penumbra::TimeDelta period_duration, std::int64_t presentation_offset,
-    std::int64_t start, std::int64_t length, bool allow_empty_horizon) {
+    std::int64_t start, std::int64_t length, bool allow_empty_horizon,
+    std::optional<std::int64_t> remaining_segments) {
   const std::int64_t repeat = Integer(entry, "r").value_or(0);
   if (repeat < -1) {
     return InvalidManifest("SegmentTimeline r is below -1");
@@ -1319,6 +1320,10 @@ absl::StatusOr<std::int64_t> NegativeRepeatCount(
       allow_empty_horizon) {
     return 0;
   }
+  if (!end.has_value() && next_entry == nullptr &&
+      !period_duration.is_finite() && remaining_segments.has_value()) {
+    return *remaining_segments;
+  }
   if (!end.has_value() || *end <= start) {
     return InvalidManifest("negative SegmentTimeline r has no finite end");
   }
@@ -1333,7 +1338,8 @@ absl::StatusOr<std::vector<TimelineRun>> ParseTimelineRuns(
     const Node& timeline, std::int64_t timescale,
     penumbra::TimeDelta period_duration, std::int64_t presentation_offset,
     std::optional<std::int64_t> remaining_segments = std::nullopt,
-    bool allow_empty_horizon = false) {
+    bool allow_empty_horizon = false,
+    std::optional<std::int64_t> listed_segments = std::nullopt) {
   const std::vector<const Node*> entries = Children(timeline, "S");
   std::vector<TimelineRun> runs;
   std::int64_t next_start = 0;
@@ -1350,7 +1356,7 @@ absl::StatusOr<std::vector<TimelineRun>> ParseTimelineRuns(
     const Node* next_entry = i + 1 < entries.size() ? entries[i + 1] : nullptr;
     auto repeat_count = NegativeRepeatCount(
         entry, next_entry, timescale, period_duration, presentation_offset,
-        start, *length, allow_empty_horizon);
+        start, *length, allow_empty_horizon, listed_segments);
     if (!repeat_count.ok()) {
       return repeat_count.status();
     }
@@ -1368,6 +1374,9 @@ absl::StatusOr<std::vector<TimelineRun>> ParseTimelineRuns(
         .start_ticks = start, .duration_ticks = *length, .count = count});
     if (remaining_segments.has_value()) {
       *remaining_segments -= count;
+    }
+    if (listed_segments.has_value()) {
+      *listed_segments -= std::min(*listed_segments, count);
     }
     if (__builtin_mul_overflow(*length, count, &next_start) ||
         __builtin_add_overflow(start, next_start, &next_start)) {
@@ -1858,12 +1867,20 @@ absl::Status ReadListInitialization(
 
 absl::StatusOr<std::vector<TimelineRun>> ReadSegmentListRuns(
     const Node& list, std::int64_t timescale, const Period& period,
-    std::int64_t offset) {
+    std::int64_t offset, std::size_t segment_count) {
   const Node* timeline = Child(list, "SegmentTimeline");
   if (timeline == nullptr) {
     return std::vector<TimelineRun>();
   }
-  return ParseTimelineRuns(*timeline, timescale, period.duration, offset);
+  if (segment_count > static_cast<std::size_t>(kMaxSegmentsPerIndex)) {
+    return InvalidManifest("SegmentList exceeds segment limit");
+  }
+  const auto count = segment_count == 0
+                         ? std::nullopt
+                         : std::optional<std::int64_t>(
+                               static_cast<std::int64_t>(segment_count));
+  return ParseTimelineRuns(*timeline, timescale, period.duration, offset,
+                           std::nullopt, false, count);
 }
 
 absl::StatusOr<std::pair<std::int64_t, std::int64_t>> NextSegmentPosition(
@@ -1977,12 +1994,14 @@ absl::StatusOr<SegmentIndexProvider> ParseSegmentList(
       !status.ok()) {
     return status;
   }
-  auto runs = ReadSegmentListRuns(*list, timescale, model_period, offset);
+  const auto segment_urls = Children(*list, "SegmentURL");
+  auto runs = ReadSegmentListRuns(*list, timescale, model_period, offset,
+                                  segment_urls.size());
   if (!runs.ok()) {
     return runs.status();
   }
   SegmentListCursor cursor{.next_tick = offset};
-  for (const Node* segment_url : Children(*list, "SegmentURL")) {
+  for (const Node* segment_url : segment_urls) {
     if (absl::Status status = AppendSegmentUrl(
             *segment_url, base_urls, offset, timescale, duration,
             model_period.start, *runs, cursor, sequence, parameters);
