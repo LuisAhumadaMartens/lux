@@ -128,7 +128,7 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
       [this](std::string_view url, TextTrackList*,
              const internal::TextTrackRoutingOptions&,
              const std::vector<std::string>& preferred_languages,
-             bool prefer_descriptions, pipeline::CmcdOptions cmcd,
+             bool prefer_descriptions, const pipeline::CmcdOptions& cmcd,
              std::size_t max_mpd_bytes)
       -> std::unique_ptr<pipeline::SampleSource> {
     resolved_.emplace_back(url);
