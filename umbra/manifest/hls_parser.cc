@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -406,6 +407,10 @@ class HlsParser {
     result_.protocol = Protocol::kHls;
     result_.hls_strict_date_ranges = options.strict;
     hls_.strict_date_ranges = options.strict;
+  }
+
+  [[nodiscard]] const std::shared_ptr<const SegmentIndex>& MediaIndex() const {
+    return media_index_;
   }
 
   absl::StatusOr<Presentation> Run() {
@@ -1552,6 +1557,7 @@ class HlsParser {
     if (!index.ok()) {
       return Failure(line_number_, "playlist", index.status().message());
     }
+    media_index_ = *index;
     ReanchorDateRanges(**index);
     absl::Status periods_status = BuildPeriods(**index);
     if (!periods_status.ok()) {
@@ -2101,6 +2107,7 @@ class HlsParser {
 
   std::string_view input_;
   HlsParserOptions options_;
+  std::shared_ptr<const SegmentIndex> media_index_;
   std::map<std::string, std::string, std::less<>> variables_;
   Presentation result_;
   HlsPresentationExtension hls_;
@@ -2176,6 +2183,20 @@ absl::StatusOr<std::vector<HlsAttribute>> ParseHlsAttributeList(
 absl::StatusOr<Presentation> ParseHlsPlaylist(std::string_view input,
                                               const HlsParserOptions& options) {
   return HlsParser(input, options).Run();
+}
+
+absl::StatusOr<HlsMediaPlaylist> ParseHlsMediaPlaylist(
+    std::string_view input, const HlsParserOptions& options) {
+  HlsParser parser(input, options);
+  absl::StatusOr<Presentation> presentation = parser.Run();
+  if (!presentation.ok()) {
+    return presentation.status();
+  }
+  if (parser.MediaIndex() == nullptr) {
+    return InvalidManifest("expected an HLS media playlist");
+  }
+  return HlsMediaPlaylist{.index = parser.MediaIndex(),
+                          .type = presentation->type};
 }
 
 absl::Status SetHlsPresentationTypeFromMediaPlaylists(

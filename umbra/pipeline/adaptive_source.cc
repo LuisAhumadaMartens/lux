@@ -57,6 +57,7 @@
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/dash_index_resolver.h"
+#include "umbra/pipeline/hls_index_resolver.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
@@ -982,9 +983,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     dependencies.policy = policy_;
     dependencies.timing = shared_from_this();
     dependencies.resolver = config_.index_resolver;
-    if (dependencies.resolver == nullptr &&
-        config_.presentation->protocol == manifest::Protocol::kDash) {
-      dependencies.resolver = CreateDashIndexResolver();
+    if (dependencies.resolver == nullptr) {
+      dependencies.resolver =
+          config_.presentation->protocol == manifest::Protocol::kDash
+              ? CreateDashIndexResolver()
+              : CreateHlsIndexResolver();
     }
     auto created =
         fetch::SegmentFetcher::Create(std::move(dependencies), config_.fetch);
@@ -1787,11 +1790,17 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     const auto fetcher = fetcher_;
     dash_at_end_ = IsDashEnd(decode_position);
     const SeekSelection selection = SelectionForSeek(decode_position);
-    ResetSeekState(ticket, decode_position, grants);
+    ResetSeekState(ticket, decode_position, grants, !selection.changed);
     PrepareSeekSelection(selection);
     fetch_generation_floor_ = fetcher->Seek(decode_position);
     if (closed_ || seek_epoch_ != epoch) {
       return;
+    }
+    if (!opened_ && !selection.changed && HasKeptStreamInfo()) {
+      MaybeOpen();
+      if (closed_ || seek_epoch_ != epoch) {
+        return;
+      }
     }
     if (selection.changed && !InstallSeekSelection(selection, epoch)) {
       return;
@@ -1848,9 +1857,17 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
   }
 
+  [[nodiscard]] bool HasKeptStreamInfo() const {
+    return stream_info_.at(static_cast<size_t>(penumbra::StreamType::kVideo))
+               .has_value() ||
+           stream_info_.at(static_cast<size_t>(penumbra::StreamType::kAudio))
+               .has_value();
+  }
+
   void ResetSeekState(penumbra::SeekTicket ticket,
                       penumbra::MediaTime decode_position,
-                      const std::array<std::optional<size_t>, 2>& grants) {
+                      const std::array<std::optional<size_t>, 2>& grants,
+                      bool keep_stream_info) {
     ticket_ = ticket;
     cmcd_startup_complete_ = false;
     ResetQueue(video_queue_);
@@ -1860,7 +1877,17 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     fixed_policy_->Set(decode_position);
     active_position_ = decode_position;
     opened_ = dash_at_end_ && (published_video_ || published_audio_);
-    stream_info_.fill(std::nullopt);
+    for (const fetch::StreamKind kind :
+         {fetch::StreamKind::kVideo, fetch::StreamKind::kAudio}) {
+      if (!keep_stream_info || !keeps_streams_.at(static_cast<size_t>(kind))) {
+        stream_info_
+            .at(static_cast<size_t>(kind == fetch::StreamKind::kVideo
+                                        ? penumbra::StreamType::kVideo
+                                        : penumbra::StreamType::kAudio))
+            .reset();
+      }
+    }
+    stream_info_.at(static_cast<size_t>(penumbra::StreamType::kText)).reset();
     for (auto& demuxer : demuxers_) {
       if (demuxer != nullptr) {
         demuxer->Reset(0);
@@ -2470,6 +2497,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           demux::TsDemuxerOptions{.program_number = 0,
                                   .extract_captions = true,
                                   .probe_duration = false});
+      keeps_streams_.at(index) = true;
       return demuxers_.at(index).get();
     }
     if (extension == "mp4" || extension == "m4s" || extension == "m4v" ||
@@ -2908,6 +2936,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::unique_ptr<demux::Demuxer>, fetch::kStreamKindCount>
       demuxers_;
   std::array<std::unique_ptr<OutputAdapter>, fetch::kStreamKindCount> outputs_;
+  std::array<bool, fetch::kStreamKindCount> keeps_streams_{};
   std::array<std::optional<penumbra::StreamInfo>, 3> stream_info_;
   std::array<std::optional<penumbra::StreamInfo>, 3> delivered_config_;
   std::array<std::map<uint32_t, penumbra::StreamType>, fetch::kStreamKindCount>

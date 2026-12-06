@@ -36,6 +36,7 @@
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
+#include "penumbra/reference_player/audio_continuity.h"
 #include "penumbra/reference_player/audio_converter_provider.h"
 #include "penumbra/reference_player/audio_ring.h"
 #include "penumbra/reference_player/decoder_chain.h"
@@ -200,6 +201,7 @@ class PlayerCore final : public Player,
     std::unique_ptr<AudioSink> audio_sink;
     std::shared_ptr<FrameQueue> frames;
     std::shared_ptr<AudioRing> audio;
+    AudioContinuity continuity;
     std::optional<StateChanged> pending_end_of_stream;
     uint64_t observed_read_calls = 0;
     int idle_polls = 0;
@@ -230,6 +232,9 @@ class PlayerCore final : public Player,
   void HandleNeedsData(Track& track, const NeedsData& needs);
   void HandleVideoFrame(Track& track, DecodedVideoFrame frame);
   void HandleAudioBuffer(Track& track, const DecodedAudioBuffer& buffer);
+  static void PushAudio(Track& track, std::span<const float> samples,
+                        const DecodedAudioBuffer& buffer, size_t channels,
+                        double microseconds_per_frame);
   void HandleStateChanged(Track& track, const StateChanged& state);
   void CompleteEndOfStream(Track& track, const StateChanged& state);
   void TryGrant(Track& track);
@@ -247,7 +252,8 @@ class PlayerCore final : public Player,
   absl::Status InitialiseDecoders();
   absl::Status ValidateSample(const Track& track,
                               const EncodedSample& sample) const;
-  void ResetGeneration(SeekTicket ticket, bool reset_clock, MediaTime position);
+  void ResetGeneration(SeekTicket ticket, bool reset_clock, MediaTime position,
+                       bool align_audio);
 
   PlayerConfig config_;
   std::shared_ptr<PlayerCallbacks> callbacks_;
@@ -545,8 +551,7 @@ void PlayerCore::HandleAudioBuffer(Track& track,
                                static_cast<double>(buffer.sample_rate) /
                                static_cast<double>(output_frames);
     }
-    track.audio->Push(*converted, buffer.presentation_time,
-                      microseconds_per_frame);
+    PushAudio(track, *converted, buffer, channels, microseconds_per_frame);
     return;
   }
   static_cast<void>(
@@ -554,6 +559,38 @@ void PlayerCore::HandleAudioBuffer(Track& track,
                .detail = PortError{.status = converted.status(),
                                    .category = PortErrorCategory::kOutput,
                                    .recovery = RecoveryHint::kFatal}}));
+}
+
+void PlayerCore::PushAudio(Track& track, std::span<const float> samples,
+                           const DecodedAudioBuffer& buffer, size_t channels,
+                           double microseconds_per_frame) {
+  const size_t frames = samples.size() / channels;
+  int64_t duration_us = 0;
+  if (buffer.sample_rate > 0 && buffer.frame_count > 0) {
+    duration_us = static_cast<int64_t>(static_cast<double>(buffer.frame_count) *
+                                       1'000'000.0 /
+                                       static_cast<double>(buffer.sample_rate));
+  }
+  const MediaTime expected = track.continuity.ExpectedStart();
+  const AudioContinuityPlan plan = track.continuity.Plan(
+      buffer.presentation_time, duration_us, frames, microseconds_per_frame,
+      track.audio->CapacityFrames());
+  if (plan.silence_frames > 0) {
+    const std::vector<float> silence(plan.silence_frames * channels, 0.0F);
+    track.audio->Push(silence, expected, microseconds_per_frame);
+  }
+  if (plan.skip_frames >= frames) {
+    return;
+  }
+  MediaTime start = buffer.presentation_time;
+  if (plan.skip_frames > 0 && start.is_finite()) {
+    start =
+        start +
+        TimeDelta::FromMicroseconds(static_cast<int64_t>(std::round(
+            static_cast<double>(plan.skip_frames) * microseconds_per_frame)));
+  }
+  track.audio->Push(samples.subspan(plan.skip_frames * channels), start,
+                    microseconds_per_frame);
 }
 
 void PlayerCore::HandleStateChanged(Track& track, const StateChanged& state) {
@@ -846,7 +883,7 @@ absl::Status PlayerCore::EndOfStream(SeekTicket ticket, uint32_t track_id) {
 }
 
 void PlayerCore::ResetGeneration(SeekTicket ticket, bool reset_clock,
-                                 MediaTime position) {
+                                 MediaTime position, bool align_audio) {
   ticket_ = ticket;
   aggregate_eos_ = false;
   audio_engaged_ = false;
@@ -867,6 +904,7 @@ void PlayerCore::ResetGeneration(SeekTicket ticket, bool reset_clock,
     track.pending_end_of_stream.reset();
     if (track.audio != nullptr) {
       track.audio->Clear();
+      track.continuity.Reset(align_audio ? position : MediaTime::Unknown());
       audio_record_sequence_ = track.audio->LatestRead().sequence;
     }
     if (track.decoder != nullptr) {
@@ -891,7 +929,7 @@ absl::Status PlayerCore::Seek(SeekTicket ticket, MediaTime position) {
   if (ticket == 0 || ticket <= ticket_ || !position.is_finite()) {
     return absl::InvalidArgumentError("invalid seek");
   }
-  ResetGeneration(ticket, true, position);
+  ResetGeneration(ticket, true, position, true);
   return absl::OkStatus();
 }
 
@@ -905,7 +943,7 @@ absl::Status PlayerCore::Flush(SeekTicket ticket) {
     return absl::InvalidArgumentError("invalid flush ticket");
   }
   const MediaTime position = clock_.Now(monotonic_micros_());
-  ResetGeneration(ticket, true, position);
+  ResetGeneration(ticket, true, position, false);
   return absl::OkStatus();
 }
 
