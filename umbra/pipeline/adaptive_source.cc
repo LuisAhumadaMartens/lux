@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -919,6 +920,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
     }
     fixed_policy_->Set(fetch_position);
+    if (config_.fetch.cmcd.has_value()) {
+      config_.fetch.cmcd->playback_state =
+          [weak = weak_from_this()](fetch::StreamKind kind) {
+            const std::shared_ptr<Impl> owner = weak.lock();
+            return owner == nullptr ? fetch::CmcdPlaybackState{}
+                                    : owner->CmcdState(kind);
+          };
+    }
     if (dash_at_end_) {
       video_queue_.ended = video_track_ != nullptr;
       audio_queue_.ended = audio_track_ != nullptr;
@@ -1233,7 +1242,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
          .cmcd = config_.fetch.cmcd.has_value()
                      ? std::make_optional(manifest::DashRefreshCmcd{
                            .query = config_.fetch.cmcd->query,
-                           .session_id = config_.fetch.cmcd->session_id})
+                           .session_id = config_.fetch.cmcd->session_id,
+                           .content_id = config_.fetch.cmcd->content_id})
                      : std::nullopt,
          .on_update =
              [weak](absl::StatusOr<manifest::DashMpdRefreshUpdate> update) {
@@ -1325,6 +1335,69 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     fixed_policy_->Set(queue.last_end);
     fetcher_->OnBufferChanged();
+  }
+
+  static std::optional<std::int64_t> CmcdKbps(std::int64_t bits_per_second) {
+    constexpr std::int64_t kRoundingHalf = 500;
+    if (bits_per_second < 0 ||
+        bits_per_second >
+            std::numeric_limits<std::int64_t>::max() - kRoundingHalf) {
+      return std::nullopt;
+    }
+    return (bits_per_second + kRoundingHalf) / 1000;
+  }
+
+  std::optional<std::int64_t> CmcdTopBitrateKbps(fetch::StreamKind kind) const {
+    const auto& track =
+        kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
+    if (track == nullptr) {
+      return std::nullopt;
+    }
+    const manifest::SwitchingSet* set = ActiveSwitchingSet(*track);
+    std::optional<std::int64_t> top = track->bandwidth_bps;
+    if (set != nullptr) {
+      for (const auto& candidate : set->tracks) {
+        if (candidate != nullptr && candidate->bandwidth_bps.has_value() &&
+            (!top.has_value() || *candidate->bandwidth_bps > *top)) {
+          top = candidate->bandwidth_bps;
+        }
+      }
+    }
+    return top.has_value() ? CmcdKbps(*top) : std::nullopt;
+  }
+
+  static std::int64_t CmcdBufferMs(const Queue& queue,
+                                   penumbra::MediaTime position) {
+    if (!queue.last_end.is_finite() || !position.is_finite() ||
+        queue.last_end <= position) {
+      return 0;
+    }
+    return (queue.last_end - position).InMicroseconds() / 1000;
+  }
+
+  fetch::CmcdPlaybackState CmcdState(fetch::StreamKind kind) {
+    fetch::CmcdPlaybackState state;
+    penumbra::MediaTime position = active_position_;
+    if (sink_ != nullptr && ticket_.has_value()) {
+      const auto reported = sink_->PlaybackPosition(*ticket_);
+      if (reported.has_value() && reported->is_finite()) {
+        position = *reported;
+      }
+    }
+    state.buffer_length_ms = CmcdBufferMs(QueueFor(kind), position);
+    if (!cmcd_startup_complete_) {
+      const Queue& primary =
+          video_track_ != nullptr ? video_queue_ : audio_queue_;
+      cmcd_startup_complete_ =
+          CmcdBufferMs(primary, position) >= config_.buffer.start_threshold_ms;
+    }
+    state.startup = !cmcd_startup_complete_;
+    if (const auto estimate = bandwidth_estimator_->GetEstimate();
+        estimate.has_samples) {
+      state.measured_throughput_kbps = CmcdKbps(estimate.bandwidth_bps);
+    }
+    state.top_bitrate_kbps = CmcdTopBitrateKbps(kind);
+    return state;
   }
 
   void ApplyAutomaticRendition() {
@@ -1731,6 +1804,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                       penumbra::MediaTime decode_position,
                       const std::array<std::optional<size_t>, 2>& grants) {
     ticket_ = ticket;
+    cmcd_startup_complete_ = false;
     ResetQueue(video_queue_);
     ResetQueue(audio_queue_);
     RestoreSeekGrant(video_queue_, ticket, grants[0]);
@@ -2726,6 +2800,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::optional<size_t>, 2> pending_grants_;
   bool pending_seek_posted_ = false;
   penumbra::MediaTime active_position_ = penumbra::MediaTime::Zero();
+  bool cmcd_startup_complete_ = false;
   bool opened_ = false;
   bool published_video_ = false;
   bool published_audio_ = false;
@@ -2746,7 +2821,8 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
     cmcd = CmcdOptions{
         .enabled = config.settings->Get(settings::kNetworkCmcdEnabled),
         .query = config.settings->Get(settings::kNetworkCmcdMode) ==
-                 settings::NetworkCmcdMode::kQuery};
+                 settings::NetworkCmcdMode::kQuery,
+        .content_id = config.settings->Get(settings::kNetworkCmcdContentId)};
   }
   if (cmcd.has_value()) {
     config.fetch.cmcd.reset();
@@ -2756,7 +2832,9 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
           .session_id = NewCmcdSessionId(),
           .format = config.presentation->protocol == manifest::Protocol::kDash
                         ? fetch::CmcdFormat::kDash
-                        : fetch::CmcdFormat::kHls};
+                        : fetch::CmcdFormat::kHls,
+          .content_id = cmcd->content_id,
+          .playback_state = {}};
     }
   }
   if (config.settings.has_value()) {
