@@ -292,7 +292,7 @@ class CApiTextCueTest : public ::testing::Test {
           [this](std::string_view, umbra::player::TextTrackList*,
                  const umbra::player::internal::TextTrackRoutingOptions&,
                  const std::vector<std::string>&, bool,
-                 umbra::pipeline::CmcdOptions, std::size_t) {
+                 const umbra::pipeline::CmcdOptions&, std::size_t) {
             return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
                 source_);
           };
@@ -579,7 +579,7 @@ TEST(CApiConsumerTest, PlayWhilePlayingDeliversCompletionWithoutEvent) {
             [source](std::string_view, umbra::player::TextTrackList*,
                      const umbra::player::internal::TextTrackRoutingOptions&,
                      const std::vector<std::string>&, bool,
-                     umbra::pipeline::CmcdOptions, std::size_t) {
+                     const umbra::pipeline::CmcdOptions&, std::size_t) {
               return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
                   source);
             };
@@ -805,7 +805,7 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
             [](std::string_view, umbra::player::TextTrackList*,
                const umbra::player::internal::TextTrackRoutingOptions&,
                const std::vector<std::string>&, bool,
-               umbra::pipeline::CmcdOptions,
+               const umbra::pipeline::CmcdOptions&,
                std::size_t) -> std::unique_ptr<umbra::pipeline::SampleSource> {
           return std::make_unique<FakeSource>();
         };
