@@ -527,7 +527,10 @@ absl::Status FakeDecoder::WriteSamples(SeekTicket ticket,
       DecodedAudioBuffer buffer;
       auto storage = std::make_shared<std::array<uint8_t, 8>>();
       buffer.storage = storage;
-      buffer.presentation_time = *presentation_time;
+      buffer.presentation_time =
+          faults_.shift_decoder_audio_timestamps
+              ? *presentation_time + TimeDelta::FromMicroseconds(1)
+              : *presentation_time;
       const auto& audio = std::get<AudioInfo>(config_.info.format);
       buffer.sample_rate = audio.sample_rate;
       buffer.channel_count = audio.channel_count;

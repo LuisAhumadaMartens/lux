@@ -61,6 +61,22 @@ class FakeHarness final : public PortHarness {
         .digest_frame = {}};
   }
 
+  absl::StatusOr<conformance::DecoderAudioFixture> LoadDecoderAudioFixture()
+      override {
+    return conformance::DecoderAudioFixture{
+        .config = conformance::AudioStream(),
+        .samples = {conformance::MakeSample(conformance::kAudioTrack, 0),
+                    conformance::MakeSample(conformance::kAudioTrack, 1)},
+        .presentation_times = {MediaTime::Zero(),
+                               MediaTime::FromMicroseconds(21333)},
+        .frame_counts = {1, 1},
+        .sample_rate = 48000,
+        .channel_count = 2,
+        .format = SampleFormat::kF32,
+        .buffer_digests = {},
+        .digest_buffer = {}};
+  }
+
   absl::Status RequestData(Player& player, uint32_t track_id,
                            size_t max_samples) override {
     auto* fake = dynamic_cast<FakePlayer*>(&player);
@@ -204,27 +220,33 @@ class FakeHarness final : public PortHarness {
 };
 
 PortCase MakeCase(std::string name, FakeFaults faults) {
-  return {
-      .name = std::move(name),
-      .factory =
-          [faults](std::shared_ptr<ControlTaskRunner> control) {
-            return std::make_unique<FakeHarness>(std::move(control), faults);
-          },
-      .capabilities = {Capability::kDataRequestHook,
-                       Capability::kErrorInjection, Capability::kClockAdvance,
-                       Capability::kFragmentInput, Capability::kPunchOutOutput,
-                       Capability::kTextureOutput, Capability::kComponents,
-                       Capability::kDecoderVideoFixture,
-                       Capability::kVsyncDrive, Capability::kAudioRenderDrive,
-                       Capability::kHttpFixture, Capability::kTransportStep,
-                       Capability::kByteStreamFixture,
-                       Capability::kByteStreamRangeFixture,
-                       Capability::kByteStreamStep,
-                       Capability::kByteStreamErrorFixture,
-                       Capability::kElementaryStreamFixture,
-                       Capability::kElementaryStreamStep,
-                       Capability::kElementaryStreamErrorFixture},
-      .capability_query_budget = absl::Milliseconds(1)};
+  return {.name = std::move(name),
+          .factory =
+              [faults](std::shared_ptr<ControlTaskRunner> control) {
+                return std::make_unique<FakeHarness>(std::move(control),
+                                                     faults);
+              },
+          .capabilities = {Capability::kDataRequestHook,
+                           Capability::kErrorInjection,
+                           Capability::kClockAdvance,
+                           Capability::kFragmentInput,
+                           Capability::kPunchOutOutput,
+                           Capability::kTextureOutput,
+                           Capability::kComponents,
+                           Capability::kDecoderVideoFixture,
+                           Capability::kDecoderAudioFixture,
+                           Capability::kVsyncDrive,
+                           Capability::kAudioRenderDrive,
+                           Capability::kHttpFixture,
+                           Capability::kTransportStep,
+                           Capability::kByteStreamFixture,
+                           Capability::kByteStreamRangeFixture,
+                           Capability::kByteStreamStep,
+                           Capability::kByteStreamErrorFixture,
+                           Capability::kElementaryStreamFixture,
+                           Capability::kElementaryStreamStep,
+                           Capability::kElementaryStreamErrorFixture},
+          .capability_query_budget = absl::Milliseconds(1)};
 }
 
 }
@@ -245,6 +267,8 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.regress_media_time = true}));
   cases.push_back(MakeCase("broken_decoder_flush_retains_grant",
                            {.retain_decoder_grant_on_flush = true}));
+  cases.push_back(MakeCase("broken_decoder_audio_timestamps",
+                           {.shift_decoder_audio_timestamps = true}));
   cases.push_back(MakeCase("broken_transport_callback_after_stop",
                            {.transport_callback_after_stop = true}));
   cases.push_back(MakeCase("broken_transport_arrival_regresses",
