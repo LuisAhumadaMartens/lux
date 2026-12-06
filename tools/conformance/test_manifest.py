@@ -57,10 +57,53 @@ class ManifestTest(unittest.TestCase):
         cases = DOCUMENT["text_golden_cases"]
         self.assertEqual({case["format"] for case in cases},
                          manifest.TEXT_GOLDEN_FORMATS)
-        self.assertTrue({"sidecar", "hls", "mp4", "matroska", "elementary"}
+        self.assertTrue({"sidecar", "hls", "mp4", "elementary", "api"}
                         <= {case["source"] for case in cases})
         self.assertEqual(set().union(*(set(case["style_keys"]) for case in cases)),
                          manifest.TEXT_STYLE_KEYS)
+
+    def test_text_golden_cases_must_cover_every_style_key(self):
+        def mutate(document):
+            document["text_golden_cases"] = [
+                case for case in document["text_golden_cases"]
+                if "text.text_colour" not in case["style_keys"]]
+        self.check("must cover every text golden style key", mutate)
+
+    def text_golden_root(self, directory):
+        root = pathlib.Path(directory)
+        golden = root / manifest.TEXT_GOLDEN_DIRECTORY / "golden"
+        golden.mkdir(parents=True)
+        source = (manifest.ROOT / manifest.TEXT_GOLDEN_DIRECTORY
+                  / "caption_golden_test.cc").read_text(encoding="utf-8")
+        (golden.parent / "caption_golden_test.cc").write_text(source, encoding="utf-8")
+        for case in DOCUMENT["text_golden_cases"]:
+            (golden / case["golden"]).write_bytes(b"png")
+        return root, golden
+
+    def test_text_golden_files_must_exist_be_registered_and_rendered(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, golden = self.text_golden_root(directory)
+            manifest.validate(self.document, PLATFORMS, ERRORS, root)
+            (golden / "caption_orphan.png").write_bytes(b"png")
+            with self.assertRaisesRegex(manifest.ManifestError,
+                                        "caption_orphan.png is not registered"):
+                manifest.validate(self.document, PLATFORMS, ERRORS, root)
+            (golden / "caption_orphan.png").unlink()
+            (golden / "caption_subrip.png").unlink()
+            with self.assertRaisesRegex(manifest.ManifestError,
+                                        "golden caption_subrip.png does not exist"):
+                manifest.validate(self.document, PLATFORMS, ERRORS, root)
+
+    def test_text_golden_cases_need_a_rendering_test(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root, golden = self.text_golden_root(directory)
+            source = golden.parent / "caption_golden_test.cc"
+            source.write_text(
+                source.read_text(encoding="utf-8").replace('"caption_subrip"', '"other"'),
+                encoding="utf-8")
+            with self.assertRaisesRegex(manifest.ManifestError,
+                                        "no caption golden test renders caption_subrip.png"):
+                manifest.validate(self.document, PLATFORMS, ERRORS, root)
 
     def test_text_golden_cases_reject_unknown_style_keys(self):
         def mutate(document):
