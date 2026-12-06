@@ -31,7 +31,12 @@ report an infinite duration.
 The source can select another track from the active switching set. The fetcher
 finishes requests already in flight, then fetches the new initialisation
 segment before its media segment. Decoder configuration changes are carried on
-the first affected sample.
+the first affected sample. A demuxer announces its configuration again whenever
+it re-reads an initialisation segment, for example after a seek. The source
+compares each announcement with the configuration it last delivered for that
+stream type and drops it when codec, codec string, decoder configuration, framing,
+time base, language and video or audio format are all identical, so a port is
+asked to reconfigure only when something changed.
 
 HLS audio recovery retains the selected track identity, including for
 content-steering clones when a pathway ID and resolved index are available.
@@ -165,8 +170,8 @@ as 94-frame fragments) are served as separate initialisation and media segments.
 The test selects the Spanish track after the second segment has been fetched and
 checks, through the playback state machine and the fake port, that segments two
 and three come from the Spanish set after its own initialisation segment, that
-the first Spanish sample alone carries a configuration change and that the audio
-timeline stays contiguous. It also checks that the video samples keep their
+no audio sample carries a configuration change, because both language sets share
+one AAC configuration, and that the audio timeline stays contiguous. It also checks that the video samples keep their
 40 ms timeline with no configuration change, that no `waiting` event follows the
 first `playing` event, and that the video track selection is unchanged. This is
 the Umbra half of the audio-switch acceptance criterion of issue 125; the Apple
