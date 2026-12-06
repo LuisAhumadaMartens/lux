@@ -393,10 +393,61 @@ TEST(CapabilityProviderTest, ProbeFailureIsReportedAndNotCached) {
   EXPECT_TRUE(Query(provider, request).supported);
 }
 
-TEST(CapabilityProviderTest, ChangeTypeAlwaysRecreates) {
+TEST(CapabilityProviderTest, SupportsH264ResolutionAndProfileChanges) {
   const DesktopCapabilityProvider provider = MakeProvider();
-  const auto result = provider.CanChangeType(StreamConfig{}, StreamConfig{});
+  StreamConfig from;
+  from.info = Video(CodecId::kH264, "avc1.42001e", 640, 360, 30).stream;
+  from.info.track_id = 7;
+  StreamConfig to = from;
+  to.info = Video(CodecId::kH264, "avc1.64001f", 1280, 720, 30).stream;
+  to.info.track_id = 7;
+  const auto result = provider.CanChangeType(from, to);
   ASSERT_TRUE(result.ok());
+  EXPECT_TRUE(*result);
+}
+
+TEST(CapabilityProviderTest, RejectsUnsupportedH264Changes) {
+  auto probe = FakeProbe::WithEveryTableDecoder();
+  const DesktopCapabilityProvider provider = MakeProvider({}, probe);
+  StreamConfig from;
+  from.info = Video(CodecId::kH264, "avc1.42001e", 640, 360, 30).stream;
+  from.info.track_id = 7;
+  StreamConfig to = from;
+  to.info.track_id = 8;
+  EXPECT_FALSE(*provider.CanChangeType(from, to));
+  to = from;
+  to.info.codec = CodecId::kHevc;
+  EXPECT_FALSE(*provider.CanChangeType(from, to));
+  to = from;
+  to.output_mode = OutputMode::kPunchOut;
+  EXPECT_FALSE(*provider.CanChangeType(from, to));
+  from.output_mode = OutputMode::kPunchOut;
+  EXPECT_FALSE(*provider.CanChangeType(from, to));
+  from.output_mode = OutputMode::kTexture;
+  to = from;
+  to.info.codec_string = "avc1.invalid";
+  EXPECT_FALSE(*provider.CanChangeType(from, to));
+  to = from;
+  to.encryption_scheme = EncryptionScheme::kCenc;
+  EXPECT_FALSE(*provider.CanChangeType(from, to));
+  from.encryption_scheme = EncryptionScheme::kCenc;
+  EXPECT_FALSE(*provider.CanChangeType(from, from));
+  from.encryption_scheme.reset();
+  probe->failure = absl::UnavailableError("probe failed");
+  EXPECT_EQ(provider.CanChangeType(from, from).status().code(),
+            absl::StatusCode::kUnavailable);
+}
+
+TEST(CapabilityProviderTest, H264ChangeRespectsConfiguredLimits) {
+  DecodeLimits limits;
+  limits.max_video_height = 720;
+  const DesktopCapabilityProvider provider = MakeProvider(limits);
+  StreamConfig from;
+  from.info = Video(CodecId::kH264, "avc1.42001e", 640, 360, 30).stream;
+  StreamConfig to = from;
+  to.info = Video(CodecId::kH264, "avc1.640028", 1920, 1080, 30).stream;
+  const auto result = provider.CanChangeType(from, to);
+  ASSERT_TRUE(result.ok()) << result.status();
   EXPECT_FALSE(*result);
 }
 

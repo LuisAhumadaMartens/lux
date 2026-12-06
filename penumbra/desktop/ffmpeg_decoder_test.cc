@@ -838,6 +838,33 @@ TEST(ConfigChangeTest, AcceptsAnUnchangedConfigurationInPlace) {
             decode_test::ReadFrameMd5("h264_high_bframes.mp4.framemd5"));
 }
 
+TEST(ConfigChangeTest, DecodesH264ProfileChangeInPlace) {
+  const ClipStream baseline = Load("h264_baseline.h264", StreamType::kVideo);
+  const ClipStream high = Load("h264_high_bframes.mp4", StreamType::kVideo);
+  ASSERT_FALSE(baseline.samples.empty());
+  ASSERT_FALSE(high.samples.empty());
+  std::vector<EncodedSample> samples = baseline.samples;
+  auto next = high.samples;
+  for (auto& sample : next) {
+    sample.track_id = baseline.info.track_id;
+  }
+  auto change = high.info;
+  change.track_id = baseline.info.track_id;
+  next.front().config_change = std::make_shared<StreamInfo>(change);
+  samples.insert(samples.end(), next.begin(), next.end());
+
+  const Session session("ffmpeg.h264", baseline);
+  ASSERT_TRUE(session.Status().ok());
+  const DecodeOutput output = session.Run(samples);
+  EXPECT_TRUE(output.end_of_stream);
+  EXPECT_THAT(output.errors, IsEmpty());
+  auto expected = decode_test::ReadFrameMd5("h264_baseline.h264.framemd5");
+  const auto high_expected =
+      decode_test::ReadFrameMd5("h264_high_bframes.mp4.framemd5");
+  expected.insert(expected.end(), high_expected.begin(), high_expected.end());
+  EXPECT_EQ(Digests(output.video), expected);
+}
+
 void ExpectChangeRefused(const Session& session, const ClipStream& stream,
                          const std::shared_ptr<StreamInfo>& change) {
   ASSERT_TRUE(session.Status().ok());
