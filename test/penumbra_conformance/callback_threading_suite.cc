@@ -48,7 +48,7 @@ TEST_P(CallbackThreadingConformance, NoEventIsDeliveredAfterStop) {
 }
 
 TEST_P(CallbackThreadingConformance, DispatchedEventsRunOnTheControlSequence) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(Grant(kVideoTrack));
   ASSERT_TRUE(Grant(kAudioTrack));

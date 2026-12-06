@@ -59,7 +59,10 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `LoadElementaryStreamErrorFixture` | Provide a URL through a registered elementary stream provider that reports `kNotFound` asynchronously without samples. | `kElementaryStreamErrorFixture` |
    | `StepElementaryStream` | Deliver at most the given number of pending elementary stream callbacks and return how many were delivered. Only for a provider that delivers nothing on its own. | `kElementaryStreamStep` |
 
-   Two more capabilities are declarations without a hook. `kCoarseHttpTiming` says that the transport reports
+   Three more capabilities are declarations without a hook. `kAsyncGrants` says that the port issues its own
+   `NeedsData` grants from decoder worker threads, so the kit waits (up to 30 seconds, by yielding rather than
+   sleeping) for a grant, creates players with `allow_preroll` set, and sends the synthetic payloads to the port's
+   real decoders. It needs no `RequestData` hook; a port may claim it instead of `kDataRequestHook`. `kCoarseHttpTiming` says that the transport reports
    `coarse_timing` in its metrics, as a `fetch` transport does; a port that does not claim it must report exact
    chunk arrival times. `kFallbackDemuxer` also says that the port fills the optional fallback-demuxer slot; a port
    that does not claim it must answer `kUnimplemented` from both calls of the slot.
@@ -101,7 +104,12 @@ are synthetic because the kit exercises the port contract, not codecs.
 
 ## Capability gates and skips
 
-A test that needs a hook or an optional path begins with `LUX_PORT_REQUIRE(capability)`. When the port does not
+A test that needs a hook or an optional path begins with `LUX_PORT_REQUIRE(capability)`. A test that only needs a
+grant to exist begins with `LUX_PORT_REQUIRE_GRANTS()`, which passes for a port that claims `kDataRequestHook` or
+`kAsyncGrants`. Such a test never asserts that a grant is absent outside one control-sequence task, because a port
+that grants on its own may already have issued it. It checks the rule inside a single task, in which no event is
+processed, instead. Tests that must observe the absence of a grant or count the grants issued (a write before any
+grant, `GrantNamesAKnownTrackWithAPositiveMaximum`, events queued before a seek) still need `kDataRequestHook`. When the port does not
 claim the capability, the test reports **skipped** (GoogleTest `GTEST_SKIP`, shown as `[  SKIPPED ]` and mapped to
 a skipped CTest result), never passed. Claim a capability only when the hook works: an overclaim fails tests, an
 underclaim shows up as skips in the report. Tests that make no assumption about hooks run for every port.
@@ -115,7 +123,7 @@ port without the fallback-demuxer slot skips on a port that claims `kFallbackDem
 | Suite | Covers |
 |-------|--------|
 | `LifecycleConformance` | Limits and API version, create and destroy, terminal idempotent `Stop`, destruction with pending work, creation failure at the instance limit without retained callbacks, invalid configuration, unsupported codec. |
-| `FlowControlConformance` | Grants name a known track with a positive maximum, one write per grant, invalid writes keep the grant, per-track and aggregate end of stream, fragment input. |
+| `FlowControlConformance` | Grants name a known track with a positive maximum, one write per grant, invalid writes (including a batch larger than the grant) keep the grant, per-track and aggregate end of stream, fragment input. |
 | `SeekTicketConformance` | Strictly increasing tickets for Seek and Flush, a failed Seek leaving the generation unchanged, clock reset on Seek and preserved on Flush, counters reset, stale and future tickets, grants and end of stream reset, late events filtered. |
 | `ClockConformance` | Media time never decreases while playing, a paused player holds its position, Seek and Flush after playback. The snapshot's audio output latency is the unknown sentinel or a finite, non-negative duration when the player is new, playing, held, sought and flushed. |
 | `CallbackThreadingConformance` | Delivery inside a `CallbackScope`, no events after `Stop`, control-sequence delivery through `CallbackDispatcher`, observable delivery failure. |
@@ -190,12 +198,13 @@ without updating the table is caught.
 
 Each of these is tracked on #71:
 
-- **The data path of a port that issues its own grants.** The flow-control, stale-write, clock-advance,
-  callback-threading and error-injection cases need the `kDataRequestHook`, `kClockAdvance` and `kErrorInjection`
-  hooks. The desktop port's reference player grants on its own once the rate is positive and decodes on workers, so
-  those cases report skipped for it. Running them needs the kit to wait for a port's own `NeedsData` events and to
-  feed real samples from the `frame-numbered-h264-mp4` and `tone-1khz-2khz-aac-m4a` clips of the conformance
-  manifest in place of the synthetic four-byte payloads, which a real decoder rejects.
+- **Clock advance and error injection for a port that issues its own grants.** The desktop port claims
+  `kAsyncGrants`, so the flow-control, stale-write, grant-invalidation and end-of-stream cases run against its
+  reference player and real decoders, with the synthetic payloads: the decoder reports errors for them, which these
+  cases ignore. The clock-advance, error-injection and callback-threading cases that call `RequestData` directly
+  still need the `kClockAdvance`, `kErrorInjection` and `kDataRequestHook` hooks, and report skipped for desktop.
+  Running them needs a test-only hook in the reference player, or real samples from the
+  `frame-numbered-h264-mp4` and `tone-1khz-2khz-aac-m4a` clips of the conformance manifest.
 - **Further decoder data paths.** Fixture-backed component tests cover desktop H.264 video, including reordered
   frames and reference pixel digests, desktop FLAC audio against a reference decode, and the synthetic fake decoder.
   The same fixtures check a decoder restarting after a mid-stream flush. Other codecs and decoder error cases are
