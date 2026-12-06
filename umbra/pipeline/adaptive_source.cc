@@ -799,6 +799,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
             const absl::Time now = owner->config_.wall_clock == nullptr
                                        ? absl::Now()
                                        : owner->config_.wall_clock();
+            if (const absl::Status extended =
+                    owner->ExtendDashPresentation(now, utc_offset);
+                !extended.ok()) {
+              owner->Fail(extended);
+              return;
+            }
             const auto start = manifest::DashLiveStartPosition(
                 *owner->config_.presentation, now, utc_offset, delay_ms);
             if (!start.ok()) {
@@ -820,6 +826,40 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       Fail(status);
     }
     return status;
+  }
+
+  absl::Time WallClockNow() const {
+    return config_.wall_clock == nullptr ? absl::Now() : config_.wall_clock();
+  }
+
+  absl::Status ExtendDashPresentation(absl::Time now,
+                                      absl::Duration utc_offset) {
+    auto extended =
+        manifest::ExtendDashLiveIndexes(config_.presentation, now, utc_offset);
+    if (!extended.ok()) {
+      return extended.status();
+    }
+    if (*extended == config_.presentation) {
+      return absl::OkStatus();
+    }
+    auto video = FindUpdatedTrack(**extended, video_track_);
+    if (!video.ok()) {
+      return video.status();
+    }
+    auto audio = FindUpdatedTrack(**extended, audio_track_);
+    if (!audio.ok()) {
+      return audio.status();
+    }
+    auto automatic = FindUpdatedTrack(**extended, automatic_video_track_);
+    if (!automatic.ok()) {
+      return automatic.status();
+    }
+    dash_refresh_base_ = config_.presentation;
+    config_.presentation = *std::move(extended);
+    video_track_ = *std::move(video);
+    audio_track_ = *std::move(audio);
+    automatic_video_track_ = *std::move(automatic);
+    return absl::OkStatus();
   }
 
   const manifest::Period* InitialDashPeriod(
@@ -1184,7 +1224,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     const std::weak_ptr<Impl> weak = weak_from_this();
     auto refresher = manifest::DashMpdRefresher::Create(
-        {.presentation = config_.presentation,
+        {.presentation = dash_refresh_base_ != nullptr ? dash_refresh_base_
+                                                       : config_.presentation,
          .manifest_url = config_.manifest_url,
          .transport = config_.transport,
          .runner = config_.runner,
@@ -1229,6 +1270,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
       if (is_dynamic) {
         owner->utc_offset_ = offset.ok() ? *offset : absl::ZeroDuration();
+        auto extended = manifest::ExtendDashLiveIndexes(
+            update.presentation, owner->WallClockNow(), owner->utc_offset_);
+        if (!extended.ok()) {
+          owner->Fail(extended.status());
+          return;
+        }
+        update.presentation = *std::move(extended);
       }
       const absl::Status status = owner->SubmitPresentationUpdate(
           {.presentation = std::move(update.presentation),
@@ -1490,6 +1538,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   std::string SelectedVideoTrackId() const {
     return video_track_ == nullptr ? std::string{} : video_track_->id.Value();
+  }
+
+  std::optional<absl::Time> DateAt(penumbra::MediaTime position) const {
+    return manifest::ProgramDateTimeAt(*config_.presentation, position);
+  }
+
+  std::optional<absl::Time> TimelineStartDate() const {
+    return manifest::TimelineStartDate(*config_.presentation);
   }
 
   bool OnPlaylistFailover(fetch::StreamKind kind) {
@@ -2632,6 +2688,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::shared_ptr<fetch::RecoveryTarget> recovery_target_;
   std::unique_ptr<fetch::SteeringClient> steering_client_;
   std::unique_ptr<manifest::DashMpdRefresher> dash_refresher_;
+  std::shared_ptr<const manifest::Presentation> dash_refresh_base_;
   absl::Duration utc_offset_ = absl::ZeroDuration();
   std::array<std::unique_ptr<demux::Demuxer>, fetch::kStreamKindCount>
       demuxers_;
@@ -2774,6 +2831,15 @@ std::string AdaptiveSource::SelectedAudioTrackId() const {
 
 std::string AdaptiveSource::SelectedVideoTrackId() const {
   return impl_ == nullptr ? std::string{} : impl_->SelectedVideoTrackId();
+}
+
+std::optional<absl::Time> AdaptiveSource::DateAt(
+    penumbra::MediaTime position) const {
+  return impl_ == nullptr ? std::nullopt : impl_->DateAt(position);
+}
+
+std::optional<absl::Time> AdaptiveSource::TimelineStartDate() const {
+  return impl_ == nullptr ? std::nullopt : impl_->TimelineStartDate();
 }
 
 absl::Status AdaptiveSource::SelectRendition(fetch::StreamKind kind,

@@ -89,6 +89,11 @@ class DashMpdRefresher {
     const Presentation& presentation, absl::Time utc_now,
     absl::Duration utc_offset = absl::ZeroDuration());
 
+[[nodiscard]] absl::StatusOr<std::shared_ptr<const Presentation>>
+ExtendDashLiveIndexes(std::shared_ptr<const Presentation> presentation,
+                      absl::Time utc_now,
+                      absl::Duration utc_offset = absl::ZeroDuration());
+
 [[nodiscard]] absl::StatusOr<penumbra::MediaTime> DashLiveStartPosition(
     const Presentation& presentation, absl::Time utc_now,
     absl::Duration utc_offset = absl::ZeroDuration(),

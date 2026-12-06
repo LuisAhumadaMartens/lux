@@ -69,7 +69,9 @@ cleared when full) and thread safe. Limits are fixed at construction, so nothing
 - Opening a decoder per profile and bit depth. The probe checks only that the decoder exists.
 - Hardware decoding, after M1.
 - Windows ([ADR-0031](../adr/0031-windows-support-scope-and-toolchain.md)) has no capability code.
-- `CanChangeType` always returns false, so the engine recreates the player on a codec change.
+- `CanChangeType` accepts supported clear H.264 video configuration changes
+  with unchanged track and texture output. Other codec changes require a
+  player recreation.
 - The narrowed FFmpeg build of #85 contains every decoder in the table except AV1, which is dav1d ([dav1d decoder](dav1d-decoder.md)). A build that drops the
   patent-encumbered decoders ([FFmpeg decoders](ffmpeg-decoders.md#patent-encumbered-decoders)) makes the probe report
   them unsupported.

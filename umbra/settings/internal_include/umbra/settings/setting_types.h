@@ -236,7 +236,7 @@ struct ValueTraits<E> {
   static E FromValue(const Value& value) {
     return static_cast<E>(
         ListIndexOf(EnumNames<E>::kNames, std::get<std::string>(value))
-            .value());
+            .value_or(0));
   }
 };
 

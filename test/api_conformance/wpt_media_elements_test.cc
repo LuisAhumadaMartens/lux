@@ -70,6 +70,7 @@ using WptPreloadReflection = ElementHarness;
 using WptPreservesPitch = ElementHarness;
 using WptMimeTypesCanPlayType = ElementHarness;
 using TrackListConformance = ElementHarness;
+using TimelineDateConformance = ElementHarness;
 
 bool Contains(const Names& names, const std::string& name) {
   return std::ranges::find(names, name) != names.end();
@@ -944,6 +945,32 @@ TEST_F(WptPreservesPitch, DefaultsToTrueAndCanBeToggled) {
   EXPECT_FALSE(player_->preserves_pitch());
   Do([this] { player_->set_preserves_pitch(true); });
   EXPECT_TRUE(player_->preserves_pitch());
+}
+
+TEST_F(TimelineDateConformance,
+       StartDateIsUnavailableUntilTheTimelineHasAWallClockMapping) {
+  StartElement();
+  Do([this] { EXPECT_FALSE(player_->GetStartDate().has_value()); });
+  BeginLoad();
+  Do([this] { EXPECT_FALSE(player_->GetStartDate().has_value()); });
+  Open();
+  Do([this] { EXPECT_FALSE(player_->GetStartDate().has_value()); });
+}
+
+TEST_F(TimelineDateConformance,
+       StartDateMatchesTheSourceTimelineToTheMillisecond) {
+  StartElement();
+  BeginLoad();
+  source_->timeline_start = absl::FromUnixMillis(1'704'067'200'375);
+  Open();
+  Do([this] {
+    const auto start = player_->GetStartDate();
+    ASSERT_TRUE(start.has_value());
+    EXPECT_EQ(std::chrono::duration_cast<std::chrono::milliseconds>(
+                  start->time_since_epoch())
+                  .count(),
+              1'704'067'200'375);
+  });
 }
 
 TEST_F(WptMimeTypesCanPlayType, UnknownContainersAreNotSupported) {

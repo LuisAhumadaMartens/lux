@@ -18,6 +18,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
@@ -154,6 +155,13 @@ class RoutedSource final : public pipeline::SampleSource {
   }
   [[nodiscard]] std::string SelectedVideoTrackId() const override {
     return impl_->SelectedVideoTrackId();
+  }
+  [[nodiscard]] std::optional<absl::Time> DateAt(
+      penumbra::MediaTime position) const override {
+    return impl_->DateAt(position);
+  }
+  [[nodiscard]] std::optional<absl::Time> TimelineStartDate() const override {
+    return impl_->TimelineStartDate();
   }
   [[nodiscard]] pipeline::SeekPoint ResolveSeek(
       penumbra::MediaTime position, pipeline::SeekMode mode,
@@ -1159,6 +1167,14 @@ class RoutedSource final : public pipeline::SampleSource {
     std::string SelectedVideoTrackId() const {
       return active_ == nullptr ? std::string{}
                                 : active_->SelectedVideoTrackId();
+    }
+
+    std::optional<absl::Time> DateAt(penumbra::MediaTime position) const {
+      return active_ == nullptr ? std::nullopt : active_->DateAt(position);
+    }
+
+    std::optional<absl::Time> TimelineStartDate() const {
+      return active_ == nullptr ? std::nullopt : active_->TimelineStartDate();
     }
 
     pipeline::SeekPoint ResolveSeek(penumbra::MediaTime position,

@@ -642,6 +642,19 @@ std::string PlaybackStateMachine::SelectedVideoTrackId() const {
   return source_ == nullptr ? std::string{} : source_->SelectedVideoTrackId();
 }
 
+std::optional<absl::Time> PlaybackStateMachine::DateAt(
+    penumbra::MediaTime position) const {
+  assert(sequence_.CalledOnValidSequence());
+  return source_ == nullptr || !opened_ ? std::nullopt
+                                        : source_->DateAt(position);
+}
+
+std::optional<absl::Time> PlaybackStateMachine::TimelineStartDate() const {
+  assert(sequence_.CalledOnValidSequence());
+  return source_ == nullptr || !opened_ ? std::nullopt
+                                        : source_->TimelineStartDate();
+}
+
 void PlaybackStateMachine::AbortAndReset() {
   events_.DropEvents();
   ResetTimers();

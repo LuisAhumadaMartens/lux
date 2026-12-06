@@ -4,11 +4,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
@@ -175,6 +177,19 @@ std::string FakeSampleSource::SelectedVideoTrackId() const {
       [](const umbra::player::VideoTrack& track) { return track.selected; });
   return selected == control_->description.video_tracks.end() ? std::string{}
                                                               : selected->id;
+}
+
+std::optional<absl::Time> FakeSampleSource::DateAt(
+    penumbra::MediaTime position) const {
+  if (!control_->timeline_start.has_value()) {
+    return std::nullopt;
+  }
+  return *control_->timeline_start +
+         absl::Microseconds(position.InMicroseconds());
+}
+
+std::optional<absl::Time> FakeSampleSource::TimelineStartDate() const {
+  return control_->timeline_start;
 }
 
 void FakeSampleSource::Close() { control_->closed = true; }
