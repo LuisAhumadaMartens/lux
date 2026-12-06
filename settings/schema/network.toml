@@ -79,6 +79,18 @@ since = "0.1.0"
 description = "Where CMCD data is sent when enabled: header or query. The compiled default is header, which leaves CDN cache keys untouched. The web port default is query through the port-default layer, because CMCD headers are not CORS-safelisted. ADR-0026 lets integrators choose either mode on any platform."
 
 [[settings]]
+key = "network.cmcd.content_id"
+type = "string"
+default = ""
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Content identifier sent as the CMCD cid key when CMCD is enabled. The default is empty, which omits the key, following ADR-0020: Umbra never invents a content identifier. A value must be 1 to 64 printable ASCII characters or loading fails when CMCD is enabled."
+
+[[settings]]
 key = "network.http.connect_timeout_ms"
 type = "duration"
 default = 10000

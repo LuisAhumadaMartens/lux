@@ -641,5 +641,78 @@ TEST(MergeSegmentIndexesTest,
   EXPECT_FALSE(MergeSegmentIndexes(before, *bad).ok());
 }
 
+TemplateSegmentIndexParameters OpenTemplate() {
+  TemplateSegmentIndexParameters parameters = UniformTemplate(2);
+  parameters.first_sequence_number = 5;
+  parameters.presentation_time_offset_ticks = 0;
+  parameters.open_series = OpenTemplateSeries{
+      .duration_ticks = 4000, .first_sequence_number = 5, .max_count = 20};
+  return parameters;
+}
+
+TEST(TemplateSegmentIndexTest, OpenWindowRebuildsTheSeriesFromItsOrigin) {
+  const auto index = TemplateSegmentIndex::Create(OpenTemplate());
+  ASSERT_TRUE(index.ok()) << index.status();
+  const auto window = (*index)->WithOpenWindow(3, 8);
+  ASSERT_TRUE(window.ok()) << window.status();
+  EXPECT_EQ((*window)->size(), 5U);
+  EXPECT_EQ((*window)->FirstSequenceNumber(), 8);
+  EXPECT_EQ((*window)->Start(), Seconds(12));
+  EXPECT_EQ((*window)->End(), Seconds(32));
+  EXPECT_EQ((*window)->At(0).uri, "https://cdn.test/video/8.m4s");
+  EXPECT_TRUE((*window)->OpenSeries().has_value());
+  EXPECT_FALSE((*window)->Equals(**index));
+}
+
+TEST(TemplateSegmentIndexTest, OpenWindowMayBeEmpty) {
+  const auto index = TemplateSegmentIndex::Create(OpenTemplate());
+  ASSERT_TRUE(index.ok()) << index.status();
+  const auto window = (*index)->WithOpenWindow(4, 4);
+  ASSERT_TRUE(window.ok()) << window.status();
+  EXPECT_TRUE((*window)->empty());
+  EXPECT_EQ((*window)->FirstSequenceNumber(), 9);
+}
+
+TEST(TemplateSegmentIndexTest, OpenWindowRejectsInvalidRanges) {
+  const auto index = TemplateSegmentIndex::Create(OpenTemplate());
+  ASSERT_TRUE(index.ok()) << index.status();
+  EXPECT_FALSE((*index)->WithOpenWindow(-1, 2).ok());
+  EXPECT_FALSE((*index)->WithOpenWindow(3, 2).ok());
+  EXPECT_FALSE((*index)->WithOpenWindow(0, 21).ok());
+  EXPECT_TRUE((*index)->WithOpenWindow(0, 20).ok());
+  const auto closed = TemplateSegmentIndex::Create(UniformTemplate(2));
+  ASSERT_TRUE(closed.ok()) << closed.status();
+  EXPECT_FALSE((*closed)->WithOpenWindow(0, 1).ok());
+}
+
+TEST(TemplateSegmentIndexTest, OpenSeriesParametersAreValidated) {
+  for (const auto& series :
+       {OpenTemplateSeries{
+            .duration_ticks = 0, .first_sequence_number = 0, .max_count = {}},
+        OpenTemplateSeries{
+            .duration_ticks = 1, .first_sequence_number = -1, .max_count = {}},
+        OpenTemplateSeries{.duration_ticks = 1,
+                           .first_sequence_number = 0,
+                           .max_count = -1}}) {
+    TemplateSegmentIndexParameters parameters = UniformTemplate(2);
+    parameters.open_series = series;
+    EXPECT_FALSE(TemplateSegmentIndex::Create(std::move(parameters)).ok());
+  }
+}
+
+TEST(TemplateSegmentIndexTest, OpenSeriesParticipatesInEquality) {
+  const auto open = TemplateSegmentIndex::Create(OpenTemplate());
+  TemplateSegmentIndexParameters closed_parameters = OpenTemplate();
+  closed_parameters.open_series.reset();
+  const auto closed =
+      TemplateSegmentIndex::Create(std::move(closed_parameters));
+  ASSERT_TRUE(open.ok() && closed.ok());
+  EXPECT_FALSE((*open)->Equals(**closed));
+  EXPECT_TRUE((*open)->Equals(**open));
+  const auto renumbered = (*open)->WithFirstSequenceNumber(6);
+  ASSERT_TRUE(renumbered.ok());
+  EXPECT_TRUE((*renumbered)->OpenSeries().has_value());
+}
+
 }
 }

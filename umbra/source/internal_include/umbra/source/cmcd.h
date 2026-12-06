@@ -35,6 +35,8 @@ struct CmcdData {
   std::optional<std::int64_t> bitrate_kbps;
   std::optional<std::int64_t> duration_ms;
   std::optional<std::int64_t> buffer_length_ms;
+  std::optional<std::int64_t> measured_throughput_kbps;
+  std::optional<std::int64_t> top_bitrate_kbps;
   bool startup = false;
   std::optional<std::string> session_id;
   std::optional<std::string> content_id;

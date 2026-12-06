@@ -41,6 +41,45 @@ backwards.
 The reference player retains its running or paused clock state across seeks and
 flushes; a running clock resumes at the existing playback rate.
 
+## Audio-master wiring in the reference player
+
+The reference player feeds the media clock from the audio its sink actually
+consumes. Decoded audio is converted and pushed into a per-track `AudioRing`
+together with its source media time and the media time that one output frame
+covers, so time stretching and resampling keep their mapping. The sink's
+real-time `Read` call maps the first frame it takes to a media time, then
+publishes that time, the frame count and the monotonic time of the call through
+a sequence-protected record. The call takes no lock and posts no task.
+
+`GetSnapshot` and the output poll read the latest record and pass it to
+`MediaClock::UpdateAudio` together with the sink's reported output latency, so
+`currentTime` follows the sound being heard rather than the system clock. The
+clock is audio-driven only while playback is active and the rate lies inside
+the audible range (`minimum_audible_rate` to `maximum_audible_rate`); outside it
+the monotonic clock drives media time.
+
+- **Start and underrun.** While the sink reads and finds no audio, the player
+  holds the clock. It resumes when the next read returns audio, so the clock
+  stays at the start position, or after a seek, until the first real sample
+  reaches the sink. A sink that has never called `Read` does not hold the clock.
+- **Latency changes.** A change of more than one millisecond in the reported
+  output latency starts a 300 ms slew instead of a jump.
+- **Pause.** Pausing fades the ring out over five milliseconds and stops
+  consuming it, so buffered audio resumes where it stopped. Resuming fades in.
+- **End of stream.** Once a sink is reading, the end of an audio track is
+  reported when the ring has drained. After the audio ends the monotonic clock
+  carries video to its end.
+- **Backpressure.** While a reading sink holds more than one second of audio,
+  the player withholds the next grant for that track and polls every ten
+  milliseconds until the backlog falls. A sink that stops reading for fifty
+  polls no longer holds back grants or end of stream.
+- **Flush.** A seek or flush clears the ring and ignores records taken before
+  it. A read that races a flush is discarded.
+
+The ring drops audio that does not fit and counts it. The user audio offset,
+silence insertion across timestamp gaps and the converter's own delay are not
+part of this wiring yet.
+
 ## Cadence and frame selection
 
 `VideoCadenceEstimator` searches repeating patterns of up to five refreshes per
@@ -62,7 +101,6 @@ provide backpressure: early frames can still be lost when decoding outruns
 presentation.
 
 These components provide the clock, cadence and late-frame policy. The
-platform player's audio callback, vsync deadline source, decoder keyframe-skip
-request and snapshot publication remain integration points for the full
-reference-player path. Platform present timing is also needed before desktop
+vsync deadline source and the decoder keyframe-skip request remain integration
+points for the full reference-player path. Platform present timing is also needed before desktop
 display resampling can be enabled, as ADR-0024 and ADR-0030 specify.

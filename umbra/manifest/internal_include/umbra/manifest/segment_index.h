@@ -113,6 +113,15 @@ struct TimelineRun {
   friend bool operator==(const TimelineRun&, const TimelineRun&) = default;
 };
 
+struct OpenTemplateSeries {
+  std::int64_t duration_ticks = 0;
+  std::int64_t first_sequence_number = 0;
+  std::optional<std::int64_t> max_count;
+
+  friend bool operator==(const OpenTemplateSeries&,
+                         const OpenTemplateSeries&) = default;
+};
+
 struct TemplateSegmentIndexParameters {
   std::string media_template;
   std::optional<InitSection> init_section;
@@ -124,6 +133,7 @@ struct TemplateSegmentIndexParameters {
   std::int64_t presentation_time_offset_ticks = 0;
   penumbra::MediaTime period_start;
   std::int64_t discontinuity_sequence = 0;
+  std::optional<OpenTemplateSeries> open_series;
 };
 
 class TemplateSegmentIndex final : public SegmentIndex {
@@ -145,6 +155,14 @@ class TemplateSegmentIndex final : public SegmentIndex {
   }
   [[nodiscard]] absl::StatusOr<std::shared_ptr<const TemplateSegmentIndex>>
   WithFirstSequenceNumber(std::int64_t first_sequence_number) const;
+  [[nodiscard]] const std::optional<OpenTemplateSeries>& OpenSeries() const {
+    return open_series_;
+  }
+  [[nodiscard]] const penumbra::Rational& TimeBase() const {
+    return time_base_;
+  }
+  [[nodiscard]] absl::StatusOr<std::shared_ptr<const TemplateSegmentIndex>>
+  WithOpenWindow(std::int64_t first_offset, std::int64_t end_offset) const;
 
  private:
   TemplateSegmentIndex(TemplateSegmentIndexParameters parameters,
@@ -166,6 +184,7 @@ class TemplateSegmentIndex final : public SegmentIndex {
   std::int64_t presentation_time_offset_ticks_ = 0;
   penumbra::MediaTime period_start_;
   std::int64_t discontinuity_sequence_ = 0;
+  std::optional<OpenTemplateSeries> open_series_;
 };
 
 struct IndexLocation {
