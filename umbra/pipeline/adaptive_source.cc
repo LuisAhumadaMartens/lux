@@ -1565,6 +1565,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return video_track_ == nullptr ? std::string{} : video_track_->id.Value();
   }
 
+  std::optional<absl::Time> DateAt(penumbra::MediaTime position) const {
+    return manifest::ProgramDateTimeAt(*config_.presentation, position);
+  }
+
+  std::optional<absl::Time> TimelineStartDate() const {
+    return manifest::TimelineStartDate(*config_.presentation);
+  }
+
   bool OnPlaylistFailover(fetch::StreamKind kind) {
     if (pending_seek_.has_value()) {
       return false;
@@ -2852,6 +2860,15 @@ std::string AdaptiveSource::SelectedAudioTrackId() const {
 
 std::string AdaptiveSource::SelectedVideoTrackId() const {
   return impl_ == nullptr ? std::string{} : impl_->SelectedVideoTrackId();
+}
+
+std::optional<absl::Time> AdaptiveSource::DateAt(
+    penumbra::MediaTime position) const {
+  return impl_ == nullptr ? std::nullopt : impl_->DateAt(position);
+}
+
+std::optional<absl::Time> AdaptiveSource::TimelineStartDate() const {
+  return impl_ == nullptr ? std::nullopt : impl_->TimelineStartDate();
 }
 
 absl::Status AdaptiveSource::SelectRendition(fetch::StreamKind kind,

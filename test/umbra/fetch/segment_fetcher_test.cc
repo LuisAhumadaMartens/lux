@@ -1607,7 +1607,7 @@ TEST(SegmentFetcherTest, HlsIndexCmcdUsesCleanRedirectedBase) {
 }
 
 TEST(SegmentFetcherTest, HlsRedirectRejectsAmbiguousInjectedCmcd) {
-  for (const std::string& final_url :
+  for (const char* const final_url :
        {"https://redirect.test/p.m3u8?CMCD=changed",
         "https://redirect.test/p.m3u8?CMCD=ot%3Dm%2Csf%3Dh%2Csid%3D%22session%"
         "22%2Cst%3Dv&CMCD=ot%3Dm%2Csf%3Dh%2Csid%3D%22session%22%2Cst%3Dv"}) {

@@ -4,6 +4,7 @@
 #include <any>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -86,6 +87,16 @@ penumbra::MediaTime FromSeconds(double seconds) {
                                    -kMaxMicroseconds, kMaxMicroseconds);
   return penumbra::MediaTime::FromMicroseconds(
       static_cast<int64_t>(std::llround(micros)));
+}
+
+std::optional<std::chrono::system_clock::time_point> ToPublicDate(
+    std::optional<absl::Time> date) {
+  using TimePoint = std::chrono::system_clock::time_point;
+  if (!date.has_value() || *date < absl::FromChrono(TimePoint::min()) ||
+      *date > absl::FromChrono(TimePoint::max())) {
+    return std::nullopt;
+  }
+  return absl::ToChronoTime(*date);
 }
 
 MediaErrorCode ToPublic(pipeline::MediaErrorCode code) {
@@ -1225,6 +1236,20 @@ double Player::duration() const {
 TimeRanges Player::buffered() const { return impl_->Buffered(); }
 
 TimeRanges Player::seekable() const { return impl_->Seekable(); }
+
+std::optional<std::chrono::system_clock::time_point> Player::GetStartDate()
+    const {
+  return ToPublicDate(impl_->Machine().TimelineStartDate());
+}
+
+std::optional<std::chrono::system_clock::time_point> Player::DateAt(
+    double seconds) const {
+  if (!std::isfinite(seconds) || seconds < 0.0 ||
+      seconds > (kMaxMicroseconds / kMicrosecondsPerSecond)) {
+    return std::nullopt;
+  }
+  return ToPublicDate(impl_->Machine().DateAt(FromSeconds(seconds)));
+}
 
 ReadyState Player::ready_state() const {
   return impl_->Machine().GetReadyState();

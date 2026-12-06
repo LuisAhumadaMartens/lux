@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
@@ -79,6 +80,14 @@ class SampleSource {
   [[nodiscard]] virtual bool ClearVideoTrackSelection() { return false; }
   [[nodiscard]] virtual std::string SelectedAudioTrackId() const { return {}; }
   [[nodiscard]] virtual std::string SelectedVideoTrackId() const { return {}; }
+  [[nodiscard]] virtual std::optional<absl::Time> DateAt(
+      penumbra::MediaTime position) const {
+    static_cast<void>(position);
+    return std::nullopt;
+  }
+  [[nodiscard]] virtual std::optional<absl::Time> TimelineStartDate() const {
+    return std::nullopt;
+  }
   virtual void Close() = 0;
 };
 
