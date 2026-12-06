@@ -110,6 +110,11 @@ lux_status lux_player_get_time_ranges(lux_handle player, uint32_t kind,
                                       size_t* count);
 lux_status lux_player_get_time_range(lux_handle player, uint32_t kind,
                                      size_t index, double* start, double* end);
+lux_status lux_player_get_start_date(lux_handle player,
+                                     int64_t* unix_milliseconds,
+                                     uint8_t* available);
+lux_status lux_player_date_at(lux_handle player, double seconds,
+                              int64_t* unix_milliseconds, uint8_t* available);
 lux_status lux_player_get_current_time(lux_handle player, double* seconds);
 lux_status lux_player_set_current_time(lux_handle player, double seconds);
 lux_status lux_player_get_seeking(lux_handle player, uint8_t* seeking);
