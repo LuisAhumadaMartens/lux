@@ -202,7 +202,7 @@ class DesktopWindow::Impl final
     return animated;
   }
 
-  const DrawList* DrawCommands() const {
+  [[nodiscard]] const DrawList* DrawCommands() const {
     return ui_ == nullptr ? nullptr : &ui_->GetDrawList();
   }
 
