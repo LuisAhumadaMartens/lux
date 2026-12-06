@@ -567,8 +567,11 @@ TEST_P(ComponentConformance, DecoderProducesFixtureAudio) {
   driver.Drive();
   auto audio = driver.TakeAudio();
   std::optional<uint8_t> first_byte;
-  if (!audio.empty() && audio.front().storage != nullptr &&
-      audio.front().planes[0] != nullptr) {
+  if (!audio.empty() && audio.front().frame_count > 0 &&
+      audio.front().frame_count == fixture->frame_counts.front() &&
+      audio.front().channel_count == fixture->channel_count &&
+      audio.front().format == fixture->format &&
+      audio.front().storage != nullptr && audio.front().planes[0] != nullptr) {
     first_byte = *audio.front().planes[0];
   }
   Run([&] {
@@ -581,8 +584,8 @@ TEST_P(ComponentConformance, DecoderProducesFixtureAudio) {
   for (size_t i = 0; i < audio.size(); ++i) {
     const auto& buffer = audio.at(i);
     EXPECT_EQ(buffer.presentation_time, fixture->presentation_times.at(i));
-    EXPECT_EQ(buffer.frame_count, fixture->frame_counts.at(i));
-    EXPECT_GT(buffer.frame_count, 0);
+    ASSERT_EQ(buffer.frame_count, fixture->frame_counts.at(i));
+    ASSERT_GT(buffer.frame_count, 0);
     EXPECT_EQ(buffer.sample_rate, fixture->sample_rate);
     ASSERT_EQ(buffer.channel_count, fixture->channel_count);
     ASSERT_EQ(buffer.format, fixture->format);
