@@ -1107,6 +1107,49 @@ TEST(DashMpdParserTest, ExpandsNegativeTimelineRepeatToPeriodEnd) {
   EXPECT_EQ(index->At(2).duration, penumbra::TimeDelta::FromSeconds(2));
 }
 
+TEST(DashMpdParserTest, BoundsOpenSegmentListRepeatByListedUrls) {
+  constexpr std::string_view xml =
+      "<MPD type='dynamic'><Period><AdaptationSet id='a' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentList startNumber='5'><SegmentTimeline>"
+      "<S t='0' d='1'/><S t='3' d='2' r='-1'/></SegmentTimeline>"
+      "<SegmentURL media='one.m4s'/><SegmentURL media='two.m4s'/>"
+      "<SegmentURL media='three.m4s'/></SegmentList></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const SegmentIndex* index =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  ASSERT_EQ(index->size(), 3U);
+  EXPECT_EQ(index->At(0).start, penumbra::MediaTime::FromSeconds(0));
+  EXPECT_EQ(index->At(1).start, penumbra::MediaTime::FromSeconds(3));
+  EXPECT_EQ(index->At(2).start, penumbra::MediaTime::FromSeconds(5));
+  EXPECT_EQ(index->At(2).sequence_number, 7);
+  EXPECT_EQ(index->At(2).uri, "three.m4s");
+}
+
+TEST(DashMpdParserTest, SegmentListRepeatStillRespectsPeriodEnd) {
+  constexpr std::string_view xml =
+      "<MPD type='dynamic'><Period duration='PT2S'><AdaptationSet id='a' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentList><SegmentTimeline><S d='1' r='-1'/></SegmentTimeline>"
+      "<SegmentURL media='one.m4s'/><SegmentURL media='two.m4s'/>"
+      "<SegmentURL media='three.m4s'/></SegmentList></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  EXPECT_FALSE(ParseDashMpd(xml).ok());
+}
+
+TEST(DashMpdParserTest, OpenTemplateRepeatStillNeedsAvailabilityHorizon) {
+  constexpr std::string_view xml =
+      "<MPD type='dynamic'><Period><AdaptationSet id='a' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' endNumber='3'>"
+      "<SegmentTimeline><S d='1' r='-1'/></SegmentTimeline>"
+      "</SegmentTemplate></Representation></AdaptationSet></Period></MPD>";
+  EXPECT_FALSE(ParseDashMpd(xml).ok());
+}
+
 TEST(DashMpdParserTest, PreservesTimelineGaps) {
   constexpr std::string_view xml =
       "<MPD type='static' mediaPresentationDuration='PT4S'><Period id='p' "
