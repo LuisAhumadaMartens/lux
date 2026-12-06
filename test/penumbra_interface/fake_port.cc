@@ -969,6 +969,17 @@ absl::Status FakePort::SetCaptionPreferencesObserver(
   return absl::OkStatus();
 }
 
+absl::StatusOr<AudioPreferences> FakePort::GetAudioPreferences() const {
+  PortCallScope const scope;
+  std::scoped_lock const lock(hooks_mutex_);
+  return audio_preferences_;
+}
+
+void FakePort::SetAudioPreferences(AudioPreferences preferences) {
+  std::scoped_lock const lock(hooks_mutex_);
+  audio_preferences_ = std::move(preferences);
+}
+
 absl::Status FakePort::SignalMemoryPressure(MemoryPressure pressure) {
   std::shared_ptr<MemoryPressureObserver> observer;
   {

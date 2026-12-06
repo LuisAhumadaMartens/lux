@@ -30,6 +30,7 @@
 #include "absl/time/time.h"
 #include "penumbra/desktop/audio/audio_sink.h"
 #include "penumbra/desktop/audio_converter.h"
+#include "penumbra/desktop/audio_preferences.h"
 #include "penumbra/desktop/av_sync_capture.h"
 #include "penumbra/desktop/capability_provider.h"
 #include "penumbra/desktop/caption_preferences.h"
@@ -802,6 +803,11 @@ class DesktopPort final : public Port,
     return absl::OkStatus();
   }
 
+  [[nodiscard]] absl::StatusOr<AudioPreferences> GetAudioPreferences()
+      const override {
+    return audio_preferences_->Read();
+  }
+
   absl::StatusOr<PortLimits> GetLimits() const override {
     const PortCallScope scope;
     return PortLimits{.api_version = kApiVersion, .max_players = 1};
@@ -1167,6 +1173,8 @@ class DesktopPort final : public Port,
   DesktopComponentFactory components_;
   DesktopCaptionPreferences caption_preferences_{
       CreateCaptionAppearanceSource()};
+  std::unique_ptr<AudioPreferenceSource> audio_preferences_ =
+      CreateAudioPreferenceSource();
   FfmpegFallbackProvider fallback_provider_;
   std::shared_ptr<MemoryPressureObserver> memory_pressure_observer_;
   std::shared_ptr<ControlTaskRunner> control_runner_;
