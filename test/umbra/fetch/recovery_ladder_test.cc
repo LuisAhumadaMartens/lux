@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "fetch_test_support.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
+#include "penumbra/interface/media_time.h"
 #include "recovery_test_support.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
@@ -126,6 +128,51 @@ TEST(RecoveryLadderTest, RefreshDoesNotReplaceCloneWithPrimaryTrack) {
   });
   ASSERT_EQ(target.tracks.size(), 4U);
   EXPECT_EQ(target.tracks.back(), clone);
+}
+
+TEST(RecoveryLadderTest, FailoverAndRefreshKeepThePeriodEnd) {
+  class RecordingTarget final : public RecoveryTarget {
+   public:
+    absl::Status SelectTrack([[maybe_unused]] StreamKind kind,
+                             StreamSelection selection,
+                             [[maybe_unused]] SwitchMode mode) override {
+      period_ends.push_back(selection.period_end);
+      return absl::OkStatus();
+    }
+    void Retry([[maybe_unused]] StreamKind kind) override {}
+    void Resync([[maybe_unused]] StreamKind kind) override {}
+    void ClearTrack([[maybe_unused]] StreamKind kind) override {}
+    std::vector<std::optional<penumbra::MediaTime>> period_ends;
+  };
+
+  RecoveryFixture fixture;
+  const auto primary = HostTrack("v1", "a");
+  const auto backup = HostTrack("v1", "b");
+  fixture.redundancy->sources["v1"] = {
+      Source("a", primary, "https://a.test/manifest"),
+      Source("b", backup, "https://b.test/manifest")};
+  fixture.Create(RecoveryConfig{});
+  RecordingTarget target;
+  const penumbra::MediaTime first_end = penumbra::MediaTime::FromSeconds(8);
+  const penumbra::MediaTime refreshed_end = penumbra::MediaTime::FromSeconds(9);
+  fixture.Run([&] {
+    fixture.ladder->SetTarget(&target);
+    StreamSelection selection;
+    selection.track = primary;
+    selection.base_url = "https://a.test/manifest";
+    selection.period_end = first_end;
+    ASSERT_TRUE(fixture.ladder
+                    ->SelectTrack(StreamKind::kVideo, selection,
+                                  SwitchMode::kAfterInFlight)
+                    .ok());
+    fixture.ladder->OnTrackUpdated(StreamKind::kVideo, primary, true,
+                                   refreshed_end);
+    ASSERT_TRUE(fixture.ladder->OnPlaylistFailover(StreamKind::kVideo));
+    fixture.ladder->SetTarget(fixture.target.get());
+  });
+  ASSERT_EQ(target.period_ends.size(), 2U);
+  EXPECT_EQ(target.period_ends.at(0), first_end);
+  EXPECT_EQ(target.period_ends.at(1), refreshed_end);
 }
 
 TEST(RecoveryLadderTest, CleanPlaybackPassesThroughUntouched) {

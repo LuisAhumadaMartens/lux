@@ -204,7 +204,11 @@ range fetches the complete resource.
 For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
 frontier that fell behind the window jumps to its first segment. Scheduling the refreshes is the parser's job. The
-stream reports `OnEndOfStream` only for a static presentation, including when its last segments are gaps.
+stream reports `OnEndOfStream` for a static presentation, including when its last segments are gaps. A dynamic
+presentation reports it only when the selection or the latest `UpdateTrack` supplies a `period_end` and the frontier has
+reached it. That lets a multi-period dynamic presentation hand over to the next period, while a live edge never ends.
+Passing a track whose identifier is already selected, as happens when a later period reuses a representation
+identifier, takes the `UpdateTrack` path and so keeps the stream generation and the delivered frontier.
 
 ## Hand-off to the demuxer
 

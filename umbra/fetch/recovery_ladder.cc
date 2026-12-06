@@ -13,6 +13,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/media_time.h"
 #include "umbra/base/time_ticks.h"
 #include "umbra/fetch/backoff.h"
 #include "umbra/fetch/content_steering.h"
@@ -89,6 +90,7 @@ StreamSelection RecoveryLadder::SelectionFor(const StreamState& state,
   selection.track = source.track;
   selection.base_url = source.base_url;
   selection.dynamic = state.dynamic;
+  selection.period_end = state.requested.period_end;
   return selection;
 }
 
@@ -190,7 +192,7 @@ absl::Status RecoveryLadder::SelectTrack(StreamKind kind,
 
 void RecoveryLadder::OnTrackUpdated(
     StreamKind kind, const std::shared_ptr<const manifest::Track>& track,
-    bool dynamic) {
+    bool dynamic, std::optional<penumbra::MediaTime> period_end) {
   StreamState& state = StateOf(kind);
   if (!state.active || track == nullptr ||
       state.current >= state.sources.size() ||
@@ -201,6 +203,7 @@ void RecoveryLadder::OnTrackUpdated(
   const auto previous = state.sources[state.current].track;
   state.dynamic = dynamic;
   state.requested.dynamic = dynamic;
+  state.requested.period_end = period_end;
   if (!state.sources[state.current].cloned &&
       state.requested.track == previous) {
     state.requested.track = track;
