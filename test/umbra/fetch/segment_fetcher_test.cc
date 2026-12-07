@@ -627,6 +627,128 @@ TEST(SegmentFetcherTest, AllGapHlsPlaylistReachesEndWithoutRequests) {
   EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
 }
 
+TEST(SegmentFetcherTest, DynamicStreamEndsOnlyAtAKnownPeriodEnd) {
+  const auto playlist = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg0.ts\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg1.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(playlist.ok()) << playlist.status();
+  const auto& index =
+      playlist->periods.at(0)->switching_sets.at(0)->tracks.at(0)->segments;
+  ASSERT_TRUE(index.is_resolved());
+  const std::vector<std::optional<penumbra::MediaTime>> period_ends = {
+      std::nullopt, penumbra::MediaTime::FromSeconds(12),
+      penumbra::MediaTime::FromSeconds(8)};
+  for (const auto& period_end : period_ends) {
+    SCOPED_TRACE(period_end.has_value() ? period_end->InMicroseconds() : -1);
+    Fixture fixture;
+    fixture.policy->Set(Seconds(8), Seconds(8));
+    fixture.Create();
+    fixture.Run([&] {
+      StreamSelection selection;
+      selection.track =
+          MakeTrack("v1", StreamKind::kVideo, index.SharedIndex());
+      selection.dynamic = true;
+      selection.period_end = period_end;
+      EXPECT_TRUE(fixture.fetcher
+                      ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                    SwitchMode::kAfterInFlight)
+                      .ok());
+    });
+    fixture.Settle();
+    EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 2U);
+    const bool ends = period_end.has_value() &&
+                      *period_end == penumbra::MediaTime::FromSeconds(8);
+    EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), ends ? 1U : 0U);
+  }
+}
+
+TEST(SegmentFetcherTest, DynamicStreamEndsWhenAClosedPeriodIsExhausted) {
+  const auto playlist = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg0.ts\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg1.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(playlist.ok()) << playlist.status();
+  const auto& index =
+      playlist->periods.at(0)->switching_sets.at(0)->tracks.at(0)->segments;
+  ASSERT_TRUE(index.is_resolved());
+  for (const bool closed : {false, true}) {
+    SCOPED_TRACE(closed);
+    Fixture fixture;
+    fixture.policy->Set(Seconds(8), Seconds(8));
+    fixture.Create();
+    fixture.Run([&] {
+      StreamSelection selection;
+      selection.track =
+          MakeTrack("v1", StreamKind::kVideo, index.SharedIndex());
+      selection.dynamic = true;
+      selection.period_end = penumbra::MediaTime::FromSeconds(12);
+      selection.period_closed = closed;
+      EXPECT_TRUE(fixture.fetcher
+                      ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                    SwitchMode::kAfterInFlight)
+                      .ok());
+    });
+    fixture.Settle();
+    EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 2U);
+    EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), closed ? 1U : 0U);
+  }
+}
+
+TEST(SegmentFetcherTest, ClosingAnExhaustedDynamicPeriodReportsItsEnd) {
+  const auto index = MakeIndex(IndexOptions().Count(2));
+  Fixture fixture;
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo, MakeTrack("v1", StreamKind::kVideo, index),
+                 SwitchMode::kAfterInFlight, true);
+  fixture.Settle();
+  EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 2U);
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 0U);
+  fixture.Run([&] {
+    EXPECT_TRUE(fixture.fetcher
+                    ->UpdateTrack(StreamKind::kVideo,
+                                  MakeTrack("v1", StreamKind::kVideo, index),
+                                  true, std::nullopt, std::nullopt, true)
+                    .ok());
+  });
+  fixture.Settle();
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+}
+
+TEST(SegmentFetcherTest, PeriodHandoverStartsAtThePeriodBoundary) {
+  IndexOptions second_options;
+  second_options.First(3).Count(2);
+  second_options.duration = 2;
+  Fixture fixture;
+  fixture.policy->Set(Seconds(12), Seconds(12));
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(2))));
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kInit), 1U);
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+  fixture.Run([&] {
+    StreamSelection selection;
+    selection.track =
+        MakeTrack("v1", StreamKind::kVideo, MakeIndex(second_options));
+    selection.period_start = Seconds(6);
+    EXPECT_TRUE(fixture.fetcher
+                    ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                  SwitchMode::kAfterInFlight)
+                    .ok());
+  });
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1, 3, 4));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kInit), 2U);
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 2U);
+}
+
 TEST(SegmentFetcherTest, FutureGapCanBeFilledBeforePrefetchWindowReachesIt) {
   const auto initial = manifest::ParseHlsPlaylist(
       "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"

@@ -7,8 +7,10 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -45,6 +47,9 @@ class UiGpuRenderer final : public penumbra::desktop::GpuOverlay {
   UiGpuRenderer& operator=(const UiGpuRenderer&) = delete;
 
   void SetDrawList(DrawList list) { draw_list_ = std::move(list); }
+  void SetBeforePrepare(std::function<void()> before_prepare) {
+    before_prepare_ = std::move(before_prepare);
+  }
 
   absl::Status Prepare(SDL_GPUCommandBuffer* commands,
                        const penumbra::desktop::OverlayTarget& target) override;
@@ -144,6 +149,7 @@ class UiGpuRenderer final : public penumbra::desktop::GpuOverlay {
   GlyphAtlas atlas_;
   IconSdfAtlas icons_;
   DrawList draw_list_;
+  std::function<void()> before_prepare_;
   std::vector<Vertex> vertices_;
   std::vector<Batch> batches_;
   std::uint32_t batch_start_ = 0;
