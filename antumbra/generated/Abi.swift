@@ -151,6 +151,7 @@ public enum LuxUiIntent: UInt32 {
   case cancelPip = 38
   case appBackgrounded = 39
   case appForegrounded = 40
+  case toggleCaptions = 41
 }
 
 public enum LuxEvent {

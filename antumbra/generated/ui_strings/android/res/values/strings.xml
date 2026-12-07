@@ -18,9 +18,13 @@
   <string name="error_message" formatted="false">{category, select, network {Network error {code}.} decode {Decoder error {code}.} other {Playback stopped. Error {code}.}}</string>
   <string name="error_title" formatted="false">Playback error</string>
   <string name="menu_audio" formatted="false">Audio</string>
+  <string name="menu_captions" formatted="false">Captions</string>
+  <string name="menu_captions_off" formatted="false">Off</string>
   <string name="menu_literal" formatted="false">{text}</string>
   <string name="menu_quality" formatted="false">Quality</string>
   <string name="menu_quality_auto" formatted="false">Auto</string>
+  <string name="menu_speed" formatted="false">Speed</string>
+  <string name="menu_speed_normal" formatted="false">Normal</string>
   <string name="time_live" formatted="false">LIVE</string>
   <string name="value_live" formatted="false">Live, {behind_s, plural, one {# second} other {# seconds}} behind</string>
   <string name="value_muted" formatted="false">Muted</string>

@@ -198,6 +198,26 @@
         "ru": "Звук"
       }
     },
+    "menu.captions": {
+      "arguments": {},
+      "description": "Settings menu entry that opens the list of subtitle and caption tracks.",
+      "locales": {
+        "ar-XB": "[Captions]",
+        "en": "Captions",
+        "en-XA": "[Çáptíóñs ~~~]",
+        "ru": "Субтитры"
+      }
+    },
+    "menu.captions.off": {
+      "arguments": {},
+      "description": "Captions menu choice that hides every subtitle and caption track.",
+      "locales": {
+        "ar-XB": "[Off]",
+        "en": "Off",
+        "en-XA": "[Óff ~~~]",
+        "ru": "Выкл."
+      }
+    },
     "menu.literal": {
       "arguments": {
         "text": "string"
@@ -228,6 +248,26 @@
         "en": "Auto",
         "en-XA": "[Áútó ~~~]",
         "ru": "Авто"
+      }
+    },
+    "menu.speed": {
+      "arguments": {},
+      "description": "Settings menu entry that opens the list of playback speeds.",
+      "locales": {
+        "ar-XB": "[Speed]",
+        "en": "Speed",
+        "en-XA": "[Spééd ~~~]",
+        "ru": "Скорость"
+      }
+    },
+    "menu.speed.normal": {
+      "arguments": {},
+      "description": "Speed menu choice for playing at the normal rate, shown instead of a multiplier.",
+      "locales": {
+        "ar-XB": "[Normal]",
+        "en": "Normal",
+        "en-XA": "[Ñórmál ~~~]",
+        "ru": "Обычная"
       }
     },
     "time.live": {

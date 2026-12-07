@@ -13,7 +13,9 @@
 #include "harness.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/ui/input.h"
+#include "umbra/ui/player_menu.h"
 #include "umbra/ui/types.h"
+#include "umbra/ui/ui_player.h"
 
 namespace umbra::ui {
 namespace {
@@ -122,6 +124,36 @@ void SubmenuOpen(Harness& harness) {
   MenuOpen(harness);
   harness.Send(Navigate{.direction = Direction::kRight});
   harness.Send(Navigate{.direction = Direction::kDown});
+}
+
+std::shared_ptr<const MenuNode> PlayerMenu() {
+  TrackCatalogue tracks;
+  tracks.text = {{.id = "t1",
+                  .label = "English",
+                  .language = "en",
+                  .kind = TextOptionKind::kSubtitles,
+                  .showing = false},
+                 {.id = "t2",
+                  .label = "",
+                  .language = "es",
+                  .kind = TextOptionKind::kCaptions,
+                  .showing = true}};
+  tracks.rate = 1.25;
+  return BuildPlayerMenu(tracks, "");
+}
+
+void CaptionsMenuOpen(Harness& harness) {
+  harness.Send(SetMenu{.root = PlayerMenu()});
+  harness.Prepare(true);
+  harness.Send(Activate{.id = ControlId::kSettings});
+  harness.Send(MenuPick{.index = 0});
+}
+
+void SpeedMenuOpen(Harness& harness) {
+  harness.Send(SetMenu{.root = PlayerMenu()});
+  harness.Prepare(true);
+  harness.Send(Activate{.id = ControlId::kSettings});
+  harness.Send(MenuPick{.index = 1});
 }
 
 void MenuChoiceMade(Harness& harness) {
@@ -313,6 +345,8 @@ const std::vector<Scenario>& Scenarios() {
       {"menu_open", {}, MenuOpen},
       {"submenu_open", {}, SubmenuOpen},
       {"menu_choice", {}, MenuChoiceMade},
+      {"captions_menu_open", {}, CaptionsMenuOpen},
+      {"speed_menu_open", {}, SpeedMenuOpen},
       {"menu_right_to_left", WithLayout(Layout::kDesktop, true),
        RightToLeftMenu},
       {"ad_break_skippable", {}, AdBreak},
@@ -367,13 +401,13 @@ TEST_P(GoldenTest, ViewModelAndEffectsMatchTheRecordedOutput) {
 }
 
 INSTANTIATE_TEST_SUITE_P(Scenarios, GoldenTest,
-                         testing::Range<std::size_t>(0, 35),
+                         testing::Range<std::size_t>(0, 37),
                          [](const testing::TestParamInfo<std::size_t>& info) {
                            return Scenarios()[info.param].name;
                          });
 
 TEST(GoldenScenarios, CoverEveryRecordedScenario) {
-  EXPECT_EQ(Scenarios().size(), 35U);
+  EXPECT_EQ(Scenarios().size(), 37U);
 }
 
 }

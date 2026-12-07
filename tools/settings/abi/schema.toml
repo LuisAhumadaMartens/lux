@@ -218,6 +218,7 @@ values = [
   { name = "CancelPip", c_name = "CANCEL_PIP", value = 38 },
   { name = "AppBackgrounded", c_name = "APP_BACKGROUNDED", value = 39 },
   { name = "AppForegrounded", c_name = "APP_FOREGROUNDED", value = 40 },
+  { name = "ToggleCaptions", c_name = "TOGGLE_CAPTIONS", value = 41 },
 ]
 
 [event_struct]

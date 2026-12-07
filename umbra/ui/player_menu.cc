@@ -1,6 +1,8 @@
 #include "umbra/ui/player_menu.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -19,6 +21,24 @@ namespace {
 constexpr std::string_view kAudioPrefix = "audio:";
 constexpr std::string_view kQualityPrefix = "quality:track:";
 constexpr std::string_view kAutomaticItem = "quality:auto";
+constexpr std::string_view kTextPrefix = "captions:track:";
+constexpr std::string_view kTextOffItem = "captions:off";
+constexpr double kRateTolerance = 1e-6;
+
+struct SpeedChoice {
+  std::string_view id;
+  double rate;
+  std::string_view label;
+};
+
+constexpr std::array<SpeedChoice, 6> kSpeeds{{
+    {.id = "speed:0.5", .rate = 0.5, .label = "0.5\u00d7"},
+    {.id = "speed:0.75", .rate = 0.75, .label = "0.75\u00d7"},
+    {.id = "speed:1", .rate = 1.0, .label = ""},
+    {.id = "speed:1.25", .rate = 1.25, .label = "1.25\u00d7"},
+    {.id = "speed:1.5", .rate = 1.5, .label = "1.5\u00d7"},
+    {.id = "speed:2", .rate = 2.0, .label = "2\u00d7"},
+}};
 constexpr std::int64_t kBitsPerKilobit = 1000;
 constexpr std::int64_t kKilobitsPerMegabit = 1000;
 
@@ -36,6 +56,16 @@ std::string BitrateText(std::int64_t bits_per_second) {
 }
 
 std::string AudioLabel(const AudioOption& option) {
+  if (!option.label.empty()) {
+    return option.label;
+  }
+  if (!option.language.empty()) {
+    return option.language;
+  }
+  return option.id;
+}
+
+std::string TextLabel(const TextOption& option) {
   if (!option.label.empty()) {
     return option.label;
   }
@@ -126,27 +156,74 @@ std::shared_ptr<const MenuNode> BuildPlayerMenu(
     }
     root.children.push_back(std::move(submenu));
   }
+  if (!tracks.text.empty()) {
+    const bool showing = std::ranges::any_of(
+        tracks.text, [](const TextOption& option) { return option.showing; });
+    MenuNode submenu = Submenu("captions", "menu.captions");
+    submenu.children.push_back(
+        Choice(std::string(kTextOffItem), "menu.captions.off", !showing, {}));
+    for (const TextOption& option : tracks.text) {
+      submenu.children.push_back(Choice(absl::StrCat(kTextPrefix, option.id),
+                                        "menu.literal", option.showing,
+                                        Literal(TextLabel(option))));
+    }
+    root.children.push_back(std::move(submenu));
+  }
+  MenuNode speed = Submenu("speed", "menu.speed");
+  for (const SpeedChoice& choice : kSpeeds) {
+    const bool selected = std::abs(tracks.rate - choice.rate) < kRateTolerance;
+    if (choice.label.empty()) {
+      speed.children.push_back(
+          Choice(std::string(choice.id), "menu.speed.normal", selected, {}));
+    } else {
+      speed.children.push_back(Choice(std::string(choice.id), "menu.literal",
+                                      selected,
+                                      Literal(std::string(choice.label))));
+    }
+  }
+  root.children.push_back(std::move(speed));
   return std::make_shared<const MenuNode>(std::move(root));
 }
 
 PlayerMenuChoice ParsePlayerMenuChoice(std::string_view item_id) {
   if (item_id == kAutomaticItem) {
     return PlayerMenuChoice{.action = PlayerMenuAction::kAutomaticQuality,
-                            .track_id = {}};
+                            .track_id = {},
+                            .rate = 0};
+  }
+  if (item_id == kTextOffItem) {
+    return PlayerMenuChoice{
+        .action = PlayerMenuAction::kHideText, .track_id = {}, .rate = 0};
+  }
+  if (item_id.starts_with(kTextPrefix) && item_id.size() > kTextPrefix.size()) {
+    return PlayerMenuChoice{
+        .action = PlayerMenuAction::kSelectText,
+        .track_id = std::string(item_id.substr(kTextPrefix.size())),
+        .rate = 0};
+  }
+  for (const SpeedChoice& choice : kSpeeds) {
+    if (item_id == choice.id) {
+      return PlayerMenuChoice{.action = PlayerMenuAction::kSetRate,
+                              .track_id = {},
+                              .rate = choice.rate};
+    }
   }
   if (item_id.starts_with(kAudioPrefix) &&
       item_id.size() > kAudioPrefix.size()) {
     return PlayerMenuChoice{
         .action = PlayerMenuAction::kSelectAudio,
-        .track_id = std::string(item_id.substr(kAudioPrefix.size()))};
+        .track_id = std::string(item_id.substr(kAudioPrefix.size())),
+        .rate = 0};
   }
   if (item_id.starts_with(kQualityPrefix) &&
       item_id.size() > kQualityPrefix.size()) {
     return PlayerMenuChoice{
         .action = PlayerMenuAction::kSelectQuality,
-        .track_id = std::string(item_id.substr(kQualityPrefix.size()))};
+        .track_id = std::string(item_id.substr(kQualityPrefix.size())),
+        .rate = 0};
   }
-  return PlayerMenuChoice{.action = PlayerMenuAction::kNone, .track_id = {}};
+  return PlayerMenuChoice{
+      .action = PlayerMenuAction::kNone, .track_id = {}, .rate = 0};
 }
 
 }

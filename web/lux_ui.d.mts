@@ -70,6 +70,7 @@ export declare const LuxUiIntent: Readonly<{
   CANCEL_PIP: 38;
   APP_BACKGROUNDED: 39;
   APP_FOREGROUNDED: 40;
+  TOGGLE_CAPTIONS: 41;
 }>;
 
 export type LuxUiIntentName = keyof typeof LuxUiIntent;
