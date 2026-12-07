@@ -53,6 +53,15 @@ clang-tidy, the platform builds, sanitizers, libFuzzer, WebAssembly, A/V synchro
 for the affected paths. Every push to `main` selects the full suite and CodeQL analysis, including for
 documentation changes. See the [CI job descriptions](docs/process.md#continuous-integration).
 
+The Apple packages workflow and the dependency security scan use the scarce macOS runners, so a pull request
+starts their macOS jobs only with the `full-ci` label. The Apple packages workflow also starts them when the
+pull request changes an Apple-specific path: its workflow file, `tools/apple/`, `penumbra/apple/`,
+`antumbra/generated/apple/`, the generated Swift sources, `docs/api/swift/` or the Apple packaging page.
+A pull request that changes only shared engine paths such as `umbra/`, `cmake/` or `penumbra/interface/`
+does not start them by default. Every workflow that runs on pushes or pull requests cancels superseded
+pull request runs, so a new push replaces the previous run. Workflow edits start the dependency scan only
+when they change `dependency-scan.yml`; the scheduled scans still catch new advisories.
+
 ## Building the desktop skeleton
 
 Prerequisites for macOS arm64 and Ubuntu LTS:
