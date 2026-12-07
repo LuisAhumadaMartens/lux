@@ -16,6 +16,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "lux/desktop_ui/caption_frame.h"
+#include "lux/desktop_ui/compose.h"
 #include "lux/desktop_ui/desktop_ui.h"
 #include "lux/desktop_ui/desktop_window_access.h"
 #include "lux/desktop_ui/structure.h"
@@ -33,6 +34,8 @@
 #include "umbra/player/settings_access.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/time_ranges.h"
+#include "umbra/settings/settings_keys.h"
+#include "umbra/settings/store.h"
 #include "umbra/text/caption_preferences.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
@@ -79,9 +82,14 @@ void RefreshCaptionFrame(umbra::player::Player& player, penumbra::Port& port,
         << "Cannot read platform caption preferences: "
         << platform.status().message();
   }
-  ui.SetCaptionPreferences(umbra::text::ResolveCaptionPreferences(
-      umbra::player::internal::SettingsAccess::Snapshot(player.settings()),
-      platform_preferences));
+  const auto settings =
+      umbra::player::internal::SettingsAccess::Snapshot(player.settings());
+  ui.SetCaptionPreferences(
+      umbra::text::ResolveCaptionPreferences(settings, platform_preferences));
+  ui.SetCaptionLayout(CaptionLayoutOptions{
+      .avoid_controls = settings.Get(umbra::settings::kTextLayoutAvoidControls),
+      .safe_area_percent = static_cast<int>(
+          settings.Get(umbra::settings::kTextLayoutSafeAreaPercent))});
   std::vector<umbra::player::TextCue> cues;
   auto& tracks = player.text_tracks();
   for (std::size_t index = 0; index < tracks.length(); ++index) {

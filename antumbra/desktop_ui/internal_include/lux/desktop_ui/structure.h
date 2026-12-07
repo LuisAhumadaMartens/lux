@@ -17,6 +17,7 @@ inline constexpr float kIconGridUnits = 24.0F;
 inline constexpr int kGlyphAtlasSize = 1024;
 inline constexpr int kGlyphPadding = 1;
 inline constexpr int kCaptionGlyphAtlasSafetyDivisor = 4;
+inline constexpr int kCaptionMinimumSafeAreaPercent = 80;
 inline constexpr std::int64_t kCaptionDiagnosticIntervalMs = 5000;
 
 inline constexpr std::size_t kSpinnerDots = 8;

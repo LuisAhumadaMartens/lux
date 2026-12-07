@@ -23,6 +23,11 @@ struct Interaction {
   std::optional<umbra::ui::ControlId> pressed;
 };
 
+struct CaptionLayoutOptions {
+  bool avoid_controls = true;
+  int safe_area_percent = 100;
+};
+
 struct FrameInput {
   const umbra::ui::ViewModel* view_model = nullptr;
   const Layout* layout = nullptr;
@@ -38,6 +43,7 @@ struct FrameInput {
   const std::vector<umbra::player::TextCue>* captions = nullptr;
   std::int64_t media_time_us = 0;
   penumbra::CaptionPreferences caption_preferences;
+  CaptionLayoutOptions caption_layout;
 };
 
 [[nodiscard]] DrawList Compose(const FrameInput& input);

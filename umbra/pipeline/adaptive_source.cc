@@ -630,7 +630,8 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
               .track = track,
               .base_url = base_url_,
               .dynamic = model_->type == manifest::PresentationType::kDynamic,
-              .period_end = FinitePeriodEnd(period)};
+              .period_end = FinitePeriodEnd(period),
+              .period_start = std::nullopt};
         }
       }
     }

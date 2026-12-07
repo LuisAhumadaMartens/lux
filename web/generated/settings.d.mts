@@ -119,6 +119,8 @@ export interface LuxSettingValues {
   "text.enabled": boolean;
   "text.font_family": "default" | "monospace_serif" | "proportional_serif" | "monospace_sans" | "proportional_sans" | "casual" | "cursive" | "small_caps";
   "text.font_size_percent": number;
+  "text.layout.avoid_controls": boolean;
+  "text.layout.safe_area_percent": number;
   "text.position_offset_percent": number;
   "text.sideload.auto_discover": boolean;
   "text.sideload.max_bytes": number;

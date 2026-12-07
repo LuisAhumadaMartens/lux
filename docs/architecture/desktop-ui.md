@@ -174,12 +174,35 @@ are rendered on macOS with Metal. To update them after an intended change, run t
 `test/antumbra/desktop_ui/actual/`. Like the video tests, the GPU tests skip when no device exists unless
 `LUX_REQUIRE_GPU=1`.
 
+## Captions and the controls
+
+Caption layout runs in Umbra (`umbra::text::LayoutCaptions`) and the compositor only draws the boxes it returns.
+Two integrator settings shape it, and `RefreshCaptionFrame` reads both on every refresh, so both apply live:
+
+- `text.layout.safe_area_percent` (80 to 100, default 100) centres a safe rectangle inside the video area. Cue
+  positions, lines and grid cells are fractions of that rectangle, so a lower value also keeps captions clear of
+  television overscan. The default leaves existing placement unchanged.
+- `text.layout.avoid_controls` (default on) keeps captions above the control band. The compositor passes the layout
+  engine a `controls_top` limit equal to the video area's bottom edge minus the part of the band that overlaps it,
+  scaled by the chrome's fade value. The limit therefore glides with the fade instead of jumping, and it is zero
+  while the chrome is hidden. It moves only what the band would cover:
+  - flow cues (WebVTT and SRT) are placed above the limit before overlap avoidance runs, so stacked cues keep their
+    order and spacing;
+  - grid cues (CEA-608 and CEA-708) shift together by the largest overlap, so rows keep their spacing, and stop at
+    the top of the safe rectangle;
+  - fixed-position cues (ASS and SSA `\pos`) move one by one, so a sign in the middle of the picture stays where its
+    author put it.
+
+  A cue that is already above the limit does not move. The position offset preference cannot push the group back
+  into the band while the controls are visible. Moving a cue only changes its box, so the glyph atlas rasterises no
+  new glyph when the controls appear or hide.
+
 ## Stubs and follow-ups
 
 - A single active caption keeps its scaled box height and bottom-anchor position even when taller than the viewport.
   Multiple captions continue to use safe-area-clamped overlap layout.
-- Caption composition accepts supplied text cues, but player integration, control avoidance, complete format layout
-  and style preferences remain open in #140. The settings menu (#160), ad chrome (#164) and image primitives are
+- Caption composition accepts supplied text cues, but complete format layout (the legacy cue path still reads a cue's
+  `position` as its vertical line) and the remaining style preferences stay open in #140. The settings menu (#160), ad chrome (#164) and image primitives are
   not drawn.
 - The Dear ImGui developer overlay is out of scope here; it needs a vcpkg review of its own and a place in the
   composition order after the UI.
