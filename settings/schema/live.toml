@@ -2,6 +2,45 @@ schema_version = 1
 release = "0.1.0"
 
 [[settings]]
+key = "live.target_latency_ms"
+type = "duration"
+default = 3500
+range = { min = 500, max = 120000 }
+unit = "ms"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Target live latency in milliseconds. Explicit settings, including per-source overrides, take precedence over manifest signalling. The 3500 ms schema default is provisional until #219 settles latency defaults."
+
+[[settings]]
+key = "live.min_latency_ms"
+type = "duration"
+default = 2000
+range = { min = 500, max = 120000 }
+unit = "ms"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Minimum live latency in milliseconds for the ADR-0046 controller band. The 2000 ms default is provisional. The controller in #219 validates the order of the minimum, target and maximum latencies."
+
+[[settings]]
+key = "live.max_latency_ms"
+type = "duration"
+default = 10000
+range = { min = 500, max = 120000 }
+unit = "ms"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Maximum live latency in milliseconds. The ADR-0046 controller seeks to live beyond this threshold. The 10000 ms default is provisional. The controller in #219 validates the order of the minimum, target and maximum latencies."
+
+[[settings]]
 key = "live.catchup.min_rate_percent"
 type = "integer"
 default = 97
