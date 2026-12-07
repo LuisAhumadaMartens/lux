@@ -160,6 +160,8 @@ struct TransferSample {
   absl::Duration transfer_time;
   bool coarse_timing = false;
   std::vector<ChunkTiming> chunks;
+  std::optional<std::int64_t> cmsd_estimated_throughput_kbps;
+  std::optional<std::int64_t> cmsd_max_bitrate_kbps;
 };
 
 class TransferTimingSink {

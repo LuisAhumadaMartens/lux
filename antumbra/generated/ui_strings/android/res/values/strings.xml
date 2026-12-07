@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="ad_countdown" formatted="false">{seconds, plural, one {Skip in # second} other {Skip in # seconds}}</string>
+  <string name="ad_pod_position" formatted="false">Ad {index} of {count}</string>
+  <string name="announce_ad_started" formatted="false">Advertisement</string>
+  <string name="announce_error" formatted="false">Playback error {code}</string>
+  <string name="announce_pause" formatted="false">Paused</string>
+  <string name="announce_play" formatted="false">Playing</string>
+  <string name="announce_seeked" formatted="false">Playback position changed to {position_s, plural, one {# second} other {# seconds}}</string>
+  <string name="control_fullscreen" formatted="false">Full screen</string>
+  <string name="control_mute" formatted="false">Mute</string>
+  <string name="control_pause" formatted="false">Pause</string>
+  <string name="control_play" formatted="false">Play</string>
+  <string name="control_seek" formatted="false">Seek</string>
+  <string name="control_settings" formatted="false">Settings</string>
+  <string name="control_skip_ad" formatted="false">Skip ad</string>
+  <string name="control_volume" formatted="false">Volume</string>
+  <string name="error_message" formatted="false">{category, select, network {Network error {code}.} decode {Decoder error {code}.} other {Playback stopped. Error {code}.}}</string>
+  <string name="error_title" formatted="false">Playback error</string>
+  <string name="time_live" formatted="false">LIVE</string>
+  <string name="value_live" formatted="false">Live, {behind_s, plural, one {# second} other {# seconds}} behind</string>
+  <string name="value_muted" formatted="false">Muted</string>
+  <string name="value_percent" formatted="false">{percent}%</string>
+  <string name="value_time_of_total" formatted="false">{elapsed_s, plural, one {# second} other {# seconds}} of {total_s, plural, one {# second} other {# seconds}}</string>
+</resources>

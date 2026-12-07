@@ -91,6 +91,18 @@ since = "0.1.0"
 description = "Content identifier sent as the CMCD cid key when CMCD is enabled. The default is empty, which omits the key, following ADR-0020: Umbra never invents a content identifier. A value must be 1 to 64 printable ASCII characters or loading fails when CMCD is enabled."
 
 [[settings]]
+key = "network.cmsd.enabled"
+type = "boolean"
+default = false
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Whether Umbra reads CMSD-Dynamic response hints (estimated throughput etp and maximum suggested bitrate mb) from video media responses and caps automatic rendition selection with the lowest valid value. The default is off, following ADR-0020 and ADR-0033. A hint can only lower the choice: it never removes the lowest rendition and never overrides decoder, viewport, user or manual bounds."
+
+[[settings]]
 key = "network.http.connect_timeout_ms"
 type = "duration"
 default = 10000

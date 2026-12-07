@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="ad_countdown" formatted="false">{seconds, plural, one {Пропустить через # секунду} few {Пропустить через # секунды} many {Пропустить через # секунд} other {Пропустить через # секунды}}</string>
+  <string name="ad_pod_position" formatted="false">Реклама {index} из {count}</string>
+  <string name="announce_ad_started" formatted="false">Реклама</string>
+  <string name="announce_error" formatted="false">Ошибка воспроизведения {code}</string>
+  <string name="announce_pause" formatted="false">Пауза</string>
+  <string name="announce_play" formatted="false">Воспроизведение</string>
+  <string name="announce_seeked" formatted="false">Позиция воспроизведения изменена на {position_s, plural, one {# секунду} few {# секунды} many {# секунд} other {# секунды}}</string>
+  <string name="control_fullscreen" formatted="false">На весь экран</string>
+  <string name="control_mute" formatted="false">Выключить звук</string>
+  <string name="control_pause" formatted="false">Пауза</string>
+  <string name="control_play" formatted="false">Воспроизвести</string>
+  <string name="control_seek" formatted="false">Перемотка</string>
+  <string name="control_settings" formatted="false">Настройки</string>
+  <string name="control_skip_ad" formatted="false">Пропустить рекламу</string>
+  <string name="control_volume" formatted="false">Громкость</string>
+  <string name="error_message" formatted="false">{category, select, network {Ошибка сети {code}.} decode {Ошибка декодирования {code}.} other {Воспроизведение остановлено. Ошибка {code}.}}</string>
+  <string name="error_title" formatted="false">Ошибка воспроизведения</string>
+  <string name="time_live" formatted="false">В ЭФИРЕ</string>
+  <string name="value_live" formatted="false">Прямой эфир, отставание на {behind_s, plural, one {# секунду} few {# секунды} many {# секунд} other {# секунды}}</string>
+  <string name="value_muted" formatted="false">Без звука</string>
+  <string name="value_percent" formatted="false">{percent}%</string>
+  <string name="value_time_of_total" formatted="false">{elapsed_s, plural, one {# секунда} few {# секунды} many {# секунд} other {# секунды}} из {total_s, plural, one {# секунды} few {# секунд} many {# секунд} other {# секунд}}</string>
+</resources>
