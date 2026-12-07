@@ -2199,7 +2199,7 @@ absl::StatusOr<Presentation> ParseHlsPlaylist(std::string_view input,
   return HlsParser(input, options).Run();
 }
 
-absl::StatusOr<HlsMediaPlaylist> ParseHlsMediaPlaylist(
+absl::StatusOr<HlsParsedMediaPlaylist> ParseHlsMediaPlaylistWithPresentation(
     std::string_view input, const HlsParserOptions& options) {
   HlsParser parser(input, options);
   absl::StatusOr<Presentation> presentation = parser.Run();
@@ -2209,8 +2209,19 @@ absl::StatusOr<HlsMediaPlaylist> ParseHlsMediaPlaylist(
   if (parser.MediaIndex() == nullptr) {
     return InvalidManifest("expected an HLS media playlist");
   }
-  return HlsMediaPlaylist{.index = parser.MediaIndex(),
-                          .type = presentation->type};
+  return HlsParsedMediaPlaylist{.presentation = *std::move(presentation),
+                                .index = parser.MediaIndex()};
+}
+
+absl::StatusOr<HlsMediaPlaylist> ParseHlsMediaPlaylist(
+    std::string_view input, const HlsParserOptions& options) {
+  absl::StatusOr<HlsParsedMediaPlaylist> parsed =
+      ParseHlsMediaPlaylistWithPresentation(input, options);
+  if (!parsed.ok()) {
+    return parsed.status();
+  }
+  return HlsMediaPlaylist{.index = std::move(parsed->index),
+                          .type = parsed->presentation.type};
 }
 
 absl::Status SetHlsPresentationTypeFromMediaPlaylists(

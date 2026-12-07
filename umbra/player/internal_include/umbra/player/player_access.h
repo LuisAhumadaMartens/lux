@@ -25,6 +25,7 @@ struct PlayerDependencies {
   std::shared_ptr<penumbra::Port> port;
   SourceResolver resolve_source;
   TextTrackUrlLoader load_text_track;
+  std::size_t fetch_batch_samples = 0;
 };
 
 class PlayerAccess {

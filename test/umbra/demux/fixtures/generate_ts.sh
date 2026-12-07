@@ -36,3 +36,25 @@ for index in 0 1; do
     -g 25 -keyint_min 25 -sc_threshold 0 -bf 0 -muxdelay 0 -muxpreload 0 \
     -f mpegts -output_ts_offset "$((index * 4))" "$out/hls_sliding_$index.ts"
 done
+
+abr_ts_x264=(-c:v libx264 -preset veryfast -threads 1 -crf 28 -g 50 -bf 0)
+abr_ts_segment=(-f segment -segment_time 2 -segment_format mpegts)
+abr_ts_tmp="$(mktemp -d)"
+trap 'rm -rf "$abr_ts_tmp"' EXIT
+script_dir="$(cd "$(dirname "$0")" && pwd)"
+
+"$ffmpeg" "${quiet[@]}" \
+  -f lavfi -i "testsrc=size=160x90:rate=25:duration=8,format=yuv420p" \
+  "${abr_ts_x264[@]}" -profile:v baseline "${bitexact[@]}" \
+  "${abr_ts_segment[@]}" "$out/abr_ts_baseline_160x90_%d.ts"
+
+"$ffmpeg" "${quiet[@]}" \
+  -f lavfi -i "testsrc=size=320x180:rate=25:duration=8,format=yuv420p" \
+  "${abr_ts_x264[@]}" -profile:v high "${bitexact[@]}" \
+  "${abr_ts_segment[@]}" "$out/abr_ts_high_320x180_%d.ts"
+
+for rendition in baseline_160x90 high_320x180; do
+  cat "$out/abr_ts_${rendition}_"{0,1,2,3}.ts >"$abr_ts_tmp/abr_ts_$rendition.ts"
+  python3 "$script_dir/make_golden.py" "$abr_ts_tmp/abr_ts_$rendition.ts"
+  mv "$abr_ts_tmp/abr_ts_$rendition.ts.packets" "$out/"
+done
