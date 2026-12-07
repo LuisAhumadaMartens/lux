@@ -423,6 +423,20 @@ absl::StatusOr<bool> UpdateLiveWindow(
   return true;
 }
 
+void CloseLastPeriod(Presentation& presentation, penumbra::MediaTime end) {
+  if (presentation.periods.empty() || presentation.periods.back() == nullptr) {
+    return;
+  }
+  const Period& last = *presentation.periods.back();
+  if (!last.duration.is_unknown() || !last.start.is_finite() ||
+      end <= last.start) {
+    return;
+  }
+  Period closed = last;
+  closed.duration = end - last.start;
+  presentation.periods.back() = Freeze(std::move(closed));
+}
+
 absl::StatusOr<RefreshedPresentation> BuildRefreshedPresentation(
     const std::shared_ptr<const Presentation>& previous,
     const std::vector<PlaylistJobSnapshot>& jobs,
@@ -446,6 +460,7 @@ absl::StatusOr<RefreshedPresentation> BuildRefreshedPresentation(
     if (end.is_finite()) {
       next.duration =
           penumbra::TimeDelta::FromMicroseconds(end.InMicroseconds());
+      CloseLastPeriod(next, end);
     }
   } else {
     next.type = PresentationType::kDynamic;

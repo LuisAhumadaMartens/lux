@@ -185,6 +185,7 @@ export async function startDemo({
   engineStatus.setAttribute("data-state", "loading");
   try {
     engine = await loadEngine({
+      video: player.videoElement,
       settings: {
         threading: model.get("engine.threading"),
         useWorker: model.get("engine.use_worker"),
