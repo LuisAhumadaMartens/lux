@@ -109,6 +109,117 @@ values = [
   { name = "LiveLatency", c_name = "LIVE_LATENCY", value = 9 },
 ]
 
+[[enums]]
+name = "LuxUiLayout"
+c_prefix = "LUX_UI_LAYOUT_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "Desktop", c_name = "DESKTOP", value = 0 },
+  { name = "Mobile", c_name = "MOBILE", value = 1 },
+  { name = "Tv", c_name = "TV", value = 2 },
+]
+
+[[enums]]
+name = "LuxUiSection"
+c_prefix = "LUX_UI_SECTION_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "Controls", c_name = "CONTROLS", value = 0 },
+  { name = "Menu", c_name = "MENU", value = 1 },
+  { name = "SeekBar", c_name = "SEEK_BAR", value = 2 },
+  { name = "Focus", c_name = "FOCUS", value = 3 },
+  { name = "Announcements", c_name = "ANNOUNCEMENTS", value = 4 },
+  { name = "Modes", c_name = "MODES", value = 5 },
+]
+
+[[enums]]
+name = "LuxUiPresentation"
+c_prefix = "LUX_UI_PRESENTATION_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "Inline", c_name = "INLINE", value = 0 },
+  { name = "Fullscreen", c_name = "FULLSCREEN", value = 1 },
+  { name = "PictureInPicture", c_name = "PICTURE_IN_PICTURE", value = 2 },
+]
+
+[[enums]]
+name = "LuxUiDirection"
+c_prefix = "LUX_UI_DIRECTION_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "Up", c_name = "UP", value = 0 },
+  { name = "Down", c_name = "DOWN", value = 1 },
+  { name = "Left", c_name = "LEFT", value = 2 },
+  { name = "Right", c_name = "RIGHT", value = 3 },
+]
+
+[[enums]]
+name = "LuxUiEffect"
+c_prefix = "LUX_UI_EFFECT_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "RequestPresentation", c_name = "REQUEST_PRESENTATION", value = 0 },
+  { name = "BackToApp", c_name = "BACK_TO_APP", value = 1 },
+  { name = "CustomAction", c_name = "CUSTOM_ACTION", value = 2 },
+  { name = "MenuChoice", c_name = "MENU_CHOICE", value = 3 },
+  { name = "SkipAd", c_name = "SKIP_AD", value = 4 },
+  { name = "SetCaptionMirroring", c_name = "SET_CAPTION_MIRRORING", value = 5 },
+]
+
+[[enums]]
+name = "LuxUiIntent"
+c_prefix = "LUX_UI_INTENT_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "TogglePlay", c_name = "TOGGLE_PLAY", value = 0 },
+  { name = "Play", c_name = "PLAY", value = 1 },
+  { name = "Pause", c_name = "PAUSE", value = 2 },
+  { name = "SeekSteps", c_name = "SEEK_STEPS", value = 3 },
+  { name = "SeekToFraction", c_name = "SEEK_TO_FRACTION", value = 4 },
+  { name = "ScrubBegin", c_name = "SCRUB_BEGIN", value = 5 },
+  { name = "ScrubMove", c_name = "SCRUB_MOVE", value = 6 },
+  { name = "ScrubEnd", c_name = "SCRUB_END", value = 7 },
+  { name = "ScrubCancel", c_name = "SCRUB_CANCEL", value = 8 },
+  { name = "SetVolume", c_name = "SET_VOLUME", value = 9 },
+  { name = "VolumeSteps", c_name = "VOLUME_STEPS", value = 10 },
+  { name = "ToggleMute", c_name = "TOGGLE_MUTE", value = 11 },
+  { name = "ToggleFullscreen", c_name = "TOGGLE_FULLSCREEN", value = 12 },
+  { name = "ShowControls", c_name = "SHOW_CONTROLS", value = 13 },
+  { name = "HideControls", c_name = "HIDE_CONTROLS", value = 14 },
+  { name = "ToggleControls", c_name = "TOGGLE_CONTROLS", value = 15 },
+  { name = "PointerActivity", c_name = "POINTER_ACTIVITY", value = 16 },
+  { name = "PointerEntered", c_name = "POINTER_ENTERED", value = 17 },
+  { name = "PointerLeft", c_name = "POINTER_LEFT", value = 18 },
+  { name = "Navigate", c_name = "NAVIGATE", value = 19 },
+  { name = "Back", c_name = "BACK", value = 20 },
+  { name = "ActivateFocused", c_name = "ACTIVATE_FOCUSED", value = 21 },
+  { name = "Activate", c_name = "ACTIVATE", value = 22 },
+  { name = "FocusControl", c_name = "FOCUS_CONTROL", value = 23 },
+  { name = "FocusTraverse", c_name = "FOCUS_TRAVERSE", value = 24 },
+  { name = "FocusChrome", c_name = "FOCUS_CHROME", value = 25 },
+  { name = "MoveFocus", c_name = "MOVE_FOCUS", value = 26 },
+  { name = "OpenMenu", c_name = "OPEN_MENU", value = 27 },
+  { name = "MenuNavigate", c_name = "MENU_NAVIGATE", value = 28 },
+  { name = "MenuBack", c_name = "MENU_BACK", value = 29 },
+  { name = "MenuActivate", c_name = "MENU_ACTIVATE", value = 30 },
+  { name = "MenuPick", c_name = "MENU_PICK", value = 31 },
+  { name = "SkipAd", c_name = "SKIP_AD", value = 32 },
+  { name = "ActivateCustom", c_name = "ACTIVATE_CUSTOM", value = 33 },
+  { name = "PassBack", c_name = "PASS_BACK", value = 34 },
+  { name = "EnterPip", c_name = "ENTER_PIP", value = 35 },
+  { name = "ExitPip", c_name = "EXIT_PIP", value = 36 },
+  { name = "TogglePip", c_name = "TOGGLE_PIP", value = 37 },
+  { name = "CancelPip", c_name = "CANCEL_PIP", value = 38 },
+  { name = "AppBackgrounded", c_name = "APP_BACKGROUNDED", value = 39 },
+  { name = "AppForegrounded", c_name = "APP_FOREGROUNDED", value = 40 },
+]
+
 [event_struct]
 name = "lux_event"
 fields = [
