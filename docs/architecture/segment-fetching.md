@@ -211,12 +211,36 @@ never reaches it.
 Other manifest requests, including HLS playlist refreshes, are not connected.
 For DASH refreshes, query mode removes the injected value from the final URL
 before resolving segments or scheduling another refresh, including after
-redirects; other server parameters are preserved. CMSD response hints are not
-yet connected. Redirected CMCD values that cannot be identified as the injected
-value, or multiple identical values, fail the refresh rather than being
-silently removed. CMCD errors are reported and stop the refresher; ordinary
-refresh failures retain their retry behaviour. The web player uses query mode as
-its port default, while an explicit setting can select header mode.
+redirects; other server parameters are preserved. Redirected CMCD values that
+cannot be identified as the injected value, or multiple identical values, fail
+the refresh rather than being silently removed. CMCD errors are reported and stop
+the refresher; ordinary refresh failures retain their retry behaviour. The web
+player uses query mode as its port default, while an explicit setting can select
+header mode.
+
+### CMSD hints
+
+The fetcher reads the `CMSD-Dynamic` response header of every successful init,
+media and prefetch response and attaches the two hints that
+[ADR-0020](../adr/0020-observability-logging-tracing-qoe-metrics.md) allows to
+the request's `TransferSample`: estimated throughput (`etp`) and maximum
+suggested bitrate (`mb`), both integers in kilobits per second. Other CMSD keys,
+and `CMSD-Static`, are ignored. A header such as
+`"CDNA-312.663";etp=11500;rtt=16;mb=5000` is a list whose members each start
+with a server identifier and carry parameters; bare `key=value` members are
+accepted too. When several servers or repeated header lines supply a value, the
+lowest wins. A value that is not a positive integer of at most fifteen digits is
+dropped, and the other key in the same header is still read.
+
+The adaptive source consumes the hints only when `network.cmsd.enabled` is true,
+which is off by default, and only from video media samples. Each such sample
+replaces the stored hint, so a response without CMSD data clears it. The
+automatic rendition decision converts the lower of the two values to bits per
+second and passes it to the rendition filter as `cmsd_max_bitrate_bps`. The cap
+is raised to the lowest known rendition bitrate, so a hint can lower the choice
+but never strands playback with no candidate. Decoder, viewport, user and manual
+limits are intersected with it as before. `rtt`, `rd` and the other dynamic keys
+are not used, and no CMSD data is ever sent upstream.
 
 ## Cancel on supersede
 
@@ -291,7 +315,7 @@ source](adaptive-source.md)). The fetcher does not depend on `umbra::demux`.
 
 Every completed init, media or prefetch request produces one `TransferSample` for the `TransferTimingSink`: the
 request class, the body bytes, the time to first byte (response start minus request start), the transfer time
-(completion minus response start), the coarse-timing flag and the arrival time of each chunk
+(completion minus response start), the coarse-timing flag, the arrival time of each chunk and the CMSD hints of the response
 ([ADR-0026](../adr/0026-network-stack-and-http-transport.md), [ADR-0033](../adr/0033-abr-algorithm-and-bandwidth-estimation.md)).
 Cancelled and failed requests give no sample. The bandwidth estimator (#119) is not merged at the time of writing.
 Its interface takes `AddSample(bytes, ttfb, transfer_time, cache_hit)` and

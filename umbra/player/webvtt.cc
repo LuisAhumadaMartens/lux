@@ -45,11 +45,11 @@ std::vector<std::string_view> SplitWhitespace(std::string_view input) {
   std::vector<std::string_view> result;
   size_t position = 0;
   while (position < input.size()) {
-    const size_t begin = input.find_first_not_of(" \t", position);
+    const size_t begin = input.find_first_not_of(" \t\f", position);
     if (begin == std::string_view::npos) {
       break;
     }
-    const size_t end = input.find_first_of(" \t", begin);
+    const size_t end = input.find_first_of(" \t\f", begin);
     result.push_back(input.substr(begin, end == std::string_view::npos
                                              ? input.size() - begin
                                              : end - begin));
@@ -59,6 +59,21 @@ std::vector<std::string_view> SplitWhitespace(std::string_view input) {
     position = end + 1;
   }
   return result;
+}
+
+bool IsWebVttSpace(char character) {
+  return character == ' ' || character == '\t' || character == '\f';
+}
+
+void SkipWebVttSpace(std::string_view value, size_t* position) {
+  while (*position < value.size() && IsWebVttSpace(value[*position])) {
+    ++*position;
+  }
+}
+
+bool IsKeywordBlock(std::string_view line, std::string_view keyword) {
+  return line.starts_with(keyword) &&
+         std::ranges::all_of(line.substr(keyword.size()), IsWebVttSpace);
 }
 
 bool ParseExponent(std::string_view value, size_t* position, int* exponent) {
@@ -139,6 +154,24 @@ bool IsDigits(std::string_view value) {
   });
 }
 
+bool Percentage(std::string_view value, double* output) {
+  if (value.size() < 2 || value.back() != '%') {
+    return false;
+  }
+  const std::string_view number = value.substr(0, value.size() - 1);
+  const size_t dot = number.find('.');
+  if (!IsDigits(number.substr(0, dot)) ||
+      (dot != std::string_view::npos && !IsDigits(number.substr(dot + 1)))) {
+    return false;
+  }
+  double parsed = 0.0;
+  if (!Number(number, &parsed) || parsed > 100.0) {
+    return false;
+  }
+  *output = parsed;
+  return true;
+}
+
 bool Unsigned(std::string_view value, uint32_t base, uint32_t* output) {
   if (value.empty() || base < 2 || base > 16) {
     return false;
@@ -164,41 +197,83 @@ bool Unsigned(std::string_view value, uint32_t base, uint32_t* output) {
   return true;
 }
 
-bool Timestamp(std::string_view value, double* output) {
-  const auto parts = Split(value, ':');
-  if (parts.size() < 2 || parts.size() > 3) {
+bool ReadDigits(std::string_view value, size_t* position,
+                std::string_view* digits) {
+  const size_t begin = *position;
+  while (*position < value.size() && value[*position] >= '0' &&
+         value[*position] <= '9') {
+    ++*position;
+  }
+  *digits = value.substr(begin, *position - begin);
+  return !digits->empty();
+}
+
+double DigitsValue(std::string_view digits) {
+  double result = 0.0;
+  for (char const digit : digits) {
+    result = (result * 10.0) + static_cast<double>(digit - '0');
+  }
+  return result;
+}
+
+bool ParseTimestampPrefix(std::string_view value, size_t* position,
+                          double* output) {
+  size_t cursor = *position;
+  std::string_view digits;
+  if (!ReadDigits(value, &cursor, &digits)) {
     return false;
   }
-  const std::string_view seconds = parts.back();
-  const size_t dot = seconds.find('.');
-  if (dot == std::string_view::npos || seconds.size() - dot != 4 || dot != 2) {
+  const double first = DigitsValue(digits);
+  const bool has_hours = digits.size() != 2 || first > 59.0;
+  if (cursor >= value.size() || value[cursor] != ':') {
     return false;
   }
-  if (!IsDigits(parts[0]) || !IsDigits(seconds.substr(0, dot)) ||
-      !IsDigits(seconds.substr(dot + 1))) {
+  ++cursor;
+  if (!ReadDigits(value, &cursor, &digits) || digits.size() != 2) {
     return false;
   }
-  double final_seconds = 0.0;
-  if (!Number(seconds, &final_seconds)) {
-    return false;
-  }
-  if (parts.size() == 2) {
-    double minutes = 0.0;
-    if (!Number(parts[0], &minutes) || minutes > 59.0 ||
-        final_seconds >= 60.0) {
+  const double second = DigitsValue(digits);
+  double hours = 0.0;
+  double minutes = first;
+  double seconds = second;
+  if (has_hours || (cursor < value.size() && value[cursor] == ':')) {
+    if (cursor >= value.size() || value[cursor] != ':') {
       return false;
     }
-    *output = (minutes * 60.0) + final_seconds;
-  } else {
-    double hours = 0.0;
-    double minutes = 0.0;
-    if (!Number(parts[0], &hours) || !Number(parts[1], &minutes) ||
-        minutes > 59.0 || final_seconds >= 60.0) {
+    ++cursor;
+    if (!ReadDigits(value, &cursor, &digits) || digits.size() != 2) {
       return false;
     }
-    *output = (hours * 3600.0) + (minutes * 60.0) + final_seconds;
+    hours = first;
+    minutes = second;
+    seconds = DigitsValue(digits);
   }
+  if (cursor >= value.size() || value[cursor] != '.') {
+    return false;
+  }
+  ++cursor;
+  if (!ReadDigits(value, &cursor, &digits) || digits.size() != 3) {
+    return false;
+  }
+  if (minutes > 59.0 || seconds > 59.0) {
+    return false;
+  }
+  const double milliseconds =
+      (((((hours * 60.0) + minutes) * 60.0) + seconds) * 1000.0) +
+      DigitsValue(digits);
+  const double result = milliseconds / 1000.0;
+  if (!std::isfinite(result)) {
+    return false;
+  }
+  *output = result;
+  *position = cursor;
   return true;
+}
+
+bool Timestamp(std::string_view value, double* output) {
+  size_t position = 0;
+  return ParseTimestampPrefix(value, &position, output) &&
+         position == value.size();
 }
 
 void AppendCodepoint(std::string& output, uint32_t codepoint) {
@@ -447,9 +522,6 @@ class WebVttParser::Impl {
   }
 
   void AddLine(std::string line, const std::function<void(TextCue)>& callback) {
-    if (!line.empty() && line.back() == '\r') {
-      line.pop_back();
-    }
     if (line.size() > options.max_line_bytes) {
       result.warnings.push_back({line_number, "line exceeds configured limit"});
       line.clear();
@@ -457,7 +529,8 @@ class WebVttParser::Impl {
     ++line_number;
     if (!signature_read) {
       signature_read = true;
-      if (line != "WEBVTT" && !line.starts_with("WEBVTT ")) {
+      if (line != "WEBVTT" && !line.starts_with("WEBVTT ") &&
+          !line.starts_with("WEBVTT\t")) {
         result.warnings.push_back({1, "missing WEBVTT signature"});
         invalid_signature = true;
       }
@@ -469,6 +542,12 @@ class WebVttParser::Impl {
     if (!header_done) {
       if (line.empty()) {
         header_done = true;
+      } else if (line.find("-->") != std::string::npos) {
+        header_done = true;
+        block_lines = 1;
+        block_seen_arrow = true;
+        block_size = line.size();
+        block.push_back(std::move(line));
       } else if (header_bytes + line.size() <= options.max_cue_text_bytes) {
         header_bytes += line.size();
         result.header_metadata.push_back(std::move(line));
@@ -479,11 +558,18 @@ class WebVttParser::Impl {
       return;
     }
     if (line.empty()) {
-      ProcessBlock(callback);
-      block.clear();
-      block_size = 0;
+      FlushBlock(callback);
       return;
     }
+    if (line.find("-->") != std::string::npos) {
+      const bool is_timing_line =
+          block_lines == 0 || (block_lines == 1 && !block_seen_arrow);
+      if (!is_timing_line) {
+        FlushBlock(callback);
+      }
+      block_seen_arrow = true;
+    }
+    ++block_lines;
     const size_t max_block_bytes =
         options.max_cue_text_bytes + options.max_line_bytes;
     if (line.size() > max_block_bytes - block_size) {
@@ -501,23 +587,78 @@ class WebVttParser::Impl {
     block.push_back(std::move(line));
   }
 
+  void FlushBlock(const std::function<void(TextCue)>& callback) {
+    ProcessBlock(callback);
+    block.clear();
+    block_size = 0;
+    block_lines = 0;
+    block_seen_arrow = false;
+  }
+
+  void AddByte(char byte, const std::function<void(TextCue)>& callback) {
+    if (!bom_resolved) {
+      constexpr std::string_view kByteOrderMark = "\xEF\xBB\xBF";
+      bom_pending.push_back(byte);
+      if (bom_pending == kByteOrderMark) {
+        bom_pending.clear();
+        bom_resolved = true;
+      } else if (!kByteOrderMark.starts_with(bom_pending)) {
+        ResolveByteOrderMark(callback);
+      }
+      return;
+    }
+    AddDecodedByte(byte, callback);
+  }
+
+  void ResolveByteOrderMark(const std::function<void(TextCue)>& callback) {
+    bom_resolved = true;
+    const std::string pending = std::move(bom_pending);
+    bom_pending.clear();
+    for (char const byte : pending) {
+      AddDecodedByte(byte, callback);
+    }
+  }
+
+  void AddDecodedByte(char byte, const std::function<void(TextCue)>& callback) {
+    if (byte == '\n') {
+      if (!previous_byte_was_cr) {
+        AddLine(std::move(partial), callback);
+        partial.clear();
+      }
+      previous_byte_was_cr = false;
+    } else if (byte == '\r') {
+      AddLine(std::move(partial), callback);
+      partial.clear();
+      previous_byte_was_cr = true;
+    } else if (partial.size() <= options.max_line_bytes) {
+      if (byte == '\0') {
+        partial += "\xEF\xBF\xBD";
+      } else {
+        partial.push_back(byte);
+      }
+      previous_byte_was_cr = false;
+    }
+  }
+
   void ProcessBlock(const std::function<void(TextCue)>& callback) {
     ignoring_block = false;
     if (block.empty()) {
       return;
     }
     const std::string& first = block[0];
-    if (first == "STYLE") {
-      ParseStyleBlock();
-      return;
-    }
-    if (first == "REGION") {
-      ParseRegionBlock();
-      return;
-    }
-    if (first == "NOTE" || first.starts_with("NOTE ") ||
-        first.starts_with("NOTE\t")) {
-      return;
+    if (!block_seen_arrow) {
+      if (IsKeywordBlock(first, "STYLE")) {
+        ParseStyleBlock();
+        return;
+      }
+      if (IsKeywordBlock(first, "REGION")) {
+        ParseRegionBlock();
+        return;
+      }
+      if (first == "NOTE" || first.starts_with("NOTE ") ||
+          first.starts_with("NOTE\t")) {
+        return;
+      }
     }
     ParseCue(callback);
   }
@@ -623,19 +764,14 @@ class WebVttParser::Impl {
   static void ApplyCueSetting(std::string_view key, std::string_view value,
                               TextCue* cue) {
     double number = 0.0;
-    if (key == "vertical") {
-      cue->vertical = value == "rl" || value == "lr";
+    if (key == "vertical" && (value == "rl" || value == "lr")) {
+      cue->vertical = true;
     }
-    const size_t comma = value.find(',');
-    const std::string_view number_text = value.substr(0, comma);
-    if ((key == "position" || key == "size") && !number_text.empty() &&
-        number_text.back() == '%' &&
-        Number(number_text.substr(0, number_text.size() - 1), &number)) {
-      if (key == "position") {
-        cue->position = std::clamp(number, 0.0, 100.0);
-      } else {
-        cue->size = std::clamp(number, 0.0, 100.0);
-      }
+    if (key == "size" && Percentage(value, &number)) {
+      cue->size = number;
+    }
+    if (key == "position") {
+      ParsePositionSetting(value, cue);
     }
     if (key == "line") {
       ParseLineSetting(value, cue);
@@ -643,14 +779,25 @@ class WebVttParser::Impl {
     if (key == "align" && IsCueAlignment(value)) {
       cue->alignment = std::string(value);
     }
-    if (key == "position" && comma != std::string_view::npos) {
-      const std::string_view alignment = value.substr(comma + 1);
-      if (IsPositionAlignment(alignment)) {
-        cue->position_alignment = std::string(alignment);
-      }
-    }
     if (key == "region") {
       cue->region = std::string(value);
+    }
+  }
+
+  static void ParsePositionSetting(std::string_view value, TextCue* cue) {
+    const size_t comma = value.find(',');
+    double number = 0.0;
+    if (!Percentage(value.substr(0, comma), &number)) {
+      return;
+    }
+    if (comma == std::string_view::npos) {
+      cue->position = number;
+      return;
+    }
+    const std::string_view alignment = value.substr(comma + 1);
+    if (IsPositionAlignment(alignment)) {
+      cue->position = number;
+      cue->position_alignment = std::string(alignment);
     }
   }
 
@@ -660,8 +807,7 @@ class WebVttParser::Impl {
   }
 
   [[nodiscard]] static bool IsPositionAlignment(std::string_view value) {
-    return value == "line-left" || value == "center" || value == "line-right" ||
-           value == "auto";
+    return value == "line-left" || value == "center" || value == "line-right";
   }
 
   static void ParseLineSetting(std::string_view value, TextCue* cue) {
@@ -731,33 +877,22 @@ class WebVttParser::Impl {
 
   static bool ParseCueTiming(std::string_view timing, TextCue* cue,
                              std::string_view* settings) {
-    const size_t arrow = timing.find("-->");
-    if (arrow == std::string_view::npos) {
+    size_t position = 0;
+    SkipWebVttSpace(timing, &position);
+    if (!ParseTimestampPrefix(timing, &position, &cue->start_time)) {
       return false;
     }
-    std::string_view start = timing.substr(0, arrow);
-    while (!start.empty() && (start.back() == ' ' || start.back() == '\t')) {
-      start.remove_suffix(1);
-    }
-    const size_t end_begin = timing.find_first_not_of(" \t", arrow + 3);
-    if (end_begin == std::string_view::npos) {
+    SkipWebVttSpace(timing, &position);
+    if (!timing.substr(position).starts_with("-->")) {
       return false;
     }
-    const std::string_view right = timing.substr(end_begin);
-    const size_t separator = right.find_first_of(" \t");
-    const std::string_view end = right.substr(0, separator);
-    if (!Timestamp(start, &cue->start_time) ||
-        !Timestamp(end, &cue->end_time) || cue->end_time < cue->start_time) {
+    position += 3;
+    SkipWebVttSpace(timing, &position);
+    if (!ParseTimestampPrefix(timing, &position, &cue->end_time)) {
       return false;
     }
-    if (separator == std::string_view::npos) {
-      *settings = std::string_view();
-    } else {
-      const size_t settings_begin = right.find_first_not_of(" \t", separator);
-      *settings = settings_begin == std::string_view::npos
-                      ? std::string_view()
-                      : right.substr(settings_begin);
-    }
+    SkipWebVttSpace(timing, &position);
+    *settings = timing.substr(position);
     return true;
   }
 
@@ -772,6 +907,11 @@ class WebVttParser::Impl {
   bool header_done = false;
   bool invalid_signature = false;
   bool ignoring_block = false;
+  bool block_seen_arrow = false;
+  size_t block_lines = 0;
+  bool previous_byte_was_cr = false;
+  bool bom_resolved = false;
+  std::string bom_pending;
   size_t cue_count = 0;
   bool finished = false;
   std::function<void(TextCue)> callback;
@@ -790,17 +930,15 @@ void WebVttParser::Feed(std::string_view bytes,
     impl_->callback = on_cue;
   }
   for (char const byte : bytes) {
-    if (byte == '\n') {
-      impl_->AddLine(std::move(impl_->partial), impl_->callback);
-      impl_->partial.clear();
-    } else if (impl_->partial.size() <= impl_->options.max_line_bytes) {
-      impl_->partial.push_back(byte);
-    }
+    impl_->AddByte(byte, impl_->callback);
   }
 }
 
 WebVttResult WebVttParser::Finish() {
   if (!impl_->finished) {
+    if (!impl_->bom_resolved) {
+      impl_->ResolveByteOrderMark(impl_->callback);
+    }
     if (!impl_->partial.empty()) {
       impl_->AddLine(std::move(impl_->partial), impl_->callback);
     }
