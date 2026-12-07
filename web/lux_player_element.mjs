@@ -527,6 +527,7 @@ export class LuxPlayerElement extends HTMLElement {
   disconnectedCallback() {
     this.#connected = false;
     this.#syncPlayheadLoop();
+    this.#syncCaptions();
   }
 
   attributeChangedCallback(name, previous, value) {
@@ -897,7 +898,7 @@ export class LuxPlayerElement extends HTMLElement {
     }
     const modes = this.#sections.modes;
     const suspended = modes !== undefined && modes.pip.suspended;
-    const showing = !suspended && this.#textTracks().some(isShowing);
+    const showing = this.#connected && !suspended && this.#textTracks().some(isShowing);
     layer.setShowing(showing);
     if (!showing) {
       return;

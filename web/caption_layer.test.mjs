@@ -307,6 +307,15 @@ test("the position offset preference moves the group within the safe rectangle",
   assert.equal(rectOf(cueNodes(layer)[0]).y, 500 - rect.height);
 });
 
+test("the position offset never pushes captions below the safe rectangle when the controls sit lower", () => {
+  const { layer } = makeLayer();
+  const preferences = { ...noPreferences, position_offset_percent: 20 };
+  layer.paint(documentOf([cue("1", "Caption")], { preferences, safe_area: { inset_percent: 10 } }));
+  layer.setControlsTop(490);
+  const rect = rectOf(cueNodes(layer)[0]);
+  assert.equal(rect.y + rect.height, 400);
+});
+
 test("a preference for the text size overrides the size and nothing else", () => {
   const { layer } = makeLayer();
   const author = [cue("1", "Hello", { runs: [run("Hello", { colour: "#ff000080", bold: true })] })];
@@ -415,6 +424,47 @@ test("an unchanged cue keeps its element and a removed cue loses it", () => {
   assert.equal(cueNodes(layer).length, 1);
   assert.equal(cueNodes(layer)[0], one);
   assert.equal(two.parent, null);
+});
+
+test("cues of different tracks that share an identifier are both painted", () => {
+  const { layer } = makeLayer();
+  layer.paint(documentOf([cue("1", "First", { track: 0 }), cue("1", "Second", { track: 1 })]));
+  assert.deepEqual(cueNodes(layer).map(textOf), ["First", "Second"]);
+  layer.paint(documentOf([cue("1", "Second", { track: 1 })], { version: 2 }));
+  assert.deepEqual(cueNodes(layer).map(textOf), ["Second"]);
+});
+
+test("a row without text keeps the height of a line", () => {
+  const { layer } = makeLayer();
+  layer.paint(documentOf([cue("1", "", { runs: [run("Top"), run("\n"), run("\n"), run("Bottom")] })]));
+  const rows = cueNodes(layer)[0].children.filter((row) => row.tag === "div");
+  assert.equal(rows.length, 3);
+  assert.equal(rows[1].style.getPropertyValue("min-height"), "1.3em");
+  assert.equal(rows[0].style.getPropertyValue("min-height"), "");
+});
+
+test("a read that throws leaves the frame loop running and is retried", () => {
+  let failures = 1;
+  const base = fakeSource([1]);
+  const source = {
+    calls: base.calls,
+    take: () => base.take(),
+    read() {
+      if (failures > 0) {
+        failures -= 1;
+        throw new Error("no memory");
+      }
+      return base.read();
+    },
+  };
+  const clock = frames();
+  const { layer } = makeLayer({ layer: { source, requestFrame: clock.request, cancelFrame: clock.cancel } });
+  layer.setShowing(true);
+  assert.throws(() => clock.run(), /no memory/);
+  assert.equal(clock.queue.length, 1);
+  assert.equal(cueNodes(layer).length, 0);
+  clock.run();
+  assert.equal(cueNodes(layer).length, 1);
 });
 
 test("a roll-up keeps the elements of the rows that did not change", () => {

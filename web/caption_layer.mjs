@@ -63,6 +63,10 @@ function lineSignature(line) {
   return JSON.stringify(line);
 }
 
+function cueKey(cue) {
+  return `${cue.track}:${cue.id}`;
+}
+
 function intersects(a, b) {
   return a.x < b.x + b.width && b.x < a.x + a.width &&
     a.y < b.y + b.height && b.y < a.y + a.height;
@@ -111,8 +115,11 @@ export class CaptionLayer {
       if (!this.showing || this.disposed) {
         return;
       }
-      this.refresh();
-      this.scheduleFrame();
+      try {
+        this.refresh();
+      } finally {
+        this.scheduleFrame();
+      }
     };
     this.resizeObserver = null;
     if (options.observeResize !== false && typeof globalThis.ResizeObserver === "function") {
@@ -161,8 +168,8 @@ export class CaptionLayer {
     if (frame.version === this.paintedVersion) {
       return;
     }
-    this.paintedVersion = frame.version;
     this.paint(this.source.read());
+    this.paintedVersion = frame.version;
   }
 
   setControlsTop(top) {
@@ -194,7 +201,7 @@ export class CaptionLayer {
       this.safe.style.setProperty(edge, `${inset}%`);
     }
     const lineNodes = new Map();
-    const keep = new Set(cues.map((cue) => cue.id));
+    const keep = new Set(cues.map(cueKey));
     for (const [id, entry] of this.cues) {
       if (keep.has(id)) {
         continue;
@@ -208,12 +215,13 @@ export class CaptionLayer {
     const next = new Map();
     for (const cue of cues) {
       const signature = JSON.stringify([cue, preferences]);
-      const existing = this.cues.get(cue.id);
+      const key = cueKey(cue);
+      const existing = this.cues.get(key);
       if (existing !== undefined && existing.signature === signature) {
-        next.set(cue.id, existing);
+        next.set(key, existing);
         continue;
       }
-      next.set(cue.id, this.buildCue(cue, preferences, signature, existing, lineNodes));
+      next.set(key, this.buildCue(cue, preferences, signature, existing, lineNodes));
     }
     for (const [id, entry] of this.cues) {
       if (!next.has(id)) {
@@ -322,6 +330,9 @@ export class CaptionLayer {
   buildLine(parts, preferences, ruby) {
     const line = this.document.createElement("div");
     line.style.setProperty("display", "block");
+    if (parts.length === 0) {
+      line.style.setProperty("min-height", "1.3em");
+    }
     const scale = preferences.font_size_scale ?? 1;
     for (const run of parts) {
       const span = this.document.createElement("span");
@@ -504,7 +515,7 @@ export class CaptionLayer {
     const top = Math.min(...flow.map((item) => item.rect.y));
     const bottom = Math.max(...flow.map((item) => item.rect.y + item.rect.height));
     const topDelta = -top;
-    const bottomDelta = (limit ?? area.height) - bottom;
+    const bottomDelta = Math.min(area.height, limit ?? area.height) - bottom;
     if (topDelta <= bottomDelta) {
       return Math.min(Math.max(requested, topDelta), bottomDelta);
     }

@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -29,6 +30,7 @@ constexpr double kFullPercent = 100.0;
 constexpr double kCentrePercent = 50.0;
 constexpr double kMaxLine = 1000.0;
 constexpr double kMicrosPerSecond = 1'000'000.0;
+constexpr double kInt64Limit = 9223372036854775808.0;
 constexpr int kMaxCues = 64;
 
 enum class Anchor { kStart, kCentre, kEnd };
@@ -69,7 +71,14 @@ std::int64_t Micros(double seconds) {
   if (!std::isfinite(seconds)) {
     return 0;
   }
-  return static_cast<std::int64_t>(std::llround(seconds * kMicrosPerSecond));
+  const double micros = seconds * kMicrosPerSecond;
+  if (micros >= kInt64Limit) {
+    return std::numeric_limits<std::int64_t>::max();
+  }
+  if (micros <= -kInt64Limit) {
+    return std::numeric_limits<std::int64_t>::min();
+  }
+  return static_cast<std::int64_t>(std::llround(micros));
 }
 
 Anchor AlignmentOf(std::string_view value, bool right_to_left) {
@@ -127,12 +136,26 @@ int SnapLine(const player::TextCue& cue) {
       std::lround(std::clamp(cue.line, -kMaxLine, kMaxLine)));
 }
 
+double MaximumExtent(Anchor anchor, double offset) {
+  switch (anchor) {
+    case Anchor::kStart:
+      return kFullPercent - offset;
+    case Anchor::kEnd:
+      return offset;
+    case Anchor::kCentre:
+      return std::min(offset, kFullPercent - offset) * 2.0;
+  }
+  return kFullPercent;
+}
+
 AxisPlacement InlineAxis(const player::TextCue& cue) {
   const Anchor anchor = PositionAnchor(cue);
   AxisPlacement axis;
   axis.anchor = anchor;
   axis.offset = PositionPercent(cue, anchor);
-  axis.extent = Clamped(cue.size, kFullPercent);
+  const double size = Clamped(cue.size, kFullPercent);
+  axis.extent =
+      IsAss(cue) ? size : std::min(size, MaximumExtent(anchor, axis.offset));
   return axis;
 }
 
@@ -321,10 +344,18 @@ void WriteRun(ui::JsonWriter& out, const player::StyledTextRun& run) {
   out.End('}');
 }
 
-void WriteCue(ui::JsonWriter& out, const player::TextCue& cue) {
+struct CollectedCue {
+  std::size_t track = 0;
+  player::TextCue cue;
+};
+
+void WriteCue(ui::JsonWriter& out, const CollectedCue& collected) {
+  const player::TextCue& cue = collected.cue;
   const bool vertical = cue.vertical;
   const bool right_to_left = cue.right_to_left && !IsAss(cue);
   out.Begin('{');
+  out.Key("track");
+  out.Int(static_cast<std::int64_t>(collected.track));
   out.Key("id");
   out.String(std::to_string(cue.id));
   out.Key("start_us");
@@ -394,7 +425,7 @@ void WriteCue(ui::JsonWriter& out, const player::TextCue& cue) {
 
 struct Collected {
   std::size_t showing = 0;
-  std::vector<player::TextCue> cues;
+  std::vector<CollectedCue> cues;
   std::vector<player::BitmapCue> bitmaps;
 };
 
@@ -418,7 +449,7 @@ Collected Collect(player::Player& player) {
     std::vector<player::TextCue> active = track->active_cues();
     for (player::TextCue& cue : active) {
       if (std::cmp_less(collected.cues.size(), kMaxCues)) {
-        collected.cues.push_back(std::move(cue));
+        collected.cues.push_back({.track = index, .cue = std::move(cue)});
       }
     }
     std::vector<player::BitmapCue> bitmaps = track->bitmap_cues();
@@ -469,7 +500,7 @@ std::string WriteDocument(const Collected& collected,
   WritePreferences(out, preferences);
   out.Key("cues");
   out.Begin('[');
-  for (const player::TextCue& cue : collected.cues) {
+  for (const CollectedCue& cue : collected.cues) {
     WriteCue(out, cue);
   }
   out.End(']');

@@ -191,6 +191,15 @@ TEST_F(CaptionFrameTest, OnlyShowingCaptionAndSubtitleTracksContribute) {
   EXPECT_FALSE(Contains(Json(), "other"));
 }
 
+TEST_F(CaptionFrameTest, CuesOfTwoShowingTracksCarryTheirTrackPosition) {
+  AddVtt("00:00.000 --> 00:05.000\nFirst", 1.0);
+  AddVtt("00:00.000 --> 00:05.000\nSecond", 1.0);
+  ASSERT_EQ(Take().cue_count, 2U);
+  const std::string json = Json();
+  EXPECT_TRUE(Contains(json, "\"track\":0,\"id\""));
+  EXPECT_TRUE(Contains(json, "\"track\":1,\"id\""));
+}
+
 TEST_F(CaptionFrameTest, UserPreferencesOverrideOnlyTheirOwnField) {
   AddVtt("00:00.000 --> 00:05.000\nHello", 1.0);
   Take();

@@ -31,6 +31,7 @@ export interface LuxCaptionRun {
 }
 
 export interface LuxCaptionCue {
+  readonly track: number;
   readonly id: string;
   readonly start_us: number;
   readonly end_us: number;
@@ -86,6 +87,7 @@ export interface LuxCaptionSource {
 }
 
 export declare class LuxCaptions implements LuxCaptionSource {
+  private constructor();
   static create(player: LuxPlayer): LuxCaptions;
   readonly released: boolean;
   take(): LuxCaptionFrame;

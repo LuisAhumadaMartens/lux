@@ -368,6 +368,7 @@ Each cue has:
 
 | Member | Value |
 | --- | --- |
+| `track` | The position of the cue's track in the player's text track list. Cue identifiers are only unique within a track, so a renderer keys a cue by `track` and `id` together |
 | `id`, `start_us`, `end_us` | The cue identifier as a decimal string, because it can exceed 2^53, and the cue's times |
 | `region` | The region identifier or `null` |
 | `writing_mode` | `horizontal` or `vertical_rl` |
