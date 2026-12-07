@@ -328,6 +328,51 @@
       "type": "integer",
       "url": "reference/settings/demux/#demux.ts.program_number"
     },
+    "drm.distinctive_identifier": {
+      "default": "optional",
+      "type": "enum",
+      "url": "reference/settings/drm/#drm.distinctive_identifier"
+    },
+    "drm.hdcp.minimum_version": {
+      "default": "none",
+      "type": "enum",
+      "url": "reference/settings/drm/#drm.hdcp.minimum_version"
+    },
+    "drm.persistent_state": {
+      "default": "optional",
+      "type": "enum",
+      "url": "reference/settings/drm/#drm.persistent_state"
+    },
+    "drm.robustness.audio": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.robustness.audio"
+    },
+    "drm.robustness.video": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.robustness.video"
+    },
+    "drm.servers.com_apple_fps": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.servers.com_apple_fps"
+    },
+    "drm.servers.com_microsoft_playready": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.servers.com_microsoft_playready"
+    },
+    "drm.servers.com_widevine_alpha": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.servers.com_widevine_alpha"
+    },
+    "drm.servers.org_w3_clearkey": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.servers.org_w3_clearkey"
+    },
     "engine.mse.airplay_alternate_source.enabled": {
       "default": true,
       "type": "boolean",
