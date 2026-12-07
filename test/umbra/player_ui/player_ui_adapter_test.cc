@@ -681,8 +681,10 @@ TEST_F(PlayerUiAdapterTest, SampleCarriesTheCatalogueCodeOfAPortError) {
 
 TEST_F(PlayerUiAdapterTest, SampleMirrorsTheBufferedRanges) {
   Attach();
-  ToMetadata();
+  Load();
+  Dispatch();
   EXPECT_TRUE(Sample().buffered.empty());
+  Open();
   Grant(player::test::kVideoTrack);
   Grant(player::test::kAudioTrack);
   const player::TimeRanges ranges = player_->buffered();
@@ -691,8 +693,8 @@ TEST_F(PlayerUiAdapterTest, SampleMirrorsTheBufferedRanges) {
   ASSERT_EQ(sample.buffered.size(), 1U);
   EXPECT_EQ(sample.buffered[0].start_us, SecondsToMicros(ranges.start(0)));
   EXPECT_EQ(sample.buffered[0].end_us, SecondsToMicros(ranges.end(0)));
-  EXPECT_EQ(sample.buffered[0],
-            (ui::TimeRange{.start_us = 0, .end_us = 300'000}));
+  EXPECT_EQ(sample.buffered[0].start_us, 0);
+  EXPECT_GT(sample.buffered[0].end_us, 0);
 }
 
 TEST_F(PlayerUiAdapterTest, TracksAreEmptyBeforeMetadata) {
@@ -719,12 +721,14 @@ TEST_F(PlayerUiAdapterTest, TracksMapTheAudioTracks) {
 TEST_F(PlayerUiAdapterTest, TracksMapTheVideoTracks) {
   Attach();
   ToTracks();
-  const std::vector<ui::QualityOption> expected = {
-      {.id = "video-low", .label = "360p", .height = 360, .bitrate_bps = 500000},
-      {.id = "video-high",
-       .label = "720p",
-       .height = 720,
-       .bitrate_bps = 1500000}};
+  const std::vector<ui::QualityOption> expected = {{.id = "video-low",
+                                                    .label = "360p",
+                                                    .height = 360,
+                                                    .bitrate_bps = 500000},
+                                                   {.id = "video-high",
+                                                    .label = "720p",
+                                                    .height = 720,
+                                                    .bitrate_bps = 1500000}};
   EXPECT_EQ(adapter_->Tracks().quality, expected);
 }
 
@@ -968,6 +972,15 @@ TEST_F(PlayerUiAdapterTest, ConfigDefaultsMatchTheSettingsSchema) {
   EXPECT_TRUE(config.ads_show_pod_position);
   EXPECT_EQ(config.ads_keyboard_shortcuts,
             ui::AdKeyboardShortcuts::kMediaKeysOnly);
+  EXPECT_EQ(config.default_seek_mode, ui::DefaultSeekMode::kAccurate);
+}
+
+TEST_F(PlayerUiAdapterTest, ConfigFollowsTheDefaultSeekModeSetting) {
+  Attach();
+  SetUser("playback.seek.default_mode", "fast");
+  EXPECT_EQ(Config().default_seek_mode, ui::DefaultSeekMode::kFast);
+  SetUser("playback.seek.default_mode", "accurate");
+  EXPECT_EQ(Config().default_seek_mode, ui::DefaultSeekMode::kAccurate);
 }
 
 TEST_F(PlayerUiAdapterTest, ConfigFollowsTheAutoHideSetting) {
@@ -1248,14 +1261,12 @@ TEST_F(PlayerUiDriverTest, PickingAQualityItemSelectsThatTrack) {
   PickMenuItem(1, 2);
   EXPECT_EQ(source_->video_selections,
             (std::vector<std::string>{"video-high"}));
-  EXPECT_TRUE(driver_->TakeSnapshot()->menu.root->children[1]
-                  .children[2]
-                  .selected);
+  EXPECT_TRUE(
+      driver_->TakeSnapshot()->menu.root->children[1].children[2].selected);
   PickMenuItem(1, 0);
   EXPECT_EQ(source_->video_selection_clears, 1U);
-  EXPECT_TRUE(driver_->TakeSnapshot()->menu.root->children[1]
-                  .children[0]
-                  .selected);
+  EXPECT_TRUE(
+      driver_->TakeSnapshot()->menu.root->children[1].children[0].selected);
 }
 
 TEST_F(PlayerUiDriverTest, ADriverAttachedMidPlaybackReproducesThePlayer) {

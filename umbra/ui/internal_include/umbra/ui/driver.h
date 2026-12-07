@@ -43,6 +43,7 @@ class UiDriver final : private UiPlayer::Observer {
   void Dispatch(Input input);
   bool DispatchKey(std::string_view key);
   void NotifyPresentation(PresentationMode mode);
+  void SetDefaultSeekMode(DefaultSeekMode mode);
 
   [[nodiscard]] std::shared_ptr<const ViewModel> TakeSnapshot();
   [[nodiscard]] const SequencedEffect* PeekHostEffect() const;

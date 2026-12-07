@@ -373,6 +373,35 @@ TEST_F(UiDriverTest, TimersPostedBeforeDestructionAreIgnored) {
   EXPECT_TRUE(tasks_.empty());
 }
 
+TEST_F(UiDriverTest, TheDefaultSeekModeChoosesPreciseOrFastSeeks) {
+  Create();
+  StartPlaying();
+  player_.calls.clear();
+  driver_->Dispatch(Intent{SeekSteps{.steps = 1}});
+  ASSERT_EQ(player_.calls.size(), 1U);
+  EXPECT_EQ(player_.calls.back().rfind("seek:", 0), 0U);
+  driver_->SetDefaultSeekMode(DefaultSeekMode::kFast);
+  driver_->Dispatch(Intent{SeekSteps{.steps = 1}});
+  ASSERT_EQ(player_.calls.size(), 2U);
+  EXPECT_EQ(player_.calls.back().rfind("fast_seek:", 0), 0U);
+  driver_->SetDefaultSeekMode(DefaultSeekMode::kAccurate);
+  driver_->Dispatch(Intent{SeekSteps{.steps = -1}});
+  ASSERT_EQ(player_.calls.size(), 3U);
+  EXPECT_EQ(player_.calls.back().rfind("seek:", 0), 0U);
+}
+
+TEST_F(UiDriverTest, ThePlayerIsObservedExactlyWhileADriverExists) {
+  EXPECT_FALSE(player_.observed());
+  Create();
+  EXPECT_TRUE(player_.observed());
+  driver_.reset();
+  EXPECT_FALSE(player_.observed());
+  player_.Emit(PlayerSignal::kPlaying);
+  Create();
+  EXPECT_TRUE(player_.observed());
+  EXPECT_EQ(Phase(), PlaybackPhase::kIdle);
+}
+
 TEST_F(UiDriverTest, HostEffectsAreQueuedBeforeDispatchReturns) {
   Create();
   Load();

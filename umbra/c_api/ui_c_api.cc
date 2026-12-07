@@ -19,6 +19,7 @@
 #include "umbra/c_api/abi.h"
 #include "umbra/c_api/c_api.h"
 #include "umbra/c_api/player_bridge.h"
+#include "umbra/c_api/ui_testing.h"
 #include "umbra/player_ui/player_ui_adapter.h"
 #include "umbra/ui/driver.h"
 #include "umbra/ui/effect.h"
@@ -110,6 +111,19 @@ lux_status CopyText(std::string_view text, char* output, size_t* output_size) {
 
 bool ValidBuffer(const char* bytes, const size_t* size) {
   return size != nullptr && (bytes != nullptr || *size == 0);
+}
+
+std::optional<umbra::ui::Layout> ToLayout(uint32_t layout) {
+  switch (layout) {
+    case LUX_UI_LAYOUT_DESKTOP:
+      return umbra::ui::Layout::kDesktop;
+    case LUX_UI_LAYOUT_MOBILE:
+      return umbra::ui::Layout::kMobile;
+    case LUX_UI_LAYOUT_TV:
+      return umbra::ui::Layout::kTv;
+    default:
+      return std::nullopt;
+  }
 }
 
 std::optional<umbra::ui::Direction> ToDirection(int32_t argument) {
@@ -337,6 +351,15 @@ void ReleasePlayerUi(lux_handle player) {
 
 }
 
+namespace umbra::c_api::testing {
+
+ui::UiDriver* FindUiDriver(lux_ui_handle ui) {
+  const std::shared_ptr<UiContext> context = FindUi(ui);
+  return context == nullptr ? nullptr : context->driver.get();
+}
+
+}
+
 extern "C" {
 
 lux_status lux_ui_create(lux_handle player, const lux_ui_config* config,
@@ -353,7 +376,11 @@ lux_status lux_ui_create(lux_handle player, const lux_ui_config* config,
   if (config == nullptr || ui == nullptr ||
       config->struct_size < offsetof(lux_ui_config, right_to_left) +
                                 sizeof(config->right_to_left) ||
-      config->layout > LUX_UI_LAYOUT_TV || config->right_to_left > 1) {
+      config->right_to_left > 1) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  const std::optional<umbra::ui::Layout> layout = ToLayout(config->layout);
+  if (!layout) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
   {
@@ -370,8 +397,7 @@ lux_status lux_ui_create(lux_handle player, const lux_ui_config* config,
       std::make_unique<umbra::player_ui::PlayerUiAdapter>(*bridge.player);
   umbra::ui::UiDriver::Options options;
   options.config = umbra::player_ui::UiConfigFromSettings(
-      *bridge.player, static_cast<umbra::ui::Layout>(config->layout),
-      config->right_to_left != 0);
+      *bridge.player, *layout, config->right_to_left != 0);
   options.post_delayed_task = [post = std::move(bridge.post_task)](
                                   std::function<void()> task,
                                   umbra::ui::Micros delay_us) {
@@ -428,7 +454,7 @@ lux_status lux_ui_dispatch(lux_ui_handle ui, const lux_ui_intent* intent) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
   resolved.ui->driver->Dispatch(*converted);
-  return LUX_STATUS_OK;
+  return umbra::c_api::internal::PumpPlayer(resolved.ui->player);
 }
 
 lux_status lux_ui_dispatch_key(lux_ui_handle ui, const char* key,
@@ -443,7 +469,7 @@ lux_status lux_ui_dispatch_key(lux_ui_handle ui, const char* key,
   const std::string_view name =
       key == nullptr ? std::string_view() : std::string_view(key, key_size);
   *handled = resolved.ui->driver->DispatchKey(name) ? 1 : 0;
-  return LUX_STATUS_OK;
+  return umbra::c_api::internal::PumpPlayer(resolved.ui->player);
 }
 
 lux_status lux_ui_notify_presentation(lux_ui_handle ui, uint32_t presentation) {
@@ -457,7 +483,7 @@ lux_status lux_ui_notify_presentation(lux_ui_handle ui, uint32_t presentation) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
   resolved.ui->driver->NotifyPresentation(*mode);
-  return LUX_STATUS_OK;
+  return umbra::c_api::internal::PumpPlayer(resolved.ui->player);
 }
 
 lux_status lux_ui_take_frame(lux_ui_handle ui, lux_ui_frame* frame) {

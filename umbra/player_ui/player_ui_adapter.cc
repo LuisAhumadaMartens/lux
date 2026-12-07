@@ -90,6 +90,10 @@ ui::UiConfig UiConfigFromSettings(const player::Player& player,
   config.ads_show_pod_position = snapshot.Get(settings::kAdsUiShowPodPosition);
   config.ads_keyboard_shortcuts =
       ToAdShortcuts(snapshot.Get(settings::kAdsUiKeyboardShortcutsDuringAds));
+  config.default_seek_mode = snapshot.Get(settings::kPlaybackSeekDefaultMode) ==
+                                     settings::PlaybackSeekDefaultMode::kFast
+                                 ? ui::DefaultSeekMode::kFast
+                                 : ui::DefaultSeekMode::kAccurate;
   return config;
 }
 

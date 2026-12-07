@@ -69,6 +69,10 @@ void UiDriver::NotifyPresentation(PresentationMode mode) {
   Dispatch(EngineEvent{PresentationChanged{.mode = mode}});
 }
 
+void UiDriver::SetDefaultSeekMode(DefaultSeekMode mode) {
+  machine_.SetDefaultSeekMode(mode);
+}
+
 std::shared_ptr<const ViewModel> UiDriver::TakeSnapshot() {
   return machine_.TakeSnapshot();
 }

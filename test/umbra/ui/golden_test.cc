@@ -8,12 +8,12 @@
 #include <utility>
 #include <vector>
 
+#include "golden_json.h"
 #include "gtest/gtest.h"
 #include "harness.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/types.h"
-#include "golden_json.h"
 
 namespace umbra::ui {
 namespace {

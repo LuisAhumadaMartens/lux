@@ -100,6 +100,13 @@ loading until its `playing` event arrives.
 A quality choice the player accepts becomes the manual choice, which the menu shows as selected. Choosing
 automatic, a new load or an emptied source clears it. A choice the player refuses changes nothing.
 
+A `PlayerSeek` is precise or fast as the machine decided. A step, a click on the seek bar and the end of a scrub
+that did not move follow `UiConfig::default_seek_mode`, which `UiConfigFromSettings` reads from
+`playback.seek.default_mode`; the end of a drag is always precise. `UiDriver::SetDefaultSeekMode` changes the mode of
+a running machine. The desktop window calls it before a seek gesture, as it does on its own machine today, so the
+setting stays live there. Through the C ABI the mode is the one read at `lux_ui_create` until #930 applies setting
+changes to a running machine.
+
 ## Invariants
 
 Each invariant has a test in `test/umbra/ui/driver_test.cc` (`UiDriverTest`) unless another file is named.
@@ -114,7 +121,7 @@ Each invariant has a test in `test/umbra/ui/driver_test.cc` (`UiDriverTest`) unl
 4. **Request, then confirm.** The presentation region changes only when the host reports a mode.
    `PresentationChangesOnlyWhenTheHostConfirms`.
 5. **Attach equals history.** The attach sequence yields the phase the player's own events would have produced.
-   `AttachReproduces…` (six cases).
+   `AttachesToAnIdlePlayer` and the five `AttachReproduces…` cases.
 6. **Timers are harmless after the end.** A timer task that runs after the driver is destroyed does nothing, and
    the machine ignores a timer whose generation is stale. `TimersPostedBeforeDestructionAreIgnored`.
 7. **One frame request per take.** The frame hook is called once between two takes, however many inputs change the
@@ -123,12 +130,16 @@ Each invariant has a test in `test/umbra/ui/driver_test.cc` (`UiDriverTest`) unl
    oldest and increases a counter. `TheHostEffectQueueDropsTheOldestBeyondItsCapacity`.
 9. **Unchanged values publish nothing.** `UnchangedRangesPublishNothing`.
 10. **The player is observed exactly while a driver exists.** The driver sets the observer when it is constructed
-    and clears it when it is destroyed.
-11. **One UI per player, released with it.** `test/c_api/c_api_ui_test.cc`.
+    and clears it when it is destroyed. `ThePlayerIsObservedExactlyWhileADriverExists`.
+11. **One UI per player, released with it.** `CApiUiTest.APlayerHasAtMostOneUi`, `EachPlayerHasItsOwnUi` and
+    `DestroyingThePlayerReleasesItsUi` in `test/c_api/c_api_ui_test.cc`.
 12. **A pinned frame is consistent.** Sections read after one `lux_ui_take_frame` come from one snapshot.
-    `test/c_api/c_api_ui_test.cc`.
+    `CApiUiTest.APinnedFrameIsConsistentAcrossDispatches`.
 13. **Wire format equals golden format.** `test/umbra/ui/golden_test.cc` writes its `view_model` object with the
     production serialiser, one member per section.
+14. **An input is finished when its call returns.** The player commands of an input, the tasks they post with no
+    delay and the events they raise have all run when an input call of the C ABI returns.
+    `CApiUiTest.IntentsReachThePlayerBeforeDispatchReturns`.
 
 ## Lifetime of a UI handle
 
@@ -152,7 +163,7 @@ All functions return a `lux_status`. In a build without the UI module every one 
 
 | Function | Purpose |
 | --- | --- |
-| `lux_ui_create(player, config, &ui)` | Attach. `config` gives the layout (`LUX_UI_LAYOUT_*`) and the direction. The other machine settings are read from the player's `ui.*` and `ads.ui.*` settings at this moment. |
+| `lux_ui_create(player, config, &ui)` | Attach. `config` gives the layout (`LUX_UI_LAYOUT_*`) and the direction. The other machine settings are read from the player's `ui.*` and `ads.ui.*` settings and from `playback.seek.default_mode` at this moment. |
 | `lux_ui_destroy(ui)` | Detach. The player keeps playing. |
 | `lux_ui_dispatch(ui, &intent)` | Reduce one intent. |
 | `lux_ui_dispatch_key(ui, key, size, &handled)` | Map a key name to an intent and reduce it. `handled` is 1 when the map knows the key. |
@@ -163,7 +174,13 @@ All functions return a `lux_status`. In a build without the UI module every one 
 | `lux_ui_get_time(ui, &now_us)` | Read the machine's clock in microseconds. |
 
 Every call that takes a UI handle first runs the player's due tasks and dispatches its events, as the player's poll
-functions do. `lux_ui_create` does not.
+functions do. `lux_ui_create` does not. `lux_ui_dispatch`, `lux_ui_dispatch_key` and `lux_ui_notify_presentation`
+run them a second time after the input is reduced. A command that the input caused, such as `play()`, has then
+done everything it can do without waiting, and the events it raised have reached the driver, before the call
+returns. In a browser that keeps the port's call to `HTMLMediaElement.play()` inside the user's gesture.
+
+In a build without the UI module the functions also clear the outputs that say something is there: `*ui`,
+`*handled`, `*available` and the two sizes become 0.
 
 ### Intents
 
@@ -326,18 +343,19 @@ Animation, layout and the platform's accessibility objects stay with the rendere
 
 | Suite | What it holds |
 | --- | --- |
-| `UiDriverTest` (`test/umbra/ui/driver_test.cc`) | Attach, the signal table, effect order, run to completion, timers, the menu, host effects, the queue bound and the frame hook, against a fake player and the fake clock |
+| `UiDriverTest` (`test/umbra/ui/driver_test.cc`) | Attach, the signal table, effect order, run to completion, timers, the menu, the seek mode, host effects, the queue bound and the frame hook, against a fake player and the fake clock |
 | `PlayerMenuTest` | The audio and quality menu and its item identifiers |
 | `JsonWriterTest`, `SectionJsonTest` | Compact and indented output, escaping, UTF-8 repair and the section members |
 | `GoldenTest` | The 35 scenarios, through the production serialiser |
 | `umbra_player_ui_unittests` | The adapter against a real `Player` on the fake port, the settings mapping, and a driver end to end |
-| `lux_c_api_consumer` (`c_api_ui_test.cc`, `c_api_ui_consumer.c`) | Handle lifetime, argument checks, frames, sections, intents, effects and a pure C11 consumer |
+| `CApiUiTest` in `lux_c_api_consumer` (`c_api_ui_test.cc`, `c_api_ui_consumer.c`) | Handle lifetime, the owner thread, argument checks, frames, pinned sections, every intent kind, keys, effects with and without text, the second pump and a pure C11 consumer |
+| `lux_c_api_ui_unsupported_test` | The functions of a build without the UI module |
 
 ## Not yet covered
 
 - The web binding and renderer (#926, #927) and the browser's presentation calls (#155).
 - The desktop window still runs its own driver until #928.
-- Captions and speed in the menu (#929), live `ui.*` setting changes (#930) and custom controls through the ABI
-  (#931).
+- Captions and speed in the menu (#929), live changes of the `ui.*` and `ads.ui.*` settings and of
+  `playback.seek.default_mode` through the C ABI (#930) and custom controls through the ABI (#931).
 - Ad events reach the driver through `UiDriver::Dispatch` from C++ only; the `AdManager` feeds them in M5 (#164).
 - `UiDriver` reports no resample ratio from `Player`, so the playhead rate is the playback rate.

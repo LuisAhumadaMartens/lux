@@ -139,8 +139,11 @@ Chosen options: **B, C, B, B and B.** The full model, with every state, invarian
 - **Frame requests** use the player's notify hook. It already means "drain on your own thread", and a second hook
   would need a second function-table entry in every binding. A binding that has a UI takes a frame at the start of
   its next display frame after a notify; a take that reports no changed section costs one call.
-- `lux_ui_take_frame` and every other call on a UI handle pump the player's tasks and dispatch its events, so a
-  host that only renders still sees the UI advance.
+- `lux_ui_take_frame` and every other call on a UI handle first pump the player's tasks and dispatch its events, so
+  a host that only renders still sees the UI advance.
+- The three input calls (`lux_ui_dispatch`, `lux_ui_dispatch_key` and `lux_ui_notify_presentation`) pump again
+  after the input is reduced, as `lux_player_play` does. Work that a player command posts with no delay therefore
+  runs before the call returns, which is inside the user's gesture when the call was made from an event handler.
 - Where `umbra::ui` is not built, the functions exist and return `LUX_STATUS_UNSUPPORTED`, so the header and the
   exported symbols are the same in every build. The functions are additions, so `LUX_C_API_VERSION` stays 1.
 - The constants are generated from `tools/settings/abi/schema.toml` with the other ABI enumerations, so the
@@ -177,8 +180,10 @@ Chosen options: **B, C, B, B and B.** The full model, with every state, invarian
 - The web build must compile `umbra::ui` and `umbra::player_ui`, which adds to the WASM size budget of
   [web build](../architecture/web-build.md).
 - `<lux-player>` is largely rewritten.
-- A `play()` that the driver calls runs inside the dispatch, but an MSE port that calls `HTMLMediaElement.play()`
-  from a posted task relies on the browser's transient activation window. That belongs to the web port (#147).
+- A `play()` that the driver calls runs inside the dispatch, and the second pump runs the tasks it posts. An MSE
+  port reaches `HTMLMediaElement.play()` inside the user's gesture only when every step from `Player::Play` to the
+  element is a task with no delay. A step that waits (a timer, a network answer) falls back on the browser's
+  transient activation window. Keeping that chain free of delays belongs to the web port (#147).
 
 **Follow-ups**
 - #926 builds the web binding (`LuxUi`), turns `LUX_BUILD_UI` on for the WASM presets and replays the golden

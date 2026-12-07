@@ -39,7 +39,9 @@ lux_status lux_ui_dispatch_key(lux_ui_handle ui, const char* key,
   static_cast<void>(ui);
   static_cast<void>(key);
   static_cast<void>(key_size);
-  static_cast<void>(handled);
+  if (handled != nullptr) {
+    *handled = 0;
+  }
   return LUX_STATUS_UNSUPPORTED;
 }
 
@@ -60,7 +62,9 @@ lux_status lux_ui_read_section(lux_ui_handle ui, uint32_t section, char* json,
   static_cast<void>(ui);
   static_cast<void>(section);
   static_cast<void>(json);
-  static_cast<void>(json_size);
+  if (json_size != nullptr) {
+    *json_size = 0;
+  }
   return LUX_STATUS_UNSUPPORTED;
 }
 
@@ -70,8 +74,12 @@ lux_status lux_ui_poll_effect(lux_ui_handle ui, lux_ui_effect* effect,
   static_cast<void>(ui);
   static_cast<void>(effect);
   static_cast<void>(text);
-  static_cast<void>(text_size);
-  static_cast<void>(available);
+  if (text_size != nullptr) {
+    *text_size = 0;
+  }
+  if (available != nullptr) {
+    *available = 0;
+  }
   return LUX_STATUS_UNSUPPORTED;
 }
 

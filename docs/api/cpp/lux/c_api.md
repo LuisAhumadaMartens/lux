@@ -984,7 +984,8 @@ Attaches a UI to a player and writes its handle.
 
 `player` is the player to attach to, in any state: the UI starts from what the player is doing at the time. `config`
 gives the layout and the direction of the renderer's surface. The other UI settings are read once, during the call,
-from the player's `ui.*` and `ads.ui.*` settings. `ui` receives the handle, and is set to zero when the call fails.
+from the player's `ui.*` and `ads.ui.*` settings and from `playback.seek.default_mode`. `ui` receives the handle, and
+is set to zero when the call fails.
 
 Returns `LUX_STATUS_INVALID_HANDLE` when `player` does not identify a live player, and `LUX_STATUS_WRONG_THREAD` off
 the player's owner thread. Returns `LUX_STATUS_INVALID_ARGUMENT` when `config` or `ui` is null, when `struct_size` does
@@ -1006,7 +1007,8 @@ Sends one intent to the UI state machine.
 `intent` holds the kind and its operands. The entry for each `LUX_UI_INTENT_*` value names the operand it uses, and an
 operand that a kind does not use is ignored. The UI ignores an intent that its state does not allow, and the call still
 succeeds, so a renderer need not know whether a control is enabled before it dispatches. When the call returns, the
-player has received the commands the intent caused, and the host effects it caused are ready for `lux_ui_poll_effect`.
+player has received the commands the intent caused, the tasks those commands posted with no delay have run, the events
+they raised have reached the UI, and the host effects the intent caused are ready for `lux_ui_poll_effect`.
 
 Returns `LUX_STATUS_INVALID_ARGUMENT` when `intent` is null, when `struct_size` does not cover `value`, when `kind` is
 unknown, when `argument` is outside the range of the kind, or when a `value` that the kind uses is not finite. Such an
@@ -1020,7 +1022,8 @@ Maps a key name to an intent with the shared keyboard map and sends that intent.
 and `f`, `ArrowLeft`, `ArrowRight`, `ArrowUp`, `ArrowDown`, `Enter`, `Escape`, `Tab`, `Shift+Tab`, `MediaPlayPause`,
 `MediaPlay` and `MediaPause`. `handled` is set to 1 when the map knows the key and to 0 when it does not. A key the map
 does not know is not an error. During an ad break the `ads.ui.keyboard_shortcuts_during_ads` setting limits which
-shortcuts act, and `handled` still reports only whether the map knows the key.
+shortcuts act, and `handled` still reports only whether the map knows the key. A key that acts is complete when the
+call returns, as an intent sent with `lux_ui_dispatch` is. A build without the UI module sets `handled` to 0.
 
 Returns `LUX_STATUS_INVALID_ARGUMENT` when `handled` is null, or when `key` is null and `key_size` is not zero. Returns
 `LUX_STATUS_INVALID_HANDLE` for an unknown or released UI handle, `LUX_STATUS_WRONG_THREAD` off the player's owner
@@ -1063,7 +1066,7 @@ zero-terminated. The first member of the object is `version`, the same number as
 Returns `LUX_STATUS_INVALID_ARGUMENT` when `section` is not a `LUX_UI_SECTION_*` value, when `json_size` is null, when
 `json` is null and the capacity is not zero, or when no frame has been taken yet. Returns `LUX_STATUS_INVALID_HANDLE`
 for an unknown or released UI handle, `LUX_STATUS_WRONG_THREAD` off the player's owner thread, and
-`LUX_STATUS_UNSUPPORTED` in a build without the UI module.
+`LUX_STATUS_UNSUPPORTED` in a build without the UI module, which also sets `*json_size` to zero.
 
 \fn lux_status lux_ui_poll_effect(lux_ui_handle ui, lux_ui_effect* effect, char* text, size_t* text_size, uint8_t* available)
 Takes the oldest host effect from the UI's queue, with its text payload.
@@ -1085,7 +1088,8 @@ handles the user's gesture. The queue holds 64 effects. A new effect beyond that
 Returns `LUX_STATUS_INVALID_ARGUMENT` when `effect` or `available` is null, when `text_size` is null, when `text` is
 null and the capacity is not zero, or when `struct_size` is less than `sizeof(lux_ui_effect)`. Returns
 `LUX_STATUS_INVALID_HANDLE` for an unknown or released UI handle, `LUX_STATUS_WRONG_THREAD` off the player's owner
-thread, and `LUX_STATUS_UNSUPPORTED` in a build without the UI module.
+thread, and `LUX_STATUS_UNSUPPORTED` in a build without the UI module, which also sets `*available` and `*text_size`
+to zero.
 
 \fn lux_status lux_ui_get_time(lux_ui_handle ui, int64_t* now_us)
 Reads the UI clock in microseconds through a non-null output pointer.
