@@ -1,6 +1,7 @@
 #ifndef TEST_PENUMBRA_CONFORMANCE_CONFORMANCE_H_
 #define TEST_PENUMBRA_CONFORMANCE_CONFORMANCE_H_
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -11,6 +12,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/callback_dispatcher.h"
 #include "penumbra/interface/components.h"
@@ -71,6 +73,7 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   [[nodiscard]] static bool HasGrantSource();
   void Run(ControlTaskRunner::Task task);
   void Settle();
+  void Pump();
   absl::Status Create(PlayerConfig config = {});
   absl::Status CreateExtra(PlayerConfig config = {});
   absl::Status TryCreate(PlayerConfig config,
@@ -80,6 +83,14 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   std::optional<size_t> TakeGrant(uint32_t track_id, size_t max_samples = 1);
   bool WaitForEvents(
       const std::function<bool(const std::vector<PlayerEvent>&)>& done);
+  bool Feed(uint32_t track_id, const std::vector<EncodedSample>& samples,
+            size_t* next, size_t limit);
+  bool EndInput(uint32_t track_id);
+  std::optional<PlaybackSnapshot> Snapshot();
+  absl::Status SetRate(double rate);
+  void Pass(const PresentationFixture& fixture, absl::Duration duration);
+  bool Elapse(const PresentationFixture& fixture, absl::Duration limit,
+              const std::function<bool(const std::vector<PlayerEvent>&)>& done);
   absl::Status SeekInBlock(SeekTicket ticket, MediaTime position);
   absl::Status FlushInBlock(SeekTicket ticket);
   absl::Status DoSeek(SeekTicket ticket, MediaTime position);
@@ -103,6 +114,7 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   std::vector<std::unique_ptr<Player>> extra_players_;
   std::vector<std::shared_ptr<CallbackDispatcher>> extra_dispatchers_;
   SeekTicket ticket_ = 1;
+  std::chrono::steady_clock::time_point last_pump_;
 };
 
 #define LUX_PORT_REQUIRE(capability)                                          \
@@ -133,7 +145,8 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   X(ComponentConformance, __VA_ARGS__)         \
   X(TransportConformance, __VA_ARGS__)         \
   X(StreamProviderConformance, __VA_ARGS__)    \
-  X(FallbackDemuxerConformance, __VA_ARGS__)
+  X(FallbackDemuxerConformance, __VA_ARGS__)   \
+  X(PresentationConformance, __VA_ARGS__)
 
 #define LUX_PORT_CONFORMANCE_DECLARE(suite, ...) \
   class suite : public PortConformanceTest {};

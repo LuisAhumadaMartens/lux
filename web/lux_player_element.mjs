@@ -1,3 +1,4 @@
+import { LuxUi, LuxUiEffect, luxUiSectionNames } from "./lux_ui.mjs";
 import { formatClock, resolveUiLocale, uiDirection, uiString } from "./ui_format.mjs";
 
 export const FORWARDED_EVENTS = Object.freeze([
@@ -22,26 +23,60 @@ export const DEFAULT_LABELS = Object.freeze({
 });
 
 const SETTING_DEFAULTS = Object.freeze({
-  "ui.controls.auto_hide_ms": 3000,
-  "ui.controls.seek_step_ms": 5000,
-  "ui.controls.volume_step": 0.05,
   "ui.keyboard_shortcuts.enabled": true,
   "ui.spatial_navigation": "auto",
 });
 
 const ICON_FILES = Object.freeze({
-  play: "play.svg",
-  pause: "pause.svg",
-  volumeOn: "volume_on.svg",
-  volumeOff: "volume_off.svg",
-  captions: "captions.svg",
-  settings: "settings.svg",
-  spinner: "spinner.svg",
+  "icon.play": "play.svg",
+  "icon.pause": "pause.svg",
+  "icon.volume_on": "volume_on.svg",
+  "icon.volume_off": "volume_off.svg",
+  "icon.volume_low": "volume_low.svg",
+  "icon.mute": "volume_off.svg",
+  "icon.fullscreen_enter": "fullscreen_enter.svg",
+  "icon.fullscreen": "fullscreen_enter.svg",
+  "icon.fullscreen_exit": "fullscreen_exit.svg",
+  "icon.settings": "settings.svg",
+  "icon.skip_ad": "skip_ad.svg",
+  "icon.error": "error.svg",
+  "icon.dot": "dot.svg",
+  "icon.seek": "seek.svg",
+  "icon.volume": "volume_on.svg",
+  "icon.seek_back": "seek_back.svg",
+  "icon.seek_forward": "seek_forward.svg",
+  "icon.pip": "pip.svg",
+  "icon.captions": "captions.svg",
+  "icon.spinner": "spinner.svg",
+});
+
+const CHROME_ICONS = Object.freeze({
+  captions: "icon.captions",
+  stats: "icon.settings",
 });
 
 export function iconUrl(name) {
-  return new URL(`./generated/icons/${ICON_FILES[name]}`, import.meta.url).href;
+  const file = ICON_FILES[name] ?? ICON_FILES[`icon.${name}`];
+  if (file === undefined) {
+    throw new RangeError(`Unknown icon ${name}`);
+  }
+  return new URL(`./generated/icons/${file}`, import.meta.url).href;
 }
+
+const PART_NAMES = Object.freeze({
+  play_pause: "play-button",
+  mute: "mute-button",
+  volume: "volume",
+  seek_bar: "seek",
+  settings: "settings-button",
+  fullscreen: "fullscreen-button",
+  skip_ad: "skip-ad-button",
+});
+
+const ARROW_DIRECTIONS = Object.freeze({ ArrowUp: 0, ArrowDown: 1, ArrowLeft: 2, ArrowRight: 3 });
+const SCRUB_THRESHOLD_PX = 3;
+const ACTIVITY_INTERVAL_MS = 100;
+const SEEK_PAGE_STEPS = 6;
 
 const STYLE = `
 :host {
@@ -144,6 +179,9 @@ video, canvas, .poster {
   visibility: visible;
   transition: opacity var(--lux-motion-duration-medium) var(--lux-motion-easing-standard);
 }
+.root[data-pip-suspended] .captions {
+  display: none;
+}
 .root[data-controls="hidden"] .controls {
   opacity: 0;
   visibility: hidden;
@@ -160,8 +198,28 @@ video, canvas, .poster {
   align-items: center;
   gap: var(--lux-spacing-small);
 }
+.leading, .trailing, .custom, .progress {
+  display: flex;
+  align-items: center;
+  gap: var(--lux-spacing-small);
+}
+.progress {
+  display: block;
+}
 .spacer {
   flex: 1;
+}
+.ad-band {
+  position: absolute;
+  top: var(--lux-spacing-medium);
+  right: var(--lux-spacing-medium);
+  z-index: var(--lux-layer-controls);
+  display: flex;
+  gap: var(--lux-spacing-medium);
+  padding: var(--lux-spacing-small) var(--lux-spacing-medium);
+  border-radius: var(--lux-radius-medium);
+  background: var(--lux-color-surface-scrim);
+  pointer-events: none;
 }
 button {
   position: relative;
@@ -193,7 +251,7 @@ button:disabled {
   opacity: var(--lux-opacity-disabled);
   cursor: default;
 }
-button:focus-visible, input:focus-visible, [role="menuitemradio"]:focus-visible {
+button:focus-visible, input:focus-visible {
   outline: var(--lux-spacing-tight) solid var(--lux-player-focus-ring);
   outline-offset: var(--lux-spacing-tight);
 }
@@ -214,6 +272,11 @@ button:focus-visible, input:focus-visible, [role="menuitemradio"]:focus-visible 
   height: var(--lux-target-minimum);
   display: flex;
   align-items: center;
+  touch-action: none;
+  cursor: pointer;
+}
+.seekbar input[type="range"] {
+  pointer-events: none;
 }
 .track {
   position: absolute;
@@ -260,7 +323,7 @@ input[type="range"]::-moz-range-track {
 .volume {
   width: calc(var(--lux-target-minimum) * 2);
 }
-.menu {
+.menu, .chrome-menu {
   position: absolute;
   right: var(--lux-spacing-medium);
   bottom: calc(var(--lux-target-minimum) * 2 + var(--lux-spacing-large));
@@ -273,19 +336,39 @@ input[type="range"]::-moz-range-track {
   background: var(--lux-color-surface-overlay);
   box-shadow: var(--lux-elevation-panel);
 }
-.menu [role="menuitemradio"] {
+.menu ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.menu-back {
+  width: 100%;
+  justify-content: flex-start;
+  margin-bottom: var(--lux-spacing-tight);
+  background: transparent;
+}
+.menu [role^="menuitem"], .chrome-menu [role^="menuitem"] {
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: var(--lux-spacing-medium);
   min-height: var(--lux-target-minimum);
   padding: 0 var(--lux-spacing-medium);
   border-radius: var(--lux-radius-small);
   cursor: pointer;
 }
-.menu [role="menuitemradio"]:hover {
+.menu [role^="menuitem"]:hover, .chrome-menu [role^="menuitem"]:hover, .menu [data-highlighted] {
   background: var(--lux-color-control-hover);
 }
-.menu [aria-checked="true"] {
+.menu [role^="menuitem"]:focus-visible, .chrome-menu [role^="menuitem"]:focus-visible {
+  outline: var(--lux-spacing-tight) solid var(--lux-player-focus-ring);
+  outline-offset: calc(var(--lux-spacing-tight) * -1);
+}
+.menu [aria-checked="true"], .chrome-menu [aria-checked="true"] {
   font-weight: var(--lux-typography-font_weight-bold);
+}
+.menu [aria-haspopup="menu"]::after {
+  content: "\\203A";
 }
 .stats {
   position: absolute;
@@ -319,7 +402,6 @@ input[type="range"]::-moz-range-track {
   white-space: nowrap;
 }
 `;
-
 function element(tag, properties = {}, children = []) {
   const node = document.createElement(tag);
   for (const [name, value] of Object.entries(properties)) {
@@ -337,14 +419,20 @@ function element(tag, properties = {}, children = []) {
   return node;
 }
 
-function iconNode(name) {
-  const node = element("span", { class: "icon", "aria-hidden": "true" });
-  node.style.setProperty("--lux-icon", `url("${iconUrl(name)}")`);
-  return node;
+function iconNode() {
+  return element("span", { class: "icon", "aria-hidden": "true" });
 }
 
-function setIcon(node, name) {
-  node.style.setProperty("--lux-icon", `url("${iconUrl(name)}")`);
+function setIcon(node, token) {
+  const file = ICON_FILES[token];
+  if (file === undefined) {
+    node.hidden = true;
+    node.style.removeProperty("--lux-icon");
+    return false;
+  }
+  node.hidden = false;
+  node.style.setProperty("--lux-icon", `url("${iconUrl(token)}")`);
+  return true;
 }
 
 const CAPTION_KINDS = new Set([0, 1, "subtitles", "captions"]);
@@ -364,7 +452,8 @@ function setTrackMode(track, showing) {
 }
 
 function errorCategory(code) {
-  return code === 2 ? "network" : code === 3 ? "decode" : "other";
+  const group = Math.floor(Number(code) / 1000);
+  return group === 1 ? "network" : group === 4 ? "decode" : "other";
 }
 
 function clamp(value, low, high) {
@@ -375,23 +464,45 @@ function percent(value, total) {
   return total > 0 ? clamp((value / total) * 100, 0, 100) : 0;
 }
 
+function defaultUiFactory(player, options) {
+  return LuxUi.create(player, options);
+}
+
 export class LuxPlayerElement extends HTMLElement {
   static observedAttributes = ["src", "autoplay", "muted", "controls", "poster", "lang"];
 
   #player = null;
   #listeners = [];
+  #ui = null;
+  #uiFactory = defaultUiFactory;
+  #uiRtl = false;
+  #layout = "desktop";
+  #sections = {};
   #root = null;
   #parts = {};
-  #hideTimer = null;
-  #menu = null;
-  #statsOn = false;
-  #scrubbing = false;
-  #scrubValue = 0;
+  #controlNodes = new Map();
   #connected = false;
   #cueMarkers = [];
   #statsExtras = {};
   #labels = { ...DEFAULT_LABELS };
-  #hovering = false;
+  #statsOn = false;
+  #chromeMenu = null;
+  #announced = 0;
+  #playheadFrame = null;
+  #pointer = null;
+  #lastActivity = Number.NEGATIVE_INFINITY;
+  #presentation = "inline";
+  #menuKey = "";
+  #menuHighlight = -1;
+  #menuWasOpen = false;
+  #frameListener = (event) => this.#applyFrame(event.detail);
+  #effectListener = (event) => this.#onEffect(event.detail);
+  #fullscreenListener = () => this.#onFullscreenChange();
+  #tick = () => {
+    this.#playheadFrame = null;
+    this.#paintSeek();
+    this.#syncPlayheadLoop();
+  };
 
   constructor() {
     super();
@@ -401,13 +512,13 @@ export class LuxPlayerElement extends HTMLElement {
   connectedCallback() {
     this.#connected = true;
     this.#applyLanguage();
-    this.#showControls();
+    this.#syncPlayheadLoop();
     this.#render();
   }
 
   disconnectedCallback() {
     this.#connected = false;
-    this.#clearHide();
+    this.#syncPlayheadLoop();
   }
 
   attributeChangedCallback(name, previous, value) {
@@ -422,6 +533,9 @@ export class LuxPlayerElement extends HTMLElement {
       this.#applyFlag("muted", this.hasAttribute("muted"));
     } else if (name === "lang") {
       this.#applyLanguage();
+      if (this.#ui !== null && this.#uiRtl !== (uiDirection(this.#locale()) === "rtl")) {
+        this.#recreateUi();
+      }
     } else if (name === "poster") {
       this.#updatePoster();
     }
@@ -434,6 +548,21 @@ export class LuxPlayerElement extends HTMLElement {
 
   set player(value) {
     this.attachPlayer(value);
+  }
+
+  get uiFactory() {
+    return this.#uiFactory;
+  }
+
+  set uiFactory(value) {
+    this.#uiFactory = typeof value === "function" ? value : defaultUiFactory;
+    if (this.#player !== null) {
+      this.#recreateUi();
+    }
+  }
+
+  get ui() {
+    return this.#ui;
   }
 
   get videoElement() {
@@ -483,7 +612,6 @@ export class LuxPlayerElement extends HTMLElement {
   set muted(value) {
     this.toggleAttribute("muted", Boolean(value));
     this.#applyFlag("muted", Boolean(value));
-    this.#render();
   }
 
   get paused() {
@@ -520,7 +648,7 @@ export class LuxPlayerElement extends HTMLElement {
 
   set cueMarkers(value) {
     this.#cueMarkers = Array.isArray(value) ? value.filter((time) => Number.isFinite(time) && time >= 0) : [];
-    this.#render();
+    this.#renderMarkers();
   }
 
   get statsExtras() {
@@ -529,7 +657,7 @@ export class LuxPlayerElement extends HTMLElement {
 
   set statsExtras(value) {
     this.#statsExtras = value !== null && typeof value === "object" ? { ...value } : {};
-    this.#render();
+    this.#renderStats();
   }
 
   get labels() {
@@ -547,7 +675,8 @@ export class LuxPlayerElement extends HTMLElement {
 
   set statsVisible(value) {
     this.#statsOn = Boolean(value);
-    this.#render();
+    this.#renderStats();
+    this.#renderChrome();
   }
 
   play() {
@@ -570,7 +699,7 @@ export class LuxPlayerElement extends HTMLElement {
     for (const type of FORWARDED_EVENTS) {
       const listener = (event) => {
         this.dispatchEvent(new CustomEvent(type, { detail: event.detail }));
-        this.#handlePlayerEvent(type);
+        this.#onPlayerEvent(type);
       };
       player.addEventListener(type, listener);
       this.#listeners.push([type, listener]);
@@ -581,6 +710,7 @@ export class LuxPlayerElement extends HTMLElement {
     if (this.hasAttribute("muted")) {
       this.#applyFlag("muted", true);
     }
+    this.#createUi();
     this.#applySource();
     this.#render();
   }
@@ -591,15 +721,15 @@ export class LuxPlayerElement extends HTMLElement {
         this.#player.removeEventListener(type, listener);
       }
     }
+    this.#disposeUi();
     this.#listeners = [];
     this.#player = null;
-    this.#menu = null;
-    this.#clearHide();
+    this.#chromeMenu = null;
     this.#render();
   }
 
   showControls() {
-    this.#showControls();
+    this.#send("SHOW_CONTROLS");
   }
 
   #setting(key) {
@@ -621,7 +751,11 @@ export class LuxPlayerElement extends HTMLElement {
   }
 
   #text(key, args = {}) {
-    return uiString(key, args, this.#locale());
+    try {
+      return uiString(key, args, this.#locale());
+    } catch {
+      return key;
+    }
   }
 
   #applyLanguage() {
@@ -654,7 +788,123 @@ export class LuxPlayerElement extends HTMLElement {
       image.hidden = true;
     } else {
       image.src = poster;
-      image.hidden = false;
+      image.hidden = this.#posterHidden();
+    }
+  }
+
+  #posterHidden() {
+    const phase = this.#sections.modes?.phase;
+    return this.poster === "" || (phase !== undefined && phase !== "idle" && phase !== "loading");
+  }
+
+  #resolveLayout() {
+    const mode = this.#setting("ui.spatial_navigation");
+    const matches = (query) => globalThis.matchMedia?.(query).matches === true;
+    if (mode === "on") {
+      return "tv";
+    }
+    if (matches("(pointer: coarse)")) {
+      return "mobile";
+    }
+    if (mode !== "off" && matches("(any-pointer: none)")) {
+      return "tv";
+    }
+    return "desktop";
+  }
+
+  #createUi() {
+    if (this.#player === null || this.#ui !== null) {
+      return;
+    }
+    const layout = this.#resolveLayout();
+    const rtl = uiDirection(this.#locale()) === "rtl";
+    let ui;
+    try {
+      ui = this.#uiFactory(this.#player, { layout, rtl });
+    } catch (error) {
+      this.#reportUiError(error);
+      return;
+    }
+    this.#ui = ui;
+    this.#layout = layout;
+    this.#uiRtl = rtl;
+    this.#sections = {};
+    this.#announced = 0;
+    this.#presentation = "inline";
+    ui.addEventListener("frame", this.#frameListener);
+    ui.addEventListener("effect", this.#effectListener);
+    document.addEventListener("fullscreenchange", this.#fullscreenListener);
+    this.#root.setAttribute("data-layout", layout);
+    this.#applyFrame(ui.takeFrame());
+  }
+
+  #disposeUi() {
+    const ui = this.#ui;
+    if (ui === null) {
+      return;
+    }
+    this.#ui = null;
+    ui.removeEventListener("frame", this.#frameListener);
+    ui.removeEventListener("effect", this.#effectListener);
+    document.removeEventListener("fullscreenchange", this.#fullscreenListener);
+    if (this.#playheadFrame !== null) {
+      globalThis.cancelAnimationFrame?.(this.#playheadFrame);
+      this.#playheadFrame = null;
+    }
+    this.#pointer = null;
+    try {
+      ui.dispose();
+    } catch {
+      this.#sections = {};
+    }
+    this.#sections = {};
+    for (const entry of this.#controlNodes.values()) {
+      entry.node.remove();
+    }
+    this.#controlNodes.clear();
+    this.#menuKey = "";
+    this.#menuHighlight = -1;
+    this.#menuWasOpen = false;
+    this.#root.removeAttribute("data-layout");
+    this.#root.removeAttribute("data-phase");
+    this.#root.removeAttribute("data-pip-suspended");
+    this.#root.setAttribute("data-controls", "visible");
+    this.#renderModes();
+    this.#renderMenu();
+  }
+
+  #recreateUi() {
+    this.#disposeUi();
+    this.#createUi();
+    this.#render();
+  }
+
+  #reportUiError(error) {
+    this.dispatchEvent(new CustomEvent("uierror", { detail: { error } }));
+  }
+
+  #send(kind, options) {
+    const ui = this.#ui;
+    if (ui === null) {
+      return;
+    }
+    try {
+      ui.dispatch(kind, options);
+    } catch (error) {
+      this.#reportUiError(error);
+    }
+  }
+
+  #sendKey(event) {
+    const ui = this.#ui;
+    if (ui === null) {
+      return false;
+    }
+    try {
+      return ui.dispatchKey(event) === true;
+    } catch (error) {
+      this.#reportUiError(error);
+      return false;
     }
   }
 
@@ -669,432 +919,702 @@ export class LuxPlayerElement extends HTMLElement {
     const surface = element("div", { part: "surface", class: "surface" }, [video, canvas, poster]);
     const captions = element("div", { part: "captions", class: "captions" }, [element("slot", { name: "captions" })]);
     const overlay = element("div", { part: "overlay", class: "overlay" }, [element("slot", { name: "overlay" })]);
-    const spinner = element("div", { part: "spinner", class: "spinner", role: "status", hidden: "" });
-    setIcon(spinner, "spinner");
+    const spinnerIcon = element("div", { part: "spinner", class: "spinner", role: "status", hidden: "" });
+    setIcon(spinnerIcon, "icon.spinner");
     const errorTitle = element("div", { class: "error-title" });
     const errorMessage = element("div", { class: "error-message" });
     const error = element("div", { part: "error", class: "error", role: "alert", hidden: "" }, [errorTitle, errorMessage]);
+    const adBand = element("div", { part: "ad-band", class: "ad-band", hidden: "" });
     const stats = element("dl", { part: "stats", class: "stats", hidden: "" });
 
-    const playIcon = iconNode("play");
-    const playButton = element("button", { part: "button play-button", type: "button", "data-control": "play" }, [playIcon]);
-    const muteIcon = iconNode("volumeOn");
-    const muteButton = element("button", { part: "button mute-button", type: "button", "data-control": "mute" }, [muteIcon]);
-    const volume = element("input", { part: "volume", class: "volume", type: "range", min: "0", max: "1", step: "any", "data-control": "volume" });
     const time = element("span", { part: "time", class: "time" });
     const captionsButton = element("button", {
-      part: "button captions-button", type: "button", "data-control": "captions", "aria-haspopup": "menu", "aria-expanded": "false",
-    }, [iconNode("captions")]);
+      part: "button captions-button", type: "button", "data-chrome": "captions", "aria-haspopup": "menu", "aria-expanded": "false", hidden: "",
+    }, [iconNode()]);
     const speedButton = element("button", {
-      part: "button speed-button", type: "button", "data-control": "speed", "aria-haspopup": "menu", "aria-expanded": "false",
+      part: "button speed-button", type: "button", "data-chrome": "speed", "aria-haspopup": "menu", "aria-expanded": "false",
     });
     const statsButton = element("button", {
-      part: "button stats-button", type: "button", "data-control": "stats", "aria-pressed": "false",
-    }, [iconNode("settings")]);
+      part: "button stats-button", type: "button", "data-chrome": "stats", "aria-pressed": "false",
+    }, [iconNode()]);
+    const custom = element("div", { class: "custom" }, [captionsButton, speedButton, statsButton]);
 
     const buffered = element("div", { class: "buffers" });
     const played = element("div", { part: "seekbar-played", class: "played" });
     const markers = element("div", { class: "markers" });
     const track = element("div", { part: "seekbar-track", class: "track" }, [buffered, played, markers]);
     const seek = element("input", {
-      part: "seek", type: "range", min: "0", max: "0", step: "any", value: "0", "data-control": "seek",
+      part: "seek", type: "range", min: "0", max: "1", step: "0.01", value: "0", "data-control": "seek_bar", disabled: "",
     });
-    const seekbar = element("div", { part: "seekbar", class: "seekbar" }, [track, seek]);
+    const seekbar = element("div", { part: "seekbar", class: "seekbar", dir: "ltr" }, [track, seek]);
 
-    const bar = element("div", { part: "bar", class: "bar" }, [
-      playButton, muteButton, volume, time, element("span", { class: "spacer" }), captionsButton, speedButton, statsButton,
-    ]);
-    const controls = element("div", { part: "controls", class: "controls", role: "group" }, [seekbar, bar]);
-    const menu = element("ul", { part: "menu", class: "menu", role: "menu", hidden: "" });
-    const live = element("div", { class: "sr-only", role: "status", "aria-live": "polite" });
+    const progress = element("div", { class: "progress" });
+    const leading = element("div", { class: "leading" });
+    const trailing = element("div", { class: "trailing" });
+    const bar = element("div", { part: "bar", class: "bar", dir: "ltr" }, [leading, time, element("span", { class: "spacer" }), custom, trailing]);
+    const controls = element("div", { part: "controls", class: "controls", role: "group" }, [progress, bar]);
+    const menuList = element("ul", { role: "menu" });
+    const menu = element("div", { part: "menu", class: "menu", hidden: "" }, [menuList]);
+    const chromeMenu = element("ul", { part: "chrome-menu", class: "chrome-menu", role: "menu", hidden: "" });
+    const politeLive = element("div", { class: "sr-only", role: "status", "aria-live": "polite" });
+    const assertiveLive = element("div", { class: "sr-only", "aria-live": "assertive", "aria-atomic": "true" });
 
     const root = element("div", { part: "root", class: "root", tabindex: "0", role: "group", "data-controls": "visible" }, [
-      surface, captions, overlay, spinner, error, stats, controls, menu, live,
+      surface, captions, overlay, spinnerIcon, error, adBand, stats, controls, menu, chromeMenu, politeLive, assertiveLive,
     ]);
     shadow.append(sheet, root);
     this.#root = root;
     this.#parts = {
-      video, canvas, poster, spinner, error, errorTitle, errorMessage, stats, playButton, playIcon, muteButton, muteIcon, volume,
-      time, captionsButton, speedButton, statsButton, buffered, played, markers, seek, controls, menu, live, bar,
+      video, canvas, poster, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, stats, statsButton, captionsButton,
+      speedButton, buffered, played, markers, seek, seekbar, track, controls, menu, menuList, chromeMenu, politeLive,
+      assertiveLive, bar, progress, leading, trailing, time, custom,
     };
 
-    root.addEventListener("pointermove", () => {
-      this.#hovering = true;
-      this.#showControls();
-    });
-    root.addEventListener("pointerleave", () => {
-      this.#hovering = false;
-      this.#scheduleHide();
-    });
-    root.addEventListener("pointerdown", () => this.#showControls());
-    root.addEventListener("focusin", () => this.#showControls());
+    root.addEventListener("pointermove", (event) => this.#onPointerMove(event));
+    controls.addEventListener("pointerenter", (event) => this.#onPointerEnter(event, "POINTER_ENTERED"));
+    controls.addEventListener("pointerleave", (event) => this.#onPointerEnter(event, "POINTER_LEFT"));
     root.addEventListener("keydown", (event) => this.#onKeyDown(event));
+    root.addEventListener("focusin", (event) => this.#onFocusIn(event));
     surface.addEventListener("click", () => this.#onSurfaceClick());
-    playButton.addEventListener("click", () => this.#togglePlay());
-    muteButton.addEventListener("click", () => this.#toggleMute());
-    volume.addEventListener("input", () => {
-      if (this.#player !== null) {
-        const value = clamp(Number(volume.value), 0, 1);
-        this.#player.volume = value;
-        if (value > 0 && this.#player.muted) {
-          this.#player.muted = false;
-        }
-      }
-      this.#render();
-    });
-    seek.addEventListener("input", () => {
-      this.#scrubbing = true;
-      this.#scrubValue = Number(seek.value);
-      this.#render();
-    });
-    seek.addEventListener("change", () => {
-      this.#scrubbing = false;
-      this.#seekTo(Number(seek.value));
-    });
-    captionsButton.addEventListener("click", () => this.#toggleMenu("captions"));
-    speedButton.addEventListener("click", () => this.#toggleMenu("speed"));
+    seekbar.addEventListener("pointerdown", (event) => this.#onSeekPointerDown(event));
+    seekbar.addEventListener("pointermove", (event) => this.#onSeekPointerMove(event));
+    seekbar.addEventListener("pointerup", (event) => this.#onSeekPointerUp(event));
+    seekbar.addEventListener("pointercancel", () => this.#onSeekPointerCancel());
+    seek.addEventListener("input", () => this.#send("SEEK_TO_FRACTION", { value: clamp(Number(seek.value), 0, 1) }));
+    captionsButton.addEventListener("click", () => this.#toggleChromeMenu("captions"));
+    speedButton.addEventListener("click", () => this.#toggleChromeMenu("speed"));
     statsButton.addEventListener("click", () => {
       this.#statsOn = !this.#statsOn;
-      this.#render();
+      this.#renderStats();
+      this.#renderChrome();
     });
-    menu.addEventListener("click", (event) => {
+    menu.addEventListener("click", (event) => this.#onMenuClick(event));
+    chromeMenu.addEventListener("click", (event) => {
       const item = event.target.closest?.("[role='menuitemradio']");
       if (item !== null && item !== undefined) {
-        this.#chooseMenuItem(item);
+        this.#chooseChromeItem(item);
       }
     });
     this.#applyLanguage();
     this.#updatePoster();
+    this.#renderChrome();
   }
 
-  #isSeekable() {
-    return this.#player !== null && Number.isFinite(this.#range().end) && this.#range().end > 0;
-  }
-
-  #range() {
-    if (this.#player === null) {
-      return { start: 0, end: 0, live: false };
-    }
-    const duration = this.#player.duration;
-    if (Number.isFinite(duration)) {
-      return { start: 0, end: duration, live: false };
-    }
-    if (duration === Number.POSITIVE_INFINITY) {
-      const ranges = this.#player.seekable ?? [];
-      const last = ranges.length > 0 ? ranges[ranges.length - 1] : null;
-      return last === null ? { start: 0, end: 0, live: true } : { start: ranges[0].start, end: last.end, live: true };
-    }
-    return { start: 0, end: 0, live: false };
-  }
-
-  #handlePlayerEvent(type) {
-    if (type === "play") {
-      this.#announce("announce.play");
-    } else if (type === "pause") {
-      this.#announce("announce.pause");
-    } else if (type === "seeked" && this.#player !== null) {
-      this.#announce("announce.seeked", { position_s: Math.round(this.#player.currentTime) });
-    } else if (type === "error" && this.#player?.error) {
-      this.#announce("announce.error", { code: this.#player.error.code ?? 0 });
-    }
-    if (type === "play" || type === "playing" || type === "pause" || type === "ended") {
-      this.#scheduleHide();
-    }
-    this.#render();
-  }
-
-  #announce(key, args = {}) {
-    this.#parts.live.textContent = this.#text(key, args);
-  }
-
-  #togglePlay() {
-    if (this.#player === null) {
+  #onPlayerEvent(type) {
+    if (type === "timeupdate" || type === "progress") {
+      if (this.#statsOn) {
+        this.#renderStats();
+      }
       return;
     }
-    if (this.#player.paused || this.#player.ended) {
-      Promise.resolve(this.#player.play()).catch((error) => {
-        this.dispatchEvent(new CustomEvent("playrejected", { detail: { error } }));
+    this.#renderChrome();
+    this.#renderStats();
+  }
+
+  #applyFrame(frame) {
+    const ui = this.#ui;
+    if (ui === null || frame === null || frame === undefined) {
+      return;
+    }
+    const dirty = new Set();
+    luxUiSectionNames.forEach((name, index) => {
+      if (((frame.changed >> index) & 1) === 1) {
+        this.#sections[name] = ui.section(name);
+        dirty.add(name);
+      }
+    });
+    this.#applySections(dirty);
+  }
+
+  #applySections(dirty) {
+    if (dirty.size === 0) {
+      return;
+    }
+    if (dirty.has("modes")) {
+      this.#renderModes();
+    }
+    if (dirty.has("controls")) {
+      this.#renderControls();
+    }
+    if (dirty.has("seek_bar") || dirty.has("controls") || dirty.has("modes")) {
+      this.#renderSeek();
+    }
+    if (dirty.has("menu") || dirty.has("controls")) {
+      this.#renderMenu();
+    }
+    if (dirty.has("focus") || dirty.has("menu") || dirty.has("controls")) {
+      this.#applyFocus();
+    }
+    if (dirty.has("announcements")) {
+      this.#renderAnnouncements();
+    }
+    this.#renderStats();
+    this.#syncPlayheadLoop();
+  }
+
+  #renderModes() {
+    const parts = this.#parts;
+    const modes = this.#sections.modes;
+    if (modes === undefined) {
+      parts.spinner.hidden = true;
+      parts.error.hidden = true;
+      parts.adBand.hidden = true;
+      this.#updatePoster();
+      return;
+    }
+    const suspended = modes.pip.suspended;
+    const visible = modes.chrome_visible && !suspended;
+    this.#root.setAttribute("data-controls", visible ? "visible" : "hidden");
+    this.#root.setAttribute("data-phase", modes.phase);
+    this.#root.setAttribute("data-layout", modes.layout);
+    this.#root.setAttribute("data-presentation", modes.presentation);
+    this.#root.toggleAttribute("data-pip-suspended", suspended);
+    this.#root.toggleAttribute("data-ad", modes.ad.active);
+    if (!visible && this.#chromeMenu !== null) {
+      this.#closeChromeMenu(false);
+    }
+    parts.spinner.hidden = !modes.spinner;
+    parts.spinner.setAttribute("aria-busy", String(modes.spinner));
+    const failure = modes.error;
+    parts.error.hidden = failure === null;
+    if (failure !== null) {
+      parts.errorTitle.textContent = this.#text("error.title");
+      parts.errorMessage.textContent = this.#text("error.message", {
+        category: errorCategory(failure.code), code: failure.code,
       });
-    } else {
-      this.#player.pause();
     }
-    this.#render();
+    this.#renderAdBand(modes.ad);
+    this.#updatePoster();
   }
 
-  #toggleMute() {
-    if (this.#player !== null) {
-      this.#player.muted = !this.#player.muted;
-      this.#render();
-    }
-  }
-
-  #seekTo(seconds) {
-    if (this.#player === null) {
+  #renderAdBand(ad) {
+    const band = this.#parts.adBand;
+    band.hidden = !ad.active;
+    if (!ad.active) {
+      band.replaceChildren();
       return;
     }
-    const range = this.#range();
-    this.#player.currentTime = clamp(seconds, range.start, range.end);
-    this.#render();
+    const entries = [];
+    if (ad.show_pod_position && ad.pod_size > 0) {
+      entries.push(this.#text("ad.pod_position", { index: ad.pod_index, count: ad.pod_size }));
+    }
+    if (ad.show_countdown && ad.skip === "waiting") {
+      entries.push(this.#text("ad.countdown", { seconds: ad.countdown_seconds }));
+    }
+    band.replaceChildren(...entries.map((text) => element("span", { text })));
   }
 
-  #seekBy(deltaSeconds) {
-    if (this.#player !== null) {
-      this.#seekTo(this.#player.currentTime + deltaSeconds);
+  #createControl(item) {
+    const partName = PART_NAMES[item.name] ?? (item.kind === "custom" ? "custom-button" : `${item.name.replaceAll("_", "-")}-button`);
+    if (item.name === "seek_bar") {
+      return { node: this.#parts.seekbar, input: this.#parts.seek, kind: "seek" };
+    }
+    if (item.kind === "slider") {
+      const input = element("input", {
+        part: partName, class: "volume", type: "range", min: "0", max: "1", step: "any", "data-control": item.name,
+      });
+      input.addEventListener("input", () => {
+        this.#send("SET_VOLUME", { value: clamp(Number(input.value), 0, 1) });
+      });
+      return { node: input, input, kind: "slider" };
+    }
+    const icon = iconNode();
+    const label = element("span", { class: "label" });
+    const button = element("button", {
+      part: item.kind === "custom" ? "button custom-button" : `button ${partName}`,
+      type: "button",
+      "data-control": item.name,
+    }, [icon, label]);
+    button.addEventListener("click", () => {
+      this.#send(item.kind === "custom" ? "ACTIVATE_CUSTOM" : "ACTIVATE", { argument: item.control_id });
+    });
+    return { node: button, icon, label, kind: "button" };
+  }
+
+  #updateControl(entry, item) {
+    const node = entry.node;
+    const label = this.#text(item.label_key);
+    node.hidden = !item.visible;
+    node.setAttribute("data-control-id", String(item.control_id));
+    const labelled = entry.input ?? node;
+    labelled.setAttribute("data-control-id", String(item.control_id));
+    labelled.setAttribute("aria-label", label);
+    if (entry.kind === "button") {
+      node.disabled = !item.enabled;
+      const known = setIcon(entry.icon, item.icon_token);
+      entry.label.textContent = known && item.kind !== "custom" && item.name !== "skip_ad" ? "" : label;
+      if (item.pressed === null) {
+        node.removeAttribute("aria-pressed");
+      } else {
+        node.setAttribute("aria-pressed", String(item.pressed));
+      }
+      if (item.expanded === null) {
+        node.removeAttribute("aria-expanded");
+        node.removeAttribute("aria-haspopup");
+      } else {
+        node.setAttribute("aria-expanded", String(item.expanded));
+        node.setAttribute("aria-haspopup", "menu");
+      }
+      return;
+    }
+    entry.input.disabled = !item.enabled;
+    if (entry.kind === "slider") {
+      entry.input.min = String(item.value_min ?? 0);
+      entry.input.max = String(item.value_max ?? 1);
+      entry.input.value = String(item.value_now ?? 0);
+    }
+    if (item.value_text === undefined) {
+      entry.input.removeAttribute("aria-valuetext");
+    } else {
+      entry.input.setAttribute("aria-valuetext", this.#text(item.value_text.key, item.value_text.args));
+    }
+  }
+
+  #renderControls() {
+    const parts = this.#parts;
+    const items = this.#sections.controls?.items ?? [];
+    const containers = { progress: parts.progress, leading: parts.leading, trailing: parts.trailing };
+    const placed = { progress: [], leading: [], trailing: [] };
+    const seen = new Set();
+    for (const item of items) {
+      seen.add(item.name);
+      let entry = this.#controlNodes.get(item.name);
+      if (entry === undefined) {
+        entry = this.#createControl(item);
+        this.#controlNodes.set(item.name, entry);
+      }
+      this.#updateControl(entry, item);
+      placed[item.slot]?.push(entry.node);
+    }
+    for (const [name, entry] of this.#controlNodes) {
+      if (!seen.has(name)) {
+        entry.node.remove();
+        this.#controlNodes.delete(name);
+      }
+    }
+    for (const [slot, nodes] of Object.entries(placed)) {
+      nodes.forEach((node, index) => {
+        if (containers[slot].children[index] !== node) {
+          containers[slot].insertBefore(node, containers[slot].children[index] ?? null);
+        }
+      });
+    }
+  }
+
+  #seekWindow() {
+    const bar = this.#sections.seek_bar;
+    if (bar === undefined) {
+      return null;
+    }
+    const [start, end] = bar.window_us;
+    return { bar, start, end: Math.max(end, start), length: Math.max(end - start, 0) };
+  }
+
+  #renderSeek() {
+    const range = this.#seekWindow();
+    const parts = this.#parts;
+    if (range === null) {
+      parts.buffered.replaceChildren();
+      parts.markers.replaceChildren();
+      parts.played.style.width = "0%";
+      parts.time.textContent = "";
+      return;
+    }
+    parts.buffered.replaceChildren(...range.bar.buffered_us.map(([from, to]) => {
+      const node = element("div", { part: "seekbar-buffered", class: "buffered" });
+      node.style.left = `${percent(from - range.start, range.length)}%`;
+      node.style.width = `${percent(Math.min(to, range.end) - Math.max(from, range.start), range.length)}%`;
+      return node;
+    }));
+    this.#renderMarkers();
+    this.#paintSeek();
+  }
+
+  #renderMarkers() {
+    const range = this.#seekWindow();
+    if (range === null) {
+      this.#parts.markers.replaceChildren();
+      return;
+    }
+    const startSeconds = range.start / 1e6;
+    const lengthSeconds = range.length / 1e6;
+    this.#parts.markers.replaceChildren(...this.#cueMarkers
+      .filter((time) => time >= startSeconds && time <= range.end / 1e6)
+      .map((time) => {
+        const node = element("div", { part: "seekbar-marker", class: "marker" });
+        node.style.left = `${percent(time - startSeconds, lengthSeconds)}%`;
+        return node;
+      }));
+  }
+
+  #paintSeek() {
+    const range = this.#seekWindow();
+    const ui = this.#ui;
+    if (range === null || ui === null) {
+      return;
+    }
+    const { bar } = range;
+    let position;
+    if (bar.scrub !== null) {
+      position = bar.scrub.position_us;
+    } else {
+      const rate = bar.playhead.rate;
+      position = bar.playhead.position_us + (rate === 0 ? 0 : (ui.now() - bar.playhead.anchor_us) * rate);
+    }
+    position = clamp(position, range.start, range.end);
+    const fraction = range.length > 0 ? (position - range.start) / range.length : 0;
+    const parts = this.#parts;
+    parts.played.style.width = `${fraction * 100}%`;
+    parts.seek.value = String(fraction);
+    const seconds = (position - range.start) / 1e6;
+    let text;
+    if (bar.live) {
+      text = this.#text("time.live");
+    } else if (bar.duration_known) {
+      text = `${formatClock(seconds)} / ${formatClock(range.length / 1e6)}`;
+    } else {
+      text = formatClock(seconds);
+    }
+    if (parts.time.textContent !== text) {
+      parts.time.textContent = text;
+    }
+  }
+
+  #syncPlayheadLoop() {
+    const bar = this.#sections.seek_bar;
+    const visible = this.#root.getAttribute("data-controls") !== "hidden";
+    const wanted = this.#ui !== null && this.#connected && visible && bar !== undefined
+      && bar.scrub === null && bar.playhead.rate !== 0 && typeof globalThis.requestAnimationFrame === "function";
+    if (wanted && this.#playheadFrame === null) {
+      this.#playheadFrame = globalThis.requestAnimationFrame(this.#tick);
+    } else if (!wanted && this.#playheadFrame !== null) {
+      globalThis.cancelAnimationFrame?.(this.#playheadFrame);
+      this.#playheadFrame = null;
+    }
+  }
+
+  #menuLevel() {
+    const menu = this.#sections.menu;
+    if (menu === undefined || !menu.open || menu.root === null) {
+      return null;
+    }
+    let node = menu.root;
+    const trail = [];
+    for (const index of menu.path) {
+      node = node.children[index];
+      if (node === undefined) {
+        return null;
+      }
+      trail.push(node);
+    }
+    return { node, trail, highlighted: menu.highlighted };
+  }
+
+  #renderMenu() {
+    const container = this.#parts.menu;
+    const list = this.#parts.menuList;
+    const level = this.#menuLevel();
+    if (level === null) {
+      container.hidden = true;
+      list.replaceChildren();
+      container.querySelector(".menu-back")?.remove();
+      this.#menuKey = "";
+      this.#menuHighlight = -1;
+      if (this.#menuWasOpen) {
+        this.#menuWasOpen = false;
+        this.#restoreFocusAfterMenu();
+      }
+      return;
+    }
+    const labelOf = (node) => this.#text(node.label_key, node.label_args ?? {});
+    const entries = level.node.children.map((child) => ({
+      kind: child.kind, label: labelOf(child), selected: child.selected,
+    }));
+    const title = level.trail.length > 0 ? labelOf(level.trail[level.trail.length - 1]) : this.#text("control.settings");
+    const key = JSON.stringify([this.#sections.menu.path, title, entries]);
+    container.hidden = false;
+    list.setAttribute("aria-label", title);
+    const rebuilt = key !== this.#menuKey;
+    if (rebuilt) {
+      this.#menuKey = key;
+      container.querySelector(".menu-back")?.remove();
+      if (level.trail.length > 0) {
+        const back = element("button", { part: "button menu-back", class: "menu-back", type: "button", "aria-label": title, text: `‹ ${title}` });
+        container.insertBefore(back, list);
+      }
+      list.replaceChildren(...entries.map((entry, index) => {
+        const role = entry.kind === "submenu" ? "menuitem" : entry.kind === "toggle" ? "menuitemcheckbox" : "menuitemradio";
+        const properties = { role, tabindex: "-1", "data-index": String(index), text: entry.label };
+        if (entry.kind === "submenu") {
+          properties["aria-haspopup"] = "menu";
+        } else {
+          properties["aria-checked"] = String(entry.selected);
+        }
+        return element("li", properties);
+      }));
+    }
+    const items = [...list.children];
+    items.forEach((item, index) => {
+      item.toggleAttribute("data-highlighted", index === level.highlighted);
+      item.setAttribute("tabindex", index === level.highlighted ? "0" : "-1");
+    });
+    const moved = !this.#menuWasOpen || this.#menuHighlight !== level.highlighted || rebuilt;
+    this.#menuWasOpen = true;
+    if (moved || !this.#menuContainsFocus()) {
+      items[level.highlighted]?.focus({ preventScroll: true });
+    }
+    this.#menuHighlight = level.highlighted;
+  }
+
+  #menuContainsFocus() {
+    const active = this.#root.getRootNode().activeElement;
+    return active !== null && active !== undefined && this.#parts.menu.contains(active);
+  }
+
+  #restoreFocusAfterMenu() {
+    const active = this.#root.getRootNode().activeElement;
+    if (active !== null && active !== undefined && active !== this.#root && this.#root.contains(active)) {
+      return;
+    }
+    const target = this.#sections.focus?.target;
+    const entry = target === null || target === undefined ? undefined : this.#controlNodes.get(target);
+    (entry?.input ?? entry?.node ?? this.#root).focus({ preventScroll: true });
+  }
+
+  #applyFocus() {
+    const target = this.#sections.focus?.target;
+    if (target === null || target === undefined || this.#menuLevel() !== null) {
+      return;
+    }
+    const entry = this.#controlNodes.get(target);
+    if (entry === undefined || entry.node.hidden) {
+      return;
+    }
+    const focusable = entry.input ?? entry.node;
+    if (this.#root.getRootNode().activeElement !== focusable) {
+      focusable.focus({ preventScroll: true });
+    }
+  }
+
+  #renderAnnouncements() {
+    const queue = this.#sections.announcements?.queue ?? [];
+    for (const entry of queue) {
+      if (entry.sequence <= this.#announced) {
+        continue;
+      }
+      this.#announced = entry.sequence;
+      const region = entry.politeness === "assertive" ? this.#parts.assertiveLive : this.#parts.politeLive;
+      region.textContent = this.#text(entry.key, entry.args);
+    }
+  }
+
+  #onEffect(effect) {
+    if (effect.kind === LuxUiEffect.REQUEST_PRESENTATION) {
+      this.#requestPresentation(effect.presentation);
+    }
+    this.dispatchEvent(new CustomEvent("uieffect", { detail: effect }));
+  }
+
+  #requestPresentation(mode) {
+    const fullscreen = document.fullscreenElement === this;
+    if (mode === 1) {
+      const request = this.requestFullscreen?.();
+      if (request === undefined) {
+        this.#reportPresentation(fullscreen ? "fullscreen" : "inline");
+      } else {
+        request.catch(() => this.#reportPresentation(document.fullscreenElement === this ? "fullscreen" : "inline"));
+      }
+    } else if (mode === 0 && fullscreen) {
+      document.exitFullscreen?.().catch(() => this.#reportPresentation("fullscreen"));
+    } else {
+      this.#reportPresentation(fullscreen ? "fullscreen" : "inline");
+    }
+  }
+
+  #onFullscreenChange() {
+    const current = document.fullscreenElement === this ? "fullscreen" : "inline";
+    if (current !== this.#presentation || this.#presentation === "fullscreen") {
+      this.#reportPresentation(current);
+    }
+  }
+
+  #reportPresentation(mode) {
+    this.#presentation = mode;
+    try {
+      this.#ui?.notifyPresentation(mode === "fullscreen" ? "FULLSCREEN" : "INLINE");
+    } catch (error) {
+      this.#reportUiError(error);
+    }
+  }
+
+  #onPointerMove(event) {
+    if (event.pointerType === "touch") {
+      return;
+    }
+    if (event.timeStamp - this.#lastActivity < ACTIVITY_INTERVAL_MS) {
+      return;
+    }
+    this.#lastActivity = event.timeStamp;
+    this.#send("POINTER_ACTIVITY");
+  }
+
+  #onPointerEnter(event, kind) {
+    if (event.pointerType !== "touch") {
+      this.#send(kind);
     }
   }
 
   #onSurfaceClick() {
-    if (this.#player === null) {
+    if (this.#ui === null) {
       return;
     }
-    const coarse = globalThis.matchMedia?.("(pointer: coarse)").matches === true;
-    if (coarse && this.#root.getAttribute("data-controls") === "hidden") {
-      this.#showControls();
+    if (this.#sections.menu?.open === true || this.#chromeMenu !== null) {
+      if (this.#chromeMenu !== null) {
+        this.#closeChromeMenu(false);
+      }
+      if (this.#sections.menu?.open === true) {
+        this.#send("BACK");
+      }
       return;
     }
-    if (coarse) {
-      this.#root.setAttribute("data-controls", "hidden");
-      this.#clearHide();
+    this.#send(this.#layout === "mobile" ? "TOGGLE_CONTROLS" : "TOGGLE_PLAY");
+  }
+
+  #fractionAt(event) {
+    const rect = this.#parts.seekbar.getBoundingClientRect();
+    return rect.width > 0 ? clamp((event.clientX - rect.left) / rect.width, 0, 1) : 0;
+  }
+
+  #onSeekPointerDown(event) {
+    if (event.button !== 0 || this.#parts.seek.disabled) {
       return;
     }
-    this.#togglePlay();
+    this.#pointer = { id: event.pointerId, x: event.clientX, scrubbing: false };
+    this.#parts.seekbar.setPointerCapture?.(event.pointerId);
   }
 
-  #controlsShouldStay() {
-    const player = this.#player;
-    const focused = this.#root.getRootNode().activeElement;
-    const focusInControls = focused !== null && focused !== undefined && this.#parts.controls.contains(focused);
-    return player === null || player.paused || player.ended || this.#menu !== null || this.#hovering
-      || focusInControls || this.#scrubbing;
-  }
-
-  #showControls() {
-    this.#root.setAttribute("data-controls", "visible");
-    this.#scheduleHide();
-  }
-
-  #clearHide() {
-    if (this.#hideTimer !== null) {
-      globalThis.clearTimeout(this.#hideTimer);
-      this.#hideTimer = null;
-    }
-  }
-
-  #scheduleHide() {
-    this.#clearHide();
-    if (!this.#connected || !this.controls) {
+  #onSeekPointerMove(event) {
+    const pointer = this.#pointer;
+    if (pointer === null || pointer.id !== event.pointerId) {
       return;
     }
-    const delay = Number(this.#setting("ui.controls.auto_hide_ms"));
-    this.#hideTimer = globalThis.setTimeout(() => {
-      this.#hideTimer = null;
-      if (this.#controlsShouldStay()) {
+    if (!pointer.scrubbing) {
+      if (Math.abs(event.clientX - pointer.x) < SCRUB_THRESHOLD_PX) {
         return;
       }
-      this.#root.setAttribute("data-controls", "hidden");
-    }, Number.isFinite(delay) && delay > 0 ? delay : SETTING_DEFAULTS["ui.controls.auto_hide_ms"]);
+      pointer.scrubbing = true;
+      this.#send("SCRUB_BEGIN", { value: this.#fractionAt({ clientX: pointer.x }) });
+    }
+    this.#send("SCRUB_MOVE", { value: this.#fractionAt(event) });
   }
 
-  #spatialNavigationActive() {
-    const mode = this.#setting("ui.spatial_navigation");
-    if (mode === "on") {
-      return true;
+  #onSeekPointerUp(event) {
+    const pointer = this.#pointer;
+    if (pointer === null || pointer.id !== event.pointerId) {
+      return;
     }
-    if (mode === "off") {
-      return false;
+    this.#pointer = null;
+    this.#parts.seekbar.releasePointerCapture?.(event.pointerId);
+    if (pointer.scrubbing) {
+      this.#send("SCRUB_END");
+    } else {
+      this.#send("SEEK_TO_FRACTION", { value: this.#fractionAt(event) });
     }
-    const fine = globalThis.matchMedia?.("(any-pointer: fine)");
-    return fine !== undefined && !fine.matches;
+  }
+
+  #onSeekPointerCancel() {
+    const pointer = this.#pointer;
+    this.#pointer = null;
+    if (pointer !== null && pointer.scrubbing) {
+      this.#send("SCRUB_CANCEL");
+    }
+  }
+
+  #onFocusIn(event) {
+    const node = event.composedPath()[0];
+    const name = node?.getAttribute?.("data-control");
+    if (name === null || name === undefined || this.#sections.focus === undefined) {
+      return;
+    }
+    if (this.#sections.focus.target === name || !node.matches(":focus-visible")) {
+      return;
+    }
+    const id = Number(node.getAttribute("data-control-id"));
+    if (Number.isInteger(id) && id > 0) {
+      this.#send("FOCUS_CONTROL", { argument: id });
+    }
   }
 
   #shortcutsEnabled() {
     return this.#setting("ui.keyboard_shortcuts.enabled") !== false;
   }
 
-  #focusableControls() {
-    if (this.#root.getAttribute("data-controls") === "hidden") {
-      return [];
-    }
-    const items = [...this.#root.querySelectorAll(".controls button, .controls input[data-control='seek']")];
-    return items.filter((node) => !node.disabled && node.getClientRects().length > 0);
-  }
-
-  #moveFocus(direction) {
-    const nodes = this.#focusableControls();
-    const active = this.#root.getRootNode().activeElement;
-    const origin = nodes.includes(active) ? active : null;
-    if (origin === null) {
-      const target = this.#parts.playButton;
-      target.focus();
-      return true;
-    }
-    const from = origin.getBoundingClientRect();
-    const fromX = from.left + from.width / 2;
-    const fromY = from.top + from.height / 2;
-    const overlaps = (rect) => (direction === "left" || direction === "right"
-      ? rect.top < from.bottom && rect.bottom > from.top
-      : rect.left < from.right && rect.right > from.left);
-    const choose = (restrict) => {
-      let best = null;
-      let bestScore = Number.POSITIVE_INFINITY;
-      for (const node of nodes) {
-        if (node === origin) {
-          continue;
-        }
-        const rect = node.getBoundingClientRect();
-        if (restrict && !overlaps(rect)) {
-          continue;
-        }
-        const dx = rect.left + rect.width / 2 - fromX;
-        const dy = rect.top + rect.height / 2 - fromY;
-        const [primary, secondary] = direction === "left" ? [-dx, Math.abs(dy)]
-          : direction === "right" ? [dx, Math.abs(dy)]
-            : direction === "up" ? [-dy, Math.abs(dx)] : [dy, Math.abs(dx)];
-        if (primary <= 0) {
-          continue;
-        }
-        const score = primary + secondary * 2;
-        if (score < bestScore) {
-          bestScore = score;
-          best = node;
-        }
-      }
-      return best;
-    };
-    const best = choose(true) ?? choose(false);
-    if (best === null) {
-      return false;
-    }
-    best.focus();
-    return true;
+  #chromeVisible() {
+    return this.#root.getAttribute("data-controls") !== "hidden";
   }
 
   #onKeyDown(event) {
-    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) {
+    if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || this.#ui === null) {
+      return;
+    }
+    const key = event.key;
+    if (this.#chromeMenu !== null && this.#onChromeMenuKey(event, key)) {
       return;
     }
     const target = event.composedPath()[0];
-    const key = event.key;
-    const wasHidden = this.#root.getAttribute("data-controls") === "hidden";
-    this.#showControls();
-
-    if (this.#menu !== null && this.#onMenuKey(event, key)) {
+    if (target instanceof HTMLButtonElement && (key === " " || key === "Enter")) {
       return;
     }
-
-    const arrow = { ArrowLeft: "left", ArrowRight: "right", ArrowUp: "up", ArrowDown: "down" }[key];
-    if (arrow !== undefined && this.#spatialNavigationActive()) {
-      const onSeek = target === this.#parts.seek;
-      if (onSeek && (arrow === "left" || arrow === "right")) {
-        this.#seekBy((arrow === "left" ? -1 : 1) * Number(this.#setting("ui.controls.seek_step_ms")) / 1000);
-        event.preventDefault();
-        return;
+    if (key === "Tab" && this.#chromeVisible()) {
+      return;
+    }
+    const tv = this.#layout === "tv";
+    const direction = ARROW_DIRECTIONS[key];
+    let handled = false;
+    if (this.#shortcutsEnabled()) {
+      handled = this.#sendKey(event);
+      if (!handled && (key === "c" || key === "C") && this.#toggleCaptions()) {
+        handled = true;
       }
-      if (target === this.#parts.volume && (arrow === "left" || arrow === "right")) {
-        this.#changeVolume((arrow === "left" ? -1 : 1) * Number(this.#setting("ui.controls.volume_step")));
-        event.preventDefault();
-        return;
+      if (!handled) {
+        handled = this.#onSliderKey(event, target, key);
       }
-      if (wasHidden) {
-        this.#parts.playButton.focus();
-        event.preventDefault();
-        return;
-      }
-      if (this.#moveFocus(arrow)) {
-        event.preventDefault();
-      }
-      return;
-    }
-
-    if (target === this.#parts.seek) {
-      this.#onSeekKey(event, key);
-      return;
-    }
-    if (target === this.#parts.volume) {
-      return;
-    }
-    const isButton = target instanceof HTMLButtonElement;
-    if (isButton && (key === " " || key === "Enter")) {
-      return;
-    }
-    if (key === "Enter" && !isButton) {
-      this.#togglePlay();
-      event.preventDefault();
-      return;
-    }
-    if (!this.#shortcutsEnabled()) {
-      return;
-    }
-    this.#shortcut(event, key);
-  }
-
-  #onSeekKey(event, key) {
-    if (!this.#shortcutsEnabled() && !["ArrowLeft", "ArrowRight", "Home", "End"].includes(key)) {
-      return;
-    }
-    const step = Number(this.#setting("ui.controls.seek_step_ms")) / 1000;
-    const range = this.#range();
-    if (key === "ArrowLeft" || key === "ArrowDown") {
-      this.#seekBy(-step);
-    } else if (key === "ArrowRight" || key === "ArrowUp") {
-      this.#seekBy(step);
-    } else if (key === "PageDown") {
-      this.#seekBy(-step * 6);
-    } else if (key === "PageUp") {
-      this.#seekBy(step * 6);
-    } else if (key === "Home") {
-      this.#seekTo(range.start);
-    } else if (key === "End") {
-      this.#seekTo(range.end);
+    } else if (tv && direction !== undefined) {
+      this.#send("NAVIGATE", { argument: direction });
+      handled = true;
+    } else if (tv && key === "Enter") {
+      this.#send("ACTIVATE_FOCUSED");
+      handled = true;
     } else {
-      return;
+      handled = this.#onSliderKey(event, target, key);
     }
-    event.preventDefault();
+    if (handled) {
+      event.preventDefault();
+    }
   }
 
-  #shortcut(event, key) {
-    const step = Number(this.#setting("ui.controls.seek_step_ms")) / 1000;
-    const volumeStep = Number(this.#setting("ui.controls.volume_step"));
-    switch (key) {
-      case " ":
-      case "k":
-      case "K":
-        this.#togglePlay();
-        break;
-      case "ArrowLeft":
-        this.#seekBy(-step);
-        break;
-      case "ArrowRight":
-        this.#seekBy(step);
-        break;
-      case "ArrowUp":
-        this.#changeVolume(volumeStep);
-        break;
-      case "ArrowDown":
-        this.#changeVolume(-volumeStep);
-        break;
-      case "m":
-      case "M":
-        this.#toggleMute();
-        break;
-      case "c":
-      case "C":
-        this.#toggleCaptions();
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
-  }
-
-  #changeVolume(delta) {
-    if (this.#player !== null) {
-      this.#player.volume = clamp(Math.round((this.#player.volume + delta) * 1000) / 1000, 0, 1);
-      if (this.#player.volume > 0 && this.#player.muted) {
-        this.#player.muted = false;
+  #onSliderKey(event, target, key) {
+    const parts = this.#parts;
+    if (target === parts.seek) {
+      const steps = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1, PageDown: -SEEK_PAGE_STEPS, PageUp: SEEK_PAGE_STEPS }[key];
+      if (steps !== undefined) {
+        this.#send("SEEK_STEPS", { argument: steps });
+        return true;
       }
-      this.#render();
+      if (key === "Home" || key === "End") {
+        this.#send("SEEK_TO_FRACTION", { value: key === "Home" ? 0 : 1 });
+        return true;
+      }
+      return false;
     }
+    if (target?.getAttribute?.("data-control") === "volume") {
+      const steps = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[key];
+      if (steps !== undefined) {
+        this.#send("VOLUME_STEPS", { argument: steps });
+        return true;
+      }
+    }
+    return false;
   }
 
   #textTracks() {
@@ -1111,7 +1631,7 @@ export class LuxPlayerElement extends HTMLElement {
   #toggleCaptions() {
     const tracks = this.#textTracks();
     if (tracks.length === 0) {
-      return;
+      return false;
     }
     const showing = tracks.find(isShowing);
     if (showing !== undefined) {
@@ -1119,33 +1639,35 @@ export class LuxPlayerElement extends HTMLElement {
     } else {
       setTrackMode(tracks[0], true);
     }
-    this.#render();
+    this.#renderChrome();
+    return true;
   }
 
-  #toggleMenu(kind) {
-    this.#menu = this.#menu === kind ? null : kind;
-    this.#render();
-    if (this.#menu !== null) {
-      const checked = this.#parts.menu.querySelector("[aria-checked='true']") ?? this.#parts.menu.querySelector("[role='menuitemradio']");
-      checked?.focus();
+  #toggleChromeMenu(kind) {
+    this.#send("SHOW_CONTROLS");
+    this.#chromeMenu = this.#chromeMenu === kind ? null : kind;
+    this.#renderChrome();
+    if (this.#chromeMenu !== null) {
+      const menu = this.#parts.chromeMenu;
+      (menu.querySelector("[aria-checked='true']") ?? menu.querySelector("[role='menuitemradio']"))?.focus();
     }
   }
 
-  #closeMenu(restoreFocus) {
-    const kind = this.#menu;
-    this.#menu = null;
-    this.#render();
+  #closeChromeMenu(restoreFocus) {
+    const kind = this.#chromeMenu;
+    this.#chromeMenu = null;
+    this.#renderChrome();
     if (restoreFocus) {
       (kind === "captions" ? this.#parts.captionsButton : this.#parts.speedButton).focus();
     }
   }
 
-  #onMenuKey(event, key) {
-    const items = [...this.#parts.menu.querySelectorAll("[role='menuitemradio']")];
+  #onChromeMenuKey(event, key) {
+    const items = [...this.#parts.chromeMenu.querySelectorAll("[role='menuitemradio']")];
     const active = this.#root.getRootNode().activeElement;
     const index = items.indexOf(active);
     if (key === "Escape") {
-      this.#closeMenu(true);
+      this.#closeChromeMenu(true);
     } else if (key === "ArrowDown" || key === "ArrowUp") {
       const next = (index + (key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
       items[next]?.focus();
@@ -1154,9 +1676,9 @@ export class LuxPlayerElement extends HTMLElement {
     } else if (key === "End") {
       items[items.length - 1]?.focus();
     } else if ((key === "Enter" || key === " ") && index >= 0) {
-      this.#chooseMenuItem(items[index]);
+      this.#chooseChromeItem(items[index]);
     } else if (key === "Tab") {
-      this.#closeMenu(false);
+      this.#closeChromeMenu(false);
       return false;
     } else {
       return false;
@@ -1165,31 +1687,62 @@ export class LuxPlayerElement extends HTMLElement {
     return true;
   }
 
-  #chooseMenuItem(item) {
-    const kind = this.#menu;
+  #chooseChromeItem(item) {
+    const kind = this.#chromeMenu;
     const value = item.getAttribute("data-value");
     if (this.#player !== null) {
       if (kind === "speed") {
         this.#player.playbackRate = Number(value);
       } else if (kind === "captions") {
-        const tracks = this.#textTracks();
-        for (const track of tracks) {
+        for (const track of this.#textTracks()) {
           setTrackMode(track, track.id === value);
         }
       }
     }
-    this.#closeMenu(true);
+    this.#closeChromeMenu(true);
   }
 
-  #renderMenu() {
-    const menu = this.#parts.menu;
-    const kind = this.#menu;
+  #onMenuClick(event) {
+    const target = event.target;
+    if (target.closest?.(".menu-back") !== null && target.closest?.(".menu-back") !== undefined) {
+      this.#send("MENU_BACK");
+      return;
+    }
+    const item = target.closest?.("[data-index]");
+    if (item !== null && item !== undefined) {
+      this.#send("MENU_PICK", { argument: Number(item.getAttribute("data-index")) });
+    }
+  }
+
+  #renderChrome() {
+    const parts = this.#parts;
+    const player = this.#player;
+    parts.controls.hidden = !this.controls;
+    parts.controls.setAttribute("aria-label", this.#labels.player);
+    this.#root.setAttribute("aria-label", this.#labels.player);
+    const captionsAvailable = this.#textTracks().length > 0;
+    parts.captionsButton.hidden = !captionsAvailable || player === null;
+    setIcon(parts.captionsButton.firstChild, CHROME_ICONS.captions);
+    parts.captionsButton.setAttribute("aria-label", this.#labels.captions);
+    parts.speedButton.setAttribute("aria-label", this.#labels.speed);
+    parts.speedButton.textContent = `${player?.playbackRate ?? 1}×`;
+    parts.speedButton.disabled = player === null;
+    parts.statsButton.setAttribute("aria-label", this.#labels.stats);
+    parts.statsButton.setAttribute("aria-pressed", String(this.#statsOn));
+    setIcon(parts.statsButton.firstChild, CHROME_ICONS.stats);
+    this.#renderChromeMenu();
+  }
+
+  #renderChromeMenu() {
+    const menu = this.#parts.chromeMenu;
+    const kind = this.#chromeMenu;
     menu.hidden = kind === null;
     for (const [button, name] of [[this.#parts.captionsButton, "captions"], [this.#parts.speedButton, "speed"]]) {
       button.setAttribute("aria-expanded", String(kind === name));
     }
     if (kind === null) {
       menu.replaceChildren();
+      menu.removeAttribute("data-signature");
       return;
     }
     const entries = [];
@@ -1225,7 +1778,6 @@ export class LuxPlayerElement extends HTMLElement {
   #renderStats() {
     const stats = this.#parts.stats;
     stats.hidden = !this.#statsOn;
-    this.#parts.statsButton.setAttribute("aria-pressed", String(this.#statsOn));
     if (!this.#statsOn) {
       stats.replaceChildren();
       return;
@@ -1255,99 +1807,9 @@ export class LuxPlayerElement extends HTMLElement {
     if (this.#root === null) {
       return;
     }
-    const parts = this.#parts;
-    const player = this.#player;
-    const showControls = this.controls;
-    parts.controls.hidden = !showControls;
-    parts.controls.setAttribute("aria-label", this.#labels.player);
-    this.#root.setAttribute("aria-label", this.#labels.player);
-
-    const paused = player === null || player.paused || player.ended;
-    setIcon(parts.playIcon, paused ? "play" : "pause");
-    parts.playButton.setAttribute("aria-label", this.#text(paused ? "control.play" : "control.pause"));
-    parts.playButton.disabled = player === null;
-
-    const muted = player !== null && (player.muted || player.volume === 0);
-    setIcon(parts.muteIcon, muted ? "volumeOff" : "volumeOn");
-    parts.muteButton.setAttribute("aria-label", this.#text("control.mute"));
-    parts.muteButton.setAttribute("aria-pressed", String(muted));
-    parts.muteButton.disabled = player === null;
-    parts.volume.setAttribute("aria-label", this.#text("control.volume"));
-    parts.volume.disabled = player === null;
-    const volume = player === null ? 1 : player.muted ? 0 : player.volume;
-    parts.volume.value = String(volume);
-    parts.volume.setAttribute("aria-valuetext", muted ? this.#text("value.muted") : this.#text("value.percent", { percent: Math.round(volume * 100) }));
-
-    const captionsAvailable = this.#textTracks().length > 0;
-    parts.captionsButton.hidden = !captionsAvailable;
-    parts.captionsButton.setAttribute("aria-label", this.#labels.captions);
-    parts.speedButton.setAttribute("aria-label", this.#labels.speed);
-    parts.speedButton.textContent = `${player?.playbackRate ?? 1}×`;
-    parts.statsButton.setAttribute("aria-label", this.#labels.stats);
-    parts.speedButton.disabled = player === null;
-
-    this.#renderSeek();
-    this.#renderStatusSurface();
-    this.#renderMenu();
+    this.#renderChrome();
+    this.#renderModes();
     this.#renderStats();
-    if (player !== null && !this.#statsOn) {
-      parts.poster.hidden = this.poster === "" || player.currentTime > 0 || !player.paused;
-    }
-  }
-
-  #renderSeek() {
-    const parts = this.#parts;
-    const player = this.#player;
-    const range = this.#range();
-    const length = Math.max(range.end - range.start, 0);
-    const current = this.#scrubbing ? this.#scrubValue : player?.currentTime ?? 0;
-    parts.seek.min = String(range.start);
-    parts.seek.max = String(range.end);
-    parts.seek.disabled = player === null || !this.#isSeekable();
-    if (!this.#scrubbing) {
-      parts.seek.value = String(clamp(current, range.start, Math.max(range.end, range.start)));
-    }
-    parts.seek.setAttribute("aria-label", this.#text("control.seek"));
-    if (range.live) {
-      const behind = Math.max(Math.round(range.end - current), 0);
-      parts.seek.setAttribute("aria-valuetext", this.#text("value.live", { behind_s: behind }));
-      parts.time.textContent = this.#text("time.live");
-    } else {
-      parts.seek.setAttribute("aria-valuetext", this.#text("value.time_of_total", {
-        elapsed_s: Math.floor(current), total_s: Math.floor(range.end),
-      }));
-      parts.time.textContent = range.end > 0 ? `${formatClock(current)} / ${formatClock(range.end)}` : formatClock(current);
-    }
-    parts.played.style.width = `${percent(current - range.start, length)}%`;
-    const buffered = player?.buffered ?? [];
-    parts.buffered.replaceChildren(...[...buffered].map((span) => {
-      const node = element("div", { part: "seekbar-buffered", class: "buffered" });
-      node.style.left = `${percent(span.start - range.start, length)}%`;
-      node.style.width = `${percent(Math.min(span.end, range.end) - Math.max(span.start, range.start), length)}%`;
-      return node;
-    }));
-    parts.markers.replaceChildren(...this.#cueMarkers.filter((time) => time >= range.start && time <= range.end).map((time) => {
-      const node = element("div", { part: "seekbar-marker", class: "marker" });
-      node.style.left = `${percent(time - range.start, length)}%`;
-      return node;
-    }));
-  }
-
-  #renderStatusSurface() {
-    const parts = this.#parts;
-    const player = this.#player;
-    const failure = player?.error ?? null;
-    parts.error.hidden = failure === null;
-    if (failure !== null) {
-      parts.errorTitle.textContent = this.#text("error.title");
-      parts.errorMessage.textContent = this.#text("error.message", {
-        category: errorCategory(failure.code), code: failure.code ?? 0,
-      });
-    }
-    const waiting = player !== null && failure === null && !player.paused && !player.ended && player.readyState < 3
-      || player !== null && failure === null && player.seeking;
-    parts.spinner.hidden = !waiting;
-    parts.spinner.setAttribute("aria-busy", String(waiting));
   }
 }
 

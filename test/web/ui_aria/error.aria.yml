@@ -1,0 +1,13 @@
+- group "Media player":
+  - alert: Playback error Network error 1001.
+  - group "Media player":
+    - slider "Seek" [disabled]: "0"
+    - button "Pause" [disabled]
+    - button "Mute"
+    - slider "Volume": "1"
+    - text: 0:00 / 10:00
+    - button "Speed": 1×
+    - button "Statistics"
+    - button "Full screen"
+  - status: Playing
+  - text: Playback error 1001

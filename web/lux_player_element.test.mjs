@@ -40,12 +40,25 @@ test("every colour and size reaches the stylesheet through a token", () => {
 });
 
 test("the icons the element uses are shared icons", () => {
-  const files = [...source.matchAll(/^\s+\w+: "([a-z_]+\.svg)",$/gm)].map((match) => match[1]);
-  assert.ok(files.length >= 6);
-  for (const file of files) {
+  const entries = [...source.matchAll(/^\s+"(icon\.[a-z_]+)": "([a-z_]+\.svg)",$/gm)].map((match) => [match[1], match[2]]);
+  assert.ok(entries.length >= 6);
+  for (const [token, file] of entries) {
     assert.ok(existsSync(new URL(`./generated/icons/${file}`, import.meta.url)), file);
-    assert.ok(Object.values(icons).includes(file), file);
+    assert.equal(icons[token], file, token);
   }
+});
+
+test("the element creates no timer", () => {
+  assert.doesNotMatch(source, /\b(setTimeout|setInterval|clearTimeout|clearInterval)\b/);
+});
+
+test("the element reads playback state only for the statistics overlay and its public getters", () => {
+  const stripped = source
+    .replace(/  get (paused|currentTime|duration|volume|muted)\(\) \{[\s\S]*?\n  \}\n/g, "")
+    .replace(/  set (currentTime|volume)\(value\) \{[\s\S]*?\n  \}\n/g, "")
+    .replace(/  #renderStats\(\) \{[\s\S]*?\n  \}\n/, "")
+    .replace(/  #renderChrome\(\) \{[\s\S]*?\n  \}\n/, "");
+  assert.doesNotMatch(stripped, /player\??\.(paused|ended|seeking|readyState|buffered|seekable|duration|currentTime|error|volume)\b/);
 });
 
 test("the element reads only schema settings", () => {
