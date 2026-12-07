@@ -7857,6 +7857,7 @@ constexpr size_t kSwitchSegments = 4;
 constexpr size_t kSwitchFramesPerSegment = 50;
 constexpr int64_t kSwitchSegmentMs = 2000;
 constexpr int64_t kSwitchLeadMs = 900;
+constexpr int64_t kSwitchTsOriginMs = 1400;
 constexpr int64_t kSwitchFrameUs = 40'000;
 
 struct SwitchRendition {
@@ -8049,8 +8050,11 @@ class ForcedSwitchHarness {
   }
 
  private:
-  static int64_t PositionBefore(size_t segment) {
-    return (static_cast<int64_t>(segment) * kSwitchSegmentMs) - kSwitchLeadMs;
+  int64_t PositionBefore(size_t segment) const {
+    const int64_t origin_ms =
+        container_ == SwitchContainer::kTs ? kSwitchTsOriginMs : 0;
+    return origin_ms + (static_cast<int64_t>(segment) * kSwitchSegmentMs) -
+           kSwitchLeadMs;
   }
 
   void CollectHlsTrackIds(const manifest::Presentation& presentation) {
