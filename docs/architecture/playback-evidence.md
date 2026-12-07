@@ -85,7 +85,7 @@ nothing.
 |-|------|
 | R1 | The first record of a player is `port_attached` with its initial ticket, written during `CreatePlayer` |
 | R2 | `video_presented` is written when the sink takes a frame for display, once per frame, in the order taken |
-| R3 | A decoded frame that entered the output queue ends as exactly one of: presented, dropped, or discarded by a later ticket. Only a discarded frame leaves no record. A frame that the sink took and the presenter then refused has both records, `video_presented` and `video_dropped` with the reason `refused`, and counts as dropped |
+| R3 | A decoded frame that entered the output queue ends as exactly one of: presented, dropped, or discarded by a later ticket. Only a discarded frame leaves no record. A frame before the seek position, which the player discards on arrival, never enters the queue. A frame that the output poll expires because no sink took it is dropped as `late`. A frame that the sink took and the presenter then refused has both records, `video_presented` and `video_dropped` with the reason `refused`, and counts as dropped |
 | R4 | `audio_rendered` is written for each device read that carried media, with the media time of its first frame. Two consecutive spans of a generation are contiguous unless an `audio_silence` or `audio_skipped` record lies between them |
 | R5 | Silence that the device played while the player was presenting is `audio_silence`. Silence while the clock is held is not recorded |
 | R6 | `clock` is written whenever the clock starts, stops, changes rate or jumps |
