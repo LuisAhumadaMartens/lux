@@ -29,7 +29,7 @@ on:
       - cmake/triplets/**
       - cmake/emsdk-version.txt
       - CMakePresets.json
-      - .github/workflows/**
+      - .github/workflows/dependency-scan.yml
   push:
     branches: [main]
     paths:
@@ -58,7 +58,7 @@ on:
       - cmake/triplets/**
       - cmake/emsdk-version.txt
       - CMakePresets.json
-      - .github/workflows/**
+      - .github/workflows/dependency-scan.yml
   schedule:
     - cron: "31 5 * * *"
     - cron: "31 6 * * 1"
@@ -66,6 +66,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: dependency-scan-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lockfiles:

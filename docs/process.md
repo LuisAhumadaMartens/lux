@@ -90,6 +90,20 @@ select the full suite. Each workflow lets its active `main` run finish and keeps
 Weekly and manual runs select the full suite and have separate groups for each run. The CI schedule runs on
 Thursdays at 02:13 UTC. See the [CI workflow](../.github/workflows/ci.yml).
 
+The Apple packages workflow ([`apple.yml`](../.github/workflows/apple.yml)) and the dependency security scan
+([`dependency-scan.yml`](../.github/workflows/dependency-scan.yml)) follow the same queue policy as CI and CodeQL:
+one group for each pull request that cancels superseded runs, one group for `main` that finishes the active run and
+keeps only the newest push pending, and a separate group for every scheduled or manual run. A
+pull request starts the Apple macOS jobs only when it carries `full-ci` or changes an Apple-specific path
+(`.github/workflows/apple.yml`, `tools/apple/`, `penumbra/apple/`, `antumbra/generated/apple/`,
+`antumbra/generated/*.swift`, `docs/api/swift/` or `docs/architecture/apple-packaging.md`).
+Changes to shared engine paths (`umbra/`, `cmake/`, `penumbra/interface/`, `CMakeLists.txt`,
+`CMakePresets.json` and `vcpkg.json`) do not start them without the label, and adding `full-ci` does.
+Pushes to `main`, the schedule and manual runs run every job. The `apple-ok` job fails if a job that ran failed or was
+cancelled and passes when the gate skipped the macOS jobs; helper tests require every workflow that runs on `push` or
+`pull_request` to declare this policy. The dependency scan runs on a pull request only with `full-ci`, and
+workflow edits start it only when they change `dependency-scan.yml`; the daily and weekly schedules remain.
+
 [ADR-0021](adr/0021-testing-strategy.md) defines the testing strategy and the merge/release evidence
 boundary. The table below describes implemented jobs, not its staged future gates. Missing assets,
 calibrated thresholds or real-device/output results remain explicit evidence gaps, not passing checks.
