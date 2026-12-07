@@ -288,6 +288,19 @@ def split_at_moof(data):
     return data[:moof], data[moof:]
 
 
+def first_fragment(data):
+    init, media = split_at_moof(data)
+    position = 0
+    while position + 8 <= len(media):
+        size = int.from_bytes(media[position : position + 4], "big")
+        if size < 8 or position + size > len(media):
+            raise ValueError("Invalid fixture MP4 box")
+        if media[position + 4 : position + 8] == b"mdat":
+            return init, media[: position + size]
+        position += size
+    raise ValueError("Fixture has no mdat box")
+
+
 PACED_TOLERANCE_SECONDS = 0.3
 
 
@@ -353,6 +366,68 @@ def hls_paced_test(executable, fixtures, kind):
         )
         if problem is not None:
             sys.stderr.write(problem + "\n")
+            return 1
+        return 0
+
+
+def dash_split_paced_test(executable, fixtures):
+    with tempfile.TemporaryDirectory(prefix="cli-dash-split-", dir=".") as directory:
+        root = pathlib.Path(directory)
+        for prefix, name in (("video", "abr_baseline_160x90.mp4"), ("audio", "abr_audio_en.m4a")):
+            init, media = first_fragment((fixtures / name).read_bytes())
+            (root / f"{prefix}_init.mp4").write_bytes(init)
+            (root / f"{prefix}_segment.m4s").write_bytes(media)
+        manifest = (
+            "<MPD type='static' mediaPresentationDuration='PT2S'>"
+            "<Period id='p' duration='PT2S'>"
+            "<AdaptationSet id='v'><Representation id='video' "
+            "mimeType='video/mp4' bandwidth='1000'>"
+            "<SegmentList duration='2'><Initialization sourceURL='video_init.mp4'/>"
+            "<SegmentURL media='video_segment.m4s'/></SegmentList>"
+            "</Representation></AdaptationSet>"
+            "<AdaptationSet id='a'><Representation id='audio' "
+            "mimeType='audio/mp4' bandwidth='100'>"
+            "<SegmentList duration='2'><Initialization sourceURL='audio_init.mp4'/>"
+            "<SegmentURL media='audio_segment.m4s'/></SegmentList>"
+            "</Representation></AdaptationSet></Period></MPD>"
+        )
+        (root / "manifest").write_text(manifest, encoding="utf-8")
+        handler = functools.partial(RangeHandler, directory=directory)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = False
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/manifest"
+            started = time.monotonic()
+            result = subprocess.run(
+                [executable, "--headless", "--stats", url],
+                capture_output=True,
+                check=False,
+                timeout=60,
+            )
+            elapsed = time.monotonic() - started
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+        problem = check_paced_playback(
+            result.returncode, result.stdout, result.stderr, elapsed, 2.0
+        )
+        if problem is not None:
+            sys.stderr.write(problem + "\n")
+            return 1
+        expected = {
+            "/manifest",
+            "/video_init.mp4",
+            "/video_segment.m4s",
+            "/audio_init.mp4",
+            "/audio_segment.m4s",
+        }
+        if not expected <= set(server.request_paths):
+            sys.stderr.write(f"Missing DASH requests: {server.request_paths}\n")
             return 1
         return 0
 
@@ -428,6 +503,8 @@ def main():
         return hls_gap_test(executable, fixtures)
     if mode in ("hls-paced-ts", "hls-paced-fmp4"):
         return hls_paced_test(executable, fixtures, mode.split("-")[2])
+    if mode == "dash-split-paced":
+        return dash_split_paced_test(executable, fixtures)
     if mode == "plain-dash":
         return plain_manifest_test(
             executable, fixtures, "cli_plain_dash.mpd", "fragmented_sidx.mp4"
