@@ -30,12 +30,11 @@ struct EvidenceHeader {
 
 [[nodiscard]] penumbra::EvidenceRecord SeekEvidence(
     penumbra::SeekTicket ticket, penumbra::EvidenceSeekMode mode,
-    int64_t target_us);
+    int64_t target_us, int64_t resolved_us);
 
-[[nodiscard]] penumbra::EvidenceRecord RenditionEvidence(uint32_t track_id,
-                                                         int64_t media_time_us,
-                                                         int64_t index,
-                                                         int64_t bitrate);
+[[nodiscard]] penumbra::EvidenceRecord RenditionEvidence(
+    penumbra::SeekTicket ticket, uint32_t track_id, int64_t media_time_us,
+    int64_t index, int64_t bitrate);
 
 }
 

@@ -216,6 +216,7 @@ void AppendDetail(Line& line, const EvidenceRecord& record) {
     case EvidenceKind::kSeek:
       line.Text("mode", NameAt(kSeekModeNames, record.detail));
       line.Known("target_us", record.media_time_us);
+      line.Known("resolved_us", record.value);
       break;
     case EvidenceKind::kRendition:
       line.Number("track", record.track_id);
@@ -274,8 +275,8 @@ EvidenceRecord MediaEventEvidence(player::EventType event,
 }
 
 EvidenceRecord SeekEvidence(penumbra::SeekTicket ticket,
-                            penumbra::EvidenceSeekMode mode,
-                            int64_t target_us) {
+                            penumbra::EvidenceSeekMode mode, int64_t target_us,
+                            int64_t resolved_us) {
   return {.kind = EvidenceKind::kSeek,
           .detail = static_cast<uint8_t>(mode),
           .track_id = 0,
@@ -285,15 +286,16 @@ EvidenceRecord SeekEvidence(penumbra::SeekTicket ticket,
           .clock_time_us = kEvidenceUnknown,
           .duration_us = kEvidenceUnknown,
           .count = 0,
-          .value = kEvidenceUnknown};
+          .value = resolved_us};
 }
 
-EvidenceRecord RenditionEvidence(uint32_t track_id, int64_t media_time_us,
-                                 int64_t index, int64_t bitrate) {
+EvidenceRecord RenditionEvidence(penumbra::SeekTicket ticket, uint32_t track_id,
+                                 int64_t media_time_us, int64_t index,
+                                 int64_t bitrate) {
   return {.kind = EvidenceKind::kRendition,
           .detail = 0,
           .track_id = track_id,
-          .ticket = 0,
+          .ticket = ticket,
           .monotonic_ns = kEvidenceUnknown,
           .media_time_us = media_time_us,
           .clock_time_us = kEvidenceUnknown,

@@ -106,6 +106,11 @@ present feedback, the `video_displayed` record narrows that gap.
 - `EvidenceRecorder::Record` takes no lock, allocates nothing and never calls back, so the audio device thread and
   the render thread call it directly.
 - The recorder stamps every record on one monotonic clock unless the producer measured the instant itself.
+  `EvidenceRecorder::NowNs` gives a producer that clock, so that it can place such an instant.
+- A record carries the ticket under which its frame or span was accepted. On the audio device thread that ticket
+  travels with the audio, because the thread reads no state that a seek changes and never waits for the clock.
+- A headless port presents: its sink takes due frames on a timer, as a display would. Otherwise a headless run
+  would report every frame as dropped.
 - The log is bounded. A full log refuses the new record and reports how many it refused in a `lost` record. A log
   that contains a `lost` record fails every check.
 - A port that does not record writes nothing. The log then holds no `port_attached` record, and the rules that need
@@ -137,20 +142,28 @@ complement. The word is the marker `10`, a six-bit stream number and a 24-bit fr
 - A log is JSON Lines: a header line with `"schema": 1`, then one object per record. Field names are part of the
   schema. A reader ignores fields and kinds that it does not know.
 - `umbra::player::PlayerOptions` gains `evidence_sink`, a function that receives each line, the header first. Umbra
-  creates the recorder, hands it to the port, drains it on the player's sequence and calls the sink there, a last
-  time when the player is destroyed. The C ABI does not expose it. `lux-cli` gains
+  creates the recorder, hands it to the port, drains it on a timer of the player's sequence and calls the sink
+  there, a last time when the player is destroyed. The C ABI does not expose it. `lux-cli` gains
   `--evidence <path>`. Evidence is a creation option, not a setting: a test asks for it, and nothing else should be
   able to turn it on.
 - A browser harness writes the same lines from `requestVideoFrameCallback`, the element's events and a canvas
   reading of the stamp.
 - One checker, `tools/evidence/check.py`, reads a log and an expectation and reports each rule as passed, failed or
-  not evaluated. A rule that the expectation requires and that could not be evaluated fails.
+  not evaluated. A rule that the expectation requires and that could not be evaluated fails, and so does a log
+  that is missing or cut short.
+- An **expectation** is a JSON file that states what the content is, what the scenario allows and which rules
+  decide the result. It is read strictly: an unknown field is an error.
+- A **scenario** is a JSON list of steps (play, pause, seek, rate, selection) that `lux-cli --scenario <path>` and
+  the browser harness apply through the public API. It is also read strictly.
+- One golden log, `tools/evidence/testdata/golden_log.jsonl`, fixes the bytes of every kind for every producer and
+  for the checker.
 
 ### What lands with this decision
 
 The record types, the recorder interface, the bounded log, the line writer and the stamp codec are on `main` with a
-test for each invariant, and the state machine hands a configured recorder to every port player. Nothing records
-yet, so behaviour is unchanged. The follow-ups below make the reference player record, expose the sink, generate
+test for each invariant, and the state machine hands a configured recorder to every port player. The checker is on
+`main` with its reader, its expectation, its rule table and the rule about the log itself (C0); the other rules
+arrive as modules. Nothing records yet, so behaviour is unchanged. The follow-ups below make the reference player record, expose the sink, generate
 stamped clips and write the checker.
 
 ## Consequences
@@ -167,7 +180,7 @@ stamped clips and write the checker.
 **Negative / costs**
 - A second observation channel beside logs, traces and metrics. It is justified by its guarantees: fixed-size
   records, no overwrite and an explicit loss report, none of which the trace ring gives.
-- Recording costs one clock read and one copy of 72 bytes per record, and 1024 luma samples per frame for the
+- Recording costs one clock read and one copy of 64 bytes per record, and 1024 luma samples per frame for the
   stamp. Performance measurements must run without a recorder.
 - The stamp covers a quarter of the picture, so stamped clips are test content only.
 - The log proves what was handed to the outputs, not what a person saw. Level 3 stays necessary for actual

@@ -9,6 +9,7 @@ lux_target_options(umbra_observability_benchmark_workload)
 add_executable(umbra_observability_unittests
   compiled_out_test.cc
   evidence_format_test.cc
+  evidence_golden_test.cc
   evidence_log_test.cc
   floor_test.cc
   log_test.cc
@@ -21,12 +22,19 @@ target_include_directories(umbra_observability_unittests PRIVATE
 target_link_libraries(umbra_observability_unittests PRIVATE
   umbra::observability_settings
   umbra::base_test_support GTest::gtest_main Threads::Threads)
+target_compile_definitions(umbra_observability_unittests PRIVATE
+  LUX_EVIDENCE_GOLDEN_LOG="${PROJECT_SOURCE_DIR}/tools/evidence/testdata/golden_log.jsonl")
 lux_target_options(umbra_observability_unittests)
 lux_disable_exceptions(umbra_observability_unittests)
 gtest_discover_tests(umbra_observability_unittests
   TEST_PREFIX "umbra_observability_unittests."
   DISCOVERY_TIMEOUT 60
   PROPERTIES TIMEOUT 300)
+
+add_test(NAME evidence_checker_unit
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${PROJECT_SOURCE_DIR}/tools/evidence" -p "test_*.py")
+set_tests_properties(evidence_checker_unit PROPERTIES LABELS unit)
 
 add_executable(trace_disabled_benchmark trace_disabled_benchmark.cc)
 target_link_libraries(trace_disabled_benchmark PRIVATE

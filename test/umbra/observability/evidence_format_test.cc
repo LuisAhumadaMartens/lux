@@ -164,26 +164,21 @@ TEST(EvidenceFormatTest, VideoDisplayedUsesTheDisplayInstant) {
 
 TEST(EvidenceFormatTest, AudioRecordsCarryFramesAndRate) {
   EXPECT_EQ(
-      FormatEvidenceRecord(
-          At(penumbra::AudioRenderedEvidence(
-                 4, 2, MediaTime::FromMilliseconds(500),
-                 TimeDelta::FromMilliseconds(10),
-                 MediaTime::FromMilliseconds(480), 480, 48'000),
-             60)),
-      R"({"t":60,"kind":"audio_rendered","ticket":4,"track":2,"pts_us":500000,"clock_us":480000,"duration_us":10000,"frames":480,"sample_rate":48000})");
+      FormatEvidenceRecord(At(penumbra::AudioRenderedEvidence(
+                                  4, 2, MediaTime::FromMilliseconds(500),
+                                  TimeDelta::FromMilliseconds(10), 480, 48'000),
+                              60)),
+      R"({"t":60,"kind":"audio_rendered","ticket":4,"track":2,"pts_us":500000,"duration_us":10000,"frames":480,"sample_rate":48000})");
   EXPECT_EQ(
-      FormatEvidenceRecord(
-          At(penumbra::AudioSilenceEvidence(
-                 4, 2, penumbra::AudioSilenceReason::kUnderrun,
-                 MediaTime::Unknown(), MediaTime::FromMilliseconds(480), 256,
-                 48'000),
-             61)),
-      R"({"t":61,"kind":"audio_silence","ticket":4,"track":2,"clock_us":480000,"frames":256,"sample_rate":48000,"reason":"underrun"})");
+      FormatEvidenceRecord(At(penumbra::AudioSilenceEvidence(
+                                  4, 2, penumbra::AudioSilenceReason::kUnderrun,
+                                  MediaTime::Unknown(), 256, 48'000),
+                              61)),
+      R"({"t":61,"kind":"audio_silence","ticket":4,"track":2,"frames":256,"sample_rate":48000,"reason":"underrun"})");
   EXPECT_EQ(
       FormatEvidenceRecord(At(penumbra::AudioSilenceEvidence(
                                   4, 2, penumbra::AudioSilenceReason::kGap,
-                                  MediaTime::FromMilliseconds(510),
-                                  MediaTime::Unknown(), 96, 44'100),
+                                  MediaTime::FromMilliseconds(510), 96, 44'100),
                               62)),
       R"({"t":62,"kind":"audio_silence","ticket":4,"track":2,"pts_us":510000,"frames":96,"sample_rate":44100,"reason":"gap"})");
   EXPECT_EQ(
@@ -252,20 +247,29 @@ TEST(EvidenceFormatTest, TrackListEventsNameTheirList) {
 TEST(EvidenceFormatTest, SeekCarriesTheNewTicketTheModeAndTheTarget) {
   EXPECT_EQ(
       FormatEvidenceRecord(
-          At(SeekEvidence(9, penumbra::EvidenceSeekMode::kAccurate, 3'200'000),
+          At(SeekEvidence(9, penumbra::EvidenceSeekMode::kAccurate, 3'200'000,
+                          3'200'000),
              80)),
-      R"({"t":80,"kind":"seek","ticket":9,"mode":"accurate","target_us":3200000})");
+      R"({"t":80,"kind":"seek","ticket":9,"mode":"accurate","target_us":3200000,"resolved_us":3200000})");
   EXPECT_EQ(
       FormatEvidenceRecord(
-          At(SeekEvidence(10, penumbra::EvidenceSeekMode::kFast, 0), 81)),
-      R"({"t":81,"kind":"seek","ticket":10,"mode":"fast","target_us":0})");
+          At(SeekEvidence(10, penumbra::EvidenceSeekMode::kFast, 2'900'000,
+                          2'000'000),
+             81)),
+      R"({"t":81,"kind":"seek","ticket":10,"mode":"fast","target_us":2900000,"resolved_us":2000000})");
+  EXPECT_EQ(
+      FormatEvidenceRecord(
+          At(SeekEvidence(11, penumbra::EvidenceSeekMode::kFast, 0,
+                          penumbra::kEvidenceUnknown),
+             82)),
+      R"({"t":82,"kind":"seek","ticket":11,"mode":"fast","target_us":0})");
 }
 
 TEST(EvidenceFormatTest, RenditionCarriesTheIndexAndTheBitrate) {
   EXPECT_EQ(
       FormatEvidenceRecord(
-          At(RenditionEvidence(1, 4'000'000, 2, 2'500'000), 90)),
-      R"({"t":90,"kind":"rendition","track":1,"pts_us":4000000,"index":2,"bitrate":2500000})");
+          At(RenditionEvidence(7, 1, 4'000'000, 2, 2'500'000), 90)),
+      R"({"t":90,"kind":"rendition","ticket":7,"track":1,"pts_us":4000000,"index":2,"bitrate":2500000})");
 }
 
 TEST(EvidenceFormatTest, LostCarriesTheCount) {

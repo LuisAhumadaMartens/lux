@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "require": ["C1", "C2", "C5", "C7", "C10", "C11", "C12"],
+  "ends": true,
+  "video": {
+    "track": 1,
+    "frame_rate": [30000, 1001],
+    "frames": 300,
+    "key_frame_interval": 30,
+    "streams": {
+      "0": {"first_pts_us": 0, "rendition": 0},
+      "1": {"first_pts_us": 0, "rendition": 1}
+    }
+  },
+  "audio": {"track": 2},
+  "allow": {
+    "dropped_frames": 0,
+    "waiting_events": 0,
+    "silent_frames": 0,
+    "skipped_audio_frames": 0,
+    "lateness_us": 33367,
+    "clock_rate_ppm": 2000,
+    "av_offset_us": [-60000, 40000]
+  }
+}

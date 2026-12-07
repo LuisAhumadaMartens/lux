@@ -83,6 +83,7 @@ class EvidenceRecorder {
  public:
   virtual ~EvidenceRecorder() = default;
   virtual void Record(const EvidenceRecord& record) noexcept = 0;
+  [[nodiscard]] virtual int64_t NowNs() const noexcept = 0;
 };
 
 }

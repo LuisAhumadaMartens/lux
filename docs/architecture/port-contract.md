@@ -170,7 +170,9 @@ port, and a port takes one of two positions:
   with the ticket that was current.
 
 `EvidenceRecorder::Record` may be called from any thread, takes no lock and allocates nothing, so a port calls it
-on its audio device thread and its render thread without a hop. The recorder outlives the player: a port keeps the
+on its audio device thread and its render thread without a hop. `EvidenceRecorder::NowNs` reads the clock of the
+log under the same guarantees, for a port that measured an instant on a clock of its own, such as the time a
+frame reached the display. The recorder outlives the player: a port keeps the
 shared pointer for as long as any of its threads can still write. The builders in
 `penumbra/interface/evidence_records.h` fill the fields of each kind, and a port uses them so that every port
 writes the same record for the same event.

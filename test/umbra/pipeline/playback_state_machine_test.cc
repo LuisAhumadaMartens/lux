@@ -119,6 +119,8 @@ class CountingRecorder final : public penumbra::EvidenceRecorder {
     ++records_;
   }
 
+  [[nodiscard]] int64_t NowNs() const noexcept override { return 0; }
+
   [[nodiscard]] int Records() const { return records_; }
 
  private:

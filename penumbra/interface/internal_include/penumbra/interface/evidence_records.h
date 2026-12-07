@@ -118,15 +118,14 @@ namespace penumbra {
 
 [[nodiscard]] constexpr EvidenceRecord AudioRenderedEvidence(
     SeekTicket ticket, uint32_t track_id, MediaTime first_frame_time,
-    TimeDelta media_duration, MediaTime clock, int64_t frames,
-    int32_t sample_rate) noexcept {
+    TimeDelta media_duration, int64_t frames, int32_t sample_rate) noexcept {
   return {.kind = EvidenceKind::kAudioRendered,
           .detail = 0,
           .track_id = track_id,
           .ticket = ticket,
           .monotonic_ns = kEvidenceUnknown,
           .media_time_us = EvidenceMicros(first_frame_time),
-          .clock_time_us = EvidenceMicros(clock),
+          .clock_time_us = kEvidenceUnknown,
           .duration_us = EvidenceMicros(media_duration),
           .count = frames,
           .value = sample_rate};
@@ -134,15 +133,14 @@ namespace penumbra {
 
 [[nodiscard]] constexpr EvidenceRecord AudioSilenceEvidence(
     SeekTicket ticket, uint32_t track_id, AudioSilenceReason reason,
-    MediaTime due_time, MediaTime clock, int64_t frames,
-    int32_t sample_rate) noexcept {
+    MediaTime due_time, int64_t frames, int32_t sample_rate) noexcept {
   return {.kind = EvidenceKind::kAudioSilence,
           .detail = static_cast<uint8_t>(reason),
           .track_id = track_id,
           .ticket = ticket,
           .monotonic_ns = kEvidenceUnknown,
           .media_time_us = EvidenceMicros(due_time),
-          .clock_time_us = EvidenceMicros(clock),
+          .clock_time_us = kEvidenceUnknown,
           .duration_us = kEvidenceUnknown,
           .count = frames,
           .value = sample_rate};

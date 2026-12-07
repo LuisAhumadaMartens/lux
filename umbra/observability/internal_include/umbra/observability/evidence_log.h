@@ -22,6 +22,7 @@ class EvidenceLog final : public penumbra::EvidenceRecorder {
   ~EvidenceLog() override = default;
 
   void Record(const penumbra::EvidenceRecord& record) noexcept override;
+  [[nodiscard]] int64_t NowNs() const noexcept override;
 
   size_t Drain(std::vector<penumbra::EvidenceRecord>& records);
 
@@ -34,8 +35,6 @@ class EvidenceLog final : public penumbra::EvidenceRecorder {
     std::atomic<uint64_t> sequence{0};
     penumbra::EvidenceRecord record;
   };
-
-  [[nodiscard]] int64_t NowNs() const noexcept;
 
   const base::TickClock& clock_;
   std::vector<Cell> cells_;

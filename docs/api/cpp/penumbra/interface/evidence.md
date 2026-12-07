@@ -36,7 +36,8 @@ A presenter reported that a frame reached the display. `monotonic_ns` is that in
 
 \var penumbra::EvidenceKind::kAudioRendered
 The audio device read a span of media. `media_time_us` is its first frame, `duration_us` the media duration it
-covers, `count` the output frames and `value` the output sample rate.
+covers, `count` the frames read and `value` their sample rate. The device thread does not read the media clock, so
+`clock_time_us` is unknown.
 
 \var penumbra::EvidenceKind::kAudioSilence
 The audio device played silence while the player was presenting, for the AudioSilenceReason in `detail`. `count`
@@ -52,11 +53,12 @@ The output latency of the audio route, in `duration_us`.
 Umbra queued an element event. `detail` identifies the event and `media_time_us` is `currentTime`.
 
 \var penumbra::EvidenceKind::kSeek
-Umbra issued a seek. `ticket` is the new ticket, `detail` the EvidenceSeekMode and `media_time_us` the target.
+Umbra sent a seek to the port. `ticket` is the new ticket, `detail` the EvidenceSeekMode, `media_time_us` the
+position that was asked for and `value` the position that was sent, which differs for a fast seek.
 
 \var penumbra::EvidenceKind::kRendition
-Umbra wrote the first sample of another rendition. `media_time_us` is that sample's time, `count` the index of the
-rendition and `value` its bit rate.
+A source delivered the first sample of a rendition: the first of a track under `ticket`, or the first after a
+switch. `media_time_us` is that sample's time, `count` the index of the rendition and `value` its bit rate.
 
 \var penumbra::EvidenceKind::kLost
 The recorder refused records because it was full. `count` is how many.
@@ -165,3 +167,8 @@ including the audio device thread.
 Stores a copy of the record. It takes no lock, allocates nothing and never calls back into the caller. A record
 whose `monotonic_ns` is unknown receives the current time. A recorder that is full refuses the record and counts
 it.
+
+\fn virtual int64_t penumbra::EvidenceRecorder::NowNs() const noexcept
+Returns the current time on the monotonic clock that stamps the records, in nanoseconds. A port that measured an
+instant on another clock, such as the time a frame reached the display, reads both clocks together and subtracts
+the age of the instant to fill `monotonic_ns`. It takes no lock and allocates nothing, like Record.

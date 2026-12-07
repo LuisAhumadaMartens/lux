@@ -27,6 +27,8 @@ class CollectingRecorder final : public EvidenceRecorder {
     }
   }
 
+  [[nodiscard]] int64_t NowNs() const noexcept override { return 0; }
+
   [[nodiscard]] std::span<const EvidenceRecord> Records() const {
     return std::span<const EvidenceRecord>(records_).first(size_);
   }
@@ -160,20 +162,20 @@ TEST(EvidenceRecordTest, VideoRecordsCarryTheFrameAndItsStamp) {
 }
 
 TEST(EvidenceRecordTest, AudioRecordsCarryFramesAndTheOutputRate) {
-  const EvidenceRecord rendered = AudioRenderedEvidence(
-      2, 2, MediaTime::FromMilliseconds(500), TimeDelta::FromMilliseconds(10),
-      MediaTime::FromMilliseconds(480), 480, 48'000);
+  const EvidenceRecord rendered =
+      AudioRenderedEvidence(2, 2, MediaTime::FromMilliseconds(500),
+                            TimeDelta::FromMilliseconds(10), 480, 48'000);
   EXPECT_EQ(rendered.kind, EvidenceKind::kAudioRendered);
   EXPECT_EQ(rendered.track_id, 2U);
   EXPECT_EQ(rendered.media_time_us, 500'000);
   EXPECT_EQ(rendered.duration_us, 10'000);
-  EXPECT_EQ(rendered.clock_time_us, 480'000);
+  EXPECT_EQ(rendered.clock_time_us, kEvidenceUnknown);
   EXPECT_EQ(rendered.count, 480);
   EXPECT_EQ(rendered.value, 48'000);
 
-  const EvidenceRecord silence = AudioSilenceEvidence(
-      2, 2, AudioSilenceReason::kGap, MediaTime::FromMilliseconds(510),
-      MediaTime::Unknown(), 96, 48'000);
+  const EvidenceRecord silence =
+      AudioSilenceEvidence(2, 2, AudioSilenceReason::kGap,
+                           MediaTime::FromMilliseconds(510), 96, 48'000);
   EXPECT_EQ(silence.kind, EvidenceKind::kAudioSilence);
   EXPECT_EQ(silence.detail, static_cast<uint8_t>(AudioSilenceReason::kGap));
   EXPECT_EQ(silence.count, 96);

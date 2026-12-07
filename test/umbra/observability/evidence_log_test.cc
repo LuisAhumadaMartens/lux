@@ -56,6 +56,25 @@ TEST(EvidenceLogTest, KeepsATimeThatTheProducerMeasured) {
   EXPECT_EQ(records[0].monotonic_ns, 42);
 }
 
+TEST(EvidenceLogTest, AProducerPlacesAnInstantItMeasuredOnTheLogsClock) {
+  base::FakeTickClock clock;
+  clock.Advance(absl::Milliseconds(20));
+  EvidenceLog log(clock, 8);
+  const penumbra::EvidenceRecorder& recorder = log;
+  EXPECT_EQ(recorder.NowNs(), 20'000'000);
+  constexpr int64_t kDisplayedBeforeNowNs = 4'000'000;
+  EvidenceRecord record = Numbered(1, 0);
+  record.kind = EvidenceKind::kVideoDisplayed;
+  record.monotonic_ns = recorder.NowNs() - kDisplayedBeforeNowNs;
+  log.Record(record);
+  log.Record(Numbered(1, 1));
+  std::vector<EvidenceRecord> records;
+  log.Drain(records);
+  ASSERT_EQ(records.size(), 2U);
+  EXPECT_EQ(records[0].monotonic_ns, 16'000'000);
+  EXPECT_EQ(records[1].monotonic_ns, 20'000'000);
+}
+
 TEST(EvidenceLogTest, DrainsInTheOrderRecordsEntered) {
   const base::FakeTickClock clock;
   EvidenceLog log(clock, 16);
