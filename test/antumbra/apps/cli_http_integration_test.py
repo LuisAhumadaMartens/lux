@@ -288,6 +288,19 @@ def split_at_moof(data):
     return data[:moof], data[moof:]
 
 
+def first_fragment(data):
+    init, media = split_at_moof(data)
+    position = 0
+    while position + 8 <= len(media):
+        size = int.from_bytes(media[position : position + 4], "big")
+        if size < 8 or position + size > len(media):
+            raise ValueError("Invalid fixture MP4 box")
+        if media[position + 4 : position + 8] == b"mdat":
+            return init, media[: position + size]
+        position += size
+    raise ValueError("Fixture has no mdat box")
+
+
 PACED_TOLERANCE_SECONDS = 0.3
 
 
