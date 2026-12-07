@@ -1641,6 +1641,41 @@ TEST(SegmentFetcherTest, DeferredIndexIsResolvedThroughTheResolver) {
               ElementsAre(0, 1));
 }
 
+TEST(SegmentFetcherTest, DynamicHlsIndexWaitsForRuntimeRefreshWithoutResolver) {
+  Fixture fixture;
+  fixture.Run([&fixture] {
+    FetcherDependencies dependencies;
+    dependencies.transport = fixture.transport;
+    dependencies.runner = fixture.runner;
+    dependencies.sink = fixture.sink;
+    dependencies.policy = fixture.policy;
+    dependencies.timing = fixture.timing;
+    auto created =
+        SegmentFetcher::Create(std::move(dependencies), FetchConfig{});
+    ASSERT_TRUE(created.ok()) << created.status();
+    fixture.fetcher = *std::move(created);
+  });
+  fixture.Select(StreamKind::kVideo,
+                 MakeDeferredTrack("v1", "https://cdn.test/v1/media.m3u8"),
+                 SwitchMode::kAfterInFlight, true);
+  EXPECT_EQ(fixture.State(StreamKind::kVideo),
+            LoaderState::kWaitingForAvailability);
+  EXPECT_TRUE(fixture.sink->errors.empty());
+
+  fixture.Run([&fixture] {
+    EXPECT_TRUE(fixture.fetcher
+                    ->UpdateTrack(
+                        StreamKind::kVideo,
+                        MakeTrack("v1", StreamKind::kVideo,
+                                  MakeIndex(IndexOptions().Count(2).NoInit())),
+                        true)
+                    .ok());
+  });
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1));
+}
+
 TEST(SegmentFetcherTest, ReplacesAnInFlightIndexWhenItsLocationChanges) {
   Fixture fixture;
   fixture.resolver->index = MakeIndex(IndexOptions().Count(1).NoInit());
