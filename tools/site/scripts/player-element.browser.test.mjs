@@ -659,6 +659,105 @@ test("the captions button appears only when text tracks exist and c toggles them
   });
 });
 
+const captionDocument = {
+  version: 1, showing: 1, safe_area: { inset_percent: 0 }, avoid_controls: true,
+  preferences: {
+    enabled: null, font_family: null, font_size_scale: null, text_color: null, text_opacity: null,
+    background_color: null, background_opacity: null, window_color: null, window_opacity: null,
+    edge_style: null, position_offset_percent: null,
+  },
+  cues: [{
+    id: "1", start_us: 0, end_us: 5000000, region: null, writing_mode: "horizontal", direction: "ltr",
+    text_align: "centre", placement: "flow",
+    box: {
+      horizontal: { from: "start", anchor: "centre", unit: "percent", offset: 50, extent: 100 },
+      vertical: { from: "end", anchor: "end", unit: "lines", offset: 0, extent: null },
+    },
+    fade_in_us: 0, fade_out_us: 0, ruby: null,
+    runs: [{
+      text: "Hello", voice: "", language: "", classes: [], bold: false, italic: false, underline: false,
+      font_family: null, font_size: 0, colour: null,
+    }],
+  }],
+  bitmap_cues: [],
+};
+
+test("the captions layer paints cues only while a text track is showing and keeps them clear of the controls", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.evaluate((document) => {
+      const calls = { take: 0, read: 0 };
+      globalThis.captionCalls = calls;
+      globalThis.fixture.element.captionsFactory = () => ({
+        take: () => {
+          calls.take += 1;
+          return { changed: true, version: 1, showing: 1, cueCount: 1 };
+        },
+        read: () => {
+          calls.read += 1;
+          return document;
+        },
+      });
+    }, captionDocument);
+    await fixture(page, "(player.tracks = [{ id: 'en', kind: 0, label: 'English', language: 'en', mode: 0 }], player.emit('loadedmetadata'), 0)");
+    const cue = page.locator("lux-player [data-caption-cue]");
+    assert.equal(await cue.count(), 0);
+    assert.deepEqual(await page.evaluate(() => globalThis.captionCalls), { take: 0, read: 0 });
+    await page.locator("lux-player [part=root]").focus();
+    await page.keyboard.press("c");
+    await cue.waitFor({ state: "attached" });
+    assert.equal(await cue.textContent(), "Hello");
+    const geometry = () => page.evaluate(() => {
+      const root = globalThis.fixture.element.shadowRoot;
+      return {
+        cue: root.querySelector("[data-caption-cue]").getBoundingClientRect().bottom,
+        controls: root.querySelector("[part=controls]").getBoundingClientRect().top,
+        layer: root.querySelector("[part=captions]").getBoundingClientRect().bottom,
+      };
+    });
+    await update(page, { modes: { chrome_visible: true } });
+    await page.waitForFunction(() => {
+      const root = globalThis.fixture.element.shadowRoot;
+      return root.querySelector("[data-caption-cue]").getBoundingClientRect().bottom <=
+        root.querySelector("[part=controls]").getBoundingClientRect().top + 1;
+    });
+    const raised = await geometry();
+    assert.ok(raised.cue <= raised.controls + 1);
+    await update(page, { modes: { chrome_visible: false } });
+    await page.waitForFunction(() => {
+      const root = globalThis.fixture.element.shadowRoot;
+      const cue = root.querySelector("[data-caption-cue]").getBoundingClientRect().bottom;
+      return Math.abs(cue - root.querySelector("[part=captions]").getBoundingClientRect().bottom) <= 1;
+    });
+    await page.keyboard.press("c");
+    await cue.waitFor({ state: "detached" });
+    const idle = await page.evaluate(() => ({ ...globalThis.captionCalls }));
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(await page.evaluate(() => ({ ...globalThis.captionCalls })), idle);
+  });
+});
+
+test("picture-in-picture suspension and detaching the player stop the captions layer", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.evaluate((document) => {
+      globalThis.fixture.element.captionsFactory = () => ({
+        take: () => ({ changed: true, version: 1, showing: 1, cueCount: 1 }),
+        read: () => document,
+      });
+    }, captionDocument);
+    await fixture(page, "(player.tracks = [{ id: 'en', kind: 0, label: 'English', language: 'en', mode: 2 }], player.emit('loadedmetadata'), 0)");
+    const cue = page.locator("lux-player [data-caption-cue]");
+    await cue.waitFor({ state: "attached" });
+    await update(page, { modes: { pip: { suspended: true, held: false, restore: "inline", captions_mirrored: false } } });
+    await cue.waitFor({ state: "detached" });
+    await update(page, { modes: { pip: { suspended: false, held: false, restore: "inline", captions_mirrored: false } } });
+    await cue.waitFor({ state: "attached" });
+    assert.equal(await fixture(page, "element.captionLayer !== null"), true);
+    await fixture(page, "(element.detachPlayer(), 0)");
+    assert.equal(await fixture(page, "element.captionLayer"), null);
+    assert.equal(await cue.count(), 0);
+  });
+});
+
 test("the statistics overlay lists engine statistics and integrator extras", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
     assert.equal(await page.locator("lux-player [part=stats]").isVisible(), false);

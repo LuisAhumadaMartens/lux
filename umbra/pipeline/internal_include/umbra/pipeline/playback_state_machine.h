@@ -62,6 +62,7 @@ class PlaybackStateMachine {
     std::function<bool()> allow_playback;
     StateTracker::Observer on_transition;
     std::function<void(uint64_t)> on_frames_dropped;
+    std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   };
 
   struct BufferedRange {
@@ -229,6 +230,7 @@ class PlaybackStateMachine {
   void StopPort();
   void TearDownPipeline();
   void ResetTracks();
+  void RestartTracks();
 
   void OnSourceOpened(SourceDescription description);
   void OnSourceTracks(const std::vector<umbra::player::AudioTrack>& audio,
@@ -278,6 +280,7 @@ class PlaybackStateMachine {
   uint64_t port_generation_ = 0;
   uint64_t port_dropped_frames_ = 0;
   penumbra::SeekTicket ticket_ = 0;
+  penumbra::SeekTicket source_ticket_ = 0;
   SourceDescription description_;
   std::vector<TrackState> tracks_;
   SampleStore store_;
