@@ -1,10 +1,12 @@
 #include <functional>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
 
 #include "gtest/gtest.h"
 #include "playback_loop.h"
+#include "umbra/base/error_detail.h"
 #include "umbra/player/media_state.h"
 
 namespace lux::cli {
@@ -13,6 +15,9 @@ namespace {
 struct FakeError {
   [[nodiscard]] static std::string message() { return "failed"; }
   [[nodiscard]] static int code() { return 2; }
+  [[nodiscard]] umbra::base::ErrorDetail detail() const { return failure; }
+
+  umbra::base::ErrorDetail failure;
 };
 
 struct FakePlayer {
@@ -108,6 +113,44 @@ TEST(PlaybackLoopTest, WaitsForWorkDuringPlaybackAndReportsErrors) {
       12);
   EXPECT_EQ(queue.waits, 1);
   EXPECT_TRUE(player.played);
+  EXPECT_EQ(errors.str(), "failed\n");
+}
+
+TEST(PlaybackLoopTest, ReportsTheStatusMessageOfTheFailureAndItsCauses) {
+  FakePlayer player;
+  FakeQueue queue;
+  umbra::base::ErrorDetail cause;
+  cause.context["status_message"] = "segment 8 overlaps the segment before it";
+  umbra::base::ErrorDetail failure;
+  failure.context["status_message"] = "period hls/d/0 needs a duration";
+  failure.cause = std::make_shared<const umbra::base::ErrorDetail>(cause);
+  queue.on_wait = [&player, &failure] {
+    player.playback_error = FakeError{.failure = failure};
+  };
+  std::ostringstream errors;
+  EXPECT_EQ(
+      RunPlaybackLoop(
+          player, queue, std::nullopt, false, [] { return true; }, errors),
+      12);
+  EXPECT_EQ(errors.str(),
+            "failed\n"
+            "  detail: period hls/d/0 needs a duration\n"
+            "  detail: segment 8 overlaps the segment before it\n");
+}
+
+TEST(PlaybackLoopTest, OmitsADetailThatRepeatsTheMessage) {
+  FakePlayer player;
+  FakeQueue queue;
+  umbra::base::ErrorDetail failure;
+  failure.context["status_message"] = "failed";
+  queue.on_wait = [&player, &failure] {
+    player.playback_error = FakeError{.failure = failure};
+  };
+  std::ostringstream errors;
+  EXPECT_EQ(
+      RunPlaybackLoop(
+          player, queue, std::nullopt, false, [] { return true; }, errors),
+      12);
   EXPECT_EQ(errors.str(), "failed\n");
 }
 

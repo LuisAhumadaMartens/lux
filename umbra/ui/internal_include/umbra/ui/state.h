@@ -115,6 +115,7 @@ struct Scrubbing {
   double fraction = 0;
   double last_sent = -1;
   bool outstanding = false;
+  bool dragged = false;
 };
 }
 

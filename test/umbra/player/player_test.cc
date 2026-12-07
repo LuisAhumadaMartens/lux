@@ -815,14 +815,82 @@ TEST_F(PlayerTest, FastSeekUsesTheConfiguredKeyframeSnapPolicy) {
   EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(2));
 }
 
-TEST_F(PlayerTest, BufferedFollowsTheDataWrittenToThePort) {
+TEST_F(PlayerTest, FastSeekFollowsLiveChangesToTheSnapSetting) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll();
+  source_->keyframe_interval_ms = 1000;
+  Do([&] { EXPECT_TRUE(player_->FastSeek(1.6)); });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(1));
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("playback.seek.fast_mode_snap",
+                                         std::string("nearest")));
+  });
+  Do([&] { EXPECT_TRUE(player_->FastSeek(1.6)); });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(2));
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("playback.seek.fast_mode_snap",
+                                         std::string("previous")));
+  });
+  Do([&] { EXPECT_TRUE(player_->FastSeek(1.6)); });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(1));
+}
+
+TEST_F(PlayerTest, TheSnapSettingOverridesTheConstructionDefault) {
+  options_.fast_seek_snap = FastSeekSnap::kNearest;
+  Create();
+  ASSERT_NE(player_, nullptr);
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll();
+  source_->keyframe_interval_ms = 1000;
+  Do([&] {
+    const auto value = player_->settings().Get("playback.seek.fast_mode_snap");
+    ASSERT_TRUE(value.has_value());
+    EXPECT_EQ(std::get<std::string>(*value), "nearest");
+    EXPECT_TRUE(player_->FastSeek(1.6));
+  });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(2));
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("playback.seek.fast_mode_snap",
+                                         std::string("previous")));
+    EXPECT_TRUE(player_->FastSeek(1.6));
+  });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(1));
+}
+
+TEST_F(PlayerTest, ASnapSettingChangeAppliesToAFastSeekInTheSameTask) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll();
+  source_->keyframe_interval_ms = 1000;
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("playback.seek.fast_mode_snap",
+                                         std::string("nearest")));
+    EXPECT_TRUE(player_->FastSeek(1.6));
+  });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(2));
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("playback.seek.fast_mode_snap",
+                                         std::string("previous")));
+    EXPECT_TRUE(player_->FastSeek(1.6));
+  });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(1));
+}
+
+TEST_F(PlayerTest, BufferedFollowsTheSamplesUmbraHolds) {
   Create();
   SetSrc("https://example.test/a.mp4");
+  source_->Hold();
   EXPECT_EQ(player_->buffered().length(), 0U);
   Open();
   EXPECT_EQ(player_->buffered().length(), 0U);
-  Grant(test::kVideoTrack);
-  Grant(test::kAudioTrack);
+  DeliverBatch(test::kVideoTrack, 3);
+  DeliverBatch(test::kAudioTrack, 3);
   const TimeRanges ranges = player_->buffered();
   ASSERT_EQ(ranges.length(), 1U);
   EXPECT_EQ(ranges.start(0), 0.0);
@@ -835,9 +903,10 @@ TEST_F(PlayerTest, BufferedStartsAtTheSeekTarget) {
   SetSrc("https://example.test/a.mp4");
   Open();
   Preroll();
+  source_->Hold();
   Do([&] { EXPECT_TRUE(player_->set_current_time(1.0)); });
-  Grant(test::kVideoTrack);
-  Grant(test::kAudioTrack);
+  DeliverBatch(test::kVideoTrack, 3);
+  DeliverBatch(test::kAudioTrack, 3);
   const TimeRanges ranges = player_->buffered();
   ASSERT_EQ(ranges.length(), 1U);
   EXPECT_EQ(ranges.start(0), 1.0);
@@ -1063,9 +1132,11 @@ TEST_F(PlayerTest, IntegratorSettingChangesBufferingBehaviour) {
                      .Set("buffer.start_threshold_ms", std::int64_t{10000})
                      .has_value());
   });
-  SetSrc("https://example.test/a.mp4");
+  SetSrc("https://example.test/a.mp4", 60000);
+  source_->Hold();
   Open();
-  Preroll(2);
+  DeliverQueued();
+  PortState(penumbra::PlayerState::kReady);
   EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
 }
 
@@ -1080,9 +1151,11 @@ TEST_F(PlayerTest, UserSettingControlsBufferingOverLaterIntegratorSetting) {
                      .Set("buffer.start_threshold_ms", std::int64_t{0})
                      .has_value());
   });
-  SetSrc("https://example.test/a.mp4");
+  SetSrc("https://example.test/a.mp4", 60000);
+  source_->Hold();
   Open();
-  Preroll(2);
+  DeliverQueued();
+  PortState(penumbra::PlayerState::kReady);
   EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
 }
 
@@ -1119,9 +1192,11 @@ TEST_F(PlayerTest, TypedUserSettingUpdatesPlaybackConfiguration) {
     ASSERT_FALSE(
         player_->settings().Set("buffer.start_threshold_ms", std::int64_t{0}));
   });
-  SetSrc("https://example.test/a.mp4");
+  SetSrc("https://example.test/a.mp4", 60000);
+  source_->Hold();
   Open();
-  Preroll(2);
+  DeliverQueued();
+  PortState(penumbra::PlayerState::kReady);
   EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
 }
 

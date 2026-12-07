@@ -84,7 +84,8 @@ On macOS, a supplied bundle bypasses SecTrust and the Keychain trust store. An e
 Media duration required ahead of the play position before playback starts. It must be from 0 to 10000 milliseconds.
 
 \var umbra::player::PlayerOptions::fast_seek_snap
-Keyframe selection policy used by FastSeek().
+Construction-time default for the keyframe selection policy used by FastSeek(). It becomes the port default of
+`playback.seek.fast_mode_snap`, so an integrator or user value for that setting overrides it.
 
 \var umbra::player::PlayerOptions::text_cue_memory_budget_kb
 Maximum cue storage for each text track, in kibibytes. It must be from 64 to 65536.
@@ -225,9 +226,12 @@ HTML throws a `TypeError`. The position is clamped to the media, and `seeking` a
 \fn bool umbra::player::Player::FastSeek(double seconds)
 Seeks to a position in seconds, favouring speed over accuracy.
 
-HTML counterpart: `fastSeek()`. HTML allows the exact position, and there is no keyframe index yet, so this seeks
-to a previous keyframe by default, using `playback.seek.fast_mode_snap`. The `nearest` policy selects the nearest
-keyframe. Before metadata, the request becomes the default start position. Returns false for NaN and infinite values.
+HTML counterpart: `fastSeek()`. Where the container identifies keyframes, this resolves to one using
+`playback.seek.fast_mode_snap`: `previous` selects the keyframe before the position and `nearest` the closest one.
+The setting applies to the next seek, including a seek requested in the same task that changed it. Where keyframes
+are not identified, or the source cannot be verified to start on one, the seek is exact. The `currentTime` the
+element then reports is the position the seek resolved to. Before metadata, the request becomes the default start
+position. Returns false for NaN and infinite values.
 
 \fn bool umbra::player::Player::seeking() const
 Returns whether a seek is in progress.

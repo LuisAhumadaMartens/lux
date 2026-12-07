@@ -1,5 +1,6 @@
 #include "umbra/pipeline/playback_state_machine.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +32,7 @@
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/base/url_redactor.h"
+#include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state.h"
 #include "umbra/pipeline/sample_source.h"
@@ -116,6 +118,8 @@ class MachineTest : public ::testing::Test {
             env_.CreateSequencedTaskRunner(base::TaskPriority::kControl))),
         port_(control_) {
     config_.preroll_ms = 200;
+    config_.fetch_batch_samples = 3;
+    config_.buffer.forward_goal_ms = 1000;
     config_.buffer.start_threshold_ms = 200;
     config_.buffer.rebuffer_threshold_ms = 200;
     config_.on_transition = [this](const StateTransition& transition) {
@@ -180,6 +184,40 @@ class MachineTest : public ::testing::Test {
     });
   }
 
+  void DeliverQueued() {
+    Do([this] {
+      const std::vector<test::SourceControl::Request> pending =
+          std::move(source_->queued);
+      source_->queued.clear();
+      for (const auto& request : pending) {
+        if (request.ticket == Fake()->Ticket()) {
+          source_->Deliver(request);
+        }
+      }
+    });
+  }
+
+  void DeliverAndReady(size_t batches = 1) {
+    for (size_t i = 0; i < batches; ++i) {
+      DeliverQueued();
+    }
+    PortState(PlayerState::kReady);
+  }
+
+  void DeliverBatch(uint32_t track, size_t count) {
+    Do([this, track, count] {
+      source_->Deliver({.ticket = Fake()->Ticket(),
+                        .track_id = track,
+                        .max_samples = count});
+    });
+  }
+
+  void TryGrant(uint32_t track, size_t count) {
+    Do([this, track, count] {
+      static_cast<void>(Fake()->RequestData(track, count));
+    });
+  }
+
   void Feed(size_t batches, size_t count = 3) {
     for (size_t i = 0; i < batches; ++i) {
       Grant(kVideoTrack, count);
@@ -202,6 +240,10 @@ class MachineTest : public ::testing::Test {
 
   void Pause() {
     Do([this] { machine_->Pause(); });
+  }
+
+  void PreloadAuto() {
+    Do([this] { machine_->SetPreload(player::Preload::kAuto); });
   }
 
   void Seek(int64_t ms) {
@@ -289,7 +331,7 @@ class MachineTest : public ::testing::Test {
 
   void Stall() {
     source_->Hold();
-    SetMediaTime(600);
+    SetMediaTime(1200);
     Grant(kVideoTrack);
     Grant(kAudioTrack);
     PortState(PlayerState::kReady);
@@ -302,6 +344,7 @@ class MachineTest : public ::testing::Test {
 
   void ToEnded() {
     Create();
+    PreloadAuto();
     Load(600);
     Open();
     Preroll();
@@ -736,12 +779,14 @@ TEST_F(MachineTest, PrerollReachesEnoughDataInSpecOrder) {
 TEST_F(MachineTest, FutureDataAloneDoesNotFireCanPlayThrough) {
   Create();
   Load();
+  source_->Hold();
   Open();
-  Preroll(1);
+  DeliverQueued();
+  PortState(PlayerState::kReady);
   EXPECT_EQ(Pull(), (Names{"loadstart", "durationchange", "resize",
                            "loadedmetadata", "loadeddata", "canplay"}));
   EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveFutureData);
-  Feed(1);
+  DeliverQueued();
   EXPECT_EQ(Pull(), (Names{"canplaythrough"}));
 }
 
@@ -758,16 +803,16 @@ TEST_F(MachineTest, NoDataBeforePortReportsReady) {
 TEST_F(MachineTest, ReadyStateIsTheMinimumOverSelectedTracks) {
   Create();
   Load();
+  source_->Hold();
   Open();
-  Grant(kVideoTrack);
-  Grant(kVideoTrack);
-  Grant(kVideoTrack);
-  Grant(kAudioTrack, 1);
+  DeliverBatch(kVideoTrack, 3);
+  DeliverBatch(kVideoTrack, 3);
+  DeliverBatch(kAudioTrack, 1);
   PortState(PlayerState::kReady);
   EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
-  Grant(kAudioTrack, 2);
+  DeliverBatch(kAudioTrack, 2);
   EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveFutureData);
-  Grant(kAudioTrack, 3);
+  DeliverBatch(kAudioTrack, 3);
   EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveEnoughData);
 }
 
@@ -782,15 +827,17 @@ TEST_F(MachineTest, ZeroPrerollNeedsOnlyThePortToBeReady) {
                    "loadeddata", "canplay", "canplaythrough"}));
 }
 
-TEST_F(MachineTest, NeedsDataIsForwardedToTheSourceWithTheTicket) {
+TEST_F(MachineTest, TheFillLoopRequestsOneBatchPerTrackWithTheTicket) {
   Create();
   Load();
+  source_->Hold();
   Open();
-  Grant(kVideoTrack, 2);
-  ASSERT_EQ(source_->requests.size(), 1);
+  ASSERT_EQ(source_->requests.size(), 2);
   EXPECT_EQ(source_->requests[0].ticket, 1);
   EXPECT_EQ(source_->requests[0].track_id, kVideoTrack);
-  EXPECT_EQ(source_->requests[0].max_samples, 2);
+  EXPECT_EQ(source_->requests[0].max_samples, 3);
+  EXPECT_EQ(source_->requests[1].track_id, kAudioTrack);
+  EXPECT_EQ(source_->requests[1].max_samples, 3);
 }
 
 TEST_F(MachineTest, UnsolicitedSamplesAreIgnored) {
@@ -812,19 +859,15 @@ TEST_F(MachineTest, SourceGrantAcceptsOneFullBatch) {
   EXPECT_FALSE(machine_->GetError().has_value());
 }
 
-TEST_F(MachineTest, SourceGrantForwardsSmallerBatchesWithoutWaiting) {
+TEST_F(MachineTest, SmallerBatchesAreStoredAndServedAsGrantsArrive) {
   Create();
   Load();
-  Open();
   source_->Hold();
+  Open();
+  DeliverBatch(kVideoTrack, 1);
   Grant(kVideoTrack, 3);
-  Do([this] {
-    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 1});
-  });
   ASSERT_EQ(Fake()->Samples().size(), 1);
-  Do([this] {
-    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
-  });
+  DeliverBatch(kVideoTrack, 2);
   EXPECT_EQ(Fake()->Samples().size(), 1);
   Grant(kVideoTrack, 1);
   ASSERT_EQ(Fake()->Samples().size(), 2);
@@ -833,22 +876,16 @@ TEST_F(MachineTest, SourceGrantForwardsSmallerBatchesWithoutWaiting) {
   EXPECT_EQ(Fake()->Samples()[0].pts.value, 0);
   EXPECT_EQ(Fake()->Samples()[1].pts.value, 100);
   EXPECT_EQ(Fake()->Samples()[2].pts.value, 200);
-  EXPECT_EQ(source_->requests.size(), 1);
   EXPECT_FALSE(machine_->GetError().has_value());
 }
 
-TEST_F(MachineTest, SourceGrantRejectsBatchExceedingRemainder) {
+TEST_F(MachineTest, SourceBatchExceedingTheRequestIsAnError) {
   Create();
   Load();
-  Open();
   source_->Hold();
-  Grant(kVideoTrack, 3);
-  Do([this] {
-    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
-  });
-  Do([this] {
-    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
-  });
+  Open();
+  DeliverBatch(kVideoTrack, 2);
+  DeliverBatch(kVideoTrack, 2);
   EXPECT_TRUE(machine_->GetError().has_value());
 }
 
@@ -863,22 +900,19 @@ TEST_F(MachineTest, PartialSourceGrantFlushesBeforeEndOfStream) {
   EXPECT_FALSE(machine_->GetError().has_value());
 }
 
-TEST_F(MachineTest, QueuedSamplesDrainBeforeEndOfStream) {
+TEST_F(MachineTest, StoredSamplesDrainBeforeEndOfStream) {
   Create();
   Load();
-  Open();
   source_->Hold();
-  Grant(kVideoTrack, 4);
-  Do([this] {
-    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 1});
-    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 3});
-    source_->sink->OnEndOfStream(1, kVideoTrack);
-  });
-  ASSERT_EQ(Fake()->Samples().size(), 1);
+  Open();
+  DeliverBatch(kVideoTrack, 1);
+  DeliverBatch(kVideoTrack, 2);
+  Do([this] { source_->sink->OnEndOfStream(1, kVideoTrack); });
   Grant(kVideoTrack, 1);
-  Grant(kVideoTrack, 2);
-  ASSERT_EQ(Fake()->Samples().size(), 4);
-  for (size_t i = 0; i < 4; ++i) {
+  ASSERT_EQ(Fake()->Samples().size(), 1);
+  Grant(kVideoTrack, 4);
+  ASSERT_EQ(Fake()->Samples().size(), 3);
+  for (size_t i = 0; i < 3; ++i) {
     EXPECT_EQ(Fake()->Samples()[i].pts.value, static_cast<int64_t>(i) * 100);
   }
   Grant(kVideoTrack, 1);
@@ -886,150 +920,16 @@ TEST_F(MachineTest, QueuedSamplesDrainBeforeEndOfStream) {
   Do([this] { EXPECT_FALSE(Fake()->RequestData(kVideoTrack, 1).ok()); });
 }
 
-TEST_F(MachineTest, PortGrantWaitsForOutstandingSourceGrant) {
+TEST_F(MachineTest, AGrantIsServedWhenTheNextBatchArrives) {
   Create();
   Load();
-  Open();
   source_->Hold();
+  Open();
   Grant(kVideoTrack, 3);
-  Do([this] {
-    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 1});
-  });
-  Grant(kVideoTrack, 1);
-  EXPECT_EQ(source_->requests.size(), 1);
-  Do([this] {
-    source_->Deliver({.ticket = 1, .track_id = kVideoTrack, .max_samples = 2});
-  });
-  ASSERT_EQ(Fake()->Samples().size(), 2);
-  Grant(kVideoTrack, 1);
-  EXPECT_EQ(Fake()->Samples().size(), 3);
-  EXPECT_EQ(source_->requests.size(), 1);
-}
-
-TEST_F(MachineTest, RefusedGrantIsRepeatedOncePlaybackFallsBelowTheGoal) {
-  Create();
-  SetForwardGoal(1000);
-  Load(5000);
-  Open();
-  Feed(4);
-  PortState(PlayerState::kReady);
-  StartPlayback();
-  PortState(PlayerState::kPresenting);
-  ASSERT_EQ(source_->requests.size(), 8);
-  Grant(kVideoTrack);
-  EXPECT_EQ(source_->requests.size(), 8);
-  env_.FastForwardBy(
-      absl::Milliseconds(PlaybackStateMachine::kRefillIntervalMs));
-  EXPECT_EQ(source_->requests.size(), 8);
-  SetMediaTime(500);
-  env_.FastForwardBy(
-      absl::Milliseconds(PlaybackStateMachine::kRefillIntervalMs));
-  ASSERT_EQ(source_->requests.size(), 9);
-  EXPECT_EQ(source_->requests[8].track_id, kVideoTrack);
-  EXPECT_EQ(source_->requests[8].max_samples, 3);
-  env_.FastForwardBy(
-      absl::Milliseconds(PlaybackStateMachine::kRefillIntervalMs * 5));
-  EXPECT_EQ(source_->requests.size(), 9);
+  EXPECT_TRUE(Fake()->Samples().empty());
+  DeliverBatch(kVideoTrack, 3);
+  ASSERT_EQ(Fake()->Samples().size(), 3);
   EXPECT_FALSE(machine_->GetError().has_value());
-}
-
-TEST_F(MachineTest, RefusedGrantsOfEveryTrackAreRepeated) {
-  Create();
-  SetForwardGoal(1000);
-  Load(5000);
-  Open();
-  Feed(4);
-  PortState(PlayerState::kReady);
-  StartPlayback();
-  PortState(PlayerState::kPresenting);
-  Grant(kVideoTrack);
-  Grant(kAudioTrack);
-  ASSERT_EQ(source_->requests.size(), 8);
-  SetMediaTime(500);
-  env_.FastForwardBy(
-      absl::Milliseconds(PlaybackStateMachine::kRefillIntervalMs));
-  ASSERT_EQ(source_->requests.size(), 10);
-  EXPECT_EQ(source_->requests[8].track_id, kVideoTrack);
-  EXPECT_EQ(source_->requests[9].track_id, kAudioTrack);
-}
-
-TEST_F(MachineTest, RefusedEndOfStreamRequestIsRepeatedAtTheGoal) {
-  Create();
-  SetForwardGoal(1000);
-  Load(1200);
-  Open();
-  Feed(4);
-  PortState(PlayerState::kReady);
-  StartPlayback();
-  PortState(PlayerState::kPresenting);
-  ASSERT_EQ(source_->requests.size(), 8);
-  Grant(kVideoTrack);
-  Grant(kAudioTrack);
-  EXPECT_EQ(source_->requests.size(), 8);
-  SetMediaTime(300);
-  env_.FastForwardBy(
-      absl::Milliseconds(PlaybackStateMachine::kRefillIntervalMs));
-  EXPECT_EQ(source_->requests.size(), 10);
-  Do([this] {
-    EXPECT_FALSE(Fake()->RequestData(kVideoTrack, 1).ok());
-    EXPECT_FALSE(Fake()->RequestData(kAudioTrack, 1).ok());
-  });
-  EXPECT_FALSE(machine_->GetError().has_value());
-}
-
-TEST_F(MachineTest, RefusedGrantWaitsWhilePaused) {
-  Create();
-  SetForwardGoal(1000);
-  Load(5000);
-  Open();
-  Feed(4);
-  PortState(PlayerState::kReady);
-  Grant(kVideoTrack);
-  ASSERT_EQ(source_->requests.size(), 8);
-  SetMediaTime(500);
-  env_.FastForwardBy(absl::Seconds(2));
-  EXPECT_EQ(source_->requests.size(), 8);
-  StartPlayback();
-  PortState(PlayerState::kPresenting);
-  env_.FastForwardBy(
-      absl::Milliseconds(PlaybackStateMachine::kRefillIntervalMs));
-  EXPECT_EQ(source_->requests.size(), 9);
-}
-
-TEST_F(MachineTest, RefillTickArmedBeforePauseDoesNotRequest) {
-  Create();
-  SetForwardGoal(1000);
-  Load(5000);
-  Open();
-  Feed(4);
-  PortState(PlayerState::kReady);
-  StartPlayback();
-  PortState(PlayerState::kPresenting);
-  Grant(kVideoTrack);
-  ASSERT_EQ(source_->requests.size(), 8);
-  SetMediaTime(500);
-  Pause();
-  env_.FastForwardBy(
-      absl::Milliseconds(PlaybackStateMachine::kRefillIntervalMs * 3));
-  EXPECT_EQ(source_->requests.size(), 8);
-}
-
-TEST_F(MachineTest, SeekDropsRefusedGrants) {
-  Create();
-  SetForwardGoal(1000);
-  Load(5000);
-  Open();
-  Feed(4);
-  PortState(PlayerState::kReady);
-  StartPlayback();
-  PortState(PlayerState::kPresenting);
-  Grant(kVideoTrack);
-  ASSERT_EQ(source_->requests.size(), 8);
-  Seek(3000);
-  const size_t after_seek = source_->requests.size();
-  SetMediaTime(3000);
-  env_.FastForwardBy(absl::Seconds(1));
-  EXPECT_EQ(source_->requests.size(), after_seek);
 }
 
 TEST_F(MachineTest, SeekDiscardsPartialSourceGrant) {
@@ -1278,6 +1178,7 @@ TEST_F(MachineTest, SeekingIntoUnbufferedMediaIsNotStarvation) {
 
 TEST_F(MachineTest, SeekWhilePausedFiresSeekingTimeUpdateSeekedCanPlay) {
   ToReady();
+  source_->Hold();
   Seek(500);
   EXPECT_EQ(Pull(), (Names{"seeking"}));
   EXPECT_TRUE(machine_->IsSeeking());
@@ -1289,7 +1190,7 @@ TEST_F(MachineTest, SeekWhilePausedFiresSeekingTimeUpdateSeekedCanPlay) {
             (std::vector<MediaTime>{MediaTime::FromMilliseconds(500)}));
   EXPECT_EQ(source_->seeks,
             (std::vector<MediaTime>{MediaTime::FromMilliseconds(500)}));
-  Preroll(1);
+  DeliverAndReady();
   EXPECT_EQ(Pull(), (Names{"timeupdate", "seeked", "canplay"}));
   EXPECT_FALSE(machine_->IsSeeking());
   EXPECT_EQ(machine_->GetState(), S::kPaused);
@@ -1339,10 +1240,11 @@ TEST_F(MachineTest, FastSeekCanUseNearestKeyframe) {
 
 TEST_F(MachineTest, SeekWhilePlayingWaitsThenPlaysAgain) {
   ToPlaying();
+  source_->Hold();
   Seek(500);
   EXPECT_EQ(Pull(), (Names{"seeking", "timeupdate", "waiting"}));
   EXPECT_EQ(machine_->GetState(), S::kSeeking);
-  Preroll(1);
+  DeliverAndReady();
   EXPECT_EQ(Pull(), (Names{"timeupdate", "seeked", "canplay", "playing"}));
   EXPECT_EQ(machine_->GetState(), S::kPlaying);
   EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0, 1.0}));
@@ -1411,16 +1313,18 @@ TEST_F(MachineTest, SeekBeforeMetadataBecomesTheDefaultStartPosition) {
 
 TEST_F(MachineTest, SecondSeekAbortsTheFirst) {
   ToReady();
+  source_->Hold();
   Seek(100);
   Seek(200);
   EXPECT_EQ(Pull(), (Names{"seeking"}));
-  Preroll(1);
+  DeliverAndReady();
   EXPECT_EQ(Pull(), (Names{"timeupdate", "seeked", "canplay"}));
   EXPECT_EQ(Fake()->Ticket(), 3);
 }
 
 TEST_F(MachineTest, SeekStormCoalescesToTheLatestTarget) {
   ToReady();
+  source_->Hold();
   for (int64_t target = 100; target <= 10000; target += 100) {
     Seek(target);
   }
@@ -1431,7 +1335,8 @@ TEST_F(MachineTest, SeekStormCoalescesToTheLatestTarget) {
   MediaTime current_time;
   Do([this, &current_time] { current_time = machine_->CurrentTime(); });
   EXPECT_EQ(current_time, MediaTime::FromSeconds(3));
-  Preroll(1);
+  DeliverAndReady();
+  Feed(1);
   EXPECT_EQ(Pull(),
             (Names{"progress", "suspend", "timeupdate", "seeked", "canplay",
                    "canplaythrough", "timeupdate", "ended"}));
@@ -1443,9 +1348,11 @@ TEST_F(MachineTest, SeekDuringPrerollReturnsToPrerolling) {
   Create();
   Load();
   Open();
+  source_->Hold();
   Seek(200);
   EXPECT_EQ(machine_->GetState(), S::kSeeking);
-  Feed(1, 1);
+  DeliverBatch(kVideoTrack, 1);
+  DeliverBatch(kAudioTrack, 1);
   PortState(PlayerState::kReady);
   EXPECT_EQ(machine_->GetState(), S::kPrerolling);
   EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
@@ -1456,8 +1363,10 @@ TEST_F(MachineTest, SeekDuringPrerollReturnsToPrerolling) {
 
 TEST_F(MachineTest, SeekCompletingWithoutFutureDataBuffers) {
   ToReady();
+  source_->Hold();
   Seek(500);
-  Feed(1, 1);
+  DeliverBatch(kVideoTrack, 1);
+  DeliverBatch(kAudioTrack, 1);
   PortState(PlayerState::kReady);
   EXPECT_EQ(machine_->GetState(), S::kBuffering);
   EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
@@ -1501,12 +1410,13 @@ TEST_F(MachineTest, EndOfPlaybackEventOrder) {
 
 TEST_F(MachineTest, EndWhilePausedOmitsPause) {
   Create();
+  PreloadAuto();
   Load(600);
   Open();
   Preroll();
   Pull();
   Feed(1);
-  EXPECT_EQ(Pull(), (Names{"progress", "suspend", "timeupdate", "ended"}));
+  EXPECT_EQ(Pull(), (Names{"timeupdate", "ended"}));
   EXPECT_EQ(machine_->GetState(), S::kEnded);
 }
 
@@ -1559,7 +1469,8 @@ TEST_F(MachineTest, PlayWithLoopSetAtTheEndSeeksToTheStart) {
   Pull();
   Do([this] { machine_->SetLoop(true); });
   StartPlayback();
-  EXPECT_EQ(Pull(), (Names{"seeking", "play", "waiting"}));
+  EXPECT_EQ(Pull(),
+            (Names{"seeking", "progress", "suspend", "play", "waiting"}));
   EXPECT_FALSE(PulledEvent("seeking").state.ended);
   EXPECT_EQ(PulledEvent("seeking").state.current_time, MediaTime::Zero());
   EXPECT_FALSE(machine_->IsEnded());
@@ -1574,7 +1485,8 @@ TEST_F(MachineTest, PlayAfterEndSeeksToTheStart) {
   ToEnded();
   Pull();
   StartPlayback();
-  EXPECT_EQ(Pull(), (Names{"seeking", "play", "waiting"}));
+  EXPECT_EQ(Pull(),
+            (Names{"seeking", "progress", "suspend", "play", "waiting"}));
   EXPECT_FALSE(machine_->IsEnded());
   EXPECT_FALSE(machine_->IsPaused());
   EXPECT_EQ(machine_->GetState(), S::kSeeking);
@@ -1583,6 +1495,7 @@ TEST_F(MachineTest, PlayAfterEndSeeksToTheStart) {
 
 TEST_F(MachineTest, PlayAfterEndEndsAgainWhenThePortDrainsBeforeReady) {
   Create();
+  PreloadAuto();
   Load(600);
   Open();
   Preroll();
@@ -1593,9 +1506,9 @@ TEST_F(MachineTest, PlayAfterEndEndsAgainWhenThePortDrainsBeforeReady) {
   ASSERT_EQ(machine_->GetState(), S::kSeeking);
   Pull();
   Feed(3);
-  EXPECT_EQ(Pull(), (Names{"progress", "suspend", "timeupdate", "seeked",
-                           "canplay", "playing", "play:ok", "canplaythrough",
-                           "timeupdate", "pause", "ended"}));
+  EXPECT_EQ(Pull(),
+            (Names{"timeupdate", "seeked", "canplay", "playing", "play:ok",
+                   "canplaythrough", "timeupdate", "pause", "ended"}));
   EXPECT_TRUE(machine_->IsEnded());
   EXPECT_TRUE(machine_->IsPaused());
   EXPECT_EQ(machine_->GetState(), S::kEnded);
@@ -1620,6 +1533,7 @@ TEST_F(MachineTest, SeekCompletesAndEndsWhenThePortDrainsBeforeReady) {
 
 TEST_F(MachineTest, LoopRestartsInsteadOfEnding) {
   Create();
+  PreloadAuto();
   Do([this] { machine_->SetLoop(true); });
   Load(600);
   Open();
@@ -1628,7 +1542,7 @@ TEST_F(MachineTest, LoopRestartsInsteadOfEnding) {
   Pull();
   Feed(1);
   EXPECT_EQ(Pull(),
-            (Names{"progress", "suspend", "seeking", "timeupdate", "waiting"}));
+            (Names{"seeking", "timeupdate", "waiting", "progress", "suspend"}));
   EXPECT_FALSE(machine_->IsEnded());
   EXPECT_FALSE(machine_->IsPaused());
   EXPECT_EQ(machine_->GetState(), S::kSeeking);
@@ -1644,7 +1558,7 @@ TEST_F(MachineTest, StalledSourceBuffersAndRecoversAutomatically) {
   EXPECT_FALSE(machine_->IsPaused());
   EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0}));
   Do([this] { source_->Release(); });
-  EXPECT_EQ(Pull(), (Names{"canplay", "playing"}));
+  EXPECT_EQ(Pull(), (Names{"canplay", "playing", "canplaythrough"}));
   EXPECT_EQ(machine_->GetState(), S::kPlaying);
   EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0, 1.0}));
 }
@@ -1697,19 +1611,6 @@ TEST_F(MachineTest, LateEventsFromOurOwnRateCommandsAreNotAnUnderflow) {
   PortState(PlayerState::kPresenting);
   Pull();
   EXPECT_EQ(machine_->GetState(), S::kPlaying);
-}
-
-TEST_F(MachineTest, ReadyAfterEveryOwnRateEventIsStillAnUnderflow) {
-  ToReady();
-  StartPlayback();
-  Pause();
-  StartPlayback();
-  PortState(PlayerState::kPresenting);
-  PortState(PlayerState::kReady);
-  PortState(PlayerState::kPresenting);
-  Pull();
-  PortState(PlayerState::kReady);
-  EXPECT_EQ(machine_->GetState(), S::kBuffering);
 }
 
 TEST_F(MachineTest, UnderflowWhilePausedIsNotReported) {
@@ -1771,6 +1672,359 @@ TEST_F(MachineTest, SeekWhileStarvedAbandonsTheStall) {
   EXPECT_EQ(Pull(), (Names{"seeking"}));
   Preroll();
   EXPECT_EQ(machine_->GetState(), S::kPlaying);
+}
+
+size_t RequestsFor(const test::SourceControl& source, uint32_t track) {
+  return static_cast<size_t>(std::ranges::count_if(
+      source.requests,
+      [track](const auto& request) { return request.track_id == track; }));
+}
+
+TEST_F(MachineTest, FetchingStopsAtTheForwardGoalWithoutAnyPortGrant) {
+  Create();
+  PreloadAuto();
+  Load(10000);
+  Open();
+  EXPECT_EQ(RequestsFor(*source_, kVideoTrack), 4);
+  EXPECT_EQ(RequestsFor(*source_, kAudioTrack), 4);
+  EXPECT_TRUE(Fake()->Samples().empty());
+  env_.FastForwardBy(absl::Seconds(5));
+  EXPECT_EQ(source_->requests.size(), 8);
+  Do([this] {
+    ASSERT_TRUE(machine_->GetBufferedRange().has_value());
+    EXPECT_EQ(machine_->GetBufferedRange()->end,
+              MediaTime::FromMilliseconds(1200));
+  });
+}
+
+TEST_F(MachineTest, AtMostOneRequestIsOutstandingPerTrack) {
+  Create();
+  PreloadAuto();
+  Load(10000);
+  source_->Hold();
+  Open();
+  ASSERT_EQ(source_->requests.size(), 2);
+  Do([this] {
+    machine_->SetPreload(player::Preload::kAuto);
+    EXPECT_TRUE(machine_->SetPlaybackRate(1.0).ok());
+  });
+  PortState(PlayerState::kReady);
+  Grant(kVideoTrack);
+  Grant(kAudioTrack);
+  EXPECT_EQ(source_->requests.size(), 2);
+  DeliverBatch(kVideoTrack, 1);
+  EXPECT_EQ(source_->requests.size(), 2);
+  DeliverBatch(kVideoTrack, 2);
+  ASSERT_EQ(source_->requests.size(), 3);
+  EXPECT_EQ(source_->requests[2].track_id, kVideoTrack);
+  EXPECT_EQ(RequestsFor(*source_, kAudioTrack), 1);
+}
+
+TEST_F(MachineTest, RequestsResumeWhenThePlayheadAdvancesWithoutAGrant) {
+  Create();
+  PreloadAuto();
+  Load(10000);
+  Open();
+  PortState(PlayerState::kReady);
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  ASSERT_EQ(source_->requests.size(), 8);
+  SetMediaTime(600);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  ASSERT_EQ(source_->requests.size(), 12);
+  EXPECT_EQ(source_->requests[8].ticket, Fake()->Ticket());
+  EXPECT_TRUE(Fake()->Samples().empty());
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, ThePortCanNeverStopOrStartARequest) {
+  Create();
+  PreloadAuto();
+  Load(10000);
+  Open();
+  const size_t before = source_->requests.size();
+  for (int round = 0; round < 4; ++round) {
+    Grant(kVideoTrack);
+    Grant(kAudioTrack);
+  }
+  EXPECT_EQ(source_->requests.size(), before);
+  EXPECT_EQ(Fake()->Samples().size(), 24);
+}
+
+TEST_F(MachineTest, AWriteNeverExceedsItsGrant) {
+  Create();
+  Load();
+  source_->Hold();
+  Open();
+  DeliverBatch(kVideoTrack, 3);
+  Grant(kVideoTrack, 2);
+  EXPECT_EQ(Fake()->Samples().size(), 2);
+  Grant(kVideoTrack, 5);
+  EXPECT_EQ(Fake()->Samples().size(), 3);
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, AGrantAtTheEndOfATrackCarriesEndOfStream) {
+  Create();
+  Load(300);
+  Open();
+  Grant(kVideoTrack, 5);
+  EXPECT_EQ(Fake()->Samples().size(), 3);
+  Do([this] { EXPECT_TRUE(Fake()->RequestData(kVideoTrack, 1).ok()); });
+  EXPECT_FALSE(machine_->GetError().has_value());
+  Do([this] { EXPECT_FALSE(Fake()->RequestData(kVideoTrack, 1).ok()); });
+}
+
+TEST_F(MachineTest, AnEndOfStreamWaitsForAGrantAndIsNeverDropped) {
+  Create();
+  Load(300);
+  source_->Hold();
+  Open();
+  DeliverBatch(kVideoTrack, 3);
+  Do([this] { source_->sink->OnEndOfStream(1, kVideoTrack); });
+  Grant(kVideoTrack, 3);
+  Grant(kVideoTrack, 3);
+  EXPECT_EQ(Fake()->Samples().size(), 3);
+  Do([this] { EXPECT_FALSE(Fake()->RequestData(kVideoTrack, 1).ok()); });
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, TheRebufferThresholdIsReachableWithASmallPortGrant) {
+  config_.buffer.forward_goal_ms = 8000;
+  config_.buffer.start_threshold_ms = 200;
+  config_.buffer.rebuffer_threshold_ms = 4000;
+  Create();
+  PreloadAuto();
+  Load(20000);
+  Open();
+  PortState(PlayerState::kReady);
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Pull();
+  ASSERT_EQ(machine_->GetReadyState(), ReadyState::kHaveEnoughData);
+  source_->Hold();
+  SetMediaTime(8100);
+  PortState(PlayerState::kStarved);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  EXPECT_EQ(Fake()->Rates().back(), 0.0);
+  for (int round = 0; round < 3; ++round) {
+    DeliverQueued();
+    Grant(kVideoTrack, 3);
+    Grant(kAudioTrack, 3);
+  }
+  PortState(PlayerState::kReady);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  EXPECT_EQ(Fake()->Rates().back(), 0.0);
+  for (int round = 0; round < 12; ++round) {
+    DeliverQueued();
+  }
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveEnoughData);
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+  EXPECT_EQ(Fake()->Rates().back(), 1.0);
+}
+
+TEST_F(MachineTest, WritesAloneDoNotResumeAStarvedPlayer) {
+  ToPlaying();
+  PortState(PlayerState::kStarved);
+  Pull();
+  Feed(3);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  EXPECT_EQ(Fake()->Rates().back(), 0.0);
+  PortState(PlayerState::kReady);
+  EXPECT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  EXPECT_EQ(Fake()->Rates().back(), 1.0);
+}
+
+TEST_F(MachineTest, APositiveRateWaitsForFutureData) {
+  Create();
+  Load();
+  source_->Hold();
+  Open();
+  StartPlayback();
+  DeliverBatch(kVideoTrack, 1);
+  DeliverBatch(kAudioTrack, 1);
+  PortState(PlayerState::kReady);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0}));
+  DeliverBatch(kVideoTrack, 2);
+  DeliverBatch(kAudioTrack, 2);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0}));
+}
+
+TEST_F(MachineTest, AReadyReportWhilePresentingIsNotAnUnderflow) {
+  ToPlaying();
+  PortState(PlayerState::kReady);
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+  EXPECT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0}));
+}
+
+TEST_F(MachineTest, AClipLongerThanTheForwardGoalPlaysToTheEnd) {
+  Create();
+  PreloadAuto();
+  Load(3000);
+  Open();
+  PortState(PlayerState::kReady);
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  for (int64_t position = 0; position <= 3000; position += 300) {
+    SetMediaTime(position);
+    env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+    TryGrant(kVideoTrack, 3);
+    TryGrant(kAudioTrack, 3);
+  }
+  TryGrant(kVideoTrack, 3);
+  TryGrant(kAudioTrack, 3);
+  EXPECT_EQ(Fake()->Samples().size(), 60);
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kIdle);
+  EXPECT_TRUE(machine_->IsEnded());
+  EXPECT_FALSE(machine_->GetError().has_value());
+  Do([this] {
+    EXPECT_FALSE(Fake()->RequestData(kVideoTrack, 1).ok());
+    EXPECT_FALSE(Fake()->RequestData(kAudioTrack, 1).ok());
+  });
+}
+
+TEST_F(MachineTest, AClipAsLongAsTheForwardGoalEnds) {
+  Create();
+  PreloadAuto();
+  Load(1000);
+  Open();
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kIdle);
+  Feed(5);
+  EXPECT_EQ(Fake()->Samples().size(), 20);
+  EXPECT_FALSE(machine_->GetError().has_value());
+  Do([this] {
+    EXPECT_FALSE(Fake()->RequestData(kVideoTrack, 1).ok());
+    EXPECT_FALSE(Fake()->RequestData(kAudioTrack, 1).ok());
+  });
+}
+
+TEST_F(MachineTest, BufferedFollowsTheSampleStoreAndASeekClearsIt) {
+  Create();
+  PreloadAuto();
+  Load(10000);
+  Open();
+  Do([this] {
+    ASSERT_TRUE(machine_->GetBufferedRange().has_value());
+    EXPECT_EQ(machine_->GetBufferedRange()->start, MediaTime::Zero());
+    EXPECT_EQ(machine_->GetBufferedRange()->end,
+              MediaTime::FromMilliseconds(1200));
+  });
+  source_->Hold();
+  Seek(5000);
+  Do([this] { EXPECT_FALSE(machine_->GetBufferedRange().has_value()); });
+  DeliverQueued();
+  Do([this] {
+    ASSERT_TRUE(machine_->GetBufferedRange().has_value());
+    EXPECT_EQ(machine_->GetBufferedRange()->start,
+              MediaTime::FromMilliseconds(5000));
+    EXPECT_EQ(machine_->GetBufferedRange()->end,
+              MediaTime::FromMilliseconds(5300));
+  });
+}
+
+TEST_F(MachineTest, PreloadMetadataOnlyFetchesWhatReadinessNeedsWhilePaused) {
+  Create();
+  Load(10000);
+  Open();
+  EXPECT_EQ(RequestsFor(*source_, kVideoTrack), 2);
+  EXPECT_EQ(RequestsFor(*source_, kAudioTrack), 2);
+  StartPlayback();
+  PortState(PlayerState::kReady);
+  EXPECT_EQ(RequestsFor(*source_, kVideoTrack), 4);
+  EXPECT_EQ(RequestsFor(*source_, kAudioTrack), 4);
+}
+
+TEST_F(MachineTest, PreloadAutoFetchesToTheGoalWhilePaused) {
+  Create();
+  PreloadAuto();
+  Load(10000);
+  Open();
+  EXPECT_EQ(RequestsFor(*source_, kVideoTrack), 4);
+  EXPECT_TRUE(machine_->IsPaused());
+}
+
+TEST_F(MachineTest, TheByteBudgetStopsFetchingUntilReadSamplesAreEvicted) {
+  config_.buffer.video_max_bytes = 20;
+  Create();
+  PreloadAuto();
+  Load(10000);
+  Open();
+  EXPECT_EQ(RequestsFor(*source_, kVideoTrack), 2);
+  EXPECT_EQ(RequestsFor(*source_, kAudioTrack), 4);
+  PortState(PlayerState::kReady);
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Grant(kVideoTrack, 3);
+  EXPECT_EQ(RequestsFor(*source_, kVideoTrack), 2);
+  SetMediaTime(300);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(RequestsFor(*source_, kVideoTrack), 3);
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, MemoryPressureEvictsTheBackBufferAndStopsFetching) {
+  config_.buffer.forward_goal_ms = 4000;
+  config_.buffer.back_goal_ms = 60000;
+  Create();
+  PreloadAuto();
+  Load(10000);
+  Open();
+  PortState(PlayerState::kReady);
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Feed(2);
+  SetMediaTime(1000);
+  const size_t before = RequestsFor(*source_, kVideoTrack);
+  EXPECT_TRUE(
+      port_.SignalMemoryPressure(penumbra::MemoryPressure::kCritical).ok());
+  env_.RunUntilIdle();
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(RequestsFor(*source_, kVideoTrack), before);
+  Do([this] {
+    ASSERT_TRUE(machine_->GetBufferedRange().has_value());
+    EXPECT_GE(machine_->GetBufferedRange()->start,
+              MediaTime::FromMilliseconds(500));
+  });
+  EXPECT_TRUE(
+      port_.SignalMemoryPressure(penumbra::MemoryPressure::kNormal).ok());
+  env_.RunUntilIdle();
+  EXPECT_GT(RequestsFor(*source_, kVideoTrack), before);
+}
+
+TEST_F(MachineTest, TheConfiguredBufferSurvivesConstruction) {
+  config_.buffer.forward_goal_ms = 5000;
+  config_.buffer.back_goal_ms = 2000;
+  config_.buffer.video_max_bytes = 4096;
+  config_.buffer.audio_max_bytes = 2048;
+  Create();
+  Do([this] {
+    const BufferManager::Config buffer = machine_->GetBufferConfig();
+    EXPECT_EQ(buffer.forward_goal_ms, 5000);
+    EXPECT_EQ(buffer.back_goal_ms, 2000);
+    EXPECT_EQ(buffer.video_max_bytes, 4096U);
+    EXPECT_EQ(buffer.audio_max_bytes, 2048U);
+  });
+}
+
+TEST_F(MachineTest, TheFetchBatchSizeIsValidated) {
+  PlaybackStateMachine::Config config = config_;
+  config.fetch_batch_samples = 0;
+  EXPECT_FALSE(PlaybackStateMachine::ValidateConfig(config).ok());
+  config.fetch_batch_samples = PlaybackStateMachine::kMaxFetchBatchSamples + 1;
+  EXPECT_FALSE(PlaybackStateMachine::ValidateConfig(config).ok());
+  config.fetch_batch_samples = PlaybackStateMachine::kDefaultFetchBatchSamples;
+  EXPECT_TRUE(PlaybackStateMachine::ValidateConfig(config).ok());
+}
+
+TEST_F(MachineTest, ASourceAnswersWithEndOfStreamForAnEmptyRequest) {
+  Create();
+  Load(0);
+  Open();
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kIdle);
+  EXPECT_FALSE(machine_->GetError().has_value());
 }
 
 TEST_F(MachineTest, OpenFailureBeforeMetadataIsSourceNotSupported) {
@@ -1916,7 +2170,7 @@ TEST_F(MachineTest, RecreateHintRebuildsThePlayerAndResumes) {
   EXPECT_EQ(source_->seeks,
             (std::vector<MediaTime>{MediaTime::FromMilliseconds(600)}));
   Preroll(1);
-  EXPECT_EQ(Pull(), (Names{"canplay", "playing"}));
+  EXPECT_EQ(Pull(), (Names{"canplay", "playing", "canplaythrough"}));
   EXPECT_EQ(machine_->GetState(), S::kPlaying);
   EXPECT_FALSE(machine_->GetError().has_value());
 }
@@ -2195,25 +2449,31 @@ TEST_F(MachineTest, EveryLegalTransitionIsExercised) {
   Create();
   Load();
   Open();
+  source_->Hold();
   Seek(200);
-  Feed(1, 1);
+  DeliverBatch(kVideoTrack, 1);
+  DeliverBatch(kAudioTrack, 1);
   PortState(PlayerState::kReady);
   fail();
 
   Reach(S::kReady);
+  source_->Hold();
   Seek(500);
-  Feed(1, 1);
+  DeliverBatch(kVideoTrack, 1);
+  DeliverBatch(kAudioTrack, 1);
   PortState(PlayerState::kReady);
   feed_more();
   Seek(100);
-  Preroll(1);
+  DeliverAndReady();
   StartPlayback();
   Seek(300);
-  Preroll(1);
+  DeliverAndReady();
   Pause();
+  Seek(150);
+  DeliverAndReady();
   PortState(PlayerState::kEndOfStream);
   Seek(0);
-  Preroll(1);
+  DeliverAndReady();
   fail();
 
   Create();

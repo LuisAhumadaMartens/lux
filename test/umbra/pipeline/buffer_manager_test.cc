@@ -1,103 +1,87 @@
 #include "umbra/pipeline/buffer_manager.h"
 
-#include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
-#include <vector>
 
 #include "gtest/gtest.h"
-#include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
-#include "penumbra/interface/rational.h"
-#include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 
 namespace umbra::pipeline {
 namespace {
 
-penumbra::StreamConfig Stream(std::uint32_t track_id,
-                              penumbra::StreamType type) {
-  penumbra::StreamConfig stream;
-  stream.info.track_id = track_id;
-  stream.info.time_base = penumbra::Rational::Of(1, 1000);
-  if (type == penumbra::StreamType::kAudio) {
-    stream.info.format = penumbra::AudioInfo{};
-  }
-  return stream;
-}
+using penumbra::MediaTime;
+using penumbra::StreamType;
 
-penumbra::EncodedSample Sample(std::uint32_t track_id, std::int64_t start_ms,
-                               std::int64_t duration_ms, std::size_t bytes,
-                               bool key_frame = false) {
-  penumbra::EncodedSample sample;
-  sample.track_id = track_id;
-  sample.data =
-      penumbra::SharedBytes::Adopt(std::vector<std::uint8_t>(bytes, 0));
-  sample.pts = {.value = start_ms,
-                .time_base = penumbra::Rational::Of(1, 1000)};
-  sample.duration = {.value = duration_ms,
-                     .time_base = penumbra::Rational::Of(1, 1000)};
-  sample.key_frame = key_frame;
-  return sample;
-}
+constexpr std::int64_t kNoLimit = std::numeric_limits<std::int64_t>::max();
 
 TEST(BufferManagerTest, DefaultsMatchBufferSettings) {
   const BufferManager::Config config;
+  EXPECT_EQ(config.forward_goal_ms, 30000);
+  EXPECT_EQ(config.back_goal_ms, 10000);
   EXPECT_EQ(config.video_max_bytes, 134217728U);
   EXPECT_EQ(config.audio_max_bytes, 16777216U);
 }
 
-TEST(BufferManagerTest, AccountsBytesByMediaType) {
-  BufferManager manager;
-  manager.SetStreams({Stream(1, penumbra::StreamType::kVideo),
-                      Stream(2, penumbra::StreamType::kAudio)});
-
-  manager.RecordSamples({Sample(1, 0, 1000, 1200), Sample(2, 0, 1000, 300)});
-
-  const BufferManager::Accounting accounting = manager.GetAccounting();
-  EXPECT_EQ(accounting.video_bytes, 1200U);
-  EXPECT_EQ(accounting.audio_bytes, 300U);
-}
-
-TEST(BufferManagerTest, StopsFetchesAtForwardGoalAndRespectsByteBudget) {
+TEST(BufferManagerTest, StopsFetchesAtTheForwardGoal) {
   BufferManager::Config config;
   config.forward_goal_ms = 5000;
-  config.video_max_bytes = 1000;
-  config.audio_max_bytes = 1000;
-  BufferManager manager(config);
-  manager.SetStreams({Stream(1, penumbra::StreamType::kVideo)});
+  const BufferManager manager(config);
 
-  EXPECT_TRUE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                               penumbra::MediaTime::Zero(), 1000));
-  manager.RecordSamples({Sample(1, 0, 1000, 1000)});
-  EXPECT_TRUE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                               penumbra::MediaTime::FromMilliseconds(4000),
-                               1000));
-  manager.RecordSamples({Sample(1, 1000, 1000, 1000)});
-  EXPECT_FALSE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                                penumbra::MediaTime::FromMilliseconds(5000),
-                                1000));
+  EXPECT_TRUE(manager.CanFetch(StreamType::kVideo, MediaTime::Zero(),
+                               MediaTime::Zero(), 0, kNoLimit));
+  EXPECT_TRUE(manager.CanFetch(StreamType::kVideo, MediaTime::Zero(),
+                               MediaTime::FromMilliseconds(4999), 0, kNoLimit));
+  EXPECT_FALSE(manager.CanFetch(StreamType::kVideo, MediaTime::Zero(),
+                                MediaTime::FromMilliseconds(5000), 0,
+                                kNoLimit));
 }
 
-TEST(BufferManagerTest, KeepsRebufferThresholdWhenBudgetIsExhausted) {
+TEST(BufferManagerTest, TheGoalIsMeasuredFromThePlayhead) {
   BufferManager::Config config;
-  config.video_max_bytes = 100;
-  config.rebuffer_threshold_ms = 4000;
-  BufferManager manager(config);
-  manager.SetStreams({Stream(1, penumbra::StreamType::kVideo)});
-  manager.RecordSamples({Sample(1, 0, 1000, 100)});
+  config.forward_goal_ms = 5000;
+  const BufferManager manager(config);
 
-  EXPECT_TRUE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                               penumbra::MediaTime::FromMilliseconds(1000),
-                               1000));
-  EXPECT_TRUE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                               penumbra::MediaTime::FromMilliseconds(4000),
-                               1000));
-  manager.RecordSamples({Sample(1, 1000, 1000, 100)});
-  EXPECT_FALSE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                                penumbra::MediaTime::FromMilliseconds(5000),
-                                1000));
+  EXPECT_FALSE(manager.CanFetch(StreamType::kVideo, MediaTime::Zero(),
+                                MediaTime::FromMilliseconds(6000), 0,
+                                kNoLimit));
+  EXPECT_TRUE(manager.CanFetch(StreamType::kVideo,
+                               MediaTime::FromMilliseconds(2000),
+                               MediaTime::FromMilliseconds(6000), 0, kNoLimit));
+}
+
+TEST(BufferManagerTest, AnUnknownBufferedEndCountsAsNothingAhead) {
+  const BufferManager manager;
+
+  EXPECT_TRUE(manager.CanFetch(StreamType::kAudio, MediaTime::Zero(),
+                               MediaTime::Unknown(), 0, kNoLimit));
+  EXPECT_FALSE(manager.CanFetch(StreamType::kAudio, MediaTime::Unknown(),
+                                MediaTime::Zero(), 0, kNoLimit));
+}
+
+TEST(BufferManagerTest, ALimitLowersTheGoalForOneDecision) {
+  const BufferManager manager;
+
+  EXPECT_FALSE(manager.CanFetch(StreamType::kVideo, MediaTime::Zero(),
+                                MediaTime::FromMilliseconds(2000), 0, 2000));
+  EXPECT_TRUE(manager.CanFetch(StreamType::kVideo, MediaTime::Zero(),
+                               MediaTime::FromMilliseconds(1999), 0, 2000));
+}
+
+TEST(BufferManagerTest, ByteBudgetsAreKeptPerMediaType) {
+  BufferManager::Config config;
+  config.video_max_bytes = 1000;
+  config.audio_max_bytes = 300;
+  const BufferManager manager(config);
+
+  EXPECT_TRUE(manager.WithinBudget(StreamType::kVideo, 999));
+  EXPECT_FALSE(manager.WithinBudget(StreamType::kVideo, 1000));
+  EXPECT_TRUE(manager.WithinBudget(StreamType::kAudio, 299));
+  EXPECT_FALSE(manager.WithinBudget(StreamType::kAudio, 300));
+  EXPECT_FALSE(manager.CanFetch(StreamType::kAudio, MediaTime::Zero(),
+                                MediaTime::Zero(), 300, kNoLimit));
 }
 
 TEST(BufferManagerTest, PressureReducesBudgetAndForwardGoal) {
@@ -105,88 +89,105 @@ TEST(BufferManagerTest, PressureReducesBudgetAndForwardGoal) {
   config.forward_goal_ms = 20000;
   config.video_max_bytes = 1000;
   BufferManager manager(config);
-  manager.SetStreams({Stream(1, penumbra::StreamType::kVideo)});
-  manager.RecordSamples({Sample(1, 0, 1000, 600)});
-  EXPECT_TRUE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                               penumbra::MediaTime::FromMilliseconds(1000),
-                               1000));
+  EXPECT_TRUE(manager.CanFetch(StreamType::kVideo, MediaTime::Zero(),
+                               MediaTime::FromMilliseconds(4000), 600,
+                               kNoLimit));
 
   manager.SetMemoryPressure(penumbra::MemoryPressure::kCritical);
 
   EXPECT_EQ(manager.EffectiveForwardGoalMs(), 10000);
-  EXPECT_FALSE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                                penumbra::MediaTime::FromMilliseconds(4000),
-                                1000));
+  EXPECT_FALSE(manager.WithinBudget(StreamType::kVideo, 500));
+  EXPECT_FALSE(manager.CanFetch(StreamType::kVideo, MediaTime::Zero(),
+                                MediaTime::FromMilliseconds(4000), 600,
+                                kNoLimit));
+  manager.SetMemoryPressure(penumbra::MemoryPressure::kModerate);
+  EXPECT_EQ(manager.EffectiveForwardGoalMs(), 15000);
+  EXPECT_TRUE(manager.WithinBudget(StreamType::kVideo, 749));
+  EXPECT_FALSE(manager.WithinBudget(StreamType::kVideo, 750));
   manager.SetMemoryPressure(penumbra::MemoryPressure::kNormal);
   EXPECT_EQ(manager.EffectiveForwardGoalMs(), 20000);
+  EXPECT_TRUE(manager.WithinBudget(StreamType::kVideo, 999));
+}
+
+TEST(BufferManagerTest, PressureNeverLowersTheGoalBelowOneSecond) {
+  BufferManager::Config config;
+  config.forward_goal_ms = 1000;
+  BufferManager manager(config);
+
+  manager.SetMemoryPressure(penumbra::MemoryPressure::kCritical);
+
+  EXPECT_EQ(manager.EffectiveForwardGoalMs(), 1000);
 }
 
 TEST(BufferManagerTest, PortBudgetCanLowerTheConfiguredLimit) {
   BufferManager::Config config;
   config.video_max_bytes = 1000;
+  config.audio_max_bytes = 1000;
   BufferManager manager(config);
-  manager.SetStreams({Stream(1, penumbra::StreamType::kVideo)});
   manager.SetPortBudgets(
       {.video_max_bytes = 100, .audio_max_bytes = std::nullopt});
-  manager.RecordSamples({Sample(1, 0, 1000, 100)});
 
-  EXPECT_TRUE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                               penumbra::MediaTime::FromMilliseconds(4000),
-                               1000));
-  manager.RecordSamples({Sample(1, 1000, 1000, 100)});
-  EXPECT_FALSE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                                penumbra::MediaTime::FromMilliseconds(5000),
-                                1000));
+  EXPECT_TRUE(manager.WithinBudget(StreamType::kVideo, 99));
+  EXPECT_FALSE(manager.WithinBudget(StreamType::kVideo, 100));
+  EXPECT_TRUE(manager.WithinBudget(StreamType::kAudio, 999));
 }
 
-TEST(BufferManagerTest, EvictionRetainsBackGoalAndProtectedForwardRange) {
+TEST(BufferManagerTest, APortBudgetNeverRaisesTheConfiguredLimit) {
   BufferManager::Config config;
-  config.back_goal_ms = 1000;
-  BufferManager manager(config);
-  manager.SetStreams({Stream(1, penumbra::StreamType::kVideo)});
-  manager.RecordSamples(
-      {Sample(1, 0, 1000, 10, true), Sample(1, 1000, 1000, 20, false),
-       Sample(1, 2000, 1000, 30, true), Sample(1, 3000, 1000, 40, false),
-       Sample(1, 4000, 1000, 50, true)});
-
-  EXPECT_EQ(manager.EvictBehind(penumbra::MediaTime::FromMilliseconds(4000)),
-            30U);
-  const BufferManager::Accounting accounting = manager.GetAccounting();
-  EXPECT_EQ(accounting.video_bytes, 120U);
-}
-
-TEST(BufferManagerTest, PressureEvictionKeepsRebufferRange) {
-  BufferManager::Config config;
-  config.back_goal_ms = 0;
-  config.rebuffer_threshold_ms = 1000;
   config.video_max_bytes = 100;
   BufferManager manager(config);
-  manager.SetStreams({Stream(1, penumbra::StreamType::kVideo)});
-  manager.RecordSamples(
-      {Sample(1, 0, 1000, 10, true), Sample(1, 1000, 1000, 20, false),
-       Sample(1, 2000, 1000, 30, true), Sample(1, 3000, 1000, 40, false),
-       Sample(1, 4000, 1000, 50, true)});
-  manager.SetMemoryPressure(penumbra::MemoryPressure::kCritical);
+  manager.SetPortBudgets(
+      {.video_max_bytes = 1000, .audio_max_bytes = std::nullopt});
 
-  EXPECT_EQ(manager.EvictBehind(penumbra::MediaTime::FromMilliseconds(1000)),
-            120U);
-  EXPECT_EQ(manager.GetAccounting().video_bytes, 30U);
+  EXPECT_FALSE(manager.WithinBudget(StreamType::kVideo, 100));
+}
+
+TEST(BufferManagerTest, TheBackCutoffFollowsTheBackGoal) {
+  BufferManager::Config config;
+  config.back_goal_ms = 3000;
+  const BufferManager manager(config);
+
+  EXPECT_EQ(manager.BackCutoff(MediaTime::FromMilliseconds(10000)),
+            MediaTime::FromMilliseconds(7000));
+}
+
+TEST(BufferManagerTest, PressureEvictsTheWholeBackBuffer) {
+  BufferManager::Config config;
+  config.back_goal_ms = 3000;
+  BufferManager manager(config);
+
+  manager.SetMemoryPressure(penumbra::MemoryPressure::kModerate);
+
+  EXPECT_EQ(manager.BackCutoff(MediaTime::FromMilliseconds(10000)),
+            MediaTime::FromMilliseconds(10000));
+  manager.SetMemoryPressure(penumbra::MemoryPressure::kNormal);
+  EXPECT_EQ(manager.BackCutoff(MediaTime::FromMilliseconds(10000)),
+            MediaTime::FromMilliseconds(7000));
 }
 
 TEST(BufferManagerTest, ConfigChangesAffectTheNextDecision) {
   BufferManager manager;
-  manager.SetStreams({Stream(1, penumbra::StreamType::kVideo)});
-  EXPECT_TRUE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                               penumbra::MediaTime::FromMilliseconds(20000),
-                               1000));
+  EXPECT_TRUE(manager.CanFetch(StreamType::kVideo, MediaTime::Zero(),
+                               MediaTime::FromMilliseconds(20000), 0,
+                               kNoLimit));
 
   BufferManager::Config config;
   config.forward_goal_ms = 10000;
   ASSERT_TRUE(manager.SetConfig(config));
 
-  EXPECT_FALSE(manager.CanFetch(1, penumbra::MediaTime::Zero(),
-                                penumbra::MediaTime::FromMilliseconds(10000),
-                                1000));
+  EXPECT_FALSE(manager.CanFetch(StreamType::kVideo, MediaTime::Zero(),
+                                MediaTime::FromMilliseconds(10000), 0,
+                                kNoLimit));
+  EXPECT_EQ(manager.GetConfig().forward_goal_ms, 10000);
+}
+
+TEST(BufferManagerTest, AnInvalidConfigIsRejectedAndKeepsTheOldOne) {
+  BufferManager manager;
+  BufferManager::Config config;
+  config.forward_goal_ms = 10;
+
+  EXPECT_FALSE(manager.SetConfig(config));
+  EXPECT_EQ(manager.GetConfig().forward_goal_ms, 30000);
 }
 
 }
