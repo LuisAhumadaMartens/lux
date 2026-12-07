@@ -186,10 +186,8 @@ Two integrator settings shape it, and `RefreshCaptionFrame` reads both on every 
   engine a `controls_top` limit equal to the video area's bottom edge minus the part of the band that overlaps it,
   scaled by the chrome's fade value. The limit therefore glides with the fade instead of jumping, and it is zero
   while the chrome is hidden. It moves only what the band would cover:
-  - flow cues (WebVTT and SRT) are placed above the limit before overlap avoidance runs, so stacked cues keep their
-    order and spacing;
-  - grid cues (CEA-608 and CEA-708) shift together by the largest overlap, so rows keep their spacing, and stop at
-    the top of the safe rectangle;
+  - text cues (WebVTT, SRT, IMSC and the CEA captions) are placed above the limit before overlap avoidance runs, so
+    stacked cues keep their order and spacing;
   - fixed-position cues (ASS and SSA `\pos`) move one by one, so a sign in the middle of the picture stays where its
     author put it.
 
@@ -197,13 +195,37 @@ Two integrator settings shape it, and `RefreshCaptionFrame` reads both on every 
   into the band while the controls are visible. Moving a cue only changes its box, so the glyph atlas rasterises no
   new glyph when the controls appear or hide.
 
+## Cue placement
+
+Every text cue is shaped, wrapped and placed the same way, whatever its format. The compositor reads the WebVTT
+cue-box fields of the cue model, and each format's adapter fills them:
+
+- **Box size.** The box is as wide as its longest line plus padding. A line that would pass `size` per cent of the
+  safe rectangle breaks at a space, and a line break in the cue text starts a new line. A word wider than the box
+  keeps its own line and is clipped by the frame.
+- **Vertical position.** A cue with `snap_to_lines` places its box on a line of one-line height. Line 0 is the top,
+  a negative line counts from the bottom, and a cue with `line_auto` set sits on the last line, as in browsers. Otherwise `line` is a per cent of the frame height, and `line_alignment` says whether the box starts at,
+  is centred on or ends at that point.
+- **Horizontal position.** `position` is a per cent of the frame width and `position_alignment` says whether the box
+  starts at, is centred on or ends at it. With an automatic position alignment, the cue's `alignment` decides, and a
+  cue that kept the default position of 50 per cent sits at the start, centre or end of the frame to match. For a
+  right-to-left cue, `start` and `end` swap.
+- **Overlap.** Boxes that overlap in the same region move by one line at a time, towards the top for cues on a
+  bottom line and towards the bottom otherwise.
+- **CEA-608.** The decoder reports the first row that holds text and the smallest indent among its rows. The cue
+  starts at that row of 15 and that column of 32, and each row keeps its indent relative to the smallest. Empty rows
+  between text rows are not kept.
+- **CEA-708.** A window anchor is converted to per cent of the frame (absolute anchors use a 210 by 75 grid, which
+  assumes a 16:9 picture; relative anchors are already per cent). The anchor point decides which corner or edge of the
+  box that coordinate refers to.
+
+ASS and SSA cues keep their own placement and are laid out inside the fitted video rectangle. Vertical writing
+modes are not drawn yet; those cues lay out horizontally.
+
 ## Stubs and follow-ups
 
-- A single active caption keeps its scaled box height and bottom-anchor position even when taller than the viewport.
-  Multiple captions continue to use safe-area-clamped overlap layout.
-- Caption composition accepts supplied text cues, but complete format layout (the legacy cue path still reads a cue's
-  `position` as its vertical line) and the remaining style preferences stay open in #140. The settings menu (#160), ad chrome (#164) and image primitives are
-  not drawn.
+- Caption composition accepts supplied text cues. Vertical writing, region scroll-up, edge effects and font families
+  stay open in #140. The settings menu (#160), ad chrome (#164) and image primitives are not drawn.
 - The Dear ImGui developer overlay is out of scope here; it needs a vcpkg review of its own and a place in the
   composition order after the UI.
 - Reading the operating system's contrast and motion preferences, a variable font for the weight tokens, and a
