@@ -35,6 +35,7 @@
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
+#include "ts_builder.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
@@ -1378,6 +1379,13 @@ struct SlidingLiveScenario {
   static constexpr const char* kPlaylistUri = "https://cdn.example/live";
 
   void Start(const std::string& first_fixture, bool include_credentials) {
+    const std::vector<uint8_t> fixture = ReadFixture(first_fixture);
+    ASSERT_FALSE(fixture.empty());
+    StartWithSegment(fixture, include_credentials);
+  }
+
+  void StartWithSegment(const std::vector<uint8_t>& fixture,
+                        bool include_credentials) {
     AdaptiveSourceConfig config = MakeConfig(environment);
     config.fetch.include_credentials = include_credentials;
     manifest::HlsParserOptions options;
@@ -1400,8 +1408,6 @@ struct SlidingLiveScenario {
     environment.RunUntilIdle();
     ASSERT_EQ(transport->Requests().size(), 1U);
     ASSERT_GT(transport->Pump(), 0U);
-    const std::vector<uint8_t> fixture = ReadFixture(first_fixture);
-    ASSERT_FALSE(fixture.empty());
     ASSERT_TRUE(
         transport
             ->SetScript(BodyScript(std::string(fixture.begin(), fixture.end())))
@@ -1416,6 +1422,11 @@ struct SlidingLiveScenario {
   void Slide(const std::string& playlist, const std::string& next_fixture) {
     const std::vector<uint8_t> fixture = ReadFixture(next_fixture);
     ASSERT_FALSE(fixture.empty());
+    SlideWithSegment(playlist, fixture);
+  }
+
+  void SlideWithSegment(const std::string& playlist,
+                        const std::vector<uint8_t>& fixture) {
     ASSERT_TRUE(transport->SetScript(BodyScript(playlist)).ok());
     environment.FastForwardBy(absl::Seconds(4));
     ASSERT_GT(transport->Pump(), 0U);
@@ -1534,6 +1545,49 @@ TEST(AdaptiveSourceTest, HlsLiveMapsEmbeddedTimestampsToThePlaylistTimeline) {
                                           penumbra::Rounding::kNearest);
   ASSERT_TRUE(last.has_value());
   EXPECT_LT(*last, penumbra::MediaTime::FromSeconds(4));
+  scenario.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsTransportStreamAcrossThe33BitWrapHasNoTimeJump) {
+  constexpr uint64_t kWrap = uint64_t{1} << 33;
+  constexpr size_t kFrames = 100;
+  umbra::demux::test::SyntheticSpec first_spec;
+  first_spec.frames = kFrames;
+  first_spec.start = kWrap - (uint64_t{2} * 90000);
+  umbra::demux::test::SyntheticSpec second_spec = first_spec;
+  second_spec.start =
+      (first_spec.start +
+       (kFrames * static_cast<uint64_t>(umbra::demux::test::kFrameTicks))) %
+      kWrap;
+  ASSERT_LT(second_spec.start, first_spec.start);
+  SlidingLiveScenario scenario;
+  scenario.StartWithSegment(
+      umbra::demux::test::Flatten(
+          umbra::demux::test::BuildSynthetic(first_spec).packets),
+      false);
+  scenario.SlideWithSegment(
+      SlidingLivePlaylist(0, 2),
+      umbra::demux::test::Flatten(
+          umbra::demux::test::BuildSynthetic(second_spec).packets));
+  ASSERT_FALSE(scenario.sink->error.has_value());
+  scenario.RequestSamples();
+  std::vector<std::int64_t> video_dts_us;
+  for (const penumbra::EncodedSample& sample : scenario.sink->samples) {
+    if (sample.track_id != 1) {
+      continue;
+    }
+    const penumbra::Timestamp& stamp =
+        sample.dts.is_known() ? sample.dts : sample.pts;
+    const auto time =
+        penumbra::ToMediaTime(stamp, penumbra::Rounding::kNearest);
+    ASSERT_TRUE(time.has_value());
+    video_dts_us.push_back(time->InMicroseconds());
+  }
+  ASSERT_EQ(video_dts_us.size(), 2 * kFrames);
+  EXPECT_EQ(video_dts_us.front(), 0);
+  for (size_t index = 1; index < video_dts_us.size(); ++index) {
+    EXPECT_EQ(video_dts_us[index] - video_dts_us[index - 1], 40'000) << index;
+  }
   scenario.Close();
 }
 
@@ -4059,6 +4113,78 @@ TEST(AdaptiveSourceTest, HlsStandalonePackedAudioPlaylistPlaysAcrossRollover) {
                  std::string(kPackedAudioPlaylist));
   playback.Request(2);
   ExpectPackedAudioOnly(playback);
+  playback.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsPackedAudioRenditionStaysAlignedWithTsVideo) {
+  constexpr std::string_view master =
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"en\",LANGUAGE=\"en\","
+      "DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=160x90,"
+      "CODECS=\"avc1.42c00a,mp4a.40.2\",AUDIO=\"aud\"\nvideo.m3u8\n";
+  constexpr std::string_view video_playlist =
+      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXTINF:4,\nv0.ts\n#EXTINF:4,\nv1.ts\n#EXT-X-ENDLIST\n";
+  constexpr std::string_view audio_playlist =
+      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXTINF:4,\na0.aac\n#EXTINF:4,\na1.aac\n#EXT-X-ENDLIST\n";
+  constexpr uint64_t kVideoStart = 900000;
+  constexpr uint64_t kAudioSkewTicks = 1800;
+  constexpr uint64_t kSegmentTicks = uint64_t{4} * 90000;
+  PackedAudioPlayback playback;
+  for (uint64_t segment = 0; segment < 2; ++segment) {
+    umbra::demux::test::SyntheticSpec spec;
+    spec.frames = 100;
+    spec.audio = false;
+    spec.start = kVideoStart + (segment * kSegmentTicks);
+    playback.transport
+        ->bodies["https://cdn.example/v" + std::to_string(segment) + ".ts"] =
+        umbra::demux::test::Flatten(
+            umbra::demux::test::BuildSynthetic(spec).packets);
+    playback.transport
+        ->bodies["https://cdn.example/a" + std::to_string(segment) + ".aac"] =
+        PackedAdtsSegment(spec.start + kAudioSkewTicks, 2);
+  }
+  playback.transport->bodies["https://cdn.example/video.m3u8"] =
+      std::vector<uint8_t>(video_playlist.begin(), video_playlist.end());
+  playback.transport->bodies["https://cdn.example/audio.m3u8"] =
+      std::vector<uint8_t>(audio_playlist.begin(), audio_playlist.end());
+  playback.Start("https://cdn.example/master.m3u8", std::string(master));
+  ASSERT_TRUE(playback.sink->opened);
+  ASSERT_FALSE(playback.sink->error.has_value());
+  playback.Request(1);
+  playback.Request(2);
+
+  std::vector<int64_t> video_us;
+  std::vector<int64_t> audio_us;
+  for (const penumbra::EncodedSample& sample : playback.sink->samples) {
+    const penumbra::Timestamp& stamp =
+        sample.dts.is_known() ? sample.dts : sample.pts;
+    const auto time =
+        penumbra::ToMediaTime(stamp, penumbra::Rounding::kNearest);
+    ASSERT_TRUE(time.has_value());
+    if (sample.track_id == 1) {
+      video_us.push_back(time->InMicroseconds());
+    } else if (sample.track_id == 2) {
+      audio_us.push_back(time->InMicroseconds());
+    }
+  }
+  ASSERT_EQ(video_us.size(), 200U);
+  ASSERT_EQ(audio_us.size(), 4U);
+  constexpr int64_t kSkewUs = 20'000;
+  EXPECT_EQ(video_us[0], 0);
+  EXPECT_EQ(audio_us[0] - video_us[0], kSkewUs);
+  EXPECT_EQ(audio_us[2] - video_us[100], kSkewUs);
+  for (const int64_t audio : {audio_us[0], audio_us[2]}) {
+    const int64_t offset =
+        audio - (audio < 4'000'000 ? video_us[0] : video_us[100]);
+    EXPECT_LE(offset, 40'000);
+    EXPECT_GE(offset, -60'000);
+  }
+  EXPECT_FALSE(playback.sink->error.has_value());
   playback.Close();
 }
 
@@ -8116,6 +8242,8 @@ class ForcedSwitchHarness {
     return true;
   }
 
+  void KeepSelectedRendition() { switching_ = false; }
+
   bool PlayAllSegments() {
     for (size_t segment = 0; segment < kSwitchSegments; ++segment) {
       if (segment > 0) {
@@ -8126,7 +8254,7 @@ class ForcedSwitchHarness {
         ADD_FAILURE() << "segment " << segment << " was not requested";
         return false;
       }
-      if (segment + 1 < kSwitchSegments) {
+      if (switching_ && segment + 1 < kSwitchSegments) {
         Select(segment + 1);
       }
       transport_->ReleaseNext();
@@ -8229,6 +8357,7 @@ class ForcedSwitchHarness {
   const std::vector<SwitchRendition>& renditions_;
   manifest::Protocol protocol_;
   SwitchContainer container_;
+  bool switching_ = true;
   std::vector<std::string> hls_track_ids_;
   std::shared_ptr<base::SequencedTaskRunner> runner_;
   std::shared_ptr<penumbra::test::RunnerAdapter> control_;
@@ -8348,6 +8477,105 @@ TEST(AdaptiveSourceTest,
      ForcedHlsTsSwitchAtEverySegmentBoundaryKeepsTheTimeline) {
   ExpectForcedSwitchKeepsTheTimeline(manifest::Protocol::kHls,
                                      SwitchContainer::kTs);
+}
+
+std::string MapChangeHlsMedia(size_t first_map_segments) {
+  std::string playlist =
+      "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n"
+      "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n";
+  for (size_t i = 0; i < kSwitchSegments; ++i) {
+    const std::string id = i < first_map_segments ? "low" : "high";
+    if (i == 0 || i == first_map_segments) {
+      playlist +=
+          "#EXT-X-MAP:URI=\"https://cdn.example/" + id + "/init.mp4\"\n";
+    }
+    playlist += "#EXTINF:2.000,\nhttps://cdn.example/" + id + "/" +
+                std::to_string(i) + ".m4s\n";
+  }
+  playlist += "#EXT-X-ENDLIST\n";
+  return playlist;
+}
+
+TEST(AdaptiveSourceTest, HlsMapChangeMidPlaylistReinitialisesWithoutAStall) {
+  constexpr size_t kFirstMapSegments = 2;
+  auto transport = std::make_shared<RoutingTransport>();
+  std::vector<SwitchRendition> renditions =
+      LoadSwitchRenditions(*transport, SwitchContainer::kFmp4);
+  ASSERT_EQ(renditions.size(), 2U);
+  transport->Add("https://cdn.example/main/index.m3u8",
+                 ToBytes(MapChangeHlsMedia(kFirstMapSegments)));
+  std::vector<SwitchRendition> single;
+  single.push_back({.id = "main",
+                    .fixture = "",
+                    .width = 160,
+                    .height = 90,
+                    .timescale = 12800,
+                    .cmaf = {},
+                    .golden = {}});
+  ForcedSwitchHarness harness(transport, single, manifest::Protocol::kHls,
+                              SwitchContainer::kFmp4);
+  harness.KeepSelectedRendition();
+  ASSERT_TRUE(harness.Start());
+  ASSERT_TRUE(harness.PlayAllSegments());
+
+  std::vector<std::string> media_urls;
+  std::vector<std::string> init_urls;
+  for (const std::string& url : transport->Released()) {
+    if (url.ends_with("init.mp4")) {
+      init_urls.push_back(url);
+    } else if (url.ends_with(".m4s")) {
+      media_urls.push_back(url);
+    }
+  }
+  EXPECT_EQ(init_urls,
+            (std::vector<std::string>{"https://cdn.example/low/init.mp4",
+                                      "https://cdn.example/high/init.mp4"}));
+  EXPECT_EQ(
+      media_urls,
+      (std::vector<std::string>{
+          "https://cdn.example/low/0.m4s", "https://cdn.example/low/1.m4s",
+          "https://cdn.example/high/2.m4s", "https://cdn.example/high/3.m4s"}));
+
+  const std::vector<std::string> events = harness.Events();
+  const auto first_playing = std::ranges::find(events, std::string("playing"));
+  ASSERT_NE(first_playing, events.end());
+  EXPECT_EQ(std::count(first_playing, events.end(), "waiting"), 0);
+  EXPECT_EQ(std::count(events.begin(), events.end(), "error"), 0);
+  EXPECT_EQ(std::count(events.begin(), events.end(), "stalled"), 0);
+
+  const std::vector<penumbra::EncodedSample> samples = harness.Samples();
+  ASSERT_EQ(samples.size(), kSwitchSegments * kSwitchFramesPerSegment);
+  const auto first =
+      penumbra::ToMediaTime(samples.front().pts, penumbra::Rounding::kNearest);
+  ASSERT_TRUE(first.has_value());
+  for (size_t index = 0; index < samples.size(); ++index) {
+    SCOPED_TRACE(index);
+    const penumbra::EncodedSample& sample = samples.at(index);
+    const size_t segment = index / kSwitchFramesPerSegment;
+    const SwitchRendition& rendition =
+        renditions.at(segment < kFirstMapSegments ? 0 : 1);
+    const GoldenPacket& expected = rendition.golden.at(index);
+    const auto pts =
+        penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
+    ASSERT_TRUE(pts.has_value());
+    EXPECT_EQ(pts->InMicroseconds(),
+              expected.pts * 1'000'000 / rendition.timescale);
+    EXPECT_EQ(pts->InMicroseconds() - first->InMicroseconds(),
+              static_cast<int64_t>(index) * kSwitchFrameUs);
+    EXPECT_EQ(sample.data.size(), expected.size);
+    EXPECT_EQ(sample.key_frame, expected.key);
+    const bool map_boundary =
+        index == kFirstMapSegments * kSwitchFramesPerSegment;
+    ASSERT_EQ(sample.config_change != nullptr, map_boundary);
+    if (!map_boundary) {
+      continue;
+    }
+    const auto* video =
+        std::get_if<penumbra::VideoInfo>(&sample.config_change->format);
+    ASSERT_NE(video, nullptr);
+    EXPECT_EQ(video->display_width, 320);
+    EXPECT_EQ(video->display_height, 180);
+  }
 }
 
 constexpr size_t kAudioFramesPerSegment = 94;

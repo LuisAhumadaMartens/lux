@@ -45,6 +45,8 @@ constexpr int32_t SubsampledSize(int32_t size) { return (size + 1) / 2; }
 std::optional<PlaneLayout> DescribePlanes(PixelFormat format, int32_t width,
                                           int32_t height);
 
+bool HasUsablePlanes(const DecodedVideoFrame& frame, const PlaneLayout& layout);
+
 }
 
 #endif

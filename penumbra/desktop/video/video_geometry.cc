@@ -58,6 +58,18 @@ PixelRect FitInside(PixelRect bounds, DisplayAspect aspect) {
                    .height = fitted_height};
 }
 
+PixelRect FitVideoInTarget(PixelSize frame_size, PixelSize target,
+                           Rational sample_aspect_ratio,
+                           const std::optional<PixelRect>& bounds) {
+  const PixelRect area = bounds.value_or(PixelRect{
+      .x = 0, .y = 0, .width = target.width, .height = target.height});
+  const DisplayAspect fallback{.numerator = frame_size.width,
+                               .denominator = frame_size.height};
+  return FitInside(
+      area,
+      ComputeDisplayAspect(frame_size, sample_aspect_ratio).value_or(fallback));
+}
+
 PixelSize ScaleToPixels(PixelSize logical, float pixel_density) {
   if (!(pixel_density > 0.0F) || logical.width <= 0 || logical.height <= 0) {
     return PixelSize{};

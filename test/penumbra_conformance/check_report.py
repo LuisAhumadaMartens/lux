@@ -11,7 +11,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--executable", required=True)
     parser.add_argument("--output", required=True)
-    parser.add_argument("--port", required=True)
+    parser.add_argument("--port", action="append", required=True)
+    parser.add_argument("--skipped", action="append", default=[])
+    parser.add_argument("--ran", action="append", default=[])
     args = parser.parse_args()
     output = pathlib.Path(args.output)
     output.unlink(missing_ok=True)
@@ -23,26 +25,36 @@ def main():
         print("unexpected report header", file=sys.stderr)
         return 1
     ports = {port["name"]: port for port in report["ports"]}
-    if set(ports) != {args.port}:
-        print(f"expected only port {args.port}, found {sorted(ports)}",
+    if set(ports) != set(args.port):
+        print(f"expected ports {sorted(args.port)}, found {sorted(ports)}",
               file=sys.stderr)
         return 1
-    port = ports[args.port]
-    if port["interface_version"] != report["interface_version"]:
-        print("port interface version differs", file=sys.stderr)
-        return 1
-    tests = port["tests"]
-    if not tests:
-        print("report has no tests", file=sys.stderr)
-        return 1
-    bad = [t for t in tests if t["result"] not in RESULTS]
-    if bad:
-        print(f"unexpected results: {bad}", file=sys.stderr)
-        return 1
-    names = {(t["suite"], t["test"]) for t in tests}
-    if len(names) != len(tests):
-        print("duplicate test entries", file=sys.stderr)
-        return 1
+    for name in args.port:
+        port = ports[name]
+        if port["interface_version"] != report["interface_version"]:
+            print("port interface version differs", file=sys.stderr)
+            return 1
+        tests = port["tests"]
+        if not tests:
+            print(f"report has no tests for {name}", file=sys.stderr)
+            return 1
+        bad = [t for t in tests if t["result"] not in RESULTS]
+        if bad:
+            print(f"unexpected results: {bad}", file=sys.stderr)
+            return 1
+        names = {(t["suite"], t["test"]) for t in tests}
+        if len(names) != len(tests):
+            print("duplicate test entries", file=sys.stderr)
+            return 1
+    for expectation, result in [(e, "skipped") for e in args.skipped] + [
+            (e, "passed") for e in args.ran]:
+        name, _, suite = expectation.partition(":")
+        suite_tests = [t for t in ports[name]["tests"] if t["suite"] == suite]
+        wrong = [t["test"] for t in suite_tests if t["result"] != result]
+        if not suite_tests or wrong:
+            print(f"{name} must report every {suite} case as {result}: "
+                  f"{wrong or 'no cases found'}", file=sys.stderr)
+            return 1
     for path in (str(output.parent), ""):
         failure = subprocess.run(
             [args.executable, "--gtest_filter=ConformanceReportTest.*",

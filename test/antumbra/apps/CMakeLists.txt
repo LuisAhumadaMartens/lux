@@ -19,6 +19,15 @@ lux_target_options(lux_cli_playback_loop_test)
 gtest_discover_tests(lux_cli_playback_loop_test
   TEST_PREFIX "lux_cli_playback_loop_test.")
 
+add_executable(lux_cli_progress_recorder_test
+  lux_cli_progress_recorder_test.cc)
+target_include_directories(lux_cli_progress_recorder_test PRIVATE
+  "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli")
+target_link_libraries(lux_cli_progress_recorder_test PRIVATE GTest::gtest_main)
+lux_target_options(lux_cli_progress_recorder_test)
+gtest_discover_tests(lux_cli_progress_recorder_test
+  TEST_PREFIX "lux_cli_progress_recorder_test.")
+
 if(LUX_BUILD_UI)
   add_executable(lux_cli_no_ui
     "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/main.cc"
@@ -112,6 +121,17 @@ foreach(_container IN ITEMS ts fmp4)
       "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures"
       "hls-paced-${_container}")
   set_tests_properties(lux_cli_headless_hls_paced_${_container} PROPERTIES
+    LABELS "cli_integration")
+endforeach()
+
+foreach(_clip IN ITEMS av video-only audio-only)
+  add_test(NAME lux_cli_headless_clip_paced_${_clip}
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+      "$<TARGET_FILE:lux-cli>"
+      "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures"
+      "clip-paced-${_clip}")
+  set_tests_properties(lux_cli_headless_clip_paced_${_clip} PROPERTIES
     LABELS "cli_integration")
 endforeach()
 

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
+import { runInNewContext } from "node:vm";
+import { setFlagsFromString } from "node:v8";
 
 import { LuxPlayer } from "./lux.mjs";
+import { LuxUi, LuxUiEffect, LuxUiPresentation, luxUiSectionNames } from "./lux_ui.mjs";
+import { validateSection } from "./lux_ui_schema.mjs";
 
 const { default: createModule } = await import(pathToFileURL(process.argv[2]));
 const module = await createModule();
@@ -73,6 +77,16 @@ function heapInUse() {
   }
 }
 
+setFlagsFromString("--expose-gc");
+const collectGarbage = runInNewContext("gc");
+
+function allocatedBytes(work) {
+  collectGarbage();
+  const before = process.memoryUsage().heapUsed;
+  work();
+  return process.memoryUsage().heapUsed - before;
+}
+
 function exercisePlayer() {
   const player = LuxPlayer.create(module);
   const handle = player.handle;
@@ -114,4 +128,102 @@ for (let index = 0; index < 500; index += 1) {
 
 assert.ok(heapInUse() - warmedInUse <= allocatorSlackBytes);
 assert.equal(module.HEAPU8.buffer.byteLength, warmedHeapBytes);
+assert.equal(LuxPlayer.instances.size, baseline);
+
+{
+  const player = LuxPlayer.create(module);
+  const ui = LuxUi.create(player, { layout: "desktop", requestFrame: null });
+  const frame = ui.takeFrame();
+  assert.equal(frame.changed, 0b111111);
+  assert.equal(frame.versions.length, luxUiSectionNames.length);
+  for (const name of luxUiSectionNames) {
+    assert.deepEqual(validateSection(name, ui.section(name)), [], name);
+  }
+  assert.equal(ui.section("modes").phase, "idle");
+  assert.equal(ui.section("modes").layout, "desktop");
+  const effects = [];
+  ui.addEventListener("effect", (event) => effects.push(event.detail));
+  ui.dispatch("TOGGLE_FULLSCREEN");
+  assert.equal(effects.length, 1);
+  assert.equal(effects[0].kind, LuxUiEffect.REQUEST_PRESENTATION);
+  assert.equal(effects[0].presentation, LuxUiPresentation.FULLSCREEN);
+  assert.equal(ui.section("modes").presentation, "inline");
+  ui.notifyPresentation("FULLSCREEN");
+  assert.equal(ui.takeFrame().changed & (1 << 5), 1 << 5);
+  assert.equal(ui.section("modes").presentation, "fullscreen");
+  assert.equal(ui.dispatchKey({ key: "f" }), true);
+  assert.equal(ui.dispatchKey({ key: "F13" }), false);
+  assert.throws(() => LuxUi.create(player), { status: 1 });
+  ui.dispose();
+  player.dispose();
+}
+
+{
+  const player = LuxPlayer.create(module);
+  const ui = LuxUi.create(player, { requestFrame: null });
+  ui.takeFrame();
+  ui.dispatch("SCRUB_BEGIN", { value: 0.1 });
+  for (let index = 0; index < 200; index += 1) {
+    ui.dispatch("SCRUB_MOVE", { value: (index % 100) / 100 });
+  }
+  const heapBefore = heapInUse();
+  const bufferBefore = module.HEAPU8.buffer.byteLength;
+  const scrubs = 1000;
+  const viaBinding = () => {
+    for (let index = 0; index < scrubs; index += 1) {
+      ui.dispatch("SCRUB_MOVE", scrub);
+    }
+  };
+  const viaModule = () => {
+    for (let index = 0; index < scrubs; index += 1) {
+      module._lux_ui_dispatch(ui.handle, ui.intentPointer);
+      module._lux_ui_poll_effect(ui.handle, ui.effectPointer, ui.textPointer, ui.sizePointer, ui.flagPointer);
+    }
+  };
+  const scrub = { value: 0.5 };
+  for (let warm = 0; warm < 3; warm += 1) {
+    viaBinding();
+    viaModule();
+  }
+  const direct = allocatedBytes(viaModule);
+  const bound = allocatedBytes(viaBinding);
+  assert.ok(direct > 0, "the engine boundary allocates for 64-bit handles");
+  assert.ok(bound - direct < 8 * 1024, `${bound} bytes with the binding against ${direct} bytes for the same module calls`);
+  assert.ok(heapInUse() - heapBefore <= allocatorSlackBytes);
+  assert.equal(module.HEAPU8.buffer.byteLength, bufferBefore);
+  ui.dispatch("SCRUB_END");
+  ui.dispose();
+  player.dispose();
+}
+
+{
+  const player = LuxPlayer.create(module);
+  const slotOf = (ui) => Number(ui.handle & 0xffffffffn);
+  const first = LuxUi.create(player, { requestFrame: null });
+  const slot = slotOf(first);
+  first.dispose();
+  const heapBefore = heapInUse();
+  const bufferBefore = module.HEAPU8.buffer.byteLength;
+  for (let index = 0; index < 500; index += 1) {
+    const ui = LuxUi.create(player, { layout: index % 2 === 0 ? "mobile" : "tv", requestFrame: null });
+    assert.equal(slotOf(ui), slot);
+    ui.takeFrame();
+    ui.section("menu");
+    ui.dispose();
+  }
+  assert.ok(heapInUse() - heapBefore <= allocatorSlackBytes);
+  assert.equal(module.HEAPU8.buffer.byteLength, bufferBefore);
+  player.dispose();
+}
+
+{
+  const player = LuxPlayer.create(module);
+  const ui = LuxUi.create(player, { requestFrame: null });
+  ui.takeFrame();
+  player.dispose();
+  assert.throws(() => ui.dispatch("PLAY"), { status: 2 });
+  assert.doesNotThrow(() => ui.dispose());
+  assert.equal(module._lux_ui_destroy(ui.handle), 2);
+}
+
 assert.equal(LuxPlayer.instances.size, baseline);

@@ -19,6 +19,7 @@ add_executable(umbra_pipeline_unittests
   sample_store_test.cc
   "${PROJECT_SOURCE_DIR}/test/umbra/demux/mkv_builder.cc"
   "${PROJECT_SOURCE_DIR}/test/umbra/demux/mp4_builder.cc"
+  "${PROJECT_SOURCE_DIR}/test/umbra/demux/ts_builder.cc"
   "${PROJECT_SOURCE_DIR}/test/umbra/source/fake_data_source.cc")
 target_include_directories(umbra_pipeline_unittests PRIVATE
   "${PROJECT_SOURCE_DIR}/test/umbra/demux"

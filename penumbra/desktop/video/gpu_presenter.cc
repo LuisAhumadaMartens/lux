@@ -88,19 +88,6 @@ RefreshRate ReadRefreshRate(SDL_Window* window) {
 
 int64_t NowTicks() { return static_cast<int64_t>(SDL_GetTicksNS()); }
 
-bool IsValidCpuFrame(const DecodedVideoFrame& frame,
-                     const PlaneLayout& layout) {
-  for (size_t index = 0; index < layout.plane_count; ++index) {
-    const VideoPlane& plane = frame.planes.at(index);
-    if (plane.data == nullptr ||
-        static_cast<size_t>(std::max(plane.stride, 0)) <
-            layout.planes.at(index).RowBytes()) {
-      return false;
-    }
-  }
-  return true;
-}
-
 void CopyPlane(const VideoPlane& source, const PlaneSpec& spec,
                std::span<uint8_t> destination) {
   const size_t row_bytes = spec.RowBytes();
@@ -590,7 +577,7 @@ absl::Status GpuPresenter::PrepareCpuFrame(const DecodedVideoFrame& frame) {
   if (!layout.has_value()) {
     return absl::InvalidArgumentError("Unsupported frame format or size");
   }
-  if (!IsValidCpuFrame(frame, *layout)) {
+  if (!HasUsablePlanes(frame, *layout)) {
     return absl::InvalidArgumentError("Frame plane is missing or too narrow");
   }
   const PixelSize size{.width = frame.width, .height = frame.height};
@@ -739,23 +726,12 @@ void GpuPresenter::DrawVideo(SDL_GPURenderPass* pass,
   SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 }
 
-PixelRect GpuPresenter::FitVideo(const BoundFrame& frame, PixelSize target,
-                                 Rational sample_aspect_ratio,
-                                 const std::optional<PixelRect>& bounds) {
-  const PixelRect area = bounds.value_or(PixelRect{
-      .x = 0, .y = 0, .width = target.width, .height = target.height});
-  const DisplayAspect fallback{.numerator = frame.size.width,
-                               .denominator = frame.size.height};
-  return FitInside(
-      area,
-      ComputeDisplayAspect(frame.size, sample_aspect_ratio).value_or(fallback));
-}
-
 PixelRect GpuPresenter::VideoRect() const {
   if (!current_.has_value()) {
     return PixelRect{.x = 0, .y = 0, .width = 0, .height = 0};
   }
-  return FitVideo(*current_, target_pixels_, sample_aspect_ratio_, bounds_);
+  return FitVideoInTarget(current_->size, target_pixels_, sample_aspect_ratio_,
+                          bounds_);
 }
 
 absl::StatusOr<PixelRect> GpuPresenter::RecordVideoPass(
@@ -775,8 +751,8 @@ absl::StatusOr<PixelRect> GpuPresenter::RecordVideoPass(
   PixelRect video_rect;
   if (current_.has_value()) {
     const BoundFrame frame = *current_;
-    video_rect = FitVideo(frame, target.size, request.sample_aspect_ratio,
-                          request.bounds);
+    video_rect = FitVideoInTarget(frame.size, target.size,
+                                  request.sample_aspect_ratio, request.bounds);
     const std::optional<ConversionParams> params = ComputeConversionParams(
         frame.format, frame.color, frame.size.width, frame.size.height);
     const absl::StatusOr<SDL_GPUGraphicsPipeline*> pipeline =
@@ -958,7 +934,7 @@ GpuPresenter::CreateTestSurface(const DecodedVideoFrame& frame) {
   if (!layout.has_value()) {
     return absl::InvalidArgumentError("Unsupported frame format or size");
   }
-  if (!IsValidCpuFrame(frame, *layout)) {
+  if (!HasUsablePlanes(frame, *layout)) {
     return absl::InvalidArgumentError("Frame plane is missing or too narrow");
   }
   SDL_GPUCommandBuffer* commands =
