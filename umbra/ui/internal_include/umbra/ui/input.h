@@ -68,6 +68,9 @@ struct MenuNavigate {
 };
 struct MenuBack {};
 struct MenuActivate {};
+struct MenuPick {
+  std::uint32_t index = 0;
+};
 struct SkipAd {};
 struct ActivateCustom {
   ControlId id = ControlId::kFirstCustom;
@@ -86,7 +89,7 @@ using Intent = std::variant<
     ShowControls, HideControls, ToggleControls, PointerActivity, PointerEntered,
     PointerLeft, Navigate, Back, ActivateFocused, Activate, FocusControl,
     FocusTraverse, FocusChrome, MoveFocus, OpenMenu, MenuNavigate, MenuBack,
-    MenuActivate, SkipAd, ActivateCustom, PassBack, EnterPip, ExitPip,
+    MenuActivate, MenuPick, SkipAd, ActivateCustom, PassBack, EnterPip, ExitPip,
     TogglePip, CancelPip, AppBackgrounded, AppForegrounded>;
 
 struct KeyboardInput {

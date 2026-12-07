@@ -95,7 +95,7 @@ class Core final : public MediaSourceClient,
         tracks_(std::move(tracks)),
         anchor_at_(now_()) {}
 
-  void Open(bool preserves_pitch) {
+  absl::Status Open(bool preserves_pitch) {
     OpenRequest request;
     request.epoch = ticket_;
     request.timestamp_offset = TimeDelta::Zero() - options_.decode_bias;
@@ -107,6 +107,11 @@ class Core final : public MediaSourceClient,
     driver_->SetPreservesPitch(preserves_pitch);
     driver_->SetPlaybackRate(0.0);
     ScheduleService();
+    if (failed_) {
+      Stop().IgnoreError();
+      return absl::UnavailableError("the control sequence rejected a task");
+    }
+    return absl::OkStatus();
   }
 
   absl::Status WriteSamples(SeekTicket ticket, uint32_t track_id,
@@ -302,7 +307,10 @@ class Core final : public MediaSourceClient,
     }
     Operation operation = std::move(track->operations.front());
     track->operations.pop_front();
-    track->buffered = std::move(result.buffered);
+    if (result.outcome == OperationOutcome::kDone ||
+        result.outcome == OperationOutcome::kQuotaExceeded) {
+      track->buffered = std::move(result.buffered);
+    }
     if (!operation.append) {
       track->removing = false;
       PruneRandomAccessPoints(*track);
@@ -607,7 +615,8 @@ class Core final : public MediaSourceClient,
     const MediaTime start = track.buffered.front().start;
     const MediaTime cutoff = RemovalCutoff(
         track, snapshot_->current_time - options_.back_buffer_goal);
-    if (!cutoff.is_finite() || cutoff - start < options_.eviction_step) {
+    if (!cutoff.is_finite() || cutoff <= start ||
+        cutoff - start < options_.eviction_step) {
       return;
     }
     Remove(track, start, cutoff);
@@ -1021,6 +1030,7 @@ absl::Status ValidateConfig(const PlayerConfig& config,
       !options.back_buffer_goal.is_finite() ||
       options.back_buffer_goal < TimeDelta::Zero() ||
       !options.eviction_step.is_finite() ||
+      options.eviction_step <= TimeDelta::Zero() ||
       !options.gap_tolerance.is_finite() ||
       options.gap_tolerance < TimeDelta::Zero()) {
     return absl::InvalidArgumentError("invalid player options");
@@ -1088,7 +1098,9 @@ absl::StatusOr<std::unique_ptr<Player>> CreateMsePlayer(
   auto core =
       std::make_shared<Core>(config.initial_ticket, std::move(callbacks),
                              std::move(dependencies), std::move(tracks));
-  core->Open(config.preserves_pitch);
+  if (absl::Status opened = core->Open(config.preserves_pitch); !opened.ok()) {
+    return opened;
+  }
   return std::make_unique<MsePlayer>(std::move(core));
 }
 

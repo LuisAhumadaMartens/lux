@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -293,6 +294,49 @@ TEST(Mp4FragmentMuxerTest, AdtsHeadersAreStrippedAndTheConfigurationKept) {
   EXPECT_EQ(media->random_access_points.size(), 2U);
 }
 
+TEST(Mp4FragmentMuxerTest, LargeAudioConfigurationsKeepAValidDescriptorLength) {
+  StreamInfo stream = AudioStream();
+  std::vector<uint8_t> config(300, 0);
+  config[0] = 0x12;
+  config[1] = 0x10;
+  stream.codec_config = SharedBytes::Adopt(std::vector<uint8_t>(config));
+  auto muxer = MakeMuxer(stream);
+  auto init = muxer->InitializationSegment();
+  auto media = muxer->MediaSegment(std::vector<EncodedSample>{
+      Sample(stream, 0, 0, 1024, true, Adts({1, 2, 3}))});
+  ASSERT_TRUE(init.ok() && media.ok());
+  Collector output;
+  Demux(Concatenate({*init, media->bytes}), output);
+  ASSERT_EQ(output.streams.size(), 1U);
+  const std::span<const uint8_t> parsed = output.streams[0].codec_config.span();
+  EXPECT_EQ(std::vector<uint8_t>(parsed.begin(), parsed.end()), config);
+}
+
+TEST(Mp4FragmentMuxerTest, AdtsFramesWithSeveralRawBlocksAreRejected) {
+  const StreamInfo stream = AudioStream();
+  auto muxer = MakeMuxer(stream);
+  std::vector<uint8_t> frame = Adts({1, 2, 3});
+  frame[6] = 0xFD;
+  auto media = muxer->MediaSegment(
+      std::vector<EncodedSample>{Sample(stream, 0, 0, 1024, true, frame)});
+  EXPECT_EQ(media.status().code(), absl::StatusCode::kInvalidArgument);
+}
+
+TEST(Mp4FragmentMuxerTest, TrailingZeroBytesAreNotPartOfTheLastNalUnit) {
+  const StreamInfo video = VideoStream();
+  auto muxer = MakeMuxer(video);
+  std::vector<uint8_t> unit = AnnexB({{0x65, 0x88}});
+  unit.insert(unit.end(), {0x00, 0x00});
+  auto init = muxer->InitializationSegment();
+  auto media = muxer->MediaSegment(
+      std::vector<EncodedSample>{Sample(video, 0, 0, 3000, true, unit)});
+  ASSERT_TRUE(init.ok() && media.ok());
+  Collector output;
+  Demux(Concatenate({*init, media->bytes}), output);
+  ASSERT_EQ(output.samples.size(), 1U);
+  EXPECT_EQ(output.samples[0].data.size(), 6U);
+}
+
 TEST(Mp4FragmentMuxerTest, RawAacPassesThrough) {
   const StreamInfo stream = AudioStream(AacFraming::kRaw);
   auto muxer = MakeMuxer(stream);
@@ -505,6 +549,12 @@ TEST(Mp4FragmentMuxerTest, RejectsSamplesItCannotCarry) {
         absl::StatusCode::kInvalidArgument, "backwards");
   fails({Sample(video, -2000000, -2000000, 3000, true, AnnexB({{0x65}}))},
         absl::StatusCode::kInvalidArgument, "decode bias");
+  fails({Sample(video, -1, std::numeric_limits<int64_t>::max(), 3000, true,
+                AnnexB({{0x65}}))},
+        absl::StatusCode::kInvalidArgument, "out of range");
+  fails({Sample(video, 0, std::numeric_limits<int64_t>::min() + 1, 3000, true,
+                AnnexB({{0x65}}))},
+        absl::StatusCode::kInvalidArgument, "out of range");
   EncodedSample encrypted = Sample(video, 0, 0, 3000, true, AnnexB({{0x65}}));
   encrypted.encryption = EncryptionInfo{};
   fails({encrypted}, absl::StatusCode::kUnimplemented, "encrypted");

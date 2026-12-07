@@ -61,23 +61,27 @@ std::shared_ptr<const MenuNode> SampleMenu() {
                    .label_key = "menu.quality",
                    .kind = MenuItemKind::kSubmenu,
                    .selected = false,
-                   .children = {}};
+                   .children = {},
+                   .label_args = {}};
   quality.children.push_back(MenuNode{.id = "quality.auto",
                                       .label_key = "menu.quality.auto",
                                       .kind = MenuItemKind::kChoice,
                                       .selected = true,
-                                      .children = {}});
+                                      .children = {},
+                                      .label_args = {}});
   quality.children.push_back(MenuNode{.id = "quality.1080",
                                       .label_key = "menu.quality.1080",
                                       .kind = MenuItemKind::kChoice,
                                       .selected = false,
-                                      .children = {}});
+                                      .children = {},
+                                      .label_args = {}});
   root.children.push_back(std::move(quality));
   root.children.push_back(MenuNode{.id = "captions",
                                    .label_key = "menu.captions",
                                    .kind = MenuItemKind::kToggle,
                                    .selected = false,
-                                   .children = {}});
+                                   .children = {},
+                                   .label_args = {}});
   return std::make_shared<const MenuNode>(std::move(root));
 }
 
@@ -467,6 +471,45 @@ TEST(Menu, TogglesStayOpen) {
   harness.Send(ActivateFocused{});
   EXPECT_EQ(LastOf<MenuChoice>(harness)->item_id, "captions");
   EXPECT_TRUE(harness.Snapshot()->menu.open);
+}
+
+TEST(Menu, PickingASubmenuRowEntersItAndPickingAChoiceNotifiesTheApp) {
+  Harness harness;
+  harness.Send(SetMenu{.root = SampleMenu()});
+  harness.Prepare(true);
+  harness.Send(Activate{.id = ControlId::kSettings});
+  harness.Send(MenuPick{.index = 0});
+  EXPECT_EQ(harness.Snapshot()->menu.path, std::vector<std::uint32_t>{0});
+  EXPECT_EQ(harness.Snapshot()->menu.highlighted, 0U);
+  harness.Send(MenuPick{.index = 1});
+  ASSERT_EQ(Count<MenuChoice>(harness), 1U);
+  EXPECT_EQ(LastOf<MenuChoice>(harness)->item_id, "quality.1080");
+  EXPECT_FALSE(harness.Snapshot()->menu.open);
+}
+
+TEST(Menu, PickingAToggleKeepsTheMenuOpenAndHighlightsTheRow) {
+  Harness harness;
+  harness.Send(SetMenu{.root = SampleMenu()});
+  harness.Prepare(true);
+  harness.Send(Activate{.id = ControlId::kSettings});
+  harness.Send(MenuPick{.index = 1});
+  EXPECT_EQ(LastOf<MenuChoice>(harness)->item_id, "captions");
+  EXPECT_TRUE(harness.Snapshot()->menu.open);
+  EXPECT_EQ(harness.Snapshot()->menu.highlighted, 1U);
+}
+
+TEST(Menu, PickingOutsideTheRowsOrWithTheMenuClosedDoesNothing) {
+  Harness harness;
+  harness.Send(SetMenu{.root = SampleMenu()});
+  harness.Prepare(true);
+  harness.Send(MenuPick{.index = 0});
+  EXPECT_FALSE(harness.Snapshot()->menu.open);
+  EXPECT_EQ(Count<MenuChoice>(harness), 0U);
+  harness.Send(Activate{.id = ControlId::kSettings});
+  harness.Send(MenuPick{.index = 9});
+  EXPECT_TRUE(harness.Snapshot()->menu.open);
+  EXPECT_TRUE(harness.Snapshot()->menu.path.empty());
+  EXPECT_EQ(Count<MenuChoice>(harness), 0U);
 }
 
 TEST(Menu, RightToLeftMirrorsSubmenuNavigation) {

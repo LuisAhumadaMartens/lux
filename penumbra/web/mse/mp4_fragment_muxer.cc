@@ -113,11 +113,12 @@ uint32_t PackedLanguage(const std::string& language) {
 }
 
 void WriteDescriptor(Writer& writer, uint32_t tag, const Writer& body) {
+  const auto size = static_cast<uint32_t>(body.size());
   writer.U8(tag);
-  writer.U8(0x80);
-  writer.U8(0x80);
-  writer.U8(0x80);
-  writer.U8(static_cast<uint32_t>(body.size()));
+  writer.U8(0x80 | ((size >> 21) & 0x7F));
+  writer.U8(0x80 | ((size >> 14) & 0x7F));
+  writer.U8(0x80 | ((size >> 7) & 0x7F));
+  writer.U8(size & 0x7F);
   writer.Append(body);
 }
 
@@ -381,7 +382,11 @@ absl::StatusOr<Bytes> AnnexBToLengthPrefixed(std::span<const uint8_t> data,
   if (!begin.has_value()) {
     return absl::InvalidArgumentError("the access unit has no start code");
   }
-  units.emplace_back(*begin, data.size());
+  size_t last_end = data.size();
+  while (last_end > *begin && data[last_end - 1] == 0) {
+    --last_end;
+  }
+  units.emplace_back(*begin, last_end);
   const uint64_t limit = uint64_t{1} << (8 * length_size);
   Bytes output;
   output.reserve(data.size() + (units.size() * length_size));
@@ -417,6 +422,10 @@ absl::StatusOr<std::span<const uint8_t>> StripAdts(
   const size_t header = kAdtsHeaderSize + (protected_frame ? kAdtsCrcSize : 0);
   const size_t frame = (static_cast<size_t>(data[3] & 0x03) << 11) |
                        (static_cast<size_t>(data[4]) << 3) | (data[5] >> 5);
+  if ((data[6] & 0x03) != 0) {
+    return absl::InvalidArgumentError(
+        "an ADTS frame with several raw data blocks cannot be remuxed");
+  }
   if (frame != data.size() || frame <= header) {
     return absl::InvalidArgumentError(
         "the ADTS frame length does not match the sample");
@@ -468,7 +477,8 @@ class Mp4FragmentMuxer final : public FragmentMuxer {
     const std::optional<int64_t> bias =
         Rescale(decode_bias_.InMicroseconds(), kMicrosecondTimeBase, time_base_,
                 Rounding::kNearest);
-    if (!bias.has_value()) {
+    if (!bias.has_value() || *bias > (int64_t{1} << 61) ||
+        *bias < -(int64_t{1} << 61)) {
       return absl::InvalidArgumentError("the decode bias is out of range");
     }
     std::vector<Prepared> prepared;
@@ -661,6 +671,10 @@ class Mp4FragmentMuxer final : public FragmentMuxer {
     const std::optional<Timestamp> scaled =
         Rescale(timestamp, time_base_, Rounding::kNearest);
     if (!scaled.has_value() || !scaled->is_known()) {
+      return absl::InvalidArgumentError("a sample timestamp is out of range");
+    }
+    constexpr int64_t kLimit = int64_t{1} << 61;
+    if (scaled->value > kLimit || scaled->value < -kLimit) {
       return absl::InvalidArgumentError("a sample timestamp is out of range");
     }
     return scaled->value;

@@ -69,6 +69,7 @@ struct MenuNode {
   MenuItemKind kind = MenuItemKind::kChoice;
   bool selected = false;
   std::vector<MenuNode> children;
+  std::vector<TextArg> label_args;
   friend bool operator==(const MenuNode&, const MenuNode&) = default;
 };
 

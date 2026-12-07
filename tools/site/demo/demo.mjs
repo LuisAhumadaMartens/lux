@@ -1,0 +1,245 @@
+import { defineLuxPlayer } from "lux/player-element";
+import { SettingsModel, renderSettingsPanel } from "lux/settings-panel";
+import { findPreset } from "./presets.mjs";
+import {
+  networkFailureMessage,
+  parseSourceUrl,
+  permalinkFor,
+  readSelection,
+  sourceKind,
+  sourceProblemMessages,
+} from "./state.mjs";
+
+const networkErrorCode = 2;
+
+function make(document, tag, attributes = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) {
+    if (name === "text") {
+      node.textContent = value;
+    } else if (value !== false && value !== null && value !== undefined) {
+      node.setAttribute(name, value === true ? "" : String(value));
+    }
+  }
+  node.append(...children);
+  return node;
+}
+
+function setMessage(node, text, tone) {
+  node.textContent = text;
+  node.setAttribute("data-tone", tone);
+  node.hidden = text === "";
+}
+
+export async function startDemo({
+  document,
+  location,
+  history,
+  storage = null,
+  presets,
+  loadEngine,
+  probeOutputPath,
+}) {
+  defineLuxPlayer();
+  const part = (id) => document.getElementById(id);
+  const form = part("source-form");
+  const input = part("source-input");
+  const presetList = part("preset-list");
+  const message = part("message");
+  const engineStatus = part("engine-status");
+  const permalink = part("permalink");
+  const copyButton = part("copy-link");
+  const settingsRoot = part("settings");
+  const player = part("player");
+
+  const requested = readSelection(location.search);
+  const model = new SettingsModel({ storage, hash: location.hash });
+  renderSettingsPanel(model, settingsRoot);
+
+  const selection = { preset: null, src: null };
+  const extras = {};
+  let engine = null;
+
+  function updateStats() {
+    player.statsExtras = { ...extras };
+  }
+
+  function updatePermalink() {
+    const base = permalinkFor(location.href, selection);
+    const href = model.permalink(base);
+    permalink.value = href;
+    try {
+      history.replaceState(null, "", href);
+    } catch {
+      permalink.setAttribute("data-history", "unavailable");
+    }
+    return href;
+  }
+
+  function showPresetState() {
+    for (const button of presetList.querySelectorAll("button[data-preset]")) {
+      button.setAttribute("aria-pressed", String(button.getAttribute("data-preset") === selection.preset));
+    }
+  }
+
+  function chooseSource(href, presetId, announce) {
+    selection.preset = presetId;
+    selection.src = presetId === null ? href : null;
+    input.value = href;
+    showPresetState();
+    updatePermalink();
+    setMessage(message, "", "info");
+    if (engine === null) {
+      if (announce) {
+        setMessage(message, engineStatus.textContent, "warning");
+      }
+      return false;
+    }
+    player.setAttribute("src", href);
+    part("source-kind").textContent = sourceKind(href);
+    return true;
+  }
+
+  function play() {
+    if (engine !== null) {
+      player.play().catch((error) => {
+        if (error?.name !== "AbortError") {
+          setMessage(message, `Playback did not start: ${error?.message ?? error}`, "warning");
+        }
+      });
+    }
+  }
+
+  for (const preset of presets) {
+    const button = make(document, "button", {
+      type: "button",
+      "data-preset": preset.id,
+      "data-kind": preset.kind,
+      "aria-pressed": "false",
+      text: preset.title,
+    });
+    button.addEventListener("click", () => {
+      if (chooseSource(preset.url, preset.id, true)) {
+        play();
+      }
+    });
+    const details = make(document, "details", { class: "preset-source" }, [
+      make(document, "summary", { text: "Source and terms" }),
+      make(document, "p", { text: preset.terms }),
+      make(document, "a", { href: preset.source, rel: "noreferrer", text: "Where this stream comes from" }),
+    ]);
+    presetList.append(make(document, "li", { "data-kind": preset.kind }, [button, details]));
+  }
+
+  presetList.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+      return;
+    }
+    const buttons = [...presetList.querySelectorAll("button[data-preset]")];
+    const index = buttons.indexOf(document.activeElement);
+    if (index < 0) {
+      return;
+    }
+    const next = buttons[(index + (event.key === "ArrowDown" ? 1 : buttons.length - 1)) % buttons.length];
+    next.focus();
+    event.preventDefault();
+  });
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const parsed = parseSourceUrl(input.value);
+    if (!parsed.ok) {
+      setMessage(message, sourceProblemMessages[parsed.reason], "error");
+      input.setAttribute("aria-invalid", "true");
+      return;
+    }
+    input.removeAttribute("aria-invalid");
+    if (chooseSource(parsed.url, null, true)) {
+      play();
+    }
+  });
+
+  copyButton.addEventListener("click", async () => {
+    const href = updatePermalink();
+    try {
+      await globalThis.navigator.clipboard.writeText(href);
+      copyButton.setAttribute("data-copied", "true");
+    } catch {
+      permalink.select();
+    }
+  });
+
+  model.subscribe(() => {
+    updatePermalink();
+  });
+
+  player.addEventListener("error", (event) => {
+    const code = event.detail?.error?.code ?? player.player?.error?.code;
+    if (code === networkErrorCode) {
+      setMessage(message, networkFailureMessage, "error");
+    }
+  });
+
+  let engineFailure = "";
+  engineStatus.textContent = "Loading the playback engine…";
+  engineStatus.setAttribute("data-state", "loading");
+  try {
+    engine = await loadEngine({
+      settings: {
+        threading: model.get("engine.threading"),
+        useWorker: model.get("engine.use_worker"),
+      },
+    });
+  } catch (error) {
+    engine = null;
+    engineFailure = error?.message ?? String(error);
+  }
+
+  if (engine === null) {
+    engineStatus.textContent = "The playback engine is not part of this build yet, so streams cannot play. "
+      + "Presets, permalinks and settings still work.";
+    engineStatus.setAttribute("data-state", "unavailable");
+    engineStatus.setAttribute("title", engineFailure);
+    document.documentElement.setAttribute("data-engine", "unavailable");
+  } else {
+    await model.applyTo(engine.player);
+    player.attachPlayer(engine.player);
+    engineStatus.textContent = `Playback engine ready (${engine.label}).`;
+    engineStatus.setAttribute("data-state", "ready");
+    document.documentElement.setAttribute("data-engine", "ready");
+    extras["WASM variant"] = engine.label;
+    extras.Isolation = globalThis.crossOriginIsolated === true ? "cross-origin isolated" : "not isolated";
+    updateStats();
+    probeOutputPath({ preferredPath: model.get("engine.output_path") }).then(
+      (result) => {
+        extras["Output path"] = `${result.path} (${result.reason})`;
+        updateStats();
+      },
+      () => {
+        extras["Output path"] = "unknown";
+        updateStats();
+      },
+    );
+  }
+
+  if (requested.preset !== null) {
+    const preset = findPreset(presets, requested.preset);
+    if (preset === null) {
+      setMessage(message, `There is no preset called ${requested.preset}.`, "error");
+    } else {
+      chooseSource(preset.url, preset.id, false);
+    }
+  } else if (requested.src !== null) {
+    const parsed = parseSourceUrl(requested.src);
+    if (parsed.ok) {
+      chooseSource(parsed.url, null, false);
+    } else {
+      input.value = requested.src;
+      setMessage(message, sourceProblemMessages[parsed.reason], "error");
+    }
+  } else {
+    updatePermalink();
+  }
+  document.documentElement.setAttribute("data-demo", "ready");
+  return { model, selection, engine };
+}

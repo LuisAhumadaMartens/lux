@@ -348,6 +348,11 @@ jobs:
       - name: Test the player element in headless Chromium
         working-directory: src/tools/site
         run: node scripts/player-element.browser.test.mjs
+      - name: Test the demo with the built engine in headless Chromium
+        working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
+        run: node scripts/demo.browser.test.mjs
       - name: Test the isolation-aware loader
         working-directory: src/tools/site
         run: node scripts/wasm-loader.test.mjs

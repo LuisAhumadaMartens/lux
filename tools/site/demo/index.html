@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lux demo</title>
+  <meta name="description" content="Play an HLS, DASH or progressive stream with the Lux media engine running in your browser.">
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./design-tokens.css">
+  <link rel="stylesheet" href="./demo.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "lux": "./lux/lux.mjs",
+      "lux/fetch-transport": "./lux/fetch_transport.mjs",
+      "lux/output-selection": "./lux/output_selection.mjs",
+      "lux/player-element": "./lux/lux_player_element.mjs",
+      "lux/settings-panel": "./lux/settings_panel.mjs",
+      "lux/wasm-loader": "./lux/wasm-loader.mjs"
+    }
+  }
+  </script>
+  <script type="module" src="./main.mjs"></script>
+</head>
+<body>
+  <header class="page-header">
+    <h1>Lux demo</h1>
+    <p>Paste a stream address or pick a preset. The engine runs in this page, and every choice is kept in the address bar so you can share it.</p>
+    <nav aria-label="Site"><a href="../">Documentation</a> <a href="https://github.com/LuisAhumadaMartens/lux">Source</a></nav>
+  </header>
+  <main>
+    <section class="stage" aria-label="Player">
+      <lux-player id="player" controls></lux-player>
+      <p id="engine-status" role="status" data-state="loading">Loading the playback engine…</p>
+      <p id="message" role="alert" hidden></p>
+    </section>
+    <section aria-labelledby="source-heading">
+      <h2 id="source-heading">Stream</h2>
+      <form id="source-form" novalidate>
+        <label for="source-input">Address of an HLS playlist, DASH manifest or media file</label>
+        <div class="row">
+          <input id="source-input" name="src" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/stream.m3u8">
+          <button type="submit">Play</button>
+        </div>
+        <p class="hint">Detected type: <span id="source-kind">none yet</span>. The server must allow cross-origin requests.</p>
+      </form>
+      <h3>Presets</h3>
+      <ul id="preset-list" class="presets"></ul>
+    </section>
+    <section aria-labelledby="share-heading">
+      <h2 id="share-heading">Permalink</h2>
+      <div class="row">
+        <input id="permalink" type="text" readonly aria-label="Permalink to this stream and these settings">
+        <button type="button" id="copy-link">Copy link</button>
+      </div>
+    </section>
+    <section aria-labelledby="threading-heading">
+      <h2 id="threading-heading">Threading and isolation</h2>
+      <p>GitHub Pages cannot send the headers that cross-origin isolation needs, so this page runs the single-threaded engine build. That is the build used wherever isolation would break ads or embedded content (ADR-0037). Open the statistics panel in the player to see which build and output path are in use.</p>
+    </section>
+    <section aria-labelledby="settings-heading">
+      <h2 id="settings-heading">Settings</h2>
+      <details>
+        <summary>Show every engine setting</summary>
+        <div id="settings"></div>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

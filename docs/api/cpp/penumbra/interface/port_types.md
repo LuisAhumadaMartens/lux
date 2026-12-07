@@ -38,13 +38,18 @@ needed.
 State reported by a player event.
 
 \var penumbra::PlayerState::kReady
-The player is ready to present.
+Every stream holds its preroll of decoded output, or has drained, and the clock is held. Reported when prerolling
+completes and when the rate returns to zero while presenting.
 
 \var penumbra::PlayerState::kPresenting
-The player is presenting media.
+The clock advances. It only follows kReady.
 
 \var penumbra::PlayerState::kEndOfStream
 Output has drained after end of stream: for one stream when the event names a track, otherwise for every stream.
+
+\var penumbra::PlayerState::kStarved
+The player held the clock because the clock master ran out of decoded output before its input ended. The player
+prerolls again and reports kReady when it has recovered.
 
 \enum penumbra::RecoveryHint
 Recovery that a port suggests with a runtime error.

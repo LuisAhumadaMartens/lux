@@ -168,6 +168,14 @@ class ClassifyChangesTest(unittest.TestCase):
                     classify_changes, "changed_files", return_value=[path]):
                 self.assertEqual(self.decisions()["wasm"], "true")
 
+    def test_wasm_classifier_selects_demo_inputs(self):
+        for path in ("tools/site/demo/demo.mjs", "tools/site/demo/index.html",
+                     "tools/site/scripts/demo.browser.test.mjs"):
+            with self.subTest(path=path), mock.patch.object(
+                    classify_changes, "changed_files", return_value=[path]):
+                self.assertEqual(self.decisions()["wasm"], "true")
+                self.assertEqual(self.decisions()["site"], "true")
+
     def test_reference_inputs_run_the_reference_job(self):
         reference = [
             "docs/api/cpp/index.md", "docs/api/cpp/umbra/base/base.md",

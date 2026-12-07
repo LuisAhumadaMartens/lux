@@ -30,23 +30,27 @@ std::shared_ptr<const MenuNode> Menu() {
                    .label_key = "menu.quality",
                    .kind = MenuItemKind::kSubmenu,
                    .selected = false,
-                   .children = {}};
+                   .children = {},
+                   .label_args = {}};
   quality.children.push_back(MenuNode{.id = "quality.auto",
                                       .label_key = "menu.quality.auto",
                                       .kind = MenuItemKind::kChoice,
                                       .selected = true,
-                                      .children = {}});
+                                      .children = {},
+                                      .label_args = {}});
   quality.children.push_back(MenuNode{.id = "quality.1080",
                                       .label_key = "menu.quality.1080",
                                       .kind = MenuItemKind::kChoice,
                                       .selected = false,
-                                      .children = {}});
+                                      .children = {},
+                                      .label_args = {}});
   root.children.push_back(std::move(quality));
   root.children.push_back(MenuNode{.id = "captions",
                                    .label_key = "menu.captions",
                                    .kind = MenuItemKind::kToggle,
                                    .selected = false,
-                                   .children = {}});
+                                   .children = {},
+                                   .label_args = {}});
   return std::make_shared<const MenuNode>(std::move(root));
 }
 
