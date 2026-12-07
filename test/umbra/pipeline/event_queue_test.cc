@@ -27,6 +27,32 @@ TEST(EventQueueTest, NotifiesOnceWhenTheQueueBecomesNonEmpty) {
   EXPECT_EQ(notifications, 2);
 }
 
+TEST(EventQueueTest, WakeNotifiesWithoutQueueingAnEvent) {
+  EventQueue queue;
+  int notifications = 0;
+  queue.SetNotifyHook([&notifications] { ++notifications; });
+  queue.Wake();
+  queue.Wake();
+  EXPECT_EQ(notifications, 2);
+  EXPECT_TRUE(queue.empty());
+}
+
+TEST(EventQueueTest, WakeIsSilentWhileDeliveryIsPaused) {
+  EventQueue queue;
+  int notifications = 0;
+  queue.SetNotifyHook([&notifications] { ++notifications; });
+  queue.SetDeliveryPaused(true);
+  queue.Wake();
+  queue.SetDeliveryPaused(false);
+  EXPECT_EQ(notifications, 0);
+}
+
+TEST(EventQueueTest, WakeWithoutAHookIsHarmless) {
+  EventQueue queue;
+  queue.Wake();
+  EXPECT_TRUE(queue.empty());
+}
+
 TEST(EventQueueTest, ResumingDeliveryNotifiesAfterAnEarlyPull) {
   EventQueue queue;
   int notifications = 0;
