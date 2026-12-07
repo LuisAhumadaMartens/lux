@@ -74,6 +74,87 @@ enum class LuxStatistic(val value: UInt) {
   LiveLatency(9u),
 }
 
+enum class LuxUiLayout(val value: UInt) {
+  Desktop(0u),
+  Mobile(1u),
+  Tv(2u),
+}
+
+enum class LuxUiSection(val value: UInt) {
+  Controls(0u),
+  Menu(1u),
+  SeekBar(2u),
+  Focus(3u),
+  Announcements(4u),
+  Modes(5u),
+}
+
+enum class LuxUiPresentation(val value: UInt) {
+  Inline(0u),
+  Fullscreen(1u),
+  PictureInPicture(2u),
+}
+
+enum class LuxUiDirection(val value: UInt) {
+  Up(0u),
+  Down(1u),
+  Left(2u),
+  Right(3u),
+}
+
+enum class LuxUiEffect(val value: UInt) {
+  RequestPresentation(0u),
+  BackToApp(1u),
+  CustomAction(2u),
+  MenuChoice(3u),
+  SkipAd(4u),
+  SetCaptionMirroring(5u),
+}
+
+enum class LuxUiIntent(val value: UInt) {
+  TogglePlay(0u),
+  Play(1u),
+  Pause(2u),
+  SeekSteps(3u),
+  SeekToFraction(4u),
+  ScrubBegin(5u),
+  ScrubMove(6u),
+  ScrubEnd(7u),
+  ScrubCancel(8u),
+  SetVolume(9u),
+  VolumeSteps(10u),
+  ToggleMute(11u),
+  ToggleFullscreen(12u),
+  ShowControls(13u),
+  HideControls(14u),
+  ToggleControls(15u),
+  PointerActivity(16u),
+  PointerEntered(17u),
+  PointerLeft(18u),
+  Navigate(19u),
+  Back(20u),
+  ActivateFocused(21u),
+  Activate(22u),
+  FocusControl(23u),
+  FocusTraverse(24u),
+  FocusChrome(25u),
+  MoveFocus(26u),
+  OpenMenu(27u),
+  MenuNavigate(28u),
+  MenuBack(29u),
+  MenuActivate(30u),
+  MenuPick(31u),
+  SkipAd(32u),
+  ActivateCustom(33u),
+  PassBack(34u),
+  EnterPip(35u),
+  ExitPip(36u),
+  TogglePip(37u),
+  CancelPip(38u),
+  AppBackgrounded(39u),
+  AppForegrounded(40u),
+}
+
 sealed interface LuxEvent {
   val type: LuxEventType
   val sequence: ULong

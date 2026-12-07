@@ -1,0 +1,326 @@
+#include "umbra/ui/driver.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cstddef>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "umbra/base/error_catalogue.h"
+#include "umbra/base/tick_clock.h"
+#include "umbra/ui/effect.h"
+#include "umbra/ui/input.h"
+#include "umbra/ui/keyboard_map.h"
+#include "umbra/ui/player_menu.h"
+#include "umbra/ui/types.h"
+#include "umbra/ui/ui_player.h"
+#include "umbra/ui/view_model.h"
+
+namespace umbra::ui {
+
+bool IsHostEffect(const Effect& effect) {
+  return std::holds_alternative<RequestPresentation>(effect) ||
+         std::holds_alternative<BackToApp>(effect) ||
+         std::holds_alternative<CustomAction>(effect) ||
+         std::holds_alternative<MenuChoice>(effect) ||
+         std::holds_alternative<SkipAdRequested>(effect) ||
+         std::holds_alternative<SetCaptionMirroring>(effect);
+}
+
+UiDriver::UiDriver(const base::TickClock& clock, UiPlayer& player,
+                   Options options)
+    : player_(player),
+      machine_(clock, std::move(options.config)),
+      post_delayed_task_(std::move(options.post_delayed_task)),
+      host_effect_capacity_(
+          std::max<std::size_t>(options.host_effect_capacity, 1)) {
+  assert(post_delayed_task_);
+  machine_.SetFrameRequestHook(std::move(options.request_frame));
+  player_.SetObserver(this);
+  Attach();
+}
+
+UiDriver::~UiDriver() {
+  alive_.reset();
+  player_.SetObserver(nullptr);
+}
+
+void UiDriver::Dispatch(Input input) {
+  pending_.push_back(std::move(input));
+  Drain();
+}
+
+bool UiDriver::DispatchKey(std::string_view key) {
+  const std::optional<Intent> intent = KeyToIntent(key);
+  if (!intent) {
+    return false;
+  }
+  Dispatch(KeyboardInput{.intent = *intent});
+  return true;
+}
+
+void UiDriver::NotifyPresentation(PresentationMode mode) {
+  Dispatch(EngineEvent{PresentationChanged{.mode = mode}});
+}
+
+void UiDriver::SetDefaultSeekMode(DefaultSeekMode mode) {
+  machine_.SetDefaultSeekMode(mode);
+}
+
+std::shared_ptr<const ViewModel> UiDriver::TakeSnapshot() {
+  return machine_.TakeSnapshot();
+}
+
+const SequencedEffect* UiDriver::PeekHostEffect() const {
+  return host_effects_.empty() ? nullptr : &host_effects_.front();
+}
+
+void UiDriver::PopHostEffect() {
+  if (!host_effects_.empty()) {
+    host_effects_.pop_front();
+  }
+}
+
+void UiDriver::OnPlayerSignal(PlayerSignal signal) {
+  switch (signal) {
+    case PlayerSignal::kLoadStart:
+      manual_quality_id_.clear();
+      has_sent_ = false;
+      Dispatch(EngineEvent{LoadStarted{}});
+      SyncMedia(player_.Sample());
+      RefreshMenu();
+      break;
+    case PlayerSignal::kEmptied:
+      manual_quality_id_.clear();
+      has_sent_ = false;
+      Dispatch(EngineEvent{SourceCleared{}});
+      RefreshMenu();
+      break;
+    case PlayerSignal::kCanPlay:
+      SyncMedia(player_.Sample());
+      Dispatch(EngineEvent{CanPlay{}});
+      break;
+    case PlayerSignal::kPlaying:
+      Dispatch(EngineEvent{PlaybackStarted{}});
+      break;
+    case PlayerSignal::kPause:
+      Dispatch(EngineEvent{PlaybackPaused{}});
+      break;
+    case PlayerSignal::kWaiting:
+      Dispatch(EngineEvent{Waiting{}});
+      break;
+    case PlayerSignal::kSeeking:
+      Dispatch(EngineEvent{Seeking{}});
+      break;
+    case PlayerSignal::kSeeked:
+      Dispatch(
+          EngineEvent{Seeked{.position_us = player_.Sample().position_us}});
+      break;
+    case PlayerSignal::kTimeUpdate: {
+      const PlayerSample sample = player_.Sample();
+      SyncRanges(sample);
+      Dispatch(EngineEvent{TimeUpdate{.position_us = sample.position_us,
+                                      .anchor_us = machine_.NowMicros()}});
+      break;
+    }
+    case PlayerSignal::kDurationChange:
+    case PlayerSignal::kVolumeChange:
+    case PlayerSignal::kRateChange:
+      SyncMedia(player_.Sample());
+      break;
+    case PlayerSignal::kProgress:
+      SyncRanges(player_.Sample());
+      break;
+    case PlayerSignal::kEnded:
+      Dispatch(EngineEvent{PlaybackEnded{}});
+      break;
+    case PlayerSignal::kError:
+      Dispatch(
+          EngineEvent{PlaybackFailed{.code = player_.Sample().error.value_or(
+                                         base::ErrorCode::kPlayerInternal)}});
+      break;
+    case PlayerSignal::kTracksChanged:
+      RefreshMenu();
+      break;
+    case PlayerSignal::kPlayRejected:
+      Dispatch(EngineEvent{PlayRejected{}});
+      break;
+  }
+}
+
+void UiDriver::Attach() {
+  const PlayerSample sample = player_.Sample();
+  if (sample.has_source) {
+    Dispatch(EngineEvent{LoadStarted{}});
+  }
+  SyncMedia(sample);
+  RefreshMenu();
+  if (!sample.has_source) {
+    return;
+  }
+  if (sample.error) {
+    Dispatch(EngineEvent{PlaybackFailed{.code = *sample.error}});
+    return;
+  }
+  if (sample.can_play) {
+    Dispatch(EngineEvent{CanPlay{}});
+  }
+  if (sample.can_play && !sample.paused) {
+    Dispatch(EngineEvent{PlaybackStarted{}});
+  }
+  if (sample.seeking) {
+    Dispatch(EngineEvent{Seeking{}});
+  } else {
+    Dispatch(EngineEvent{Seeked{.position_us = sample.position_us}});
+  }
+  if (sample.ended) {
+    Dispatch(EngineEvent{PlaybackEnded{}});
+  }
+}
+
+void UiDriver::Drain() {
+  if (draining_) {
+    return;
+  }
+  draining_ = true;
+  while (!pending_.empty()) {
+    const Input input = std::move(pending_.front());
+    pending_.pop_front();
+    std::vector<SequencedEffect> effects = machine_.Dispatch(input);
+    for (SequencedEffect& effect : effects) {
+      Apply(std::move(effect));
+    }
+  }
+  draining_ = false;
+}
+
+void UiDriver::Apply(SequencedEffect sequenced) {
+  if (std::holds_alternative<PlayerPlay>(sequenced.effect)) {
+    player_.Play();
+  } else if (std::holds_alternative<PlayerPause>(sequenced.effect)) {
+    player_.Pause();
+  } else if (const auto* seek = std::get_if<PlayerSeek>(&sequenced.effect)) {
+    player_.Seek(seek->position_us, seek->precise);
+  } else if (const auto* volume =
+                 std::get_if<PlayerSetVolume>(&sequenced.effect)) {
+    player_.SetVolume(volume->volume);
+  } else if (const auto* muted =
+                 std::get_if<PlayerSetMuted>(&sequenced.effect)) {
+    player_.SetMuted(muted->muted);
+  } else if (const auto* timer = std::get_if<StartTimer>(&sequenced.effect)) {
+    ArmTimer(*timer);
+  } else if (std::holds_alternative<MenuChoice>(sequenced.effect)) {
+    ApplyMenuChoice(std::move(sequenced));
+  } else {
+    QueueHostEffect(std::move(sequenced));
+  }
+}
+
+void UiDriver::ApplyMenuChoice(SequencedEffect sequenced) {
+  const PlayerMenuChoice choice =
+      ParsePlayerMenuChoice(std::get<MenuChoice>(sequenced.effect).item_id);
+  switch (choice.action) {
+    case PlayerMenuAction::kSelectAudio:
+      static_cast<void>(player_.SelectAudio(choice.track_id));
+      break;
+    case PlayerMenuAction::kSelectQuality:
+      if (player_.SelectQuality(choice.track_id)) {
+        manual_quality_id_ = choice.track_id;
+      }
+      break;
+    case PlayerMenuAction::kAutomaticQuality:
+      if (player_.SelectAutomaticQuality()) {
+        manual_quality_id_.clear();
+      }
+      break;
+    case PlayerMenuAction::kNone:
+      QueueHostEffect(std::move(sequenced));
+      return;
+  }
+  RefreshMenu();
+}
+
+void UiDriver::QueueHostEffect(SequencedEffect sequenced) {
+  if (host_effects_.size() >= host_effect_capacity_) {
+    host_effects_.pop_front();
+    ++dropped_host_effects_;
+  }
+  host_effects_.push_back(std::move(sequenced));
+}
+
+void UiDriver::ArmTimer(const StartTimer& timer) {
+  post_delayed_task_(
+      [this, alive = std::weak_ptr<int>(alive_), kind = timer.kind,
+       generation = timer.generation] {
+        if (alive.expired()) {
+          return;
+        }
+        Dispatch(TimerFired{.kind = kind, .generation = generation});
+      },
+      timer.delay_us);
+}
+
+void UiDriver::SyncMedia(const PlayerSample& sample) {
+  const bool first = !has_sent_;
+  if (first) {
+    sent_ = PlayerSample{};
+    has_sent_ = true;
+  }
+  if (sample.duration_known &&
+      (!sent_.duration_known || sent_.duration_us != sample.duration_us ||
+       sent_.live != sample.live)) {
+    sent_.duration_known = true;
+    sent_.duration_us = sample.duration_us;
+    sent_.live = sample.live;
+    Dispatch(EngineEvent{DurationChanged{.duration_us = sample.duration_us,
+                                         .live = sample.live}});
+  }
+  if (first || sent_.volume != sample.volume || sent_.muted != sample.muted) {
+    sent_.volume = sample.volume;
+    sent_.muted = sample.muted;
+    Dispatch(EngineEvent{
+        VolumeChanged{.volume = sample.volume, .muted = sample.muted}});
+  }
+  if (first || sent_.rate != sample.rate ||
+      sent_.resample_ratio != sample.resample_ratio) {
+    sent_.rate = sample.rate;
+    sent_.resample_ratio = sample.resample_ratio;
+    Dispatch(EngineEvent{RateChanged{.rate = sample.rate,
+                                     .resample_ratio = sample.resample_ratio}});
+  }
+  SyncRanges(sample);
+}
+
+void UiDriver::SyncRanges(const PlayerSample& sample) {
+  if (!has_sent_) {
+    SyncMedia(sample);
+    return;
+  }
+  if (sample.seekable && sent_.seekable != sample.seekable) {
+    sent_.seekable = sample.seekable;
+    Dispatch(EngineEvent{SeekableChanged{.start_us = sample.seekable->start_us,
+                                         .end_us = sample.seekable->end_us}});
+  }
+  if (sent_.buffered != sample.buffered) {
+    sent_.buffered = sample.buffered;
+    Dispatch(EngineEvent{BufferedChanged{.ranges = sample.buffered}});
+  }
+}
+
+void UiDriver::RefreshMenu() {
+  std::shared_ptr<const MenuNode> menu =
+      BuildPlayerMenu(player_.Tracks(), manual_quality_id_);
+  if (menu_ != nullptr && *menu_ == *menu) {
+    return;
+  }
+  menu_ = menu;
+  Dispatch(CatalogChange{SetMenu{.root = std::move(menu)}});
+}
+
+}
