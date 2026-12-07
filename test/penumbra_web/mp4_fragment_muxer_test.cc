@@ -1,0 +1,476 @@
+#include "penumbra/web/mse/mp4_fragment_muxer.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+#include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/encryption_info.h"
+#include "penumbra/interface/media_time.h"
+#include "penumbra/interface/rational.h"
+#include "penumbra/interface/shared_bytes.h"
+#include "penumbra/interface/stream_info.h"
+#include "penumbra/web/mse/fragment_muxer.h"
+#include "umbra/demux/demuxer.h"
+#include "umbra/demux/mp4_demuxer.h"
+
+namespace penumbra::web {
+namespace {
+
+using ::testing::ElementsAre;
+using ::testing::HasSubstr;
+
+constexpr std::string_view kAvcCHex =
+    "01640028ffe1001b67640028acd940780227e5c044000003000400000300c03c60c65801"
+    "000668ebe3cb22c0fdf8f800";
+constexpr std::string_view kHvcCHex =
+    "01016000000090000000000078f000fcfdf8f800000f03a00001001840010c01ffff0160"
+    "00000300900000030000030078959809a10001002a420101016000000300900000030000"
+    "030078a003c08010e596566924caf0168080000003008000000c04a2000100074401c172"
+    "b46240";
+
+constexpr Rational kTicks = Rational::Of(1, 90000);
+
+std::vector<uint8_t> FromHex(std::string_view hex) {
+  std::vector<uint8_t> bytes;
+  for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+    bytes.push_back(static_cast<uint8_t>(
+        std::stoi(std::string(hex.substr(i, 2)), nullptr, 16)));
+  }
+  return bytes;
+}
+
+class Collector final : public umbra::demux::DemuxerOutput {
+ public:
+  void OnStreams(std::vector<StreamInfo> declared) override {
+    streams = std::move(declared);
+  }
+  void OnMetadataStream(
+      [[maybe_unused]] const umbra::demux::MetadataStreamInfo& info) override {}
+  void OnSeekMap([[maybe_unused]] std::shared_ptr<const umbra::demux::SeekMap>
+                     map) override {}
+  void OnSample(EncodedSample sample) override {
+    samples.push_back(std::move(sample));
+  }
+  void OnTimedMetadata(
+      [[maybe_unused]] umbra::demux::TimedMetadataItem item) override {}
+  void OnProducerReferenceTime(
+      [[maybe_unused]] const umbra::demux::ProducerReferenceTime& reference)
+      override {}
+
+  std::vector<StreamInfo> streams;
+  std::vector<EncodedSample> samples;
+};
+
+StreamInfo VideoStream(CodecId codec = CodecId::kH264,
+                       NalUnitFraming framing = NalUnitFraming::kAnnexB) {
+  StreamInfo stream;
+  stream.track_id = 1;
+  stream.codec = codec;
+  stream.codec_string =
+      codec == CodecId::kH264 ? "avc1.640028" : "hvc1.1.6.L93.B0";
+  stream.codec_config = SharedBytes::Adopt(
+      FromHex(codec == CodecId::kH264 ? kAvcCHex : kHvcCHex));
+  stream.nal_unit_framing = framing;
+  stream.nal_length_size = 4;
+  stream.time_base = kTicks;
+  stream.format = VideoInfo{.coded_width = 1920,
+                            .coded_height = 1080,
+                            .display_width = 1920,
+                            .display_height = 1080,
+                            .sample_aspect_ratio = Rational::Of(1, 1),
+                            .frame_rate = Rational::Of(30, 1),
+                            .color = {},
+                            .hdr_static_metadata = {},
+                            .dolby_vision = std::nullopt};
+  return stream;
+}
+
+StreamInfo AudioStream(AacFraming framing = AacFraming::kAdts) {
+  StreamInfo stream;
+  stream.track_id = 2;
+  stream.codec = CodecId::kAac;
+  stream.codec_string = "mp4a.40.2";
+  stream.codec_config = SharedBytes::Adopt({0x12, 0x10});
+  stream.aac_framing = framing;
+  stream.time_base = Rational::Of(1, 44100);
+  stream.language = "eng";
+  stream.format = AudioInfo{.sample_rate = 44100,
+                            .channel_count = 2,
+                            .channel_mask = 0,
+                            .sample_format = SampleFormat::kUnknown};
+  return stream;
+}
+
+EncodedSample Sample(const StreamInfo& stream, int64_t dts, int64_t pts,
+                     int64_t duration, bool key, std::vector<uint8_t> data) {
+  EncodedSample sample;
+  sample.track_id = stream.track_id;
+  sample.data = SharedBytes::Adopt(std::move(data));
+  sample.pts = {.value = pts, .time_base = stream.time_base};
+  sample.dts = {.value = dts, .time_base = stream.time_base};
+  sample.duration = {.value = duration, .time_base = stream.time_base};
+  sample.key_frame = key;
+  return sample;
+}
+
+std::vector<uint8_t> AnnexB(const std::vector<std::vector<uint8_t>>& units,
+                            bool four_byte_codes = true) {
+  std::vector<uint8_t> bytes;
+  for (const auto& unit : units) {
+    if (four_byte_codes) {
+      bytes.push_back(0);
+    }
+    bytes.insert(bytes.end(), {0, 0, 1});
+    bytes.insert(bytes.end(), unit.begin(), unit.end());
+  }
+  return bytes;
+}
+
+std::vector<uint8_t> Adts(const std::vector<uint8_t>& raw, bool crc = false) {
+  const size_t header = crc ? 9 : 7;
+  const size_t length = raw.size() + header;
+  std::vector<uint8_t> frame = {
+      0xFF,
+      static_cast<uint8_t>(crc ? 0xF0 : 0xF1),
+      0x50,
+      static_cast<uint8_t>(0x80 | ((length >> 11) & 0x03)),
+      static_cast<uint8_t>((length >> 3) & 0xFF),
+      static_cast<uint8_t>(((length & 0x07) << 5) | 0x1F),
+      0xFC};
+  if (crc) {
+    frame.insert(frame.end(), {0x00, 0x00});
+  }
+  frame.insert(frame.end(), raw.begin(), raw.end());
+  return frame;
+}
+
+std::unique_ptr<FragmentMuxer> MakeMuxer(
+    const StreamInfo& stream, TimeDelta bias = TimeDelta::FromSeconds(10)) {
+  auto created = CreateMp4FragmentMuxerFactory()->Create(
+      {.stream = stream, .decode_bias = bias});
+  EXPECT_TRUE(created.ok()) << created.status();
+  return created.ok() ? *std::move(created) : nullptr;
+}
+
+std::vector<uint8_t> Concatenate(const std::vector<SharedBytes>& parts) {
+  std::vector<uint8_t> bytes;
+  for (const SharedBytes& part : parts) {
+    bytes.insert(bytes.end(), part.span().begin(), part.span().end());
+  }
+  return bytes;
+}
+
+void Demux(const std::vector<uint8_t>& bytes, Collector& output) {
+  umbra::demux::Mp4Demuxer demuxer(output);
+  demuxer.SetSourceInfo(bytes.size(), false);
+  ASSERT_TRUE(demuxer.Append(0, SharedBytes::Copy(bytes)).ok());
+  demuxer.EndOfInput();
+  for (int i = 0; i < 10000; ++i) {
+    auto step = demuxer.Step();
+    ASSERT_TRUE(step.ok()) << step.status();
+    if (step->kind == umbra::demux::StepKind::kEndOfStream) {
+      return;
+    }
+  }
+  FAIL() << "the demuxer did not finish";
+}
+
+constexpr int64_t kBias = int64_t{10} * 90000;
+
+TEST(Mp4FragmentMuxerTest, VideoRoundTripsThroughTheDemuxer) {
+  const StreamInfo stream = VideoStream();
+  auto muxer = MakeMuxer(stream);
+  ASSERT_NE(muxer, nullptr);
+  EXPECT_EQ(muxer->MimeType(), "video/mp4; codecs=\"avc1.640028\"");
+  std::vector<EncodedSample> samples = {
+      Sample(stream, 0, 6000, 3000, true, AnnexB({{0x65, 1, 2, 3}, {0x06, 9}})),
+      Sample(stream, 3000, 12000, 3000, false, AnnexB({{0x41, 4, 5}})),
+      Sample(stream, 6000, 9000, 3000, false, AnnexB({{0x01, 6}}, false)),
+  };
+  auto init = muxer->InitializationSegment();
+  ASSERT_TRUE(init.ok()) << init.status();
+  auto media = muxer->MediaSegment(samples);
+  ASSERT_TRUE(media.ok()) << media.status();
+  Collector output;
+  Demux(Concatenate({*init, media->bytes}), output);
+  ASSERT_EQ(output.streams.size(), 1U);
+  EXPECT_EQ(output.streams[0].codec, CodecId::kH264);
+  EXPECT_EQ(output.streams[0].codec_string, "avc1.640028");
+  EXPECT_EQ(output.streams[0].codec_config.size(), stream.codec_config.size());
+  const auto& video = std::get<VideoInfo>(output.streams[0].format);
+  EXPECT_EQ(video.coded_width, 1920);
+  EXPECT_EQ(video.display_height, 1080);
+  ASSERT_EQ(output.samples.size(), 3U);
+  EXPECT_EQ(output.samples[0].dts.value, kBias);
+  EXPECT_EQ(output.samples[0].pts.value, kBias + 6000);
+  EXPECT_EQ(output.samples[1].dts.value, kBias + 3000);
+  EXPECT_EQ(output.samples[1].pts.value, kBias + 12000);
+  EXPECT_EQ(output.samples[2].pts.value, kBias + 9000);
+  EXPECT_TRUE(output.samples[0].key_frame);
+  EXPECT_FALSE(output.samples[1].key_frame);
+  EXPECT_EQ(output.samples[0].duration.value, 3000);
+  EXPECT_THAT(std::vector<uint8_t>(output.samples[0].data.span().begin(),
+                                   output.samples[0].data.span().end()),
+              ElementsAre(0, 0, 0, 4, 0x65, 1, 2, 3, 0, 0, 0, 2, 0x06, 9));
+  EXPECT_THAT(std::vector<uint8_t>(output.samples[2].data.span().begin(),
+                                   output.samples[2].data.span().end()),
+              ElementsAre(0, 0, 0, 2, 0x01, 6));
+  EXPECT_EQ(media->start, MediaTime::FromMicroseconds(66667));
+  EXPECT_EQ(media->end, MediaTime::FromMicroseconds(166667));
+  EXPECT_THAT(media->random_access_points,
+              ElementsAre(MediaTime::FromMicroseconds(66667)));
+}
+
+TEST(Mp4FragmentMuxerTest, LengthPrefixedSamplesPassThroughUnchanged) {
+  const StreamInfo stream =
+      VideoStream(CodecId::kH264, NalUnitFraming::kLengthPrefixed);
+  auto muxer = MakeMuxer(stream);
+  const std::vector<uint8_t> data = {0, 0, 0, 3, 0x65, 7, 8};
+  auto init = muxer->InitializationSegment();
+  auto media = muxer->MediaSegment(
+      std::vector<EncodedSample>{Sample(stream, 0, 0, 3000, true, data)});
+  ASSERT_TRUE(init.ok() && media.ok());
+  Collector output;
+  Demux(Concatenate({*init, media->bytes}), output);
+  ASSERT_EQ(output.samples.size(), 1U);
+  EXPECT_EQ(std::vector<uint8_t>(output.samples[0].data.span().begin(),
+                                 output.samples[0].data.span().end()),
+            data);
+}
+
+TEST(Mp4FragmentMuxerTest, HevcUsesTheHvcCRecord) {
+  const StreamInfo stream = VideoStream(CodecId::kHevc);
+  auto muxer = MakeMuxer(stream);
+  EXPECT_EQ(muxer->MimeType(), "video/mp4; codecs=\"hvc1.1.6.L93.B0\"");
+  auto init = muxer->InitializationSegment();
+  auto media = muxer->MediaSegment(std::vector<EncodedSample>{
+      Sample(stream, 0, 0, 3000, true, AnnexB({{0x26, 1, 2}}))});
+  ASSERT_TRUE(init.ok() && media.ok());
+  Collector output;
+  Demux(Concatenate({*init, media->bytes}), output);
+  ASSERT_EQ(output.streams.size(), 1U);
+  EXPECT_EQ(output.streams[0].codec, CodecId::kHevc);
+  ASSERT_EQ(output.samples.size(), 1U);
+  EXPECT_EQ(output.samples[0].data.size(), 7U);
+}
+
+TEST(Mp4FragmentMuxerTest, AdtsHeadersAreStrippedAndTheConfigurationKept) {
+  const StreamInfo stream = AudioStream();
+  auto muxer = MakeMuxer(stream);
+  EXPECT_EQ(muxer->MimeType(), "audio/mp4; codecs=\"mp4a.40.2\"");
+  std::vector<EncodedSample> samples = {
+      Sample(stream, 0, 0, 1024, true, Adts({1, 2, 3})),
+      Sample(stream, 1024, 1024, 1024, true, Adts({4, 5}, true)),
+  };
+  auto init = muxer->InitializationSegment();
+  auto media = muxer->MediaSegment(samples);
+  ASSERT_TRUE(init.ok() && media.ok());
+  Collector output;
+  Demux(Concatenate({*init, media->bytes}), output);
+  ASSERT_EQ(output.streams.size(), 1U);
+  EXPECT_EQ(output.streams[0].codec, CodecId::kAac);
+  EXPECT_EQ(output.streams[0].language, "eng");
+  const auto& audio = std::get<AudioInfo>(output.streams[0].format);
+  EXPECT_EQ(audio.sample_rate, 44100);
+  EXPECT_EQ(audio.channel_count, 2);
+  const std::span<const uint8_t> config = output.streams[0].codec_config.span();
+  EXPECT_THAT(std::vector<uint8_t>(config.begin(), config.end()),
+              ElementsAre(0x12, 0x10));
+  ASSERT_EQ(output.samples.size(), 2U);
+  EXPECT_EQ(output.samples[0].data.size(), 3U);
+  EXPECT_EQ(output.samples[1].data.size(), 2U);
+  EXPECT_EQ(output.samples[1].dts.value, (10 * 44100) + 1024);
+  EXPECT_EQ(media->random_access_points.size(), 2U);
+}
+
+TEST(Mp4FragmentMuxerTest, RawAacPassesThrough) {
+  const StreamInfo stream = AudioStream(AacFraming::kRaw);
+  auto muxer = MakeMuxer(stream);
+  auto media = muxer->MediaSegment(std::vector<EncodedSample>{
+      Sample(stream, 0, 0, 1024, true, {9, 9, 9, 9})});
+  ASSERT_TRUE(media.ok()) << media.status();
+  Collector output;
+  Demux(Concatenate({*muxer->InitializationSegment(), media->bytes}), output);
+  ASSERT_EQ(output.samples.size(), 1U);
+  EXPECT_EQ(output.samples[0].data.size(), 4U);
+}
+
+TEST(Mp4FragmentMuxerTest, DiscontinuitiesStartAnotherFragment) {
+  const StreamInfo stream =
+      VideoStream(CodecId::kH264, NalUnitFraming::kLengthPrefixed);
+  auto muxer = MakeMuxer(stream);
+  const std::vector<uint8_t> data = {0, 0, 0, 1, 0x65};
+  EncodedSample later = Sample(stream, 900000, 900000, 3000, true, data);
+  later.discontinuity = true;
+  std::vector<EncodedSample> samples = {
+      Sample(stream, 0, 0, 3000, true, data),
+      Sample(stream, 3000, 3000, 3000, false, data), later};
+  auto media = muxer->MediaSegment(samples);
+  ASSERT_TRUE(media.ok()) << media.status();
+  Collector output;
+  Demux(Concatenate({*muxer->InitializationSegment(), media->bytes}), output);
+  ASSERT_EQ(output.samples.size(), 3U);
+  EXPECT_EQ(output.samples[1].duration.value, 3000);
+  EXPECT_EQ(output.samples[2].dts.value, kBias + 900000);
+}
+
+TEST(Mp4FragmentMuxerTest, SequenceNumbersAndDecodeTimesFollowEachSegment) {
+  const StreamInfo stream =
+      VideoStream(CodecId::kH264, NalUnitFraming::kLengthPrefixed);
+  auto muxer = MakeMuxer(stream);
+  const std::vector<uint8_t> data = {0, 0, 0, 1, 0x65};
+  auto first = muxer->MediaSegment(
+      std::vector<EncodedSample>{Sample(stream, 0, 0, 3000, true, data)});
+  auto second = muxer->MediaSegment(
+      std::vector<EncodedSample>{Sample(stream, 3000, 3000, 3000, true, data)});
+  ASSERT_TRUE(first.ok() && second.ok());
+  Collector output;
+  Demux(Concatenate(
+            {*muxer->InitializationSegment(), first->bytes, second->bytes}),
+        output);
+  ASSERT_EQ(output.samples.size(), 2U);
+  EXPECT_EQ(output.samples[1].dts.value, kBias + 3000);
+}
+
+TEST(Mp4FragmentMuxerTest, MissingDurationsComeFromTheNextSample) {
+  const StreamInfo stream =
+      VideoStream(CodecId::kH264, NalUnitFraming::kLengthPrefixed);
+  auto muxer = MakeMuxer(stream);
+  const std::vector<uint8_t> data = {0, 0, 0, 1, 0x65};
+  EncodedSample first = Sample(stream, 0, 0, 0, true, data);
+  first.duration = {};
+  EncodedSample second = Sample(stream, 3000, 3000, 0, false, data);
+  second.duration = {};
+  auto media = muxer->MediaSegment(std::vector<EncodedSample>{first, second});
+  ASSERT_TRUE(media.ok()) << media.status();
+  EXPECT_EQ(media->end, MediaTime::FromMicroseconds(66667));
+  EncodedSample alone = Sample(stream, 0, 0, 0, true, data);
+  alone.duration = {};
+  EXPECT_EQ(
+      muxer->MediaSegment(std::vector<EncodedSample>{alone}).status().code(),
+      absl::StatusCode::kInvalidArgument);
+}
+
+TEST(Mp4FragmentMuxerTest, RejectsSamplesItCannotCarry) {
+  const StreamInfo video = VideoStream();
+  auto muxer = MakeMuxer(video);
+  const auto fails = [&](std::vector<EncodedSample> samples,
+                         absl::StatusCode code, std::string_view message) {
+    auto result = muxer->MediaSegment(samples);
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.status().code(), code);
+    EXPECT_THAT(std::string(result.status().message()), HasSubstr(message));
+  };
+  fails({}, absl::StatusCode::kInvalidArgument, "needs samples");
+  fails({Sample(video, 0, 0, 3000, true, {1, 2, 3})},
+        absl::StatusCode::kInvalidArgument, "start code");
+  fails({Sample(video, 0, 0, 3000, true, {})},
+        absl::StatusCode::kInvalidArgument, "no data");
+  fails({Sample(video, 0, 0, 3000, true, AnnexB({{0x65}})),
+         Sample(video, -3000, -3000, 3000, false, AnnexB({{0x41}}))},
+        absl::StatusCode::kInvalidArgument, "backwards");
+  fails({Sample(video, -2000000, -2000000, 3000, true, AnnexB({{0x65}}))},
+        absl::StatusCode::kInvalidArgument, "decode bias");
+  EncodedSample encrypted = Sample(video, 0, 0, 3000, true, AnnexB({{0x65}}));
+  encrypted.encryption = EncryptionInfo{};
+  fails({encrypted}, absl::StatusCode::kUnimplemented, "encrypted");
+  EncodedSample untimed = Sample(video, 0, 0, 3000, true, AnnexB({{0x65}}));
+  untimed.pts = {};
+  untimed.dts = {};
+  fails({untimed}, absl::StatusCode::kInvalidArgument, "timestamps");
+
+  auto audio_muxer = MakeMuxer(AudioStream());
+  const StreamInfo audio = AudioStream();
+  auto bad = audio_muxer->MediaSegment(std::vector<EncodedSample>{
+      Sample(audio, 0, 0, 1024, true, {1, 2, 3, 4, 5, 6, 7, 8})});
+  EXPECT_EQ(bad.status().code(), absl::StatusCode::kInvalidArgument);
+  std::vector<uint8_t> mismatched = Adts({1, 2, 3});
+  mismatched.push_back(0);
+  auto length = audio_muxer->MediaSegment(
+      std::vector<EncodedSample>{Sample(audio, 0, 0, 1024, true, mismatched)});
+  EXPECT_EQ(length.status().code(), absl::StatusCode::kInvalidArgument);
+}
+
+TEST(Mp4FragmentMuxerTest, NalUnitsLargerThanTheLengthFieldAreRejected) {
+  StreamInfo stream = VideoStream();
+  std::vector<uint8_t> record = FromHex(kAvcCHex);
+  record[4] = 0xFC;
+  stream.codec_config = SharedBytes::Adopt(std::move(record));
+  auto muxer = MakeMuxer(stream);
+  const std::vector<uint8_t> unit(300, 7);
+  auto media = muxer->MediaSegment(std::vector<EncodedSample>{
+      Sample(stream, 0, 0, 3000, true, AnnexB({unit}))});
+  EXPECT_EQ(media.status().code(), absl::StatusCode::kInvalidArgument);
+}
+
+TEST(Mp4FragmentMuxerTest, TheFactoryRejectsStreamsItCannotDescribe) {
+  auto factory = CreateMp4FragmentMuxerFactory();
+  const auto code = [&](StreamInfo stream,
+                        TimeDelta bias = TimeDelta::FromSeconds(1)) {
+    return factory->Create({.stream = std::move(stream), .decode_bias = bias})
+        .status()
+        .code();
+  };
+  StreamInfo vorbis = AudioStream();
+  vorbis.codec = CodecId::kVorbis;
+  EXPECT_EQ(code(vorbis), absl::StatusCode::kUnimplemented);
+  StreamInfo mp3 = AudioStream();
+  mp3.codec = CodecId::kMp3;
+  EXPECT_EQ(code(mp3), absl::StatusCode::kUnimplemented);
+  StreamInfo text = AudioStream();
+  text.format = TextInfo{};
+  EXPECT_EQ(code(text), absl::StatusCode::kUnimplemented);
+  StreamInfo no_string = VideoStream();
+  no_string.codec_string.clear();
+  EXPECT_EQ(code(no_string), absl::StatusCode::kInvalidArgument);
+  StreamInfo no_config = VideoStream();
+  no_config.codec_config = {};
+  EXPECT_EQ(code(no_config), absl::StatusCode::kInvalidArgument);
+  StreamInfo mismatched = VideoStream();
+  mismatched.format = AudioInfo{};
+  EXPECT_EQ(code(mismatched), absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(code(VideoStream(), TimeDelta::Infinite()),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(code(VideoStream()), absl::StatusCode::kOk);
+}
+
+TEST(Mp4FragmentMuxerTest, InBandParameterSetsUseTheInBandSampleEntry) {
+  StreamInfo stream = VideoStream();
+  stream.codec_string = "avc3.640028";
+  auto muxer = MakeMuxer(stream);
+  auto init = muxer->InitializationSegment();
+  ASSERT_TRUE(init.ok());
+  const std::string text(init->span().begin(), init->span().end());
+  EXPECT_NE(text.find("avc3"), std::string::npos);
+  EXPECT_EQ(text.find("avc1"), std::string::npos);
+}
+
+TEST(Mp4FragmentMuxerTest, TimescaleFollowsTheStreamTimeBase) {
+  StreamInfo stream =
+      VideoStream(CodecId::kH264, NalUnitFraming::kLengthPrefixed);
+  stream.time_base = Rational::Of(1001, 30000);
+  auto muxer = MakeMuxer(stream);
+  const std::vector<uint8_t> data = {0, 0, 0, 1, 0x65};
+  const EncodedSample sample = Sample(stream, 0, 0, 1, true, data);
+  auto media = muxer->MediaSegment(std::vector<EncodedSample>{sample});
+  ASSERT_TRUE(media.ok()) << media.status();
+  Collector output;
+  Demux(Concatenate({*muxer->InitializationSegment(), media->bytes}), output);
+  ASSERT_EQ(output.samples.size(), 1U);
+  EXPECT_EQ(output.samples[0].dts.time_base, *Rational::Create(1, 1000000));
+  EXPECT_EQ(output.samples[0].dts.value, 10 * 1000000);
+  EXPECT_EQ(output.samples[0].duration.value, 33367);
+}
+
+}
+}
