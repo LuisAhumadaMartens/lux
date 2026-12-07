@@ -193,6 +193,7 @@ void TsDemuxer::DropAllPartial() {
   for (Stream& stream : streams_) {
     stream.pes_active = false;
     stream.pes.clear();
+    stream.unit = AccessUnit();
     stream.caption_reorder.Clear();
   }
 }
@@ -307,6 +308,7 @@ TsDemuxer::Advance TsDemuxer::FinishInput() {
     }
   }
   for (Stream& stream : streams_) {
+    FlushAccessUnit(stream);
     FlushHeld(stream);
     FlushCaptions(stream);
   }
@@ -387,6 +389,7 @@ absl::Status TsDemuxer::HandlePacket(std::span<const uint8_t> packet,
 void TsDemuxer::DropPartial(Stream& stream) {
   stream.pes_active = false;
   stream.pes.clear();
+  stream.unit.lost = stream.unit.active;
   stream.discontinuity_pending = true;
 }
 
@@ -578,6 +581,7 @@ void TsDemuxer::OnPmt(const ts::Pmt& pmt) {
     if (old.pes_active) {
       CompleteOrDrop(old);
     }
+    FlushAccessUnit(old);
     FlushHeld(old);
     FlushCaptions(old);
   }
@@ -589,6 +593,7 @@ void TsDemuxer::OnPmt(const ts::Pmt& pmt) {
         stream.pmt = replacement;
         stream.pes_active = false;
         stream.pes.clear();
+        stream.unit = AccessUnit();
         stream.discontinuity_pending = true;
         stream.config_change_pending = stream.info.has_value();
         break;
@@ -717,7 +722,7 @@ void TsDemuxer::HandlePes(Stream& stream, std::span<const uint8_t> pes,
     NoteTimes(dts.value_or(*pts), *pts);
   }
   if (IsVideo(stream.kind)) {
-    HandleVideo(stream, payload, pts, dts, random_access);
+    AssembleVideo(stream, payload, pts, dts, random_access);
   } else if (stream.kind == ts::EsKind::kId3) {
     HandleId3(stream, payload, pts);
   } else {
@@ -739,6 +744,121 @@ bool TsDemuxer::JumpDetected(Stream& stream, int64_t ticks) {
   }
   stream.last_ticks = ticks;
   return jump;
+}
+
+namespace {
+
+std::vector<size_t> FindAccessUnitStarts(CaptionCodec codec,
+                                         std::span<const uint8_t> data,
+                                         size_t from) {
+  std::vector<size_t> starts;
+  for (size_t index = from; index + 4 <= data.size(); ++index) {
+    if (data[index] != 0 || data[index + 1] != 0 || data[index + 2] != 1) {
+      continue;
+    }
+    const uint8_t header = data[index + 3];
+    const bool delimiter = codec == CaptionCodec::kH264
+                               ? (header & 0x1FU) == 9
+                               : ((header >> 1U) & 0x3FU) == 35;
+    if (!delimiter) {
+      index += 2;
+      continue;
+    }
+    starts.push_back(index > 0 && data[index - 1] == 0 ? index - 1 : index);
+    index += 2;
+  }
+  return starts;
+}
+
+}
+
+void TsDemuxer::EmitAccessUnit(Stream& stream, std::span<const uint8_t> data,
+                               const AccessUnit& unit) {
+  if (unit.torn) {
+    return;
+  }
+  stream.discontinuity_pending =
+      stream.discontinuity_pending || unit.discontinuity;
+  HandleVideo(stream, data, unit.pts, unit.dts, unit.random_access);
+}
+
+void TsDemuxer::FlushAccessUnit(Stream& stream) {
+  if (!stream.unit.active) {
+    return;
+  }
+  AccessUnit unit = std::move(stream.unit);
+  stream.unit = AccessUnit();
+  EmitAccessUnit(stream, unit.data, unit);
+}
+
+void TsDemuxer::AssembleVideo(Stream& stream, std::span<const uint8_t> payload,
+                              std::optional<int64_t> pts,
+                              std::optional<int64_t> dts, bool random_access) {
+  const CaptionCodec codec_kind = stream.kind == ts::EsKind::kH264
+                                      ? CaptionCodec::kH264
+                                      : CaptionCodec::kHevc;
+  if (!stream.unit.active && !stream.delimiters_seen &&
+      FindAccessUnitStarts(codec_kind, payload, 0).empty()) {
+    HandleVideo(stream, payload, pts, dts, random_access);
+    return;
+  }
+  stream.delimiters_seen = true;
+  const bool had_unit = stream.unit.active;
+  const size_t previous_size = had_unit ? stream.unit.data.size() : 0;
+  AccessUnit current = std::move(stream.unit);
+  stream.unit = AccessUnit();
+  std::vector<uint8_t> buffer = std::move(current.data);
+  current.data.clear();
+  buffer.insert(buffer.end(), payload.begin(), payload.end());
+  const size_t from = previous_size > 3 ? previous_size - 3 : 0;
+  std::vector<size_t> starts = FindAccessUnitStarts(codec_kind, buffer, from);
+  if (had_unit && !starts.empty() && starts.front() == 0) {
+    starts.erase(starts.begin());
+  }
+  const bool continues =
+      had_unit && (starts.empty() || starts.front() > previous_size);
+  if (continues && current.lost) {
+    current.torn = true;
+  }
+  current.lost = false;
+  const std::span<const uint8_t> whole = buffer;
+  bool has_current = had_unit;
+  size_t current_begin = 0;
+  if (!had_unit && (starts.empty() || starts.front() != 0)) {
+    stream.discontinuity_pending = true;
+  }
+  bool first = true;
+  for (const size_t begin : starts) {
+    bool flag = stream.discontinuity_pending;
+    stream.discontinuity_pending = false;
+    if (has_current) {
+      EmitAccessUnit(
+          stream, whole.subspan(current_begin, begin - current_begin), current);
+      flag = flag || current.torn;
+    }
+    current = AccessUnit();
+    current.discontinuity = flag;
+    if (first) {
+      current.pts = pts;
+      current.dts = dts;
+      current.random_access = random_access;
+      first = false;
+    }
+    current.active = true;
+    has_current = true;
+    current_begin = begin;
+  }
+  if (!has_current) {
+    return;
+  }
+  if (buffer.size() - current_begin > kTsMaxPesBytes) {
+    stream.discontinuity_pending = true;
+    return;
+  }
+  stream.unit = std::move(current);
+  stream.unit.data.assign(whole.begin() + static_cast<ptrdiff_t>(current_begin),
+                          whole.end());
+  stream.unit.active = true;
 }
 
 void TsDemuxer::HandleVideo(Stream& stream, std::span<const uint8_t> payload,
