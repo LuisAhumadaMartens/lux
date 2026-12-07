@@ -108,13 +108,15 @@ async function createFixtureServer() {
   return { server, requests, origin: `http://127.0.0.1:${server.address().port}` };
 }
 
+const skip = process.env.LUX_TEST_WASM_BINDINGS !== "1";
+
 for (const [path, fixture] of Object.entries(fixtures)) {
   if (fixture.unplayable) {
-    test(`reports an error for ${fixture.label} and stays responsive`, async () => {
+    test(`reports an error for ${fixture.label} and stays responsive`, { skip }, async () => {
       await rejectFixture(path);
     });
   } else {
-    test(`plays ${fixture.label} through the wasm engine and a media element`, async () => {
+    test(`plays ${fixture.label} through the wasm engine and a media element`, { skip }, async () => {
       await playFixture(path, fixture);
     });
   }
