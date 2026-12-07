@@ -224,6 +224,9 @@ class RecordingSink : public SampleSink {
   void OnDurationChanged(penumbra::MediaTime duration) override {
     changed_duration = duration;
   }
+  void OnSeekableRangeChanged(std::optional<SeekableRange> range) override {
+    seekable_ranges.push_back(range);
+  }
   void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                  std::vector<penumbra::EncodedSample> values) override {
     sample_tickets.push_back(ticket);
@@ -257,6 +260,7 @@ class RecordingSink : public SampleSink {
   std::vector<penumbra::SeekTicket> ended_tickets;
   std::optional<base::ErrorDetail> error;
   std::optional<penumbra::MediaTime> changed_duration;
+  std::vector<std::optional<SeekableRange>> seekable_ranges;
   bool opened = false;
   size_t opened_count = 0;
   std::function<void()> on_open;
@@ -607,10 +611,10 @@ class HlsPlaylistFailureTest : public ::testing::Test {
     failed.status = status;
     failed.headers = std::move(headers);
     ASSERT_TRUE(transport->video->SetScript(BodyScript(playlist)).ok());
-    ASSERT_TRUE(transport->audio
-                    ->SetScript(alternate ? BodyScript(playlist)
-                                          : std::move(failed))
-                    .ok());
+    ASSERT_TRUE(
+        transport->audio
+            ->SetScript(alternate ? BodyScript(playlist) : std::move(failed))
+            .ok());
     const auto fixture = ReadFixture("h264_aac.ts");
     ASSERT_FALSE(fixture.empty());
     ASSERT_TRUE(
@@ -1100,6 +1104,179 @@ TEST(AdaptiveSourceTest,
   EXPECT_FALSE(sink->error.has_value());
   runner->PostTask([&source] { source->Close(); });
   environment.RunUntilIdle();
+}
+
+std::string SlidingLivePlaylist(int first_sequence, int count,
+                                const std::string& extra_header = {}) {
+  std::string body = "#EXTM3U\n" + extra_header +
+                     "#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:" +
+                     std::to_string(first_sequence) + "\n";
+  for (int offset = 0; offset < count; ++offset) {
+    body.append("#EXTINF:4,\nsegment");
+    body.append(std::to_string(first_sequence + offset));
+    body.append(".ts\n");
+  }
+  return body;
+}
+
+struct SlidingLiveScenario {
+  static constexpr const char* kPlaylistUri = "https://cdn.example/live";
+
+  void Start(const std::string& first_fixture, bool include_credentials) {
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    config.fetch.include_credentials = include_credentials;
+    manifest::HlsParserOptions options;
+    options.base_uri = kPlaylistUri;
+    const auto parsed =
+        manifest::ParseHlsPlaylist(SlidingLivePlaylist(0, 1), options);
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(*parsed);
+    config.manifest_url = kPlaylistUri;
+    config.initial_position = penumbra::MediaTime::FromMilliseconds(100);
+    ASSERT_TRUE(
+        transport->SetScript(BodyScript(SlidingLivePlaylist(0, 1))).ok());
+    config.transport = transport;
+    runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    source = std::move(*created);
+    runner->PostTask([this] { source->Open(sink); });
+    environment.RunUntilIdle();
+    ASSERT_EQ(transport->Requests().size(), 1U);
+    ASSERT_GT(transport->Pump(), 0U);
+    const std::vector<uint8_t> fixture = ReadFixture(first_fixture);
+    ASSERT_FALSE(fixture.empty());
+    ASSERT_TRUE(
+        transport
+            ->SetScript(BodyScript(std::string(fixture.begin(), fixture.end())))
+            .ok());
+    environment.RunUntilIdle();
+    ASSERT_GT(transport->Pump(), 0U);
+    environment.RunUntilIdle();
+    ASSERT_TRUE(sink->opened);
+    ASSERT_FALSE(sink->error.has_value());
+  }
+
+  void Slide(const std::string& playlist, const std::string& next_fixture) {
+    const std::vector<uint8_t> fixture = ReadFixture(next_fixture);
+    ASSERT_FALSE(fixture.empty());
+    ASSERT_TRUE(transport->SetScript(BodyScript(playlist)).ok());
+    environment.FastForwardBy(absl::Seconds(4));
+    ASSERT_GT(transport->Pump(), 0U);
+    ASSERT_TRUE(
+        transport
+            ->SetScript(BodyScript(std::string(fixture.begin(), fixture.end())))
+            .ok());
+    environment.RunUntilIdle();
+    ASSERT_GT(transport->Pump(), 0U);
+    environment.RunUntilIdle();
+  }
+
+  void RequestSamples() {
+    runner->PostTask([this] {
+      source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+    });
+    environment.RunUntilIdle();
+  }
+
+  void Close() {
+    runner->PostTask([this] { source->Close(); });
+    environment.RunUntilIdle();
+  }
+
+  base::TestTaskEnvironment environment;
+  std::shared_ptr<penumbra::test::FakeHttpTransport> transport =
+      std::make_shared<penumbra::test::FakeHttpTransport>();
+  std::shared_ptr<base::SequencedTaskRunner> runner;
+  std::unique_ptr<AdaptiveSource> source;
+  std::shared_ptr<RecordingSink> sink = std::make_shared<RecordingSink>();
+};
+
+TEST(AdaptiveSourceTest, HlsLiveRefreshPublishesTheSlidingSeekableRange) {
+  SlidingLiveScenario scenario;
+  scenario.Start("hls_sliding_0.ts", false);
+  ASSERT_TRUE(scenario.sink->description.seekable_range.has_value());
+  EXPECT_EQ(scenario.sink->description.seekable_range->start,
+            penumbra::MediaTime::Zero());
+  EXPECT_EQ(scenario.sink->description.seekable_range->end,
+            penumbra::MediaTime::FromSeconds(4));
+  EXPECT_TRUE(scenario.sink->seekable_ranges.empty());
+
+  scenario.Slide(SlidingLivePlaylist(1, 2), "hls_sliding_1.ts");
+  ASSERT_FALSE(scenario.sink->error.has_value());
+  ASSERT_FALSE(scenario.sink->seekable_ranges.empty());
+  const std::optional<SeekableRange> latest =
+      scenario.sink->seekable_ranges.back();
+  ASSERT_TRUE(latest.has_value());
+  EXPECT_EQ(latest->start, penumbra::MediaTime::FromSeconds(4));
+  EXPECT_EQ(latest->end, penumbra::MediaTime::FromSeconds(12));
+
+  const std::size_t published = scenario.sink->seekable_ranges.size();
+  scenario.environment.FastForwardBy(absl::Seconds(1));
+  EXPECT_EQ(scenario.sink->seekable_ranges.size(), published);
+  scenario.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsLiveSeekAfterSlideResolvesAgainstTheNewWindow) {
+  SlidingLiveScenario scenario;
+  scenario.Start("hls_sliding_0.ts", false);
+  scenario.Slide(SlidingLivePlaylist(1, 2), "hls_sliding_1.ts");
+  ASSERT_FALSE(scenario.sink->error.has_value());
+  const SeekPoint expired = scenario.source->ResolveSeek(
+      penumbra::MediaTime::Zero(), SeekMode::kFast, FastSeekSnap::kPrevious);
+  EXPECT_EQ(expired.presentation_time, penumbra::MediaTime::FromSeconds(4));
+  const SeekPoint advanced =
+      scenario.source->ResolveSeek(penumbra::MediaTime::FromSeconds(9),
+                                   SeekMode::kFast, FastSeekSnap::kPrevious);
+  EXPECT_GE(advanced.presentation_time, penumbra::MediaTime::FromSeconds(8));
+  EXPECT_LE(advanced.presentation_time, penumbra::MediaTime::FromSeconds(9));
+  scenario.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsLiveMapsEmbeddedTimestampsToThePlaylistTimeline) {
+  SlidingLiveScenario scenario;
+  scenario.Start("h264_aac.ts", false);
+  scenario.RequestSamples();
+  ASSERT_FALSE(scenario.sink->samples.empty());
+  const penumbra::EncodedSample& first = scenario.sink->samples.front();
+  const penumbra::Timestamp& stamp =
+      first.dts.is_known() ? first.dts : first.pts;
+  const auto time = penumbra::ToMediaTime(stamp, penumbra::Rounding::kNearest);
+  ASSERT_TRUE(time.has_value());
+  EXPECT_EQ(*time, penumbra::MediaTime::Zero());
+  const auto last = penumbra::ToMediaTime(scenario.sink->samples.back().pts,
+                                          penumbra::Rounding::kNearest);
+  ASSERT_TRUE(last.has_value());
+  EXPECT_LT(*last, penumbra::MediaTime::FromSeconds(4));
+  scenario.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsLivePlaylistAndSegmentRequestsCarryCredentials) {
+  SlidingLiveScenario scenario;
+  scenario.Start("hls_sliding_0.ts", true);
+  scenario.Slide(SlidingLivePlaylist(1, 2), "hls_sliding_1.ts");
+  const std::vector<penumbra::HttpRequest> requests =
+      scenario.transport->Requests();
+  std::size_t playlists = 0;
+  for (const penumbra::HttpRequest& request : requests) {
+    EXPECT_TRUE(request.include_credentials) << request.url;
+    if (request.request_class == penumbra::RequestClass::kManifest) {
+      ++playlists;
+    }
+  }
+  EXPECT_GE(playlists, 2U);
+  scenario.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsLivePlaylistRequestsOmitCredentialsByDefault) {
+  SlidingLiveScenario scenario;
+  scenario.Start("hls_sliding_0.ts", false);
+  scenario.Slide(SlidingLivePlaylist(1, 2), "hls_sliding_1.ts");
+  for (const penumbra::HttpRequest& request : scenario.transport->Requests()) {
+    EXPECT_FALSE(request.include_credentials) << request.url;
+  }
+  scenario.Close();
 }
 
 TEST(AdaptiveSourceTest, InitialHlsPlaylistHttpFailureSurfacesStatus) {

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -205,6 +206,7 @@ struct HlsPresentationExtension {
   std::vector<HlsRenditionReport> rendition_reports;
   std::vector<HlsDateRange> date_ranges;
   std::vector<HlsRendition> renditions;
+  std::map<std::string, std::string, std::less<>> variables;
   bool strict_date_ranges = false;
   std::vector<HlsPart> trailing_parts;
   std::optional<penumbra::TimeDelta> part_target_duration;

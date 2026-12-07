@@ -18,6 +18,8 @@
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "test_util.h"
+#include "umbra/base/error_catalogue.h"
+#include "umbra/base/status.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/manifest/ids.h"
@@ -679,6 +681,283 @@ TEST(HlsMediaPlaylistRefresherTest, StopCancelsInFlightPlaylistRequest) {
   transport->Complete(0, LivePlaylist(0), "https://cdn.example/live.m3u8");
   environment.RunUntilIdle();
   EXPECT_TRUE(updates.empty());
+}
+
+std::string DatedPlaylist(std::int64_t first_sequence,
+                          std::int64_t segment_count,
+                          const std::string& date_time) {
+  std::string playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:" +
+      std::to_string(first_sequence) +
+      "\n#EXT-X-PROGRAM-DATE-TIME:" + date_time + "\n";
+  for (std::int64_t offset = 0; offset < segment_count; ++offset) {
+    playlist.append("#EXTINF:4,\nsegment");
+    playlist.append(std::to_string(first_sequence + offset));
+    playlist.append(".ts\n");
+  }
+  return playlist;
+}
+
+struct RenditionRefreshHarness {
+  RenditionRefreshHarness() {
+    presentation = LivePresentationWithAudio();
+    transport = std::make_shared<ManualTransport>();
+    runner =
+        environment.CreateSequencedTaskRunner(base::TaskPriority::kControl);
+  }
+
+  void Create(bool include_credentials = false,
+              std::optional<HlsRefreshCmcd> cmcd = std::nullopt) {
+    auto created = HlsMediaPlaylistRefresher::Create(
+        {.presentation = presentation,
+         .targets = {VideoTarget(presentation), AudioTarget(presentation)},
+         .transport = transport,
+         .runner = runner,
+         .max_playlist_bytes = std::size_t{1} << 20,
+         .strict = false,
+         .stale_playlist_failover = true,
+         .include_credentials = include_credentials,
+         .cmcd = std::move(cmcd),
+         .clock = &environment.clock(),
+         .on_update = [this](HlsMediaPlaylistRefreshUpdate update) {
+           updates.push_back(std::move(update));
+         }});
+    ASSERT_TRUE(created.ok()) << created.status();
+    refresher = *std::move(created);
+    runner->PostTask([this] { refresher->Start(); });
+    environment.RunUntilIdle();
+  }
+
+  void Respond(std::size_t index, const std::string& body) {
+    transport->Complete(index, body, transport->requests.at(index).url);
+    environment.RunUntilIdle();
+  }
+
+  void Finish() {
+    refresher->Stop();
+    environment.RunUntilIdle();
+  }
+
+  const Track* Find(std::size_t update, const char* id) const {
+    return updates.at(update).presentation->periods[0]->FindTrack(TrackId(id));
+  }
+
+  base::TestTaskEnvironment environment;
+  std::shared_ptr<const Presentation> presentation;
+  std::shared_ptr<ManualTransport> transport;
+  std::shared_ptr<base::SequencedTaskRunner> runner;
+  std::unique_ptr<HlsMediaPlaylistRefresher> refresher;
+  std::vector<HlsMediaPlaylistRefreshUpdate> updates;
+};
+
+TEST(HlsMediaPlaylistRefresherTest,
+     SequentialRenditionRefreshesToleratesNonOverlappingStaleSnapshots) {
+  RenditionRefreshHarness harness;
+  harness.Create();
+  ASSERT_EQ(harness.transport->requests.size(), 1U);
+  harness.Respond(0, SlidingPlaylist(0, 3));
+  ASSERT_EQ(harness.transport->requests.size(), 2U);
+  harness.Respond(1, SlidingPlaylist(0, 3));
+  ASSERT_EQ(harness.updates.size(), 2U);
+  ASSERT_TRUE(harness.updates[1].status.ok()) << harness.updates[1].status;
+  ASSERT_TRUE(harness.updates[1].presentation->live.has_value());
+  EXPECT_EQ(harness.updates[1].presentation->live->window_start,
+            test_data::Seconds(0));
+  EXPECT_EQ(harness.updates[1].presentation->live->window_end,
+            test_data::Seconds(12));
+
+  harness.environment.FastForwardBy(absl::Seconds(4));
+  ASSERT_EQ(harness.transport->requests.size(), 3U);
+  EXPECT_EQ(harness.transport->requests[2].url,
+            "https://cdn.example/live.m3u8");
+  harness.Respond(2, SlidingPlaylist(3, 3));
+  ASSERT_EQ(harness.updates.size(), 3U);
+  ASSERT_TRUE(harness.updates[2].status.ok()) << harness.updates[2].status;
+  EXPECT_EQ(harness.Find(2, "v1")->segments.Index()->FirstSequenceNumber(), 3);
+  EXPECT_EQ(harness.Find(2, "a1")->segments.Index()->FirstSequenceNumber(), 0);
+  EXPECT_EQ(harness.updates[2].presentation->live->window_start,
+            test_data::Seconds(0));
+  EXPECT_EQ(harness.updates[2].presentation->live->window_end,
+            test_data::Seconds(12));
+
+  ASSERT_EQ(harness.transport->requests.size(), 4U);
+  EXPECT_EQ(harness.transport->requests[3].url,
+            "https://cdn.example/audio.m3u8");
+  harness.Respond(3, SlidingPlaylist(3, 3));
+  ASSERT_EQ(harness.updates.size(), 4U);
+  ASSERT_TRUE(harness.updates[3].status.ok()) << harness.updates[3].status;
+  EXPECT_EQ(harness.updates[3].presentation->live->window_start,
+            test_data::Seconds(12));
+  EXPECT_EQ(harness.updates[3].presentation->live->window_end,
+            test_data::Seconds(24));
+  harness.Finish();
+}
+
+TEST(HlsMediaPlaylistRefresherTest,
+     PersistentlyDisjointRenditionWindowsAreRejectedAfterBothRefresh) {
+  RenditionRefreshHarness harness;
+  harness.Create();
+  harness.Respond(0, SlidingPlaylist(0, 3));
+  harness.Respond(1, SlidingPlaylist(0, 3));
+  harness.environment.FastForwardBy(absl::Seconds(4));
+  harness.Respond(2, SlidingPlaylist(3, 3));
+  ASSERT_EQ(harness.updates.size(), 3U);
+  ASSERT_TRUE(harness.updates[2].status.ok()) << harness.updates[2].status;
+
+  ASSERT_EQ(harness.transport->requests.size(), 4U);
+  harness.Respond(3, SlidingPlaylist(9, 3));
+  ASSERT_EQ(harness.updates.size(), 4U);
+  ASSERT_FALSE(harness.updates[3].status.ok());
+  const auto detail = base::GetErrorDetail(harness.updates[3].status);
+  ASSERT_TRUE(detail.ok() && detail->has_value());
+  EXPECT_EQ(detail->value().code, base::ErrorCode::kManifestInvalid);
+  harness.Finish();
+}
+
+TEST(HlsMediaPlaylistRefresherTest, AlignsRenditionsByProgramDateTimeAnchors) {
+  RenditionRefreshHarness harness;
+  harness.Create();
+  harness.Respond(0, DatedPlaylist(0, 3, "2026-01-01T00:00:00Z"));
+  harness.Respond(1, DatedPlaylist(0, 3, "2026-01-01T00:00:04Z"));
+  ASSERT_EQ(harness.updates.size(), 2U);
+  ASSERT_TRUE(harness.updates[1].status.ok()) << harness.updates[1].status;
+  const SegmentIndex* video = harness.Find(1, "v1")->segments.Index();
+  const SegmentIndex* audio = harness.Find(1, "a1")->segments.Index();
+  ASSERT_NE(video, nullptr);
+  ASSERT_NE(audio, nullptr);
+  EXPECT_EQ(video->Start(), test_data::Seconds(0));
+  EXPECT_EQ(audio->Start(), test_data::Seconds(4));
+  EXPECT_EQ(harness.updates[1].presentation->live->window_start,
+            test_data::Seconds(4));
+  EXPECT_EQ(harness.updates[1].presentation->live->window_end,
+            test_data::Seconds(12));
+  harness.Finish();
+}
+
+TEST(HlsMediaPlaylistRefresherTest, AlignsEarlierRenditionBeforeFirstOne) {
+  RenditionRefreshHarness harness;
+  harness.Create();
+  harness.Respond(0, DatedPlaylist(0, 3, "2026-01-01T00:00:08Z"));
+  harness.Respond(1, DatedPlaylist(0, 3, "2026-01-01T00:00:00Z"));
+  ASSERT_EQ(harness.updates.size(), 2U);
+  ASSERT_TRUE(harness.updates[1].status.ok()) << harness.updates[1].status;
+  EXPECT_EQ(harness.Find(1, "v1")->segments.Index()->Start(),
+            test_data::Seconds(0));
+  EXPECT_EQ(harness.Find(1, "a1")->segments.Index()->Start(),
+            test_data::Seconds(-8));
+  harness.Finish();
+}
+
+TEST(HlsMediaPlaylistRefresherTest, UsesImportedMultivariantVariables) {
+  Presentation base = *LivePresentation();
+  base.hls = HlsPresentationExtension();
+  base.hls->variables.emplace("host", "edge.example");
+  auto presentation = std::make_shared<const Presentation>(std::move(base));
+  base::TestTaskEnvironment environment;
+  auto transport = std::make_shared<ManualTransport>();
+  auto runner =
+      environment.CreateSequencedTaskRunner(base::TaskPriority::kControl);
+  std::vector<HlsMediaPlaylistRefreshUpdate> updates;
+  auto refresher = HlsMediaPlaylistRefresher::Create(
+      {.presentation = presentation,
+       .targets = {VideoTarget(presentation)},
+       .transport = transport,
+       .runner = runner,
+       .clock = &environment.clock(),
+       .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
+         updates.push_back(std::move(update));
+       }});
+  ASSERT_TRUE(refresher.ok()) << refresher.status();
+  runner->PostTask([&refresher] { (*refresher)->Start(); });
+  environment.RunUntilIdle();
+  ASSERT_EQ(transport->requests.size(), 1U);
+  transport->Complete(0,
+                      "#EXTM3U\n#EXT-X-DEFINE:IMPORT=\"host\"\n"
+                      "#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n"
+                      "#EXTINF:4,\nhttps://{$host}/segment0.ts\n"
+                      "#EXTINF:4,\nhttps://{$host}/segment1.ts\n",
+                      "https://cdn.example/live.m3u8");
+  environment.RunUntilIdle();
+  ASSERT_EQ(updates.size(), 1U);
+  ASSERT_TRUE(updates[0].status.ok()) << updates[0].status;
+  const auto* const track =
+      updates[0].presentation->periods[0]->FindTrack(TrackId("v1"));
+  ASSERT_NE(track, nullptr);
+  ASSERT_TRUE(track->segments.is_resolved());
+  EXPECT_EQ(track->segments.Index()->At(0).uri,
+            "https://edge.example/segment0.ts");
+  ASSERT_TRUE(updates[0].presentation->hls.has_value());
+  EXPECT_EQ(updates[0].presentation->hls->variables.at("host"), "edge.example");
+  (*refresher)->Stop();
+  environment.RunUntilIdle();
+}
+
+TEST(HlsMediaPlaylistRefresherTest, UnknownImportedVariableFailsTheRefresh) {
+  RenditionRefreshHarness harness;
+  harness.Create();
+  harness.Respond(0,
+                  "#EXTM3U\n#EXT-X-DEFINE:IMPORT=\"host\"\n"
+                  "#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n"
+                  "#EXTINF:4,\nhttps://{$host}/segment0.ts\n");
+  ASSERT_EQ(harness.updates.size(), 1U);
+  EXPECT_FALSE(harness.updates[0].status.ok());
+  harness.Finish();
+}
+
+TEST(HlsMediaPlaylistRefresherTest, PropagatesCredentialsToPlaylistRequests) {
+  RenditionRefreshHarness harness;
+  harness.Create(true);
+  harness.Respond(0, SlidingPlaylist(0, 3));
+  harness.Respond(1, SlidingPlaylist(0, 3));
+  harness.environment.FastForwardBy(absl::Seconds(4));
+  ASSERT_GE(harness.transport->requests.size(), 3U);
+  for (const penumbra::HttpRequest& request : harness.transport->requests) {
+    EXPECT_TRUE(request.include_credentials) << request.url;
+  }
+  harness.Finish();
+}
+
+TEST(HlsMediaPlaylistRefresherTest, AddsCmcdHeadersToPlaylistRequests) {
+  RenditionRefreshHarness harness;
+  harness.Create(false, HlsRefreshCmcd{.query = false,
+                                       .session_id = "session-1",
+                                       .content_id = "episode-1"});
+  ASSERT_EQ(harness.transport->requests.size(), 1U);
+  const penumbra::HttpRequest& request = harness.transport->requests[0];
+  EXPECT_EQ(request.url.find("CMCD="), std::string::npos);
+  bool found = false;
+  for (const penumbra::HttpHeader& header : request.headers) {
+    if (header.name == "CMCD-Session") {
+      found = true;
+      EXPECT_NE(header.value.find(",st=l"), std::string::npos);
+    }
+  }
+  EXPECT_TRUE(found);
+  harness.Finish();
+}
+
+TEST(HlsMediaPlaylistRefresherTest, CmcdQueryIsRemovedFromTheResolvedUrl) {
+  RenditionRefreshHarness harness;
+  harness.Create(false, HlsRefreshCmcd{.query = true,
+                                       .session_id = "session-1",
+                                       .content_id = "episode-1"});
+  ASSERT_EQ(harness.transport->requests.size(), 1U);
+  const std::string wire = harness.transport->requests[0].url;
+  EXPECT_NE(wire.find("CMCD="), std::string::npos);
+  harness.transport->Complete(0, SlidingPlaylist(0, 3), wire);
+  harness.environment.RunUntilIdle();
+  ASSERT_EQ(harness.updates.size(), 1U);
+  ASSERT_TRUE(harness.updates[0].status.ok()) << harness.updates[0].status;
+  EXPECT_EQ(harness.updates[0].playlist_uri, "https://cdn.example/live.m3u8");
+  harness.Finish();
+}
+
+TEST(HlsMediaPlaylistRefresherTest, OmitsCredentialsByDefault) {
+  RenditionRefreshHarness harness;
+  harness.Create();
+  ASSERT_EQ(harness.transport->requests.size(), 1U);
+  EXPECT_FALSE(harness.transport->requests[0].include_credentials);
+  harness.Finish();
 }
 
 }

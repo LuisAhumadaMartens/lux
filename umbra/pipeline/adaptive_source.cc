@@ -13,8 +13,8 @@
 #include <memory>
 #include <optional>
 #include <random>
-#include <set>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -821,7 +821,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                 : PickTrack(*config_.presentation, penumbra::StreamType::kAudio,
                             config_.initial_audio_track)),
         bandwidth_estimator_(abr::CreateBandwidthEstimator()),
-        abr_policy_(abr::CreateAbrPolicy()) {}
+        abr_policy_(abr::CreateAbrPolicy()) {
+    hls_live_timeline_ =
+        config_.presentation->protocol == manifest::Protocol::kHls &&
+        config_.presentation->type == manifest::PresentationType::kDynamic;
+  }
 
   absl::Status Start(std::shared_ptr<SampleSink> sink) {
     sink_ = std::move(sink);
@@ -902,6 +906,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
          .stale_playlist_failover =
              !config_.settings.has_value() ||
              config_.settings->Get(settings::kHlsLiveStalePlaylistFailover),
+         .include_credentials = config_.fetch.include_credentials,
+         .cmcd = config_.fetch.cmcd.has_value()
+                     ? std::make_optional(manifest::HlsRefreshCmcd{
+                           .query = config_.fetch.cmcd->query,
+                           .session_id = config_.fetch.cmcd->session_id,
+                           .content_id = config_.fetch.cmcd->content_id})
+                     : std::nullopt,
          .clock = config_.clock,
          .on_update =
              [weak](const manifest::HlsMediaPlaylistRefreshUpdate& update) {
@@ -944,6 +955,24 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     add(video_track_, true);
     add(audio_track_, false);
     return targets;
+  }
+
+  void PublishHlsSeekableRange() {
+    if (!opened_ || sink_ == nullptr ||
+        config_.presentation->protocol != manifest::Protocol::kHls) {
+      return;
+    }
+    const std::optional<SeekableRange> range = LiveSeekableRange();
+    const bool unchanged =
+        range.has_value() == published_seekable_range_.has_value() &&
+        (!range.has_value() ||
+         (range->start == published_seekable_range_->start &&
+          range->end == published_seekable_range_->end));
+    if (unchanged) {
+      return;
+    }
+    published_seekable_range_ = range;
+    sink_->OnSeekableRangeChanged(range);
   }
 
   void RefreshHlsSelection() {
@@ -1507,6 +1536,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       sink_->OnDurationChanged(penumbra::MediaTime::FromMicroseconds(
           config_.presentation->duration.InMicroseconds()));
     }
+    PublishHlsSeekableRange();
     RefreshHlsSelection();
   }
 
@@ -2834,6 +2864,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     rebase.shift = penumbra::TimeDelta::Zero();
     rebase.target = segment.start;
     if (segment.discontinuity_sequence == *rebase.anchor) {
+      if (hls_live_shift_.has_value()) {
+        rebase.shift = *hls_live_shift_;
+        rebase.skew = penumbra::TimeDelta::Zero();
+        return;
+      }
       rebase.measuring = !rebase.skew.has_value() && segment.start.is_finite();
       return;
     }
@@ -2865,6 +2900,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         if (rebase.measuring) {
           rebase.skew = mapping->ToPresentation(*media) - rebase.target;
           rebase.measuring = false;
+          if (hls_live_timeline_) {
+            hls_live_shift_ = penumbra::TimeDelta::Zero() - *rebase.skew;
+            rebase.shift = *hls_live_shift_;
+            rebase.skew = penumbra::TimeDelta::Zero();
+          }
         } else {
           const penumbra::MediaTime target =
               rebase.target + rebase.skew.value_or(penumbra::TimeDelta::Zero());
@@ -3039,6 +3079,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     description.duration = PresentationDuration();
     description.seekable_range = LiveSeekableRange();
+    published_seekable_range_ = description.seekable_range;
     opened_ = true;
     const auto sink = sink_;
     sink->OnOpened(std::move(description));
@@ -3222,6 +3263,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::optional<manifest::TimelineMapping>, fetch::kStreamKindCount>
       timelines_;
   std::array<DiscontinuityRebase, fetch::kStreamKindCount> rebases_;
+  bool hls_live_timeline_ = false;
+  std::optional<penumbra::TimeDelta> hls_live_shift_;
   std::array<std::optional<ResolvedIndex>, fetch::kStreamKindCount>
       resolved_indexes_;
   std::shared_ptr<const manifest::Track> video_track_;
@@ -3251,6 +3294,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   penumbra::MediaTime active_position_ = penumbra::MediaTime::Zero();
   bool cmcd_startup_complete_ = false;
   bool opened_ = false;
+  std::optional<SeekableRange> published_seekable_range_;
   bool published_video_ = false;
   bool published_audio_ = false;
   bool dash_at_end_ = false;

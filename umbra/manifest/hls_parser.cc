@@ -429,6 +429,10 @@ class HlsParser {
       if (!master_status.ok()) {
         return master_status;
       }
+      if (!variables_.empty()) {
+        hls_.variables = variables_;
+        has_hls_metadata_ = true;
+      }
     } else {
       if (!options_.base_uri.empty()) {
         hls_.media_playlist_uri = options_.base_uri;

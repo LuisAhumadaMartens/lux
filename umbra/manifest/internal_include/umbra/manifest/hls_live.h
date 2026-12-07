@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,12 @@ struct HlsMediaPlaylistRefreshUpdate {
   std::vector<penumbra::HttpHeader> response_headers;
 };
 
+struct HlsRefreshCmcd {
+  bool query = false;
+  std::string session_id;
+  std::string content_id;
+};
+
 struct HlsMediaPlaylistRefresherConfig {
   std::shared_ptr<const Presentation> presentation;
   std::vector<HlsMediaPlaylistTarget> targets;
@@ -46,6 +53,8 @@ struct HlsMediaPlaylistRefresherConfig {
   std::size_t max_playlist_bytes = std::size_t{16} * 1024 * 1024;
   bool strict = false;
   bool stale_playlist_failover = true;
+  bool include_credentials = false;
+  std::optional<HlsRefreshCmcd> cmcd;
   const base::TickClock* clock = nullptr;
   std::function<void(HlsMediaPlaylistRefreshUpdate)> on_update;
 };

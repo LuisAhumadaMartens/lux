@@ -278,11 +278,20 @@ resolver-less dynamic HLS stream waits for that update instead of failing its de
 reload timing and stale-playlist recovery are tracked independently for each selected playlist; an `ENDLIST` response
 stops that playlist, and playback ends once all selected playlists are static. Refresh scheduling uses monotonic time.
 Overlapping media sequences retain their existing presentation times; a non-overlapping window needs program-date-time
-anchors or an exactly contiguous media sequence to be aligned. Invalid refreshed manifests stop further reloads and
+anchors or an exactly contiguous media sequence to be aligned. The first playlist of a selection starts its timeline
+at zero. A rendition whose playlist is first resolved while another selected rendition is already resolved is placed
+on that rendition's timeline using program-date-time, so renditions with different anchors keep their offset; without
+program-date-time on both sides it starts at zero. Media playlists are parsed with the variables that the multivariant
+playlist defines, so `EXT-X-DEFINE:IMPORT` resolves, and playlist requests carry credentials when
+`FetchConfig::include_credentials` is set. Invalid refreshed manifests stop further reloads and
 fail playback with the manifest error. Playlist request failures use per-playlist bounded manifest-load recovery,
 including backoff and eligible `Retry-After` delays; a selected-pathway failover is attempted when available. Exhausted
 or non-retryable failures surface a network error with HTTP status detail. The advertised live window is the
-intersection of selected playlists' available windows, and a refresh with no common window is rejected.
+intersection of selected playlists' available windows. Selected playlists are fetched one at a time, so a refreshed
+rendition can briefly have no overlap with the other rendition's previous snapshot, for example when both advance
+from `[0, 12]` to `[12, 24]`. That response is accepted and the previously published window is kept. The refresh is
+rejected only when the windows still have no overlap after every selected playlist has been refreshed since the
+disagreement began.
 
 Runtime refresh currently accepts a single resolved media index and a single discontinuity period. A refreshed
 playlist that requires combining multiple indexes or discontinuity periods is rejected rather than flattening

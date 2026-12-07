@@ -32,6 +32,7 @@
 #include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
+#include "umbra/source/cmcd.h"
 
 namespace umbra::manifest {
 namespace {
@@ -136,14 +137,82 @@ absl::StatusOr<std::shared_ptr<const SegmentIndex>> PlaylistIndex(
   return search.track->segments.SharedIndex();
 }
 
+std::optional<Segment> FirstDatedSegment(const SegmentIndex& index) {
+  for (std::size_t position = 0; position < index.size(); ++position) {
+    Segment segment = index.At(position);
+    if (segment.program_date_time.has_value() && segment.start.is_finite()) {
+      return segment;
+    }
+  }
+  return std::nullopt;
+}
+
+std::optional<TimeDelta> OffsetFromReferences(
+    const Presentation& previous, const std::vector<TrackId>& references,
+    const SegmentIndex& incoming) {
+  const std::optional<Segment> anchor = FirstDatedSegment(incoming);
+  if (!anchor.has_value()) {
+    return std::nullopt;
+  }
+  for (const TrackId& reference : references) {
+    const std::shared_ptr<const Track> track = FindTrack(previous, reference);
+    const SegmentIndex* index =
+        track == nullptr ? nullptr : track->segments.Index();
+    if (index == nullptr || index->empty()) {
+      continue;
+    }
+    const std::optional<Segment> dated = FirstDatedSegment(*index);
+    if (!dated.has_value()) {
+      continue;
+    }
+    const absl::Duration elapsed =
+        *anchor->program_date_time - *dated->program_date_time;
+    return dated->start - anchor->start +
+           TimeDelta::FromMicroseconds(absl::ToInt64Microseconds(elapsed));
+  }
+  return std::nullopt;
+}
+
+std::shared_ptr<const SegmentIndex> ShiftedIndex(
+    const std::shared_ptr<const SegmentIndex>& incoming, TimeDelta offset,
+    absl::Status& status) {
+  ExplicitSegmentIndexParameters parameters;
+  parameters.first_sequence_number = incoming->FirstSequenceNumber();
+  parameters.init_sections = incoming->InitSections();
+  parameters.key_references = incoming->KeyReferences();
+  parameters.segments.reserve(incoming->size());
+  for (std::size_t position = 0; position < incoming->size(); ++position) {
+    Segment segment = incoming->At(position);
+    segment.start = segment.start + offset;
+    parameters.segments.push_back(std::move(segment));
+  }
+  auto shifted = ExplicitSegmentIndex::Create(std::move(parameters));
+  if (!shifted.ok()) {
+    status = shifted.status();
+    return nullptr;
+  }
+  return std::shared_ptr<const SegmentIndex>(*std::move(shifted));
+}
+
 absl::StatusOr<std::pair<std::shared_ptr<const SegmentIndex>, TimeDelta>>
 AlignPlaylistIndex(const Presentation& previous, const TrackId& track_id,
+                   const std::vector<TrackId>& references,
                    const std::shared_ptr<const SegmentIndex>& incoming) {
   const std::shared_ptr<const Track> track = FindTrack(previous, track_id);
   const SegmentIndex* before =
       track == nullptr ? nullptr : track->segments.Index();
   if (before == nullptr || before->empty()) {
-    return std::pair(incoming, TimeDelta::Zero());
+    const std::optional<TimeDelta> offset =
+        OffsetFromReferences(previous, references, *incoming);
+    if (!offset.has_value() || offset->InMicroseconds() == 0) {
+      return std::pair(incoming, TimeDelta::Zero());
+    }
+    absl::Status status = absl::OkStatus();
+    auto shifted = ShiftedIndex(incoming, *offset, status);
+    if (!status.ok()) {
+      return status;
+    }
+    return std::pair(std::move(shifted), *offset);
   }
   TimeDelta offset = TimeDelta::Zero();
   const std::int64_t first =
@@ -180,22 +249,12 @@ AlignPlaylistIndex(const Presentation& previous, const TrackId& track_id,
   if (offset.InMicroseconds() == 0) {
     return std::pair(incoming, offset);
   }
-  ExplicitSegmentIndexParameters parameters;
-  parameters.first_sequence_number = incoming->FirstSequenceNumber();
-  parameters.init_sections = incoming->InitSections();
-  parameters.key_references = incoming->KeyReferences();
-  parameters.segments.reserve(incoming->size());
-  for (std::size_t position = 0; position < incoming->size(); ++position) {
-    Segment segment = incoming->At(position);
-    segment.start = segment.start + offset;
-    parameters.segments.push_back(std::move(segment));
+  absl::Status status = absl::OkStatus();
+  auto shifted = ShiftedIndex(incoming, offset, status);
+  if (!status.ok()) {
+    return status;
   }
-  auto shifted = ExplicitSegmentIndex::Create(std::move(parameters));
-  if (!shifted.ok()) {
-    return shifted.status();
-  }
-  return std::pair(std::shared_ptr<const SegmentIndex>(*std::move(shifted)),
-                   offset);
+  return std::pair(std::move(shifted), offset);
 }
 
 std::optional<TrackId> FirstTrackId(
@@ -225,6 +284,12 @@ struct PlaylistJobSnapshot {
   std::vector<HlsMediaPlaylistTarget> targets;
   PresentationType type = PresentationType::kDynamic;
   std::optional<LiveInfo> live;
+  bool refreshed_since_conflict = true;
+};
+
+struct RefreshedPresentation {
+  std::shared_ptr<const Presentation> presentation;
+  bool window_pending = false;
 };
 
 struct ParsedPlaylistUpdate {
@@ -232,6 +297,7 @@ struct ParsedPlaylistUpdate {
   PresentationType type = PresentationType::kDynamic;
   std::optional<LiveInfo> live;
   bool changed = false;
+  bool window_pending = false;
   std::string final_url;
 };
 
@@ -345,8 +411,21 @@ std::optional<LiveInfo> LatestLiveInfo(
   return live;
 }
 
-absl::Status UpdateLiveWindow(LiveInfo& live, const Presentation& presentation,
-                              const std::vector<PlaylistJobSnapshot>& jobs) {
+bool AllRefreshedSinceConflict(const std::vector<PlaylistJobSnapshot>& jobs) {
+  return std::ranges::all_of(jobs, [](const PlaylistJobSnapshot& job) {
+    return job.refreshed_since_conflict;
+  });
+}
+
+bool UsableWindow(const std::optional<LiveInfo>& live) {
+  return live.has_value() && live->window_start.is_finite() &&
+         live->window_end.is_finite() && live->window_end > live->window_start;
+}
+
+absl::StatusOr<bool> UpdateLiveWindow(
+    LiveInfo& live, const Presentation& presentation,
+    const std::vector<PlaylistJobSnapshot>& jobs,
+    const std::optional<LiveInfo>& previous_live, bool conflict_open) {
   bool found_index = false;
   for (const PlaylistJobSnapshot& job : jobs) {
     for (const HlsMediaPlaylistTarget& target : job.targets) {
@@ -371,20 +450,30 @@ absl::Status UpdateLiveWindow(LiveInfo& live, const Presentation& presentation,
     }
   }
   if (found_index && live.window_end <= live.window_start) {
-    return InvalidManifest(
-        "selected HLS media playlists have no common live window");
+    if (conflict_open && AllRefreshedSinceConflict(jobs)) {
+      return InvalidManifest(
+          "selected HLS media playlists have no common live window");
+    }
+    if (!UsableWindow(previous_live)) {
+      return InvalidManifest(
+          "selected HLS media playlists have no common live window");
+    }
+    live.window_start = previous_live->window_start;
+    live.window_end = previous_live->window_end;
+    return true;
   }
-  return absl::OkStatus();
+  return false;
 }
 
-absl::StatusOr<std::shared_ptr<const Presentation>> BuildRefreshedPresentation(
+absl::StatusOr<RefreshedPresentation> BuildRefreshedPresentation(
     const std::shared_ptr<const Presentation>& previous,
     const std::vector<PlaylistJobSnapshot>& jobs,
     const std::vector<HlsMediaPlaylistTarget>& current_targets,
     const Presentation& media_playlist,
     const std::shared_ptr<const SegmentIndex>& index,
-    const std::string& final_url) {
+    const std::string& final_url, bool conflict_open) {
   Presentation next = *previous;
+  bool window_pending = false;
   for (const HlsMediaPlaylistTarget& target : current_targets) {
     absl::Status status = ReplacePlaylistTrack(next, target, index, final_url);
     if (!status.ok()) {
@@ -404,14 +493,21 @@ absl::StatusOr<std::shared_ptr<const Presentation>> BuildRefreshedPresentation(
     next.type = PresentationType::kDynamic;
     std::optional<LiveInfo> live = LatestLiveInfo(jobs);
     if (live.has_value()) {
-      if (absl::Status status = UpdateLiveWindow(*live, next, jobs);
-          !status.ok()) {
-        return status;
+      auto pending =
+          UpdateLiveWindow(*live, next, jobs, previous->live, conflict_open);
+      if (!pending.ok()) {
+        return pending.status();
       }
+      window_pending = *pending;
       next.live = live;
     }
   }
-  return RefreshPresentation(previous, std::move(next));
+  auto refreshed = RefreshPresentation(previous, std::move(next));
+  if (!refreshed.ok()) {
+    return refreshed.status();
+  }
+  return RefreshedPresentation{.presentation = *std::move(refreshed),
+                               .window_pending = window_pending};
 }
 
 }
@@ -425,9 +521,12 @@ class HlsMediaPlaylistRefresher::Impl final
              std::string requested_url, std::size_t max_bytes, bool strict,
              std::shared_ptr<const Presentation> previous,
              std::vector<PlaylistJobSnapshot> jobs,
-             std::vector<HlsMediaPlaylistTarget> targets,
+             std::vector<HlsMediaPlaylistTarget> targets, bool conflict_open,
+             std::string wire_url, std::string injected_cmcd,
              std::shared_ptr<std::atomic_bool> active)
         : owner_(std::move(owner)),
+          wire_url_(std::move(wire_url)),
+          injected_cmcd_(std::move(injected_cmcd)),
           generation_(generation),
           requested_url_(std::move(requested_url)),
           max_bytes_(max_bytes),
@@ -435,6 +534,7 @@ class HlsMediaPlaylistRefresher::Impl final
           previous_(std::move(previous)),
           jobs_(std::move(jobs)),
           targets_(std::move(targets)),
+          conflict_open_(conflict_open),
           active_(std::move(active)) {}
 
     absl::Status OnResponse(penumbra::HttpResponseHead head) override {
@@ -475,10 +575,24 @@ class HlsMediaPlaylistRefresher::Impl final
         final_url = metrics.final_url.empty() ? requested_url_
                                               : std::move(metrics.final_url);
       }
+      if (!injected_cmcd_.empty() && final_url == wire_url_) {
+        final_url = requested_url_;
+      } else if (!injected_cmcd_.empty()) {
+        auto logical = source::RemoveInjectedCmcdQuery(std::move(final_url),
+                                                       injected_cmcd_);
+        if (!logical.ok()) {
+          PostFailure(logical.status());
+          return absl::OkStatus();
+        }
+        final_url = *std::move(logical);
+      }
       const std::string text(body_.begin(), body_.end());
       HlsParserOptions options;
       options.base_uri = final_url;
       options.strict = strict_;
+      if (previous_->hls.has_value()) {
+        options.imported_variables = previous_->hls->variables;
+      }
       auto parsed = ParseHlsPlaylist(text, options);
       if (!parsed.ok()) {
         PostFailure(parsed.status());
@@ -502,7 +616,14 @@ class HlsMediaPlaylistRefresher::Impl final
         PostFailure(index.status());
         return absl::OkStatus();
       }
-      auto aligned = AlignPlaylistIndex(*previous_, *identity, *index);
+      std::vector<TrackId> references;
+      for (std::size_t job = 0; job + 1 < jobs_.size(); ++job) {
+        for (const HlsMediaPlaylistTarget& other : jobs_[job].targets) {
+          references.push_back(other.track);
+        }
+      }
+      auto aligned =
+          AlignPlaylistIndex(*previous_, *identity, references, *index);
       if (!aligned.ok()) {
         PostFailure(aligned.status());
         return absl::OkStatus();
@@ -523,16 +644,18 @@ class HlsMediaPlaylistRefresher::Impl final
           before_index == nullptr || !before_index->Equals(*aligned->first);
       auto refreshed =
           BuildRefreshedPresentation(previous_, jobs_, targets_, media_playlist,
-                                     aligned->first, final_url);
+                                     aligned->first, final_url, conflict_open_);
       if (!refreshed.ok()) {
         PostFailure(refreshed.status());
         return absl::OkStatus();
       }
-      PostResult(ParsedPlaylistUpdate{.presentation = std::move(*refreshed),
-                                      .type = media_playlist.type,
-                                      .live = media_playlist.live,
-                                      .changed = changed,
-                                      .final_url = std::move(final_url)});
+      PostResult(ParsedPlaylistUpdate{
+          .presentation = std::move(refreshed->presentation),
+          .type = media_playlist.type,
+          .live = media_playlist.live,
+          .changed = changed,
+          .window_pending = refreshed->window_pending,
+          .final_url = std::move(final_url)});
       return absl::OkStatus();
     }
 
@@ -572,6 +695,8 @@ class HlsMediaPlaylistRefresher::Impl final
     std::uint64_t generation_ = 0;
     std::string requested_url_;
     std::string response_url_;
+    std::string wire_url_;
+    std::string injected_cmcd_;
     std::size_t max_bytes_ = 0;
     bool strict_ = false;
     bool rejected_ = false;
@@ -579,6 +704,7 @@ class HlsMediaPlaylistRefresher::Impl final
     std::shared_ptr<const Presentation> previous_;
     std::vector<PlaylistJobSnapshot> jobs_;
     std::vector<HlsMediaPlaylistTarget> targets_;
+    bool conflict_open_ = false;
     std::shared_ptr<std::atomic_bool> active_;
   };
 
@@ -591,6 +717,7 @@ class HlsMediaPlaylistRefresher::Impl final
     PresentationType type = PresentationType::kDynamic;
     bool has_response = false;
     bool ended = false;
+    std::uint64_t response_serial = 0;
   };
 
   explicit Impl(HlsMediaPlaylistRefresherConfig config)
@@ -715,6 +842,7 @@ class HlsMediaPlaylistRefresher::Impl final
           job.type = old->type;
           job.has_response = old->has_response;
           job.ended = old->ended;
+          job.response_serial = old->response_serial;
         }
         next.push_back(std::move(job));
         found = std::prev(next.end());
@@ -783,23 +911,66 @@ class HlsMediaPlaylistRefresher::Impl final
     request.url = jobs_[index].uri;
     request.request_class = penumbra::RequestClass::kManifest;
     request.priority = penumbra::RequestPriority::kHigh;
+    request.include_credentials = config_.include_credentials;
+    const std::string logical_url = request.url;
+    std::string injected_cmcd;
+    if (config_.cmcd.has_value()) {
+      source::CmcdData data;
+      data.object_type = source::CmcdObjectType::kManifest;
+      data.streaming_format = source::CmcdStreamingFormat::kHls;
+      data.session_id = config_.cmcd->session_id;
+      if (!config_.cmcd->content_id.empty()) {
+        data.content_id = config_.cmcd->content_id;
+      }
+      data.stream_type = source::CmcdStreamType::kLive;
+      absl::Status cmcd_status = absl::OkStatus();
+      if (config_.cmcd->query) {
+        auto query = source::SerializeCmcdQuery(data);
+        cmcd_status = query.status();
+        if (query.ok()) {
+          cmcd_status = source::AddCmcdQuery(request.url, *query);
+        }
+        if (cmcd_status.ok()) {
+          injected_cmcd = *std::move(query);
+        }
+      } else {
+        auto headers = source::SerializeCmcdHeaders(data);
+        cmcd_status = headers.status();
+        if (headers.ok()) {
+          for (auto& [name, value] : *headers) {
+            request.headers.push_back(
+                {.name = std::move(name), .value = std::move(value)});
+          }
+        }
+      }
+      if (!cmcd_status.ok()) {
+        RequestFailed(request_generation, std::move(cmcd_status), 0, {});
+        return;
+      }
+    }
     std::vector<PlaylistJobSnapshot> snapshots;
     snapshots.reserve(jobs_.size());
     for (std::size_t job_index = 0; job_index < jobs_.size(); ++job_index) {
       if (job_index == index) {
         continue;
       }
-      snapshots.push_back({.targets = jobs_[job_index].targets,
-                           .type = jobs_[job_index].type,
-                           .live = jobs_[job_index].live});
+      snapshots.push_back(
+          {.targets = jobs_[job_index].targets,
+           .type = jobs_[job_index].type,
+           .live = jobs_[job_index].live,
+           .refreshed_since_conflict =
+               conflict_open_ &&
+               jobs_[job_index].response_serial >= conflict_serial_});
     }
     snapshots.push_back({.targets = jobs_[index].targets,
                          .type = jobs_[index].type,
-                         .live = jobs_[index].live});
+                         .live = jobs_[index].live,
+                         .refreshed_since_conflict = true});
     auto receiver = std::make_shared<Receiver>(
-        weak_from_this(), request_generation, request.url,
+        weak_from_this(), request_generation, logical_url,
         config_.max_playlist_bytes, config_.strict, presentation_,
-        std::move(snapshots), jobs_[index].targets, request_active_);
+        std::move(snapshots), jobs_[index].targets, conflict_open_, request.url,
+        std::move(injected_cmcd), request_active_);
     auto started = config_.transport->Start(std::move(request), receiver);
     if (!started.ok()) {
       RequestFailed(request_generation, started.status(), 0, {});
@@ -865,6 +1036,13 @@ class HlsMediaPlaylistRefresher::Impl final
       return;
     }
     jobs_[index].has_response = true;
+    jobs_[index].response_serial = ++response_serial_;
+    if (!parsed.window_pending) {
+      conflict_open_ = false;
+    } else if (!conflict_open_) {
+      conflict_open_ = true;
+      conflict_serial_ = jobs_[index].response_serial;
+    }
     jobs_[index].type = parsed.type;
     jobs_[index].live = parsed.live;
     active_job_.reset();
@@ -916,6 +1094,9 @@ class HlsMediaPlaylistRefresher::Impl final
   std::shared_ptr<std::atomic_bool> request_active_;
   std::optional<std::size_t> active_job_;
   std::uint64_t generation_ = 0;
+  std::uint64_t response_serial_ = 0;
+  std::uint64_t conflict_serial_ = 0;
+  bool conflict_open_ = false;
   bool started_ = false;
   bool stopped_ = false;
   bool initial_update_delivered_ = false;

@@ -86,6 +86,13 @@ period, applies stable presentation snapshots to the selected streams and
 stops refreshing when an update changes the presentation to static. See the
 [live DASH architecture](dash-live.md) for timing and refresh rules.
 
+For a dynamic HLS presentation, the source publishes a new seekable range to the sink each time a refresh changes the
+live window, through `SampleSink::OnSeekableRangeChanged`. The playback state machine clamps seeks against the latest
+range, so a sliding window stays seekable and expired positions are no longer offered. Playlist timelines start at
+zero, but the timestamps inside live segments are arbitrary. The source measures the offset between the first demuxed
+sample and the start of its segment once, applies it to every selected stream, and so places samples on the playlist
+timeline that the seekable range describes. Static HLS keeps its container timestamps.
+
 The source holds one demuxer per selected stream. MPEG-TS segments use the TS
 demuxer, while ISO-BMFF initialisation and media segments use the MP4 demuxer.
 The initialisation segment establishes stream configuration; each media segment
