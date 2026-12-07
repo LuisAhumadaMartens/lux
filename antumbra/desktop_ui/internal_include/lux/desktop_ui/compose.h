@@ -7,9 +7,11 @@
 
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/geometry.h"
 #include "lux/desktop_ui/layout.h"
 #include "lux/desktop_ui/strings.h"
 #include "lux/desktop_ui/text_shaper.h"
+#include "penumbra/interface/port_types.h"
 #include "umbra/player/text_track.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
@@ -31,14 +33,14 @@ struct FrameInput {
   Interaction interaction;
   float chrome_alpha = 0;
   Size viewport;
+  Rect video_rect;
+  float pixel_density = 1;
   const std::vector<umbra::player::TextCue>* captions = nullptr;
   std::int64_t media_time_us = 0;
+  penumbra::CaptionPreferences caption_preferences;
 };
 
 [[nodiscard]] DrawList Compose(const FrameInput& input);
-
-[[nodiscard]] std::vector<umbra::player::TextCue> ShowingCaptionCues(
-    const umbra::player::TextTrackList& tracks);
 
 [[nodiscard]] std::int64_t ExtrapolatedPosition(
     const umbra::ui::SeekBarSection& seek_bar, std::int64_t now_us);

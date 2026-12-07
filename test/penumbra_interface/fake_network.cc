@@ -24,8 +24,9 @@ namespace {
 template <typename Base>
 class ScriptedHandle final : public Base {
  public:
-  explicit ScriptedHandle(std::shared_ptr<ScriptedDelivery> delivery)
-      : delivery_(std::move(delivery)) {}
+  explicit ScriptedHandle(std::shared_ptr<ScriptedDelivery> delivery,
+                          bool ignore_pause = false)
+      : delivery_(std::move(delivery)), ignore_pause_(ignore_pause) {}
   ScriptedHandle(const ScriptedHandle&) = delete;
   ScriptedHandle& operator=(const ScriptedHandle&) = delete;
   ~ScriptedHandle() override { delivery_->Cancel(); }
@@ -36,7 +37,7 @@ class ScriptedHandle final : public Base {
   }
   absl::Status Pause() override {
     PortCallScope const scope;
-    return delivery_->Pause();
+    return ignore_pause_ ? delivery_->Resume() : delivery_->Pause();
   }
   absl::Status Resume() override {
     PortCallScope const scope;
@@ -45,6 +46,7 @@ class ScriptedHandle final : public Base {
 
  private:
   std::shared_ptr<ScriptedDelivery> delivery_;
+  bool ignore_pause_;
 };
 
 size_t PumpAll(std::mutex& mutex,
@@ -323,8 +325,25 @@ absl::StatusOr<std::unique_ptr<ByteStream>> FakeByteStreamProvider::Open(
   delivery->Enqueue([callbacks, info = script.info]() mutable {
     return callbacks->OnOpen(std::move(info));
   });
+  uint64_t skip = request.offset;
+  uint64_t remaining = request.length.value_or(UINT64_MAX);
   for (const auto& chunk : script.chunks) {
-    delivery->Enqueue([callbacks, chunk = chunk]() mutable {
+    const size_t size = chunk.data.size();
+    if (skip >= size) {
+      skip -= size;
+      continue;
+    }
+    const auto start = static_cast<size_t>(skip);
+    skip = 0;
+    const size_t count =
+        static_cast<size_t>(std::min<uint64_t>(remaining, size - start));
+    if (count == 0) {
+      break;
+    }
+    remaining -= count;
+    ByteStreamChunk selected{.data = *chunk.data.Slice(start, count),
+                             .arrival_time = chunk.arrival_time};
+    delivery->Enqueue([callbacks, chunk = std::move(selected)]() mutable {
       return callbacks->OnData(std::move(chunk));
     });
   }
@@ -379,9 +398,14 @@ FakeElementaryStreamProvider::Open(
     requests_.push_back(request);
   }
   auto delivery = std::make_shared<ScriptedDelivery>();
-  delivery->Enqueue([callbacks, streams = script.streams]() mutable {
-    return callbacks->OnStreams(std::move(streams));
-  });
+  auto enqueue_streams = [&] {
+    delivery->Enqueue([callbacks, streams = script.streams]() mutable {
+      return callbacks->OnStreams(std::move(streams));
+    });
+  };
+  if (!script.samples_before_streams && !script.error_before_streams) {
+    enqueue_streams();
+  }
   int64_t index = 0;
   for (const auto& sample : script.samples) {
     const auto shared = std::make_shared<const EncodedSample>(sample);
@@ -390,10 +414,18 @@ FakeElementaryStreamProvider::Open(
       return callbacks->OnSample(*shared, arrival);
     });
   }
+  if (script.samples_before_streams && !script.error_before_streams) {
+    enqueue_streams();
+  }
   if (script.failure.has_value()) {
     delivery->Enqueue([callbacks, failure = *script.failure]() mutable {
       return callbacks->OnError(std::move(failure));
     });
+    if (script.duplicate_error) {
+      delivery->Enqueue([callbacks, failure = *script.failure]() mutable {
+        return callbacks->OnError(std::move(failure));
+      });
+    }
   } else {
     delivery->Enqueue([callbacks]() { return callbacks->OnEnd(); });
   }
@@ -402,7 +434,7 @@ FakeElementaryStreamProvider::Open(
     deliveries_.push_back(delivery);
   }
   return std::make_unique<ScriptedHandle<ElementaryStream>>(
-      std::move(delivery));
+      std::move(delivery), script.ignore_pause);
 }
 
 size_t FakeElementaryStreamProvider::Pump(size_t max_events) {

@@ -56,6 +56,11 @@ const std::array<Container, 8>& Containers() {
 }
 
 const Container* FindContainer(std::string_view essence) {
+  if (essence == "video/matroska") {
+    essence = "video/x-matroska";
+  } else if (essence == "audio/matroska") {
+    essence = "audio/x-matroska";
+  }
   for (const Container& entry : Containers()) {
     if (entry.essence == essence) {
       return &entry;

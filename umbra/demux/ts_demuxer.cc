@@ -696,6 +696,11 @@ void TsDemuxer::HandlePes(Stream& stream, std::span<const uint8_t> pes,
   }
   const std::span<const uint8_t> payload =
       pes.subspan(header->payload_offset, end - header->payload_offset);
+  if (IsVideo(stream.kind) && payload.empty()) {
+    ++stats_.dropped_pes;
+    stream.discontinuity_pending = true;
+    return;
+  }
   std::optional<int64_t> dts;
   std::optional<int64_t> pts;
   if (header->dts.has_value()) {

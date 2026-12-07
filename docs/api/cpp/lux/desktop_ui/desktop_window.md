@@ -4,6 +4,9 @@ Desktop window and UI host for a player on desktop builds.
 \namespace lux::desktop_ui
 Desktop window and control hosts for desktop builds.
 
+\namespace lux::desktop_ui::internal
+Internal desktop window integration helpers.
+
 \struct lux::desktop_ui::DesktopWindowOptions
 Typed options for the host-owned desktop window.
 

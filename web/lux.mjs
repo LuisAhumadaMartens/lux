@@ -1,3 +1,5 @@
+import { settingKinds } from "./generated/settings.mjs";
+
 const eventNames = [
   "loadstart", "progress", "suspend", "abort", "error", "emptied", "stalled",
   "loadedmetadata", "loadeddata", "canplay", "canplaythrough", "playing",
@@ -75,15 +77,75 @@ function allocate(module, size) {
 function writeString(module, value) {
   const size = module.lengthBytesUTF8(value);
   const pointer = allocate(module, size + 1);
-  module.stringToUTF8(value, pointer, size + 1);
+  try {
+    module.stringToUTF8(value, pointer, size + 1);
+  } catch (error) {
+    module._free(pointer);
+    throw error;
+  }
   return { pointer, size };
+}
+
+function settingKind(key) {
+  return typeof key === "string" && Object.hasOwn(settingKinds, key) ? settingKinds[key] : undefined;
+}
+
+function encodeSetting(key, value) {
+  const kind = settingKind(key);
+  switch (kind) {
+    case undefined:
+      return value;
+    case "boolean":
+      if (typeof value !== "boolean") {
+        throw new TypeError(`Setting ${key} requires a boolean`);
+      }
+      return value ? "true" : "false";
+    case "integer":
+    case "duration":
+    case "byte_size":
+      if (!Number.isSafeInteger(value)) {
+        throw new TypeError(`Setting ${key} requires a safe integer`);
+      }
+      return String(value);
+    case "double":
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw new TypeError(`Setting ${key} requires a finite number`);
+      }
+      return String(value);
+    case "string_list":
+      if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || entry === "" || entry.includes(","))) {
+        throw new TypeError(`Setting ${key} requires an array of non-empty strings without commas`);
+      }
+      return value.join(",");
+    default:
+      if (typeof value !== "string") {
+        throw new TypeError(`Setting ${key} requires a string`);
+      }
+      return value;
+  }
+}
+
+function decodeSetting(key, text) {
+  switch (settingKind(key)) {
+    case undefined:
+    case "enum":
+    case "string":
+      return text;
+    case "boolean":
+      return text === "true";
+    case "string_list":
+      return text === "" ? [] : text.split(",");
+    default:
+      return Number(text);
+  }
 }
 
 function readString(module, handle, functionName, value) {
   const sizePointer = allocate(module, 4);
-  const input = value === undefined ? null : writeString(module, value);
+  let input = null;
   let output = 0;
   try {
+    input = value === undefined ? null : writeString(module, value);
     module.HEAPU32[sizePointer >>> 2] = 0;
     const firstStatus = input === null
       ? module[functionName](handle, 0, sizePointer)
@@ -136,10 +198,12 @@ export class LuxPlayer extends EventTarget {
   static nextToken = 1;
   static create(module) {
     const version = allocate(module, 12);
-    const config = allocate(module, 12);
-    const handlePointer = allocate(module, 8);
+    let config = 0;
+    let handlePointer = 0;
     let notifyPointer = 0;
     try {
+      config = allocate(module, 12);
+      handlePointer = allocate(module, 8);
       if (module._lux_c_api_version() !== 1) {
         throw new LuxBindingError(3, "version negotiation");
       }
@@ -186,7 +250,11 @@ export class LuxPlayer extends EventTarget {
     this.token = token;
     this.disposed = false;
     this.drainPending = false;
-    this.pendingPlays = [];
+    this.pendingPlays = new Map();
+    this.nextPlayId = 1n;
+    this.draining = false;
+    this.yielding = false;
+    this.deferredEvent = null;
     LuxPlayer.instances.set(token, new WeakRef(this));
   }
 
@@ -203,24 +271,27 @@ export class LuxPlayer extends EventTarget {
   }
 
   load() {
-    this.cancelPendingPlay("AbortError", "Playback was interrupted by load()");
     this.call("_lux_player_load", "load");
+    this.deferredEvent = null;
   }
   play() {
     this.ensureLive();
     return new Promise((resolve, reject) => {
-      const pending = { resolve, reject };
-      this.pendingPlays.push(pending);
+      const id = this.nextPlayId;
+      this.nextPlayId = BigInt.asUintN(64, id + 1n);
+      while (this.pendingPlays.has(this.nextPlayId)) {
+        this.nextPlayId = BigInt.asUintN(64, this.nextPlayId + 1n);
+      }
+      this.pendingPlays.set(id, { resolve, reject });
       try {
-        check(this.module, this.module._lux_player_play(this.handle), "play");
+        check(this.module, this.module._lux_player_play_with_id(this.handle, id), "play");
       } catch (error) {
-        this.pendingPlays = this.pendingPlays.filter((entry) => entry !== pending);
+        this.pendingPlays.delete(id);
         reject(error);
       }
     });
   }
   pause() {
-    this.cancelPendingPlay("AbortError", "Playback was interrupted by pause()");
     this.call("_lux_player_pause", "pause");
   }
   get src() { return this.getSource(); }
@@ -256,8 +327,9 @@ export class LuxPlayer extends EventTarget {
   canPlayType(type) {
     this.ensureLive();
     const bytes = writeString(this.module, type);
-    const output = allocate(this.module, 4);
+    let output = 0;
     try {
+      output = allocate(this.module, 4);
       check(this.module, this.module._lux_player_can_play_type(this.handle, bytes.pointer, bytes.size, output), "can play type");
       return ["", "maybe", "probably"][this.module.HEAPU32[output >>> 2]] ?? "";
     } finally {
@@ -269,6 +341,7 @@ export class LuxPlayer extends EventTarget {
     const bytes = writeString(this.module, source);
     try {
       this.call("_lux_player_set_source", "set source", bytes.pointer, bytes.size);
+      this.deferredEvent = null;
     } finally {
       this.module._free(bytes.pointer);
     }
@@ -284,6 +357,8 @@ export class LuxPlayer extends EventTarget {
   getLoop() { return this.readBoolean("_lux_player_get_loop", "loop"); }
   setLoop(value) { this.call("_lux_player_set_loop", "set loop", Number(value)); }
   getDuration() { return this.readNumber("_lux_player_get_duration", "duration"); }
+  getStartDate() { return this.readDate("_lux_player_get_start_date", "start date"); }
+  dateAt(seconds) { return this.readDate("_lux_player_date_at", "date at", seconds); }
   getBuffered() { return this.readTimeRanges(0); }
   getSeekable() { return this.readTimeRanges(1); }
   getPreload() { return this.readInteger("_lux_player_get_preload", "preload"); }
@@ -300,24 +375,29 @@ export class LuxPlayer extends EventTarget {
   setPreservesPitch(value) { this.call("_lux_player_set_preserves_pitch", "set preserves pitch", Number(value)); }
   getReadyState() { return this.readInteger("_lux_player_get_ready_state", "ready state"); }
   getNetworkState() { return this.readInteger("_lux_player_get_network_state", "network state"); }
-  getSetting(key) { return readString(this.module, this.handle, "_lux_settings_get", key); }
+  getSetting(key) { return decodeSetting(key, readString(this.module, this.handle, "_lux_settings_get", key)); }
   setSetting(key, value) {
+    const text = encodeSetting(key, value);
     const keyBytes = writeString(this.module, key);
-    const valueBytes = writeString(this.module, value);
+    let valueBytes = null;
     try {
+      valueBytes = writeString(this.module, text);
       check(this.module, this.module._lux_settings_set(this.handle, keyBytes.pointer, keyBytes.size, valueBytes.pointer, valueBytes.size), "setting update");
     } finally {
       this.module._free(keyBytes.pointer);
-      this.module._free(valueBytes.pointer);
+      if (valueBytes !== null) {
+        this.module._free(valueBytes.pointer);
+      }
     }
   }
 
   getError() {
     this.ensureLive();
     const info = allocate(this.module, 12);
-    const sizePointer = allocate(this.module, 4);
+    let sizePointer = 0;
     let message = 0;
     try {
+      sizePointer = allocate(this.module, 4);
       this.module.HEAPU32[info >>> 2] = 12;
       this.module.HEAPU32[sizePointer >>> 2] = 0;
       const status = this.module._lux_player_get_error(this.handle, info, 0, sizePointer);
@@ -377,16 +457,34 @@ export class LuxPlayer extends EventTarget {
   getTextTracks() {
     this.ensureLive();
     const countPointer = allocate(this.module, 4);
-    const trackPointer = allocate(this.module, 8);
+    let trackPointer = 0;
     const tracks = [];
     try {
+      trackPointer = allocate(this.module, 8);
       check(this.module, this.module._lux_player_text_track_count(this.handle, countPointer), "text track count");
       const count = this.module.HEAPU32[countPointer >>> 2];
       for (let index = 0; index < count; index += 1) {
         check(this.module, this.module._lux_player_text_track_at(this.handle, index, trackPointer), "text track lookup");
-        tracks.push(new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3]));
+        tracks.push(new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3], this));
       }
       return tracks;
+    } catch (error) {
+      const cleanupErrors = [];
+      for (const track of tracks) {
+        try {
+          track.dispose();
+        } catch (cleanupError) {
+          cleanupErrors.push(cleanupError);
+        }
+      }
+      if (cleanupErrors.length > 0) {
+        throw new AggregateError(
+          [error, ...cleanupErrors],
+          "Text track enumeration and cleanup failed",
+          { cause: error }
+        );
+      }
+      throw error;
     } finally {
       this.module._free(countPointer);
       this.module._free(trackPointer);
@@ -396,16 +494,20 @@ export class LuxPlayer extends EventTarget {
   addTextTrack(kind, label, language) {
     this.ensureLive();
     const labelBytes = writeString(this.module, label);
-    const languageBytes = writeString(this.module, language);
-    const trackPointer = allocate(this.module, 8);
+    let languageBytes = null;
+    let trackPointer = 0;
     try {
+      languageBytes = writeString(this.module, language);
+      trackPointer = allocate(this.module, 8);
       check(this.module, this.module._lux_player_add_text_track(
         this.handle, kind, labelBytes.pointer, labelBytes.size,
         languageBytes.pointer, languageBytes.size, trackPointer), "add text track");
-      return new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3]);
+      return new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3], this);
     } finally {
       this.module._free(labelBytes.pointer);
-      this.module._free(languageBytes.pointer);
+      if (languageBytes !== null) {
+        this.module._free(languageBytes.pointer);
+      }
       this.module._free(trackPointer);
     }
   }
@@ -423,6 +525,24 @@ export class LuxPlayer extends EventTarget {
       return this.module.HEAPF64[output >>> 3];
     } finally {
       this.module._free(output);
+    }
+  }
+
+  readDate(name, operation, ...args) {
+    this.ensureLive();
+    let output = 0;
+    let availablePointer = 0;
+    try {
+      output = allocate(this.module, 8);
+      availablePointer = allocate(this.module, 4);
+      check(this.module, this.module[name](this.handle, ...args, output, availablePointer), operation);
+      if (this.module.HEAPU8[availablePointer] === 0) {
+        return new Date(Number.NaN);
+      }
+      return new Date(Number(BigInt.asIntN(64, this.module.HEAPU64[output >>> 3])));
+    } finally {
+      this.module._free(output);
+      this.module._free(availablePointer);
     }
   }
 
@@ -451,9 +571,11 @@ export class LuxPlayer extends EventTarget {
   readTimeRanges(kind) {
     this.ensureLive();
     const countPointer = allocate(this.module, 4);
-    const startPointer = allocate(this.module, 8);
-    const endPointer = allocate(this.module, 8);
+    let startPointer = 0;
+    let endPointer = 0;
     try {
+      startPointer = allocate(this.module, 8);
+      endPointer = allocate(this.module, 8);
       check(this.module, this.module._lux_player_get_time_ranges(this.handle, kind, countPointer), "time range count");
       const count = this.module.HEAPU32[countPointer >>> 2];
       const result = [];
@@ -480,10 +602,10 @@ export class LuxPlayer extends EventTarget {
 
   cancelPendingPlay(name, message) {
     const error = new DOMException(message, name);
-    for (const pending of this.pendingPlays) {
+    for (const pending of this.pendingPlays.values()) {
       pending.reject(error);
     }
-    this.pendingPlays = [];
+    this.pendingPlays.clear();
   }
 
   scheduleDrain() {
@@ -499,17 +621,108 @@ export class LuxPlayer extends EventTarget {
     });
   }
 
+  yieldDrain() {
+    this.yielding = true;
+    queueMicrotask(() => {
+      this.yielding = false;
+      if (!this.disposed) {
+        this.scheduleDrain();
+      }
+    });
+  }
+
   drainEvents() {
-    const eventPointer = allocate(this.module, 40);
-    const availablePointer = allocate(this.module, 4);
+    if (this.draining || this.yielding) {
+      return;
+    }
+    this.draining = true;
+    let entryPointer = 0;
+    let availablePointer = 0;
+    let detailSizePointer = 0;
+    let detailPointer = 0;
+    let completed = false;
     try {
+      entryPointer = allocate(this.module, 64);
+      availablePointer = allocate(this.module, 4);
+      detailSizePointer = allocate(this.module, 4);
       for (;;) {
-        this.module.HEAPU32[eventPointer >>> 2] = 40;
-        check(this.module, this.module._lux_player_poll_event(this.handle, eventPointer, availablePointer), "event polling");
+        if (this.deferredEvent !== null) {
+          const data = this.deferredEvent;
+          this.deferredEvent = null;
+          this.dispatchEvent(new CustomEvent(data.type, { detail: data }));
+          if (this.disposed) {
+            break;
+          }
+          continue;
+        }
+        this.module._free(detailPointer);
+        detailPointer = 0;
+        this.module.HEAPU32[entryPointer >>> 2] = 64;
+        this.module.HEAPU32[detailSizePointer >>> 2] = 0;
+        let status = this.module._lux_player_poll_entry_with_detail(
+          this.handle, entryPointer, 0, detailSizePointer, availablePointer);
+        if (status === 4) {
+          const size = this.module.HEAPU32[detailSizePointer >>> 2];
+          detailPointer = allocate(this.module, size + 1);
+          this.module.HEAPU32[detailSizePointer >>> 2] = size;
+          status = this.module._lux_player_poll_entry_with_detail(
+            this.handle, entryPointer, detailPointer, detailSizePointer, availablePointer);
+        }
+        check(this.module, status, "event polling");
         if (this.module.HEAPU8[availablePointer] === 0) {
+          if (completed) {
+            this.yieldDrain();
+          }
           break;
         }
-        const view = new DataView(this.module.HEAPU8.buffer, eventPointer, 40);
+        const detailSize = this.module.HEAPU32[detailSizePointer >>> 2];
+        const entry = new DataView(this.module.HEAPU8.buffer, entryPointer, 64);
+        const kind = entry.getUint32(4, true);
+        if (kind === 1) {
+          const id = entry.getBigUint64(48, true);
+          const result = entry.getUint32(56, true);
+          const pending = this.pendingPlays.get(id);
+          if (pending === undefined) {
+            throw new Error(`Unknown play request ${id}`);
+          }
+          if (pending.failed) {
+            this.pendingPlays.delete(id);
+            continue;
+          }
+          try {
+            const diagnostic = detailSize === 0
+              ? null
+              : JSON.parse(this.module.UTF8ToString(detailPointer, detailSize));
+            if (result === 0) {
+              pending.resolve();
+            } else {
+              const names = [null, "NotAllowedError", "NotSupportedError", "AbortError"];
+              if (names[result] === undefined) {
+                throw new RangeError(`Unknown play result ${result}`);
+              }
+              const error = new DOMException(
+                diagnostic?.message ?? "Playback could not be started", names[result]);
+              if (diagnostic !== null) {
+                const mediaError = new LuxMediaError(diagnostic.mediaCode, diagnostic.message);
+                mediaError.detail = diagnostic.detail;
+                error.cause = mediaError;
+                error.detail = diagnostic.detail;
+              }
+              pending.reject(error);
+            }
+          } catch (error) {
+            pending.reject(error);
+            throw error;
+          } finally {
+            this.pendingPlays.delete(id);
+          }
+          completed = true;
+          continue;
+        }
+        if (kind !== 0) {
+          throw new RangeError(`Unknown queue entry kind ${kind}`);
+        }
+        const view = new DataView(this.module.HEAPU8.buffer, entryPointer + 8, 40);
         const type = view.getUint32(4, true);
         const data = {
           type: eventNames[type] ?? "unknown",
@@ -523,41 +736,48 @@ export class LuxPlayer extends EventTarget {
             ? this.getError() ?? new LuxMediaError(errorCode, "Media playback failed")
             : new LuxMediaError(errorCode, "Media playback warning");
         }
-        if (data.type === "playing") {
-          for (const pending of this.pendingPlays) {
-            pending.resolve();
-          }
-          this.pendingPlays = [];
-        } else if (data.type === "error" || data.type === "abort") {
-          const error = data.type === "error"
-            ? data.error ?? this.getError() ?? new LuxMediaError(3, "Media playback failed")
-            : new DOMException("Playback was interrupted", "AbortError");
-          for (const pending of this.pendingPlays) {
-            pending.reject(error);
-          }
-          this.pendingPlays = [];
+        if (completed) {
+          this.deferredEvent = data;
+          this.yieldDrain();
+          break;
         }
         this.dispatchEvent(new CustomEvent(data.type, { detail: data }));
         if (this.disposed) {
           break;
         }
       }
+    } catch (error) {
+      for (const pending of this.pendingPlays.values()) {
+        if (!pending.failed) {
+          pending.failed = true;
+          pending.reject(error);
+        }
+      }
+      throw error;
     } finally {
-      this.module._free(eventPointer);
+      this.draining = false;
+      this.module._free(detailPointer);
+      this.module._free(detailSizePointer);
+      this.module._free(entryPointer);
       this.module._free(availablePointer);
     }
   }
 }
 
 export class LuxTextTrack {
-  constructor(module, handle) {
+  constructor(module, handle, player) {
     this.module = module;
     this.handle = handle;
+    this.player = player;
     this.disposed = false;
   }
 
   dispose() {
     if (this.disposed) {
+      return;
+    }
+    if (this.player.disposed) {
+      this.disposed = true;
       return;
     }
     check(this.module, this.module._lux_text_track_release(this.handle), "text track release");
@@ -581,6 +801,57 @@ export class LuxTextTrack {
   get label() { return this.readString("_lux_text_track_get_label"); }
   get language() { return this.readString("_lux_text_track_get_language"); }
 
+  get activeCues() { return this.getActiveCues(); }
+
+  getActiveCues() {
+    this.ensureLive();
+    const countPointer = allocate(this.module, 4);
+    let cuePointer = 0;
+    let sizePointer = 0;
+    let textPointer = 0;
+    try {
+      check(this.module, this.module._lux_text_track_active_cue_count(this.handle, countPointer), "active cue count");
+      const count = this.module.HEAPU32[countPointer >>> 2];
+      const cues = [];
+      if (count === 0) {
+        return cues;
+      }
+      cuePointer = allocate(this.module, 32);
+      sizePointer = allocate(this.module, 4);
+      for (let index = 0; index < count; index += 1) {
+        this.module.HEAPU32[cuePointer >>> 2] = 32;
+        this.module.HEAPU32[sizePointer >>> 2] = 0;
+        const status = this.module._lux_text_track_active_cue_at(this.handle, index, cuePointer, 0, sizePointer);
+        if (status !== 0 && status !== 4) {
+          check(this.module, status, "active cue lookup");
+        }
+        const size = this.module.HEAPU32[sizePointer >>> 2];
+        textPointer = allocate(this.module, size);
+        this.module.HEAPU32[sizePointer >>> 2] = size;
+        check(this.module, this.module._lux_text_track_active_cue_at(
+          this.handle, index, cuePointer, textPointer, sizePointer
+        ), "active cue lookup");
+        const textSize = this.module.HEAPU32[sizePointer >>> 2];
+        cues.push({
+          id: this.module.HEAPU64[(cuePointer + 8) >>> 3],
+          startTime: this.module.HEAPF64[(cuePointer + 16) >>> 3],
+          endTime: this.module.HEAPF64[(cuePointer + 24) >>> 3],
+          text: new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+            this.module.HEAPU8.subarray(textPointer, textPointer + textSize)
+          ),
+        });
+        this.module._free(textPointer);
+        textPointer = 0;
+      }
+      return cues;
+    } finally {
+      if (textPointer !== 0) this.module._free(textPointer);
+      if (sizePointer !== 0) this.module._free(sizePointer);
+      if (cuePointer !== 0) this.module._free(cuePointer);
+      this.module._free(countPointer);
+    }
+  }
+
   readNumber(name, operation) {
     this.ensureLive();
     const pointer = allocate(this.module, 4);
@@ -598,7 +869,7 @@ export class LuxTextTrack {
   }
 
   ensureLive() {
-    if (this.disposed) {
+    if (this.disposed || this.player.disposed) {
       throw new LuxBindingError(2, "disposed text track access");
     }
   }

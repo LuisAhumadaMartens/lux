@@ -109,6 +109,17 @@ TEST_F(CanPlayTypeTest, WebmAndMatroskaLegacyCodecsAreRecognised) {
             CanPlayTypeResult::kProbably);
 }
 
+TEST_F(CanPlayTypeTest, RegisteredMatroskaTypesMatchLegacyAliases) {
+  for (const char* type : {"video/matroska", "audio/matroska"}) {
+    EXPECT_EQ(Ask(type), CanPlayTypeResult::kMaybe) << type;
+  }
+  EXPECT_EQ(Ask("video/matroska; codecs=\"theora, vorbis\""),
+            CanPlayTypeResult::kProbably);
+  EXPECT_EQ(Ask("audio/matroska; codecs=\"opus\""),
+            CanPlayTypeResult::kProbably);
+  EXPECT_EQ(Ask("audio/matroska; codecs=\"theora\""), CanPlayTypeResult::kNone);
+}
+
 TEST_F(CanPlayTypeTest, MatchingIsCaseInsensitiveForTheTypeAndParameterName) {
   EXPECT_EQ(Ask("VIDEO/MP4; CODECS=\"avc1.64001f\""),
             CanPlayTypeResult::kProbably);

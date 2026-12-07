@@ -130,6 +130,14 @@ lux_target_options(penumbra_desktop_file)
 install(TARGETS penumbra_desktop_file EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 
+add_library(penumbra_desktop_http_range STATIC http_content_range.cc)
+add_library(penumbra::desktop_http_range ALIAS penumbra_desktop_http_range)
+target_include_directories(penumbra_desktop_http_range PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")
+lux_target_options(penumbra_desktop_http_range)
+install(TARGETS penumbra_desktop_http_range EXPORT LuxTargets
+  ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
+
 find_package(CURL CONFIG REQUIRED)
 find_package(OpenSSL 3.2 QUIET)
 add_library(penumbra_desktop_http STATIC curl_http_transport.cc)
@@ -156,14 +164,19 @@ install(TARGETS penumbra_desktop_http EXPORT LuxTargets
 
 add_library(penumbra_desktop_port STATIC
   audio/audio_sink.cc
+  audio_preferences.cc
   caption_preferences.cc
   desktop_port.cc
   video/gpu_presenter.cc
   video/sdl_session.cc)
-set_source_files_properties(caption_preferences.cc PROPERTIES
-  COMPILE_OPTIONS "-fvisibility=hidden")
+set_source_files_properties(caption_preferences.cc audio_preferences.cc
+  PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
 if(APPLE)
-  target_sources(penumbra_desktop_port PRIVATE caption_preferences_mac.mm)
+  target_sources(penumbra_desktop_port PRIVATE
+    audio_preferences_mac.mm
+    caption_preferences_mac.mm)
+  set_source_files_properties(audio_preferences_mac.mm PROPERTIES
+    COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
   set_source_files_properties(caption_preferences_mac.mm PROPERTIES
     COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
   target_link_libraries(penumbra_desktop_port PRIVATE
@@ -183,6 +196,7 @@ target_link_libraries(penumbra_desktop_port
     penumbra::desktop_fallback
     penumbra::desktop_file
     penumbra::desktop_http
+    penumbra::desktop_http_range
     penumbra::reference_player
     absl::status
     absl::statusor)

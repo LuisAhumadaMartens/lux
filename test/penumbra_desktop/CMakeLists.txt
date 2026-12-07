@@ -5,18 +5,21 @@ lux_target_options(penumbra_desktop_video_test)
 gtest_discover_tests(penumbra_desktop_video_test
   TEST_PREFIX "penumbra_desktop_video_test.")
 
+find_package(OpenSSL REQUIRED)
 add_executable(penumbra_desktop_port_test
+  audio_preferences_test.cc
   caption_preferences_test.cc
-  desktop_port_test.cc)
+  desktop_port_test.cc
+  http_test_server.cc)
 target_include_directories(penumbra_desktop_port_test PRIVATE
   "${PROJECT_SOURCE_DIR}")
 target_link_libraries(penumbra_desktop_port_test PRIVATE
-  penumbra::desktop_port GTest::gtest_main)
+  penumbra::desktop_port OpenSSL::SSL OpenSSL::Crypto Threads::Threads
+  GTest::gtest_main)
 lux_target_options(penumbra_desktop_port_test)
 gtest_discover_tests(penumbra_desktop_port_test
   TEST_PREFIX "penumbra_desktop_port_test.")
 
-find_package(OpenSSL REQUIRED)
 add_executable(penumbra_desktop_conformance_test
   desktop_conformance_test.cc
   http_test_server.cc)
@@ -25,7 +28,7 @@ target_include_directories(penumbra_desktop_conformance_test PRIVATE
 target_compile_definitions(penumbra_desktop_conformance_test PRIVATE
   "LUX_FALLBACK_FIXTURE_DIR=\"${PROJECT_SOURCE_DIR}/test/fixtures/fallback_demux\"")
 target_link_libraries(penumbra_desktop_conformance_test PRIVATE
-  penumbra::desktop_port penumbra::conformance_kit
+  penumbra::desktop_port penumbra_desktop_decode_testing penumbra::conformance_kit
   penumbra::conformance_main umbra::base_test_support absl::strings
   OpenSSL::SSL OpenSSL::Crypto Threads::Threads GTest::gtest)
 lux_target_options(penumbra_desktop_conformance_test)

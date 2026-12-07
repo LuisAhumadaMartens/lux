@@ -19,6 +19,14 @@ lux_add_fuzz_target(
   DICT codec_config_fuzzer/codec_config_fuzzer.dict
   LIBRARIES umbra::codec)
 
+if(TARGET penumbra::desktop_http_range)
+  lux_add_fuzz_target(
+    NAME http_content_range_fuzzer
+    SOURCES http_content_range_fuzzer/http_content_range_fuzzer.cc
+    CORPUS http_content_range_fuzzer/corpus
+    LIBRARIES penumbra::desktop_http_range)
+endif()
+
 if(LUX_FUZZING)
   lux_add_fuzz_target(
     NAME ffmpeg_decoder_fuzzer

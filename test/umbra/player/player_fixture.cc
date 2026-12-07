@@ -128,12 +128,14 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
       [this](std::string_view url, TextTrackList*,
              const internal::TextTrackRoutingOptions&,
              const std::vector<std::string>& preferred_languages,
-             bool prefer_descriptions, pipeline::CmcdOptions cmcd)
+             bool prefer_descriptions, const pipeline::CmcdOptions& cmcd,
+             std::size_t max_mpd_bytes)
       -> std::unique_ptr<pipeline::SampleSource> {
     resolved_.emplace_back(url);
     resolved_audio_languages_ = preferred_languages;
     resolved_prefer_descriptions_ = prefer_descriptions;
     resolved_cmcd_.push_back(cmcd);
+    resolved_mpd_limits_.push_back(max_mpd_bytes);
     if (source_factory_) {
       return source_factory_(url);
     }

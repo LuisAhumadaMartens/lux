@@ -168,6 +168,32 @@ class IconGoldenTest(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 generate.polygons(path)
 
+    def test_self_intersecting_polygons_are_rejected(self):
+        for path in (
+            'M 12 1 L 18 21 L 2 8 L 22 8 L 6 21 Z',
+            'M 0 0 L 4 4 L 0 4 L 3 0 Z',
+            'M 0 0 L 4 0 L 4 4 L 2 0 L 0 4 Z',
+            'M 0 0 L 4 0 L 2 0 L 4 4 L 0 4 Z',
+            'M 0 0 L 4 0 L 4 0 L 4 4 L 0 4 Z',
+            'M 1 0 L 1.00000000000000001 0 L 4 4 L 0 4 Z',
+            'M 0 0 L 24 0 L 24 24 L 0 24 Z M 12 1 L 18 21 L 2 8 L 22 8 L 6 21 Z',
+        ):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                generate.polygons(path)
+
+    def test_simple_concave_and_collinear_polygons_are_allowed(self):
+        for path in (
+            'M 0 0 L 4 0 L 4 4 L 2 2 L 0 4 Z',
+            'M 0 0 L 2 0 L 4 0 L 4 4 L 0 4 Z',
+            'M 0 0 L 2.0000000000000001 0 L 4 0 L 4 4 L 0 4 Z',
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(len(generate.polygons(path)), 1)
+
+    def test_nested_same_winding_subpaths_are_allowed(self):
+        path = 'M 0 0 L 24 0 L 24 24 L 0 24 Z M 4 4 L 20 4 L 20 20 L 4 20 Z'
+        self.assertEqual(len(generate.polygons(path)), 2)
+
     def test_check_detects_stale_output(self):
         original = pathlib.Path.read_bytes
 
@@ -181,10 +207,281 @@ class IconGoldenTest(unittest.TestCase):
 
 
 class LiteralLintTest(unittest.TestCase):
+    def test_detects_svg_polygon_literals(self):
+        for value in (
+            '<polygon points="0,0 24,0 12,24"/>',
+            "<polyline\n points='-.5,+1e1 2.5,-3 4,5' />",
+            '<polygon points={"0 0 24 0 12 24"} />',
+            '<polyline points={`0,0 12,24`} />',
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in (
+            '<polygon points={coordinates} />',
+            '<polygon points={makePoints("0,0 24,0")} />',
+            '<polygon points={"0,0 24,0" + extra} />',
+            '<polygon points={`0,0 ${edge}`} />',
+            '<polygon points="0,0 variable" />',
+            '<polygon /><other points="0,0 1,1" />',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_svg_polygon_literals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'web'
+            source.mkdir()
+            (source / 'controls.tsx').write_text('const icon = <svg>\n<polygon points={"0,0 24,0 12,24"}/>\n</svg>')
+            self.assertEqual(check_literals.check(root), ['web/controls.tsx:2: literal icon path'])
+
+    def test_detects_swift_path_rectangle_initializers(self):
+        for value in (
+            'Path(ellipseIn: CGRect(x: 2, y: 2, width: 20, height: 20))',
+            'Path(\n CGRect(x: -0.5, y: +1e1, width: 2.5, height: 3)\n)',
+            'Path(ellipseIn: .init(x: 1, y: 2, width: 3, height: 4))',
+            'Path(ellipseIn: CGRect(x: 1_000, y: 0, width: 2_4, height: 2.4e1_0))',
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(len(check_literals.violations(value, 'ui.swift')), 1)
+        for value in (
+            'CGRect(x: 2, y: 2, width: 20, height: 20)',
+            'Path(ellipseIn: bounds)',
+            'Path(ellipseIn: CGRect(x: x, y: 2, width: 20, height: 20))',
+            'Path(CGRect(x: 2, y: 2, width: 20 * scale, height: 20))',
+            'Path(CGRect(x: 2, y: 2, width: 20, height: 20 + inset))',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui.swift'))
+        self.assertFalse(check_literals.violations(
+            'Path(ellipseIn: CGRect(x: 2, y: 2, width: 20, height: 20))', 'ui.js'))
+
+    def test_detects_swift_path_rectangle_operations(self):
+        for value in (
+            'Path(roundedRect: CGRect(x: 1, y: 2, width: 20, height: 18), cornerRadius: 2)',
+            'Path(roundedRect: .init(x: -1, y: .5, width: 2e1, height: 18), cornerSize: size)',
+            'path.addRect(CGRect(x: 1, y: 2, width: 20, height: 18))',
+            'path.addEllipse(in: .init(x: 1, y: 2, width: 20, height: 18))',
+            'path.addRoundedRect(in: CGRect(x: 1, y: 2, width: 20, height: 18), cornerSize: size)',
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(len(check_literals.violations(value, 'ui.swift')), 1)
+        for value in (
+            'Path(roundedRect: bounds, cornerRadius: 2)',
+            'path.addRect(bounds)',
+            'path.addEllipse(in: CGRect(x: x, y: 2, width: 20, height: 18))',
+            'path.addRoundedRect(in: CGRect(x: 1, y: 2, width: 20 * scale, height: 18), cornerSize: size)',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui.swift'))
+        self.assertFalse(check_literals.violations(
+            'path.addRect(CGRect(x: 1, y: 2, width: 20, height: 18))', 'ui.js'))
+
+    def test_scans_swift_rectangle_operations(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra/apple'
+            source.mkdir(parents=True)
+            (source / 'Controls.swift').write_text(
+                'let path = Path()\n'
+                'path.addEllipse(in: CGRect(x: 1, y: 2, width: 20, height: 18))\n'
+                'path.addRect(bounds)\n')
+            self.assertEqual(check_literals.check(root), ['antumbra/apple/Controls.swift:2: literal icon path'])
+
+    def test_detects_swift_arc_literals(self):
+        for value in (
+            'path.addArc(center: CGPoint(x: 12, y: 12), radius: 8, startAngle: 0, endAngle: .pi, clockwise: false)',
+            'path.addRelativeArc(\n center: .init(x: -.5, y: 1e1),\n radius: +2.5, startAngle: 0, delta: .pi)',
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in (
+            'path.addArc(center: position, radius: radius, startAngle: 0, endAngle: .pi, clockwise: false)',
+            'path.addArc(center: CGPoint(x: 1, y: 2), radius: 8 * scale, startAngle: 0, endAngle: .pi, clockwise: false)',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_detects_core_graphics_path_literals(self):
+        for value in (
+            'CGPathMoveToPoint(path, NULL, 12, 12)',
+            'CGPathAddLineToPoint(path, NULL, 12, 20)',
+            'CGPathAddQuadCurveToPoint(path, NULL,\n  -1.5, 2e1, 3, 4)',
+            'CGPathAddCurveToPoint(path, &transform, 1, 2, 3, 4, 5, 6)',
+            'CGContextMoveToPoint(context, 12, 12)',
+            'CGContextAddLineToPoint(context, +1.25f, -.5f)',
+            'CGContextAddQuadCurveToPoint(context, 1, 2, 3, 4)',
+            'CGContextAddCurveToPoint(context, 1, 2, 3, 4, 5, 6)',
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in (
+            'CGPathMoveToPoint(path, NULL, x, 12)',
+            'CGPathAddLineToPoint(path, NULL, 1 * scale, 2)',
+            'CGContextAddCurveToPoint(context, 1, 2, 3, 4, x, 6)',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_core_graphics_path_literals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'penumbra/apple'
+            source.mkdir(parents=True)
+            (source / 'Icon.mm').write_text(
+                'CGPathMoveToPoint(path, NULL, 12, 12);\n'
+                'CGContextAddLineToPoint(context, x, 12);'
+            )
+            self.assertEqual(check_literals.check(root), ['penumbra/apple/Icon.mm:1: literal icon path'])
+
+    def test_scans_swift_arc_literals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra/apple'
+            source.mkdir(parents=True)
+            (source / 'Controls.swift').write_text('let path = Path()\npath.addArc(center: .init(x: 12, y: 12), radius: 8, startAngle: 0, endAngle: .pi, clockwise: false)')
+            self.assertEqual(check_literals.check(root), ['antumbra/apple/Controls.swift:2: literal icon path'])
+
     def test_detects_vector_paths(self):
         for value in ('<path\n d="M 0 0 L 2 2 Z"/>', '<path android:pathData="M 0 0 L 2 2 Z"/>', 'const shape = "M 0 0 L 2 2 Z";', 'context.moveTo(2, 4);', 'Polygon({{1, 2}, {3, 4}})'):
             self.assertTrue(check_literals.violations(value, 'ui'), value)
         self.assertFalse(check_literals.violations('icon.play "Movie 123"', 'ui'))
+
+    def test_detects_compact_svg_path_strings(self):
+        for value in ('"m.5-.5h2v3z"', '"M.5.5H2"', '"M+1e1,2. L3 4"', '"M0 0 2 2Z"', '"M 12 34 Z M 5 6"'):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in ('"Movie 123"', '"M 12 34 items"', '"M 0 0"'):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_scans_compact_paths_in_renderer_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'web'
+            source.mkdir()
+            (source / 'controls.tsx').write_text('const path = "m.5-.5h2v3z";')
+            self.assertEqual(check_literals.check(root), ['web/controls.tsx:1: literal icon path'])
+
+    def test_scans_canvas_geometry_in_renderer_sources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'web'
+            source.mkdir()
+            (source / 'controls.tsx').write_text('context.arc(12, 12, 8, 0, Math.PI * 2);')
+            self.assertEqual(check_literals.check(root), ['web/controls.tsx:1: literal icon path'])
+
+    def test_detects_canvas_geometry_literals(self):
+        for value in ('context.arc(12, 12, 8, 0, Math.PI * 2)',
+                      'context.arcTo(1, 2, 3, 4, 5)',
+                      'context.arcTo(1, 2, 3, 4, 5,)',
+                      'context.ellipse(12, 12, 8, 5, 0, 0, Math.PI * 2)',
+                      'context.rect(-1.5, 2, 20, 18)',
+                      'context.rect(2, 3, 20, 18,)',
+                      'context.roundRect(2, 3, 20, 18, radius)',
+                      'context.roundRect(2, 3, 20, 18)'):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui.ts'))
+        for value in ('context.arc(x, y, radius, 0, Math.PI * 2)',
+                      'context.arcTo(1, 2, 3, 4, radius)',
+                      'context.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2)',
+                      'context.rect(x, y, width, height)',
+                      'context.roundRect(x, y, width, height, 2)',
+                      'context.rect(2 + offset, 3, 20, 18)',
+                      'context.arc(12, 12, radius, 0, Math.PI * 2)',
+                      'context.ellipse(12, 12, 8, radius, 0, 0, Math.PI * 2)',
+                      'context.fillRect(2, 3, 20, 18)',
+                      'context.strokeRect(2, 3, 20, 18)',
+                      'rect(2, 3, 20, 18)'):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui.ts'))
+        self.assertFalse(check_literals.violations('bounds.rect(2, 3, 20, 18)', 'ui.cc'))
+
+    def test_detects_canvas_and_swift_path_literals(self):
+        for value in ('context.moveTo(.5, .5)', 'context.lineTo(+1, 2)',
+                      'path.move(to: CGPoint(x: -0.5, y: 1))',
+                      'path.move(to: .init(x: 1, y: 2))',
+                      'path.addLine(to: CGPoint(x: 2, y: 3))',
+                      'path.addQuadCurve(to: CGPoint(x: 2, y: 3), control: point)',
+                      'path.addCurve(to: CGPoint(x: 2, y: 3), control1: a, control2: b)',
+                      'path.addLines([CGPoint(x: 1, y: 2), CGPoint(x: 3, y: 4)])',
+                      'path.addLines([\n  .init(x: -1, y: .5),\n  CGPoint(x: 3e1, y: 4),\n])',
+                      'path.addLines([position, CGPoint(x: 2, y: 3)])'):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui'))
+        for value in ('context.moveTo(x, y)', 'path.move(to: position)',
+                      'path.move(to: CGPoint(x: x, y: y))',
+                      'path.addLines([CGPoint(x: x, y: y), position])',
+                      'path.addLines(points)\nother([CGPoint(x: 1, y: 2)])'):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui'))
+
+    def test_detects_compose_named_path_coordinates(self):
+        for value in ('path.moveTo(x = 1f, y = 2f)',
+                      'path.lineTo(\n  y = -0.5F,\n  x = +3e1f,\n)',
+                      'path.moveTo(x=0.0f,y=24.0f)'):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui.kt'))
+        for value in ('path.moveTo(x = x, y = y)',
+                      'path.lineTo(x = 1f * scale, y = 2f)',
+                      'path.lineTo(x = 1f, y = height)'):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui.kt'))
+
+    def test_scans_compose_named_path_coordinates(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra'
+            source.mkdir()
+            (source / 'controls.kt').write_text('path.moveTo(x = 1f, y = 2f)')
+            self.assertEqual(check_literals.check(root), ['antumbra/controls.kt:1: literal icon path'])
+
+    def test_detects_relative_and_curve_path_coordinates(self):
+        for value in (
+            'path.relativeMoveTo(-1f, 2f)',
+            'path.relativeLineTo(dx = 1f, dy = 2f)',
+            'path.relativeQuadraticTo(dy2 = 4f, dx1 = 1f, dy1 = 2f, dx2 = 3f)',
+            'path.quadraticBezierTo(x1 = 1f, y1 = 2f, x2 = 3f, y2 = 4f)',
+            'path.cubicTo(\n x1 = 1f, y1 = 2f, x2 = 3f,\n y2 = 4f, x3 = 5f, y3 = 6f,\n)',
+            'path.relativeCubicTo(1f, 2f, 3f, 4f, 5f, 6f)',
+            'path.rQuadTo(1f, 2f, 3f, 4f)',
+            'path.rCubicTo(1f, 2f, 3f, 4f, 5f, 6f)',
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(check_literals.violations(value, 'ui.kt'))
+        for value in (
+            'path.relativeLineTo(dx = offset, dy = 2f)',
+            'path.relativeMoveTo(1f * scale, 2f)',
+            'path.relativeCubicTo(1f, 2f, x2, 4f, 5f, 6f)',
+            'path.quadraticTo(x1 = 1f, y1 = 2f, x2 = width, y2 = 4f)',
+            'path.cubicTo(x1 = 1f * scale, y1 = 2f, x2 = 3f, y2 = 4f, x3 = 5f, y3 = 6f)',
+        ):
+            with self.subTest(value=value):
+                self.assertFalse(check_literals.violations(value, 'ui.kt'))
+
+    def test_scans_compose_named_curve_literals(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra'
+            source.mkdir()
+            (source / 'controls.kt').write_text(
+                'val path = Path()\n'
+                'path.relativeQuadraticTo(dx1 = 1f, dy1 = 2f, dx2 = 3f, dy2 = 4f)'
+            )
+            self.assertEqual(check_literals.check(root), ['antumbra/controls.kt:2: literal icon path'])
+
+    def test_scans_swift_renderer_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / 'antumbra/apple'
+            source.mkdir(parents=True)
+            (source / 'Controls.swift').write_text(
+                'path.move(to: CGPoint(x: 1, y: 2))\n'
+                'Path(ellipseIn: CGRect(x: 2, y: 2, width: 20, height: 20))\n')
+            self.assertEqual(check_literals.check(root), [
+                'antumbra/apple/Controls.swift:1: literal icon path',
+                'antumbra/apple/Controls.swift:2: literal icon path',
+            ])
 
     def test_repository(self):
         self.assertEqual(check_literals.check(ROOT), [])

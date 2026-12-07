@@ -22,6 +22,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/status.h"
 #include "umbra/base/url_redactor.h"
+#include "umbra/base/xml_character_reference.h"
 #include "umbra/player/text_track.h"
 
 namespace umbra::text {
@@ -30,7 +31,7 @@ namespace {
 struct Node {
   std::string name;
   std::map<std::string, std::string, std::less<>> attributes;
-  std::string text;
+  std::vector<std::string> text_segments{1};
   std::vector<Node> children;
 };
 
@@ -157,6 +158,7 @@ class XmlReader {
       }
     } else {
       stack.back()->children.push_back(std::move(node));
+      stack.back()->text_segments.emplace_back();
       if (!self_closing) {
         stack.push_back(&stack.back()->children.back());
       }
@@ -178,7 +180,11 @@ class XmlReader {
     if (!value.ok()) {
       return value.status();
     }
-    const std::string local(LocalName(*key));
+    if (*key == "xml:space" && *value != "default" && *value != "preserve") {
+      return Invalid("invalid xml:space value");
+    }
+    const std::string local =
+        *key == "xml:space" ? *key : std::string(LocalName(*key));
     if (!node.attributes.emplace(local, std::move(*value)).second) {
       return Invalid("duplicate XML attribute");
     }
@@ -189,12 +195,12 @@ class XmlReader {
     const std::size_t end = input_.find('<', position_);
     const std::size_t length =
         (end == std::string_view::npos ? input_.size() : end) - position_;
-    auto text = Decode(input_.substr(position_, length));
+    auto text = Decode(input_.substr(position_, length), true);
     if (!text.ok()) {
       return text.status();
     }
     if (!stack.empty()) {
-      stack.back()->text.append(*text);
+      stack.back()->text_segments.back().append(*text);
     } else if (!text->empty() && !OnlySpace(*text)) {
       return Invalid("text outside the XML root element");
     }
@@ -262,11 +268,19 @@ class XmlReader {
     });
   }
 
-  static absl::StatusOr<std::string> Decode(std::string_view value) {
+  static absl::StatusOr<std::string> Decode(std::string_view value,
+                                            bool normalize_lines = false) {
     std::string result;
     result.reserve(value.size());
     for (std::size_t index = 0; index < value.size(); index++) {
       if (value[index] != '&') {
+        if (normalize_lines && value[index] == '\r') {
+          result.push_back('\n');
+          if (index + 1 < value.size() && value[index + 1] == '\n') {
+            ++index;
+          }
+          continue;
+        }
         result.push_back(value[index]);
         continue;
       }
@@ -285,6 +299,13 @@ class XmlReader {
         result.push_back('"');
       } else if (entity == "apos") {
         result.push_back('\'');
+      } else if (entity.starts_with('#')) {
+        const auto code_point = base::ParseXmlCharacterReference(
+            value.substr(index, end - index + 1));
+        if (!code_point.has_value()) {
+          return Invalid("invalid XML character reference");
+        }
+        base::AppendXmlCharacterUtf8(*code_point, result);
       } else {
         return Invalid("unsupported XML entity reference");
       }
@@ -353,19 +374,68 @@ std::optional<std::array<std::uint64_t, 2>> ParseFrameRateMultiplier(
   return parts;
 }
 
+bool Digits(std::string_view value) {
+  return !value.empty() && std::ranges::all_of(value, [](char character) {
+    return character >= '0' && character <= '9';
+  });
+}
+
+std::optional<double> ClockSeconds(std::string_view value, bool has_frames) {
+  const std::size_t dot = value.find('.');
+  const std::string_view seconds = value.substr(0, dot);
+  if (seconds.size() != 2 || !Digits(seconds) ||
+      (dot != std::string_view::npos &&
+       (has_frames || !Digits(value.substr(dot + 1))))) {
+    return std::nullopt;
+  }
+  if (seconds == "60" && dot != std::string_view::npos &&
+      !std::ranges::all_of(value.substr(dot + 1),
+                           [](char digit) { return digit == '0'; })) {
+    return std::nullopt;
+  }
+  const auto parsed = Number(value);
+  if (!parsed.has_value() || *parsed > 60.0) {
+    return std::nullopt;
+  }
+  return parsed;
+}
+
+std::optional<double> ClockFrames(std::string_view value,
+                                  double nominal_frame_rate,
+                                  double sub_frame_rate) {
+  const std::size_t dot = value.find('.');
+  const std::string_view frames = value.substr(0, dot);
+  if (frames.size() < 2 || !Digits(frames)) {
+    return std::nullopt;
+  }
+  const auto parsed = Number(frames);
+  if (!parsed.has_value() || *parsed >= nominal_frame_rate) {
+    return std::nullopt;
+  }
+  if (dot == std::string_view::npos) {
+    return parsed;
+  }
+  const std::string_view digits = value.substr(dot + 1);
+  if (!Digits(digits)) {
+    return std::nullopt;
+  }
+  const auto sub_frames = Number(digits);
+  if (!sub_frames.has_value() || *sub_frames >= sub_frame_rate) {
+    return std::nullopt;
+  }
+  return *parsed + (*sub_frames / sub_frame_rate);
+}
+
 std::optional<double> ParseClockTime(std::string_view value,
-                                     double frame_rate) {
-  std::array<double, 4> parts{};
+                                     double nominal_frame_rate,
+                                     double frame_rate, double sub_frame_rate) {
+  std::array<std::string_view, 4> parts{};
   std::size_t start = 0;
   std::size_t count = 0;
   while (count < parts.size()) {
     const std::size_t end = value.find(':', start);
     const std::size_t stop = end == std::string_view::npos ? value.size() : end;
-    const auto parsed = Number(value.substr(start, stop - start));
-    if (!parsed.has_value()) {
-      return std::nullopt;
-    }
-    parts.at(count++) = *parsed;
+    parts.at(count++) = value.substr(start, stop - start);
     start = stop + 1;
     if (end == std::string_view::npos) {
       break;
@@ -374,26 +444,67 @@ std::optional<double> ParseClockTime(std::string_view value,
   if ((count != 3 && count != 4) || start <= value.size()) {
     return std::nullopt;
   }
-  const double clock = (parts[0] * 3600.0) + (parts[1] * 60.0) + parts[2];
+  if (parts[0].size() < 2 || !Digits(parts[0]) || parts[1].size() != 2 ||
+      !Digits(parts[1])) {
+    return std::nullopt;
+  }
+  const auto hours_value = Number(parts[0]);
+  const auto minutes_value = Number(parts[1]);
+  const auto seconds_value = ClockSeconds(parts[2], count == 4);
+  if (!hours_value.has_value() || !minutes_value.has_value() ||
+      !seconds_value.has_value() || *minutes_value >= 60.0) {
+    return std::nullopt;
+  }
+  const double clock =
+      (*hours_value * 3600.0) + (*minutes_value * 60.0) + *seconds_value;
   if (count == 3) {
     return clock;
   }
-  return frame_rate > 0.0
-             ? std::optional<double>(clock + (parts[3] / frame_rate))
+  const auto frames = ClockFrames(parts[3], nominal_frame_rate, sub_frame_rate);
+  return frames.has_value()
+             ? std::optional<double>(clock + (*frames / frame_rate))
              : std::nullopt;
+}
+
+bool IsOffsetNumber(std::string_view value) {
+  std::size_t index = 0;
+  while (index < value.size() && value[index] >= '0' && value[index] <= '9') {
+    ++index;
+  }
+  if (index == 0) {
+    return false;
+  }
+  if (index < value.size() && value[index] == '.') {
+    const std::size_t fraction_start = ++index;
+    while (index < value.size() && value[index] >= '0' && value[index] <= '9') {
+      ++index;
+    }
+    if (index == fraction_start) {
+      return false;
+    }
+  }
+  return index == value.size();
 }
 
 std::optional<double> ParseOffsetTime(std::string_view value, double frame_rate,
                                       double tick_rate) {
   if (value.ends_with("ms")) {
-    const auto number = Number(value.substr(0, value.size() - 2));
+    const std::string_view digits = value.substr(0, value.size() - 2);
+    if (!IsOffsetNumber(digits)) {
+      return std::nullopt;
+    }
+    const auto number = Number(digits);
     return number.has_value() ? std::optional<double>(*number / 1000.0)
                               : std::nullopt;
   }
   if (value.ends_with("h") || value.ends_with("m") || value.ends_with("s") ||
       value.ends_with("f") || value.ends_with("t")) {
     const char unit = value.back();
-    const auto number = Number(value.substr(0, value.size() - 1));
+    const std::string_view digits = value.substr(0, value.size() - 1);
+    if (!IsOffsetNumber(digits)) {
+      return std::nullopt;
+    }
+    const auto number = Number(digits);
     if (!number.has_value()) {
       return std::nullopt;
     }
@@ -413,13 +524,15 @@ std::optional<double> ParseOffsetTime(std::string_view value, double frame_rate,
     }
     return number;
   }
-  return Number(value);
+  return std::nullopt;
 }
 
-std::optional<double> ParseTime(std::string_view value, double frame_rate,
-                                double tick_rate) {
+std::optional<double> ParseTime(std::string_view value,
+                                double nominal_frame_rate, double frame_rate,
+                                double sub_frame_rate, double tick_rate) {
   if (value.find(':') != std::string_view::npos) {
-    return ParseClockTime(value, frame_rate);
+    return ParseClockTime(value, nominal_frame_rate, frame_rate,
+                          sub_frame_rate);
   }
   return ParseOffsetTime(value, frame_rate, tick_rate);
 }
@@ -430,37 +543,52 @@ std::string Attribute(const Node& node, std::string_view name) {
 }
 
 std::optional<std::array<double, 2>> ParseOrigin(std::string_view value) {
-  const std::size_t separator = value.find_first_of(" \t");
-  if (separator == std::string_view::npos) {
-    return std::nullopt;
+  std::array<double, 2> result{};
+  std::size_t position = 0;
+  for (double& coordinate : result) {
+    while (position < value.size() && IsXmlSpace(value[position])) {
+      ++position;
+    }
+    const std::size_t start = position;
+    while (position < value.size() && !IsXmlSpace(value[position])) {
+      ++position;
+    }
+    std::string_view token = value.substr(start, position - start);
+    if (!token.ends_with('%')) {
+      return std::nullopt;
+    }
+    token.remove_suffix(1);
+    std::string_view digits = token;
+    if (digits.starts_with('-') || digits.starts_with('+')) {
+      digits.remove_prefix(1);
+    }
+    if (!IsOffsetNumber(digits) &&
+        !(digits.starts_with('.') && Digits(digits.substr(1)))) {
+      return std::nullopt;
+    }
+    const auto parsed = Number(token.starts_with('+') ? digits : token);
+    if (!parsed.has_value()) {
+      return std::nullopt;
+    }
+    coordinate = *parsed;
   }
-  const std::size_t y_start = value.find_first_not_of(" \t", separator);
-  if (y_start == std::string_view::npos) {
-    return std::nullopt;
+  while (position < value.size() && IsXmlSpace(value[position])) {
+    ++position;
   }
-  std::string_view x_value = value.substr(0, separator);
-  std::string_view y_value = value.substr(y_start);
-  if (!x_value.ends_with('%') || !y_value.ends_with('%')) {
-    return std::nullopt;
-  }
-  x_value.remove_suffix(1);
-  y_value.remove_suffix(1);
-  const auto x = Number(x_value);
-  const auto y = Number(y_value);
-  if (!x.has_value() || !y.has_value()) {
-    return std::nullopt;
-  }
-  return std::array<double, 2>{*x, *y};
+  return position == value.size() ? std::optional(result) : std::nullopt;
 }
 
 struct Timing {
   double begin = 0.0;
   std::optional<double> end;
+  double nominal_frame_rate = 30.0;
   double frame_rate = 30.0;
+  double sub_frame_rate = 1.0;
   double tick_rate = 1.0;
 };
 
 absl::StatusOr<double> ParseTickRate(const Node& root, double frame_rate,
+                                     double sub_frame_rate,
                                      bool has_frame_rate) {
   const std::string tick_rate_value = Attribute(root, "tickRate");
   if (!tick_rate_value.empty()) {
@@ -470,18 +598,7 @@ absl::StatusOr<double> ParseTickRate(const Node& root, double frame_rate,
     }
     return *parsed;
   }
-  const std::string sub_frame_rate = Attribute(root, "subFrameRate");
-  if (!has_frame_rate || sub_frame_rate.empty()) {
-    return has_frame_rate ? frame_rate : 1.0;
-  }
-  std::uint64_t parsed_rate = 0;
-  const char* const first = std::to_address(sub_frame_rate.begin());
-  const char* const last = std::to_address(sub_frame_rate.end());
-  const auto parsed = std::from_chars(first, last, parsed_rate);
-  if (parsed.ec != std::errc() || parsed.ptr != last || parsed_rate == 0) {
-    return Invalid("invalid TTML sub-frame rate");
-  }
-  const double tick_rate = frame_rate * static_cast<double>(parsed_rate);
+  const double tick_rate = has_frame_rate ? frame_rate * sub_frame_rate : 1.0;
   if (!std::isfinite(tick_rate)) {
     return Invalid("invalid TTML tick rate");
   }
@@ -499,6 +616,18 @@ absl::StatusOr<Timing> ParseTimingParameters(const Node& root) {
     }
     frame_rate = *parsed;
   }
+  timing.nominal_frame_rate = frame_rate;
+  const std::string sub_frame_rate = Attribute(root, "subFrameRate");
+  if (!sub_frame_rate.empty()) {
+    std::uint64_t parsed_rate = 0;
+    const char* const first = std::to_address(sub_frame_rate.begin());
+    const char* const last = std::to_address(sub_frame_rate.end());
+    const auto parsed = std::from_chars(first, last, parsed_rate);
+    if (parsed.ec != std::errc() || parsed.ptr != last || parsed_rate == 0) {
+      return Invalid("invalid TTML sub-frame rate");
+    }
+    timing.sub_frame_rate = static_cast<double>(parsed_rate);
+  }
   const std::string multiplier = Attribute(root, "frameRateMultiplier");
   if (!multiplier.empty()) {
     const auto parsed = ParseFrameRateMultiplier(multiplier);
@@ -512,8 +641,8 @@ absl::StatusOr<Timing> ParseTimingParameters(const Node& root) {
     }
   }
   timing.frame_rate = frame_rate;
-  const auto tick_rate =
-      ParseTickRate(root, frame_rate, !frame_rate_value.empty());
+  const auto tick_rate = ParseTickRate(root, frame_rate, timing.sub_frame_rate,
+                                       !frame_rate_value.empty());
   if (!tick_rate.ok()) {
     return tick_rate.status();
   }
@@ -525,7 +654,9 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
   *result = parent;
   const std::string begin = Attribute(node, "begin");
   if (!begin.empty()) {
-    const auto offset = ParseTime(begin, parent.frame_rate, parent.tick_rate);
+    const auto offset =
+        ParseTime(begin, parent.nominal_frame_rate, parent.frame_rate,
+                  parent.sub_frame_rate, parent.tick_rate);
     if (!offset.has_value() || !std::isfinite(*offset)) {
       return false;
     }
@@ -537,7 +668,9 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
   const std::string end = Attribute(node, "end");
   const std::string dur = Attribute(node, "dur");
   if (!end.empty()) {
-    const auto offset = ParseTime(end, parent.frame_rate, parent.tick_rate);
+    const auto offset =
+        ParseTime(end, parent.nominal_frame_rate, parent.frame_rate,
+                  parent.sub_frame_rate, parent.tick_rate);
     if (!offset.has_value() || !std::isfinite(*offset)) {
       return false;
     }
@@ -547,7 +680,9 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
     }
   }
   if (!dur.empty()) {
-    const auto duration = ParseTime(dur, parent.frame_rate, parent.tick_rate);
+    const auto duration =
+        ParseTime(dur, parent.nominal_frame_rate, parent.frame_rate,
+                  parent.sub_frame_rate, parent.tick_rate);
     if (!duration.has_value() || !std::isfinite(*duration)) {
       return false;
     }
@@ -567,46 +702,447 @@ bool ResolveTiming(const Node& node, const Timing& parent, Timing* result) {
   return true;
 }
 
-void CollectText(const Node& node, player::TextCue* cue,
-                 player::StyledTextRun style, std::size_t* next_id) {
-  if (!node.text.empty()) {
-    style.text = node.text;
-    cue->runs.push_back(style);
+bool PreserveSpace(const Node& node, bool inherited) {
+  const auto space = node.attributes.find("xml:space");
+  return space == node.attributes.end() ? inherited
+                                        : space->second == "preserve";
+}
+
+struct TextFragment {
+  player::StyledTextRun run;
+  bool preserve;
+  bool ruby_text;
+  bool line_break;
+};
+
+struct RunStyle {
+  std::optional<bool> bold;
+  std::optional<bool> italic;
+  std::optional<bool> underline;
+  std::optional<bool> right_to_left;
+  std::optional<std::string_view> origin;
+  std::optional<std::string_view> writing_mode;
+};
+
+void MergeStyle(const RunStyle& source, RunStyle* target) {
+  if (source.bold.has_value()) {
+    target->bold = source.bold;
   }
-  for (const Node& child : node.children) {
+  if (source.italic.has_value()) {
+    target->italic = source.italic;
+  }
+  if (source.underline.has_value()) {
+    target->underline = source.underline;
+  }
+  if (source.right_to_left.has_value()) {
+    target->right_to_left = source.right_to_left;
+  }
+  if (source.origin.has_value()) {
+    target->origin = source.origin;
+  }
+  if (source.writing_mode.has_value()) {
+    target->writing_mode = source.writing_mode;
+  }
+}
+
+void ApplyInlineStyle(const Node& node, RunStyle* style) {
+  if (const auto origin = node.attributes.find("origin");
+      origin != node.attributes.end()) {
+    style->origin = origin->second;
+  }
+  if (const auto writing_mode = node.attributes.find("writingMode");
+      writing_mode != node.attributes.end()) {
+    style->writing_mode = writing_mode->second;
+  }
+  const std::string direction = Attribute(node, "direction");
+  if (!direction.empty()) {
+    style->right_to_left = direction == "rtl";
+  }
+  const std::string weight = Attribute(node, "fontWeight");
+  if (weight == "bold" || weight == "normal") {
+    style->bold = weight == "bold";
+  }
+  const std::string font_style = Attribute(node, "fontStyle");
+  if (font_style == "italic" || font_style == "oblique" ||
+      font_style == "normal") {
+    style->italic = font_style != "normal";
+  }
+  const std::string decoration = Attribute(node, "textDecoration");
+  std::string_view remaining = decoration;
+  while (!remaining.empty()) {
+    const std::size_t start = remaining.find_first_not_of(" \t\r\n");
+    if (start == std::string_view::npos) {
+      break;
+    }
+    remaining.remove_prefix(start);
+    const std::size_t end = remaining.find_first_of(" \t\r\n");
+    const std::string_view token = remaining.substr(0, end);
+    if (token == "underline") {
+      style->underline = true;
+    } else if (token == "noUnderline" || token == "none") {
+      style->underline = false;
+    }
+    if (end == std::string_view::npos) {
+      break;
+    }
+    remaining.remove_prefix(end);
+  }
+}
+
+std::vector<std::string_view> StyleReferences(const Node& node) {
+  std::vector<std::string_view> references;
+  const auto found = node.attributes.find("style");
+  if (found == node.attributes.end()) {
+    return references;
+  }
+  std::string_view remaining = found->second;
+  while (!remaining.empty()) {
+    const std::size_t start = remaining.find_first_not_of(" \t\r\n");
+    if (start == std::string_view::npos) {
+      break;
+    }
+    remaining.remove_prefix(start);
+    const std::size_t end = remaining.find_first_of(" \t\r\n");
+    references.push_back(remaining.substr(0, end));
+    if (end == std::string_view::npos) {
+      break;
+    }
+    remaining.remove_prefix(end);
+  }
+  return references;
+}
+
+class StyleResolver {
+ public:
+  absl::Status Initialize(const Node& root) {
+    absl::Status status = IndexDefinitions(root);
+    if (!status.ok()) {
+      return status;
+    }
+    return ResolveDefinitions();
+  }
+
+  absl::Status Resolve(const Node& node, RunStyle* resolved) const {
+    for (const std::string_view reference : StyleReferences(node)) {
+      const auto found = index_.find(reference);
+      if (found == index_.end()) {
+        return Invalid("unknown TTML style reference");
+      }
+      MergeStyle(definitions_[found->second].style, resolved);
+    }
+    ApplyInlineStyle(node, resolved);
+    return absl::OkStatus();
+  }
+
+  absl::Status Apply(
+      const Node& node, player::StyledTextRun* style,
+      bool* right_to_left = nullptr,
+      std::optional<std::string_view>* writing_mode = nullptr) const {
+    const std::string_view name = LocalName(node.name);
+    style->bold = style->bold || name == "b";
+    style->italic = style->italic || name == "i";
+    style->underline = style->underline || name == "u";
+    RunStyle resolved;
+    absl::Status status = Resolve(node, &resolved);
+    if (!status.ok()) {
+      return status;
+    }
+    if (resolved.bold.has_value()) {
+      style->bold = *resolved.bold;
+    }
+    if (resolved.italic.has_value()) {
+      style->italic = *resolved.italic;
+    }
+    if (resolved.underline.has_value()) {
+      style->underline = *resolved.underline;
+    }
+    if (right_to_left != nullptr && resolved.right_to_left.has_value()) {
+      *right_to_left = *resolved.right_to_left;
+    }
+    if (writing_mode != nullptr && resolved.writing_mode.has_value()) {
+      *writing_mode = resolved.writing_mode;
+    }
+    return absl::OkStatus();
+  }
+
+ private:
+  struct Definition {
+    const Node* node;
+    std::vector<std::string_view> references;
+    RunStyle style;
+    int state;
+  };
+
+  absl::Status IndexDefinitions(const Node& root) {
+    std::vector<std::pair<const Node*, bool>> nodes{{&root, false}};
+    std::map<std::string_view, const Node*, std::less<>> ids;
+    while (!nodes.empty()) {
+      const auto [node, in_styling] = nodes.back();
+      nodes.pop_back();
+      const auto id = node->attributes.find("id");
+      if (id != node->attributes.end() && !id->second.empty()) {
+        if (!ids.emplace(id->second, node).second) {
+          return Invalid("duplicate TTML identifier");
+        }
+        if (in_styling && LocalName(node->name) == "style") {
+          index_.emplace(id->second, definitions_.size());
+          definitions_.push_back({node, StyleReferences(*node), {}, 0});
+        }
+      }
+      const bool child_in_styling =
+          in_styling || LocalName(node->name) == "styling";
+      for (const Node& child : node->children) {
+        nodes.emplace_back(&child, child_in_styling);
+      }
+    }
+    return absl::OkStatus();
+  }
+
+  absl::Status ResolveDefinitions() {
+    struct Frame {
+      std::size_t index;
+      std::size_t next = 0;
+    };
+    for (std::size_t i = 0; i < definitions_.size(); ++i) {
+      if (definitions_[i].state == 2) {
+        continue;
+      }
+      definitions_[i].state = 1;
+      std::vector<Frame> stack{{i}};
+      while (!stack.empty()) {
+        Frame& frame = stack.back();
+        Definition& definition = definitions_[frame.index];
+        if (frame.next == definition.references.size()) {
+          ApplyInlineStyle(*definition.node, &definition.style);
+          definition.state = 2;
+          stack.pop_back();
+          continue;
+        }
+        const auto found = index_.find(definition.references[frame.next]);
+        if (found == index_.end()) {
+          return Invalid("unknown TTML style reference");
+        }
+        Definition& referenced = definitions_[found->second];
+        if (referenced.state == 1) {
+          return Invalid("cyclic TTML style reference");
+        }
+        if (referenced.state == 0) {
+          referenced.state = 1;
+          stack.push_back({found->second});
+        } else {
+          MergeStyle(referenced.style, &definition.style);
+          ++frame.next;
+        }
+      }
+    }
+    return absl::OkStatus();
+  }
+
+  std::map<std::string_view, std::size_t, std::less<>> index_;
+  std::vector<Definition> definitions_;
+};
+
+using RegionMap = std::map<std::string_view, RunStyle, std::less<>>;
+
+absl::Status IndexRegions(const Node& root, const StyleResolver& styles,
+                          RegionMap* regions) {
+  std::vector<std::pair<const Node*, bool>> nodes{{&root, false}};
+  while (!nodes.empty()) {
+    const auto [node, in_layout] = nodes.back();
+    nodes.pop_back();
+    if (in_layout && LocalName(node->name) == "region") {
+      const auto id = node->attributes.find("id");
+      if (id != node->attributes.end() && !id->second.empty()) {
+        RunStyle resolved;
+        absl::Status status = styles.Resolve(*node, &resolved);
+        if (!status.ok()) {
+          return status;
+        }
+        regions->emplace(id->second, resolved);
+      }
+    }
+    const bool child_in_layout = in_layout || LocalName(node->name) == "layout";
+    for (const Node& child : node->children) {
+      nodes.emplace_back(&child, child_in_layout);
+    }
+  }
+  return absl::OkStatus();
+}
+
+bool IsVertical(std::string_view mode) {
+  return mode == "tb" || mode == "tbrl" || mode == "tblr" || mode == "tb-rl" ||
+         mode == "tb-lr";
+}
+
+absl::Status CollectText(const Node& node, std::vector<TextFragment>* fragments,
+                         const StyleResolver& styles,
+                         player::StyledTextRun style, bool preserve,
+                         bool ruby_text) {
+  preserve = PreserveSpace(node, preserve);
+  for (std::size_t index = 0; index < node.text_segments.size(); ++index) {
+    if (!node.text_segments[index].empty()) {
+      style.text = node.text_segments[index];
+      fragments->push_back({style, preserve, ruby_text, false});
+    }
+    if (index == node.children.size()) {
+      break;
+    }
+    const Node& child = node.children[index];
     if (LocalName(child.name) == "br") {
       player::StyledTextRun newline = style;
+      absl::Status status = styles.Apply(child, &newline);
+      if (!status.ok()) {
+        return status;
+      }
       newline.text = "\n";
-      cue->runs.push_back(std::move(newline));
+      fragments->push_back({std::move(newline), true, ruby_text, true});
       continue;
     }
     player::StyledTextRun child_style = style;
-    const std::string name(LocalName(child.name));
-    child_style.bold =
-        style.bold || name == "b" || Attribute(child, "fontWeight") == "bold";
-    child_style.italic = style.italic || name == "i" ||
-                         Attribute(child, "fontStyle") == "italic";
-    child_style.underline =
-        style.underline || name == "u" ||
-        Attribute(child, "textDecoration").find("underline") !=
-            std::string::npos;
-    const std::string ruby = Attribute(child, "ruby");
-    if (ruby == "text") {
-      cue->ruby_annotation += child.text;
+    absl::Status status = styles.Apply(child, &child_style);
+    if (!status.ok()) {
+      return status;
     }
     if (const auto language = child.attributes.find("lang");
         language != child.attributes.end()) {
       child_style.language = language->second;
     }
-    CollectText(child, cue, std::move(child_style), next_id);
+    status =
+        CollectText(child, fragments, styles, std::move(child_style), preserve,
+                    ruby_text || Attribute(child, "ruby") == "text");
+    if (!status.ok()) {
+      return status;
+    }
   }
-  static_cast<void>(next_id);
+  return absl::OkStatus();
+}
+
+void AppendTextFragments(std::vector<TextFragment>* fragments,
+                         player::TextCue* cue) {
+  for (TextFragment& fragment : *fragments) {
+    if (!fragment.run.text.empty()) {
+      if (fragment.ruby_text) {
+        cue->ruby_annotation += fragment.run.text;
+      }
+      cue->runs.push_back(std::move(fragment.run));
+    }
+  }
+}
+
+void NormalizeText(std::vector<TextFragment>* fragments, player::TextCue* cue) {
+  std::optional<std::size_t> pending_space;
+  bool previous_space = false;
+  bool line_start = true;
+  for (std::size_t index = 0; index < fragments->size(); ++index) {
+    TextFragment& fragment = (*fragments)[index];
+    const std::string input = std::move(fragment.run.text);
+    fragment.run.text.clear();
+    for (const char character : input) {
+      if (!fragment.preserve && IsXmlSpace(character)) {
+        if (!line_start && !previous_space) {
+          pending_space = index;
+        }
+        previous_space = true;
+        continue;
+      }
+      if (fragment.line_break || (fragment.preserve && character == '\n')) {
+        pending_space.reset();
+        fragment.run.text.push_back(character);
+        line_start = true;
+        previous_space = true;
+        continue;
+      }
+      if (pending_space.has_value()) {
+        (*fragments)[*pending_space].run.text.push_back(' ');
+        pending_space.reset();
+      }
+      fragment.run.text.push_back(character);
+      line_start = false;
+      previous_space = IsXmlSpace(character);
+    }
+  }
+  AppendTextFragments(fragments, cue);
+}
+
+absl::Status EmitParagraph(const Node& node, const Timing& timing,
+                           TtmlDocument* document,
+                           const TtmlParserOptions& options,
+                           const StyleResolver& styles, std::size_t* next_id,
+                           const std::string& region,
+                           const std::string& language, bool preserve,
+                           player::StyledTextRun style, bool right_to_left,
+                           const std::optional<std::string_view>& writing_mode,
+                           const RegionMap& regions) {
+  if (!timing.end.has_value()) {
+    return Invalid("TTML paragraph has no resolved end time");
+  }
+  if (document->text_cues.size() >= options.max_cues) {
+    return Invalid("TTML cue count limit exceeded");
+  }
+  if (*timing.end < timing.begin) {
+    return Invalid("TTML paragraph ends before it begins");
+  }
+  player::TextCue cue;
+  cue.id = ++*next_id;
+  cue.start_time = timing.begin + options.sample_time_offset;
+  cue.end_time = *timing.end + options.sample_time_offset;
+  if (!std::isfinite(cue.start_time) || !std::isfinite(cue.end_time)) {
+    return Invalid("invalid TTML timing expression");
+  }
+  cue.region = region;
+  cue.right_to_left = right_to_left;
+  RunStyle layout;
+  const auto found = regions.find(region);
+  if (found != regions.end()) {
+    layout = found->second;
+  }
+  if (writing_mode.has_value()) {
+    layout.writing_mode = writing_mode;
+  }
+  RunStyle paragraph;
+  absl::Status status = styles.Resolve(node, &paragraph);
+  if (!status.ok()) {
+    return status;
+  }
+  if (paragraph.origin.has_value()) {
+    layout.origin = paragraph.origin;
+  }
+  if (layout.writing_mode.has_value()) {
+    cue.vertical = IsVertical(*layout.writing_mode);
+  }
+  if (layout.origin.has_value()) {
+    const auto parsed_origin = ParseOrigin(*layout.origin);
+    if (parsed_origin.has_value()) {
+      cue.position = std::clamp(
+          cue.vertical ? (*parsed_origin)[1] : (*parsed_origin)[0], 0.0, 100.0);
+      cue.line = std::clamp(
+          cue.vertical ? (*parsed_origin)[0] : (*parsed_origin)[1], 0.0, 100.0);
+      cue.position_alignment = "line-left";
+      cue.line_alignment = "start";
+      cue.snap_to_lines = false;
+    }
+  }
+  style.language = language;
+  std::vector<TextFragment> fragments;
+  status =
+      CollectText(node, &fragments, styles, std::move(style), preserve, false);
+  if (!status.ok()) {
+    return status;
+  }
+  NormalizeText(&fragments, &cue);
+  if (!cue.runs.empty()) {
+    document->text_cues.push_back(std::move(cue));
+  }
+  return absl::OkStatus();
 }
 
 absl::Status Walk(const Node& node, const Timing& parent,
                   TtmlDocument* document, const TtmlParserOptions& options,
-                  std::size_t* next_id, std::string region,
-                  std::string language) {
+                  const StyleResolver& styles, std::size_t* next_id,
+                  std::string region, std::string language, bool preserve,
+                  player::StyledTextRun style, bool right_to_left,
+                  std::optional<std::string_view> writing_mode,
+                  const RegionMap& regions) {
   Timing timing;
   if (!ResolveTiming(node, parent, &timing)) {
     return Invalid("invalid TTML timing expression");
@@ -621,47 +1157,21 @@ absl::Status Walk(const Node& node, const Timing& parent,
       language_attr != node.attributes.end()) {
     language = language_attr->second;
   }
+  preserve = PreserveSpace(node, preserve);
+  absl::Status style_status =
+      styles.Apply(node, &style, &right_to_left, &writing_mode);
+  if (!style_status.ok()) {
+    return style_status;
+  }
   if (LocalName(node.name) == "p") {
-    if (!timing.end.has_value()) {
-      return Invalid("TTML paragraph has no resolved end time");
-    }
-    if (document->text_cues.size() >= options.max_cues) {
-      return Invalid("TTML cue count limit exceeded");
-    }
-    if (*timing.end < timing.begin) {
-      return Invalid("TTML paragraph ends before it begins");
-    }
-    player::TextCue cue;
-    cue.id = ++*next_id;
-    cue.start_time = timing.begin + options.sample_time_offset;
-    cue.end_time = *timing.end + options.sample_time_offset;
-    if (!std::isfinite(cue.start_time) || !std::isfinite(cue.end_time)) {
-      return Invalid("invalid TTML timing expression");
-    }
-    cue.region = region;
-    cue.right_to_left = Attribute(node, "direction") == "rtl";
-    const std::string writing_mode = Attribute(node, "writingMode");
-    cue.vertical =
-        writing_mode.starts_with("tbr") || writing_mode.starts_with("tbl");
-    const std::string origin = Attribute(node, "origin");
-    if (!origin.empty()) {
-      const auto parsed_origin = ParseOrigin(origin);
-      if (parsed_origin.has_value()) {
-        cue.position = std::clamp((*parsed_origin)[0], 0.0, 100.0);
-        cue.line = std::clamp((*parsed_origin)[1], 0.0, 100.0);
-      }
-    }
-    player::StyledTextRun style;
-    style.language = language;
-    CollectText(node, &cue, std::move(style), next_id);
-    if (!cue.runs.empty()) {
-      document->text_cues.push_back(std::move(cue));
-    }
-    return absl::OkStatus();
+    return EmitParagraph(node, timing, document, options, styles, next_id,
+                         region, language, preserve, std::move(style),
+                         right_to_left, writing_mode, regions);
   }
   for (const Node& child : node.children) {
     absl::Status status =
-        Walk(child, timing, document, options, next_id, region, language);
+        Walk(child, timing, document, options, styles, next_id, region,
+             language, preserve, style, right_to_left, writing_mode, regions);
     if (!status.ok()) {
       return status;
     }
@@ -698,9 +1208,19 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
     return Invalid("unsupported TTML time base");
   }
   TtmlDocument result;
+  StyleResolver styles;
+  absl::Status status = styles.Initialize(*root);
+  if (!status.ok()) {
+    return status;
+  }
+  RegionMap regions;
+  status = IndexRegions(*root, styles, &regions);
+  if (!status.ok()) {
+    return status;
+  }
   std::size_t next_id = 0;
-  absl::Status status =
-      Walk(*root, *timing, &result, options, &next_id, {}, {});
+  status = Walk(*root, *timing, &result, options, styles, &next_id, {}, {},
+                false, {}, false, std::nullopt, regions);
   if (!status.ok()) {
     return status;
   }

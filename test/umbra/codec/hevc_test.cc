@@ -316,5 +316,16 @@ TEST(HevcTest, SerializeRejectsOutOfRangeFields) {
             absl::StatusCode::kInvalidArgument);
 }
 
+TEST(HevcTest, SerializeRejectsUnrepresentableBitDepths) {
+  HevcConfig config;
+  config.bit_depth_luma = 16;
+  EXPECT_EQ(SerializeHvcC(config).status().code(),
+            absl::StatusCode::kInvalidArgument);
+  config.bit_depth_luma = 8;
+  config.bit_depth_chroma = 16;
+  EXPECT_EQ(SerializeHvcC(config).status().code(),
+            absl::StatusCode::kInvalidArgument);
+}
+
 }
 }

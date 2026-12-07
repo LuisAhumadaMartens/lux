@@ -54,6 +54,7 @@ Preferred caption background colour in #RRGGBB form. An unset value preserves th
 | Type | `string` |
 | Default | `"#000000"` |
 | Explicit state | Whether the user supplied a value |
+| Format | `#RRGGBB` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |
@@ -187,6 +188,7 @@ Whether the user wants available text captions presented. This is a user-selecta
 |-------|-------|
 | Type | `boolean` |
 | Default | `true` |
+| Explicit state | Whether the user supplied a value |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |
@@ -342,6 +344,7 @@ Preferred caption text colour in #RRGGBB form. An unset value preserves the auth
 | Type | `string` |
 | Default | `"#FFFFFF"` |
 | Explicit state | Whether the user supplied a value |
+| Format | `#RRGGBB` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |
@@ -430,6 +433,7 @@ Preferred caption window colour in #RRGGBB form. An unset value preserves the au
 | Type | `string` |
 | Default | `"#000000"` |
 | Explicit state | Whether the user supplied a value |
+| Format | `#RRGGBB` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |

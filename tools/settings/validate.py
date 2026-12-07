@@ -118,6 +118,11 @@ def validate_setting(record, release):
         require(isinstance(value, str), f"{kind} default must be a string")
     elif kind == "string_list":
         string_set(value)
+    if "format" in record:
+        require(kind == "string" and record["format"] == "rgb_hex",
+                "format must be rgb_hex on a string setting")
+        require(re.fullmatch(r"#[0-9a-fA-F]{6}", value) is not None,
+                "rgb_hex default must be #RRGGBB")
     if numeric:
         require("range" in record, "numeric setting requires a range")
         bounds = record["range"]

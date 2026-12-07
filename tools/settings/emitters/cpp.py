@@ -321,6 +321,7 @@ class CppEmitter(Emitter):
             ("min_double", low),
             ("max_double", high),
             ("allowed", allowed or '""'),
+            ("string_format", literal(setting.format)),
             ("default_boolean", default_bool),
             ("default_integer", default_int),
             ("default_double", default_double),

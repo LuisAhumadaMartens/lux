@@ -236,14 +236,14 @@ absl::Status GpuPresenter::Initialize() {
     return status;
   }
   if (options_.window != nullptr) {
-    if (!SDL_WindowSupportsGPUPresentMode(context_->device, options_.window,
-                                          SDL_GPU_PRESENTMODE_VSYNC)) {
-      return SdlError("SDL_WindowSupportsGPUPresentMode");
-    }
     if (!SDL_ClaimWindowForGPUDevice(context_->device, options_.window)) {
       return SdlError("SDL_ClaimWindowForGPUDevice");
     }
     context_->claimed_window = options_.window;
+    if (!SDL_WindowSupportsGPUPresentMode(context_->device, options_.window,
+                                          SDL_GPU_PRESENTMODE_VSYNC)) {
+      return SdlError("SDL_WindowSupportsGPUPresentMode");
+    }
     if (!SDL_SetGPUSwapchainParameters(context_->device, options_.window,
                                        SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
                                        SDL_GPU_PRESENTMODE_VSYNC)) {
@@ -709,6 +709,25 @@ void GpuPresenter::DrawVideo(SDL_GPURenderPass* pass,
   SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 }
 
+PixelRect GpuPresenter::FitVideo(const BoundFrame& frame, PixelSize target,
+                                 Rational sample_aspect_ratio,
+                                 const std::optional<PixelRect>& bounds) {
+  const PixelRect area = bounds.value_or(PixelRect{
+      .x = 0, .y = 0, .width = target.width, .height = target.height});
+  const DisplayAspect fallback{.numerator = frame.size.width,
+                               .denominator = frame.size.height};
+  return FitInside(
+      area,
+      ComputeDisplayAspect(frame.size, sample_aspect_ratio).value_or(fallback));
+}
+
+PixelRect GpuPresenter::VideoRect() const {
+  if (!current_.has_value()) {
+    return PixelRect{.x = 0, .y = 0, .width = 0, .height = 0};
+  }
+  return FitVideo(*current_, target_pixels_, sample_aspect_ratio_, bounds_);
+}
+
 absl::StatusOr<PixelRect> GpuPresenter::RecordVideoPass(
     SDL_GPUCommandBuffer* commands, const TargetSurface& target,
     const PresentRequest& request) {
@@ -726,16 +745,8 @@ absl::StatusOr<PixelRect> GpuPresenter::RecordVideoPass(
   PixelRect video_rect;
   if (current_.has_value()) {
     const BoundFrame frame = *current_;
-    const PixelRect bounds =
-        request.bounds.value_or(PixelRect{.x = 0,
-                                          .y = 0,
-                                          .width = target.size.width,
-                                          .height = target.size.height});
-    const DisplayAspect fallback{.numerator = frame.size.width,
-                                 .denominator = frame.size.height};
-    video_rect = FitInside(
-        bounds, ComputeDisplayAspect(frame.size, request.sample_aspect_ratio)
-                    .value_or(fallback));
+    video_rect = FitVideo(frame, target.size, request.sample_aspect_ratio,
+                          request.bounds);
     const std::optional<ConversionParams> params = ComputeConversionParams(
         frame.format, frame.color, frame.size.width, frame.size.height);
     const absl::StatusOr<SDL_GPUGraphicsPipeline*> pipeline =
@@ -788,6 +799,8 @@ void GpuPresenter::RecordPresented(const PresentRequest& request,
 }
 
 absl::Status GpuPresenter::Present(const PresentRequest& request) {
+  sample_aspect_ratio_ = request.sample_aspect_ratio;
+  bounds_ = request.bounds;
   if (request.frame != nullptr) {
     if (absl::Status status = BindNewFrame(*request.frame); !status.ok()) {
       CountDrop(request);

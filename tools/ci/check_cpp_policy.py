@@ -194,6 +194,7 @@ def source_violations(text):
         (r"(?:^|\n)\s*(?:export\s+)?(?:import|module)\s+[^;]+;",
          "C++ modules"),
         (r"\[\[\s*(?:assume|gnu::assume)\b", "[[assume]]"),
+        (r"\bstd\s*::\s*to_underlying\b", "std::to_underlying"),
         (r"\bstd\s*::\s*(?:v?format(?:_to(?:_n)?)?|formatted_size)\b",
          "std::format (Apple-floor gated; use absl::StrFormat)"),
         (r"(?:^|\n)[ \t]*#[ \t]*"

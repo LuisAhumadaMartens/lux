@@ -183,6 +183,14 @@ TEST(SniffTest, ExtensionThenContentTypeBreakTiesWhenBytesLeaveTheTypeOpen) {
                 SourceType::kMp3, TypeSignal::kContentType);
 }
 
+TEST(SniffTest, RegisteredMatroskaContentTypesAreRecognised) {
+  const std::vector<uint8_t> binary = {1, 2, 3, 4, 5, 6, 7, 8};
+  for (const char* type : {"video/matroska", "audio/matroska"}) {
+    ExpectDecided(Sniff(binary, true, Hints({}, type)), SourceType::kMatroska,
+                  TypeSignal::kContentType);
+  }
+}
+
 TEST(SniffTest, TieBreakersMustAgreeWithTheKindOfBytes) {
   EXPECT_EQ(Sniff(Bytes("plain text, not a container\n"), true,
                   {.extension = "mp4", .content_type = "video/mp4"})

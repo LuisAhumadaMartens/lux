@@ -40,7 +40,8 @@ using TextTrackUrlLoader =
 using SourceResolverCallback =
     std::function<std::unique_ptr<pipeline::SampleSource>(
         std::string_view, TextTrackList*, TextTrackRoutingOptions,
-        const std::vector<std::string>&, bool, pipeline::CmcdOptions)>;
+        const std::vector<std::string>&, bool, const pipeline::CmcdOptions&,
+        std::size_t)>;
 
 SourceResolverCallback CreateSourceResolver(
     std::shared_ptr<const source::SourceResolver> resolver,

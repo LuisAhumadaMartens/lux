@@ -5,6 +5,13 @@
 
 #include <memory>
 
+#include "absl/status/status.h"
+#include "penumbra/interface/media_time.h"
+
+namespace penumbra {
+class Port;
+}
+
 namespace penumbra::desktop {
 
 class GpuPresenter;
@@ -23,6 +30,10 @@ class DesktopWindowControl {
                             DesktopWindowObserver& observer) = 0;
   virtual void DetachWindow(SDL_Window* window) = 0;
 };
+
+[[nodiscard]] absl::Status PresentDesktopWindowFrame(Port& port,
+                                                     SDL_Window* window,
+                                                     MediaTime media_time);
 
 }
 

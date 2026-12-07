@@ -164,6 +164,8 @@ class MarkdownEmitter(Emitter):
         if setting.minimum is not None:
             rows.append(("Range", f"{code(str(setting.minimum))} to "
                                   f"{code(str(setting.maximum))}"))
+        if setting.format == "rgb_hex":
+            rows.append(("Format", "`#RRGGBB`"))
         if setting.unit:
             rows.append(("Unit", code(setting.unit)))
         if setting.auto_policy:

@@ -189,6 +189,18 @@ class ValidatorTest(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(validate.ValidationError):
                 self.validate_records([dict(self.records[1], **changes)])
 
+    def test_rgb_hex_format_requires_string_and_valid_default(self):
+        record = dict(self.records[4], format="rgb_hex", default="#aB12ef")
+        self.validate_records([record])
+        for value in ("#123", "#12345678", "123456", "#12345g", ""):
+            with self.subTest(value=value), self.assertRaises(validate.ValidationError):
+                self.validate_records([dict(record, default=value)])
+        for changes in ({"format": "unknown"}, {"format": []}):
+            with self.subTest(changes=changes), self.assertRaises(validate.ValidationError):
+                self.validate_records([dict(record, **changes)])
+        with self.assertRaises(validate.ValidationError):
+            self.validate_records([dict(self.records[0], format="rgb_hex")])
+
     def test_text_schema_has_expected_defaults_and_explicit_state(self):
         _, settings, _ = validate.validate_documents(
             validate.read_directory(validate.ROOT / "settings/schema"))
@@ -404,6 +416,22 @@ class ValidatorTest(unittest.TestCase):
             self.assertEqual(records[key]["apply"], "live")
         self.assertNotIn("playback.stall.timeout_ms", records)
         self.assertNotIn("playback.gap_jump.max_gap_ms", records)
+
+    def test_ima_settings_contract(self):
+        _, records, _ = validate.validate_documents(
+            validate.read_directory(validate.ROOT / "settings/schema"))
+        for key, type_, default in (
+                ("ads.ima.locale", "string", ""),
+                ("ads.ima.ppid", "string", ""),
+                ("ads.ima.debug.enabled", "boolean", False)):
+            with self.subTest(key=key):
+                record = records[key]
+                self.assertEqual((record["type"], record["default"]), (type_, default))
+                self.assertEqual(record["unit"], "")
+                self.assertEqual(record["audience"], "integrator")
+                self.assertEqual(record["apply"], "next_load")
+                self.assertEqual(set(record["platforms"]),
+                                 {"android", "google_tv", "ios", "ipados", "tvos", "web"})
 
     def test_cli_reports_success_failure_and_history_errors(self):
         script = pathlib.Path(validate.__file__)

@@ -92,6 +92,9 @@ AdManager::~AdManager() = default;
 
 ScheduleResult AdManager::SetBreaks(std::vector<AdBreak> breaks,
                                     penumbra::TimeDelta content_duration) {
+  if (active_break_ || content_start_pending_) {
+    return {.ok = false, .message = "cannot replace an active ad schedule"};
+  }
   if (!IsFiniteDuration(content_duration)) {
     return {.ok = false, .message = "content duration must be finite"};
   }

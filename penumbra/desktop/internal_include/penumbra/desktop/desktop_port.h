@@ -13,7 +13,9 @@
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoder_types.h"
+#include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
+#include "penumbra/interface/port_types.h"
 #include "penumbra/interface/task_runner.h"
 
 namespace penumbra::desktop {
@@ -51,6 +53,9 @@ struct DesktopPortOptions {
 
 absl::Status SetControlTaskRunnerForTesting(
     Port& port, std::shared_ptr<ControlTaskRunner> control);
+absl::Status SetMonotonicClockForTesting(
+    Port& port, std::function<int64_t()> monotonic_micros);
+absl::Status InjectPlayerErrorForTesting(Player& player, PortError error);
 void SetDefaultAudioSinkFactoryForTesting(
     std::function<absl::StatusOr<std::unique_ptr<AudioSink>>()> factory);
 void SetDefaultVideoSinkFactoryForTesting(

@@ -1,4 +1,5 @@
 import argparse
+from fractions import Fraction
 import json
 import math
 import pathlib
@@ -47,6 +48,39 @@ def load(root):
     return icons
 
 
+def orientation(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def on_segment(a, b, p):
+    return (orientation(a, b, p) == 0
+            and min(a[0], b[0]) <= p[0] <= max(a[0], b[0])
+            and min(a[1], b[1]) <= p[1] <= max(a[1], b[1]))
+
+
+def intersects(a, b, c, d):
+    ab_c, ab_d = orientation(a, b, c), orientation(a, b, d)
+    cd_a, cd_b = orientation(c, d, a), orientation(c, d, b)
+    return ((ab_c * ab_d < 0 and cd_a * cd_b < 0)
+            or on_segment(a, b, c) or on_segment(a, b, d)
+            or on_segment(c, d, a) or on_segment(c, d, b))
+
+
+def validate_simple(points):
+    count = len(points)
+    for i, a in enumerate(points):
+        b = points[(i + 1) % count]
+        c = points[(i + 2) % count]
+        if a == b or (orientation(a, b, c) == 0
+                      and (a[0] - b[0]) * (c[0] - b[0]) + (a[1] - b[1]) * (c[1] - b[1]) > 0):
+            raise ValueError('polygon has a repeated or overlapping edge')
+        for j in range(i + 1, count):
+            if j == i + 1 or (i == 0 and j == count - 1):
+                continue
+            if intersects(a, b, points[j], points[(j + 1) % count]):
+                raise ValueError('polygon self-intersects')
+
+
 def polygons(path):
     if not PATH.fullmatch(path):
         raise ValueError('only absolute M/L closed polygons are supported')
@@ -56,16 +90,23 @@ def polygons(path):
         if not subpath:
             continue
         parts = subpath.strip().split(' ')
-        points = [(float(parts[i + 1]), float(parts[i + 2])) for i in range(0, len(parts), 3)]
+        points = [(Fraction(parts[i + 1]), Fraction(parts[i + 2])) for i in range(0, len(parts), 3)]
         if any(not (0 <= x <= GRID and 0 <= y <= GRID) for x, y in points):
             raise ValueError('point outside viewBox')
+        validate_simple(points)
         area = sum(points[i][0] * points[(i+1) % len(points)][1] - points[(i+1) % len(points)][0] * points[i][1] for i in range(len(points)))
         if len(set(points)) < 3 or area == 0:
             raise ValueError('degenerate polygon')
         if winding is not None and (area > 0) != winding:
             raise ValueError('polygon winding must agree')
         winding = area > 0
-        result.append(points)
+        raster_points = [(float(x), float(y)) for x, y in points]
+        raster_exact = [(Fraction(x), Fraction(y)) for x, y in raster_points]
+        validate_simple(raster_exact)
+        raster_area = sum(raster_exact[i][0] * raster_exact[(i+1) % len(points)][1] - raster_exact[(i+1) % len(points)][0] * raster_exact[i][1] for i in range(len(points)))
+        if raster_area == 0 or (raster_area > 0) != winding:
+            raise ValueError('polygon degenerates at raster precision')
+        result.append(raster_points)
     return result
 
 

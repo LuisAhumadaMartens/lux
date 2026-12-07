@@ -16,6 +16,25 @@ static void Notify(void* user_data) {
   ++*count;
 }
 
+int RunCLegacyConfig(void) {
+  struct legacy_config {
+    uint32_t struct_size;
+    void (*notify)(void* user_data);
+    void* user_data;
+  };
+  _Static_assert(
+      sizeof(struct legacy_config) == offsetof(lux_player_config, headless),
+      "legacy config size");
+  struct legacy_config config = {.struct_size = sizeof(config)};
+  lux_handle player = 0;
+  if (lux_player_create((const lux_player_config*)&config, &player) !=
+          LUX_STATUS_OK ||
+      player == 0) {
+    return 1;
+  }
+  return lux_player_destroy(player) != LUX_STATUS_OK;
+}
+
 int RunCConsumerBegin(void) {
   lux_version_info info = {
       .struct_size = sizeof(lux_version_info),
@@ -44,7 +63,7 @@ int RunCConsumerBegin(void) {
       .user_data = &notification_count,
   };
   player_handle = 0;
-  config.struct_size = sizeof(config) - 1;
+  config.struct_size = offsetof(lux_player_config, headless) - 1;
   if (lux_player_create(&config, &player_handle) !=
           LUX_STATUS_INVALID_ARGUMENT ||
       player_handle != 0) {

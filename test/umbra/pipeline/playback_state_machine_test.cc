@@ -87,6 +87,10 @@ class GatedRunner final : public penumbra::ControlTaskRunner {
     if (refuse) {
       return absl::UnavailableError("the sequence is stopped");
     }
+    if (delay ==
+        absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs)) {
+      ++progress_posts;
+    }
     return inner_->PostTask(std::move(task), delay);
   }
 
@@ -95,6 +99,7 @@ class GatedRunner final : public penumbra::ControlTaskRunner {
   }
 
   bool refuse = false;
+  int progress_posts = 0;
 
  private:
   std::shared_ptr<penumbra::ControlTaskRunner> inner_;
@@ -609,6 +614,41 @@ TEST_F(MachineTest, PreloadNoneStillDefersTheOpenAfterSelection) {
   EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kLoading);
 }
 
+TEST_F(MachineTest, ResumingDeferredOpenArmsStallTimer) {
+  Create();
+  source_ = std::make_shared<test::SourceControl>();
+  Do([this] {
+    machine_->SetPreload(player::Preload::kNone);
+    machine_->Load(
+        [this] { return std::make_unique<test::FakeSampleSource>(source_); });
+  });
+  EXPECT_EQ(Pull(), (Names{"loadstart", "suspend"}));
+  Do([this] { machine_->SetPreload(player::Preload::kAuto); });
+  ASSERT_TRUE(source_->opened);
+  env_.FastForwardBy(absl::Milliseconds(PlaybackStateMachine::kStalledAfterMs));
+  EXPECT_EQ(Pull(), (Names{"stalled"}));
+}
+
+TEST_F(MachineTest, ProgressTimerOnlyArmsForNewData) {
+  const auto gated = std::make_shared<GatedRunner>(control_);
+  Do([this, gated] {
+    machine_ = std::make_unique<PlaybackStateMachine>(port_, gated, config_);
+  });
+  Load();
+  env_.FastForwardBy(
+      absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs * 2));
+  EXPECT_EQ(gated->progress_posts, 0);
+  Open();
+  Grant(kVideoTrack);
+  EXPECT_EQ(gated->progress_posts, 1);
+  env_.FastForwardBy(
+      absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs));
+  EXPECT_EQ(gated->progress_posts, 1);
+  env_.FastForwardBy(
+      absl::Milliseconds(PlaybackStateMachine::kProgressIntervalMs));
+  EXPECT_EQ(gated->progress_posts, 1);
+}
+
 TEST_F(MachineTest, SeekBeforeSelectionBecomesTheDefaultStartPosition) {
   Create();
   source_ = std::make_shared<test::SourceControl>();
@@ -1022,6 +1062,84 @@ TEST_F(MachineTest, LifecycleTransitionsFollowTheTable) {
   EXPECT_EQ(TransitionNames(),
             (Names{"idle>loading", "loading>prerolling", "prerolling>ready",
                    "ready>playing", "playing>paused"}));
+}
+
+TEST_F(MachineTest, SourcePlaybackPositionFollowsThePortClockAndPause) {
+  ToPlaying();
+  const auto sink = source_->sink;
+  const auto ticket = Fake()->Ticket();
+  Do([&] {
+    Fake()->SetMediaTime(MediaTime::FromMilliseconds(100));
+    EXPECT_EQ(sink->PlaybackPosition(ticket), MediaTime::FromMilliseconds(100));
+    ASSERT_TRUE(Fake()->Advance(absl::Milliseconds(300)).ok());
+    EXPECT_EQ(sink->PlaybackPosition(ticket), MediaTime::FromMilliseconds(400));
+  });
+  Pause();
+  Do([&] {
+    ASSERT_TRUE(Fake()->Advance(absl::Seconds(2)).ok());
+    EXPECT_EQ(sink->PlaybackPosition(ticket), MediaTime::FromMilliseconds(400));
+    Fake()->SetMediaTime(MediaTime::Unknown());
+    EXPECT_FALSE(sink->PlaybackPosition(ticket).has_value());
+  });
+}
+
+TEST_F(MachineTest, SourcePlaybackPositionInvalidatesSeeksAndOldSources) {
+  ToReady();
+  const auto old_sink = source_->sink;
+  const auto old_ticket = Fake()->Ticket();
+  Do([&] {
+    Fake()->SetMediaTime(MediaTime::FromMilliseconds(200));
+    ASSERT_EQ(old_sink->PlaybackPosition(old_ticket),
+              MediaTime::FromMilliseconds(200));
+    ASSERT_TRUE(machine_->Seek(MediaTime::FromMilliseconds(1000)).ok());
+    EXPECT_FALSE(old_sink->PlaybackPosition(old_ticket).has_value());
+    EXPECT_FALSE(old_sink->PlaybackPosition(Fake()->Ticket()).has_value());
+  });
+  Preroll(1);
+  Do([&] {
+    Fake()->SetMediaTime(MediaTime::FromMilliseconds(1100));
+    EXPECT_FALSE(old_sink->PlaybackPosition(old_ticket).has_value());
+    EXPECT_EQ(old_sink->PlaybackPosition(Fake()->Ticket()),
+              MediaTime::FromMilliseconds(1100));
+  });
+  Load();
+  Do([&] { EXPECT_FALSE(old_sink->PlaybackPosition(old_ticket).has_value()); });
+}
+
+TEST_F(MachineTest, SourcePlaybackRateIsZeroWhilePausedAndFollowsTheRate) {
+  ToPlaying();
+  const auto sink = source_->sink;
+  const auto ticket = Fake()->Ticket();
+  Do([&] {
+    EXPECT_EQ(sink->PlaybackRate(ticket), 1.0);
+    ASSERT_TRUE(machine_->SetPlaybackRate(2.0).ok());
+    EXPECT_EQ(sink->PlaybackRate(ticket), 2.0);
+    EXPECT_FALSE(sink->PlaybackRate(ticket + 1).has_value());
+  });
+  Pause();
+  Do([&] { EXPECT_EQ(sink->PlaybackRate(ticket), 0.0); });
+}
+
+TEST_F(MachineTest, StarvationDuringPlaybackIsReportedToTheSourceOnce) {
+  ToPlaying();
+  const auto sink = source_->sink;
+  const auto ticket = Fake()->Ticket();
+  Do([&] { EXPECT_FALSE(sink->TakeBufferStarvation(ticket)); });
+  Stall();
+  Do([&] {
+    EXPECT_FALSE(sink->TakeBufferStarvation(ticket + 1));
+    EXPECT_TRUE(sink->TakeBufferStarvation(ticket));
+    EXPECT_FALSE(sink->TakeBufferStarvation(ticket));
+  });
+}
+
+TEST_F(MachineTest, SeekingIntoUnbufferedMediaIsNotStarvation) {
+  ToPlaying();
+  const auto sink = source_->sink;
+  Seek(5000);
+  Do([&] { EXPECT_FALSE(sink->TakeBufferStarvation(Fake()->Ticket())); });
+  Pull();
+  Do([&] { EXPECT_FALSE(sink->TakeBufferStarvation(Fake()->Ticket())); });
 }
 
 TEST_F(MachineTest, SeekWhilePausedFiresSeekingTimeUpdateSeekedCanPlay) {

@@ -10,7 +10,7 @@ add_executable(lux-cli main.cc args.cc)
 target_include_directories(lux-cli PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/include"
   "${CMAKE_CURRENT_BINARY_DIR}")
-target_link_libraries(lux-cli PRIVATE lux::player absl::strings)
+target_link_libraries(lux-cli PRIVATE lux::player)
 if(LUX_BUILD_UI)
   target_link_libraries(lux-cli PRIVATE lux::desktop_ui)
   target_compile_definitions(lux-cli PRIVATE LUX_CLI_DESKTOP_UI=1)

@@ -156,9 +156,48 @@ class CodeqlWorkflowTest(unittest.TestCase):
         self.assertEqual(checkout["with"]["fetch-depth"], "0")
 
 
+PUBLIC_TOKEN = "${{ github.event_name != 'pull_request' && github.token || '' }}"
+SAFE_REFS = (
+    re.compile(r"[0-9a-f]{40}"),
+    re.compile(r"\$\{\{ github\.event\.pull_request\.base\.sha \}\}"),
+)
+
+
 class WorkflowTrustBoundaryTest(unittest.TestCase):
-    workflows = ("ci.yml", "codeql.yml", "pages.yml", "apple.yml",
-                 "av-sync-full.yml", "ad-drift.yml", "pages-deploy.yml")
+    workflows = tuple(sorted(path.name for path in (ROOT / ".github/workflows").glob("*.yml")))
+
+    def test_every_workflow_is_covered(self):
+        self.assertIn("dependency-scan.yml", self.workflows)
+        self.assertEqual(len(self.workflows),
+                         len(list((ROOT / ".github/workflows").glob("*.y*ml"))))
+
+    def test_no_workflow_runs_privileged_triggers_on_pull_request_code(self):
+        for name in self.workflows:
+            with self.subTest(workflow=name):
+                triggers = load(f".github/workflows/{name}")["on"]
+                self.assertNotIn("pull_request_target", triggers)
+                self.assertNotIn("workflow_run", triggers)
+
+    def test_checkout_refs_never_come_from_step_outputs_or_pull_request_heads(self):
+        for name in self.workflows:
+            workflow = load(f".github/workflows/{name}")
+            for job_name, job in workflow["jobs"].items():
+                for step in steps_using(job, "actions/checkout@"):
+                    ref = step.get("with", {}).get("ref")
+                    with self.subTest(workflow=name, job=job_name, step=step.get("name")):
+                        if ref is not None:
+                            self.assertTrue(any(safe.fullmatch(ref) for safe in SAFE_REFS), ref)
+
+    def test_checkouts_hold_no_credentials(self):
+        for name in self.workflows:
+            workflow = load(f".github/workflows/{name}")
+            for job_name, job in workflow["jobs"].items():
+                for step in job.get("steps", []):
+                    with self.subTest(workflow=name, job=job_name, step=step.get("name")):
+                        if step.get("uses", "").startswith("actions/checkout@"):
+                            self.assertEqual(step["with"]["persist-credentials"], "false")
+                            self.assertNotIn("token", step["with"])
+                            self.assertNotIn("ssh-key", step["with"])
 
     def test_cache_writes_and_keys_are_confined(self):
         condition = ("github.event_name == 'push' && github.ref == 'refs/heads/main' "
@@ -225,6 +264,12 @@ class WorkflowTrustBoundaryTest(unittest.TestCase):
             ("ci.yml", "deploy"), ("pages-deploy.yml", "deploy"),
             ("codeql.yml", "workflows"), ("codeql.yml", "cxx"),
         }
+        token_jobs = {
+            ("pages.yml", "external-links"):
+                "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && "
+                "(github.event_name == 'schedule' || inputs.external-links)",
+            ("dependency-scan.yml", "ghsa-audit"): "github.event_name != 'pull_request'",
+        }
         for name in self.workflows:
             workflow = load(f".github/workflows/{name}")
             self.assertEqual(workflow["permissions"], {"contents": "read"})
@@ -234,12 +279,9 @@ class WorkflowTrustBoundaryTest(unittest.TestCase):
                     self.assertEqual(has_write, (name, job_name) in privileged)
                     for step in job.get("steps", []):
                         self.assertNotIn("secrets.", str(step))
-                        if "github.token" in str(step):
-                            self.assertEqual((name, job_name), ("pages.yml", "external-links"))
-                            self.assertEqual(
-                                job["if"],
-                                "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && "
-                                "(github.event_name == 'schedule' || inputs.external-links)")
+                        if "github.token" in str(step).replace(PUBLIC_TOKEN, ""):
+                            self.assertIn((name, job_name), token_jobs)
+                            self.assertEqual(job["if"], token_jobs[(name, job_name)])
 
 
 def load_manifest_baseline():
@@ -250,40 +292,56 @@ class DependabotTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.config = load(".github/dependabot.yml")
-        cls.updates = {update["package-ecosystem"]: update
-                       for update in cls.config["updates"]}
+        cls.updates = cls.config["updates"]
+        cls.updates_by_key = {
+            (update["package-ecosystem"], update["directory"]): update
+            for update in cls.updates
+        }
         labels = yaml.safe_load((ROOT / ".github/labels.yml").read_text())
         cls.labels = {label["name"] for label in labels}
 
-    def test_updates_the_vcpkg_baseline_and_pinned_actions(self):
+    def test_updates_each_dependency_manifest_weekly(self):
         self.assertEqual(self.config["version"], "2")
-        self.assertEqual(len(self.config["updates"]), 2)
-        self.assertEqual(set(self.updates), {"vcpkg", "github-actions"})
-        for ecosystem, update in self.updates.items():
-            with self.subTest(ecosystem=ecosystem):
-                self.assertEqual(update["directory"], "/")
+        expected = {
+            ("vcpkg", "/"),
+            ("github-actions", "/"),
+            ("npm", "/tools/design"),
+            ("npm", "/tools/site"),
+            ("npm", "/tools/web/types"),
+            ("pip", "/tools/ci"),
+        }
+        self.assertEqual(len(self.updates_by_key), len(self.updates))
+        self.assertEqual(set(self.updates_by_key), expected)
+        for key, update in self.updates_by_key.items():
+            with self.subTest(manifest=key):
                 self.assertEqual(update["schedule"]["interval"], "weekly")
+                self.assertEqual(update["schedule"]["day"], "monday")
+                self.assertEqual(update["schedule"]["time"], "06:00")
                 self.assertNotIn("versioning-strategy", update)
 
-    def test_each_ecosystem_is_grouped_into_one_pull_request(self):
-        for ecosystem, update in self.updates.items():
-            with self.subTest(ecosystem=ecosystem):
+    def test_vcpkg_and_actions_updates_are_grouped(self):
+        for key in (("vcpkg", "/"), ("github-actions", "/")):
+            update = self.updates_by_key[key]
+            with self.subTest(manifest=key):
                 (group,) = update["groups"].values()
                 self.assertEqual(group["patterns"], ["*"])
                 self.assertNotIn("exclude-patterns", group)
 
     def test_labels_are_declared_in_the_label_catalogue(self):
-        for ecosystem, update in self.updates.items():
-            with self.subTest(ecosystem=ecosystem):
+        for update in self.updates:
+            key = (update["package-ecosystem"], update["directory"])
+            with self.subTest(manifest=key):
                 self.assertIn("type:chore", update["labels"])
                 self.assertLessEqual(set(update["labels"]), self.labels)
 
     def test_vcpkg_ignores_release_tags_not_newer_than_the_baseline(self):
-        (ignore,) = self.updates["vcpkg"]["ignore"]
+        vcpkg = self.updates_by_key[("vcpkg", "/")]
+        actions = self.updates_by_key[("github-actions", "/")]
+        (ignore,) = vcpkg["ignore"]
         self.assertEqual(ignore["dependency-name"], "github.com/microsoft/vcpkg")
         (bound,) = ignore["versions"]
         self.assertRegex(bound, r"\A<= \d{4}\.\d{2}\.\d{2}\Z")
-        self.assertNotIn("ignore", self.updates["github-actions"])
+        self.assertNotIn("ignore", actions)
 
 
 if __name__ == "__main__":

@@ -4,9 +4,12 @@
 #include <any>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -84,6 +87,16 @@ penumbra::MediaTime FromSeconds(double seconds) {
                                    -kMaxMicroseconds, kMaxMicroseconds);
   return penumbra::MediaTime::FromMicroseconds(
       static_cast<int64_t>(std::llround(micros)));
+}
+
+std::optional<std::chrono::system_clock::time_point> ToPublicDate(
+    std::optional<absl::Time> date) {
+  using TimePoint = std::chrono::system_clock::time_point;
+  if (!date.has_value() || *date < absl::FromChrono(TimePoint::min()) ||
+      *date > absl::FromChrono(TimePoint::max())) {
+    return std::nullopt;
+  }
+  return absl::ToChronoTime(*date);
 }
 
 MediaErrorCode ToPublic(pipeline::MediaErrorCode code) {
@@ -281,10 +294,52 @@ void Deliver(const pipeline::MediaEvent& event, const Registry& registry,
 class Settings::Impl {
  public:
   explicit Impl(settings::Platform platform)
-      : store_(settings::GetRegistry(), platform) {}
+      : store_(settings::GetRegistry(), platform) {
+    if (platform == settings::Platform::kWeb) {
+      const absl::Status status =
+          store_.Set(settings::Layer::kPortDefault, settings::kNetworkCmcdMode,
+                     settings::NetworkCmcdMode::kQuery);
+      if (!status.ok()) {
+        const std::string message = absl::StrCat(
+            "Cannot configure web CMCD default: ", status.ToString(), "\n");
+        static_cast<void>(std::fputs(message.c_str(), stderr));
+        std::abort();
+      }
+    }
+  }
 
   settings::Store& Store() { return store_; }
   const settings::Store& Store() const { return store_; }
+
+  std::optional<base::ErrorDetail> SetTyped(settings::Layer layer,
+                                            std::string_view key,
+                                            const SettingValue& value) {
+    return FinishChange(key, store_.SetTyped(layer, key, value));
+  }
+
+  std::optional<base::ErrorDetail> ResetUser(std::string_view key) {
+    return FinishChange(key, store_.Reset(settings::Layer::kUser, key));
+  }
+
+  std::optional<base::ErrorDetail> FinishChange(std::string_view key,
+                                                const absl::Status& status) {
+    if (!status.ok()) {
+      return base::ErrorDetail(base::ErrorCode::kSettingsInvalid,
+                               base::ErrorCategory::kPlayer,
+                               base::ErrorSeverity::kFatal, false,
+                               {{"key", std::string(key)},
+                                {"reason", std::string(status.message())}},
+                               nullptr);
+    }
+    if (change_handler_) {
+      const auto found = settings::FindSetting(store_.Schema(), key);
+      if (found.has_value()) {
+        change_handler_(store_.Schema().settings[found->index].name,
+                        store_.TakeSnapshot().GetValue(found->index));
+      }
+    }
+    return std::nullopt;
+  }
 
   std::function<void(std::string_view, const SettingValue&)> change_handler_;
 
@@ -371,24 +426,16 @@ Settings::~Settings() = default;
 
 std::optional<base::ErrorDetail> Settings::Set(std::string_view key,
                                                const SettingValue& value) {
-  const absl::Status status =
-      impl_->Store().SetTyped(settings::Layer::kIntegrator, key, value);
-  if (!status.ok()) {
-    return base::ErrorDetail(
-        base::ErrorCode::kSettingsInvalid, base::ErrorCategory::kPlayer,
-        base::ErrorSeverity::kFatal, false,
-        {{"key", std::string(key)}, {"reason", std::string(status.message())}},
-        nullptr);
-  }
-  if (impl_->change_handler_) {
-    const auto found = settings::FindSetting(impl_->Store().Schema(), key);
-    if (found.has_value()) {
-      impl_->change_handler_(
-          impl_->Store().Schema().settings[found->index].name,
-          impl_->Store().TakeSnapshot().GetValue(found->index));
-    }
-  }
-  return std::nullopt;
+  return impl_->SetTyped(settings::Layer::kIntegrator, key, value);
+}
+
+std::optional<base::ErrorDetail> Settings::SetUser(std::string_view key,
+                                                   const SettingValue& value) {
+  return impl_->SetTyped(settings::Layer::kUser, key, value);
+}
+
+std::optional<base::ErrorDetail> Settings::ResetUser(std::string_view key) {
+  return impl_->ResetUser(key);
 }
 
 std::optional<SettingValue> Settings::Get(std::string_view key) const {
@@ -419,6 +466,11 @@ absl::Status internal::SettingsAccess::SetUserFromString(
         store.TakeSnapshot().GetValue(found->index));
   }
   return absl::OkStatus();
+}
+
+settings::Snapshot internal::SettingsAccess::Snapshot(
+    const Settings& settings) {
+  return settings.impl_->Store().TakeSnapshot();
 }
 
 class Player::Impl {
@@ -509,14 +561,23 @@ class Player::Impl {
     machine_.SetDecoderBlocklistOverrides(
         settings.Get(settings::kDecodeBlocklistExtraDecoders),
         settings.Get(settings::kDecodeBlocklistIgnoredEntries));
+    machine_.SetSyncSettings(
+        {.frame_drop_lateness_percent = static_cast<std::int32_t>(
+             settings.Get(settings::kPlaybackSyncFrameDropLatenessPercent)),
+         .audio_offset_ms = static_cast<std::int32_t>(
+             settings.Get(settings::kPlaybackSyncAudioOffsetMs))});
     if (!src_set_) {
       machine_.Load(nullptr);
       return;
     }
-    machine_.Load([this] { return ResolveSource(); });
+    const auto max_mpd_bytes =
+        static_cast<std::size_t>(settings.Get(settings::kDashMpdMaxBytes));
+    machine_.Load(
+        [this, max_mpd_bytes] { return ResolveSource(max_mpd_bytes); });
   }
 
-  std::unique_ptr<pipeline::SampleSource> ResolveSource() {
+  std::unique_ptr<pipeline::SampleSource> ResolveSource(
+      std::size_t max_mpd_bytes) {
     if (src_.empty() || !resolve_source_) {
       return nullptr;
     }
@@ -527,17 +588,30 @@ class Player::Impl {
         std::holds_alternative<std::vector<std::string>>(*languages)) {
       preferred_languages = std::get<std::vector<std::string>>(*languages);
     }
-    const bool prefer_descriptions =
+    bool prefer_descriptions =
         descriptions.has_value() && std::holds_alternative<bool>(*descriptions)
             ? std::get<bool>(*descriptions)
             : false;
+    if (port_ != nullptr &&
+        (preferred_languages.empty() || !prefer_descriptions)) {
+      const auto platform = port_->GetAudioPreferences();
+      if (platform.ok()) {
+        if (preferred_languages.empty()) {
+          preferred_languages = platform->preferred_languages;
+        }
+        prefer_descriptions =
+            prefer_descriptions || platform->prefers_audio_descriptions;
+      }
+    }
     const auto snapshot = settings_.impl_->Store().TakeSnapshot();
     const pipeline::CmcdOptions cmcd{
         .enabled = snapshot.Get(settings::kNetworkCmcdEnabled),
         .query = snapshot.Get(settings::kNetworkCmcdMode) ==
-                 settings::NetworkCmcdMode::kQuery};
+                 settings::NetworkCmcdMode::kQuery,
+        .content_id = snapshot.Get(settings::kNetworkCmcdContentId)};
     return resolve_source_(src_, &tracks_, TextTrackOptions(),
-                           preferred_languages, prefer_descriptions, cmcd);
+                           preferred_languages, prefer_descriptions, cmcd,
+                           max_mpd_bytes);
   }
 
   CanPlayTypeResult CanPlayType(std::string_view type) const {
@@ -810,6 +884,9 @@ class Player::Impl {
   Settings& settings() { return settings_; }
   const Settings& settings() const { return settings_; }
   std::shared_ptr<penumbra::Port> GetPort() const { return port_; }
+  bool RunsOnControlSequence() const {
+    return control_ != nullptr && control_->RunsTasksInCurrentSequence();
+  }
 
   void Log(TraceCategory category, LogLevel level, std::string message) const {
     if (!log_sink_ ||
@@ -1102,8 +1179,16 @@ std::shared_ptr<penumbra::Port> PlayerAccess::GetPort(Player& player) {
   return player.impl_->GetPort();
 }
 
+bool PlayerAccess::RunsOnControlSequence(Player& player) {
+  return player.impl_->RunsOnControlSequence();
+}
+
 std::shared_ptr<penumbra::Port> GetPort(Player& player) {
   return PlayerAccess::GetPort(player);
+}
+
+bool RunsOnControlSequence(Player& player) {
+  return PlayerAccess::RunsOnControlSequence(player);
 }
 
 }
@@ -1167,6 +1252,20 @@ double Player::duration() const {
 TimeRanges Player::buffered() const { return impl_->Buffered(); }
 
 TimeRanges Player::seekable() const { return impl_->Seekable(); }
+
+std::optional<std::chrono::system_clock::time_point> Player::GetStartDate()
+    const {
+  return ToPublicDate(impl_->Machine().TimelineStartDate());
+}
+
+std::optional<std::chrono::system_clock::time_point> Player::DateAt(
+    double seconds) const {
+  if (!std::isfinite(seconds) || seconds < 0.0 ||
+      seconds > (kMaxMicroseconds / kMicrosecondsPerSecond)) {
+    return std::nullopt;
+  }
+  return ToPublicDate(impl_->Machine().DateAt(FromSeconds(seconds)));
+}
 
 ReadyState Player::ready_state() const {
   return impl_->Machine().GetReadyState();

@@ -122,6 +122,31 @@ TEST_F(PlayerTest, DecoderBlocklistOverridesApplyOnNextLoad) {
   EXPECT_TRUE(Fake()->GetDecoderSettings().blocklist_ignored_entries.empty());
 }
 
+TEST_F(PlayerTest, SyncSettingsApplyOnNextLoad) {
+  Create();
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetSyncSettings().frame_drop_lateness_percent, 100);
+  EXPECT_EQ(Fake()->GetSyncSettings().audio_offset_ms, 0);
+
+  Do([&] {
+    ASSERT_FALSE(
+        player_->settings()
+            .Set("playback.sync.frame_drop_lateness_percent", std::int64_t{250})
+            .has_value());
+    ASSERT_FALSE(player_->settings()
+                     .Set("playback.sync.audio_offset_ms", std::int64_t{-80})
+                     .has_value());
+  });
+  EXPECT_EQ(Fake()->GetSyncSettings().audio_offset_ms, 0);
+  SetSrc("https://example.test/b.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetSyncSettings().frame_drop_lateness_percent, 250);
+  EXPECT_EQ(Fake()->GetSyncSettings().audio_offset_ms, -80);
+}
+
 TEST_F(PlayerTest, StatisticsAreIndependentAcrossPlayerInstances) {
   Create();
   settings::Store preview_settings(settings::GetRegistry(),
@@ -318,6 +343,48 @@ TEST_F(PlayerTest, TrackSelectionQueuesOneChangeAndQualityCanBeCleared) {
   EXPECT_TRUE(player_->video_tracks()[0].selected);
 }
 
+TEST_F(PlayerTest, TrackChangesAreDeliveredOncePerChangeOnDispatchSequence) {
+  Create();
+  SetSrc("https://example.test/manifest.mpd");
+  Open();
+  Dispatch();
+
+  size_t audio_changes = 0;
+  size_t video_changes = 0;
+  Subscription audio_change;
+  Subscription video_change;
+  Do([&] {
+    audio_change = player_->AddEventListener<AudioTracksChangeEvent>(
+        [&](const AudioTracksChangeEvent&) {
+          EXPECT_TRUE(sequence_runner_->RunsTasksInCurrentSequence());
+          ++audio_changes;
+        });
+    video_change = player_->AddEventListener<VideoTracksChangeEvent>(
+        [&](const VideoTracksChangeEvent&) {
+          EXPECT_TRUE(sequence_runner_->RunsTasksInCurrentSequence());
+          ++video_changes;
+        });
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-en"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-low"));
+    EXPECT_FALSE(player_->SelectAudioTrack("missing"));
+    EXPECT_FALSE(player_->SelectVideoTrack("missing"));
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-es"));
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-es"));
+    EXPECT_TRUE(player_->SelectAudioTrack("audio-en"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-high"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-high"));
+    EXPECT_TRUE(player_->SelectVideoTrack("video-low"));
+    EXPECT_EQ(audio_changes, 0U);
+    EXPECT_EQ(video_changes, 0U);
+  });
+  Dispatch();
+  EXPECT_EQ(audio_changes, 2U);
+  EXPECT_EQ(video_changes, 2U);
+  Dispatch();
+  EXPECT_EQ(audio_changes, 2U);
+  EXPECT_EQ(video_changes, 2U);
+}
+
 TEST_F(PlayerTest, QualitySelectionCanBeClearedAfterSourceReplacement) {
   Create();
   SetSrc("https://example.test/first.mpd");
@@ -391,6 +458,84 @@ TEST_F(PlayerTest, AdaptiveAudioSwitchKeepsTheVideoPipelineRunning) {
   EXPECT_EQ(Fake()->FlushCalls(), flushes);
   EXPECT_EQ(Fake()->Ticket(), ticket);
   EXPECT_TRUE(player_->audio_tracks()[1].enabled);
+}
+
+TEST_F(PlayerTest, StartDateAndDateAtAreAbsentBeforeTheSourceOpens) {
+  Create();
+  Do([&] {
+    EXPECT_FALSE(player_->GetStartDate().has_value());
+    EXPECT_FALSE(player_->DateAt(0.0).has_value());
+  });
+  SetSrc("https://example.test/live.m3u8");
+  source_->timeline_start = absl::FromUnixMillis(1'704'067'200'375);
+  Do([&] {
+    EXPECT_FALSE(player_->GetStartDate().has_value());
+    EXPECT_FALSE(player_->DateAt(0.0).has_value());
+  });
+}
+
+TEST_F(PlayerTest, StartDateAndDateAtFollowTheSourceTimeline) {
+  Create();
+  SetSrc("https://example.test/live.m3u8");
+  source_->timeline_start = absl::FromUnixMillis(1'704'067'200'375);
+  Open();
+  Do([&] {
+    const auto start = player_->GetStartDate();
+    ASSERT_TRUE(start.has_value());
+    EXPECT_EQ(std::chrono::duration_cast<std::chrono::milliseconds>(
+                  start->time_since_epoch())
+                  .count(),
+              1'704'067'200'375);
+    const auto later = player_->DateAt(2.625);
+    ASSERT_TRUE(later.has_value());
+    EXPECT_EQ(std::chrono::duration_cast<std::chrono::milliseconds>(
+                  later->time_since_epoch())
+                  .count(),
+              1'704'067'203'000);
+  });
+}
+
+TEST_F(PlayerTest, StartDateIsAbsentWithoutWallClockMapping) {
+  Create();
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Do([&] {
+    EXPECT_FALSE(player_->GetStartDate().has_value());
+    EXPECT_FALSE(player_->DateAt(1.0).has_value());
+  });
+}
+
+TEST_F(PlayerTest, DateAtRejectsInvalidPositions) {
+  Create();
+  SetSrc("https://example.test/live.m3u8");
+  source_->timeline_start = absl::FromUnixMillis(1'704'067'200'000);
+  Open();
+  Do([&] {
+    EXPECT_FALSE(
+        player_->DateAt(std::numeric_limits<double>::quiet_NaN()).has_value());
+    EXPECT_FALSE(
+        player_->DateAt(std::numeric_limits<double>::infinity()).has_value());
+    EXPECT_FALSE(
+        player_->DateAt(-std::numeric_limits<double>::infinity()).has_value());
+    EXPECT_FALSE(player_->DateAt(-0.0000001).has_value());
+    EXPECT_FALSE(
+        player_->DateAt(std::numeric_limits<double>::max()).has_value());
+  });
+}
+
+TEST_F(PlayerTest, DatesOutsideTheSystemClockRangeAreAbsent) {
+  using TimePoint = std::chrono::system_clock::time_point;
+  Create();
+  SetSrc("https://example.test/live.m3u8");
+  Open();
+  Do([&] {
+    source_->timeline_start =
+        absl::FromChrono(TimePoint::min()) - absl::Seconds(1);
+    EXPECT_FALSE(player_->GetStartDate().has_value());
+    source_->timeline_start = absl::FromChrono(TimePoint::max());
+    EXPECT_EQ(player_->GetStartDate(), TimePoint::max());
+    EXPECT_FALSE(player_->DateAt(1.0).has_value());
+  });
 }
 
 TEST_F(PlayerTest, AddTextTrackFromUrlLoadsAndParsesItsPayload) {
@@ -488,6 +633,50 @@ TEST_F(PlayerTest, AudioPreferencesArePassedToTheAdaptiveSourceOnLoad) {
   EXPECT_TRUE(resolved_prefer_descriptions_);
 }
 
+TEST_F(PlayerTest, EmptyLanguageSettingFallsBackToThePlatformLocale) {
+  Create();
+  port_.SetAudioPreferences({.preferred_languages = {"es-419", "en-GB"},
+                             .prefers_audio_descriptions = false});
+  SetSrc("https://example.test/a.m3u8");
+  EXPECT_EQ(resolved_audio_languages_,
+            (std::vector<std::string>{"es-419", "en-GB"}));
+  EXPECT_FALSE(resolved_prefer_descriptions_);
+}
+
+TEST_F(PlayerTest, ExplicitLanguageSettingOverridesThePlatformLocale) {
+  Create();
+  port_.SetAudioPreferences(
+      {.preferred_languages = {"es-419"}, .prefers_audio_descriptions = false});
+  Do([this] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("tracks.audio.preferred_languages",
+                          std::vector<std::string>{"fr"})
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.m3u8");
+  EXPECT_EQ(resolved_audio_languages_, (std::vector<std::string>{"fr"}));
+}
+
+TEST_F(PlayerTest, PlatformAudioDescriptionPreferenceCombinesWithTheSetting) {
+  Create();
+  port_.SetAudioPreferences(
+      {.preferred_languages = {}, .prefers_audio_descriptions = true});
+  SetSrc("https://example.test/a.m3u8");
+  EXPECT_TRUE(resolved_prefer_descriptions_);
+  EXPECT_TRUE(resolved_audio_languages_.empty());
+}
+
+TEST_F(PlayerTest, AudioDescriptionSettingHoldsWithoutAPlatformPreference) {
+  Create();
+  Do([this] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("tracks.audio.prefer_descriptions", true)
+                     .has_value());
+  });
+  SetSrc("https://example.test/a.m3u8");
+  EXPECT_TRUE(resolved_prefer_descriptions_);
+}
+
 TEST_F(PlayerTest, LoadPassesCmcdOptionsToResolver) {
   Create();
   SetSrc("https://example.test/a.m3u8");
@@ -509,6 +698,37 @@ TEST_F(PlayerTest, LoadPassesCmcdOptionsToResolver) {
   });
   ASSERT_EQ(resolved_cmcd_.size(), 3U);
   EXPECT_FALSE(resolved_cmcd_[2].enabled);
+}
+
+TEST_F(PlayerTest, LoadPassesCmcdContentIdToResolver) {
+  Create();
+  SetSrc("https://example.test/a.m3u8");
+  ASSERT_EQ(resolved_cmcd_.size(), 1U);
+  EXPECT_TRUE(resolved_cmcd_[0].content_id.empty());
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("network.cmcd.content_id",
+                                         std::string("episode-1")));
+    player_->Load();
+  });
+  ASSERT_EQ(resolved_cmcd_.size(), 2U);
+  EXPECT_EQ(resolved_cmcd_[1].content_id, "episode-1");
+}
+
+TEST_F(PlayerTest, MpdLimitIsCapturedAtLoad) {
+  Create();
+  source_ = std::make_shared<pipeline::test::SourceControl>();
+  Do([this] {
+    ASSERT_FALSE(
+        player_->settings().Set("dash.mpd.max_bytes", std::int64_t{65536}));
+    player_->set_src("https://example.test/manifest.mpd");
+    ASSERT_FALSE(
+        player_->settings().Set("dash.mpd.max_bytes", std::int64_t{131072}));
+  });
+  ASSERT_EQ(resolved_mpd_limits_.size(), 1U);
+  EXPECT_EQ(resolved_mpd_limits_[0], 65536U);
+  Do([this] { player_->Load(); });
+  ASSERT_EQ(resolved_mpd_limits_.size(), 2U);
+  EXPECT_EQ(resolved_mpd_limits_[1], 131072U);
 }
 
 TEST_F(PlayerTest, LoadWithoutSrcSelectsNoResource) {
@@ -866,6 +1086,84 @@ TEST_F(PlayerTest, UserSettingControlsBufferingOverLaterIntegratorSetting) {
   EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
 }
 
+TEST_F(PlayerTest, TypedUserCaptionPreferencesAreExplicitAndValidated) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    auto& settings = player_->settings();
+    ASSERT_FALSE(settings.Set("text.font_size_percent", std::int64_t{150}));
+    EXPECT_FALSE(internal::SettingsAccess::Snapshot(settings).IsExplicitlySet(
+        settings::kTextFontSizePercent));
+    ASSERT_FALSE(settings.SetUser("text.font_size_percent", std::int64_t{100}));
+    auto snapshot = internal::SettingsAccess::Snapshot(settings);
+    EXPECT_TRUE(snapshot.IsExplicitlySet(settings::kTextFontSizePercent));
+    EXPECT_EQ(snapshot.Get(settings::kTextFontSizePercent), 100);
+    ASSERT_FALSE(settings.Set("text.font_size_percent", std::int64_t{200}));
+    EXPECT_EQ(settings.Get("text.font_size_percent"),
+              SettingValue(std::int64_t{100}));
+    EXPECT_TRUE(settings.SetUser("text.font_size_percent", std::int64_t{0}));
+    EXPECT_TRUE(settings.SetUser("text.font_size_percent", std::string("100")));
+    EXPECT_TRUE(settings.SetUser("missing.key", true));
+    snapshot = internal::SettingsAccess::Snapshot(settings);
+    EXPECT_TRUE(snapshot.IsExplicitlySet(settings::kTextFontSizePercent));
+    EXPECT_EQ(snapshot.Get(settings::kTextFontSizePercent), 100);
+  });
+}
+
+TEST_F(PlayerTest, TypedUserSettingUpdatesPlaybackConfiguration) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    ASSERT_FALSE(player_->settings().SetUser("buffer.start_threshold_ms",
+                                             std::int64_t{10000}));
+    ASSERT_FALSE(
+        player_->settings().Set("buffer.start_threshold_ms", std::int64_t{0}));
+  });
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll(2);
+  EXPECT_LT(player_->ready_state(), ReadyState::kHaveFutureData);
+}
+
+TEST_F(PlayerTest, ResetUserPreferenceRestoresLowerLayerAndExplicitState) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    auto& settings = player_->settings();
+    ASSERT_FALSE(settings.Set("text.font_size_percent", std::int64_t{150}));
+    ASSERT_FALSE(settings.SetUser("text.font_size_percent", std::int64_t{100}));
+    ASSERT_FALSE(settings.SetUser("text.text_colour", std::string("#112233")));
+    const auto error = settings.ResetUser("missing.key");
+    ASSERT_TRUE(error.has_value());
+    EXPECT_EQ(error->code, base::ErrorCode::kSettingsInvalid);
+    EXPECT_TRUE(internal::SettingsAccess::Snapshot(settings).IsExplicitlySet(
+        settings::kTextFontSizePercent));
+    ASSERT_FALSE(settings.ResetUser("text.font_size_percent"));
+    const auto snapshot = internal::SettingsAccess::Snapshot(settings);
+    EXPECT_FALSE(snapshot.IsExplicitlySet(settings::kTextFontSizePercent));
+    EXPECT_TRUE(snapshot.IsExplicitlySet(settings::kTextTextColour));
+    EXPECT_EQ(settings.Get("text.font_size_percent"),
+              SettingValue(std::int64_t{150}));
+    EXPECT_FALSE(settings.ResetUser("text.font_size_percent"));
+  });
+}
+
+TEST_F(PlayerTest, ResetUserSettingUpdatesPlaybackConfiguration) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  Do([this] {
+    ASSERT_FALSE(
+        player_->settings().Set("buffer.start_threshold_ms", std::int64_t{0}));
+    ASSERT_FALSE(player_->settings().SetUser("buffer.start_threshold_ms",
+                                             std::int64_t{10000}));
+    ASSERT_FALSE(player_->settings().ResetUser("buffer.start_threshold_ms"));
+  });
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll(2);
+  EXPECT_GE(player_->ready_state(), ReadyState::kHaveFutureData);
+}
+
 TEST_F(PlayerTest, SettingsRejectUnknownWrongTypeAndOutOfRangeValues) {
   Create();
   ASSERT_NE(player_, nullptr);
@@ -961,6 +1259,24 @@ TEST_F(PlayerTest, CreateRejectsAnInvalidPrerollAndAMissingRunner) {
   const PlayerOptions options;
   EXPECT_EQ(Player::Create(options), nullptr);
 }
+
+TEST_F(PlayerTest, PublicCreateRejectsAnEmptyCaBundlePath) {
+  PlayerOptions options;
+  options.post_task = [](const std::function<void()>&,
+                         std::chrono::microseconds) {};
+  options.ca_bundle_path = "";
+  EXPECT_EQ(Player::Create(std::move(options)), nullptr);
+}
+
+#ifndef LUX_PLAYER_DESKTOP_E2E
+TEST_F(PlayerTest, PublicCreateRejectsUnsupportedCaBundle) {
+  PlayerOptions options;
+  options.post_task = [](const std::function<void()>&,
+                         std::chrono::microseconds) {};
+  options.ca_bundle_path = "roots.pem";
+  EXPECT_EQ(Player::Create(std::move(options)), nullptr);
+}
+#endif
 
 TEST_F(PlayerTest, CreateRejectsInvalidAudibleRateBounds) {
   options_.minimum_audible_rate = 4.5;

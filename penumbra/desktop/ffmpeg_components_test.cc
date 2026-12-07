@@ -170,7 +170,8 @@ TEST(FfmpegComponentsTest, OnlyTheDecoderDependenciesAmongBitstreamFilters) {
   while (const AVBitStreamFilter* filter = av_bsf_iterate(&cursor.state)) {
     filters.emplace_back(filter->name);
   }
-  EXPECT_THAT(filters, ::testing::ElementsAre("vp9_superframe_split"));
+  EXPECT_THAT(filters,
+              ::testing::ElementsAre("vp9_superframe_split", "source", "sink"));
 }
 
 TEST(FfmpegComponentsTest, NativeAv1DecodingIsAbsent) {

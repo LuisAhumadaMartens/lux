@@ -6,6 +6,11 @@ set a field, the author's value remains effective. The settings runtime records 
 including when that value equals its compiled default. When `text.style_source` is `settings`, platform values are
 ignored; explicitly set app values still override the author.
 
+The internal Umbra caption preference resolver returns optional override fields in Penumbra's types. An unset
+optional means that no app or platform preference overrides that field, so the renderer integration must retain the
+author's value rather than substitute a setting default. The resolver converts settings percentages and colours
+to the units and RGB channels used by Penumbra.
+
 ## FCC display features
 
 | 47 CFR 79.103(c) feature | Setting or platform field |
@@ -23,6 +28,7 @@ ignored; explicitly set app values still override the author.
 The text colour and opacity fields together represent the FCC foreground colour setting. The background and window
 have separate colour and opacity fields. Colour values in the settings schema use `#RRGGBB`; platform values use
 three 8-bit RGB channels. Opacity values in the schema use percent, while Penumbra values use fractions.
+The settings runtime rejects colour strings that are not a hash followed by six ASCII hexadecimal digits.
 
 ## Platform adapters
 
@@ -40,6 +46,25 @@ An Android adapter uses `CaptioningManager` and its captioning change listener. 
 available `MACaptionAppearance` APIs and notification. They follow the same optional-field mapping and observer
 lifetime rules. Platform adapters do not persist app preferences; the app owns persistence and writes the `text.*`
 user settings.
+The C++ player exposes these through `Settings::SetUser`; `Settings::Set` writes the integrator layer and does not
+mark a caption field as an explicit user preference. `Settings::ResetUser` clears one user preference so platform
+or author styling can apply again.
 
-The settings reference is generated from `settings/schema/text.toml`. Connecting the preference query and resolver
-to cue layout and live restyling remains part of the caption rendering integration.
+On the player control sequence, the desktop window polls the platform preference snapshot and the player's settings
+snapshot before each frame, resolves them, and supplies active cues from showing caption and subtitle tracks to the
+desktop compositor. It does not register a platform observer. If the platform query fails, it retains the last
+successful snapshot, or uses an empty one until the first success. The window drives presentation on the same
+sequence, including repeated frames while paused. The player and window must remain on that sequence, and the player
+must outlive calls on the window.
+
+The compositor applies enabled, size scale, foreground and background colour and opacity. Unset fields preserve the
+existing cue or renderer style. Size scales authored or default glyph sizes, padding and caption box height. Invalid
+opacities and scales, and scales that would produce a box or glyph larger than one quarter of the glyph atlas at the
+current pixel density, are logged and ignored; unsupported glyph sizes are logged and skipped. Font family, edge,
+window preferences are not yet painted. The position offset translates the desktop caption group by a
+percentage of the viewport height, clamping it to the viewport while preserving spacing between cues.
+When the group is taller than the viewport, the offset is limited to avoid increasing overflow.
+An unset or zero offset preserves existing placement. Bitmap captions and automatic track selection are not wired into
+the desktop window.
+
+The settings reference is generated from `settings/schema/text.toml`.

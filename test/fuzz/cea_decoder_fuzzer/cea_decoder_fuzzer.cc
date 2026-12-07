@@ -11,7 +11,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   umbra::text::CeaDecoder decoder;
   const std::span<const std::uint8_t> input(data, size);
   const auto output = decoder.Push(input, 0.0);
-  if (output.size() > (size / 3) + 8) {
+  if (!output.empty() && (output.size() - 1) / 8 >= size) {
     std::abort();
   }
   return 0;

@@ -128,6 +128,8 @@ class BuiltInAdProvider final : public ProviderLifecycle {
   std::size_t active_pod_position_ = 0;
   std::size_t active_pod_size_ = 0;
   std::uint64_t ad_generation_ = 0;
+  std::uint64_t break_generation_ = 0;
+  penumbra::TimeDelta elapsed_ = penumbra::TimeDelta::Zero();
   std::uint8_t last_quartile_ = 0;
   bool skippable_ = false;
   bool active_break_ = false;

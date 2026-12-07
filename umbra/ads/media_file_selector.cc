@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -41,6 +42,13 @@ struct Candidate {
   std::int64_t size_distance = 0;
   std::uint64_t bitrate = 0;
 };
+
+bool FitsCapabilityRequest(const VastMediaFile& file) {
+  return file.bitrate_bps.value_or(0) <=
+             std::numeric_limits<std::int64_t>::max() &&
+         file.width.value_or(0) <= std::numeric_limits<std::int32_t>::max() &&
+         file.height.value_or(0) <= std::numeric_limits<std::int32_t>::max();
+}
 
 bool Better(const Candidate& left, const Candidate& right) {
   if (left.preferred != right.preferred) {
@@ -86,6 +94,9 @@ MediaFileSelection SelectMediaFile(
       continue;
     }
     const std::uint64_t bitrate = file.bitrate_bps.value_or(0);
+    if (!FitsCapabilityRequest(file)) {
+      continue;
+    }
     if ((options.max_bitrate_bps != 0 && bitrate > options.max_bitrate_bps) ||
         (options.estimated_bandwidth_bps != 0 &&
          bitrate > options.estimated_bandwidth_bps)) {

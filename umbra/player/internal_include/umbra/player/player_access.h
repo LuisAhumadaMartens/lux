@@ -38,6 +38,7 @@ class PlayerAccess {
   static void ReportMetric(Player& player,
                            const observability::MetricsEvent& event);
   static std::shared_ptr<penumbra::Port> GetPort(Player& player);
+  static bool RunsOnControlSequence(Player& player);
 };
 
 }

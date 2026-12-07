@@ -170,6 +170,16 @@ Preferred caption text edge effect.
 \var penumbra::CaptionPreferences::position_offset_percent
 Preferred vertical position offset in percent.
 
+\struct penumbra::AudioPreferences
+Current platform audio track preferences, consulted when a source loads.
+
+\var penumbra::AudioPreferences::preferred_languages
+Preferred audio language tags in priority order, taken from the platform locale settings. An empty list means the
+platform expressed no preference.
+
+\var penumbra::AudioPreferences::prefers_audio_descriptions
+Whether the platform accessibility settings request audio description tracks.
+
 \var penumbra::MemoryPressure::kNormal
 Memory pressure has cleared.
 
@@ -260,6 +270,17 @@ Encryption scheme of the stream, or empty when it is clear.
 \var OutputMode penumbra::StreamConfig::output_mode
 Presentation mode of a video stream; OutputMode::kTexture by default.
 
+\struct penumbra::SyncSettings
+Resolved audio and video synchronisation settings that a player applies from creation.
+
+The defaults apply no audio offset and drop a frame once it is a whole frame interval late, which matches ADR-0024.
+
+\var int32_t penumbra::SyncSettings::frame_drop_lateness_percent
+Lateness, as a percentage of the frame interval, beyond which a video frame is dropped; 100 by default.
+
+\var int32_t penumbra::SyncSettings::audio_offset_ms
+User audio offset against video in milliseconds; a positive value delays audio. 0 by default.
+
 \struct penumbra::PlayerConfig
 Configuration from which a port creates a player.
 
@@ -280,6 +301,9 @@ Largest video that will be requested, if known.
 
 \var DecoderSettings penumbra::PlayerConfig::decoder
 Resolved decoder settings, which the reference player uses to order candidates and to fall back.
+
+\var SyncSettings penumbra::PlayerConfig::sync
+Resolved synchronisation settings, which the reference player applies to its media clock and frame queue.
 
 \var bool penumbra::PlayerConfig::allow_preroll
 Whether Umbra may request decoded samples before playback becomes active.

@@ -53,8 +53,10 @@ ProviderResult BuiltInAdProvider::StartAd(const Ad& ad) {
             .provider_code = "destroyed",
             .message = "provider has been destroyed"};
   }
+  const std::uint64_t generation = ++ad_generation_;
+  ++break_generation_;
   active_ad_ = ad;
-  ++ad_generation_;
+  elapsed_ = penumbra::TimeDelta::Zero();
   active_break_ = true;
   active_break_id_ = breaks_.empty() ? std::string() : breaks_.front().id;
   active_pod_position_ = 0;
@@ -69,12 +71,19 @@ ProviderResult BuiltInAdProvider::StartAd(const Ad& ad) {
     }
   }
   last_quartile_ = 0;
-  skippable_ = ad.skippable;
+  skippable_ = ad.skippable && ad.skip_offset.is_finite() &&
+               ad.skip_offset == penumbra::TimeDelta::Zero();
   const AdProviderEvent break_event =
       Event(AdProviderEvent::Type::kAdBreakStart);
   Emit(break_event);
+  if (generation != ad_generation_) {
+    return {};
+  }
   const AdProviderEvent event = Event(AdProviderEvent::Type::kAdStart);
   Emit(event);
+  if (generation != ad_generation_) {
+    return {};
+  }
   AdProviderEvent skip_state_event =
       Event(AdProviderEvent::Type::kAdSkippableStateChange);
   skip_state_event.skippable = skippable_;
@@ -109,9 +118,15 @@ ProviderResult BuiltInAdProvider::SkipAd() {
             .provider_code = "no_active_ad",
             .message = "there is no active ad to skip"};
   }
+  if (!skippable_) {
+    return {.ok = false,
+            .provider_code = "not_skippable",
+            .message = "the active ad cannot be skipped yet"};
+  }
   const AdProviderEvent event = Event(AdProviderEvent::Type::kAdSkip);
-  Emit(event);
   active_ad_.reset();
+  ++ad_generation_;
+  Emit(event);
   return {};
 }
 
@@ -143,6 +158,7 @@ void BuiltInAdProvider::SetEventCallback(AdProviderEventCallback callback) {
 }
 
 void BuiltInAdProvider::Destroy() {
+  ++ad_generation_;
   destroyed_ = true;
   active_ad_.reset();
   active_break_ = false;
@@ -155,19 +171,28 @@ void BuiltInAdProvider::ReportProgress(penumbra::TimeDelta elapsed) {
       elapsed < penumbra::TimeDelta::Zero()) {
     return;
   }
-  const std::uint64_t generation = ad_generation_;
+  elapsed_ = elapsed;
   AdProviderEvent progress = Event(AdProviderEvent::Type::kAdProgress);
   progress.current_time = elapsed;
+  const std::uint64_t generation = ad_generation_;
   Emit(progress);
   if (destroyed_ || !active_ad_ || ad_generation_ != generation) {
     return;
   }
-  if (!active_ad_->duration.is_finite() ||
-      active_ad_->duration <= penumbra::TimeDelta::Zero()) {
+  if (active_ad_->skippable && active_ad_->skip_offset.is_finite() &&
+      active_ad_->skip_offset >= penumbra::TimeDelta::Zero() &&
+      elapsed >= active_ad_->skip_offset) {
+    SetSkippable(true);
+    if (generation != ad_generation_ || !active_ad_) {
+      return;
+    }
+  }
+  const penumbra::TimeDelta duration = active_ad_->duration;
+  if (!duration.is_finite() || duration <= penumbra::TimeDelta::Zero()) {
     return;
   }
+  const std::int64_t duration_us = duration.InMicroseconds();
   for (std::uint8_t quartile = 1; quartile <= 3; ++quartile) {
-    const std::int64_t duration_us = active_ad_->duration.InMicroseconds();
     const std::int64_t threshold =
         ((duration_us / 4) * quartile) + (((duration_us % 4) * quartile) / 4);
     if (quartile <= last_quartile_ || elapsed.InMicroseconds() < threshold) {
@@ -204,6 +229,12 @@ void BuiltInAdProvider::SetSkippable(bool skippable) {
   if (destroyed_ || !active_ad_ || skippable_ == skippable) {
     return;
   }
+  if (skippable &&
+      (!active_ad_->skippable || !active_ad_->skip_offset.is_finite() ||
+       active_ad_->skip_offset < penumbra::TimeDelta::Zero() ||
+       elapsed_ < active_ad_->skip_offset)) {
+    return;
+  }
   skippable_ = skippable;
   AdProviderEvent event = Event(AdProviderEvent::Type::kAdSkippableStateChange);
   event.skippable = skippable_;
@@ -213,17 +244,19 @@ void BuiltInAdProvider::SetSkippable(bool skippable) {
 void BuiltInAdProvider::CompleteAd() {
   if (!destroyed_ && active_ad_) {
     const AdProviderEvent event = Event(AdProviderEvent::Type::kAdComplete);
-    Emit(event);
     active_ad_.reset();
+    ++ad_generation_;
+    Emit(event);
   }
 }
 
 void BuiltInAdProvider::EndBreak() {
   if (!destroyed_ && active_break_) {
     const AdProviderEvent event = Event(AdProviderEvent::Type::kAdBreakEnd);
-    Emit(event);
     active_break_ = false;
     active_ad_.reset();
+    ++ad_generation_;
+    Emit(event);
   }
 }
 
@@ -231,8 +264,11 @@ void BuiltInAdProvider::ReportError(std::string provider_code) {
   if (!destroyed_) {
     AdProviderEvent event = Event(AdProviderEvent::Type::kAdError);
     event.provider_code = std::move(provider_code);
+    const std::uint64_t generation = break_generation_;
     Emit(event);
-    EndBreak();
+    if (generation == break_generation_) {
+      EndBreak();
+    }
   }
 }
 

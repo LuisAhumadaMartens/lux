@@ -138,6 +138,7 @@ class Store {
     ResetValue(layer, key.Index());
   }
 
+  [[nodiscard]] absl::Status Reset(Layer layer, std::string_view key);
   void Reset(Layer layer);
 
   template <typename T>

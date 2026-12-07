@@ -140,13 +140,24 @@ the latest tag as the segment's active key. Unsupported formats fail closed in t
 discover session protection before loading a media playlist.
 
 HLS `EXT-X-MEDIA` attributes are retained in typed rendition records, including muxed renditions without a URI.
-Renditions with media playlists become switching sets and tracks; renditions with the same type, name, language and
+Video rendition records and the variant's `VIDEO` group are retained as metadata; alternate video selection is not
+wired into playback. Other renditions with media playlists become switching sets and tracks; renditions with the same type, name, language and
 characteristics share a switching set across groups. Audio tracks on each variant remain constrained by its
 `AUDIO` group. `EXT-X-DATERANGE` retains every attribute by ID, including extension and SCTE-35 values. A refresh
-adds new attributes to the prior record; conflicting values fail when strict HLS parsing is enabled and otherwise
-use the update value while reporting a manifest warning through the refresh warning sink. An interstitial
+adds new attributes to the prior record; repeated tags in one playlist are merged by the same rule. Conflicting
+values fail when strict HLS parsing is enabled and otherwise use the update value while reporting a warning through
+the parser or refresh warning sink. Date ranges without the optional `CLASS` are retained in strict mode as well,
+without being treated as interstitials. Strict validation also checks the combined attributes after a refresh, so
+an `END-ON-NEXT` range cannot acquire an `END-DATE` or `DURATION` in a later update. An interstitial
 `START-DATE` maps onto media time using the latest programme-date-time anchor at or before that date, or the first
-anchor if the date is earlier. Later anchors can change the mapping.
+anchor if the date is earlier. Later anchors can change the mapping. Segments before the first programme-date-time
+tag are mapped backwards from that anchor using their presentation start times, including across discontinuities;
+without an anchor their wall-clock times remain unknown. Between tags, programme-date-time advances by the
+rounded presentation timeline rather than separately rounded segment durations, avoiding cumulative drift.
+
+When refreshing a parsed HLS media playlist, overlapping media sequence numbers must retain their discontinuity
+sequence even when a changed boundary would move a segment to another period. A change is rejected as an invalid
+manifest. Independent rendition playlists have separate sequence spaces and are not compared with one another.
 
 | Index | Storage | Use |
 |-------|---------|-----|
@@ -222,11 +233,15 @@ immutable snapshot. It runs on the parsing sequence, so the control sequence onl
 
 1. Nodes are matched by id: period, switching set, track.
 2. For each matched track, `MergeSegmentIndexes` compares the segments that both indexes list. They must have the
-   same sequence number, start, duration, URI and byte range, or the refresh fails with `ManifestInvalid`. A window
-   that moves backwards or loses segments at its end fails too. Sequence numbers are never renumbered.
-3. An explicit index keeps the previous `Segment` for each overlapping sequence number and appends the new ones.
-   The init and key tables are rebuilt from the segments that remain, so they do not grow. A template index is
-   replaced by the new one after the overlap check, because it stores no segments.
+   same sequence number, start, duration, URI, byte range and discontinuity sequence, or the refresh fails with
+   `ManifestInvalid`. A window that moves backwards or loses segments at its end fails too. Sequence numbers are
+   never renumbered.
+3. An explicit index keeps the previous `Segment` for each overlapping sequence number, updates its gap flag from
+   the new playlist, fills its missing programme-date-time from the update when available, and appends the new
+   segments. When an appended segment has no programme-date-time, it inherits an extrapolated mapping from the
+   preceding segment in the same discontinuity sequence. The init and key tables are rebuilt from the segments that
+   remain, so they do not grow. A template index is replaced by the new one after the overlap check, because it
+   stores no segments.
 4. A node that equals its predecessor is reused as the same `shared_ptr`. If nothing changed, the call returns
    `previous` itself, so `result == previous` is a cheap "no change" test.
 5. A track that is deferred in the draft keeps the index that `previous` loaded for the same location. A refresh of

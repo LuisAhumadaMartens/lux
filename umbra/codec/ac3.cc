@@ -121,8 +121,9 @@ penumbra::AudioInfo InfoFor(const Eac3Substream& substream) {
 }
 
 bool SubstreamInRange(const Eac3Substream& s) {
-  return s.fscod <= 3 && s.bsid <= 31 && s.bsmod <= 7 && s.acmod <= 7 &&
-         s.num_dependent_substreams <= 15 && s.chan_loc <= kMaxChannelLocation;
+  return s.fscod < kSampleRates.size() && s.bsid <= 31 && s.bsmod <= 7 &&
+         s.acmod <= 7 && s.num_dependent_substreams <= 15 &&
+         s.chan_loc <= kMaxChannelLocation;
 }
 
 void AppendSubstream(const Eac3Substream& s, std::vector<std::uint8_t>& out) {
@@ -172,7 +173,10 @@ absl::StatusOr<Eac3Config> ParseDec3(Bytes data) {
   if (bits.Ok() && bits.remaining() >= 16) {
     bits.Skip(7);
     config.joc = bits.Flag();
-    config.joc_complexity_index = static_cast<std::uint8_t>(bits.Bits(8));
+    const auto complexity = static_cast<std::uint8_t>(bits.Bits(8));
+    if (config.joc) {
+      config.joc_complexity_index = complexity;
+    }
   }
   LUX_RETURN_IF_ERROR(bits.FirstError());
   return config;
@@ -180,8 +184,8 @@ absl::StatusOr<Eac3Config> ParseDec3(Bytes data) {
 
 absl::StatusOr<std::vector<std::uint8_t>> SerializeDac3(
     const Ac3Config& config) {
-  if (config.fscod > 3 || config.bsid > 31 || config.bsmod > 7 ||
-      config.acmod > 7 || config.bit_rate_code > 31) {
+  if (config.fscod >= kSampleRates.size() || config.bsid > 31 ||
+      config.bsmod > 7 || config.acmod > 7 || config.bit_rate_code > 31) {
     return absl::InvalidArgumentError("dac3 field is out of range");
   }
   const std::uint32_t packed =

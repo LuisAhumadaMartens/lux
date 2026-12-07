@@ -220,7 +220,9 @@ def _render_kotlin(source):
         f"  val {fields[name]['kotlin_name']}: {fields[name]['kotlin_type']}"
         for name in ("sequence", "current_time", "duration"))
     lines.extend(["sealed interface LuxEvent {", *common,
-                  "  val errorCode: UInt?", "    get() = null", "}", ""])
+                  f"  val {fields['error_code']['kotlin_name']}: "
+                  f"{fields['error_code']['kotlin_type']}?",
+                  "    get() = null", "}", ""])
     for event in source["events"]:
         args = [f"override val {fields[name]['kotlin_name']}: "
                 f"{fields[name]['kotlin_type']}"

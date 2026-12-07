@@ -66,6 +66,7 @@ class PlayerFixture : public ::testing::Test {
   std::vector<std::string> resolved_audio_languages_;
   bool resolved_prefer_descriptions_ = false;
   std::vector<pipeline::CmcdOptions> resolved_cmcd_;
+  std::vector<std::size_t> resolved_mpd_limits_;
   std::function<std::unique_ptr<pipeline::SampleSource>(std::string_view)>
       source_factory_;
   std::vector<PlayResult> results_;

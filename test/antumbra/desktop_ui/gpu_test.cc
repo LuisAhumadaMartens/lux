@@ -1,28 +1,45 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_mouse.h>
-#include <SDL3/SDL_stdinc.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "fake_port.h"
+#include "golden_expect.h"
 #include "golden_image.h"
 #include "harness.h"
 #include "lux/design_tokens/design_tokens.h"
+#include "lux/desktop_ui/caption_frame.h"
+#include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/geometry.h"
 #include "lux/desktop_ui/layout.h"
 #include "lux/desktop_ui/strings.h"
+#include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/interface/decoded_frame.h"
+#include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
 #include "scenarios.h"
+#include "test_frames.h"
 #include "ui_rig.h"
+#include "umbra/player/ass_parser.h"
+#include "umbra/player/player.h"
+#include "umbra/player/player_access.h"
+#include "umbra/player/settings_access.h"
 #include "umbra/player/text_track.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
@@ -32,61 +49,12 @@ namespace lux::desktop_ui {
 namespace {
 
 using penumbra::desktop::RgbaImage;
+using testing::ExpectGolden;
+using testing::kExceedingFractionLimit;
+using testing::kMeanLimit;
 using testing::Rig;
 using testing::RigOptions;
 using testing::UiGpuTest;
-
-constexpr int kPerPixelThreshold = 24;
-constexpr double kExceedingFractionLimit = 0.004;
-constexpr double kMeanLimit = 0.5;
-
-void ExpectGolden(const std::string& name, const RgbaImage& actual) {
-  const std::string golden_path =
-      std::string(LUX_UI_GOLDEN_DIR) + "/" + name + ".png";
-  const std::string actual_path =
-      std::string(LUX_UI_ACTUAL_DIR) + "/" + name + ".png";
-  const char* update = SDL_getenv("LUX_UI_GOLDEN_UPDATE");
-  if (update != nullptr && std::string(update) == "1") {
-    ASSERT_TRUE(testing::WriteFile(golden_path, testing::ToPng(actual)));
-    return;
-  }
-  const std::optional<std::string> bytes = testing::ReadFile(golden_path);
-  if (!bytes.has_value()) {
-    testing::WriteFile(actual_path, testing::ToPng(actual));
-    FAIL() << "Missing golden " << golden_path << "; review " << actual_path
-           << " and commit it with LUX_UI_GOLDEN_UPDATE=1";
-  }
-  const std::optional<RgbaImage> expected = testing::FromPng(*bytes);
-  ASSERT_TRUE(expected.has_value()) << golden_path;
-  ASSERT_EQ(actual.size, expected->size);
-  const testing::Comparison result =
-      testing::Compare(actual, *expected, kPerPixelThreshold);
-  const bool within = result.exceeding_fraction <= kExceedingFractionLimit &&
-                      result.mean_difference <= kMeanLimit;
-  if (!within) {
-    testing::WriteFile(actual_path, testing::ToPng(actual));
-    RgbaImage diff = actual;
-    for (std::size_t pixel = 0; pixel < actual.pixels.size() / 4; ++pixel) {
-      const bool changed =
-          actual.pixels.at(pixel * 4) != expected->pixels.at(pixel * 4) ||
-          actual.pixels.at((pixel * 4) + 1) !=
-              expected->pixels.at((pixel * 4) + 1) ||
-          actual.pixels.at((pixel * 4) + 2) !=
-              expected->pixels.at((pixel * 4) + 2);
-      diff.pixels.at(pixel * 4) = changed ? 255 : 0;
-      diff.pixels.at((pixel * 4) + 1) = 0;
-      diff.pixels.at((pixel * 4) + 2) = 0;
-      diff.pixels.at((pixel * 4) + 3) = 255;
-    }
-    testing::WriteFile(
-        std::string(LUX_UI_ACTUAL_DIR) + "/diff-" + name + ".png",
-        testing::ToPng(diff));
-  }
-  EXPECT_TRUE(within) << name << ": max " << result.max_difference << ", mean "
-                      << result.mean_difference << ", exceeding "
-                      << result.exceeding_fraction << "; actual image in "
-                      << actual_path;
-}
 
 RigOptions Options() { return RigOptions{}; }
 
@@ -115,17 +83,6 @@ class DesktopUiGoldenTest : public UiGpuTest {
     scenario(rig->harness);
     ExpectGolden(name, rig->Render());
   }
-
-  static void RunCaptionGolden(const std::string& name,
-                               umbra::player::TextCue cue) {
-    std::unique_ptr<Rig> rig = MakeRig(Options());
-    if (rig == nullptr) {
-      return;
-    }
-    testing::Playing(rig->harness);
-    rig->ui->SetCaptionCues({std::move(cue)}, 500000);
-    ExpectGolden(name, rig->Render());
-  }
 };
 
 umbra::player::TextCue CaptionCue(std::string text) {
@@ -138,37 +95,157 @@ umbra::player::TextCue CaptionCue(std::string text) {
   return cue;
 }
 
-TEST_F(DesktopUiGoldenTest, WebVttSidecarCaption) {
-  RunCaptionGolden("caption_webvtt_sidecar", CaptionCue("WebVTT sidecar"));
+TEST_F(DesktopUiGoldenTest, CaptionPreferencesApplyOnTheNextFrame) {
+  std::unique_ptr<Rig> rig = MakeRig(Options());
+  if (rig == nullptr) {
+    return;
+  }
+  testing::Playing(rig->harness);
+  rig->ui->SetCaptionCues({CaptionCue("A")}, 500000);
+  rig->ui->Frame(0);
+  const DrawList visible = rig->ui->GetDrawList();
+  penumbra::CaptionPreferences preferences;
+  preferences.enabled = false;
+  rig->ui->SetCaptionPreferences(preferences);
+  rig->ui->Frame(0);
+  EXPECT_NE(rig->ui->GetDrawList(), visible);
+  preferences.enabled = true;
+  rig->ui->SetCaptionPreferences(preferences);
+  rig->ui->Frame(0);
+  EXPECT_EQ(rig->ui->GetDrawList(), visible);
 }
 
-TEST_F(DesktopUiGoldenTest, HlsWebVttCaption) {
-  RunCaptionGolden("caption_hls_webvtt", CaptionCue("HLS WebVTT"));
+TEST_F(DesktopUiGoldenTest, PositionedCaptionsFollowThePresentedVideoRect) {
+  std::unique_ptr<Rig> rig = MakeRig(Options());
+  if (rig == nullptr) {
+    return;
+  }
+  auto port = penumbra::desktop::CreatePort();
+  ASSERT_TRUE(port.ok()) << port.status();
+  umbra::player::PlayerOptions options;
+  options.post_task = [](const std::function<void()>&,
+                         std::chrono::microseconds) {};
+  auto player = umbra::player::internal::PlayerAccess::CreateWithPort(
+      std::move(options), std::move(*port));
+  ASSERT_NE(player, nullptr);
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 100\nPlayResY: 100\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:10.00,{\\an5\\pos(50,50)}A\n"
+      "Dialogue: 0:00:00.00,0:00:10.00,{\\an7\\pos(0,0)}B\n");
+  ASSERT_EQ(parsed.cues.size(), 2U);
+  auto track = player->AddTextTrack(umbra::player::TextTrackKind::kSubtitles,
+                                    "ass", "en");
+  for (const auto& cue : parsed.cues) {
+    ASSERT_TRUE(track->AddCue(cue));
+  }
+  track->set_mode(umbra::player::TextTrackMode::kShowing);
+  testing::Playing(rig->harness);
+  penumbra::test::FakePort preferences_port(nullptr);
+  penumbra::CaptionPreferences cached;
+  const auto boxes = [&] {
+    RefreshCaptionFrame(*player, preferences_port, *rig->ui, 0.5, cached);
+    rig->ui->Frame(0);
+    std::vector<Rect> result;
+    for (const auto& command : rig->ui->GetDrawList().Commands()) {
+      const auto* rect = std::get_if<RoundedRectCommand>(&command);
+      if (rect != nullptr && result.size() < 2) {
+        result.push_back(rect->rect);
+      }
+    }
+    return result;
+  };
+  const std::vector<Rect> full = boxes();
+  ASSERT_EQ(full.size(), 2U);
+  EXPECT_NEAR(full[0].Centre().x, testing::kLogicalWidth / 2.0F, 0.5F);
+  penumbra::ColorSpace color;
+  color.matrix = 1;
+  penumbra::desktop::testing::TestFrame narrow(penumbra::PixelFormat::kI420,
+                                               120, 300, color);
+  penumbra::desktop::PresentRequest request;
+  request.frame = &narrow.Frame();
+  ASSERT_TRUE(rig->presenter->Present(request).ok());
+  const penumbra::desktop::PixelRect video = rig->presenter->VideoRect();
+  EXPECT_EQ(video.width, 120);
+  EXPECT_EQ(video.height, testing::kLogicalHeight);
+  EXPECT_EQ(video.x, (testing::kLogicalWidth - 120) / 2);
+  const std::vector<Rect> fitted = boxes();
+  ASSERT_EQ(fitted.size(), 2U);
+  EXPECT_NEAR(fitted[0].Centre().x, video.x + (video.width / 2.0F), 0.5F);
+  EXPECT_NEAR(fitted[0].Centre().y, video.height / 2.0F, 0.5F);
+  EXPECT_NEAR(fitted[1].x, static_cast<float>(video.x), 0.5F);
+  EXPECT_NEAR(fitted[1].y, static_cast<float>(video.y), 0.5F);
 }
 
-TEST_F(DesktopUiGoldenTest, Mp4WebVttCaption) {
-  RunCaptionGolden("caption_mp4_webvtt", CaptionCue("MP4 WebVTT"));
-}
-
-TEST_F(DesktopUiGoldenTest, SubRipCaption) {
-  RunCaptionGolden("caption_subrip", CaptionCue("SubRip caption"));
-}
-
-TEST_F(DesktopUiGoldenTest, ImscTextCaption) {
-  RunCaptionGolden("caption_imsc_text", CaptionCue("IMSC text profile"));
-}
-
-TEST_F(DesktopUiGoldenTest, AssSubsetCaption) {
-  umbra::player::TextCue cue = CaptionCue("ASS subset");
-  cue.runs.front().has_foreground_color = true;
-  cue.runs.front().foreground_argb = 0xffffd060;
-  RunCaptionGolden("caption_ass_subset", std::move(cue));
-}
-
-TEST_F(DesktopUiGoldenTest, RightToLeftCaption) {
-  umbra::player::TextCue cue = CaptionCue("abc");
-  cue.right_to_left = true;
-  RunCaptionGolden("caption_right_to_left", std::move(cue));
+TEST_F(DesktopUiGoldenTest, CaptionFramePollsPlatformAndPlayerSettings) {
+  std::unique_ptr<Rig> rig = MakeRig(Options());
+  if (rig == nullptr) {
+    return;
+  }
+  auto port = penumbra::desktop::CreatePort();
+  ASSERT_TRUE(port.ok()) << port.status();
+  umbra::player::PlayerOptions options;
+  options.post_task = [](const std::function<void()>&,
+                         std::chrono::microseconds) {};
+  auto player = umbra::player::internal::PlayerAccess::CreateWithPort(
+      std::move(options), std::move(*port));
+  ASSERT_NE(player, nullptr);
+  auto track = player->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
+                                    "captions", "en");
+  auto cue = CaptionCue("A");
+  cue.runs.front().font_size = 22;
+  ASSERT_TRUE(track->AddCue(std::move(cue)));
+  track->set_mode(umbra::player::TextTrackMode::kShowing);
+  testing::Playing(rig->harness);
+  penumbra::test::FakePort preferences_port(nullptr);
+  penumbra::CaptionPreferences platform;
+  platform.font_size_scale = 2;
+  platform.text_color =
+      penumbra::CaptionColor{.red = 255, .green = 0, .blue = 0};
+  std::thread changed([&] {
+    static_cast<void>(preferences_port.SignalCaptionPreferences(platform));
+  });
+  changed.join();
+  penumbra::CaptionPreferences cached;
+  const auto refresh = [&] {
+    RefreshCaptionFrame(*player, preferences_port, *rig->ui,
+                        player->current_time(), cached);
+    rig->ui->Frame(0);
+  };
+  const auto glyph = [&]() -> const GlyphCommand* {
+    for (const auto& command : rig->ui->GetDrawList().Commands()) {
+      const auto* value = std::get_if<GlyphCommand>(&command);
+      if (value != nullptr &&
+          (value->font_size == 44 || value->font_size == 22)) {
+        return value;
+      }
+    }
+    return nullptr;
+  };
+  refresh();
+  ASSERT_NE(glyph(), nullptr);
+  EXPECT_FLOAT_EQ(glyph()->font_size, 44);
+  EXPECT_FLOAT_EQ(glyph()->color.red, 1);
+  ASSERT_TRUE(umbra::player::internal::SettingsAccess::SetUserFromString(
+                  player->settings(), "text.text_colour", "#00FF00")
+                  .ok());
+  refresh();
+  ASSERT_NE(glyph(), nullptr);
+  EXPECT_FLOAT_EQ(glyph()->color.red, 0);
+  EXPECT_FLOAT_EQ(glyph()->color.green, 1);
+  ASSERT_TRUE(umbra::player::internal::SettingsAccess::SetUserFromString(
+                  player->settings(), "text.style_source", "settings")
+                  .ok());
+  refresh();
+  ASSERT_NE(glyph(), nullptr);
+  EXPECT_FLOAT_EQ(glyph()->font_size, 22);
+  platform.enabled = false;
+  ASSERT_TRUE(umbra::player::internal::SettingsAccess::SetUserFromString(
+                  player->settings(), "text.style_source", "platform")
+                  .ok());
+  static_cast<void>(preferences_port.SignalCaptionPreferences(platform));
+  refresh();
+  EXPECT_EQ(glyph(), nullptr);
 }
 
 TEST(DesktopUiGoldenComparisonTest, PngRoundTripsRgbPixels) {
@@ -475,6 +552,36 @@ TEST_F(DesktopUiInputTest, SpaceTogglesPlayback) {
   EXPECT_EQ(Collect<umbra::ui::PlayerPause>(rig_->effects).size(), 1U);
   Send(Key(SDLK_K));
   EXPECT_EQ(Collect<umbra::ui::PlayerPlay>(rig_->effects).size(), 1U);
+}
+
+TEST_F(DesktopUiInputTest, EscapeUsesLatestFullscreenStateBeforeNextFrame) {
+  SetUpRig();
+  if (rig_ == nullptr) {
+    return;
+  }
+  SDL_Event entered{};
+  entered.type = SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+  rig_->ui->HandleEvent(entered);
+  rig_->ui->HandleEvent(Key(SDLK_ESCAPE));
+  const auto requests = Collect<umbra::ui::RequestPresentation>(rig_->effects);
+  ASSERT_EQ(requests.size(), 1U);
+  EXPECT_EQ(requests.front().mode, umbra::ui::PresentationMode::kInline);
+}
+
+TEST_F(DesktopUiInputTest, EscapeAfterLeavingFullscreenDoesNotRequestExit) {
+  SetUpRig();
+  if (rig_ == nullptr) {
+    return;
+  }
+  SDL_Event entered{};
+  entered.type = SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+  rig_->ui->HandleEvent(entered);
+  static_cast<void>(rig_->Render());
+  SDL_Event left{};
+  left.type = SDL_EVENT_WINDOW_LEAVE_FULLSCREEN;
+  rig_->ui->HandleEvent(left);
+  rig_->ui->HandleEvent(Key(SDLK_ESCAPE));
+  EXPECT_TRUE(Collect<umbra::ui::RequestPresentation>(rig_->effects).empty());
 }
 
 TEST_F(DesktopUiInputTest, DraggingTheSeekBarScrubsAndSeeksOnRelease) {

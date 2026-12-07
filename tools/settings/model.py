@@ -27,6 +27,7 @@ class Setting:
     aliases: tuple
     explicitly_set: bool
     default_state: str
+    format: str
 
 
 @dataclasses.dataclass(frozen=True)
@@ -70,7 +71,8 @@ def build(directory):
                            alias.get("remove_in", ""))
                           for alias in record.get("aliases", [])),
             explicitly_set=record.get("explicitly_set", False),
-            default_state=record.get("default_state", "set")))
+            default_state=record.get("default_state", "set"),
+            format=record.get("format", "")))
     return Model(
         release=".".join(str(part) for part in release),
         platforms=tuple(validate.META["platforms"]),

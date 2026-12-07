@@ -43,15 +43,15 @@ DECODER_VECTOR_FIELDS = {
 }
 TEXT_GOLDEN_CASE_FIELDS = {"id", "format", "source", "golden", "style_keys"}
 TEXT_GOLDEN_FORMATS = {
-    "webvtt", "subrip", "imsc-text", "imsc-image", "ass", "cea-608", "cea-708"
+    "webvtt", "subrip", "imsc-text", "ass", "cea-608", "cea-708", "cue"
 }
-TEXT_GOLDEN_SOURCES = {"sidecar", "hls", "mp4", "matroska", "elementary"}
+TEXT_GOLDEN_SOURCES = {"sidecar", "hls", "mp4", "elementary", "api"}
 TEXT_STYLE_KEYS = {
-    "text.background_colour", "text.background_opacity_percent", "text.edge",
-    "text.font_family", "text.font_size_percent", "text.position_offset_percent",
-    "text.text_colour", "text.text_opacity_percent", "text.window_colour",
-    "text.window_opacity_percent", "bidi", "cjk", "vertical",
+    "text.background_colour", "text.background_opacity_percent",
+    "text.font_size_percent", "text.position_offset_percent",
+    "text.text_colour", "text.text_opacity_percent", "bidi",
 }
+TEXT_GOLDEN_DIRECTORY = "test/antumbra/desktop_ui"
 LICENCE_FIELDS = {"spdx", "url", "evidence", "attribution", "notes"}
 EXPECTED_FIELDS = {"outcome", "error", "duration", "tracks"}
 TRACK_FIELDS = {
@@ -304,7 +304,7 @@ def _decoder_vector(problems, where, entry):
             problems.add(where, f"decoder_vector.{field} must be a positive integer")
 
 
-def validate(document, platforms=None, errors=None):
+def validate(document, platforms=None, errors=None, root=None):
     problems = Problems()
     if not _fields(problems, "manifest", document, TOP_FIELDS,
                    {"text_golden_cases"}):
@@ -378,8 +378,42 @@ def validate(document, platforms=None, errors=None):
                  if isinstance(case, dict) and isinstance(case.get("format"), str)}
             != TEXT_GOLDEN_FORMATS):
         problems.add("text_golden_cases", "must cover every supported text format")
+    if cases and seen_cases:
+        covered = set()
+        for case in cases:
+            if isinstance(case, dict) and isinstance(case.get("style_keys"), list):
+                covered.update(key for key in case["style_keys"]
+                               if isinstance(key, str))
+        if covered != TEXT_STYLE_KEYS:
+            problems.add("text_golden_cases", "must cover every text golden style key")
+    if root is not None and cases:
+        _text_golden_files(problems, cases, pathlib.Path(root))
     problems.raise_if_any()
     return document
+
+
+def _text_golden_files(problems, cases, root):
+    directory = root / TEXT_GOLDEN_DIRECTORY
+    source = directory / "caption_golden_test.cc"
+    try:
+        test_source = source.read_text(encoding="utf-8")
+    except OSError:
+        problems.add("text_golden_cases", f"{source} is missing")
+        return
+    named = set()
+    for case in cases:
+        if not (isinstance(case, dict) and isinstance(case.get("golden"), str)):
+            continue
+        golden = case["golden"]
+        named.add(golden)
+        if not (directory / "golden" / golden).is_file():
+            problems.add(case.get("id", golden), f"golden {golden} does not exist")
+        if f'"{golden[:-len(".png")]}"' not in test_source:
+            problems.add(case.get("id", golden),
+                         f"no caption golden test renders {golden}")
+    for path in sorted((directory / "golden").glob("caption_*.png")):
+        if path.name not in named:
+            problems.add("text_golden_cases", f"{path.name} is not registered")
 
 
 def reference_vocabularies(root=ROOT):
@@ -395,7 +429,7 @@ def load(path=DEFAULT_MANIFEST, root=ROOT):
     except yaml_subset.YamlSubsetError as error:
         raise ManifestError(f"{path}: {error}") from error
     platforms, errors = reference_vocabularies(root)
-    return validate(document, platforms, errors)
+    return validate(document, platforms, errors, root)
 
 
 def select(entries, tags=(), ids=(), kinds=()):

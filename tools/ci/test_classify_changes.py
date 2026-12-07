@@ -139,7 +139,7 @@ class ClassifyChangesTest(unittest.TestCase):
         for path in ("CMakePresets.json", "cmake/emsdk-version.txt",
                      "test/wasm/CMakeLists.txt", "web/wasm-loader.mjs", "tools/wasm/size-report.mjs",
                      "settings/schema/engine.toml", "tools/site/scripts/wasm-loader.test.mjs",
-                     "umbra/base/example.cc",
+                     "tools/web/types/positive.ts", "umbra/base/example.cc",
                      "penumbra/interface/example.h", "vcpkg.json"):
             with self.subTest(path=path):
                 self.write(path)
@@ -157,6 +157,13 @@ class ClassifyChangesTest(unittest.TestCase):
     def test_wasm_classifier_selects_fetch_transport_inputs(self):
         for path in ("penumbra/web/fetch_http_transport.cc",
                      "tools/site/scripts/fetch-transport.browser.test.mjs"):
+            with self.subTest(path=path), mock.patch.object(
+                    classify_changes, "changed_files", return_value=[path]):
+                self.assertEqual(self.decisions()["wasm"], "true")
+
+    def test_wasm_classifier_selects_startup_report_inputs(self):
+        for path in ("tools/site/scripts/wasm-startup-report.mjs",
+                     "tools/site/scripts/wasm-startup-report.test.mjs"):
             with self.subTest(path=path), mock.patch.object(
                     classify_changes, "changed_files", return_value=[path]):
                 self.assertEqual(self.decisions()["wasm"], "true")

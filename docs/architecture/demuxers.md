@@ -333,6 +333,7 @@ configuration and removes ADTS headers before passing AAC access units with Audi
   `random_access_indicator`. The configuration comes from the in-band SPS, PPS and VPS through `umbra::codec`, so
   the codec string, size, aspect ratio and colour description match the MP4 demuxer's. Access units before the
   first parameter set are dropped. A parameter set that changes the record puts a `config_change` on its sample.
+  A PES with no video payload is dropped and flags the next sample as discontinuous.
 - **Duration.** A video sample's duration is the difference to the next DTS, so each video sample is held back until
   the next one arrives. The last one is released at the end of input, a seek or a reset with the previous duration.
   An audio sample's duration comes from its sample count, and the start times inside a PES are the PES time plus

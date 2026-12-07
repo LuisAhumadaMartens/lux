@@ -1,6 +1,35 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { chmodSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { checkBudget, largestFunctions, measure } from "./size-report.mjs";
+import { fileURLToPath } from "node:url";
+import { checkBudget, largestFunctions, measure, report } from "./size-report.mjs";
+
+function fixture(t) {
+  const root = join(process.cwd(), `.wasm-size-test-${randomUUID()}`);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const build = join(root, "build");
+  const baseline = join(root, "baseline");
+  for (const [dir, data] of [
+    [build, { "wasm-release": ["a".repeat(200), "a"], "wasm-threaded": ["same", "same"] }],
+    [baseline, { "wasm-release": ["a", "a".repeat(200)], "wasm-threaded": ["same", "same"] }],
+  ]) {
+    for (const [variant, artifacts] of Object.entries(data)) {
+      const base = join(dir, variant, "web");
+      mkdirSync(base, { recursive: true });
+      writeFileSync(join(base, "lux_web_bindings.wasm"), artifacts[0]);
+      writeFileSync(join(base, "lux_web_bindings.mjs"), artifacts[1]);
+    }
+  }
+  const wasmOpt = join(root, "sdk", "upstream", "bin", "wasm-opt");
+  mkdirSync(join(root, "sdk", "upstream", "bin"), { recursive: true });
+  writeFileSync(wasmOpt, "#!/usr/bin/env node\nprocess.stdout.write('func: 1\\n [binary-bytes] : 42\\n');\n");
+  chmodSync(wasmOpt, 0o755);
+  const sizes = { wasm: { raw: 1000, gzip: 1000, brotli: 1000 }, mjs: { raw: 1000, gzip: 1000, brotli: 1000 } };
+  return { root, build, baseline, wasmOpt, budgets: { "wasm-release": sizes, "wasm-threaded": sizes } };
+}
 
 test("measures both compressed representations", () => {
   const bytes = Buffer.from("abc".repeat(100));
@@ -24,4 +53,68 @@ test("ranks binary function sizes and fails on missing metrics", () => {
   const metrics = "Metrics\nglobal\n [funcs] : 2\nfunc: 7\n [binary-bytes] : 4\nfunc: 9\n [binary-bytes] : 12\n";
   assert.deepEqual(largestFunctions(metrics), [{ name: "9", bytes: 12 }, { name: "7", bytes: 4 }]);
   assert.throws(() => largestFunctions("Metrics"), /no function metrics/);
+});
+
+test("reports measured baseline and signed deltas without changing the existing result shape", (t) => {
+  const { root, build, baseline, wasmOpt, budgets } = fixture(t);
+  const output = join(root, "report");
+  assert.deepEqual(report(build, output, budgets, wasmOpt, baseline), []);
+  const json = JSON.parse(readFileSync(join(output, "sizes.json"), "utf8"));
+  const markdown = readFileSync(join(output, "sizes.md"), "utf8");
+  for (const variant of ["wasm-release", "wasm-threaded"]) {
+    for (const artifact of ["wasm", "mjs"]) {
+      const expected = measure(readFileSync(join(baseline, variant, "web", `lux_web_bindings.${artifact}`)));
+      assert.deepEqual(json[variant].baseline[artifact], expected);
+      for (const encoding of ["raw", "gzip", "brotli"]) {
+        assert.equal(json[variant].delta[artifact][encoding], json[variant].sizes[artifact][encoding] - expected[encoding]);
+      }
+    }
+  }
+  assert.equal(json["wasm-release"].delta.wasm.raw, 199);
+  assert.equal(json["wasm-release"].delta.mjs.raw, -199);
+  assert.equal(json["wasm-threaded"].delta.wasm.raw, 0);
+  assert.match(markdown, /\| wasm-release \| wasm \|.*\| \+199 \|/);
+  assert.match(markdown, /\| wasm-release \| mjs \|.*\| -199 \|/);
+  assert.match(markdown, /\| wasm-threaded \| wasm \|.*\| \+0 \|/);
+  assert.match(markdown, /current minus baseline bytes/);
+  assert.match(readFileSync(join(output, "wasm-release-functions.txt"), "utf8"), /^42\t1\n$/);
+
+  assert.deepEqual(report(build, output, budgets, wasmOpt), []);
+  const withoutBaseline = JSON.parse(readFileSync(join(output, "sizes.json"), "utf8"));
+  assert.deepEqual(Object.keys(withoutBaseline["wasm-release"]), ["sizes", "functions"]);
+  assert.doesNotMatch(readFileSync(join(output, "sizes.md"), "utf8"), /delta/i);
+});
+
+test("checks budgets against current sizes even with a baseline", (t) => {
+  const { root, build, baseline, wasmOpt, budgets } = fixture(t);
+  budgets["wasm-release"] = {
+    ...budgets["wasm-release"],
+    wasm: { ...budgets["wasm-release"].wasm, raw: 100 },
+    mjs: { ...budgets["wasm-release"].mjs, raw: 100 },
+  };
+  const output = join(root, "report");
+  assert.deepEqual(report(build, output, budgets, wasmOpt, baseline), [
+    "wasm-release wasm raw: 200 bytes exceeds 100 bytes",
+  ]);
+  assert.match(readFileSync(join(output, "sizes.md"), "utf8"), /wasm-release wasm raw: 200 bytes exceeds 100 bytes/);
+});
+
+test("CLI compares builds and explicitly fails for a missing baseline artifact", (t) => {
+  const { root, build, baseline } = fixture(t);
+  const output = join(root, "report");
+  const script = fileURLToPath(new URL("./size-report.mjs", import.meta.url));
+  const args = [script, build, output, baseline];
+  const options = { encoding: "utf8", env: { ...process.env, EMSDK: join(root, "sdk") } };
+  const success = spawnSync(process.execPath, args, options);
+  assert.equal(success.status, 0, success.stderr);
+  assert.equal(JSON.parse(readFileSync(join(output, "sizes.json"), "utf8"))["wasm-release"].delta.wasm.raw, 199);
+  const missing = join(baseline, "wasm-threaded", "web", "lux_web_bindings.mjs");
+  unlinkSync(missing);
+  const failure = spawnSync(process.execPath, args, options);
+  assert.notEqual(failure.status, 0);
+  assert.ok(failure.stderr.includes(`Missing baseline artifact: ${missing}`));
+  const absentRoot = join(root, "absent");
+  const absent = spawnSync(process.execPath, [script, build, output, absentRoot], options);
+  assert.notEqual(absent.status, 0);
+  assert.ok(absent.stderr.includes(`Missing baseline artifact: ${join(absentRoot, "wasm-release", "web", "lux_web_bindings.wasm")}`));
 });

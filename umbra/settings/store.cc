@@ -240,6 +240,16 @@ void Store::ResetValue(Layer layer, std::size_t index) {
   Refresh(index, previous_explicit);
 }
 
+absl::Status Store::Reset(Layer layer, std::string_view key) {
+  const auto found = FindSetting(registry_, key);
+  if (!found.has_value()) {
+    return RejectSetting(*redactor_, key, "", "is not a known setting",
+                         "a key from the settings schema");
+  }
+  ResetValue(layer, found->index);
+  return absl::OkStatus();
+}
+
 void Store::Reset(Layer layer) {
   const base::AutoLock lock(lock_);
   for (std::size_t index = 0; index < registry_.settings.size(); ++index) {

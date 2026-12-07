@@ -106,6 +106,18 @@ class AbiGeneratorTest(unittest.TestCase):
         self.assertIn("sequence: UInt64", swift)
         self.assertIn("errorCode: UInt32", swift)
 
+    def test_kotlin_error_property_uses_schema_name(self):
+        source = copy.deepcopy(self.source)
+        field = next(field for field in source["event_struct"]["fields"]
+                     if field["name"] == "error_code")
+        field["kotlin_name"] = "failureCode"
+        with mock.patch.object(abi.tomllib, "load", return_value=source):
+            source = abi.load(ROOT / abi.SCHEMA)
+        kotlin = abi.render(source)[abi.OUTPUTS["kotlin"]]
+        self.assertIn("  val failureCode: UInt?", kotlin)
+        self.assertIn("override val failureCode: UInt", kotlin)
+        self.assertNotIn("errorCode", kotlin)
+
     def test_c_api_includes_generated_declarations_without_replacing_other_types(self):
         header = (ROOT / "umbra/c_api/include/umbra/c_api/c_api.h").read_text(
             encoding="utf-8")

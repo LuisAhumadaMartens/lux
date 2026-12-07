@@ -573,6 +573,9 @@ class HttpByteStream final : public penumbra::ByteStream {
     for (const penumbra::HttpHeader& header : Options().headers) {
       http.headers.push_back(header);
     }
+    for (const penumbra::HttpHeader& header : request_.headers) {
+      http.headers.push_back(header);
+    }
     std::optional<penumbra::Credential> credential;
     if (credential_sent_) {
       credential = credential_;

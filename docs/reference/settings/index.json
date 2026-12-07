@@ -88,6 +88,21 @@
       "type": "boolean",
       "url": "reference/settings/ads/#ads.enabled"
     },
+    "ads.ima.debug.enabled": {
+      "default": false,
+      "type": "boolean",
+      "url": "reference/settings/ads/#ads.ima.debug.enabled"
+    },
+    "ads.ima.locale": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/ads/#ads.ima.locale"
+    },
+    "ads.ima.ppid": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/ads/#ads.ima.ppid"
+    },
     "ads.media.max_bitrate_kbps": {
       "default": 0,
       "type": "integer",
@@ -387,6 +402,11 @@
       "default": false,
       "type": "boolean",
       "url": "reference/settings/live/#live.low_latency.enabled"
+    },
+    "network.cmcd.content_id": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/network/#network.cmcd.content_id"
     },
     "network.cmcd.enabled": {
       "default": false,

@@ -92,16 +92,50 @@ bool IsInteger(std::string_view value) {
   return !value.empty() && result.ec == std::errc{} && result.ptr == end;
 }
 
-bool IsNumber(std::string_view value) {
-  if (value.empty()) {
-    return false;
+std::optional<double> ParseNumber(std::string_view value) {
+  std::size_t position = 0;
+  if (value.starts_with('-')) {
+    ++position;
+  }
+  const auto digits = [&] {
+    const std::size_t start = position;
+    while (position < value.size() && value[position] >= '0' &&
+           value[position] <= '9') {
+      ++position;
+    }
+    return position != start;
+  };
+  bool has_digits = digits();
+  if (position < value.size() && value[position] == '.') {
+    ++position;
+    has_digits = digits() || has_digits;
+  }
+  if (!has_digits) {
+    return std::nullopt;
+  }
+  if (position < value.size() &&
+      (value[position] == 'e' || value[position] == 'E')) {
+    ++position;
+    if (position < value.size() &&
+        (value[position] == '+' || value[position] == '-')) {
+      ++position;
+    }
+    if (!digits()) {
+      return std::nullopt;
+    }
+  }
+  if (position != value.size()) {
+    return std::nullopt;
   }
   double parsed = 0.0;
   const char* const begin = value.data();
   const char* const end =
       std::next(begin, static_cast<std::ptrdiff_t>(value.size()));
   const absl::from_chars_result result = absl::from_chars(begin, end, parsed);
-  return result.ec == std::errc{} && result.ptr == end && std::isfinite(parsed);
+  if (result.ec != std::errc{} || result.ptr != end || !std::isfinite(parsed)) {
+    return std::nullopt;
+  }
+  return parsed;
 }
 
 bool IsValid(std::string_view type, std::string_view value) {
@@ -110,9 +144,6 @@ bool IsValid(std::string_view type, std::string_view value) {
   }
   if (type == "integer" || type == "duration" || type == "byte_size") {
     return IsInteger(value);
-  }
-  if (type == "double") {
-    return IsNumber(value);
   }
   return true;
 }
@@ -134,12 +165,11 @@ std::optional<SettingValue> ParseSettingValue(std::string_view type,
     return SettingValue(parsed);
   }
   if (type == "double") {
-    double parsed = 0.0;
-    const char* const begin = value.data();
-    const char* const end =
-        std::next(begin, static_cast<std::ptrdiff_t>(value.size()));
-    static_cast<void>(absl::from_chars(begin, end, parsed));
-    return SettingValue(parsed);
+    const auto parsed = ParseNumber(value);
+    if (!parsed.has_value()) {
+      return std::nullopt;
+    }
+    return SettingValue(*parsed);
   }
   if (type == "string_list") {
     std::vector<std::string> parsed;
@@ -169,6 +199,7 @@ enum class OptionKind {
   kStart,
   kLogLevel,
   kTrace,
+  kCaBundle,
   kSource,
   kUnknown,
 };
@@ -193,6 +224,9 @@ OptionKind Classify(std::string_view argument) {
   if (argument == "--trace") {
     return OptionKind::kTrace;
   }
+  if (argument == "--ca-bundle") {
+    return OptionKind::kCaBundle;
+  }
   if (argument.starts_with('-')) {
     return OptionKind::kUnknown;
   }
@@ -201,7 +235,8 @@ OptionKind Classify(std::string_view argument) {
 
 bool RequiresValue(OptionKind kind) {
   return kind == OptionKind::kSet || kind == OptionKind::kStart ||
-         kind == OptionKind::kLogLevel || kind == OptionKind::kTrace;
+         kind == OptionKind::kLogLevel || kind == OptionKind::kTrace ||
+         kind == OptionKind::kCaBundle;
 }
 
 std::optional<std::string> NextValue(const std::vector<std::string>& args,
@@ -242,15 +277,8 @@ bool ApplyOption(OptionKind kind, std::string value, Options* options,
       options->assignments.push_back(std::move(value));
       break;
     case OptionKind::kStart: {
-      double seconds = 0.0;
-      const std::string_view value_view(value);
-      const char* const begin = value_view.data();
-      const char* const end =
-          std::next(begin, static_cast<std::ptrdiff_t>(value_view.size()));
-      const absl::from_chars_result parsed =
-          absl::from_chars(begin, end, seconds);
-      if (parsed.ec != std::errc{} || parsed.ptr != end ||
-          !std::isfinite(seconds) || seconds < 0.0) {
+      const auto seconds = ParseNumber(value);
+      if (!seconds.has_value() || *seconds < 0.0) {
         *error = "--start requires a non-negative time in seconds";
         return false;
       }
@@ -267,6 +295,13 @@ bool ApplyOption(OptionKind kind, std::string value, Options* options,
     case OptionKind::kTrace:
       options->trace_categories = std::move(value);
       break;
+    case OptionKind::kCaBundle:
+      if (value.empty()) {
+        *error = "--ca-bundle requires a non-empty path";
+        return false;
+      }
+      options->ca_bundle_path = std::move(value);
+      break;
     case OptionKind::kSource:
     case OptionKind::kUnknown:
       break;
@@ -279,9 +314,15 @@ bool ApplyOption(OptionKind kind, std::string value, Options* options,
 ParseResult ParseArguments(const std::vector<std::string>& args) {
   ParseResult result;
   bool has_source = false;
+  bool options_ended = false;
   for (std::size_t index = 0; index < args.size(); ++index) {
     const std::string& argument = args[index];
-    const OptionKind kind = Classify(argument);
+    if (!options_ended && argument == "--") {
+      options_ended = true;
+      continue;
+    }
+    const OptionKind kind =
+        options_ended ? OptionKind::kSource : Classify(argument);
     if (kind == OptionKind::kUnknown) {
       result.error = "unknown option: " + argument;
       break;
@@ -320,11 +361,13 @@ std::string HelpText() {
          "  --list-settings       List setting defaults\n"
          "  --start <seconds>    Start playback at a position\n"
          "  --headless            Play without a window\n"
+         "  --ca-bundle <path>    Use a PEM CA bundle for HTTPS\n"
          "  --log-level <level>   verbose, debug, info, warning or error\n"
          "  --trace <categories>  Enable trace categories\n"
          "  --stats               Print playback statistics\n"
          "  --version             Print version\n"
-         "  --help                Print this help\n";
+         "  --help                Print this help\n"
+         "  --                    End options before the source\n";
 }
 
 std::string VersionText() { return "lux-cli 0.0.0\n"; }

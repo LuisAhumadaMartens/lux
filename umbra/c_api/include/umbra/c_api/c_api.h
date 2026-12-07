@@ -13,8 +13,31 @@ extern "C" {
 
 #define LUX_C_API_VERSION 1u
 
+#define LUX_QUEUE_EVENT 0
+#define LUX_QUEUE_PLAY_RESULT 1
+#define LUX_PLAY_OK 0
+#define LUX_PLAY_NOT_ALLOWED 1
+#define LUX_PLAY_NOT_SUPPORTED 2
+#define LUX_PLAY_ABORT 3
+
 typedef uint64_t lux_handle;
 typedef uint64_t lux_track_handle;
+
+typedef struct lux_queue_entry {
+  uint32_t struct_size;
+  uint32_t kind;
+  lux_event event;
+  uint64_t request_id;
+  uint32_t play_result;
+} lux_queue_entry;
+
+typedef struct lux_text_cue {
+  uint32_t struct_size;
+  uint32_t reserved;
+  uint64_t id;
+  double start_time;
+  double end_time;
+} lux_text_cue;
 
 typedef struct lux_version_info {
   uint32_t struct_size;
@@ -26,6 +49,7 @@ typedef struct lux_player_config {
   uint32_t struct_size;
   void (*notify)(void* user_data);
   void* user_data;
+  uint32_t headless;
 } lux_player_config;
 
 typedef struct lux_error_info {
@@ -61,6 +85,7 @@ lux_status lux_player_set_source(lux_handle player, const char* source,
                                  size_t source_size);
 lux_status lux_player_load(lux_handle player);
 lux_status lux_player_play(lux_handle player);
+lux_status lux_player_play_with_id(lux_handle player, uint64_t request_id);
 lux_status lux_player_pause(lux_handle player);
 lux_status lux_player_fast_seek(lux_handle player, double seconds);
 lux_status lux_player_can_play_type(lux_handle player, const char* type,
@@ -85,6 +110,11 @@ lux_status lux_player_get_time_ranges(lux_handle player, uint32_t kind,
                                       size_t* count);
 lux_status lux_player_get_time_range(lux_handle player, uint32_t kind,
                                      size_t index, double* start, double* end);
+lux_status lux_player_get_start_date(lux_handle player,
+                                     int64_t* unix_milliseconds,
+                                     uint8_t* available);
+lux_status lux_player_date_at(lux_handle player, double seconds,
+                              int64_t* unix_milliseconds, uint8_t* available);
 lux_status lux_player_get_current_time(lux_handle player, double* seconds);
 lux_status lux_player_set_current_time(lux_handle player, double seconds);
 lux_status lux_player_get_seeking(lux_handle player, uint8_t* seeking);
@@ -102,6 +132,12 @@ lux_status lux_player_get_error(lux_handle player, lux_error_info* error,
                                 char* message, size_t* message_size);
 lux_status lux_player_poll_event(lux_handle player, lux_event* event,
                                  uint8_t* available);
+lux_status lux_player_poll_entry(lux_handle player, lux_queue_entry* entry,
+                                 uint8_t* available);
+lux_status lux_player_poll_entry_with_detail(lux_handle player,
+                                             lux_queue_entry* entry,
+                                             char* detail, size_t* detail_size,
+                                             uint8_t* available);
 lux_status lux_settings_get(lux_handle player, const char* key, size_t key_size,
                             char* value, size_t* value_size);
 lux_status lux_settings_set(lux_handle player, const char* key, size_t key_size,
@@ -123,6 +159,11 @@ lux_status lux_text_track_get_label(lux_track_handle track, char* label,
                                     size_t* label_size);
 lux_status lux_text_track_get_language(lux_track_handle track, char* language,
                                        size_t* language_size);
+lux_status lux_text_track_active_cue_count(lux_track_handle track,
+                                           size_t* count);
+lux_status lux_text_track_active_cue_at(lux_track_handle track, size_t index,
+                                        lux_text_cue* cue, char* text,
+                                        size_t* text_size);
 
 #ifdef __cplusplus
 }

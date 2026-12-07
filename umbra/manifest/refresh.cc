@@ -1,6 +1,7 @@
 #include "umbra/manifest/refresh.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -18,6 +19,7 @@
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/manifest_error.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/manifest/validate.h"
 
@@ -35,6 +37,9 @@ absl::Status MergeHlsDateRanges(
   }
   HlsPresentationExtension merged =
       next.hls.value_or(previous.hls.value_or(HlsPresentationExtension{}));
+  if (next.hls_strict_date_ranges.has_value()) {
+    merged.strict_date_ranges = *next.hls_strict_date_ranges;
+  }
   if (previous.hls) {
     for (const HlsDateRange& old_range : previous.hls->date_ranges) {
       const auto current = std::ranges::find_if(
@@ -45,22 +50,18 @@ absl::Status MergeHlsDateRanges(
         merged.date_ranges.push_back(old_range);
         continue;
       }
-      for (const auto& [name, value] : old_range.attributes) {
-        const auto found = current->attributes.find(name);
-        if (found == current->attributes.end()) {
-          current->attributes.emplace(name, value);
-        } else if (found->second != value && merged.strict_date_ranges) {
-          return InvalidManifest(
-              absl::StrCat("conflicting EXT-X-DATERANGE attribute ", name,
-                           " for ID ", old_range.id));
-        } else if (found->second != value) {
-          if (warning_sink) {
-            const std::string message = absl::StrCat(
-                "conflicting EXT-X-DATERANGE value accepted for ID ",
-                old_range.id, " attribute ", name);
-            warning_sink(message);
-          }
-        }
+      absl::Status status = MergeHlsDateRange(
+          old_range, *current, merged.strict_date_ranges, warning_sink);
+      if (!status.ok()) {
+        return status;
+      }
+    }
+  }
+  if (merged.strict_date_ranges) {
+    for (const HlsDateRange& range : merged.date_ranges) {
+      if (!HlsDateRangeEndOnNextValid(range)) {
+        return InvalidManifest(absl::StrCat(
+            "invalid EXT-X-DATERANGE END-ON-NEXT for ID ", range.id));
       }
     }
   }
@@ -78,6 +79,57 @@ std::map<Id, const std::shared_ptr<const T>*> IndexById(
     }
   }
   return index;
+}
+
+std::optional<std::map<std::int64_t, std::int64_t>> HlsMediaSequences(
+    const Presentation& presentation) {
+  std::map<std::int64_t, std::int64_t> sequences;
+  for (const auto& period : presentation.periods) {
+    if (period == nullptr || period->switching_sets.size() != 1 ||
+        period->switching_sets[0] == nullptr ||
+        period->switching_sets[0]->id != HlsVideoSwitchingSetId() ||
+        period->switching_sets[0]->tracks.size() != 1 ||
+        period->switching_sets[0]->tracks[0] == nullptr) {
+      return std::nullopt;
+    }
+    const Track& track = *period->switching_sets[0]->tracks[0];
+    const SegmentIndex* index = track.segments.Index();
+    if (index == nullptr || index->empty()) {
+      return std::nullopt;
+    }
+    const std::int64_t discontinuity = index->At(0).discontinuity_sequence;
+    if (track.id != TrackId(absl::StrCat("hls/media/", discontinuity))) {
+      return std::nullopt;
+    }
+    for (std::size_t i = 0; i < index->size(); ++i) {
+      const Segment segment = index->At(i);
+      if (segment.discontinuity_sequence != discontinuity ||
+          !sequences.emplace(segment.sequence_number, discontinuity).second) {
+        return std::nullopt;
+      }
+    }
+  }
+  return sequences;
+}
+
+absl::Status ValidateHlsMediaDiscontinuities(const Presentation& previous,
+                                             const Presentation& next) {
+  if (previous.protocol != Protocol::kHls) {
+    return absl::OkStatus();
+  }
+  const auto before = HlsMediaSequences(previous);
+  const auto after = HlsMediaSequences(next);
+  if (!before || !after) {
+    return absl::OkStatus();
+  }
+  for (const auto& [sequence, discontinuity] : *after) {
+    const auto found = before->find(sequence);
+    if (found != before->end() && found->second != discontinuity) {
+      return InvalidManifest(absl::StrCat(
+          "a refresh changed the discontinuity of segment ", sequence));
+    }
+  }
+  return absl::OkStatus();
 }
 
 absl::StatusOr<std::shared_ptr<const SegmentIndex>> RebaseDashTimeIndex(
@@ -218,6 +270,39 @@ absl::StatusOr<std::shared_ptr<const Period>> SharePeriod(
 
 }
 
+bool HlsDateRangeEndOnNextValid(const HlsDateRange& range) {
+  const auto end_on_next = range.attributes.find("END-ON-NEXT");
+  return end_on_next == range.attributes.end() ||
+         (end_on_next->second == "YES" && range.attributes.contains("CLASS") &&
+          !range.attributes.contains("END-DATE") &&
+          !range.attributes.contains("DURATION"));
+}
+
+absl::Status MergeHlsDateRange(
+    const HlsDateRange& previous, HlsDateRange& next, bool strict,
+    const std::function<void(std::string_view)>& warning_sink) {
+  for (const auto& [name, value] : previous.attributes) {
+    const auto found = next.attributes.find(name);
+    if (found == next.attributes.end()) {
+      next.attributes.emplace(name, value);
+    } else if (found->second != value && strict) {
+      return InvalidManifest(
+          absl::StrCat("conflicting EXT-X-DATERANGE attribute ", name,
+                       " for ID ", previous.id));
+    } else if (found->second != value && warning_sink) {
+      const std::string message =
+          absl::StrCat("conflicting EXT-X-DATERANGE value accepted for ID ",
+                       previous.id, " attribute ", name);
+      warning_sink(message);
+    }
+  }
+  if (strict && !HlsDateRangeEndOnNextValid(next)) {
+    return InvalidManifest(
+        absl::StrCat("invalid EXT-X-DATERANGE END-ON-NEXT for ID ", next.id));
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<std::shared_ptr<const Presentation>> RefreshPresentation(
     const std::shared_ptr<const Presentation>& previous, Presentation next,
     const std::function<void(std::string_view)>& warning_sink) {
@@ -230,6 +315,10 @@ absl::StatusOr<std::shared_ptr<const Presentation>> RefreshPresentation(
   if (previous->type == PresentationType::kStatic &&
       next.type == PresentationType::kDynamic) {
     return InvalidManifest("a finished presentation became live again");
+  }
+  if (absl::Status status = ValidateHlsMediaDiscontinuities(*previous, next);
+      !status.ok()) {
+    return status;
   }
   absl::Status date_range_status =
       MergeHlsDateRanges(*previous, next, warning_sink);

@@ -5,9 +5,11 @@ the names already emitted by the headless UI. Unknown desktop tokens fall back t
 icons are not yet supported by the desktop renderer.
 
 Run `python3 tools/icons/generate.py` after changing the source, and commit its outputs. The generator accepts closed
-absolute `M` and `L` polygon paths on a 24-unit grid. Subpaths must have the same winding and their filled regions
-are combined. This restricted format lets each output use the same silhouettes without a platform-specific path
-parser. It emits:
+absolute `M` and `L` polygon paths on a 24-unit grid. Each polygon must be simple, with no self-intersections,
+touching non-adjacent edges, repeated vertices, or overlapping adjacent edges. The generator also rejects polygons
+that become invalid at raster precision. Subpaths must have the same winding and their filled regions are combined.
+These restrictions keep the desktop even-odd rasterisation consistent with the vector assets' non-zero fill. It
+emits:
 
 - an embedded desktop signed-distance-field atlas and token table;
 - SVG files and a token map under `web/generated/icons/`;
@@ -24,7 +26,12 @@ separate from those renderers. The source paths are Lux-owned; no third-party ic
 `python3 tools/icons/generate.py --check` detects missing, changed and unexpected generated files. The icon tests
 compare platform paths and token maps to the source, check the atlas silhouette and compare the icon sheet against
 the reviewed golden image. `tools/icons/check_literals.py` checks renderer code for literal vector paths outside
-the generated set. These checks also run in CTest.
+the generated set. The lint heuristically recognises literal Core Graphics path calls, Kotlin path calls including
+relative and named-coordinate curves, and Canvas path arcs, ellipses and rectangles; it is not a complete language
+parser and may miss other forms. It also recognises SwiftUI `Path` rectangle, rounded rectangle, and ellipse
+initialisers and path-adding operations with literal decimal rectangle coordinates; ordinary `CGRect` layout
+values are not checked.
+These checks also run in CTest.
 
 To compile and link the Android resources with the Android SDK, set `LUX_ANDROID_AAPT2` to the `aapt2`
 executable and `LUX_ANDROID_JAR` to a platform `android.jar`, then run

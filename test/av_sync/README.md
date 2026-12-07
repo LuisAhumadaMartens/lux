@@ -141,6 +141,9 @@ frame luminance and a paced audio capture sink for sample windows. The analyser
 runs with `--enforce`, and CI uploads its JSON and SVG report. The weekly/manual
 workflow runs the same real playback capture for each Linux and macOS runner and
 each MP4, MPEG-TS and WebM container, alongside the full clip-generation matrix.
+The weekly capture adds `--require-steady-state`, so a startup-only capture
+fails rather than passing without evidence. It does not measure ten-minute
+playback.
 
 The CTest `av_sync_capture_integration` exercises the capture runner at 1.0x.
 The same integration script accepts a final rate argument for 0.5x and 2.0x
@@ -171,7 +174,7 @@ These issues predate the rate harness. On the observed main baseline, an
 eight-second 1.0x capture produced only one startup marker; the old analyser
 accepted it without measuring steady state.
 
-The existing registered 1.0x CTest and direct CI capture checks retain legacy
+The existing registered 1.0x CTest and pull request smoke capture retain legacy
 enforcement and can pass without steady-state evidence. Real-playback acceptance
 at 0.5x and 2.0x remains open; strict rate-specific integration checks are not
 registered as default CTests until playback can produce valid captures.

@@ -149,6 +149,9 @@ def render(records):
         c_header.append(f'#define {c_name(r)} {r["code"]}u')
         c_sidecar.extend([f'\\def {c_name(r)}',
                           f'Catalogue code `LUX-{r["code"]}`.', ""])
+    web_catalogue = [{"code": r["code"], "name": r["name"],
+                      "category": r["category"],
+                      "mediaError": r["media_error"]} for r in records]
     return {
         "umbra/base/include/umbra/base/error_catalogue.h": "\n".join(header),
         "docs/reference/error-catalogue.md": "\n".join(docs) + "\n",
@@ -159,6 +162,8 @@ def render(records):
         "umbra/c_api/include/umbra/c_api/error_codes.h": "\n".join(
             c_header + ["", "#endif", ""]),
         "docs/api/cpp/lux/error_codes.md": "\n".join(c_sidecar),
+        "web/generated/error_catalogue.json": json.dumps(
+            web_catalogue, indent=2) + "\n",
     }
 
 

@@ -1,5 +1,6 @@
 import json
 import pathlib
+import shlex
 import unittest
 
 import yaml
@@ -102,6 +103,16 @@ class WorkflowTest(unittest.TestCase):
             '"$RUNNER_TEMP/ci-venv/bin/python" tools/ci/check_action_pins.py .github/workflows')
         self.assertLess(install, tests)
         self.assertLess(tests, checker)
+
+    def test_emsdk_manager_is_pinned_and_verified_before_extraction(self):
+        steps = self.workflow["jobs"]["wasm"]["steps"]
+        step = next(step for step in steps if step.get("name") == "Install Emscripten SDK manager")
+        self.assertRegex(step["env"]["EMSDK_MANAGER_COMMIT"], r"^[0-9a-f]{40}$")
+        self.assertRegex(step["env"]["EMSDK_MANAGER_SHA256"], r"^[0-9a-f]{64}$")
+        command = step["run"]
+        self.assertIn("/archive/${EMSDK_MANAGER_COMMIT}.tar.gz", command)
+        self.assertNotIn("/heads/main", command)
+        self.assertLess(command.index("sha256sum --check --strict"), command.index("tar -xzf"))
 
     def test_quality_gates_share_the_compiler_pin_and_aggregate(self):
         jobs = self.workflow["jobs"]
@@ -212,6 +223,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn(
             '(cd "$RUNNER_TEMP/av-sync" && "$GITHUB_WORKSPACE/build/debug/test/av_sync_capture_runner"',
             commands)
+        analysis = next(line for line in commands.replace("\\\n", " ").splitlines()
+                        if "python3 tools/av_sync/av_sync.py analyse" in line)
+        arguments = shlex.split(analysis)
+        self.assertIn("--enforce", arguments)
+        self.assertIn("--require-steady-state", arguments)
         for fps in ("23.976", "25", "29.97", "50", "59.94"):
             self.assertIn(fps, commands)
         for sample_rate in ("44100", "48000"):
@@ -261,6 +277,24 @@ class WorkflowTest(unittest.TestCase):
             step for step in jobs["ci-ok"]["steps"]
             if step.get("name") == "Check out")
         self.assertRegex(checkout["uses"], r"\Aactions/checkout@[0-9a-f]{40}\Z")
+
+    def test_linux_gpu_suites_have_a_display_without_skipping_tests(self):
+        for job_name, suite_names in (
+                ("build", ("Test debug", "Test release",
+                           "Run quarantined tests without gating")),
+                ("sanitizers", ("Test full sanitizer suite",))):
+            with self.subTest(job=job_name):
+                job = self.workflow["jobs"][job_name]
+                self.assertIn("LUX_REQUIRE_GPU", job["env"])
+                steps = {step["name"]: step for step in job["steps"]}
+                packages = steps["Install Linux packages"]["run"]
+                self.assertIn("xvfb", packages)
+                self.assertIn("xauth", packages)
+                for name in suite_names:
+                    command = steps[name]["run"]
+                    self.assertIn('if [ "$RUNNER_OS" = "Linux" ]', command)
+                    self.assertIn("xvfb-run -a ctest ", command)
+                    self.assertIn("else\n  ctest ", command)
 
     def test_design_token_jobs_are_classified_pinned_and_required(self):
         jobs = self.workflow["jobs"]
@@ -331,10 +365,32 @@ class WorkflowTest(unittest.TestCase):
             thread[0]["tsan_options"],
             "halt_on_error=1:second_deadlock_stack=1")
         commands = [step.get("run", "") for step in sanitizer["steps"]]
+        steps = {step["name"]: step for step in sanitizer["steps"]}
+        window_filter = "^desktop_ui_golden_test[.]DesktopWindowLifetimeTest[.]"
+        self.assertIn(f"-E '{window_filter}'", steps["Test full sanitizer suite"]["run"])
+        window = steps["Test macOS sanitizer window lifetime"]
+        self.assertEqual(window["if"], "matrix.id == 'macos-asan'")
+        self.assertEqual(window["env"]["ASAN_OPTIONS"],
+                         "${{ matrix.asan_options }}:intercept_strndup=0")
+        self.assertIn(f"-R '{window_filter}'", window["run"])
         self.assertTrue(any("verify_sanitizer_instrumentation.py" in command
                             for command in commands))
         self.assertTrue(any("sanitizer_canary" in command
                             for command in commands))
+
+    def test_linux_window_tests_have_a_display(self):
+        for job_name, test_names in (
+                ("build", ("Test debug", "Test release")),
+                ("sanitizers", ("Test full sanitizer suite",))):
+            steps = self.workflow["jobs"][job_name]["steps"]
+            install = next(step["run"] for step in steps
+                           if step.get("name") == "Install Linux packages")
+            self.assertIn("xvfb xauth", install)
+            for name in test_names:
+                command = next(step["run"] for step in steps
+                               if step.get("name") == name)
+                self.assertIn('if [ "$RUNNER_OS" = "Linux" ]', command)
+                self.assertIn("xvfb-run -a ctest", command)
 
     def test_cpp_reference_is_classified_pinned_and_required_by_ci_ok(self):
         jobs = self.workflow["jobs"]
@@ -551,9 +607,9 @@ class AppleWorkflowTest(unittest.TestCase):
 
     def test_pull_request_filter_includes_configuration_and_coverage_inputs(self):
         paths = self.workflow["on"]["pull_request"]["paths"]
-        for path in ("CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
-                     "umbra/player/include/umbra/player/player.h",
-                     "umbra/player/include/umbra/player/events.h"):
+        for path in ("CMakeLists.txt", "CMakePresets.json", "cmake/**", "vcpkg.json",
+                     "umbra/**", "penumbra/interface/**", "penumbra/apple/**",
+                     "antumbra/generated/*.swift", "tools/apple/**"):
             self.assertIn(path, paths)
 
     def test_main_pushes_can_save_cache_without_pull_request_writes(self):

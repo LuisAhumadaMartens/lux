@@ -169,6 +169,54 @@ TEST(MatroskaDemuxerTest, OpensVideoWithMasteringMetadata) {
   EXPECT_TRUE(video->color.full_range);
 }
 
+TEST(MatroskaDemuxerTest, MergesPartialAv1ColourWithContainerColour) {
+  MkvFileSpec spec = BasicSpec();
+  spec.tracks[0].codec = MkvTestCodec::kAv1;
+  spec.tracks[0].codec_private = {0x81, 0x04, 0x0c, 0x00, 0x0a,
+                                  0x09, 0x19, 0x1d, 0xff, 0xff,
+                                  0xc0, 0x21, 0x20, 0x40, 0x41};
+  Writer colour;
+  colour.Add(UintElement(kIdPrimaries, 1));
+  colour.Add(UintElement(kIdTransferCharacteristics, 16));
+  colour.Add(UintElement(kIdMatrixCoefficients, 9));
+  colour.Add(UintElement(kIdRange, 2));
+  spec.tracks[0].colour = colour.Data();
+
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, kWholeFile).ok());
+  ASSERT_EQ(session.output.streams.size(), 2U);
+  const auto* video =
+      std::get_if<penumbra::VideoInfo>(&session.output.streams[0].format);
+  ASSERT_NE(video, nullptr);
+  EXPECT_EQ(video->color.primaries, 9);
+  EXPECT_EQ(video->color.transfer, 16);
+  EXPECT_EQ(video->color.matrix, 9);
+  EXPECT_TRUE(video->color.range_specified);
+  EXPECT_FALSE(video->color.full_range);
+}
+
+TEST(MatroskaDemuxerTest, UsesContainerColourWithoutAv1SequenceHeader) {
+  MkvFileSpec spec = BasicSpec();
+  spec.tracks[0].codec = MkvTestCodec::kAv1;
+  spec.tracks[0].codec_private = {0x81, 0x01, 0x0c, 0x00};
+  Writer colour;
+  colour.Add(UintElement(kIdPrimaries, 9));
+  colour.Add(UintElement(kIdRange, 2));
+  spec.tracks[0].colour = colour.Data();
+
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, kWholeFile).ok());
+  ASSERT_EQ(session.output.streams.size(), 2U);
+  const auto* video =
+      std::get_if<penumbra::VideoInfo>(&session.output.streams[0].format);
+  ASSERT_NE(video, nullptr);
+  EXPECT_EQ(video->color.primaries, 9);
+  EXPECT_EQ(video->color.transfer, penumbra::ColorSpace::kUnspecified);
+  EXPECT_EQ(video->color.matrix, penumbra::ColorSpace::kUnspecified);
+  EXPECT_TRUE(video->color.range_specified);
+  EXPECT_TRUE(video->color.full_range);
+}
+
 TEST(MatroskaDemuxerTest, RejectsInvalidKnownColourField) {
   MkvFileSpec spec = BasicSpec();
   spec.tracks[0].colour = Element(kIdPrimaries, Bytes(9, 0));

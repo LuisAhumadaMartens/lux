@@ -414,8 +414,25 @@ note = "Dropped from M1 by ADR-0023; dropped frames come from `stats()` meanwhil
 [[row]]
 name = "getStartDate"
 kind = "method"
-status = "absent"
-note = "Joins the subset with the live sources (#107, #116)."
+cpp = ["GetStartDate"]
+status = "implemented"
+since = "M2"
+stability = "experimental"
+tests = [
+  "TimelineDateConformance.StartDateIsUnavailableUntilTheTimelineHasAWallClockMapping",
+  "TimelineDateConformance.StartDateMatchesTheSourceTimelineToTheMillisecond",
+  "PlayerTest.StartDateAndDateAtAreAbsentBeforeTheSourceOpens",
+  "PlayerTest.StartDateAndDateAtFollowTheSourceTimeline",
+  "PlayerTest.StartDateIsAbsentWithoutWallClockMapping",
+  "PlayerTest.DatesOutsideTheSystemClockRangeAreAbsent",
+  "SourceRouterTest.ForwardsTimelineDateQueriesForDatedHls",
+  "AdaptiveSourceTest.MapsPositionsToHlsDatesAndFollowsPresentationUpdates",
+  "HlsParserTest.TimelineStartDateIsTheDateOfPresentationTimeZero",
+  "CApiTextCueTest.DatesReportWallClockMappingInMilliseconds",
+  "CApiTextCueTest.DatesRoundTowardsEarlierMilliseconds",
+  "CApiTextCueTest.DateEntryPointsRejectInvalidArgumentsAndThreads",
+]
+note = "The C++ Player returns an optional time point, which is absent where the source has no wall-clock mapping (non-HLS sources and HLS without EXT-X-PROGRAM-DATE-TIME). The C ABI reports milliseconds since the Unix epoch with an availability flag, and the JavaScript binding returns a Date, which is invalid where the C++ result is absent."
 
 [[row]]
 name = "textTracks"
@@ -820,6 +837,26 @@ tests = [
   "PlayerTest.TrackListsExposeTypedInfoAndDispatchListEvents",
   "PlayerTest.TrackSelectionQueuesOneChangeAndQualityCanBeCleared",
 ]
+
+[[row]]
+name = "DateAt"
+kind = "extension"
+cpp = ["DateAt"]
+status = "implemented"
+since = "M2"
+stability = "experimental"
+tests = [
+  "PlayerTest.StartDateAndDateAtFollowTheSourceTimeline",
+  "PlayerTest.DateAtRejectsInvalidPositions",
+  "PlayerTest.DatesOutsideTheSystemClockRangeAreAbsent",
+  "SourceRouterTest.ForwardsTimelineDateQueriesForDatedHls",
+  "AdaptiveSourceTest.MapsPositionsToHlsDatesAndFollowsPresentationUpdates",
+  "AdaptiveSourceTest.DashPresentationsHaveNoProgramDates",
+  "HlsParserTest.MapsSegmentsBeforeTheFirstProgramDateTime",
+  "CApiTextCueTest.DatesReportWallClockMappingInMilliseconds",
+  "CApiTextCueTest.DateEntryPointsRejectInvalidArgumentsAndThreads",
+]
+note = "Maps a currentTime value to its EXT-X-PROGRAM-DATE-TIME wall-clock date in the C++ Player. The C ABI and the JavaScript binding expose it; the JavaScript binding returns an invalid Date where no mapping exists."
 
 [[row]]
 name = "SelectAudioTrack"
