@@ -317,6 +317,36 @@ TEST_F(SampleStoreTest, RewindReachesTheEndOfAnEndedTrack) {
   EXPECT_EQ(StartsMs(store_.Read(kAudio, 1)), (std::vector<std::int64_t>{500}));
 }
 
+TEST_F(SampleStoreTest, CoversPositionsEveryTrackRetains) {
+  AppendSeconds(4);
+  EXPECT_TRUE(store_.Covers(MediaTime::Zero()));
+  EXPECT_TRUE(store_.Covers(MediaTime::FromMilliseconds(2500)));
+  EXPECT_FALSE(store_.Covers(MediaTime::FromMilliseconds(4000)));
+  EXPECT_FALSE(store_.Covers(MediaTime::FromMilliseconds(4100)));
+  EXPECT_FALSE(store_.Covers(MediaTime::Unknown()));
+  static_cast<void>(store_.Read(kVideo, 12));
+  static_cast<void>(store_.Read(kAudio, 6));
+  static_cast<void>(store_.EvictBefore(MediaTime::FromMilliseconds(2400)));
+  EXPECT_FALSE(store_.Covers(MediaTime::FromMilliseconds(1500)));
+  EXPECT_TRUE(store_.Covers(MediaTime::FromMilliseconds(2000)));
+}
+
+TEST_F(SampleStoreTest, CoversTheEndOnlyOfAnEndedTrack) {
+  AppendSeconds(2);
+  ASSERT_TRUE(store_.MarkEnded(kVideo).ok());
+  EXPECT_FALSE(store_.Covers(MediaTime::FromMilliseconds(2000)));
+  ASSERT_TRUE(store_.MarkEnded(kAudio).ok());
+  EXPECT_TRUE(store_.Covers(MediaTime::FromMilliseconds(2000)));
+  EXPECT_FALSE(store_.Covers(MediaTime::FromMilliseconds(2001)));
+}
+
+TEST_F(SampleStoreTest, CoversNothingWhileATrackIsEmpty) {
+  ASSERT_TRUE(store_.Append(kVideo, Gop(kVideo, 0)).ok());
+  EXPECT_FALSE(store_.Covers(MediaTime::FromMilliseconds(100)));
+  store_.SetTracks({});
+  EXPECT_FALSE(store_.Covers(MediaTime::FromMilliseconds(100)));
+}
+
 TEST_F(SampleStoreTest, ClearStartsANewGeneration) {
   AppendSeconds(2);
   ASSERT_TRUE(store_.MarkEnded(kAudio).ok());

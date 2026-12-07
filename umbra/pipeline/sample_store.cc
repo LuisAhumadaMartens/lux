@@ -268,6 +268,18 @@ std::optional<std::size_t> SampleStore::RestartIndex(
   return restart;
 }
 
+bool SampleStore::Covers(penumbra::MediaTime position) const {
+  if (tracks_.empty() || !position.is_finite()) {
+    return false;
+  }
+  return std::ranges::all_of(tracks_, [position](const Track& track) {
+    const penumbra::MediaTime start = StartOf(track);
+    return start.is_finite() && track.buffered_end.is_finite() &&
+           start <= position && position <= track.buffered_end &&
+           (position < track.buffered_end || track.ended);
+  });
+}
+
 bool SampleStore::Rewind(penumbra::MediaTime position) {
   if (tracks_.empty() || !position.is_finite()) {
     return false;
