@@ -383,7 +383,10 @@ Each cue has:
 An axis placement is `{from, anchor, unit, offset, extent}`. The box edge or point named by `anchor` (`start`,
 `centre` or `end`) sits `offset` from the `from` edge (`start` or `end`) of the safe rectangle, in `unit`
 `percent` of the rectangle's extent or `lines` of the caption line height. `extent` is the largest size of the box
-in percent of the rectangle's extent on that axis, or `null` when the content decides. With `from` `end` the anchor
+in percent of the rectangle's extent on that axis, or `null` when the content decides. Along the inline axis the
+extent of a cue that is not ASS is also limited to the room that its position leaves, as WebVTT requires: the whole
+remainder for a start anchor, the offset for an end anchor and twice the distance to the nearer edge for a centred
+anchor. With `from` `end` the anchor
 is always `end`. The placement follows the desktop compositor: the position and its alignment place the box along the
 inline axis; the line places it across, as a number of lines when the cue snaps to lines (`line_auto` and a missing
 line become the bottom line, and a negative line counts from the bottom) and as a percentage otherwise, with the line
