@@ -17,13 +17,15 @@ std::shared_ptr<const MenuNode> Menu() {
                   .label_key = "menu.item",
                   .kind = MenuItemKind::kSubmenu,
                   .selected = false,
-                  .children = {}};
+                  .children = {},
+                  .label_args = {}};
     for (int j = 0; j < 6; ++j) {
       item.children.push_back(MenuNode{.id = "choice",
                                        .label_key = "menu.choice",
                                        .kind = MenuItemKind::kChoice,
                                        .selected = j == 0,
-                                       .children = {}});
+                                       .children = {},
+                                       .label_args = {}});
     }
     root.children.push_back(std::move(item));
   }

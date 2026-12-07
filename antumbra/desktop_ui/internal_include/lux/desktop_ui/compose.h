@@ -1,6 +1,7 @@
 #ifndef LUX_DESKTOP_UI_COMPOSE_H_
 #define LUX_DESKTOP_UI_COMPOSE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <vector>
@@ -10,6 +11,7 @@
 #include "lux/desktop_ui/geometry.h"
 #include "lux/desktop_ui/layout.h"
 #include "lux/desktop_ui/strings.h"
+#include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
 #include "penumbra/interface/port_types.h"
 #include "umbra/player/text_track.h"
@@ -21,6 +23,7 @@ namespace lux::desktop_ui {
 struct Interaction {
   std::optional<umbra::ui::ControlId> hover;
   std::optional<umbra::ui::ControlId> pressed;
+  std::optional<std::size_t> menu_row;
 };
 
 struct FrameInput {
@@ -41,6 +44,9 @@ struct FrameInput {
 };
 
 [[nodiscard]] DrawList Compose(const FrameInput& input);
+
+void PaintMenu(DrawList& list, const MenuLayout& menu, const Style& style,
+               const Interaction& interaction, float alpha);
 
 [[nodiscard]] std::int64_t ExtrapolatedPosition(
     const umbra::ui::SeekBarSection& seek_bar, std::int64_t now_us);

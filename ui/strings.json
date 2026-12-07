@@ -167,6 +167,44 @@
       }
     },
     {
+      "key": "menu.audio",
+      "description": "Settings menu entry that opens the list of audio tracks, such as languages.",
+      "arguments": {},
+      "locales": {
+        "en": "Audio",
+        "ru": "Звук"
+      }
+    },
+    {
+      "key": "menu.literal",
+      "description": "Menu entry whose text comes from the media, such as an audio track name or a quality level. The text is shown as given.",
+      "arguments": {
+        "text": "string"
+      },
+      "locales": {
+        "en": "{text}",
+        "ru": "{text}"
+      }
+    },
+    {
+      "key": "menu.quality",
+      "description": "Settings menu entry that opens the list of video quality levels.",
+      "arguments": {},
+      "locales": {
+        "en": "Quality",
+        "ru": "Качество"
+      }
+    },
+    {
+      "key": "menu.quality.auto",
+      "description": "Quality menu choice that lets the player pick the video quality automatically.",
+      "arguments": {},
+      "locales": {
+        "en": "Auto",
+        "ru": "Авто"
+      }
+    },
+    {
       "key": "time.live",
       "description": "Short label shown when the media timeline is live.",
       "arguments": {},

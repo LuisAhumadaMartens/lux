@@ -58,7 +58,7 @@ Direction RandomDirection(Rng& rng) {
 }
 
 Intent RandomIntent(Rng& rng) {
-  switch (rng.Below(40)) {
+  switch (rng.Below(41)) {
     case 0:
       return TogglePlay{};
     case 1:
@@ -137,6 +137,8 @@ Intent RandomIntent(Rng& rng) {
       return AppBackgrounded{};
     case 38:
       return AppForegrounded{};
+    case 39:
+      return MenuPick{.index = static_cast<std::uint32_t>(rng.Below(5))};
     default:
       return PassBack{};
   }
@@ -213,13 +215,15 @@ std::shared_ptr<const MenuNode> RandomMenu(Rng& rng) {
                   .label_key = "menu.item",
                   .kind = static_cast<MenuItemKind>(rng.Below(3)),
                   .selected = false,
-                  .children = {}};
+                  .children = {},
+                  .label_args = {}};
     if (item.kind == MenuItemKind::kSubmenu) {
       item.children.push_back(MenuNode{.id = "child",
                                        .label_key = "menu.child",
                                        .kind = MenuItemKind::kChoice,
                                        .selected = false,
-                                       .children = {}});
+                                       .children = {},
+                                       .label_args = {}});
     }
     root.children.push_back(std::move(item));
   }

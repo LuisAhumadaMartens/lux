@@ -544,6 +544,10 @@ class Painter {
     }
     if (input_.chrome_alpha > 0) {
       PaintChrome();
+      if (layout_->menu.has_value()) {
+        PaintMenu(list_, *layout_->menu, style_, input_.interaction,
+                  input_.chrome_alpha);
+      }
     }
     return std::move(list_);
   }
