@@ -78,6 +78,7 @@ EXCLUDED_EVENT_TYPES = [
 ]
 EXTRA_PUBLIC_TYPES = {
     "PlayerOptions": "Excluded because the C ABI owns task-runner configuration and does not accept C++ callbacks.",
+    "FastSeekSnap": "Excluded because the C ABI does not expose a fast-seek snap configuration.",
     "NetworkState": "Bound as the numeric LuxPlayer.networkState value.",
     "ReadyState": "Bound as the numeric LuxPlayer.readyState value.",
     "Preload": "Bound as LuxPreload.",

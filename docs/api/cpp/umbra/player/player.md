@@ -25,6 +25,16 @@ ranges.
 \struct umbra::player::PlayerOptions
 Embedder hooks and configuration for Player::Create().
 
+\enum umbra::player::FastSeekSnap
+The keyframe selection policy used by Player::FastSeek(). `kPrevious` is the default and selects the previous
+keyframe. `kNearest` selects the closest keyframe.
+
+\var umbra::player::FastSeekSnap::kPrevious
+Selects the keyframe immediately before the requested position.
+
+\var umbra::player::FastSeekSnap::kNearest
+Selects the keyframe closest to the requested position.
+
 \var umbra::player::PlayerOptions::post_task
 Posts a task to the sequence that owns the player, to run after the delay. Required.
 
@@ -72,6 +82,10 @@ On macOS, a supplied bundle bypasses SecTrust and the Keychain trust store. An e
 
 \var umbra::player::PlayerOptions::preroll_ms
 Media duration required ahead of the play position before playback starts. It must be from 0 to 10000 milliseconds.
+
+\var umbra::player::PlayerOptions::fast_seek_snap
+Construction-time default for the keyframe selection policy used by FastSeek(). It becomes the port default of
+`playback.seek.fast_mode_snap`, so an integrator or user value for that setting overrides it.
 
 \var umbra::player::PlayerOptions::text_cue_memory_budget_kb
 Maximum cue storage for each text track, in kibibytes. It must be from 64 to 65536.
@@ -212,9 +226,12 @@ HTML throws a `TypeError`. The position is clamped to the media, and `seeking` a
 \fn bool umbra::player::Player::FastSeek(double seconds)
 Seeks to a position in seconds, favouring speed over accuracy.
 
-HTML counterpart: `fastSeek()`. This resolves to a keyframe using
-`playback.seek.fast_mode_snap`: `previous` is the default and `nearest` selects the closest keyframe. Before
-metadata, the request becomes the default start position. Returns false for NaN and infinite values.
+HTML counterpart: `fastSeek()`. Where the container identifies keyframes, this resolves to one using
+`playback.seek.fast_mode_snap`: `previous` selects the keyframe before the position and `nearest` the closest one.
+The setting applies to the next seek, including a seek requested in the same task that changed it. Where keyframes
+are not identified, or the source cannot be verified to start on one, the seek is exact. The `currentTime` the
+element then reports is the position the seek resolved to. Before metadata, the request becomes the default start
+position. Returns false for NaN and infinite values.
 
 \fn bool umbra::player::Player::seeking() const
 Returns whether a seek is in progress.
@@ -231,13 +248,14 @@ end.
 Returns the range of media that is buffered.
 
 HTML counterpart: `buffered`. It is the intersection of the selected tracks' ranges, so it holds at most one range
-that starts where the last seek or load started. Deviation: HTML allows several disjoint ranges.
+that starts where the last seek or load started. Deviation: HTML allows several disjoint ranges, which the player
+will report once seeks use buffered data without a flush (#91).
 
 \fn TimeRanges umbra::player::Player::seekable() const
 Returns the range of media that can be seeked to.
 
-HTML counterpart: `seekable`. It is empty before metadata and otherwise covers a finite stream from 0 to
-`duration`, or a live source's DVR window.
+HTML counterpart: `seekable`. It is empty before metadata and for a stream whose duration is unbounded, and
+otherwise covers 0 to `duration`. DVR windows of live streams follow with the live model (#91).
 
 \fn std::optional<std::chrono::system_clock::time_point> umbra::player::Player::GetStartDate() const
 Returns the wall-clock date of the start of the media timeline.

@@ -379,6 +379,8 @@ absl::StatusOr<Sidx> ParseSidx(std::span<const uint8_t> payload) {
     LUX_ASSIGN_OR_RETURN(reference.duration, reader.U32());
     LUX_ASSIGN_OR_RETURN(const uint32_t sap, reader.U32());
     reference.starts_with_sap = (sap >> 31) != 0;
+    reference.sap_type = static_cast<uint8_t>((sap >> 28) & 0x7);
+    reference.sap_delta_time = sap & 0x0FFFFFFF;
   }
   return sidx;
 }

@@ -24,22 +24,24 @@ std::optional<SeekPoint> MatroskaSeekMap::SeekPointFor(
   return *(found - 1);
 }
 
-std::optional<SeekPoint> MatroskaSeekMap::NearestSeekPointFor(
-    penumbra::MediaTime target) const {
-  if (points_.empty() || !target.is_finite()) {
+std::optional<penumbra::MediaTime> MatroskaSeekMap::VerifiedAccessPointFor(
+    penumbra::MediaTime target, bool nearest) const {
+  if (!verified_ || points_.empty() || !target.is_finite()) {
     return std::nullopt;
   }
-  const auto found = std::ranges::lower_bound(points_, target, std::less<>(),
+  const auto after = std::ranges::lower_bound(points_, target, std::less<>(),
                                               &SeekPoint::time);
-  if (found == points_.begin()) {
-    return points_.front();
+  const auto upper = std::ranges::upper_bound(points_, target, std::less<>(),
+                                              &SeekPoint::time);
+  std::optional<penumbra::MediaTime> earlier;
+  if (upper != points_.begin()) {
+    earlier = (upper - 1)->time;
   }
-  if (found == points_.end()) {
-    return points_.back();
+  std::optional<penumbra::MediaTime> later;
+  if (after != points_.end()) {
+    later = after->time;
   }
-  const SeekPoint& before = *(found - 1);
-  const SeekPoint& after = *found;
-  return (target - before.time) <= (after.time - target) ? before : after;
+  return ChooseAccessPoint(target, earlier, later, nearest, duration_);
 }
 
 }

@@ -214,6 +214,8 @@ class DesktopWindow::Impl final
 
   [[nodiscard]] umbra::ui::UiMachine& Machine() { return machine_; }
 
+  [[nodiscard]] const DesktopUi* Ui() const { return ui_.get(); }
+
   [[nodiscard]] const DrawList* DrawCommands() const {
     return ui_ == nullptr ? nullptr : &ui_->GetDrawList();
   }
@@ -400,6 +402,19 @@ class DesktopWindow::Impl final
               DispatchUi(machine_, umbra::ui::Waiting{});
             }));
     subscriptions_.push_back(
+        player_.AddEventListener<umbra::player::SeekingEvent>(
+            [this](const auto&) {
+              DispatchUi(machine_, umbra::ui::Seeking{});
+            }));
+    subscriptions_.push_back(
+        player_.AddEventListener<umbra::player::SeekedEvent>(
+            [this](const auto& event) {
+              UpdateState();
+              DispatchUi(machine_,
+                         umbra::ui::Seeked{.position_us = ToMicros(
+                                               event.state.current_time)});
+            }));
+    subscriptions_.push_back(
         player_.AddEventListener<umbra::player::TimeUpdateEvent>(
             [this](const auto& event) {
               UpdateState();
@@ -510,6 +525,11 @@ DesktopWindow::~DesktopWindow() = default;
 bool DesktopWindow::PumpEvents() { return impl_->PumpEvents(); }
 
 bool DesktopWindow::RenderFrame() { return impl_->RenderFrame(); }
+
+const DesktopUi* internal::DesktopWindowAccess::Ui(
+    const DesktopWindow& window) {
+  return window.impl_->Ui();
+}
 
 umbra::ui::UiMachine& internal::DesktopWindowAccess::Machine(
     DesktopWindow& window) {

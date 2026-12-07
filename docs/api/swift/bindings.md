@@ -110,6 +110,7 @@ immediately. Destruction also finishes streams. Player operations are confined t
 | `CanPlayTypeResult` | Bound | Bound as LuxCanPlayTypeResult. |
 | `ElementState` | Excluded | Excluded because the C ABI event payload contains only sequence, current time and duration. |
 | `EventType` | Bound | Bound as LuxEvent cases. |
+| `FastSeekSnap` | Excluded | Excluded because the C ABI does not expose a fast-seek snap configuration. |
 | `MediaError` | Bound | Bound as LuxMediaError; catalogue detail fields are absent from the current C ABI. |
 | `MediaErrorCode` | Bound | Bound as LuxMediaError.code. |
 | `MetricStability` | Excluded | Excluded because statistics are not exposed by the current C ABI. |

@@ -203,8 +203,10 @@ tests = [
   "PlayerTest.FastSeekSeeksLikeTheCurrentTimeSetter",
   "PlayerTest.FastSeekUsesTheConfiguredKeyframeSnapPolicy",
   "PlayerTest.FastSeekFollowsLiveChangesToTheSnapSetting",
+  "PlayerTest.TheSnapSettingOverridesTheConstructionDefault",
+  "PlayerTest.ASnapSettingChangeAppliesToAFastSeekInTheSameTask",
 ]
-note = "Selects a keyframe using playback.seek.fast_mode_snap, which applies live."
+note = "Selects a verified keyframe using playback.seek.fast_mode_snap, which applies to the next seek. PlayerOptions::fast_seek_snap is its construction default."
 
 [[row]]
 name = "seeking"

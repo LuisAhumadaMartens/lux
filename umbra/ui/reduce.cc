@@ -465,7 +465,9 @@ void ReduceMediaIntent(Media& media, const View& view, const Input& input,
   } else if (As<ScrubEnd>(input) != nullptr) {
     if (const auto* scrubbing =
             std::get_if<scrub::Scrubbing>(&view.prev->scrub)) {
-      SeekTo(media, FractionToPosition(media, scrubbing->fraction), now, true,
+      SeekTo(media, FractionToPosition(media, scrubbing->fraction), now,
+             scrubbing->dragged ||
+                 config.default_seek_mode == DefaultSeekMode::kAccurate,
              fx);
     }
   } else if (const auto* volume = As<SetVolume>(input)) {
@@ -731,7 +733,9 @@ ScrubRegion ReduceScrub(const ScrubRegion& region, const View& view,
     return scrub::Idle{};
   }
   if (const auto* move = As<ScrubMove>(input)) {
-    scrubbing.fraction = std::clamp(move->fraction, 0.0, 1.0);
+    const double fraction = std::clamp(move->fraction, 0.0, 1.0);
+    scrubbing.dragged = scrubbing.dragged || fraction != scrubbing.fraction;
+    scrubbing.fraction = fraction;
     if (!scrubbing.outstanding) {
       SendFastSeek(scrubbing, media, fx);
     }

@@ -27,73 +27,151 @@
 namespace umbra::demux::test {
 namespace {
 
-TEST(IndexedSeekMapTest, NearestPointSelectsTheCloserSyncPoint) {
-  const std::vector<SeekPoint> points = {
-      {.time = penumbra::MediaTime::FromSeconds(0), .byte_offset = 10},
-      {.time = penumbra::MediaTime::FromSeconds(2), .byte_offset = 20},
-      {.time = penumbra::MediaTime::FromSeconds(4), .byte_offset = 40},
-  };
-  const IndexedSeekMap map(points, penumbra::TimeDelta::FromSeconds(5));
-
-  EXPECT_EQ(
-      map.NearestSeekPointFor(penumbra::MediaTime::FromMilliseconds(1200)),
-      points[1]);
-  EXPECT_EQ(map.NearestSeekPointFor(penumbra::MediaTime::FromMilliseconds(800)),
-            points[0]);
-  EXPECT_EQ(map.NearestSeekPointFor(penumbra::MediaTime::FromSeconds(8)),
-            points[2]);
+IndexedSeekPoint Reference(int64_t start_ms, uint64_t offset,
+                           std::optional<int64_t> access_ms) {
+  IndexedSeekPoint entry{
+      .point = {.time = penumbra::MediaTime::FromMilliseconds(start_ms),
+                .byte_offset = offset},
+      .access_time = std::nullopt};
+  if (access_ms.has_value()) {
+    entry.access_time = penumbra::MediaTime::FromMilliseconds(*access_ms);
+  }
+  return entry;
 }
 
-TEST(ProgressiveSeekMapTest, NearestPointChoosesAReferenceTrackSyncSample) {
-  auto samples = std::make_shared<SampleList>(SampleList{
-      {.offset = 100,
-       .size = 0,
-       .duration = 0,
-       .dts = 0,
-       .cts_offset = 0,
-       .description = 0,
-       .sync = true},
-      {.offset = 200,
-       .size = 0,
-       .duration = 0,
-       .dts = 10,
-       .cts_offset = 0,
-       .description = 0,
-       .sync = false},
-      {.offset = 300,
-       .size = 0,
-       .duration = 0,
-       .dts = 20,
-       .cts_offset = 0,
-       .description = 0,
-       .sync = true},
-      {.offset = 400,
-       .size = 0,
-       .duration = 0,
-       .dts = 30,
-       .cts_offset = 0,
-       .description = 0,
-       .sync = false},
-      {.offset = 500,
-       .size = 0,
-       .duration = 0,
-       .dts = 40,
-       .cts_offset = 0,
-       .description = 0,
-       .sync = true},
-  });
-  const ProgressiveSeekMap map({{.samples = samples,
-                                 .shift = 0,
-                                 .time_base = penumbra::Rational::Of(1, 10),
-                                 .reference = true}},
-                               penumbra::TimeDelta::FromSeconds(5));
+TEST(IndexedSeekMapTest, OnlyReferencesWithAnAccessPointAreVerified) {
+  const IndexedSeekMap map(
+      {Reference(0, 10, 0), Reference(2000, 20, std::nullopt),
+       Reference(4000, 40, 4500)},
+      penumbra::TimeDelta::FromSeconds(6));
 
-  const auto point =
-      map.NearestSeekPointFor(penumbra::MediaTime::FromMilliseconds(3100));
+  EXPECT_EQ(
+      map.VerifiedAccessPointFor(penumbra::MediaTime::FromSeconds(3), false),
+      penumbra::MediaTime::FromSeconds(0));
+  EXPECT_EQ(
+      map.VerifiedAccessPointFor(penumbra::MediaTime::FromSeconds(4), false),
+      penumbra::MediaTime::FromSeconds(0));
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(4500), false),
+            penumbra::MediaTime::FromMilliseconds(4500));
+  EXPECT_EQ(
+      map.VerifiedAccessPointFor(penumbra::MediaTime::FromSeconds(3), true),
+      penumbra::MediaTime::FromMilliseconds(4500));
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(1000), true),
+            penumbra::MediaTime::FromSeconds(0));
+  const auto decode =
+      map.SeekPointFor(penumbra::MediaTime::FromMilliseconds(4500));
+  ASSERT_TRUE(decode.has_value());
+  EXPECT_EQ(decode->byte_offset, 40U);
+}
 
-  ASSERT_TRUE(point.has_value());
-  EXPECT_EQ(point->time, penumbra::MediaTime::FromSeconds(4));
-  EXPECT_EQ(point->byte_offset, 500U);
+TEST(IndexedSeekMapTest, AMapWithoutAccessPointsVerifiesNothing) {
+  const IndexedSeekMap map(
+      {Reference(0, 10, std::nullopt), Reference(2000, 20, std::nullopt)},
+      penumbra::TimeDelta::FromSeconds(4));
+
+  EXPECT_FALSE(
+      map.VerifiedAccessPointFor(penumbra::MediaTime::FromSeconds(3), false)
+          .has_value());
+  EXPECT_FALSE(
+      map.VerifiedAccessPointFor(penumbra::MediaTime::FromSeconds(3), true)
+          .has_value());
+}
+
+TEST(IndexedSeekMapTest, AnAccessPointPastTheDurationIsNotUsed) {
+  const IndexedSeekMap map({Reference(0, 10, 0), Reference(2000, 20, 2500)},
+                           penumbra::TimeDelta::FromMilliseconds(2400));
+
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(2300), true),
+            penumbra::MediaTime::Zero());
+}
+
+SampleRef Sample(int64_t dts, bool sync, uint64_t offset) {
+  return {.offset = offset,
+          .size = 0,
+          .duration = 0,
+          .dts = dts,
+          .cts_offset = 0,
+          .description = 0,
+          .sync = sync};
+}
+
+ProgressiveSeekMap TenthsMap(SampleList samples, int64_t shift = 0) {
+  return ProgressiveSeekMap(
+      {{.samples = std::make_shared<SampleList>(std::move(samples)),
+        .shift = shift,
+        .time_base = penumbra::Rational::Of(1, 10),
+        .reference = true}},
+      penumbra::TimeDelta::FromSeconds(10));
+}
+
+TEST(ProgressiveSeekMapTest, OnlySyncSamplesAreVerifiedAccessPoints) {
+  const ProgressiveSeekMap map = TenthsMap(
+      {Sample(0, true, 100), Sample(10, false, 200), Sample(20, true, 300),
+       Sample(30, false, 400), Sample(40, true, 500)});
+
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(3100), false),
+            penumbra::MediaTime::FromSeconds(2));
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(3100), true),
+            penumbra::MediaTime::FromSeconds(4));
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(2900), true),
+            penumbra::MediaTime::FromSeconds(2));
+  const auto decode =
+      map.SeekPointFor(penumbra::MediaTime::FromMilliseconds(3100));
+  ASSERT_TRUE(decode.has_value());
+  EXPECT_EQ(decode->byte_offset, 300U);
+}
+
+TEST(ProgressiveSeekMapTest, NearestComparesDistancesAtTheRequestedPrecision) {
+  const ProgressiveSeekMap map =
+      TenthsMap({Sample(0, true, 100), Sample(20, true, 300),
+                 Sample(40, true, 500), Sample(60, true, 700)});
+
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(3010), true),
+            penumbra::MediaTime::FromSeconds(4));
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(3001), true),
+            penumbra::MediaTime::FromSeconds(4));
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(2990), true),
+            penumbra::MediaTime::FromSeconds(2));
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(3000), true),
+            penumbra::MediaTime::FromSeconds(2));
+}
+
+TEST(ProgressiveSeekMapTest, ANegativeFirstTimestampNeverMovesBeforeZero) {
+  const ProgressiveSeekMap map = TenthsMap(
+      {Sample(0, true, 100), Sample(20, false, 200), Sample(40, true, 300)},
+      -5);
+
+  EXPECT_EQ(map.VerifiedAccessPointFor(penumbra::MediaTime::Zero(), false),
+            penumbra::MediaTime::Zero());
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(1000), false),
+            penumbra::MediaTime::Zero());
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(100), true),
+            penumbra::MediaTime::Zero());
+}
+
+TEST(ProgressiveSeekMapTest,
+     ATargetBeforeTheFirstSyncSampleSnapsForwardOnlyWhenNearest) {
+  const ProgressiveSeekMap map =
+      TenthsMap({Sample(10, false, 100), Sample(30, true, 200)});
+
+  EXPECT_FALSE(map.VerifiedAccessPointFor(
+                      penumbra::MediaTime::FromMilliseconds(500), false)
+                   .has_value());
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(500), true),
+            penumbra::MediaTime::FromSeconds(3));
 }
 
 constexpr uint32_t kVideoId = 1;

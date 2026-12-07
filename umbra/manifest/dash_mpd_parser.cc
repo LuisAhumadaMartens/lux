@@ -2356,9 +2356,10 @@ absl::Status ReadTrackMetadata(const Node& adaptation,
       *quality <= std::numeric_limits<std::int32_t>::max()) {
     extension.quality_ranking = static_cast<std::int32_t>(*quality);
   }
-  const auto sap = Integer(representation, "startWithSAP").has_value()
-                       ? Integer(representation, "startWithSAP")
-                       : Integer(adaptation, "startWithSAP");
+  const auto sap = Integer(Attribute(representation, "startWithSAP") != nullptr
+                               ? representation
+                               : adaptation,
+                           "startWithSAP");
   if (sap.has_value() && *sap >= 0 && *sap <= 6) {
     extension.start_with_sap = static_cast<std::int32_t>(*sap);
   }

@@ -17,8 +17,11 @@ add_executable(umbra_pipeline_unittests
   playback_state_test.cc
   progressive_source_test.cc
   sample_store_test.cc
+  "${PROJECT_SOURCE_DIR}/test/umbra/demux/mkv_builder.cc"
+  "${PROJECT_SOURCE_DIR}/test/umbra/demux/mp4_builder.cc"
   "${PROJECT_SOURCE_DIR}/test/umbra/source/fake_data_source.cc")
 target_include_directories(umbra_pipeline_unittests PRIVATE
+  "${PROJECT_SOURCE_DIR}/test/umbra/demux"
   "${PROJECT_SOURCE_DIR}/test/umbra/source")
 target_link_libraries(umbra_pipeline_unittests PRIVATE
   umbra::pipeline lux_test::fake_sample_source lux_test::fake_port
