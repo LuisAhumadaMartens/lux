@@ -332,7 +332,7 @@ changes its state, and activating it emits `CustomAction{name}`. Ad mode hides c
 
 `UiConfig` holds the settings. `umbra::player_ui::UiConfigFromSettings` fills it from the schema keys when a UI is
 created through the driver ([UI projection](ui-projection.md)); a change to a key reaches a running machine once
-#930 lands. A machine constructed directly, as the desktop window still does, uses the defaults:
+#930 lands. A machine constructed directly uses the defaults:
 
 | Field | Key | Default |
 |-------|-------------|---------|
@@ -384,8 +384,6 @@ entry or exit, so the typed reducer stays.
 - The diagram generator, which builds the Mermaid page from the variant alternatives at test time and checks it for
   drift.
 - The `ui.*` schema keys (#53) and their wiring to `UiConfig` once the settings runtime (#54) is on `main`.
-- The desktop window still applies effects itself; #928 moves it onto `UiDriver`
-  ([UI projection](ui-projection.md)).
 - The caption menu and its `c` shortcut (#140), the full ad region (#164), the settings panel (#160) and the
   fullscreen details of the presentation region (D-24). PiP is covered above.
 - The seek bar's UI timeline, ad and cue markers (D-26).

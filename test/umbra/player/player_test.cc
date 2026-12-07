@@ -39,6 +39,7 @@
 #include "umbra/player/observability.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player_access.h"
+#include "umbra/player/port_access.h"
 #include "umbra/player/settings_access.h"
 #include "umbra/player/statistics.h"
 #include "umbra/player/text_track.h"
@@ -58,6 +59,28 @@ using penumbra::PlayerState;
 using test::PlayerFixture;
 
 class PlayerTest : public PlayerFixture {};
+
+TEST_F(PlayerTest, PostControlTaskRunsOnTheControlSequenceAfterItsDelay) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  int runs = 0;
+  bool on_sequence = false;
+  Do([this, &runs, &on_sequence] {
+    ASSERT_TRUE(internal::PostControlTask(
+        *player_,
+        [this, &runs, &on_sequence] {
+          ++runs;
+          on_sequence = internal::RunsOnControlSequence(*player_);
+        },
+        absl::Milliseconds(250)));
+  });
+  EXPECT_EQ(runs, 0);
+  env_.FastForwardBy(absl::Milliseconds(249));
+  EXPECT_EQ(runs, 0);
+  env_.FastForwardBy(absl::Milliseconds(1));
+  EXPECT_EQ(runs, 1);
+  EXPECT_TRUE(on_sequence);
+}
 
 TEST_F(PlayerTest, InitialStateMatchesTheHtmlDefaults) {
   Create();
