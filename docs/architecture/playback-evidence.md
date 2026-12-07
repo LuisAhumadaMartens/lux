@@ -397,10 +397,17 @@ it, and the browser producer's tests compare their lines with it.
 | `EvidenceLog`, the line writer and their tests | Done |
 | Frame stamp word and pixel codec, with their tests | Done |
 | The state machine hands the recorder to the port | Done |
-| The reference player records and reads stamps | Open |
-| `PlayerOptions::evidence_sink`, Umbra's records and `lux-cli --evidence` | Open |
-| Stamped clips | Open |
-| The checker | Open |
-| Scenario runner and conformance playback tests | Open |
-| The browser producer | Open |
-| Conformance suite for ports that record | Open |
+| The checker's reader, expectation, rule table and C0; the golden log | Done |
+| The reference player records video, states and the clock | Open (#956) |
+| The reference player records audio | Open (#957) |
+| The headless sink presents | Open (#958) |
+| `PlayerOptions::evidence_sink`, `media_event`, `seek`, the drain and `lux-cli --evidence` | Open (#960) |
+| Stamped clips | Open (#961) |
+| Checker rules C1 to C6 and C14 | Open (#962) |
+| Checker rules C7 to C13 | Open (#963) |
+| `lux-cli --scenario` | Open (#964) |
+| The evidence test harness and play-through tests | Open (#965) |
+| `rendition` records | Open (#966) |
+| The browser producer | Open (#967) |
+| Conformance suite for ports that record | Open (#968) |
+| `video_displayed` | Open, with present feedback (#915) |
