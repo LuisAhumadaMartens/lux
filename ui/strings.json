@@ -1,0 +1,222 @@
+{
+  "version": 1,
+  "messages": [
+    {
+      "key": "ad.countdown",
+      "description": "Time remaining before the advertisement can be skipped.",
+      "arguments": {
+        "seconds": "number"
+      },
+      "locales": {
+        "en": "{seconds, plural, one {Skip in # second} other {Skip in # seconds}}",
+        "ru": "{seconds, plural, one {Пропустить через # секунду} few {Пропустить через # секунды} many {Пропустить через # секунд} other {Пропустить через # секунды}}"
+      }
+    },
+    {
+      "key": "ad.pod_position",
+      "description": "Position of this advertisement in the current advertisement pod.",
+      "arguments": {
+        "index": "number",
+        "count": "number"
+      },
+      "locales": {
+        "en": "Ad {index} of {count}",
+        "ru": "Реклама {index} из {count}"
+      }
+    },
+    {
+      "key": "announce.ad_started",
+      "description": "Announcement spoken when an advertisement starts.",
+      "arguments": {},
+      "locales": {
+        "en": "Advertisement",
+        "ru": "Реклама"
+      }
+    },
+    {
+      "key": "announce.error",
+      "description": "Announcement spoken when playback fails.",
+      "arguments": {
+        "code": "number"
+      },
+      "locales": {
+        "en": "Playback error {code}",
+        "ru": "Ошибка воспроизведения {code}"
+      }
+    },
+    {
+      "key": "announce.pause",
+      "description": "Announcement spoken when playback is paused.",
+      "arguments": {},
+      "locales": {
+        "en": "Paused",
+        "ru": "Пауза"
+      }
+    },
+    {
+      "key": "announce.play",
+      "description": "Announcement spoken when playback starts.",
+      "arguments": {},
+      "locales": {
+        "en": "Playing",
+        "ru": "Воспроизведение"
+      }
+    },
+    {
+      "key": "announce.seeked",
+      "description": "Announcement spoken after a seek completes.",
+      "arguments": {
+        "position_s": "number"
+      },
+      "locales": {
+        "en": "Playback position changed to {position_s, plural, one {# second} other {# seconds}}",
+        "ru": "Позиция воспроизведения изменена на {position_s, plural, one {# секунду} few {# секунды} many {# секунд} other {# секунды}}"
+      }
+    },
+    {
+      "key": "control.fullscreen",
+      "description": "Accessible label for the full-screen control.",
+      "arguments": {},
+      "locales": {
+        "en": "Full screen",
+        "ru": "На весь экран"
+      }
+    },
+    {
+      "key": "control.mute",
+      "description": "Accessible label for the mute control.",
+      "arguments": {},
+      "locales": {
+        "en": "Mute",
+        "ru": "Выключить звук"
+      }
+    },
+    {
+      "key": "control.pause",
+      "description": "Accessible label for the pause control.",
+      "arguments": {},
+      "locales": {
+        "en": "Pause",
+        "ru": "Пауза"
+      }
+    },
+    {
+      "key": "control.play",
+      "description": "Accessible label for the play control.",
+      "arguments": {},
+      "locales": {
+        "en": "Play",
+        "ru": "Воспроизвести"
+      }
+    },
+    {
+      "key": "control.seek",
+      "description": "Accessible label for the seek control.",
+      "arguments": {},
+      "locales": {
+        "en": "Seek",
+        "ru": "Перемотка"
+      }
+    },
+    {
+      "key": "control.settings",
+      "description": "Accessible label for the settings menu.",
+      "arguments": {},
+      "locales": {
+        "en": "Settings",
+        "ru": "Настройки"
+      }
+    },
+    {
+      "key": "control.skip_ad",
+      "description": "Accessible label for the skip advertisement control.",
+      "arguments": {},
+      "locales": {
+        "en": "Skip ad",
+        "ru": "Пропустить рекламу"
+      }
+    },
+    {
+      "key": "control.volume",
+      "description": "Accessible label for the volume control.",
+      "arguments": {},
+      "locales": {
+        "en": "Volume",
+        "ru": "Громкость"
+      }
+    },
+    {
+      "key": "error.message",
+      "description": "Playback error detail shown with its stable error code.",
+      "arguments": {
+        "category": "string",
+        "code": "number"
+      },
+      "locales": {
+        "en": "{category, select, network {Network error {code}.} decode {Decoder error {code}.} other {Playback stopped. Error {code}.}}",
+        "ru": "{category, select, network {Ошибка сети {code}.} decode {Ошибка декодирования {code}.} other {Воспроизведение остановлено. Ошибка {code}.}}"
+      }
+    },
+    {
+      "key": "error.title",
+      "description": "Heading shown in the playback error panel.",
+      "arguments": {},
+      "locales": {
+        "en": "Playback error",
+        "ru": "Ошибка воспроизведения"
+      }
+    },
+    {
+      "key": "time.live",
+      "description": "Short label shown when the media timeline is live.",
+      "arguments": {},
+      "locales": {
+        "en": "LIVE",
+        "ru": "В ЭФИРЕ"
+      }
+    },
+    {
+      "key": "value.live",
+      "description": "Accessible value for the live seek control.",
+      "arguments": {
+        "behind_s": "number"
+      },
+      "locales": {
+        "en": "Live, {behind_s, plural, one {# second} other {# seconds}} behind",
+        "ru": "Прямой эфир, отставание на {behind_s, plural, one {# секунду} few {# секунды} many {# секунд} other {# секунды}}"
+      }
+    },
+    {
+      "key": "value.muted",
+      "description": "Accessible value for a muted volume control.",
+      "arguments": {},
+      "locales": {
+        "en": "Muted",
+        "ru": "Без звука"
+      }
+    },
+    {
+      "key": "value.percent",
+      "description": "Accessible percentage value for the volume control.",
+      "arguments": {
+        "percent": "number"
+      },
+      "locales": {
+        "en": "{percent}%",
+        "ru": "{percent}%"
+      }
+    },
+    {
+      "key": "value.time_of_total",
+      "description": "Accessible elapsed and total durations for the seek control.",
+      "arguments": {
+        "elapsed_s": "number",
+        "total_s": "number"
+      },
+      "locales": {
+        "en": "{elapsed_s, plural, one {# second} other {# seconds}} of {total_s, plural, one {# second} other {# seconds}}",
+        "ru": "{elapsed_s, plural, one {# секунда} few {# секунды} many {# секунд} other {# секунды}} из {total_s, plural, one {# секунды} few {# секунд} many {# секунд} other {# секунд}}"
+      }
+    }
+  ]
+}

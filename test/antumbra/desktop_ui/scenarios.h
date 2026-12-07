@@ -38,6 +38,12 @@ inline void Failed(umbra::ui::Harness& harness) {
       .code = umbra::base::ErrorCode::kNetworkTimeout});
 }
 
+inline void FailedOther(umbra::ui::Harness& harness) {
+  Start(harness);
+  harness.Send(umbra::ui::PlaybackFailed{
+      .code = umbra::base::ErrorCode::kManifestInvalid});
+}
+
 inline void ControlsHidden(umbra::ui::Harness& harness) {
   Start(harness);
   harness.AdvanceMillis(3500);

@@ -29,6 +29,7 @@
 #include "lux/desktop_ui/strings.h"
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
+#include "lux/desktop_ui/text_wrap.h"
 #include "penumbra/interface/port_types.h"
 #include "scenarios.h"
 #include "umbra/observability/log.h"
@@ -173,15 +174,159 @@ TEST(IconTest, SignedDistanceFieldsAreInsideAtTheirCentres) {
   }
 }
 
+TEST(StringsTest, SelectorsAcceptWhitespaceAfterTheLastBranch) {
+  const std::vector<umbra::ui::TextArg> args = {
+      umbra::ui::TextArg{.name = "seconds", .value = std::int64_t{2}}};
+  EXPECT_EQ(
+      FormatPattern("{seconds, plural, one {# second} other {# seconds} }",
+                    args, Locale::kEnglish),
+      "2 seconds");
+  EXPECT_EQ(
+      FormatPattern("{seconds, plural,\n one {# second}\n other {# seconds}\n}",
+                    args, Locale::kEnglish),
+      "2 seconds");
+  EXPECT_EQ(
+      FormatPattern(
+          "{seconds, plural, one {# second} other {# seconds} \t\n}",
+          {umbra::ui::TextArg{.name = "seconds", .value = std::int64_t{1}}},
+          Locale::kEnglish),
+      "1 second");
+  EXPECT_EQ(FormatPattern("{seconds, plural, one {# секунду} few {# секунды} "
+                          "many {# секунд} other {# секунды} }",
+                          args, Locale::kRussian),
+            "2 секунды");
+}
+
 TEST(StringsTest, FormatsClocksAndPlaceholders) {
   EXPECT_EQ(FormatClock(0, false), "0:00");
   EXPECT_EQ(FormatClock(75'000'000, false), "1:15");
   EXPECT_EQ(FormatClock(3'725'000'000, false), "1:02:05");
   const StringCatalogue english;
+  EXPECT_EQ(
+      english.Resolve(
+          "error.message",
+          {umbra::ui::TextArg{.name = "category",
+                              .value = std::string("network")},
+           umbra::ui::TextArg{.name = "code", .value = std::int64_t{1001}}}),
+      "Network error 1001.");
   EXPECT_EQ(english.Resolve("error.message",
+                            {umbra::ui::TextArg{.name = "category",
+                                                .value = std::string("decode")},
+                             umbra::ui::TextArg{.name = "code",
+                                                .value = std::int64_t{4001}}}),
+            "Decoder error 4001.");
+  EXPECT_EQ(
+      english.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{1}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "1 second of 2 seconds");
+  EXPECT_EQ(
+      english.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{65}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{3600}}}),
+      "65 seconds of 3600 seconds");
+  EXPECT_EQ(
+      english.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{-1}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "-1 second of 2 seconds");
+  EXPECT_EQ(english.Resolve("announce.seeked",
+                            {umbra::ui::TextArg{.name = "position_s",
+                                                .value = std::int64_t{1}}}),
+            "Playback position changed to 1 second");
+  EXPECT_EQ(english.Resolve("announce.error",
                             {umbra::ui::TextArg{.name = "code",
                                                 .value = std::int64_t{1001}}}),
-            "Playback stopped. Error 1001.");
+            "Playback error 1001");
+  EXPECT_EQ(
+      StringCatalogue(Locale::kPseudoAccented)
+          .Resolve(
+              "ad.pod_position",
+              {umbra::ui::TextArg{.name = "index", .value = std::int64_t{2}},
+               umbra::ui::TextArg{.name = "count", .value = std::int64_t{3}}}),
+      "[Ád 2 óf 3 ~~~]");
+  EXPECT_EQ(
+      StringCatalogue(Locale::kPseudoMirrored)
+          .Resolve(
+              "ad.pod_position",
+              {umbra::ui::TextArg{.name = "index", .value = std::int64_t{2}},
+               umbra::ui::TextArg{.name = "count", .value = std::int64_t{3}}}),
+      "[Ad 2 of 3]");
+  EXPECT_EQ(english.Resolve("value.live",
+                            {umbra::ui::TextArg{.name = "behind_s",
+                                                .value = std::int64_t{1}}}),
+            "Live, 1 second behind");
+  EXPECT_EQ(english.Resolve("value.live",
+                            {umbra::ui::TextArg{.name = "behind_s",
+                                                .value = std::int64_t{101}}}),
+            "Live, 101 seconds behind");
+  EXPECT_EQ(english.Resolve("value.live",
+                            {umbra::ui::TextArg{
+                                .name = "behind_s",
+                                .value = std::int64_t{9'007'199'254'740'993}}}),
+            "Live, 9007199254740993 seconds behind");
+  const StringCatalogue russian(Locale::kRussian);
+  EXPECT_EQ(russian.Resolve("value.live",
+                            {umbra::ui::TextArg{.name = "behind_s",
+                                                .value = std::int64_t{5}}}),
+            "Прямой эфир, отставание на 5 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{1}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "1 секунда из 2 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{3}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{5}}}),
+      "3 секунды из 5 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{11}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{21}}}),
+      "11 секунд из 21 секунды");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{-2}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "-2 секунды из 2 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{-5}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "-5 секунд из 2 секунд");
+  EXPECT_EQ(russian.Resolve("announce.seeked",
+                            {umbra::ui::TextArg{.name = "position_s",
+                                                .value = std::int64_t{5}}}),
+            "Позиция воспроизведения изменена на 5 секунд");
+  const std::vector<std::pair<std::int64_t, std::string>> russian_forms{
+      {0, "0 секунд из 1 секунды"},    {2, "2 секунды из 1 секунды"},
+      {4, "4 секунды из 1 секунды"},   {5, "5 секунд из 1 секунды"},
+      {14, "14 секунд из 1 секунды"},  {21, "21 секунда из 1 секунды"},
+      {22, "22 секунды из 1 секунды"}, {25, "25 секунд из 1 секунды"},
+  };
+  for (const auto& [elapsed, expected] : russian_forms) {
+    EXPECT_EQ(
+        russian.Resolve(
+            "value.time_of_total",
+            {umbra::ui::TextArg{.name = "elapsed_s", .value = elapsed},
+             umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{1}}}),
+        expected);
+  }
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = 1.5},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{1}}}),
+      "1.5 секунды из 1 секунды");
 }
 
 TEST(InputTranslatorTest, LetterKeysUseSharedLowercaseBindings) {
@@ -303,7 +448,7 @@ TEST_F(LayoutTest, AdControlsDoNotIntersectTheProviderReservedRegion) {
   ASSERT_TRUE(layout.ad_position.has_value());
   ASSERT_TRUE(layout.ad_countdown.has_value());
   EXPECT_EQ(layout.ad_position->text, "Ad 1 of 3");
-  EXPECT_EQ(layout.ad_countdown->text, "Skip in 7s");
+  EXPECT_EQ(layout.ad_countdown->text, "Skip in 7 seconds");
   for (const ControlLayout& control : layout.controls) {
     EXPECT_FALSE(layout.IntersectsProviderReserved(control.hit));
   }
@@ -472,11 +617,124 @@ TEST_F(LayoutTest, ErrorPanelIsCentredAndStartAligned) {
   EXPECT_NEAR(panel.Centre().x, 240.0F, 0.5F);
   EXPECT_NEAR(panel.Centre().y, layout.band.y / 2, 0.5F);
   EXPECT_LT(layout.error->icon.x, panel.Centre().x);
-  EXPECT_FALSE(layout.error->title.shaped.glyphs.empty());
+  ASSERT_FALSE(layout.error->title.empty());
+  EXPECT_FALSE(layout.error->title.front().shaped.glyphs.empty());
   const Layout mirrored =
       Compute(testing::Failed, Size{480, 270}, {}, Locale::kPseudoMirrored);
   ASSERT_TRUE(mirrored.error.has_value());
   EXPECT_GT(mirrored.error->icon.x, mirrored.error->panel.Centre().x);
+}
+
+TEST_F(LayoutTest, ErrorTextWrapsToStayInsideThePanelAtNarrowViewports) {
+  const std::vector<Locale> locales = {Locale::kEnglish, Locale::kRussian,
+                                       Locale::kPseudoAccented,
+                                       Locale::kPseudoMirrored};
+  for (const Locale locale : locales) {
+    for (const float width : {320.0F, 200.0F, 120.0F}) {
+      for (auto* scenario : {&testing::Failed, &testing::FailedOther}) {
+        SCOPED_TRACE(::testing::Message()
+                     << "locale " << static_cast<int>(locale) << " width "
+                     << width);
+        const Layout layout = Compute(scenario, Size{width, 270}, {}, locale);
+        ASSERT_TRUE(layout.error.has_value());
+        const ErrorLayout& error = *layout.error;
+        EXPECT_GE(error.panel.x, 0.0F);
+        EXPECT_LE(error.panel.Right(), width + 0.01F);
+        ASSERT_FALSE(error.title.empty());
+        ASSERT_FALSE(error.message.empty());
+        for (const std::vector<TextBlock>* group :
+             {&error.title, &error.message}) {
+          for (const TextBlock& line : *group) {
+            const float advance = line.shaped.advance * line.font_size;
+            EXPECT_GE(line.origin.x, error.panel.x) << line.text;
+            EXPECT_LE(line.origin.x + advance, error.panel.Right() + 0.01F)
+                << line.text;
+            EXPECT_LE(line.origin.y, error.panel.Bottom()) << line.text;
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_F(LayoutTest, WrappedErrorMessageKeepsTheTrailingErrorCode) {
+  const Layout layout =
+      Compute(testing::FailedOther, Size{320, 270}, {}, Locale::kRussian);
+  ASSERT_TRUE(layout.error.has_value());
+  EXPECT_GT(layout.error->message.size(), 1U);
+  std::string joined;
+  for (const TextBlock& line : layout.error->message) {
+    if (!joined.empty()) {
+      joined += ' ';
+    }
+    joined += line.text;
+  }
+  EXPECT_EQ(joined, "Воспроизведение остановлено. Ошибка 2001.");
+  const Layout wide =
+      Compute(testing::FailedOther, Size{1280, 270}, {}, Locale::kRussian);
+  ASSERT_TRUE(wide.error.has_value());
+  EXPECT_EQ(wide.error->message.size(), 1U);
+  EXPECT_GT(layout.error->panel.height, wide.error->panel.height);
+}
+
+TEST(TextWrapTest, KeepsShortTextOnOneLineAndWrapsAtSpaces) {
+  const TextShaper& shaper = Shaper();
+  const std::string text = "Playback stopped. Error 2001.";
+  const float full = shaper.Shape(text, TextDirection::kLeftToRight).advance;
+  EXPECT_EQ(WrapText(shaper, TextDirection::kLeftToRight, text, 1.0F, full + 1),
+            std::vector<std::string>{text});
+  EXPECT_EQ(WrapText(shaper, TextDirection::kLeftToRight, text, 1.0F, 0.0F),
+            std::vector<std::string>{text});
+  const std::vector<std::string> lines =
+      WrapText(shaper, TextDirection::kLeftToRight, text, 1.0F, full * 0.6F);
+  ASSERT_GT(lines.size(), 1U);
+  std::string joined;
+  for (const std::string& line : lines) {
+    EXPECT_LE(shaper.Shape(line, TextDirection::kLeftToRight).advance,
+              full * 0.6F);
+    joined += joined.empty() ? line : " " + line;
+  }
+  EXPECT_EQ(joined, text);
+}
+
+TEST(TextWrapTest, BreaksOverlongWordsOnCodePointBoundaries) {
+  const TextShaper& shaper = Shaper();
+  const std::string word = "Воспроизведение";
+  const float full = shaper.Shape(word, TextDirection::kLeftToRight).advance;
+  const std::vector<std::string> lines =
+      WrapText(shaper, TextDirection::kLeftToRight, word, 1.0F, full / 3);
+  ASSERT_GT(lines.size(), 1U);
+  std::string joined;
+  for (const std::string& line : lines) {
+    EXPECT_FALSE(line.empty());
+    EXPECT_NE(static_cast<unsigned char>(line.front()) & 0xC0, 0x80);
+    joined += line;
+  }
+  EXPECT_EQ(joined, word);
+}
+
+TEST(TextWrapTest, CollapsesRepeatedSpacesAndNeverReturnsNoLines) {
+  const TextShaper& shaper = Shaper();
+  EXPECT_EQ(
+      WrapText(shaper, TextDirection::kLeftToRight, "   ", 1.0F, 0.001F).size(),
+      1U);
+  const std::vector<std::string> lines =
+      WrapText(shaper, TextDirection::kLeftToRight, "aa    bb", 1.0F, 0.001F);
+  for (const std::string& line : lines) {
+    EXPECT_FALSE(line.empty());
+  }
+}
+
+TEST_F(LayoutTest, AnUnbreakableErrorWordIsBrokenAtCharacterBoundaries) {
+  const Layout layout =
+      Compute(testing::FailedOther, Size{60, 270}, {}, Locale::kRussian);
+  ASSERT_TRUE(layout.error.has_value());
+  std::string joined;
+  for (const TextBlock& line : layout.error->message) {
+    joined += line.text;
+    EXPECT_FALSE(line.text.empty());
+  }
+  EXPECT_NE(joined.find("Воспроизведение"), std::string::npos);
 }
 
 TEST_F(LayoutTest, SpinnerOnlyAppearsWhileBuffering) {

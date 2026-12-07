@@ -36,8 +36,8 @@ struct TextBlock {
 struct ErrorLayout {
   Rect panel;
   Rect icon;
-  TextBlock title;
-  TextBlock message;
+  std::vector<TextBlock> title;
+  std::vector<TextBlock> message;
 };
 
 struct SpinnerLayout {
