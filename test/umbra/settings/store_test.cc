@@ -229,6 +229,32 @@ TEST_F(StoreTest, RestartKeysCannotBeOverriddenPerSource) {
 }
 
 TEST_F(StoreTest, LiveSettingsValidatePerSourceAndRestoreLowerLayers) {
+  EXPECT_EQ(store_.Get(kLiveTargetLatencyMs), absl::Milliseconds(3500));
+  EXPECT_EQ(store_.Get(kLiveMinLatencyMs), absl::Milliseconds(2000));
+  EXPECT_EQ(store_.Get(kLiveMaxLatencyMs), absl::Milliseconds(10000));
+  ASSERT_TRUE(
+      store_.Set(Layer::kUser, kLiveTargetLatencyMs, absl::Milliseconds(4000))
+          .ok());
+  ASSERT_TRUE(
+      store_.Set(Layer::kSource, kLiveTargetLatencyMs, absl::Milliseconds(2500))
+          .ok());
+  EXPECT_EQ(store_.Get(kLiveTargetLatencyMs), absl::Milliseconds(2500));
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(
+      Layer::kSource, kLiveTargetLatencyMs, absl::Milliseconds(499))));
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(
+      Layer::kSource, kLiveTargetLatencyMs, absl::Milliseconds(120001))));
+  EXPECT_EQ(store_.Get(kLiveTargetLatencyMs), absl::Milliseconds(2500));
+  ASSERT_TRUE(
+      store_.Set(Layer::kSource, kLiveMinLatencyMs, absl::Milliseconds(1000))
+          .ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.Set(Layer::kSource, kLiveMinLatencyMs, absl::Milliseconds(499))));
+  ASSERT_TRUE(
+      store_.Set(Layer::kSource, kLiveMaxLatencyMs, absl::Milliseconds(15000))
+          .ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(
+      Layer::kSource, kLiveMaxLatencyMs, absl::Milliseconds(120001))));
+
   ASSERT_TRUE(store_.Set(Layer::kUser, kLiveCatchupMinRatePercent, 95).ok());
   ASSERT_TRUE(store_.Set(Layer::kSource, kLiveCatchupMinRatePercent, 98).ok());
   EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 98);
@@ -238,6 +264,9 @@ TEST_F(StoreTest, LiveSettingsValidatePerSourceAndRestoreLowerLayers) {
   ASSERT_TRUE(store_.Set(Layer::kSource, kLiveCatchupMaxRatePercent, 105).ok());
   ASSERT_TRUE(store_.Set(Layer::kSource, kLiveLowLatencyEnabled, true).ok());
   store_.Reset(Layer::kSource);
+  EXPECT_EQ(store_.Get(kLiveTargetLatencyMs), absl::Milliseconds(4000));
+  EXPECT_EQ(store_.Get(kLiveMinLatencyMs), absl::Milliseconds(2000));
+  EXPECT_EQ(store_.Get(kLiveMaxLatencyMs), absl::Milliseconds(10000));
   EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 95);
   EXPECT_EQ(store_.Get(kLiveCatchupMaxRatePercent), 103);
   EXPECT_FALSE(store_.Get(kLiveLowLatencyEnabled));
@@ -245,12 +274,47 @@ TEST_F(StoreTest, LiveSettingsValidatePerSourceAndRestoreLowerLayers) {
 
 TEST_F(StoreTest, ProtocolSettingsValidateAndRespectPlatformSupport) {
   EXPECT_EQ(store_.Get(kNetworkSrtLatencyMs), absl::Milliseconds(120));
+  EXPECT_EQ(store_.Get(kNetworkProtocolJitterBufferMs),
+            absl::Milliseconds(200));
+  EXPECT_EQ(store_.Get(kNetworkSrtStreamid), "");
+  EXPECT_EQ(store_.Get(kNetworkUdpReceiveBufferBytes), std::uint64_t{2097152});
+
   ASSERT_TRUE(
       store_.Set(Layer::kSource, kNetworkSrtLatencyMs, absl::Milliseconds(20))
           .ok());
   EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(
       Layer::kSource, kNetworkSrtLatencyMs, absl::Milliseconds(8001))));
   EXPECT_EQ(store_.Get(kNetworkSrtLatencyMs), absl::Milliseconds(20));
+
+  ASSERT_TRUE(store_
+                  .Set(Layer::kSource, kNetworkProtocolJitterBufferMs,
+                       absl::Milliseconds(0))
+                  .ok());
+  EXPECT_EQ(store_.Get(kNetworkProtocolJitterBufferMs), absl::Milliseconds(0));
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(
+      Layer::kSource, kNetworkProtocolJitterBufferMs, absl::Milliseconds(-1))));
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(Layer::kSource,
+                                                 kNetworkProtocolJitterBufferMs,
+                                                 absl::Milliseconds(5001))));
+  EXPECT_EQ(store_.Get(kNetworkProtocolJitterBufferMs), absl::Milliseconds(0));
+
+  ASSERT_TRUE(store_
+                  .Set(Layer::kSource, kNetworkSrtStreamid,
+                       std::string("read:live/stream"))
+                  .ok());
+  EXPECT_EQ(store_.Get(kNetworkSrtStreamid), "read:live/stream");
+
+  ASSERT_TRUE(store_
+                  .Set(Layer::kSource, kNetworkUdpReceiveBufferBytes,
+                       std::uint64_t{65536})
+                  .ok());
+  EXPECT_EQ(store_.Get(kNetworkUdpReceiveBufferBytes), std::uint64_t{65536});
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(
+      Layer::kSource, kNetworkUdpReceiveBufferBytes, std::uint64_t{65535})));
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(
+      Layer::kSource, kNetworkUdpReceiveBufferBytes, std::uint64_t{67108865})));
+  EXPECT_EQ(store_.Get(kNetworkUdpReceiveBufferBytes), std::uint64_t{65536});
+
   ASSERT_TRUE(
       store_.SetFromString(Layer::kSource, "network.rtsp.transport", "udp")
           .ok());
@@ -261,9 +325,19 @@ TEST_F(StoreTest, ProtocolSettingsValidateAndRespectPlatformSupport) {
       store_.SetFromString(Layer::kSource, "network.srt.pbkeylen", "32").ok());
   EXPECT_TRUE(absl::IsInvalidArgument(
       store_.SetFromString(Layer::kSource, "network.srt.pbkeylen", "17")));
-  const Store web(GetRegistry(), Platform::kWeb);
+  Store web(GetRegistry(), Platform::kWeb);
   EXPECT_FALSE(web.IsSupported(kNetworkSrtLatencyMs));
+  EXPECT_FALSE(web.IsSupported(kNetworkProtocolJitterBufferMs));
+  EXPECT_FALSE(web.IsSupported(kNetworkSrtStreamid));
+  EXPECT_FALSE(web.IsSupported(kNetworkUdpReceiveBufferBytes));
+  EXPECT_TRUE(web.IsSupported(kLiveTargetLatencyMs));
+  EXPECT_TRUE(web.IsSupported(kLiveMinLatencyMs));
+  EXPECT_TRUE(web.IsSupported(kLiveMaxLatencyMs));
   EXPECT_TRUE(web.IsSupported(kLiveCatchupMinRatePercent));
+  EXPECT_TRUE(
+      web.Set(Layer::kSource, kNetworkSrtStreamid, std::string("ignored"))
+          .ok());
+  EXPECT_EQ(web.Get(kNetworkSrtStreamid), "");
 }
 
 TEST_F(StoreTest, UnsupportedPlatformWritesAreAcceptedAndIgnored) {

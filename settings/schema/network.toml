@@ -240,6 +240,19 @@ since = "0.1.0"
 description = "Whether Apple URLSession requests may assume the client supports HTTP/3. The default lets URLSession negotiate normally. Other platforms do not support this policy."
 
 [[settings]]
+key = "network.protocol.jitter_buffer_ms"
+type = "duration"
+default = 200
+range = { min = 0, max = 5000 }
+unit = "ms"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Jitter buffer duration in milliseconds for live protocol sources. The 200 ms default is provisional until #229 settles jitter-buffer tuning."
+
+[[settings]]
 key = "network.protocol.reconnect.max_attempts"
 type = "integer"
 default = 5
@@ -331,6 +344,18 @@ since = "0.1.0"
 description = "SRT connection timeout."
 
 [[settings]]
+key = "network.srt.streamid"
+type = "string"
+default = ""
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "SRT stream identifier (`SRTO_STREAMID`), up to 512 characters including access-control syntax. The empty default omits the option; #230 validates the maximum length."
+
+[[settings]]
 key = "network.rtmp.connect_timeout_ms"
 type = "duration"
 default = 10000
@@ -392,3 +417,16 @@ stability = "experimental"
 apply = "next_load"
 since = "0.1.0"
 description = "Comma-separated multicast source addresses; empty applies no source filter."
+
+[[settings]]
+key = "network.udp.receive_buffer_bytes"
+type = "byte_size"
+default = 2097152
+range = { min = 65536, max = 67108864 }
+unit = "bytes"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "UDP socket receive buffer size in bytes (`SO_RCVBUF`). The 2 MiB default is provisional until #233 tunes socket buffering."

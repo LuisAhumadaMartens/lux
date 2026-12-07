@@ -433,6 +433,38 @@ class ValidatorTest(unittest.TestCase):
                 self.assertEqual(set(record["platforms"]),
                                  {"android", "google_tv", "ios", "ipados", "tvos", "web"})
 
+    def test_live_and_protocol_m8_settings_contract(self):
+        _, records, _ = validate.validate_documents(
+            validate.read_directory(validate.ROOT / "settings/schema"))
+        all_platforms = {
+            "linux", "macos", "windows", "android", "google_tv",
+            "ios", "ipados", "tvos", "web",
+        }
+        native_platforms = all_platforms - {"web"}
+        cases = (
+            ("live.target_latency_ms", "duration", 3500, "ms",
+             {"min": 500, "max": 120000}, all_platforms),
+            ("live.min_latency_ms", "duration", 2000, "ms",
+             {"min": 500, "max": 120000}, all_platforms),
+            ("live.max_latency_ms", "duration", 10000, "ms",
+             {"min": 500, "max": 120000}, all_platforms),
+            ("network.protocol.jitter_buffer_ms", "duration", 200, "ms",
+             {"min": 0, "max": 5000}, native_platforms),
+            ("network.srt.streamid", "string", "", "", None, native_platforms),
+            ("network.udp.receive_buffer_bytes", "byte_size", 2097152, "bytes",
+             {"min": 65536, "max": 67108864}, native_platforms),
+        )
+        for key, kind, default, unit, bounds, platforms in cases:
+            with self.subTest(key=key):
+                record = records[key]
+                self.assertEqual((record["type"], record["default"], record["unit"]),
+                                 (kind, default, unit))
+                self.assertEqual(record.get("range"), bounds)
+                self.assertEqual(record["audience"], "integrator")
+                self.assertEqual(record["stability"], "experimental")
+                self.assertEqual(record["apply"], "next_load")
+                self.assertEqual(set(record["platforms"]), platforms)
+
     def test_cli_reports_success_failure_and_history_errors(self):
         script = pathlib.Path(validate.__file__)
         for directory, code in ((FIXTURES / "valid", 0),
