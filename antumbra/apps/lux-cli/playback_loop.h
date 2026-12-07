@@ -3,10 +3,25 @@
 
 #include <optional>
 #include <ostream>
+#include <string>
 
+#include "umbra/base/error_detail.h"
 #include "umbra/player/media_state.h"
 
 namespace lux::cli {
+
+inline void ReportErrorDetail(const umbra::base::ErrorDetail& detail,
+                              const std::string& message,
+                              std::ostream& errors) {
+  for (const umbra::base::ErrorDetail* current = &detail; current != nullptr;
+       current = current->cause.get()) {
+    const auto found = current->context.find("status_message");
+    if (found != current->context.end() && !found->second.empty() &&
+        found->second != message) {
+      errors << "  detail: " << found->second << '\n';
+    }
+  }
+}
 
 template <typename Player, typename Queue, typename PumpWindow>
 int RunPlaybackLoop(Player& player, Queue& queue,
@@ -16,6 +31,7 @@ int RunPlaybackLoop(Player& player, Queue& queue,
   const auto completion = [&]() -> std::optional<int> {
     if (const auto error = player.error()) {
       errors << error->message() << '\n';
+      ReportErrorDetail(error->detail(), error->message(), errors);
       return 10 + static_cast<int>(error->code());
     }
     if (player.ended()) {

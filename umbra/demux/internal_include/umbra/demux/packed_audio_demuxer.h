@@ -1,6 +1,7 @@
 #ifndef UMBRA_DEMUX_PACKED_AUDIO_DEMUXER_H_
 #define UMBRA_DEMUX_PACKED_AUDIO_DEMUXER_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -38,12 +39,17 @@ class PackedAudioDemuxer : public Demuxer {
     uint8_t object_type = 0;
     uint8_t frequency_index = 0;
     uint8_t channel_configuration = 0;
+    bool dependent = false;
   };
 
   [[nodiscard]] absl::StatusOr<FrameHeader> ParseHeader(
       const std::vector<uint8_t>& bytes) const;
   [[nodiscard]] absl::StatusOr<FrameHeader> ParseDolbyHeader(
       const std::vector<uint8_t>& bytes) const;
+  [[nodiscard]] absl::StatusOr<std::optional<StepResult>> GroupEac3AccessUnit(
+      FrameHeader& header);
+  [[nodiscard]] absl::StatusOr<size_t> Eac3AccessUnitSize(
+      const FrameHeader& first) const;
   [[nodiscard]] absl::StatusOr<std::optional<penumbra::StreamInfo>>
   ParseFrameInfo(const penumbra::SharedBytes& frame, FrameHeader& header) const;
   [[nodiscard]] absl::Status ApplyInitialTimestamp(const FrameHeader& header);
@@ -52,6 +58,9 @@ class PackedAudioDemuxer : public Demuxer {
   [[nodiscard]] absl::StatusOr<std::optional<StepResult>> StepId3v1(
       const std::vector<uint8_t>& prefix);
   [[nodiscard]] absl::StatusOr<StepResult> StepAudioFrame();
+  [[nodiscard]] absl::StatusOr<StepResult> ProcessFrame(
+      FrameHeader& header, uint64_t frame_offset,
+      const penumbra::SharedBytes& frame);
   [[nodiscard]] absl::Status EmitFrame(const FrameHeader& header,
                                        uint64_t frame_offset,
                                        penumbra::SharedBytes frame);

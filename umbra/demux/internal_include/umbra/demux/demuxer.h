@@ -99,7 +99,49 @@ class SeekMap {
   [[nodiscard]] virtual penumbra::TimeDelta Duration() const = 0;
   [[nodiscard]] virtual std::optional<SeekPoint> SeekPointFor(
       penumbra::MediaTime target) const = 0;
+  [[nodiscard]] virtual std::optional<penumbra::MediaTime>
+  VerifiedAccessPointFor(penumbra::MediaTime target, bool nearest) const {
+    static_cast<void>(target);
+    static_cast<void>(nearest);
+    return std::nullopt;
+  }
 };
+
+[[nodiscard]] inline std::optional<penumbra::MediaTime> ClampToTimeline(
+    penumbra::MediaTime time, penumbra::TimeDelta duration) {
+  if (!time.is_finite()) {
+    return std::nullopt;
+  }
+  if (time < penumbra::MediaTime::Zero()) {
+    time = penumbra::MediaTime::Zero();
+  }
+  if (duration.is_finite() &&
+      time.InMicroseconds() > duration.InMicroseconds()) {
+    return std::nullopt;
+  }
+  return time;
+}
+
+[[nodiscard]] inline std::optional<penumbra::MediaTime> ChooseAccessPoint(
+    penumbra::MediaTime target, std::optional<penumbra::MediaTime> before,
+    std::optional<penumbra::MediaTime> after, bool nearest,
+    penumbra::TimeDelta duration) {
+  std::optional<penumbra::MediaTime> earlier;
+  if (before.has_value()) {
+    earlier = ClampToTimeline(*before, duration);
+  }
+  std::optional<penumbra::MediaTime> later;
+  if (nearest && after.has_value()) {
+    later = ClampToTimeline(*after, duration);
+  }
+  if (!later.has_value()) {
+    return earlier;
+  }
+  if (!earlier.has_value()) {
+    return later;
+  }
+  return (*later - target) < (target - *earlier) ? later : earlier;
+}
 
 class DemuxerOutput {
  public:

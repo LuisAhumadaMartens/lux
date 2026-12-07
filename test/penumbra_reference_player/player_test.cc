@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -297,8 +298,10 @@ class SyntheticPort final : public Port,
     return std::unique_ptr<VideoSink>(std::make_unique<TestVideoSink>(&frames));
   }
   absl::StatusOr<std::unique_ptr<AudioSink>> CreateAudioSink() override {
+    auto* const slot =
+        audio_sinks_created_++ == 0 ? &audio : &extra_audio.emplace_back();
     return std::unique_ptr<AudioSink>(
-        std::make_unique<TestAudioSink>(&audio, &latency));
+        std::make_unique<TestAudioSink>(slot, &latency));
   }
   absl::StatusOr<std::vector<float>> ConvertAudio(
       const StreamConfig& stream, const DecodedAudioBuffer& buffer) override {
@@ -366,9 +369,11 @@ class SyntheticPort final : public Port,
 
   std::shared_ptr<VideoFrameSource> frames;
   std::shared_ptr<AudioSource> audio;
+  std::deque<std::shared_ptr<AudioSource>> extra_audio;
   TimeDelta latency = TimeDelta::FromMilliseconds(25);
 
  private:
+  size_t audio_sinks_created_ = 0;
   std::shared_ptr<ControlTaskRunner> control_;
 };
 
@@ -399,9 +404,9 @@ StreamConfig VideoConfig() {
   return config;
 }
 
-StreamConfig AudioConfig() {
+StreamConfig AudioConfig(uint32_t track_id = 8) {
   StreamConfig config;
-  config.info.track_id = 8;
+  config.info.track_id = track_id;
   config.info.codec = CodecId::kAac;
   config.info.codec_string = "mp4a.40.2";
   config.info.time_base = Rational::Of(1, 48000);
@@ -844,6 +849,30 @@ class ReferenceAudioPlayerTest : public testing::Test {
     });
   }
 
+  void WriteAudioTo(uint32_t track, int64_t first_ms, int count,
+                    SeekTicket ticket = kTicket) {
+    std::vector<EncodedSample> samples(static_cast<size_t>(count));
+    const std::array<uint8_t, 3> bytes{1, 2, 3};
+    for (int index = 0; index < count; ++index) {
+      samples[static_cast<size_t>(index)].track_id = track;
+      samples[static_cast<size_t>(index)].data = SharedBytes::Copy(bytes);
+      samples[static_cast<size_t>(index)].pts = {
+          .value = (first_ms + (static_cast<int64_t>(index) * 100)) * 48,
+          .time_base = Rational::Of(1, 48000)};
+      samples[static_cast<size_t>(index)].key_frame = true;
+    }
+    Run([&] {
+      EXPECT_TRUE(player_->WriteSamples(ticket, track, samples).ok());
+    });
+  }
+
+  [[nodiscard]] static size_t ReadFramesFrom(
+      const std::shared_ptr<AudioSource>& source, size_t frames) {
+    EXPECT_NE(source, nullptr);
+    std::vector<uint8_t> bytes(frames * 2 * sizeof(float));
+    return source->Read(bytes) / (2 * sizeof(float));
+  }
+
   void WriteAudioSeconds(int64_t first_ms, int tenths) {
     for (int index = 0; index < tenths; index += 2) {
       WriteAudio(first_ms + (static_cast<int64_t>(index) * 100),
@@ -1183,6 +1212,38 @@ TEST_F(ReferenceAudioPlayerTest, ASeekDropsAudioEntirelyBeforeThePosition) {
   WriteAudio(30000, 1, 2);
   const std::vector<float> left = ReadLeftChannel(19200);
   ASSERT_EQ(left.size(), 4800U);
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, ASeekAlignsEveryAudioTrackIndependently) {
+  constexpr uint32_t kSecondAudioTrack = 9;
+  streams_ = {AudioConfig(), AudioConfig(kSecondAudioTrack)};
+  Create();
+  ASSERT_NE(port_.audio, nullptr);
+  ASSERT_EQ(port_.extra_audio.size(), 1U);
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(30050)).ok());
+  });
+  WriteAudio(30000, 1, 2);
+  WriteAudioTo(kSecondAudioTrack, 30000, 1, 2);
+  EXPECT_EQ(ReadFramesFrom(port_.audio, 9600), 2400U);
+  EXPECT_EQ(ReadFramesFrom(port_.extra_audio.front(), 9600), 2400U);
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest,
+       ASeekPadsAndTrimsTracksThatStartAtDifferentTimes) {
+  constexpr uint32_t kSecondAudioTrack = 9;
+  streams_ = {AudioConfig(), AudioConfig(kSecondAudioTrack)};
+  Create();
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(30050)).ok());
+  });
+  WriteAudio(30000, 1, 2);
+  WriteAudioTo(kSecondAudioTrack, 30100, 1, 2);
+  const std::vector<float> first = ReadLeftChannel(9600);
+  EXPECT_EQ(first.size(), 2400U);
+  EXPECT_EQ(ReadFramesFrom(port_.extra_audio.front(), 9600), 4800U + 2400U);
   Stop();
 }
 

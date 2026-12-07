@@ -164,6 +164,71 @@ TEST(DashMpdParserTest, NumbersAdaptationSetsThatDeclareNoId) {
   EXPECT_NE(sets[1]->tracks.at(0)->id, sets[2]->tracks.at(0)->id);
 }
 
+TEST(DashMpdParserTest, ReadsStartWithSapFromTheRepresentationOrItsSet) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<Period id='p'>"
+      "<AdaptationSet id='a' mimeType='video/mp4' startWithSAP='2'>"
+      "<Representation id='inherits' bandwidth='100'>"
+      "<SegmentTemplate media='i$Number$.m4s' duration='1'/>"
+      "</Representation>"
+      "<Representation id='overrides' bandwidth='200' startWithSAP='3'>"
+      "<SegmentTemplate media='o$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet>"
+      "<AdaptationSet id='b' mimeType='video/mp4'>"
+      "<Representation id='none' bandwidth='100'>"
+      "<SegmentTemplate media='n$Number$.m4s' duration='1'/>"
+      "</Representation>"
+      "<Representation id='invalid' bandwidth='100' startWithSAP='9'>"
+      "<SegmentTemplate media='x$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  const auto sap = [&](size_t set, size_t track) {
+    const auto* extension =
+        std::get_if<DashTrackExtension>(&result->periods.at(0)
+                                             ->switching_sets.at(set)
+                                             ->tracks.at(track)
+                                             ->extension);
+    return extension == nullptr ? std::optional<int32_t>()
+                                : extension->start_with_sap;
+  };
+  EXPECT_EQ(sap(0, 0), std::optional<int32_t>(2));
+  EXPECT_EQ(sap(0, 1), std::optional<int32_t>(3));
+  EXPECT_EQ(sap(1, 0), std::nullopt);
+  EXPECT_EQ(sap(1, 1), std::nullopt);
+}
+
+TEST(DashMpdParserTest, AMalformedStartWithSapOnARepresentationIsNotInherited) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<Period id='p'>"
+      "<AdaptationSet id='a' mimeType='video/mp4' startWithSAP='1'>"
+      "<Representation id='garbled' bandwidth='100' startWithSAP='soon'>"
+      "<SegmentTemplate media='g$Number$.m4s' duration='1'/>"
+      "</Representation>"
+      "<Representation id='empty' bandwidth='100' startWithSAP=''>"
+      "<SegmentTemplate media='e$Number$.m4s' duration='1'/>"
+      "</Representation>"
+      "<Representation id='absent' bandwidth='100'>"
+      "<SegmentTemplate media='n$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  const auto sap = [&](size_t track) {
+    const auto* extension =
+        std::get_if<DashTrackExtension>(&result->periods.at(0)
+                                             ->switching_sets.at(0)
+                                             ->tracks.at(track)
+                                             ->extension);
+    return extension == nullptr ? std::optional<int32_t>()
+                                : extension->start_with_sap;
+  };
+  EXPECT_EQ(sap(0), std::nullopt);
+  EXPECT_EQ(sap(1), std::nullopt);
+  EXPECT_EQ(sap(2), std::optional<int32_t>(1));
+}
+
 TEST(DashMpdParserTest, StillRequiresARepresentationId) {
   constexpr std::string_view xml =
       "<MPD type='static' mediaPresentationDuration='PT2S'>"

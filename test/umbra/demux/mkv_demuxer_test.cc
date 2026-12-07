@@ -574,6 +574,97 @@ TEST(MatroskaDemuxerTest, ASourceThatCannotSeekIgnoresTheCuesPosition) {
   EXPECT_TRUE(session.output.seek_map->IsSeekable());
 }
 
+TEST(MatroskaDemuxerTest, VideoCuesAreVerifiedAccessPointsWithoutPreRoll) {
+  MkvFileSpec spec = BasicSpec();
+  spec.cues = true;
+  const BuiltMkv built = BuildMkv(spec);
+  Session session;
+  ASSERT_TRUE(Feed(session, built.bytes, 4096).ok());
+  ASSERT_NE(session.output.seek_map, nullptr);
+  const SeekMap& map = *session.output.seek_map;
+  const auto exact = penumbra::MediaTime::FromMilliseconds(2000);
+  EXPECT_EQ(map.VerifiedAccessPointFor(exact, false), exact);
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(2500), false),
+            exact);
+  const auto decode = map.SeekPointFor(exact);
+  ASSERT_TRUE(decode.has_value());
+  EXPECT_EQ(decode->time, penumbra::MediaTime::FromMilliseconds(1000));
+  EXPECT_EQ(decode->byte_offset, built.cluster_offsets[1]);
+}
+
+TEST(MatroskaDemuxerTest, NearestVerifiedCueComparesDistances) {
+  MkvFileSpec spec = BasicSpec();
+  spec.cues = true;
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, 4096).ok());
+  const SeekMap& map = *session.output.seek_map;
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(1400), true),
+            penumbra::MediaTime::FromMilliseconds(1000));
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(1600), true),
+            penumbra::MediaTime::FromMilliseconds(2000));
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(1500), true),
+            penumbra::MediaTime::FromMilliseconds(1000));
+  EXPECT_EQ(map.VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(2900), true),
+            penumbra::MediaTime::FromMilliseconds(2000));
+}
+
+TEST(MatroskaDemuxerTest, ScannedClustersAreNotVerifiedAccessPoints) {
+  const BuiltMkv built = BuildMkv(BasicSpec());
+  Session session;
+  ASSERT_TRUE(Feed(session, built.bytes, 4096).ok());
+  ASSERT_NE(session.output.seek_map, nullptr);
+  const SeekMap& map = *session.output.seek_map;
+  EXPECT_TRUE(map.IsSeekable());
+  EXPECT_TRUE(map.SeekPointFor(penumbra::MediaTime::FromMilliseconds(1500))
+                  .has_value());
+  EXPECT_FALSE(map.VerifiedAccessPointFor(
+                      penumbra::MediaTime::FromMilliseconds(1500), false)
+                   .has_value());
+  EXPECT_FALSE(map.VerifiedAccessPointFor(
+                      penumbra::MediaTime::FromMilliseconds(1500), true)
+                   .has_value());
+}
+
+TEST(MatroskaDemuxerTest, AudioCuesInAFileWithVideoAreNotVerified) {
+  MkvFileSpec spec = BasicSpec();
+  spec.tracks = {OpusTrack(), VideoTrack()};
+  spec.cues = true;
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, 4096).ok());
+  ASSERT_NE(session.output.seek_map, nullptr);
+  const SeekMap& map = *session.output.seek_map;
+  EXPECT_TRUE(map.IsSeekable());
+  EXPECT_TRUE(map.SeekPointFor(penumbra::MediaTime::FromMilliseconds(1500))
+                  .has_value());
+  EXPECT_FALSE(map.VerifiedAccessPointFor(
+                      penumbra::MediaTime::FromMilliseconds(1500), false)
+                   .has_value());
+}
+
+TEST(MatroskaDemuxerTest, AnAudioOnlyFileVerifiesItsOwnCues) {
+  MkvFileSpec spec;
+  spec.duration = 3000;
+  spec.tracks = {OpusTrack(kAudio)};
+  for (size_t cluster = 0; cluster < 3; ++cluster) {
+    MkvClusterSpec item;
+    item.timestamp = cluster * 1000;
+    item.blocks.push_back(AudioBlock(cluster, 0));
+    spec.clusters.push_back(item);
+  }
+  spec.cues = true;
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, 4096).ok());
+  ASSERT_NE(session.output.seek_map, nullptr);
+  EXPECT_EQ(session.output.seek_map->VerifiedAccessPointFor(
+                penumbra::MediaTime::FromMilliseconds(1500), false),
+            penumbra::MediaTime::FromMilliseconds(1000));
+}
+
 TEST(MatroskaDemuxerTest, SeekingWithCuesRestartsAtTheClusterAndFlags) {
   MkvFileSpec spec = BasicSpec();
   spec.cues = true;
