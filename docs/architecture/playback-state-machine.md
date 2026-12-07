@@ -199,7 +199,9 @@ The Penumbra `Player` has no play or pause call. Contract version 16
 - The machine does not infer an underflow from a `kReady` event. `kReady` while presenting is only a report that
   the clock is held, which the machine's own rate 0 and a pause both cause.
 - Buffering holds the port at rate 0, so the machine, not the port, decides when to resume: playback restarts when
-  `readyState` is back at `HAVE_FUTURE_DATA`, which needs the preroll amount of data after a stall.
+  the port is ready again and `Ahead` reaches `buffer.rebuffer_threshold_ms`, which is at least the preroll amount.
+  The machine never stalls playback on its own: `Ahead` falling below a threshold while the port presents leaves
+  `readyState` at `HAVE_FUTURE_DATA`.
 
 Two loops move media, and neither drives the other ([presentation flow](presentation-flow.md#sample-store-and-ready-state)).
 The machine owns a `SampleStore` between the source and the port.
@@ -237,9 +239,14 @@ and the position.
 |-------|-----------|
 | `HAVE_NOTHING` | No metadata |
 | `HAVE_METADATA` | The port has not reported `kReady` for this generation. Every seek, flush and recreation starts here |
-| `HAVE_CURRENT_DATA` | The port is ready, and `SampleStore::Ahead(position)` is below the threshold, or the port reported `kStarved` and has not reported `kReady` since |
-| `HAVE_FUTURE_DATA` | `Ahead` is at least the threshold: the larger of `playback.preroll_ms` and `buffer.start_threshold_ms` before playback first starts, or `buffer.rebuffer_threshold_ms` afterwards |
+| `HAVE_CURRENT_DATA` | The port is ready, and `SampleStore::Ahead(position)` has not reached the threshold since the last seek or load, or the port reported `kStarved` and has not reported `kReady` since |
+| `HAVE_FUTURE_DATA` | `Ahead` has reached the threshold: the larger of `playback.preroll_ms` and `buffer.start_threshold_ms` after a load or a seek, or `buffer.rebuffer_threshold_ms` from a `kStarved` until the port presents again |
 | `HAVE_ENOUGH_DATA` | `Ahead` is at least twice `playback.preroll_ms`, or the threshold if that is larger. A track whose source has ended counts as unlimited |
+
+The thresholds gate the way up only. `readyState` stays at `HAVE_FUTURE_DATA` or above, whatever `Ahead` becomes,
+until `kStarved`, a seek or a new source. `HAVE_ENOUGH_DATA` falls back to `HAVE_FUTURE_DATA` when `Ahead` drops
+below its amount and never further, so the `canplaythrough` event is the only one that repeats while the buffer
+moves around the threshold.
 
 Both amounts are capped at the forward goal, so a threshold above the goal cannot make `HAVE_FUTURE_DATA`
 unreachable.
