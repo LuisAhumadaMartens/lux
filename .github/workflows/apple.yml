@@ -2,18 +2,16 @@ name: Apple packages
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - .github/workflows/apple.yml
       - CMakeLists.txt
       - CMakePresets.json
-      - antumbra/generated/apple/LuxIcons.xcassets/**
-      - antumbra/generated/apple/icon_tokens.json
+      - antumbra/generated/apple/**
       - antumbra/generated/*.swift
       - cmake/**
-      - design/icons/icons.json
       - docs/architecture/apple-packaging.md
       - docs/api/swift/**
-      - tools/apple/swift_coverage.py
       - tools/apple/**
       - penumbra/apple/**
       - penumbra/interface/**
@@ -25,14 +23,12 @@ on:
       - .github/workflows/apple.yml
       - CMakeLists.txt
       - CMakePresets.json
-      - antumbra/generated/apple/LuxIcons.xcassets/**
-      - antumbra/generated/apple/icon_tokens.json
+      - antumbra/generated/apple/**
       - antumbra/generated/*.swift
       - cmake/**
       - design/icons/icons.json
       - docs/architecture/apple-packaging.md
       - docs/api/swift/**
-      - tools/apple/swift_coverage.py
       - tools/apple/**
       - penumbra/apple/**
       - penumbra/interface/**
@@ -45,8 +41,34 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: apple-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && 'main' || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  gate:
+    name: Select macOS jobs
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    outputs:
+      run: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') || steps.classify.outputs.apple == 'true' }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Classify changed paths
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: python3 tools/ci/classify_apple.py >> "$GITHUB_OUTPUT"
+
   apple-xcframework:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 60
     outputs:
@@ -127,7 +149,8 @@ jobs:
         run: python3 -m unittest discover -s tools/apple -p 'test_xcresult_junit.py'
 
   simulator:
-    needs: [apple-xcframework, simulator-matrix]
+    needs: [gate, apple-xcframework, simulator-matrix]
+    if: needs.gate.outputs.run == 'true'
     runs-on: macos-26
     timeout-minutes: 45
     strategy:
@@ -194,3 +217,19 @@ jobs:
             build/apple/results/junit.xml
           if-no-files-found: warn
           retention-days: 14
+
+  apple-ok:
+    name: apple-ok
+    if: always()
+    needs: [gate, apple-xcframework, simulator-matrix, simulator]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check job results against the Apple policy
+        env:
+          APPLE_NEEDS: ${{ toJSON(needs) }}
+        run: python3 tools/ci/require_apple_jobs.py

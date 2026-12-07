@@ -210,6 +210,12 @@ Each of these is tracked on #71:
   The callback-scope, stop-barrier, grant-naming and seek-ticket cases that used to require `kDataRequestHook` now
   run against the desktop player too. A write before any grant and `DeliveryFailureIsObservable` still need the hook
   and report skipped for desktop, because its player issues the first grant on its own.
+- **Desktop video sink.** The desktop harness claims `kVsyncDrive`. It creates the port's video sinks through
+  `DesktopPortOptions::video_sink_factory` as real `DesktopVideoSink` objects over a recording presenter, and
+  `DriveVsync` runs one `RunFrame` and returns the frame that reached the presenter. The windowed sink therefore runs
+  the lifecycle and due-frame cases without a GPU. A dedicated lifecycle test covers the headless port's video sink.
+  The audio sink is not yet driven, so `AudioShortfallIsFilledWithSilenceUntilStop`
+  still reports skipped for desktop.
 - **Further decoder data paths.** Fixture-backed component tests cover desktop H.264 video, including reordered
   frames and reference pixel digests, desktop FLAC audio against a reference decode, and the synthetic fake decoder.
   The same fixtures check a decoder restarting after a mid-stream flush. Other codecs and decoder error cases are
