@@ -1113,6 +1113,36 @@ TEST(SegmentFetcherTest, EveryCompletedRequestEmitsOneTimingSample) {
   EXPECT_EQ(media, 5U);
 }
 
+TEST(SegmentFetcherTest, TimingSamplesCarryCmsdHintsFromTheResponse) {
+  Fixture fixture;
+  penumbra::test::HttpScript script = BodyScript();
+  script.headers.push_back(
+      {.name = "CMSD-Dynamic", .value = "\"edge-1\";etp=4200;mb=3000"});
+  ASSERT_TRUE(fixture.transport->SetScript(std::move(script)).ok());
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  fixture.Settle();
+  ASSERT_FALSE(fixture.timing->samples.empty());
+  for (const TransferSample& sample : fixture.timing->samples) {
+    EXPECT_EQ(sample.cmsd_estimated_throughput_kbps, std::make_optional(4200));
+    EXPECT_EQ(sample.cmsd_max_bitrate_kbps, std::make_optional(3000));
+  }
+}
+
+TEST(SegmentFetcherTest, TimingSamplesWithoutCmsdHeadersCarryNoHints) {
+  Fixture fixture;
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  fixture.Settle();
+  ASSERT_FALSE(fixture.timing->samples.empty());
+  for (const TransferSample& sample : fixture.timing->samples) {
+    EXPECT_FALSE(sample.cmsd_estimated_throughput_kbps.has_value());
+    EXPECT_FALSE(sample.cmsd_max_bitrate_kbps.has_value());
+  }
+}
+
 TEST(SegmentFetcherTest, ByteRangesBecomeRangeRequests) {
   Fixture fixture;
   ASSERT_TRUE(fixture.transport->SetScript(BodyScript(250, 206)).ok());
