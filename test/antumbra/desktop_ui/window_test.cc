@@ -1,6 +1,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_keycode.h>
+#include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_platform.h>
 #include <gtest/gtest.h>
 
@@ -37,6 +38,7 @@
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
 #include "player_fixture.h"
 #include "test_frames.h"
 #include "umbra/pipeline/cmcd_options.h"
