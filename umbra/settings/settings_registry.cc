@@ -218,21 +218,21 @@ constexpr std::string_view kAllowed149 =
     "cursive\n"
     "small_caps\n";
 
-constexpr std::string_view kAllowed155 =
+constexpr std::string_view kAllowed157 =
     "settings\n"
     "platform\n";
 
-constexpr std::string_view kAllowed171 =
+constexpr std::string_view kAllowed173 =
     "none\n"
     "landscape\n";
 
-constexpr std::string_view kAllowed172 =
+constexpr std::string_view kAllowed174 =
     "auto\n"
     "element\n"
     "pseudo\n"
     "native_video\n";
 
-constexpr std::array<SettingInfo, 177> kSettings{
+constexpr std::array<SettingInfo, 179> kSettings{
     {
         SettingInfo{
             .name = "abr.bandwidth.min_sample_bytes",
@@ -5283,6 +5283,76 @@ constexpr std::array<SettingInfo, 177> kSettings{
             .default_list = "",
         },
         SettingInfo{
+            .name = "text.layout.avoid_controls",
+            .type = ValueType::kBoolean,
+            .apply = ApplyMode::kLive,
+            .audience = Audience::kIntegrator,
+            .stability = Stability::kExperimental,
+            .platforms =
+                PlatformSet{
+                    Platform::kLinux,
+                    Platform::kMacos,
+                    Platform::kWindows,
+                    Platform::kAndroid,
+                    Platform::kGoogleTv,
+                    Platform::kIos,
+                    Platform::kIpados,
+                    Platform::kTvos,
+                    Platform::kWeb,
+                },
+            .deprecated = false,
+            .explicitly_set = false,
+            .default_is_unset = false,
+            .replacement = "",
+            .auto_policy = "",
+            .min_integer = 0,
+            .max_integer = 0,
+            .min_double = 0.0,
+            .max_double = 0.0,
+            .allowed = "",
+            .string_format = "",
+            .default_boolean = true,
+            .default_integer = 0,
+            .default_double = 0.0,
+            .default_string = "",
+            .default_list = "",
+        },
+        SettingInfo{
+            .name = "text.layout.safe_area_percent",
+            .type = ValueType::kInteger,
+            .apply = ApplyMode::kLive,
+            .audience = Audience::kIntegrator,
+            .stability = Stability::kExperimental,
+            .platforms =
+                PlatformSet{
+                    Platform::kLinux,
+                    Platform::kMacos,
+                    Platform::kWindows,
+                    Platform::kAndroid,
+                    Platform::kGoogleTv,
+                    Platform::kIos,
+                    Platform::kIpados,
+                    Platform::kTvos,
+                    Platform::kWeb,
+                },
+            .deprecated = false,
+            .explicitly_set = false,
+            .default_is_unset = false,
+            .replacement = "",
+            .auto_policy = "",
+            .min_integer = 80,
+            .max_integer = 100,
+            .min_double = 0.0,
+            .max_double = 0.0,
+            .allowed = "",
+            .string_format = "",
+            .default_boolean = false,
+            .default_integer = 100,
+            .default_double = 0.0,
+            .default_string = "",
+            .default_list = "",
+        },
+        SettingInfo{
             .name = "text.position_offset_percent",
             .type = ValueType::kInteger,
             .apply = ApplyMode::kLive,
@@ -5449,7 +5519,7 @@ constexpr std::array<SettingInfo, 177> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed155,
+            .allowed = kAllowed157,
             .string_format = "",
             .default_boolean = false,
             .default_integer = 0,
@@ -5995,7 +6065,7 @@ constexpr std::array<SettingInfo, 177> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed171,
+            .allowed = kAllowed173,
             .string_format = "",
             .default_boolean = false,
             .default_integer = 0,
@@ -6022,7 +6092,7 @@ constexpr std::array<SettingInfo, 177> kSettings{
             .max_integer = 0,
             .min_double = 0.0,
             .max_double = 0.0,
-            .allowed = kAllowed172,
+            .allowed = kAllowed174,
             .string_format = "",
             .default_boolean = false,
             .default_integer = 0,

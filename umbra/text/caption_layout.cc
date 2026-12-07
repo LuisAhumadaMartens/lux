@@ -1,6 +1,7 @@
 #include "umbra/text/caption_layout.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <span>
@@ -182,6 +183,7 @@ struct OverlapSearch {
 
 CaptionRect AvoidOverlaps(CaptionRect rect, const CaptionCueLayout& cue,
                           const CaptionRect& safe,
+                          std::optional<float> controls_top,
                           const std::vector<PositionedCaption>& placed,
                           std::span<const CaptionCueLayout> cues) {
   if (cue.fixed_position || cue.grid_positioned || cue.width <= 0 ||
@@ -194,14 +196,18 @@ CaptionRect AvoidOverlaps(CaptionRect rect, const CaptionCueLayout& cue,
       cue.writing_mode == CaptionWritingMode::kVerticalRl ||
       (cue.writing_mode == CaptionWritingMode::kHorizontal &&
        (cue.snap_line.value_or(-1) < 0 || cue.bottom_anchored)));
+  const float low = vertical ? safe.x : safe.y;
+  float high = vertical ? safe.x + safe.width - rect.width
+                        : safe.y + safe.height - rect.height;
+  if (controls_top.has_value() && !vertical) {
+    high = std::max(low, std::min(high, *controls_top - rect.height));
+  }
   const OverlapSearch search{.region_id = cue.region_id,
                              .placed = placed,
                              .cues = cues,
                              .vertical = vertical,
-                             .low = vertical ? safe.x : safe.y,
-                             .high = vertical
-                                         ? safe.x + safe.width - rect.width
-                                         : safe.y + safe.height - rect.height,
+                             .low = low,
+                             .high = high,
                              .step = std::max(1.0F, cue.line_height)};
   if (!search.Collides(rect)) {
     return rect;
@@ -215,16 +221,64 @@ CaptionRect AvoidOverlaps(CaptionRect rect, const CaptionCueLayout& cue,
   return rect;
 }
 
+std::optional<float> ControlsTop(const CaptionLayoutInput& input) {
+  if (input.controls_top.has_value() && std::isfinite(*input.controls_top)) {
+    return input.controls_top;
+  }
+  return std::nullopt;
+}
+
+void KeepAboveControls(CaptionRect& rect, const CaptionRect& safe,
+                       float limit) {
+  if (rect.y + rect.height > limit) {
+    rect.y = std::max(safe.y, limit - rect.height);
+  }
+}
+
+std::vector<CaptionRect> InitialRects(const CaptionLayoutInput& input,
+                                      const CaptionRect& safe,
+                                      std::optional<float> controls_top) {
+  std::vector<CaptionRect> rects;
+  rects.reserve(input.cues.size());
+  for (const CaptionCueLayout& cue : input.cues) {
+    rects.push_back(InitialRect(cue, safe));
+  }
+  if (!controls_top.has_value()) {
+    return rects;
+  }
+  float grid_shift = 0;
+  float grid_room = safe.height;
+  for (std::size_t index = 0; index < rects.size(); ++index) {
+    if (input.cues[index].grid_positioned) {
+      grid_shift = std::max(
+          grid_shift, rects[index].y + rects[index].height - *controls_top);
+      grid_room = std::min(grid_room, rects[index].y - safe.y);
+    }
+  }
+  grid_shift = std::clamp(grid_shift, 0.0F, std::max(0.0F, grid_room));
+  for (std::size_t index = 0; index < rects.size(); ++index) {
+    if (input.cues[index].grid_positioned) {
+      rects[index].y -= grid_shift;
+    } else {
+      KeepAboveControls(rects[index], safe, *controls_top);
+    }
+  }
+  return rects;
+}
+
 }
 
 std::vector<PositionedCaption> LayoutCaptions(const CaptionLayoutInput& input) {
   std::vector<PositionedCaption> result;
   result.reserve(input.cues.size());
   const CaptionRect safe = SafeRect(input);
+  const std::optional<float> controls_top = ControlsTop(input);
+  const std::vector<CaptionRect> initial =
+      InitialRects(input, safe, controls_top);
   for (std::size_t index = 0; index < input.cues.size(); ++index) {
     const CaptionCueLayout& cue = input.cues[index];
-    CaptionRect rect = InitialRect(cue, safe);
-    rect = AvoidOverlaps(rect, cue, safe, result, input.cues);
+    const CaptionRect rect = AvoidOverlaps(initial[index], cue, safe,
+                                           controls_top, result, input.cues);
     result.push_back({.rect = rect, .cue_index = index});
   }
   return result;
