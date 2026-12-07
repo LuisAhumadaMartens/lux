@@ -7243,13 +7243,24 @@ std::string ForcedSwitchHlsMultivariant(const std::vector<std::string>& ids) {
   return playlist;
 }
 
-std::string ForcedSwitchHlsMedia(size_t segment_count) {
+enum class SwitchContainer : uint8_t { kFmp4, kTs };
+
+std::string_view SwitchSegmentSuffix(SwitchContainer container) {
+  return container == SwitchContainer::kTs ? ".ts" : ".m4s";
+}
+
+std::string ForcedSwitchHlsMedia(size_t segment_count,
+                                 SwitchContainer container) {
   std::string playlist =
       "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n"
-      "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n"
-      "#EXT-X-MAP:URI=\"init.mp4\"\n";
+      "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n";
+  if (container == SwitchContainer::kFmp4) {
+    playlist += "#EXT-X-MAP:URI=\"init.mp4\"\n";
+  }
   for (size_t i = 0; i < segment_count; ++i) {
-    playlist += "#EXTINF:2.000,\n" + std::to_string(i) + ".m4s\n";
+    playlist += "#EXTINF:2.000,\n" + std::to_string(i);
+    playlist += SwitchSegmentSuffix(container);
+    playlist += "\n";
   }
   playlist += "#EXT-X-ENDLIST\n";
   return playlist;
@@ -7266,39 +7277,61 @@ struct SwitchRendition {
   std::string fixture;
   int32_t width = 0;
   int32_t height = 0;
+  int64_t timescale = 0;
   CmafRendition cmaf;
   std::vector<GoldenPacket> golden;
 };
 
-std::vector<SwitchRendition> LoadSwitchRenditions(RoutingTransport& transport) {
+CmafRendition LoadTsRendition(const std::string& stem) {
+  CmafRendition rendition;
+  for (size_t segment = 0; segment < kSwitchSegments; ++segment) {
+    rendition.segments.push_back(
+        ReadFixture(stem + "_" + std::to_string(segment) + ".ts"));
+  }
+  return rendition;
+}
+
+std::vector<SwitchRendition> LoadSwitchRenditions(
+    RoutingTransport& transport,
+    SwitchContainer container = SwitchContainer::kFmp4) {
+  const bool ts = container == SwitchContainer::kTs;
   std::vector<SwitchRendition> renditions;
-  renditions.push_back({.id = "low",
-                        .fixture = "abr_baseline_160x90.mp4",
-                        .width = 160,
-                        .height = 90,
-                        .cmaf = {},
-                        .golden = {}});
-  renditions.push_back({.id = "high",
-                        .fixture = "abr_high_320x180.mp4",
-                        .width = 320,
-                        .height = 180,
-                        .cmaf = {},
-                        .golden = {}});
+  renditions.push_back(
+      {.id = "low",
+       .fixture = ts ? "abr_ts_baseline_160x90.ts" : "abr_baseline_160x90.mp4",
+       .width = 160,
+       .height = 90,
+       .timescale = ts ? 90000 : 12800,
+       .cmaf = {},
+       .golden = {}});
+  renditions.push_back(
+      {.id = "high",
+       .fixture = ts ? "abr_ts_high_320x180.ts" : "abr_high_320x180.mp4",
+       .width = 320,
+       .height = 180,
+       .timescale = ts ? 90000 : 12800,
+       .cmaf = {},
+       .golden = {}});
   for (SwitchRendition& rendition : renditions) {
-    const auto bytes = ReadFixture(rendition.fixture);
-    rendition.cmaf = SplitFragmentedMp4(bytes);
+    rendition.cmaf =
+        ts ? LoadTsRendition(rendition.fixture.substr(
+                 0, rendition.fixture.size() - std::string_view(".ts").size()))
+           : SplitFragmentedMp4(ReadFixture(rendition.fixture));
     rendition.golden = ReadGoldenPackets(rendition.fixture);
-    if (rendition.cmaf.init.empty() ||
+    if (rendition.cmaf.init.empty() != ts ||
         rendition.cmaf.segments.size() != kSwitchSegments ||
         rendition.golden.size() != kSwitchSegments * kSwitchFramesPerSegment) {
       return {};
     }
     const std::string base = "https://cdn.example/" + rendition.id;
     transport.Add(base + "/index.m3u8",
-                  ToBytes(ForcedSwitchHlsMedia(kSwitchSegments)));
-    transport.Add(base + "/init.mp4", rendition.cmaf.init);
+                  ToBytes(ForcedSwitchHlsMedia(kSwitchSegments, container)));
+    if (!ts) {
+      transport.Add(base + "/init.mp4", rendition.cmaf.init);
+    }
     for (size_t segment = 0; segment < kSwitchSegments; ++segment) {
-      transport.Add(base + "/" + std::to_string(segment) + ".m4s",
+      transport.Add(base + "/" + std::to_string(segment) +
+                        std::string(SwitchSegmentSuffix(container)),
                     rendition.cmaf.segments.at(segment));
     }
   }
@@ -7309,10 +7342,11 @@ class ForcedSwitchHarness {
  public:
   ForcedSwitchHarness(std::shared_ptr<RoutingTransport> transport,
                       const std::vector<SwitchRendition>& renditions,
-                      manifest::Protocol protocol)
+                      manifest::Protocol protocol, SwitchContainer container)
       : transport_(std::move(transport)),
         renditions_(renditions),
-        protocol_(protocol) {}
+        protocol_(protocol),
+        container_(container) {}
 
   ForcedSwitchHarness(const ForcedSwitchHarness&) = delete;
   ForcedSwitchHarness& operator=(const ForcedSwitchHarness&) = delete;
@@ -7386,7 +7420,7 @@ class ForcedSwitchHarness {
         Grant(PositionBefore(segment));
       }
       ReleaseInits();
-      if (!transport_->NextUrl().ends_with(".m4s")) {
+      if (!transport_->NextUrl().ends_with(SwitchSegmentSuffix(container_))) {
         ADD_FAILURE() << "segment " << segment << " was not requested";
         return false;
       }
@@ -7487,6 +7521,7 @@ class ForcedSwitchHarness {
   std::shared_ptr<RoutingTransport> transport_;
   const std::vector<SwitchRendition>& renditions_;
   manifest::Protocol protocol_;
+  SwitchContainer container_;
   std::vector<std::string> hls_track_ids_;
   std::shared_ptr<base::SequencedTaskRunner> runner_;
   std::shared_ptr<penumbra::test::RunnerAdapter> control_;
@@ -7497,6 +7532,10 @@ class ForcedSwitchHarness {
 void ExpectSwitchedSamples(const std::vector<penumbra::EncodedSample>& samples,
                            const std::vector<SwitchRendition>& renditions) {
   ASSERT_EQ(samples.size(), kSwitchSegments * kSwitchFramesPerSegment);
+  const auto first =
+      penumbra::ToMediaTime(samples.front().pts, penumbra::Rounding::kNearest);
+  ASSERT_TRUE(first.has_value());
+  const int64_t first_pts_us = first->InMicroseconds();
   for (size_t index = 0; index < samples.size(); ++index) {
     SCOPED_TRACE(index);
     const penumbra::EncodedSample& sample = samples.at(index);
@@ -7508,6 +7547,8 @@ void ExpectSwitchedSamples(const std::vector<penumbra::EncodedSample>& samples,
         penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
     ASSERT_TRUE(pts.has_value());
     EXPECT_EQ(pts->InMicroseconds(),
+              expected.pts * 1'000'000 / rendition.timescale);
+    EXPECT_EQ(pts->InMicroseconds() - first_pts_us,
               static_cast<int64_t>(index) * kSwitchFrameUs);
     EXPECT_EQ(sample.dts, sample.pts);
     EXPECT_EQ(sample.track_id, 1U);
@@ -7531,12 +7572,14 @@ void ExpectSwitchedSamples(const std::vector<penumbra::EncodedSample>& samples,
   }
 }
 
-void ExpectForcedSwitchKeepsTheTimeline(manifest::Protocol protocol) {
+void ExpectForcedSwitchKeepsTheTimeline(
+    manifest::Protocol protocol,
+    SwitchContainer container = SwitchContainer::kFmp4) {
   auto transport = std::make_shared<RoutingTransport>();
   const std::vector<SwitchRendition> renditions =
-      LoadSwitchRenditions(*transport);
+      LoadSwitchRenditions(*transport, container);
   ASSERT_EQ(renditions.size(), 2U);
-  ForcedSwitchHarness harness(transport, renditions, protocol);
+  ForcedSwitchHarness harness(transport, renditions, protocol, container);
   ASSERT_TRUE(harness.Start());
   ASSERT_TRUE(harness.PlayAllSegments());
 
@@ -7552,15 +7595,20 @@ void ExpectForcedSwitchKeepsTheTimeline(manifest::Protocol protocol) {
       media_urls.push_back(url);
     }
   }
-  EXPECT_EQ(
-      media_urls,
-      (std::vector<std::string>{
-          "https://cdn.example/low/0.m4s", "https://cdn.example/high/1.m4s",
-          "https://cdn.example/low/2.m4s", "https://cdn.example/high/3.m4s"}));
+  const std::string suffix(SwitchSegmentSuffix(container));
+  EXPECT_EQ(media_urls,
+            (std::vector<std::string>{"https://cdn.example/low/0" + suffix,
+                                      "https://cdn.example/high/1" + suffix,
+                                      "https://cdn.example/low/2" + suffix,
+                                      "https://cdn.example/high/3" + suffix}));
   std::ranges::sort(init_urls);
-  EXPECT_EQ(init_urls,
-            (std::vector<std::string>{"https://cdn.example/high/init.mp4",
-                                      "https://cdn.example/low/init.mp4"}));
+  if (container == SwitchContainer::kFmp4) {
+    EXPECT_EQ(init_urls,
+              (std::vector<std::string>{"https://cdn.example/high/init.mp4",
+                                        "https://cdn.example/low/init.mp4"}));
+  } else {
+    EXPECT_TRUE(init_urls.empty());
+  }
   std::ranges::sort(playlist_urls);
   std::vector<std::string> expected_playlists;
   if (protocol == manifest::Protocol::kHls) {
@@ -7587,6 +7635,12 @@ TEST(AdaptiveSourceTest, ForcedSwitchAtEverySegmentBoundaryKeepsTheTimeline) {
 TEST(AdaptiveSourceTest,
      ForcedHlsFmp4SwitchAtEverySegmentBoundaryKeepsTheTimeline) {
   ExpectForcedSwitchKeepsTheTimeline(manifest::Protocol::kHls);
+}
+
+TEST(AdaptiveSourceTest,
+     ForcedHlsTsSwitchAtEverySegmentBoundaryKeepsTheTimeline) {
+  ExpectForcedSwitchKeepsTheTimeline(manifest::Protocol::kHls,
+                                     SwitchContainer::kTs);
 }
 
 constexpr size_t kAudioFramesPerSegment = 94;

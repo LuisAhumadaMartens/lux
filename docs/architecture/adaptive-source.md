@@ -262,10 +262,24 @@ follows the first `playing` event. A second test runs the same renditions as an
 HLS fMP4 presentation: a multivariant playlist, one media playlist per variant
 with `EXT-X-MAP`, and the default HLS index resolver. It expects the same media
 requests, one initialisation segment per rendition, one playlist request each
-time a variant is selected, and the same samples and events. This is the Umbra
-half of the forced-switch acceptance criterion of issue 104; HLS MPEG-TS
-switching, the golden frame log of the desktop decoder and the Apple and DASH-IF
-conformance sets remain open.
+time a variant is selected, and the same samples and events. A third test runs
+the same two renditions as MPEG-TS (`test/umbra/demux/fixtures/generate_ts.sh`
+cuts each into four keyframe-aligned two-second files with the FFmpeg segment
+muxer): the media playlists have no `EXT-X-MAP`, no initialisation segment is
+requested, and the samples are compared with `ffprobe` goldens of the
+concatenated segments. A static HLS presentation keeps the container timestamps,
+so the timeline starts at the muxer's 1.4 s offset and stays contiguous across
+every switch, and each switch still carries the configuration change that the
+transport stream demuxer derives from the in-band parameter sets. This is the
+Umbra half of the forced-switch acceptance criterion of issue 104. The desktop
+decoder has a matching test (`ConfigChangeTest` in
+`penumbra/desktop/ffmpeg_decoder_test.cc`): it demuxes every transport stream
+segment on its own, forces the same low, high, low, high order with a
+configuration change on the first sample of each switched segment, decodes the
+200 samples in one FFmpeg session through three resolution and profile changes,
+and requires every frame digest to equal the digest from decoding the whole
+rendition. A golden frame log driven through the full player and the Apple and
+DASH-IF conformance sets remain open.
 
 The same file switches the audio language of a DASH presentation while playing.
 One 160x90 video representation and two stereo AAC language sets (English with
