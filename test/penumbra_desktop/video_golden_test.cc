@@ -504,9 +504,13 @@ class RecordingObserver final : public PresenterObserver {
   void OnPresented(const PresentRecord& record) override {
     records.push_back(record);
   }
+  void OnPresentFeedback(const PresentFeedback& value) override {
+    feedback.push_back(value);
+  }
 
   RefreshRate last_rate;
   std::vector<PresentRecord> records;
+  std::vector<PresentFeedback> feedback;
 };
 
 TEST_F(VideoGoldenTest, CountsPresentedAndDroppedFramesAndReportsTimestamps) {
@@ -552,7 +556,7 @@ TEST_F(VideoGoldenTest, CountsPresentedAndDroppedFramesAndReportsTimestamps) {
   EXPECT_LE(observer->records[0].acquire_ticks_ns,
             observer->records[0].submit_ticks_ns);
   EXPECT_FALSE(observer->records[0].deadline_ticks_ns.has_value());
-  EXPECT_FALSE(observer->records[0].actual_present_ticks_ns.has_value());
+  EXPECT_TRUE(observer->feedback.empty());
   EXPECT_EQ(observer->records[0].video_rect, (testing::Rect(0, 0, 64, 64)));
 }
 
