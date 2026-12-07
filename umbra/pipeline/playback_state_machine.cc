@@ -1207,6 +1207,9 @@ absl::Status PlaybackStateMachine::SyncPortRate() {
   if (!status.ok()) {
     return status;
   }
+  if ((desired > 0.0) != (applied_rate_ > 0.0)) {
+    ++outstanding_state_events_;
+  }
   applied_rate_ = desired;
   rate_changed_since_presenting_ = true;
   return absl::OkStatus();
@@ -1247,6 +1250,7 @@ absl::Status PlaybackStateMachine::CreatePort() {
   dispatcher_ = std::move(dispatcher);
   ticket_ = initial;
   applied_rate_ = 0.0;
+  outstanding_state_events_ = 0;
   rate_changed_since_presenting_ = true;
   port_state_ = PortState::kNone;
   absl::Status status = player_->SetPlaybackRate(0.0);
@@ -1672,8 +1676,10 @@ void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
   }
   switch (change.state) {
     case penumbra::PlayerState::kReady:
-      if (port_state_ == PortState::kPresenting && applied_rate_ > 0.0 &&
-          !rate_changed_since_presenting_ && !paused_) {
+      if (outstanding_state_events_ > 0) {
+        --outstanding_state_events_;
+      } else if (port_state_ == PortState::kPresenting && applied_rate_ > 0.0 &&
+                 !rate_changed_since_presenting_ && !paused_) {
         underflowed_ = true;
       }
       if (port_state_ != PortState::kEnded) {
@@ -1681,6 +1687,7 @@ void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
       }
       break;
     case penumbra::PlayerState::kPresenting:
+      outstanding_state_events_ = std::max(outstanding_state_events_ - 1, 0);
       port_state_ = PortState::kPresenting;
       rate_changed_since_presenting_ = false;
       recreate_attempts_ = 0;
