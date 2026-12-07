@@ -47,6 +47,14 @@ while its deferred media playlists are unloaded. Once the playlists are loaded, 
 loaded media playlist is static: `EXT-X-PLAYLIST-TYPE:VOD` or `EXT-X-ENDLIST` makes a media playlist static; an
 `EVENT` or an unfinished playlist keeps it dynamic. A mixture remains dynamic, and `live` is then present.
 
+When the master becomes static, its open-ended period is closed at the end of the longest loaded media playlist, so the
+presentation and its period both report a finite duration. The adaptive source does not start fetching media until every
+selected media playlist, video and audio alike, has loaded; otherwise a master that is static would start as dynamic and
+the fetcher would be created without the index resolver that a later rendition switch needs.
+
+The HLS parser accumulates segment start times in whole microseconds. Each `EXTINF` duration is converted once, so a
+segment always starts exactly where the previous one ends, whatever the fractional durations in the playlist.
+
 `generation` counts snapshots. The first snapshot is 0 and each refresh that changes content adds 1.
 
 All times are `MediaTime` and `TimeDelta` from [media types](media-types.md), in presentation time. Parsers
