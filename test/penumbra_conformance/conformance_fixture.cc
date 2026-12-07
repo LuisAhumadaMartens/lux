@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -85,6 +86,8 @@ std::string CapabilityName(Capability capability) {
       return "elementary-stream-step";
     case Capability::kElementaryStreamErrorFixture:
       return "elementary-stream-error-fixture";
+    case Capability::kPresentationFixture:
+      return "presentation-fixture";
   }
   return "unknown";
 }
@@ -183,6 +186,10 @@ absl::StatusOr<std::string> PortHarness::LoadElementaryStreamErrorFixture() {
 
 size_t PortHarness::StepElementaryStream([[maybe_unused]] size_t max_events) {
   return 0;
+}
+
+absl::StatusOr<PresentationFixture> PortHarness::LoadPresentationFixture() {
+  return absl::UnimplementedError("port has no presentation fixture");
 }
 
 StreamConfig VideoStream(uint32_t track) {
@@ -310,6 +317,7 @@ void PortConformanceTest::SetUp() {
       environment_.CreateSequencedTaskRunner(
           umbra::base::TaskPriority::kControl));
   receiver_ = std::make_shared<RecordingReceiver>(control_);
+  last_pump_ = std::chrono::steady_clock::now();
   harness_ = GetParam().factory(control_);
   ASSERT_NE(harness_, nullptr);
 }
@@ -343,6 +351,15 @@ void PortConformanceTest::Run(ControlTaskRunner::Task task) {
 }
 
 void PortConformanceTest::Settle() { environment_.RunUntilIdle(); }
+
+void PortConformanceTest::Pump() {
+  const auto now = std::chrono::steady_clock::now();
+  if (Has(Capability::kAsyncGrants)) {
+    environment_.FastForwardBy(absl::FromChrono(now - last_pump_));
+  }
+  last_pump_ = now;
+  environment_.RunUntilIdle();
+}
 
 absl::Status PortConformanceTest::Create(PlayerConfig config) {
   if (config.streams.empty()) {
@@ -420,7 +437,7 @@ std::optional<size_t> PortConformanceTest::TakeGrant(uint32_t track_id,
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(30);
   while (true) {
-    Settle();
+    Pump();
     size_t granted = 0;
     if (receiver_->ConsumeGrant(track_id, ticket_, &granted)) {
       if (granted == 0) {
@@ -441,7 +458,7 @@ bool PortConformanceTest::WaitForEvents(
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(30);
   while (true) {
-    Settle();
+    Pump();
     if (done(receiver_->Events())) {
       return true;
     }
@@ -455,6 +472,103 @@ bool PortConformanceTest::WaitForEvents(
 
 bool PortConformanceTest::HasGrantSource() {
   return Has(Capability::kDataRequestHook) || Has(Capability::kAsyncGrants);
+}
+
+bool PortConformanceTest::Feed(uint32_t track_id,
+                               const std::vector<EncodedSample>& samples,
+                               size_t* next, size_t limit) {
+  limit = std::min(limit, samples.size());
+  while (*next < limit) {
+    const std::optional<size_t> granted = TakeGrant(track_id, limit - *next);
+    if (!granted.has_value()) {
+      ADD_FAILURE() << "no grant for track " << track_id << " at sample "
+                    << *next;
+      return false;
+    }
+    const size_t count = std::min(*granted, limit - *next);
+    absl::Status status;
+    Run([&] {
+      status = player_->WriteSamples(
+          ticket_, track_id,
+          std::span<const EncodedSample>(samples).subspan(*next, count));
+    });
+    if (!status.ok()) {
+      ADD_FAILURE() << "write failed: " << status;
+      return false;
+    }
+    *next += count;
+  }
+  return true;
+}
+
+absl::Status PortConformanceTest::SetRate(double rate) {
+  absl::Status status;
+  Run([&] { status = player_->SetPlaybackRate(rate); });
+  return status;
+}
+
+bool PortConformanceTest::EndInput(uint32_t track_id) {
+  if (!TakeGrant(track_id, 1).has_value()) {
+    ADD_FAILURE() << "no grant for the end of track " << track_id;
+    return false;
+  }
+  absl::Status status;
+  Run([&] { status = player_->EndOfStream(ticket_, track_id); });
+  if (!status.ok()) {
+    ADD_FAILURE() << "end of stream failed: " << status;
+  }
+  return status.ok();
+}
+
+std::optional<PlaybackSnapshot> PortConformanceTest::Snapshot() {
+  absl::StatusOr<PlaybackSnapshot> snapshot;
+  Run([&] { snapshot = player_->GetSnapshot(); });
+  if (!snapshot.ok()) {
+    ADD_FAILURE() << "snapshot failed: " << snapshot.status();
+    return std::nullopt;
+  }
+  return *snapshot;
+}
+
+void PortConformanceTest::Pass(const PresentationFixture& fixture,
+                               absl::Duration duration) {
+  constexpr absl::Duration kStep = absl::Milliseconds(10);
+  if (!fixture.steppable_clock) {
+    Pump();
+    return;
+  }
+  for (absl::Duration elapsed; elapsed < duration; elapsed += kStep) {
+    absl::Status status;
+    Run([&] { status = harness_->AdvancePlayback(*player_, kStep); });
+    if (!status.ok()) {
+      ADD_FAILURE() << "advance failed: " << status;
+      return;
+    }
+  }
+  Settle();
+}
+
+bool PortConformanceTest::Elapse(
+    const PresentationFixture& fixture, absl::Duration limit,
+    const std::function<bool(const std::vector<PlayerEvent>&)>& done) {
+  if (!fixture.steppable_clock) {
+    return WaitForEvents(done);
+  }
+  constexpr absl::Duration kStep = absl::Milliseconds(10);
+  for (absl::Duration elapsed; elapsed < limit; elapsed += kStep) {
+    Settle();
+    if (done(receiver_->Events())) {
+      return true;
+    }
+    absl::Status status;
+    Run([&] { status = harness_->AdvancePlayback(*player_, kStep); });
+    if (!status.ok()) {
+      ADD_FAILURE() << "advance failed: " << status;
+      return false;
+    }
+  }
+  Settle();
+  return done(receiver_->Events());
 }
 
 absl::Status PortConformanceTest::SeekInBlock(SeekTicket ticket,

@@ -39,6 +39,12 @@
 namespace penumbra::test {
 namespace {
 
+constexpr int64_t kModelAudioMicros = 21'333;
+constexpr int64_t kModelVideoMicros = 33'333;
+constexpr int64_t kModelAudioPrerollMicros = 200'000;
+constexpr int64_t kModelWatermarkMicros = 1'000'000;
+constexpr size_t kModelMaxUnits = 8;
+
 absl::Status CheckBounds(OutputBounds bounds) {
   if (bounds.width < 0 || bounds.height < 0) {
     return absl::InvalidArgumentError("negative output extent");
@@ -93,15 +99,21 @@ absl::Status CheckSample(const EncodedSample& sample,
 FakePlayer::FakePlayer(PlayerConfig config,
                        std::shared_ptr<PlayerCallbacks> callbacks,
                        std::shared_ptr<InstanceBudget> budget,
-                       FakeFaults faults)
+                       FakeFaults faults, bool modelled)
     : config_(std::move(config)),
       ticket_(config_.initial_ticket),
       callbacks_(std::move(callbacks)),
       budget_(std::move(budget)),
-      faults_(faults) {
+      faults_(faults),
+      modelled_(modelled) {
   ++budget_->active;
   ++budget_->created;
   budget_->latest = this;
+  if (modelled_) {
+    rate_ = config_.playback_rate;
+    snapshot_.media_time = MediaTime::Zero();
+    ModelReset();
+  }
 }
 
 FakePlayer::~FakePlayer() {
@@ -180,6 +192,18 @@ absl::Status FakePlayer::WriteSamples(SeekTicket ticket, uint32_t track_id,
   }
   samples_.insert(samples_.end(), samples.begin(), samples.end());
   snapshot_.frames.decoded += samples.size();
+  if (modelled_) {
+    ModelStream* model = ModelFind(track_id);
+    for (const auto& sample : samples) {
+      const auto start = ToMediaTime(sample.pts, Rounding::kNearest);
+      if (model != nullptr && start.has_value()) {
+        model->ends.push_back(
+            *start + TimeDelta::FromMicroseconds(
+                         model->audio ? kModelAudioMicros : kModelVideoMicros));
+      }
+    }
+    return ModelUpdate();
+  }
   return absl::OkStatus();
 }
 
@@ -229,6 +253,12 @@ absl::Status FakePlayer::EndOfStream(SeekTicket ticket, uint32_t track_id) {
     return status;
   }
   ended_[track_id] = true;
+  if (modelled_) {
+    if (ModelStream* model = ModelFind(track_id); model != nullptr) {
+      model->input_ended = true;
+    }
+    return ModelUpdate();
+  }
   std::optional<CallbackScope> scope;
   if (!faults_.deliver_outside_callback_scope) {
     scope.emplace();
@@ -272,6 +302,9 @@ absl::Status FakePlayer::AdvanceTicket(SeekTicket ticket) {
   samples_.clear();
   fragments_.clear();
   snapshot_.frames = {};
+  if (modelled_) {
+    ModelReset();
+  }
   return absl::OkStatus();
 }
 
@@ -311,7 +344,7 @@ absl::Status FakePlayer::SetPlaybackRate(double rate) {
   }
   rates_.push_back(rate);
   rate_ = rate;
-  return absl::OkStatus();
+  return modelled_ ? ModelUpdate() : absl::OkStatus();
 }
 
 absl::Status FakePlayer::SetPreservesPitch(bool preserves_pitch) {
@@ -440,6 +473,33 @@ absl::Status FakePlayer::Advance(absl::Duration elapsed) {
     snapshot_.media_time = MediaTime::Zero();
   }
   ++advances_;
+  if (modelled_) {
+    if (phase_ != ModelPhase::kPresenting) {
+      return absl::OkStatus();
+    }
+    int64_t step = static_cast<int64_t>(
+        static_cast<double>(absl::ToInt64Microseconds(elapsed)) * rate_);
+    const ModelStream* master = ModelMaster();
+    if (master != nullptr) {
+      int64_t limit = snapshot_.media_time.InMicroseconds();
+      if (!master->ends.empty()) {
+        limit = master->ends.back().InMicroseconds();
+      }
+      if (master->input_ended) {
+        for (const auto& stream : model_streams_) {
+          if (!ModelFinished(stream) && !stream.ends.empty()) {
+            limit = std::max(limit, stream.ends.back().InMicroseconds());
+          }
+        }
+      }
+      step = std::min(
+          step,
+          std::max<int64_t>(0, limit - snapshot_.media_time.InMicroseconds()));
+    }
+    snapshot_.media_time =
+        snapshot_.media_time + TimeDelta::FromMicroseconds(step);
+    return ModelUpdate();
+  }
   auto delta = TimeDelta::FromMicroseconds(static_cast<int64_t>(
       static_cast<double>(absl::ToInt64Microseconds(elapsed)) * rate_));
   if (faults_.regress_media_time && advances_ % 2 == 0) {
@@ -459,6 +519,151 @@ absl::Status FakePlayer::EmitState(PlayerState state,
   return callbacks_->OnEvent(
       {.ticket = ticket_,
        .detail = StateChanged{.state = state, .track_id = track_id}});
+}
+
+void FakePlayer::ModelReset() {
+  phase_ = ModelPhase::kPrerolling;
+  model_streams_.clear();
+  for (const auto& stream : config_.streams) {
+    model_streams_.push_back({.track_id = stream.info.track_id,
+                              .audio = stream.info.type() == StreamType::kAudio,
+                              .ends = {},
+                              .input_ended = false,
+                              .reported = false});
+  }
+}
+
+FakePlayer::ModelStream* FakePlayer::ModelFind(uint32_t track_id) {
+  auto it = std::ranges::find_if(model_streams_,
+                                 [track_id](const ModelStream& stream) {
+                                   return stream.track_id == track_id;
+                                 });
+  return it == model_streams_.end() ? nullptr : &*it;
+}
+
+int64_t FakePlayer::ModelBuffered(const ModelStream& stream) const {
+  if (stream.ends.empty()) {
+    return 0;
+  }
+  const int64_t now = snapshot_.media_time.is_finite()
+                          ? snapshot_.media_time.InMicroseconds()
+                          : 0;
+  return std::max<int64_t>(0, stream.ends.back().InMicroseconds() - now);
+}
+
+size_t FakePlayer::ModelUnits(const ModelStream& stream) const {
+  if (stream.audio) {
+    return 0;
+  }
+  const int64_t now = snapshot_.media_time.is_finite()
+                          ? snapshot_.media_time.InMicroseconds()
+                          : 0;
+  return static_cast<size_t>(std::ranges::count_if(
+      stream.ends,
+      [now](MediaTime end) { return end.InMicroseconds() > now; }));
+}
+
+bool FakePlayer::ModelExhausted(const ModelStream& stream) const {
+  return ModelBuffered(stream) == 0 && ModelUnits(stream) == 0;
+}
+
+bool FakePlayer::ModelFinished(const ModelStream& stream) const {
+  if (faults_.end_before_last_output) {
+    return stream.input_ended;
+  }
+  return stream.input_ended && ModelExhausted(stream);
+}
+
+bool FakePlayer::ModelPrerolled(const ModelStream& stream) const {
+  if (faults_.ready_before_preroll) {
+    return std::ranges::any_of(model_streams_, [](const ModelStream& other) {
+      return !other.ends.empty();
+    });
+  }
+  if (stream.input_ended || ModelFinished(stream)) {
+    return true;
+  }
+  const int64_t buffered = ModelBuffered(stream);
+  const size_t units = ModelUnits(stream);
+  if (buffered >= kModelWatermarkMicros || units >= kModelMaxUnits) {
+    return true;
+  }
+  return stream.audio ? buffered >= kModelAudioPrerollMicros : units >= 1;
+}
+
+const FakePlayer::ModelStream* FakePlayer::ModelMaster() const {
+  for (const bool audio : {true, false}) {
+    for (const auto& stream : model_streams_) {
+      if (stream.audio == audio && !ModelFinished(stream)) {
+        return &stream;
+      }
+    }
+  }
+  return nullptr;
+}
+
+absl::Status FakePlayer::ModelEmit(PlayerState state,
+                                   std::optional<uint32_t> track_id) {
+  std::optional<CallbackScope> scope;
+  if (!faults_.deliver_outside_callback_scope) {
+    scope.emplace();
+  }
+  return callbacks_->OnEvent(
+      {.ticket = ticket_,
+       .detail = StateChanged{.state = state, .track_id = track_id}});
+}
+
+absl::Status FakePlayer::ModelUpdate() {
+  if (phase_ == ModelPhase::kEnded) {
+    return absl::OkStatus();
+  }
+  for (auto& stream : model_streams_) {
+    if (!stream.reported && ModelFinished(stream)) {
+      stream.reported = true;
+      auto status = ModelEmit(PlayerState::kEndOfStream, stream.track_id);
+      if (!status.ok()) {
+        return status;
+      }
+    }
+  }
+  const bool all_finished = std::ranges::all_of(
+      model_streams_,
+      [this](const ModelStream& stream) { return ModelFinished(stream); });
+  if (all_finished && !model_streams_.empty()) {
+    phase_ = ModelPhase::kEnded;
+    return ModelEmit(PlayerState::kEndOfStream);
+  }
+  const ModelStream* master = ModelMaster();
+  if (phase_ == ModelPhase::kPresenting && master != nullptr &&
+      !master->input_ended && ModelExhausted(*master)) {
+    phase_ = ModelPhase::kPrerolling;
+    return ModelEmit(PlayerState::kStarved);
+  }
+  if (phase_ == ModelPhase::kPrerolling) {
+    const bool prerolled = std::ranges::all_of(
+        model_streams_,
+        [this](const ModelStream& stream) { return ModelPrerolled(stream); });
+    if (!prerolled) {
+      return absl::OkStatus();
+    }
+    phase_ = ModelPhase::kReady;
+    auto status = absl::OkStatus();
+    if (!(rate_ > 0 && faults_.presenting_without_ready)) {
+      status = ModelEmit(PlayerState::kReady);
+    }
+    if (!status.ok()) {
+      return status;
+    }
+  }
+  if (phase_ == ModelPhase::kReady && rate_ > 0) {
+    phase_ = ModelPhase::kPresenting;
+    return ModelEmit(PlayerState::kPresenting);
+  }
+  if (phase_ == ModelPhase::kPresenting && rate_ <= 0) {
+    phase_ = ModelPhase::kReady;
+    return ModelEmit(PlayerState::kReady);
+  }
+  return absl::OkStatus();
 }
 
 FakeDecoder::FakeDecoder(StreamConfig config, SeekTicket ticket,
@@ -773,8 +978,9 @@ size_t FakeAudioSink::Render(std::span<uint8_t> destination) {
   return read;
 }
 
-FakePort::FakePort(std::shared_ptr<ControlTaskRunner> runner, FakeFaults faults)
-    : runner_(std::move(runner)), faults_(faults) {
+FakePort::FakePort(std::shared_ptr<ControlTaskRunner> runner, FakeFaults faults,
+                   bool modelled)
+    : runner_(std::move(runner)), faults_(faults), modelled_(modelled) {
   http_->SetFaults(
       {.deliver_after_stop = faults.transport_callback_after_stop,
        .regress_arrival_times = faults.transport_arrival_regresses});
@@ -817,7 +1023,7 @@ absl::StatusOr<std::unique_ptr<Player>> FakePort::CreatePlayer(
     return absl::ResourceExhaustedError("fake player instance limit reached");
   }
   return std::make_unique<FakePlayer>(std::move(config), std::move(callbacks),
-                                      budget_, faults_);
+                                      budget_, faults_, modelled_);
 }
 
 absl::StatusOr<DecodingCapability> FakePort::QueryDecoding(

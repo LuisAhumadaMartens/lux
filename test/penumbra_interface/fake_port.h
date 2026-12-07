@@ -38,6 +38,9 @@ struct FakeFaults {
   bool elementary_samples_before_streams = false;
   bool elementary_duplicate_error = false;
   bool elementary_ignore_pause = false;
+  bool ready_before_preroll = false;
+  bool presenting_without_ready = false;
+  bool end_before_last_output = false;
 };
 
 class FakePlayer;
@@ -52,7 +55,8 @@ struct InstanceBudget {
 class FakePlayer final : public Player {
  public:
   FakePlayer(PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks,
-             std::shared_ptr<InstanceBudget> budget, FakeFaults faults = {});
+             std::shared_ptr<InstanceBudget> budget, FakeFaults faults = {},
+             bool modelled = false);
   FakePlayer(const FakePlayer&) = delete;
   FakePlayer& operator=(const FakePlayer&) = delete;
   ~FakePlayer() override;
@@ -95,10 +99,29 @@ class FakePlayer final : public Player {
   const std::vector<MediaFragment>& Fragments() const { return fragments_; }
 
  private:
+  enum class ModelPhase { kPrerolling, kReady, kPresenting, kEnded };
+  struct ModelStream {
+    uint32_t track_id = 0;
+    bool audio = false;
+    std::vector<MediaTime> ends;
+    bool input_ended = false;
+    bool reported = false;
+  };
   absl::Status CheckRunning() const;
   absl::Status AdvanceTicket(SeekTicket ticket);
   absl::Status ConsumeGrant(uint32_t track_id, size_t count);
   const StreamConfig* FindStream(uint32_t track_id) const;
+  void ModelReset();
+  ModelStream* ModelFind(uint32_t track_id);
+  [[nodiscard]] int64_t ModelBuffered(const ModelStream& stream) const;
+  [[nodiscard]] size_t ModelUnits(const ModelStream& stream) const;
+  [[nodiscard]] bool ModelExhausted(const ModelStream& stream) const;
+  [[nodiscard]] bool ModelFinished(const ModelStream& stream) const;
+  [[nodiscard]] bool ModelPrerolled(const ModelStream& stream) const;
+  [[nodiscard]] const ModelStream* ModelMaster() const;
+  absl::Status ModelEmit(PlayerState state,
+                         std::optional<uint32_t> track_id = std::nullopt);
+  absl::Status ModelUpdate();
   PlayerConfig config_;
   SeekTicket ticket_;
   std::shared_ptr<PlayerCallbacks> callbacks_;
@@ -122,6 +145,9 @@ class FakePlayer final : public Player {
   size_t flush_calls_ = 0;
   bool stopped_ = false;
   bool aggregate_ended_ = false;
+  bool modelled_ = false;
+  ModelPhase phase_ = ModelPhase::kPrerolling;
+  std::vector<ModelStream> model_streams_;
   umbra::base::SequenceChecker sequence_;
 };
 
@@ -202,7 +228,7 @@ struct FakeLogEntry {
 class FakePort final : public Port {
  public:
   explicit FakePort(std::shared_ptr<ControlTaskRunner> runner,
-                    FakeFaults faults = {});
+                    FakeFaults faults = {}, bool modelled = false);
   [[nodiscard]] absl::StatusOr<PortLimits> GetLimits() const override;
   [[nodiscard]] BufferBudgets GetBufferBudgets() const override;
   void SetBufferBudgets(BufferBudgets budgets) { buffer_budgets_ = budgets; }
@@ -262,6 +288,7 @@ class FakePort final : public Port {
  private:
   std::shared_ptr<ControlTaskRunner> runner_;
   FakeFaults faults_;
+  bool modelled_ = false;
   std::shared_ptr<InstanceBudget> budget_ = std::make_shared<InstanceBudget>();
   std::shared_ptr<MemoryPressureObserver> memory_observer_;
   std::shared_ptr<CaptionPreferencesObserver> caption_preferences_observer_;
