@@ -38,9 +38,12 @@ The reference-player target remains an in-tree, uninstalled implementation
 library. Its internal Penumbra dependencies include Abseil and non-installed
 contract headers, so it does not meet the installed C++20 header boundary.
 `CreatePlayer` composes the decoder chain, media clock, audio conversion, and
-output sinks. Decoder requests are held while playback rate is zero and
-delivered after a positive rate is set. Audio conversion runs on the control
-sequence and feeds a bounded PCM ring read by the desktop audio callback. The
+output sinks. The reference player reports the presentation states of the port
+contract: `kReady` once every stream is prerolled, `kPresenting` while the clock
+runs and `kStarved` when the clock master runs dry. Decoder requests reach Umbra
+only while a stream is below its watermark, and decoded output that does not fit
+waits in a staging list instead of being dropped. Audio conversion runs on the
+control sequence and feeds a bounded PCM ring read by the desktop audio callback. The
 conformance kit is registered against the headless desktop port, which claims
 `kAsyncGrants` so the flow-control and seek-ticket cases run against its own
 grants and `kVsyncDrive`: the harness installs real `DesktopVideoSink` objects over a recording presenter, so the
