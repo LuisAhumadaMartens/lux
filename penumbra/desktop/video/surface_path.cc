@@ -9,6 +9,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
 
@@ -47,6 +48,20 @@ SurfacePath ResolveSurfacePath(const PresenterCapabilities& capabilities,
     return SurfacePath::kMapped;
   }
   return SurfacePath::kUnsupported;
+}
+
+PresenterCapabilities SdlGpuSurfaceCapabilities() {
+  PresenterCapabilities capabilities;
+  capabilities.imported_surface_kinds = {SurfaceKind::kTexturePlanes};
+  capabilities.cpu_formats = {PixelFormat::kI420, PixelFormat::kNv12,
+                              PixelFormat::kP010};
+  return capabilities;
+}
+
+SurfacePath CoreVideoPathFor(const PresenterCapabilities& capabilities) {
+  return ResolveSurfacePath(
+      capabilities, SurfaceKind::kCoreVideoPixelBuffer,
+      SurfaceLayout{.format = PixelFormat::kNv12, .size = PixelSize{}}, true);
 }
 
 bool AllowsHardwareCandidate(HardwarePreference preference, SurfacePath path) {

@@ -175,20 +175,25 @@ add_library(penumbra_desktop_port STATIC
   video/gpu_overlay_renderer.cc
   video/gpu_presenter.cc
   video/sdl_session.cc)
+if(NOT APPLE)
+  target_sources(penumbra_desktop_port PRIVATE video/hardware_decode.cc)
+endif()
 set_source_files_properties(caption_preferences.cc audio_preferences.cc
   PROPERTIES COMPILE_OPTIONS "-fvisibility=hidden")
 if(APPLE)
   target_sources(penumbra_desktop_port PRIVATE
     audio_preferences_mac.mm
     caption_preferences_mac.mm
-    video/core_video_surface.mm)
+    video/core_video_surface.mm
+    video/videotoolbox_support.mm)
   set_source_files_properties(audio_preferences_mac.mm PROPERTIES
     COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
   set_source_files_properties(caption_preferences_mac.mm PROPERTIES
     COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
   target_link_libraries(penumbra_desktop_port PRIVATE
     "-framework Foundation" "-framework CoreFoundation" "-framework CoreGraphics"
-    "-framework CoreVideo" "-framework MediaAccessibility")
+    "-framework CoreVideo" "-framework CoreMedia" "-framework VideoToolbox"
+    "-framework MediaAccessibility")
   target_sources(penumbra_desktop_port PRIVATE video/metal_presenter.mm)
   set_source_files_properties(video/metal_presenter.mm PROPERTIES
     COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")

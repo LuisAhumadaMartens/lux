@@ -135,7 +135,7 @@
       "evidence": [
         "Pinned vcpkg port manifest has an explicit null license field.",
         "The overlay port in cmake/ports/ffmpeg pins FFmpeg 9.1 source and patches and offers only the avcodec, avformat and swresample features.",
-        "The overlay configure command passes --disable-gpl, --disable-version3, --disable-nonfree, --disable-autodetect, --disable-network, --disable-protocols and --disable-everything, then enables only the decoders, parsers and demuxers of components.txt; the portfile rejects any gpl, version3, nonfree, protocol, encoder, muxer, hwaccel or external library option.",
+        "The overlay configure command passes --disable-gpl, --disable-version3, --disable-nonfree, --disable-autodetect, --disable-network, --disable-protocols and --disable-everything, then enables only the decoders, parsers and demuxers of components.txt; the portfile rejects any gpl, version3, nonfree, protocol, encoder, muxer or external library option, and any hwaccel option except the h264 and hevc VideoToolbox hwaccels that only the macOS build enables, which use the system VideoToolbox, CoreMedia and CoreVideo frameworks and no third-party code.",
         "Selected manifest features are avcodec, avformat and swresample with default features disabled.",
         "Installed per-port SPDX 2.3 licenseConcluded is LicenseRef-vcpkg-null.",
         "Installed per-port copyright names COPYING.LGPLv2.1 and states LGPL Version 2.1.",

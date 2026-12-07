@@ -40,9 +40,9 @@
 #include "penumbra/desktop/ffmpeg_fallback_demuxer.h"
 #include "penumbra/desktop/file_byte_stream_provider.h"
 #include "penumbra/desktop/http_content_range.h"
-#include "penumbra/desktop/software_decoder_probe.h"
 #include "penumbra/desktop/stderr_log_sink.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
+#include "penumbra/desktop/video/hardware_decode.h"
 #include "penumbra/desktop/video/headless_video_sink.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/sdl_session.h"
@@ -1166,12 +1166,17 @@ class DesktopPort final : public Port,
         http_provider_(
             std::make_shared<HttpByteStreamProvider>(transport_, options_)),
         capabilities_({.disabled_decoders = options_.disabled_decoders,
-                       .max_video_height = options_.max_video_height},
-                      std::make_shared<SoftwareDecoderProbe>()),
+                       .max_video_height = options_.max_video_height,
+                       .hardware_decode_offered = HardwareDecodeOffered(
+                           options_.decoder_settings.prefer_hardware)},
+                      MakeDecoderProbe()),
         components_({.video_threads = options_.video_threads,
                      .av1_apply_film_grain = options_.av1_apply_film_grain,
                      .av1_max_frame_delay = options_.av1_max_frame_delay,
-                     .av1_operating_point = options_.av1_operating_point}) {}
+                     .av1_operating_point = options_.av1_operating_point,
+                     .videotoolbox_frame_wrapper = MakeHardwareFrameWrapper(
+                         options_.decoder_settings.prefer_hardware)},
+                    MakeDecoderProbe()) {}
 
   DesktopPortOptions options_;
   std::shared_ptr<WindowBinding> binding_;

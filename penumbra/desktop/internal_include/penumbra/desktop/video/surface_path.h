@@ -36,6 +36,11 @@ constexpr std::string_view SurfacePathName(SurfacePath path) {
     const PresenterCapabilities& capabilities, SurfaceKind kind,
     SurfaceLayout layout, bool mappable);
 
+[[nodiscard]] PresenterCapabilities SdlGpuSurfaceCapabilities();
+
+[[nodiscard]] SurfacePath CoreVideoPathFor(
+    const PresenterCapabilities& capabilities);
+
 [[nodiscard]] bool AllowsHardwareCandidate(HardwarePreference preference,
                                            SurfacePath path);
 
