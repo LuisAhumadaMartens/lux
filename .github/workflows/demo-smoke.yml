@@ -1,0 +1,84 @@
+name: Demo smoke
+
+on:
+  workflow_call:
+    inputs:
+      url:
+        type: string
+        required: false
+        default: https://lux.cat/demo/
+  workflow_dispatch:
+    inputs:
+      url:
+        description: Address of the deployed demo
+        type: string
+        default: https://lux.cat/demo/
+  schedule:
+    - cron: "37 6 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-smoke-${{ github.event_name }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  presets:
+    name: Check the preset streams
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/site/.nvmrc
+            tools/site/demo
+          sparse-checkout-cone-mode: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: tools/site/.nvmrc
+          package-manager-cache: false
+      - name: Fetch the start of every preset with a cross-origin request
+        run: node tools/site/demo/check-presets.mjs
+
+  smoke:
+    name: Smoke test the deployed demo
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      DEMO_URL: ${{ inputs.url || 'https://lux.cat/demo/' }}
+    defaults:
+      run:
+        working-directory: tools/site
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install pnpm
+        env:
+          PNPM_VERSION: 12.16.1
+          PNPM_SHA256: 565ff81174a14f6f7bd5d84c1b17e51031a80230d370a1fe24be5d16bd02a825
+        run: |
+          archive="$RUNNER_TEMP/pnpm.tar.gz"
+          curl -sSfL -o "$archive" \
+            "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-x64.tar.gz"
+          echo "${PNPM_SHA256}  ${archive}" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/pnpm"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/pnpm"
+          echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: tools/site/.nvmrc
+          package-manager-cache: false
+      - name: Install site dependencies from the lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Install headless Chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Open the demo on a desktop, an iPhone and an Android phone profile
+        run: node demo/smoke.mjs --url "$DEMO_URL"

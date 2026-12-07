@@ -147,7 +147,13 @@ class PlaybackStateMachine {
   EventQueue& Events() { return events_; }
 
  private:
-  enum class PortState : uint8_t { kNone, kReady, kPresenting, kEnded };
+  enum class PortState : uint8_t {
+    kNone,
+    kReady,
+    kPresenting,
+    kEnded,
+    kStarved
+  };
 
   struct TrackState {
     uint32_t track_id = 0;
@@ -224,6 +230,7 @@ class PlaybackStateMachine {
                       const std::vector<umbra::player::VideoTrack>& video);
   void OnSourceFailed(base::ErrorDetail detail);
   void OnSourceDuration(penumbra::MediaTime duration);
+  void OnSourceSeekableRange(std::optional<SeekableRange> range);
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
   bool WritePendingSamples(TrackState& track);

@@ -141,8 +141,10 @@ the source and desktop presenter work that is not yet present in this tree.
 
 ## Port contract assumptions
 
-The Penumbra `Player` has no play or pause call, and `PlayerState` only has `kReady`, `kPresenting` and
-`kEndOfStream`. The machine therefore uses these readings, which #71's conformance kit should confirm:
+The Penumbra `Player` has no play or pause call. Contract version 16
+([ADR-0049](../adr/0049-report-port-readiness-and-starvation-and-keep-the-forward-buffer-in-umbra.md),
+[presentation states](port-contract.md#presentation-states)) defines `kReady`, `kPresenting`, `kStarved` and
+`kEndOfStream`. The machine uses them as follows:
 
 - A new player holds the clock at rate 0 until `SetPlaybackRate` is called. The machine sets 0 right after creation.
 - Pausing, buffering, seeking and ending hold the port with `SetPlaybackRate(0)`. Playing sets the element's
@@ -150,8 +152,13 @@ The Penumbra `Player` has no play or pause call, and `PlayerState` only has `kRe
 - `kReady` means the port holds presentable data and the clock is not advancing: after a seek or a start, and when
   output starves. `kPresenting` means the clock advances. A track-less `kEndOfStream` means every stream drained, and
   per-track `kEndOfStream` events are ignored.
-- A `kReady` event while the clock is presenting, the element is not paused, and no rate command was sent since the
-  last `kPresenting`, is an **underflow**. A `kReady` caused by the machine's own rate 0 is not.
+- `kStarved` after `kPresenting` is an **underflow**. `readyState` drops to `HAVE_CURRENT_DATA` and stays there
+  until the port reports `kReady` again; data written in between does not end the stall. A `kStarved` that does not
+  follow `kPresenting` is ignored.
+- Until the machine moves to the sample store ([presentation flow](presentation-flow.md#status-on-main)), it also
+  keeps the earlier inference for ports that predate version 16: a `kReady` event while the clock is presenting,
+  the element is not paused, and no rate command was sent since the last `kPresenting`, is an underflow that the
+  next write clears. A `kReady` caused by the machine's own rate 0 is not.
 - Buffering holds the port at rate 0, so the machine, not the port, decides when to resume: playback restarts when
   `readyState` is back at `HAVE_FUTURE_DATA`, which needs the preroll amount of data after a stall.
 
@@ -173,7 +180,7 @@ machine's own accounting: the end of the media written to the port per track, an
 |-------|-----------|
 | `HAVE_NOTHING` | No metadata |
 | `HAVE_METADATA` | The port has not reported `kReady` for this generation. Every seek, flush and recreation starts here |
-| `HAVE_CURRENT_DATA` | The port is ready, and the lowest track has less than `playback.preroll_ms` of data ahead of the position, or the output underflowed since the last write |
+| `HAVE_CURRENT_DATA` | The port is ready, and the lowest track has less than `playback.preroll_ms` of data ahead of the position, or the output underflowed since the last write, or the port reported `kStarved` and has not reported `kReady` since |
 | `HAVE_FUTURE_DATA` | The lowest track has at least `playback.preroll_ms` ahead |
 | `HAVE_ENOUGH_DATA` | The lowest track has at least twice `playback.preroll_ms` ahead. A track whose end of stream was accepted counts as unlimited |
 

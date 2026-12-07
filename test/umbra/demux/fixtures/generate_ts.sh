@@ -29,3 +29,10 @@ x264=(-c:v libx264 -preset veryfast -threads 1 -profile:v main -g 25 -bf 2)
 "$ffmpeg" "${quiet[@]}" -f lavfi -i "$audio_src" -f lavfi -i "$audio_src" \
   -map 0:a -map 1:a -c:a:0 mp2 -b:a:0 128k -c:a:1 eac3 -b:a:1 128k \
   "${bitexact[@]}" -f mpegts "$out/mp2_eac3.ts"
+
+for index in 0 1; do
+  "$ffmpeg" "${quiet[@]}" -f lavfi -i 'testsrc2=size=128x72:rate=25:duration=4' \
+    -an -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p \
+    -g 25 -keyint_min 25 -sc_threshold 0 -bf 0 -muxdelay 0 -muxpreload 0 \
+    -f mpegts -output_ts_offset "$((index * 4))" "$out/hls_sliding_$index.ts"
+done
