@@ -119,6 +119,8 @@ export const settingKinds = Object.freeze({
   "text.enabled": "boolean",
   "text.font_family": "enum",
   "text.font_size_percent": "integer",
+  "text.layout.avoid_controls": "boolean",
+  "text.layout.safe_area_percent": "integer",
   "text.position_offset_percent": "integer",
   "text.sideload.auto_discover": "boolean",
   "text.sideload.max_bytes": "integer",
