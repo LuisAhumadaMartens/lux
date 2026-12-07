@@ -122,6 +122,7 @@ struct Item {
   uint64_t estimated_bytes = 0;
   uint64_t request_id = 0;
   bool from_cache = false;
+  bool prefetch = false;
   penumbra::SharedBytes bytes;
   bool streamed = false;
 };
@@ -137,6 +138,8 @@ struct Stream {
   std::deque<Item> queue;
   std::optional<std::string> last_init_key;
   std::optional<std::pair<std::string, penumbra::SharedBytes>> combined_init;
+  std::optional<StreamSuccessor> successor;
+  std::string prefetched_init_key;
   absl::Status error;
   bool end_reported = false;
   bool waiting = false;
@@ -605,6 +608,7 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
                            std::optional<MediaTime> period_end,
                            bool period_closed);
   void ClearTrack(StreamKind kind);
+  void SetSuccessor(StreamKind kind, std::optional<StreamSuccessor> successor);
   uint64_t Seek(MediaTime position);
   void OnBufferChanged();
   void Retry(StreamKind kind);
@@ -642,6 +646,7 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
   bool PlanIndexFetch(StreamKind kind, Stream& stream);
   bool PlanMedia(StreamKind kind, Stream& stream,
                  const manifest::SegmentIndex& index);
+  bool QueueSuccessorInit(Stream& stream);
   std::vector<Candidate> CollectCandidates() const;
   void DispatchAll();
   absl::Status StartItem(StreamKind kind, Item& item,
@@ -790,6 +795,8 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
   stream.provider = stream.selection.track->segments;
   stream.last_init_key.reset();
   stream.combined_init.reset();
+  stream.successor.reset();
+  stream.prefetched_init_key.clear();
   stream.error = absl::OkStatus();
   stream.end_reported = false;
   stream.waiting = false;
@@ -863,6 +870,23 @@ void SegmentFetcher::Impl::ClearTrack(StreamKind kind) {
   stream.generation = ++generation_;
 }
 
+void SegmentFetcher::Impl::SetSuccessor(
+    StreamKind kind, std::optional<StreamSuccessor> successor) {
+  assert(sequence_.CalledOnValidSequence());
+  Stream& stream = StreamOf(kind);
+  const bool same = stream.successor.has_value() == successor.has_value() &&
+                    (!successor.has_value() ||
+                     (stream.successor->track == successor->track &&
+                      stream.successor->base_url == successor->base_url &&
+                      stream.successor->start == successor->start));
+  if (same) {
+    return;
+  }
+  stream.successor = std::move(successor);
+  stream.prefetched_init_key.clear();
+  Schedule();
+}
+
 uint64_t SegmentFetcher::Impl::Seek(MediaTime position) {
   assert(sequence_.CalledOnValidSequence());
   position_ = position;
@@ -877,6 +901,7 @@ uint64_t SegmentFetcher::Impl::Seek(MediaTime position) {
     stream.frontier = position;
     stream.delivered_until = position;
     stream.last_init_key.reset();
+    stream.prefetched_init_key.clear();
     stream.error = absl::OkStatus();
     stream.end_reported = false;
     stream.waiting = false;
@@ -973,6 +998,9 @@ bool SegmentFetcher::Impl::DeliverStream(StreamKind kind) {
       case ItemKind::kKey:
         break;
       case ItemKind::kInit: {
+        if (item.prefetch) {
+          break;
+        }
         InitSegmentData data;
         data.kind = kind;
         data.track = item.track;
@@ -1154,6 +1182,7 @@ bool SegmentFetcher::Impl::PlanMedia(StreamKind kind, Stream& stream,
     const auto position = LocateNext(index, stream.frontier);
     if (!position.has_value()) {
       stream.waiting = stream.selection.dynamic;
+      changed = QueueSuccessorInit(stream) || changed;
       break;
     }
     const manifest::Segment segment = index.At(*position);
@@ -1181,6 +1210,61 @@ bool SegmentFetcher::Impl::PlanMedia(StreamKind kind, Stream& stream,
     changed = true;
   }
   return changed;
+}
+
+bool SegmentFetcher::Impl::QueueSuccessorInit(Stream& stream) {
+  if (!stream.successor.has_value() || stream.successor->track == nullptr) {
+    return false;
+  }
+  if (stream.selection.dynamic && !stream.selection.period_closed &&
+      !(stream.selection.period_end.has_value() &&
+        stream.frontier >= *stream.selection.period_end)) {
+    return false;
+  }
+  const StreamSuccessor& successor = *stream.successor;
+  const manifest::SegmentIndex* index = successor.track->segments.Index();
+  if (index == nullptr) {
+    return false;
+  }
+  const auto position = LocateNext(*index, successor.start);
+  if (!position.has_value()) {
+    return false;
+  }
+  const manifest::Segment segment = index->At(*position);
+  if (!segment.init_index.has_value() ||
+      *segment.init_index >= index->InitSections().size()) {
+    return false;
+  }
+  const manifest::InitSection& section =
+      index->InitSections()[*segment.init_index];
+  if (section.key_index.has_value()) {
+    return false;
+  }
+  auto url = ResolveUrl(successor.base_url, section.uri);
+  if (!url.ok()) {
+    return false;
+  }
+  std::string key = InitCacheKey(*url, section.byte_range);
+  if (stream.prefetched_init_key == key) {
+    return false;
+  }
+  stream.prefetched_init_key = key;
+  if (stream.last_init_key == key || cache_.Find(key).has_value() ||
+      std::ranges::any_of(stream.queue, [&](const Item& queued) {
+        return queued.kind == ItemKind::kInit && queued.cache_key == key;
+      })) {
+    return false;
+  }
+  Item item;
+  item.kind = ItemKind::kInit;
+  item.prefetch = true;
+  item.track = successor.track->id;
+  item.init = section;
+  item.url = *std::move(url);
+  item.range = section.byte_range;
+  item.cache_key = std::move(key);
+  stream.queue.push_back(std::move(item));
+  return true;
 }
 
 absl::StatusOr<KeyTarget> SegmentFetcher::Impl::QueueKey(
@@ -1376,7 +1460,12 @@ void SegmentFetcher::Impl::DispatchAll() {
     }
     const absl::Status started = StartItem(kind, item, candidate.request_class);
     if (!started.ok()) {
-      Fail(kind, started);
+      if (item.prefetch) {
+        item.state = ItemState::kDone;
+        dirty_ = true;
+      } else {
+        Fail(kind, started);
+      }
     }
   }
 }
@@ -1565,6 +1654,13 @@ void SegmentFetcher::Impl::FailRequest(uint64_t id, absl::Status status) {
   }
   const StreamKind request_kind = found->second.kind;
   const std::string key_cache_key = found->second.key_uri;
+  if (Item* failed_item = FindItem(request_kind, id);
+      failed_item != nullptr && failed_item->prefetch) {
+    failed_item->state = ItemState::kDone;
+    ReleaseRequest(id, true);
+    Schedule();
+    return;
+  }
   if (key_cache_key.empty()) {
     Fail(request_kind, std::move(status));
     return;
@@ -1850,6 +1946,11 @@ absl::Status SegmentFetcher::UpdateTrack(
 }
 
 void SegmentFetcher::ClearTrack(StreamKind kind) { impl_->ClearTrack(kind); }
+
+void SegmentFetcher::SetSuccessor(StreamKind kind,
+                                  std::optional<StreamSuccessor> successor) {
+  impl_->SetSuccessor(kind, std::move(successor));
+}
 
 uint64_t SegmentFetcher::Seek(penumbra::MediaTime position) {
   return impl_->Seek(position);

@@ -264,6 +264,15 @@ track delivers it again with `from_cache` set, because a reset demuxer needs it.
 and no timing sample. A combined DASH index and init response retains its init slice until delivery even if its cache
 entry is evicted.
 
+A caller can name the track that follows the selected one with `SetSuccessor(kind, successor)`, giving the track, its base
+URL and the time at which it starts. When the stream has queued its last segment (for a dynamic presentation, when the
+period is closed or the frontier has reached its end), the fetcher queues one prefetch item for the initialisation
+section of the successor's first segment, so the period handover finds it in the cache. The item is a `kInit` request,
+so it is dispatched ahead of media. It is never delivered to the sink. The fetcher skips the prefetch when the section is
+already cached, queued or in flight, when the successor's index is not resolved, and when the section needs an HLS key.
+A failed prefetch is dropped without failing the stream; the handover then requests the section normally. A new
+selection or a seek discards the successor, so the caller sets it again after each one.
+
 The key cache is shared by the audio and video loaders and holds at most 64 entries. Its identity combines the
 resolved URI with the key tag's method, format and IV, so a rotation does not reuse the previous tag's bytes. A key
 response is accepted only when it contains exactly 16 bytes.

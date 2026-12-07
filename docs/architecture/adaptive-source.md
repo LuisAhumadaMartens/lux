@@ -168,12 +168,29 @@ first later period of the new presentation.
 
 Decoder reconfiguration across periods relies on the first sample after a new
 initialisation segment carrying its configuration, as for a rendition switch.
-Period continuity and connectivity descriptors are not yet read, so a boundary
-that signals continuity is treated as an ordinary change. Prefetching the next
-period's initialisation data before the boundary, and updating the player's
-published track list after an automatic period transition, are not yet
-implemented. A seek republishes the track list of its destination. Streams
-absent when the source first opens cannot be added to the existing player merely
+The source announces a configuration only when it differs from the last one it
+delivered for the stream, so a boundary between identical configurations causes
+no reconfiguration. The parser reads the `urn:mpeg:dash:period-continuity:2015`
+and `urn:mpeg:dash:period-connectivity:2015` descriptors of a Period into
+`Period::continuous_with` and `Period::connected_with`, and continuity implies
+connectivity. When a stream hands over to a Period that signals continuity with
+the outgoing one, the first sample's configuration is compared without the codec
+string, the time base and the language, so those differences announce nothing.
+The codec, the codec configuration bytes, the framing, the picture size, the
+colour description and the sample rate or channel layout must still match,
+otherwise the source announces the change as for any other boundary. Connectivity
+alone changes nothing: timestamps already continue across Periods, because the
+period timeline mapping places every Period at its start.
+
+The source gives the fetcher the track that follows each selected stream, found
+with the rules above, after every selection and every committed presentation
+update. The fetcher prefetches that track's initialisation data once the
+outgoing stream has queued its last segment ([segment
+fetching](segment-fetching.md)), so a handover with a new initialisation segment
+waits for no request. A dynamic presentation without the next Period has no
+successor. Updating the player's published track list after an automatic period
+transition is not yet implemented. A seek republishes the track list of its
+destination. Streams absent when the source first opens cannot be added to the existing player merely
 by seeking to a later period. Untimed early-available DASH periods at the end of
 a dynamic MPD are omitted until their timing becomes known.
 When adjacent segments overlap in presentation time, video samples before the

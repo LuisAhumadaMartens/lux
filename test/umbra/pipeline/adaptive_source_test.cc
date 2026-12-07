@@ -8110,5 +8110,276 @@ TEST(AdaptiveSourceTest, ManualAudioSelectionUsesTheAudioStreamPeriod) {
   EXPECT_EQ(harness.source->SelectedVideoTrackId(), "video");
 }
 
+struct PeriodSpec {
+  std::string id;
+  std::string fixture;
+  std::string codecs;
+  int32_t width = 0;
+  int32_t height = 0;
+  std::string descriptors;
+  std::string language;
+};
+
+constexpr int64_t kPeriodSegments = 4;
+constexpr int64_t kPeriodFrames = 200;
+constexpr int64_t kPeriodSeconds = 8;
+
+std::string MultiPeriodManifest(const std::vector<PeriodSpec>& periods) {
+  std::string xml = "<MPD type='static' mediaPresentationDuration='PT" +
+                    std::to_string(kPeriodSeconds * periods.size()) +
+                    "S' minBufferTime='PT1S'>";
+  int64_t start = 0;
+  for (const PeriodSpec& period : periods) {
+    xml += "<Period id='" + period.id + "' start='PT" + std::to_string(start) +
+           "S' duration='PT" + std::to_string(kPeriodSeconds) + "S'>" +
+           period.descriptors +
+           "<AdaptationSet id='v' mimeType='video/mp4' "
+           "segmentAlignment='true' startWithSAP='1'><Representation id='r' "
+           "bandwidth='300000' width='" +
+           std::to_string(period.width) + "' height='" +
+           std::to_string(period.height) + "' frameRate='25' codecs='" +
+           period.codecs +
+           "'><SegmentList timescale='12800' duration='25600'>"
+           "<Initialization sourceURL='" +
+           period.id + "/init.mp4'/>";
+    for (int64_t segment = 0; segment < kPeriodSegments; ++segment) {
+      xml += "<SegmentURL media='" + period.id + "/" + std::to_string(segment) +
+             ".m4s'/>";
+    }
+    xml += "</SegmentList></Representation></AdaptationSet></Period>";
+    start += kPeriodSeconds;
+  }
+  return xml + "</MPD>";
+}
+
+std::vector<uint8_t> WithMovieLanguage(std::vector<uint8_t> init,
+                                       std::string_view language) {
+  const std::string_view bytes(reinterpret_cast<const char*>(init.data()),
+                               init.size());
+  const size_t box = bytes.find("mdhd");
+  EXPECT_NE(box, std::string_view::npos);
+  EXPECT_EQ(language.size(), 3U);
+  if (box == std::string_view::npos || language.size() != 3U) {
+    return init;
+  }
+  const size_t offset = box + 4 + 20;
+  const uint32_t packed =
+      ((static_cast<uint32_t>(language[0] - 0x60) & 0x1F) << 10) |
+      ((static_cast<uint32_t>(language[1] - 0x60) & 0x1F) << 5) |
+      (static_cast<uint32_t>(language[2] - 0x60) & 0x1F);
+  init.at(offset) = static_cast<uint8_t>(packed >> 8);
+  init.at(offset + 1) = static_cast<uint8_t>(packed & 0xFF);
+  return init;
+}
+
+class MultiPeriodHarness {
+ public:
+  explicit MultiPeriodHarness(const std::vector<PeriodSpec>& periods)
+      : transport_(std::make_shared<RoutingTransport>()) {
+    for (const PeriodSpec& period : periods) {
+      CmafRendition rendition = SplitFragmentedMp4(ReadFixture(period.fixture));
+      EXPECT_EQ(rendition.segments.size(),
+                static_cast<size_t>(kPeriodSegments));
+      if (!period.language.empty()) {
+        rendition.init =
+            WithMovieLanguage(std::move(rendition.init), period.language);
+      }
+      const std::string base = "https://cdn.example/" + period.id;
+      transport_->Add(base + "/init.mp4", rendition.init);
+      for (size_t segment = 0; segment < rendition.segments.size(); ++segment) {
+        transport_->Add(base + "/" + std::to_string(segment) + ".m4s",
+                        rendition.segments.at(segment));
+      }
+    }
+    auto parsed = manifest::ParseDashMpd(MultiPeriodManifest(periods),
+                                         "https://cdn.example/manifest.mpd");
+    EXPECT_TRUE(parsed.ok()) << parsed.status();
+    AdaptiveSourceConfig config = MakeConfig(environment_);
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(*parsed));
+    config.manifest_url = "https://cdn.example/manifest.mpd";
+    config.transport = transport_;
+    config.initial_audio_track.reset();
+    runner_ = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    EXPECT_TRUE(created.ok()) << created.status();
+    source_ = std::move(*created);
+    sink_ = std::make_shared<RecordingSink>();
+    runner_->PostTask([this] { source_->Open(sink_); });
+    environment_.RunUntilIdle();
+  }
+
+  ~MultiPeriodHarness() { source_->Close(); }
+
+  MultiPeriodHarness(const MultiPeriodHarness&) = delete;
+  MultiPeriodHarness& operator=(const MultiPeriodHarness&) = delete;
+
+  void PlayToEnd() {
+    for (int round = 0; round < 400 && !sink_->ended && !sink_->error;
+         ++round) {
+      while (!transport_->NextUrl().empty()) {
+        transport_->ReleaseNext();
+        environment_.RunUntilIdle();
+      }
+      runner_->PostTask([this] {
+        source_->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+      });
+      environment_.RunUntilIdle();
+    }
+  }
+
+  [[nodiscard]] std::vector<size_t> ConfigChanges() const {
+    std::vector<size_t> positions;
+    for (size_t index = 0; index < sink_->samples.size(); ++index) {
+      if (sink_->samples.at(index).config_change != nullptr) {
+        positions.push_back(index);
+      }
+    }
+    return positions;
+  }
+
+  [[nodiscard]] size_t Position(const std::string& url) const {
+    const auto& released = transport_->Released();
+    return static_cast<size_t>(std::ranges::find(released, url) -
+                               released.begin());
+  }
+
+  base::TestTaskEnvironment environment_;
+  std::shared_ptr<RoutingTransport> transport_;
+  std::shared_ptr<base::SequencedTaskRunner> runner_;
+  std::unique_ptr<AdaptiveSource> source_;
+  std::shared_ptr<RecordingSink> sink_;
+};
+
+TEST(AdaptiveSourceTest, MixedCodecPeriodsPlayOnOneContinuousTimeline) {
+  MultiPeriodHarness harness({{.id = "a",
+                               .fixture = "abr_baseline_160x90.mp4",
+                               .codecs = "avc1.42c00a",
+                               .width = 160,
+                               .height = 90,
+                               .descriptors = "",
+                               .language = ""},
+                              {.id = "b",
+                               .fixture = "abr_hevc_160x90.mp4",
+                               .codecs = "hvc1.1.6.L30.B0",
+                               .width = 160,
+                               .height = 90,
+                               .descriptors = "",
+                               .language = ""},
+                              {.id = "c",
+                               .fixture = "abr_high_320x180.mp4",
+                               .codecs = "avc1.64000d",
+                               .width = 320,
+                               .height = 180,
+                               .descriptors = "",
+                               .language = ""}});
+  harness.PlayToEnd();
+  ASSERT_FALSE(harness.sink_->error.has_value());
+  EXPECT_TRUE(harness.sink_->ended);
+  const auto& samples = harness.sink_->samples;
+  ASSERT_EQ(samples.size(), static_cast<size_t>(3 * kPeriodFrames));
+  for (size_t index = 0; index < samples.size(); ++index) {
+    const auto pts = penumbra::ToMediaTime(samples.at(index).pts,
+                                           penumbra::Rounding::kNearest);
+    ASSERT_TRUE(pts.has_value());
+    EXPECT_EQ(pts->InMicroseconds(), static_cast<int64_t>(index) * 40'000)
+        << index;
+  }
+  EXPECT_EQ(harness.ConfigChanges(),
+            (std::vector<size_t>{static_cast<size_t>(kPeriodFrames),
+                                 static_cast<size_t>(2 * kPeriodFrames)}));
+  EXPECT_EQ(samples.at(kPeriodFrames).config_change->codec,
+            penumbra::CodecId::kHevc);
+  EXPECT_EQ(samples.at(2 * kPeriodFrames).config_change->codec,
+            penumbra::CodecId::kH264);
+  EXPECT_TRUE(samples.at(kPeriodFrames).key_frame);
+  EXPECT_TRUE(samples.at(2 * kPeriodFrames).key_frame);
+}
+
+TEST(AdaptiveSourceTest, NextPeriodInitialisationIsFetchedBeforeItsMedia) {
+  MultiPeriodHarness harness({{.id = "a",
+                               .fixture = "abr_baseline_160x90.mp4",
+                               .codecs = "avc1.42c00a",
+                               .width = 160,
+                               .height = 90,
+                               .descriptors = "",
+                               .language = ""},
+                              {.id = "b",
+                               .fixture = "abr_hevc_160x90.mp4",
+                               .codecs = "hvc1.1.6.L30.B0",
+                               .width = 160,
+                               .height = 90,
+                               .descriptors = "",
+                               .language = ""}});
+  harness.PlayToEnd();
+  ASSERT_FALSE(harness.sink_->error.has_value());
+  const auto& released = harness.transport_->Released();
+  EXPECT_EQ(std::ranges::count(released, "https://cdn.example/b/init.mp4"), 1);
+  EXPECT_EQ(harness.Position("https://cdn.example/b/init.mp4"),
+            harness.Position("https://cdn.example/a/3.m4s") + 1);
+  EXPECT_LT(harness.Position("https://cdn.example/b/init.mp4"),
+            harness.Position("https://cdn.example/b/0.m4s"));
+}
+
+TEST(AdaptiveSourceTest,
+     ContinuitySuppressesReconfigurationForCosmeticChanges) {
+  for (const bool signalled : {false, true}) {
+    SCOPED_TRACE(signalled);
+    MultiPeriodHarness harness(
+        {{.id = "a",
+          .fixture = "abr_baseline_160x90.mp4",
+          .codecs = "avc1.42c00a",
+          .width = 160,
+          .height = 90,
+          .descriptors = "",
+          .language = "eng"},
+         {.id = "b",
+          .fixture = "abr_baseline_160x90.mp4",
+          .codecs = "avc1.42c00a",
+          .width = 160,
+          .height = 90,
+          .descriptors =
+              signalled ? "<SupplementalProperty "
+                          "schemeIdUri='urn:mpeg:dash:period-continuity:2015' "
+                          "value='a'/>"
+                        : "",
+          .language = "spa"}});
+    harness.PlayToEnd();
+    ASSERT_FALSE(harness.sink_->error.has_value());
+    EXPECT_EQ(harness.sink_->samples.size(),
+              static_cast<size_t>(2 * kPeriodFrames));
+    if (signalled) {
+      EXPECT_TRUE(harness.ConfigChanges().empty());
+    } else {
+      EXPECT_EQ(harness.ConfigChanges(),
+                (std::vector<size_t>{static_cast<size_t>(kPeriodFrames)}));
+    }
+  }
+}
+
+TEST(AdaptiveSourceTest, ContinuityDoesNotHideACodecChange) {
+  MultiPeriodHarness harness(
+      {{.id = "a",
+        .fixture = "abr_baseline_160x90.mp4",
+        .codecs = "avc1.42c00a",
+        .width = 160,
+        .height = 90,
+        .descriptors = "",
+        .language = ""},
+       {.id = "b",
+        .fixture = "abr_hevc_160x90.mp4",
+        .codecs = "hvc1.1.6.L30.B0",
+        .width = 160,
+        .height = 90,
+        .descriptors = "<SupplementalProperty "
+                       "schemeIdUri='urn:mpeg:dash:period-continuity:2015' "
+                       "value='a'/>",
+        .language = ""}});
+  harness.PlayToEnd();
+  ASSERT_FALSE(harness.sink_->error.has_value());
+  EXPECT_EQ(harness.ConfigChanges(),
+            (std::vector<size_t>{static_cast<size_t>(kPeriodFrames)}));
+}
+
 }
 }

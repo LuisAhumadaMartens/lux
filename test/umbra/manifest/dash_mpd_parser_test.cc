@@ -1905,5 +1905,63 @@ TEST(DashMpdParserTest, ExcludesAdaptationWithUnknownEssentialProperty) {
             DashSwitchingSetId("known"));
 }
 
+TEST(DashMpdParserTest, ReadsPeriodContinuityAndConnectivityDescriptors) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT6S'>"
+      "<Period id='a' duration='PT2S'><AdaptationSet id='v' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='a$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period>"
+      "<Period id='b' duration='PT2S'>"
+      "<SupplementalProperty "
+      "schemeIdUri='urn:mpeg:dash:period-continuity:2015' value='a'/>"
+      "<AdaptationSet id='v' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='b$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period>"
+      "<Period id='c' duration='PT2S'>"
+      "<EssentialProperty "
+      "schemeIdUri='urn:mpeg:dash:period-connectivity:2015' value='b, a'/>"
+      "<SupplementalProperty "
+      "schemeIdUri='urn:mpeg:dash:period-continuity:2015' value=' '/>"
+      "<AdaptationSet id='v' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='c$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  ASSERT_EQ(result->periods.size(), 3U);
+  const Period& first = *result->periods[0];
+  const Period& second = *result->periods[1];
+  const Period& third = *result->periods[2];
+  EXPECT_TRUE(first.continuous_with.empty());
+  EXPECT_FALSE(first.IsConnectedWith(second.id));
+  EXPECT_TRUE(second.IsContinuousWith(first.id));
+  EXPECT_TRUE(second.IsConnectedWith(first.id));
+  EXPECT_FALSE(second.IsContinuousWith(third.id));
+  EXPECT_TRUE(third.continuous_with.empty());
+  EXPECT_FALSE(third.IsContinuousWith(second.id));
+  EXPECT_TRUE(third.IsConnectedWith(second.id));
+  EXPECT_TRUE(third.IsConnectedWith(first.id));
+}
+
+TEST(DashMpdParserTest, IgnoresPeriodLinksToUnknownSchemes) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT4S'>"
+      "<Period id='a' duration='PT2S'><AdaptationSet id='v' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='a$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period>"
+      "<Period id='b' duration='PT2S'>"
+      "<SupplementalProperty schemeIdUri='urn:example:continuity' value='a'/>"
+      "<AdaptationSet id='v' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='b$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_FALSE(result->periods[1]->IsConnectedWith(result->periods[0]->id));
+}
+
 }
 }
