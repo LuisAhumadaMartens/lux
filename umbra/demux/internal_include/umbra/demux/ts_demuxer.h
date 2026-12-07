@@ -19,6 +19,7 @@
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "umbra/demux/byte_queue.h"
+#include "umbra/demux/caption_reorder.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/ts_framing.h"
 #include "umbra/demux/ts_packet.h"
@@ -104,6 +105,7 @@ class TsDemuxer final : public Demuxer {
     std::optional<int64_t> next_ticks;
     uint32_t metadata_stream_id = 0;
     uint32_t caption_stream_id = 0;
+    CaptionReorderQueue caption_reorder;
   };
 
   using PendingEvent =
@@ -165,6 +167,9 @@ class TsDemuxer final : public Demuxer {
   void HandleId3(Stream& stream, std::span<const uint8_t> payload,
                  std::optional<int64_t> pts);
   void EmitCaptions(Stream& stream, ts::EsKind kind, TsSampleParts& sample);
+  void PushCaptions(Stream& stream, std::vector<TimedMetadataItem> items,
+                    const TsSampleParts& sample);
+  void FlushCaptions(Stream& stream);
   void PushHeld(Stream& stream, TsSampleParts sample);
   void FlushHeld(Stream& stream);
   [[nodiscard]] static bool JumpDetected(Stream& stream, int64_t ticks);

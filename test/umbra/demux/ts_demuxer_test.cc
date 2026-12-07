@@ -526,6 +526,95 @@ TEST(TsDemuxerTest, CaptionsInSeiAreEmittedAsATimedStream) {
   EXPECT_FALSE(std::ranges::search(frames[0].data.span(), marker).empty());
 }
 
+struct BFrameCaptionStream {
+  Bytes bytes;
+  std::vector<uint8_t> display_order;
+};
+
+constexpr int64_t kBFrameStart = 900000;
+
+uint8_t DisplayIndex(size_t decode_index) {
+  if (decode_index == 0) {
+    return 0;
+  }
+  const size_t group = (decode_index - 1) / 3;
+  const size_t slot = (decode_index - 1) % 3;
+  const size_t offset = slot == 0 ? 3 : slot;
+  return static_cast<uint8_t>((group * 3) + offset);
+}
+
+BFrameCaptionStream BuildBFrameCaptionStream(size_t frames,
+                                             bool captions_on_every_frame) {
+  BFrameCaptionStream result;
+  TsWriter writer;
+  std::vector<Bytes> packets;
+  const auto append = [&packets](const std::vector<Bytes>& more) {
+    packets.insert(packets.end(), more.begin(), more.end());
+  };
+  append(writer.Pat({{1, 0x100}}));
+  append(writer.Pmt(0x100, 1, kVideoPid, {{0x1B, kVideoPid, {}}}));
+  for (size_t index = 0; index < frames; ++index) {
+    const uint8_t display = DisplayIndex(index);
+    PesOptions options;
+    options.dts = kBFrameStart + (static_cast<int64_t>(index) * kFrameTicks);
+    options.pts = kBFrameStart + (static_cast<int64_t>(display) * kFrameTicks) +
+                  kVideoDelayTicks;
+    options.random_access = index == 0;
+    options.bounded = true;
+    const bool captioned = captions_on_every_frame || index % 2 == 0;
+    const Bytes sei =
+        captioned ? H264CaptionSei(Bytes{0xFC, display, 0x80}) : Bytes{};
+    append(
+        writer.Pes(kVideoPid, H264AccessUnit(index == 0, 200, sei), options));
+    if (captioned) {
+      result.display_order.push_back(display);
+    }
+  }
+  std::ranges::sort(result.display_order);
+  result.bytes = Flatten(packets);
+  return result;
+}
+
+std::vector<uint8_t> CaptionTags(const RecordingOutput& output) {
+  std::vector<uint8_t> tags;
+  tags.reserve(output.items.size());
+  for (const TimedMetadataItem& item : output.items) {
+    tags.push_back(item.payload.span()[1]);
+  }
+  return tags;
+}
+
+TEST(TsDemuxerTest, CaptionsOfBFrameStreamsArriveInPresentationOrder) {
+  const BFrameCaptionStream stream = BuildBFrameCaptionStream(13, true);
+  Playback run;
+  run.Play(stream.bytes);
+  ASSERT_TRUE(run.status.ok()) << run.status;
+  EXPECT_EQ(CaptionTags(run.output), stream.display_order);
+  ASSERT_EQ(run.output.items.size(), 13U);
+  for (size_t index = 1; index < run.output.items.size(); ++index) {
+    EXPECT_LT(run.output.items[index - 1].time.value,
+              run.output.items[index].time.value);
+  }
+  EXPECT_EQ(run.output.items[1].time.value,
+            kBFrameStart + kFrameTicks + kVideoDelayTicks);
+}
+
+TEST(TsDemuxerTest, CaptionsOfBFrameStreamsAreReorderedAcrossSmallChunks) {
+  const BFrameCaptionStream stream = BuildBFrameCaptionStream(13, true);
+  Playback run;
+  run.Play(stream.bytes, size_t{188} * 3);
+  ASSERT_TRUE(run.status.ok()) << run.status;
+  EXPECT_EQ(CaptionTags(run.output), stream.display_order);
+}
+
+TEST(TsDemuxerTest, SparseCaptionsOfBFrameStreamsAreReordered) {
+  const BFrameCaptionStream stream = BuildBFrameCaptionStream(13, false);
+  Playback run;
+  run.Play(stream.bytes);
+  ASSERT_TRUE(run.status.ok()) << run.status;
+  EXPECT_EQ(CaptionTags(run.output), stream.display_order);
+}
+
 TEST(TsDemuxerTest, CaptionExtractionCanBeSwitchedOff) {
   SyntheticSpec spec;
   spec.captions = true;
