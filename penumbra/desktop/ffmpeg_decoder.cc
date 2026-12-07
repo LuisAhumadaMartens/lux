@@ -5,9 +5,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <utility>
 #include <variant>
@@ -35,10 +37,13 @@ extern "C" {
 #include "libavcodec/defs.h"
 #include "libavcodec/packet.h"
 #include "libavutil/avutil.h"
+#include "libavutil/buffer.h"
 #include "libavutil/channel_layout.h"
 #include "libavutil/error.h"
 #include "libavutil/frame.h"
+#include "libavutil/hwcontext.h"
 #include "libavutil/mem.h"
+#include "libavutil/pixfmt.h"
 #include "libavutil/rational.h"
 }
 
@@ -86,6 +91,16 @@ int64_t TrimSamples(Timestamp trim, int sample_rate) {
   }
   const auto samples = Rescale(trim, *period, Rounding::kNearest);
   return samples.has_value() ? std::max<int64_t>(samples->value, 0) : 0;
+}
+
+AVPixelFormat SelectVideoToolboxFormat(AVCodecContext* /*context*/,
+                                       const AVPixelFormat* formats) {
+  const auto* found = std::ranges::find_if(
+      std::ranges::subrange(formats, std::unreachable_sentinel),
+      [](AVPixelFormat format) {
+        return format == AV_PIX_FMT_VIDEOTOOLBOX || format == AV_PIX_FMT_NONE;
+      });
+  return *found;
 }
 
 }
@@ -165,6 +180,13 @@ absl::Status FfmpegDecoder::Open(const AVCodec& codec,
     frame_rate_ = video->frame_rate;
     context_->thread_count = options.video_threads;
     context_->thread_type = FF_THREAD_FRAME | FF_THREAD_SLICE;
+    if (options.hardware_frame_wrapper != nullptr) {
+      hardware_frame_wrapper_ = options.hardware_frame_wrapper;
+      absl::Status hardware = OpenHardware(codec);
+      if (!hardware.ok()) {
+        return hardware;
+      }
+    }
   } else if (const auto* audio = std::get_if<AudioInfo>(&info.format)) {
     if (audio->sample_rate > 0) {
       context_->sample_rate = audio->sample_rate;
@@ -178,6 +200,25 @@ absl::Status FfmpegDecoder::Open(const AVCodec& codec,
     return DecoderInitializationError(absl::StrCat(
         "avcodec_open2 for ", codec.name, ": ", AvErrorText(opened)));
   }
+  return absl::OkStatus();
+}
+
+absl::Status FfmpegDecoder::OpenHardware(const AVCodec& codec) {
+  if (info_.codec != CodecId::kH264 && info_.codec != CodecId::kHevc) {
+    return DecoderInitializationError(
+        absl::StrCat("VideoToolbox decoding is not offered for ", codec.name));
+  }
+  AVBufferRef* device = nullptr;
+  const int created = av_hwdevice_ctx_create(
+      &device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, nullptr, nullptr, 0);
+  if (created < 0) {
+    return DecoderInitializationError(
+        absl::StrCat("the VideoToolbox device: ", AvErrorText(created)));
+  }
+  context_->hw_device_ctx = device;
+  context_->get_format = SelectVideoToolboxFormat;
+  context_->thread_count = 1;
+  context_->thread_type = 0;
   return absl::OkStatus();
 }
 
@@ -203,7 +244,8 @@ absl::Status FfmpegDecoder::CheckConfigChange(const StreamInfo& from,
   if (!after.ok()) {
     return after.status();
   }
-  if (before.ok() && *before != *after && !AcceptsNewExtradata(to.codec)) {
+  if (before.ok() && *before != *after &&
+      (!AcceptsNewExtradata(to.codec) || hardware_frame_wrapper_ != nullptr)) {
     return absl::UnimplementedError(
         "this decoder cannot take a new configuration in place");
   }
@@ -408,7 +450,11 @@ absl::Status FfmpegDecoder::ReceiveFrames() {
 
 absl::Status FfmpegDecoder::Output(AvFramePtr frame) {
   if (type_ == StreamType::kVideo) {
-    auto wrapped = WrapVideoFrame(std::move(frame), time_base_, frame_rate_);
+    auto wrapped =
+        frame->format == AV_PIX_FMT_VIDEOTOOLBOX
+            ? WrapVideoToolboxFrame(std::move(frame), time_base_, frame_rate_,
+                                    hardware_frame_wrapper_)
+            : WrapVideoFrame(std::move(frame), time_base_, frame_rate_);
     if (!wrapped.ok()) {
       return wrapped.status();
     }

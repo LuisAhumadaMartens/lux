@@ -15,6 +15,11 @@
 #include <utility>
 #include <vector>
 
+#ifdef __APPLE__
+#include <CoreMedia/CMFormatDescription.h>
+#include <VideoToolbox/VTDecompressionSession.h>
+#endif
+
 #include "absl/status/status.h"
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
@@ -568,6 +573,22 @@ TEST(DesktopPortTest, OverflowingRangeEndIsSentAsOpenEndedRange) {
             "bytes=18446744073709551615-");
 }
 
+bool HardwareH264Available() {
+#ifdef __APPLE__
+  return VTIsHardwareDecodeSupported(kCMVideoCodecType_H264) != 0;
+#else
+  return false;
+#endif
+}
+
+bool HardwareHevcAvailable() {
+#ifdef __APPLE__
+  return VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) != 0;
+#else
+  return false;
+#endif
+}
+
 absl::Status CreateVideoPlayer(DesktopPortOptions options,
                                DecoderSettings incoming) {
   auto port = CreatePort(std::move(options));
@@ -733,9 +754,42 @@ TEST(DesktopPortTest,
   options.decoder_settings.prefer_hardware = HardwarePreference::kAlways;
   incoming.prefer_hardware = HardwarePreference::kNever;
   const auto status = CreateVideoPlayer(options, incoming);
+  if (HardwareH264Available()) {
+    EXPECT_TRUE(status.ok()) << status;
+    return;
+  }
   EXPECT_EQ(status.code(), absl::StatusCode::kUnimplemented);
   EXPECT_EQ(status.message(),
             "no decoder remains after filtering for the stream");
+}
+
+DecodingCapability QueryUhdHevc(const DesktopPortOptions& options) {
+  auto port = CreatePort(options);
+  EXPECT_TRUE(port.ok());
+  CapabilityRequest request;
+  request.stream.codec = CodecId::kHevc;
+  request.stream.codec_string = "hvc1.2.4.L153.B0";
+  VideoInfo video;
+  video.coded_width = 3840;
+  video.coded_height = 2160;
+  video.display_width = 3840;
+  video.display_height = 2160;
+  video.frame_rate = Rational::Of(30, 1);
+  request.stream.format = video;
+  request.mime_type = "video/mp4";
+  auto capability = (*port)->QueryDecoding(request);
+  EXPECT_TRUE(capability.ok());
+  return capability.ok() ? *capability : DecodingCapability{};
+}
+
+TEST(DesktopPortTest, OffersHardwareDecodingOnlyWhenTheSurfacePathAllowsIt) {
+  DesktopPortOptions options = HeadlessOptions();
+  options.decoder_settings.prefer_hardware = HardwarePreference::kAuto;
+  EXPECT_FALSE(QueryUhdHevc(options).power_efficient);
+  options.decoder_settings.prefer_hardware = HardwarePreference::kNever;
+  EXPECT_FALSE(QueryUhdHevc(options).power_efficient);
+  options.decoder_settings.prefer_hardware = HardwarePreference::kAlways;
+  EXPECT_EQ(QueryUhdHevc(options).power_efficient, HardwareHevcAvailable());
 }
 
 }
