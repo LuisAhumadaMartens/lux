@@ -99,6 +99,10 @@ only where ADR-0029 allows it:
 | `always` | offered | offered | not offered |
 | `never` | not offered | not offered | not offered |
 
+The macOS desktop port applies this table to the VideoToolbox candidate of the SDL_GPU presenter, which maps Core Video
+surfaces, so only `always` offers it until the Metal presenter imports them
+([FFmpeg decoders](ffmpeg-decoders.md#videotoolbox-hardware-decoding)).
+
 ## What every presenter does
 
 A presenter is used from the window thread only. The conformance suite in
