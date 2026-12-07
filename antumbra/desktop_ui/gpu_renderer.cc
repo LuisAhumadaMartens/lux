@@ -593,6 +593,9 @@ absl::Status UiGpuRenderer::Upload(SDL_GPUCommandBuffer* commands) {
 
 absl::Status UiGpuRenderer::Prepare(SDL_GPUCommandBuffer* commands,
                                     const OverlayTarget& target) {
+  if (before_prepare_) {
+    before_prepare_();
+  }
   current_pipeline_ = nullptr;
   if (!Build(target, false)) {
     atlas_.Reset();

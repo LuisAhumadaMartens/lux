@@ -224,7 +224,8 @@ void AddWarning(AssResult* result, std::size_t line, std::string reason) {
   result->warnings.push_back({line, std::move(reason)});
 }
 
-void SetAlignment(int alignment, TextCue* cue, bool positioned = false) {
+void SetAlignment(int alignment, TextCue* cue) {
+  const bool positioned = cue->ass_placement == AssCuePlacement::kPositioned;
   const int horizontal = (alignment - 1) % 3;
   if (horizontal == 0) {
     cue->alignment = "left";
@@ -301,14 +302,14 @@ bool ApplyColor(std::string_view tag, Style* style, bool* unsupported) {
 }
 
 bool ApplyAlignment(std::string_view tag, Style* style, TextCue* cue,
-                    bool positioned, bool* unsupported) {
+                    bool* unsupported) {
   if (!tag.starts_with("an") || tag.size() <= 2) {
     return false;
   }
   int alignment = 0;
   if (Integer(tag.substr(2), &alignment) && alignment >= 1 && alignment <= 9) {
     style->alignment = alignment;
-    SetAlignment(alignment, cue, positioned);
+    SetAlignment(alignment, cue);
   } else {
     *unsupported = true;
   }
@@ -316,7 +317,7 @@ bool ApplyAlignment(std::string_view tag, Style* style, TextCue* cue,
 }
 
 bool ApplyPosition(std::string_view tag, TextCue* cue, int play_res_x,
-                   int play_res_y, bool* positioned, bool* unsupported) {
+                   int play_res_y, bool* unsupported) {
   if (!tag.starts_with("pos(") || tag.back() != ')') {
     return false;
   }
@@ -330,7 +331,6 @@ bool ApplyPosition(std::string_view tag, TextCue* cue, int play_res_x,
     cue->line = std::clamp((y * 100.0) / play_res_y, 0.0, 100.0);
     cue->snap_to_lines = false;
     cue->ass_placement = AssCuePlacement::kPositioned;
-    *positioned = true;
   } else {
     *unsupported = true;
   }
@@ -357,21 +357,20 @@ bool ApplyFade(std::string_view tag, TextCue* cue, bool* unsupported) {
 
 void ApplyOverride(std::string_view tag, const Style& base_style, Style* style,
                    TextCue* cue, int play_res_x, int play_res_y,
-                   bool* positioned, bool* unsupported) {
+                   bool* unsupported) {
   if (tag.empty()) {
     return;
   }
   if (ApplyToggle(tag, style, unsupported) ||
       ApplyColor(tag, style, unsupported) ||
-      ApplyAlignment(tag, style, cue, *positioned, unsupported) ||
-      ApplyPosition(tag, cue, play_res_x, play_res_y, positioned,
-                    unsupported) ||
+      ApplyAlignment(tag, style, cue, unsupported) ||
+      ApplyPosition(tag, cue, play_res_x, play_res_y, unsupported) ||
       ApplyFade(tag, cue, unsupported)) {
     return;
   }
   if (tag == "r") {
     *style = base_style;
-    SetAlignment(style->alignment, cue, *positioned);
+    SetAlignment(style->alignment, cue);
     return;
   }
   if (tag.starts_with("r")) {
@@ -383,13 +382,7 @@ void ApplyOverride(std::string_view tag, const Style& base_style, Style* style,
 
 void ParseOverrideBlock(std::string_view block, const Style& base,
                         Style* current, TextCue* cue, int play_res_x,
-                        int play_res_y, bool* positioned, bool* unsupported) {
-  if (block.find("\\p") != std::string_view::npos ||
-      block.find("\\k") != std::string_view::npos ||
-      block.find("\\t(") != std::string_view::npos ||
-      block.find("\\move(") != std::string_view::npos) {
-    *unsupported = true;
-  }
+                        int play_res_y, bool* unsupported) {
   std::size_t tag_start = 0;
   while (tag_start < block.size()) {
     const std::size_t slash = block.find('\\', tag_start);
@@ -401,7 +394,7 @@ void ParseOverrideBlock(std::string_view block, const Style& base,
       next = block.size();
     }
     ApplyOverride(block.substr(slash + 1, next - slash - 1), base, current, cue,
-                  play_res_x, play_res_y, positioned, unsupported);
+                  play_res_x, play_res_y, unsupported);
     tag_start = next;
   }
 }
@@ -427,7 +420,6 @@ std::vector<StyledTextRun> ParseText(std::string_view text, const Style& base,
                                      TextCue* cue, int play_res_x,
                                      int play_res_y, bool* unsupported) {
   Style current = base;
-  bool positioned = false;
   std::vector<StyledTextRun> runs;
   std::string segment;
   auto flush = [&] {
@@ -455,8 +447,7 @@ std::vector<StyledTextRun> ParseText(std::string_view text, const Style& base,
       }
       flush();
       ParseOverrideBlock(text.substr(index + 1, end - index - 1), base,
-                         &current, cue, play_res_x, play_res_y, &positioned,
-                         unsupported);
+                         &current, cue, play_res_x, play_res_y, unsupported);
       index = end + 1;
       continue;
     }

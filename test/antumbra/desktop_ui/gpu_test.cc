@@ -143,9 +143,9 @@ TEST_F(DesktopUiGoldenTest, PositionedCaptionsFollowThePresentedVideoRect) {
   testing::Playing(rig->harness);
   penumbra::test::FakePort preferences_port(nullptr);
   penumbra::CaptionPreferences cached;
+  RefreshCaptionFrame(*player, preferences_port, *rig->ui, 0.5, cached);
+  rig->ui->Frame(0);
   const auto boxes = [&] {
-    RefreshCaptionFrame(*player, preferences_port, *rig->ui, 0.5, cached);
-    rig->ui->Frame(0);
     std::vector<Rect> result;
     for (const auto& command : rig->ui->GetDrawList().Commands()) {
       const auto* rect = std::get_if<RoundedRectCommand>(&command);
@@ -175,6 +175,17 @@ TEST_F(DesktopUiGoldenTest, PositionedCaptionsFollowThePresentedVideoRect) {
   EXPECT_NEAR(fitted[0].Centre().y, video.height / 2.0F, 0.5F);
   EXPECT_NEAR(fitted[1].x, static_cast<float>(video.x), 0.5F);
   EXPECT_NEAR(fitted[1].y, static_cast<float>(video.y), 0.5F);
+
+  penumbra::desktop::testing::TestFrame wide(penumbra::PixelFormat::kI420, 480,
+                                             120, color);
+  request.frame = &wide.Frame();
+  RefreshCaptionFrame(*player, preferences_port, *rig->ui, 0.5, cached);
+  rig->ui->Frame(0);
+  ASSERT_TRUE(rig->presenter->Present(request).ok());
+  const auto letterboxed = boxes();
+  ASSERT_EQ(letterboxed.size(), 2U);
+  EXPECT_NEAR(letterboxed[1].x, 0.0F, 0.5F);
+  EXPECT_NEAR(letterboxed[1].y, (testing::kLogicalHeight - 120) / 2.0F, 0.5F);
 }
 
 TEST_F(DesktopUiGoldenTest, CaptionFramePollsPlatformAndPlayerSettings) {

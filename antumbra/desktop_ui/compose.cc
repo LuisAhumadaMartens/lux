@@ -217,6 +217,7 @@ struct CaptionLine {
 
 struct CaptionPaint {
   std::vector<CaptionLine> lines;
+  Size size;
   float opacity = 1;
 };
 
@@ -291,6 +292,8 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
   }
   for (CaptionLine& line : paint.lines) {
     line.height = std::max(line.height, minimum_height);
+    paint.size.width = std::max(paint.size.width, line.width);
+    paint.size.height += line.height;
   }
   return paint;
 }
@@ -298,16 +301,10 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
 umbra::text::CaptionCueLayout CaptionLayoutOf(
     const CaptionPaint& paint, const umbra::player::TextCue& cue,
     const CaptionPaintContext& context) {
-  float width = 0;
-  float height = 0;
-  for (const CaptionLine& line : paint.lines) {
-    width = std::max(width, line.width);
-    height += line.height;
-  }
   const float padding = context.style->small * context.scale;
   umbra::text::CaptionCueLayout layout;
-  layout.width = width + (2 * padding);
-  layout.height = height + (2 * padding);
+  layout.width = paint.size.width + (2 * padding);
+  layout.height = paint.size.height + (2 * padding);
   layout.line_height = context.style->font_caption * context.scale;
   layout.position_percent = static_cast<float>(cue.position);
   layout.size_percent = static_cast<float>(cue.size);
@@ -353,6 +350,11 @@ void PaintPositionedCaptionText(DrawList* list, const CaptionItem& item,
                                 const CaptionPaintContext& context) {
   const float padding = context.style->small * context.scale;
   const float available = std::max(0.0F, item.box.width - (2 * padding));
+  const bool clipped = paint.size.width + (2 * padding) > item.box.width ||
+                       paint.size.height + (2 * padding) > item.box.height;
+  if (clipped) {
+    list->PushClip(item.box);
+  }
   const auto alignment = CaptionAlignmentOf(item.cue->alignment);
   float line_y = item.box.y + padding;
   for (const CaptionLine& line : paint.lines) {
@@ -374,6 +376,9 @@ void PaintPositionedCaptionText(DrawList* list, const CaptionItem& item,
       }
     }
     line_y += line.height;
+  }
+  if (clipped) {
+    list->PopClip();
   }
 }
 

@@ -910,6 +910,21 @@ TEST_F(ComposeTest, WebVttCaptionsStayOnTheWindowViewport) {
             Captions(webvtt.cues, 1000000));
 }
 
+TEST_F(ComposeTest, ClipsAssGlyphsThatOverflowTheVideoRectangle) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an7}Wide caption\\NSecond line\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  const Rect video{200, 100, 35, 30};
+  const DrawList list =
+      RunCaptions(parsed.cues, 1000000, Size{480, 270}, {}, video);
+  ASSERT_GE(list.Size(), 4U);
+  const auto* clip = std::get_if<PushClipCommand>(&list.Commands()[1]);
+  ASSERT_NE(clip, nullptr);
+  EXPECT_EQ(clip->rect, video);
+  EXPECT_TRUE(std::holds_alternative<PopClipCommand>(list.Commands().back()));
+}
+
 TEST_F(ComposeTest, PreservesPercentageWebVttRenderingAndCueOrder) {
   const auto webvtt = umbra::player::WebVttParser::Parse(
       "WEBVTT\n\n00:00.000 --> 00:02.000 "

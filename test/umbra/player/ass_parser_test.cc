@@ -76,7 +76,8 @@ TEST(AssParserTest, AlignmentDoesNotReplaceExplicitPosition) {
   EXPECT_DOUBLE_EQ(result.cues[1].line, 0.0);
   EXPECT_EQ(result.cues[1].ass_placement, AssCuePlacement::kAligned);
   EXPECT_EQ(result.cues[2].ass_placement, AssCuePlacement::kAligned);
-  EXPECT_FALSE(result.warnings.empty());
+  ASSERT_EQ(result.warnings.size(), 1U);
+  EXPECT_EQ(result.warnings[0].line, 8U);
 }
 
 TEST(AssParserTest, ParsesMatroskaEventUsingCodecPrivateHeader) {

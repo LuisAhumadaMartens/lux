@@ -58,6 +58,12 @@ absl::StatusOr<std::unique_ptr<DesktopUi>> DesktopUi::Create(
     return renderer.status();
   }
   ui->renderer_ = *std::move(renderer);
+  ui->renderer_->SetBeforePrepare([view = ui.get()] {
+    const PresentationGeometry geometry = view->Geometry();
+    if (view->snapshot_ != nullptr && geometry != view->geometry_) {
+      view->ComposeFrame(geometry);
+    }
+  });
   presenter.SetOverlay(ui->renderer_);
   return ui;
 }
@@ -71,7 +77,12 @@ DesktopUi::DesktopUi(penumbra::desktop::GpuPresenter& presenter,
       tokens_(design_tokens::Resolve(options.context, options.overrides)),
       catalogue_(options.locale) {}
 
-DesktopUi::~DesktopUi() { presenter_.SetOverlay(nullptr); }
+DesktopUi::~DesktopUi() {
+  if (renderer_ != nullptr) {
+    renderer_->SetBeforePrepare({});
+  }
+  presenter_.SetOverlay(nullptr);
+}
 
 void DesktopUi::SetTokens(const design_tokens::Context& context,
                           const design_tokens::Overrides& overrides) {
@@ -165,15 +176,30 @@ bool DesktopUi::Frame(std::int64_t now_us) {
   if (taken != nullptr) {
     snapshot_ = std::move(taken);
   }
-  if (snapshot_ == nullptr) {
+  frame_time_us_ = now_us;
+  if (snapshot_ == nullptr || !ComposeFrame(Geometry())) {
     return false;
   }
-  const penumbra::desktop::PixelSize pixels = presenter_.TargetPixels();
-  const float density = presenter_.PixelDensity();
+  const umbra::ui::SeekBarSection& seek = snapshot_->seek_bar;
+  animating_ = snapshot_->modes.spinner || !fade_.Settled() ||
+               seek.scrub.has_value() ||
+               (snapshot_->modes.chrome_visible && seek.playhead.rate != 0);
+  return animating_;
+}
+
+DesktopUi::PresentationGeometry DesktopUi::Geometry() const {
+  return {.target = presenter_.TargetPixels(),
+          .video = presenter_.VideoRect(),
+          .density = presenter_.PixelDensity()};
+}
+
+bool DesktopUi::ComposeFrame(const PresentationGeometry& geometry) {
+  const auto& [pixels, video, density] = geometry;
   if (pixels.width <= 0 || pixels.height <= 0 || !std::isfinite(density) ||
       density <= 0) {
     return false;
   }
+  geometry_ = geometry;
   const Size logical{static_cast<float>(pixels.width) / density,
                      static_cast<float>(pixels.height) / density};
   LayoutInput layout_input;
@@ -190,12 +216,11 @@ bool DesktopUi::Frame(std::int64_t now_us) {
   input.tokens = &tokens_;
   input.shaper = shaper_.get();
   input.catalogue = &catalogue_;
-  input.now_us = now_us;
+  input.now_us = frame_time_us_;
   input.interaction = translator_.GetInteraction();
   input.chrome_alpha =
-      fade_.Advance(snapshot_->modes.chrome_visible, now_us, style);
+      fade_.Advance(snapshot_->modes.chrome_visible, frame_time_us_, style);
   input.viewport = logical;
-  const penumbra::desktop::PixelRect video = presenter_.VideoRect();
   input.video_rect = Rect{static_cast<float>(video.x) / density,
                           static_cast<float>(video.y) / density,
                           static_cast<float>(video.width) / density,
@@ -206,11 +231,7 @@ bool DesktopUi::Frame(std::int64_t now_us) {
   input.caption_preferences = caption_preferences_;
   draw_list_ = Compose(input);
   renderer_->SetDrawList(draw_list_);
-  const umbra::ui::SeekBarSection& seek = snapshot_->seek_bar;
-  animating_ = snapshot_->modes.spinner || !fade_.Settled() ||
-               seek.scrub.has_value() ||
-               (snapshot_->modes.chrome_visible && seek.playhead.rate != 0);
-  return animating_;
+  return true;
 }
 
 }
