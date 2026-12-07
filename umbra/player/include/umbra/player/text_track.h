@@ -62,6 +62,7 @@ struct TextCue {
   std::string position_alignment = "auto";
   std::string line_alignment = "start";
   bool snap_to_lines = true;
+  bool line_auto = true;
   double fade_in_seconds = 0.0;
   double fade_out_seconds = 0.0;
   bool vertical = false;

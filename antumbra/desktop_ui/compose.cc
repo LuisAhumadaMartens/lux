@@ -42,31 +42,6 @@ struct Window {
   Micros end = 0;
 };
 
-umbra::text::CaptionCueLayout CaptionLayoutOf(const umbra::player::TextCue& cue,
-                                              Size viewport, float box_height) {
-  constexpr double kFullPercent = std::centi::den;
-  constexpr double kHalfPercent = kFullPercent / 2;
-  if (!std::isfinite(cue.size) || !std::isfinite(cue.position)) {
-    LUX_LOG(kText, kWarning) << "Non-finite caption coordinates";
-  }
-  const double size = std::isfinite(cue.size) ? cue.size : kFullPercent;
-  const double position =
-      std::isfinite(cue.position) ? cue.position : kHalfPercent;
-  umbra::text::CaptionCueLayout layout;
-  layout.width =
-      viewport.width * static_cast<float>(std::clamp(
-                           size * std::centi::num / std::centi::den, 0.0, 1.0));
-  layout.height = box_height;
-  layout.line_height = box_height;
-  layout.position_percent = static_cast<float>(kHalfPercent);
-  layout.size_percent = static_cast<float>(kFullPercent);
-  layout.line_percent =
-      static_cast<float>(std::clamp(position, 0.0, kFullPercent));
-  layout.alignment = umbra::text::CaptionAlignment::kCentre;
-  layout.bottom_anchored = true;
-  return layout;
-}
-
 int RegionId(const std::string& name, std::vector<std::string>& regions) {
   if (name.empty()) {
     return 0;
@@ -178,31 +153,6 @@ struct CaptionPaintContext {
   double max_size;
 };
 
-void PaintCaptionRun(DrawList* list, const umbra::player::StyledTextRun& run,
-                     TextDirection direction, Point& cursor,
-                     const CaptionPaintContext& context) {
-  const double requested_size =
-      (run.font_size > 0 ? run.font_size : context.style->font_caption) *
-      context.scale;
-  if (!std::isfinite(requested_size) || requested_size <= 0 ||
-      requested_size > context.max_size) {
-    LUX_LOG_EVERY_MS(kText, kWarning, kCaptionDiagnosticIntervalMs)
-        << "Invalid or unsupported caption glyph size";
-    return;
-  }
-  const auto size = static_cast<float>(requested_size);
-  const ShapedText shaped = context.input->shaper->Shape(run.text, direction);
-  const Rgba colour =
-      CaptionRunColour(run, *context.style, context.input->caption_preferences);
-  for (const ShapedGlyph& glyph : shaped.glyphs) {
-    list->DrawGlyph(glyph.glyph,
-                    Point{cursor.x + (glyph.x_offset * size),
-                          cursor.y - (glyph.y_offset * size)},
-                    size, colour);
-    cursor.x += glyph.x_advance * size;
-  }
-}
-
 struct CaptionRun {
   ShapedText shaped;
   float size = 0;
@@ -221,21 +171,32 @@ struct CaptionPaint {
   float opacity = 1;
 };
 
+struct CaptionGroup {
+  std::vector<umbra::text::CaptionCueLayout> layouts;
+  std::vector<std::size_t> indices;
+};
+
 struct CaptionItem {
   const umbra::player::TextCue* cue = nullptr;
-  std::optional<CaptionPaint> positioned;
+  CaptionPaint paint;
   Rect box;
   bool placed = false;
 };
 
-umbra::text::CaptionAlignment CaptionAlignmentOf(std::string_view value) {
-  if (value == "left" || value == "start" || value == "line-left") {
-    return umbra::text::CaptionAlignment::kStart;
+umbra::text::CaptionAlignment CaptionAlignmentOf(std::string_view value,
+                                                 bool right_to_left) {
+  using umbra::text::CaptionAlignment;
+  if (value == "left" || value == "line-left") {
+    return CaptionAlignment::kStart;
   }
-  if (value == "right" || value == "end" || value == "line-right") {
-    return umbra::text::CaptionAlignment::kEnd;
+  if (value == "right" || value == "line-right") {
+    return CaptionAlignment::kEnd;
   }
-  return umbra::text::CaptionAlignment::kCentre;
+  if (value == "start" || value == "end") {
+    return (value == "start") != right_to_left ? CaptionAlignment::kStart
+                                               : CaptionAlignment::kEnd;
+  }
+  return CaptionAlignment::kCentre;
 }
 
 float CaptionOpacity(const umbra::player::TextCue& cue, double media_time) {
@@ -251,9 +212,95 @@ float CaptionOpacity(const umbra::player::TextCue& cue, double media_time) {
   return static_cast<float>(std::clamp(opacity, 0.0, 1.0));
 }
 
+bool IsCaptionSpace(char character) {
+  return character == ' ' || character == '\t';
+}
+
+void AppendShaped(CaptionPaint& paint, ShapedText shaped, float size,
+                  const Rgba& colour) {
+  CaptionLine& line = paint.lines.back();
+  line.width += shaped.advance * size;
+  line.height = std::max(line.height, size);
+  line.runs.push_back({std::move(shaped), size, colour});
+}
+
+struct WrapPiece {
+  ShapedText shaped;
+  float width = 0;
+  bool space = false;
+};
+
+struct SegmentStyle {
+  const TextShaper* shaper = nullptr;
+  TextDirection direction = TextDirection::kLeftToRight;
+  float size = 0;
+  Rgba colour;
+  float max_width = 0;
+};
+
+void AppendSegment(CaptionPaint& paint, std::string_view text,
+                   const SegmentStyle& style) {
+  ShapedText whole = style.shaper->Shape(text, style.direction);
+  if (paint.lines.back().width + (whole.advance * style.size) <=
+      style.max_width) {
+    AppendShaped(paint, std::move(whole), style.size, style.colour);
+    return;
+  }
+  std::vector<WrapPiece> pending;
+  float used = paint.lines.back().width;
+  bool skip_spaces = false;
+  const auto flush = [&] {
+    if (style.direction == TextDirection::kRightToLeft) {
+      std::ranges::reverse(pending);
+    }
+    for (WrapPiece& piece : pending) {
+      AppendShaped(paint, std::move(piece.shaped), style.size, style.colour);
+    }
+    pending.clear();
+  };
+  const auto break_line = [&] {
+    if (!pending.empty() && pending.back().space) {
+      pending.pop_back();
+    }
+    flush();
+    paint.lines.emplace_back();
+    used = 0;
+    skip_spaces = true;
+  };
+  std::size_t position = 0;
+  while (position < text.size()) {
+    const bool space = IsCaptionSpace(text[position]);
+    std::size_t end = position;
+    while (end < text.size() && IsCaptionSpace(text[end]) == space) {
+      ++end;
+    }
+    ShapedText piece = style.shaper->Shape(
+        text.substr(position, end - position), style.direction);
+    const float width = piece.advance * style.size;
+    position = end;
+    if (space) {
+      if (skip_spaces) {
+        continue;
+      }
+      if (used + width > style.max_width) {
+        break_line();
+        continue;
+      }
+    } else {
+      if (used > 0 && used + width > style.max_width) {
+        break_line();
+      }
+      skip_spaces = false;
+    }
+    used += width;
+    pending.push_back({std::move(piece), width, space});
+  }
+  flush();
+}
+
 CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
-                          const CaptionPaintContext& context,
-                          double media_time) {
+                          const CaptionPaintContext& context, double media_time,
+                          float max_width) {
   const float minimum_height = context.style->font_caption * context.scale;
   const TextDirection direction = cue.right_to_left
                                       ? TextDirection::kRightToLeft
@@ -271,18 +318,17 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
           << "Invalid or unsupported caption glyph size";
       continue;
     }
-    const auto size = static_cast<float>(requested_size);
-    const Rgba colour = CaptionRunColour(run, *context.style,
-                                         context.input->caption_preferences);
+    const SegmentStyle style{
+        .shaper = context.input->shaper,
+        .direction = direction,
+        .size = static_cast<float>(requested_size),
+        .colour = CaptionRunColour(run, *context.style,
+                                   context.input->caption_preferences),
+        .max_width = max_width};
     std::string_view remaining = run.text;
     while (true) {
       const std::size_t end = remaining.find('\n');
-      CaptionLine& line = paint.lines.back();
-      ShapedText shaped =
-          context.input->shaper->Shape(remaining.substr(0, end), direction);
-      line.width += shaped.advance * size;
-      line.height = std::max(line.height, size);
-      line.runs.push_back({std::move(shaped), size, colour});
+      AppendSegment(paint, remaining.substr(0, end), style);
       if (end == std::string_view::npos) {
         break;
       }
@@ -298,25 +344,74 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
   return paint;
 }
 
+float CuePercent(double value, float fallback) {
+  constexpr double kFullPercent = std::centi::den;
+  if (!std::isfinite(value)) {
+    return fallback;
+  }
+  return static_cast<float>(std::clamp(value, 0.0, kFullPercent));
+}
+
+float CuePositionPercent(const umbra::player::TextCue& cue,
+                         umbra::text::CaptionAlignment alignment) {
+  constexpr float kFullPercent = std::centi::den;
+  constexpr float kCentrePercent = kFullPercent / 2;
+  if (cue.position_alignment == "auto" && cue.position == kCentrePercent) {
+    if (alignment == umbra::text::CaptionAlignment::kStart) {
+      return 0.0F;
+    }
+    if (alignment == umbra::text::CaptionAlignment::kEnd) {
+      return kFullPercent;
+    }
+  }
+  return CuePercent(cue.position, kCentrePercent);
+}
+
+int CueSnapLine(const umbra::player::TextCue& cue) {
+  constexpr int kBottomLine = -1;
+  constexpr double kMaxLine = std::kilo::num;
+  if (cue.line_auto || !std::isfinite(cue.line)) {
+    return kBottomLine;
+  }
+  return static_cast<int>(
+      std::lround(std::clamp(cue.line, -kMaxLine, kMaxLine)));
+}
+
 umbra::text::CaptionCueLayout CaptionLayoutOf(
     const CaptionPaint& paint, const umbra::player::TextCue& cue,
     const CaptionPaintContext& context) {
   const float padding = context.style->small * context.scale;
+  const bool ass = cue.ass_placement != umbra::player::AssCuePlacement::kNotAss;
   umbra::text::CaptionCueLayout layout;
   layout.width = paint.size.width + (2 * padding);
   layout.height = paint.size.height + (2 * padding);
   layout.line_height = context.style->font_caption * context.scale;
-  layout.position_percent = static_cast<float>(cue.position);
-  layout.size_percent = static_cast<float>(cue.size);
-  layout.alignment = CaptionAlignmentOf(cue.position_alignment == "auto"
-                                            ? cue.alignment
-                                            : cue.position_alignment);
-  layout.line_percent = static_cast<float>(cue.line);
-  layout.line_alignment = CaptionAlignmentOf(cue.line_alignment);
-  layout.fixed_position =
-      cue.ass_placement == umbra::player::AssCuePlacement::kPositioned;
-  if (!layout.fixed_position) {
-    layout.shift_toward_start = cue.line_alignment != "start";
+  layout.size_percent = CuePercent(cue.size, std::centi::den);
+  layout.line_alignment = CaptionAlignmentOf(cue.line_alignment, false);
+  if (ass) {
+    layout.position_percent = static_cast<float>(cue.position);
+    layout.alignment = CaptionAlignmentOf(cue.position_alignment == "auto"
+                                              ? cue.alignment
+                                              : cue.position_alignment,
+                                          false);
+    layout.line_percent = static_cast<float>(cue.line);
+    layout.fixed_position =
+        cue.ass_placement == umbra::player::AssCuePlacement::kPositioned;
+    if (!layout.fixed_position) {
+      layout.shift_toward_start = cue.line_alignment != "start";
+    }
+    return layout;
+  }
+  layout.alignment = CaptionAlignmentOf(
+      cue.position_alignment == "auto" ? cue.alignment : cue.position_alignment,
+      cue.right_to_left);
+  layout.position_percent = CuePositionPercent(cue, layout.alignment);
+  layout.line_height =
+      (context.style->font_caption * context.scale) + (2 * padding);
+  if (cue.snap_to_lines) {
+    layout.snap_line = CueSnapLine(cue);
+  } else {
+    layout.line_percent = CuePercent(cue.line, 0.0F);
   }
   return layout;
 }
@@ -324,7 +419,7 @@ umbra::text::CaptionCueLayout CaptionLayoutOf(
 void PaintCaptionBackground(DrawList* list, const CaptionItem& item,
                             const CaptionPaintContext& context) {
   const auto& preferences = context.input->caption_preferences;
-  const float opacity = item.positioned ? item.positioned->opacity : 1.0F;
+  const float opacity = item.paint.opacity;
   list->FillRoundedRect(
       item.box, context.style->radius_small,
       Scaled(CaptionColour(context.style->scrim, preferences.background_color,
@@ -332,22 +427,9 @@ void PaintCaptionBackground(DrawList* list, const CaptionItem& item,
              opacity));
 }
 
-void PaintLegacyCaptionText(DrawList* list, const CaptionItem& item,
-                            const CaptionPaintContext& context) {
-  const umbra::player::TextCue& cue = *item.cue;
-  Point cursor{item.box.x + (context.style->small * context.scale),
-               item.box.Bottom() - (context.style->small * context.scale)};
-  const TextDirection direction = cue.right_to_left
-                                      ? TextDirection::kRightToLeft
-                                      : TextDirection::kLeftToRight;
-  for (const auto& run : cue.runs) {
-    PaintCaptionRun(list, run, direction, cursor, context);
-  }
-}
-
-void PaintPositionedCaptionText(DrawList* list, const CaptionItem& item,
-                                const CaptionPaint& paint,
-                                const CaptionPaintContext& context) {
+void PaintCaptionText(DrawList* list, const CaptionItem& item,
+                      const CaptionPaintContext& context) {
+  const CaptionPaint& paint = item.paint;
   const float padding = context.style->small * context.scale;
   const float available = std::max(0.0F, item.box.width - (2 * padding));
   const bool clipped = paint.size.width + (2 * padding) > item.box.width ||
@@ -355,7 +437,8 @@ void PaintPositionedCaptionText(DrawList* list, const CaptionItem& item,
   if (clipped) {
     list->PushClip(item.box);
   }
-  const auto alignment = CaptionAlignmentOf(item.cue->alignment);
+  const auto alignment =
+      CaptionAlignmentOf(item.cue->alignment, item.cue->right_to_left);
   float line_y = item.box.y + padding;
   for (const CaptionLine& line : paint.lines) {
     float glyph_x = item.box.x + padding;
@@ -482,48 +565,40 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
       (static_cast<double>(kCaptionGlyphAtlasSafetyDivisor) * density);
   const float scale = CaptionScale(
       preferences, LargestCaptionSize(active_cues, style, max_size), max_size);
-  const float box_height = (style.large + style.medium) * scale;
   const CaptionPaintContext context{
       .input = &input, .style = &style, .scale = scale, .max_size = max_size};
   const double media_time = static_cast<double>(input.media_time_us) / 1.0e6;
+  const Rect viewport{0, 0, input.viewport.width, input.viewport.height};
+  const umbra::text::CaptionInsets insets = CaptionInsetsOf(input, viewport);
+  const float safe_width =
+      std::max(0.0F, viewport.width - insets.left - insets.right);
+  const float padding = style.small * scale;
   std::vector<CaptionItem> items(active_cues.size());
-  std::vector<umbra::text::CaptionCueLayout> legacy_layouts;
-  std::vector<std::size_t> legacy_indices;
-  std::vector<umbra::text::CaptionCueLayout> positioned_layouts;
-  std::vector<std::size_t> positioned_indices;
+  CaptionGroup plain;
+  CaptionGroup ass;
   std::vector<std::string> regions;
   for (std::size_t index = 0; index < active_cues.size(); ++index) {
     const umbra::player::TextCue& cue = *active_cues[index];
     items[index].cue = &cue;
-    if (cue.ass_placement == umbra::player::AssCuePlacement::kNotAss) {
-      umbra::text::CaptionCueLayout layout =
-          CaptionLayoutOf(cue, input.viewport, box_height);
-      layout.region_id = RegionId(cue.region, regions);
-      legacy_layouts.push_back(layout);
-      legacy_indices.push_back(index);
-    } else {
-      CaptionPaint paint = ShapeCaption(cue, context, media_time);
-      positioned_layouts.push_back(CaptionLayoutOf(paint, cue, context));
-      items[index].positioned = std::move(paint);
-      positioned_indices.push_back(index);
-    }
+    const bool is_ass =
+        cue.ass_placement != umbra::player::AssCuePlacement::kNotAss;
+    const float max_width =
+        is_ass ? std::numeric_limits<float>::infinity()
+               : std::max(0.0F,
+                          (safe_width * CuePercent(cue.size, std::centi::den) /
+                           static_cast<float>(std::centi::den)) -
+                              (2 * padding));
+    CaptionPaint paint = ShapeCaption(cue, context, media_time, max_width);
+    umbra::text::CaptionCueLayout layout = CaptionLayoutOf(paint, cue, context);
+    layout.region_id = is_ass ? 0 : RegionId(cue.region, regions);
+    CaptionGroup& group = is_ass ? ass : plain;
+    group.layouts.push_back(layout);
+    group.indices.push_back(index);
+    items[index].paint = std::move(paint);
   }
-  const Rect viewport{0, 0, input.viewport.width, input.viewport.height};
-  const Rect positioned_area =
-      input.video_rect.Empty() ? viewport : input.video_rect;
-  PlaceCaptions(items, viewport, input, legacy_layouts, legacy_indices);
-  PlaceCaptions(items, positioned_area, input, positioned_layouts,
-                positioned_indices);
-  if (items.size() == 1 && items.front().placed && !items.front().positioned &&
-      input.viewport.height >= 0 && input.viewport.height < box_height) {
-    CaptionItem& only = items.front();
-    only.box.height = box_height;
-    only.box.y = (input.viewport.height *
-                  (legacy_layouts.front().line_percent.value_or(
-                       static_cast<float>(std::centi::den) / 2.0F) /
-                   static_cast<float>(std::centi::den))) -
-                 box_height;
-  }
+  const Rect ass_area = input.video_rect.Empty() ? viewport : input.video_rect;
+  PlaceCaptions(items, viewport, input, plain.layouts, plain.indices);
+  PlaceCaptions(items, ass_area, input, ass.layouts, ass.indices);
   std::vector<const CaptionItem*> to_paint;
   for (const CaptionItem& item : items) {
     if (item.placed) {
@@ -538,11 +613,7 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
     PaintCaptionBackground(list, *item, context);
   }
   for (const CaptionItem* item : to_paint) {
-    if (item->positioned.has_value()) {
-      PaintPositionedCaptionText(list, *item, *item->positioned, context);
-    } else {
-      PaintLegacyCaptionText(list, *item, context);
-    }
+    PaintCaptionText(list, *item, context);
   }
 }
 
