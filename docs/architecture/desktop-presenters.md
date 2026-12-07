@@ -32,6 +32,8 @@ tell which submission they describe. Both of ADR-0030's triggers for a native pr
 | `gpu_overlay_renderer.h` | `GpuOverlayRenderer`, the SDL_GPU presenter's drawing of an `OverlayFrame`. |
 | `presenter_selection.h` | `SelectPresenterBackend`. |
 | `core_video_surface.h` | `CoreVideoSurface`, the macOS handle for a `CVPixelBuffer` (Apple platforms only). |
+| `video_geometry.h` | `FitVideoInTarget`, the letterbox, pillarbox and bounds rule both presenters call, next to `FitInside` and `ComputeDisplayAspect`. |
+| `metal_presenter.h` | `MetalPresenter`, the native Metal presenter (Apple platforms only). |
 
 ## A hardware frame
 
@@ -101,7 +103,7 @@ only where ADR-0029 allows it:
 
 A presenter is used from the window thread only. The conformance suite in
 `test/penumbra_desktop/presenter_conformance.cc` checks these rules against a model presenter in both drive modes
-and against the SDL_GPU presenter; a new presenter joins by adding one harness.
+against the SDL_GPU presenter and, on macOS, the Metal presenter; a new presenter joins by adding one harness.
 
 | Rule | Test |
 |------|------|
@@ -182,6 +184,30 @@ rectangle of each update and draws the batches inside the video render pass, aft
 creates a fresh renderer, so the new source's first frame sends both atlases whole. The desktop UI's
 `UiOverlayBuilder` is the production source ([desktop UI renderer](desktop-ui.md)).
 
+## The Metal presenter
+
+`MetalPresenter` is an Objective-C++ class in `penumbra/desktop/video/metal_presenter.mm`, built only on Apple
+platforms and linked into `penumbra::desktop_port` with the Metal framework. Its header holds no Objective-C type: the
+state lives behind a private implementation class, and `MetalResourceCounters` is plain C++.
+
+This first slice is the offscreen presenter. It creates one `MTLDevice` and command queue, compiles the generated
+`fullscreen_triangle.vert.msl` and `yuv_to_rgb.frag.msl` at creation, and draws with the same `ConversionParams` block,
+binding slots and sampler arrangement as the SDL_GPU presenter. It does not carry a second shader. Both presenters
+call `FitVideoInTarget` for the video rectangle, so the letterbox, bounds and scaling filter rules are written once.
+
+| Part | Behaviour |
+|------|-----------|
+| Target | An RGBA8 `MTLTexture` of `offscreen_logical_size` times the pixel density, replaced by `ResizeOffscreen` after the queue has drained. `ReadbackTarget` blits it into a shared buffer and returns the same `RgbaImage` as `GpuPresenter`. |
+| CPU frames | I420, NV12 and P010, one texture per plane in the formats `plane_layout.h` describes, filled with `replaceRegion` straight from the frame's stride. No row is repacked. |
+| Plane sets | A set of plane textures is free when only the presenter holds it. A present takes a free set, or creates one up to three, or waits for a command buffer to finish. A command buffer that samples a set holds it until its completion handler runs, so a texture is never rewritten while the GPU can still read it. A change of format or size waits for the queue to drain, then drops the old sets. |
+| Opaque frames | The only imported kind is `kTexturePlanes`, created by `CreateTestSurface`. A surface from another presenter is refused as `kInvalidArgument`; any other kind is refused as `kUnimplemented`. The frame's storage is released by the completion handler of the last command buffer that sampled it. |
+| Drive and timing | `kBlockingPresent`, and `kNone` with a reason: an offscreen target has no display link. The display link, present feedback and rate matching belong to the issue that puts the presenter in a window. |
+| Overlay | The source is asked once per presented refresh and its frame is validated, so the conformance rules hold. The overlay pass that draws it arrives with the window. |
+| Accounting | `MetalResourceCounters` counts textures, buffers, libraries, pipelines and samplers. `Live()` is zero once the presenter is destroyed, and the destructor waits for every command buffer, so a frame is never released after the presenter is gone. |
+
+A present never waits for the GPU unless every plane set is busy. `ReadbackTarget` and `ResizeOffscreen` do wait,
+because they need the queued work to be complete.
+
 ## Choosing a presenter
 
 `SelectPresenterBackend` takes the preference from the port options and the facts about the machine.
@@ -200,5 +226,5 @@ creates a fresh renderer, so the new source's first frame sends both atlases who
 | Target | Covers |
 |--------|--------|
 | `penumbra_desktop_presenter_test` | The path table and the hardware rule, frame preparation and its lifetimes, the sink's three surface outcomes, the feedback queue, the clock bridge, overlay validation, presenter selection, and the conformance suite on the model presenter in both drive modes. No GPU. |
-| `penumbra_desktop_golden_test` | The same conformance suite on the SDL_GPU presenter, next to the golden frames. |
+| `penumbra_desktop_golden_test` | The same conformance suite on the SDL_GPU presenter, next to the golden frames. On macOS it also runs the suite on the Metal presenter, and every colour-bar, detailed-frame, chroma-siting, aspect-ratio, letterbox, bounds, scaling-filter, opaque-surface, accounting and resize case runs once per presenter with the same references and tolerances. `metal_presenter_test.cc` adds the Metal cases: padded rows, bounds outside the target, a rapid burst of different frames, the bound on live plane sets, draining on destruction, and surface ownership. |
 | `penumbra_desktop_core_video_test` | macOS only. `CoreVideoSurface` on NV12 and P010 buffers in both ranges: layout, strides, retain and lock balance in every release order, rejected formats, and the mapped path rendering the same pixels as the CPU frame, with padded rows. |

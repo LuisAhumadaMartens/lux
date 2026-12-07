@@ -41,6 +41,10 @@ The window uses the Antumbra desktop controls. `Space`, `k` and `MediaPlayPause`
 `--log-level` sets this player's runtime log threshold. `--trace` takes a comma-separated list of categories, such as `player,buffer`, and writes matching trace records to stderr as they occur.
 When supplied, these flags override `--set` assignments for their corresponding observability settings, regardless of argument order. Without a flag, the corresponding `--set` value or schema default applies.
 
+`--stats` prints the dropped-frame count and, from the `timeupdate` events the player dispatched, `timeupdate_events`, `timeupdate_monotonic` (`false` if a position ever went backwards), `timeupdate_last_seconds` and `duration_seconds`. The pacing tests use them to check that playback ran in real time and that the positions reach the end of the clip.
+
+The pacing tests `lux_cli_headless_clip_paced_av`, `lux_cli_headless_clip_paced_video-only` and `lux_cli_headless_clip_paced_audio-only` play a clip that is longer than `buffer.forward_goal_ms` (set to its minimum of 1 s) and check that the run exits 0, takes at least the clip's duration minus 0.3 s, drops no frames and ends with `timeupdate` positions that increase to the duration. The headless run of a 60 s clip took 64.5 s on a MacBook, because the dummy audio driver consumes its buffers a few per cent slower than real time; the windowed run with Core Audio took 60.9 s.
+
 Playback errors are written to stderr. Usage errors return 2; playback errors return 11 through 14, matching the four `MediaError` codes. Normal end of stream returns 0.
 
 Builds without the desktop UI package retain headless playback and argument inspection; they reject windowed playback.

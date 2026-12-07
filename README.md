@@ -23,7 +23,7 @@ see [ADR-0041](docs/adr/0041-releases-and-package-publication.md).
 
 ## What works today
 
-Checked on `main` (commit 0edc5e0, 7 December 2026) on macOS arm64 with the `debug` preset. `lux-cli` was
+Checked on `main` (commit 0edc5e0, 7 December 2026; the 60 s rows and the video-only and audio-only row were re-run with the presentation controller of #900 applied) on macOS arm64 with the `debug` preset. `lux-cli` was
 built from a clean worktree following the quick start below and run on generated 10 s and 60 s H.264 and AAC
 clips, with `--stats` printing the dropped-frame count. The HLS rows use streams that `ffmpeg` segmented from a
 10 s H.264 and AAC clip, served from a loopback HTTP server:
@@ -31,9 +31,10 @@ clips, with `--stats` printing the dropped-frame count. The HLS rows use streams
 | Source | Command | Observed |
 |--------|---------|----------|
 | Local MP4, 10 s | `lux-cli --headless --stats clip.mp4` | Exits 0 after 10.8 s, 0 dropped frames, dummy audio output opened. |
-| Local MP4, 60 s | `lux-cli --headless clip.mp4` | Exits 0 after 64.4 s. |
+| Local MP4, 60 s | `lux-cli --headless --stats clip.mp4` | Exits 0 after 64.5 s (the dummy audio driver runs a few per cent slower than real time), 0 dropped frames, `timeupdate` positions increase to 60.0 s. |
 | Local MP4, 10 s, windowed | `lux-cli --stats clip.mp4` | Exits 0 after 11.1 s, 0 dropped frames, Core Audio output opened. |
-| Local MP4, 60 s, windowed | `lux-cli --stats clip.mp4` | Exits 0 after 60.6 s, 0 dropped frames, Core Audio output opened. |
+| Local MP4, 60 s, windowed | `lux-cli --stats clip.mp4` | Exits 0 after 60.9 s, 0 dropped frames, Core Audio output opened, `timeupdate` positions increase to 60.0 s. |
+| Video-only MP4 and audio-only M4A, 8 s, forward goal 1 s | `lux-cli --headless --stats --set buffer.forward_goal_ms=1000 clip.mp4` | Exit 0 after 8.1 s and 8.8 s, 0 dropped frames, `timeupdate` positions increase to the end. |
 | Local MP4 with `--start 8` | `lux-cli --headless --start 8 clip.mp4` | Exits 0 after 2.3 s, the remaining part of the clip. |
 | Local WebM (VP9 and Opus) and MPEG-TS, 5 s | `lux-cli --headless --stats clip.webm` | Both exit 0 after 5.5 s, 0 dropped frames. |
 | DASH, `SegmentTemplate` with a timeline, loopback HTTP | `lux-cli --headless --stats http://127.0.0.1:…/manifest.mpd` | Exits 0 after 10.8 s, 0 dropped frames. |

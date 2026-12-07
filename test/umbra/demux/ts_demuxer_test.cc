@@ -175,6 +175,51 @@ TEST(TsDemuxerTest, ALostPacketInASplitAccessUnitDropsTheFramesItTore) {
   EXPECT_EQ(flagged, 1U);
 }
 
+TEST(TsDemuxerTest, ALostPacketInThePesThatOnlyHoldsAFrameTailTearsTheFrame) {
+  TsWriter writer;
+  std::vector<Bytes> packets;
+  const auto append = [&packets](const std::vector<Bytes>& more) {
+    packets.insert(packets.end(), more.begin(), more.end());
+  };
+  append(writer.Pat({{1, 0x100}}));
+  append(writer.Pmt(0x100, 1, kVideoPid, {{0x1B, kVideoPid, {}}}));
+  std::vector<Bytes> units;
+  size_t victim = 0;
+  for (size_t frame = 0; frame < 8; ++frame) {
+    const Bytes unit = H264AccessUnit(frame % 4 == 0, 900);
+    units.push_back(unit);
+    PesOptions options;
+    options.dts = 900000 + (frame * static_cast<uint64_t>(kFrameTicks));
+    options.pts = *options.dts + kVideoDelayTicks;
+    options.random_access = frame % 4 == 0;
+    if (frame != 3) {
+      append(writer.Pes(kVideoPid, unit, options));
+      continue;
+    }
+    const size_t cut = 100;
+    append(writer.Pes(kVideoPid, Bytes(unit.begin(), unit.begin() + cut),
+                      options));
+    const PesOptions tail;
+    const std::vector<Bytes> rest =
+        writer.Pes(kVideoPid, Bytes(unit.begin() + cut, unit.end()), tail);
+    ASSERT_GE(rest.size(), 3U);
+    victim = packets.size() + 1;
+    append(rest);
+  }
+  packets.erase(packets.begin() + static_cast<ptrdiff_t>(victim));
+  Playback run;
+  run.Play(Flatten(packets));
+  ASSERT_TRUE(run.status.ok()) << run.status;
+  const auto frames = run.output.SamplesOf(kVideoPid);
+  ASSERT_EQ(frames.size(), units.size() - 1);
+  for (size_t index = 0; index < frames.size(); ++index) {
+    const size_t original = index < 3 ? index : index + 1;
+    const auto bytes = frames[index].data.span();
+    EXPECT_EQ(Bytes(bytes.begin(), bytes.end()), units[original]) << index;
+    EXPECT_EQ(frames[index].discontinuity, index == 3) << index;
+  }
+}
+
 TEST(TsDemuxerTest, StreamsWithoutDelimitersKeepOneFramePerPes) {
   TsWriter writer;
   std::vector<Bytes> packets;

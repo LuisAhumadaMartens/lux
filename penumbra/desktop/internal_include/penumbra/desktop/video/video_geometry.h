@@ -36,6 +36,10 @@ std::optional<DisplayAspect> ComputeDisplayAspect(PixelSize visible,
 
 PixelRect FitInside(PixelRect bounds, DisplayAspect aspect);
 
+PixelRect FitVideoInTarget(PixelSize frame_size, PixelSize target,
+                           Rational sample_aspect_ratio,
+                           const std::optional<PixelRect>& bounds);
+
 PixelSize ScaleToPixels(PixelSize logical, float pixel_density);
 
 }

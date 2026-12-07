@@ -185,10 +185,6 @@ class GpuPresenter final : public Presenter {
     std::shared_ptr<const void> keep_alive;
   };
 
-  static PixelRect FitVideo(const BoundFrame& frame, PixelSize target,
-                            Rational sample_aspect_ratio,
-                            const std::optional<PixelRect>& bounds);
-
   struct TargetSurface {
     SDL_GPUTexture* texture = nullptr;
     SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID;
