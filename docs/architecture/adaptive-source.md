@@ -118,7 +118,8 @@ stream ends for that seek. An initial position at the presentation end may
 fetch a segment to discover stream information.
 Seeks requested from demux callbacks are deferred until the current callback
 unwinds; a newer seek supersedes a pending one, and sample requests for the
-pending ticket are retained.
+pending ticket are retained. The default fetch window does not move before the
+initial or seek decode position when a sample request arrives before samples.
 Presentation updates superseded by a synchronous seek are retried against the
 selected tracks after that seek. Pending updates are coalesced to the newest
 snapshot rather than being treated as fatal refresh failures. Each queued
@@ -126,12 +127,55 @@ snapshot retains its final manifest URL. Pending seeks use the committed URL;
 refresh fetches use the update's URL, and the snapshot and recovery URL are
 committed together after the selected streams have been updated.
 
-Automatic period-boundary transitions, decoder reconfiguration across
-periods, and updating the player's published track list after a seek are not
-yet implemented. Streams absent when the source first opens cannot be added
-to the existing player merely by seeking to a later period.
-Untimed early-available DASH periods at the end of a dynamic MPD are omitted
-until their timing becomes known; their initialisation data is not prefetched.
+When a DASH stream reaches the end of its period, the source moves that
+stream to the following period without a seek. It applies the same track
+preference as a seek, so the selected audio language and role carry over, and
+it skips periods that lack that stream type. Each stream moves independently,
+so audio can enter the next period before video.
+
+The handover is per stream and coherent. The source publishes the new track
+and the new owning period before it asks the fetcher to select the track, so a
+successor that is already exhausted advances again from its own state. The
+selection carries the period start, and the fetcher restarts that stream at
+the boundary instead of at the end of the last outgoing segment. Selecting a
+track whose identifier repeats from the previous period is a handover, not an
+in-period update, so the initialisation data is delivered again. Outgoing
+samples at or after the period end are dropped when a later period follows, and
+the overlap trim of the next period is measured against the clipped end, so a
+segment that overhangs the boundary neither skips nor duplicates media. The
+default fetch window moves to the boundary, so a period that starts far beyond
+the window keeps loading while a sample request is outstanding. A load policy
+supplied by the caller is not touched.
+
+Sample timestamps use the selected track's timeline mapping. The active period,
+which scopes automatic rendition selection, follows the video stream. Recovery
+alternatives and manual audio selection use the period that owns the stream in
+question, so an audio failure never picks an alternative from the period that
+video is still playing.
+
+The end-of-stream notification is withheld until no later period carries the
+stream. A dynamic presentation withholds it until a refresh supplies the next
+period or turns static, because the presentation can still grow. The fetcher
+reports the end of a dynamic period when its frontier reaches a finite period
+end. It also reports it when the index is exhausted and the period is closed,
+meaning that a later period exists and the live edge has passed that period's
+end, so an explicit timeline that stops short of its period cannot stall. A
+refresh drops any deferred completion for a stream and lets the fetcher report
+the end again at the refreshed period end, so a period that a refresh extends
+is fetched in full before the stream advances. When a sliding refresh removes
+the period of a stream that has already finished, the stream continues with the
+first later period of the new presentation.
+
+Decoder reconfiguration across periods relies on the first sample after a new
+initialisation segment carrying its configuration, as for a rendition switch.
+Period continuity and connectivity descriptors are not yet read, so a boundary
+that signals continuity is treated as an ordinary change. Prefetching the next
+period's initialisation data before the boundary, and updating the player's
+published track list after an automatic period transition, are not yet
+implemented. A seek republishes the track list of its destination. Streams
+absent when the source first opens cannot be added to the existing player merely
+by seeking to a later period. Untimed early-available DASH periods at the end of
+a dynamic MPD are omitted until their timing becomes known.
 When adjacent segments overlap in presentation time, video samples before the
 previous segment end are discarded and audio samples are trimmed at that
 boundary. A discontinuity starts a new overlap range.

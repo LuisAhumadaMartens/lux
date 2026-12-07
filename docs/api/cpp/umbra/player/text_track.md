@@ -47,6 +47,18 @@ A track was removed.
 \var umbra::player::TextTrackListEventType::kChange
 The track list changed.
 
+\enum umbra::player::AssCuePlacement
+Identifies ASS/SSA cue placement independently of percentage-based placement in other formats.
+
+\var umbra::player::AssCuePlacement::kNotAss
+The cue does not use ASS/SSA placement.
+
+\var umbra::player::AssCuePlacement::kAligned
+The cue uses ASS/SSA alignment without an explicit valid position.
+
+\var umbra::player::AssCuePlacement::kPositioned
+The cue has an explicit valid ASS/SSA `\pos` position.
+
 \struct umbra::player::StyledTextRun
 A cue text segment with voice, language and author emphasis.
 
@@ -130,6 +142,9 @@ Line alignment from WebVTT cue settings.
 
 \var umbra::player::TextCue::snap_to_lines
 Whether the cue line is measured in line units rather than a percentage.
+
+\var umbra::player::TextCue::ass_placement
+ASS/SSA placement mode. Defaults to `kNotAss`; the parser sets it for ASS/SSA cues.
 
 \var umbra::player::TextCue::fade_in_seconds
 Fade-in duration in seconds when supplied by the source format.

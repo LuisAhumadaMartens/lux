@@ -43,7 +43,8 @@ delivered after a positive rate is set. Audio conversion runs on the control
 sequence and feeds a bounded PCM ring read by the desktop audio callback. The
 conformance kit is registered against the headless desktop port, which claims
 `kAsyncGrants` so the flow-control and seek-ticket cases run against its own
-grants; test-hook-only and unsupported output-mode cases are skipped. Its transport cases
+grants and `kVsyncDrive`: the harness installs real `DesktopVideoSink` objects over a recording presenter, so the
+sink lifecycle and due-frame pull cases run. Test-hook-only and unsupported output-mode cases are skipped. Its transport cases
 run the curl transport against an in-process loopback server, and its
 fallback-demuxer cases play the AVI clip of `test/fixtures/fallback_demux/`. When conformance
 assets are enabled, a headless CLI integration test loads the generated

@@ -601,7 +601,9 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
                            SwitchMode mode);
   absl::Status UpdateTrack(StreamKind kind,
                            std::shared_ptr<const manifest::Track> track,
-                           bool dynamic, std::optional<std::string> base_url);
+                           bool dynamic, std::optional<std::string> base_url,
+                           std::optional<MediaTime> period_end,
+                           bool period_closed);
   void ClearTrack(StreamKind kind);
   uint64_t Seek(MediaTime position);
   void OnBufferChanged();
@@ -752,11 +754,18 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
     return absl::InvalidArgumentError("the track does not match the stream");
   }
   Stream& stream = StreamOf(kind);
-  if (stream.selected && stream.selection.track->id == selection.track->id) {
+  const bool handover = stream.selected && selection.period_start.has_value();
+  if (!handover && stream.selected &&
+      stream.selection.track->id == selection.track->id) {
     return UpdateTrack(kind, std::move(selection.track), selection.dynamic,
-                       std::move(selection.base_url));
+                       std::move(selection.base_url), selection.period_end,
+                       selection.period_closed);
   }
-  if (!stream.selected) {
+  if (handover) {
+    CancelAll(stream);
+    stream.frontier = *selection.period_start;
+    stream.delivered_until = *selection.period_start;
+  } else if (!stream.selected) {
     stream.selected = true;
     stream.delivered_until = position_;
     stream.frontier = position_;
@@ -790,7 +799,8 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
 
 absl::Status SegmentFetcher::Impl::UpdateTrack(
     StreamKind kind, std::shared_ptr<const manifest::Track> track, bool dynamic,
-    std::optional<std::string> base_url) {
+    std::optional<std::string> base_url, std::optional<MediaTime> period_end,
+    bool period_closed) {
   assert(sequence_.CalledOnValidSequence());
   Stream& stream = StreamOf(kind);
   if (!stream.selected || track == nullptr ||
@@ -806,6 +816,8 @@ absl::Status SegmentFetcher::Impl::UpdateTrack(
                          location->init_section->uri)));
   stream.selection.track = std::move(track);
   stream.selection.dynamic = dynamic;
+  stream.selection.period_end = period_end;
+  stream.selection.period_closed = period_closed;
   if (base_url.has_value()) {
     stream.selection.base_url = std::move(*base_url);
   }
@@ -1049,11 +1061,20 @@ absl::Status SegmentFetcher::Impl::DeliverIndex(StreamKind kind, Stream& stream,
 bool SegmentFetcher::Impl::CheckEnd(StreamKind kind) {
   Stream& stream = StreamOf(kind);
   if (!stream.selected || !stream.error.ok() || stream.end_reported ||
-      stream.selection.dynamic || !stream.provider.is_resolved() ||
-      !stream.queue.empty()) {
+      !stream.provider.is_resolved() || !stream.queue.empty()) {
     return false;
   }
-  if (LocateNext(*stream.provider.Index(), stream.frontier).has_value()) {
+  if (stream.selection.dynamic) {
+    const bool reached_end = stream.selection.period_end.has_value() &&
+                             stream.frontier >= *stream.selection.period_end;
+    const bool exhausted_closed_period =
+        stream.selection.period_closed &&
+        !LocateNext(*stream.provider.Index(), stream.frontier).has_value();
+    if (!reached_end && !exhausted_closed_period) {
+      return false;
+    }
+  } else if (LocateNext(*stream.provider.Index(), stream.frontier)
+                 .has_value()) {
     return false;
   }
   stream.end_reported = true;
@@ -1822,9 +1843,10 @@ absl::Status SegmentFetcher::SelectTrack(StreamKind kind,
 
 absl::Status SegmentFetcher::UpdateTrack(
     StreamKind kind, std::shared_ptr<const manifest::Track> track, bool dynamic,
-    std::optional<std::string> base_url) {
+    std::optional<std::string> base_url,
+    std::optional<penumbra::MediaTime> period_end, bool period_closed) {
   return impl_->UpdateTrack(kind, std::move(track), dynamic,
-                            std::move(base_url));
+                            std::move(base_url), period_end, period_closed);
 }
 
 void SegmentFetcher::ClearTrack(StreamKind kind) { impl_->ClearTrack(kind); }
