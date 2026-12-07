@@ -186,9 +186,15 @@ again after a seek, use it unchanged. Timed metadata and text samples use the
 shift but never establish it. DASH presentations are not rebased, because
 their period timeline mapping already does this.
 
-Seeking within an HLS MPEG-TS stream does not yet deliver samples: the source
-clears its stream information on a seek and the MPEG-TS demuxer does not
-announce its streams again after `Reset`, so the source is never reopened.
+A seek clears the stream information of each kind and waits for the demuxer to
+announce its streams again, which an MP4 demuxer does when the initialisation
+segment is replayed. The MPEG-TS demuxer keeps its stream description across
+`Reset` and announces nothing, so the source keeps the stream information of
+every kind that uses an MPEG-TS demuxer, as long as the seek does not change the
+selected tracks, and offers the description to the sink again once the seek has
+started. A seek within an HLS MPEG-TS stream therefore delivers samples for the
+new ticket, flags the first one as a discontinuity and keeps the timestamp
+shift of the discontinuity sequence that it lands in.
 
 `test/umbra/pipeline/adaptive_source_test.cc` covers accurate and fast segment
 lookup, live duration, and a scripted HLS TS segment fetched through the fake

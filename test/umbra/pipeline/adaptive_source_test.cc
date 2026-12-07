@@ -1102,6 +1102,111 @@ TEST(AdaptiveSourceTest, HlsRebasesEverySequenceAfterTheAnchor) {
   EXPECT_EQ(played.video_dts_ms[100], 5400);
 }
 
+struct HlsSeekFixture {
+  base::TestTaskEnvironment environment;
+  std::shared_ptr<SegmentBodyTransport> transport =
+      std::make_shared<SegmentBodyTransport>();
+  std::shared_ptr<base::SequencedTaskRunner> runner;
+  std::unique_ptr<AdaptiveSource> source;
+  std::shared_ptr<RecordingSink> sink = std::make_shared<RecordingSink>();
+
+  void Start(const std::vector<std::int64_t>& sequences,
+             const std::vector<std::string>& fixtures) {
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    config.presentation = MakeDiscontinuousHlsPresentation(sequences);
+    for (size_t position = 0; position < fixtures.size(); ++position) {
+      transport->bodies["https://cdn.example/part" + std::to_string(position) +
+                        ".ts"] = ReadFixture(fixtures[position]);
+    }
+    config.transport = transport;
+    runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    source = std::move(*created);
+    runner->PostTask([this] { source->Open(sink); });
+    environment.RunUntilIdle();
+    Settle();
+    ASSERT_TRUE(sink->opened);
+  }
+
+  void Settle() {
+    for (int round = 0; round < 4; ++round) {
+      transport->Pump();
+      environment.RunUntilIdle();
+    }
+  }
+
+  void Request(penumbra::SeekTicket ticket) {
+    for (int round = 0; round < 8; ++round) {
+      runner->PostTask([this, ticket] {
+        source->RequestSamples(ticket, 1, std::numeric_limits<size_t>::max());
+      });
+      environment.RunUntilIdle();
+      Settle();
+    }
+  }
+
+  void SeekTo(penumbra::SeekTicket ticket, std::int64_t seconds) {
+    sink->samples.clear();
+    sink->sample_tickets.clear();
+    runner->PostTask([this, ticket, seconds] {
+      source->Seek(ticket, penumbra::MediaTime::FromSeconds(seconds));
+    });
+    environment.RunUntilIdle();
+    Settle();
+    Request(ticket);
+  }
+
+  std::int64_t FirstDtsMs() const {
+    const penumbra::EncodedSample& sample = sink->samples.front();
+    const penumbra::Timestamp& stamp =
+        sample.dts.is_known() ? sample.dts : sample.pts;
+    const auto time =
+        penumbra::ToMediaTime(stamp, penumbra::Rounding::kNearest);
+    return time.has_value() ? time->InMicroseconds() / 1000 : -1;
+  }
+
+  void Close() {
+    runner->PostTask([this] { source->Close(); });
+    environment.RunUntilIdle();
+  }
+};
+
+TEST(AdaptiveSourceTest, HlsTransportStreamDeliversSamplesAfterASeek) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 1}, {"h264_aac.ts", "h264_aac_rebased.ts"});
+  fixture.Request(1);
+  ASSERT_EQ(fixture.sink->samples.size(), 100U);
+  EXPECT_EQ(fixture.FirstDtsMs(), 1400);
+
+  fixture.SeekTo(2, 2);
+  ASSERT_FALSE(fixture.sink->error.has_value());
+  ASSERT_EQ(fixture.sink->samples.size(), 50U);
+  EXPECT_EQ(fixture.FirstDtsMs(), 3400);
+  EXPECT_TRUE(std::ranges::all_of(fixture.sink->sample_tickets,
+                                  [](auto ticket) { return ticket == 2; }));
+
+  fixture.SeekTo(3, 0);
+  ASSERT_FALSE(fixture.sink->error.has_value());
+  ASSERT_EQ(fixture.sink->samples.size(), 100U);
+  EXPECT_EQ(fixture.FirstDtsMs(), 1400);
+  EXPECT_TRUE(fixture.sink->samples.front().discontinuity);
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsTransportStreamSeekKeepsTheOpenedDescription) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "h264_aac.ts"});
+  const size_t streams = fixture.sink->description.streams.size();
+  ASSERT_EQ(streams, 1U);
+  fixture.SeekTo(2, 2);
+  ASSERT_FALSE(fixture.sink->samples.empty());
+  EXPECT_EQ(fixture.sink->description.streams.size(), streams);
+  EXPECT_EQ(fixture.sink->description.streams.front().info.type(),
+            penumbra::StreamType::kVideo);
+  fixture.Close();
+}
+
 TEST(AdaptiveSourceTest, DashPresentationsHaveNoProgramDates) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
