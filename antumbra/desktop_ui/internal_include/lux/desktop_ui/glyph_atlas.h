@@ -23,6 +23,15 @@ struct AtlasGlyph {
   float v1 = 0;
 };
 
+struct AtlasRegion {
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = 0;
+
+  friend bool operator==(const AtlasRegion&, const AtlasRegion&) = default;
+};
+
 class GlyphAtlas {
  public:
   explicit GlyphAtlas(int size);
@@ -36,14 +45,18 @@ class GlyphAtlas {
   [[nodiscard]] const std::vector<std::uint8_t>& Pixels() const {
     return pixels_;
   }
-  [[nodiscard]] bool Dirty() const { return dirty_; }
-  void ClearDirty() { dirty_ = false; }
+  [[nodiscard]] bool Dirty() const { return dirty_.has_value(); }
+  [[nodiscard]] const std::optional<AtlasRegion>& DirtyRegion() const {
+    return dirty_;
+  }
+  void ClearDirty() { dirty_.reset(); }
   [[nodiscard]] std::size_t GlyphCount() const { return glyphs_.size(); }
 
  private:
   using Key = std::pair<std::uint32_t, std::int32_t>;
 
   bool Reserve(int width, int height, int& x, int& y);
+  void MarkDirty(const AtlasRegion& region);
 
   int size_;
   std::vector<std::uint8_t> pixels_;
@@ -51,7 +64,7 @@ class GlyphAtlas {
   int cursor_x_ = 0;
   int cursor_y_ = 0;
   int row_height_ = 0;
-  bool dirty_ = false;
+  std::optional<AtlasRegion> dirty_;
 };
 
 }

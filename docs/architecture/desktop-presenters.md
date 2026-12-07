@@ -29,6 +29,7 @@ tell which submission they describe. Both of ADR-0030's triggers for a native pr
 | `surface_path.h` | `ResolveSurfacePath`, `AllowsHardwareCandidate` and `PrepareFrameForPresenter`. |
 | `present_feedback.h` | `PresentFeedbackQueue` and `HostTimeBridge`. |
 | `overlay_frame.h` | `OverlayFrame`, `OverlaySource` and `ValidateOverlayFrame`. |
+| `gpu_overlay_renderer.h` | `GpuOverlayRenderer`, the SDL_GPU presenter's drawing of an `OverlayFrame`. |
 | `presenter_selection.h` | `SelectPresenterBackend`. |
 
 ## A hardware frame
@@ -153,8 +154,18 @@ The spans stay valid until the next `BuildOverlay` call. `ValidateOverlayFrame` 
 rely on: batches in order and inside the vertices, scissors inside the target, updates inside their atlas with one
 byte per pixel, and finite positions.
 
-The SDL_GPU presenter still draws the overlay through `GpuOverlay`, which hands SDL types to the UI renderer.
-Moving it to `OverlayFrame` is the first follow-up, because the Metal presenter cannot run that code.
+`Presenter::SetOverlaySource` installs the source, and a null source removes it. A presenter calls `BuildOverlay` once
+per presented refresh, after it has acquired its target, and passes the target's size in pixels and its pixel density.
+It validates the frame before it draws anything. An invalid frame fails that `Present` with the validation status,
+draws no overlay and counts a dropped video frame only when the request carried one. The presenter conformance suite
+checks both rules for the model presenter and the SDL_GPU presenter.
+
+The SDL_GPU presenter draws the overlay with `GpuOverlayRenderer`. It owns the `ui` shader pair and pipeline, the
+vertex buffer and its transfer buffer, the two single-channel atlas textures and the sampler, all counted by
+`GpuResourceCounters`. It creates or replaces an atlas texture when an update names a different size, uploads only the
+rectangle of each update and draws the batches inside the video render pass, after the video. Replacing the source
+creates a fresh renderer, so the new source's first frame sends both atlases whole. The desktop UI's
+`UiOverlayBuilder` is the production source ([desktop UI renderer](desktop-ui.md)).
 
 ## Choosing a presenter
 
