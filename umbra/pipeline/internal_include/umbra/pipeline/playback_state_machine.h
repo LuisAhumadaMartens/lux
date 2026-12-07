@@ -220,6 +220,8 @@ class PlaybackStateMachine {
   void ResetTracks(penumbra::MediaTime position);
 
   void OnSourceOpened(SourceDescription description);
+  void OnSourceTracks(const std::vector<umbra::player::AudioTrack>& audio,
+                      const std::vector<umbra::player::VideoTrack>& video);
   void OnSourceFailed(base::ErrorDetail detail);
   void OnSourceDuration(penumbra::MediaTime duration);
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,

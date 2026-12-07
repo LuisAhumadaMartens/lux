@@ -37,6 +37,7 @@
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/media_error.h"
 #include "umbra/player/media_state.h"
+#include "umbra/player/tracks.h"
 
 namespace umbra::pipeline {
 namespace {
@@ -194,6 +195,14 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
   void OnOpenFailed(base::ErrorDetail detail) override {
     if (PlaybackStateMachine* machine = Live()) {
       machine->OnSourceFailed(std::move(detail));
+    }
+  }
+
+  void OnTracksChanged(
+      const std::vector<umbra::player::AudioTrack>& audio,
+      const std::vector<umbra::player::VideoTrack>& video) override {
+    if (PlaybackStateMachine* machine = Live()) {
+      machine->OnSourceTracks(audio, video);
     }
   }
 
@@ -1367,6 +1376,18 @@ PlaybackStateMachine::TrackState* PlaybackStateMachine::FindTrack(
     return track.track_id == track_id;
   });
   return it == tracks_.end() ? nullptr : &*it;
+}
+
+void PlaybackStateMachine::OnSourceTracks(
+    const std::vector<umbra::player::AudioTrack>& audio,
+    const std::vector<umbra::player::VideoTrack>& video) {
+  assert(sequence_.CalledOnValidSequence());
+  if (!opened_ || shut_down_ || error_.has_value()) {
+    return;
+  }
+  description_.audio_tracks = audio;
+  description_.video_tracks = video;
+  events_.Wake();
 }
 
 void PlaybackStateMachine::OnSourceOpened(SourceDescription description) {

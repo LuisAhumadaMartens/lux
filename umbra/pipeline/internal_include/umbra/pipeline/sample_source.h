@@ -59,6 +59,12 @@ class SampleSink {
   }
   virtual void OnOpened(SourceDescription description) = 0;
   virtual void OnOpenFailed(base::ErrorDetail detail) = 0;
+  virtual void OnTracksChanged(
+      const std::vector<umbra::player::AudioTrack>& audio,
+      const std::vector<umbra::player::VideoTrack>& video) {
+    static_cast<void>(audio);
+    static_cast<void>(video);
+  }
   virtual void OnDurationChanged(penumbra::MediaTime duration) = 0;
   virtual void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                          std::vector<penumbra::EncodedSample> samples) = 0;

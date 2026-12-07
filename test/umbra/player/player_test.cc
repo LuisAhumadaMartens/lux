@@ -310,6 +310,78 @@ TEST_F(PlayerTest, TrackListsExposeTypedInfoAndDispatchListEvents) {
   EXPECT_EQ(events.back(), "removetrack");
 }
 
+TEST_F(PlayerTest, SourceTrackListUpdatesAfterOpenReplaceThePublishedTracks) {
+  Create();
+  std::vector<std::string> added;
+  std::vector<std::string> removed;
+  size_t audio_changes = 0;
+  size_t video_changes = 0;
+  Subscription audio_add;
+  Subscription audio_remove;
+  Subscription video_add;
+  Subscription video_remove;
+  Subscription audio_change;
+  Subscription video_change;
+  SetSrc("https://example.test/manifest.mpd");
+  Open();
+  Dispatch();
+  Do([&] {
+    audio_add = player_->AddEventListener<AudioTrackAddEvent>(
+        [&](const AudioTrackAddEvent& event) {
+          added.push_back(event.track_id);
+        });
+    audio_remove = player_->AddEventListener<AudioTrackRemoveEvent>(
+        [&](const AudioTrackRemoveEvent& event) {
+          removed.push_back(event.track_id);
+        });
+    video_add = player_->AddEventListener<VideoTrackAddEvent>(
+        [&](const VideoTrackAddEvent& event) {
+          added.push_back(event.track_id);
+        });
+    video_remove = player_->AddEventListener<VideoTrackRemoveEvent>(
+        [&](const VideoTrackRemoveEvent& event) {
+          removed.push_back(event.track_id);
+        });
+    audio_change = player_->AddEventListener<AudioTracksChangeEvent>(
+        [&](const AudioTracksChangeEvent&) { ++audio_changes; });
+    video_change = player_->AddEventListener<VideoTracksChangeEvent>(
+        [&](const VideoTracksChangeEvent&) { ++video_changes; });
+  });
+
+  source_->description.audio_tracks = {{.id = "audio-next",
+                                        .kind = AudioTrackKind::kMain,
+                                        .label = "English",
+                                        .language = "en",
+                                        .enabled = true}};
+  source_->description.video_tracks = {{.id = "video-next",
+                                        .kind = VideoTrackKind::kMain,
+                                        .label = "",
+                                        .language = "",
+                                        .selected = true,
+                                        .height = 1080,
+                                        .bitrate_bps = 4000000,
+                                        .codec = "hvc1.1.6.L120.90"}};
+  Do([&] {
+    source_->sink->OnTracksChanged(source_->description.audio_tracks,
+                                   source_->description.video_tracks);
+  });
+  Dispatch();
+
+  const std::vector<AudioTrack> audio = player_->audio_tracks();
+  const std::vector<VideoTrack> video = player_->video_tracks();
+  ASSERT_EQ(audio.size(), 1U);
+  EXPECT_EQ(audio.front().id, "audio-next");
+  EXPECT_TRUE(audio.front().enabled);
+  ASSERT_EQ(video.size(), 1U);
+  EXPECT_EQ(video.front().id, "video-next");
+  EXPECT_EQ(video.front().height, 1080);
+  EXPECT_TRUE(video.front().selected);
+  EXPECT_EQ(added, (std::vector<std::string>{"audio-next", "video-next"}));
+  EXPECT_EQ(removed.size(), 4U);
+  EXPECT_EQ(audio_changes, 1U);
+  EXPECT_EQ(video_changes, 1U);
+}
+
 TEST_F(PlayerTest, TrackSelectionQueuesOneChangeAndQualityCanBeCleared) {
   Create();
   SetSrc("https://example.test/manifest.mpd");

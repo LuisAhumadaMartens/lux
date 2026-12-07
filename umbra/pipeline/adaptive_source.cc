@@ -23,6 +23,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
+#include "absl/strings/str_cat.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
@@ -2245,6 +2246,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     Queue& queue = QueueFor(kind);
     queue.ended = true;
     Deliver(PipelineTrack(kind), queue);
+    PublishTrackList();
   }
 
   bool AdvanceDashPeriod(fetch::StreamKind kind) {
@@ -2371,7 +2373,57 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     if (!status.ok()) {
       Fail(status);
+      return;
     }
+    PublishTrackList();
+  }
+
+  void PublishTrackList() {
+    if (closed_ || sink_ == nullptr || !tracks_announced_ ||
+        config_.presentation->protocol != manifest::Protocol::kDash ||
+        HandoverPending()) {
+      return;
+    }
+    SourceDescription description;
+    AppendPublishedTracks(description);
+    std::vector<std::string> signature = TrackListSignature(description);
+    if (signature == announced_tracks_) {
+      return;
+    }
+    announced_tracks_ = std::move(signature);
+    sink_->OnTracksChanged(description.audio_tracks, description.video_tracks);
+  }
+
+  bool HandoverPending() {
+    const manifest::Period* active = ActiveDashPeriod();
+    const auto& periods = config_.presentation->periods;
+    const std::array kinds = {fetch::StreamKind::kVideo,
+                              fetch::StreamKind::kAudio};
+    return std::ranges::any_of(kinds, [&](fetch::StreamKind kind) {
+      const std::shared_ptr<const manifest::Track>& track =
+          kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
+      if (track == nullptr || QueueFor(kind).ended) {
+        return false;
+      }
+      const std::optional<size_t> owner = OwnerIndex(track);
+      return !owner.has_value() || periods[*owner].get() != active;
+    });
+  }
+
+  static std::vector<std::string> TrackListSignature(
+      const SourceDescription& description) {
+    std::vector<std::string> signature;
+    signature.reserve(description.audio_tracks.size() +
+                      description.video_tracks.size());
+    for (const umbra::player::AudioTrack& track : description.audio_tracks) {
+      signature.push_back(
+          absl::StrCat("a:", track.id, track.enabled ? ":on" : ":off"));
+    }
+    for (const umbra::player::VideoTrack& track : description.video_tracks) {
+      signature.push_back(
+          absl::StrCat("v:", track.id, track.selected ? ":on" : ":off"));
+    }
+    return signature;
   }
 
   void ResumeAwaitingPeriods() {
@@ -3174,6 +3226,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     description.seekable_range = LiveSeekableRange();
     opened_ = true;
     const auto sink = sink_;
+    std::vector<std::string> signature = TrackListSignature(description);
+    if (std::exchange(tracks_announced_, true) &&
+        config_.presentation->protocol == manifest::Protocol::kDash &&
+        signature != announced_tracks_) {
+      sink->OnTracksChanged(description.audio_tracks, description.video_tracks);
+    }
+    announced_tracks_ = std::move(signature);
     sink->OnOpened(std::move(description));
   }
 
@@ -3386,6 +3445,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   bool opened_ = false;
   bool published_video_ = false;
   bool published_audio_ = false;
+  bool tracks_announced_ = false;
+  std::vector<std::string> announced_tracks_;
   bool dash_at_end_ = false;
   bool closed_ = false;
 };
