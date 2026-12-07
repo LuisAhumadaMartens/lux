@@ -17,6 +17,11 @@ type Assert<T extends true> = T;
 
 declare const player: LuxPlayer;
 
+const createOptions: Parameters<typeof LuxPlayer.create>[1] = {
+  video: document.createElement("video")
+};
+void createOptions;
+
 player.addEventListener("timeupdate", (event) => {
   const data: LuxEventData<"timeupdate"> = event.detail;
   const seconds: number = data.currentTime;

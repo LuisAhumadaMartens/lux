@@ -251,7 +251,7 @@ MatroskaDemuxer::Advance MatroskaDemuxer::FinishStream() {
     for (const auto& [key, point] : scan_points_) {
       points.push_back(point);
     }
-    EmitSeekMap(std::move(points));
+    EmitSeekMap(std::move(points), false);
   }
   finished_ = true;
   return Return(StepResult::EndOfStream());
@@ -551,18 +551,19 @@ void MatroskaDemuxer::AddScanPoint(uint64_t ticks, uint64_t offset) {
     for (const auto& [key, point] : scan_points_) {
       points.push_back(point);
     }
-    EmitSeekMap(std::move(points));
+    EmitSeekMap(std::move(points), false);
   }
 }
 
-void MatroskaDemuxer::EmitSeekMap(std::vector<SeekPoint> points) {
+void MatroskaDemuxer::EmitSeekMap(std::vector<SeekPoint> points,
+                                  bool verified) {
   int64_t pre_roll = 0;
   for (const Track& track : tracks_) {
     pre_roll = std::max(pre_roll, track.config.seek_pre_roll_micros);
   }
   output_.OnSeekMap(std::make_shared<MatroskaSeekMap>(
       std::move(points), duration_,
-      penumbra::TimeDelta::FromMicroseconds(pre_roll)));
+      penumbra::TimeDelta::FromMicroseconds(pre_roll), verified));
 }
 
 void MatroskaDemuxer::EmitCueMap() {
@@ -599,7 +600,7 @@ void MatroskaDemuxer::EmitCueMap() {
   for (const auto& [key, point] : unique) {
     points.push_back(point);
   }
-  EmitSeekMap(std::move(points));
+  EmitSeekMap(std::move(points), has_reference);
 }
 
 absl::Status MatroskaDemuxer::Announce() {
@@ -657,7 +658,7 @@ absl::Status MatroskaDemuxer::Announce() {
     streams.push_back(track.config.stream);
   }
   output_.OnStreams(std::move(streams));
-  EmitSeekMap({});
+  EmitSeekMap({}, false);
   if (cues_seen_) {
     EmitCueMap();
   }

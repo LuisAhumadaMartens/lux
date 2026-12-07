@@ -15,6 +15,7 @@
 #include <random>
 #include <ranges>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -45,7 +46,9 @@
 #include "umbra/codec/codec_string.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/mp4_demuxer.h"
+#include "umbra/demux/packed_audio_demuxer.h"
 #include "umbra/demux/ts_demuxer.h"
+#include "umbra/demux/ts_framing.h"
 #include "umbra/fetch/backoff.h"
 #include "umbra/fetch/content_steering.h"
 #include "umbra/fetch/fetch_failure.h"
@@ -1199,8 +1202,20 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (audio_track_ != nullptr) {
       audio_track_ = FindManifestTrack(*config_.presentation, audio_track_->id);
     }
+    if (!AreHlsTargetsResolved()) {
+      return absl::OkStatus();
+    }
     ConfigureHlsStartPosition();
     return StartFetcher();
+  }
+
+  bool AreHlsTargetsResolved() const {
+    return std::ranges::all_of(
+        HlsTargets(), [this](const manifest::HlsMediaPlaylistTarget& target) {
+          const std::shared_ptr<const manifest::Track> track =
+              target.video ? video_track_ : audio_track_;
+          return track != nullptr && track->segments.is_resolved();
+        });
   }
 
   absl::Time WallClockNow() const {
@@ -1856,8 +1871,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       state.buffer_starvation = sink_->TakeBufferStarvation(*ticket_);
     }
     if (!cmcd_startup_complete_) {
-      const Queue& primary =
-          video_track_ != nullptr ? video_queue_ : audio_queue_;
+      const Queue& primary = video_track_ != nullptr
+                                 ? QueueFor(fetch::StreamKind::kVideo)
+                                 : audio_queue_;
       cmcd_startup_complete_ =
           CmcdBufferMs(primary, position) >= config_.buffer.start_threshold_ms;
     }
@@ -2153,12 +2169,33 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           audio.reset();
         }
       }
-      decode = SegmentStart(fetch::StreamKind::kVideo, video, position, snap,
-                            SegmentStart(fetch::StreamKind::kAudio, audio,
-                                         position, snap, position));
+      const bool independent = SegmentsAreIndependent(video);
+      const FastSeekSnap effective =
+          independent ? snap : FastSeekSnap::kPrevious;
+      decode =
+          SegmentStart(fetch::StreamKind::kVideo, video, position, effective,
+                       SegmentStart(fetch::StreamKind::kAudio, audio, position,
+                                    effective, position));
+      if (independent) {
+        return {.presentation_time = decode, .decode_time = decode};
+      }
     }
     const penumbra::MediaTime presentation = std::max(position, decode);
     return {.presentation_time = presentation, .decode_time = decode};
+  }
+
+  bool SegmentsAreIndependent(
+      const std::shared_ptr<const manifest::Track>& video) const {
+    if (video == nullptr) {
+      return true;
+    }
+    if (const auto* dash =
+            std::get_if<manifest::DashTrackExtension>(&video->extension)) {
+      return dash->start_with_sap.has_value() &&
+             (*dash->start_with_sap == 1 || *dash->start_with_sap == 2);
+    }
+    return config_.presentation->hls.has_value() &&
+           config_.presentation->hls->independent_segments;
   }
 
   void DoSeek(penumbra::SeekTicket ticket,
@@ -2323,7 +2360,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     opened_ = dash_at_end_ && (published_video_ || published_audio_);
     for (const fetch::StreamKind kind :
          {fetch::StreamKind::kVideo, fetch::StreamKind::kAudio}) {
-      if (!keep_stream_info || !keeps_streams_.at(static_cast<size_t>(kind))) {
+      const fetch::StreamKind source =
+          kind == fetch::StreamKind::kAudio && muxed_audio_
+              ? fetch::StreamKind::kVideo
+              : kind;
+      if (!keep_stream_info ||
+          !keeps_streams_.at(static_cast<size_t>(source))) {
         stream_info_
             .at(static_cast<size_t>(kind == fetch::StreamKind::kVideo
                                         ? penumbra::StreamType::kVideo
@@ -2544,6 +2586,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     Queue& queue = QueueFor(kind);
     queue.ended = true;
     Deliver(PipelineTrack(kind), queue);
+    if (muxed_audio_ && kind == fetch::StreamKind::kVideo && !closed_) {
+      audio_queue_.ended = true;
+      Deliver(kAudioPipelineTrack, audio_queue_);
+    }
   }
 
   bool AdvanceDashPeriod(fetch::StreamKind kind) {
@@ -2731,19 +2777,33 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (closed_ || pending_seek_.has_value()) {
       return;
     }
+    if (kind == fetch::StreamKind::kVideo) {
+      video_kind_audio_only_ =
+          audio_track_ == nullptr &&
+          !HasStreamOfType(streams, penumbra::StreamType::kVideo) &&
+          HasStreamOfType(streams, penumbra::StreamType::kAudio);
+    }
+    bool muxed_audio_taken = false;
     for (penumbra::StreamInfo& stream : streams) {
       const uint32_t demux_track_id = stream.track_id;
       demux_stream_info_.at(static_cast<size_t>(kind))[demux_track_id] = stream;
-      const penumbra::StreamType expected = kind == fetch::StreamKind::kVideo
-                                                ? penumbra::StreamType::kVideo
-                                                : penumbra::StreamType::kAudio;
+      const penumbra::StreamType expected =
+          kind == fetch::StreamKind::kVideo && !video_kind_audio_only_
+              ? penumbra::StreamType::kVideo
+              : penumbra::StreamType::kAudio;
       if (stream.type() != expected) {
-        continue;
+        if (muxed_audio_taken ||
+            stream.type() != penumbra::StreamType::kAudio ||
+            !AcceptsMuxedAudio(kind)) {
+          continue;
+        }
+        muxed_audio_taken = true;
+        muxed_audio_ = true;
       }
-      const uint32_t id = PipelineTrack(expected);
-      demux_tracks_.at(static_cast<size_t>(kind))[demux_track_id] = expected;
-      stream.track_id = id;
-      stream_info_.at(static_cast<size_t>(stream.type())) = std::move(stream);
+      const penumbra::StreamType type = stream.type();
+      demux_tracks_.at(static_cast<size_t>(kind))[demux_track_id] = type;
+      stream.track_id = PipelineTrack(type);
+      stream_info_.at(static_cast<size_t>(type)) = std::move(stream);
     }
     MaybeOpen();
   }
@@ -2883,13 +2943,16 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
  private:
   struct DiscontinuityRebase {
-    std::optional<std::int64_t> anchor;
     std::int64_t sequence = 0;
     penumbra::MediaTime target = penumbra::MediaTime::Zero();
     penumbra::TimeDelta shift = penumbra::TimeDelta::Zero();
-    std::optional<penumbra::TimeDelta> skew;
     bool pending = false;
     bool measuring = false;
+  };
+
+  struct SharedRebase {
+    std::optional<std::int64_t> anchor;
+    std::optional<penumbra::TimeDelta> skew;
     std::map<std::int64_t, penumbra::TimeDelta> shifts;
   };
 
@@ -3193,7 +3256,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (demuxers_.at(index) != nullptr) {
       return demuxers_.at(index).get();
     }
-    if (extension == "ts" || IsTransportStream(bytes)) {
+    if (ExtensionIs(extension, "ts") || IsTransportStream(bytes)) {
       outputs_.at(index) = std::make_unique<OutputAdapter>(this, kind);
       demuxers_.at(index) = std::make_unique<demux::TsDemuxer>(
           *outputs_.at(index),
@@ -3203,8 +3266,45 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       keeps_streams_.at(index) = true;
       return demuxers_.at(index).get();
     }
-    if (extension == "mp4" || extension == "m4s" || extension == "m4v" ||
-        extension == "m4a" || extension == "cmfv" || extension == "cmfa" ||
+    std::optional<demux::PackedAudioKind> packed_audio_kind;
+    if (ExtensionIs(extension, "aac") || ExtensionIs(extension, "adts")) {
+      packed_audio_kind = demux::PackedAudioKind::kAdts;
+    } else if (ExtensionIs(extension, "mp3")) {
+      packed_audio_kind = demux::PackedAudioKind::kMp3;
+    } else if (ExtensionIs(extension, "ac3")) {
+      packed_audio_kind = demux::PackedAudioKind::kAc3;
+    } else if (ExtensionIs(extension, "ec3") ||
+               ExtensionIs(extension, "eac3")) {
+      packed_audio_kind = demux::PackedAudioKind::kEac3;
+    }
+    if (!packed_audio_kind.has_value()) {
+      packed_audio_kind = ProbePackedAudio(bytes);
+    }
+    if (packed_audio_kind.has_value()) {
+      outputs_.at(index) = std::make_unique<OutputAdapter>(this, kind);
+      switch (*packed_audio_kind) {
+        case demux::PackedAudioKind::kAdts:
+          demuxers_.at(index) =
+              std::make_unique<demux::AdtsDemuxer>(*outputs_.at(index));
+          break;
+        case demux::PackedAudioKind::kMp3:
+          demuxers_.at(index) =
+              std::make_unique<demux::Mp3Demuxer>(*outputs_.at(index));
+          break;
+        case demux::PackedAudioKind::kAc3:
+          demuxers_.at(index) =
+              std::make_unique<demux::Ac3Demuxer>(*outputs_.at(index));
+          break;
+        case demux::PackedAudioKind::kEac3:
+          demuxers_.at(index) =
+              std::make_unique<demux::Eac3Demuxer>(*outputs_.at(index));
+          break;
+      }
+      return demuxers_.at(index).get();
+    }
+    if (ExtensionIs(extension, "mp4") || ExtensionIs(extension, "m4s") ||
+        ExtensionIs(extension, "m4v") || ExtensionIs(extension, "m4a") ||
+        ExtensionIs(extension, "cmfv") || ExtensionIs(extension, "cmfa") ||
         extension.empty()) {
       outputs_.at(index) = std::make_unique<OutputAdapter>(this, kind);
       demuxers_.at(index) =
@@ -3218,9 +3318,58 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     const size_t query = uri.find_first_of("?#");
     const size_t end = query == std::string::npos ? uri.size() : query;
     const size_t dot = uri.rfind('.', end);
-    return dot == std::string::npos
+    const size_t slash = uri.rfind('/', end);
+    return dot == std::string::npos ||
+                   (slash != std::string::npos && dot < slash)
                ? std::string_view{}
                : std::string_view(uri).substr(dot + 1, end - dot - 1);
+  }
+
+  static bool ExtensionIs(std::string_view extension,
+                          std::string_view expected) {
+    if (extension.size() != expected.size()) {
+      return false;
+    }
+    return std::equal(extension.begin(), extension.end(), expected.begin(),
+                      [](char left, char right) {
+                        if (left >= 'A' && left <= 'Z') {
+                          left = static_cast<char>(left - 'A' + 'a');
+                        }
+                        return left == right;
+                      });
+  }
+
+  static std::optional<demux::PackedAudioKind> ProbePackedAudio(
+      const penumbra::SharedBytes& bytes) {
+    std::span<const uint8_t> data = bytes.span();
+    while (data.size() >= 10 && data[0] == 'I' && data[1] == 'D' &&
+           data[2] == '3') {
+      if ((data[6] & 0x80U) != 0 || (data[7] & 0x80U) != 0 ||
+          (data[8] & 0x80U) != 0 || (data[9] & 0x80U) != 0) {
+        return std::nullopt;
+      }
+      const size_t tag_size = 10U + (static_cast<size_t>(data[6]) << 21) +
+                              (static_cast<size_t>(data[7]) << 14) +
+                              (static_cast<size_t>(data[8]) << 7) + data[9] +
+                              (((data[5] & 0x10U) != 0) ? 10U : 0U);
+      if (tag_size > data.size()) {
+        return std::nullopt;
+      }
+      data = data.subspan(tag_size);
+    }
+    constexpr std::array<demux::PackedAudioKind, 4> kinds = {
+        demux::PackedAudioKind::kAdts, demux::PackedAudioKind::kMp3,
+        demux::PackedAudioKind::kAc3, demux::PackedAudioKind::kEac3};
+    constexpr std::array<demux::ts::EsKind, 4> stream_kinds = {
+        demux::ts::EsKind::kAdts, demux::ts::EsKind::kMpegAudio,
+        demux::ts::EsKind::kAc3, demux::ts::EsKind::kEac3};
+    for (size_t index = 0; index < kinds.size(); ++index) {
+      if (demux::ts::ParseAudioFrame(stream_kinds.at(index), data)
+              .has_value()) {
+        return kinds.at(index);
+      }
+    }
+    return std::nullopt;
   }
 
   static bool IsTransportStream(const penumbra::SharedBytes& bytes) {
@@ -3229,9 +3378,16 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
            data[188] == 0x47 && data[376] == 0x47;
   }
 
-  static uint32_t PipelineTrack(fetch::StreamKind kind) {
-    return kind == fetch::StreamKind::kVideo ? kVideoPipelineTrack
-                                             : kAudioPipelineTrack;
+  static bool HasStreamOfType(const std::vector<penumbra::StreamInfo>& streams,
+                              penumbra::StreamType type) {
+    return std::ranges::any_of(
+        streams, [type](const auto& stream) { return stream.type() == type; });
+  }
+
+  uint32_t PipelineTrack(fetch::StreamKind kind) const {
+    return kind == fetch::StreamKind::kVideo && !video_kind_audio_only_
+               ? kVideoPipelineTrack
+               : kAudioPipelineTrack;
   }
 
   static uint32_t PipelineTrack(penumbra::StreamType type) {
@@ -3251,7 +3407,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     DiscontinuityRebase& rebase = rebases_.at(static_cast<size_t>(kind));
-    if (!rebase.anchor.has_value()) {
+    if (!shared_rebase_.anchor.has_value()) {
       std::int64_t anchor = segment.discontinuity_sequence;
       if (track != nullptr) {
         const manifest::SegmentIndex* index = track->segments.Index();
@@ -3259,23 +3415,25 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           anchor = index->At(0).discontinuity_sequence;
         }
       }
-      rebase.anchor = anchor;
+      shared_rebase_.anchor = anchor;
     }
     rebase.pending = false;
     rebase.measuring = false;
     rebase.shift = penumbra::TimeDelta::Zero();
     rebase.target = segment.start;
-    if (segment.discontinuity_sequence == *rebase.anchor) {
+    if (segment.discontinuity_sequence == *shared_rebase_.anchor) {
       if (hls_live_shift_.has_value()) {
         rebase.shift = *hls_live_shift_;
-        rebase.skew = penumbra::TimeDelta::Zero();
+        shared_rebase_.skew = penumbra::TimeDelta::Zero();
         return;
       }
-      rebase.measuring = !rebase.skew.has_value() && segment.start.is_finite();
+      rebase.measuring =
+          !shared_rebase_.skew.has_value() && segment.start.is_finite();
       return;
     }
-    const auto known = rebase.shifts.find(segment.discontinuity_sequence);
-    if (known != rebase.shifts.end()) {
+    const auto known =
+        shared_rebase_.shifts.find(segment.discontinuity_sequence);
+    if (known != shared_rebase_.shifts.end()) {
       rebase.shift = known->second;
       return;
     }
@@ -3300,18 +3458,20 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
               : std::nullopt;
       if (media.has_value() && rebase.target.is_finite()) {
         if (rebase.measuring) {
-          rebase.skew = mapping->ToPresentation(*media) - rebase.target;
+          shared_rebase_.skew = mapping->ToPresentation(*media) - rebase.target;
           rebase.measuring = false;
           if (hls_live_timeline_) {
-            hls_live_shift_ = penumbra::TimeDelta::Zero() - *rebase.skew;
+            hls_live_shift_ =
+                penumbra::TimeDelta::Zero() - *shared_rebase_.skew;
             rebase.shift = *hls_live_shift_;
-            rebase.skew = penumbra::TimeDelta::Zero();
+            shared_rebase_.skew = penumbra::TimeDelta::Zero();
           }
         } else {
           const penumbra::MediaTime target =
-              rebase.target + rebase.skew.value_or(penumbra::TimeDelta::Zero());
+              rebase.target +
+              shared_rebase_.skew.value_or(penumbra::TimeDelta::Zero());
           rebase.shift = mapping->ToMedia(target) - *media;
-          rebase.shifts[rebase.sequence] = rebase.shift;
+          shared_rebase_.shifts[rebase.sequence] = rebase.shift;
           rebase.pending = false;
         }
       }
@@ -3442,6 +3602,16 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
   }
 
+  [[nodiscard]] bool AcceptsMuxedAudio(fetch::StreamKind kind) const {
+    return kind == fetch::StreamKind::kVideo && video_track_ != nullptr &&
+           audio_track_ == nullptr &&
+           config_.presentation->protocol == manifest::Protocol::kHls;
+  }
+
+  [[nodiscard]] bool HasAudioOutput() const {
+    return audio_track_ != nullptr || video_kind_audio_only_ || muxed_audio_;
+  }
+
   void MaybeOpen() {
     if (opened_ || sink_ == nullptr) {
       return;
@@ -3450,19 +3620,23 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         stream_info_.at(static_cast<size_t>(penumbra::StreamType::kVideo));
     const auto& audio_info =
         stream_info_.at(static_cast<size_t>(penumbra::StreamType::kAudio));
-    if ((video_track_ != nullptr && !video_info.has_value()) ||
-        (audio_track_ != nullptr && !audio_info.has_value())) {
+    const bool video_expected =
+        video_track_ != nullptr && !video_kind_audio_only_;
+    const bool audio_expected =
+        audio_track_ != nullptr || video_kind_audio_only_;
+    if ((video_expected && !video_info.has_value()) ||
+        (audio_expected && !audio_info.has_value())) {
       return;
     }
     SourceDescription description;
     AppendPublishedTracks(description);
-    if (video_info.has_value() && video_track_ != nullptr) {
+    if (video_info.has_value() && video_expected) {
       description.streams.push_back(
           {.info = video_info.value(),
            .encryption_scheme = std::nullopt,
            .output_mode = penumbra::OutputMode::kTexture});
     }
-    if (audio_info.has_value() && audio_track_ != nullptr) {
+    if (audio_info.has_value() && HasAudioOutput()) {
       description.streams.push_back(
           {.info = audio_info.value(),
            .encryption_scheme = std::nullopt,
@@ -3476,8 +3650,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
     }
     if (!published_video_ && !published_audio_) {
-      published_video_ = video_info.has_value() && video_track_ != nullptr;
-      published_audio_ = audio_info.has_value() && audio_track_ != nullptr;
+      published_video_ = video_info.has_value() && video_expected;
+      published_audio_ = audio_info.has_value() && HasAudioOutput();
     }
     description.duration = PresentationDuration();
     description.seekable_range = LiveSeekableRange();
@@ -3574,7 +3748,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   void Deliver(uint32_t track_id, Queue& queue) {
     const bool missing_published_stream =
         track_id == kAudioPipelineTrack
-            ? published_audio_ && audio_track_ == nullptr
+            ? published_audio_ && audio_track_ == nullptr &&
+                  !video_kind_audio_only_
             : published_video_ && video_track_ == nullptr;
     if (sink_ == nullptr || queue.ticket == 0 ||
         (!opened_ &&
@@ -3666,6 +3841,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::optional<manifest::TimelineMapping>, fetch::kStreamKindCount>
       timelines_;
   std::array<DiscontinuityRebase, fetch::kStreamKindCount> rebases_;
+  SharedRebase shared_rebase_;
   std::optional<penumbra::TimeDelta> hls_live_shift_;
   std::array<std::optional<ResolvedIndex>, fetch::kStreamKindCount>
       resolved_indexes_;
@@ -3703,8 +3879,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::optional<std::int64_t> cmsd_cap_bps_;
   bool opened_ = false;
   std::optional<SeekableRange> published_seekable_range_;
+  bool video_kind_audio_only_ = false;
   bool published_video_ = false;
   bool published_audio_ = false;
+  bool muxed_audio_ = false;
   bool dash_at_end_ = false;
   bool closed_ = false;
 };

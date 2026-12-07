@@ -36,15 +36,25 @@ class ProgressiveSeekMap final : public SeekMap {
   }
   [[nodiscard]] std::optional<SeekPoint> SeekPointFor(
       penumbra::MediaTime target) const override;
+  [[nodiscard]] std::optional<penumbra::MediaTime> VerifiedAccessPointFor(
+      penumbra::MediaTime target, bool nearest) const override;
 
  private:
+  [[nodiscard]] const SeekTrack* ReferenceTrack() const;
+
   std::vector<SeekTrack> tracks_;
   penumbra::TimeDelta duration_;
 };
 
+struct IndexedSeekPoint {
+  SeekPoint point;
+  std::optional<penumbra::MediaTime> access_time;
+};
+
 class IndexedSeekMap final : public SeekMap {
  public:
-  IndexedSeekMap(std::vector<SeekPoint> points, penumbra::TimeDelta duration)
+  IndexedSeekMap(std::vector<IndexedSeekPoint> points,
+                 penumbra::TimeDelta duration)
       : points_(std::move(points)), duration_(duration) {}
 
   [[nodiscard]] bool IsSeekable() const override { return !points_.empty(); }
@@ -53,9 +63,11 @@ class IndexedSeekMap final : public SeekMap {
   }
   [[nodiscard]] std::optional<SeekPoint> SeekPointFor(
       penumbra::MediaTime target) const override;
+  [[nodiscard]] std::optional<penumbra::MediaTime> VerifiedAccessPointFor(
+      penumbra::MediaTime target, bool nearest) const override;
 
  private:
-  std::vector<SeekPoint> points_;
+  std::vector<IndexedSeekPoint> points_;
   penumbra::TimeDelta duration_;
 };
 

@@ -81,60 +81,12 @@ std::shared_ptr<const Track> FindTrack(const Presentation& presentation,
   return nullptr;
 }
 
-struct MediaIndexSearch {
-  const Track* track = nullptr;
-  bool multiple = false;
-};
-
-MediaIndexSearch FindSingleMediaIndex(const Period& period) {
-  MediaIndexSearch result;
-  for (const auto& set : period.switching_sets) {
-    if (set == nullptr) {
-      continue;
-    }
-    for (const auto& track : set->tracks) {
-      if (track == nullptr || !track->segments.is_resolved()) {
-        continue;
-      }
-      const SegmentIndex* index = track->segments.Index();
-      if (index == nullptr || index->empty()) {
-        continue;
-      }
-      if (result.track != nullptr) {
-        result.multiple = true;
-        return result;
-      }
-      result.track = track.get();
-    }
-  }
-  return result;
-}
-
 absl::StatusOr<std::shared_ptr<const SegmentIndex>> PlaylistIndex(
-    const Presentation& presentation) {
-  const Period* period = nullptr;
-  for (const auto& candidate : presentation.periods) {
-    if (candidate == nullptr) {
-      continue;
-    }
-    if (period != nullptr) {
-      return InvalidManifest(
-          "runtime HLS refresh does not support discontinuity periods");
-    }
-    period = candidate.get();
-  }
-  if (period == nullptr) {
+    const std::shared_ptr<const SegmentIndex>& index) {
+  if (index == nullptr || index->empty()) {
     return InvalidManifest("HLS media playlist contains no complete segments");
   }
-  const MediaIndexSearch search = FindSingleMediaIndex(*period);
-  if (search.multiple) {
-    return InvalidManifest(
-        "runtime HLS refresh requires one media segment index");
-  }
-  if (search.track == nullptr) {
-    return InvalidManifest("HLS media playlist contains no complete segments");
-  }
-  return search.track->segments.SharedIndex();
+  return index;
 }
 
 std::optional<Segment> FirstDatedSegment(const SegmentIndex& index) {
@@ -471,6 +423,20 @@ absl::StatusOr<bool> UpdateLiveWindow(
   return true;
 }
 
+void CloseLastPeriod(Presentation& presentation, penumbra::MediaTime end) {
+  if (presentation.periods.empty() || presentation.periods.back() == nullptr) {
+    return;
+  }
+  const Period& last = *presentation.periods.back();
+  if (!last.duration.is_unknown() || !last.start.is_finite() ||
+      end <= last.start) {
+    return;
+  }
+  Period closed = last;
+  closed.duration = end - last.start;
+  presentation.periods.back() = Freeze(std::move(closed));
+}
+
 absl::StatusOr<RefreshedPresentation> BuildRefreshedPresentation(
     const std::shared_ptr<const Presentation>& previous,
     const std::vector<PlaylistJobSnapshot>& jobs,
@@ -494,6 +460,7 @@ absl::StatusOr<RefreshedPresentation> BuildRefreshedPresentation(
     if (end.is_finite()) {
       next.duration =
           penumbra::TimeDelta::FromMicroseconds(end.InMicroseconds());
+      CloseLastPeriod(next, end);
     }
   } else {
     next.type = PresentationType::kDynamic;
@@ -599,25 +566,26 @@ class HlsMediaPlaylistRefresher::Impl final
       if (previous_->hls.has_value()) {
         options.imported_variables = previous_->hls->variables;
       }
-      auto parsed = ParseHlsPlaylist(text, options);
-      if (!parsed.ok()) {
-        PostFailure(parsed.status());
+      auto playlist = ParseHlsMediaPlaylistWithPresentation(text, options);
+      if (!playlist.ok()) {
+        PostFailure(playlist.status());
         return absl::OkStatus();
       }
+      Presentation media_playlist = std::move(playlist->presentation);
       if (jobs_.empty()) {
         PostFailure(absl::FailedPreconditionError(
             "HLS playlist refresh has no selected tracks"));
         return absl::OkStatus();
       }
-      jobs_.back().type = parsed->type;
-      jobs_.back().live = parsed->live;
+      jobs_.back().type = media_playlist.type;
+      jobs_.back().live = media_playlist.live;
       const auto identity = FirstTrackId(targets_);
       if (!identity.has_value()) {
         PostFailure(absl::FailedPreconditionError(
             "HLS playlist refresh has no track identity"));
         return absl::OkStatus();
       }
-      auto index = PlaylistIndex(*parsed);
+      auto index = PlaylistIndex(playlist->index);
       if (!index.ok()) {
         PostFailure(index.status());
         return absl::OkStatus();
@@ -634,7 +602,6 @@ class HlsMediaPlaylistRefresher::Impl final
         PostFailure(aligned.status());
         return absl::OkStatus();
       }
-      Presentation media_playlist = *parsed;
       if (media_playlist.live.has_value()) {
         media_playlist.live->window_start =
             media_playlist.live->window_start + aligned->second;

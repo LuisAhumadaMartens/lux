@@ -257,6 +257,52 @@ TEST(HlsParserTest, ParseMediaPlaylistReportsLivePlaylistsAsDynamic) {
   EXPECT_EQ(media->type, PresentationType::kDynamic);
 }
 
+TEST(HlsParserTest, FractionalDurationsKeepSegmentsContiguousInMicroseconds) {
+  std::string input =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:11\n#EXT-X-VERSION:4\n"
+      "#EXT-X-PLAYLIST-TYPE:VOD\n";
+  const std::array<std::string_view, 4> durations = {"9.9766", "10.01",
+                                                     "9.9433", "10.01"};
+  for (int segment = 0; segment < 200; ++segment) {
+    input += "#EXTINF:" +
+             std::string(durations.at(static_cast<size_t>(segment) % 4)) +
+             ",\t\n";
+    input += "#EXT-X-BYTERANGE:1000@" + std::to_string(segment * 1000) + "\n";
+    input += "main.ts\n";
+  }
+  input += "#EXT-X-ENDLIST\n";
+  const auto media = ParseHlsMediaPlaylist(input);
+  ASSERT_TRUE(media.ok()) << media.status();
+  EXPECT_EQ(media->type, PresentationType::kStatic);
+  ASSERT_EQ(media->index->size(), 200U);
+  for (std::size_t i = 1; i < media->index->size(); ++i) {
+    EXPECT_EQ(media->index->At(i).start, media->index->At(i - 1).End()) << i;
+  }
+  EXPECT_EQ(media->index->At(0).duration.InMicroseconds(), 9'976'600);
+  EXPECT_EQ(media->index->At(1).start.InMicroseconds(), 9'976'600);
+  EXPECT_EQ(media->index->At(2).start.InMicroseconds(), 19'986'600);
+}
+
+TEST(HlsParserTest, FractionalDurationsKeepDatesAndAdBreaksOnTheSameTimeline) {
+  const std::string input =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:11\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00.000Z\n"
+      "#EXTINF:9.9766,\na.ts\n#EXTINF:10.01,\nb.ts\n"
+      "#EXT-X-DATERANGE:ID=ad,CLASS=\"com.apple.hls.interstitial\","
+      "START-DATE=\"2024-01-01T00:00:19.986Z\",DURATION=2\n"
+      "#EXTINF:9.9433,\nc.ts\n#EXT-X-ENDLIST\n";
+  const auto parsed = ParseHlsPlaylist(input);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const SegmentIndex* index =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  ASSERT_EQ(index->size(), 3U);
+  EXPECT_EQ(index->At(2).start.InMicroseconds(), 19'986'600);
+  EXPECT_EQ(index->At(2).program_date_time,
+            absl::FromUnixMillis(1'704'067'219'986) + absl::Microseconds(600));
+  EXPECT_EQ(parsed->duration.InMicroseconds(), 29'929'900);
+}
+
 TEST(HlsParserTest, ParseMediaPlaylistRejectsMultivariantPlaylists) {
   EXPECT_FALSE(ParseHlsMediaPlaylist("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n"
                                      "low.m3u8\n")

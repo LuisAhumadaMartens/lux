@@ -215,8 +215,7 @@ TEST_F(EventsTest, EndSequenceMatchesTheHtmlOrder) {
   Pull();
   Grant(test::kVideoTrack);
   Grant(test::kAudioTrack);
-  EXPECT_EQ(Pull(),
-            (Names{"progress", "suspend", "timeupdate", "pause", "ended"}));
+  EXPECT_EQ(Pull(), (Names{"timeupdate", "pause", "ended"}));
   const ElementState ended = recorder_->StateOf("ended");
   EXPECT_TRUE(ended.ended);
   EXPECT_TRUE(ended.paused);
@@ -372,26 +371,26 @@ TEST_F(EventsTest, TimeUpdateReportsThePortPosition) {
 
 TEST_F(EventsTest, ProgressFiresEvery350MillisecondsWhileDataArrives) {
   Start();
+  source_->Hold();
   Open();
   Pull();
-  Grant(test::kVideoTrack, 1);
+  DeliverBatch(test::kVideoTrack, 1);
   env_.FastForwardBy(absl::Milliseconds(349));
   EXPECT_EQ(Pull(), Names{});
   env_.FastForwardBy(absl::Milliseconds(1));
   EXPECT_EQ(Pull(), (Names{"progress"}));
   env_.FastForwardBy(absl::Milliseconds(350));
   EXPECT_EQ(Pull(), Names{});
-  Grant(test::kVideoTrack, 1);
+  DeliverBatch(test::kVideoTrack, 1);
   env_.FastForwardBy(absl::Milliseconds(350));
   EXPECT_EQ(Pull(), (Names{"progress"}));
 }
 
 TEST_F(EventsTest, ProgressStopsAfterTheFetchCompletes) {
   Start("https://example.test/a.mp4", 600);
+  Do([this] { player_->set_preload(Preload::kAuto); });
   Open();
   Preroll();
-  Grant(test::kVideoTrack);
-  Grant(test::kAudioTrack);
   Pull();
   env_.FastForwardBy(absl::Milliseconds(2000));
   EXPECT_EQ(Pull(), Names{});
@@ -400,10 +399,9 @@ TEST_F(EventsTest, ProgressStopsAfterTheFetchCompletes) {
 
 TEST_F(EventsTest, StalledFiresOnceWhenNoDataArrivesForThreeSeconds) {
   Start();
+  source_->Hold();
   Open();
   Pull();
-  source_->Hold();
-  Grant(test::kVideoTrack, 1);
   env_.FastForwardBy(absl::Milliseconds(2999));
   EXPECT_EQ(Pull(), Names{});
   env_.FastForwardBy(absl::Milliseconds(1));
@@ -415,20 +413,15 @@ TEST_F(EventsTest, StalledFiresOnceWhenNoDataArrivesForThreeSeconds) {
 
 TEST_F(EventsTest, StalledFiresAgainAfterDataResumed) {
   Start();
+  source_->Hold();
   Open();
   Pull();
-  source_->Hold();
-  Grant(test::kVideoTrack, 1);
   env_.FastForwardBy(absl::Milliseconds(3000));
   EXPECT_EQ(Pull(), (Names{"stalled"}));
-  Do([this] { source_->Release(); });
+  DeliverBatch(test::kVideoTrack, 1);
   Pull();
-  env_.FastForwardBy(absl::Milliseconds(3000));
-  Pull();
-  source_->Hold();
-  Grant(test::kVideoTrack, 1);
   env_.FastForwardBy(absl::Milliseconds(6000));
-  EXPECT_EQ(Pull(), (Names{"stalled"}));
+  EXPECT_EQ(Pull(), (Names{"progress", "stalled"}));
 }
 
 TEST_F(EventsTest, StalledFiresWhenTheSourceNeverOpens) {

@@ -213,6 +213,32 @@ std::string SlidingPlaylist(std::int64_t first_sequence,
   return playlist;
 }
 
+std::string DiscontinuousWindow(std::int64_t first_sequence,
+                                std::int64_t segment_count,
+                                std::int64_t period_length) {
+  std::string playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:" +
+      std::to_string(first_sequence) + "\n#EXT-X-DISCONTINUITY-SEQUENCE:" +
+      std::to_string(first_sequence / period_length) + "\n";
+  for (std::int64_t offset = 0; offset < segment_count; ++offset) {
+    const std::int64_t sequence = first_sequence + offset;
+    const std::int64_t period = sequence / period_length;
+    const bool starts_period = sequence % period_length == 0 && sequence > 0;
+    if (starts_period && offset > 0) {
+      playlist.append("#EXT-X-DISCONTINUITY\n");
+    }
+    if (starts_period || offset == 0) {
+      playlist.append("#EXT-X-MAP:URI=\"init");
+      playlist.append(std::to_string(period));
+      playlist.append(".mp4\"\n");
+    }
+    playlist.append("#EXTINF:4,\nsegment");
+    playlist.append(std::to_string(sequence));
+    playlist.append(".m4s\n");
+  }
+  return playlist;
+}
+
 HlsMediaPlaylistTarget VideoTarget(
     const std::shared_ptr<const Presentation>& presentation) {
   const auto* const track = presentation->periods[0]->FindTrack(TrackId("v1"));
@@ -515,6 +541,124 @@ TEST(HlsMediaPlaylistRefresherTest, AlignsTwoHundredSlidingRefreshes) {
   environment.RunUntilIdle();
 }
 
+struct RefresherRun {
+  base::TestTaskEnvironment environment;
+  std::shared_ptr<ManualTransport> transport =
+      std::make_shared<ManualTransport>();
+  std::vector<HlsMediaPlaylistRefreshUpdate> updates;
+  std::shared_ptr<const Presentation> presentation = LivePresentation();
+  absl::StatusOr<std::unique_ptr<HlsMediaPlaylistRefresher>> refresher =
+      absl::InternalError("not started");
+
+  void Start() {
+    auto runner =
+        environment.CreateSequencedTaskRunner(base::TaskPriority::kControl);
+    refresher = HlsMediaPlaylistRefresher::Create(
+        {.presentation = presentation,
+         .targets = {VideoTarget(presentation)},
+         .transport = transport,
+         .runner = runner,
+         .clock = &environment.clock(),
+         .on_update = [this](HlsMediaPlaylistRefreshUpdate update) {
+           updates.push_back(std::move(update));
+         }});
+    ASSERT_TRUE(refresher.ok()) << refresher.status();
+    runner->PostTask([this] { (*refresher)->Start(); });
+    environment.RunUntilIdle();
+  }
+
+  void Respond(std::size_t request, const std::string& body) {
+    transport->Complete(request, body, "https://cdn.example/live.m3u8");
+    environment.RunUntilIdle();
+  }
+
+  const SegmentIndex* LatestIndex() const {
+    const auto* const track =
+        updates.back().presentation->periods[0]->FindTrack(TrackId("v1"));
+    return track == nullptr ? nullptr : track->segments.Index();
+  }
+
+  void Stop() {
+    (*refresher)->Stop();
+    environment.RunUntilIdle();
+  }
+};
+
+TEST(HlsMediaPlaylistRefresherTest, AcceptsAPlaylistWithDiscontinuities) {
+  RefresherRun run;
+  run.Start();
+
+  run.Respond(0, DiscontinuousWindow(0, 4, 2));
+
+  ASSERT_EQ(run.updates.size(), 1U);
+  ASSERT_TRUE(run.updates[0].status.ok()) << run.updates[0].status;
+  const SegmentIndex* const index = run.LatestIndex();
+  ASSERT_NE(index, nullptr);
+  ASSERT_EQ(index->size(), 4U);
+  EXPECT_EQ(index->At(0).discontinuity_sequence, 0);
+  EXPECT_EQ(index->At(1).discontinuity_sequence, 0);
+  EXPECT_EQ(index->At(2).discontinuity_sequence, 1);
+  EXPECT_EQ(index->At(3).discontinuity_sequence, 1);
+  ASSERT_EQ(index->InitSections().size(), 2U);
+  EXPECT_EQ(index->InitSections()[0].uri, "https://cdn.example/init0.mp4");
+  EXPECT_EQ(index->InitSections()[1].uri, "https://cdn.example/init1.mp4");
+  EXPECT_NE(index->At(1).init_index, index->At(2).init_index);
+  EXPECT_EQ(index->At(3).End(), test_data::Seconds(16));
+  run.Stop();
+}
+
+TEST(HlsMediaPlaylistRefresherTest,
+     KeepsDiscontinuitySequencesAcrossTwoHundredSlidingRefreshes) {
+  constexpr std::int64_t kPeriodLength = 3;
+  constexpr std::int64_t kWindow = 7;
+  RefresherRun run;
+  run.Start();
+
+  for (std::int64_t first = 0; first <= 200; ++first) {
+    ASSERT_EQ(run.transport->requests.size(),
+              static_cast<std::size_t>(first + 1));
+    run.Respond(static_cast<std::size_t>(first),
+                DiscontinuousWindow(first, kWindow, kPeriodLength));
+    ASSERT_EQ(run.updates.size(), static_cast<std::size_t>(first + 1));
+    ASSERT_TRUE(run.updates.back().status.ok()) << run.updates.back().status;
+    const SegmentIndex* const index = run.LatestIndex();
+    ASSERT_NE(index, nullptr);
+    ASSERT_EQ(index->size(), static_cast<std::size_t>(kWindow));
+    for (std::size_t position = 0; position < index->size(); ++position) {
+      const Segment segment = index->At(position);
+      const std::int64_t sequence = first + static_cast<std::int64_t>(position);
+      ASSERT_EQ(segment.sequence_number, sequence);
+      EXPECT_EQ(segment.discontinuity_sequence, sequence / kPeriodLength);
+      EXPECT_EQ(segment.start, test_data::Seconds(sequence * 4));
+    }
+    if (first < 200) {
+      run.environment.FastForwardBy(absl::Seconds(4));
+      run.environment.RunUntilIdle();
+    }
+  }
+  run.Stop();
+}
+
+TEST(HlsMediaPlaylistRefresherTest,
+     RejectsARefreshThatMovesASegmentToAnotherDiscontinuity) {
+  RefresherRun run;
+  run.Start();
+  run.Respond(0, DiscontinuousWindow(0, 4, 2));
+  ASSERT_EQ(run.updates.size(), 1U);
+  ASSERT_TRUE(run.updates[0].status.ok()) << run.updates[0].status;
+
+  run.environment.FastForwardBy(absl::Seconds(4));
+  run.environment.RunUntilIdle();
+  ASSERT_EQ(run.transport->requests.size(), 2U);
+  run.Respond(1, DiscontinuousWindow(0, 4, 3));
+
+  ASSERT_EQ(run.updates.size(), 2U);
+  EXPECT_EQ(run.updates[1].status.code(), absl::StatusCode::kInvalidArgument);
+  run.environment.FastForwardBy(absl::Minutes(1));
+  EXPECT_EQ(run.transport->requests.size(), 2U);
+  run.Stop();
+}
+
 TEST(HlsMediaPlaylistRefresherTest,
      SynchronousTransportCallbacksAreDeferredUntilStartReturns) {
   base::TestTaskEnvironment environment;
@@ -543,43 +687,6 @@ TEST(HlsMediaPlaylistRefresherTest,
   ASSERT_EQ(updates.size(), 2U);
   EXPECT_TRUE(updates[0].status.ok()) << updates[0].status;
   EXPECT_TRUE(updates[1].status.ok()) << updates[1].status;
-  (*refresher)->Stop();
-  environment.RunUntilIdle();
-}
-
-TEST(HlsMediaPlaylistRefresherTest,
-     DiscontinuityPeriodsAreRejectedWithoutFlatteningIndexes) {
-  base::TestTaskEnvironment environment;
-  auto presentation = LivePresentation();
-  auto transport = std::make_shared<ManualTransport>();
-  auto runner =
-      environment.CreateSequencedTaskRunner(base::TaskPriority::kControl);
-  std::vector<HlsMediaPlaylistRefreshUpdate> updates;
-  auto refresher = HlsMediaPlaylistRefresher::Create(
-      {.presentation = presentation,
-       .targets = {VideoTarget(presentation)},
-       .transport = transport,
-       .runner = runner,
-       .clock = &environment.clock(),
-       .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
-         updates.push_back(std::move(update));
-       }});
-  ASSERT_TRUE(refresher.ok()) << refresher.status();
-  runner->PostTask([&refresher] { (*refresher)->Start(); });
-  environment.RunUntilIdle();
-
-  transport->Complete(
-      0,
-      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n"
-      "#EXTINF:4,\nsegment0.ts\n#EXT-X-DISCONTINUITY\n"
-      "#EXTINF:4,\nsegment1.ts\n",
-      "https://cdn.example/live.m3u8");
-  environment.RunUntilIdle();
-
-  ASSERT_EQ(updates.size(), 1U);
-  EXPECT_EQ(updates[0].status.code(), absl::StatusCode::kInvalidArgument);
-  EXPECT_NE(updates[0].status.message().find("discontinuity periods"),
-            std::string::npos);
   (*refresher)->Stop();
   environment.RunUntilIdle();
 }
@@ -651,6 +758,45 @@ TEST(HlsMediaPlaylistRefresherTest, EndListStopsFurtherRequests) {
   EXPECT_TRUE(updates[0].status.ok());
   EXPECT_EQ(updates[0].presentation->type, PresentationType::kStatic);
   EXPECT_EQ(transport->requests.size(), 1U);
+  (*refresher)->Stop();
+  environment.RunUntilIdle();
+}
+
+TEST(HlsMediaPlaylistRefresherTest, EndListClosesTheOpenEndedMasterPeriod) {
+  base::TestTaskEnvironment environment;
+  Presentation master = *LivePresentation();
+  master.duration = penumbra::TimeDelta::Unknown();
+  Period open_period = *master.periods[0];
+  open_period.duration = penumbra::TimeDelta::Unknown();
+  master.periods[0] = Freeze(std::move(open_period));
+  auto presentation = std::make_shared<const Presentation>(std::move(master));
+  auto transport = std::make_shared<ManualTransport>();
+  auto runner =
+      environment.CreateSequencedTaskRunner(base::TaskPriority::kControl);
+  std::vector<HlsMediaPlaylistRefreshUpdate> updates;
+  auto refresher = HlsMediaPlaylistRefresher::Create(
+      {.presentation = presentation,
+       .targets = {VideoTarget(presentation)},
+       .transport = transport,
+       .runner = runner,
+       .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
+         updates.push_back(std::move(update));
+       }});
+  ASSERT_TRUE(refresher.ok()) << refresher.status();
+  runner->PostTask([&refresher] { (*refresher)->Start(); });
+  environment.RunUntilIdle();
+
+  transport->Complete(0, LivePlaylist(0) + "#EXT-X-ENDLIST\n",
+                      "https://cdn.example/live.m3u8");
+  environment.RunUntilIdle();
+
+  ASSERT_EQ(updates.size(), 1U);
+  ASSERT_TRUE(updates[0].status.ok()) << updates[0].status;
+  const Presentation& refreshed = *updates[0].presentation;
+  EXPECT_EQ(refreshed.type, PresentationType::kStatic);
+  EXPECT_EQ(refreshed.duration, Delta(8));
+  EXPECT_EQ(refreshed.periods[0]->duration, Delta(8));
+  EXPECT_FALSE(refreshed.live.has_value());
   (*refresher)->Stop();
   environment.RunUntilIdle();
 }

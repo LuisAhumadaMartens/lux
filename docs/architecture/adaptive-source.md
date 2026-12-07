@@ -51,8 +51,26 @@ these checks. If the current video is incompatible, automatic selection can
 switch to an eligible compatible candidate; if none is eligible, it retains
 the current video and audio.
 For a muxed-only HLS audio group, the source does not select an unrelated
-audio rendition; playback of the muxed audio remains unsupported. Changing
-video between muxed-only and external-audio groups does not reconcile audio.
+audio rendition. Muxed audio plays instead (see below). Changing video between
+muxed-only and external-audio groups does not reconcile audio.
+
+### Muxed audio in HLS segments
+
+An HLS media playlist, or a variant whose audio group has no `URI`, carries its
+audio in the video segments. When no audio rendition is selected, the source
+accepts the first audio stream that the demuxer announces for the video
+segments and delivers it as pipeline track 2, next to the video on track 1.
+The description lists the audio stream, so the player opens an audio output and
+the audio becomes the media clock master. Without this the stream has no audio
+clock and drains at decode speed, because video alone is not paced yet.
+
+The muxed audio shares the video fetcher, so it follows the video through seeks
+and rendition switches. A seek keeps its stream information when the video
+demuxer keeps its own (transport streams); otherwise the next segment announces
+it again. When the video stream ends, the audio stream ends with it. The audio
+stream is not listed as an audio track, because the manifest declares no audio
+rendition for it, so it cannot be selected or disabled. When an audio rendition
+is selected, the source ignores any audio in the video segments.
 Audio recovery uses the first track with the selected ID and does not add other
 same-ID period tracks as alternatives; lookup itself is not period-scoped. It
 does not switch to a corresponding rendition in another audio group because
@@ -94,7 +112,17 @@ sample and the start of its segment once, applies it to every selected stream, a
 timeline that the seekable range describes. Static HLS keeps its container timestamps.
 
 The source holds one demuxer per selected stream. MPEG-TS segments use the TS
-demuxer, while ISO-BMFF initialisation and media segments use the MP4 demuxer.
+demuxer, ISO-BMFF initialisation and media segments use the MP4 demuxer, and
+packed AAC, MP3, AC-3 and E-AC-3 segments use the packed-audio demuxers. The
+extension chooses the demuxer, case-insensitively, and the content is probed
+after any ID3 tags when the extension is unknown.
+
+An HLS media playlist has no way to say that it carries only audio, so every
+variant and every standalone playlist is a video track. When the segments of
+the selected video track demux to audio and no video, and no separate audio
+rendition is selected, the source publishes that audio as the stream of the
+audio pipeline track and ends it with the playlist. Packed-audio playlists and
+audio-only TS variants open this way.
 The initialisation segment establishes stream configuration; each media segment
 is reset to offset zero, parsed and converted to encoded samples. Stream ids are
 mapped to the pipeline's video and audio ids. The presentation's timeline
@@ -198,8 +226,9 @@ previous segment end are discarded and audio samples are trimmed at that
 boundary. A discontinuity starts a new overlap range.
 
 An HLS stream may reset its media timestamps at `EXT-X-DISCONTINUITY`, and the
-two sides of the tag may use unrelated timestamp bases. Each fetch kind keeps
-the discontinuity sequence of the first segment of its playlist as the anchor.
+two sides of the tag may use unrelated timestamp bases. The source keeps the
+discontinuity sequence of the first segment that it fetches, from either kind,
+as the anchor.
 Segments of the anchor sequence keep the container timestamps, and the first
 sample of the first such segment records its offset from the segment start (the
 skew, for example the 1.4 s that FFmpeg's MPEG-TS muxer adds). The first sample
@@ -209,6 +238,12 @@ for the sequence, so later segments of the same sequence, and segments fetched
 again after a seek, use it unchanged. Timed metadata and text samples use the
 shift but never establish it. DASH presentations are not rebased, because
 their period timeline mapping already does this.
+
+The skew and the shifts are shared by the video and audio fetches. Whichever
+kind first reaches a sequence establishes its shift, and the other kind applies
+the same one, so a packed-audio rendition, whose ID3 timestamps share the
+timeline of the video, keeps the offset that the new timestamp base gives it
+from the video instead of collapsing to the offset it had before the tag.
 
 A seek clears the stream information of each kind and waits for the demuxer to
 announce its streams again, which an MP4 demuxer does when the initialisation
@@ -244,10 +279,24 @@ follows the first `playing` event. A second test runs the same renditions as an
 HLS fMP4 presentation: a multivariant playlist, one media playlist per variant
 with `EXT-X-MAP`, and the default HLS index resolver. It expects the same media
 requests, one initialisation segment per rendition, one playlist request each
-time a variant is selected, and the same samples and events. This is the Umbra
-half of the forced-switch acceptance criterion of issue 104; HLS MPEG-TS
-switching, the golden frame log of the desktop decoder and the Apple and DASH-IF
-conformance sets remain open.
+time a variant is selected, and the same samples and events. A third test runs
+the same two renditions as MPEG-TS (`test/umbra/demux/fixtures/generate_ts.sh`
+cuts each into four keyframe-aligned two-second files with the FFmpeg segment
+muxer): the media playlists have no `EXT-X-MAP`, no initialisation segment is
+requested, and the samples are compared with `ffprobe` goldens of the
+concatenated segments. A static HLS presentation keeps the container timestamps,
+so the timeline starts at the muxer's 1.4 s offset and stays contiguous across
+every switch, and each switch still carries the configuration change that the
+transport stream demuxer derives from the in-band parameter sets. This is the
+Umbra half of the forced-switch acceptance criterion of issue 104. The desktop
+decoder has a matching test (`ConfigChangeTest` in
+`penumbra/desktop/ffmpeg_decoder_test.cc`): it demuxes every transport stream
+segment on its own, forces the same low, high, low, high order with a
+configuration change on the first sample of each switched segment, decodes the
+200 samples in one FFmpeg session through three resolution and profile changes,
+and requires every frame digest to equal the digest from decoding the whole
+rendition. A golden frame log driven through the full player and the Apple and
+DASH-IF conformance sets remain open.
 
 The same file switches the audio language of a DASH presentation while playing.
 One 160x90 video representation and two stereo AAC language sets (English with
