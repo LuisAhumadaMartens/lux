@@ -1,0 +1,11 @@
+- group "Media player":
+  - group "Media player":
+    - slider "Seek": "0.5"
+    - button "Pause"
+    - button "Mute"
+    - slider "Volume": "1"
+    - text: 5:00 / 10:00
+    - button "Speed": 1×
+    - button "Statistics"
+    - button "Full screen"
+  - status: Playing

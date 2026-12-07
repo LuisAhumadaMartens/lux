@@ -19,6 +19,7 @@ export const demoFiles = Object.freeze([
 
 export const sdkFiles = Object.freeze([
   "lux.mjs",
+  "lux_ui.mjs",
   "media_output.mjs",
   "media_source_driver.mjs",
   "source_buffer_queue.mjs",
