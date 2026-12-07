@@ -85,6 +85,126 @@ size_t FindContinuation(const Synthetic& synthetic, size_t after,
   return 0;
 }
 
+struct SplitStream {
+  std::vector<Bytes> packets;
+  std::vector<Bytes> units;
+  std::vector<size_t> pes_starts;
+};
+
+SplitStream BuildSplitStream(size_t frames, size_t shift) {
+  SplitStream result;
+  TsWriter writer;
+  const auto append = [&result](const std::vector<Bytes>& packets) {
+    result.packets.insert(result.packets.end(), packets.begin(), packets.end());
+  };
+  append(writer.Pat({{1, 0x100}}));
+  append(writer.Pmt(0x100, 1, kVideoPid, {{0x1B, kVideoPid, {}}}));
+  Bytes stream;
+  std::vector<size_t> starts;
+  for (size_t frame = 0; frame < frames; ++frame) {
+    result.units.push_back(H264AccessUnit(frame % 4 == 0, 300 + (frame * 37)));
+    starts.push_back(stream.size());
+    stream.insert(stream.end(), result.units.back().begin(),
+                  result.units.back().end());
+  }
+  starts.push_back(stream.size());
+  for (size_t frame = 0; frame < frames; ++frame) {
+    const size_t begin = frame == 0 ? 0 : starts[frame] - shift;
+    const size_t end =
+        frame + 1 == frames ? stream.size() : starts[frame + 1] - shift;
+    PesOptions options;
+    const auto dts = 900000 + (frame * static_cast<uint64_t>(kFrameTicks));
+    options.dts = dts;
+    options.pts = dts + kVideoDelayTicks;
+    options.random_access = frame % 4 == 0;
+    result.pes_starts.push_back(result.packets.size());
+    append(writer.Pes(kVideoPid,
+                      Bytes(stream.begin() + static_cast<ptrdiff_t>(begin),
+                            stream.begin() + static_cast<ptrdiff_t>(end)),
+                      options));
+  }
+  return result;
+}
+
+class SplitAccessUnits : public ::testing::TestWithParam<size_t> {};
+
+TEST_P(SplitAccessUnits,
+       AreReassembledFromPesPacketsThatIgnoreTheirBoundaries) {
+  const SplitStream split = BuildSplitStream(12, GetParam());
+  for (const size_t chunk : {size_t{1} << 20, size_t{1000}, size_t{1}}) {
+    Playback run;
+    run.Play(Flatten(split.packets), chunk);
+    ASSERT_TRUE(run.status.ok()) << run.status;
+    const auto frames = run.output.SamplesOf(kVideoPid);
+    ASSERT_EQ(frames.size(), split.units.size()) << chunk;
+    for (size_t index = 0; index < frames.size(); ++index) {
+      const auto bytes = frames[index].data.span();
+      EXPECT_EQ(Bytes(bytes.begin(), bytes.end()), split.units[index])
+          << index << " " << chunk;
+      const int64_t dts = 900000 + (static_cast<int64_t>(index) * kFrameTicks);
+      EXPECT_EQ(frames[index].dts.value, dts);
+      EXPECT_EQ(frames[index].pts.value, dts + kVideoDelayTicks);
+      EXPECT_EQ(frames[index].key_frame, index % 4 == 0);
+      EXPECT_FALSE(frames[index].discontinuity) << index;
+    }
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(Shifts, SplitAccessUnits,
+                         ::testing::Values(0, 1, 3, 37, 90, 250));
+
+TEST(TsDemuxerTest, ALostPacketInASplitAccessUnitDropsTheFramesItTore) {
+  SplitStream split = BuildSplitStream(12, 37);
+  const size_t victim = split.pes_starts[5] + 1;
+  ASSERT_LT(victim, split.pes_starts[6]);
+  split.packets.erase(split.packets.begin() + static_cast<ptrdiff_t>(victim));
+  Playback run;
+  run.Play(Flatten(split.packets));
+  ASSERT_TRUE(run.status.ok()) << run.status;
+  const auto frames = run.output.SamplesOf(kVideoPid);
+  ASSERT_EQ(frames.size(), split.units.size() - 2);
+  size_t flagged = 0;
+  for (size_t index = 0; index < frames.size(); ++index) {
+    const size_t original = index < 4 ? index : index + 2;
+    const auto bytes = frames[index].data.span();
+    EXPECT_EQ(Bytes(bytes.begin(), bytes.end()), split.units[original])
+        << index;
+    flagged += frames[index].discontinuity ? 1 : 0;
+  }
+  EXPECT_TRUE(frames[4].discontinuity);
+  EXPECT_EQ(flagged, 1U);
+}
+
+TEST(TsDemuxerTest, StreamsWithoutDelimitersKeepOneFramePerPes) {
+  TsWriter writer;
+  std::vector<Bytes> packets;
+  const auto append = [&packets](const std::vector<Bytes>& more) {
+    packets.insert(packets.end(), more.begin(), more.end());
+  };
+  append(writer.Pat({{1, 0x100}}));
+  append(writer.Pmt(0x100, 1, kVideoPid, {{0x1B, kVideoPid, {}}}));
+  std::vector<Bytes> units;
+  for (size_t frame = 0; frame < 6; ++frame) {
+    Bytes unit = H264AccessUnit(frame == 0, 200 + (frame * 11));
+    unit.erase(unit.begin(), unit.begin() + 6);
+    units.push_back(unit);
+    PesOptions options;
+    options.dts = 900000 + (frame * static_cast<uint64_t>(kFrameTicks));
+    options.pts = *options.dts + kVideoDelayTicks;
+    options.random_access = frame == 0;
+    append(writer.Pes(kVideoPid, unit, options));
+  }
+  Playback run;
+  run.Play(Flatten(packets));
+  ASSERT_TRUE(run.status.ok()) << run.status;
+  const auto frames = run.output.SamplesOf(kVideoPid);
+  ASSERT_EQ(frames.size(), units.size());
+  for (size_t index = 0; index < frames.size(); ++index) {
+    const auto bytes = frames[index].data.span();
+    EXPECT_EQ(Bytes(bytes.begin(), bytes.end()), units[index]) << index;
+  }
+}
+
 TEST(TsDemuxerTest, DemuxesVideoAndAudioWithExactTimestamps) {
   const Synthetic synthetic = BuildSynthetic(SyntheticSpec{});
   Playback run;
@@ -524,6 +644,95 @@ TEST(TsDemuxerTest, CaptionsInSeiAreEmittedAsATimedStream) {
   const auto frames = run.output.SamplesOf(kVideoPid);
   const std::array<uint8_t, 4> marker = {'G', 'A', '9', '4'};
   EXPECT_FALSE(std::ranges::search(frames[0].data.span(), marker).empty());
+}
+
+struct BFrameCaptionStream {
+  Bytes bytes;
+  std::vector<uint8_t> display_order;
+};
+
+constexpr int64_t kBFrameStart = 900000;
+
+uint8_t DisplayIndex(size_t decode_index) {
+  if (decode_index == 0) {
+    return 0;
+  }
+  const size_t group = (decode_index - 1) / 3;
+  const size_t slot = (decode_index - 1) % 3;
+  const size_t offset = slot == 0 ? 3 : slot;
+  return static_cast<uint8_t>((group * 3) + offset);
+}
+
+BFrameCaptionStream BuildBFrameCaptionStream(size_t frames,
+                                             bool captions_on_every_frame) {
+  BFrameCaptionStream result;
+  TsWriter writer;
+  std::vector<Bytes> packets;
+  const auto append = [&packets](const std::vector<Bytes>& more) {
+    packets.insert(packets.end(), more.begin(), more.end());
+  };
+  append(writer.Pat({{1, 0x100}}));
+  append(writer.Pmt(0x100, 1, kVideoPid, {{0x1B, kVideoPid, {}}}));
+  for (size_t index = 0; index < frames; ++index) {
+    const uint8_t display = DisplayIndex(index);
+    PesOptions options;
+    options.dts = kBFrameStart + (static_cast<int64_t>(index) * kFrameTicks);
+    options.pts = kBFrameStart + (static_cast<int64_t>(display) * kFrameTicks) +
+                  kVideoDelayTicks;
+    options.random_access = index == 0;
+    options.bounded = true;
+    const bool captioned = captions_on_every_frame || index % 2 == 0;
+    const Bytes sei =
+        captioned ? H264CaptionSei(Bytes{0xFC, display, 0x80}) : Bytes{};
+    append(
+        writer.Pes(kVideoPid, H264AccessUnit(index == 0, 200, sei), options));
+    if (captioned) {
+      result.display_order.push_back(display);
+    }
+  }
+  std::ranges::sort(result.display_order);
+  result.bytes = Flatten(packets);
+  return result;
+}
+
+std::vector<uint8_t> CaptionTags(const RecordingOutput& output) {
+  std::vector<uint8_t> tags;
+  tags.reserve(output.items.size());
+  for (const TimedMetadataItem& item : output.items) {
+    tags.push_back(item.payload.span()[1]);
+  }
+  return tags;
+}
+
+TEST(TsDemuxerTest, CaptionsOfBFrameStreamsArriveInPresentationOrder) {
+  const BFrameCaptionStream stream = BuildBFrameCaptionStream(13, true);
+  Playback run;
+  run.Play(stream.bytes);
+  ASSERT_TRUE(run.status.ok()) << run.status;
+  EXPECT_EQ(CaptionTags(run.output), stream.display_order);
+  ASSERT_EQ(run.output.items.size(), 13U);
+  for (size_t index = 1; index < run.output.items.size(); ++index) {
+    EXPECT_LT(run.output.items[index - 1].time.value,
+              run.output.items[index].time.value);
+  }
+  EXPECT_EQ(run.output.items[1].time.value,
+            kBFrameStart + kFrameTicks + kVideoDelayTicks);
+}
+
+TEST(TsDemuxerTest, CaptionsOfBFrameStreamsAreReorderedAcrossSmallChunks) {
+  const BFrameCaptionStream stream = BuildBFrameCaptionStream(13, true);
+  Playback run;
+  run.Play(stream.bytes, size_t{188} * 3);
+  ASSERT_TRUE(run.status.ok()) << run.status;
+  EXPECT_EQ(CaptionTags(run.output), stream.display_order);
+}
+
+TEST(TsDemuxerTest, SparseCaptionsOfBFrameStreamsAreReordered) {
+  const BFrameCaptionStream stream = BuildBFrameCaptionStream(13, false);
+  Playback run;
+  run.Play(stream.bytes);
+  ASSERT_TRUE(run.status.ok()) << run.status;
+  EXPECT_EQ(CaptionTags(run.output), stream.display_order);
 }
 
 TEST(TsDemuxerTest, CaptionExtractionCanBeSwitchedOff) {

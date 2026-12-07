@@ -36,6 +36,7 @@
       "version": 6,
       "items": [
         {
+          "control_id": 2,
           "name": "seek_bar",
           "kind": "slider",
           "role": "slider",
@@ -59,6 +60,7 @@
           }
         },
         {
+          "control_id": 1,
           "name": "play_pause",
           "kind": "button",
           "role": "button",
@@ -72,6 +74,7 @@
           "icon_token": "icon.pause"
         },
         {
+          "control_id": 3,
           "name": "mute",
           "kind": "toggle_button",
           "role": "button",
@@ -85,6 +88,7 @@
           "icon_token": "icon.volume_on"
         },
         {
+          "control_id": 4,
           "name": "volume",
           "kind": "slider",
           "role": "slider",
@@ -107,6 +111,7 @@
           }
         },
         {
+          "control_id": 5,
           "name": "settings",
           "kind": "menu_button",
           "role": "button",
@@ -120,6 +125,7 @@
           "icon_token": "icon.settings"
         },
         {
+          "control_id": 6,
           "name": "fullscreen",
           "kind": "toggle_button",
           "role": "button",
@@ -133,6 +139,7 @@
           "icon_token": "icon.fullscreen_enter"
         },
         {
+          "control_id": 7,
           "name": "skip_ad",
           "kind": "button",
           "role": "button",

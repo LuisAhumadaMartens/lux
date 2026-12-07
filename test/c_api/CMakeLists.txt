@@ -29,3 +29,22 @@ lux_target_options(lux_c_api_consumer)
 gtest_discover_tests(lux_c_api_consumer
   TEST_PREFIX "lux_c_api_consumer."
   PROPERTIES LABELS integration DISCOVERY_TIMEOUT 60)
+if(TARGET umbra::player_ui)
+  target_sources(lux_c_api_consumer PRIVATE
+    c_api_ui_consumer.c c_api_ui_test.cc)
+  target_link_libraries(lux_c_api_consumer PRIVATE umbra::ui)
+endif()
+
+add_executable(lux_c_api_ui_unsupported_test
+  c_api_ui_unsupported_test.cc
+  "${PROJECT_SOURCE_DIR}/umbra/c_api/ui_c_api_unsupported.cc")
+target_include_directories(lux_c_api_ui_unsupported_test PRIVATE
+  "${PROJECT_SOURCE_DIR}/umbra/c_api/include"
+  "${PROJECT_SOURCE_DIR}/umbra/c_api/internal_include")
+target_link_libraries(lux_c_api_ui_unsupported_test PRIVATE
+  umbra::player GTest::gtest_main)
+lux_target_options(lux_c_api_ui_unsupported_test)
+lux_disable_exceptions(lux_c_api_ui_unsupported_test)
+gtest_discover_tests(lux_c_api_ui_unsupported_test
+  TEST_PREFIX "lux_c_api_ui_unsupported_test."
+  DISCOVERY_TIMEOUT 60)

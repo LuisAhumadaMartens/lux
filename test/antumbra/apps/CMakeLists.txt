@@ -19,6 +19,15 @@ lux_target_options(lux_cli_playback_loop_test)
 gtest_discover_tests(lux_cli_playback_loop_test
   TEST_PREFIX "lux_cli_playback_loop_test.")
 
+add_executable(lux_cli_progress_recorder_test
+  lux_cli_progress_recorder_test.cc)
+target_include_directories(lux_cli_progress_recorder_test PRIVATE
+  "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli")
+target_link_libraries(lux_cli_progress_recorder_test PRIVATE GTest::gtest_main)
+lux_target_options(lux_cli_progress_recorder_test)
+gtest_discover_tests(lux_cli_progress_recorder_test
+  TEST_PREFIX "lux_cli_progress_recorder_test.")
+
 if(LUX_BUILD_UI)
   add_executable(lux_cli_no_ui
     "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/main.cc"
@@ -94,6 +103,16 @@ add_test(NAME lux_cli_headless_hls_gap
 set_tests_properties(lux_cli_headless_hls_gap PROPERTIES
   LABELS "cli_integration")
 
+foreach(_variant IN ITEMS master master-invalid)
+  add_test(NAME lux_cli_headless_hls_${_variant}
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+      "$<TARGET_FILE:lux-cli>"
+      "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "hls-${_variant}")
+  set_tests_properties(lux_cli_headless_hls_${_variant} PROPERTIES
+    LABELS "cli_integration")
+endforeach()
+
 foreach(_container IN ITEMS ts fmp4)
   add_test(NAME lux_cli_headless_hls_paced_${_container}
     COMMAND "${Python3_EXECUTABLE}"
@@ -104,6 +123,25 @@ foreach(_container IN ITEMS ts fmp4)
   set_tests_properties(lux_cli_headless_hls_paced_${_container} PROPERTIES
     LABELS "cli_integration")
 endforeach()
+
+foreach(_clip IN ITEMS av video-only audio-only)
+  add_test(NAME lux_cli_headless_clip_paced_${_clip}
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+      "$<TARGET_FILE:lux-cli>"
+      "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures"
+      "clip-paced-${_clip}")
+  set_tests_properties(lux_cli_headless_clip_paced_${_clip} PROPERTIES
+    LABELS "cli_integration")
+endforeach()
+
+add_test(NAME lux_cli_headless_dash_split_paced
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+    "$<TARGET_FILE:lux-cli>"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "dash-split-paced")
+set_tests_properties(lux_cli_headless_dash_split_paced PROPERTIES
+  LABELS "cli_integration")
 
 foreach(_format IN ITEMS hls dash)
   add_test(NAME lux_cli_headless_${_format}_plain

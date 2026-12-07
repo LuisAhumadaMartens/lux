@@ -218,12 +218,14 @@ test("the build copies an engine directory under engine/", () => {
   }
 });
 
+const webmHead = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(16)]);
 const mp4Head = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from("ftypisom"), Buffer.alloc(16)]);
 const routes = new Map([
   ["/ok.m3u8", { type: "application/x-mpegURL", body: "#EXTM3U\n#EXT-X-VERSION:7\n", status: 200 }],
   ["/bom.m3u8", { type: "application/x-mpegURL", body: "\uFEFF#EXTM3U\n", status: 200 }],
   ["/ok.mpd", { type: "application/dash+xml", body: '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011"/>', status: 200 }],
   ["/ok.mp4", { type: "video/mp4", body: mp4Head, status: 206 }],
+  ["/ok.webm", { type: "video/webm", body: webmHead, status: 206 }],
   ["/html.m3u8", { type: "text/html", body: "<html>blocked</html>", status: 200 }],
   ["/html.mpd", { type: "text/html", body: "<html>blocked</html>", status: 200 }],
   ["/text.mp4", { type: "video/mp4", body: "plain text, no box", status: 200 }],
@@ -269,7 +271,7 @@ after(async () => {
 const preset = (path, kind) => ({ id: "probe", title: "Probe", kind, url: `${probeOrigin}${path}`, source: "https://example.com/", terms: "test" });
 
 test("checkPreset accepts a reachable stream of each kind and sends a range and an origin", async () => {
-  for (const [path, kind] of [["/ok.m3u8", "hls"], ["/bom.m3u8", "hls"], ["/ok.mpd", "dash"], ["/ok.mp4", "progressive"], ["/exact.m3u8", "hls"], ["/redirect.m3u8", "hls"]]) {
+  for (const [path, kind] of [["/ok.m3u8", "hls"], ["/bom.m3u8", "hls"], ["/ok.mpd", "dash"], ["/ok.mp4", "progressive"], ["/ok.webm", "progressive"], ["/exact.m3u8", "hls"], ["/redirect.m3u8", "hls"]]) {
     const result = await checkPreset(preset(path, kind));
     assert.deepEqual(result, { id: "probe", ok: true, problems: [] }, path);
   }
@@ -285,7 +287,7 @@ test("checkPreset names each way a preset can fail", async () => {
     ["/other.m3u8", "hls", ["Access-Control-Allow-Origin is https://example.org"]],
     ["/html.m3u8", "hls", ["the body is not an HLS playlist"]],
     ["/html.mpd", "dash", ["the body is not a DASH manifest"]],
-    ["/text.mp4", "progressive", ["the body does not start with an MP4 file type box"]],
+    ["/text.mp4", "progressive", ["the body starts with neither an MP4 file type box nor a WebM header"]],
   ];
   for (const [path, kind, problems] of cases) {
     assert.deepEqual(await checkPreset(preset(path, kind)), { id: "probe", ok: false, problems }, path);

@@ -216,11 +216,21 @@ update. The fetcher prefetches that track's initialisation data once the
 outgoing stream has queued its last segment ([segment
 fetching](segment-fetching.md)), so a handover with a new initialisation segment
 waits for no request. A dynamic presentation without the next Period has no
-successor. Updating the player's published track list after an automatic period
-transition is not yet implemented. A seek republishes the track list of its
-destination. Streams absent when the source first opens cannot be added to the existing player merely
-by seeking to a later period. Untimed early-available DASH periods at the end of
-a dynamic MPD are omitted until their timing becomes known.
+successor.
+
+The player's track lists follow the active Period. After the source has opened,
+each automatic Period transition, and each seek that reopens a DASH presentation
+at a later position, gives the sink the audio and video tracks of the Period that
+now plays through `SampleSink::OnTracksChanged`. The state machine replaces its
+copy of the lists and wakes the event queue. On the next dispatch the player
+compares the new lists with the published ones, queues `addtrack` and
+`removetrack` events for the differences and one `change` event when the selected
+track differs. An outgoing track whose identifier does not exist in the
+successor Period disappears from the list. The list changes when the source
+enters the Period, which can precede its presentation by the buffered amount.
+Streams absent when the source first opens cannot be added to the existing player
+merely by seeking to a later period. Untimed early-available DASH periods at the
+end of a dynamic MPD are omitted until their timing becomes known.
 When adjacent segments overlap in presentation time, video samples before the
 previous segment end are discarded and audio samples are trimmed at that
 boundary. A discontinuity starts a new overlap range.
@@ -279,10 +289,24 @@ follows the first `playing` event. A second test runs the same renditions as an
 HLS fMP4 presentation: a multivariant playlist, one media playlist per variant
 with `EXT-X-MAP`, and the default HLS index resolver. It expects the same media
 requests, one initialisation segment per rendition, one playlist request each
-time a variant is selected, and the same samples and events. This is the Umbra
-half of the forced-switch acceptance criterion of issue 104; HLS MPEG-TS
-switching, the golden frame log of the desktop decoder and the Apple and DASH-IF
-conformance sets remain open.
+time a variant is selected, and the same samples and events. A third test runs
+the same two renditions as MPEG-TS (`test/umbra/demux/fixtures/generate_ts.sh`
+cuts each into four keyframe-aligned two-second files with the FFmpeg segment
+muxer): the media playlists have no `EXT-X-MAP`, no initialisation segment is
+requested, and the samples are compared with `ffprobe` goldens of the
+concatenated segments. A static HLS presentation keeps the container timestamps,
+so the timeline starts at the muxer's 1.4 s offset and stays contiguous across
+every switch, and each switch still carries the configuration change that the
+transport stream demuxer derives from the in-band parameter sets. This is the
+Umbra half of the forced-switch acceptance criterion of issue 104. The desktop
+decoder has a matching test (`ConfigChangeTest` in
+`penumbra/desktop/ffmpeg_decoder_test.cc`): it demuxes every transport stream
+segment on its own, forces the same low, high, low, high order with a
+configuration change on the first sample of each switched segment, decodes the
+200 samples in one FFmpeg session through three resolution and profile changes,
+and requires every frame digest to equal the digest from decoding the whole
+rendition. A golden frame log driven through the full player and the Apple and
+DASH-IF conformance sets remain open.
 
 The same file switches the audio language of a DASH presentation while playing.
 One 160x90 video representation and two stereo AAC language sets (English with

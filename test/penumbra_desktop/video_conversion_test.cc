@@ -223,6 +223,31 @@ TEST(FitInsideTest, KeepsAtLeastOnePixel) {
             0);
 }
 
+TEST(FitVideoInTargetTest, UsesTheTargetWhenThereAreNoBounds) {
+  EXPECT_EQ(FitVideoInTarget(testing::Size(160, 90), testing::Size(320, 320),
+                             Rational::Of(1, 1), std::nullopt),
+            (testing::Rect(0, 70, 320, 180)));
+}
+
+TEST(FitVideoInTargetTest, AppliesTheSampleAspectRatio) {
+  EXPECT_EQ(FitVideoInTarget(testing::Size(720, 480), testing::Size(800, 480),
+                             Rational::Of(8, 9), std::nullopt),
+            (testing::Rect(80, 0, 640, 480)));
+}
+
+TEST(FitVideoInTargetTest, FitsInsideTheBounds) {
+  EXPECT_EQ(
+      FitVideoInTarget(testing::Size(64, 64), testing::Size(200, 200),
+                       Rational::Of(1, 1), testing::Rect(100, 100, 100, 100)),
+      (testing::Rect(100, 100, 100, 100)));
+}
+
+TEST(FitVideoInTargetTest, FallsBackToThePixelAspectForAnInvalidRatio) {
+  EXPECT_EQ(FitVideoInTarget(testing::Size(160, 90), testing::Size(320, 320),
+                             Rational(), std::nullopt),
+            (testing::Rect(0, 70, 320, 180)));
+}
+
 TEST(PixelDensityTest, ScalesLogicalSizeToPixels) {
   EXPECT_EQ(ScaleToPixels(testing::Size(640, 360), 2.0F),
             (testing::Size(1280, 720)));

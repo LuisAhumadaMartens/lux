@@ -111,8 +111,7 @@ reported an underrun. The port then holds the clock, reports `kStarved` and prer
 
 ### Reference player rules
 
-These rules bind the reference player when it adopts the controller. They are not yet implemented on main, which
-still drops output that does not fit and reports `kReady` only for a rate of zero.
+These rules bind the reference player, which implements them (see [media clock](media-clock.md#output-backpressure-and-readiness)).
 
 - The player owns one controller. It calls `SetRate` from `SetPlaybackRate`, `Reset` from `Seek` and `Flush`, and
   `Update` after every decoder event, rate change and output poll, all on the control sequence.
@@ -235,9 +234,9 @@ U4 and U7 have their state-machine tests with the buffered seek (#904):
 | Part | State |
 |------|-------|
 | Contract version 16 and `PlayerState::kStarved` | Done. The state machine holds `HAVE_CURRENT_DATA` from `kStarved` until `kReady` |
-| `PresentationController` and its tests | Done, not yet used by the reference player |
+| `PresentationController` and its tests | Done |
 | `SampleStore` and its tests | Done. The state machine uses it |
-| Reference player: controller, staging and end of stream after the last output | Open |
+| Reference player: controller, staging and end of stream after the last output | Done (#900) |
 | State machine: fill loop, drain loop and the ready-state rule on the store | Done (#901). Port grants only drain the store, `readyState` follows `SampleStore::Ahead`, and the refill timer, the ledger and the underflow inference are gone |
 | Conformance cases for the presentation states | Open |
 | Seeks inside the store and recreation without a refetch, with the source generation split from the port ticket | Done (#904) |

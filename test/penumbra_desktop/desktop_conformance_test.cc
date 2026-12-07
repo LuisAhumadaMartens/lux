@@ -341,7 +341,6 @@ const std::vector<conformance::PortCase>& Cases() {
              return std::make_unique<DesktopHarness>(std::move(control));
            },
        .capabilities = {conformance::Capability::kTextureOutput,
-                        conformance::Capability::kClockAdvance,
                         conformance::Capability::kErrorInjection,
                         conformance::Capability::kAsyncGrants,
                         conformance::Capability::kComponents,

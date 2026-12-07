@@ -171,6 +171,7 @@ add_library(penumbra_desktop_port STATIC
   audio_preferences.cc
   caption_preferences.cc
   desktop_port.cc
+  video/gpu_overlay_renderer.cc
   video/gpu_presenter.cc
   video/sdl_session.cc)
 set_source_files_properties(caption_preferences.cc audio_preferences.cc
@@ -178,14 +179,19 @@ set_source_files_properties(caption_preferences.cc audio_preferences.cc
 if(APPLE)
   target_sources(penumbra_desktop_port PRIVATE
     audio_preferences_mac.mm
-    caption_preferences_mac.mm)
+    caption_preferences_mac.mm
+    video/core_video_surface.mm)
   set_source_files_properties(audio_preferences_mac.mm PROPERTIES
     COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
   set_source_files_properties(caption_preferences_mac.mm PROPERTIES
     COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
   target_link_libraries(penumbra_desktop_port PRIVATE
-    "-framework Foundation" "-framework CoreGraphics"
-    "-framework MediaAccessibility")
+    "-framework Foundation" "-framework CoreFoundation" "-framework CoreGraphics"
+    "-framework CoreVideo" "-framework MediaAccessibility")
+  target_sources(penumbra_desktop_port PRIVATE video/metal_presenter.mm)
+  set_source_files_properties(video/metal_presenter.mm PROPERTIES
+    COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
+  target_link_libraries(penumbra_desktop_port PRIVATE "-framework Metal")
 endif()
 add_library(penumbra::desktop_port ALIAS penumbra_desktop_port)
 target_include_directories(penumbra_desktop_port PUBLIC

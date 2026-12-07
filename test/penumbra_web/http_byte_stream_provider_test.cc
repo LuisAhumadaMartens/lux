@@ -180,6 +180,95 @@ TEST_F(HttpByteStreamProviderTest, WithoutRangeSupportTheStreamIsNotSeekable) {
   EXPECT_FALSE(recorder_->info.size.has_value());
 }
 
+TEST_F(HttpByteStreamProviderTest,
+       AKnownLengthWithoutVisibleRangeSupportIsSeekable) {
+  ASSERT_TRUE(Open().ok());
+  ASSERT_TRUE(
+      Wire()
+          .OnResponse(Head(200, {{.name = "Content-Length", .value = "9"}}))
+          .ok());
+  EXPECT_TRUE(recorder_->info.seekable);
+  EXPECT_THAT(recorder_->info.size, Eq(std::optional<uint64_t>(9)));
+}
+
+TEST_F(HttpByteStreamProviderTest,
+       ATextResponseDoesNotTrustItsContentLengthBecauseItMayBeCompressed) {
+  ASSERT_TRUE(Open().ok());
+  ASSERT_TRUE(
+      Wire()
+          .OnResponse(Head(
+              200, {{.name = "Content-Length", .value = "910"},
+                    {.name = "Content-Type", .value = "application/dash+xml"}}))
+          .ok());
+  EXPECT_FALSE(recorder_->info.size.has_value());
+  EXPECT_FALSE(recorder_->info.seekable);
+  ASSERT_TRUE(Wire().OnChunk(Chunk(std::vector<uint8_t>(3060, 'x'))).ok());
+  ASSERT_TRUE(Wire().OnComplete({}).ok());
+  EXPECT_EQ(recorder_->data.size(), 3060U);
+  EXPECT_EQ(recorder_->ends, 1);
+}
+
+class UntrustedLengthTest : public HttpByteStreamProviderTest,
+                            public ::testing::WithParamInterface<const char*> {
+};
+
+TEST_P(UntrustedLengthTest, TheContentLengthIsNotReportedAsTheSize) {
+  ASSERT_TRUE(Open().ok());
+  ASSERT_TRUE(Wire()
+                  .OnResponse(Head(
+                      200, {{.name = "Content-Length", .value = "9"},
+                            {.name = "Content-Type", .value = GetParam()}}))
+                  .ok());
+  EXPECT_FALSE(recorder_->info.size.has_value());
+  EXPECT_FALSE(recorder_->info.seekable);
+}
+
+INSTANTIATE_TEST_SUITE_P(Types, UntrustedLengthTest,
+                         ::testing::Values("application/vnd.apple.mpegurl",
+                                           "text/vtt; charset=utf-8",
+                                           "application/octet-stream"));
+
+class TrustedLengthTest : public HttpByteStreamProviderTest,
+                          public ::testing::WithParamInterface<const char*> {};
+
+TEST_P(TrustedLengthTest, TheContentLengthIsTheSize) {
+  ASSERT_TRUE(Open().ok());
+  ASSERT_TRUE(Wire()
+                  .OnResponse(Head(
+                      200, {{.name = "Content-Length", .value = "9"},
+                            {.name = "Content-Type", .value = GetParam()}}))
+                  .ok());
+  EXPECT_THAT(recorder_->info.size, Eq(std::optional<uint64_t>(9)));
+  EXPECT_TRUE(recorder_->info.seekable);
+}
+
+INSTANTIATE_TEST_SUITE_P(Types, TrustedLengthTest,
+                         ::testing::Values("video/webm",
+                                           "Audio/MP4; codecs=opus",
+                                           "image/jpeg", "application/mp4",
+                                           "application/ogg"));
+
+TEST_F(HttpByteStreamProviderTest,
+       RefusedRangesStayUnseekableWithAKnownLength) {
+  ASSERT_TRUE(Open().ok());
+  ASSERT_TRUE(
+      Wire()
+          .OnResponse(Head(200, {{.name = "Content-Length", .value = "9"},
+                                 {.name = "Accept-Ranges", .value = "none"}}))
+          .ok());
+  EXPECT_FALSE(recorder_->info.seekable);
+}
+
+TEST_F(HttpByteStreamProviderTest,
+       IgnoredRangesStayUnseekableWithAKnownLength) {
+  ASSERT_TRUE(Open(3, 4).ok());
+  ASSERT_TRUE(
+      Wire()
+          .OnResponse(Head(200, {{.name = "Content-Length", .value = "9"}}))
+          .ok());
+  EXPECT_FALSE(recorder_->info.seekable);
+}
+
 TEST_F(HttpByteStreamProviderTest, RangedRequestsAskForTheByteRange) {
   ASSERT_TRUE(Open(100, 50).ok());
   const HttpRequest& request = Transport().requests.at(0);
@@ -243,8 +332,30 @@ TEST_F(HttpByteStreamProviderTest, RejectsMisalignedPartialContent) {
   EXPECT_FALSE(recorder_->opened);
 }
 
-TEST_F(HttpByteStreamProviderTest, RejectsPartialContentWithoutARangeHeader) {
+TEST_F(HttpByteStreamProviderTest,
+       TrustsPartialContentWhoseRangeHeaderIsHidden) {
+  ASSERT_TRUE(Open(100, 4).ok());
+  ASSERT_TRUE(Wire().OnResponse(Head(206)).ok());
+  EXPECT_TRUE(recorder_->info.seekable);
+  EXPECT_FALSE(recorder_->info.size.has_value());
+  ASSERT_TRUE(Wire().OnChunk(Chunk({1, 2})).ok());
+  EXPECT_EQ(Wire().OnChunk(Chunk({3, 4, 5})).code(),
+            absl::StatusCode::kCancelled);
+  EXPECT_THAT(recorder_->data, ElementsAre(1, 2, 3, 4));
+  EXPECT_THAT(recorder_->errors, IsEmpty());
+}
+
+TEST_F(HttpByteStreamProviderTest, RejectsPartialContentWithABadRangeHeader) {
   ASSERT_TRUE(Open(100, 50).ok());
+  EXPECT_EQ(Wire()
+                .OnResponse(Head(206, {{.name = "Content-Range",
+                                        .value = "bytes nonsense"}}))
+                .code(),
+            absl::StatusCode::kDataLoss);
+}
+
+TEST_F(HttpByteStreamProviderTest, RejectsPartialContentWithoutARangeRequest) {
+  ASSERT_TRUE(Open().ok());
   EXPECT_EQ(Wire().OnResponse(Head(206)).code(), absl::StatusCode::kDataLoss);
 }
 

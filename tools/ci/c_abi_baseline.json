@@ -59,10 +59,20 @@
     "lux_text_track_get_language": "lux_status (lux_track_handle, char *, size_t *)",
     "lux_text_track_get_mode": "lux_status (lux_track_handle, uint32_t *)",
     "lux_text_track_release": "lux_status (lux_track_handle)",
-    "lux_text_track_set_mode": "lux_status (lux_track_handle, uint32_t)"
+    "lux_text_track_set_mode": "lux_status (lux_track_handle, uint32_t)",
+    "lux_ui_create": "lux_status (lux_handle, const lux_ui_config *, lux_ui_handle *)",
+    "lux_ui_destroy": "lux_status (lux_ui_handle)",
+    "lux_ui_dispatch": "lux_status (lux_ui_handle, const lux_ui_intent *)",
+    "lux_ui_dispatch_key": "lux_status (lux_ui_handle, const char *, size_t, uint8_t *)",
+    "lux_ui_get_time": "lux_status (lux_ui_handle, int64_t *)",
+    "lux_ui_notify_presentation": "lux_status (lux_ui_handle, uint32_t)",
+    "lux_ui_poll_effect": "lux_status (lux_ui_handle, lux_ui_effect *, char *, size_t *, uint8_t *)",
+    "lux_ui_read_section": "lux_status (lux_ui_handle, uint32_t, char *, size_t *)",
+    "lux_ui_take_frame": "lux_status (lux_ui_handle, lux_ui_frame *)"
   },
   "typedefs": {
     "lux_handle": "uint64_t",
-    "lux_track_handle": "uint64_t"
+    "lux_track_handle": "uint64_t",
+    "lux_ui_handle": "uint64_t"
   }
 }

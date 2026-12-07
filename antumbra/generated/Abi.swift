@@ -72,6 +72,87 @@ public enum LuxStatistic: UInt32 {
   case liveLatency = 9
 }
 
+public enum LuxUiLayout: UInt32 {
+  case desktop = 0
+  case mobile = 1
+  case tv = 2
+}
+
+public enum LuxUiSection: UInt32 {
+  case controls = 0
+  case menu = 1
+  case seekBar = 2
+  case focus = 3
+  case announcements = 4
+  case modes = 5
+}
+
+public enum LuxUiPresentation: UInt32 {
+  case inline = 0
+  case fullscreen = 1
+  case pictureInPicture = 2
+}
+
+public enum LuxUiDirection: UInt32 {
+  case up = 0
+  case down = 1
+  case left = 2
+  case right = 3
+}
+
+public enum LuxUiEffect: UInt32 {
+  case requestPresentation = 0
+  case backToApp = 1
+  case customAction = 2
+  case menuChoice = 3
+  case skipAd = 4
+  case setCaptionMirroring = 5
+}
+
+public enum LuxUiIntent: UInt32 {
+  case togglePlay = 0
+  case play = 1
+  case pause = 2
+  case seekSteps = 3
+  case seekToFraction = 4
+  case scrubBegin = 5
+  case scrubMove = 6
+  case scrubEnd = 7
+  case scrubCancel = 8
+  case setVolume = 9
+  case volumeSteps = 10
+  case toggleMute = 11
+  case toggleFullscreen = 12
+  case showControls = 13
+  case hideControls = 14
+  case toggleControls = 15
+  case pointerActivity = 16
+  case pointerEntered = 17
+  case pointerLeft = 18
+  case navigate = 19
+  case back = 20
+  case activateFocused = 21
+  case activate = 22
+  case focusControl = 23
+  case focusTraverse = 24
+  case focusChrome = 25
+  case moveFocus = 26
+  case openMenu = 27
+  case menuNavigate = 28
+  case menuBack = 29
+  case menuActivate = 30
+  case menuPick = 31
+  case skipAd = 32
+  case activateCustom = 33
+  case passBack = 34
+  case enterPip = 35
+  case exitPip = 36
+  case togglePip = 37
+  case cancelPip = 38
+  case appBackgrounded = 39
+  case appForegrounded = 40
+}
+
 public enum LuxEvent {
   case loadStart(
     sequence: UInt64,

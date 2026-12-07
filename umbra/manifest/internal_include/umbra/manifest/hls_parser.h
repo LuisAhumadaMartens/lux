@@ -40,6 +40,15 @@ struct HlsMediaPlaylist {
   PresentationType type = PresentationType::kStatic;
 };
 
+struct HlsParsedMediaPlaylist {
+  Presentation presentation;
+  std::shared_ptr<const SegmentIndex> index;
+};
+
+[[nodiscard]] absl::StatusOr<HlsParsedMediaPlaylist>
+ParseHlsMediaPlaylistWithPresentation(std::string_view input,
+                                      const HlsParserOptions& options = {});
+
 [[nodiscard]] absl::StatusOr<HlsMediaPlaylist> ParseHlsMediaPlaylist(
     std::string_view input, const HlsParserOptions& options = {});
 

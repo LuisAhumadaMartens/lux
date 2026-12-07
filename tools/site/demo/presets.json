@@ -38,5 +38,13 @@
     "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
     "source": "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video",
     "terms": "Public-domain CC0 clip from the MDN interactive examples."
+  },
+  {
+    "id": "big-buck-bunny-webm",
+    "title": "Big Buck Bunny, VP9 and Opus in WebM",
+    "kind": "progressive",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/transcoded/c/c0/Big_Buck_Bunny_4K.webm/Big_Buck_Bunny_4K.webm.240p.vp9.webm",
+    "source": "https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_4K.webm",
+    "terms": "Big Buck Bunny is by the Blender Foundation under CC BY 3.0 and is hosted by Wikimedia Commons."
   }
 ]

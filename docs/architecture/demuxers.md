@@ -95,8 +95,9 @@ the payload as `SharedBytes` and the event id.
 
 - **Captions.** `ExtractCaptionData` scans the length-prefixed NAL units of an H.264 or HEVC sample for
   `user_data_registered_itu_t_t35` SEI messages with the ATSC `GA94` identifier and returns the `cc_data` triplets
-  of each. The sample bytes are untouched. The item time is the sample's `pts` in decode order; #136 reorders. The
-  function works on sample bytes, so the MPEG-TS demuxer and the fallback demuxer's samples use it too.
+  of each. The sample bytes are untouched. The item time is the sample's `pts`. SEI arrives in decode order, so
+  `CaptionReorderQueue` sorts the items of each video track by `pts` before they leave the demuxer (see
+  [CEA caption decoding](cea-caption-decoding.md)). The function works on sample bytes, so the MPEG-TS demuxer uses it too.
 - **`emsg`.** Version 1 items carry the absolute presentation time. A version 0 box is relative to the earliest
   presentation time of the fragment that follows it, so the demuxer holds it until that `moof` arrives. A box that
   is still waiting at the end of the stream is delivered with an unknown time. The AOM ID3 scheme
@@ -263,6 +264,7 @@ unknown.
 
 | Test | What it proves |
 |------|----------------|
+| `caption_reorder_test` | Presentation-order release, the decode-time watermark, equal times, discontinuity drains and the bounded backlog. |
 | `mp4_demuxer_test`, `mp4_fragment_test` | Exact timing, edit lists, signed composition offsets, `co64`, `stz2`, chunk runs, key frames, seeking, `sidx`, `emsg`, `prft`, captions, segments after an initialisation segment, one-byte feeding, zero-copy slices, the step budget, and that every truncation and every corrupted byte gives samples or `DataLoss`. |
 | `mp4_box_test` | Header forms, size and nesting limits, `esds` forms and the malformed-file cases: truncated or oversized boxes, size overflow, children larger than their parent, excessive nesting, impossible counts, zero timescale. |
 | `mp4_source_test` | The demuxer behind the real `BufferedReader` and the fake data source: `moov` at the end opens with at most three range requests. |
@@ -329,13 +331,19 @@ comes from the ISO 639 descriptor. The track id is the PID, so ids stay stable a
 
 The sample bytes are **not rewritten**, as for every demuxer. `StreamInfo` declares Annex B framing for H.264 and
 HEVC and ADTS framing for AAC, while the codec configuration remains `avcC`, `hvcC` or AudioSpecificConfig. A video
-sample is one PES payload in Annex B form. An
+sample is one access unit in Annex B form. An
 audio sample is one ADTS frame (header included), MPEG audio frame or AC-3 sync frame, and an E-AC-3 independent
 frame keeps its dependent substreams. The configuration record is still delivered, so the decoder layer can
 configure itself. Desktop FFmpeg converts Annex B samples to the NAL length size declared by the codec
 configuration and removes ADTS headers before passing AAC access units with AudioSpecificConfig.
 
-- **Video.** One PES is one access unit. The Annex B scan finds parameter sets, SEI messages and IDR (H.264) or
+- **Video.** A PES that carries an access unit delimiter marks the start of the access units it carries, and a stream
+  that uses delimiters is reassembled from them, so one PES is one access unit only when the muxer aligns them.
+  Apple's HLS segmenter does not: its PES packets continue the previous access unit for a few bytes and then start
+  the next one. The first access unit that starts in a PES takes that PES's timestamps and random access flag, and a
+  later access unit in the same PES takes none, so its time is extrapolated from the previous sample. An access unit
+  is released when the next delimiter arrives or the input ends. A lost packet that tore an access unit drops it and
+  flags the next sample, and a stream without delimiters keeps one access unit per PES. The Annex B scan finds parameter sets, SEI messages and IDR (H.264) or
   IRAP (HEVC) slices. A key frame is an IDR or IRAP access unit, or one whose packet sets
   `random_access_indicator`. The configuration comes from the in-band SPS, PPS and VPS through `umbra::codec`, so
   the codec string, size, aspect ratio and colour description match the MP4 demuxer's. Access units before the
@@ -370,7 +378,8 @@ All times are exact integers on the 90 kHz clock.
 
 - **Captions.** When an access unit has an SEI NAL unit, the demuxer makes a length-prefixed copy and passes it to
   `ExtractCaptionData`, the same function as the MP4 demuxer uses. The sample is untouched. Items have the PTS of the
-  access unit. `TsDemuxerOptions::extract_captions` switches it off.
+  access unit and leave in presentation order through the same `CaptionReorderQueue`; frames without SEI still
+  advance it, and the end of the stream flushes it. `TsDemuxerOptions::extract_captions` switches it off.
 - **ID3.** Each PES of a `0x15` stream is one `kId3` item with the whole payload, the PES time and an unknown
   duration. The stream is announced with the first item.
 

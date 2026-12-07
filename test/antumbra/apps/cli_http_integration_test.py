@@ -288,10 +288,52 @@ def split_at_moof(data):
     return data[:moof], data[moof:]
 
 
+def first_fragment(data):
+    init, media = split_at_moof(data)
+    position = 0
+    while position + 8 <= len(media):
+        size = int.from_bytes(media[position : position + 4], "big")
+        if size < 8 or position + size > len(media):
+            raise ValueError("Invalid fixture MP4 box")
+        if media[position + 4 : position + 8] == b"mdat":
+            return init, media[: position + size]
+        position += size
+    raise ValueError("Fixture has no mdat box")
+
+
 PACED_TOLERANCE_SECONDS = 0.3
 
 
-def check_paced_playback(returncode, stdout, stderr, elapsed, duration):
+def parse_stats(stdout):
+    stats = {}
+    for line in stdout.decode(errors="replace").splitlines():
+        key, separator, value = line.partition("=")
+        if separator:
+            stats[key] = value
+    return stats
+
+
+def check_progress(stats, duration):
+    if stats.get("timeupdate_monotonic") not in ("true", "false"):
+        return f"The progress statistics are missing: {stats}"
+    if stats["timeupdate_monotonic"] == "false":
+        return "The timeupdate positions went backwards"
+    try:
+        events = int(stats.get("timeupdate_events", ""))
+        last = float(stats.get("timeupdate_last_seconds", ""))
+    except ValueError:
+        return f"The progress statistics are missing: {stats}"
+    if events < 2:
+        return f"Only {events} timeupdate events were dispatched"
+    if abs(last - duration) > PACED_TOLERANCE_SECONDS:
+        return f"The last timeupdate position was {last:.3f} s for {duration:.3f} s of media"
+    return None
+
+
+def check_paced_playback(
+    returncode, stdout, stderr, elapsed, duration, expect_audio=True,
+    expect_progress=False,
+):
     if returncode != 0:
         return f"Playback exited with {returncode}\n{stderr.decode(errors='replace')}"
     if elapsed < duration - PACED_TOLERANCE_SECONDS:
@@ -299,11 +341,53 @@ def check_paced_playback(returncode, stdout, stderr, elapsed, duration):
             f"Playback took {elapsed:.2f} s for {duration:.2f} s of media; "
             "it was not paced"
         )
-    if b"Audio output opened" not in stderr:
+    if expect_audio and b"Audio output opened" not in stderr:
         return "The audio output was never opened"
     if b"dropped_frames=0" not in stdout:
         return f"Frames were dropped: {stdout.decode(errors='replace')}"
+    if expect_progress:
+        return check_progress(parse_stats(stdout), duration)
     return None
+
+
+PACED_CLIPS = {
+    "av": ("progressive_faststart.mp4", 2.0, True),
+    "video-only": ("abr_baseline_160x90.mp4", 8.0, False),
+    "audio-only": ("abr_audio_en.m4a", 8.021, True),
+}
+PACED_FORWARD_GOAL_MS = 1000
+
+
+def clip_paced_test(executable, fixtures, kind):
+    name, duration, expect_audio = PACED_CLIPS[kind]
+    started = time.monotonic()
+    result = subprocess.run(
+        [
+            executable,
+            "--headless",
+            "--stats",
+            "--set",
+            f"buffer.forward_goal_ms={PACED_FORWARD_GOAL_MS}",
+            str(fixtures / name),
+        ],
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    elapsed = time.monotonic() - started
+    problem = check_paced_playback(
+        result.returncode,
+        result.stdout,
+        result.stderr,
+        elapsed,
+        duration,
+        expect_audio=expect_audio,
+        expect_progress=True,
+    )
+    if problem is not None:
+        sys.stderr.write(problem + "\n")
+        return 1
+    return 0
 
 
 def hls_paced_test(executable, fixtures, kind):
@@ -353,6 +437,152 @@ def hls_paced_test(executable, fixtures, kind):
         )
         if problem is not None:
             sys.stderr.write(problem + "\n")
+            return 1
+        return 0
+
+
+def hls_master_test(executable, fixtures):
+    with tempfile.TemporaryDirectory(prefix="cli-hls-master-", dir=".") as directory:
+        root = pathlib.Path(directory)
+        for name in ("low.ts", "high.ts"):
+            shutil.copyfile(fixtures / "h264_aac.ts", root / name)
+        for name, segment in (("low", "low.ts"), ("high", "high.ts")):
+            (root / f"{name}.m3u8").write_text(
+                "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:3\n"
+                f"#EXTINF:2.02,\n{segment}\n#EXT-X-ENDLIST\n",
+                encoding="utf-8",
+            )
+        (root / "master.m3u8").write_text(
+            "#EXTM3U\n#EXT-X-VERSION:3\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180\nlow.m3u8\n"
+            "#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360\nhigh.m3u8\n",
+            encoding="utf-8",
+        )
+        handler = functools.partial(RangeHandler, directory=directory)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = False
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/master.m3u8"
+            result = play(executable, (url,))
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+        if result != 0:
+            return result
+        paths = set(server.request_paths)
+        if "/master.m3u8" not in paths:
+            sys.stderr.write(f"The master playlist was not requested: {paths}\n")
+            return 1
+        played = {"/low.m3u8", "/low.ts"} <= paths or {"/high.m3u8", "/high.ts"} <= paths
+        if not played:
+            sys.stderr.write(f"No variant was played: {server.request_paths}\n")
+            return 1
+        return 0
+
+
+def hls_master_invalid_test(executable, fixtures):
+    with tempfile.TemporaryDirectory(prefix="cli-hls-invalid-", dir=".") as directory:
+        root = pathlib.Path(directory)
+        (root / "master.m3u8").write_text(
+            "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nbroken.m3u8\n",
+            encoding="utf-8",
+        )
+        (root / "broken.m3u8").write_text(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:abc,\nx.ts\n#EXT-X-ENDLIST\n",
+            encoding="utf-8",
+        )
+        handler = functools.partial(RangeHandler, directory=directory)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = False
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/master.m3u8"
+            result = subprocess.run(
+                [executable, "--headless", url],
+                capture_output=True,
+                check=False,
+                timeout=60,
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+        stderr = result.stderr.decode(errors="replace")
+        if result.returncode == 0 or "  detail: " not in stderr:
+            sys.stderr.write(f"Exit {result.returncode} without a detail: {stderr}\n")
+            return 1
+        if "/broken.m3u8" not in server.request_paths:
+            sys.stderr.write(f"The media playlist was not requested: {server.request_paths}\n")
+            return 1
+        return 0
+
+
+def dash_split_paced_test(executable, fixtures):
+    with tempfile.TemporaryDirectory(prefix="cli-dash-split-", dir=".") as directory:
+        root = pathlib.Path(directory)
+        for prefix, name in (("video", "abr_baseline_160x90.mp4"), ("audio", "abr_audio_en.m4a")):
+            init, media = first_fragment((fixtures / name).read_bytes())
+            (root / f"{prefix}_init.mp4").write_bytes(init)
+            (root / f"{prefix}_segment.m4s").write_bytes(media)
+        manifest = (
+            "<MPD type='static' mediaPresentationDuration='PT2S'>"
+            "<Period id='p' duration='PT2S'>"
+            "<AdaptationSet id='v'><Representation id='video' "
+            "mimeType='video/mp4' bandwidth='1000'>"
+            "<SegmentList duration='2'><Initialization sourceURL='video_init.mp4'/>"
+            "<SegmentURL media='video_segment.m4s'/></SegmentList>"
+            "</Representation></AdaptationSet>"
+            "<AdaptationSet id='a'><Representation id='audio' "
+            "mimeType='audio/mp4' bandwidth='100'>"
+            "<SegmentList duration='2'><Initialization sourceURL='audio_init.mp4'/>"
+            "<SegmentURL media='audio_segment.m4s'/></SegmentList>"
+            "</Representation></AdaptationSet></Period></MPD>"
+        )
+        (root / "manifest").write_text(manifest, encoding="utf-8")
+        handler = functools.partial(RangeHandler, directory=directory)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = False
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/manifest"
+            started = time.monotonic()
+            result = subprocess.run(
+                [executable, "--headless", "--stats", url],
+                capture_output=True,
+                check=False,
+                timeout=60,
+            )
+            elapsed = time.monotonic() - started
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+        problem = check_paced_playback(
+            result.returncode, result.stdout, result.stderr, elapsed, 2.0
+        )
+        if problem is not None:
+            sys.stderr.write(problem + "\n")
+            return 1
+        expected = {
+            "/manifest",
+            "/video_init.mp4",
+            "/video_segment.m4s",
+            "/audio_init.mp4",
+            "/audio_segment.m4s",
+        }
+        if not expected <= set(server.request_paths):
+            sys.stderr.write(f"Missing DASH requests: {server.request_paths}\n")
             return 1
         return 0
 
@@ -426,8 +656,16 @@ def main():
         return https_test(executable, fixtures)
     if mode == "hls-gap":
         return hls_gap_test(executable, fixtures)
+    if mode == "hls-master":
+        return hls_master_test(executable, fixtures)
+    if mode == "hls-master-invalid":
+        return hls_master_invalid_test(executable, fixtures)
     if mode in ("hls-paced-ts", "hls-paced-fmp4"):
         return hls_paced_test(executable, fixtures, mode.split("-")[2])
+    if mode.startswith("clip-paced-") and mode[len("clip-paced-"):] in PACED_CLIPS:
+        return clip_paced_test(executable, fixtures, mode[len("clip-paced-"):])
+    if mode == "dash-split-paced":
+        return dash_split_paced_test(executable, fixtures)
     if mode == "plain-dash":
         return plain_manifest_test(
             executable, fixtures, "cli_plain_dash.mpd", "fragmented_sidx.mp4"

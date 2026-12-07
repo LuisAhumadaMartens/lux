@@ -67,6 +67,13 @@ class PacedPlaybackTests(unittest.TestCase):
     def test_rejects_a_failed_exit(self):
         self.assertIn("exited with 3", self.check(returncode=3))
 
+    def test_accepts_a_video_only_clip_without_an_audio_output(self):
+        self.assertIsNone(
+            cli.check_paced_playback(
+                0, b"dropped_frames=0\n", b"", 2.1, 2.0, expect_audio=False
+            )
+        )
+
     def test_splits_a_fragmented_file_at_its_first_moof(self):
         data = (
             (16).to_bytes(4, "big") + b"ftyp" + bytes(8)
@@ -77,6 +84,46 @@ class PacedPlaybackTests(unittest.TestCase):
         self.assertEqual(media, data[16:])
         with self.assertRaises(ValueError):
             cli.split_at_moof(init)
+
+
+class ProgressTests(unittest.TestCase):
+    STATS = (
+        b"dropped_frames=0\ntimeupdate_events=9\ntimeupdate_monotonic=true\n"
+        b"timeupdate_last_seconds=2.000\nduration_seconds=2.000\n"
+    )
+
+    def check(self, stats=STATS, duration=2.0):
+        return cli.check_progress(cli.parse_stats(stats), duration)
+
+    def test_parses_each_statistic_line(self):
+        stats = cli.parse_stats(self.STATS)
+        self.assertEqual(stats["timeupdate_events"], "9")
+        self.assertEqual(stats["duration_seconds"], "2.000")
+
+    def test_accepts_positions_that_reach_the_duration(self):
+        self.assertIsNone(self.check())
+
+    def test_rejects_positions_that_go_backwards(self):
+        stats = self.STATS.replace(b"monotonic=true", b"monotonic=false")
+        self.assertIn("backwards", self.check(stats))
+
+    def test_rejects_missing_statistics(self):
+        self.assertIn("missing", self.check(b"dropped_frames=0\n"))
+
+    def test_rejects_too_few_events(self):
+        stats = self.STATS.replace(b"events=9", b"events=1")
+        self.assertIn("Only 1", self.check(stats))
+
+    def test_rejects_positions_that_stop_short(self):
+        stats = self.STATS.replace(b"last_seconds=2.000", b"last_seconds=1.200")
+        self.assertIn("last timeupdate", self.check(stats))
+
+    def test_paced_playback_checks_the_progress_when_asked(self):
+        stats = self.STATS.replace(b"monotonic=true", b"monotonic=false")
+        problem = cli.check_paced_playback(
+            0, stats, b"Audio output opened", 2.1, 2.0, expect_progress=True
+        )
+        self.assertIn("backwards", problem)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/present_feedback.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
@@ -26,6 +28,7 @@ struct ModelPresenterOptions {
       SurfaceKind::kTexturePlanes};
   std::vector<PixelFormat> cpu_formats = {
       PixelFormat::kI420, PixelFormat::kNv12, PixelFormat::kP010};
+  PixelSize target_pixels{.width = 64, .height = 64};
 };
 
 class ModelPresenter final : public Presenter {
@@ -36,6 +39,12 @@ class ModelPresenter final : public Presenter {
   absl::Status Present(const PresentRequest& request) override {
     DeliverFeedback();
     if (absl::Status status = Accept(request); !status.ok()) {
+      if (request.frame != nullptr) {
+        ++stats_.dropped_frames;
+      }
+      return status;
+    }
+    if (absl::Status status = BuildOverlay(); !status.ok()) {
       if (request.frame != nullptr) {
         ++stats_.dropped_frames;
       }
@@ -93,6 +102,10 @@ class ModelPresenter final : public Presenter {
   }
 
   void RequestRefresh(RefreshDemand demand) override { demand_ = demand; }
+
+  void SetOverlaySource(std::shared_ptr<OverlaySource> source) override {
+    overlay_source_ = std::move(source);
+  }
 
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override {
     return RefreshRate{.hertz = Rational::Of(60, 1)};
@@ -164,6 +177,20 @@ class ModelPresenter final : public Presenter {
     return std::ranges::find(values, value) != values.end();
   }
 
+  absl::Status BuildOverlay() const {
+    if (overlay_source_ == nullptr) {
+      return absl::OkStatus();
+    }
+    const OverlayTargetInfo target{.pixels = options_.target_pixels,
+                                   .pixel_density = 1.0F};
+    const absl::StatusOr<OverlayFrame> frame =
+        overlay_source_->BuildOverlay(target);
+    if (!frame.ok()) {
+      return frame.status();
+    }
+    return ValidateOverlayFrame(*frame, target);
+  }
+
   [[nodiscard]] absl::Status Accept(const PresentRequest& request) const {
     if (options_.drive == RefreshDrive::kDisplayLink &&
         !open_deadline_.has_value()) {
@@ -193,6 +220,7 @@ class ModelPresenter final : public Presenter {
   PresenterStats stats_;
   PresentFeedbackQueue feedback_;
   std::shared_ptr<PresenterObserver> observer_;
+  std::shared_ptr<OverlaySource> overlay_source_;
   std::optional<DecodedVideoFrame> last_frame_;
   std::shared_ptr<const void> bound_storage_;
   std::optional<PixelRect> bounds_;
