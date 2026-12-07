@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { test } from "node:test";
+
+const playwrightModule = process.env.LUX_PLAYWRIGHT_PATH
+  ? await import(pathToFileURL(resolve(process.env.LUX_PLAYWRIGHT_PATH)))
+  : await import("playwright");
+const { chromium } = playwrightModule;
+
+const repositoryRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
+const bindingsDirectory = resolve(
+  repositoryRoot,
+  process.env.LUX_WASM_BINDINGS_DIR ?? "build/wasm-release/web",
+);
+
+const fixtures = {
+  "/clip.webm": {
+    label: "VP9 and Opus in WebM",
+    file: "test/umbra/demux/fixtures/webm_vp9_opus.webm",
+    type: "video/webm",
+    duration: 2.008,
+    width: 160,
+    height: 90,
+  },
+  "/unsupported.webm": {
+    file: "test/umbra/demux/fixtures/webm_vp8_vorbis.webm",
+    type: "video/webm",
+    duration: 0,
+    width: 0,
+    height: 0,
+    label: "VP8 and Vorbis in WebM",
+    unplayable: true,
+  },
+  "/clip.mp4": {
+    label: "AV1 in progressive MP4",
+    file: "test/fixtures/decode/av1_main.mp4",
+    type: "video/mp4",
+    duration: 2,
+    width: 160,
+    height: 96,
+  },
+};
+
+const sources = ["lux", "media_output", "media_source_driver", "source_buffer_queue"];
+
+async function readText(path) {
+  return readFile(resolve(repositoryRoot, path));
+}
+
+async function createFixtureServer() {
+  const files = new Map();
+  for (const name of sources) {
+    files.set(`/${name}.mjs`, { body: await readText(`web/${name}.mjs`), type: "text/javascript" });
+  }
+  files.set("/generated/settings.mjs", {
+    body: await readText("web/generated/settings.mjs"),
+    type: "text/javascript",
+  });
+  files.set("/lux_web_bindings.mjs", {
+    body: await readFile(resolve(bindingsDirectory, "lux_web_bindings.mjs")),
+    type: "text/javascript",
+  });
+  files.set("/lux_web_bindings.wasm", {
+    body: await readFile(resolve(bindingsDirectory, "lux_web_bindings.wasm")),
+    type: "application/wasm",
+  });
+  for (const [path, fixture] of Object.entries(fixtures)) {
+    files.set(path, { body: await readText(fixture.file), type: fixture.type, ranges: true });
+  }
+  files.set("/", { body: Buffer.from("<!doctype html><title>mse</title>"), type: "text/html" });
+  const requests = [];
+  const server = createServer((request, response) => {
+    const entry = files.get(request.url?.split("?")[0] ?? "");
+    if (!entry) {
+      response.writeHead(404).end();
+      return;
+    }
+    const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
+    requests.push({ url: request.url, range: request.headers.range ?? null });
+    const headers = {
+      "content-type": entry.type,
+      "access-control-allow-origin": "*",
+      "access-control-expose-headers": "content-range, accept-ranges, content-length",
+    };
+    if (entry.ranges && range) {
+      const first = Number(range[1]);
+      const last = Math.min(range[2] === "" ? entry.body.length - 1 : Number(range[2]), entry.body.length - 1);
+      if (first >= entry.body.length) {
+        response.writeHead(416, { ...headers, "content-range": `bytes */${entry.body.length}` }).end();
+        return;
+      }
+      response.writeHead(206, {
+        ...headers,
+        "accept-ranges": "bytes",
+        "content-range": `bytes ${first}-${last}/${entry.body.length}`,
+      }).end(entry.body.subarray(first, last + 1));
+      return;
+    }
+    if (entry.ranges) {
+      headers["accept-ranges"] = "bytes";
+    }
+    response.writeHead(200, headers).end(entry.body);
+  });
+  await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  return { server, requests, origin: `http://127.0.0.1:${server.address().port}` };
+}
+
+for (const [path, fixture] of Object.entries(fixtures)) {
+  if (fixture.unplayable) {
+    test(`reports an error for ${fixture.label} and stays responsive`, async () => {
+      await rejectFixture(path);
+    });
+  } else {
+    test(`plays ${fixture.label} through the wasm engine and a media element`, async () => {
+      await playFixture(path, fixture);
+    });
+  }
+}
+
+async function rejectFixture(path) {
+  const { server, origin } = await createFixtureServer();
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage();
+    await page.goto(`${origin}/`);
+    const result = await page.evaluate(async ({ clip }) => {
+      const { LuxPlayer } = await import("/lux.mjs");
+      const { default: createModule } = await import("/lux_web_bindings.mjs");
+      const module = await createModule();
+      const video = document.createElement("video");
+      document.body.append(video);
+      const player = LuxPlayer.create(module, { video });
+      const errors = [];
+      player.addEventListener("error", (event) => errors.push(event.detail.error?.message ?? ""));
+      player.src = new URL(clip, location.href).href;
+      player.load();
+      const deadline = performance.now() + 15000;
+      while (errors.length === 0 && performance.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const state = { errors, readyState: player.readyState, element: video.readyState };
+      player.dispose();
+      return state;
+    }, { clip: path });
+    assert.ok(result.errors.length > 0);
+    assert.equal(result.element, 0);
+  } finally {
+    if (browser !== undefined) {
+      await browser.close();
+    }
+    server.closeAllConnections();
+    await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  }
+}
+
+async function playFixture(path, fixture) {
+  const { server, requests, origin } = await createFixtureServer();
+  let browser;
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      args: ["--autoplay-policy=no-user-gesture-required"],
+    });
+    const page = await browser.newPage();
+    const failures = [];
+    page.on("pageerror", (error) => failures.push(error.message));
+    if (process.env.LUX_BROWSER_LOG === "1") {
+      page.on("console", (message) => console.error(`[page] ${message.text()}`));
+    }
+    await page.goto(`${origin}/`);
+    const result = await page.evaluate(async ({ clip }) => {
+      const { LuxPlayer } = await import("/lux.mjs");
+      const { default: createModule } = await import("/lux_web_bindings.mjs");
+      const module = await createModule();
+      const video = document.createElement("video");
+      video.muted = true;
+      document.body.append(video);
+      const player = LuxPlayer.create(module, { video });
+      const events = [];
+      for (const name of ["loadedmetadata", "playing", "ended", "error", "seeked"]) {
+        player.addEventListener(name, () => events.push(name));
+      }
+      const until = (predicate, label, timeout = 20000) => new Promise((resolve, reject) => {
+        const started = performance.now();
+        const poll = () => {
+          if (predicate()) resolve();
+          else if (performance.now() - started > timeout) {
+            reject(new Error(`timed out waiting for ${label}: ${JSON.stringify({
+              events, time: video.currentTime, ready: video.readyState,
+              paused: video.paused, error: video.error?.message,
+              playerError: player.error?.message, src: video.src.slice(0, 20),
+              buffered: [...Array(video.buffered.length).keys()].map((i) => [video.buffered.start(i), video.buffered.end(i)]),
+            })}`));
+          } else setTimeout(poll, 20);
+        };
+        poll();
+      });
+      player.src = new URL(clip, location.href).href;
+      player.load();
+      await until(() => events.includes("loadedmetadata"), "metadata");
+      const metadataDuration = player.duration;
+      await player.play();
+      await until(() => video.currentTime > 0.5, "playback");
+      const playing = {
+        width: video.videoWidth,
+        height: video.videoHeight,
+        paused: video.paused,
+        frames: video.getVideoPlaybackQuality().totalVideoFrames,
+        time: video.currentTime,
+        playerTime: player.currentTime,
+      };
+      player.currentTime = 0.2;
+      await until(() => events.includes("seeked"), "seek");
+      await until(() => video.currentTime > 0.4, "playback after seek");
+      await until(() => events.includes("ended"), "end");
+      const state = {
+        events,
+        ended: video.ended,
+        elementDuration: video.duration,
+        metadataDuration,
+        playing,
+        errored: video.error !== null,
+      };
+      player.dispose();
+      state.srcAfterDispose = video.getAttribute("src");
+      return state;
+    }, { clip: path });
+    assert.deepEqual(failures, []);
+    assert.equal(result.errored, false);
+    assert.equal(result.playing.width, fixture.width);
+    assert.equal(result.playing.height, fixture.height);
+    assert.equal(result.playing.paused, false);
+    assert.ok(result.playing.frames > 0);
+    assert.ok(result.playing.playerTime > 0);
+    assert.ok(Math.abs(result.metadataDuration - fixture.duration) < 0.1);
+    assert.ok(Math.abs(result.elementDuration - fixture.duration) < 0.2);
+    assert.equal(result.ended, true);
+    assert.ok(result.events.includes("playing"));
+    assert.ok(result.events.includes("seeked"));
+    assert.equal(result.srcAfterDispose, null);
+    assert.ok(requests.some((entry) => entry.url === path));
+  } finally {
+    if (browser !== undefined) {
+      await browser.close();
+    }
+    server.closeAllConnections();
+    await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  }
+}
