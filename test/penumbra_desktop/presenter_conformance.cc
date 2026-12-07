@@ -1,6 +1,7 @@
 #include "presenter_conformance.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -8,9 +9,12 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "fake_surface.h"
 #include "gtest/gtest.h"
+#include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/media_time.h"
 
@@ -53,6 +57,53 @@ class Recorder final : public PresenterObserver {
   std::vector<RefreshDeadline> deadlines;
   std::vector<PresentFeedback> feedback;
   std::vector<std::thread::id> threads;
+};
+
+class CountingOverlay final : public OverlaySource {
+ public:
+  explicit CountingOverlay(bool valid) {
+    for (uint32_t index = 0; index < kTriangleVertices; ++index) {
+      vertices_.push_back(OverlayVertex{});
+    }
+    batches_.push_back(OverlayBatch{
+        .scissor = PixelRect{.x = 0, .y = 0, .width = 1, .height = 1},
+        .first_vertex = 0,
+        .vertex_count = valid ? kTriangleVertices : kTriangleVertices * 2});
+    coverage_.assign(static_cast<std::size_t>(kAtlasSide) * kAtlasSide, 0xFF);
+    for (const OverlayAtlas atlas :
+         {OverlayAtlas::kGlyphs, OverlayAtlas::kIcons}) {
+      updates_.push_back(OverlayAtlasUpdate{
+          .atlas = atlas,
+          .atlas_size = PixelSize{.width = kAtlasSide, .height = kAtlasSide},
+          .region =
+              PixelRect{
+                  .x = 0, .y = 0, .width = kAtlasSide, .height = kAtlasSide},
+          .coverage = coverage_});
+    }
+  }
+
+  absl::StatusOr<OverlayFrame> BuildOverlay(
+      const OverlayTargetInfo& target) override {
+    ++calls;
+    last_target = target;
+    if (calls > 1) {
+      updates_.clear();
+    }
+    return OverlayFrame{
+        .vertices = vertices_, .batches = batches_, .atlas_updates = updates_};
+  }
+
+  int calls = 0;
+  OverlayTargetInfo last_target;
+
+ private:
+  static constexpr uint32_t kTriangleVertices = 3;
+  static constexpr int32_t kAtlasSide = 4;
+
+  std::vector<OverlayVertex> vertices_;
+  std::vector<OverlayBatch> batches_;
+  std::vector<uint8_t> coverage_;
+  std::vector<OverlayAtlasUpdate> updates_;
 };
 
 PresentRequest RequestFor(const DecodedVideoFrame& frame) {
@@ -253,6 +304,47 @@ TEST_P(PresenterConformanceTest, ReleasesEveryFrameWhenDestroyed) {
   }
   harness_.reset();
   EXPECT_TRUE(storage.expired());
+}
+
+TEST_P(PresenterConformanceTest, AsksTheOverlaySourceOncePerPresentedRefresh) {
+  auto overlay = std::make_shared<CountingOverlay>(true);
+  harness_->GetPresenter().SetOverlaySource(overlay);
+  const DecodedVideoFrame frame =
+      harness_->MakeCpuFrame(MediaTime::FromMilliseconds(0));
+  ASSERT_TRUE(harness_->Refresh(RequestFor(frame)).ok());
+  EXPECT_EQ(overlay->calls, 1);
+  EXPECT_GT(overlay->last_target.pixels.width, 0);
+  EXPECT_GT(overlay->last_target.pixels.height, 0);
+  EXPECT_GT(overlay->last_target.pixel_density, 0.0F);
+  ASSERT_TRUE(harness_->Refresh(PresentRequest{}).ok());
+  ASSERT_TRUE(harness_->Refresh(PresentRequest{}).ok());
+  EXPECT_EQ(overlay->calls, 3);
+  harness_->GetPresenter().SetOverlaySource(nullptr);
+  ASSERT_TRUE(harness_->Refresh(PresentRequest{}).ok());
+  EXPECT_EQ(overlay->calls, 3);
+}
+
+TEST_P(PresenterConformanceTest, InvalidOverlayFailsThePresent) {
+  auto recorder = std::make_shared<Recorder>();
+  harness_->GetPresenter().SetObserver(recorder);
+  const DecodedVideoFrame shown =
+      harness_->MakeCpuFrame(MediaTime::FromMilliseconds(0));
+  ASSERT_TRUE(harness_->Refresh(RequestFor(shown)).ok());
+  auto overlay = std::make_shared<CountingOverlay>(false);
+  harness_->GetPresenter().SetOverlaySource(overlay);
+  const DecodedVideoFrame next =
+      harness_->MakeCpuFrame(MediaTime::FromMilliseconds(40));
+  EXPECT_EQ(harness_->Refresh(RequestFor(next)).code(),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(recorder->records.size(), 1U);
+  EXPECT_EQ(harness_->GetPresenter().Stats().dropped_frames, 1U);
+  EXPECT_EQ(harness_->Refresh(PresentRequest{}).code(),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(harness_->GetPresenter().Stats().dropped_frames, 1U);
+  EXPECT_EQ(recorder->records.size(), 1U);
+  harness_->GetPresenter().SetOverlaySource(nullptr);
+  ASSERT_TRUE(harness_->Refresh(PresentRequest{}).ok());
+  EXPECT_EQ(recorder->records.size(), 2U);
 }
 
 TEST_P(PresenterConformanceTest, CallsTheObserverOnThePresentingThread) {

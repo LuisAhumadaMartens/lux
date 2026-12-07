@@ -35,6 +35,28 @@ class ViolationTest(unittest.TestCase):
         self.assertEqual(check_literals.violations_in(text, "x.cc"), [])
 
 
+class GpuTypeTest(unittest.TestCase):
+    def test_rejects_the_header_and_every_type(self):
+        text = "#include <SDL3/SDL_gpu.h>\nSDL_GPUTexture* texture = nullptr;\n"
+        self.assertEqual(len(check_literals.gpu_violations_in(text, "x.cc")), 2)
+
+    def test_accepts_other_sdl_headers(self):
+        text = "#include <SDL3/SDL_events.h>\nSDL_Rect rect{};\n"
+        self.assertEqual(check_literals.gpu_violations_in(text, "x.cc"), [])
+
+    def test_scans_headers_and_sources_under_the_directory(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = root / check_literals.STYLE_DIRECTORY / "internal_include"
+            source.mkdir(parents=True)
+            (source / "a.h").write_text("SDL_GPUDevice* device;\n")
+            (source / "b.txt").write_text("SDL_GPUDevice* device;\n")
+            problems = check_literals.gpu_problems(root)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("internal_include/a.h", problems[0])
+
+
 class RepositoryTest(unittest.TestCase):
     def test_the_renderer_style_code_passes(self):
         self.assertEqual(check_literals.check(check_literals.ROOT), [])
