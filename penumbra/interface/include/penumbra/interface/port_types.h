@@ -17,7 +17,7 @@ using SeekTicket = uint64_t;
 
 enum class OutputMode { kTexture, kPunchOut };
 enum class InputMode { kSamples, kFragments };
-enum class PlayerState { kReady, kPresenting, kEndOfStream };
+enum class PlayerState { kReady, kPresenting, kEndOfStream, kStarved };
 enum class RecoveryHint { kTransient, kRecreate, kFatal };
 enum class PortErrorCategory { kDecode, kOutput, kCapability, kPlatform };
 enum class MemoryPressure { kNormal, kModerate, kCritical };

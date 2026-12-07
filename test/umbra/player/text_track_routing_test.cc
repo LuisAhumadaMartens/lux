@@ -72,6 +72,74 @@ TEST(TextTrackRoutingTest, SniffsFormatsFromContent) {
   EXPECT_EQ(SniffTextFormat("not a subtitle"), std::nullopt);
 }
 
+namespace {
+
+TextCue PlacedCue(const text::CaptionSnapshot& snapshot) {
+  TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
+  track.set_mode(TextTrackMode::kShowing);
+  CaptionCueTimeline timeline;
+  timeline.Apply(track, snapshot);
+  track.Update(snapshot.time + 0.5);
+  const std::vector<TextCue> active = track.active_cues();
+  EXPECT_EQ(active.size(), 1U);
+  return active.empty() ? TextCue{} : active.front();
+}
+
+text::CaptionSnapshot Snapshot(bool digital, uint8_t row, uint8_t column) {
+  text::CaptionSnapshot snapshot;
+  snapshot.digital = digital;
+  snapshot.row = row;
+  snapshot.column = column;
+  snapshot.time = 1.0;
+  snapshot.text = "A";
+  return snapshot;
+}
+
+}
+
+TEST(TextTrackRoutingTest, PlacesAnalogueCaptionsOnTheFifteenRowGrid) {
+  const TextCue cue = PlacedCue(Snapshot(false, 3, 8));
+  EXPECT_FALSE(cue.snap_to_lines);
+  EXPECT_FALSE(cue.line_auto);
+  EXPECT_DOUBLE_EQ(cue.line, 20.0);
+  EXPECT_DOUBLE_EQ(cue.position, 25.0);
+  EXPECT_EQ(cue.line_alignment, "start");
+  EXPECT_EQ(cue.position_alignment, "line-left");
+  EXPECT_EQ(cue.alignment, "start");
+}
+
+TEST(TextTrackRoutingTest, PlacesDigitalAnchorsInTheirScreenGrid) {
+  text::CaptionSnapshot absolute = Snapshot(true, 30, 105);
+  absolute.anchor_point = 8;
+  const TextCue bottom_right = PlacedCue(absolute);
+  EXPECT_FALSE(bottom_right.snap_to_lines);
+  EXPECT_DOUBLE_EQ(bottom_right.line, 40.0);
+  EXPECT_DOUBLE_EQ(bottom_right.position, 50.0);
+  EXPECT_EQ(bottom_right.line_alignment, "end");
+  EXPECT_EQ(bottom_right.position_alignment, "line-right");
+  EXPECT_EQ(bottom_right.alignment, "end");
+
+  text::CaptionSnapshot relative = Snapshot(true, 20, 10);
+  relative.relative_positioning = true;
+  relative.anchor_point = 4;
+  const TextCue centre = PlacedCue(relative);
+  EXPECT_DOUBLE_EQ(centre.line, 20.0);
+  EXPECT_DOUBLE_EQ(centre.position, 10.0);
+  EXPECT_EQ(centre.line_alignment, "center");
+  EXPECT_EQ(centre.position_alignment, "center");
+  EXPECT_EQ(centre.alignment, "center");
+}
+
+TEST(TextTrackRoutingTest, ClampsDigitalAnchorsToTheScreen) {
+  text::CaptionSnapshot snapshot = Snapshot(true, 200, 255);
+  snapshot.anchor_point = 15;
+  const TextCue cue = PlacedCue(snapshot);
+  EXPECT_DOUBLE_EQ(cue.line, 100.0);
+  EXPECT_DOUBLE_EQ(cue.position, 100.0);
+  EXPECT_EQ(cue.line_alignment, "end");
+  EXPECT_EQ(cue.position_alignment, "line-right");
+}
+
 TEST(TextTrackRoutingTest, CaptionTimelineUpdatesStyledTextAndClosesOnHide) {
   TextTrack track(TextTrackKind::kCaptions, "", "", 65536);
   track.set_mode(TextTrackMode::kShowing);

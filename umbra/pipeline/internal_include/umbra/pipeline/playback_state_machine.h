@@ -147,7 +147,13 @@ class PlaybackStateMachine {
   EventQueue& Events() { return events_; }
 
  private:
-  enum class PortState : uint8_t { kNone, kReady, kPresenting, kEnded };
+  enum class PortState : uint8_t {
+    kNone,
+    kReady,
+    kPresenting,
+    kEnded,
+    kStarved
+  };
 
   struct TrackState {
     uint32_t track_id = 0;
@@ -279,6 +285,7 @@ class PlaybackStateMachine {
   bool underflowed_ = false;
   bool buffer_starved_ = false;
   bool rate_changed_since_presenting_ = true;
+  int outstanding_state_events_ = 0;
   bool shut_down_ = false;
   player::Preload preload_ = player::Preload::kMetadata;
   bool deferred_open_ = false;

@@ -38,6 +38,7 @@ libFuzzer executable that CI runs with a fixed budget on every C++ pull request.
 | `ffmpeg_decoder_fuzzer` | One bounded arbitrary H.264 or HEVC sample through the desktop `FfmpegDecoder` wrapper |
 | `hls_playlist_fuzzer` | HLS media and multivariant playlist parsing |
 | `hls_attribute_list_fuzzer` | HLS attribute-list quoting, delimiters and typed values |
+| `mp4_fragment_muxer_fuzzer` | The [web MSE fragmented MP4 muxer](../../docs/architecture/web-mse-player.md): arbitrary Annex B, length-prefixed and ADTS sample bytes split into one or two samples, which must mux to a non-empty segment or fail with `InvalidArgument` or `Unimplemented` |
 | `hls_variable_substitution_fuzzer` | HLS query parameter, imported and local variable substitution |
 | `hls_packed_audio_id3_fuzzer` | Packed MPEG audio framing and ID3 metadata emitted by HLS audio playlists |
 | `hls_aes128_decrypt_fuzzer` | HLS AES-128 key declarations, IV parsing and encrypted playlist metadata |

@@ -101,6 +101,30 @@ export const uiStrings = {
     "en-XA": "[Pláýbáçk érrór ~~~]",
     "ru": "Ошибка воспроизведения"
   },
+  "menu.audio": {
+    "ar-XB": "[Audio]",
+    "en": "Audio",
+    "en-XA": "[Áúdíó ~~~]",
+    "ru": "Звук"
+  },
+  "menu.literal": {
+    "ar-XB": "[{text}]",
+    "en": "{text}",
+    "en-XA": "[{text} ~~~]",
+    "ru": "{text}"
+  },
+  "menu.quality": {
+    "ar-XB": "[Quality]",
+    "en": "Quality",
+    "en-XA": "[Qúálítý ~~~]",
+    "ru": "Качество"
+  },
+  "menu.quality.auto": {
+    "ar-XB": "[Auto]",
+    "en": "Auto",
+    "en-XA": "[Áútó ~~~]",
+    "ru": "Авто"
+  },
   "time.live": {
     "ar-XB": "[LIVE]",
     "en": "LIVE",

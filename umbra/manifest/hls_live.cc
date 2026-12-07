@@ -546,10 +546,10 @@ class HlsMediaPlaylistRefresher::Impl final
              std::string wire_url, std::string injected_cmcd,
              std::shared_ptr<std::atomic_bool> active)
         : owner_(std::move(owner)),
-          wire_url_(std::move(wire_url)),
-          injected_cmcd_(std::move(injected_cmcd)),
           generation_(generation),
           requested_url_(std::move(requested_url)),
+          wire_url_(std::move(wire_url)),
+          injected_cmcd_(std::move(injected_cmcd)),
           max_bytes_(max_bytes),
           strict_(strict),
           previous_(std::move(previous)),

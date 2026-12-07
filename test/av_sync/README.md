@@ -166,20 +166,24 @@ TMPDIR="$PWD/build" python3 test/av_sync/capture_integration.py \
   "$PWD/build/debug/test/av_sync_capture_runner" "$PWD/tools/av_sync/av_sync.py" 2.0
 ```
 
-The current reference player can signal end of playback when decoding finishes
-before its output queues have been presented, and its bounded queues can discard
-decoded output. The progressive source can also send multiple sample batches
-against one grant, causing the playback state machine to discard later batches.
-These issues predate the rate harness. On the observed main baseline, an
-eight-second 1.0x capture produced only one startup marker; the old analyser
-accepted it without measuring steady state.
+The reference player holds decoding until its audio ring and frame queue have
+room, reports `kReady` when output is presentable and reports end of playback
+only after the sinks have taken the last frame and audio. On the observed main
+baseline, before that change, an eight-second 1.0x capture produced only one
+startup marker and the old analyser accepted it without measuring steady state.
+Captures of the twelve-second clip now contain every flash and beep.
+At 1.0x the strict check passes with offsets under 10 ms. At 0.5x the offsets
+reach about 90 ms because the audio converter's own delay is not compensated,
+and at 2.0x the last beep is missing.
 
 The existing registered 1.0x CTest and pull request smoke capture retain legacy
 enforcement and can pass without steady-state evidence. Real-playback acceptance
 at 0.5x and 2.0x remains open; strict rate-specific integration checks are not
 registered as default CTests until playback can produce valid captures.
 
-The capture presenter uses its own fixed-rate monotonic clock, not the player's
-shared media clock. Even a passing capture cannot prove #92 clock-sync acceptance
-across startup, buffering, pause, seek or rate changes. That requires wiring
-the presenter to the real playback clock in #90.
+The capture presenter takes frames at the player's media time, which the runner
+publishes from the main loop with `AvSyncCapture::SetPlayerMediaTime`. A port
+without a published time falls back to a fixed-rate monotonic clock that starts
+at the first frame. The capture proves startup and steady-state alignment at 1.0x.
+It cannot prove #92 clock-sync acceptance across buffering, pause, seek, or rate
+changes until those captures pass.
