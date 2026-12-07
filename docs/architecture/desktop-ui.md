@@ -187,7 +187,7 @@ needs no conversion.
 `DesktopUi` also keeps the machine's timers: it stores each `StartTimer` effect and fires it from `Frame` when due,
 and `NextTimerDeadlineUs` tells a frame loop when to wake. A `RequestPresentation` effect calls
 `SDL_SetWindowFullscreen` when the options name a window. All other effects go to the `EffectSink`, which is how the
-player is driven until the effect driver of ui.md's follow-ups exists.
+player is driven until #928 moves the window onto the shared driver of [UI projection](ui-projection.md).
 
 ## Accessibility
 
