@@ -15,10 +15,12 @@ namespace penumbra::desktop::test {
 class RecordingPresenter final : public Presenter {
  public:
   absl::Status Present(const PresentRequest& request) override {
-    ++stats_.presented_frames;
-    last_ = request.frame != nullptr
-                ? std::optional<DecodedVideoFrame>(*request.frame)
-                : std::nullopt;
+    if (request.frame != nullptr) {
+      ++stats_.presented_frames;
+      last_ = *request.frame;
+    } else {
+      last_.reset();
+    }
     bounds_ = request.bounds;
     return absl::OkStatus();
   }
@@ -33,7 +35,7 @@ class RecordingPresenter final : public Presenter {
   }
 
   void SetContentFrameRate(Rational frame_rate) override {
-    content_frame_rate_ = frame_rate;
+    static_cast<void>(frame_rate);
   }
 
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override {
@@ -54,15 +56,10 @@ class RecordingPresenter final : public Presenter {
     return bounds_;
   }
 
-  [[nodiscard]] Rational ContentFrameRate() const {
-    return content_frame_rate_;
-  }
-
  private:
   PresenterStats stats_;
   std::optional<DecodedVideoFrame> last_;
   std::optional<PixelRect> bounds_;
-  Rational content_frame_rate_;
 };
 
 }

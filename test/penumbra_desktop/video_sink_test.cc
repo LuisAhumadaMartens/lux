@@ -129,11 +129,13 @@ TEST(DesktopVideoSinkContract, FramesArePulledAndPresentedOnlyWhenDue) {
   ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
   ASSERT_TRUE(fixture.sink.RunFrame(MediaTime::FromMilliseconds(5)).ok());
   EXPECT_FALSE(fixture.presenter->TakeLastFrame().has_value());
+  EXPECT_EQ(fixture.sink.PlaybackQuality().presented_frames, 0U);
   ASSERT_TRUE(fixture.sink.RunFrame(MediaTime::FromMilliseconds(15)).ok());
   const std::optional<DecodedVideoFrame> frame =
       fixture.presenter->TakeLastFrame();
   ASSERT_TRUE(frame.has_value());
   EXPECT_EQ(frame->presentation_time, MediaTime::FromMilliseconds(10));
+  EXPECT_EQ(fixture.sink.PlaybackQuality().presented_frames, 1U);
   EXPECT_EQ(fixture.source->Calls(), 2);
   EXPECT_TRUE(fixture.sink.Stop().ok());
   EXPECT_EQ(fixture.sink.RunFrame(MediaTime::FromMilliseconds(15)).code(),
