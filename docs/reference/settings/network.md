@@ -534,7 +534,7 @@ SRT encryption key length in bytes. Passphrases are credentials, not settings.
 
 ## `network.srt.streamid`
 
-SRT stream identifier (`SRTO_STREAMID`), up to 512 characters including access-control syntax. The empty default omits the option; #230 validates the maximum length.
+SRT stream identifier (`SRTO_STREAMID`), up to 512 bytes including access-control syntax. The empty default omits the option.
 
 | Field | Value |
 |-------|-------|

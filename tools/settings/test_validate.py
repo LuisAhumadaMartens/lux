@@ -201,6 +201,12 @@ class ValidatorTest(unittest.TestCase):
         with self.assertRaises(validate.ValidationError):
             self.validate_records([dict(self.records[0], format="rgb_hex")])
 
+    def test_srt_streamid_format_limits_utf8_bytes(self):
+        record = dict(self.records[4], format="srt_streamid", default="é" * 256)
+        self.validate_records([record])
+        with self.assertRaises(validate.ValidationError):
+            self.validate_records([dict(record, default=record["default"] + "a")])
+
     def test_text_schema_has_expected_defaults_and_explicit_state(self):
         _, settings, _ = validate.validate_documents(
             validate.read_directory(validate.ROOT / "settings/schema"))
@@ -464,6 +470,7 @@ class ValidatorTest(unittest.TestCase):
                 self.assertEqual(record["stability"], "experimental")
                 self.assertEqual(record["apply"], "next_load")
                 self.assertEqual(set(record["platforms"]), platforms)
+        self.assertEqual(records["network.srt.streamid"]["format"], "srt_streamid")
 
     def test_cli_reports_success_failure_and_history_errors(self):
         script = pathlib.Path(validate.__file__)

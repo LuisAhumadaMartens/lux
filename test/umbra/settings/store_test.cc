@@ -340,6 +340,18 @@ TEST_F(StoreTest, ProtocolSettingsValidateAndRespectPlatformSupport) {
   EXPECT_EQ(web.Get(kNetworkSrtStreamid), "");
 }
 
+TEST_F(StoreTest, SrtStreamIdRejectsOversizedValuesWithoutExposingThem) {
+  const std::string max_id(512, 'a');
+  ASSERT_TRUE(store_.Set(Layer::kSource, kNetworkSrtStreamid, max_id).ok());
+  std::string oversized_id = "private-identifier";
+  oversized_id.resize(513, 'a');
+  const auto status = store_.SetFromString(
+      Layer::kSource, "network.srt.streamid", oversized_id);
+  ASSERT_TRUE(absl::IsInvalidArgument(status));
+  EXPECT_EQ(status.message().find("private-identifier"), std::string::npos);
+  EXPECT_EQ(store_.Get(kNetworkSrtStreamid), max_id);
+}
+
 TEST_F(StoreTest, UnsupportedPlatformWritesAreAcceptedAndIgnored) {
   EXPECT_FALSE(store_.IsSupported(kEngineThreadsYieldBudgetMs));
   EXPECT_TRUE(store_.IsSupported(kNetworkRetryMaxAttempts));

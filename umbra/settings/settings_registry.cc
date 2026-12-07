@@ -3996,7 +3996,7 @@ constexpr std::array<SettingInfo, 183> kSettings{
             .min_double = 0.0,
             .max_double = 0.0,
             .allowed = "",
-            .string_format = "",
+            .string_format = "srt_streamid",
             .default_boolean = false,
             .default_integer = 0,
             .default_double = 0.0,

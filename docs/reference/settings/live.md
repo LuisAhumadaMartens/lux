@@ -60,7 +60,7 @@ Whether low-latency mode may be used when the server profile qualifies. The prov
 
 ## `live.max_latency_ms`
 
-Maximum live latency in milliseconds; beyond this threshold the controller seeks to live under ADR-0046. The 10000 ms default is provisional; #219 owns cross-key bounds validation against minimum and target latency.
+Maximum live latency in milliseconds. The ADR-0046 controller seeks to live beyond this threshold. The 10000 ms default is provisional. The controller in #219 validates the order of the minimum, target and maximum latencies.
 
 | Field | Value |
 |-------|-------|
@@ -78,7 +78,7 @@ Maximum live latency in milliseconds; beyond this threshold the controller seeks
 
 ## `live.min_latency_ms`
 
-Minimum live latency in milliseconds for the ADR-0046 controller band. The 2000 ms default is provisional; #219 owns cross-key bounds validation against target and maximum latency.
+Minimum live latency in milliseconds for the ADR-0046 controller band. The 2000 ms default is provisional. The controller in #219 validates the order of the minimum, target and maximum latencies.
 
 | Field | Value |
 |-------|-------|
@@ -96,7 +96,7 @@ Minimum live latency in milliseconds for the ADR-0046 controller band. The 2000 
 
 ## `live.target_latency_ms`
 
-Target live latency in milliseconds. The 3500 ms default is provisional until #219 settles latency defaults; per-source overrides and app settings take precedence over manifest signalling.
+Target live latency in milliseconds. Explicit settings, including per-source overrides, take precedence over manifest signalling. The 3500 ms schema default is provisional until #219 settles latency defaults.
 
 | Field | Value |
 |-------|-------|

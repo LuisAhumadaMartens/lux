@@ -347,13 +347,14 @@ description = "SRT connection timeout."
 key = "network.srt.streamid"
 type = "string"
 default = ""
+format = "srt_streamid"
 unit = ""
 platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos"]
 audience = "integrator"
 stability = "experimental"
 apply = "next_load"
 since = "0.1.0"
-description = "SRT stream identifier (`SRTO_STREAMID`), up to 512 characters including access-control syntax. The empty default omits the option; #230 validates the maximum length."
+description = "SRT stream identifier (`SRTO_STREAMID`), up to 512 bytes including access-control syntax. The empty default omits the option."
 
 [[settings]]
 key = "network.rtmp.connect_timeout_ms"
