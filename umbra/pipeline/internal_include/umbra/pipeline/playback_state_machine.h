@@ -226,6 +226,7 @@ class PlaybackStateMachine {
   void StopPort();
   void TearDownPipeline();
   void ResetTracks();
+  void RestartTracks();
 
   void OnSourceOpened(SourceDescription description);
   void OnSourceFailed(base::ErrorDetail detail);
@@ -272,6 +273,7 @@ class PlaybackStateMachine {
   std::shared_ptr<penumbra::CallbackDispatcher> dispatcher_;
   uint64_t port_generation_ = 0;
   penumbra::SeekTicket ticket_ = 0;
+  penumbra::SeekTicket source_ticket_ = 0;
   SourceDescription description_;
   std::vector<TrackState> tracks_;
   SampleStore store_;

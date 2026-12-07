@@ -155,7 +155,7 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
     PlaybackStateMachine* machine = Live();
     if (machine == nullptr || machine->shut_down_ || machine->seeking_ ||
         machine->playback_ended_ || machine->error_.has_value() ||
-        machine->player_ == nullptr || machine->ticket_ != ticket) {
+        machine->player_ == nullptr || machine->source_ticket_ != ticket) {
       return std::nullopt;
     }
     const auto snapshot = machine->player_->GetSnapshot();
@@ -169,7 +169,7 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
       penumbra::SeekTicket ticket) const override {
     const PlaybackStateMachine* machine = Live();
     if (machine == nullptr || machine->shut_down_ ||
-        machine->error_.has_value() || machine->ticket_ != ticket) {
+        machine->error_.has_value() || machine->source_ticket_ != ticket) {
       return std::nullopt;
     }
     return machine->paused_ ? 0.0 : machine->playback_rate_;
@@ -179,7 +179,7 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
       penumbra::SeekTicket ticket) override {
     PlaybackStateMachine* machine = Live();
     if (machine == nullptr || machine->shut_down_ ||
-        machine->ticket_ != ticket) {
+        machine->source_ticket_ != ticket) {
       return false;
     }
     return std::exchange(machine->buffer_starved_, false);
@@ -867,9 +867,11 @@ void PlaybackStateMachine::RunSeek(penumbra::MediaTime target, SeekMode mode) {
   seeking_ = true;
   playback_ended_ = false;
   position_ = target;
-  fetch_complete_ = false;
-  if (network_ == NetworkState::kIdle) {
-    network_ = NetworkState::kLoading;
+  if (player_ == nullptr) {
+    fetch_complete_ = false;
+    if (network_ == NetworkState::kIdle) {
+      network_ = NetworkState::kLoading;
+    }
   }
   if (!was_seeking) {
     Fire(MediaEventType::kSeeking);
@@ -1263,14 +1265,26 @@ absl::Status PlaybackStateMachine::IssueSeek(penumbra::MediaTime position,
     return absl::InternalError("source returned an invalid seek point");
   }
   position_ = point.presentation_time;
-  store_.Clear();
-  ResetTracks();
+  const bool from_store = source_ != nullptr &&
+                          store_.Covers(point.presentation_time) &&
+                          store_.Rewind(point.decode_time);
   port_state_ = PortState::kNone;
+  if (from_store) {
+    RestartTracks();
+  } else {
+    store_.Clear();
+    ResetTracks();
+    source_ticket_ = next;
+    fetch_complete_ = false;
+    if (network_ == NetworkState::kIdle) {
+      network_ = NetworkState::kLoading;
+    }
+  }
   status = player_->Seek(next, point.presentation_time);
   if (!status.ok()) {
     return status;
   }
-  if (source_ != nullptr) {
+  if (!from_store && source_ != nullptr) {
     source_->Seek(next, point.decode_time);
   }
   return absl::OkStatus();
@@ -1280,6 +1294,13 @@ void PlaybackStateMachine::ResetTracks() {
   for (TrackState& track : tracks_) {
     track.grant = 0;
     track.requested = 0;
+    track.eos_written = false;
+  }
+}
+
+void PlaybackStateMachine::RestartTracks() {
+  for (TrackState& track : tracks_) {
+    track.grant = 0;
     track.eos_written = false;
   }
 }
@@ -1378,6 +1399,7 @@ void PlaybackStateMachine::OnSourceOpened(SourceDescription description) {
     return;
   }
   duration_ = description.duration;
+  source_ticket_ = ticket_;
   store_.SetTracks(description_.streams);
   for (const auto& stream : description_.streams) {
     tracks_.push_back({.track_id = stream.info.track_id,
@@ -1443,7 +1465,7 @@ void PlaybackStateMachine::OnSourceSamples(
     penumbra::SeekTicket ticket, uint32_t track_id,
     std::vector<penumbra::EncodedSample> samples) {
   assert(sequence_.CalledOnValidSequence());
-  if (ticket != ticket_ || player_ == nullptr || samples.empty()) {
+  if (ticket != source_ticket_ || player_ == nullptr || samples.empty()) {
     return;
   }
   TrackState* track = FindTrack(track_id);
@@ -1522,11 +1544,11 @@ bool PlaybackStateMachine::AllSourceTracksEnded() const {
 void PlaybackStateMachine::OnSourceEndOfStream(penumbra::SeekTicket ticket,
                                                uint32_t track_id) {
   assert(sequence_.CalledOnValidSequence());
-  if (ticket != ticket_ || player_ == nullptr) {
+  if (ticket != source_ticket_ || player_ == nullptr) {
     return;
   }
   TrackState* track = FindTrack(track_id);
-  if (track == nullptr || track->eos_written || SourceEnded(track_id)) {
+  if (track == nullptr || SourceEnded(track_id)) {
     return;
   }
   static_cast<void>(store_.MarkEnded(track_id));
@@ -1628,7 +1650,7 @@ void PlaybackStateMachine::FillTracks() {
         continue;
       }
       track.requested = config_.fetch_batch_samples;
-      source_->RequestSamples(ticket_, track.track_id,
+      source_->RequestSamples(source_ticket_, track.track_id,
                               config_.fetch_batch_samples);
       if (shut_down_ || error_.has_value() || source_ == nullptr) {
         break;
