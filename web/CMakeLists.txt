@@ -1,6 +1,5 @@
 add_executable(lux_web_bindings bindings_entry.cc)
-target_link_libraries(lux_web_bindings PRIVATE
-  umbra::c_api penumbra::web_default penumbra::web_http)
+target_link_libraries(lux_web_bindings PRIVATE umbra::c_api penumbra::web_http)
 target_compile_options(lux_web_bindings PRIVATE -fno-exceptions)
 lux_target_options(lux_web_bindings)
 set_target_properties(lux_web_bindings PROPERTIES SUFFIX ".mjs")

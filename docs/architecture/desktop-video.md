@@ -55,11 +55,10 @@ The luma plane is sampled with `render.video.scaling_filter` (`linear` or `neare
 ## GPU surfaces
 
 `PixelFormat::kOpaque` frames are designed in. By convention, the `storage` of an opaque frame in the desktop port
-points at a `GpuSurfaceHandle` (build it with `MakeOpaqueStorage`), whose `Kind()` selects an import path. The
-SDL_GPU presenter imports one kind, `kTexturePlanes`, which wraps textures its own device created
-(`CreateTestSurface`), and the same conversion shader runs on them. SDL_GPU cannot wrap a platform texture, so the
-Core Video and DRM PRIME kinds are imported by a native presenter or mapped and uploaded here:
-[desktop presenters](desktop-presenters.md) has the outcome of the zero-copy verification and the rules.
+points at a `GpuSurfaceHandle` (build it with `MakeOpaqueStorage`), whose `Kind()` selects an import path. M1 has one
+kind, `kTexturePlanes`, which wraps textures the presenter's own device created (`CreateTestSurface`), and the same
+conversion shader runs on them. Hardware decoding is after M1 and adds the VideoToolbox and VA-API kinds; verifying
+their zero-copy import is the prerequisite task that ADR-0030 lists.
 
 ## Geometry
 
@@ -77,8 +76,7 @@ present), `repeated_refreshes` and the acquire and submit times of the last refr
 PlaybackQuality()` exposes the first two for `getVideoPlaybackQuality()`.
 
 ADR-0030 assigns the vsync and present timing for display resample to the desktop port. `PresentRecord` has slots
-for the platform deadline, and the time a refresh reached the display arrives separately as `PresentFeedback`
-([desktop presenters](desktop-presenters.md#present-feedback)); the existing acquire and submit times remain in
+for the platform deadline and actual present time, while the existing acquire and submit times remain in
 `SDL_GetTicksNS` units. `PresenterCapabilities::present_timing` reports the active source or its specific fallback
 reason. The portable rate-match planner receives the content rate and the `off`, `seamless` or `always` policy,
 then reports an exact cadence already in use, a requested exact multiple, or why no request can be made.
@@ -143,8 +141,6 @@ legs.
 - The frame loop that shares the window thread with the embedder's runner, the media clock and frame selection: #90.
 - The UI, caption and developer-overlay passes of the composition order, and the UI draw list: #98.
 - The audio sink: #69, described in [desktop audio output](desktop-audio.md).
-- The platform vsync and present timing sources, and the `playback.display.rate_match` requests: #379, on the
-  Metal presenter of [ADR-0050](../adr/0050-import-hardware-frames-in-the-presenter-and-build-the-native-metal-presenter.md).
-- Hardware-decoded surfaces and their zero-copy import: #341, through the same presenter
-  ([desktop presenters](desktop-presenters.md)).
+- The platform vsync and present timing sources, and the `playback.display.rate_match` requests: #379.
+- Hardware-decoded surfaces and their zero-copy import: #328 and #341, after M1 (ADR-0029).
 - HDR compositions and tone mapping: #261.

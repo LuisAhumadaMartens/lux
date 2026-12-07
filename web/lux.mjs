@@ -1,5 +1,4 @@
 import { settingKinds } from "./generated/settings.mjs";
-import { alternateSourceFor, applyMediaOutputSetting, offerMediaOutput } from "./media_output.mjs";
 
 const eventNames = [
   "loadstart", "progress", "suspend", "abort", "error", "emptied", "stalled",
@@ -7,8 +6,6 @@ const eventNames = [
   "waiting", "seeking", "seeked", "ended", "durationchange", "timeupdate",
   "play", "pause", "ratechange", "resize", "volumechange", "warning"
 ];
-
-const pumpIntervalMs = 8;
 
 const livePlayers = new FinalizationRegistry(({ handle, token }) => {
   LuxPlayer.instances.delete(token);
@@ -199,8 +196,7 @@ function readHandleString(module, handle, functionName) {
 
 export class LuxPlayer extends EventTarget {
   static nextToken = 1;
-  static create(module, options = {}) {
-    const mediaOutput = options.video ? offerMediaOutput(module, options.video) : null;
+  static create(module) {
     const version = allocate(module, 12);
     let config = 0;
     let handlePointer = 0;
@@ -230,7 +226,6 @@ export class LuxPlayer extends EventTarget {
       check(module, module._lux_player_create(config, handlePointer), "player creation");
       const handle = module.HEAPU64[handlePointer >>> 3];
       const player = new LuxPlayer(module, handle, notifyPointer, token);
-      player.mediaOutput = mediaOutput;
       livePlayers.register(player, { handle, token }, player);
       return player;
     } catch (error) {
@@ -239,7 +234,6 @@ export class LuxPlayer extends EventTarget {
       }
       throw error;
     } finally {
-      module.LuxMediaOutputs?.discard();
       module._free(version);
       module._free(config);
       module._free(handlePointer);
@@ -261,26 +255,7 @@ export class LuxPlayer extends EventTarget {
     this.draining = false;
     this.yielding = false;
     this.deferredEvent = null;
-    this.mediaOutput = null;
-    this.pumpTimer = null;
     LuxPlayer.instances.set(token, new WeakRef(this));
-  }
-
-  ensurePump() {
-    if (this.pumpTimer !== null || this.disposed) {
-      return;
-    }
-    const reference = new WeakRef(this);
-    const timer = setInterval(() => {
-      const player = reference.deref();
-      if (player === undefined || player.disposed) {
-        clearInterval(timer);
-        return;
-      }
-      player.scheduleDrain();
-    }, pumpIntervalMs);
-    timer.unref?.();
-    this.pumpTimer = timer;
   }
 
   dispose() {
@@ -290,23 +265,17 @@ export class LuxPlayer extends EventTarget {
     check(this.module, this.module._lux_player_destroy(this.handle), "player destruction");
     this.cancelPendingPlay("AbortError", "Player was disposed before playback began");
     this.disposed = true;
-    if (this.pumpTimer !== null) {
-      clearInterval(this.pumpTimer);
-      this.pumpTimer = null;
-    }
     LuxPlayer.instances.delete(this.token);
     livePlayers.unregister(this);
     this.module.removeFunction(this.notifyPointer);
   }
 
   load() {
-    this.ensurePump();
     this.call("_lux_player_load", "load");
     this.deferredEvent = null;
   }
   play() {
     this.ensureLive();
-    this.ensurePump();
     return new Promise((resolve, reject) => {
       const id = this.nextPlayId;
       this.nextPlayId = BigInt.asUintN(64, id + 1n);
@@ -373,10 +342,6 @@ export class LuxPlayer extends EventTarget {
     try {
       this.call("_lux_player_set_source", "set source", bytes.pointer, bytes.size);
       this.deferredEvent = null;
-      this.ensurePump();
-      if (this.mediaOutput !== null) {
-        this.mediaOutput.alternateSourceUrl = alternateSourceFor(source, globalThis.location?.href);
-      }
     } finally {
       this.module._free(bytes.pointer);
     }
@@ -418,9 +383,6 @@ export class LuxPlayer extends EventTarget {
     try {
       valueBytes = writeString(this.module, text);
       check(this.module, this.module._lux_settings_set(this.handle, keyBytes.pointer, keyBytes.size, valueBytes.pointer, valueBytes.size), "setting update");
-      if (this.mediaOutput !== null) {
-        applyMediaOutputSetting(this.mediaOutput, key, value);
-      }
     } finally {
       this.module._free(keyBytes.pointer);
       if (valueBytes !== null) {

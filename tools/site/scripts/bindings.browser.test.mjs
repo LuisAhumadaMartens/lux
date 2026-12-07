@@ -15,10 +15,6 @@ const repositoryRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url
 test("browser bindings and payload forwarding", async () => {
   const source = await readFile(resolve(repositoryRoot, "web/lux.mjs"));
   const settings = await readFile(resolve(repositoryRoot, "web/generated/settings.mjs"));
-  const modules = new Map();
-  for (const name of ["media_output", "media_source_driver", "source_buffer_queue"]) {
-    modules.set(`/${name}.mjs`, await readFile(resolve(repositoryRoot, `web/${name}.mjs`)));
-  }
   const testWasm = process.env.LUX_TEST_WASM_BINDINGS === "1";
   const bindings = testWasm
     ? await readFile(resolve(repositoryRoot, "build/wasm-release/web/lux_web_bindings.mjs"))
@@ -49,11 +45,7 @@ test("browser bindings and payload forwarding", async () => {
         }
         break;
       default:
-        if (modules.has(request.url)) {
-          response.writeHead(200, { "content-type": "text/javascript" }).end(modules.get(request.url));
-        } else {
-          response.writeHead(404).end();
-        }
+        response.writeHead(404).end();
     }
   });
   await new Promise((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));

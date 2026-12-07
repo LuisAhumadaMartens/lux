@@ -7,7 +7,7 @@
     "play", "pause", "ratechange", "resize", "volumechange", "warning"
   ],
   "methods": [
-    ["static create", "(module: LuxModule, options?: LuxPlayerCreateOptions): LuxPlayer"],
+    ["static create", "(module: LuxModule): LuxPlayer"],
     ["get src", "(): string"],
     ["set src", "(source: string)"],
     ["get currentTime", "(): number"],

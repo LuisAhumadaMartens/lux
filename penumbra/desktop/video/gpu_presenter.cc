@@ -359,10 +359,6 @@ void GpuPresenter::SetContentFrameRate(Rational frame_rate) {
   RefreshRateMatchPlan();
 }
 
-void GpuPresenter::RequestRefresh(RefreshDemand demand) {
-  static_cast<void>(demand);
-}
-
 void GpuPresenter::SetWindowLifetime(std::shared_ptr<void> lifetime) {
   context_->window_lifetime = std::move(lifetime);
 }
@@ -391,7 +387,6 @@ PresenterCapabilities GpuPresenter::Capabilities() const {
   PresenterCapabilities capabilities;
   capabilities.backend = DriverName();
   capabilities.offscreen = options_.window == nullptr;
-  capabilities.refresh_drive = RefreshDrive::kBlockingPresent;
   capabilities.imported_surface_kinds = {SurfaceKind::kTexturePlanes};
   capabilities.present_timing = platform_timing_.available
                                     ? PresentTimingSupport::kPlatform
@@ -631,8 +626,9 @@ absl::Status GpuPresenter::BindOpaqueFrame(const DecodedVideoFrame& frame) {
   if (frame.storage == nullptr) {
     return absl::InvalidArgumentError("Opaque frame has no surface storage");
   }
-  const auto* surface =
-      dynamic_cast<const TexturePlanesSurface*>(SurfaceOf(frame));
+  const auto* handle =
+      static_cast<const GpuSurfaceHandle*>(frame.storage.get());
+  const auto* surface = dynamic_cast<const TexturePlanesSurface*>(handle);
   if (surface == nullptr) {
     return absl::UnimplementedError("Surface kind has no import path");
   }

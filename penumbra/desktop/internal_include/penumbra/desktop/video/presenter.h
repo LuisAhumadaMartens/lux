@@ -1,7 +1,6 @@
 #ifndef PENUMBRA_DESKTOP_VIDEO_PRESENTER_H_
 #define PENUMBRA_DESKTOP_VIDEO_PRESENTER_H_
 
-#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -25,43 +24,17 @@ enum class ScalingFilter : uint8_t {
 
 enum class SurfaceKind : uint8_t {
   kTexturePlanes,
-  kCoreVideoPixelBuffer,
-  kDrmPrime,
-};
-
-struct SurfaceLayout {
-  PixelFormat format = PixelFormat::kUnknown;
-  PixelSize size;
-};
-
-struct SurfaceMapping {
-  PixelFormat format = PixelFormat::kUnknown;
-  PixelSize size;
-  std::array<VideoPlane, DecodedVideoFrame::kMaxPlanes> planes{};
-  std::shared_ptr<const void> keep_alive;
 };
 
 class GpuSurfaceHandle {
  public:
   virtual ~GpuSurfaceHandle() = default;
   [[nodiscard]] virtual SurfaceKind Kind() const = 0;
-  [[nodiscard]] virtual SurfaceLayout Layout() const = 0;
-  [[nodiscard]] virtual bool Mappable() const { return false; }
-  [[nodiscard]] virtual absl::StatusOr<SurfaceMapping> Map() const {
-    return absl::UnimplementedError("The surface has no CPU mapping");
-  }
 };
 
 inline std::shared_ptr<const void> MakeOpaqueStorage(
     std::shared_ptr<const GpuSurfaceHandle> handle) {
   return handle;
-}
-
-inline const GpuSurfaceHandle* SurfaceOf(const DecodedVideoFrame& frame) {
-  if (frame.format != PixelFormat::kOpaque) {
-    return nullptr;
-  }
-  return static_cast<const GpuSurfaceHandle*>(frame.storage.get());
 }
 
 struct RefreshRate {
@@ -83,20 +56,9 @@ enum class PresentTimingSupport : uint8_t {
   kPlatform,
 };
 
-enum class RefreshDrive : uint8_t {
-  kBlockingPresent,
-  kDisplayLink,
-};
-
-enum class RefreshDemand : uint8_t {
-  kSingle,
-  kContinuous,
-};
-
 struct PresenterCapabilities {
   std::string backend;
   bool offscreen = false;
-  RefreshDrive refresh_drive = RefreshDrive::kBlockingPresent;
   std::vector<SurfaceKind> imported_surface_kinds;
   PresentTimingSupport present_timing = PresentTimingSupport::kNone;
   std::string present_timing_fallback_reason;
@@ -121,18 +83,9 @@ struct PresentRecord {
   int64_t acquire_ticks_ns = 0;
   int64_t submit_ticks_ns = 0;
   std::optional<int64_t> deadline_ticks_ns;
+  std::optional<int64_t> actual_present_ticks_ns;
   PixelSize target_pixels;
   PixelRect video_rect;
-};
-
-struct RefreshDeadline {
-  int64_t deadline_ticks_ns = 0;
-  int64_t target_present_ticks_ns = 0;
-};
-
-struct PresentFeedback {
-  uint64_t refresh_sequence = 0;
-  int64_t actual_present_ticks_ns = 0;
 };
 
 class PresenterObserver {
@@ -140,12 +93,6 @@ class PresenterObserver {
   virtual ~PresenterObserver() = default;
   virtual void OnRefreshRateChanged(const RefreshRate& rate) = 0;
   virtual void OnPresented(const PresentRecord& record) = 0;
-  virtual void OnRefreshDue(const RefreshDeadline& deadline) {
-    static_cast<void>(deadline);
-  }
-  virtual void OnPresentFeedback(const PresentFeedback& feedback) {
-    static_cast<void>(feedback);
-  }
 };
 
 struct PresentRequest {
@@ -166,7 +113,6 @@ class Presenter {
   virtual absl::Status SetScalingFilter(ScalingFilter filter) = 0;
   virtual void SetObserver(std::shared_ptr<PresenterObserver> observer) = 0;
   virtual void SetContentFrameRate(Rational frame_rate) = 0;
-  virtual void RequestRefresh(RefreshDemand demand) = 0;
   [[nodiscard]] virtual RefreshRate CurrentRefreshRate() const = 0;
   [[nodiscard]] virtual PresenterStats Stats() const = 0;
   [[nodiscard]] virtual PresenterCapabilities Capabilities() const = 0;

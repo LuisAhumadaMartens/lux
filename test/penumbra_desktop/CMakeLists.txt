@@ -12,16 +12,6 @@ lux_target_options(penumbra_desktop_video_sink_test)
 gtest_discover_tests(penumbra_desktop_video_sink_test
   TEST_PREFIX "penumbra_desktop_video_sink_test.")
 
-add_executable(penumbra_desktop_presenter_test
-  presenter_conformance.cc
-  presenter_contract_test.cc)
-target_link_libraries(penumbra_desktop_presenter_test PRIVATE
-  penumbra::desktop absl::status absl::statusor Threads::Threads
-  GTest::gtest_main)
-lux_target_options(penumbra_desktop_presenter_test)
-gtest_discover_tests(penumbra_desktop_presenter_test
-  TEST_PREFIX "penumbra_desktop_presenter_test.")
-
 find_package(OpenSSL REQUIRED)
 add_executable(penumbra_desktop_port_test
   audio_preferences_test.cc
@@ -80,10 +70,7 @@ if(LUX_SANITIZER STREQUAL "none")
     TEST_PREFIX "penumbra_desktop_audio_allocation_test.")
 endif()
 
-add_executable(penumbra_desktop_golden_test
-  gpu_presenter_conformance_test.cc
-  presenter_conformance.cc
-  video_golden_test.cc)
+add_executable(penumbra_desktop_golden_test video_golden_test.cc)
 target_link_libraries(penumbra_desktop_golden_test PRIVATE
   penumbra::desktop penumbra::desktop_port GTest::gtest_main)
 lux_target_options(penumbra_desktop_golden_test)

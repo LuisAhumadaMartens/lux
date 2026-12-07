@@ -38,10 +38,6 @@ class RecordingPresenter final : public Presenter {
     static_cast<void>(frame_rate);
   }
 
-  void RequestRefresh(RefreshDemand demand) override {
-    static_cast<void>(demand);
-  }
-
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override {
     return RefreshRate{.hertz = Rational::Of(60, 1)};
   }

@@ -9,14 +9,3 @@ target_link_options(penumbra_web_http INTERFACE
   "SHELL:--pre-js ${PROJECT_SOURCE_DIR}/web/fetch_transport.mjs")
 target_compile_options(penumbra_web_http PRIVATE -fno-exceptions)
 lux_target_options(penumbra_web_http)
-
-add_library(penumbra_web_default STATIC
-  default_port.cc emscripten_media_output.cc)
-add_library(penumbra::web_default ALIAS penumbra_web_default)
-target_include_directories(penumbra_web_default PUBLIC
-  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")
-target_link_libraries(penumbra_web_default
-  PUBLIC penumbra::web_port penumbra::web_http
-  PRIVATE absl::status absl::statusor absl::time)
-target_compile_options(penumbra_web_default PRIVATE -fno-exceptions)
-lux_target_options(penumbra_web_default)

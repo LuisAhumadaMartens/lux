@@ -7,7 +7,6 @@
 
 #include "absl/status/status.h"
 #include "penumbra/desktop/video/presenter.h"
-#include "penumbra/desktop/video/surface_path.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/media_time.h"
@@ -43,14 +42,11 @@ class DesktopVideoSink final : public VideoSink {
   void SetVideoInfo(const VideoInfo& info);
   absl::Status RunFrame(MediaTime media_time);
   [[nodiscard]] VideoPlaybackQuality PlaybackQuality() const;
-  [[nodiscard]] SurfacePathCounters SurfacePaths() const { return paths_; }
 
  private:
   void Release() noexcept;
 
   std::shared_ptr<Presenter> presenter_;
-  PresenterCapabilities capabilities_;
-  SurfacePathCounters paths_;
   std::weak_ptr<DesktopVideoSinkObserver> observer_;
   std::shared_ptr<VideoFrameSource> frames_;
   std::optional<PixelRect> bounds_;

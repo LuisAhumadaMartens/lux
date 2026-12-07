@@ -1,5 +1,5 @@
 export class SourceBufferQueue {
-  constructor(sourceBuffer, { currentTime, backBufferSeconds, evictOnQuota = true }) {
+  constructor(sourceBuffer, { currentTime, backBufferSeconds }) {
     if (typeof currentTime !== "function" ||
         !Number.isFinite(backBufferSeconds) || backBufferSeconds < 0) {
       throw new TypeError("A playhead callback and non-negative back buffer are required");
@@ -7,7 +7,6 @@ export class SourceBufferQueue {
     this.sourceBuffer = sourceBuffer;
     this.currentTime = currentTime;
     this.backBufferSeconds = backBufferSeconds;
-    this.evictOnQuota = evictOnQuota;
     this.tail = Promise.resolve();
     this.disposed = false;
     this.cancelUpdate = null;
@@ -18,7 +17,7 @@ export class SourceBufferQueue {
       try {
         await this.update(() => this.sourceBuffer.appendBuffer(bytes));
       } catch (error) {
-        if (error?.name !== "QuotaExceededError" || this.disposed || !this.evictOnQuota) {
+        if (error?.name !== "QuotaExceededError" || this.disposed) {
           throw error;
         }
         const time = this.currentTime();
