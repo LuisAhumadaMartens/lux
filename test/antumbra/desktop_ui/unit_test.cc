@@ -9,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <variant>
@@ -806,6 +807,34 @@ class ComposeTest : public LayoutTest {
   Layout layout_;
 };
 
+umbra::player::TextCue CaptionCue(std::string text) {
+  umbra::player::TextCue cue;
+  cue.start_time = 0;
+  cue.end_time = 1;
+  umbra::player::StyledTextRun run;
+  run.text = std::move(text);
+  cue.runs.push_back(std::move(run));
+  return cue;
+}
+
+umbra::player::TextCue PercentLineCue(std::string text, double line) {
+  auto cue = CaptionCue(std::move(text));
+  cue.snap_to_lines = false;
+  cue.line_auto = false;
+  cue.line = line;
+  return cue;
+}
+
+std::vector<Rect> CaptionBoxes(const DrawList& list) {
+  std::vector<Rect> boxes;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
+      boxes.push_back(box->rect);
+    }
+  }
+  return boxes;
+}
+
 TEST_F(ComposeTest, RendersParsedAssPositionAndFade) {
   const auto parsed = umbra::player::AssParser::Parse(
       "[Script Info]\nPlayResX: 480\nPlayResY: 270\n"
@@ -930,20 +959,17 @@ TEST_F(ComposeTest, ClipsAssGlyphsThatOverflowTheVideoRectangle) {
   EXPECT_TRUE(std::holds_alternative<PopClipCommand>(list.Commands().back()));
 }
 
-TEST_F(ComposeTest, PreservesPercentageWebVttRenderingAndCueOrder) {
+TEST_F(ComposeTest, PlacesPercentageWebVttCuesByLineAndPosition) {
   const auto webvtt = umbra::player::WebVttParser::Parse(
       "WEBVTT\n\n00:00.000 --> 00:02.000 "
-      "line:30% position:25% size:80% vertical:rl\nV\n");
+      "line:30% position:25% size:80%\nV\n");
   ASSERT_EQ(webvtt.cues.size(), 1U);
   ASSERT_FALSE(webvtt.cues[0].snap_to_lines);
-  auto legacy = webvtt.cues;
-  legacy[0].snap_to_lines = true;
-  const DrawList original = Captions(legacy, 1000000);
-  EXPECT_EQ(Captions(webvtt.cues, 1000000), original);
-  const auto* box = std::get_if<RoundedRectCommand>(original.Commands().data());
+  const DrawList list = Captions(webvtt.cues, 1000000);
+  const auto* box = std::get_if<RoundedRectCommand>(list.Commands().data());
   ASSERT_NE(box, nullptr);
-  EXPECT_FLOAT_EQ(box->rect.width, 384.0F);
-  EXPECT_FLOAT_EQ(box->rect.x, 48.0F);
+  EXPECT_FLOAT_EQ(box->rect.y, 81.0F);
+  EXPECT_NEAR(box->rect.Centre().x, 120.0F, 0.001F);
   const auto ass = umbra::player::AssParser::Parse(
       "[Events]\nFormat: Start,End,Text\n"
       "Dialogue: 0:00:00.00,0:00:02.00,{\\an7}A\n");
@@ -954,6 +980,100 @@ TEST_F(ComposeTest, PreservesPercentageWebVttRenderingAndCueOrder) {
   const auto* second = std::get_if<RoundedRectCommand>(&mixed.Commands()[1]);
   ASSERT_NE(second, nullptr);
   EXPECT_EQ(second->rect, box->rect);
+}
+
+TEST_F(ComposeTest, PlacesSnappedWebVttLinesFromTheTopAndBottom) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000 line:0\nTop\n\n"
+      "00:00.000 --> 00:02.000 line:-2\nBottom\n\n"
+      "00:00.000 --> 00:02.000\nAuto\n");
+  ASSERT_EQ(webvtt.cues.size(), 3U);
+  EXPECT_FALSE(webvtt.cues[0].line_auto);
+  EXPECT_TRUE(webvtt.cues[2].line_auto);
+  const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
+  ASSERT_EQ(boxes.size(), 3U);
+  EXPECT_FLOAT_EQ(boxes[0].y, 0.0F);
+  EXPECT_FLOAT_EQ(boxes[2].Bottom(), 270.0F);
+  EXPECT_FLOAT_EQ(boxes[1].Bottom(), boxes[2].y);
+}
+
+TEST_F(ComposeTest, AlignsWebVttCuesByTheirAlignmentWhenPositionIsAutomatic) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000 align:start line:0\nS\n\n"
+      "00:00.000 --> 00:02.000 align:end line:0\nE\n");
+  ASSERT_EQ(webvtt.cues.size(), 2U);
+  const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
+  ASSERT_EQ(boxes.size(), 2U);
+  EXPECT_FLOAT_EQ(boxes[0].x, 0.0F);
+  EXPECT_FLOAT_EQ(boxes[1].Right(), 480.0F);
+}
+
+TEST_F(ComposeTest, AWordWiderThanTheCueSizeKeepsItsOwnLine) {
+  auto cue = CaptionCue("Short Supercalifragilisticexpialidocious end");
+  cue.size = 20;
+  const DrawList list = RunCaptions({cue}, 500000, Size{480, 270});
+  const auto boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 1U);
+  EXPECT_LE(boxes[0].width, 96.0F);
+  std::set<float> baselines;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      baselines.insert(glyph->origin.y);
+    }
+  }
+  EXPECT_EQ(baselines.size(), 3U);
+}
+
+TEST_F(ComposeTest, WrappingKeepsEveryGlyphOfRightToLeftText) {
+  const auto glyphs_of = [&](double size) {
+    auto cue = CaptionCue("one two three four five six seven");
+    cue.right_to_left = true;
+    cue.size = size;
+    const std::uint32_t space =
+        Shaper().Shape(" ", TextDirection::kRightToLeft).glyphs.front().glyph;
+    std::vector<std::uint32_t> glyphs;
+    for (const DrawCommand& command :
+         RunCaptions({cue}, 500000, Size{480, 270}).Commands()) {
+      if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+        if (glyph->glyph != space) {
+          glyphs.push_back(glyph->glyph);
+        }
+      }
+    }
+    std::ranges::sort(glyphs);
+    return glyphs;
+  };
+  const auto whole = glyphs_of(100);
+  EXPECT_FALSE(whole.empty());
+  EXPECT_EQ(glyphs_of(20), whole);
+}
+
+TEST_F(ComposeTest, KeepsLineBreaksAsSeparateCaptionLines) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000\nFirst\nSecond line\n");
+  ASSERT_EQ(webvtt.cues.size(), 1U);
+  const DrawList list = Captions(webvtt.cues, 1000000);
+  const auto boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 1U);
+  const Style style = StyleOf(tokens_);
+  EXPECT_GT(boxes[0].height, 2 * style.font_caption);
+  std::set<float> baselines;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      baselines.insert(glyph->origin.y);
+    }
+  }
+  EXPECT_EQ(baselines.size(), 2U);
+}
+
+TEST_F(ComposeTest, MirrorsStartAndEndAlignmentForRightToLeftCues) {
+  auto cue = CaptionCue("A");
+  cue.right_to_left = true;
+  cue.alignment = "start";
+  cue.position_alignment = "auto";
+  const auto boxes = CaptionBoxes(RunCaptions({cue}, 500000, Size{480, 270}));
+  ASSERT_EQ(boxes.size(), 1U);
+  EXPECT_FLOAT_EQ(boxes[0].Right(), 480.0F);
 }
 
 TEST_F(ComposeTest, AvoidsOverlapsForAlignmentOnlyAssCues) {
@@ -981,26 +1101,6 @@ TEST_F(ComposeTest, AvoidsOverlapsForAlignmentOnlyAssCues) {
   }
 }
 
-umbra::player::TextCue CaptionCue(std::string text) {
-  umbra::player::TextCue cue;
-  cue.start_time = 0;
-  cue.end_time = 1;
-  umbra::player::StyledTextRun run;
-  run.text = std::move(text);
-  cue.runs.push_back(std::move(run));
-  return cue;
-}
-
-std::vector<Rect> CaptionBoxes(const DrawList& list) {
-  std::vector<Rect> boxes;
-  for (const DrawCommand& command : list.Commands()) {
-    if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
-      boxes.push_back(box->rect);
-    }
-  }
-  return boxes;
-}
-
 TEST_F(ComposeTest, IsADeterministicFunctionOfItsInputs) {
   const DrawList first = Run(testing::Playing, 1.0F, 1234);
   const DrawList second = Run(testing::Playing, 1.0F, 1234);
@@ -1024,11 +1124,7 @@ TEST_F(ComposeTest, ChromeAlphaScalesEveryChromeColour) {
 }
 
 TEST_F(ComposeTest, PositionOffsetTranslatesCaptionGroupAndPreservesSpacing) {
-  auto first = CaptionCue("A");
-  auto second = CaptionCue("B");
-  first.position = 50;
-  second.position = 50;
-  const std::vector cues = {first, second};
+  const std::vector cues = {PercentLineCue("A", 50), PercentLineCue("B", 50)};
   const Size viewport{480, 270};
   const auto baseline = CaptionBoxes(RunCaptions(cues, 500000, viewport));
   ASSERT_EQ(baseline.size(), 2U);
@@ -1058,8 +1154,7 @@ TEST_F(ComposeTest, PositionOffsetTranslatesCaptionGroupAndPreservesSpacing) {
 }
 
 TEST_F(ComposeTest, PositionOffsetClampsCaptionGroupToViewport) {
-  auto cue = CaptionCue("A");
-  cue.position = 50;
+  const auto cue = PercentLineCue("A", 50);
   const Size viewport{480, 270};
   penumbra::CaptionPreferences preferences;
   preferences.position_offset_percent = 50;
@@ -1075,19 +1170,20 @@ TEST_F(ComposeTest, PositionOffsetClampsCaptionGroupToViewport) {
   EXPECT_FLOAT_EQ(up[0].y, 0.0F);
 }
 
-TEST_F(ComposeTest, PositionOffsetDoesNotForceOversizedCaptionIntoViewport) {
+TEST_F(ComposeTest, PositionOffsetKeepsATallCaptionInsideTheViewport) {
   const auto cue = CaptionCue("A");
   const Size viewport{480, 20};
   const auto baseline = CaptionBoxes(RunCaptions({cue}, 500000, viewport));
   ASSERT_EQ(baseline.size(), 1U);
-  ASSERT_GT(baseline[0].height, viewport.height);
+  EXPECT_FLOAT_EQ(baseline[0].y, 0.0F);
+  EXPECT_FLOAT_EQ(baseline[0].height, viewport.height);
 
   penumbra::CaptionPreferences preferences;
   preferences.position_offset_percent = 10;
   const auto shifted =
       CaptionBoxes(RunCaptions({cue}, 500000, viewport, preferences));
   ASSERT_EQ(shifted.size(), 1U);
-  EXPECT_FLOAT_EQ(shifted[0].y - baseline[0].y, 2.0F);
+  EXPECT_EQ(shifted[0], baseline[0]);
 }
 
 TEST_F(ComposeTest, InvalidPositionOffsetsAreIgnoredAndLogged) {
@@ -1125,9 +1221,7 @@ class CaptionControlsTest : public ComposeTest {
   static constexpr Size kViewport{480, 270};
 
   static umbra::player::TextCue BottomCue(std::string text) {
-    auto cue = CaptionCue(std::move(text));
-    cue.position = 100;
-    return cue;
+    return CaptionCue(std::move(text));
   }
 
   Rect OnlyBox(const std::vector<umbra::player::TextCue>& cues, float alpha,
@@ -1202,9 +1296,7 @@ TEST_F(CaptionControlsTest, AvoidanceCanBeDisabled) {
 }
 
 TEST_F(CaptionControlsTest, CaptionsAboveTheBandDoNotMove) {
-  auto cue = CaptionCue("A");
-  cue.position = 10;
-  const std::vector cues = {cue};
+  const std::vector cues = {PercentLineCue("A", 10)};
   const Rect hidden = OnlyBox(cues, 0);
   ASSERT_LT(hidden.Bottom(), layout_.band.y);
   EXPECT_EQ(OnlyBox(cues, 1), hidden);
@@ -1266,11 +1358,7 @@ TEST_F(ComposeTest, AvoidsActiveCaptionOverlapsAndKeepsCueIdentity) {
   auto inactive = CaptionCue("X");
   inactive.start_time = 2;
   inactive.end_time = 3;
-  auto first = CaptionCue("A");
-  auto second = CaptionCue("B");
-  first.position = 75;
-  second.position = 75;
-  const std::vector cues = {inactive, first, second};
+  const std::vector cues = {inactive, CaptionCue("A"), CaptionCue("B")};
 
   const DrawList list = RunCaptions(cues, 500000, Size{480, 270});
   const DrawList repeated = RunCaptions(cues, 500000, Size{480, 270});
@@ -1280,9 +1368,9 @@ TEST_F(ComposeTest, AvoidsActiveCaptionOverlapsAndKeepsCueIdentity) {
   ASSERT_EQ(boxes.size(), 2U);
   const Style style = StyleOf(tokens_);
   EXPECT_FLOAT_EQ(boxes[0].x, (480.0F - boxes[0].width) / 2.0F);
-  EXPECT_FLOAT_EQ(boxes[0].y, (270.0F * 0.75F) - boxes[0].height);
-  EXPECT_FLOAT_EQ(boxes[1].y, boxes[0].y - boxes[0].height);
-  EXPECT_FLOAT_EQ(boxes[0].height, style.large + style.medium);
+  EXPECT_FLOAT_EQ(boxes[0].Bottom(), 270.0F);
+  EXPECT_FLOAT_EQ(boxes[1].Bottom(), boxes[0].y);
+  EXPECT_FLOAT_EQ(boxes[0].height, style.font_caption + (2 * style.small));
 
   std::vector<std::uint32_t> glyphs;
   for (const DrawCommand& command : list.Commands()) {
@@ -1299,47 +1387,27 @@ TEST_F(ComposeTest, AvoidsActiveCaptionOverlapsAndKeepsCueIdentity) {
       Shaper().Shape("B", TextDirection::kLeftToRight).glyphs.front().glyph);
 }
 
-TEST_F(ComposeTest, PreservesDefaultCaptionPlacement) {
+TEST_F(ComposeTest, CaptionsWithoutALineSitOnTheLastLineAndAreCentred) {
   const DrawList list = RunCaptions({CaptionCue("A")}, 500000, Size{480, 270});
   const std::vector<Rect> boxes = CaptionBoxes(list);
   ASSERT_EQ(boxes.size(), 1U);
-  EXPECT_FLOAT_EQ(boxes[0].x, 0.0F);
-  EXPECT_FLOAT_EQ(boxes[0].width, 480.0F);
-  EXPECT_FLOAT_EQ(boxes[0].y, 135.0F - boxes[0].height);
+  EXPECT_LT(boxes[0].width, 480.0F);
+  EXPECT_FLOAT_EQ(boxes[0].Centre().x, 240.0F);
+  EXPECT_FLOAT_EQ(boxes[0].Bottom(), 270.0F);
 }
 
-TEST_F(ComposeTest, PreservesSingleCaptionGeometryInShortViewports) {
+TEST_F(ComposeTest, CaptionsTallerThanTheViewportAreClampedToIt) {
   Compute(testing::Playing, Size{480, 270});
   const Style style = StyleOf(tokens_);
-  auto cue = CaptionCue("A");
-  cue.size = 50;
-  auto inactive = CaptionCue("X");
-  inactive.start_time = 2;
-  inactive.end_time = 3;
   for (const float scale : {1.0F, 2.0F}) {
     penumbra::CaptionPreferences preferences;
     preferences.font_size_scale = scale;
-    const float height = (style.large + style.medium) * scale;
-    for (const double position : {0.0, 50.0, 100.0}) {
-      cue.position = position;
-      const Size viewport{480, height / 2};
-      const auto list =
-          RunCaptions({inactive, cue}, 500000, viewport, preferences);
-      const auto boxes = CaptionBoxes(list);
-      ASSERT_EQ(boxes.size(), 1U);
-      EXPECT_FLOAT_EQ(boxes[0].x, 120.0F);
-      EXPECT_FLOAT_EQ(boxes[0].width, 240.0F);
-      EXPECT_FLOAT_EQ(boxes[0].height, height);
-      EXPECT_FLOAT_EQ(
-          boxes[0].y,
-          (viewport.height * static_cast<float>(position / 100)) - height);
-      const auto& glyph = std::get<GlyphCommand>(list.Commands()[1]);
-      const auto shaped = Shaper().Shape("A", TextDirection::kLeftToRight);
-      ASSERT_EQ(shaped.glyphs.size(), 1U);
-      EXPECT_FLOAT_EQ(glyph.origin.y,
-                      boxes[0].Bottom() - (style.small * scale) -
-                          (shaped.glyphs[0].y_offset * glyph.font_size));
-    }
+    const Size viewport{480, style.font_caption * scale / 2};
+    const auto boxes = CaptionBoxes(
+        RunCaptions({CaptionCue("A")}, 500000, viewport, preferences));
+    ASSERT_EQ(boxes.size(), 1U);
+    EXPECT_FLOAT_EQ(boxes[0].y, 0.0F);
+    EXPECT_FLOAT_EQ(boxes[0].height, viewport.height);
   }
 }
 
@@ -1400,7 +1468,7 @@ TEST_F(ComposeTest, ResolvedPreferencesRestyleAndHideCaptions) {
   EXPECT_EQ(glyph.color, (Rgba{0, 1, 128.0F / 255.0F, 0}));
   const auto boxes = CaptionBoxes(changed);
   ASSERT_EQ(boxes.size(), 2U);
-  EXPECT_FLOAT_EQ(boxes[1].y, boxes[0].y - boxes[0].height);
+  EXPECT_LE(boxes[1].Bottom(), boxes[0].y);
 
   ASSERT_TRUE(store
                   .Set(umbra::settings::Layer::kUser,
@@ -1511,43 +1579,46 @@ TEST_F(ComposeTest, UsesSafeDefaultsForNonFiniteCueCoordinates) {
   for (const double value : {std::numeric_limits<double>::quiet_NaN(),
                              std::numeric_limits<double>::infinity(),
                              -std::numeric_limits<double>::infinity()}) {
-    auto cue = CaptionCue("A");
-    cue.position = value;
-    cue.size = value;
-    cue.line = value;
-    const DrawList list = RunCaptions({cue}, 500000, Size{480, 270});
-    const std::vector<Rect> boxes = CaptionBoxes(list);
-    ASSERT_EQ(boxes.size(), 1U);
-    EXPECT_FLOAT_EQ(boxes[0].x, 0.0F);
-    EXPECT_FLOAT_EQ(boxes[0].width, 480.0F);
-    EXPECT_FLOAT_EQ(boxes[0].y, 135.0F - boxes[0].height);
+    for (const bool snap : {true, false}) {
+      auto cue = CaptionCue("A");
+      cue.position = value;
+      cue.size = value;
+      cue.line = value;
+      cue.line_auto = false;
+      cue.snap_to_lines = snap;
+      const DrawList list = RunCaptions({cue}, 500000, Size{480, 270});
+      const std::vector<Rect> boxes = CaptionBoxes(list);
+      ASSERT_EQ(boxes.size(), 1U);
+      EXPECT_FLOAT_EQ(boxes[0].Centre().x, 240.0F);
+      EXPECT_LE(boxes[0].width, 480.0F);
+      EXPECT_GE(boxes[0].y, 0.0F);
+      EXPECT_LE(boxes[0].Bottom(), 270.0F);
+    }
   }
 }
 
-TEST_F(ComposeTest, AllowsLongTextOverflow) {
+TEST_F(ComposeTest, WrapsLongTextWithinTheCueSize) {
   auto cue = CaptionCue(
       "A caption long enough to extend beyond the narrow cue box at the edge");
-  cue.position = 0;
   cue.size = 25;
-
   const DrawList list = RunCaptions({cue}, 500000, Size{480, 270});
   const std::vector<Rect> boxes = CaptionBoxes(list);
   ASSERT_EQ(boxes.size(), 1U);
-  EXPECT_FLOAT_EQ(boxes[0].x, 180.0F);
-  EXPECT_FLOAT_EQ(boxes[0].y, 0.0F);
-  EXPECT_FLOAT_EQ(boxes[0].width, 120.0F);
-
-  bool has_clip = false;
-  bool has_glyph_outside_box = false;
+  EXPECT_LE(boxes[0].width, 120.0F);
+  const Style style = StyleOf(tokens_);
+  EXPECT_GT(boxes[0].height, 2 * style.font_caption);
+  EXPECT_FLOAT_EQ(boxes[0].Bottom(), 270.0F);
+  std::set<float> baselines;
   for (const DrawCommand& command : list.Commands()) {
-    if (std::holds_alternative<PushClipCommand>(command)) {
-      has_clip = true;
-    } else if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
-      has_glyph_outside_box |= glyph->origin.x > boxes.front().Right();
+    if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      EXPECT_GE(glyph->origin.x, boxes[0].x);
+      EXPECT_LE(glyph->origin.x, boxes[0].Right());
+      baselines.insert(glyph->origin.y);
+    } else {
+      EXPECT_FALSE(std::holds_alternative<PushClipCommand>(command));
     }
   }
-  EXPECT_FALSE(has_clip);
-  EXPECT_TRUE(has_glyph_outside_box);
+  EXPECT_GE(baselines.size(), 3U);
 }
 
 TEST_F(ComposeTest, KeepsDifferentCaptionRegionsIndependent) {

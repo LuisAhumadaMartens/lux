@@ -143,6 +143,9 @@ Line alignment from WebVTT cue settings.
 \var umbra::player::TextCue::snap_to_lines
 Whether the cue line is measured in line units rather than a percentage.
 
+\var umbra::player::TextCue::line_auto
+Whether the source left the line to the renderer. An automatic cue sits on the last line of the frame. Defaults to `true`; the WebVTT parser clears it when a cue sets `line`.
+
 \var umbra::player::TextCue::ass_placement
 ASS/SSA placement mode. Defaults to `kNotAss`; the parser sets it for ASS/SSA cues.
 
