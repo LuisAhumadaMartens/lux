@@ -799,6 +799,12 @@ TEST_F(MsePlayerTest, SeekAfterTheEndReopensTheStream) {
   EXPECT_THAT(Events(), ElementsAre("ready", "presenting"));
 }
 
+TEST_F(MsePlayerTest, RejectsAnEvictionStepThatCannotAdvance) {
+  options_.eviction_step = TimeDelta::Zero();
+  EXPECT_EQ(TryCreate({VideoStream()}).code(),
+            absl::StatusCode::kInvalidArgument);
+}
+
 TEST_F(MsePlayerTest, BackBufferIsEvictedAtARandomAccessPoint) {
   options_.back_buffer_goal = TimeDelta::FromSeconds(10);
   options_.eviction_step = TimeDelta::FromSeconds(2);
