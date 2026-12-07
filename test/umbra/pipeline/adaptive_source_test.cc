@@ -1473,6 +1473,36 @@ TEST(AdaptiveSourceTest, HlsLiveRefreshPublishesTheSlidingSeekableRange) {
   scenario.Close();
 }
 
+TEST(AdaptiveSourceTest, HlsLiveRefreshPlaysAcrossADiscontinuityInTheWindow) {
+  SlidingLiveScenario scenario;
+  scenario.Start("h264_aac.ts", false);
+  scenario.Slide(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n"
+      "#EXTINF:4,\nsegment0.ts\n#EXT-X-DISCONTINUITY\n"
+      "#EXTINF:4,\nsegment1.ts\n",
+      "h264_aac_rebased.ts");
+  ASSERT_FALSE(scenario.sink->error.has_value());
+  scenario.RequestSamples();
+  std::vector<std::int64_t> video_dts_ms;
+  for (const penumbra::EncodedSample& sample : scenario.sink->samples) {
+    if (sample.track_id != 1) {
+      continue;
+    }
+    const penumbra::Timestamp& stamp =
+        sample.dts.is_known() ? sample.dts : sample.pts;
+    const auto time =
+        penumbra::ToMediaTime(stamp, penumbra::Rounding::kNearest);
+    ASSERT_TRUE(time.has_value());
+    video_dts_ms.push_back(time->InMicroseconds() / 1000);
+  }
+  ASSERT_EQ(video_dts_ms.size(), 100U);
+  EXPECT_TRUE(std::ranges::is_sorted(video_dts_ms));
+  EXPECT_LT(video_dts_ms[49], 4000);
+  EXPECT_GE(video_dts_ms[50], 4000);
+  EXPECT_LT(video_dts_ms.back(), 8000);
+  scenario.Close();
+}
+
 TEST(AdaptiveSourceTest, HlsLiveSeekAfterSlideResolvesAgainstTheNewWindow) {
   SlidingLiveScenario scenario;
   scenario.Start("hls_sliding_0.ts", false);
