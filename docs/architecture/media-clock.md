@@ -56,7 +56,9 @@ a sequence-protected record. The call takes no lock and posts no task.
 `currentTime` follows the sound being heard rather than the system clock. The
 clock is audio-driven only while playback is active and the rate lies inside
 the audible range (`minimum_audible_rate` to `maximum_audible_rate`); outside it
-the monotonic clock drives media time.
+the monotonic clock drives media time. `UpdateAudio` returns whether the update made the clock jump, that is, whether
+the audio and the clock differed by more than the resynchronisation threshold; the player records such a jump as
+[playback evidence](playback-evidence.md).
 
 - **Start and underrun.** The clock runs only while the presentation controller reports `kPresenting`. While the
   sink reads and finds no audio, the player holds the clock at once and the controller reports `kStarved` on the
