@@ -33,6 +33,7 @@
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state_machine.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/player/media_state.h"
 
 namespace umbra::pipeline {
 namespace {
@@ -435,6 +436,7 @@ void ProgressivePlaybackTest::PlayAndCount(std::string name, int video_count,
                       [this, &source] {
                         machine_ = std::make_unique<PlaybackStateMachine>(
                             factory_, control_, PlaybackStateMachine::Config{});
+                        machine_->SetPreload(player::Preload::kAuto);
                         machine_->Load([&source] { return std::move(source); });
                       },
                       absl::ZeroDuration())
@@ -451,8 +453,8 @@ void ProgressivePlaybackTest::PlayAndCount(std::string name, int video_count,
   });
   ASSERT_EQ(video != streams.end(), video_count != 0);
   ASSERT_EQ(audio != streams.end(), audio_count != 0);
-  for (size_t i = 0;
-       i < 200 && machine_->GetNetworkState() != NetworkState::kIdle; ++i) {
+  size_t written = 0;
+  for (size_t i = 0; i < 200; ++i) {
     ASSERT_TRUE(
         control_
             ->PostTask(
@@ -473,6 +475,11 @@ void ProgressivePlaybackTest::PlayAndCount(std::string name, int video_count,
     Run();
     ASSERT_NE(factory_.Player(), nullptr);
     ASSERT_FALSE(machine_->GetError().has_value());
+    const size_t now = factory_.Player()->Samples().size();
+    if (machine_->GetNetworkState() == NetworkState::kIdle && now == written) {
+      break;
+    }
+    written = now;
   }
   const auto& samples = factory_.Player()->Samples();
   if (video != streams.end()) {

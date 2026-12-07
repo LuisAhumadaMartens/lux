@@ -48,6 +48,8 @@ class PlayerFixture : public ::testing::Test {
   void Grant(uint32_t track, size_t count = 3);
   void PortState(penumbra::PlayerState state);
   void Preroll(size_t batches = 2);
+  void DeliverQueued();
+  void DeliverBatch(uint32_t track, size_t count);
   void Destroy();
   void Dispatch();
   void StartPlayback();
