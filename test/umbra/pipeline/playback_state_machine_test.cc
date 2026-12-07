@@ -2971,6 +2971,52 @@ TEST_F(MachineTest, ShrinkingDurationBelowThePositionSeeksToTheEnd) {
   EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromSeconds(1));
 }
 
+TEST_F(MachineTest, DroppedFramesAreReportedAsTheyAccumulate) {
+  std::vector<uint64_t> reported;
+  config_.on_frames_dropped = [&reported](uint64_t count) {
+    reported.push_back(count);
+  };
+  ToPlaying();
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_TRUE(reported.empty());
+  Fake()->SetDroppedFrames(3);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(reported, (std::vector<uint64_t>{3}));
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(reported, (std::vector<uint64_t>{3}));
+  Fake()->SetDroppedFrames(5);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(reported, (std::vector<uint64_t>{3, 2}));
+}
+
+TEST_F(MachineTest, DroppedFramesAreNotLostOrRepeatedAcrossASeek) {
+  std::vector<uint64_t> reported;
+  config_.on_frames_dropped = [&reported](uint64_t count) {
+    reported.push_back(count);
+  };
+  ToPlaying();
+  Fake()->SetDroppedFrames(4);
+  Seek(1000);
+  EXPECT_EQ(reported, (std::vector<uint64_t>{4}));
+  Preroll(1);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(reported, (std::vector<uint64_t>{4}));
+  Fake()->SetDroppedFrames(2);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(reported, (std::vector<uint64_t>{4, 2}));
+}
+
+TEST_F(MachineTest, DroppedFramesAreReportedBeforeALoadReplacesThePort) {
+  std::vector<uint64_t> reported;
+  config_.on_frames_dropped = [&reported](uint64_t count) {
+    reported.push_back(count);
+  };
+  ToPlaying();
+  Fake()->SetDroppedFrames(6);
+  Load();
+  EXPECT_EQ(reported, (std::vector<uint64_t>{6}));
+}
+
 TEST_F(MachineTest, QueueNotifiesWhenFirstEventArrives) {
   Create();
   int notifications = 0;
