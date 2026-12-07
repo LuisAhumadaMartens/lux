@@ -1,8 +1,8 @@
 # Lux
 
-**Lux is a portable media player engine written in C++ that exposes an HTML5-shaped
-(`HTMLMediaElement`) API on every platform** — the Web on every device with a browser, Android & Google TV, iOS, iPadOS & tvOS, and
-desktop (macOS & Linux). It is inspired by the architecture of YouTube's living-room runtime
+**Lux is a portable C++ media player engine designed around an HTML5-shaped
+(`HTMLMediaElement`) API.** It targets the web, Android and Google TV, iOS, iPadOS and tvOS, and
+desktop (macOS and Linux). It is inspired by the architecture of YouTube's living-room runtime
 ([Cobalt](https://github.com/youtube/cobalt) and its Starboard porting layer) and by
 [VLC](https://www.videolan.org/)'s philosophy that *any* media you can point at should play.
 
@@ -33,30 +33,28 @@ as follows:
 | Local MP4 with `--start 2` | `lux-cli --headless --start 2 clip.mp4` | Exits 0. |
 | HLS, MPEG-TS segments, over loopback HTTP | `lux-cli --headless http://127.0.0.1:…/index.m3u8` | Playlist and all five segments requested, exits 0. |
 | HLS, fMP4 segments, over loopback HTTP | same | Exits 0. |
-| DASH, `SegmentTemplate`, over loopback HTTP | `lux-cli --headless http://127.0.0.1:…/segment-template.mpd` | Exits 0 and opens the audio output. |
-| Local MP4, H.264 and AAC, 30 s or longer | `lux-cli --headless clip.mp4` | **Never finishes** ([#886](https://github.com/LuisAhumadaMartens/lux/issues/886)). |
+| DASH, `SegmentTemplate`, over loopback HTTP | `lux-cli --headless http://127.0.0.1:…/segment-template.mpd` | Exits 0 and opens the dummy audio output. |
+| Local MP4, H.264 and AAC, 30 s and 60 s test clips | `lux-cli --headless clip.mp4` | Both hung during the test ([#886](https://github.com/LuisAhumadaMartens/lux/issues/886)). |
 
-What this does not show: headless mode uses a null video output and a dummy audio output and finishes faster
-than real time, so these runs prove that the sources load, demux and decode to the end without an error, not
-that a picture or sound was presented. Decoded output is checked by the decoder, pipeline and desktop
-conformance tests, which match decoded frames and samples against reference decodes. A windowed run was not
-confirmed in the unattended session that produced this status, so no screenshot is included. Captions are not
-selected by `lux-cli` yet, and no ad or DRM path is reachable from it.
+Headless mode uses null video output and dummy audio output. These runs measured exit status,
+HTTP requests and, for DASH, the audio output opening. Complete decoding, seek accuracy, and video and audio
+presentation still need end-to-end verification. The decoder and pipeline tests check decoded output separately.
+Windowed playback and captions remain unverified in these runs.
 
 | Area | State | Detail |
 |------|-------|--------|
 | Containers | Partial | MP4 and fragmented MP4, MPEG-TS and Matroska/WebM demuxers, plus an FFmpeg fallback demuxer, with fixture and fuzz tests. |
-| Video and audio codecs | Partial | H.264, HEVC, VP8, VP9, AV1 (dav1d), AAC, Opus, Vorbis, MP3, AC-3, E-AC-3 and FLAC decode in software and match reference output in tests. Hardware decode and HDR are planned. |
-| Progressive playback | Partial | Works for short files; the 30 s hang above and seek accuracy beyond unit tests remain open ([M1](https://github.com/LuisAhumadaMartens/lux/milestone/2)). |
-| HLS | Partial | Playlist parsing and TS and fMP4 segments play through `lux-cli`. Live refresh, packed audio and alternate renditions are in open pull requests or issues. |
-| DASH | Partial | `SegmentTemplate` plays through `lux-cli`; `SegmentBase` and multi-period are partly built; live and adaptive switching are not finished. |
+| Video and audio codecs | Partial | Desktop software decode paths cover H.264, HEVC, VP8, VP9, AV1 (dav1d), AAC, Opus, Vorbis, MP3, AC-3, E-AC-3 and FLAC. Hardware decode and HDR are planned. |
+| Progressive playback | Partial | Short MP4 smoke runs exit successfully. The hang above and seek accuracy beyond unit tests remain open ([M1](https://github.com/LuisAhumadaMartens/lux/milestone/2)). |
+| HLS | Partial | TS and fMP4 headless smoke runs exit successfully. The engine can switch fMP4 video variants in tests. Live refresh, packed audio and broader rendition coverage remain open. |
+| DASH | Partial | The `SegmentTemplate` headless smoke run exits successfully. `SegmentBase` and multi-period support have focused tests. Live and adaptive playback still need wider verification. |
 | Adaptive bitrate | Partial | Bandwidth estimation and selection logic exist with simulation tests; end-to-end switching on the conformance set is not shown. |
 | Text tracks | Partial | WebVTT, SubRip, TTML/IMSC, an ASS/SSA subset and CEA-608/708 parse or decode with unit and golden tests. Desktop caption rendering is partial and `lux-cli` does not select tracks. |
-| Ads | Partial | VAST 4 parsing, ad scheduling, media-file selection and beacons are built and tested. They are not wired into `lux-cli`. IMA, DAI and SGAI are planned. |
-| DRM | Planned | M9. |
+| Ads | Partial | VAST 4 parsing, ad scheduling, media-file selection and beacons are built and tested. They are not wired into `lux-cli`. IMA, DAI and SGAI playback integration is planned. |
+| DRM | Partial | Key-system and session interfaces exist. Protected playback is planned for M9. |
 | Desktop (macOS) | Partial | `lux-cli` with an SDL window and the desktop UI renderer; headless mode is the verified path. |
 | Desktop (Linux) | Partial | Built and tested by the CI workflow; not run for this status. |
-| Web | Partial | WASM build, JavaScript bindings and an MSE source-buffer queue build in CI. The live demo at [lux.cat](https://lux.cat/) currently serves the documentation only. |
+| Web | Partial | CI builds WebAssembly and runs JavaScript and MSE tests. [lux.cat](https://lux.cat/) hosts the documentation. |
 | iOS, iPadOS, tvOS | Partial | The engine slices build in the Apple packaging workflow; there is no player yet. |
 | Android and Google TV | Planned | M6. |
 | Windows | Unsupported | The engine builds; there is no support commitment ([ADR-0031](docs/adr/0031-windows-support-scope-and-toolchain.md)). |
@@ -143,9 +141,9 @@ cmake --build --preset debug --target lux-cli
 build/debug/antumbra/apps/lux-cli/lux-cli --headless path/to/clip.mp4
 ```
 
-Leave out `--headless` to open the desktop window. Run the build, every test and the installed-package consumer
-test with `cmake --workflow --preset debug`. [docs/apps/lux-cli.md](docs/apps/lux-cli.md) lists the options.
-The commands above were run on macOS arm64 only; the Linux steps are the same and are exercised by CI.
+Leave out `--headless` to open the desktop window. Use `cmake --workflow --preset debug` for the configured
+debug test suite. [docs/apps/lux-cli.md](docs/apps/lux-cli.md) lists the options.
+The commands above were verified on macOS arm64. CI builds and tests Linux with the CMake presets.
 
 ## Contributing
 

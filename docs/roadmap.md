@@ -19,7 +19,7 @@ flowchart LR
 
 M0 is complete. M1 to M5 are partly built and none is closed: the desktop port, `lux-cli`, software decoding, the
 demuxers, HLS and DASH parsing and segment playback, the text parsers, the VAST parser and ad scheduling, and the
-web bindings exist, while the exit criteria below are not all met. M6 to M11 have barely started. The
+web bindings exist, and the exit criteria below are still open. Work on M6 to M11 is ongoing. The
 [README](../README.md#what-works-today) records what was run and observed on `main`, area by area, and the
 [milestones](https://github.com/LuisAhumadaMartens/lux/milestones) show open and closed issues.
 
