@@ -2228,20 +2228,72 @@ void ReadUtcTimings(const Node& root, DashPresentationExtension& extension) {
   }
 }
 
-penumbra::StreamType ParseStreamType(const Node& adaptation) {
-  const std::string* content_type = Attribute(adaptation, "contentType");
-  const std::string* mime = Attribute(adaptation, "mimeType");
-  std::string_view media;
-  if (content_type != nullptr) {
-    media = *content_type;
-  } else if (mime != nullptr) {
-    media = std::string_view(*mime).substr(0, mime->find('/'));
-  }
+std::optional<penumbra::StreamType> StreamTypeOfMedia(std::string_view media) {
   if (media == "audio") {
     return penumbra::StreamType::kAudio;
   }
   if (media == "text" || media == "application") {
     return penumbra::StreamType::kText;
+  }
+  if (media == "video") {
+    return penumbra::StreamType::kVideo;
+  }
+  return std::nullopt;
+}
+
+std::optional<penumbra::StreamType> StreamTypeOfNode(const Node& node) {
+  if (const std::string* content_type = Attribute(node, "contentType")) {
+    return StreamTypeOfMedia(*content_type);
+  }
+  if (const std::string* mime = Attribute(node, "mimeType")) {
+    return StreamTypeOfMedia(
+        std::string_view(*mime).substr(0, mime->find('/')));
+  }
+  return std::nullopt;
+}
+
+std::optional<penumbra::StreamType> StreamTypeOfCodecs(
+    std::string_view codecs) {
+  const std::string_view first = codecs.substr(0, codecs.find(','));
+  const std::string_view fourcc = first.substr(0, first.find('.'));
+  for (const std::string_view audio :
+       {"mp4a", "ac-3", "ec-3", "ac-4", "opus", "flac", "vorbis", "mp3", "dtsc",
+        "dtsh", "dtse", "dtsl"}) {
+    if (fourcc == audio) {
+      return penumbra::StreamType::kAudio;
+    }
+  }
+  if (fourcc == "wvtt" || fourcc == "stpp") {
+    return penumbra::StreamType::kText;
+  }
+  return std::nullopt;
+}
+
+penumbra::StreamType ParseStreamType(const Node& adaptation) {
+  if (const auto declared = StreamTypeOfNode(adaptation)) {
+    return *declared;
+  }
+  for (const Node* component : Children(adaptation, "ContentComponent")) {
+    if (const auto declared = StreamTypeOfNode(*component)) {
+      return *declared;
+    }
+  }
+  for (const Node* representation : Children(adaptation, "Representation")) {
+    if (const auto declared = StreamTypeOfNode(*representation)) {
+      return *declared;
+    }
+  }
+  const std::string* codecs = Attribute(adaptation, "codecs");
+  for (const Node* representation : Children(adaptation, "Representation")) {
+    if (codecs != nullptr) {
+      break;
+    }
+    codecs = Attribute(*representation, "codecs");
+  }
+  if (codecs != nullptr) {
+    if (const auto declared = StreamTypeOfCodecs(*codecs)) {
+      return *declared;
+    }
   }
   return penumbra::StreamType::kVideo;
 }
