@@ -1,0 +1,666 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "ad.countdown": {
+      "comment": "Time remaining before the advertisement can be skipped.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{seconds, plural, one {Skip in # second} other {Skip in # seconds}}"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{seconds, plural, one {Пропустить через # секунду} few {Пропустить через # секунды} many {Пропустить через # секунд} other {Пропустить через # секунды}}"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[{seconds, plural, one {Skíp íñ # séçóñd} other {Skíp íñ # séçóñds}} ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[{seconds, plural, one {Skip in # second} other {Skip in # seconds}}]"
+          }
+        }
+      }
+    },
+    "ad.pod_position": {
+      "comment": "Position of this advertisement in the current advertisement pod.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ad {index} of {count}"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Реклама {index} из {count}"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ád {index} óf {count} ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ad {index} of {count}]"
+          }
+        }
+      }
+    },
+    "announce.ad_started": {
+      "comment": "Announcement spoken when an advertisement starts.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Advertisement"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Реклама"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ádvértíséméñt ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Advertisement]"
+          }
+        }
+      }
+    },
+    "announce.error": {
+      "comment": "Announcement spoken when playback fails.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback error {code}"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ошибка воспроизведения {code}"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Pláýbáçk érrór {code} ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Playback error {code}]"
+          }
+        }
+      }
+    },
+    "announce.pause": {
+      "comment": "Announcement spoken when playback is paused.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paused"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пауза"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Páúséd ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Paused]"
+          }
+        }
+      }
+    },
+    "announce.play": {
+      "comment": "Announcement spoken when playback starts.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playing"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Воспроизведение"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Pláýíñg ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Playing]"
+          }
+        }
+      }
+    },
+    "announce.seeked": {
+      "comment": "Announcement spoken after a seek completes.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback position changed to {position_s, plural, one {# second} other {# seconds}}"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Позиция воспроизведения изменена на {position_s, plural, one {# секунду} few {# секунды} many {# секунд} other {# секунды}}"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Pláýbáçk pósítíóñ çháñgéd tó {position_s, plural, one {# séçóñd} other {# séçóñds}} ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Playback position changed to {position_s, plural, one {# second} other {# seconds}}]"
+          }
+        }
+      }
+    },
+    "control.fullscreen": {
+      "comment": "Accessible label for the full-screen control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full screen"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На весь экран"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Fúll sçrééñ ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Full screen]"
+          }
+        }
+      }
+    },
+    "control.mute": {
+      "comment": "Accessible label for the mute control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mute"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выключить звук"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Múté ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Mute]"
+          }
+        }
+      }
+    },
+    "control.pause": {
+      "comment": "Accessible label for the pause control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пауза"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Páúsé ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Pause]"
+          }
+        }
+      }
+    },
+    "control.play": {
+      "comment": "Accessible label for the play control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Воспроизвести"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Pláý ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Play]"
+          }
+        }
+      }
+    },
+    "control.seek": {
+      "comment": "Accessible label for the seek control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seek"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Перемотка"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Séék ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Seek]"
+          }
+        }
+      }
+    },
+    "control.settings": {
+      "comment": "Accessible label for the settings menu.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Настройки"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Séttíñgs ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Settings]"
+          }
+        }
+      }
+    },
+    "control.skip_ad": {
+      "comment": "Accessible label for the skip advertisement control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip ad"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Пропустить рекламу"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Skíp ád ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Skip ad]"
+          }
+        }
+      }
+    },
+    "control.volume": {
+      "comment": "Accessible label for the volume control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volume"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Громкость"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Vólúmé ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Volume]"
+          }
+        }
+      }
+    },
+    "error.message": {
+      "comment": "Playback error detail shown with its stable error code.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{category, select, network {Network error {code}.} decode {Decoder error {code}.} other {Playback stopped. Error {code}.}}"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{category, select, network {Ошибка сети {code}.} decode {Ошибка декодирования {code}.} other {Воспроизведение остановлено. Ошибка {code}.}}"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[{category, select, network {Ñétwórk érrór {code}.} decode {Déçódér érrór {code}.} other {Pláýbáçk stóppéd. Érrór {code}.}} ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[{category, select, network {Network error {code}.} decode {Decoder error {code}.} other {Playback stopped. Error {code}.}}]"
+          }
+        }
+      }
+    },
+    "error.title": {
+      "comment": "Heading shown in the playback error panel.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Playback error"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ошибка воспроизведения"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Pláýbáçk érrór ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Playback error]"
+          }
+        }
+      }
+    },
+    "time.live": {
+      "comment": "Short label shown when the media timeline is live.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LIVE"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "В ЭФИРЕ"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[LÍVÉ ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[LIVE]"
+          }
+        }
+      }
+    },
+    "value.live": {
+      "comment": "Accessible value for the live seek control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Live, {behind_s, plural, one {# second} other {# seconds}} behind"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Прямой эфир, отставание на {behind_s, plural, one {# секунду} few {# секунды} many {# секунд} other {# секунды}}"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Lívé, {behind_s, plural, one {# séçóñd} other {# séçóñds}} béhíñd ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Live, {behind_s, plural, one {# second} other {# seconds}} behind]"
+          }
+        }
+      }
+    },
+    "value.muted": {
+      "comment": "Accessible value for a muted volume control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muted"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Без звука"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Mútéd ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Muted]"
+          }
+        }
+      }
+    },
+    "value.percent": {
+      "comment": "Accessible percentage value for the volume control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{percent}%"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{percent}%"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[{percent}% ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[{percent}%]"
+          }
+        }
+      }
+    },
+    "value.time_of_total": {
+      "comment": "Accessible elapsed and total durations for the seek control.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{elapsed_s, plural, one {# second} other {# seconds}} of {total_s, plural, one {# second} other {# seconds}}"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "{elapsed_s, plural, one {# секунда} few {# секунды} many {# секунд} other {# секунды}} из {total_s, plural, one {# секунды} few {# секунд} many {# секунд} other {# секунд}}"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[{elapsed_s, plural, one {# séçóñd} other {# séçóñds}} óf {total_s, plural, one {# séçóñd} other {# séçóñds}} ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[{elapsed_s, plural, one {# second} other {# seconds}} of {total_s, plural, one {# second} other {# seconds}}]"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}
