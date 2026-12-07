@@ -21,12 +21,12 @@ add_library(antumbra_desktop_ui STATIC
   draw_list.cc
   font_face.cc
   glyph_atlas.cc
-  gpu_renderer.cc
   icons.cc
   input_translator.cc
   layout.cc
   menu_layout.cc
   menu_paint.cc
+  overlay_builder.cc
   player_menu.cc
   strings.cc
   style.cc
