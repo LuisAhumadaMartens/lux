@@ -51,7 +51,12 @@ class FakeProbe : public DecoderProbe {
     return available.contains(std::string(decoder_name));
   }
 
+  bool IsHardwareDecodeSupported(CodecId codec) const override {
+    return hardware.contains(codec);
+  }
+
   std::set<std::string> available;
+  std::set<CodecId> hardware;
   std::optional<absl::Status> failure;
   mutable int calls = 0;
 };
@@ -230,6 +235,63 @@ TEST(CapabilityProviderTest, MissingDecoderIsNotSupported) {
       Query(provider, Video(CodecId::kAv1, "", 1280, 720, 30)).supported);
   EXPECT_TRUE(
       Query(provider, Video(CodecId::kH264, "", 1280, 720, 30)).supported);
+}
+
+TEST(CapabilityProviderTest,
+     HardwareDecodeIsSmoothAndPowerEfficientWhenOffered) {
+  auto probe = FakeProbe::WithEveryTableDecoder();
+  probe->hardware = {CodecId::kH264, CodecId::kHevc};
+  DecodeLimits limits;
+  limits.hardware_decode_offered = true;
+  const DesktopCapabilityProvider provider = MakeProvider(limits, probe);
+  for (const auto& [codec, codec_string] :
+       std::to_array<std::pair<CodecId, std::string>>(
+           {{CodecId::kH264, "avc1.640033"},
+            {CodecId::kH264, "avc1.4d4033"},
+            {CodecId::kHevc, "hvc1.1.6.L153.B0"},
+            {CodecId::kHevc, "hvc1.2.4.L153.B0"}})) {
+    SCOPED_TRACE(codec_string);
+    const DecodingCapability capability =
+        Query(provider, Video(codec, codec_string, 3840, 2160, 60));
+    EXPECT_TRUE(capability.supported);
+    EXPECT_TRUE(capability.smooth);
+    EXPECT_TRUE(capability.power_efficient);
+  }
+}
+
+TEST(CapabilityProviderTest, HardwareAnswersFollowTheCandidateFilter) {
+  auto probe = FakeProbe::WithEveryTableDecoder();
+  probe->hardware = {CodecId::kH264, CodecId::kHevc};
+  const CapabilityRequest request =
+      Video(CodecId::kHevc, "hvc1.2.4.L153.B0", 3840, 2160, 60);
+  EXPECT_FALSE(Query(MakeProvider({}, probe), request).power_efficient);
+  EXPECT_FALSE(Query(MakeProvider({}, probe), request).smooth);
+
+  DecodeLimits offered;
+  offered.hardware_decode_offered = true;
+  auto unsupported = FakeProbe::WithEveryTableDecoder();
+  EXPECT_FALSE(
+      Query(MakeProvider(offered, unsupported), request).power_efficient);
+
+  offered.disabled_decoders = {"hevc"};
+  EXPECT_FALSE(Query(MakeProvider(offered, probe), request).supported);
+}
+
+TEST(CapabilityProviderTest, HardwareDoesNotAnswerForProfilesItCannotDecode) {
+  auto probe = FakeProbe::WithEveryTableDecoder();
+  probe->hardware = {CodecId::kH264, CodecId::kHevc};
+  DecodeLimits limits;
+  limits.hardware_decode_offered = true;
+  const DesktopCapabilityProvider provider = MakeProvider(limits, probe);
+  const DecodingCapability high10 =
+      Query(provider, Video(CodecId::kH264, "avc1.6e0033", 3840, 2160, 60));
+  EXPECT_TRUE(high10.supported);
+  EXPECT_FALSE(high10.power_efficient);
+  EXPECT_FALSE(
+      Query(provider, Video(CodecId::kVp9, "vp09.00.10.08", 3840, 2160, 30))
+          .power_efficient);
+  EXPECT_FALSE(
+      Query(provider, Audio(CodecId::kAac, "mp4a.40.2")).power_efficient);
 }
 
 TEST(CapabilityProviderTest, DisablingADecoderChangesTheAnswer) {

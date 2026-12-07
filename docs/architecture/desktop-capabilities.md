@@ -11,8 +11,8 @@ FFmpeg's native decoders and dav1d.
 | Field | Desktop value |
 |-------|---------------|
 | `supported` | The codec is in the decoder table, its profile and bit depth are accepted, no limit disables it, and the decoder is compiled in. |
-| `smooth` | Video: the luma sample rate (width x height x frame rate) is within the codec's budget. Audio: always true once supported. |
-| `power_efficient` | Always false. Software decoding is never power efficient. |
+| `smooth` | Video: the luma sample rate (width x height x frame rate) is within the codec's budget, or true when the VideoToolbox candidate decodes the codec in hardware. Audio: always true once supported. |
+| `power_efficient` | False, except for H.264 and HEVC on a macOS port that offers its VideoToolbox candidate, where it is true when VideoToolbox decodes the codec in hardware. |
 | `preferred_output_mode` | `kTexture` |
 | `accepts_fragments` | False. The engine demuxes; the desktop port takes samples. |
 
