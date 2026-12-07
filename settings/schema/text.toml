@@ -143,6 +143,31 @@ explicitly_set = true
 description = "Caption font size as a percentage of the author's or default size. The default scale is 100 per cent."
 
 [[settings]]
+key = "text.layout.avoid_controls"
+type = "boolean"
+default = true
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Move captions clear of the playback controls while the controls are visible, and back when they hide. When disabled, captions stay where layout places them and the controls may cover them."
+
+[[settings]]
+key = "text.layout.safe_area_percent"
+type = "integer"
+default = 100
+range = { min = 80, max = 100 }
+unit = "percent"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Share of the display width and height, centred, within which caption layout keeps captions. The default of 100 uses the whole display; lower values keep captions clear of overscan on televisions."
+
+[[settings]]
 key = "text.position_offset_percent"
 type = "integer"
 default = 0
