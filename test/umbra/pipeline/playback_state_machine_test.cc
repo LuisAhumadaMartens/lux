@@ -1356,6 +1356,33 @@ TEST_F(MachineTest, SeekClampsToTheSeekableRange) {
   EXPECT_EQ(Fake()->Seeks().back(), MediaTime::Zero());
 }
 
+TEST_F(MachineTest, SeekFollowsPublishedSeekableRangeChanges) {
+  ToReady();
+  Do([this] {
+    source_->sink->OnSeekableRangeChanged(SeekableRange{
+        .start = MediaTime::FromSeconds(5), .end = MediaTime::FromSeconds(8)});
+  });
+  Do([this] {
+    ASSERT_TRUE(machine_->GetSeekableRange().has_value());
+    EXPECT_EQ(machine_->GetSeekableRange()->start, MediaTime::FromSeconds(5));
+    EXPECT_EQ(machine_->GetSeekableRange()->end, MediaTime::FromSeconds(8));
+  });
+  Seek(10000);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromSeconds(8));
+  Seek(0);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromSeconds(5));
+}
+
+TEST_F(MachineTest, SeekableRangeChangesBeforeOpenAreIgnored) {
+  Create();
+  Load();
+  Do([this] {
+    source_->sink->OnSeekableRangeChanged(SeekableRange{
+        .start = MediaTime::FromSeconds(5), .end = MediaTime::FromSeconds(8)});
+  });
+  Do([this] { EXPECT_FALSE(machine_->GetSeekableRange().has_value()); });
+}
+
 TEST_F(MachineTest, SeekRejectsNonFinitePositions) {
   ToReady();
   Do([this] {
@@ -1666,6 +1693,59 @@ TEST_F(MachineTest, UnderflowWhilePausedIsNotReported) {
   Pull();
   PortState(PlayerState::kReady);
   EXPECT_TRUE(Pull().empty());
+}
+
+TEST_F(MachineTest, StarvedPortBuffersUntilThePortIsReadyAgain) {
+  ToPlaying();
+  PortState(PlayerState::kStarved);
+  EXPECT_EQ(Pull(), (Names{"timeupdate", "waiting"}));
+  EXPECT_EQ(machine_->GetState(), S::kBuffering);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  EXPECT_FALSE(machine_->IsPaused());
+  EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0}));
+  Feed(1);
+  EXPECT_EQ(machine_->GetState(), S::kBuffering);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0}));
+  Pull();
+  PortState(PlayerState::kReady);
+  EXPECT_EQ(Pull(), (Names{"canplay", "playing", "canplaythrough"}));
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+  EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0, 1.0}));
+}
+
+TEST_F(MachineTest, StarvationWhilePausedSettlesInPausedOnceReady) {
+  ToPlaying();
+  Pause();
+  Pull();
+  PortState(PlayerState::kStarved);
+  EXPECT_TRUE(Pull().empty());
+  EXPECT_EQ(machine_->GetState(), S::kBuffering);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  PortState(PlayerState::kReady);
+  EXPECT_EQ(Pull(), (Names{"canplay", "canplaythrough"}));
+  EXPECT_EQ(machine_->GetState(), S::kPaused);
+  EXPECT_EQ(Fake()->Rates().back(), 0.0);
+}
+
+TEST_F(MachineTest, StarvedIsIgnoredUnlessThePortWasPresenting) {
+  ToReady();
+  const ReadyState before = machine_->GetReadyState();
+  PortState(PlayerState::kStarved);
+  EXPECT_TRUE(Pull().empty());
+  EXPECT_EQ(machine_->GetState(), S::kReady);
+  EXPECT_EQ(machine_->GetReadyState(), before);
+}
+
+TEST_F(MachineTest, SeekWhileStarvedAbandonsTheStall) {
+  ToPlaying();
+  PortState(PlayerState::kStarved);
+  Pull();
+  Seek(100);
+  EXPECT_EQ(machine_->GetState(), S::kSeeking);
+  EXPECT_EQ(Pull(), (Names{"seeking"}));
+  Preroll();
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
 }
 
 TEST_F(MachineTest, OpenFailureBeforeMetadataIsSourceNotSupported) {

@@ -203,6 +203,12 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
     }
   }
 
+  void OnSeekableRangeChanged(std::optional<SeekableRange> range) override {
+    if (PlaybackStateMachine* machine = Live()) {
+      machine->OnSourceSeekableRange(range);
+    }
+  }
+
   void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                  std::vector<penumbra::EncodedSample> samples) override {
     if (PlaybackStateMachine* machine = Live()) {
@@ -1087,7 +1093,7 @@ ReadyState PlaybackStateMachine::ComputeReadyState() const {
   if (port_state_ == PortState::kNone) {
     return ReadyState::kHaveMetadata;
   }
-  if (underflowed_) {
+  if (underflowed_ || port_state_ == PortState::kStarved) {
     return ReadyState::kHaveCurrentData;
   }
   penumbra::TimeDelta ahead = penumbra::TimeDelta::Infinite();
@@ -1452,6 +1458,15 @@ void PlaybackStateMachine::OnSourceDuration(penumbra::MediaTime duration) {
   }
 }
 
+void PlaybackStateMachine::OnSourceSeekableRange(
+    std::optional<SeekableRange> range) {
+  assert(sequence_.CalledOnValidSequence());
+  if (!opened_) {
+    return;
+  }
+  description_.seekable_range = range;
+}
+
 void PlaybackStateMachine::OnSourceSamples(
     penumbra::SeekTicket ticket, uint32_t track_id,
     std::vector<penumbra::EncodedSample> samples) {
@@ -1678,6 +1693,11 @@ void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
       }
       if (port_state_ != PortState::kEnded) {
         port_state_ = PortState::kReady;
+      }
+      break;
+    case penumbra::PlayerState::kStarved:
+      if (port_state_ == PortState::kPresenting) {
+        port_state_ = PortState::kStarved;
       }
       break;
     case penumbra::PlayerState::kPresenting:

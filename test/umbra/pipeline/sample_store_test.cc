@@ -1,0 +1,349 @@
+#include "umbra/pipeline/sample_store.h"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "gtest/gtest.h"
+#include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/media_time.h"
+#include "penumbra/interface/port_types.h"
+#include "penumbra/interface/rational.h"
+#include "penumbra/interface/shared_bytes.h"
+#include "penumbra/interface/stream_info.h"
+
+namespace umbra::pipeline {
+namespace {
+
+using penumbra::MediaTime;
+using penumbra::TimeDelta;
+
+constexpr std::uint32_t kVideo = 1;
+constexpr std::uint32_t kAudio = 2;
+
+penumbra::StreamConfig Stream(std::uint32_t track_id,
+                              penumbra::StreamType type) {
+  penumbra::StreamConfig stream;
+  stream.info.track_id = track_id;
+  stream.info.time_base = penumbra::Rational::Of(1, 1000);
+  if (type == penumbra::StreamType::kAudio) {
+    stream.info.format = penumbra::AudioInfo{};
+  }
+  return stream;
+}
+
+penumbra::EncodedSample Sample(std::uint32_t track_id, std::int64_t start_ms,
+                               std::int64_t duration_ms, std::size_t bytes,
+                               bool key_frame = false) {
+  penumbra::EncodedSample sample;
+  sample.track_id = track_id;
+  sample.data =
+      penumbra::SharedBytes::Adopt(std::vector<std::uint8_t>(bytes, 0));
+  sample.pts = {.value = start_ms,
+                .time_base = penumbra::Rational::Of(1, 1000)};
+  sample.duration = {.value = duration_ms,
+                     .time_base = penumbra::Rational::Of(1, 1000)};
+  sample.key_frame = key_frame;
+  return sample;
+}
+
+std::vector<penumbra::EncodedSample> Gop(std::uint32_t track_id,
+                                         std::int64_t start_ms) {
+  std::vector<penumbra::EncodedSample> samples;
+  samples.reserve(4);
+  for (std::int64_t index = 0; index < 4; ++index) {
+    samples.push_back(
+        Sample(track_id, start_ms + (index * 250), 250, 100, index == 0));
+  }
+  return samples;
+}
+
+std::vector<std::int64_t> StartsMs(
+    const std::vector<penumbra::EncodedSample>& samples) {
+  std::vector<std::int64_t> starts;
+  starts.reserve(samples.size());
+  for (const penumbra::EncodedSample& sample : samples) {
+    starts.push_back(sample.pts.value);
+  }
+  return starts;
+}
+
+class SampleStoreTest : public ::testing::Test {
+ protected:
+  SampleStoreTest() {
+    store_.SetTracks({Stream(kVideo, penumbra::StreamType::kVideo),
+                      Stream(kAudio, penumbra::StreamType::kAudio)});
+  }
+
+  void AppendSeconds(std::int64_t seconds) {
+    for (std::int64_t second = 0; second < seconds; ++second) {
+      ASSERT_TRUE(store_.Append(kVideo, Gop(kVideo, second * 1000)).ok());
+      ASSERT_TRUE(
+          store_
+              .Append(kAudio,
+                      {Sample(kAudio, second * 1000, 500, 10, true),
+                       Sample(kAudio, (second * 1000) + 500, 500, 10, true)})
+              .ok());
+    }
+  }
+
+  SampleStore store_;
+};
+
+TEST_F(SampleStoreTest, StartsEmpty) {
+  const std::optional<SampleStore::TrackLevel> level = store_.Level(kVideo);
+  ASSERT_TRUE(level.has_value());
+  EXPECT_TRUE(level->buffered_start.is_unknown());
+  EXPECT_TRUE(level->buffered_end.is_unknown());
+  EXPECT_EQ(level->retained_samples, 0U);
+  EXPECT_EQ(level->unread_samples, 0U);
+  EXPECT_FALSE(level->ended);
+  EXPECT_FALSE(store_.HasUnread(kVideo));
+  EXPECT_FALSE(store_.AtEnd(kVideo));
+  EXPECT_EQ(store_.Ahead(MediaTime::Zero()), TimeDelta::Zero());
+  EXPECT_FALSE(store_.BufferedRange().has_value());
+  EXPECT_FALSE(store_.Level(99).has_value());
+}
+
+TEST_F(SampleStoreTest, AppendExtendsTheRangeAndCountsBytes) {
+  AppendSeconds(2);
+  const SampleStore::TrackLevel video = *store_.Level(kVideo);
+  EXPECT_EQ(video.buffered_start, MediaTime::Zero());
+  EXPECT_EQ(video.buffered_end, MediaTime::FromMilliseconds(2000));
+  EXPECT_EQ(video.retained_samples, 8U);
+  EXPECT_EQ(video.unread_samples, 8U);
+  EXPECT_EQ(video.bytes, 800U);
+  EXPECT_EQ(store_.Bytes(penumbra::StreamType::kVideo), 800U);
+  EXPECT_EQ(store_.Bytes(penumbra::StreamType::kAudio), 40U);
+}
+
+TEST_F(SampleStoreTest, RejectsUnknownTracksAndForeignSamples) {
+  EXPECT_EQ(store_.Append(99, Gop(99, 0)).code(),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(store_.Append(kVideo, Gop(kAudio, 0)).code(),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(store_.MarkEnded(99).code(), absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(store_.Level(kVideo)->retained_samples, 0U);
+  EXPECT_TRUE(store_.Read(99, 4).empty());
+}
+
+TEST_F(SampleStoreTest, ReorderedTimestampsKeepTheLatestEnd) {
+  ASSERT_TRUE(
+      store_
+          .Append(kVideo,
+                  {Sample(kVideo, 0, 40, 10, true), Sample(kVideo, 120, 40, 10),
+                   Sample(kVideo, 40, 40, 10), Sample(kVideo, 80, 40, 10)})
+          .ok());
+  EXPECT_EQ(store_.Level(kVideo)->buffered_end,
+            MediaTime::FromMilliseconds(160));
+}
+
+TEST_F(SampleStoreTest, SamplesWithoutATimestampDoNotMoveTheRange) {
+  penumbra::EncodedSample untimed = Sample(kVideo, 0, 40, 10);
+  untimed.pts = {};
+  ASSERT_TRUE(store_.Append(kVideo, {untimed}).ok());
+  const SampleStore::TrackLevel level = *store_.Level(kVideo);
+  EXPECT_TRUE(level.buffered_end.is_unknown());
+  EXPECT_EQ(level.retained_samples, 1U);
+  EXPECT_EQ(level.bytes, 10U);
+}
+
+TEST_F(SampleStoreTest, ReadFollowsDecodeOrderWithinTheGrant) {
+  AppendSeconds(1);
+  EXPECT_EQ(StartsMs(store_.Read(kVideo, 3)),
+            (std::vector<std::int64_t>{0, 250, 500}));
+  EXPECT_EQ(store_.Level(kVideo)->unread_samples, 1U);
+  EXPECT_EQ(StartsMs(store_.Read(kVideo, 3)), (std::vector<std::int64_t>{750}));
+  EXPECT_TRUE(store_.Read(kVideo, 3).empty());
+  EXPECT_FALSE(store_.HasUnread(kVideo));
+  EXPECT_TRUE(store_.HasUnread(kAudio));
+}
+
+TEST_F(SampleStoreTest, ReadSamplesStayRetainedAndShareTheirBytes) {
+  AppendSeconds(1);
+  const std::vector<penumbra::EncodedSample> read = store_.Read(kVideo, 4);
+  ASSERT_EQ(read.size(), 4U);
+  const SampleStore::TrackLevel level = *store_.Level(kVideo);
+  EXPECT_EQ(level.retained_samples, 4U);
+  EXPECT_EQ(level.bytes, 400U);
+  EXPECT_EQ(level.buffered_end, MediaTime::FromMilliseconds(1000));
+  EXPECT_EQ(read.front().data.size(), 100U);
+}
+
+TEST_F(SampleStoreTest, EndIsReachedAfterTheLastSampleIsRead) {
+  AppendSeconds(1);
+  ASSERT_TRUE(store_.MarkEnded(kVideo).ok());
+  EXPECT_TRUE(store_.Level(kVideo)->ended);
+  EXPECT_FALSE(store_.AtEnd(kVideo));
+  EXPECT_EQ(store_.Append(kVideo, Gop(kVideo, 1000)).code(),
+            absl::StatusCode::kFailedPrecondition);
+  static_cast<void>(store_.Read(kVideo, 4));
+  EXPECT_TRUE(store_.AtEnd(kVideo));
+  EXPECT_FALSE(store_.AtEnd(kAudio));
+}
+
+TEST_F(SampleStoreTest, AheadIsTheShortestOpenTrack) {
+  ASSERT_TRUE(store_.Append(kVideo, Gop(kVideo, 0)).ok());
+  EXPECT_EQ(store_.Ahead(MediaTime::Zero()), TimeDelta::Zero());
+  ASSERT_TRUE(store_.Append(kAudio, {Sample(kAudio, 0, 400, 10, true)}).ok());
+  EXPECT_EQ(store_.Ahead(MediaTime::Zero()), TimeDelta::FromMilliseconds(400));
+  EXPECT_EQ(store_.Ahead(MediaTime::FromMilliseconds(100)),
+            TimeDelta::FromMilliseconds(300));
+  EXPECT_EQ(store_.Ahead(MediaTime::FromMilliseconds(900)), TimeDelta::Zero());
+  EXPECT_EQ(store_.Ahead(MediaTime::Unknown()), TimeDelta::Zero());
+}
+
+TEST_F(SampleStoreTest, AheadDoesNotDependOnWhatWasRead) {
+  AppendSeconds(4);
+  static_cast<void>(store_.Read(kVideo, 2));
+  static_cast<void>(store_.Read(kAudio, 1));
+  EXPECT_EQ(store_.Ahead(MediaTime::Zero()), TimeDelta::FromSeconds(4));
+}
+
+TEST_F(SampleStoreTest, AnEndedTrackCountsAsUnlimited) {
+  AppendSeconds(1);
+  ASSERT_TRUE(store_.MarkEnded(kAudio).ok());
+  ASSERT_TRUE(store_.Append(kVideo, Gop(kVideo, 1000)).ok());
+  EXPECT_EQ(store_.Ahead(MediaTime::Zero()), TimeDelta::FromSeconds(2));
+  ASSERT_TRUE(store_.MarkEnded(kVideo).ok());
+  EXPECT_EQ(store_.Ahead(MediaTime::Zero()), TimeDelta::Infinite());
+}
+
+TEST_F(SampleStoreTest, BufferedRangeIsTheIntersection) {
+  ASSERT_TRUE(store_.Append(kVideo, Gop(kVideo, 0)).ok());
+  EXPECT_FALSE(store_.BufferedRange().has_value());
+  ASSERT_TRUE(store_.Append(kAudio, {Sample(kAudio, 100, 500, 10, true)}).ok());
+  std::optional<SampleStore::Range> range = store_.BufferedRange();
+  ASSERT_TRUE(range.has_value());
+  EXPECT_EQ(range->start, MediaTime::FromMilliseconds(100));
+  EXPECT_EQ(range->end, MediaTime::FromMilliseconds(600));
+  ASSERT_TRUE(store_.MarkEnded(kAudio).ok());
+  range = store_.BufferedRange();
+  ASSERT_TRUE(range.has_value());
+  EXPECT_EQ(range->end, MediaTime::FromMilliseconds(1000));
+  ASSERT_TRUE(store_.MarkEnded(kVideo).ok());
+  range = store_.BufferedRange();
+  ASSERT_TRUE(range.has_value());
+  EXPECT_EQ(range->end, MediaTime::FromMilliseconds(1000));
+}
+
+TEST_F(SampleStoreTest, EvictionKeepsTheKeyframeAtOrBeforeTheCutoff) {
+  AppendSeconds(4);
+  static_cast<void>(store_.Read(kVideo, 12));
+  static_cast<void>(store_.Read(kAudio, 6));
+  const std::uint64_t evicted =
+      store_.EvictBefore(MediaTime::FromMilliseconds(2400));
+  EXPECT_EQ(evicted, 800U + 40U);
+  const SampleStore::TrackLevel video = *store_.Level(kVideo);
+  EXPECT_EQ(video.buffered_start, MediaTime::FromMilliseconds(2000));
+  EXPECT_EQ(video.buffered_end, MediaTime::FromMilliseconds(4000));
+  EXPECT_EQ(video.retained_samples, 8U);
+  EXPECT_EQ(video.unread_samples, 4U);
+  EXPECT_EQ(video.bytes, 800U);
+  EXPECT_EQ(store_.Level(kAudio)->buffered_start,
+            MediaTime::FromMilliseconds(2000));
+  EXPECT_EQ(StartsMs(store_.Read(kVideo, 1)),
+            (std::vector<std::int64_t>{3000}));
+}
+
+TEST_F(SampleStoreTest, EvictionNeverRemovesUnreadSamples) {
+  AppendSeconds(4);
+  static_cast<void>(store_.Read(kVideo, 2));
+  EXPECT_EQ(store_.EvictBefore(MediaTime::FromMilliseconds(3900)), 0U);
+  EXPECT_EQ(store_.Level(kVideo)->retained_samples, 16U);
+  EXPECT_EQ(store_.Level(kAudio)->retained_samples, 8U);
+  EXPECT_EQ(store_.EvictBefore(MediaTime::Unknown()), 0U);
+}
+
+TEST_F(SampleStoreTest, RewindRestartsEveryTrackAtAKeyframe) {
+  AppendSeconds(4);
+  static_cast<void>(store_.Read(kVideo, 14));
+  static_cast<void>(store_.Read(kAudio, 7));
+  ASSERT_TRUE(store_.Rewind(MediaTime::FromMilliseconds(1600)));
+  EXPECT_EQ(StartsMs(store_.Read(kVideo, 2)),
+            (std::vector<std::int64_t>{1000, 1250}));
+  EXPECT_EQ(StartsMs(store_.Read(kAudio, 1)),
+            (std::vector<std::int64_t>{1500}));
+  EXPECT_EQ(store_.Level(kVideo)->buffered_end,
+            MediaTime::FromMilliseconds(4000));
+}
+
+TEST_F(SampleStoreTest, RewindCanMoveForwardInsideBufferedData) {
+  AppendSeconds(4);
+  static_cast<void>(store_.Read(kVideo, 1));
+  ASSERT_TRUE(store_.Rewind(MediaTime::FromMilliseconds(3200)));
+  EXPECT_EQ(StartsMs(store_.Read(kVideo, 1)),
+            (std::vector<std::int64_t>{3000}));
+  EXPECT_EQ(StartsMs(store_.Read(kAudio, 1)),
+            (std::vector<std::int64_t>{3000}));
+}
+
+TEST_F(SampleStoreTest, RewindOutsideRetainedDataChangesNothing) {
+  AppendSeconds(4);
+  static_cast<void>(store_.Read(kVideo, 12));
+  static_cast<void>(store_.Read(kAudio, 6));
+  static_cast<void>(store_.EvictBefore(MediaTime::FromMilliseconds(2400)));
+  EXPECT_FALSE(store_.Rewind(MediaTime::FromMilliseconds(1500)));
+  EXPECT_FALSE(store_.Rewind(MediaTime::FromMilliseconds(4000)));
+  EXPECT_FALSE(store_.Rewind(MediaTime::FromMilliseconds(9000)));
+  EXPECT_FALSE(store_.Rewind(MediaTime::Unknown()));
+  EXPECT_EQ(StartsMs(store_.Read(kVideo, 1)),
+            (std::vector<std::int64_t>{3000}));
+  EXPECT_EQ(StartsMs(store_.Read(kAudio, 1)),
+            (std::vector<std::int64_t>{3000}));
+}
+
+TEST_F(SampleStoreTest, RewindFailsAsAWholeWhenOneTrackCannotRestart) {
+  ASSERT_TRUE(store_.Append(kVideo, Gop(kVideo, 0)).ok());
+  ASSERT_TRUE(store_.Append(kVideo, Gop(kVideo, 1000)).ok());
+  ASSERT_TRUE(store_.Append(kAudio, {Sample(kAudio, 0, 600, 10, true)}).ok());
+  static_cast<void>(store_.Read(kVideo, 8));
+  static_cast<void>(store_.Read(kAudio, 1));
+  EXPECT_FALSE(store_.Rewind(MediaTime::FromMilliseconds(1200)));
+  EXPECT_FALSE(store_.HasUnread(kVideo));
+  EXPECT_FALSE(store_.HasUnread(kAudio));
+}
+
+TEST_F(SampleStoreTest, RewindReachesTheEndOfAnEndedTrack) {
+  AppendSeconds(1);
+  ASSERT_TRUE(store_.MarkEnded(kVideo).ok());
+  ASSERT_TRUE(store_.MarkEnded(kAudio).ok());
+  static_cast<void>(store_.Read(kVideo, 4));
+  static_cast<void>(store_.Read(kAudio, 2));
+  ASSERT_TRUE(store_.Rewind(MediaTime::FromMilliseconds(1000)));
+  EXPECT_EQ(StartsMs(store_.Read(kVideo, 1)), (std::vector<std::int64_t>{0}));
+  EXPECT_EQ(StartsMs(store_.Read(kAudio, 1)), (std::vector<std::int64_t>{500}));
+}
+
+TEST_F(SampleStoreTest, ClearStartsANewGeneration) {
+  AppendSeconds(2);
+  ASSERT_TRUE(store_.MarkEnded(kAudio).ok());
+  static_cast<void>(store_.Read(kVideo, 3));
+  store_.Clear();
+  const SampleStore::TrackLevel audio = *store_.Level(kAudio);
+  EXPECT_EQ(audio.retained_samples, 0U);
+  EXPECT_EQ(audio.bytes, 0U);
+  EXPECT_FALSE(audio.ended);
+  EXPECT_TRUE(audio.buffered_end.is_unknown());
+  EXPECT_EQ(store_.Ahead(MediaTime::Zero()), TimeDelta::Zero());
+  EXPECT_TRUE(store_.Append(kAudio, {Sample(kAudio, 0, 500, 10, true)}).ok());
+  EXPECT_TRUE(store_.HasUnread(kAudio));
+}
+
+TEST(SampleStoreTracksTest, SetTracksReplacesTheTrackSetAndIgnoresDuplicates) {
+  SampleStore store;
+  EXPECT_EQ(store.Ahead(MediaTime::Zero()), TimeDelta::Zero());
+  EXPECT_FALSE(store.Rewind(MediaTime::Zero()));
+  store.SetTracks({Stream(kVideo, penumbra::StreamType::kVideo),
+                   Stream(kVideo, penumbra::StreamType::kVideo)});
+  ASSERT_TRUE(store.Append(kVideo, Gop(kVideo, 0)).ok());
+  EXPECT_EQ(store.Bytes(penumbra::StreamType::kVideo), 400U);
+  store.SetTracks({Stream(kAudio, penumbra::StreamType::kAudio)});
+  EXPECT_FALSE(store.Level(kVideo).has_value());
+  EXPECT_EQ(store.Bytes(penumbra::StreamType::kVideo), 0U);
+}
+
+}
+}
