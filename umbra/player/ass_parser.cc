@@ -723,6 +723,9 @@ AssResult AssParser::Parse(std::string_view script, AssOptions options) {
     result.play_res_y = 288;
     AddWarning(&result, 0, "invalid PlayRes; using default layout resolution");
   }
+  for (TextCue& cue : result.cues) {
+    cue.ass_script_height = static_cast<double>(result.play_res_y);
+  }
   return result;
 }
 
