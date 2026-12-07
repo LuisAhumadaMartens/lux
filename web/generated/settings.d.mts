@@ -71,6 +71,7 @@ export interface LuxSettingValues {
   "network.cmcd.content_id": string;
   "network.cmcd.enabled": boolean;
   "network.cmcd.mode": "header" | "query";
+  "network.cmsd.enabled": boolean;
   "network.http.allow_https_to_http_redirect": boolean;
   "network.http.connect_timeout_ms": number;
   "network.http.credentials": "omit" | "same-origin" | "include";
