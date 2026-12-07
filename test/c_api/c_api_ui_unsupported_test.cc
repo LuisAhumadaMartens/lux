@@ -55,9 +55,32 @@ TEST(CApiUiUnsupportedTest, EveryFunctionReportsUnsupported) {
   EXPECT_EQ(lux_ui_get_time(1, nullptr), LUX_STATUS_UNSUPPORTED);
 }
 
+TEST(CApiUiUnsupportedTest, CaptionFramesReportUnsupported) {
+  lux_caption_frame frame{};
+  frame.struct_size = sizeof(frame);
+  frame.changed = 1;
+  frame.version = 4;
+  frame.showing = 2;
+  frame.cue_count = 3;
+  EXPECT_EQ(lux_player_take_caption_frame(1, &frame), LUX_STATUS_UNSUPPORTED);
+  EXPECT_EQ(frame.changed, 0U);
+  EXPECT_EQ(frame.version, 0U);
+  EXPECT_EQ(frame.showing, 0U);
+  EXPECT_EQ(frame.cue_count, 0U);
+  EXPECT_EQ(lux_player_take_caption_frame(1, nullptr), LUX_STATUS_UNSUPPORTED);
+  size_t size = 9;
+  EXPECT_EQ(lux_player_read_caption_frame(1, nullptr, &size),
+            LUX_STATUS_UNSUPPORTED);
+  EXPECT_EQ(size, 0U);
+  EXPECT_EQ(lux_player_read_caption_frame(1, nullptr, nullptr),
+            LUX_STATUS_UNSUPPORTED);
+}
+
 TEST(CApiUiUnsupportedTest, ReleasingAPlayerUiDoesNothing) {
   umbra::c_api::internal::ReleasePlayerUi(1);
   umbra::c_api::internal::ReleasePlayerUi(0);
+  umbra::c_api::internal::ReleasePlayerCaptions(1);
+  umbra::c_api::internal::ReleasePlayerCaptions(0);
 }
 
 }

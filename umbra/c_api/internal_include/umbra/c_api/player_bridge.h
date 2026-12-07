@@ -20,6 +20,7 @@ struct PlayerBridge {
 [[nodiscard]] lux_status AcquirePlayer(lux_handle player, PlayerBridge* bridge);
 [[nodiscard]] lux_status PumpPlayer(lux_handle player);
 void ReleasePlayerUi(lux_handle player);
+void ReleasePlayerCaptions(lux_handle player);
 
 }
 

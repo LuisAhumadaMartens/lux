@@ -77,6 +77,13 @@ Each frame the UI reports which sections changed. The element reads only those a
 | `announcements` | New sequence numbers are written to a polite or an assertive live region. |
 | `modes` | The spinner, the error panel (`error.title` and `error.message` with the category from the catalogue code), chrome visibility, the ad band (`ad.pod_position` and `ad.countdown`), the poster and the layout and phase attributes on the root. While picture-in-picture suspends the interface, the controls and the caption overlay are hidden. |
 
+Captions are not a section. The element creates a [caption layer](web-caption-layer.md) over the `captions` part when
+it creates the UI, with a `LuxCaptions` source from `captionsFactory` (a seam like `uiFactory`; a player without the
+functions leaves the layer out). Whenever the chrome renders, the element starts the layer if a caption or subtitle
+track is showing and no picture-in-picture suspension is active, and stops it otherwise. It passes the top of the
+controls to the layer while `modes.chrome_visible` is true. The `captions` slot stays for the application's own
+captions.
+
 The element has no timer. The auto-hide, the spinner delay and the value-text sampling are timers inside the
 machine, and the element only draws what the next frame says.
 
@@ -166,6 +173,9 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
   and quality and a choice changes the selection, clicks and keys play, pause, mute and seek, the seek bar follows,
   every control is reachable with the arrow keys and Enter on the `tv` layout, a failing stream shows the error panel,
   and a long spinner delay keeps the spinner away. It needs `LUX_TEST_WASM_BINDINGS=1`.
+- `player-element.browser.test.mjs` also covers the caption layer in the element: cues are painted only while a track
+  shows, sit above the controls while the chrome is visible, and stop with picture-in-picture suspension and detaching.
+  The layer itself is tested in `caption-layer.browser.test.mjs`.
 - `tools/web/types` compiles a consumer of the declarations.
 
 ## Not yet covered
@@ -173,6 +183,5 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
 - Playback of the conformance streams in each browser and an axe-core scan: the dependency is not in the licence
   policy yet.
 - Visual snapshots and a style linter for the stylesheet beyond the token test.
-- Picture-in-picture, iOS video fullscreen and caption frames (#155 and #932), and live changes of the `ui.*`
-  settings (#930).
+- Picture-in-picture and iOS video fullscreen (#155), and live changes of the `ui.*` settings (#930).
 - Cue markers from loaded caption tracks.
