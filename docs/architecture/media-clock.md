@@ -84,8 +84,8 @@ input backlog, and the player grants the next write while the backlog holds
 fewer than 8,192 samples and 128 MiB. The decoder chain receives samples from
 that backlog only while the track's output has room:
 
-- **Audio.** A sink that is reading and holds more than one second of decoded
-  audio holds decoding. The decoder resumes when the sink has drained below one
+- **Audio.** A sink that has called `Read` and holds more than one second of
+  decoded audio holds decoding. The decoder resumes when the sink has drained below one
   second, so a clip longer than the six-second ring loses no audio during
   preroll or while paused.
 - **Video.** The frame queue holds sixteen frames and the player stops decoding

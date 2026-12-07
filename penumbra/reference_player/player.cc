@@ -475,6 +475,9 @@ void PlayerCore::FeedDecoder(Track& track) {
   }
   for (const EncodedSample& sample : batch) {
     track.backlog_bytes -= std::min(track.backlog_bytes, sample.data.size());
+    if (sample.config_change != nullptr) {
+      track.stream.info = *sample.config_change;
+    }
   }
   track.backlog.erase(
       track.backlog.begin(),
@@ -493,7 +496,10 @@ void PlayerCore::ClearBacklog(Track& track) {
   track.backlog.clear();
   track.backlog_bytes = 0;
   track.chain_grant = 0;
+  track.input_grant_max = 0;
   track.end_queued = false;
+  track.idle_polls = 0;
+  track.observed_read_calls = ConsumerCalls(track);
 }
 
 bool PlayerCore::BuffersInput(const Track& track) {
@@ -995,7 +1001,7 @@ absl::Status PlayerCore::WriteSamples(SeekTicket ticket, uint32_t track_id,
   }
   track->granted = false;
   track->grant_max = 0;
-  if (samples.front().config_change != nullptr) {
+  if (!buffered && samples.front().config_change != nullptr) {
     track->stream.info = *samples.front().config_change;
   }
   return buffered ? ContinueBufferedInput(*track) : absl::OkStatus();
@@ -1345,6 +1351,7 @@ absl::Status PlayerCore::Stop() {
     return absl::FailedPreconditionError("stop requires control sequence");
   }
   for (auto& track : tracks_) {
+    ClearBacklog(track);
     if (track.decoder != nullptr) {
       auto status = track.decoder->Stop();
       if (!status.ok()) {
