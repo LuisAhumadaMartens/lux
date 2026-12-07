@@ -1534,6 +1534,59 @@ TEST_F(MachineTest, UnderflowWhilePausedIsNotReported) {
   EXPECT_TRUE(Pull().empty());
 }
 
+TEST_F(MachineTest, StarvedPortBuffersUntilThePortIsReadyAgain) {
+  ToPlaying();
+  PortState(PlayerState::kStarved);
+  EXPECT_EQ(Pull(), (Names{"timeupdate", "waiting"}));
+  EXPECT_EQ(machine_->GetState(), S::kBuffering);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  EXPECT_FALSE(machine_->IsPaused());
+  EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0}));
+  Feed(1);
+  EXPECT_EQ(machine_->GetState(), S::kBuffering);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0}));
+  Pull();
+  PortState(PlayerState::kReady);
+  EXPECT_EQ(Pull(), (Names{"canplay", "playing", "canplaythrough"}));
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+  EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0, 1.0}));
+}
+
+TEST_F(MachineTest, StarvationWhilePausedSettlesInPausedOnceReady) {
+  ToPlaying();
+  Pause();
+  Pull();
+  PortState(PlayerState::kStarved);
+  EXPECT_TRUE(Pull().empty());
+  EXPECT_EQ(machine_->GetState(), S::kBuffering);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  PortState(PlayerState::kReady);
+  EXPECT_EQ(Pull(), (Names{"canplay", "canplaythrough"}));
+  EXPECT_EQ(machine_->GetState(), S::kPaused);
+  EXPECT_EQ(Fake()->Rates().back(), 0.0);
+}
+
+TEST_F(MachineTest, StarvedIsIgnoredUnlessThePortWasPresenting) {
+  ToReady();
+  const ReadyState before = machine_->GetReadyState();
+  PortState(PlayerState::kStarved);
+  EXPECT_TRUE(Pull().empty());
+  EXPECT_EQ(machine_->GetState(), S::kReady);
+  EXPECT_EQ(machine_->GetReadyState(), before);
+}
+
+TEST_F(MachineTest, SeekWhileStarvedAbandonsTheStall) {
+  ToPlaying();
+  PortState(PlayerState::kStarved);
+  Pull();
+  Seek(100);
+  EXPECT_EQ(machine_->GetState(), S::kSeeking);
+  EXPECT_EQ(Pull(), (Names{"seeking"}));
+  Preroll();
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+}
+
 TEST_F(MachineTest, OpenFailureBeforeMetadataIsSourceNotSupported) {
   Create();
   Load();
