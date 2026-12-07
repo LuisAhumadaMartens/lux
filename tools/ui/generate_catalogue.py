@@ -335,6 +335,15 @@ def render(messages):
             LOCALE_DIRECTIONS, ensure_ascii=False, indent=2, sort_keys=True) + " as const",
         "",
     ]
+    web_module = "\n".join([
+        "export const uiStrings = " + json.dumps(
+            {key: value["locales"] for key, value in platform_data.items()},
+            ensure_ascii=False, indent=2, sort_keys=True) + ";",
+        "",
+        "export const uiLocaleDirections = " + json.dumps(
+            LOCALE_DIRECTIONS, ensure_ascii=False, indent=2, sort_keys=True) + ";",
+        "",
+    ])
     kotlin = [
         "package org.lux",
         "",
@@ -372,6 +381,7 @@ def render(messages):
         "antumbra/generated/UiStringCatalogue.swift": "\n".join(swift),
         "antumbra/generated/UiStringCatalogue.ts": "\n".join(ts),
         "antumbra/generated/ui-strings.json": web_json,
+        "web/generated/ui_strings.mjs": web_module,
         "antumbra/generated/Localizable.xcstrings":
             json.dumps(render_xcstrings(platform_data, locales), ensure_ascii=False, indent=2) + "\n",
     }
