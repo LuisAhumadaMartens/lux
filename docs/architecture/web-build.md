@@ -39,6 +39,25 @@ need a measured explanation in review. These are bundle-wide limits, not device 
 | Threaded | WASM | 580566 | 204584 | 164184 |
 | Threaded | JavaScript | 47982 | 13266 | 12036 |
 
+The table above is the baseline the limits were first derived from. The web port and the MSE output path, which
+landed afterwards, grew the production module to about 2.2 MB without a change to the limits, so the first limits
+no longer described `main`. The UI module ([#926](https://github.com/LuisAhumadaMartens/lux/issues/926)) is built
+into both bundles, and the limits were reset from measurements of the same macOS arm64 Emscripten 6.0.13 release
+build, with and without `LUX_BUILD_UI`, about 4% above the build that includes the UI:
+
+| Build | Artefact | Without the UI module | With the UI module | Cost | Limit |
+|---|---|---:|---:|---:|---:|
+| Single-threaded | WASM raw | 2196475 | 2471270 | 274795 | 2570000 |
+| Single-threaded | WASM gzip | 823518 | 930529 | 107011 | 970000 |
+| Single-threaded | WASM Brotli | 615980 | 695353 | 79373 | 725000 |
+| Threaded | WASM raw | 2195901 | 2477652 | 281751 | 2580000 |
+| Threaded | WASM gzip | 827226 | 928068 | 100842 | 970000 |
+| Threaded | WASM Brotli | 620959 | 695097 | 74138 | 725000 |
+
+The JavaScript glue is the same size in both builds, because a build without the UI module still exports the nine
+`lux_ui_*` functions, as stubs that return `LUX_STATUS_UNSUPPORTED`. The `LuxUi` class lives in `web/lux_ui.mjs`
+and is not part of the glue.
+
 The existing WASM job is path-gated, not run on every pull request. It also publishes `wasm-startup-report`,
 which measures both bundles in headless Chromium. Each sample uses a fresh browser context, a local HTTP server
 with caching disabled and an `application/wasm` response. The builds are sampled in alternating order. The

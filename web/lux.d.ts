@@ -133,6 +133,15 @@ export interface LuxModule {
   readonly _lux_text_track_get_language: (track: bigint, language: number, size: number) => number;
   readonly _lux_text_track_active_cue_count: (track: bigint, count: number) => number;
   readonly _lux_text_track_active_cue_at: (track: bigint, index: number, cue: number, text: number, size: number) => number;
+  readonly _lux_ui_create?: (player: bigint, config: number, ui: number) => number;
+  readonly _lux_ui_destroy?: (ui: bigint) => number;
+  readonly _lux_ui_dispatch?: (ui: bigint, intent: number) => number;
+  readonly _lux_ui_dispatch_key?: (ui: bigint, key: number, keySize: number, handled: number) => number;
+  readonly _lux_ui_notify_presentation?: (ui: bigint, presentation: number) => number;
+  readonly _lux_ui_take_frame?: (ui: bigint, frame: number) => number;
+  readonly _lux_ui_read_section?: (ui: bigint, section: number, json: number, size: number) => number;
+  readonly _lux_ui_poll_effect?: (ui: bigint, effect: number, text: number, size: number, available: number) => number;
+  readonly _lux_ui_get_time?: (ui: bigint, now: number) => number;
   readonly UTF8ToString: (pointer: number, maxBytesToRead?: number) => string;
   readonly stringToUTF8: (value: string, pointer: number, maxBytesToWrite: number) => number;
   readonly lengthBytesUTF8: (value: string) => number;
