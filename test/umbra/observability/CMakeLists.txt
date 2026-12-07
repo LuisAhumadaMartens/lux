@@ -8,6 +8,8 @@ lux_target_options(umbra_observability_benchmark_workload)
 
 add_executable(umbra_observability_unittests
   compiled_out_test.cc
+  evidence_format_test.cc
+  evidence_log_test.cc
   floor_test.cc
   log_test.cc
   port_sink_test.cc
