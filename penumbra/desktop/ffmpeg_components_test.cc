@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstddef>
 #include <fstream>
 #include <map>
@@ -16,12 +17,14 @@ extern "C" {
 #include "libavcodec/codec_id.h"
 #include "libavformat/avformat.h"
 #include "libavformat/avio.h"
+#include "libavutil/hwcontext.h"
 }
 
 namespace penumbra::desktop {
 namespace {
 
 using ::testing::ContainsRegex;
+using ::testing::HasSubstr;
 using ::testing::Not;
 using ::testing::UnorderedElementsAreArray;
 
@@ -82,19 +85,80 @@ TEST(FfmpegComponentsTest, ConfigureLineCarriesTheReviewedBaseline) {
         "--disable-programs", "--disable-doc", "--disable-network",
         "--disable-protocols", "--disable-everything", "--disable-avdevice",
         "--disable-avfilter", "--disable-swscale"}) {
-    EXPECT_THAT(configuration, ::testing::HasSubstr(flag)) << flag;
+    EXPECT_THAT(configuration, HasSubstr(flag)) << flag;
   }
   EXPECT_THAT(configuration,
               Not(ContainsRegex("--enable-(gpl|version3|nonfree)")));
-  EXPECT_THAT(
-      configuration,
-      Not(ContainsRegex(
-          "--enable-(encoder|muxer|filter|protocol|hwaccel|indev|outdev)")));
+  EXPECT_THAT(configuration,
+              Not(ContainsRegex("--enable-(encoder|muxer|filter|protocol|indev|"
+                                "outdev)")));
   EXPECT_THAT(configuration, Not(ContainsRegex("--enable-lib")));
-  EXPECT_THAT(
-      configuration,
-      Not(ContainsRegex(
-          "--enable-(videotoolbox|audiotoolbox|vaapi|vdpau|nvdec|cuda)")));
+  EXPECT_THAT(configuration,
+              Not(ContainsRegex("--enable-(audiotoolbox|vaapi|vdpau|nvdec|"
+                                "cuda)")));
+}
+
+bool ExpectsVideoToolbox() {
+#ifdef __APPLE__
+  return LUX_FFMPEG_PATENT_DECODERS;
+#else
+  return false;
+#endif
+}
+
+std::ptrdiff_t CountHardwareFlags(const std::string& configuration) {
+  const std::vector<std::string> flags = absl::StrSplit(configuration, ' ');
+  return std::count_if(flags.begin(), flags.end(), [](const std::string& flag) {
+    return flag.starts_with("--enable-hwaccel=");
+  });
+}
+
+TEST(FfmpegComponentsTest,
+     ConfigureLineHasNoHardwareFlagsWhereNoneAreReviewed) {
+  if (ExpectsVideoToolbox()) {
+    GTEST_SKIP() << "VideoToolbox is reviewed for this build.";
+  }
+  const std::string configuration = avcodec_configuration();
+  EXPECT_THAT(configuration,
+              Not(ContainsRegex("--enable-(videotoolbox|hwaccel)")));
+  EXPECT_EQ(CountHardwareFlags(configuration), 0);
+}
+
+TEST(FfmpegComponentsTest, ConfigureLineEnablesExactlyTheReviewedVideoToolbox) {
+  if (!ExpectsVideoToolbox()) {
+    GTEST_SKIP() << "VideoToolbox is not built here.";
+  }
+  const std::string configuration = avcodec_configuration();
+  EXPECT_THAT(configuration, HasSubstr("--enable-videotoolbox"));
+  EXPECT_THAT(configuration, HasSubstr("--enable-hwaccel=h264_videotoolbox"));
+  EXPECT_THAT(configuration, HasSubstr("--enable-hwaccel=hevc_videotoolbox"));
+  EXPECT_EQ(CountHardwareFlags(configuration), 2);
+}
+
+std::set<std::string> HardwareConfigurations() {
+  std::set<std::string> hardware;
+  for (const char* name : {"h264", "hevc", "vp8", "vp9", "theora"}) {
+    const AVCodec* codec = avcodec_find_decoder_by_name(name);
+    if (codec == nullptr) {
+      continue;
+    }
+    int index = 0;
+    while (const AVCodecHWConfig* config =
+               avcodec_get_hw_config(codec, index)) {
+      hardware.insert(std::string(name) + ":" +
+                      av_hwdevice_get_type_name(config->device_type));
+      ++index;
+    }
+  }
+  return hardware;
+}
+
+TEST(FfmpegComponentsTest, HardwareConfigurationsAreOnlyVideoToolbox) {
+  std::set<std::string> expected;
+  if (ExpectsVideoToolbox()) {
+    expected = {"h264:videotoolbox", "hevc:videotoolbox"};
+  }
+  EXPECT_EQ(HardwareConfigurations(), expected);
 }
 
 TEST(FfmpegComponentsTest, DecodersAreExactlyTheListedNativeOnes) {

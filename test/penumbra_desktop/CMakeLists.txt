@@ -33,6 +33,10 @@ target_include_directories(penumbra_desktop_port_test PRIVATE
 target_link_libraries(penumbra_desktop_port_test PRIVATE
   penumbra::desktop_port OpenSSL::SSL OpenSSL::Crypto Threads::Threads
   GTest::gtest_main)
+if(APPLE)
+  target_link_libraries(penumbra_desktop_port_test PRIVATE
+    "-framework CoreFoundation" "-framework CoreMedia" "-framework VideoToolbox")
+endif()
 lux_target_options(penumbra_desktop_port_test)
 gtest_discover_tests(penumbra_desktop_port_test
   TEST_PREFIX "penumbra_desktop_port_test.")
@@ -139,6 +143,18 @@ if(APPLE)
   lux_target_options(penumbra_desktop_core_video_test)
   gtest_discover_tests(penumbra_desktop_core_video_test
     TEST_PREFIX "penumbra_desktop_core_video_test."
+    PROPERTIES ${_golden_properties})
+
+  add_executable(penumbra_desktop_videotoolbox_test
+    videotoolbox_decoder_test.cc)
+  target_link_libraries(penumbra_desktop_videotoolbox_test PRIVATE
+    penumbra::desktop penumbra::desktop_port penumbra::desktop_capability
+    penumbra_desktop_decode_testing GTest::gmock GTest::gtest_main
+    "-framework CoreFoundation" "-framework CoreVideo" "-framework CoreMedia"
+    "-framework VideoToolbox")
+  lux_target_options(penumbra_desktop_videotoolbox_test)
+  gtest_discover_tests(penumbra_desktop_videotoolbox_test
+    TEST_PREFIX "penumbra_desktop_videotoolbox_test."
     PROPERTIES ${_golden_properties})
 endif()
 

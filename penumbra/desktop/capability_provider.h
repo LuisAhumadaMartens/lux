@@ -19,6 +19,7 @@ namespace penumbra::desktop {
 struct DecodeLimits {
   std::vector<std::string> disabled_decoders;
   int32_t max_video_height = 0;
+  bool hardware_decode_offered = false;
 };
 
 class DesktopCapabilityProvider : public CapabilityProvider {
