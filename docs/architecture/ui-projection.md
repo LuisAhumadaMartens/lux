@@ -353,7 +353,8 @@ Animation, layout and the platform's accessibility objects stay with the rendere
 
 ## Not yet covered
 
-- The web binding and renderer (#926, #927) and the browser's presentation calls (#155).
+- The web renderer (#927) and the browser's presentation calls (#155). The web binding is `LuxUi`, described in
+  [Web binding for the UI projection](web-ui-binding.md).
 - The desktop window still runs its own driver until #928.
 - Captions and speed in the menu (#929), live changes of the `ui.*` and `ads.ui.*` settings and of
   `playback.seek.default_mode` through the C ABI (#930) and custom controls through the ABI (#931).

@@ -344,6 +344,11 @@ jobs:
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/mse-playback.browser.test.mjs
+      - name: Test the UI binding in headless Chromium
+        working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
+        run: node scripts/ui-binding.browser.test.mjs
       - name: Test the settings panel in headless Chromium
         working-directory: src/tools/site
         run: node scripts/settings-panel.browser.test.mjs

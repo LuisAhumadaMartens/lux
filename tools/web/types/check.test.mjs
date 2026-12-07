@@ -25,7 +25,9 @@ const rejected = [
   ["number-for-boolean-setting.ts", "TS2345"],
   ["string-for-list-setting.ts", "TS2345"],
   ["unknown-enum-value.ts", "TS2345"],
-  ["boolean-setting-read-as-string.ts", "TS2322"]
+  ["boolean-setting-read-as-string.ts", "TS2322"],
+  ["misspelt-ui-intent.ts", "TS2345"],
+  ["misspelt-ui-section.ts", "TS2769"]
 ];
 
 function compile(arguments_) {
