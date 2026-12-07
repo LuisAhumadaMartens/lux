@@ -29,11 +29,17 @@ absl::Status DesktopVideoSink::Start(std::shared_ptr<VideoFrameSource> frames) {
   if (frames == nullptr) {
     return absl::InvalidArgumentError("A video sink needs a frame source");
   }
+  if (frames_ != nullptr) {
+    return absl::FailedPreconditionError("The video sink is already started");
+  }
   frames_ = std::move(frames);
   return absl::OkStatus();
 }
 
 absl::Status DesktopVideoSink::SetBounds(OutputBounds bounds) {
+  if (bounds.width < 0 || bounds.height < 0) {
+    return absl::InvalidArgumentError("Video bounds cannot be negative");
+  }
   if (bounds.width <= 0 || bounds.height <= 0) {
     bounds_.reset();
     return absl::OkStatus();
