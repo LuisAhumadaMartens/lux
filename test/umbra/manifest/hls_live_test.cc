@@ -655,6 +655,45 @@ TEST(HlsMediaPlaylistRefresherTest, EndListStopsFurtherRequests) {
   environment.RunUntilIdle();
 }
 
+TEST(HlsMediaPlaylistRefresherTest, EndListClosesTheOpenEndedMasterPeriod) {
+  base::TestTaskEnvironment environment;
+  Presentation master = *LivePresentation();
+  master.duration = penumbra::TimeDelta::Unknown();
+  Period open_period = *master.periods[0];
+  open_period.duration = penumbra::TimeDelta::Unknown();
+  master.periods[0] = Freeze(std::move(open_period));
+  auto presentation = std::make_shared<const Presentation>(std::move(master));
+  auto transport = std::make_shared<ManualTransport>();
+  auto runner =
+      environment.CreateSequencedTaskRunner(base::TaskPriority::kControl);
+  std::vector<HlsMediaPlaylistRefreshUpdate> updates;
+  auto refresher = HlsMediaPlaylistRefresher::Create(
+      {.presentation = presentation,
+       .targets = {VideoTarget(presentation)},
+       .transport = transport,
+       .runner = runner,
+       .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
+         updates.push_back(std::move(update));
+       }});
+  ASSERT_TRUE(refresher.ok()) << refresher.status();
+  runner->PostTask([&refresher] { (*refresher)->Start(); });
+  environment.RunUntilIdle();
+
+  transport->Complete(0, LivePlaylist(0) + "#EXT-X-ENDLIST\n",
+                      "https://cdn.example/live.m3u8");
+  environment.RunUntilIdle();
+
+  ASSERT_EQ(updates.size(), 1U);
+  ASSERT_TRUE(updates[0].status.ok()) << updates[0].status;
+  const Presentation& refreshed = *updates[0].presentation;
+  EXPECT_EQ(refreshed.type, PresentationType::kStatic);
+  EXPECT_EQ(refreshed.duration, Delta(8));
+  EXPECT_EQ(refreshed.periods[0]->duration, Delta(8));
+  EXPECT_FALSE(refreshed.live.has_value());
+  (*refresher)->Stop();
+  environment.RunUntilIdle();
+}
+
 TEST(HlsMediaPlaylistRefresherTest, StopCancelsInFlightPlaylistRequest) {
   base::TestTaskEnvironment environment;
   auto presentation = LivePresentation();
