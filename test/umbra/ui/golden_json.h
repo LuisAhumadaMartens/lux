@@ -1,5 +1,5 @@
-#ifndef TEST_UMBRA_UI_VIEW_MODEL_JSON_H_
-#define TEST_UMBRA_UI_VIEW_MODEL_JSON_H_
+#ifndef TEST_UMBRA_UI_GOLDEN_JSON_H_
+#define TEST_UMBRA_UI_GOLDEN_JSON_H_
 
 #include <string>
 #include <vector>

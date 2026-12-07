@@ -1,4 +1,4 @@
-add_library(umbra_ui_test_support STATIC harness.cc view_model_json.cc)
+add_library(umbra_ui_test_support STATIC harness.cc golden_json.cc)
 add_library(umbra::ui_test_support ALIAS umbra_ui_test_support)
 set_target_properties(umbra_ui_test_support PROPERTIES
   EXPORT_NAME "umbra::ui_test_support")
@@ -11,8 +11,11 @@ lux_disable_exceptions(umbra_ui_test_support)
 
 add_executable(umbra_ui_unittests
   behavior_test.cc
+  driver_test.cc
   fuzz_test.cc
-  golden_test.cc)
+  golden_test.cc
+  player_menu_test.cc
+  view_model_json_test.cc)
 target_link_libraries(umbra_ui_unittests PRIVATE
   umbra::ui_test_support GTest::gtest_main)
 target_compile_definitions(umbra_ui_unittests PRIVATE

@@ -20,6 +20,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "c_api_test_support.h"
 #include "fake_port.h"
 #include "fake_sample_source.h"
 #include "gtest/gtest.h"
@@ -30,11 +31,9 @@
 #include "umbra/base/test_support/test_task_environment.h"
 #endif
 #include "penumbra/interface/media_time.h"
-#include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
-#include "penumbra/interface/task_runner.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/c_api/abi.h"
@@ -143,29 +142,6 @@ class DesktopAudioSinkFactoryReset final {
 };
 #endif
 
-class OptionsRunner final : public penumbra::ControlTaskRunner {
- public:
-  explicit OptionsRunner(umbra::player::PlayerOptions& options)
-      : post_task_(options.post_task),
-        runs_on_sequence_(options.runs_on_sequence) {}
-
-  absl::Status PostTask(Task task, absl::Duration delay) override {
-    auto task_ptr = std::make_shared<Task>(std::move(task));
-    post_task_([task_ptr] { std::move (*task_ptr)(); },
-               absl::ToChronoMicroseconds(delay));
-    return absl::OkStatus();
-  }
-
-  [[nodiscard]] bool RunsTasksInCurrentSequence() const override {
-    return !runs_on_sequence_ || runs_on_sequence_();
-  }
-
- private:
-  std::function<void(std::function<void()>, std::chrono::microseconds)>
-      post_task_;
-  std::function<bool()> runs_on_sequence_;
-};
-
 class FakeSource final : public umbra::pipeline::SampleSource {
  public:
   void Open(std::shared_ptr<umbra::pipeline::SampleSink> sink) override {
@@ -206,18 +182,6 @@ class FakeSource final : public umbra::pipeline::SampleSource {
   void Close() override {}
 };
 
-std::shared_ptr<penumbra::PlayerFactory> BorrowFactory(
-    penumbra::test::FakePort& port) {
-  return {std::shared_ptr<void>(),
-          static_cast<penumbra::PlayerFactory*>(&port)};
-}
-
-std::shared_ptr<penumbra::CapabilityProvider> BorrowCapabilities(
-    penumbra::test::FakePort& port) {
-  return {std::shared_ptr<void>(),
-          static_cast<penumbra::CapabilityProvider*>(&port)};
-}
-
 TEST(CApiConsumerTest, HeadlessConfigIsOptionalAndPropagated) {
   std::shared_ptr<penumbra::test::FakePort> port;
   std::vector<bool> headless_values;
@@ -233,11 +197,11 @@ TEST(CApiConsumerTest, HeadlessConfigIsOptionalAndPropagated) {
   umbra::c_api::testing::SetPlayerCreator(
       [&port, &headless_values](umbra::player::PlayerOptions options) {
         headless_values.push_back(options.headless);
-        auto control = std::make_shared<OptionsRunner>(options);
+        auto control = std::make_shared<lux::test::OptionsRunner>(options);
         port = std::make_shared<penumbra::test::FakePort>(control);
         umbra::player::internal::PlayerDependencies dependencies;
-        dependencies.factory = BorrowFactory(*port);
-        dependencies.capabilities = BorrowCapabilities(*port);
+        dependencies.factory = lux::test::BorrowFactory(*port);
+        dependencies.capabilities = lux::test::BorrowCapabilities(*port);
         return umbra::player::internal::PlayerAccess::Create(
             std::move(options), control, std::move(dependencies));
       });
@@ -283,11 +247,11 @@ class CApiTextCueTest : public ::testing::Test {
     umbra::c_api::testing::SetPlayerCreator([this](umbra::player::PlayerOptions
                                                        options) {
       options.allow_playback = [this] { return allow_playback_; };
-      auto control = std::make_shared<OptionsRunner>(options);
+      auto control = std::make_shared<lux::test::OptionsRunner>(options);
       port_ = std::make_shared<penumbra::test::FakePort>(control);
       umbra::player::internal::PlayerDependencies dependencies;
-      dependencies.factory = BorrowFactory(*port_);
-      dependencies.capabilities = BorrowCapabilities(*port_);
+      dependencies.factory = lux::test::BorrowFactory(*port_);
+      dependencies.capabilities = lux::test::BorrowCapabilities(*port_);
       dependencies.resolve_source =
           [this](std::string_view, umbra::player::TextTrackList*,
                  const umbra::player::internal::TextTrackRoutingOptions&,
@@ -628,11 +592,11 @@ TEST(CApiConsumerTest, PlayWhilePlayingDeliversCompletionWithoutEvent) {
   umbra::c_api::testing::SetPlayerCreator(
       [&port, &source](umbra::player::PlayerOptions options) {
         options.preroll_ms = 200;
-        auto control = std::make_shared<OptionsRunner>(options);
+        auto control = std::make_shared<lux::test::OptionsRunner>(options);
         port = std::make_shared<penumbra::test::FakePort>(control);
         umbra::player::internal::PlayerDependencies dependencies;
-        dependencies.factory = BorrowFactory(*port);
-        dependencies.capabilities = BorrowCapabilities(*port);
+        dependencies.factory = lux::test::BorrowFactory(*port);
+        dependencies.capabilities = lux::test::BorrowCapabilities(*port);
         dependencies.resolve_source =
             [source](std::string_view, umbra::player::TextTrackList*,
                      const umbra::player::internal::TextTrackRoutingOptions&,
@@ -966,11 +930,11 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
   umbra::player::Player* player = nullptr;
   umbra::c_api::testing::SetPlayerCreator(
       [&port, &player](umbra::player::PlayerOptions options) {
-        auto control = std::make_shared<OptionsRunner>(options);
+        auto control = std::make_shared<lux::test::OptionsRunner>(options);
         port = std::make_shared<penumbra::test::FakePort>(control);
         umbra::player::internal::PlayerDependencies dependencies;
-        dependencies.factory = BorrowFactory(*port);
-        dependencies.capabilities = BorrowCapabilities(*port);
+        dependencies.factory = lux::test::BorrowFactory(*port);
+        dependencies.capabilities = lux::test::BorrowCapabilities(*port);
         dependencies.resolve_source =
             [](std::string_view, umbra::player::TextTrackList*,
                const umbra::player::internal::TextTrackRoutingOptions&,
