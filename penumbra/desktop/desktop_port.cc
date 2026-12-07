@@ -43,6 +43,7 @@
 #include "penumbra/desktop/software_decoder_probe.h"
 #include "penumbra/desktop/stderr_log_sink.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
+#include "penumbra/desktop/video/headless_video_sink.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/sdl_session.h"
 #include "penumbra/desktop/video/video_geometry.h"
@@ -68,6 +69,10 @@
 
 namespace penumbra::desktop {
 namespace {
+
+struct PlayerClockProbe {
+  Player* player = nullptr;
+};
 
 struct DefaultSinkFactories {
   std::mutex mutex;
@@ -162,41 +167,6 @@ class DesktopTaskRunner final : public ControlTaskRunner {
   bool stopping_ = false;
   std::thread::id worker_id_;
   std::thread worker_;
-};
-
-class HeadlessVideoSink final : public VideoSink {
- public:
-  absl::Status Start(std::shared_ptr<VideoFrameSource> frames) override {
-    if (frames == nullptr) {
-      return absl::InvalidArgumentError("a video sink needs frames");
-    }
-    if (started_ || stopped_) {
-      return absl::FailedPreconditionError("video sink cannot be started");
-    }
-    frames_ = std::move(frames);
-    started_ = true;
-    return absl::OkStatus();
-  }
-
-  absl::Status SetBounds(OutputBounds bounds) override {
-    if (bounds.width < 0 || bounds.height < 0) {
-      return absl::InvalidArgumentError("video bounds cannot be negative");
-    }
-    bounds_ = bounds;
-    return absl::OkStatus();
-  }
-
-  absl::Status Stop() override {
-    frames_.reset();
-    stopped_ = true;
-    return absl::OkStatus();
-  }
-
- private:
-  std::shared_ptr<VideoFrameSource> frames_;
-  OutputBounds bounds_;
-  bool started_ = false;
-  bool stopped_ = false;
 };
 
 class CapturingVideoSink final : public VideoSink {
@@ -845,16 +815,19 @@ class DesktopPort final : public Port,
         config.decoder.blocklist_ignored_entries.begin(),
         config.decoder.blocklist_ignored_entries.end());
     config.decoder = std::move(decoder);
+    auto probe = std::make_shared<PlayerClockProbe>();
+    clock_probe_ = probe;
     auto player =
         CreateReferencePlayer(std::move(config), std::move(callbacks), *this,
                               control_runner_, monotonic_micros_);
     if (!player.ok()) {
+      clock_probe_.reset();
       return player.status();
     }
     auto lease = std::make_shared<int>(0);
     active_player_ = lease;
-    return std::unique_ptr<Player>(
-        new LeasedPlayer(std::move(*player), std::move(lease)));
+    return std::unique_ptr<Player>(new LeasedPlayer(
+        std::move(*player), std::move(lease), std::move(probe)));
   }
 
   absl::StatusOr<DecodingCapability> QueryDecoding(
@@ -898,7 +871,19 @@ class DesktopPort final : public Port,
         return std::unique_ptr<VideoSink>(
             std::make_unique<CapturingVideoSink>(options_.av_sync_capture));
       }
-      return std::unique_ptr<VideoSink>(std::make_unique<HeadlessVideoSink>());
+      return std::unique_ptr<VideoSink>(std::make_unique<HeadlessVideoSink>(
+          control_runner_,
+          [probe = clock_probe_]() -> std::optional<MediaTime> {
+            if (probe == nullptr || probe->player == nullptr) {
+              return std::nullopt;
+            }
+            const absl::StatusOr<PlaybackSnapshot> snapshot =
+                probe->player->GetSnapshot();
+            if (!snapshot.ok()) {
+              return std::nullopt;
+            }
+            return snapshot->media_time;
+          }));
     }
     if (binding_ == nullptr) {
       return absl::FailedPreconditionError(
@@ -1110,11 +1095,16 @@ class DesktopPort final : public Port,
  private:
   class LeasedPlayer final : public Player, public ReferencePlayerTestHooks {
    public:
-    LeasedPlayer(std::unique_ptr<Player> player, std::shared_ptr<int> lease)
-        : player_(std::move(player)), lease_(std::move(lease)) {}
+    LeasedPlayer(std::unique_ptr<Player> player, std::shared_ptr<int> lease,
+                 std::shared_ptr<PlayerClockProbe> probe)
+        : player_(std::move(player)),
+          lease_(std::move(lease)),
+          probe_(std::move(probe)) {
+      probe_->player = player_.get();
+    }
     LeasedPlayer(const LeasedPlayer&) = delete;
     LeasedPlayer& operator=(const LeasedPlayer&) = delete;
-    ~LeasedPlayer() override = default;
+    ~LeasedPlayer() override { probe_->player = nullptr; }
     absl::Status WriteSamples(SeekTicket ticket, uint32_t track_id,
                               std::span<const EncodedSample> samples) override {
       return player_->WriteSamples(ticket, track_id, samples);
@@ -1163,6 +1153,7 @@ class DesktopPort final : public Port,
    private:
     std::unique_ptr<Player> player_;
     std::shared_ptr<int> lease_;
+    std::shared_ptr<PlayerClockProbe> probe_;
   };
 
   DesktopPort(DesktopPortOptions options,
@@ -1199,6 +1190,7 @@ class DesktopPort final : public Port,
   std::shared_ptr<ControlTaskRunner> control_runner_;
   std::function<int64_t()> monotonic_micros_;
   std::weak_ptr<int> active_player_;
+  std::shared_ptr<PlayerClockProbe> clock_probe_;
   std::unordered_map<uint32_t, std::unique_ptr<AudioConverter>>
       audio_converters_;
   double audio_volume_ = 1.0;

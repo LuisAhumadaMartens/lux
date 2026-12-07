@@ -64,6 +64,41 @@ class PacedPlaybackTests(unittest.TestCase):
     def test_rejects_dropped_frames(self):
         self.assertIn("dropped", self.check(stdout=b"dropped_frames=3\n"))
 
+    def test_accepts_forced_drops_below_the_frame_count(self):
+        self.assertIsNone(
+            cli.check_paced_playback(
+                0, b"dropped_frames=120\n", b"", 2.1, 2.0,
+                expect_audio=False, forced_drop_frames=240,
+            )
+        )
+
+    def test_rejects_forced_drops_that_never_happen(self):
+        self.assertIn(
+            "No frame was dropped",
+            cli.check_paced_playback(
+                0, b"dropped_frames=0\n", b"", 2.1, 2.0,
+                expect_audio=False, forced_drop_frames=240,
+            ),
+        )
+
+    def test_rejects_forced_drops_of_every_frame(self):
+        self.assertIn(
+            "Every frame",
+            cli.check_paced_playback(
+                0, b"dropped_frames=240\n", b"", 2.1, 2.0,
+                expect_audio=False, forced_drop_frames=240,
+            ),
+        )
+
+    def test_rejects_a_missing_drop_statistic_when_drops_are_forced(self):
+        self.assertIn(
+            "missing",
+            cli.check_paced_playback(
+                0, b"", b"", 2.1, 2.0,
+                expect_audio=False, forced_drop_frames=240,
+            ),
+        )
+
     def test_rejects_a_failed_exit(self):
         self.assertIn("exited with 3", self.check(returncode=3))
 

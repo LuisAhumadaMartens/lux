@@ -107,6 +107,13 @@ statistics model read through `Player::Statistics`. Each player owns a separate 
 that player consume the same model without recomputing values. The player's `qoe.enabled` setting controls only
 that player's model.
 
+The playback state machine is the producer of `FramesDropped`. Each time it reads the port snapshot, which happens at
+every `timeupdate` tick, before a seek, before a port is stopped and before a source load, it reports the growth of
+`PlaybackSnapshot::frames.dropped` since the previous reading. The port counter restarts with each seek generation, so
+the machine reads it first and starts counting from zero again; the statistics model keeps the running total and a seek
+never lowers it. The reference player counts frames passed over by the frame selector and frames expired by its output
+poll. Frames a platform presenter refuses after the player handed them over are not yet part of the count.
+
 CTA-2066 Average Playback Bitrate is total `bitsPlayed` divided by total session media time and is expressed
 in kbit/s. Average Playback Stalled Count is the mean count over all playback sessions. Average Stalled Time
 Percentage is total stall duration divided by total watched time. Average Initial Startup Time is expressed in

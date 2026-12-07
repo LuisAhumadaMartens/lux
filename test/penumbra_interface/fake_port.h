@@ -81,6 +81,7 @@ class FakePlayer final : public Player {
   absl::Status EmitState(PlayerState state,
                          std::optional<uint32_t> track_id = std::nullopt);
   void SetMediaTime(MediaTime time) { snapshot_.media_time = time; }
+  void SetDroppedFrames(uint64_t count) { snapshot_.frames.dropped = count; }
   void FailNextSeek(const absl::Status& status) {
     seek_failures_.push_back(status);
   }
