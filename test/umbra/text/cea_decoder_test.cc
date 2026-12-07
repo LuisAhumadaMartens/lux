@@ -865,6 +865,30 @@ TEST(CeaDecoderTest, ResetClearsAll708ServicesAndActiveWindows) {
   EXPECT_EQ(after[5].text, "F");
 }
 
+TEST(CeaDecoderTest, Reports608RowAndCommonIndentOfTheDisplayedText) {
+  CeaDecoder decoder;
+  const std::array<uint8_t, 18> data = {0xFC, 0x14, 0x20, 0xFC, 0x12, 0x74,
+                                        0xFC, 'A',  'B',  0xFC, 0x15, 0x52,
+                                        0xFC, 'C',  'D',  0xFC, 0x14, 0x2F};
+  const std::vector<CaptionSnapshot> output = decoder.Push(data, 1.0);
+  ASSERT_EQ(output.size(), 1U);
+  EXPECT_FALSE(output[0].digital);
+  EXPECT_EQ(output[0].row, 3);
+  EXPECT_EQ(output[0].column, 4);
+  EXPECT_EQ(output[0].text, "    AB\nCD");
+}
+
+TEST(CeaDecoderTest, Reports608OriginWhenTheScreenIsEmpty) {
+  CeaDecoder decoder;
+  const std::array<uint8_t, 9> data = {0xFC, 0x14, 0x29, 0xFC, 0x14,
+                                       0x2C, 0xFC, 0x14, 0x2C};
+  const std::vector<CaptionSnapshot> output = decoder.Push(data, 1.0);
+  ASSERT_FALSE(output.empty());
+  EXPECT_EQ(output.back().text, "");
+  EXPECT_EQ(output.back().row, 0);
+  EXPECT_EQ(output.back().column, 0);
+}
+
 TEST(CeaDecoderTest, DecodesDtvccServiceTextAndWindowAnchor) {
   CeaDecoder decoder;
   const std::array<uint8_t, 6> data = {0xFF, 0x02, 0x21, 0xFE, 0x41, 0x00};

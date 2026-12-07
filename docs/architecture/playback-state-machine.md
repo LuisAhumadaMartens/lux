@@ -188,6 +188,12 @@ The Penumbra `Player` has no play or pause call. Contract version 16
   keeps the earlier inference for ports that predate version 16: a `kReady` event while the clock is presenting,
   the element is not paused, and no rate command was sent since the last `kPresenting`, is an underflow that the
   next write clears. A `kReady` caused by the machine's own rate 0 is not.
+- Events reach the machine after the commands that caused them, so a pause and a resume can be sent before the
+  `kPresenting` for the first resume arrives. Every rate command that moves the clock between stopped and running
+  adds one expected state event, and each `kReady` or `kPresenting` that arrives consumes one. A `kReady` that
+  consumes an expected event is never an underflow, however late it is. Without this rule a load-induced delay
+  turned the acknowledgement of the machine's own pause into an underflow, which paused playback again with the
+  port unable to decode further.
 - Buffering holds the port at rate 0, so the machine, not the port, decides when to resume: playback restarts when
   `readyState` is back at `HAVE_FUTURE_DATA`, which needs the preroll amount of data after a stall.
 

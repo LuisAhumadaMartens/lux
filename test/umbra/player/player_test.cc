@@ -1611,7 +1611,9 @@ class DefaultDesktopPlayerE2ETest
       player->set_playback_rate(playback_rate);
     });
 
-    for (size_t index = 0; index < 100000 && !ended_event; ++index) {
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    while (!ended_event && std::chrono::steady_clock::now() < deadline) {
       environment.FastForwardBy(absl::Milliseconds(10));
       run_on_sequence([&player] { player->DispatchEvents(); });
       std::this_thread::yield();

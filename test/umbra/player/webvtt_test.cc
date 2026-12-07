@@ -41,6 +41,22 @@ TEST(WebVttTest, ParsesCueAndSettings) {
   EXPECT_TRUE(result.cues[0].runs[0].bold);
 }
 
+TEST(WebVttTest, LineIsAutomaticUntilACueSetsIt) {
+  const WebVttResult result = WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:01.000\nauto\n\n"
+      "00:01.000 --> 00:02.000 line:0\nzero\n\n"
+      "00:02.000 --> 00:03.000 line:50%\npercent\n\n"
+      "00:03.000 --> 00:04.000 line:bad\nrejected\n");
+  ASSERT_EQ(result.cues.size(), 4U);
+  EXPECT_TRUE(result.cues[0].line_auto);
+  EXPECT_FALSE(result.cues[1].line_auto);
+  EXPECT_EQ(result.cues[1].line, 0.0);
+  EXPECT_TRUE(result.cues[1].snap_to_lines);
+  EXPECT_FALSE(result.cues[2].line_auto);
+  EXPECT_FALSE(result.cues[2].snap_to_lines);
+  EXPECT_TRUE(result.cues[3].line_auto);
+}
+
 TEST(WebVttTest, ArbitrarySplitsMatchSingleBuffer) {
   const std::string input = "WEBVTT\n\n00:00.000 --> 00:01.000\nA cue\n";
   const WebVttResult expected = WebVttParser::Parse(input);
