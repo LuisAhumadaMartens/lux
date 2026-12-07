@@ -14,7 +14,7 @@ Everything here is inside `penumbra/desktop/`. None of it is part of the Penumbr
 
 | Platform | Into SDL_GPU | Into a native presenter | Decision |
 |----------|--------------|-------------------------|----------|
-| macOS | Fails. SDL 3.4.18 has no call that wraps a platform texture. | Works without a copy: `CVMetalTextureCache` textures share the pixel buffer's `IOSurface` (NV12 and P010, up to 3840 x 2160, Apple M5 Max). | Build the Metal presenter. |
+| macOS | Fails. SDL 3.4.18 has no call that wraps a platform texture. | Works without a copy: `CVMetalTextureCache` textures share the pixel buffer's `IOSurface` (NV12 and P010, up to 3840 x 2160, Apple M5 Max). The Metal presenter does it, and [the measurement below](#core-video-import-in-the-metal-presenter) shows the cost. | Metal presenter, imported. |
 | Linux | Fails for the same reason. | Not verified: no Linux machine with a GPU. VA-API surfaces export as DRM PRIME layers that Vulkan can import one plane at a time. | Keep SDL_GPU. Hardware decoding on Linux waits for a verified Vulkan presenter. |
 | Windows | Fails for the same reason. | Out of scope until the Windows playback milestone ([ADR-0031](../adr/0031-windows-support-scope-and-toolchain.md)). | Keep SDL_GPU. |
 
@@ -200,13 +200,48 @@ call `FitVideoInTarget` for the video rectangle, so the letterbox, bounds and sc
 | Target | An RGBA8 `MTLTexture` of `offscreen_logical_size` times the pixel density, replaced by `ResizeOffscreen` after the queue has drained. `ReadbackTarget` blits it into a shared buffer and returns the same `RgbaImage` as `GpuPresenter`. |
 | CPU frames | I420, NV12 and P010, one texture per plane in the formats `plane_layout.h` describes, filled with `replaceRegion` straight from the frame's stride. No row is repacked. |
 | Plane sets | A set of plane textures is free when only the presenter holds it. A present takes a free set, or creates one up to three, or waits for a command buffer to finish. A command buffer that samples a set holds it until its completion handler runs, so a texture is never rewritten while the GPU can still read it. A change of format or size waits for the queue to drain, then drops the old sets. |
-| Opaque frames | The only imported kind is `kTexturePlanes`, created by `CreateTestSurface`. A surface from another presenter is refused as `kInvalidArgument`; any other kind is refused as `kUnimplemented`. The frame's storage is released by the completion handler of the last command buffer that sampled it. |
+| Opaque frames | Two kinds are imported: `kTexturePlanes`, created by `CreateTestSurface`, and `kCoreVideoPixelBuffer` ([below](#core-video-import-in-the-metal-presenter)). A surface from another presenter is refused as `kInvalidArgument`; any other kind is refused as `kUnimplemented`. The frame's storage is released by the completion handler of the last command buffer that sampled it. |
+| Frames in flight | A present waits until fewer than three command buffers are in flight. A hardware frame therefore stays bound for at most three refreshes after it was replaced, however fast the caller presents. |
 | Drive and timing | `kBlockingPresent`, and `kNone` with a reason: an offscreen target has no display link. The display link, present feedback and rate matching belong to the issue that puts the presenter in a window. |
 | Overlay | The source is asked once per presented refresh and its frame is validated, so the conformance rules hold. The overlay pass that draws it arrives with the window. |
 | Accounting | `MetalResourceCounters` counts textures, buffers, libraries, pipelines and samplers. `Live()` is zero once the presenter is destroyed, and the destructor waits for every command buffer, so a frame is never released after the presenter is gone. |
 
-A present never waits for the GPU unless every plane set is busy. `ReadbackTarget` and `ResizeOffscreen` do wait,
+A present never waits for the GPU unless every plane set is busy or three command buffers are already in flight. `ReadbackTarget` and `ResizeOffscreen` do wait,
 because they need the queued work to be complete.
+
+### Core Video import in the Metal presenter
+
+`CoreVideoSurface` is an imported kind on the Metal presenter, so `ResolveSurfacePath` returns `imported` for it and
+the sink hands the opaque frame over untouched. The presenter owns one `CVMetalTextureCache`, created with the
+device.
+
+| Step | Behaviour |
+|------|-----------|
+| Import | A surface whose buffer has an `IOSurface` gets one `CVMetalTexture` per plane from the cache: `R8Unorm` and `RG8Unorm` for NV12, `R16Unorm` and `RG16Unorm` for P010, at each plane's own size. The textures are views of the buffer's `IOSurface` and nothing is copied. The conversion pass, `ConversionParams` and the sample scale for P010 are the ones the CPU frames use. |
+| Ownership | The bound frame holds the frame's storage and every `CVMetalTexture`. A command buffer that samples the frame holds the same references until its completion handler runs, so the next frame can replace the bound one while the GPU still reads it. |
+| Flush | The cache is flushed when the offscreen target is resized and when the presenter is destroyed, after the queue has drained. |
+| No `IOSurface` | The presenter maps the surface itself, uploads the planes as it does for a CPU frame and releases the mapping before `Present` returns. It is not counted as `mapped` by the sink, which only sees an imported kind. |
+
+`MetalPresenter::BoundPlanes()` reports, for the bound frame, the `IOSurface` and plane index of each texture and its
+size. The golden suite compares them with the pixel buffer's own `IOSurface`.
+
+#### Measured cost
+
+`metal_import_benchmark` (not part of CTest) presents rotating pools of six pixel buffers to a 1920 x 1080 offscreen
+target and waits for the GPU every 16 frames. Mapped frames take the path a presenter without the import takes:
+`PrepareFrameForPresenter` locks and maps the buffer, and `replaceRegion` uploads each plane. Figures are wall time per
+frame, the median of three runs of a release build on an Apple M5 Max under macOS 27.2, while other builds shared the
+machine.
+
+| Frame | Imported | Mapped |
+|-------|----------|--------|
+| NV12, 1920 x 1080 | 89 us | 267 us |
+| P010, 1920 x 1080 | 68 us | 550 us |
+| NV12, 3840 x 2160 | 100 us | 1,259 us |
+| P010, 3840 x 2160 | 93 us | 1,695 us |
+
+The imported path's cost does not depend on the frame size, which is the evidence that nothing is copied. The mapped
+path grows with the bytes it moves. Run it with `build/release/test/penumbra_desktop/metal_import_benchmark`.
 
 ## Choosing a presenter
 
@@ -227,4 +262,5 @@ because they need the queued work to be complete.
 |--------|--------|
 | `penumbra_desktop_presenter_test` | The path table and the hardware rule, frame preparation and its lifetimes, the sink's three surface outcomes, the feedback queue, the clock bridge, overlay validation, presenter selection, and the conformance suite on the model presenter in both drive modes. No GPU. |
 | `penumbra_desktop_golden_test` | The same conformance suite on the SDL_GPU presenter, next to the golden frames. On macOS it also runs the suite on the Metal presenter, and every colour-bar, detailed-frame, chroma-siting, aspect-ratio, letterbox, bounds, scaling-filter, opaque-surface, accounting and resize case runs once per presenter with the same references and tolerances. `metal_presenter_test.cc` adds the Metal cases: padded rows, bounds outside the target, a rapid burst of different frames, the bound on live plane sets, draining on destruction, and surface ownership. |
+| `metal_core_video_test.cc` (in `penumbra_desktop_golden_test`) | macOS only. The imported plane textures are the buffer's own `IOSurface` planes, for NV12 and P010 in both ranges; a buffer without an `IOSurface` renders through the presenter's own mapping; imported and CPU frames follow each other; a replaced frame is released once the GPU is done; the pixel buffer's retain count returns to its starting value when the presenter is destroyed; a burst of pooled buffers keeps the live textures bounded; and the sink reports `imported_frames` on Metal and `mapped_frames` on SDL_GPU for the same frames. `video_golden_test.cc` renders colour bars (BT.601 and BT.709, limited and full range) and the detailed frame from Core Video buffers and compares them with the references and with the CPU path. The presenter conformance suite also runs with imported surfaces. |
 | `penumbra_desktop_core_video_test` | macOS only. `CoreVideoSurface` on NV12 and P010 buffers in both ranges: layout, strides, retain and lock balance in every release order, rejected formats, and the mapped path rendering the same pixels as the CPU frame, with padded rows. |

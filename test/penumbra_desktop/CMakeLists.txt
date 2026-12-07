@@ -87,11 +87,16 @@ add_executable(penumbra_desktop_golden_test
   video_golden_test.cc)
 if(APPLE)
   target_sources(penumbra_desktop_golden_test PRIVATE
+    metal_core_video_test.cc
     metal_presenter_conformance_test.cc
     metal_presenter_test.cc)
 endif()
 target_link_libraries(penumbra_desktop_golden_test PRIVATE
   penumbra::desktop penumbra::desktop_port GTest::gtest_main)
+if(APPLE)
+  target_link_libraries(penumbra_desktop_golden_test PRIVATE
+    "-framework CoreFoundation" "-framework CoreVideo")
+endif()
 lux_target_options(penumbra_desktop_golden_test)
 add_executable(penumbra_desktop_file_test file_byte_stream_provider_test.cc)
 target_link_libraries(penumbra_desktop_file_test PRIVATE
@@ -140,6 +145,11 @@ if(APPLE)
   gtest_discover_tests(penumbra_desktop_core_video_test
     TEST_PREFIX "penumbra_desktop_core_video_test."
     PROPERTIES ${_golden_properties})
+  add_executable(metal_import_benchmark metal_import_benchmark.cc)
+  target_link_libraries(metal_import_benchmark PRIVATE
+    penumbra::desktop penumbra::desktop_port benchmark::benchmark GTest::gtest
+    "-framework CoreFoundation" "-framework CoreVideo")
+  lux_target_options(metal_import_benchmark)
 endif()
 
 set(_shader_host_root "${VCPKG_INSTALLED_DIR}/x64-linux")

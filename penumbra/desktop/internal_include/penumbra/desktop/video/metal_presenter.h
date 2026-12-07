@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -29,6 +30,13 @@ struct MetalResourceCounters {
     return textures.load() + buffers.load() + libraries.load() +
            pipelines.load() + samplers.load();
   }
+};
+
+struct MetalBoundPlane {
+  const void* io_surface = nullptr;
+  uint32_t io_surface_plane = 0;
+  int32_t width = 0;
+  int32_t height = 0;
 };
 
 struct MetalPresenterOptions {
@@ -67,6 +75,8 @@ class MetalPresenter final : public Presenter {
   [[nodiscard]] float PixelDensity() const;
   [[nodiscard]] PixelRect VideoRect() const;
   [[nodiscard]] std::string DeviceName() const;
+  [[nodiscard]] std::vector<MetalBoundPlane> BoundPlanes() const;
+  void WaitIdle();
 
  private:
   class Impl;
