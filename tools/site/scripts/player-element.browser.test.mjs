@@ -23,6 +23,7 @@ const types = new Map([
 const routes = [
   ["/web/", "web/"],
   ["/fake.mjs", "tools/site/scripts/fake-media-player.mjs"],
+  ["/fake-ui.mjs", "tools/site/scripts/fake-ui.mjs"],
   ["/tokens.css", "antumbra/generated/design-tokens.css"],
 ];
 
@@ -69,32 +70,34 @@ after(async () => {
   }
 });
 
-async function open(options = {}, { settings = {}, attributes = "src=\"https://media.example/a.m3u8\" controls", state = {} } = {}) {
+async function open(options = {}, { settings = {}, attributes = "src=\"https://media.example/a.m3u8\" controls", state = {}, sections = {} } = {}) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
   await page.goto(`${origin}/`);
-  await page.evaluate(async ({ settings: initial, attributes: markup, state: patch }) => {
+  await page.evaluate(async ({ settings: initial, attributes: markup, state: patch, sections: overrides }) => {
     const { defineLuxPlayer } = await import("/web/lux_player_element.mjs");
     const { FakeMediaPlayer } = await import("/fake.mjs");
+    const { FakeLuxUi, defaultSections } = await import("/fake-ui.mjs");
     defineLuxPlayer();
     document.body.innerHTML = `<lux-player id="p" style="display:block;width:640px" ${markup}></lux-player>`;
     const player = new FakeMediaPlayer(initial);
     Object.assign(player, patch);
     const element = document.getElementById("p");
+    globalThis.fixture = { element, player, ui: null, overrides };
+    element.uiFactory = (target, uiOptions) => {
+      globalThis.fixture.ui = new FakeLuxUi(target, uiOptions, defaultSections(overrides));
+      return globalThis.fixture.ui;
+    };
     element.player = player;
-    globalThis.fixture = { element, player };
-  }, { settings, attributes, state });
+  }, { settings, attributes, state, sections });
   return { context, page };
 }
 
+const playing = { duration: 100, currentTime: 20, buffered: [{ start: 0, end: 50 }], seekable: [{ start: 0, end: 100 }] };
 const defaults = {
-  "ui.controls.auto_hide_ms": 3000,
-  "ui.controls.seek_step_ms": 5000,
-  "ui.controls.volume_step": 0.05,
   "ui.keyboard_shortcuts.enabled": true,
   "ui.spatial_navigation": "auto",
 };
-const playing = { duration: 100, currentTime: 20, buffered: [{ start: 0, end: 50 }], seekable: [{ start: 0, end: 100 }] };
 
 async function withPlayer(options, config, body) {
   const { context, page } = await open(options, config);
@@ -105,10 +108,29 @@ async function withPlayer(options, config, body) {
   }
 }
 
-const fixture = (page, expression) => page.evaluate(`(() => { const { element, player } = globalThis.fixture; return (${expression}); })()`);
+const fixture = (page, expression) => page.evaluate(`(() => { const { element, player, ui } = globalThis.fixture; return (${expression}); })()`);
+const rawIntents = (page) => fixture(page, "ui.calls.filter((call) => call[0] === 'dispatch').map((call) => [call[1], call[2]])");
+const intents = async (page) => (await rawIntents(page)).filter(([kind]) => !kind.startsWith("POINTER_"));
+const keys = (page) => fixture(page, "ui.calls.filter((call) => call[0] === 'key').map((call) => call[1])");
+const clearCalls = (page) => fixture(page, "(ui.calls.length = 0, 0)");
+const update = (page, patch) => page.evaluate(async (value) => {
+  const { controlsSection } = await import("/fake-ui.mjs");
+  const resolved = { ...value };
+  if (value.controlsOverrides !== undefined) {
+    resolved.controls = controlsSection(value.controlsOverrides);
+    delete resolved.controlsOverrides;
+  }
+  globalThis.fixture.ui.update(resolved);
+}, patch);
+const text = (page, selector) => page.locator(`lux-player ${selector}`).textContent();
 
 test("the element reflects its attributes and keeps playsinline on the video", async () => {
-  await withPlayer({}, { settings: defaults, attributes: "src=\"https://media.example/a.m3u8\" controls autoplay muted poster=\"/poster.svg\"", state: { ...playing, currentTime: 0 } }, async (page) => {
+  await withPlayer({}, {
+    settings: defaults,
+    attributes: "src=\"https://media.example/a.m3u8\" controls autoplay muted poster=\"/poster.svg\"",
+    state: { ...playing, currentTime: 0 },
+    sections: { phase: "idle" },
+  }, async (page) => {
     assert.equal(await fixture(page, "player.src"), "https://media.example/a.m3u8");
     assert.equal(await fixture(page, "player.autoplay"), true);
     assert.equal(await fixture(page, "player.muted"), true);
@@ -117,6 +139,8 @@ test("the element reflects its attributes and keeps playsinline on the video", a
     assert.equal(await fixture(page, "element.videoElement.controls"), false);
     assert.equal(await fixture(page, "element.canvasElement.hidden"), true);
     assert.equal(await page.locator("lux-player img[part=poster]").isVisible(), true);
+    await update(page, { modes: { phase: "playing" } });
+    assert.equal(await page.locator("lux-player img[part=poster]").isVisible(), false);
     await fixture(page, "(element.src = 'https://media.example/b.m3u8', element.removeAttribute('muted'), element.autoplay = false, 0)");
     assert.equal(await fixture(page, "player.src"), "https://media.example/b.m3u8");
     assert.equal(await fixture(page, "player.muted"), false);
@@ -142,76 +166,231 @@ test("the source is applied when the player is attached after the attribute", as
   }
 });
 
-test("player events are re-dispatched and reach the control labels", async () => {
+test("a UI is created with the layout and direction of the surface and disposed on detach", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
-    await fixture(page, "(globalThis.seen = [], ['play', 'pause', 'timeupdate'].forEach((type) => element.addEventListener(type, (event) => globalThis.seen.push([type, event.detail.type]))), 0)");
-    await page.getByRole("button", { name: "Play" }).click();
-    assert.equal(await page.getByRole("button", { name: "Pause" }).isVisible(), true);
-    await fixture(page, "(player.emit('timeupdate'), 0)");
-    await page.getByRole("button", { name: "Pause" }).click();
-    assert.equal(await page.getByRole("button", { name: "Play" }).isVisible(), true);
-    const seen = await page.evaluate(() => globalThis.seen);
-    assert.deepEqual(seen, [["play", "play"], ["timeupdate", "timeupdate"], ["pause", "pause"]]);
-    assert.deepEqual(await fixture(page, "player.calls.filter(([name]) => name !== 'src').map(([name]) => name)"), ["play", "pause"]);
+    assert.deepEqual(await fixture(page, "ui.options"), { layout: "desktop", rtl: false });
+    assert.equal(await fixture(page, "element.ui === ui"), true);
+    await fixture(page, "(element.setAttribute('lang', 'ar-XB'), 0)");
+    assert.equal(await fixture(page, "globalThis.fixture.ui.options.rtl"), true);
+    assert.equal(await fixture(page, "element.ui === globalThis.fixture.ui"), true);
+    await fixture(page, "(globalThis.fixture.previous = ui, element.detachPlayer(), 0)");
+    assert.equal(await page.evaluate(() => globalThis.fixture.previous.disposed), true);
+    assert.equal(await fixture(page, "element.ui"), null);
+    assert.equal(await page.getByRole("button", { name: "Play" }).count(), 0);
+  });
+  await withPlayer({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: true }, { settings: defaults, state: playing }, async (page) => {
+    assert.equal((await fixture(page, "ui.options")).layout, "mobile");
+  });
+  await withPlayer({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: true }, { settings: { ...defaults, "ui.spatial_navigation": "off" }, state: playing }, async (page) => {
+    assert.equal((await fixture(page, "ui.options")).layout, "mobile");
+  });
+  await withPlayer({}, { settings: { ...defaults, "ui.spatial_navigation": "on" }, state: playing }, async (page) => {
+    assert.equal((await fixture(page, "ui.options")).layout, "tv");
   });
 });
 
-test("the seek bar shows progress, buffered ranges and cue markers and seeks on commit", async () => {
+test("a player without a UI module leaves the element working and reports the failure", async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  try {
+    await page.goto(`${origin}/`);
+    const result = await page.evaluate(async () => {
+      const { defineLuxPlayer } = await import("/web/lux_player_element.mjs");
+      const { FakeMediaPlayer } = await import("/fake.mjs");
+      defineLuxPlayer();
+      document.body.innerHTML = "<lux-player id=\"p\" controls src=\"https://media.example/a.m3u8\"></lux-player>";
+      const element = document.getElementById("p");
+      const failures = [];
+      element.addEventListener("uierror", (event) => failures.push(event.detail.error.name));
+      const player = new FakeMediaPlayer();
+      element.player = player;
+      return { failures, src: player.src, ui: element.ui, buttons: element.shadowRoot.querySelectorAll(".leading > *, .trailing > *").length };
+    });
+    assert.equal(result.failures.length, 1);
+    assert.equal(result.src, "https://media.example/a.m3u8");
+    assert.equal(result.ui, null);
+    assert.equal(result.buttons, 0);
+  } finally {
+    await context.close();
+  }
+});
+
+test("player events are re-dispatched and a control click sends its intent", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
-    await fixture(page, "(element.cueMarkers = [10, 30, 500], player.emit('timeupdate'), 0)");
+    await fixture(page, "(globalThis.seen = [], ['play', 'pause', 'timeupdate'].forEach((type) => element.addEventListener(type, (event) => globalThis.seen.push([type, event.detail.type]))), 0)");
+    await page.getByRole("button", { name: "Play" }).click();
+    await fixture(page, "(player.emit('play'), player.emit('timeupdate'), player.emit('pause'), 0)");
+    assert.deepEqual(await page.evaluate(() => globalThis.seen), [["play", "play"], ["timeupdate", "timeupdate"], ["pause", "pause"]]);
+    assert.deepEqual(await intents(page), [["ACTIVATE", { argument: 1 }]]);
+    assert.deepEqual(await fixture(page, "player.calls.filter(([name]) => name !== 'src').map(([name]) => name)"), []);
+  });
+});
+
+test("controls come from the controls section and follow its state", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    const names = () => page.evaluate(() => [...globalThis.fixture.element.shadowRoot.querySelectorAll(".leading > *, .trailing > *")]
+      .filter((node) => !node.hidden).map((node) => node.getAttribute("data-control")));
+    assert.deepEqual(await names(), ["play_pause", "mute", "volume", "settings", "fullscreen"]);
+    assert.equal(await page.locator("lux-player [part~=settings-button]").getAttribute("aria-haspopup"), "menu");
+    assert.equal(await page.locator("lux-player [part~=settings-button]").getAttribute("aria-expanded"), "false");
+    assert.equal(await page.getByRole("button", { name: "Mute" }).getAttribute("aria-pressed"), "false");
+    await update(page, { controlsOverrides: { playing: true, muted: true, volume: 0 } });
+    await page.getByRole("button", { name: "Pause" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Mute" }).getAttribute("aria-pressed"), "true");
+    assert.equal(await page.getByRole("slider", { name: "Volume" }).getAttribute("aria-valuetext"), "0%");
+    assert.equal(await page.getByRole("slider", { name: "Volume" }).inputValue(), "0");
+    await page.getByRole("button", { name: "Full screen" }).click();
+    await page.getByRole("button", { name: "Mute" }).click();
+    await page.locator("lux-player [part~=settings-button]").click();
+    assert.deepEqual(await intents(page), [["ACTIVATE", { argument: 6 }], ["ACTIVATE", { argument: 3 }], ["ACTIVATE", { argument: 5 }]]);
+    await page.getByRole("slider", { name: "Volume" }).evaluate((node) => {
+      node.value = "0.4";
+      node.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    assert.deepEqual((await intents(page)).at(-1), ["SET_VOLUME", { value: 0.4 }]);
+  });
+});
+
+test("a custom control is shown with its label and activates through ACTIVATE_CUSTOM", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.evaluate(async () => {
+      const { controlsSection } = await import("/fake-ui.mjs");
+      const section = controlsSection();
+      section.items.push({
+        control_id: 64, name: "share", kind: "custom", role: "button", slot: "trailing", visible: true, enabled: true,
+        focusable: true, pressed: null, expanded: null, label_key: "control.share", icon_token: "icon.custom",
+      });
+      globalThis.fixture.ui.update({ controls: section });
+    });
+    const share = page.locator("lux-player [data-control=share]");
+    assert.equal(await share.getAttribute("aria-label"), "control.share");
+    assert.equal(await share.textContent(), "control.share");
+    assert.equal(await share.isVisible(), true);
+    await share.click();
+    assert.deepEqual(await intents(page), [["ACTIVATE_CUSTOM", { argument: 64 }]]);
+  });
+});
+
+test("the seek bar draws the sections and sends clicks and drags as intents", async () => {
+  const sections = { position: 20_000_000, fraction: 0.2, elapsed: 20, total: 100, buffered: [[0, 50_000_000]] };
+  await withPlayer({}, { settings: defaults, state: playing, sections }, async (page) => {
+    await fixture(page, "(element.cueMarkers = [10, 30, 500], 0)");
     const seek = page.getByRole("slider", { name: "Seek" });
-    assert.equal(await seek.evaluate((node) => node.max), "100");
-    assert.equal(await seek.evaluate((node) => node.value), "20");
+    assert.equal(await seek.evaluate((node) => node.max), "1");
+    assert.equal(await seek.evaluate((node) => Number(node.value).toFixed(2)), "0.20");
     assert.equal(await seek.getAttribute("aria-valuetext"), "20 seconds of 100 seconds");
     assert.equal(await page.locator("lux-player [part=seekbar-buffered]").count(), 1);
     assert.equal(await page.locator("lux-player [part=seekbar-marker]").count(), 2);
     assert.equal(await page.locator("lux-player [part=seekbar-played]").evaluate((node) => node.style.width), "20%");
-    assert.equal(await page.locator("lux-player [part=time]").textContent(), "0:20 / 1:40");
-    await seek.focus();
-    await seek.evaluate((node) => {
-      node.value = "64";
-      node.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    assert.equal(await fixture(page, "player.currentTime"), 20);
-    await seek.evaluate((node) => node.dispatchEvent(new Event("change", { bubbles: true })));
-    assert.equal(await fixture(page, "player.currentTime"), 64);
+    assert.equal(await text(page, "[part=time]"), "0:20 / 1:40");
+
+    const box = await page.locator("lux-player [part=seekbar]").boundingBox();
+    const at = (fraction) => box.x + box.width * fraction;
+    const y = box.y + box.height / 2;
+    await page.mouse.click(at(0.64), y);
+    let sent = await intents(page);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0][0], "SEEK_TO_FRACTION");
+    assert.ok(Math.abs(sent[0][1].value - 0.64) < 0.02, JSON.stringify(sent));
+
+    await clearCalls(page);
+    await page.mouse.move(at(0.25), y);
+    await page.mouse.down();
+    await page.mouse.move(at(0.4), y);
+    await page.mouse.move(at(0.5), y);
+    await page.mouse.up();
+    sent = await intents(page);
+    assert.deepEqual(sent.map(([kind]) => kind), ["SCRUB_BEGIN", "SCRUB_MOVE", "SCRUB_MOVE", "SCRUB_END"]);
+    assert.ok(Math.abs(sent[0][1].value - 0.25) < 0.02);
+    assert.ok(Math.abs(sent[2][1].value - 0.5) < 0.02);
+
+    await update(page, { seek_bar: { scrub: { fraction: 0.5, position_us: 50_000_000 } } });
+    assert.equal(await page.locator("lux-player [part=seekbar-played]").evaluate((node) => node.style.width), "50%");
+    assert.equal(await text(page, "[part=time]"), "0:50 / 1:40");
   });
 });
 
-test("a live stream shows the live label and uses the seekable range", async () => {
-  await withPlayer({}, { settings: defaults, state: { duration: Number.POSITIVE_INFINITY, currentTime: 95, seekable: [{ start: 40, end: 100 }] } }, async (page) => {
-    await fixture(page, "(player.emit('timeupdate'), 0)");
-    assert.equal(await page.locator("lux-player [part=time]").textContent(), "LIVE");
-    const seek = page.getByRole("slider", { name: "Seek" });
-    assert.deepEqual(await seek.evaluate((node) => [node.min, node.max]), ["40", "100"]);
-    assert.equal(await seek.getAttribute("aria-valuetext"), "Live, 5 seconds behind");
+test("a pointer that is cancelled during a drag cancels the scrub", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    const box = await page.locator("lux-player [part=seekbar]").boundingBox();
+    const y = box.y + box.height / 2;
+    await page.mouse.move(box.x + 10, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 60, y);
+    await page.locator("lux-player [part=seekbar]").dispatchEvent("pointercancel", { pointerId: 1 });
+    assert.deepEqual((await intents(page)).map(([kind]) => kind), ["SCRUB_BEGIN", "SCRUB_MOVE", "SCRUB_CANCEL"]);
   });
 });
 
-test("keyboard shortcuts act on the focused player and follow the settings", async () => {
-  await withPlayer({}, { settings: { ...defaults, "ui.controls.seek_step_ms": 10000, "ui.controls.volume_step": 0.1 }, state: { ...playing, volume: 0.5 } }, async (page) => {
-    const root = page.locator("lux-player [part=root]");
-    await root.focus();
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await fixture(page, "player.currentTime"), 30);
-    await page.keyboard.press("ArrowLeft");
-    await page.keyboard.press("ArrowLeft");
-    assert.equal(await fixture(page, "player.currentTime"), 10);
-    await page.keyboard.press("ArrowUp");
-    assert.equal(await fixture(page, "player.volume"), 0.6);
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
-    assert.equal(await fixture(page, "player.volume"), 0.4);
-    await page.keyboard.press("m");
-    assert.equal(await fixture(page, "player.muted"), true);
-    await page.keyboard.press("m");
-    assert.equal(await fixture(page, "player.muted"), false);
+test("a live stream shows the live label and the value text from the machine", async () => {
+  const sections = {
+    live: true, position: 95_000_000, duration: 100_000_000,
+    seekText: { key: "value.live", args: { behind_s: 5 } },
+  };
+  await withPlayer({}, { settings: defaults, state: { duration: Number.POSITIVE_INFINITY }, sections }, async (page) => {
+    assert.equal(await text(page, "[part=time]"), "LIVE");
+    assert.equal(await page.getByRole("slider", { name: "Seek" }).getAttribute("aria-valuetext"), "Live, 5 seconds behind");
+  });
+});
+
+test("the seek bar moves every animation frame while playing without reading a section, and holds still when paused", async () => {
+  await withPlayer({}, { settings: defaults, state: playing, sections: { rate: 1, phase: "playing", position: 0 } }, async (page) => {
+    await fixture(page, "(ui.clock = null, 0)");
+    await update(page, { seek_bar: { playhead: { position_us: 0, rate: 1, anchor_us: await page.evaluate(() => performance.now() * 1000) } } });
+    const frames = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const width = () => page.locator("lux-player [part=seekbar-played]").evaluate((node) => Number.parseFloat(node.style.width));
+    const reads = await fixture(page, "ui.sectionReads");
+    const first = await width();
+    await frames();
+    const second = await width();
+    await frames();
+    const third = await width();
+    assert.ok(second > first, `${first} ${second}`);
+    assert.ok(third > second, `${second} ${third}`);
+    assert.equal(await fixture(page, "ui.sectionReads"), reads);
+    await update(page, { seek_bar: { playhead: { position_us: 5_000_000, rate: 0, anchor_us: 0 } } });
+    await frames();
+    const held = await width();
+    await frames();
+    await frames();
+    assert.equal(await width(), held);
+    assert.equal(held, 5);
+  });
+});
+
+test("keys go through the shared map when shortcuts are on and unhandled keys keep their default", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await fixture(page, "(ui.handledKeys.delete('m'), globalThis.prevented = [], document.addEventListener('keydown', (event) => globalThis.prevented.push([event.key, event.defaultPrevented])), 0)");
+    await page.locator("lux-player [part=root]").focus();
+    for (const key of ["ArrowRight", "ArrowDown", "Space", "k", "m", "q"]) {
+      await page.keyboard.press(key);
+    }
+    assert.deepEqual(await keys(page), ["ArrowRight", "ArrowDown", "Space", "k", "m", "q"]);
+    assert.deepEqual(await page.evaluate(() => globalThis.prevented), [
+      ["ArrowRight", true], ["ArrowDown", true], [" ", true], ["k", true], ["m", false], ["q", false],
+    ]);
+    assert.deepEqual(await intents(page), []);
+  });
+});
+
+test("modifier keys are not passed to the machine", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.locator("lux-player [part=root]").focus();
+    await page.keyboard.press("Control+l");
+    await page.keyboard.press("Meta+k");
+    await page.keyboard.press("Alt+ArrowLeft");
+    assert.deepEqual(await keys(page), []);
+  });
+});
+
+test("Space and Enter on a focused control press it once and do not reach the shortcut map", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.getByRole("button", { name: "Play" }).focus();
+    await clearCalls(page);
     await page.keyboard.press("Space");
-    assert.equal(await fixture(page, "player.paused"), false);
-    await page.keyboard.press("k");
-    assert.equal(await fixture(page, "player.paused"), true);
     await page.keyboard.press("Enter");
-    assert.equal(await fixture(page, "player.paused"), false);
+    assert.deepEqual(await intents(page), [["ACTIVATE", { argument: 1 }], ["ACTIVATE", { argument: 1 }]]);
+    assert.deepEqual(await keys(page), []);
   });
 });
 
@@ -221,26 +400,79 @@ test("disabling keyboard shortcuts leaves native control keys working", async ()
     await page.keyboard.press("ArrowRight");
     await page.keyboard.press("m");
     await page.keyboard.press("k");
-    assert.equal(await fixture(page, "player.currentTime"), 20);
-    assert.equal(await fixture(page, "player.muted"), false);
-    assert.equal(await fixture(page, "player.paused"), true);
+    assert.deepEqual(await keys(page), []);
+    assert.deepEqual(await intents(page), []);
     await page.getByRole("button", { name: "Play" }).focus();
+    await clearCalls(page);
     await page.keyboard.press("Space");
-    assert.equal(await fixture(page, "player.paused"), false);
-    await page.getByRole("button", { name: "Pause" }).focus();
-    await page.keyboard.press("Enter");
-    assert.equal(await fixture(page, "player.paused"), true);
+    assert.deepEqual(await intents(page), [["ACTIVATE", { argument: 1 }]]);
     await page.getByRole("slider", { name: "Seek" }).focus();
+    await clearCalls(page);
     await page.keyboard.press("ArrowRight");
-    assert.equal(await fixture(page, "player.currentTime"), 25);
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Home");
+    await page.keyboard.press("End");
+    assert.deepEqual(await intents(page), [
+      ["SEEK_STEPS", { argument: 1 }], ["SEEK_STEPS", { argument: -1 }],
+      ["SEEK_TO_FRACTION", { value: 0 }], ["SEEK_TO_FRACTION", { value: 1 }],
+    ]);
+    await page.getByRole("slider", { name: "Volume" }).focus();
+    await clearCalls(page);
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("ArrowUp");
+    assert.deepEqual(await intents(page), [["VOLUME_STEPS", { argument: -1 }], ["VOLUME_STEPS", { argument: 1 }]]);
   });
 });
 
-test("a button handles Space once", async () => {
+test("on the tv layout the arrow keys navigate and Enter activates even with shortcuts off", async () => {
+  await withPlayer({}, { settings: { ...defaults, "ui.spatial_navigation": "on", "ui.keyboard_shortcuts.enabled": false }, state: playing }, async (page) => {
+    await page.locator("lux-player [part=root]").focus();
+    for (const key of ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter"]) {
+      await page.keyboard.press(key);
+    }
+    assert.deepEqual(await intents(page), [
+      ["NAVIGATE", { argument: 0 }], ["NAVIGATE", { argument: 1 }], ["NAVIGATE", { argument: 2 }], ["NAVIGATE", { argument: 3 }],
+      ["ACTIVATE_FOCUSED", {}],
+    ]);
+  });
+});
+
+test("DOM focus follows the focus section and a keyboard focus change is reported to the machine", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
-    await page.getByRole("button", { name: "Play" }).focus();
-    await page.keyboard.press("Space");
-    assert.deepEqual(await fixture(page, "player.calls.filter(([name]) => name !== 'src').map(([name]) => name)"), ["play"]);
+    const active = () => page.evaluate(() => globalThis.fixture.element.shadowRoot.activeElement?.getAttribute("data-control") ?? null);
+    await update(page, { focus: { target: "mute" } });
+    assert.equal(await active(), "mute");
+    await update(page, { focus: { target: "seek_bar" } });
+    assert.equal(await active(), "seek_bar");
+    assert.deepEqual(await intents(page), []);
+    await update(page, { focus: { target: null } });
+    await page.locator("lux-player [part=root]").focus();
+    await page.keyboard.press("Tab");
+    assert.equal(await active(), "seek_bar");
+    assert.deepEqual(await intents(page), [["FOCUS_CONTROL", { argument: 2 }]]);
+    await page.keyboard.press("Tab");
+    assert.equal(await active(), "play_pause");
+    assert.deepEqual((await intents(page)).at(-1), ["FOCUS_CONTROL", { argument: 1 }]);
+  });
+});
+
+test("a mouse click focuses a control without telling the machine", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.getByRole("button", { name: "Mute" }).click();
+    assert.deepEqual(await intents(page), [["ACTIVATE", { argument: 3 }]]);
+  });
+});
+
+test("Tab goes to the machine only while the chrome is hidden", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await update(page, { modes: { chrome_visible: false } });
+    await page.locator("lux-player [part=root]").focus();
+    await page.keyboard.press("Tab");
+    assert.deepEqual(await keys(page), ["Tab"]);
+    await update(page, { modes: { chrome_visible: true } });
+    await clearCalls(page);
+    await page.keyboard.press("Tab");
+    assert.deepEqual(await keys(page), []);
   });
 });
 
@@ -289,7 +521,7 @@ test("every control has an accessible name and the player is a labelled group", 
       return [...root.querySelectorAll("button, input")].filter((node) => !node.hidden && node.getClientRects().length > 0)
         .map((node) => node.getAttribute("aria-label"));
     });
-    assert.ok(names.length >= 6);
+    assert.ok(names.length >= 8);
     assert.ok(names.every((name) => typeof name === "string" && name.length > 0), JSON.stringify(names));
     const snapshot = await page.locator("lux-player").ariaSnapshot();
     assert.match(snapshot, /group "Media player"/);
@@ -299,22 +531,88 @@ test("every control has an accessible name and the player is a labelled group", 
   });
 });
 
-test("the muted state and volume are exposed to assistive technology", async () => {
-  await withPlayer({}, { settings: defaults, state: { ...playing, volume: 0.5 } }, async (page) => {
-    const volume = page.getByRole("slider", { name: "Volume" });
-    assert.equal(await volume.getAttribute("aria-valuetext"), "50%");
-    await page.getByRole("button", { name: "Mute" }).click();
-    assert.equal(await volume.getAttribute("aria-valuetext"), "Muted");
-    assert.equal(await page.getByRole("button", { name: "Mute" }).getAttribute("aria-pressed"), "true");
+test("announcements are spoken once, politely or assertively", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await update(page, { announcements: { queue: [{ sequence: 1, key: "announce.play", args: {}, politeness: "polite" }] } });
+    assert.equal(await page.locator("lux-player [aria-live=polite]").textContent(), "Playing");
+    await fixture(page, "(element.shadowRoot.querySelector('[aria-live=polite]').textContent = 'spoken', 0)");
+    await update(page, { announcements: { queue: [{ sequence: 1, key: "announce.play", args: {}, politeness: "polite" }] } });
+    assert.equal(await page.locator("lux-player [aria-live=polite]").textContent(), "spoken");
+    await update(page, { announcements: { queue: [{ sequence: 2, key: "announce.error", args: { code: 4001 }, politeness: "assertive" }] } });
+    assert.equal(await page.locator("lux-player [aria-live=assertive]").textContent(), "Playback error 4001");
+    assert.equal(await page.locator("lux-player [aria-live=polite]").textContent(), "spoken");
   });
 });
 
-test("state changes are announced politely", async () => {
+test("the settings menu renders the menu section with nested levels and sends picks", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
-    await page.getByRole("button", { name: "Play" }).click();
-    assert.equal(await page.locator("lux-player [aria-live=polite]").textContent(), "Playing");
-    await page.getByRole("button", { name: "Pause" }).click();
-    assert.equal(await page.locator("lux-player [aria-live=polite]").textContent(), "Paused");
+    const root = {
+      id: "", label_key: "", kind: "choice", selected: false, children: [
+        {
+          id: "audio", label_key: "menu.audio", kind: "submenu", selected: false, children: [
+            { id: "audio:1", label_key: "menu.literal", label_args: { text: "English" }, kind: "choice", selected: true, children: [] },
+            { id: "audio:2", label_key: "menu.literal", label_args: { text: "Deutsch" }, kind: "choice", selected: false, children: [] },
+          ],
+        },
+        {
+          id: "quality", label_key: "menu.quality", kind: "submenu", selected: false, children: [
+            { id: "quality:auto", label_key: "menu.quality.auto", kind: "choice", selected: true, children: [] },
+          ],
+        },
+        { id: "captions", label_key: "menu.literal", label_args: { text: "Captions" }, kind: "toggle", selected: true, children: [] },
+      ],
+    };
+    assert.equal(await page.getByRole("menu").count(), 0);
+    await update(page, { menu: { open: true, path: [], highlighted: 1, root }, controlsOverrides: { menuOpen: true } });
+    assert.equal(await page.getByRole("menu").count(), 1);
+    assert.equal(await page.getByRole("menu").getAttribute("aria-label"), "Settings");
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Audio", "Quality"]);
+    assert.equal(await page.getByRole("menuitemcheckbox", { name: "Captions" }).getAttribute("aria-checked"), "true");
+    assert.equal(await page.getByRole("menuitem", { name: "Audio" }).getAttribute("aria-haspopup"), "menu");
+    assert.equal(await page.locator("lux-player [part~=settings-button]").getAttribute("aria-expanded"), "true");
+    assert.equal(await fixture(page, "element.shadowRoot.activeElement.textContent"), "Quality");
+    await page.getByRole("menuitem", { name: "Audio" }).click();
+    assert.deepEqual((await intents(page)).at(-1), ["MENU_PICK", { argument: 0 }]);
+
+    await update(page, { menu: { open: true, path: [0], highlighted: 0, root } });
+    assert.deepEqual(await page.getByRole("menuitemradio").allTextContents(), ["English", "Deutsch"]);
+    assert.equal(await page.getByRole("menuitemradio", { name: "English" }).getAttribute("aria-checked"), "true");
+    assert.equal(await page.getByRole("menuitemradio", { name: "Deutsch" }).getAttribute("aria-checked"), "false");
+    assert.equal(await page.getByRole("menu").getAttribute("aria-label"), "Audio");
+    assert.equal(await fixture(page, "element.shadowRoot.activeElement.textContent"), "English");
+    await page.getByRole("menuitemradio", { name: "Deutsch" }).click();
+    assert.deepEqual((await intents(page)).at(-1), ["MENU_PICK", { argument: 1 }]);
+    await page.getByRole("button", { name: /Audio/ }).click();
+    assert.deepEqual((await intents(page)).at(-1), ["MENU_BACK", {}]);
+
+    await update(page, { focus: { target: "settings" }, menu: { open: false, path: [], highlighted: 0, root } });
+    assert.equal(await page.getByRole("menu").count(), 0);
+    assert.equal(await fixture(page, "element.shadowRoot.activeElement.getAttribute('data-control')"), "settings");
+  });
+});
+
+test("a menu label with an unknown key falls back to the key", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    const root = {
+      id: "", label_key: "", kind: "choice", selected: false, children: [
+        { id: "x", label_key: "menu.unknown_entry", kind: "choice", selected: false, children: [] },
+      ],
+    };
+    await update(page, { menu: { open: true, path: [], highlighted: 0, root } });
+    assert.deepEqual(await page.getByRole("menuitemradio").allTextContents(), ["menu.unknown_entry"]);
+  });
+});
+
+test("a click on the surface closes an open menu instead of toggling playback", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    const root = {
+      id: "", label_key: "", kind: "choice", selected: false, children: [
+        { id: "quality", label_key: "menu.quality", kind: "submenu", selected: false, children: [] },
+      ],
+    };
+    await update(page, { menu: { open: true, path: [], highlighted: 0, root } });
+    await page.locator("lux-player [part=surface]").click({ position: { x: 20, y: 20 } });
+    assert.deepEqual(await intents(page), [["BACK", {}]]);
   });
 });
 
@@ -338,6 +636,7 @@ test("the captions and speed menus are keyboard operable and restore focus", asy
     await page.keyboard.press("Escape");
     assert.equal(await page.getByRole("menu").count(), 0);
     assert.equal(await captions.evaluate((node) => node.getRootNode().activeElement === node), true);
+    assert.deepEqual(await keys(page), []);
 
     await page.getByRole("button", { name: "Speed" }).click();
     assert.deepEqual(await page.getByRole("menuitemradio").allTextContents(), ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"]);
@@ -347,7 +646,7 @@ test("the captions and speed menus are keyboard operable and restore focus", asy
   });
 });
 
-test("the captions button appears only when text tracks exist", async () => {
+test("the captions button appears only when text tracks exist and c toggles them", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
     assert.equal(await page.getByRole("button", { name: "Captions" }).count(), 0);
     await fixture(page, "(player.tracks = [{ id: 'en', kind: 0, label: 'English', language: 'en', mode: 0 }], player.emit('loadedmetadata'), 0)");
@@ -366,126 +665,139 @@ test("the statistics overlay lists engine statistics and integrator extras", asy
     await page.getByRole("button", { name: "Statistics" }).click();
     assert.equal(await page.getByRole("button", { name: "Statistics" }).getAttribute("aria-pressed"), "true");
     await fixture(page, "(element.statsExtras = { 'Output path': 'mse', 'WASM variant': 'single' }, 0)");
-    const text = await page.locator("lux-player [part=stats]").innerText();
-    assert.match(text, /Dropped frames\s+3/);
-    assert.match(text, /Bitrate \(kbit\/s\)\s+1200/);
-    assert.match(text, /Rendition switches\s+2/);
-    assert.match(text, /Output path\s+mse/);
-    assert.match(text, /WASM variant\s+single/);
+    const stats = await page.locator("lux-player [part=stats]").innerText();
+    assert.match(stats, /Dropped frames\s+3/);
+    assert.match(stats, /Bitrate \(kbit\/s\)\s+1200/);
+    assert.match(stats, /Rendition switches\s+2/);
+    assert.match(stats, /Output path\s+mse/);
+    assert.match(stats, /WASM variant\s+single/);
     await page.getByRole("button", { name: "Statistics" }).click();
     assert.equal(await page.locator("lux-player [part=stats]").isVisible(), false);
   });
 });
 
-test("errors and buffering are shown on the surface", async () => {
-  await withPlayer({}, { settings: defaults, state: { ...playing, paused: false, readyState: 1 } }, async (page) => {
-    await fixture(page, "(player.emit('waiting'), 0)");
-    assert.equal(await page.locator("lux-player [part=spinner]").isVisible(), true);
-    await fixture(page, "(player.readyState = 4, player.emit('playing'), 0)");
-    assert.equal(await page.locator("lux-player [part=spinner]").isVisible(), false);
-    await fixture(page, "(player.error = { code: 2 }, player.emit('error'), 0)");
-    const alert = page.getByRole("alert");
-    assert.match(await alert.innerText(), /Playback error\s+Network error 2\./);
-    assert.equal(await page.locator("lux-player [part=spinner]").isVisible(), false);
+test("the spinner and the error panel come from the modes section", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    const spinner = page.locator("lux-player [part=spinner]");
+    const panel = page.locator("lux-player [part=error]");
+    await update(page, { modes: { phase: "buffering", spinner: false } });
+    assert.equal(await spinner.isVisible(), false);
+    await update(page, { modes: { phase: "buffering", spinner: true } });
+    assert.equal(await spinner.isVisible(), true);
+    await update(page, { modes: { phase: "playing", spinner: false } });
+    assert.equal(await spinner.isVisible(), false);
+    assert.equal(await panel.isVisible(), false);
+    await update(page, { modes: { phase: "error", error: { code: 1001, retryable: true } } });
+    assert.match(await panel.innerText(), /Playback error\s+Network error 1001\./);
+    await update(page, { modes: { phase: "error", error: { code: 4003, retryable: false } } });
+    assert.match(await panel.innerText(), /Decoder error 4003\./);
+    await update(page, { modes: { phase: "error", error: { code: 8001, retryable: false } } });
+    assert.match(await panel.innerText(), /Playback stopped\. Error 8001\./);
+    await update(page, { modes: { phase: "idle", error: null } });
+    assert.equal(await panel.isVisible(), false);
   });
 });
 
-test("the controls hide after the configured inactivity while playing and stay while paused", async () => {
-  await withPlayer({}, { settings: { ...defaults, "ui.controls.auto_hide_ms": 1500 }, state: { duration: 100, paused: false } }, async (page) => {
+test("chrome visibility, picture-in-picture suspension and the ad band come from the modes section", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
     const controls = page.locator("lux-player [part=controls]");
     const hidden = () => page.evaluate(() => getComputedStyle(globalThis.fixture.element.shadowRoot.querySelector("[part=controls]")).visibility === "hidden");
-    await page.clock.install();
-    await fixture(page, "(element.showControls(), 0)");
-    await page.clock.runFor(1400);
-    assert.equal(await controls.isVisible(), true);
-    await page.clock.runFor(200);
-    await page.waitForFunction(() => getComputedStyle(globalThis.fixture.element.shadowRoot.querySelector("[part=controls]")).visibility === "hidden");
-    assert.equal(await hidden(), true);
-    await page.locator("lux-player [part=root]").dispatchEvent("pointermove");
-    assert.equal(await hidden(), false);
-    await fixture(page, "(player.pause(), 0)");
-    await page.clock.runFor(5000);
-    assert.equal(await hidden(), false);
-  });
-});
-
-test("spatial navigation moves focus between controls with the arrow keys on a touch device", async () => {
-  await withPlayer({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: true }, { settings: defaults, state: playing }, async (page) => {
-    const active = () => page.evaluate(() => {
-      const node = globalThis.fixture.element.shadowRoot.activeElement;
-      return node === null ? null : node.getAttribute("data-control");
-    });
-    await page.locator("lux-player [part=root]").focus();
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await active(), "play");
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await active(), "mute");
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await active(), "speed");
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await active(), "stats");
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await active(), "stats");
-    await page.keyboard.press("ArrowUp");
-    assert.equal(await active(), "seek");
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await fixture(page, "player.currentTime"), 25);
-    await page.keyboard.press("ArrowLeft");
-    assert.equal(await fixture(page, "player.currentTime"), 20);
-    await page.keyboard.press("ArrowDown");
-    assert.notEqual(await active(), "seek");
-    for (let attempt = 0; attempt < 8 && (await active()) !== "play"; attempt += 1) {
-      await page.keyboard.press("ArrowLeft");
-    }
-    assert.equal(await active(), "play");
-    await page.keyboard.press("Enter");
-    assert.equal(await fixture(page, "player.paused"), false);
-    assert.equal(await active(), "play");
-    await page.keyboard.press("ArrowDown");
-    assert.equal(await active(), "play");
-  });
-});
-
-test("a volume slider reached by Tab changes the volume with the arrow keys in spatial mode", async () => {
-  await withPlayer({}, { settings: { ...defaults, "ui.spatial_navigation": "on", "ui.controls.volume_step": 0.1 }, state: { ...playing, volume: 0.5 } }, async (page) => {
-    await page.getByRole("slider", { name: "Volume" }).focus();
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await fixture(page, "player.volume"), 0.6);
-    await page.keyboard.press("ArrowLeft");
-    await page.keyboard.press("ArrowLeft");
-    assert.equal(await fixture(page, "player.volume"), 0.4);
-  });
-});
-
-test("spatial navigation setting overrides detection in both directions", async () => {
-  await withPlayer({}, { settings: { ...defaults, "ui.spatial_navigation": "on" }, state: playing }, async (page) => {
-    await page.locator("lux-player [part=root]").focus();
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await fixture(page, "player.currentTime"), 20);
-    assert.equal(await fixture(page, "element.shadowRoot.activeElement.getAttribute('data-control')"), "play");
-  });
-  await withPlayer({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: true }, { settings: { ...defaults, "ui.spatial_navigation": "off" }, state: playing }, async (page) => {
-    await page.locator("lux-player [part=root]").focus();
-    await page.keyboard.press("ArrowRight");
-    assert.equal(await fixture(page, "player.currentTime"), 25);
-  });
-});
-
-test("controls are operable by touch and the surface toggles them", async () => {
-  await withPlayer({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: true }, { settings: defaults, state: { ...playing, paused: false } }, async (page) => {
-    const controls = page.locator("lux-player [part=controls]");
-    await page.getByRole("button", { name: "Pause" }).tap();
-    assert.equal(await fixture(page, "player.paused"), true);
-    await page.getByRole("button", { name: "Play" }).tap();
-    assert.equal(await fixture(page, "player.paused"), false);
-    await page.evaluate(() => document.documentElement.setAttribute("data-lux-density", "phone"));
-    const box = await page.getByRole("button", { name: "Pause" }).boundingBox();
-    assert.ok(box.width >= 47.9 && box.height >= 47.9, JSON.stringify(box));
-    await page.locator("lux-player [part=surface]").tap({ position: { x: 100, y: 60 } });
+    await update(page, { modes: { chrome_visible: false } });
     await page.waitForFunction(() => getComputedStyle(globalThis.fixture.element.shadowRoot.querySelector("[part=controls]")).visibility === "hidden");
     assert.equal(await controls.isVisible(), false);
+    await update(page, { modes: { chrome_visible: true } });
+    assert.equal(await hidden(), false);
+    await update(page, { modes: { pip: { suspended: true, held: false, restore: "inline", captions_mirrored: false } } });
+    await page.waitForFunction(() => getComputedStyle(globalThis.fixture.element.shadowRoot.querySelector("[part=controls]")).visibility === "hidden");
+    assert.equal(await fixture(page, "element.shadowRoot.querySelector('.root').hasAttribute('data-pip-suspended')"), true);
+    await update(page, { modes: { pip: { suspended: false, held: false, restore: "inline", captions_mirrored: false } } });
+    assert.equal(await hidden(), false);
+    const ad = { active: true, owner: "ui", skip: "waiting", phase: "playing", provider_owns_skip: false, show_countdown: true, show_pod_position: true, countdown_seconds: 3, pod_index: 1, pod_size: 2 };
+    await update(page, { modes: { ad } });
+    assert.match(await text(page, "[part=ad-band]"), /Ad 1 of 2\s*Skip in 3 seconds/);
+    await update(page, { modes: { ad: { ...ad, active: false } } });
+    assert.equal(await page.locator("lux-player [part=ad-band]").isVisible(), false);
+  });
+});
+
+test("no timer is created for any interface behaviour", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.evaluate(() => {
+      globalThis.timers = [];
+      for (const name of ["setTimeout", "setInterval"]) {
+        const original = globalThis[name];
+        globalThis[name] = (...args) => {
+          globalThis.timers.push(name);
+          return original(...args);
+        };
+      }
+    });
+    await page.locator("lux-player [part=root]").hover();
+    await page.mouse.move(30, 30);
+    await page.mouse.move(60, 60);
+    await page.getByRole("button", { name: "Play" }).click();
+    await page.keyboard.press("ArrowRight");
+    await update(page, { modes: { chrome_visible: false } });
+    await update(page, { modes: { chrome_visible: true, spinner: true } });
+    await fixture(page, "(player.emit('timeupdate'), player.emit('pause'), 0)");
+    assert.deepEqual(await page.evaluate(() => globalThis.timers), []);
+  });
+});
+
+test("pointer input over the player sends activity and pins the controls", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.locator("lux-player [part=surface]").hover({ position: { x: 20, y: 20 } });
+    assert.ok((await rawIntents(page)).some(([kind]) => kind === "POINTER_ACTIVITY"));
+    await clearCalls(page);
+    await page.getByRole("button", { name: "Play" }).hover();
+    const sent = (await rawIntents(page)).map(([kind]) => kind);
+    assert.ok(sent.includes("POINTER_ENTERED"), JSON.stringify(sent));
+    await clearCalls(page);
+    await page.locator("lux-player [part=surface]").hover({ position: { x: 20, y: 20 } });
+    assert.ok((await rawIntents(page)).some(([kind]) => kind === "POINTER_LEFT"));
+  });
+});
+
+test("a click on the surface toggles playback with a fine pointer and the controls on a touch device", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await page.locator("lux-player [part=surface]").click({ position: { x: 20, y: 20 } });
+    assert.ok((await intents(page)).some(([kind]) => kind === "TOGGLE_PLAY"));
+  });
+  await withPlayer({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: true }, { settings: defaults, state: playing }, async (page) => {
+    await page.getByRole("button", { name: "Play" }).tap();
+    assert.deepEqual(await intents(page), [["ACTIVATE", { argument: 1 }]]);
+    await clearCalls(page);
     await page.locator("lux-player [part=surface]").tap({ position: { x: 100, y: 60 } });
-    assert.equal(await controls.isVisible(), true);
+    assert.deepEqual(await intents(page), [["TOGGLE_CONTROLS", {}]]);
+    await page.evaluate(() => document.documentElement.setAttribute("data-lux-density", "phone"));
+    const box = await page.getByRole("button", { name: "Play" }).boundingBox();
+    assert.ok(box.width >= 47.9 && box.height >= 47.9, JSON.stringify(box));
+  });
+});
+
+test("a presentation request enters fullscreen from the gesture and the change is reported", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await fixture(page, "(globalThis.effects = [], element.addEventListener('uieffect', (event) => globalThis.effects.push(event.detail.kind)), 0)");
+    await page.getByRole("button", { name: "Full screen" }).evaluate((node) => {
+      node.addEventListener("click", () => globalThis.fixture.ui.emitEffect({ kind: 0, sequence: 1, presentation: 1, enabled: false, text: "" }), { once: true });
+    });
+    await page.getByRole("button", { name: "Full screen" }).click();
+    await page.waitForFunction(() => document.fullscreenElement === globalThis.fixture.element);
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "FULLSCREEN"));
+    assert.deepEqual(await page.evaluate(() => globalThis.effects), [0]);
+    await fixture(page, "(ui.emitEffect({ kind: 0, sequence: 2, presentation: 0, enabled: false, text: '' }), 0)");
+    await page.waitForFunction(() => document.fullscreenElement === null);
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "INLINE"));
+  });
+});
+
+test("a presentation request that the browser refuses reports the unchanged mode and other effects are forwarded", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await fixture(page, "(globalThis.effects = [], element.requestFullscreen = () => Promise.reject(new Error('denied')), element.addEventListener('uieffect', (event) => globalThis.effects.push(event.detail)), 0)");
+    await fixture(page, "(ui.emitEffect({ kind: 0, sequence: 1, presentation: 1, enabled: false, text: '' }), ui.emitEffect({ kind: 2, sequence: 2, presentation: 0, enabled: false, text: 'share' }), 0)");
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation"));
+    assert.deepEqual(await fixture(page, "ui.calls.filter((call) => call[0] === 'presentation')"), [["presentation", "INLINE"]]);
+    assert.deepEqual((await page.evaluate(() => globalThis.effects)).map((effect) => [effect.kind, effect.text]), [[0, ""], [2, "share"]]);
   });
 });
 
@@ -497,15 +809,19 @@ test("the player locale follows the lang attribute and mirrors right-to-left lan
     assert.notEqual(label, "Play");
     await fixture(page, "(element.setAttribute('lang', 'ar-XB'), 0)");
     assert.equal(await fixture(page, "element.shadowRoot.querySelector('[part=root]').getAttribute('dir')"), "rtl");
+    assert.equal(await fixture(page, "element.shadowRoot.querySelector('[part=bar]').getAttribute('dir')"), "ltr");
     assert.match(await page.locator("lux-player [part~=play-button]").getAttribute("aria-label"), /^\[.*\]$/);
   });
 });
 
-test("detaching the player stops event handling and leaves the player running", async () => {
+test("replacing the UI factory recreates the UI and detaching stops event handling", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await fixture(page, "(globalThis.fixture.first = ui, element.uiFactory = (target, options) => (globalThis.fixture.ui = new (globalThis.fixture.ui.constructor)(target, options)), 0)");
+    assert.equal(await page.evaluate(() => globalThis.fixture.first.disposed), true);
+    assert.equal(await page.evaluate(() => globalThis.fixture.ui !== globalThis.fixture.first), true);
+    assert.equal(await page.getByRole("button", { name: "Play" }).count(), 1);
     await fixture(page, "(globalThis.seen = 0, element.addEventListener('pause', () => { globalThis.seen += 1; }), element.detachPlayer(), player.emit('pause'), 0)");
     assert.equal(await page.evaluate(() => globalThis.seen), 0);
     assert.equal(await fixture(page, "element.player"), null);
-    assert.equal(await page.getByRole("button", { name: "Play" }).isDisabled(), true);
   });
 });

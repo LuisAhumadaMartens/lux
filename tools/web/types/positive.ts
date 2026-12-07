@@ -64,6 +64,9 @@ renderSettingsPanel(panelModel, container).dispose();
 
 const element: LuxPlayerElement = document.createElement("lux-player");
 element.player = player;
+element.uiFactory = (target, options) => LuxUi.create(target, options);
+element.addEventListener("uieffect", (event) => { void event.detail.kind; });
+element.addEventListener("uierror", (event) => { void event.detail.error; });
 element.statsExtras = { "Output path": "mse", "WASM variant": 1 };
 element.cueMarkers = [1, 2, 3];
 element.labels = { speed: "Rate" };

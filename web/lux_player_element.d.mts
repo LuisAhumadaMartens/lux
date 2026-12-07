@@ -1,4 +1,5 @@
-import type { LuxPlayerEventMap, LuxTimeRange } from "./lux.d.ts";
+import type { LuxPlayer, LuxPlayerEventMap, LuxTimeRange } from "./lux.d.ts";
+import type { LuxUi, LuxUiCreateOptions, LuxUiEffectDetail } from "./lux_ui.d.mts";
 
 export interface LuxPlayerLike extends EventTarget {
   src: string;
@@ -38,11 +39,17 @@ export interface LuxPlayerLabels {
 export declare const FORWARDED_EVENTS: readonly (keyof LuxPlayerEventMap)[];
 export declare const PLAYBACK_RATES: readonly number[];
 export declare const DEFAULT_LABELS: Readonly<LuxPlayerLabels>;
-export declare function iconUrl(name: "play" | "pause" | "volumeOn" | "volumeOff" | "captions" | "settings" | "spinner"): string;
+export declare function iconUrl(token: string): string;
+
+export type LuxPlayerUiFactory = (player: LuxPlayer, options: Required<Pick<LuxUiCreateOptions, "layout" | "rtl">>) => LuxPlayerUiLike;
+
+export type LuxPlayerUiLike = Pick<LuxUi, "dispatch" | "dispatchKey" | "notifyPresentation" | "takeFrame" | "section" | "now" | "dispose" | "addEventListener" | "removeEventListener">;
 
 export declare class LuxPlayerElement extends HTMLElement {
   static readonly observedAttributes: readonly string[];
   player: LuxPlayerLike | null;
+  uiFactory: LuxPlayerUiFactory;
+  readonly ui: LuxPlayerUiLike | null;
   readonly videoElement: HTMLVideoElement;
   readonly canvasElement: HTMLCanvasElement;
   src: string;
@@ -63,7 +70,9 @@ export declare class LuxPlayerElement extends HTMLElement {
   attachPlayer(player: LuxPlayerLike | null): void;
   detachPlayer(): void;
   showControls(): void;
-  addEventListener<K extends keyof LuxPlayerEventMap | "playrejected">(type: K, listener: (event: CustomEvent) => void, options?: boolean | AddEventListenerOptions): void;
+  addEventListener(type: "uieffect", listener: (event: CustomEvent<LuxUiEffectDetail>) => void, options?: boolean | AddEventListenerOptions): void;
+  addEventListener(type: "uierror", listener: (event: CustomEvent<{ readonly error: unknown }>) => void, options?: boolean | AddEventListenerOptions): void;
+  addEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: (event: CustomEvent) => void, options?: boolean | AddEventListenerOptions): void;
   addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;
 }
 
