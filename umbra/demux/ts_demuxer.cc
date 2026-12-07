@@ -194,6 +194,7 @@ void TsDemuxer::DropAllPartial() {
     stream.pes_active = false;
     stream.pes.clear();
     stream.unit = AccessUnit();
+    stream.delimiters_seen = false;
     stream.caption_reorder.Clear();
   }
 }
@@ -386,10 +387,50 @@ absl::Status TsDemuxer::HandlePacket(std::span<const uint8_t> packet,
   return failure_;
 }
 
+namespace {
+
+std::vector<size_t> FindAccessUnitStarts(CaptionCodec codec,
+                                         std::span<const uint8_t> data,
+                                         size_t from) {
+  std::vector<size_t> starts;
+  for (size_t index = from; index + 4 <= data.size(); ++index) {
+    if (data[index] != 0 || data[index + 1] != 0 || data[index + 2] != 1) {
+      continue;
+    }
+    const uint8_t header = data[index + 3];
+    const bool delimiter = codec == CaptionCodec::kH264
+                               ? (header & 0x1FU) == 9
+                               : ((header >> 1U) & 0x3FU) == 35;
+    if (!delimiter) {
+      index += 2;
+      continue;
+    }
+    starts.push_back(index > 0 && data[index - 1] == 0 ? index - 1 : index);
+    index += 2;
+  }
+  return starts;
+}
+
+}
+
 void TsDemuxer::DropPartial(Stream& stream) {
+  bool begins_at_delimiter = false;
+  if (stream.pes_active) {
+    const std::optional<ts::PesHeader> header = ts::ParsePesHeader(stream.pes);
+    if (header.has_value() && header->payload_offset <= stream.pes.size()) {
+      const std::span<const uint8_t> payload =
+          std::span<const uint8_t>(stream.pes).subspan(header->payload_offset);
+      const std::vector<size_t> starts = FindAccessUnitStarts(
+          stream.kind == ts::EsKind::kH264 ? CaptionCodec::kH264
+                                           : CaptionCodec::kHevc,
+          payload, 0);
+      begins_at_delimiter = !starts.empty() && starts.front() == 0;
+    }
+  }
+  stream.unit.torn =
+      stream.unit.torn || (stream.unit.active && !begins_at_delimiter);
   stream.pes_active = false;
   stream.pes.clear();
-  stream.unit.lost = stream.unit.active;
   stream.discontinuity_pending = true;
 }
 
@@ -634,6 +675,7 @@ void TsDemuxer::HandleEsPacket(Stream& stream, const ts::PacketHeader& header,
   if (stream.pes.size() > kTsMaxPesBytes) {
     stream.pes_active = false;
     stream.pes.clear();
+    stream.unit.torn = stream.unit.torn || stream.unit.active;
     stream.discontinuity_pending = true;
     ++stats_.dropped_pes;
     return;
@@ -644,6 +686,7 @@ void TsDemuxer::HandleEsPacket(Stream& stream, const ts::PacketHeader& header,
   if (stream.pes[0] != 0 || stream.pes[1] != 0 || stream.pes[2] != 1) {
     stream.pes_active = false;
     stream.pes.clear();
+    stream.unit.torn = stream.unit.torn || stream.unit.active;
     stream.discontinuity_pending = true;
     ++stats_.dropped_pes;
     return;
@@ -660,6 +703,7 @@ void TsDemuxer::CompleteOrDrop(Stream& stream) {
   if (stream.pes_expected != 0 && stream.pes.size() < stream.pes_expected) {
     stream.pes_active = false;
     stream.pes.clear();
+    stream.unit.torn = stream.unit.torn || stream.unit.active;
     stream.discontinuity_pending = true;
     ++stats_.dropped_pes;
     return;
@@ -692,6 +736,7 @@ void TsDemuxer::HandlePes(Stream& stream, std::span<const uint8_t> pes,
   const std::optional<ts::PesHeader> header = ts::ParsePesHeader(pes);
   if (!header.has_value()) {
     ++stats_.dropped_pes;
+    stream.unit.torn = stream.unit.torn || stream.unit.active;
     stream.discontinuity_pending = true;
     return;
   }
@@ -746,32 +791,6 @@ bool TsDemuxer::JumpDetected(Stream& stream, int64_t ticks) {
   return jump;
 }
 
-namespace {
-
-std::vector<size_t> FindAccessUnitStarts(CaptionCodec codec,
-                                         std::span<const uint8_t> data,
-                                         size_t from) {
-  std::vector<size_t> starts;
-  for (size_t index = from; index + 4 <= data.size(); ++index) {
-    if (data[index] != 0 || data[index + 1] != 0 || data[index + 2] != 1) {
-      continue;
-    }
-    const uint8_t header = data[index + 3];
-    const bool delimiter = codec == CaptionCodec::kH264
-                               ? (header & 0x1FU) == 9
-                               : ((header >> 1U) & 0x3FU) == 35;
-    if (!delimiter) {
-      index += 2;
-      continue;
-    }
-    starts.push_back(index > 0 && data[index - 1] == 0 ? index - 1 : index);
-    index += 2;
-  }
-  return starts;
-}
-
-}
-
 void TsDemuxer::EmitAccessUnit(Stream& stream, std::span<const uint8_t> data,
                                const AccessUnit& unit) {
   if (unit.torn) {
@@ -815,12 +834,6 @@ void TsDemuxer::AssembleVideo(Stream& stream, std::span<const uint8_t> payload,
   if (had_unit && !starts.empty() && starts.front() == 0) {
     starts.erase(starts.begin());
   }
-  const bool continues =
-      had_unit && (starts.empty() || starts.front() > previous_size);
-  if (continues && current.lost) {
-    current.torn = true;
-  }
-  current.lost = false;
   const std::span<const uint8_t> whole = buffer;
   bool has_current = had_unit;
   size_t current_begin = 0;
@@ -856,8 +869,12 @@ void TsDemuxer::AssembleVideo(Stream& stream, std::span<const uint8_t> payload,
     return;
   }
   stream.unit = std::move(current);
-  stream.unit.data.assign(whole.begin() + static_cast<ptrdiff_t>(current_begin),
-                          whole.end());
+  if (current_begin == 0) {
+    stream.unit.data = std::move(buffer);
+  } else {
+    stream.unit.data.assign(
+        whole.begin() + static_cast<ptrdiff_t>(current_begin), whole.end());
+  }
   stream.unit.active = true;
 }
 
