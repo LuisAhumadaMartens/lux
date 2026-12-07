@@ -10,6 +10,7 @@
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/media_time.h"
+#include "umbra/base/time_ticks.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/manifest_error.h"
 #include "umbra/manifest/presentation.h"
@@ -53,12 +54,12 @@ const SegmentIndex* FindIndex(const Presentation& presentation,
 
 HlsReloadDecision HlsPlaylistReloadPolicy::OnResponse(
     const Presentation& presentation, const TrackId& playlist_track,
-    bool changed, absl::Time received_at, bool stale_playlist_failover) {
+    bool changed, base::TimeTicks received_at, bool stale_playlist_failover) {
   HlsReloadDecision decision;
   if (presentation.protocol != Protocol::kHls ||
       presentation.type != PresentationType::kDynamic ||
       !presentation.live.has_value()) {
-    last_change_.reset();
+    last_change_.erase(playlist_track);
     return decision;
   }
   const LiveInfo& live = *presentation.live;
@@ -66,8 +67,10 @@ HlsReloadDecision HlsPlaylistReloadPolicy::OnResponse(
       live.target_segment_duration->is_finite() &&
       live.target_segment_duration->InMicroseconds() > 0) {
     const absl::Duration target = ToAbslDuration(*live.target_segment_duration);
-    if (changed || !last_change_.has_value()) {
-      last_change_ = received_at;
+    auto last_change = last_change_.find(playlist_track);
+    if (changed || last_change == last_change_.end()) {
+      last_change_[playlist_track] = received_at;
+      last_change = last_change_.find(playlist_track);
     }
     const SegmentIndex* index = FindIndex(presentation, playlist_track);
     absl::Duration delay = target / 2;
@@ -80,7 +83,7 @@ HlsReloadDecision HlsPlaylistReloadPolicy::OnResponse(
     decision.reload = true;
     decision.delay = delay;
     decision.failover = stale_playlist_failover && !changed &&
-                        received_at - *last_change_ >= target * 3 / 2;
+                        received_at - last_change->second >= target * 3 / 2;
   }
   return decision;
 }
