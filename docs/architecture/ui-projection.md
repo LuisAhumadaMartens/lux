@@ -324,6 +324,73 @@ Track labels and identifiers come from manifests and containers. The serialiser 
 and control characters, passes well-formed UTF-8 through and writes U+FFFD for every byte that is not part of a
 well-formed sequence. A number that is not finite is written as `null`.
 
+## Caption frames
+
+Captions are not a UI section. ADR-0035 resolves timing, layout and style in Umbra and leaves shaping and painting to
+each renderer, so a renderer that lets the browser shape and wrap text needs the cue model, not glyph boxes. Two
+functions on the player project it. They work without a UI handle and in every build that has the UI module; a
+build without it returns `LUX_STATUS_UNSUPPORTED`.
+
+| Function | Purpose |
+| --- | --- |
+| `lux_player_take_caption_frame(player, &frame)` | Read the showing cues and the caption preferences, pin the result and report its version. |
+| `lux_player_read_caption_frame(player, json, &size)` | Copy the pinned document with the size protocol of the sections. Before the first take it returns `LUX_STATUS_INVALID_ARGUMENT`. |
+
+`lux_caption_frame` is `{struct_size, changed, version, showing, cue_count}`. `version` is a counter that starts at 1
+and increases whenever the document changes: a cue appears, ends or changes content, or a resolved preference
+changes. `changed` is 1 when the version differs from the previous take. `showing` is the number of text tracks
+whose mode is showing and whose kind is captions or subtitles. `cue_count` is the number of text cues in the
+document. While nothing is showing the document is empty and cheap, and a renderer that knows no track is showing
+does not call at all.
+
+### The document
+
+The first member is `version`. Times are integer microseconds and percentages are numbers from 0 to 100, as in
+the sections.
+
+| Member | Value |
+| --- | --- |
+| `showing` | As in the frame |
+| `safe_area` | `{inset_percent}`: the inset of the safe rectangle on every side, `(100 − text.layout.safe_area_percent) / 2`. Cue boxes are placed in this rectangle |
+| `avoid_controls` | The `text.layout.avoid_controls` setting |
+| `preferences` | The resolved style, below |
+| `cues` | The showing text cues of every showing track, in track order and then cue order |
+| `bitmap_cues` | The bitmap cues of those tracks that are active at the current time, each `{id, start_us, end_us, width, height}` with `id` a string; pixels do not cross the ABI |
+
+`preferences` is the result of `ResolveCaptionPreferences`: the field-by-field merge of the user's `text.*` settings
+and the platform. Every member is `null` when nothing overrides the author's value, so a renderer overrides exactly
+the fields that are not `null`: `enabled`, `font_family` (`default`, `monospace_serif`, `proportional_serif`,
+`monospace_sans`, `proportional_sans`, `casual`, `cursive` or `small_caps`), `font_size_scale`, `text_color`
+and `background_color` and `window_color` (`#rrggbb`), `text_opacity`, `background_opacity` and `window_opacity`
+(0 to 1), `edge_style` (`none`, `raised`, `depressed`, `uniform` or `drop_shadow`) and `position_offset_percent`.
+
+Each cue has:
+
+| Member | Value |
+| --- | --- |
+| `id`, `start_us`, `end_us` | The cue identifier as a decimal string, because it can exceed 2^53, and the cue's times |
+| `region` | The region identifier or `null` |
+| `writing_mode` | `horizontal` or `vertical_rl` |
+| `direction` | `ltr` or `rtl` |
+| `text_align` | `left`, `centre` or `right`, resolved against the direction |
+| `placement` | `flow` for cues that avoid each other, or `fixed` for a positioned ASS cue that stays where its author put it |
+| `box` | `{horizontal, vertical}`, two axis placements, below |
+| `fade_in_us`, `fade_out_us` | Fade durations, 0 when none |
+| `runs` | The styled runs: `{text, voice, language, classes, bold, italic, underline, font_family, font_size, colour}`, where `font_size` is in CSS pixels or 0 for the default and `colour` is `#rrggbbaa` or `null` |
+| `ruby` | The ruby annotation or `null` |
+
+An axis placement is `{from, anchor, unit, offset, extent}`. The box edge or point named by `anchor` (`start`,
+`centre` or `end`) sits `offset` from the `from` edge (`start` or `end`) of the safe rectangle, in `unit`
+`percent` of the rectangle's extent or `lines` of the caption line height. `extent` is the largest size of the box
+in percent of the rectangle's extent on that axis, or `null` when the content decides. With `from` `end` the anchor
+is always `end`. The placement follows the desktop compositor: the position and its alignment place the box along the
+inline axis; the line places it across, as a number of lines when the cue snaps to lines (`line_auto` and a missing
+line become the bottom line, and a negative line counts from the bottom) and as a percentage otherwise, with the line
+alignment as the anchor. A renderer keeps the box inside the safe rectangle and moves overlapping `flow` cues apart.
+
+The document is deterministic for a given cue set and settings, so its serialisation is the golden format of the
+caption suite (`test/umbra/player_ui/golden/`).
+
 ## What a renderer does
 
 A renderer holds no player state and no UI state beyond what it needs to draw.
@@ -354,7 +421,9 @@ Animation, layout and the platform's accessibility objects stay with the rendere
 ## Not yet covered
 
 - The web renderer (#927) and the browser's presentation calls (#155). The web binding is `LuxUi`, described in
-  [Web binding for the UI projection](web-ui-binding.md).
+  [Web binding for the UI projection](web-ui-binding.md). The caption layer that paints the
+  [caption frames](#caption-frames) is described in [Web caption layer](web-caption-layer.md); `<lux-player>` does
+  not create it yet.
 - The desktop window still runs its own driver until #928.
 - Captions and speed in the menu (#929), live changes of the `ui.*` and `ads.ui.*` settings and of
   `playback.seek.default_mode` through the C ABI (#930) and custom controls through the ABI (#931).
