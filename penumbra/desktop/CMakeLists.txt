@@ -188,6 +188,10 @@ if(APPLE)
   target_link_libraries(penumbra_desktop_port PRIVATE
     "-framework Foundation" "-framework CoreFoundation" "-framework CoreGraphics"
     "-framework CoreVideo" "-framework MediaAccessibility")
+  target_sources(penumbra_desktop_port PRIVATE video/metal_presenter.mm)
+  set_source_files_properties(video/metal_presenter.mm PROPERTIES
+    COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
+  target_link_libraries(penumbra_desktop_port PRIVATE "-framework Metal")
 endif()
 add_library(penumbra::desktop_port ALIAS penumbra_desktop_port)
 target_include_directories(penumbra_desktop_port PUBLIC

@@ -1,5 +1,7 @@
 #include "penumbra/desktop/video/plane_layout.h"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -57,6 +59,19 @@ std::optional<PlaneLayout> DescribePlanes(PixelFormat format, int32_t width,
       return std::nullopt;
   }
   return std::nullopt;
+}
+
+bool HasUsablePlanes(const DecodedVideoFrame& frame,
+                     const PlaneLayout& layout) {
+  for (size_t index = 0; index < layout.plane_count; ++index) {
+    const VideoPlane& plane = frame.planes.at(index);
+    if (plane.data == nullptr ||
+        static_cast<size_t>(std::max(plane.stride, 0)) <
+            layout.planes.at(index).RowBytes()) {
+      return false;
+    }
+  }
+  return true;
 }
 
 }
