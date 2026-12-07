@@ -23,9 +23,10 @@ see [ADR-0041](docs/adr/0041-releases-and-package-publication.md).
 
 ## What works today
 
-Checked on `main` (commit f7cfdf0, 7 December 2026) on macOS arm64 with the `debug` preset. `lux-cli` was
+Checked on `main` (commit 0edc5e0, 7 December 2026) on macOS arm64 with the `debug` preset. `lux-cli` was
 built from a clean worktree following the quick start below and run on generated 10 s and 60 s H.264 and AAC
-clips, with `--stats` printing the dropped-frame count:
+clips, with `--stats` printing the dropped-frame count. The HLS rows use streams that `ffmpeg` segmented from a
+10 s H.264 and AAC clip, served from a loopback HTTP server:
 
 | Source | Command | Observed |
 |--------|---------|----------|
@@ -36,8 +37,10 @@ clips, with `--stats` printing the dropped-frame count:
 | Local MP4 with `--start 8` | `lux-cli --headless --start 8 clip.mp4` | Exits 0 after 2.3 s, the remaining part of the clip. |
 | Local WebM (VP9 and Opus) and MPEG-TS, 5 s | `lux-cli --headless --stats clip.webm` | Both exit 0 after 5.5 s, 0 dropped frames. |
 | DASH, `SegmentTemplate` with a timeline, loopback HTTP | `lux-cli --headless --stats http://127.0.0.1:…/manifest.mpd` | Exits 0 after 10.8 s, 0 dropped frames. |
-| HLS media playlist, TS or fMP4 segments, loopback HTTP | `lux-cli --headless --stats http://127.0.0.1:…/index.m3u8` | Requests every segment and exits 0 after 0.8 s for a 10 s stream, with no audio output opened. Playback is drained, not paced ([#919](https://github.com/LuisAhumadaMartens/lux/issues/919)). |
-| HLS multivariant playlist, loopback HTTP | `lux-cli --headless http://127.0.0.1:…/master.m3u8` | Fails with `LUX-2001` and exit 14 ([#918](https://github.com/LuisAhumadaMartens/lux/issues/918)). |
+| HLS media playlist, TS or fMP4 segments, loopback HTTP | `lux-cli --headless --stats http://127.0.0.1:…/index.m3u8` | Both exit 0 after 10.9 s for a 10 s stream, 0 dropped frames, dummy audio output opened. |
+| HLS multivariant playlist (two TS renditions), loopback HTTP | `lux-cli --headless --stats http://127.0.0.1:…/master.m3u8` | Exits 0 after 10.9 s, 0 dropped frames, dummy audio output opened. |
+| HLS TS media and multivariant playlists, windowed | `lux-cli --stats http://127.0.0.1:…/index.m3u8` | Exit 0 after 10.6 s and 10.5 s, 0 dropped frames, Core Audio output opened. |
+| HLS TS media playlist with `--start 8` | `lux-cli --headless --start 8 http://127.0.0.1:…/index.m3u8` | Exits 0 after 3.9 s, the remaining part of the stream. |
 
 Headless mode uses null video output and dummy audio output. Exit status, elapsed time, dropped frames and,
 where noted, the audio output opening were observed. Whether every decoded frame is presented, and seek
@@ -50,7 +53,7 @@ Captions were not exercised: `lux-cli` does not select tracks.
 | Containers | Partial | MP4 and fragmented MP4, MPEG-TS and Matroska/WebM demuxers, plus an FFmpeg fallback demuxer, with fixture and fuzz tests. |
 | Video and audio codecs | Partial | Desktop software decode paths cover H.264, HEVC, VP8, VP9, AV1 (dav1d), AAC, Opus, Vorbis, MP3, AC-3, E-AC-3 and FLAC. Hardware decode and HDR are planned. |
 | Progressive playback | Partial | MP4, WebM and MPEG-TS files play in real time in the runs above. Seek accuracy beyond `--start` and unit tests, and A/V synchronisation over long runs, remain open ([M1](https://github.com/LuisAhumadaMartens/lux/milestone/2)). |
-| HLS | Partial | Media playlists load and every segment is fetched, but playback is not paced ([#919](https://github.com/LuisAhumadaMartens/lux/issues/919)) and multivariant playlists fail to load in `lux-cli` ([#918](https://github.com/LuisAhumadaMartens/lux/issues/918)). The engine can switch fMP4 video variants in tests. Live refresh, packed audio and broader rendition coverage remain open. |
+| HLS | Partial | Media and multivariant playlists with MPEG-TS or fMP4 segments play in real time with audio in the runs above. The engine can switch fMP4 and MPEG-TS video variants in tests. Conformance-vector playback and broader rendition coverage remain open. |
 | DASH | Partial | A `SegmentTemplate` stream plays in real time in the run above. `SegmentBase` and multi-period support have focused tests. Live and adaptive playback still need wider verification. |
 | Adaptive bitrate | Partial | Bandwidth estimation and selection logic exist with simulation tests; end-to-end switching on the conformance set is not shown. |
 | Text tracks | Partial | WebVTT, SubRip, TTML/IMSC, an ASS/SSA subset and CEA-608/708 parse or decode with unit and golden tests. Desktop caption rendering is partial and `lux-cli` does not select tracks. |
