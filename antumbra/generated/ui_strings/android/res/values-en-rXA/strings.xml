@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="ad_countdown" formatted="false">[{seconds, plural, one {Skíp íñ # séçóñd} other {Skíp íñ # séçóñds}} ~~~]</string>
+  <string name="ad_pod_position" formatted="false">[Ád {index} óf {count} ~~~]</string>
+  <string name="announce_ad_started" formatted="false">[Ádvértíséméñt ~~~]</string>
+  <string name="announce_error" formatted="false">[Pláýbáçk érrór {code} ~~~]</string>
+  <string name="announce_pause" formatted="false">[Páúséd ~~~]</string>
+  <string name="announce_play" formatted="false">[Pláýíñg ~~~]</string>
+  <string name="announce_seeked" formatted="false">[Pláýbáçk pósítíóñ çháñgéd tó {position_s, plural, one {# séçóñd} other {# séçóñds}} ~~~]</string>
+  <string name="control_fullscreen" formatted="false">[Fúll sçrééñ ~~~]</string>
+  <string name="control_mute" formatted="false">[Múté ~~~]</string>
+  <string name="control_pause" formatted="false">[Páúsé ~~~]</string>
+  <string name="control_play" formatted="false">[Pláý ~~~]</string>
+  <string name="control_seek" formatted="false">[Séék ~~~]</string>
+  <string name="control_settings" formatted="false">[Séttíñgs ~~~]</string>
+  <string name="control_skip_ad" formatted="false">[Skíp ád ~~~]</string>
+  <string name="control_volume" formatted="false">[Vólúmé ~~~]</string>
+  <string name="error_message" formatted="false">[{category, select, network {Ñétwórk érrór {code}.} decode {Déçódér érrór {code}.} other {Pláýbáçk stóppéd. Érrór {code}.}} ~~~]</string>
+  <string name="error_title" formatted="false">[Pláýbáçk érrór ~~~]</string>
+  <string name="time_live" formatted="false">[LÍVÉ ~~~]</string>
+  <string name="value_live" formatted="false">[Lívé, {behind_s, plural, one {# séçóñd} other {# séçóñds}} béhíñd ~~~]</string>
+  <string name="value_muted" formatted="false">[Mútéd ~~~]</string>
+  <string name="value_percent" formatted="false">[{percent}% ~~~]</string>
+  <string name="value_time_of_total" formatted="false">[{elapsed_s, plural, one {# séçóñd} other {# séçóñds}} óf {total_s, plural, one {# séçóñd} other {# séçóñds}} ~~~]</string>
+</resources>
