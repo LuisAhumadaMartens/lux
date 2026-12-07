@@ -567,15 +567,15 @@ std::shared_ptr<const manifest::Presentation> HlsAudioVideoPresentation(
   video.type = penumbra::StreamType::kVideo;
   video.tracks.push_back(deferred(*MakeVideoTrack("ts", 1, "v"),
                                   "https://cdn.example/video.m3u8", "video"));
+  if (alternate) {
+    video.tracks.push_back(deferred(*MakeVideoTrack("ts", 1, "alternate"),
+                                    "https://cdn.example/alternate.m3u8", "b"));
+  }
   manifest::SwitchingSet audio;
   audio.id = manifest::SwitchingSetId("audio");
   audio.type = penumbra::StreamType::kAudio;
   audio.tracks.push_back(
       deferred(*MakeAudioTrack("a"), "https://cdn.example/audio.m3u8", "a"));
-  if (alternate) {
-    audio.tracks.push_back(deferred(*MakeAudioTrack("alternate"),
-                                    "https://cdn.example/alternate.m3u8", "b"));
-  }
   manifest::Period period;
   period.id = manifest::PeriodId("period");
   period.start = penumbra::MediaTime::Zero();
@@ -602,12 +602,15 @@ class HlsPlaylistFailureTest : public ::testing::Test {
     const std::string playlist =
         "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n"
         "#EXTINF:4,\nsegment.ts\n";
-    ASSERT_TRUE(transport->video->SetScript(BodyScript(playlist)).ok());
     ASSERT_TRUE(transport->alternative->SetScript(BodyScript(playlist)).ok());
     penumbra::test::HttpScript failed;
     failed.status = status;
     failed.headers = std::move(headers);
-    ASSERT_TRUE(transport->audio->SetScript(std::move(failed)).ok());
+    ASSERT_TRUE(transport->video->SetScript(BodyScript(playlist)).ok());
+    ASSERT_TRUE(transport->audio
+                    ->SetScript(alternate ? BodyScript(playlist)
+                                          : std::move(failed))
+                    .ok());
     const auto fixture = ReadFixture("h264_aac.ts");
     ASSERT_FALSE(fixture.empty());
     ASSERT_TRUE(
@@ -678,9 +681,18 @@ TEST_F(HlsPlaylistFailureTest, ServerErrorRetriesWithBackoffThenFails) {
   EXPECT_EQ(transport->audio->Requests().size(), 4U);
 }
 
-TEST_F(HlsPlaylistFailureTest, AudioFailoverRequestsAlternatePlaylist) {
+TEST_F(HlsPlaylistFailureTest, VideoFailoverRequestsAlternatePlaylist) {
   Start(true, 404);
   ASSERT_GT(transport->audio->Pump(), 0U);
+  environment.RunUntilIdle();
+  ASSERT_GT(transport->media->Pump(), 0U);
+  environment.RunUntilIdle();
+  penumbra::test::HttpScript failed;
+  failed.status = 404;
+  ASSERT_TRUE(transport->video->SetScript(std::move(failed)).ok());
+  environment.FastForwardBy(absl::Seconds(4));
+  ASSERT_EQ(transport->video->Requests().size(), 2U);
+  ASSERT_GT(transport->video->Pump(), 0U);
   environment.RunUntilIdle();
   ASSERT_EQ(transport->alternative->Requests().size(), 1U)
       << (sink->error.has_value() ? sink->error->context.at("status_message")
@@ -688,15 +700,22 @@ TEST_F(HlsPlaylistFailureTest, AudioFailoverRequestsAlternatePlaylist) {
   ASSERT_GT(transport->alternative->Pump(), 0U);
   environment.RunUntilIdle();
   EXPECT_FALSE(sink->error.has_value());
-  EXPECT_EQ(transport->audio->Requests().size(), 1U);
+  EXPECT_EQ(transport->video->Requests().size(), 2U);
 }
 
 TEST_F(HlsPlaylistFailureTest, FailedAlternativesCannotCycleForever) {
   Start(true, 404, {}, absl::ZeroDuration());
+  ASSERT_GT(transport->audio->Pump(), 0U);
+  environment.RunUntilIdle();
+  ASSERT_GT(transport->media->Pump(), 0U);
+  environment.RunUntilIdle();
   penumbra::test::HttpScript failed;
   failed.status = 404;
+  ASSERT_TRUE(transport->video->SetScript(failed).ok());
   ASSERT_TRUE(transport->alternative->SetScript(std::move(failed)).ok());
-  ASSERT_GT(transport->audio->Pump(), 0U);
+  environment.FastForwardBy(absl::Seconds(4));
+  ASSERT_EQ(transport->video->Requests().size(), 2U);
+  ASSERT_GT(transport->video->Pump(), 0U);
   environment.RunUntilIdle();
   ASSERT_EQ(transport->alternative->Requests().size(), 1U);
   ASSERT_GT(transport->alternative->Pump(), 0U);
@@ -704,7 +723,7 @@ TEST_F(HlsPlaylistFailureTest, FailedAlternativesCannotCycleForever) {
   ASSERT_TRUE(sink->error.has_value());
   EXPECT_EQ(sink->error->context.at("http_status"), "404");
   environment.FastForwardBy(absl::Minutes(1));
-  EXPECT_EQ(transport->audio->Requests().size(), 1U);
+  EXPECT_EQ(transport->video->Requests().size(), 2U);
   EXPECT_EQ(transport->alternative->Requests().size(), 1U);
 }
 

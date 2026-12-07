@@ -1238,10 +1238,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     dependencies.timing = shared_from_this();
     dependencies.resolver = config_.index_resolver;
     if (dependencies.resolver == nullptr) {
-      dependencies.resolver =
-          config_.presentation->protocol == manifest::Protocol::kDash
-              ? CreateDashIndexResolver()
-              : CreateHlsIndexResolver();
+      if (config_.presentation->protocol == manifest::Protocol::kDash) {
+        dependencies.resolver = CreateDashIndexResolver();
+      } else if (config_.presentation->type !=
+                 manifest::PresentationType::kDynamic) {
+        dependencies.resolver = CreateHlsIndexResolver();
+      }
     }
     auto created =
         fetch::SegmentFetcher::Create(std::move(dependencies), config_.fetch);
