@@ -1540,6 +1540,26 @@ export const settingsPanelDescriptors = [
     "replacement": ""
   },
   {
+    "key": "network.cmsd.enabled",
+    "group": "network",
+    "kind": "boolean",
+    "control": "switch",
+    "default": false,
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [],
+    "description": "Whether Umbra reads CMSD-Dynamic response hints (estimated throughput etp and maximum suggested bitrate mb) from video media responses and caps automatic rendition selection with the lowest valid value. The default is off, following ADR-0020 and ADR-0033. A hint can only lower the choice: it never removes the lowest rendition and never overrides decoder, viewport, user or manual bounds.",
+    "apply": "next_load",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
     "key": "network.http.allow_https_to_http_redirect",
     "group": "network",
     "kind": "boolean",
