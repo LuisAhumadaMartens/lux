@@ -12,6 +12,13 @@ lux_target_options(penumbra_desktop_video_sink_test)
 gtest_discover_tests(penumbra_desktop_video_sink_test
   TEST_PREFIX "penumbra_desktop_video_sink_test.")
 
+add_executable(penumbra_desktop_headless_sink_test headless_video_sink_test.cc)
+target_link_libraries(penumbra_desktop_headless_sink_test PRIVATE
+  penumbra::desktop absl::status absl::time GTest::gtest_main)
+lux_target_options(penumbra_desktop_headless_sink_test)
+gtest_discover_tests(penumbra_desktop_headless_sink_test
+  TEST_PREFIX "penumbra_desktop_headless_sink_test.")
+
 add_executable(penumbra_desktop_presenter_test
   presenter_conformance.cc
   presenter_contract_test.cc)

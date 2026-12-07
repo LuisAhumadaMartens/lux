@@ -77,7 +77,7 @@ class AbiGeneratorTest(unittest.TestCase):
                 "MOVE_FOCUS OPEN_MENU MENU_NAVIGATE MENU_BACK MENU_ACTIVATE "
                 "MENU_PICK SKIP_AD ACTIVATE_CUSTOM PASS_BACK ENTER_PIP "
                 "EXIT_PIP TOGGLE_PIP CANCEL_PIP APP_BACKGROUNDED "
-                "APP_FOREGROUNDED")),
+                "APP_FOREGROUNDED TOGGLE_CAPTIONS")),
         ]
         for prefix, names in groups:
             expected.update({prefix + name: str(index)

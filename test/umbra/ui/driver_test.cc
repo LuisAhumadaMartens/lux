@@ -112,6 +112,24 @@ class UiDriverTest : public testing::Test {
         {.id = "high", .label = "", .height = 1080, .bitrate_bps = 6'000'000}};
   }
 
+  void ThreeTextTracks() {
+    player_.tracks.text = {{.id = "en",
+                            .label = "English",
+                            .language = "en",
+                            .kind = TextOptionKind::kSubtitles,
+                            .showing = false},
+                           {.id = "fr",
+                            .label = "",
+                            .language = "fr",
+                            .kind = TextOptionKind::kCaptions,
+                            .showing = false},
+                           {.id = "de",
+                            .label = "",
+                            .language = "de",
+                            .kind = TextOptionKind::kSubtitles,
+                            .showing = false}};
+  }
+
   void PickMenuItem(std::uint32_t submenu, std::uint32_t item) {
     driver_->Dispatch(Intent{Activate{.id = ControlId::kSettings}});
     driver_->Dispatch(Intent{MenuPick{.index = submenu}});
@@ -499,7 +517,7 @@ TEST_F(UiDriverTest, TheMenuListsAudioAndQualityFromThePlayer) {
   Load();
   const auto snapshot = driver_->TakeSnapshot();
   ASSERT_NE(snapshot->menu.root, nullptr);
-  ASSERT_EQ(snapshot->menu.root->children.size(), 2U);
+  ASSERT_EQ(snapshot->menu.root->children.size(), 3U);
   EXPECT_EQ(snapshot->menu.root->children[0].id, "audio");
   EXPECT_EQ(snapshot->menu.root->children[1].id, "quality");
   EXPECT_EQ(snapshot->menu.root->children[1].children.size(), 4U);
@@ -509,10 +527,138 @@ TEST_F(UiDriverTest, TheMenuListsAudioAndQualityFromThePlayer) {
 TEST_F(UiDriverTest, TrackSignalsRebuildTheMenu) {
   Create();
   Load();
-  EXPECT_TRUE(driver_->TakeSnapshot()->menu.root->children.empty());
+  EXPECT_EQ(driver_->TakeSnapshot()->menu.root->children.size(), 1U);
   TwoAudioThreeQualities();
   player_.Emit(PlayerSignal::kTracksChanged);
-  EXPECT_EQ(driver_->TakeSnapshot()->menu.root->children.size(), 2U);
+  EXPECT_EQ(driver_->TakeSnapshot()->menu.root->children.size(), 3U);
+}
+
+TEST_F(UiDriverTest, TextTrackSignalsAddAndRemoveTheCaptionsMenu) {
+  Create();
+  Load();
+  ThreeTextTracks();
+  player_.Emit(PlayerSignal::kTracksChanged);
+  const auto with = driver_->TakeSnapshot();
+  ASSERT_EQ(with->menu.root->children.size(), 2U);
+  EXPECT_EQ(with->menu.root->children[0].id, "captions");
+  player_.tracks.text.clear();
+  player_.Emit(PlayerSignal::kTracksChanged);
+  const auto without = driver_->TakeSnapshot();
+  ASSERT_EQ(without->menu.root->children.size(), 1U);
+  EXPECT_EQ(without->menu.root->children[0].id, "speed");
+}
+
+TEST_F(UiDriverTest, ACaptionChoiceShowsTheTrackAndOffHidesIt) {
+  ThreeTextTracks();
+  Create();
+  Load();
+  PickMenuItem(0, 2);
+  EXPECT_EQ(player_.calls.back(), "text:fr");
+  auto snapshot = driver_->TakeSnapshot();
+  const MenuNode& captions = snapshot->menu.root->children[0];
+  EXPECT_FALSE(captions.children[0].selected);
+  EXPECT_FALSE(captions.children[1].selected);
+  EXPECT_TRUE(captions.children[2].selected);
+  EXPECT_EQ(driver_->PeekHostEffect(), nullptr);
+  PickMenuItem(0, 0);
+  EXPECT_EQ(player_.calls.back(), "text:off");
+  snapshot = driver_->TakeSnapshot();
+  EXPECT_TRUE(snapshot->menu.root->children[0].children[0].selected);
+  EXPECT_FALSE(snapshot->menu.root->children[0].children[2].selected);
+}
+
+TEST_F(UiDriverTest, ASpeedChoiceSetsTheRateAndMovesTheSelection) {
+  Create();
+  Load();
+  PickMenuItem(0, 4);
+  EXPECT_EQ(player_.calls.back(), "rate:1.500000");
+  auto snapshot = driver_->TakeSnapshot();
+  const MenuNode& speed = snapshot->menu.root->children[0];
+  EXPECT_FALSE(speed.children[2].selected);
+  EXPECT_TRUE(speed.children[4].selected);
+  EXPECT_EQ(driver_->PeekHostEffect(), nullptr);
+}
+
+TEST_F(UiDriverTest, ARateChangeFromOutsideMovesTheSpeedSelection) {
+  Create();
+  Load();
+  player_.tracks.rate = 2;
+  player_.sample.rate = 2;
+  player_.Emit(PlayerSignal::kRateChange);
+  const auto snapshot = driver_->TakeSnapshot();
+  const MenuNode& speed = snapshot->menu.root->children[0];
+  EXPECT_FALSE(speed.children[2].selected);
+  EXPECT_TRUE(speed.children[5].selected);
+}
+
+TEST_F(UiDriverTest, ToggleCaptionsShowsTheFirstTrackAndThenHidesIt) {
+  ThreeTextTracks();
+  Create();
+  Load();
+  driver_->Dispatch(Intent{ToggleCaptions{}});
+  EXPECT_EQ(player_.calls.back(), "text:en");
+  EXPECT_TRUE(player_.tracks.text[0].showing);
+  EXPECT_TRUE(
+      driver_->TakeSnapshot()->menu.root->children[0].children[1].selected);
+  driver_->Dispatch(Intent{ToggleCaptions{}});
+  EXPECT_EQ(player_.calls.back(), "text:off");
+  EXPECT_FALSE(player_.tracks.text[0].showing);
+  EXPECT_TRUE(
+      driver_->TakeSnapshot()->menu.root->children[0].children[0].selected);
+}
+
+TEST_F(UiDriverTest, ToggleCaptionsRestoresTheLastShownTrack) {
+  ThreeTextTracks();
+  Create();
+  Load();
+  PickMenuItem(0, 2);
+  driver_->Dispatch(Intent{ToggleCaptions{}});
+  EXPECT_EQ(player_.calls.back(), "text:off");
+  driver_->Dispatch(Intent{ToggleCaptions{}});
+  EXPECT_EQ(player_.calls.back(), "text:fr");
+  EXPECT_TRUE(player_.tracks.text[1].showing);
+}
+
+TEST_F(UiDriverTest, ToggleCaptionsFollowsATrackShownByTheApplication) {
+  ThreeTextTracks();
+  Create();
+  Load();
+  player_.tracks.text[2].showing = true;
+  player_.Emit(PlayerSignal::kTracksChanged);
+  driver_->Dispatch(Intent{ToggleCaptions{}});
+  EXPECT_EQ(player_.calls.back(), "text:off");
+  driver_->Dispatch(Intent{ToggleCaptions{}});
+  EXPECT_EQ(player_.calls.back(), "text:de");
+}
+
+TEST_F(UiDriverTest, ToggleCaptionsForgetsTheLastTrackOnANewLoad) {
+  ThreeTextTracks();
+  Create();
+  Load();
+  PickMenuItem(0, 2);
+  driver_->Dispatch(Intent{ToggleCaptions{}});
+  player_.Emit(PlayerSignal::kLoadStart);
+  driver_->Dispatch(Intent{ToggleCaptions{}});
+  EXPECT_EQ(player_.calls.back(), "text:en");
+}
+
+TEST_F(UiDriverTest, ToggleCaptionsWithoutTextTracksDoesNothing) {
+  Create();
+  Load();
+  const std::size_t calls = player_.calls.size();
+  driver_->Dispatch(Intent{ToggleCaptions{}});
+  EXPECT_EQ(player_.calls.size(), calls);
+  EXPECT_EQ(driver_->PeekHostEffect(), nullptr);
+}
+
+TEST_F(UiDriverTest, TheCKeyTogglesCaptions) {
+  ThreeTextTracks();
+  Create();
+  Load();
+  EXPECT_TRUE(driver_->DispatchKey("c"));
+  EXPECT_EQ(player_.calls.back(), "text:en");
+  EXPECT_TRUE(driver_->DispatchKey("c"));
+  EXPECT_EQ(player_.calls.back(), "text:off");
 }
 
 TEST_F(UiDriverTest, AnAudioChoiceSelectsTheTrackAndRefreshesTheMenu) {
@@ -582,6 +728,7 @@ TEST(HostEffectTest, SplitsEffectsBetweenThePlayerAndTheHost) {
   EXPECT_FALSE(IsHostEffect(PlayerSeek{}));
   EXPECT_FALSE(IsHostEffect(PlayerSetVolume{}));
   EXPECT_FALSE(IsHostEffect(PlayerSetMuted{}));
+  EXPECT_FALSE(IsHostEffect(PlayerToggleCaptions{}));
   EXPECT_FALSE(IsHostEffect(StartTimer{}));
   EXPECT_TRUE(IsHostEffect(RequestPresentation{}));
   EXPECT_TRUE(IsHostEffect(BackToApp{}));

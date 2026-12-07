@@ -61,6 +61,7 @@ class PlaybackStateMachine {
     double maximum_audible_rate = 4.0;
     std::function<bool()> allow_playback;
     StateTracker::Observer on_transition;
+    std::function<void(uint64_t)> on_frames_dropped;
     std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   };
 
@@ -212,6 +213,8 @@ class PlaybackStateMachine {
   [[nodiscard]] bool PotentiallyPlaying() const;
   void Reevaluate();
   void RefreshPosition();
+  void AccountDroppedFrames(const penumbra::PlaybackSnapshot& snapshot);
+  void FlushDroppedFrames();
   void UpdateState();
   [[nodiscard]] PlaybackState DeriveState() const;
   absl::Status SyncPortRate();
@@ -275,6 +278,7 @@ class PlaybackStateMachine {
   std::unique_ptr<penumbra::Player> player_;
   std::shared_ptr<penumbra::CallbackDispatcher> dispatcher_;
   uint64_t port_generation_ = 0;
+  uint64_t port_dropped_frames_ = 0;
   penumbra::SeekTicket ticket_ = 0;
   penumbra::SeekTicket source_ticket_ = 0;
   SourceDescription description_;
