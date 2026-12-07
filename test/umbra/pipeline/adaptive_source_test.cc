@@ -939,6 +939,14 @@ void Append(std::vector<uint8_t>& destination,
   destination.insert(destination.end(), source.begin(), source.end());
 }
 
+std::vector<uint8_t> PackedAdtsSegment(uint64_t timestamp, int frames) {
+  std::vector<uint8_t> bytes = PackedTimestampTag(timestamp);
+  for (int frame = 0; frame < frames; ++frame) {
+    Append(bytes, AdtsFrame());
+  }
+  return bytes;
+}
+
 TEST(AdaptiveSourceTest, HlsLiveSourceExposesFetchedSamplesAndSeekableRange) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
@@ -1981,6 +1989,100 @@ TEST(AdaptiveSourceTest, HlsRebasesEverySequenceAfterTheAnchor) {
   EXPECT_TRUE(std::ranges::is_sorted(played.video_dts_ms));
   EXPECT_EQ(played.video_dts_ms[50], 3400);
   EXPECT_EQ(played.video_dts_ms[100], 5400);
+}
+
+std::shared_ptr<const manifest::Presentation>
+MakeDiscontinuousHlsAudioVideoPresentation() {
+  const std::shared_ptr<const manifest::Presentation> video_presentation =
+      MakeDiscontinuousHlsPresentation({0, 1});
+  manifest::ExplicitSegmentIndexParameters parameters;
+  parameters.first_sequence_number = 0;
+  for (int position = 0; position < 2; ++position) {
+    manifest::Segment segment;
+    segment.sequence_number = position;
+    segment.start =
+        penumbra::MediaTime::FromSeconds(std::int64_t{position} * 2);
+    segment.duration = penumbra::TimeDelta::FromSeconds(2);
+    segment.uri =
+        "https://cdn.example/audio" + std::to_string(position) + ".aac";
+    segment.discontinuity_sequence = position;
+    parameters.segments.push_back(std::move(segment));
+  }
+  auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+  EXPECT_TRUE(index.ok());
+  manifest::Track track = *MakeAudioTrack("packed");
+  track.segments = manifest::SegmentIndexProvider::Resolved(*index);
+  manifest::SwitchingSet set;
+  set.id = manifest::SwitchingSetId("audio");
+  set.type = penumbra::StreamType::kAudio;
+  set.tracks.push_back(manifest::Freeze(std::move(track)));
+  manifest::Presentation presentation = *video_presentation;
+  manifest::Period period = *presentation.periods.front();
+  period.switching_sets.push_back(manifest::Freeze(std::move(set)));
+  presentation.periods.clear();
+  presentation.periods.push_back(manifest::Freeze(std::move(period)));
+  return std::make_shared<const manifest::Presentation>(
+      std::move(presentation));
+}
+
+std::int64_t SampleMicroseconds(const penumbra::EncodedSample& sample) {
+  const penumbra::Timestamp& stamp =
+      sample.dts.is_known() ? sample.dts : sample.pts;
+  const auto time = penumbra::ToMediaTime(stamp, penumbra::Rounding::kNearest);
+  return time.has_value() ? time->InMicroseconds() : -1;
+}
+
+TEST(AdaptiveSourceTest,
+     PackedAudioKeepsItsOffsetFromVideoAcrossADiscontinuity) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.presentation = MakeDiscontinuousHlsAudioVideoPresentation();
+  auto transport = std::make_shared<SegmentBodyTransport>();
+  transport->bodies["https://cdn.example/part0.ts"] =
+      ReadFixture("h264_aac.ts");
+  transport->bodies["https://cdn.example/part1.ts"] =
+      ReadFixture("h264_aac_rebased.ts");
+  transport->bodies["https://cdn.example/audio0.aac"] =
+      PackedAdtsSegment(126000 + 1800, 4);
+  transport->bodies["https://cdn.example/audio1.aac"] =
+      PackedAdtsSegment(324118800 + 5400, 4);
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  for (int round = 0; round < 4; ++round) {
+    transport->Pump();
+    environment.RunUntilIdle();
+  }
+  ASSERT_TRUE(sink->opened);
+  ASSERT_EQ(sink->description.streams.size(), 2U);
+  for (int round = 0; round < 8; ++round) {
+    transport->Pump();
+    environment.RunUntilIdle();
+    for (const uint32_t track : {1U, 2U}) {
+      runner->PostTask([&source, track] {
+        source->RequestSamples(1, track, std::numeric_limits<size_t>::max());
+      });
+      environment.RunUntilIdle();
+    }
+  }
+  std::vector<std::int64_t> video;
+  std::vector<std::int64_t> audio;
+  for (const penumbra::EncodedSample& sample : sink->samples) {
+    (sample.track_id == 1 ? video : audio)
+        .push_back(SampleMicroseconds(sample));
+  }
+  ASSERT_EQ(video.size(), 100U);
+  ASSERT_EQ(audio.size(), 8U);
+  EXPECT_NEAR(audio[0] - video[0], 20000, 100);
+  EXPECT_NEAR(audio[4] - video[50], 60000, 100);
+  EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
 }
 
 struct HlsSeekFixture {
@@ -3588,6 +3690,201 @@ TEST(AdaptiveSourceTest, HlsPackedAudioProbesUnknownExtensionAfterId3) {
   EXPECT_EQ(sink->samples.front().pts.value, 441000);
   EXPECT_EQ(sink->samples.front().duration.value, 1024);
   EXPECT_FALSE(sink->error.has_value());
+}
+
+struct PackedAudioPlayback {
+  base::TestTaskEnvironment environment;
+  std::shared_ptr<SegmentBodyTransport> transport =
+      std::make_shared<SegmentBodyTransport>();
+  std::shared_ptr<base::SequencedTaskRunner> runner;
+  std::unique_ptr<AdaptiveSource> source;
+  std::shared_ptr<RecordingSink> sink = std::make_shared<RecordingSink>();
+
+  void Start(const std::string& manifest_url, const std::string& body) {
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    manifest::HlsParserOptions options;
+    options.base_uri = manifest_url;
+    auto parsed = manifest::ParseHlsPlaylist(body, options);
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(*parsed));
+    config.manifest_url = manifest_url;
+    config.transport = transport;
+    runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    source = std::move(*created);
+    runner->PostTask([this] { source->Open(sink); });
+    environment.RunUntilIdle();
+    Settle();
+  }
+
+  void StartMaster(const std::string& master_url, const std::string& master,
+                   const std::string& media_url, const std::string& media) {
+    manifest::HlsParserOptions options;
+    options.base_uri = master_url;
+    auto parsed = manifest::ParseHlsPlaylist(master, options);
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    manifest::HlsParserOptions media_options;
+    media_options.base_uri = media_url;
+    auto playlist = manifest::ParseHlsMediaPlaylist(media, media_options);
+    ASSERT_TRUE(playlist.ok()) << playlist.status();
+    manifest::Presentation presentation = std::move(*parsed);
+    presentation.type = manifest::PresentationType::kStatic;
+    presentation.live.reset();
+    presentation.duration = playlist->index->End() - playlist->index->Start();
+    manifest::Period period = *presentation.periods.front();
+    period.duration = presentation.duration;
+    for (auto& immutable_set : period.switching_sets) {
+      manifest::SwitchingSet set = *immutable_set;
+      for (auto& immutable_track : set.tracks) {
+        manifest::Track track = *immutable_track;
+        track.segments =
+            manifest::SegmentIndexProvider::Resolved(playlist->index);
+        immutable_track = manifest::Freeze(std::move(track));
+      }
+      immutable_set = manifest::Freeze(std::move(set));
+    }
+    presentation.periods.clear();
+    presentation.periods.push_back(manifest::Freeze(std::move(period)));
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(presentation));
+    config.manifest_url = master_url;
+    config.transport = transport;
+    runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    source = std::move(*created);
+    runner->PostTask([this] { source->Open(sink); });
+    environment.RunUntilIdle();
+    Settle();
+  }
+
+  void Settle() {
+    for (int round = 0; round < 6; ++round) {
+      transport->Pump();
+      environment.RunUntilIdle();
+    }
+  }
+
+  void Request(uint32_t track_id) {
+    for (int round = 0; round < 6; ++round) {
+      runner->PostTask([this, track_id] {
+        source->RequestSamples(1, track_id, std::numeric_limits<size_t>::max());
+      });
+      environment.RunUntilIdle();
+      Settle();
+    }
+  }
+
+  void Close() {
+    runner->PostTask([this] { source->Close(); });
+    environment.RunUntilIdle();
+  }
+};
+
+constexpr std::string_view kPackedAudioPlaylist =
+    "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n"
+    "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+    "#EXTINF:4,\nseg0.aac\n#EXTINF:4,\nseg1.aac\n#EXT-X-ENDLIST\n";
+
+void ExpectPackedAudioOnly(const PackedAudioPlayback& playback) {
+  ASSERT_TRUE(playback.sink->opened);
+  ASSERT_EQ(playback.sink->description.streams.size(), 1U);
+  EXPECT_EQ(playback.sink->description.streams.front().info.type(),
+            penumbra::StreamType::kAudio);
+  EXPECT_EQ(playback.sink->description.streams.front().info.codec,
+            penumbra::CodecId::kAac);
+  ASSERT_EQ(playback.sink->samples.size(), 4U);
+  for (const penumbra::EncodedSample& sample : playback.sink->samples) {
+    EXPECT_EQ(sample.track_id, 2U);
+  }
+  EXPECT_EQ(
+      playback.sink->samples[1].pts.value - playback.sink->samples[0].pts.value,
+      1024);
+  EXPECT_EQ(
+      playback.sink->samples[2].pts.value - playback.sink->samples[0].pts.value,
+      44100);
+  ASSERT_FALSE(playback.sink->ended_tracks.empty());
+  EXPECT_EQ(playback.sink->ended_tracks.front(), 2U);
+  EXPECT_EQ(std::ranges::find(playback.sink->ended_tracks, 1U),
+            playback.sink->ended_tracks.end());
+  EXPECT_FALSE(playback.sink->error.has_value());
+}
+
+TEST(AdaptiveSourceTest, HlsStandalonePackedAudioPlaylistPlaysAcrossRollover) {
+  const uint64_t wrap = uint64_t{1} << 33;
+  PackedAudioPlayback playback;
+  playback.transport->bodies["https://cdn.example/audio.m3u8"] =
+      std::vector<uint8_t>(kPackedAudioPlaylist.begin(),
+                           kPackedAudioPlaylist.end());
+  playback.transport->bodies["https://cdn.example/seg0.aac"] =
+      PackedAdtsSegment(wrap - 45000, 2);
+  playback.transport->bodies["https://cdn.example/seg1.aac"] =
+      PackedAdtsSegment(45000, 2);
+  playback.Start("https://cdn.example/audio.m3u8",
+                 std::string(kPackedAudioPlaylist));
+  playback.Request(2);
+  ExpectPackedAudioOnly(playback);
+  playback.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsAudioOnlyVariantOfAMasterPlaylistPlays) {
+  constexpr std::string_view master =
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"\n"
+      "audio.m3u8\n";
+  const uint64_t wrap = uint64_t{1} << 33;
+  PackedAudioPlayback playback;
+  playback.transport->bodies["https://cdn.example/audio.m3u8"] =
+      std::vector<uint8_t>(kPackedAudioPlaylist.begin(),
+                           kPackedAudioPlaylist.end());
+  playback.transport->bodies["https://cdn.example/seg0.aac"] =
+      PackedAdtsSegment(wrap - 45000, 2);
+  playback.transport->bodies["https://cdn.example/seg1.aac"] =
+      PackedAdtsSegment(45000, 2);
+  playback.StartMaster("https://cdn.example/master.m3u8", std::string(master),
+                       "https://cdn.example/audio.m3u8",
+                       std::string(kPackedAudioPlaylist));
+  playback.Request(2);
+  ExpectPackedAudioOnly(playback);
+  playback.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsPackedEac3DependentFramesArriveAsOneAccessUnit) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config =
+      MakeHlsAudioConfig(environment, "https://cdn.example/segment.ec3");
+  std::vector<uint8_t> bytes = PackedTimestampTag(0);
+  for (int unit = 0; unit < 2; ++unit) {
+    Append(bytes, Eac3Frame());
+    Append(bytes, {0x0b, 0x77, 0x40, 0x03, 0x00, 0x58, 0x00, 0x00});
+  }
+  auto transport = std::make_shared<SegmentBodyTransport>();
+  transport->bodies["https://cdn.example/segment.ec3"] = std::move(bytes);
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  for (int round = 0; round < 4; ++round) {
+    transport->Pump();
+    environment.RunUntilIdle();
+  }
+  ASSERT_TRUE(sink->opened);
+  runner->PostTask([&source] {
+    source->RequestSamples(1, 2, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  ASSERT_EQ(sink->samples.size(), 2U);
+  EXPECT_EQ(sink->samples[0].data.size(), 16U);
+  EXPECT_EQ(sink->samples[1].pts.value - sink->samples[0].pts.value, 256);
+  EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
 }
 
 TEST(AdaptiveSourceTest, AudioSelectionLeavesTheVideoRenditionSelected) {

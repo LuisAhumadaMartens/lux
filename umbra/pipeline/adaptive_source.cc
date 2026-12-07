@@ -1859,8 +1859,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       state.buffer_starvation = sink_->TakeBufferStarvation(*ticket_);
     }
     if (!cmcd_startup_complete_) {
-      const Queue& primary =
-          video_track_ != nullptr ? video_queue_ : audio_queue_;
+      const Queue& primary = video_track_ != nullptr
+                                 ? QueueFor(fetch::StreamKind::kVideo)
+                                 : audio_queue_;
       cmcd_startup_complete_ =
           CmcdBufferMs(primary, position) >= config_.buffer.start_threshold_ms;
     }
@@ -2734,12 +2735,19 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (closed_ || pending_seek_.has_value()) {
       return;
     }
+    if (kind == fetch::StreamKind::kVideo) {
+      video_kind_audio_only_ =
+          audio_track_ == nullptr &&
+          !HasStreamOfType(streams, penumbra::StreamType::kVideo) &&
+          HasStreamOfType(streams, penumbra::StreamType::kAudio);
+    }
     for (penumbra::StreamInfo& stream : streams) {
       const uint32_t demux_track_id = stream.track_id;
       demux_stream_info_.at(static_cast<size_t>(kind))[demux_track_id] = stream;
-      const penumbra::StreamType expected = kind == fetch::StreamKind::kVideo
-                                                ? penumbra::StreamType::kVideo
-                                                : penumbra::StreamType::kAudio;
+      const penumbra::StreamType expected =
+          kind == fetch::StreamKind::kVideo && !video_kind_audio_only_
+              ? penumbra::StreamType::kVideo
+              : penumbra::StreamType::kAudio;
       if (stream.type() != expected) {
         continue;
       }
@@ -2886,13 +2894,16 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
  private:
   struct DiscontinuityRebase {
-    std::optional<std::int64_t> anchor;
     std::int64_t sequence = 0;
     penumbra::MediaTime target = penumbra::MediaTime::Zero();
     penumbra::TimeDelta shift = penumbra::TimeDelta::Zero();
-    std::optional<penumbra::TimeDelta> skew;
     bool pending = false;
     bool measuring = false;
+  };
+
+  struct SharedRebase {
+    std::optional<std::int64_t> anchor;
+    std::optional<penumbra::TimeDelta> skew;
     std::map<std::int64_t, penumbra::TimeDelta> shifts;
   };
 
@@ -3318,9 +3329,16 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
            data[188] == 0x47 && data[376] == 0x47;
   }
 
-  static uint32_t PipelineTrack(fetch::StreamKind kind) {
-    return kind == fetch::StreamKind::kVideo ? kVideoPipelineTrack
-                                             : kAudioPipelineTrack;
+  static bool HasStreamOfType(const std::vector<penumbra::StreamInfo>& streams,
+                              penumbra::StreamType type) {
+    return std::ranges::any_of(
+        streams, [type](const auto& stream) { return stream.type() == type; });
+  }
+
+  uint32_t PipelineTrack(fetch::StreamKind kind) const {
+    return kind == fetch::StreamKind::kVideo && !video_kind_audio_only_
+               ? kVideoPipelineTrack
+               : kAudioPipelineTrack;
   }
 
   static uint32_t PipelineTrack(penumbra::StreamType type) {
@@ -3340,7 +3358,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     DiscontinuityRebase& rebase = rebases_.at(static_cast<size_t>(kind));
-    if (!rebase.anchor.has_value()) {
+    if (!shared_rebase_.anchor.has_value()) {
       std::int64_t anchor = segment.discontinuity_sequence;
       if (track != nullptr) {
         const manifest::SegmentIndex* index = track->segments.Index();
@@ -3348,23 +3366,25 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           anchor = index->At(0).discontinuity_sequence;
         }
       }
-      rebase.anchor = anchor;
+      shared_rebase_.anchor = anchor;
     }
     rebase.pending = false;
     rebase.measuring = false;
     rebase.shift = penumbra::TimeDelta::Zero();
     rebase.target = segment.start;
-    if (segment.discontinuity_sequence == *rebase.anchor) {
+    if (segment.discontinuity_sequence == *shared_rebase_.anchor) {
       if (hls_live_shift_.has_value()) {
         rebase.shift = *hls_live_shift_;
-        rebase.skew = penumbra::TimeDelta::Zero();
+        shared_rebase_.skew = penumbra::TimeDelta::Zero();
         return;
       }
-      rebase.measuring = !rebase.skew.has_value() && segment.start.is_finite();
+      rebase.measuring =
+          !shared_rebase_.skew.has_value() && segment.start.is_finite();
       return;
     }
-    const auto known = rebase.shifts.find(segment.discontinuity_sequence);
-    if (known != rebase.shifts.end()) {
+    const auto known =
+        shared_rebase_.shifts.find(segment.discontinuity_sequence);
+    if (known != shared_rebase_.shifts.end()) {
       rebase.shift = known->second;
       return;
     }
@@ -3389,18 +3409,20 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
               : std::nullopt;
       if (media.has_value() && rebase.target.is_finite()) {
         if (rebase.measuring) {
-          rebase.skew = mapping->ToPresentation(*media) - rebase.target;
+          shared_rebase_.skew = mapping->ToPresentation(*media) - rebase.target;
           rebase.measuring = false;
           if (hls_live_timeline_) {
-            hls_live_shift_ = penumbra::TimeDelta::Zero() - *rebase.skew;
+            hls_live_shift_ =
+                penumbra::TimeDelta::Zero() - *shared_rebase_.skew;
             rebase.shift = *hls_live_shift_;
-            rebase.skew = penumbra::TimeDelta::Zero();
+            shared_rebase_.skew = penumbra::TimeDelta::Zero();
           }
         } else {
           const penumbra::MediaTime target =
-              rebase.target + rebase.skew.value_or(penumbra::TimeDelta::Zero());
+              rebase.target +
+              shared_rebase_.skew.value_or(penumbra::TimeDelta::Zero());
           rebase.shift = mapping->ToMedia(target) - *media;
-          rebase.shifts[rebase.sequence] = rebase.shift;
+          shared_rebase_.shifts[rebase.sequence] = rebase.shift;
           rebase.pending = false;
         }
       }
@@ -3539,19 +3561,23 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         stream_info_.at(static_cast<size_t>(penumbra::StreamType::kVideo));
     const auto& audio_info =
         stream_info_.at(static_cast<size_t>(penumbra::StreamType::kAudio));
-    if ((video_track_ != nullptr && !video_info.has_value()) ||
-        (audio_track_ != nullptr && !audio_info.has_value())) {
+    const bool video_expected =
+        video_track_ != nullptr && !video_kind_audio_only_;
+    const bool audio_expected =
+        audio_track_ != nullptr || video_kind_audio_only_;
+    if ((video_expected && !video_info.has_value()) ||
+        (audio_expected && !audio_info.has_value())) {
       return;
     }
     SourceDescription description;
     AppendPublishedTracks(description);
-    if (video_info.has_value() && video_track_ != nullptr) {
+    if (video_info.has_value() && video_expected) {
       description.streams.push_back(
           {.info = video_info.value(),
            .encryption_scheme = std::nullopt,
            .output_mode = penumbra::OutputMode::kTexture});
     }
-    if (audio_info.has_value() && audio_track_ != nullptr) {
+    if (audio_info.has_value() && audio_expected) {
       description.streams.push_back(
           {.info = audio_info.value(),
            .encryption_scheme = std::nullopt,
@@ -3565,8 +3591,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
     }
     if (!published_video_ && !published_audio_) {
-      published_video_ = video_info.has_value() && video_track_ != nullptr;
-      published_audio_ = audio_info.has_value() && audio_track_ != nullptr;
+      published_video_ = video_info.has_value() && video_expected;
+      published_audio_ = audio_info.has_value() && audio_expected;
     }
     description.duration = PresentationDuration();
     description.seekable_range = LiveSeekableRange();
@@ -3663,7 +3689,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   void Deliver(uint32_t track_id, Queue& queue) {
     const bool missing_published_stream =
         track_id == kAudioPipelineTrack
-            ? published_audio_ && audio_track_ == nullptr
+            ? published_audio_ && audio_track_ == nullptr &&
+                  !video_kind_audio_only_
             : published_video_ && video_track_ == nullptr;
     if (sink_ == nullptr || queue.ticket == 0 ||
         (!opened_ &&
@@ -3755,6 +3782,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::optional<manifest::TimelineMapping>, fetch::kStreamKindCount>
       timelines_;
   std::array<DiscontinuityRebase, fetch::kStreamKindCount> rebases_;
+  SharedRebase shared_rebase_;
   std::optional<penumbra::TimeDelta> hls_live_shift_;
   std::array<std::optional<ResolvedIndex>, fetch::kStreamKindCount>
       resolved_indexes_;
@@ -3792,6 +3820,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::optional<std::int64_t> cmsd_cap_bps_;
   bool opened_ = false;
   std::optional<SeekableRange> published_seekable_range_;
+  bool video_kind_audio_only_ = false;
   bool published_video_ = false;
   bool published_audio_ = false;
   bool dash_at_end_ = false;

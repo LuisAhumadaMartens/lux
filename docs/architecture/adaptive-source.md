@@ -95,7 +95,16 @@ timeline that the seekable range describes. Static HLS keeps its container times
 
 The source holds one demuxer per selected stream. MPEG-TS segments use the TS
 demuxer, ISO-BMFF initialisation and media segments use the MP4 demuxer, and
-packed AAC, MP3, AC-3 and E-AC-3 segments use the packed-audio demuxers.
+packed AAC, MP3, AC-3 and E-AC-3 segments use the packed-audio demuxers. The
+extension chooses the demuxer, case-insensitively, and the content is probed
+after any ID3 tags when the extension is unknown.
+
+An HLS media playlist has no way to say that it carries only audio, so every
+variant and every standalone playlist is a video track. When the segments of
+the selected video track demux to audio and no video, and no separate audio
+rendition is selected, the source publishes that audio as the stream of the
+audio pipeline track and ends it with the playlist. Packed-audio playlists and
+audio-only TS variants open this way.
 The initialisation segment establishes stream configuration; each media segment
 is reset to offset zero, parsed and converted to encoded samples. Stream ids are
 mapped to the pipeline's video and audio ids. The presentation's timeline
@@ -199,8 +208,9 @@ previous segment end are discarded and audio samples are trimmed at that
 boundary. A discontinuity starts a new overlap range.
 
 An HLS stream may reset its media timestamps at `EXT-X-DISCONTINUITY`, and the
-two sides of the tag may use unrelated timestamp bases. Each fetch kind keeps
-the discontinuity sequence of the first segment of its playlist as the anchor.
+two sides of the tag may use unrelated timestamp bases. The source keeps the
+discontinuity sequence of the first segment that it fetches, from either kind,
+as the anchor.
 Segments of the anchor sequence keep the container timestamps, and the first
 sample of the first such segment records its offset from the segment start (the
 skew, for example the 1.4 s that FFmpeg's MPEG-TS muxer adds). The first sample
@@ -210,6 +220,12 @@ for the sequence, so later segments of the same sequence, and segments fetched
 again after a seek, use it unchanged. Timed metadata and text samples use the
 shift but never establish it. DASH presentations are not rebased, because
 their period timeline mapping already does this.
+
+The skew and the shifts are shared by the video and audio fetches. Whichever
+kind first reaches a sequence establishes its shift, and the other kind applies
+the same one, so a packed-audio rendition, whose ID3 timestamps share the
+timeline of the video, keeps the offset that the new timestamp base gives it
+from the video instead of collapsing to the offset it had before the tag.
 
 A seek clears the stream information of each kind and waits for the demuxer to
 announce its streams again, which an MP4 demuxer does when the initialisation
