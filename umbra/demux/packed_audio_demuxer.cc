@@ -84,6 +84,17 @@ std::optional<uint64_t> FindPackedTimestamp(std::span<const uint8_t> tag) {
   const uint8_t version = tag[3];
   size_t cursor = 10;
   const size_t body_end = tag.size() - ((tag[5] & 0x10U) != 0 ? 10 : 0);
+  if ((tag[5] & 0x40U) != 0 && version >= 3) {
+    if (body_end < 14) {
+      return std::nullopt;
+    }
+    const size_t declared = Id3FrameSize(tag.subspan(10, 4), version);
+    const size_t extended = version == 4 ? declared : declared + 4;
+    if (extended < 4 || extended > body_end - 10) {
+      return std::nullopt;
+    }
+    cursor += extended;
+  }
   const std::string_view tag_text(reinterpret_cast<const char*>(tag.data()),
                                   tag.size());
   while (cursor + 10 <= body_end) {
@@ -264,7 +275,53 @@ PackedAudioDemuxer::ParseDolbyHeader(const std::vector<uint8_t>& bytes) const {
   header.sample_rate = static_cast<uint32_t>(parsed->sample_rate);
   header.samples = parsed->samples;
   header.channels = 2;
+  header.dependent = parsed->dependent;
   return header;
+}
+
+absl::StatusOr<std::optional<StepResult>>
+PackedAudioDemuxer::GroupEac3AccessUnit(FrameHeader& header) {
+  if (header.dependent) {
+    if (queue_.size() < header.size && !ended_) {
+      return std::optional<StepResult>(StepResult::NeedMoreData(
+          queue_.EndOffset(), header.size - queue_.size()));
+    }
+    queue_.Discard(std::min<uint64_t>(header.size, queue_.size()));
+    return std::optional<StepResult>(StepResult::Yield());
+  }
+  const absl::StatusOr<size_t> unit = Eac3AccessUnitSize(header);
+  if (!unit.ok()) {
+    return std::optional<StepResult>(
+        StepResult::NeedMoreData(queue_.EndOffset(), 1));
+  }
+  header.size = *unit;
+  return std::optional<StepResult>();
+}
+
+absl::StatusOr<size_t> PackedAudioDemuxer::Eac3AccessUnitSize(
+    const FrameHeader& first) const {
+  size_t total = first.size;
+  while (true) {
+    const std::vector<uint8_t> window = queue_.Peek(total + 8);
+    if (window.size() < total + 8) {
+      if (!ended_) {
+        return absl::OutOfRangeError("incomplete E-AC-3 access unit");
+      }
+      return total;
+    }
+    const std::optional<ts::AudioFrame> next = ts::ParseAudioFrame(
+        ts::EsKind::kEac3, std::span<const uint8_t>(window).subspan(total));
+    if (!next.has_value() || !next->dependent) {
+      return total;
+    }
+    if (window.size() < total + next->size) {
+      if (!ended_) {
+        return absl::OutOfRangeError("incomplete E-AC-3 dependent frame");
+      }
+      return total;
+    }
+    total += next->size;
+  }
 }
 
 absl::StatusOr<std::optional<penumbra::StreamInfo>>
@@ -646,55 +703,72 @@ absl::StatusOr<StepResult> PackedAudioDemuxer::StepAudioFrame() {
     return failure_;
   }
   FrameHeader frame_header = *header;
-  if (queue_.size() < header->size) {
+  if (kind_ == PackedAudioKind::kEac3) {
+    const absl::StatusOr<std::optional<StepResult>> grouped =
+        GroupEac3AccessUnit(frame_header);
+    if (!grouped.ok()) {
+      failure_ = grouped.status();
+      return failure_;
+    }
+    if (grouped->has_value()) {
+      return **grouped;
+    }
+  }
+  if (queue_.size() < frame_header.size) {
     if (ended_) {
       failure_ = Corrupt("truncated packed audio frame");
       return failure_;
     }
     return StepResult::NeedMoreData(queue_.EndOffset(),
-                                    header->size - queue_.size());
+                                    frame_header.size - queue_.size());
   }
   const uint64_t frame_offset = queue_.StartOffset();
-  const auto frame = queue_.Read(header->size);
+  const auto frame = queue_.Read(frame_header.size);
   if (!frame.has_value()) {
     failure_ = Corrupt("packed audio frame is unavailable");
     return failure_;
   }
+  const absl::StatusOr<StepResult> stepped =
+      ProcessFrame(frame_header, frame_offset, *frame);
+  if (!stepped.ok()) {
+    failure_ = stepped.status();
+    return failure_;
+  }
+  return *stepped;
+}
+
+absl::StatusOr<StepResult> PackedAudioDemuxer::ProcessFrame(
+    FrameHeader& header, uint64_t frame_offset,
+    const penumbra::SharedBytes& frame) {
   const absl::StatusOr<std::optional<penumbra::StreamInfo>> parsed_info =
-      ParseFrameInfo(*frame, frame_header);
+      ParseFrameInfo(frame, header);
   if (!parsed_info.ok()) {
-    failure_ = parsed_info.status();
-    return failure_;
+    return parsed_info.status();
   }
-  if (initialized_ && (frame_header.sample_rate != sample_rate_ ||
-                       frame_header.channels != channels_)) {
-    failure_ = Corrupt("packed audio format changes between frames");
-    return failure_;
+  if (initialized_ &&
+      (header.sample_rate != sample_rate_ || header.channels != channels_)) {
+    return Corrupt("packed audio format changes between frames");
   }
-  const absl::Status timestamp_status = ApplyInitialTimestamp(frame_header);
+  absl::Status timestamp_status = ApplyInitialTimestamp(header);
   if (!timestamp_status.ok()) {
-    failure_ = timestamp_status;
-    return failure_;
+    return timestamp_status;
   }
-  const absl::Status announced = Announce(
-      frame_header, parsed_info->has_value() ? &**parsed_info : nullptr);
+  absl::Status announced =
+      Announce(header, parsed_info->has_value() ? &**parsed_info : nullptr);
   if (!announced.ok()) {
-    failure_ = announced;
-    return failure_;
+    return announced;
   }
   if (kind_ == PackedAudioKind::kMp3 && frames_ == 0) {
     const bool parsed_index = ParseXing(
-        std::vector<uint8_t>(frame->span().begin(), frame->span().end()),
-        frame_header);
+        std::vector<uint8_t>(frame.span().begin(), frame.span().end()), header);
     if (parsed_index) {
       UpdateSeekMap();
       return StepResult::Yield();
     }
   }
-  const absl::Status emitted = EmitFrame(frame_header, frame_offset, *frame);
+  absl::Status emitted = EmitFrame(header, frame_offset, frame);
   if (!emitted.ok()) {
-    failure_ = emitted;
-    return failure_;
+    return emitted;
   }
   return StepResult::Yield();
 }

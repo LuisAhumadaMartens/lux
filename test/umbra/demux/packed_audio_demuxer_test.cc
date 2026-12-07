@@ -58,6 +58,23 @@ std::vector<uint8_t> PackedTimestampTag(uint64_t timestamp) {
   return tag;
 }
 
+std::vector<uint8_t> PackedTimestampTagWithExtendedHeader(uint64_t timestamp,
+                                                          uint8_t version) {
+  std::vector<uint8_t> tag = PackedTimestampTag(timestamp);
+  const std::vector<uint8_t> extended =
+      version == 4 ? std::vector<uint8_t>{0, 0, 0, 6, 1, 0}
+                   : std::vector<uint8_t>{0, 0, 0, 6, 0, 0, 0, 0, 0, 0};
+  tag[3] = version;
+  tag[5] = static_cast<uint8_t>(tag[5] | 0x40U);
+  const size_t size = tag.size() - 10 + extended.size();
+  tag[6] = static_cast<uint8_t>((size >> 21) & 0x7fU);
+  tag[7] = static_cast<uint8_t>((size >> 14) & 0x7fU);
+  tag[8] = static_cast<uint8_t>((size >> 7) & 0x7fU);
+  tag[9] = static_cast<uint8_t>(size & 0x7fU);
+  tag.insert(tag.begin() + 10, extended.begin(), extended.end());
+  return tag;
+}
+
 std::vector<uint8_t> Ac3Frame() {
   std::vector<uint8_t> frame = {0x0b, 0x77, 0x00, 0x00, 0x0a, 0x40, 0xe1};
   frame.resize(320, 0);
@@ -66,6 +83,10 @@ std::vector<uint8_t> Ac3Frame() {
 
 std::vector<uint8_t> Eac3Frame() {
   return {0x0b, 0x77, 0x00, 0x03, 0x00, 0x58, 0x00, 0x00};
+}
+
+std::vector<uint8_t> Eac3DependentFrame() {
+  return {0x0b, 0x77, 0x40, 0x03, 0x00, 0x58, 0x00, 0x00};
 }
 
 std::vector<uint8_t> XingFrame() {
@@ -225,6 +246,87 @@ TEST(PackedAudioDemuxerTest, ParsesDolbyPackedAudioFrames) {
   ASSERT_EQ(eac3_output.samples.size(), 2U);
   EXPECT_EQ(eac3_output.streams.front().codec, penumbra::CodecId::kEac3);
   EXPECT_EQ(eac3_output.samples[1].pts.value, 256);
+}
+
+TEST(PackedAudioDemuxerTest,
+     SkipsTheId3ExtendedHeaderBeforeFindingTheTimestamp) {
+  for (const uint8_t version : {uint8_t{3}, uint8_t{4}}) {
+    SCOPED_TRACE(static_cast<int>(version));
+    std::vector<uint8_t> bytes =
+        PackedTimestampTagWithExtendedHeader(900000, version);
+    Append(bytes, AdtsFrame());
+    test::RecordingOutput output;
+    AdtsDemuxer demuxer(output);
+    const test::DriveResult result = test::DriveBytes(demuxer, bytes, 5);
+    ASSERT_TRUE(result.status.ok()) << result.status;
+    ASSERT_EQ(output.samples.size(), 1U);
+    EXPECT_EQ(output.samples.front().pts.value, 441000);
+  }
+}
+
+TEST(PackedAudioDemuxerTest, IgnoresAnId3ExtendedHeaderLargerThanTheTag) {
+  std::vector<uint8_t> bytes = PackedTimestampTagWithExtendedHeader(900000, 4);
+  bytes[13] = 0x7f;
+  Append(bytes, AdtsFrame());
+  test::RecordingOutput output;
+  AdtsDemuxer demuxer(output);
+  const test::DriveResult result = test::DriveBytes(demuxer, bytes, 5);
+  ASSERT_TRUE(result.status.ok()) << result.status;
+  ASSERT_EQ(output.samples.size(), 1U);
+  EXPECT_EQ(output.samples.front().pts.value, 0);
+}
+
+TEST(PackedAudioDemuxerTest,
+     GroupsEac3DependentFramesWithTheirIndependentFrame) {
+  std::vector<uint8_t> bytes;
+  Append(bytes, Eac3Frame());
+  Append(bytes, Eac3DependentFrame());
+  Append(bytes, Eac3Frame());
+  Append(bytes, Eac3DependentFrame());
+  Append(bytes, Eac3DependentFrame());
+  for (const size_t chunk : {size_t{3}, size_t{8}, bytes.size()}) {
+    SCOPED_TRACE(chunk);
+    test::RecordingOutput output;
+    Eac3Demuxer demuxer(output);
+    const test::DriveResult result = test::DriveBytes(demuxer, bytes, chunk);
+    ASSERT_TRUE(result.status.ok()) << result.status;
+    ASSERT_EQ(output.streams.size(), 1U);
+    ASSERT_EQ(output.samples.size(), 2U);
+    EXPECT_EQ(output.samples[0].data.size(), 16U);
+    EXPECT_EQ(output.samples[1].data.size(), 24U);
+    EXPECT_EQ(output.samples[0].pts.value, 0);
+    EXPECT_EQ(output.samples[1].pts.value, 256);
+    EXPECT_EQ(output.samples[1].duration.value, 256);
+  }
+}
+
+TEST(PackedAudioDemuxerTest, Eac3DependentFramesChangeTheDecoderConfiguration) {
+  const std::vector<uint8_t> plain = Eac3Frame();
+  std::vector<uint8_t> grouped = Eac3Frame();
+  Append(grouped, Eac3DependentFrame());
+  test::RecordingOutput plain_output;
+  Eac3Demuxer plain_demuxer(plain_output);
+  ASSERT_TRUE(test::DriveBytes(plain_demuxer, plain, plain.size()).status.ok());
+  test::RecordingOutput grouped_output;
+  Eac3Demuxer grouped_demuxer(grouped_output);
+  ASSERT_TRUE(
+      test::DriveBytes(grouped_demuxer, grouped, grouped.size()).status.ok());
+  ASSERT_EQ(plain_output.streams.size(), 1U);
+  ASSERT_EQ(grouped_output.streams.size(), 1U);
+  EXPECT_NE(plain_output.streams.front().codec_config.size(),
+            grouped_output.streams.front().codec_config.size());
+}
+
+TEST(PackedAudioDemuxerTest, DropsALeadingEac3DependentFrame) {
+  std::vector<uint8_t> bytes = Eac3DependentFrame();
+  Append(bytes, Eac3Frame());
+  test::RecordingOutput output;
+  Eac3Demuxer demuxer(output);
+  const test::DriveResult result = test::DriveBytes(demuxer, bytes, 5);
+  ASSERT_TRUE(result.status.ok()) << result.status;
+  ASSERT_EQ(output.samples.size(), 1U);
+  EXPECT_EQ(output.samples.front().data.size(), 8U);
+  EXPECT_EQ(output.samples.front().pts.value, 0);
 }
 
 TEST(PackedAudioDemuxerTest, ParsesMp3FramesAndSupportsFrameSeek) {

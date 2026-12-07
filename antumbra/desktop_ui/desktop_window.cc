@@ -212,6 +212,10 @@ class DesktopWindow::Impl final
     return animated;
   }
 
+  [[nodiscard]] umbra::ui::UiMachine& Machine() { return machine_; }
+
+  [[nodiscard]] const DesktopUi* Ui() const { return ui_.get(); }
+
   [[nodiscard]] const DrawList* DrawCommands() const {
     return ui_ == nullptr ? nullptr : &ui_->GetDrawList();
   }
@@ -230,6 +234,9 @@ class DesktopWindow::Impl final
       }
     }
     if (ui_ != nullptr) {
+      if (IsSeekGesture(event)) {
+        RefreshSeekMode();
+      }
       static_cast<void>(ui_->HandleEvent(event));
       if (alive.expired()) {
         return false;
@@ -242,7 +249,25 @@ class DesktopWindow::Impl final
     return true;
   }
 
+  static bool IsSeekGesture(const SDL_Event& event) {
+    return event.type == SDL_EVENT_KEY_DOWN ||
+           event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+           event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+           event.type == SDL_EVENT_FINGER_DOWN ||
+           event.type == SDL_EVENT_FINGER_UP;
+  }
+
+  void RefreshSeekMode() {
+    const auto mode = player_.settings().Get("playback.seek.default_mode");
+    const auto* name =
+        mode.has_value() ? std::get_if<std::string>(&*mode) : nullptr;
+    machine_.SetDefaultSeekMode(name != nullptr && *name == "fast"
+                                    ? umbra::ui::DefaultSeekMode::kFast
+                                    : umbra::ui::DefaultSeekMode::kAccurate);
+  }
+
   void InitialiseUi() {
+    RefreshSeekMode();
     DispatchUi(machine_, umbra::ui::LoadStarted{});
     UpdateState();
     DesktopUiOptions options;
@@ -311,8 +336,10 @@ class DesktopWindow::Impl final
         player_.Pause();
       } else if (const auto* seek =
                      std::get_if<umbra::ui::PlayerSeek>(&sequenced.effect)) {
-        static_cast<void>(player_.set_current_time(
-            static_cast<double>(seek->position_us) / 1'000'000.0));
+        const double seconds =
+            static_cast<double>(seek->position_us) / 1'000'000.0;
+        static_cast<void>(seek->precise ? player_.set_current_time(seconds)
+                                        : player_.FastSeek(seconds));
       } else if (const auto* volume = std::get_if<umbra::ui::PlayerSetVolume>(
                      &sequenced.effect)) {
         static_cast<void>(player_.set_volume(volume->volume));
@@ -373,6 +400,19 @@ class DesktopWindow::Impl final
         player_.AddEventListener<umbra::player::WaitingEvent>(
             [this](const auto&) {
               DispatchUi(machine_, umbra::ui::Waiting{});
+            }));
+    subscriptions_.push_back(
+        player_.AddEventListener<umbra::player::SeekingEvent>(
+            [this](const auto&) {
+              DispatchUi(machine_, umbra::ui::Seeking{});
+            }));
+    subscriptions_.push_back(
+        player_.AddEventListener<umbra::player::SeekedEvent>(
+            [this](const auto& event) {
+              UpdateState();
+              DispatchUi(machine_,
+                         umbra::ui::Seeked{.position_us = ToMicros(
+                                               event.state.current_time)});
             }));
     subscriptions_.push_back(
         player_.AddEventListener<umbra::player::TimeUpdateEvent>(
@@ -485,6 +525,16 @@ DesktopWindow::~DesktopWindow() = default;
 bool DesktopWindow::PumpEvents() { return impl_->PumpEvents(); }
 
 bool DesktopWindow::RenderFrame() { return impl_->RenderFrame(); }
+
+const DesktopUi* internal::DesktopWindowAccess::Ui(
+    const DesktopWindow& window) {
+  return window.impl_->Ui();
+}
+
+umbra::ui::UiMachine& internal::DesktopWindowAccess::Machine(
+    DesktopWindow& window) {
+  return window.impl_->Machine();
+}
 
 const DrawList* internal::DesktopWindowAccess::DrawCommands(
     const DesktopWindow& window) {

@@ -39,6 +39,8 @@ struct SidxReference {
   uint32_t size = 0;
   uint32_t duration = 0;
   bool starts_with_sap = false;
+  uint8_t sap_type = 0;
+  uint32_t sap_delta_time = 0;
 };
 
 struct Sidx {
