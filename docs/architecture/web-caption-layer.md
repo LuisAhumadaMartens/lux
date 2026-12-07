@@ -75,14 +75,18 @@ A fade-in starts through the Web Animations API when a cue first appears and not
 | --- | --- |
 | `web/caption_layer.test.mjs` | Placement, overrides, avoidance, reconciliation and the loop, against a fake DOM and the recorded documents |
 | `web/lux_captions.test.mjs` | The binding against a fake module |
-| `tools/site/scripts/caption-layer.browser.test.mjs` | Real layout in headless Chromium: placement within one CSS pixel of the document at three viewport sizes, wrapping, roll-up reuse, preference overrides, controls avoidance, resizing and the idle loop |
+| `tools/site/scripts/caption-layer.browser.test.mjs` and `player-element.browser.test.mjs` | Real layout in headless Chromium (the element's tests cover its wiring): placement within one CSS pixel of the document at three viewport sizes, wrapping, roll-up reuse, preference overrides, controls avoidance, resizing and the idle loop |
 | `CaptionFrameTest` (`test/umbra/player_ui/caption_frame_test.cc`) | The projector, with the golden documents in `test/umbra/player_ui/caption_golden/` made from the real WebVTT parser and CEA-608 decoder. A missing golden is recorded on the first run, so delete a file to record it again. |
 | `CApiCaptionTest` (`test/c_api/c_api_caption_test.cc`) | Handles, arguments, the size protocol, versions and release |
 
+## In the element
+
+`<lux-player>` creates the layer when it creates its UI and drives it from the text track modes, as
+[the element](web-player-element.md) describes. A `LuxCaptions` binding is created with `LuxCaptions.create(player)`
+and is released with the player.
+
 ## Not yet covered
 
-- `<lux-player>` does not yet create a `CaptionLayer`. Wiring it to the text track modes and to the controls waits for
-  the element's UI renderer (#927).
 - Bitmap cues appear in the document with their geometry only. Pixels do not cross the ABI.
 - Region scroll state has no source in the cue model, so the document carries none.
 - Mirroring captions to native text tracks during picture-in-picture stays with #354.

@@ -1,3 +1,5 @@
+import { CaptionLayer } from "./caption_layer.mjs";
+import { LuxCaptions } from "./lux_captions.mjs";
 import { LuxUi, LuxUiEffect, luxUiSectionNames } from "./lux_ui.mjs";
 import { formatClock, resolveUiLocale, uiDirection, uiString } from "./ui_format.mjs";
 
@@ -468,6 +470,10 @@ function defaultUiFactory(player, options) {
   return LuxUi.create(player, options);
 }
 
+function defaultCaptionsFactory(player) {
+  return LuxCaptions.create(player);
+}
+
 export class LuxPlayerElement extends HTMLElement {
   static observedAttributes = ["src", "autoplay", "muted", "controls", "poster", "lang"];
 
@@ -475,6 +481,8 @@ export class LuxPlayerElement extends HTMLElement {
   #listeners = [];
   #ui = null;
   #uiFactory = defaultUiFactory;
+  #captionsFactory = defaultCaptionsFactory;
+  #captionLayer = null;
   #uiRtl = false;
   #layout = "desktop";
   #sections = {};
@@ -559,6 +567,23 @@ export class LuxPlayerElement extends HTMLElement {
     if (this.#player !== null) {
       this.#recreateUi();
     }
+  }
+
+  get captionsFactory() {
+    return this.#captionsFactory;
+  }
+
+  set captionsFactory(value) {
+    this.#captionsFactory = typeof value === "function" ? value : defaultCaptionsFactory;
+    if (this.#player !== null && this.#ui !== null) {
+      this.#disposeCaptionLayer();
+      this.#createCaptionLayer();
+      this.#render();
+    }
+  }
+
+  get captionLayer() {
+    return this.#captionLayer;
   }
 
   get ui() {
@@ -835,7 +860,53 @@ export class LuxPlayerElement extends HTMLElement {
     ui.addEventListener("effect", this.#effectListener);
     document.addEventListener("fullscreenchange", this.#fullscreenListener);
     this.#root.setAttribute("data-layout", layout);
+    this.#createCaptionLayer();
     this.#applyFrame(ui.takeFrame());
+  }
+
+  #createCaptionLayer() {
+    if (this.#player === null || this.#captionLayer !== null) {
+      return;
+    }
+    let source;
+    try {
+      source = this.#captionsFactory(this.#player);
+    } catch {
+      return;
+    }
+    if (source === null || source === undefined) {
+      return;
+    }
+    this.#captionLayer = new CaptionLayer(this.#parts.captions, { source });
+    this.#syncCaptions();
+  }
+
+  #disposeCaptionLayer() {
+    const layer = this.#captionLayer;
+    if (layer === null) {
+      return;
+    }
+    this.#captionLayer = null;
+    layer.dispose();
+  }
+
+  #syncCaptions() {
+    const layer = this.#captionLayer;
+    if (layer === null) {
+      return;
+    }
+    const modes = this.#sections.modes;
+    const suspended = modes !== undefined && modes.pip.suspended;
+    const showing = !suspended && this.#textTracks().some(isShowing);
+    layer.setShowing(showing);
+    if (!showing) {
+      return;
+    }
+    const chrome = modes !== undefined && modes.chrome_visible && !this.#parts.controls.hidden;
+    const top = chrome
+      ? this.#parts.controls.getBoundingClientRect().top - this.#parts.captions.getBoundingClientRect().top
+      : null;
+    layer.setControlsTop(top);
   }
 
   #disposeUi() {
@@ -844,6 +915,7 @@ export class LuxPlayerElement extends HTMLElement {
       return;
     }
     this.#ui = null;
+    this.#disposeCaptionLayer();
     ui.removeEventListener("frame", this.#frameListener);
     ui.removeEventListener("effect", this.#effectListener);
     document.removeEventListener("fullscreenchange", this.#fullscreenListener);
@@ -965,7 +1037,7 @@ export class LuxPlayerElement extends HTMLElement {
     shadow.append(sheet, root);
     this.#root = root;
     this.#parts = {
-      video, canvas, poster, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, stats, statsButton, captionsButton,
+      video, canvas, poster, captions, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, stats, statsButton, captionsButton,
       speedButton, buffered, played, markers, seek, seekbar, track, controls, menu, menuList, chromeMenu, politeLive,
       assertiveLive, bar, progress, leading, trailing, time, custom,
     };
@@ -1032,6 +1104,7 @@ export class LuxPlayerElement extends HTMLElement {
     }
     if (dirty.has("modes")) {
       this.#renderModes();
+      this.#syncCaptions();
     }
     if (dirty.has("controls")) {
       this.#renderControls();
@@ -1731,6 +1804,7 @@ export class LuxPlayerElement extends HTMLElement {
     parts.statsButton.setAttribute("aria-pressed", String(this.#statsOn));
     setIcon(parts.statsButton.firstChild, CHROME_ICONS.stats);
     this.#renderChromeMenu();
+    this.#syncCaptions();
   }
 
   #renderChromeMenu() {
