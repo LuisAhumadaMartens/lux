@@ -42,7 +42,7 @@ class RepositoryTest(unittest.TestCase):
     def test_missing_files_fail(self):
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
-            self.assertEqual(len(check_literals.check(pathlib.Path(directory))), 4)
+            self.assertEqual(len(check_literals.check(pathlib.Path(directory))), 6)
 
 
 if __name__ == "__main__":
