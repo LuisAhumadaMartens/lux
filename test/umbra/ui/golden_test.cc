@@ -13,7 +13,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/types.h"
-#include "view_model_json.h"
+#include "golden_json.h"
 
 namespace umbra::ui {
 namespace {

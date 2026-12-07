@@ -20,8 +20,11 @@ extern "C" {
 #define LUX_PLAY_NOT_SUPPORTED 2
 #define LUX_PLAY_ABORT 3
 
+#define LUX_UI_SECTION_COUNT 6u
+
 typedef uint64_t lux_handle;
 typedef uint64_t lux_track_handle;
+typedef uint64_t lux_ui_handle;
 
 typedef struct lux_queue_entry {
   uint32_t struct_size;
@@ -73,6 +76,35 @@ typedef struct lux_statistics {
   uint64_t dropped_frames;
   double live_latency_ms;
 } lux_statistics;
+
+typedef struct lux_ui_config {
+  uint32_t struct_size;
+  uint32_t layout;
+  uint32_t right_to_left;
+} lux_ui_config;
+
+typedef struct lux_ui_intent {
+  uint32_t struct_size;
+  uint32_t kind;
+  int32_t argument;
+  uint32_t reserved;
+  double value;
+} lux_ui_intent;
+
+typedef struct lux_ui_frame {
+  uint32_t struct_size;
+  uint32_t changed_sections;
+  int64_t now_us;
+  uint64_t section_versions[LUX_UI_SECTION_COUNT];
+} lux_ui_frame;
+
+typedef struct lux_ui_effect {
+  uint32_t struct_size;
+  uint32_t kind;
+  uint64_t sequence;
+  uint32_t presentation;
+  uint32_t enabled;
+} lux_ui_effect;
 
 uint32_t lux_c_api_version(void);
 lux_status lux_negotiate_version(lux_version_info* info);
@@ -164,6 +196,20 @@ lux_status lux_text_track_active_cue_count(lux_track_handle track,
 lux_status lux_text_track_active_cue_at(lux_track_handle track, size_t index,
                                         lux_text_cue* cue, char* text,
                                         size_t* text_size);
+lux_status lux_ui_create(lux_handle player, const lux_ui_config* config,
+                         lux_ui_handle* ui);
+lux_status lux_ui_destroy(lux_ui_handle ui);
+lux_status lux_ui_dispatch(lux_ui_handle ui, const lux_ui_intent* intent);
+lux_status lux_ui_dispatch_key(lux_ui_handle ui, const char* key,
+                               size_t key_size, uint8_t* handled);
+lux_status lux_ui_notify_presentation(lux_ui_handle ui, uint32_t presentation);
+lux_status lux_ui_take_frame(lux_ui_handle ui, lux_ui_frame* frame);
+lux_status lux_ui_read_section(lux_ui_handle ui, uint32_t section, char* json,
+                               size_t* json_size);
+lux_status lux_ui_poll_effect(lux_ui_handle ui, lux_ui_effect* effect,
+                              char* text, size_t* text_size,
+                              uint8_t* available);
+lux_status lux_ui_get_time(lux_ui_handle ui, int64_t* now_us);
 
 #ifdef __cplusplus
 }

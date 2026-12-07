@@ -17,7 +17,7 @@
 #include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
-#include "view_model_json.h"
+#include "golden_json.h"
 
 namespace umbra::ui {
 namespace {
