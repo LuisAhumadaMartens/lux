@@ -550,10 +550,13 @@ class Painter {
                                    style_.elevated, 1, style_.border);
     list_.PushClip(error.panel);
     list_.DrawIcon(error.icon, IconId::kError, style_.text_primary);
-    PaintText(error.title.shaped, error.title.origin, error.title.font_size,
-              style_.text_primary);
-    PaintText(error.message.shaped, error.message.origin,
-              error.message.font_size, style_.text_secondary);
+    for (const TextBlock& line : error.title) {
+      PaintText(line.shaped, line.origin, line.font_size, style_.text_primary);
+    }
+    for (const TextBlock& line : error.message) {
+      PaintText(line.shaped, line.origin, line.font_size,
+                style_.text_secondary);
+    }
     list_.PopClip();
   }
 

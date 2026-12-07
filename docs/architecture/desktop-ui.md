@@ -87,7 +87,9 @@ list is split into one draw call per clip change.
 - The volume slider is three targets wide. The clock reserves the width of its widest text. When the leading controls
   do not fit, the layout drops the volume slider first, then the clock.
 - The error panel is centred in the area above the band. Its icon and text are aligned to the start edge, which is the
-  right edge in the mirrored pseudo-locale.
+  right edge in the mirrored pseudo-locale. The title and message wrap at spaces so that every line, and therefore
+  the trailing error code, stays inside the panel at narrow viewports. A single word wider than the panel breaks at a
+  character boundary, and the panel grows taller to hold the wrapped lines.
 - The spinner is eight dots on a circle at the centre of the window.
 
 ## States
@@ -148,9 +150,12 @@ player is driven until the effect driver of ui.md's follow-ups exists.
 
 ## Strings and pseudo-locales
 
-`StringCatalogue` is a minimal stand-in for the string catalogue (#335). It holds the English strings the renderer
-needs and two pseudo-locales: accented and expanded (vowels get accents and the text is longer and bracketed, with placeholders kept) and mirrored, which
-shapes labels right to left and aligns them to the right. The clock is built from digits and always runs left to right.
+`StringCatalogue` uses the generated table from the shared [UI string catalogue](../reference/ui-strings.md) (#335).
+English and Russian messages use the ICU MessageFormat subset enforced by the generator; `value.time_of_total` uses
+English and Russian plural selection, and the error message uses a select argument. The two screenshot pseudo-locales
+remain accented and expanded (`en-XA`) and right-to-left (`ar-XB`). The clock is built from digits and always runs left
+to right. Non-desktop outputs are catalogue data only; their runtime formatting remains pending as described in the
+[catalogue reference](../reference/ui-strings.md).
 
 ## Tests
 
@@ -171,7 +176,6 @@ are rendered on macOS with Metal. To update them after an intended change, run t
 
 ## Stubs and follow-ups
 
-- The string catalogue (#335) is the minimal stand-in above.
 - A single active caption keeps its scaled box height and bottom-anchor position even when taller than the viewport.
   Multiple captions continue to use safe-area-clamped overlap layout.
 - Caption composition accepts supplied text cues, but player integration, control avoidance, complete format layout

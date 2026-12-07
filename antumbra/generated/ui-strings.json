@@ -1,0 +1,249 @@
+{
+  "localeDirections": {
+    "ar-XB": "rtl",
+    "en": "ltr",
+    "en-XA": "ltr",
+    "ru": "ltr"
+  },
+  "messages": {
+    "ad.countdown": {
+      "arguments": {
+        "seconds": "number"
+      },
+      "description": "Time remaining before the advertisement can be skipped.",
+      "locales": {
+        "ar-XB": "[{seconds, plural, one {Skip in # second} other {Skip in # seconds}}]",
+        "en": "{seconds, plural, one {Skip in # second} other {Skip in # seconds}}",
+        "en-XA": "[{seconds, plural, one {Skíp íñ # séçóñd} other {Skíp íñ # séçóñds}} ~~~]",
+        "ru": "{seconds, plural, one {Пропустить через # секунду} few {Пропустить через # секунды} many {Пропустить через # секунд} other {Пропустить через # секунды}}"
+      }
+    },
+    "ad.pod_position": {
+      "arguments": {
+        "count": "number",
+        "index": "number"
+      },
+      "description": "Position of this advertisement in the current advertisement pod.",
+      "locales": {
+        "ar-XB": "[Ad {index} of {count}]",
+        "en": "Ad {index} of {count}",
+        "en-XA": "[Ád {index} óf {count} ~~~]",
+        "ru": "Реклама {index} из {count}"
+      }
+    },
+    "announce.ad_started": {
+      "arguments": {},
+      "description": "Announcement spoken when an advertisement starts.",
+      "locales": {
+        "ar-XB": "[Advertisement]",
+        "en": "Advertisement",
+        "en-XA": "[Ádvértíséméñt ~~~]",
+        "ru": "Реклама"
+      }
+    },
+    "announce.error": {
+      "arguments": {
+        "code": "number"
+      },
+      "description": "Announcement spoken when playback fails.",
+      "locales": {
+        "ar-XB": "[Playback error {code}]",
+        "en": "Playback error {code}",
+        "en-XA": "[Pláýbáçk érrór {code} ~~~]",
+        "ru": "Ошибка воспроизведения {code}"
+      }
+    },
+    "announce.pause": {
+      "arguments": {},
+      "description": "Announcement spoken when playback is paused.",
+      "locales": {
+        "ar-XB": "[Paused]",
+        "en": "Paused",
+        "en-XA": "[Páúséd ~~~]",
+        "ru": "Пауза"
+      }
+    },
+    "announce.play": {
+      "arguments": {},
+      "description": "Announcement spoken when playback starts.",
+      "locales": {
+        "ar-XB": "[Playing]",
+        "en": "Playing",
+        "en-XA": "[Pláýíñg ~~~]",
+        "ru": "Воспроизведение"
+      }
+    },
+    "announce.seeked": {
+      "arguments": {
+        "position_s": "number"
+      },
+      "description": "Announcement spoken after a seek completes.",
+      "locales": {
+        "ar-XB": "[Playback position changed to {position_s, plural, one {# second} other {# seconds}}]",
+        "en": "Playback position changed to {position_s, plural, one {# second} other {# seconds}}",
+        "en-XA": "[Pláýbáçk pósítíóñ çháñgéd tó {position_s, plural, one {# séçóñd} other {# séçóñds}} ~~~]",
+        "ru": "Позиция воспроизведения изменена на {position_s, plural, one {# секунду} few {# секунды} many {# секунд} other {# секунды}}"
+      }
+    },
+    "control.fullscreen": {
+      "arguments": {},
+      "description": "Accessible label for the full-screen control.",
+      "locales": {
+        "ar-XB": "[Full screen]",
+        "en": "Full screen",
+        "en-XA": "[Fúll sçrééñ ~~~]",
+        "ru": "На весь экран"
+      }
+    },
+    "control.mute": {
+      "arguments": {},
+      "description": "Accessible label for the mute control.",
+      "locales": {
+        "ar-XB": "[Mute]",
+        "en": "Mute",
+        "en-XA": "[Múté ~~~]",
+        "ru": "Выключить звук"
+      }
+    },
+    "control.pause": {
+      "arguments": {},
+      "description": "Accessible label for the pause control.",
+      "locales": {
+        "ar-XB": "[Pause]",
+        "en": "Pause",
+        "en-XA": "[Páúsé ~~~]",
+        "ru": "Пауза"
+      }
+    },
+    "control.play": {
+      "arguments": {},
+      "description": "Accessible label for the play control.",
+      "locales": {
+        "ar-XB": "[Play]",
+        "en": "Play",
+        "en-XA": "[Pláý ~~~]",
+        "ru": "Воспроизвести"
+      }
+    },
+    "control.seek": {
+      "arguments": {},
+      "description": "Accessible label for the seek control.",
+      "locales": {
+        "ar-XB": "[Seek]",
+        "en": "Seek",
+        "en-XA": "[Séék ~~~]",
+        "ru": "Перемотка"
+      }
+    },
+    "control.settings": {
+      "arguments": {},
+      "description": "Accessible label for the settings menu.",
+      "locales": {
+        "ar-XB": "[Settings]",
+        "en": "Settings",
+        "en-XA": "[Séttíñgs ~~~]",
+        "ru": "Настройки"
+      }
+    },
+    "control.skip_ad": {
+      "arguments": {},
+      "description": "Accessible label for the skip advertisement control.",
+      "locales": {
+        "ar-XB": "[Skip ad]",
+        "en": "Skip ad",
+        "en-XA": "[Skíp ád ~~~]",
+        "ru": "Пропустить рекламу"
+      }
+    },
+    "control.volume": {
+      "arguments": {},
+      "description": "Accessible label for the volume control.",
+      "locales": {
+        "ar-XB": "[Volume]",
+        "en": "Volume",
+        "en-XA": "[Vólúmé ~~~]",
+        "ru": "Громкость"
+      }
+    },
+    "error.message": {
+      "arguments": {
+        "category": "string",
+        "code": "number"
+      },
+      "description": "Playback error detail shown with its stable error code.",
+      "locales": {
+        "ar-XB": "[{category, select, network {Network error {code}.} decode {Decoder error {code}.} other {Playback stopped. Error {code}.}}]",
+        "en": "{category, select, network {Network error {code}.} decode {Decoder error {code}.} other {Playback stopped. Error {code}.}}",
+        "en-XA": "[{category, select, network {Ñétwórk érrór {code}.} decode {Déçódér érrór {code}.} other {Pláýbáçk stóppéd. Érrór {code}.}} ~~~]",
+        "ru": "{category, select, network {Ошибка сети {code}.} decode {Ошибка декодирования {code}.} other {Воспроизведение остановлено. Ошибка {code}.}}"
+      }
+    },
+    "error.title": {
+      "arguments": {},
+      "description": "Heading shown in the playback error panel.",
+      "locales": {
+        "ar-XB": "[Playback error]",
+        "en": "Playback error",
+        "en-XA": "[Pláýbáçk érrór ~~~]",
+        "ru": "Ошибка воспроизведения"
+      }
+    },
+    "time.live": {
+      "arguments": {},
+      "description": "Short label shown when the media timeline is live.",
+      "locales": {
+        "ar-XB": "[LIVE]",
+        "en": "LIVE",
+        "en-XA": "[LÍVÉ ~~~]",
+        "ru": "В ЭФИРЕ"
+      }
+    },
+    "value.live": {
+      "arguments": {
+        "behind_s": "number"
+      },
+      "description": "Accessible value for the live seek control.",
+      "locales": {
+        "ar-XB": "[Live, {behind_s, plural, one {# second} other {# seconds}} behind]",
+        "en": "Live, {behind_s, plural, one {# second} other {# seconds}} behind",
+        "en-XA": "[Lívé, {behind_s, plural, one {# séçóñd} other {# séçóñds}} béhíñd ~~~]",
+        "ru": "Прямой эфир, отставание на {behind_s, plural, one {# секунду} few {# секунды} many {# секунд} other {# секунды}}"
+      }
+    },
+    "value.muted": {
+      "arguments": {},
+      "description": "Accessible value for a muted volume control.",
+      "locales": {
+        "ar-XB": "[Muted]",
+        "en": "Muted",
+        "en-XA": "[Mútéd ~~~]",
+        "ru": "Без звука"
+      }
+    },
+    "value.percent": {
+      "arguments": {
+        "percent": "number"
+      },
+      "description": "Accessible percentage value for the volume control.",
+      "locales": {
+        "ar-XB": "[{percent}%]",
+        "en": "{percent}%",
+        "en-XA": "[{percent}% ~~~]",
+        "ru": "{percent}%"
+      }
+    },
+    "value.time_of_total": {
+      "arguments": {
+        "elapsed_s": "number",
+        "total_s": "number"
+      },
+      "description": "Accessible elapsed and total durations for the seek control.",
+      "locales": {
+        "ar-XB": "[{elapsed_s, plural, one {# second} other {# seconds}} of {total_s, plural, one {# second} other {# seconds}}]",
+        "en": "{elapsed_s, plural, one {# second} other {# seconds}} of {total_s, plural, one {# second} other {# seconds}}",
+        "en-XA": "[{elapsed_s, plural, one {# séçóñd} other {# séçóñds}} óf {total_s, plural, one {# séçóñd} other {# séçóñds}} ~~~]",
+        "ru": "{elapsed_s, plural, one {# секунда} few {# секунды} many {# секунд} other {# секунды}} из {total_s, plural, one {# секунды} few {# секунд} many {# секунд} other {# секунд}}"
+      }
+    }
+  }
+}
