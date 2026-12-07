@@ -912,6 +912,11 @@ text_golden_cases:
     source: sidecar
     golden: caption_webvtt_sidecar.png
     style_keys: []
+  - id: text-golden-webvtt-placement
+    format: webvtt
+    source: sidecar
+    golden: caption_webvtt_placement.png
+    style_keys: []
   - id: text-golden-webvtt-hls
     format: webvtt
     source: hls
@@ -946,6 +951,11 @@ text_golden_cases:
     format: cea-608
     source: elementary
     golden: caption_cea608_pop_on.png
+    style_keys: []
+  - id: text-golden-cea608-positioned
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_positioned.png
     style_keys: []
   - id: text-golden-cea608-roll-up
     format: cea-608

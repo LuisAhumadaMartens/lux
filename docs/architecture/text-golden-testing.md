@@ -12,12 +12,14 @@ Format goldens run real input through the production parsers and routing code
 before the renderer draws it, so a parser or routing regression changes the
 image. The sources are in `test/antumbra/desktop_ui/captions/`:
 
-- WebVTT sidecar, an HLS WebVTT segment with `X-TIMESTAMP-MAP`, and a `wvtt`
-  MP4 sample;
+- WebVTT sidecar, an HLS WebVTT segment with `X-TIMESTAMP-MAP`, a `wvtt` MP4
+  sample, and a placement sidecar with a top line, a percentage line with a
+  narrow size that wraps, and a two-line bottom cue;
 - SubRip, ASS subset and IMSC text sidecars, and an IMSC text `stpp` MP4
   sample;
 - CEA-608 pop-on, roll-up and paint-on, and a CEA-708 window, decoded from
-  `cc_data` bytes by `CeaDecoder` and `CaptionCueTimeline`.
+  `cc_data` bytes by `CeaDecoder` and `CaptionCueTimeline`, including a 608
+  pop-on with two indented rows.
 
 Style goldens draw one cue with one display preference at a time: text colour,
 text opacity, background colour, background opacity, font size scale, position
@@ -43,17 +45,11 @@ The desktop renderer does not yet draw these, so no golden claims them:
 - CJK and vertical text: only Inter Regular is bundled and the renderer lays
   out horizontally.
 - IMSC image profile: bitmap cues are not drawn.
-- Bold, italic and underline, and multi-line cues: runs paint on one line, and
-  a line break draws as a missing glyph.
-- CEA row and column placement: the cue model carries the CEA column as its
-  `position`, which the desktop layout reads as a vertical line. CEA goldens
-  therefore set the default cue position, so they pin text and timing but not
-  placement.
+- Bold, italic and underline: the renderer paints one weight and one slope.
+- Right-to-left text in a multi-run cue: words reorder within one run only.
 - ASS from a Matroska track, and ASS karaoke, transforms, and embedded fonts.
 
-Each gap needs a golden when the matching renderer feature lands. Remove the
-manual position override from the CEA cases when the placement mapping is
-fixed.
+Each gap needs a golden when the matching renderer feature lands.
 
 ## Stability
 

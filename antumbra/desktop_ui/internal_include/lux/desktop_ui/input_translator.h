@@ -4,6 +4,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keycode.h>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 #include <vector>
@@ -38,7 +39,14 @@ class InputTranslator {
   void OnButtonUp(Point point, const Layout& layout, bool chrome_visible,
                   std::vector<umbra::ui::Input>& out);
 
+  static void OnWheel(const SDL_MouseWheelEvent& wheel, const Layout& layout,
+                      std::vector<umbra::ui::Input>& out);
+  bool OnMenuButton(Point point, const Layout& layout, bool pressed,
+                    std::vector<umbra::ui::Input>& out);
+
   Interaction interaction_;
+  std::optional<std::size_t> menu_press_;
+  bool menu_dismiss_ = false;
   Drag drag_ = Drag::kNone;
   bool pointer_in_band_ = false;
   bool press_started_on_video_ = false;

@@ -349,6 +349,130 @@ TEST(Mp4FragmentMuxerTest, RawAacPassesThrough) {
   EXPECT_EQ(output.samples[0].data.size(), 4U);
 }
 
+StreamInfo OpusStream(std::vector<uint8_t> config, int channels = 2) {
+  StreamInfo stream;
+  stream.track_id = 2;
+  stream.codec = CodecId::kOpus;
+  stream.codec_string = "opus";
+  stream.codec_config = SharedBytes::Adopt(std::move(config));
+  stream.time_base = Rational::Of(1, 48000);
+  stream.format = AudioInfo{.sample_rate = 48000,
+                            .channel_count = channels,
+                            .channel_mask = 0,
+                            .sample_format = SampleFormat::kUnknown};
+  return stream;
+}
+
+std::vector<uint8_t> OpusHead(uint8_t channels, uint8_t family = 0,
+                              std::vector<uint8_t> table = {}) {
+  std::vector<uint8_t> head = {'O',  'p',  'u',      's',  'H',   'e',  'a',
+                               'd',  1,    channels, 0x38, 0x01,  0x80, 0xBB,
+                               0x00, 0x00, 0xFE,     0xFF, family};
+  head.insert(head.end(), table.begin(), table.end());
+  return head;
+}
+
+std::vector<uint8_t> DemuxedConfig(const StreamInfo& stream,
+                                   Collector& output) {
+  auto muxer = MakeMuxer(stream);
+  EXPECT_NE(muxer, nullptr);
+  if (muxer == nullptr) {
+    return {};
+  }
+  std::vector<EncodedSample> samples = {
+      Sample(stream, 0, 0, 960, true, {1, 2, 3})};
+  auto media = muxer->MediaSegment(samples);
+  EXPECT_TRUE(media.ok()) << media.status();
+  auto init = muxer->InitializationSegment();
+  EXPECT_TRUE(init.ok()) << init.status();
+  if (!media.ok() || !init.ok()) {
+    return {};
+  }
+  Demux(Concatenate({*init, media->bytes}), output);
+  if (output.streams.empty()) {
+    return {};
+  }
+  const auto config = output.streams[0].codec_config.span();
+  return {config.begin(), config.end()};
+}
+
+TEST(Mp4FragmentMuxerTest, OpusHeadFromMatroskaBecomesAnOpusSpecificBox) {
+  Collector output;
+  const std::vector<uint8_t> config =
+      DemuxedConfig(OpusStream(OpusHead(1), 2), output);
+  EXPECT_THAT(config, ElementsAre(0, 1, 0x01, 0x38, 0x00, 0x00, 0xBB, 0x80,
+                                  0xFF, 0xFE, 0));
+  ASSERT_EQ(output.streams.size(), 1U);
+  EXPECT_EQ(output.streams[0].codec, CodecId::kOpus);
+  EXPECT_EQ(std::get<AudioInfo>(output.streams[0].format).channel_count, 1);
+}
+
+TEST(Mp4FragmentMuxerTest, OpusHeadChannelMappingTablesAreCarried) {
+  Collector output;
+  const std::vector<uint8_t> config =
+      DemuxedConfig(OpusStream(OpusHead(4, 1, {2, 2, 0, 1, 2, 3})), output);
+  EXPECT_THAT(config, ElementsAre(0, 4, 0x01, 0x38, 0x00, 0x00, 0xBB, 0x80,
+                                  0xFF, 0xFE, 1, 2, 2, 0, 1, 2, 3));
+}
+
+TEST(Mp4FragmentMuxerTest, OpusSpecificBoxesPassThroughUnchanged) {
+  Collector output;
+  const std::vector<uint8_t> dops = {0,    2,    0x01, 0x38, 0, 0,
+                                     0xBB, 0x80, 0,    0,    0};
+  EXPECT_EQ(DemuxedConfig(OpusStream(dops), output), dops);
+  EXPECT_EQ(std::get<AudioInfo>(output.streams.at(0).format).channel_count, 2);
+}
+
+TEST(Mp4FragmentMuxerTest, InvalidOpusConfigurationsAreRejected) {
+  const std::vector<std::vector<uint8_t>> invalid = {
+      {},
+      {0, 2, 1},
+      {1, 2, 0x01, 0x38, 0, 0, 0xBB, 0x80, 0, 0, 0},
+      {0, 0, 0x01, 0x38, 0, 0, 0xBB, 0x80, 0, 0, 0},
+      {'O', 'p', 'u', 's', 'H', 'e', 'a', 'd', 1, 2},
+      OpusHead(0),
+      OpusHead(3),
+      OpusHead(2, 0, {0}),
+      OpusHead(2, 1, {1, 1}),
+      {'O', 'p', 'u', 's', 'H', 'e', 'a', 'd', 0x10, 2, 0x38, 0x01, 0x80, 0xBB,
+       0x00, 0x00, 0xFE, 0xFF, 0},
+  };
+  for (const auto& config : invalid) {
+    if (config.empty()) {
+      continue;
+    }
+    EXPECT_FALSE(CreateMp4FragmentMuxerFactory()
+                     ->Create({.stream = OpusStream(config),
+                               .decode_bias = TimeDelta::Zero()})
+                     .ok());
+  }
+}
+
+TEST(Mp4FragmentMuxerTest, FlacMagicFromMatroskaBecomesADfLaBox) {
+  StreamInfo stream = OpusStream({});
+  stream.codec = CodecId::kFlac;
+  stream.codec_string = "flac";
+  std::vector<uint8_t> blocks = {0x80, 0x00, 0x00, 0x22, 0x10, 0x00, 0x10, 0x00,
+                                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0B, 0xB8,
+                                 0x02, 0xF0, 0x00, 0x00, 0x00, 0x00};
+  blocks.resize(blocks.size() + 16);
+  std::vector<uint8_t> matroska = {'f', 'L', 'a', 'C'};
+  matroska.insert(matroska.end(), blocks.begin(), blocks.end());
+  stream.codec_config = SharedBytes::Adopt(matroska);
+  Collector output;
+  std::vector<uint8_t> expected = {0, 0, 0, 0};
+  expected.insert(expected.end(), blocks.begin(), blocks.end());
+  EXPECT_EQ(DemuxedConfig(stream, output), expected);
+  Collector mp4;
+  stream.codec_config = SharedBytes::Adopt(expected);
+  EXPECT_EQ(DemuxedConfig(stream, mp4), expected);
+  stream.codec_config = SharedBytes::Adopt({'f', 'L', 'a', 'C'});
+  EXPECT_FALSE(
+      CreateMp4FragmentMuxerFactory()
+          ->Create({.stream = stream, .decode_bias = TimeDelta::Zero()})
+          .ok());
+}
+
 TEST(Mp4FragmentMuxerTest, DiscontinuitiesStartAnotherFragment) {
   const StreamInfo stream =
       VideoStream(CodecId::kH264, NalUnitFraming::kLengthPrefixed);

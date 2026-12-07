@@ -216,6 +216,10 @@ void WriteMenuNode(Writer& out, const MenuNode& node) {
   out.String(Name(kMenuKinds, node.kind));
   out.Key("selected");
   out.Bool(node.selected);
+  if (!node.label_args.empty()) {
+    out.Key("label_args");
+    WriteArgs(out, node.label_args);
+  }
   out.Key("children");
   out.Begin('[');
   for (const MenuNode& child : node.children) {

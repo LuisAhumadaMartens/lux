@@ -58,6 +58,8 @@ target_link_libraries(umbra_player
     absl::time)
 if(LUX_PORT STREQUAL "desktop")
   target_compile_definitions(umbra_player PRIVATE LUX_DEFAULT_DESKTOP_PORT=1)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+  target_compile_definitions(umbra_player PRIVATE LUX_DEFAULT_WEB_PORT=1)
 endif()
 lux_target_options(umbra_player)
 lux_disable_exceptions(umbra_player)

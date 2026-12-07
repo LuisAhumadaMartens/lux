@@ -14,7 +14,7 @@ struct Message {
   std::string_view pseudo_mirrored;
 };
 
-inline constexpr std::array<Message, 22> kMessages{{
+inline constexpr std::array<Message, 26> kMessages{{
     {.key = "ad.countdown",
      .english = "{seconds, plural, one {Skip in # second} other {Skip in # seconds}}",
      .russian = "{seconds, plural, one {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434\u0443} few {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434\u044b} many {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434} other {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434\u044b}}",
@@ -100,6 +100,26 @@ inline constexpr std::array<Message, 22> kMessages{{
      .russian = "\u041e\u0448\u0438\u0431\u043a\u0430 \u0432\u043e\u0441\u043f\u0440\u043e\u0438\u0437\u0432\u0435\u0434\u0435\u043d\u0438\u044f",
      .pseudo_accented = "[Pl\u00e1\u00fdb\u00e1\u00e7k \u00e9rr\u00f3r ~~~]",
      .pseudo_mirrored = "[Playback error]"},
+    {.key = "menu.audio",
+     .english = "Audio",
+     .russian = "\u0417\u0432\u0443\u043a",
+     .pseudo_accented = "[\u00c1\u00fad\u00ed\u00f3 ~~~]",
+     .pseudo_mirrored = "[Audio]"},
+    {.key = "menu.literal",
+     .english = "{text}",
+     .russian = "{text}",
+     .pseudo_accented = "[{text} ~~~]",
+     .pseudo_mirrored = "[{text}]"},
+    {.key = "menu.quality",
+     .english = "Quality",
+     .russian = "\u041a\u0430\u0447\u0435\u0441\u0442\u0432\u043e",
+     .pseudo_accented = "[Q\u00fa\u00e1l\u00edt\u00fd ~~~]",
+     .pseudo_mirrored = "[Quality]"},
+    {.key = "menu.quality.auto",
+     .english = "Auto",
+     .russian = "\u0410\u0432\u0442\u043e",
+     .pseudo_accented = "[\u00c1\u00fat\u00f3 ~~~]",
+     .pseudo_mirrored = "[Auto]"},
     {.key = "time.live",
      .english = "LIVE",
      .russian = "\u0412 \u042d\u0424\u0418\u0420\u0415",

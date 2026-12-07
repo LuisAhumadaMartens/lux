@@ -287,6 +287,7 @@ class PlaybackStateMachine {
   bool underflowed_ = false;
   bool buffer_starved_ = false;
   bool rate_changed_since_presenting_ = true;
+  int outstanding_state_events_ = 0;
   bool shut_down_ = false;
   player::Preload preload_ = player::Preload::kMetadata;
   bool deferred_open_ = false;
