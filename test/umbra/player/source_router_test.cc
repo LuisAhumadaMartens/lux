@@ -1296,7 +1296,7 @@ TEST_F(SourceRouterTest, ExposesInBandCeaCaptionsAsCaptionTracks) {
   EXPECT_TRUE(caption_track->cues().empty());
 }
 
-TEST_F(SourceRouterTest, ProcessesOutOfOrderCaptionMetadata) {
+TEST_F(SourceRouterTest, ReordersCaptionMetadataIntoPresentationOrder) {
   demux::test::TsWriter writer;
   std::vector<demux::test::Bytes> packets;
   const auto append = [&](const std::vector<demux::test::Bytes>& items) {
@@ -1354,8 +1354,10 @@ TEST_F(SourceRouterTest, ProcessesOutOfOrderCaptionMetadata) {
   const auto cues = tracks.item(0)->cues();
   ASSERT_EQ(cues.size(), 3U);
   EXPECT_EQ(cues[0].runs[0].text, "A");
-  EXPECT_EQ(cues[1].runs[0].text, "ABC");
-  EXPECT_EQ(cues[2].runs[0].text, "AB");
+  EXPECT_EQ(cues[1].runs[0].text, "AC");
+  EXPECT_EQ(cues[2].runs[0].text, "ACB");
+  EXPECT_LT(cues[0].start_time, cues[1].start_time);
+  EXPECT_LT(cues[1].start_time, cues[2].start_time);
   EXPECT_DOUBLE_EQ(cues[0].end_time, cues[1].start_time);
   EXPECT_DOUBLE_EQ(cues[1].end_time, cues[2].start_time);
   ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));

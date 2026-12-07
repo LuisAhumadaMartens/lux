@@ -3,8 +3,19 @@
 `umbra::text::CeaDecoder` accepts ATSC `cc_data` triplets in presentation order. Its snapshots identify the
 608 channel or 708 service and carry a presentation timestamp. The TS and MP4 demuxers
 extract `cc_data` from H.264 and HEVC SEI and emit timed metadata. TS accepts Annex B NAL units; MP4 accepts
-length-prefixed NAL units. The source router decodes these into caption tracks, but does not yet reorder the
-metadata by presentation time, so B-frame streams can produce incorrect captions.
+length-prefixed NAL units. The source router decodes these into caption tracks.
+
+SEI payloads travel with their frame, so they are extracted in decode order, while the decoder needs them in
+presentation order. Each demuxer therefore passes the payloads of a video track through a
+`umbra::demux::CaptionReorderQueue` that sorts them by presentation time. A payload is held until a sample is
+demuxed whose decode time is at or after the payload's presentation time. Presentation time never precedes
+decode time, so no later payload can sort before a released one. Every video sample advances this watermark,
+including frames without captions, so sparse captions are not delayed. Payloads with equal presentation times
+keep their arrival order. The queue drains at the end of the stream and before a sample that is marked
+discontinuous, because timestamps may restart there. A seek or restart drops the held payloads, since the
+router resets the decoder at a seek. A backlog of more than 64 payloads releases the earliest, which bounds
+memory for streams with unusual timestamps. A stream whose composition offsets make presentation time precede
+decode time can release payloads slightly early, but it never loses any.
 
 CEA-608 uses a 32-column by 15-row screen. The decoder handles pop-on, roll-up, paint-on, erase, carriage
 return, PAC positioning, tab offsets, special characters and repeated controls. CEA-708 assembles bounded
@@ -46,8 +57,8 @@ service as a separate caption track and translates each snapshot into the text c
 window snapshot replaces its preceding cue at the snapshot time, and remains visible until another snapshot
 clears or replaces it. Snapshots at the same time collapse to the last state per window. Seek and source close
 clear generated caption cues and reset the decoder. Cue insertion failures are logged. Out-of-order snapshots
-are inserted into the cue timeline, but their text still reflects decoder arrival order; correct B-frame decoding
-requires metadata reordering. Each window retains at most 4096 edit boundaries; updates before its retained
+are inserted into the cue timeline, but their text still reflects decoder arrival order; the demuxers deliver
+the metadata in presentation order, so this only matters for sources that bypass them. Each window retains at most 4096 edit boundaries; updates before its retained
 history are rejected with a warning. Cue-budget eviction also limits retrospective updates to retained history.
 For 608 snapshots, `row` is the first screen row that holds text and `column` is the smallest indent among the
 rows that hold text. The snapshot text drops that common indent, keeps each row's extra indent as leading

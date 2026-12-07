@@ -21,6 +21,7 @@
 #include "umbra/base/status.h"
 #include "umbra/codec/nal_unit.h"
 #include "umbra/demux/caption_extractor.h"
+#include "umbra/demux/caption_reorder.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/ts_framing.h"
 #include "umbra/demux/ts_packet.h"
@@ -192,6 +193,7 @@ void TsDemuxer::DropAllPartial() {
   for (Stream& stream : streams_) {
     stream.pes_active = false;
     stream.pes.clear();
+    stream.caption_reorder.Clear();
   }
 }
 
@@ -306,6 +308,7 @@ TsDemuxer::Advance TsDemuxer::FinishInput() {
   }
   for (Stream& stream : streams_) {
     FlushHeld(stream);
+    FlushCaptions(stream);
   }
   LUX_RETURN_IF_ERROR(TryAnnounce(true));
   if (!failure_.ok()) {
@@ -576,6 +579,7 @@ void TsDemuxer::OnPmt(const ts::Pmt& pmt) {
       CompleteOrDrop(old);
     }
     FlushHeld(old);
+    FlushCaptions(old);
   }
   for (Stream& stream : next) {
     for (Stream& old : streams_) {
@@ -793,6 +797,8 @@ void TsDemuxer::HandleVideo(Stream& stream, std::span<const uint8_t> payload,
   stream.discontinuity_pending = false;
   if (scan.has_sei) {
     EmitCaptions(stream, stream.kind, sample);
+  } else if (options_.extract_captions) {
+    PushCaptions(stream, {}, sample);
   }
   PushHeld(stream, std::move(sample));
 }
@@ -817,6 +823,7 @@ void TsDemuxer::EmitCaptions(Stream& stream, ts::EsKind kind,
   }
   std::vector<std::vector<uint8_t>> payloads =
       ExtractCaptionDataAnnexB(caption_codec, sample.data.span());
+  std::vector<TimedMetadataItem> items;
   for (std::vector<uint8_t>& payload : payloads) {
     if (stream.caption_stream_id == 0) {
       MetadataStreamInfo info;
@@ -831,6 +838,25 @@ void TsDemuxer::EmitCaptions(Stream& stream, ts::EsKind kind,
     item.stream_id = stream.caption_stream_id;
     item.time = sample.pts;
     item.payload = penumbra::SharedBytes::Adopt(std::move(payload));
+    items.push_back(std::move(item));
+  }
+  PushCaptions(stream, std::move(items), sample);
+}
+
+void TsDemuxer::PushCaptions(Stream& stream,
+                             std::vector<TimedMetadataItem> items,
+                             const TsSampleParts& sample) {
+  if (items.empty() && stream.caption_reorder.size() == 0) {
+    return;
+  }
+  for (TimedMetadataItem& item : stream.caption_reorder.Push(
+           std::move(items), sample.dts, sample.discontinuity)) {
+    EmitItem(std::move(item));
+  }
+}
+
+void TsDemuxer::FlushCaptions(Stream& stream) {
+  for (TimedMetadataItem& item : stream.caption_reorder.Drain()) {
     EmitItem(std::move(item));
   }
 }
@@ -1007,6 +1033,7 @@ void TsDemuxer::ClearPending() {
   for (Stream& stream : streams_) {
     stream.metadata_stream_id = 0;
     stream.caption_stream_id = 0;
+    stream.caption_reorder.Clear();
   }
 }
 
@@ -1115,6 +1142,7 @@ void TsDemuxer::ResetStreamsForRestart(bool discontinuity) {
     stream.pes_active = false;
     stream.pes.clear();
     stream.held.reset();
+    stream.caption_reorder.Clear();
     stream.last_ticks.reset();
     stream.next_ticks.reset();
     stream.skip_until_key = false;

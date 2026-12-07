@@ -16,6 +16,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/shared_bytes.h"
 #include "umbra/demux/byte_queue.h"
+#include "umbra/demux/caption_reorder.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/mp4_box.h"
 #include "umbra/demux/mp4_fragment.h"
@@ -63,6 +64,7 @@ class Mp4Demuxer final : public Demuxer {
     bool discontinuity_pending = false;
     bool config_change_pending = false;
     uint32_t caption_stream_id = 0;
+    CaptionReorderQueue caption_reorder;
   };
 
   struct PendingEmsg {
@@ -79,6 +81,7 @@ class Mp4Demuxer final : public Demuxer {
   Advance HandleBox(const BoxHeader& header);
   Advance HandleMdat(uint64_t start, uint64_t total);
   Advance FinishStream();
+  void FlushCaptions();
   Advance ReadWholeBox(const BoxHeader& header, uint64_t total);
   absl::Status DispatchBox(uint32_t type, const penumbra::SharedBytes& box,
                            size_t header_size, uint64_t start);

@@ -26,6 +26,7 @@
 #include "umbra/codec/reader_util.h"
 #include "umbra/demux/byte_queue.h"
 #include "umbra/demux/caption_extractor.h"
+#include "umbra/demux/caption_reorder.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/mp4_box.h"
 #include "umbra/demux/mp4_fragment.h"
@@ -199,6 +200,7 @@ Mp4Demuxer::Advance Mp4Demuxer::FinishStream() {
     return codec::Corrupt("the file has no moov box");
   }
   EmitPendingEmsgUnknown();
+  FlushCaptions();
   finished_ = true;
   return Return(StepResult::EndOfStream());
 }
@@ -398,6 +400,7 @@ void Mp4Demuxer::EmitCaptions(Track& track, const SampleEntryInfo& entry,
   }
   std::vector<std::vector<uint8_t>> payloads = ExtractCaptionData(
       *entry.caption_codec, entry.nal_length_size, sample.data.span());
+  std::vector<TimedMetadataItem> items;
   for (std::vector<uint8_t>& payload : payloads) {
     if (track.caption_stream_id == 0) {
       MetadataStreamInfo stream;
@@ -413,7 +416,19 @@ void Mp4Demuxer::EmitCaptions(Track& track, const SampleEntryInfo& entry,
     item.time = sample.pts;
     item.duration = sample.duration;
     item.payload = penumbra::SharedBytes::Adopt(std::move(payload));
+    items.push_back(std::move(item));
+  }
+  for (TimedMetadataItem& item : track.caption_reorder.Push(
+           std::move(items), sample.dts, sample.discontinuity)) {
     output_.OnTimedMetadata(std::move(item));
+  }
+}
+
+void Mp4Demuxer::FlushCaptions() {
+  for (Track& track : tracks_) {
+    for (TimedMetadataItem& item : track.caption_reorder.Drain()) {
+      output_.OnTimedMetadata(std::move(item));
+    }
   }
 }
 
@@ -773,6 +788,7 @@ void Mp4Demuxer::ResetState(uint64_t offset) {
   pending_emsg_.clear();
   for (Track& track : tracks_) {
     track.discontinuity_pending = true;
+    track.caption_reorder.Clear();
     if (!progressive_) {
       track.samples = std::make_shared<const SampleList>();
       track.cursor = 0;

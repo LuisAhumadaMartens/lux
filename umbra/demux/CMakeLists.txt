@@ -1,6 +1,7 @@
 add_library(umbra_demux STATIC
   byte_queue.cc
   caption_extractor.cc
+  caption_reorder.cc
   ebml.cc
   fallback_policy.cc
   mkv_block.cc

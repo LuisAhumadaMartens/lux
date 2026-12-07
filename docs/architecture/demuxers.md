@@ -95,8 +95,9 @@ the payload as `SharedBytes` and the event id.
 
 - **Captions.** `ExtractCaptionData` scans the length-prefixed NAL units of an H.264 or HEVC sample for
   `user_data_registered_itu_t_t35` SEI messages with the ATSC `GA94` identifier and returns the `cc_data` triplets
-  of each. The sample bytes are untouched. The item time is the sample's `pts` in decode order; #136 reorders. The
-  function works on sample bytes, so the MPEG-TS demuxer and the fallback demuxer's samples use it too.
+  of each. The sample bytes are untouched. The item time is the sample's `pts`. SEI arrives in decode order, so
+  `CaptionReorderQueue` sorts the items of each video track by `pts` before they leave the demuxer (see
+  [CEA caption decoding](cea-caption-decoding.md)). The function works on sample bytes, so the MPEG-TS demuxer uses it too.
 - **`emsg`.** Version 1 items carry the absolute presentation time. A version 0 box is relative to the earliest
   presentation time of the fragment that follows it, so the demuxer holds it until that `moof` arrives. A box that
   is still waiting at the end of the stream is delivered with an unknown time. The AOM ID3 scheme
@@ -256,6 +257,7 @@ unknown.
 
 | Test | What it proves |
 |------|----------------|
+| `caption_reorder_test` | Presentation-order release, the decode-time watermark, equal times, discontinuity drains and the bounded backlog. |
 | `mp4_demuxer_test`, `mp4_fragment_test` | Exact timing, edit lists, signed composition offsets, `co64`, `stz2`, chunk runs, key frames, seeking, `sidx`, `emsg`, `prft`, captions, segments after an initialisation segment, one-byte feeding, zero-copy slices, the step budget, and that every truncation and every corrupted byte gives samples or `DataLoss`. |
 | `mp4_box_test` | Header forms, size and nesting limits, `esds` forms and the malformed-file cases: truncated or oversized boxes, size overflow, children larger than their parent, excessive nesting, impossible counts, zero timescale. |
 | `mp4_source_test` | The demuxer behind the real `BufferedReader` and the fake data source: `moov` at the end opens with at most three range requests. |
@@ -363,7 +365,8 @@ All times are exact integers on the 90 kHz clock.
 
 - **Captions.** When an access unit has an SEI NAL unit, the demuxer makes a length-prefixed copy and passes it to
   `ExtractCaptionData`, the same function as the MP4 demuxer uses. The sample is untouched. Items have the PTS of the
-  access unit. `TsDemuxerOptions::extract_captions` switches it off.
+  access unit and leave in presentation order through the same `CaptionReorderQueue`; frames without SEI still
+  advance it, and the end of the stream flushes it. `TsDemuxerOptions::extract_captions` switches it off.
 - **ID3.** Each PES of a `0x15` stream is one `kId3` item with the whole payload, the PES time and an unknown
   duration. The stream is announced with the first item.
 
