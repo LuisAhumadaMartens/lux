@@ -29,8 +29,10 @@ For 708 snapshots, `row` and `column` retain the raw vertical and horizontal win
 `relative_positioning` distinguishes relative coordinates (0–99) from absolute coordinates
 (vertical 0–74, horizontal 0–209); `anchor_point` retains the DefineWindow anchor-point nibble
 (0–8 for the top/middle/bottom by left/center/right positions). Window dimensions are cell counts.
-The source router currently copies the raw anchors into text cues without applying their coordinate
-system or anchor point, so correct 708 window placement is not yet implemented.
+The cue adapter converts the anchors to per cent of the frame: absolute coordinates use a 210 by 75 grid, which
+assumes a 16:9 picture, and relative coordinates are already per cent. The anchor point becomes the cue's line and
+position alignment, so the coordinate names the corner or edge of the box that it anchors. The adapter clamps
+out-of-range anchors to the frame.
 
 The 608 transparent space is represented as a non-breaking space in plain-text snapshots; transparency
 and other cell styling are not preserved.
@@ -47,4 +49,7 @@ clear generated caption cues and reset the decoder. Cue insertion failures are l
 are inserted into the cue timeline, but their text still reflects decoder arrival order; correct B-frame decoding
 requires metadata reordering. Each window retains at most 4096 edit boundaries; updates before its retained
 history are rejected with a warning. Cue-budget eviction also limits retrospective updates to retained history.
-Full edit-based layout, 608 grid positioning, and styling remain to be implemented.
+For 608 snapshots, `row` is the first screen row that holds text and `column` is the smallest indent among the
+rows that hold text. The snapshot text drops that common indent, keeps each row's extra indent as leading
+spaces, and omits empty rows. The adapter places the cue at that row of 15 and that column of 32. Full edit-based
+layout and styling remain to be implemented.

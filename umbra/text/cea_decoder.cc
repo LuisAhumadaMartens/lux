@@ -156,24 +156,52 @@ uint32_t Map708G2(uint8_t value) {
   }
 }
 
-std::string ScreenText(const Screen& screen) {
+struct ScreenContent {
   std::string text;
-  for (const auto& row : screen) {
+  uint8_t row = 0;
+  uint8_t column = 0;
+};
+
+ScreenContent ScreenOf(const Screen& screen) {
+  struct Extent {
+    size_t row = 0;
+    size_t first = 0;
+    size_t last = 0;
+  };
+  std::vector<Extent> extents;
+  for (size_t index = 0; index < screen.size(); ++index) {
+    const auto& row = screen[index];
     size_t last = row.size();
     while (last > 0 && row[last - 1] == ' ') {
       --last;
     }
-    if (last == 0) {
-      continue;
+    size_t first = 0;
+    while (first < last && row[first] == ' ') {
+      ++first;
     }
-    if (!text.empty()) {
-      text.push_back('\n');
-    }
-    for (size_t column = 0; column < last; ++column) {
-      text += Utf8(row[column]);
+    if (first < last) {
+      extents.push_back({index, first, last});
     }
   }
-  return text;
+  ScreenContent content;
+  if (extents.empty()) {
+    return content;
+  }
+  size_t indent = extents.front().first;
+  for (const Extent& extent : extents) {
+    indent = std::min(indent, extent.first);
+  }
+  content.row = static_cast<uint8_t>(extents.front().row);
+  content.column = static_cast<uint8_t>(indent);
+  for (const Extent& extent : extents) {
+    if (!content.text.empty()) {
+      content.text.push_back('\n');
+    }
+    for (size_t column = indent; column < extent.last; ++column) {
+      content.text += Utf8(screen[extent.row][column]);
+    }
+  }
+  return content;
 }
 
 struct Channel {
@@ -262,7 +290,10 @@ class CeaDecoder::Impl {
     CaptionSnapshot cue;
     cue.service = static_cast<uint8_t>(index + 1);
     cue.time = time;
-    cue.text = ScreenText(channels_[index].displayed);
+    ScreenContent content = ScreenOf(channels_[index].displayed);
+    cue.text = std::move(content.text);
+    cue.row = content.row;
+    cue.column = content.column;
     output.push_back(std::move(cue));
   }
 
