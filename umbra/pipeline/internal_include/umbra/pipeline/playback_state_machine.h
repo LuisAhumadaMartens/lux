@@ -61,6 +61,7 @@ class PlaybackStateMachine {
     double maximum_audible_rate = 4.0;
     std::function<bool()> allow_playback;
     StateTracker::Observer on_transition;
+    std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   };
 
   struct BufferedRange {

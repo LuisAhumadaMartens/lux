@@ -557,6 +557,7 @@ lux_status lux_player_destroy(lux_handle player) {
     return status;
   }
   umbra::c_api::internal::ReleasePlayerUi(player);
+  umbra::c_api::internal::ReleasePlayerCaptions(player);
   const auto slot_id = static_cast<uint32_t>(player);
   const std::scoped_lock lock(GetApiState().slots_mutex);
   PlayerSlot& slot =

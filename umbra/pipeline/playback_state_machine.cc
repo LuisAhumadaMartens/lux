@@ -1233,6 +1233,7 @@ absl::Status PlaybackStateMachine::CreatePort() {
   config.maximum_audible_rate = config_.maximum_audible_rate;
   config.decoder = decoder_settings_;
   config.sync = sync_settings_;
+  config.evidence = config_.evidence;
   ++port_generation_;
   auto receiver =
       std::make_shared<PortReceiver>(anchor_, control_, port_generation_);

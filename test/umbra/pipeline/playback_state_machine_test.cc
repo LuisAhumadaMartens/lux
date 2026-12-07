@@ -21,6 +21,7 @@
 #include "fake_sample_source.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
@@ -111,6 +112,21 @@ class GatedRunner final : public penumbra::ControlTaskRunner {
 PlaybackStateMachine::SourceFactory NoSource() {
   return []() -> std::unique_ptr<SampleSource> { return nullptr; };
 }
+
+class CountingRecorder final : public penumbra::EvidenceRecorder {
+ public:
+  void Record(const penumbra::EvidenceRecord& record) noexcept override {
+    static_cast<void>(record);
+    ++records_;
+  }
+
+  [[nodiscard]] int64_t NowNs() const noexcept override { return 0; }
+
+  [[nodiscard]] int Records() const { return records_; }
+
+ private:
+  int records_ = 0;
+};
 
 void ReportRecreate(penumbra::test::FakePlayer* player);
 
@@ -2535,6 +2551,26 @@ void ReportRecreate(penumbra::test::FakePlayer* player) {
                          .category = penumbra::PortErrorCategory::kPlatform,
                          .recovery = penumbra::RecoveryHint::kRecreate})
           .ok());
+}
+
+TEST_F(MachineTest, APortPlayerGetsNoRecorderUnlessOneIsConfigured) {
+  Create();
+  Load();
+  Open();
+  ASSERT_NE(port_.LatestPlayer(), nullptr);
+  EXPECT_EQ(port_.LatestPlayer()->Config().evidence, nullptr);
+}
+
+TEST_F(MachineTest, TheRecorderIsHandedToEveryPortPlayer) {
+  const auto recorder = std::make_shared<CountingRecorder>();
+  config_.evidence = recorder;
+  ToPlaying();
+  ASSERT_NE(port_.LatestPlayer(), nullptr);
+  EXPECT_EQ(port_.LatestPlayer()->Config().evidence, recorder);
+  Do([this] { ReportRecreate(Fake()); });
+  ASSERT_EQ(port_.PlayersCreated(), 2);
+  EXPECT_EQ(port_.LatestPlayer()->Config().evidence, recorder);
+  EXPECT_EQ(recorder->Records(), 0);
 }
 
 TEST_F(MachineTest, RecreateHintRebuildsThePlayerAndResumes) {
