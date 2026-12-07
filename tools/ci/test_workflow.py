@@ -1,10 +1,12 @@
 import json
 import pathlib
+import re
 import shlex
 import unittest
 
 import yaml
 
+from require_apple_jobs import ALWAYS_JOBS, MACOS_JOBS
 from require_ci_jobs import FOUNDATION_JOBS, FULL_JOBS, FULL_PATH_JOBS, PATH_JOBS
 
 
@@ -603,19 +605,26 @@ class WorkflowTest(unittest.TestCase):
 class AppleWorkflowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        _, cls.workflow = load("apple.yml")
+        cls.text, cls.workflow = load("apple.yml")
 
     def test_pull_request_filter_includes_configuration_and_coverage_inputs(self):
         paths = self.workflow["on"]["pull_request"]["paths"]
         for path in ("CMakeLists.txt", "CMakePresets.json", "cmake/**", "vcpkg.json",
                      "umbra/**", "penumbra/interface/**", "penumbra/apple/**",
-                     "antumbra/generated/*.swift", "tools/apple/**"):
+                     "antumbra/generated/*.swift", "antumbra/generated/apple/**",
+                     "tools/apple/**", "docs/api/swift/**",
+                     "docs/architecture/apple-packaging.md",
+                     ".github/workflows/apple.yml"):
             self.assertIn(path, paths)
+
+    def test_labelling_a_pull_request_starts_the_workflow(self):
+        self.assertCountEqual(self.workflow["on"]["pull_request"]["types"],
+                              ["opened", "synchronize", "reopened", "labeled"])
 
     def test_main_pushes_can_save_cache_without_pull_request_writes(self):
         self.assertEqual(self.workflow["on"]["push"]["branches"], ["main"])
-        self.assertEqual(self.workflow["on"]["push"]["paths"],
-                         self.workflow["on"]["pull_request"]["paths"])
+        for path in self.workflow["on"]["pull_request"]["paths"]:
+            self.assertIn(path, self.workflow["on"]["push"]["paths"])
         steps = self.workflow["jobs"]["apple-xcframework"]["steps"]
         save = next(step for step in steps
                     if step.get("uses", "").startswith("actions/cache/save@"))
@@ -623,6 +632,126 @@ class AppleWorkflowTest(unittest.TestCase):
             save["if"],
             "github.event_name == 'push' && github.ref == 'refs/heads/main' "
             "&& steps.cache.outputs.cache-hit != 'true'")
+
+    def test_gate_selects_macos_jobs_for_main_label_and_apple_paths(self):
+        gate = self.workflow["jobs"]["gate"]
+        self.assertEqual(gate["runs-on"], "ubuntu-26.04")
+        self.assertEqual(
+            gate["outputs"]["run"],
+            "${{ github.event_name != 'pull_request' || "
+            "contains(github.event.pull_request.labels.*.name, 'full-ci') || "
+            "steps.classify.outputs.apple == 'true' }}")
+        classify = next(step for step in gate["steps"] if step.get("id") == "classify")
+        self.assertEqual(classify["run"],
+                         'python3 tools/ci/classify_apple.py >> "$GITHUB_OUTPUT"')
+        self.assertEqual(classify["env"]["EVENT"], "${{ github.event_name }}")
+        checkout = gate["steps"][0]
+        self.assertEqual(checkout["with"]["fetch-depth"], "0")
+
+    def test_macos_jobs_wait_for_the_gate(self):
+        jobs = self.workflow["jobs"]
+        for name in ("apple-xcframework", "simulator"):
+            with self.subTest(job=name):
+                self.assertEqual(jobs[name]["runs-on"], "macos-26")
+                self.assertEqual(jobs[name]["if"], "needs.gate.outputs.run == 'true'")
+                self.assertIn("gate", jobs[name]["needs"])
+        self.assertEqual(jobs["simulator-matrix"]["runs-on"], "ubuntu-26.04")
+
+    def test_summary_job_checks_every_job_against_the_gate(self):
+        jobs = self.workflow["jobs"]
+        summary = jobs["apple-ok"]
+        self.assertEqual(summary["if"], "always()")
+        self.assertEqual(set(summary["needs"]), set(jobs) - {"apple-ok"})
+        step = summary["steps"][-1]
+        self.assertEqual(step["env"], {"APPLE_NEEDS": "${{ toJSON(needs) }}"})
+        self.assertEqual(step["run"], "python3 tools/ci/require_apple_jobs.py")
+        self.assertEqual(set(ALWAYS_JOBS + MACOS_JOBS), set(jobs) - {"apple-ok"})
+
+
+class WorkflowQueuePolicyTest(unittest.TestCase):
+    workflows = tuple(sorted(path.name for path in WORKFLOWS.glob("*.yml")))
+    gating = ("needs.changes.outputs.full_ci == 'true'",
+              "needs.gate.outputs.run == 'true'",
+              "contains(github.event.pull_request.labels.*.name, 'full-ci')")
+    exempt_macos_jobs = frozenset({("ci.yml", "tokens_swift")})
+
+    def triggered_workflows(self):
+        for name in self.workflows:
+            _, workflow = load(name)
+            if {"push", "pull_request"} & set(workflow["on"]):
+                yield name, workflow
+
+    def test_pull_request_and_push_workflows_exist(self):
+        names = {name for name, _ in self.triggered_workflows()}
+        self.assertTrue({"ci.yml", "codeql.yml", "apple.yml", "dependency-scan.yml"} <= names)
+
+    def test_every_workflow_declares_concurrency_unless_only_called(self):
+        for name in self.workflows:
+            _, workflow = load(name)
+            if "workflow_call" in workflow["on"]:
+                continue
+            with self.subTest(workflow=name):
+                self.assertIn("concurrency", workflow)
+                if not {"push", "pull_request"} & set(workflow["on"]):
+                    self.assertIn("github.run_id", workflow["concurrency"]["group"])
+                    self.assertEqual(workflow["concurrency"]["cancel-in-progress"], "false")
+
+    def test_push_and_pull_request_workflows_share_the_queue_policy(self):
+        group = re.compile(
+            r"[a-z-]+-\$\{\{ github\.event\.pull_request\.number && "
+            r"format\('pr-\{0\}', github\.event\.pull_request\.number\) \|\| "
+            r"github\.event_name == 'push' && 'main' \|\| format\('run-\{0\}', github\.run_id\) \}\}")
+        for name, workflow in self.triggered_workflows():
+            with self.subTest(workflow=name):
+                self.assertIsNotNone(group.fullmatch(workflow["concurrency"]["group"]))
+                self.assertEqual(workflow["concurrency"]["cancel-in-progress"],
+                                 "${{ github.event_name == 'pull_request' }}")
+                self.assertEqual(workflow["on"]["push"]["branches"], ["main"])
+                self.assertNotIn("pull_request_target", workflow["on"])
+                if "pull_request" in workflow["on"]:
+                    self.assertIn("labeled", workflow["on"]["pull_request"]["types"])
+                    self.assertNotIn("branches", workflow["on"]["pull_request"])
+
+    def test_concurrency_groups_are_unique_per_workflow(self):
+        prefixes = [workflow["concurrency"]["group"].split("-${{")[0]
+                    for _, workflow in self.triggered_workflows()]
+        self.assertEqual(len(prefixes), len(set(prefixes)))
+
+    def test_macos_jobs_do_not_run_by_default_on_pull_requests(self):
+        for name, workflow in self.triggered_workflows():
+            jobs = workflow["jobs"]
+            for job_name, job in jobs.items():
+                if "macos" not in str(job.get("runs-on", "")) + str(job.get("strategy", "")):
+                    continue
+                with self.subTest(workflow=name, job=job_name):
+                    if (name, job_name) in self.exempt_macos_jobs:
+                        continue
+                    self.assertTrue(self.is_gated(jobs, job_name))
+
+    def is_gated(self, jobs, job_name, seen=()):
+        job = jobs[job_name]
+        if any(gate in job.get("if", "") for gate in self.gating):
+            return True
+        needs = job.get("needs", [])
+        needs = [needs] if isinstance(needs, str) else needs
+        return any(self.is_gated(jobs, need, seen + (job_name,))
+                   for need in needs if need not in seen)
+
+    def test_gating_detection_rejects_ungated_macos_jobs(self):
+        jobs = {"gate": {"if": "always()"}, "mac": {"needs": ["gate"], "if": "always()"}}
+        self.assertFalse(self.is_gated(jobs, "mac"))
+        jobs["gate"]["if"] = "needs.changes.outputs.full_ci == 'true'"
+        self.assertTrue(self.is_gated(jobs, "mac"))
+
+    def test_dependency_scan_reacts_only_to_its_own_workflow_file(self):
+        _, workflow = load("dependency-scan.yml")
+        for event in ("pull_request", "push"):
+            paths = workflow["on"][event]["paths"]
+            with self.subTest(event=event):
+                self.assertNotIn(".github/workflows/**", paths)
+                self.assertEqual([path for path in paths if path.startswith(".github/")],
+                                 [".github/workflows/dependency-scan.yml"])
+        self.assertTrue(workflow["on"]["schedule"])
 
 
 class PagesWorkflowTest(unittest.TestCase):

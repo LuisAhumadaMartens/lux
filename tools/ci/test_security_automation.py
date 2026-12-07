@@ -178,6 +178,28 @@ class WorkflowTrustBoundaryTest(unittest.TestCase):
                 self.assertNotIn("pull_request_target", triggers)
                 self.assertNotIn("workflow_run", triggers)
 
+    def test_pull_request_and_push_workflows_declare_the_queue_policy(self):
+        for name in self.workflows:
+            triggers = load(f".github/workflows/{name}")["on"]
+            if not {"push", "pull_request"} & set(triggers):
+                continue
+            concurrency = load(f".github/workflows/{name}").get("concurrency", {})
+            with self.subTest(workflow=name):
+                self.assertIn("github.event.pull_request.number", concurrency.get("group", ""))
+                self.assertIn("github.event_name == 'push' && 'main'", concurrency["group"])
+                self.assertIn("github.run_id", concurrency["group"])
+                self.assertEqual(concurrency["cancel-in-progress"],
+                                 "${{ github.event_name == 'pull_request' }}")
+                self.assertEqual(triggers["push"]["branches"], ["main"])
+
+    def test_dependency_scan_ignores_unrelated_workflow_edits(self):
+        triggers = load(".github/workflows/dependency-scan.yml")["on"]
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.assertNotIn(".github/workflows/**", triggers[event]["paths"])
+                self.assertIn(".github/workflows/dependency-scan.yml", triggers[event]["paths"])
+        self.assertTrue(triggers["schedule"])
+
     def test_checkout_refs_never_come_from_step_outputs_or_pull_request_heads(self):
         for name in self.workflows:
             workflow = load(f".github/workflows/{name}")
