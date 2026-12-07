@@ -290,6 +290,7 @@ class PlaybackStateMachine {
   bool playback_ended_ = false;
   bool opened_ = false;
   bool prerolled_ = false;
+  bool rebuffering_ = false;
   bool loaded_data_fired_ = false;
   bool fetch_complete_ = false;
   bool can_autoplay_ = true;

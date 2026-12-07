@@ -704,6 +704,7 @@ void PlaybackStateMachine::AbortAndReset() {
   ready_ = ReadyState::kHaveNothing;
   opened_ = false;
   prerolled_ = false;
+  rebuffering_ = false;
   loaded_data_fired_ = false;
   fetch_complete_ = false;
   seeking_ = false;
@@ -1095,14 +1096,15 @@ ReadyState PlaybackStateMachine::ComputeReadyState() const {
   if (ahead >= penumbra::TimeDelta::FromMilliseconds(EnoughThresholdMs())) {
     return ReadyState::kHaveEnoughData;
   }
-  if (ahead >= penumbra::TimeDelta::FromMilliseconds(FutureThresholdMs())) {
+  if (ready_ >= ReadyState::kHaveFutureData ||
+      ahead >= penumbra::TimeDelta::FromMilliseconds(FutureThresholdMs())) {
     return ReadyState::kHaveFutureData;
   }
   return ReadyState::kHaveCurrentData;
 }
 
 std::int64_t PlaybackStateMachine::FutureThresholdMs() const {
-  const std::int64_t threshold = prerolled_
+  const std::int64_t threshold = rebuffering_
                                      ? config_.buffer.rebuffer_threshold_ms
                                      : config_.buffer.start_threshold_ms;
   return std::min(std::max<std::int64_t>(config_.preroll_ms, threshold),
@@ -1278,6 +1280,7 @@ absl::Status PlaybackStateMachine::IssueSeek(penumbra::MediaTime position,
                           store_.Covers(point.presentation_time) &&
                           store_.Rewind(point.decode_time);
   port_state_ = PortState::kNone;
+  rebuffering_ = false;
   if (from_store) {
     RestartTracks();
   } else {
@@ -1371,6 +1374,7 @@ void PlaybackStateMachine::TearDownPipeline() {
   tracks_.clear();
   store_.SetTracks({});
   port_state_ = PortState::kNone;
+  rebuffering_ = false;
 }
 
 PlaybackStateMachine::TrackState* PlaybackStateMachine::FindTrack(
@@ -1707,10 +1711,12 @@ void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
     case penumbra::PlayerState::kStarved:
       if (port_state_ == PortState::kPresenting) {
         port_state_ = PortState::kStarved;
+        rebuffering_ = true;
       }
       break;
     case penumbra::PlayerState::kPresenting:
       port_state_ = PortState::kPresenting;
+      rebuffering_ = false;
       recreate_attempts_ = 0;
       break;
     case penumbra::PlayerState::kEndOfStream:
