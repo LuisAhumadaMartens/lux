@@ -24,6 +24,7 @@ class EventQueue {
   void SetNotifyHook(NotifyHook hook);
   void SetDeliveryPaused(bool paused);
   void Push(QueueEntry entry);
+  void Wake();
   [[nodiscard]] std::vector<QueueEntry> Drain();
   void DropEvents();
   [[nodiscard]] std::uint64_t DropCount() const;
