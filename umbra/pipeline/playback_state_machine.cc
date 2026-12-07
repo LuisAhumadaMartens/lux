@@ -1635,6 +1635,9 @@ bool PlaybackStateMachine::HasDeferredGrant() const {
 }
 
 void PlaybackStateMachine::ServiceDeferredGrants() {
+  if (paused_) {
+    return;
+  }
   std::vector<uint32_t> waiting;
   for (const TrackState& track : tracks_) {
     if (track.deferred_grant != 0 && !track.eos_written) {

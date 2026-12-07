@@ -996,6 +996,24 @@ TEST_F(MachineTest, RefusedGrantWaitsWhilePaused) {
   EXPECT_EQ(source_->requests.size(), 9);
 }
 
+TEST_F(MachineTest, RefillTickArmedBeforePauseDoesNotRequest) {
+  Create();
+  SetForwardGoal(1000);
+  Load(5000);
+  Open();
+  Feed(4);
+  PortState(PlayerState::kReady);
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Grant(kVideoTrack);
+  ASSERT_EQ(source_->requests.size(), 8);
+  SetMediaTime(500);
+  Pause();
+  env_.FastForwardBy(
+      absl::Milliseconds(PlaybackStateMachine::kRefillIntervalMs * 3));
+  EXPECT_EQ(source_->requests.size(), 8);
+}
+
 TEST_F(MachineTest, SeekDropsRefusedGrants) {
   Create();
   SetForwardGoal(1000);
