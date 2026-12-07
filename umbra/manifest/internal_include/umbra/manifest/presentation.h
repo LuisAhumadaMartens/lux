@@ -323,7 +323,11 @@ struct Period {
   penumbra::TimeDelta duration = penumbra::TimeDelta::Unknown();
   std::vector<std::shared_ptr<const SwitchingSet>> switching_sets;
   std::vector<std::shared_ptr<const Track>> trick_play;
+  std::vector<PeriodId> continuous_with;
+  std::vector<PeriodId> connected_with;
 
+  [[nodiscard]] bool IsContinuousWith(const PeriodId& previous) const;
+  [[nodiscard]] bool IsConnectedWith(const PeriodId& previous) const;
   [[nodiscard]] penumbra::MediaTime End() const;
   [[nodiscard]] const SwitchingSet* FindSwitchingSet(
       const SwitchingSetId& set_id) const;
