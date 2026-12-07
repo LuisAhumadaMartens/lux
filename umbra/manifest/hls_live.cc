@@ -165,8 +165,11 @@ std::optional<TimeDelta> OffsetFromReferences(
     if (!dated.has_value()) {
       continue;
     }
-    const absl::Duration elapsed =
-        *anchor->program_date_time - *dated->program_date_time;
+    const absl::Time anchor_time =
+        anchor->program_date_time.value_or(absl::InfinitePast());
+    const absl::Time dated_time =
+        dated->program_date_time.value_or(absl::InfinitePast());
+    const absl::Duration elapsed = anchor_time - dated_time;
     return dated->start - anchor->start +
            TimeDelta::FromMicroseconds(absl::ToInt64Microseconds(elapsed));
   }
@@ -191,7 +194,7 @@ std::shared_ptr<const SegmentIndex> ShiftedIndex(
     status = shifted.status();
     return nullptr;
   }
-  return std::shared_ptr<const SegmentIndex>(*std::move(shifted));
+  return {*std::move(shifted)};
 }
 
 absl::StatusOr<std::pair<std::shared_ptr<const SegmentIndex>, TimeDelta>>
@@ -417,15 +420,13 @@ bool AllRefreshedSinceConflict(const std::vector<PlaylistJobSnapshot>& jobs) {
   });
 }
 
-bool UsableWindow(const std::optional<LiveInfo>& live) {
-  return live.has_value() && live->window_start.is_finite() &&
-         live->window_end.is_finite() && live->window_end > live->window_start;
+bool UsableWindow(const LiveInfo& live) {
+  return live.window_start.is_finite() && live.window_end.is_finite() &&
+         live.window_end > live.window_start;
 }
 
-absl::StatusOr<bool> UpdateLiveWindow(
-    LiveInfo& live, const Presentation& presentation,
-    const std::vector<PlaylistJobSnapshot>& jobs,
-    const std::optional<LiveInfo>& previous_live, bool conflict_open) {
+bool IntersectLiveWindows(LiveInfo& live, const Presentation& presentation,
+                          const std::vector<PlaylistJobSnapshot>& jobs) {
   bool found_index = false;
   for (const PlaylistJobSnapshot& job : jobs) {
     for (const HlsMediaPlaylistTarget& target : job.targets) {
@@ -449,20 +450,25 @@ absl::StatusOr<bool> UpdateLiveWindow(
       found_index = true;
     }
   }
-  if (found_index && live.window_end <= live.window_start) {
-    if (conflict_open && AllRefreshedSinceConflict(jobs)) {
-      return InvalidManifest(
-          "selected HLS media playlists have no common live window");
-    }
-    if (!UsableWindow(previous_live)) {
-      return InvalidManifest(
-          "selected HLS media playlists have no common live window");
-    }
-    live.window_start = previous_live->window_start;
-    live.window_end = previous_live->window_end;
-    return true;
+  return found_index;
+}
+
+absl::StatusOr<bool> UpdateLiveWindow(
+    LiveInfo& live, const Presentation& presentation,
+    const std::vector<PlaylistJobSnapshot>& jobs,
+    const std::optional<LiveInfo>& previous_live, bool conflict_open) {
+  if (!IntersectLiveWindows(live, presentation, jobs) ||
+      live.window_end > live.window_start) {
+    return false;
   }
-  return false;
+  if (!previous_live.has_value() || !UsableWindow(*previous_live) ||
+      (conflict_open && AllRefreshedSinceConflict(jobs))) {
+    return InvalidManifest(
+        "selected HLS media playlists have no common live window");
+  }
+  live.window_start = previous_live->window_start;
+  live.window_end = previous_live->window_end;
+  return true;
 }
 
 absl::StatusOr<RefreshedPresentation> BuildRefreshedPresentation(
@@ -899,6 +905,42 @@ class HlsMediaPlaylistRefresher::Impl final
     StartRequest(*next);
   }
 
+  absl::Status AddCmcd(penumbra::HttpRequest& request,
+                       std::string& injected_cmcd) const {
+    if (!config_.cmcd.has_value()) {
+      return absl::OkStatus();
+    }
+    source::CmcdData data;
+    data.object_type = source::CmcdObjectType::kManifest;
+    data.streaming_format = source::CmcdStreamingFormat::kHls;
+    data.session_id = config_.cmcd->session_id;
+    if (!config_.cmcd->content_id.empty()) {
+      data.content_id = config_.cmcd->content_id;
+    }
+    data.stream_type = source::CmcdStreamType::kLive;
+    if (config_.cmcd->query) {
+      auto query = source::SerializeCmcdQuery(data);
+      if (!query.ok()) {
+        return query.status();
+      }
+      if (absl::Status status = source::AddCmcdQuery(request.url, *query);
+          !status.ok()) {
+        return status;
+      }
+      injected_cmcd = *std::move(query);
+      return absl::OkStatus();
+    }
+    auto headers = source::SerializeCmcdHeaders(data);
+    if (!headers.ok()) {
+      return headers.status();
+    }
+    for (auto& [name, value] : *headers) {
+      request.headers.push_back(
+          {.name = std::move(name), .value = std::move(value)});
+    }
+    return absl::OkStatus();
+  }
+
   void StartRequest(std::size_t index) {
     if (stopped_ || index >= jobs_.size()) {
       return;
@@ -914,39 +956,10 @@ class HlsMediaPlaylistRefresher::Impl final
     request.include_credentials = config_.include_credentials;
     const std::string logical_url = request.url;
     std::string injected_cmcd;
-    if (config_.cmcd.has_value()) {
-      source::CmcdData data;
-      data.object_type = source::CmcdObjectType::kManifest;
-      data.streaming_format = source::CmcdStreamingFormat::kHls;
-      data.session_id = config_.cmcd->session_id;
-      if (!config_.cmcd->content_id.empty()) {
-        data.content_id = config_.cmcd->content_id;
-      }
-      data.stream_type = source::CmcdStreamType::kLive;
-      absl::Status cmcd_status = absl::OkStatus();
-      if (config_.cmcd->query) {
-        auto query = source::SerializeCmcdQuery(data);
-        cmcd_status = query.status();
-        if (query.ok()) {
-          cmcd_status = source::AddCmcdQuery(request.url, *query);
-        }
-        if (cmcd_status.ok()) {
-          injected_cmcd = *std::move(query);
-        }
-      } else {
-        auto headers = source::SerializeCmcdHeaders(data);
-        cmcd_status = headers.status();
-        if (headers.ok()) {
-          for (auto& [name, value] : *headers) {
-            request.headers.push_back(
-                {.name = std::move(name), .value = std::move(value)});
-          }
-        }
-      }
-      if (!cmcd_status.ok()) {
-        RequestFailed(request_generation, std::move(cmcd_status), 0, {});
-        return;
-      }
+    if (absl::Status cmcd_status = AddCmcd(request, injected_cmcd);
+        !cmcd_status.ok()) {
+      RequestFailed(request_generation, std::move(cmcd_status), 0, {});
+      return;
     }
     std::vector<PlaylistJobSnapshot> snapshots;
     snapshots.reserve(jobs_.size());

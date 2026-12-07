@@ -821,11 +821,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                 : PickTrack(*config_.presentation, penumbra::StreamType::kAudio,
                             config_.initial_audio_track)),
         bandwidth_estimator_(abr::CreateBandwidthEstimator()),
-        abr_policy_(abr::CreateAbrPolicy()) {
-    hls_live_timeline_ =
-        config_.presentation->protocol == manifest::Protocol::kHls &&
-        config_.presentation->type == manifest::PresentationType::kDynamic;
-  }
+        abr_policy_(abr::CreateAbrPolicy()),
+        hls_live_timeline_(config_.presentation->protocol ==
+                               manifest::Protocol::kHls &&
+                           config_.presentation->type ==
+                               manifest::PresentationType::kDynamic) {}
 
   absl::Status Start(std::shared_ptr<SampleSink> sink) {
     sink_ = std::move(sink);
@@ -873,25 +873,23 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           });
       return absl::OkStatus();
     }
-    if (config_.presentation->protocol == manifest::Protocol::kHls &&
-        config_.presentation->type == manifest::PresentationType::kDynamic) {
-      absl::Status started = absl::OkStatus();
-      if (HlsTargets().empty()) {
-        ConfigureHlsStartPosition();
-        started = StartFetcher();
-      } else {
-        started = StartHlsRefresher();
-      }
-      if (!started.ok()) {
-        Fail(started);
-      }
-      return started;
+    return StartPlayback();
+  }
+
+  absl::Status StartPlayback() {
+    absl::Status started = absl::OkStatus();
+    if (!hls_live_timeline_) {
+      started = StartFetcher();
+    } else if (HlsTargets().empty()) {
+      ConfigureHlsStartPosition();
+      started = StartFetcher();
+    } else {
+      started = StartHlsRefresher();
     }
-    const absl::Status status = StartFetcher();
-    if (!status.ok()) {
-      Fail(status);
+    if (!started.ok()) {
+      Fail(started);
     }
-    return status;
+    return started;
   }
 
   absl::Status StartHlsRefresher() {
@@ -3295,7 +3293,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::optional<manifest::TimelineMapping>, fetch::kStreamKindCount>
       timelines_;
   std::array<DiscontinuityRebase, fetch::kStreamKindCount> rebases_;
-  bool hls_live_timeline_ = false;
   std::optional<penumbra::TimeDelta> hls_live_shift_;
   std::array<std::optional<ResolvedIndex>, fetch::kStreamKindCount>
       resolved_indexes_;
@@ -3307,6 +3304,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::optional<manifest::SwitchingSetId> audio_set_id_;
   std::unique_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
   std::unique_ptr<abr::AbrPolicy> abr_policy_;
+  bool hls_live_timeline_ = false;
   bool manual_video_selection_ = false;
   bool hls_failed_ = false;
   std::int64_t last_video_switch_ms_ = -1;
