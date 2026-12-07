@@ -68,6 +68,9 @@ export interface LuxSettingValues {
   "live.catchup.max_rate_percent": number;
   "live.catchup.min_rate_percent": number;
   "live.low_latency.enabled": boolean;
+  "live.max_latency_ms": number;
+  "live.min_latency_ms": number;
+  "live.target_latency_ms": number;
   "network.cmcd.content_id": string;
   "network.cmcd.enabled": boolean;
   "network.cmcd.mode": "header" | "query";
@@ -137,9 +140,11 @@ export interface LuxSettingValues {
   "ui.controls.volume_step": number;
   "ui.fullscreen.lock_orientation": "none" | "landscape";
   "ui.fullscreen.mode": "auto" | "element" | "pseudo" | "native_video";
+  "ui.keyboard_shortcuts.enabled": boolean;
   "ui.pip.auto_enter": boolean;
   "ui.pip.enabled": boolean;
   "ui.pip.mirror_captions": boolean;
+  "ui.spatial_navigation": "auto" | "on" | "off";
   "ui.spinner.delay_ms": number;
 }
 
