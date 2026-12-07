@@ -61,7 +61,7 @@ class Recorder final : public PresenterObserver {
 
 class CountingOverlay final : public OverlaySource {
  public:
-  explicit CountingOverlay(bool valid) : valid_(valid) {
+  explicit CountingOverlay(bool valid) {
     for (uint32_t index = 0; index < kTriangleVertices; ++index) {
       vertices_.push_back(OverlayVertex{});
     }
@@ -100,7 +100,6 @@ class CountingOverlay final : public OverlaySource {
   static constexpr uint32_t kTriangleVertices = 3;
   static constexpr int32_t kAtlasSide = 4;
 
-  bool valid_;
   std::vector<OverlayVertex> vertices_;
   std::vector<OverlayBatch> batches_;
   std::vector<uint8_t> coverage_;
