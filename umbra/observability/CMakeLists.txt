@@ -25,6 +25,8 @@ endif()
 
 add_library(umbra_observability STATIC
   category.cc
+  evidence_format.cc
+  evidence_log.cc
   log.cc
   metrics.cc
   statistics_model.cc
