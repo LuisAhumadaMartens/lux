@@ -22,7 +22,7 @@
 namespace umbra::player {
 namespace {
 
-#if !defined(LUX_DEFAULT_DESKTOP_PORT) && !defined(LUX_DEFAULT_WEB_PORT)
+#ifndef LUX_DEFAULT_DESKTOP_PORT
 class UnavailableFactory final : public penumbra::PlayerFactory {
  public:
   [[nodiscard]] absl::StatusOr<penumbra::PortLimits> GetLimits()
@@ -79,7 +79,7 @@ std::unique_ptr<Player> Player::Create(PlayerOptions options) {
       (options.ca_bundle_path.has_value() && options.ca_bundle_path->empty())) {
     return nullptr;
   }
-#if defined(LUX_DEFAULT_DESKTOP_PORT) || defined(LUX_DEFAULT_WEB_PORT)
+#ifdef LUX_DEFAULT_DESKTOP_PORT
   auto created =
       penumbra::CreateDefaultPort(options.headless, options.ca_bundle_path);
   if (!created.ok()) {

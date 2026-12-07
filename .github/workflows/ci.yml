@@ -339,11 +339,6 @@ jobs:
         env:
           LUX_TEST_WASM_FETCH_BRIDGE: "1"
         run: node scripts/fetch-transport.browser.test.mjs
-      - name: Test MSE playback in headless Chromium
-        working-directory: src/tools/site
-        env:
-          LUX_TEST_WASM_BINDINGS: "1"
-        run: node scripts/mse-playback.browser.test.mjs
       - name: Test the settings panel in headless Chromium
         working-directory: src/tools/site
         run: node scripts/settings-panel.browser.test.mjs

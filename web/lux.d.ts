@@ -54,18 +54,8 @@ export interface LuxPlayError extends DOMException {
   readonly detail?: LuxErrorDetail;
 }
 
-export interface LuxPlayerCreateOptions {
-  readonly video?: HTMLMediaElement;
-}
-
 export interface LuxModule {
   LuxRequestHook?: LuxRequestHook | null;
-  LuxMediaOutputs?: object;
-  readonly _lux_web_mse_operation?: (core: number, operation: number, trackId: number, outcome: number, ranges: number, count: number) => void;
-  readonly _lux_web_mse_element?: (core: number, epoch: number, observedAt: number, currentTime: number, readyState: number, advancing: number, seeking: number, ended: number, totalFrames: number, droppedFrames: number, corruptedFrames: number) => void;
-  readonly _lux_web_mse_buffered?: (core: number, trackId: number, ranges: number, count: number) => void;
-  readonly _lux_web_mse_streaming?: (core: number, streaming: number) => void;
-  readonly _lux_web_mse_error?: (core: number, kind: number, message: number) => void;
   readonly HEAPU8: Uint8Array;
   readonly HEAPU32: Uint32Array;
   readonly HEAPF64: Float64Array;
@@ -205,7 +195,7 @@ export class LuxPlayer extends EventTarget {
   private readonly handle: bigint;
   addEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: ((this: LuxPlayer, event: LuxPlayerEventMap[K]) => void) | { handleEvent(event: LuxPlayerEventMap[K]): void } | null, options?: boolean | AddEventListenerOptions): void;
   removeEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: ((this: LuxPlayer, event: LuxPlayerEventMap[K]) => void) | { handleEvent(event: LuxPlayerEventMap[K]): void } | null, options?: boolean | EventListenerOptions): void;
-  static create(module: LuxModule, options?: LuxPlayerCreateOptions): LuxPlayer;
+  static create(module: LuxModule): LuxPlayer;
   get src(): string;
   set src(source: string);
   get currentTime(): number;

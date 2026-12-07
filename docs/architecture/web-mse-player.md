@@ -3,9 +3,9 @@
 `penumbra/web/mse` implements the Penumbra `Player` contract on top of Media Source Extensions. It is the engine
 side of the MSE path chosen by [web output selection](web-output-selection.md). The code has no browser
 dependency: every browser call goes through the `MediaSourceDriver` interface, so the whole state machine runs
-on the host under GoogleTest with a fake driver and the fake clock. The [web port](web-port.md) supplies the real
-driver, which wraps `MediaSource`, `ManagedMediaSource`, `SourceBuffer` and the `<video>` element, and the
-`web/source_buffer_queue.mjs` queue underneath it. See [queueing web media buffers](web-source-buffer.md).
+on the host under GoogleTest with a fake driver and the fake clock. The Emscripten driver that wraps
+`MediaSource`, `ManagedMediaSource`, `SourceBuffer` and the `<video>` element, and the `web/source_buffer_queue.mjs`
+queue underneath it, is not part of this component yet. See [queueing web media buffers](web-source-buffer.md).
 
 ## Pieces
 
@@ -42,11 +42,6 @@ presentation times in that element timeline.
 - **Discontinuities.** A sample flagged `discontinuity` starts a new `moof` with its own `tfdt` inside the same
   `MuxedSegment`. The reported range is the hull of the fragments, so a gap that the browser does not buffer is not
   visible in the range.
-- **Configuration records.** `StreamInfo::codec_config` is the record of the source container, and Matroska and
-  MP4 disagree for two codecs. An `OpusHead` record (Matroska) is rewritten as a `dOps` box, with the byte order and
-  the version changed, and the sample entry channel count follows it. A `fLaC` header (Matroska) becomes a `dfLa`
-  box by dropping the magic and adding the full-box header. A `dOps` or `dfLa` record from MP4 passes through. A
-  malformed record is rejected when the muxer is created, so the initialisation segment cannot fail later.
 - **Not carried.** Encrypted samples (`Unimplemented`), HDR mastering and light-level boxes, Dolby Vision
   configuration and audio trimming (`trim_start`, `trim_end`). Colour is written as an `nclx` `colr` box and a
   non-square pixel aspect ratio as `pasp`.
@@ -62,7 +57,7 @@ timestamps, key frames, ADTS stripping, discontinuities, and every rejected inpu
 
 ## Open work for #147
 
-- Remuxing MPEG-TS, Matroska video that is not yet carried, and packed audio (the Layer 2 task, #345) beyond the
-  codecs listed earlier. The Opus and FLAC records of Matroska are already normalised.
-- Browser conformance on Firefox and WebKit and Chrome on Android, and the iPhone device check.
-- The transmux A/V offset proof, and the `MediaCapabilities.decodingInfo` probe results in stats.
+- The Emscripten `MediaSourceDriver` and its wiring into the web bindings and `engine.output_path`.
+- Remuxing MPEG-TS, Matroska and packed audio (the Layer 2 task, #345) beyond the codecs listed earlier.
+- The `web.*` MSE settings for ManagedMediaSource and AirPlay alternates.
+- Browser conformance on Chromium, Firefox and WebKit, and the iPhone device check.

@@ -1277,6 +1277,7 @@ absl::Status PlaybackStateMachine::IssueSeek(penumbra::MediaTime position,
     return status;
   }
   ticket_ = next;
+  outstanding_state_events_ = 0;
   SeekPoint point{.presentation_time = position, .decode_time = position};
   if (source_ != nullptr) {
     point = source_->ResolveSeek(position, mode, config_.fast_seek_snap);

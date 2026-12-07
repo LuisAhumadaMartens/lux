@@ -40,7 +40,6 @@ export function variantLabel(variant) {
 
 export async function loadEngine({
   settings = {},
-  video = null,
   environment = {},
   base = import.meta.url,
   importModule = (url) => import(url),
@@ -60,7 +59,7 @@ export async function loadEngine({
       },
     });
     return {
-      player: LuxPlayer.create(loaded.module, video === null ? {} : { video }),
+      player: LuxPlayer.create(loaded.module),
       variant: loaded.variant,
       label: variantLabel(loaded.variant),
     };

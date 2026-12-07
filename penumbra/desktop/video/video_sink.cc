@@ -5,9 +5,7 @@
 #include <utility>
 
 #include "absl/status/status.h"
-#include "absl/status/statusor.h"
 #include "penumbra/desktop/video/presenter.h"
-#include "penumbra/desktop/video/surface_path.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
@@ -20,11 +18,7 @@ namespace penumbra::desktop {
 DesktopVideoSink::DesktopVideoSink(
     std::shared_ptr<Presenter> presenter,
     std::weak_ptr<DesktopVideoSinkObserver> observer)
-    : presenter_(std::move(presenter)), observer_(std::move(observer)) {
-  if (presenter_ != nullptr) {
-    capabilities_ = presenter_->Capabilities();
-  }
-}
+    : presenter_(std::move(presenter)), observer_(std::move(observer)) {}
 
 DesktopVideoSink::~DesktopVideoSink() { Release(); }
 
@@ -86,35 +80,11 @@ absl::Status DesktopVideoSink::RunFrame(MediaTime media_time) {
   if (frames_ == nullptr) {
     return absl::FailedPreconditionError("The video sink is not started");
   }
-  const std::optional<DecodedVideoFrame> due =
-      frames_->TakeDueFrame(media_time);
+  std::optional<DecodedVideoFrame> due = frames_->TakeDueFrame(media_time);
   PresentRequest request;
+  request.frame = due.has_value() ? &*due : nullptr;
   request.sample_aspect_ratio = sample_aspect_ratio_;
   request.bounds = bounds_;
-  if (!due.has_value()) {
-    return presenter_->Present(request);
-  }
-  const absl::StatusOr<PresentableFrame> prepared =
-      PrepareFrameForPresenter(*due, capabilities_);
-  if (!prepared.ok()) {
-    ++paths_.refused_frames;
-    const absl::Status repeated = presenter_->Present(request);
-    return repeated.ok() ? prepared.status() : repeated;
-  }
-  switch (prepared->path) {
-    case SurfacePath::kCpu:
-      ++paths_.cpu_frames;
-      break;
-    case SurfacePath::kImported:
-      ++paths_.imported_frames;
-      break;
-    case SurfacePath::kMapped:
-      ++paths_.mapped_frames;
-      break;
-    case SurfacePath::kUnsupported:
-      break;
-  }
-  request.frame = &prepared->frame;
   return presenter_->Present(request);
 }
 
@@ -123,9 +93,8 @@ VideoPlaybackQuality DesktopVideoSink::PlaybackQuality() const {
     return {};
   }
   const PresenterStats stats = presenter_->Stats();
-  return VideoPlaybackQuality{
-      .presented_frames = stats.presented_frames,
-      .dropped_frames = stats.dropped_frames + paths_.refused_frames};
+  return VideoPlaybackQuality{.presented_frames = stats.presented_frames,
+                              .dropped_frames = stats.dropped_frames};
 }
 
 }
