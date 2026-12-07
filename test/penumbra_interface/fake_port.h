@@ -112,6 +112,7 @@ class FakePlayer final : public Player {
   absl::Status ConsumeGrant(uint32_t track_id, size_t count);
   const StreamConfig* FindStream(uint32_t track_id) const;
   void ModelReset();
+  void ModelAdd(uint32_t track_id, std::span<const EncodedSample> samples);
   ModelStream* ModelFind(uint32_t track_id);
   [[nodiscard]] int64_t ModelBuffered(const ModelStream& stream) const;
   [[nodiscard]] size_t ModelUnits(const ModelStream& stream) const;

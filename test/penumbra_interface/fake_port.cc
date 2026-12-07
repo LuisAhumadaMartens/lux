@@ -193,15 +193,7 @@ absl::Status FakePlayer::WriteSamples(SeekTicket ticket, uint32_t track_id,
   samples_.insert(samples_.end(), samples.begin(), samples.end());
   snapshot_.frames.decoded += samples.size();
   if (modelled_) {
-    ModelStream* model = ModelFind(track_id);
-    for (const auto& sample : samples) {
-      const auto start = ToMediaTime(sample.pts, Rounding::kNearest);
-      if (model != nullptr && start.has_value()) {
-        model->ends.push_back(
-            *start + TimeDelta::FromMicroseconds(
-                         model->audio ? kModelAudioMicros : kModelVideoMicros));
-      }
-    }
+    ModelAdd(track_id, samples);
     return ModelUpdate();
   }
   return absl::OkStatus();
@@ -477,7 +469,7 @@ absl::Status FakePlayer::Advance(absl::Duration elapsed) {
     if (phase_ != ModelPhase::kPresenting) {
       return absl::OkStatus();
     }
-    int64_t step = static_cast<int64_t>(
+    auto step = static_cast<int64_t>(
         static_cast<double>(absl::ToInt64Microseconds(elapsed)) * rate_);
     const ModelStream* master = ModelMaster();
     if (master != nullptr) {
@@ -519,6 +511,22 @@ absl::Status FakePlayer::EmitState(PlayerState state,
   return callbacks_->OnEvent(
       {.ticket = ticket_,
        .detail = StateChanged{.state = state, .track_id = track_id}});
+}
+
+void FakePlayer::ModelAdd(uint32_t track_id,
+                          std::span<const EncodedSample> samples) {
+  ModelStream* model = ModelFind(track_id);
+  if (model == nullptr) {
+    return;
+  }
+  for (const auto& sample : samples) {
+    const auto start = ToMediaTime(sample.pts, Rounding::kNearest);
+    if (start.has_value()) {
+      model->ends.push_back(
+          *start + TimeDelta::FromMicroseconds(
+                       model->audio ? kModelAudioMicros : kModelVideoMicros));
+    }
+  }
 }
 
 void FakePlayer::ModelReset() {
@@ -648,7 +656,7 @@ absl::Status FakePlayer::ModelUpdate() {
     }
     phase_ = ModelPhase::kReady;
     auto status = absl::OkStatus();
-    if (!(rate_ > 0 && faults_.presenting_without_ready)) {
+    if (rate_ <= 0 || !faults_.presenting_without_ready) {
       status = ModelEmit(PlayerState::kReady);
     }
     if (!status.ok()) {

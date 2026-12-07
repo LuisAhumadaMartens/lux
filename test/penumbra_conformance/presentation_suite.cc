@@ -192,13 +192,13 @@ TEST_P(PresentationConformance, ReadyPrecedesPresentingAfterStarvation) {
       fixture, kLimit, [this, seen](const std::vector<PlayerEvent>& events) {
         const auto states = WholePlayer(events, Ticket());
         return states.size() > seen &&
-               HasState(
-                   {states.begin() + static_cast<long>(seen), states.end()},
-                   PlayerState::kPresenting);
+               HasState({states.begin() + static_cast<std::ptrdiff_t>(seen),
+                         states.end()},
+                        PlayerState::kPresenting);
       }));
   const auto states = WholePlayer(Receiver().Events(), Ticket());
   const std::vector<PlayerState> recovery(
-      states.begin() + static_cast<long>(seen), states.end());
+      states.begin() + static_cast<std::ptrdiff_t>(seen), states.end());
   const auto ready = IndexOf(recovery, PlayerState::kReady);
   const auto presenting = IndexOf(recovery, PlayerState::kPresenting);
   ASSERT_TRUE(ready.has_value()) << "no kReady after starvation";
