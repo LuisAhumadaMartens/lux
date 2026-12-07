@@ -222,6 +222,7 @@ struct HlsPresentationExtension {
 struct DashTrackExtension {
   std::optional<std::int32_t> quality_ranking;
   std::optional<std::string> mime_type;
+  std::optional<std::int32_t> start_with_sap;
   std::optional<std::string> text_codec;
   std::optional<penumbra::TimeDelta> availability_time_offset;
   bool availability_time_offset_infinite = false;

@@ -411,6 +411,84 @@ TEST(Announcements, CoalescedFramesDoNotDropThem) {
   EXPECT_EQ(harness.Snapshot()->announcements.queue.size(), 3U);
 }
 
+TEST(Seeking, DefaultModeControlsKeyboardAndSliderSeeks) {
+  UiConfig config;
+  config.default_seek_mode = DefaultSeekMode::kFast;
+  Harness harness(config);
+  harness.Prepare(true);
+
+  harness.Send(SeekSteps{.steps = 1});
+  ASSERT_NE(LastOf<PlayerSeek>(harness), nullptr);
+  EXPECT_FALSE(LastOf<PlayerSeek>(harness)->precise);
+
+  harness.ClearEffects();
+  harness.Send(SeekToFraction{.fraction = 0.5});
+  ASSERT_NE(LastOf<PlayerSeek>(harness), nullptr);
+  EXPECT_FALSE(LastOf<PlayerSeek>(harness)->precise);
+
+  harness.ClearEffects();
+  harness.Send(ScrubBegin{.fraction = 0.5});
+  harness.Send(ScrubEnd{});
+  ASSERT_NE(LastOf<PlayerSeek>(harness), nullptr);
+  EXPECT_FALSE(LastOf<PlayerSeek>(harness)->precise);
+  EXPECT_EQ(LastOf<PlayerSeek>(harness)->position_us, 300'000'000);
+}
+
+TEST(Seeking, ADragAlwaysEndsWithAnAccurateSeek) {
+  for (const DefaultSeekMode mode :
+       {DefaultSeekMode::kAccurate, DefaultSeekMode::kFast}) {
+    UiConfig config;
+    config.default_seek_mode = mode;
+    Harness harness(config);
+    harness.Prepare(true);
+    harness.ClearEffects();
+    harness.Send(ScrubBegin{.fraction = 0.25});
+    harness.Send(ScrubMove{.fraction = 0.5});
+    harness.Send(ScrubEnd{});
+    ASSERT_NE(LastOf<PlayerSeek>(harness), nullptr);
+    EXPECT_TRUE(LastOf<PlayerSeek>(harness)->precise);
+    EXPECT_EQ(LastOf<PlayerSeek>(harness)->position_us, 300'000'000);
+  }
+}
+
+TEST(Seeking, AMoveThatDoesNotChangeTheFractionIsStillAClick) {
+  UiConfig config;
+  config.default_seek_mode = DefaultSeekMode::kFast;
+  Harness harness(config);
+  harness.Prepare(true);
+  harness.ClearEffects();
+  harness.Send(ScrubBegin{.fraction = 0.5});
+  harness.Send(ScrubMove{.fraction = 0.5});
+  harness.Send(ScrubEnd{});
+  ASSERT_NE(LastOf<PlayerSeek>(harness), nullptr);
+  EXPECT_FALSE(LastOf<PlayerSeek>(harness)->precise);
+}
+
+TEST(Seeking, AnAccurateDefaultMakesAClickPrecise) {
+  Harness harness;
+  harness.Prepare(true);
+  harness.ClearEffects();
+  harness.Send(ScrubBegin{.fraction = 0.5});
+  harness.Send(ScrubEnd{});
+  ASSERT_NE(LastOf<PlayerSeek>(harness), nullptr);
+  EXPECT_TRUE(LastOf<PlayerSeek>(harness)->precise);
+}
+
+TEST(Seeking, ThePlayheadFollowsThePositionTheSeekResolvedTo) {
+  UiConfig config;
+  config.default_seek_mode = DefaultSeekMode::kFast;
+  Harness harness(config);
+  harness.Prepare(true);
+  harness.Send(ScrubBegin{.fraction = 0.5});
+  harness.Send(ScrubEnd{});
+  harness.Send(Seeking{});
+  harness.Send(Seeked{.position_us = 290'000'000});
+  EXPECT_EQ(harness.Snapshot()->seek_bar.playhead.position_us, 290'000'000);
+  harness.Send(TimeUpdate{.position_us = 295'000'000,
+                          .anchor_us = harness.Machine().NowMicros()});
+  EXPECT_EQ(harness.Snapshot()->seek_bar.playhead.position_us, 295'000'000);
+}
+
 TEST(Announcements, ASeekThatLandsIsAnnounced) {
   Harness harness;
   harness.Prepare(true);

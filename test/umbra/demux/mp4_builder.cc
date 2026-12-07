@@ -610,7 +610,8 @@ FragmentedFile BuildFragmented(const FragmentedSpec& spec) {
       }
       writer.U32(static_cast<uint32_t>(fragments[fragment].size()))
           .U32(duration)
-          .U32(0x90000000U);
+          .U32(spec.fragments_without_sap.contains(fragment) ? 0U
+                                                             : 0x90000000U);
     }
     sidx = FullBox("sidx", 1, 0, writer.Data());
   }

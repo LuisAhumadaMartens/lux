@@ -231,7 +231,14 @@ An ID3 `PRIV` frame owned by
 `com.apple.streaming.transportStreamTimestamp` anchors the first audio frame to
 its 33-bit, 90 kHz timestamp. The packed-audio demuxer unwraps that timestamp
 across segment resets, so packed audio can share a timeline with TS or fMP4
-video.
+video. The frame scan skips an ID3v2.3 or v2.4 extended header, so a tag that
+carries one still yields its timestamp. A segment without the frame starts at
+zero, as RFC 8216 requires.
+
+An E-AC-3 access unit is an independent frame followed by its dependent
+frames. The demuxer reads them as one sample, so the sample duration is one
+frame, the `dec3` configuration records the dependent substreams, and a
+dependent frame that has no independent frame before it is dropped.
 
 The seek map records each parsed frame boundary, so a seek after parsing has
 reached its target starts at a frame no later than the requested time. Xing,

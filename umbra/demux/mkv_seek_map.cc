@@ -24,4 +24,24 @@ std::optional<SeekPoint> MatroskaSeekMap::SeekPointFor(
   return *(found - 1);
 }
 
+std::optional<penumbra::MediaTime> MatroskaSeekMap::VerifiedAccessPointFor(
+    penumbra::MediaTime target, bool nearest) const {
+  if (!verified_ || points_.empty() || !target.is_finite()) {
+    return std::nullopt;
+  }
+  const auto after = std::ranges::lower_bound(points_, target, std::less<>(),
+                                              &SeekPoint::time);
+  const auto upper = std::ranges::upper_bound(points_, target, std::less<>(),
+                                              &SeekPoint::time);
+  std::optional<penumbra::MediaTime> earlier;
+  if (upper != points_.begin()) {
+    earlier = (upper - 1)->time;
+  }
+  std::optional<penumbra::MediaTime> later;
+  if (after != points_.end()) {
+    later = after->time;
+  }
+  return ChooseAccessPoint(target, earlier, later, nearest, duration_);
+}
+
 }

@@ -30,6 +30,9 @@ class UiMachine {
   [[nodiscard]] std::vector<SequencedEffect> Dispatch(const Input& input);
   [[nodiscard]] std::shared_ptr<const ViewModel> TakeSnapshot();
   void SetFrameRequestHook(FrameRequestHook hook);
+  void SetDefaultSeekMode(DefaultSeekMode mode) {
+    config_.default_seek_mode = mode;
+  }
   [[nodiscard]] Micros NowMicros() const;
   [[nodiscard]] const UiState& State() const { return state_; }
   [[nodiscard]] const UiConfig& Config() const { return config_; }

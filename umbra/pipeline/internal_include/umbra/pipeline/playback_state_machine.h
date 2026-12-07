@@ -16,6 +16,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/sequence_checker.h"
@@ -25,6 +26,7 @@
 #include "umbra/pipeline/memory_profile.h"
 #include "umbra/pipeline/playback_state.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/pipeline/sample_store.h"
 #include "umbra/player/media_state.h"
 
 namespace penumbra {
@@ -42,11 +44,13 @@ class PlaybackStateMachine {
   static constexpr int kMaxTimeUpdateIntervalMs = 250;
   static constexpr int kProgressIntervalMs = 350;
   static constexpr int kStalledAfterMs = 3000;
-  static constexpr int kRefillIntervalMs = 100;
+  static constexpr size_t kDefaultFetchBatchSamples = 32;
+  static constexpr size_t kMaxFetchBatchSamples = 1024;
 
   struct Config {
     int preroll_ms = kDefaultPrerollMs;
     int max_recreate_attempts = 2;
+    size_t fetch_batch_samples = kDefaultFetchBatchSamples;
     int timeupdate_interval_ms = kMaxTimeUpdateIntervalMs;
     FastSeekSnap fast_seek_snap = FastSeekSnap::kPrevious;
     BufferManager::Config buffer;
@@ -109,6 +113,7 @@ class PlaybackStateMachine {
   [[nodiscard]] absl::Status SetBufferConfig(BufferManager::Config config);
   [[nodiscard]] BufferManager::Config GetBufferConfig() const;
   [[nodiscard]] absl::Status SetTimeUpdateInterval(int interval_ms);
+  void SetFastSeekSnap(FastSeekSnap snap);
   [[nodiscard]] int MaxVideoHeight() const {
     return memory_profile_.MaxVideoHeight();
   }
@@ -157,13 +162,10 @@ class PlaybackStateMachine {
 
   struct TrackState {
     uint32_t track_id = 0;
-    penumbra::MediaTime buffered_end;
-    bool eos_written = false;
-    bool source_ended = false;
+    penumbra::StreamType type = penumbra::StreamType::kVideo;
     size_t grant = 0;
-    size_t source_grant = 0;
-    size_t deferred_grant = 0;
-    std::vector<penumbra::EncodedSample> pending_samples;
+    size_t requested = 0;
+    bool eos_written = false;
   };
 
   struct Anchor {
@@ -176,7 +178,7 @@ class PlaybackStateMachine {
   friend class PortReceiver;
   friend class SourceReceiver;
 
-  enum class TimerKind : uint8_t { kTimeUpdate, kProgress, kStalled, kRefill };
+  enum class TimerKind : uint8_t { kTimeUpdate, kProgress, kStalled };
 
   void Fire(MediaEventType type,
             std::optional<base::ErrorDetail> detail = std::nullopt);
@@ -223,7 +225,7 @@ class PlaybackStateMachine {
   void RebuildPort();
   void StopPort();
   void TearDownPipeline();
-  void ResetTracks(penumbra::MediaTime position);
+  void ResetTracks();
 
   void OnSourceOpened(SourceDescription description);
   void OnSourceTracks(const std::vector<umbra::player::AudioTrack>& audio,
@@ -233,15 +235,19 @@ class PlaybackStateMachine {
   void OnSourceSeekableRange(std::optional<SeekableRange> range);
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
-  bool WritePendingSamples(TrackState& track);
+  bool ServeGrant(TrackState& track);
+  void FillTracks();
+  [[nodiscard]] std::int64_t FillGoalLimitMs() const;
+  [[nodiscard]] std::int64_t FutureThresholdMs() const;
+  [[nodiscard]] std::int64_t EnoughThresholdMs() const;
+  [[nodiscard]] bool SourceEnded(uint32_t track_id) const;
+  [[nodiscard]] bool AllSourceTracksEnded() const;
+  void EvictBehindPlayhead();
   void OnSourceEndOfStream(penumbra::SeekTicket ticket, uint32_t track_id);
   void OnSourceError(base::ErrorDetail detail);
 
   void OnPortEvent(penumbra::PlayerEvent event);
   void OnNeedsData(const penumbra::NeedsData& request);
-  bool GrantFetch(TrackState& track, size_t max_samples);
-  void ServiceDeferredGrants();
-  [[nodiscard]] bool HasDeferredGrant() const;
   void OnMemoryPressure(penumbra::MemoryPressure pressure);
   void OnPortState(const penumbra::StateChanged& change);
   void HandlePortFailure(const penumbra::PortError& error);
@@ -270,6 +276,9 @@ class PlaybackStateMachine {
   penumbra::SeekTicket ticket_ = 0;
   SourceDescription description_;
   std::vector<TrackState> tracks_;
+  SampleStore store_;
+  bool filling_ = false;
+  bool fill_again_ = false;
 
   NetworkState network_ = NetworkState::kEmpty;
   ReadyState ready_ = ReadyState::kHaveNothing;
@@ -284,10 +293,7 @@ class PlaybackStateMachine {
   bool can_autoplay_ = true;
   bool autoplay_ = false;
   bool loop_ = false;
-  bool underflowed_ = false;
   bool buffer_starved_ = false;
-  bool rate_changed_since_presenting_ = true;
-  int outstanding_state_events_ = 0;
   bool shut_down_ = false;
   player::Preload preload_ = player::Preload::kMetadata;
   bool deferred_open_ = false;
@@ -295,7 +301,6 @@ class PlaybackStateMachine {
   bool timeupdate_armed_ = false;
   bool progress_armed_ = false;
   bool stall_armed_ = false;
-  bool refill_armed_ = false;
   bool data_since_progress_ = false;
   bool data_since_stall_check_ = false;
   bool stalled_fired_ = false;
@@ -307,7 +312,6 @@ class PlaybackStateMachine {
   bool muted_ = false;
   int recreate_attempts_ = 0;
   penumbra::MediaTime position_ = penumbra::MediaTime::Zero();
-  penumbra::MediaTime buffered_start_ = penumbra::MediaTime::Zero();
   penumbra::MediaTime duration_ = penumbra::MediaTime::Unknown();
   std::optional<penumbra::MediaTime> default_start_position_;
   std::optional<double> default_start_position_seconds_;

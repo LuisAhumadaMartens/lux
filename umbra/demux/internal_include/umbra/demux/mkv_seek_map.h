@@ -13,8 +13,11 @@ namespace umbra::demux {
 class MatroskaSeekMap final : public SeekMap {
  public:
   MatroskaSeekMap(std::vector<SeekPoint> points, penumbra::TimeDelta duration,
-                  penumbra::TimeDelta pre_roll)
-      : points_(std::move(points)), duration_(duration), pre_roll_(pre_roll) {}
+                  penumbra::TimeDelta pre_roll, bool verified)
+      : points_(std::move(points)),
+        duration_(duration),
+        pre_roll_(pre_roll),
+        verified_(verified) {}
 
   [[nodiscard]] bool IsSeekable() const override { return !points_.empty(); }
   [[nodiscard]] penumbra::TimeDelta Duration() const override {
@@ -22,11 +25,14 @@ class MatroskaSeekMap final : public SeekMap {
   }
   [[nodiscard]] std::optional<SeekPoint> SeekPointFor(
       penumbra::MediaTime target) const override;
+  [[nodiscard]] std::optional<penumbra::MediaTime> VerifiedAccessPointFor(
+      penumbra::MediaTime target, bool nearest) const override;
 
  private:
   std::vector<SeekPoint> points_;
   penumbra::TimeDelta duration_;
   penumbra::TimeDelta pre_roll_;
+  bool verified_;
 };
 
 }

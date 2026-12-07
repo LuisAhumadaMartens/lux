@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string_view>
 #include <vector>
 
@@ -115,6 +116,7 @@ struct FragmentedSpec {
   size_t samples_per_fragment = 4;
   uint32_t movie_timescale = 1000;
   bool with_sidx = false;
+  std::set<size_t> fragments_without_sap;
   bool default_base_is_moof = true;
   bool with_tfdt = true;
   std::map<size_t, Bytes> boxes_before_fragment;
