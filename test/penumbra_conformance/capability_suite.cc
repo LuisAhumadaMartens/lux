@@ -174,7 +174,7 @@ TEST_P(CapabilityConformance, ChangeTypeAnswersAreStable) {
 }
 
 TEST_P(CapabilityConformance, ChangeTypeAgreesWithConfigChangeWrites) {
-  LUX_PORT_REQUIRE(Capability::kDataRequestHook);
+  LUX_PORT_REQUIRE_GRANTS();
   auto target = VideoStream();
   target.info.codec = CodecId::kHevc;
   target.info.codec_string = "hvc1.1.6.L93.B0";

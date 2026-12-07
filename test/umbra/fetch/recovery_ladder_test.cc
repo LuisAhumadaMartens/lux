@@ -137,12 +137,16 @@ TEST(RecoveryLadderTest, FailoverAndRefreshKeepThePeriodEnd) {
                              StreamSelection selection,
                              [[maybe_unused]] SwitchMode mode) override {
       period_ends.push_back(selection.period_end);
+      period_starts.push_back(selection.period_start);
+      period_closed.push_back(selection.period_closed);
       return absl::OkStatus();
     }
     void Retry([[maybe_unused]] StreamKind kind) override {}
     void Resync([[maybe_unused]] StreamKind kind) override {}
     void ClearTrack([[maybe_unused]] StreamKind kind) override {}
     std::vector<std::optional<penumbra::MediaTime>> period_ends;
+    std::vector<std::optional<penumbra::MediaTime>> period_starts;
+    std::vector<bool> period_closed;
   };
 
   RecoveryFixture fixture;
@@ -161,18 +165,23 @@ TEST(RecoveryLadderTest, FailoverAndRefreshKeepThePeriodEnd) {
     selection.track = primary;
     selection.base_url = "https://a.test/manifest";
     selection.period_end = first_end;
+    selection.period_start = penumbra::MediaTime::FromSeconds(4);
+    selection.period_closed = true;
     ASSERT_TRUE(fixture.ladder
                     ->SelectTrack(StreamKind::kVideo, selection,
                                   SwitchMode::kAfterInFlight)
                     .ok());
     fixture.ladder->OnTrackUpdated(StreamKind::kVideo, primary, true,
-                                   refreshed_end);
+                                   refreshed_end, false);
     ASSERT_TRUE(fixture.ladder->OnPlaylistFailover(StreamKind::kVideo));
     fixture.ladder->SetTarget(fixture.target.get());
   });
   ASSERT_EQ(target.period_ends.size(), 2U);
   EXPECT_EQ(target.period_ends.at(0), first_end);
   EXPECT_EQ(target.period_ends.at(1), refreshed_end);
+  EXPECT_EQ(target.period_starts.at(0), penumbra::MediaTime::FromSeconds(4));
+  EXPECT_EQ(target.period_starts.at(1), std::nullopt);
+  EXPECT_THAT(target.period_closed, ElementsAre(true, false));
 }
 
 TEST(RecoveryLadderTest, CleanPlaybackPassesThroughUntouched) {

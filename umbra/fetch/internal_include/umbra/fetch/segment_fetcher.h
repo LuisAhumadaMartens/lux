@@ -22,6 +22,8 @@ struct StreamSelection {
   std::string base_url;
   bool dynamic = false;
   std::optional<penumbra::MediaTime> period_end;
+  std::optional<penumbra::MediaTime> period_start;
+  bool period_closed = false;
 };
 
 struct FetcherDependencies {
@@ -48,7 +50,8 @@ class SegmentFetcher {
   absl::Status UpdateTrack(
       StreamKind kind, std::shared_ptr<const manifest::Track> track,
       bool dynamic, std::optional<std::string> base_url = std::nullopt,
-      std::optional<penumbra::MediaTime> period_end = std::nullopt);
+      std::optional<penumbra::MediaTime> period_end = std::nullopt,
+      bool period_closed = false);
   void ClearTrack(StreamKind kind);
   uint64_t Seek(penumbra::MediaTime position);
   void OnBufferChanged();

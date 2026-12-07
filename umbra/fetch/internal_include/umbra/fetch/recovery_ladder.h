@@ -53,7 +53,7 @@ class RedundancyProvider {
   virtual ~RedundancyProvider() = default;
 
   [[nodiscard]] virtual std::vector<RedundantSource> SourcesFor(
-      const manifest::TrackId& track) = 0;
+      StreamKind kind, const manifest::TrackId& track) = 0;
   virtual void OnPathwayClones(const std::vector<PathwayClone>& clones) = 0;
 };
 
@@ -180,7 +180,8 @@ class RecoveryLadder final
   void OnTrackUpdated(
       StreamKind kind, const std::shared_ptr<const manifest::Track>& track,
       bool dynamic,
-      std::optional<penumbra::MediaTime> period_end = std::nullopt);
+      std::optional<penumbra::MediaTime> period_end = std::nullopt,
+      bool period_closed = false);
   void ClearTrack(StreamKind kind);
   void OnSeek();
   bool OnPlaylistFailover(StreamKind kind);
@@ -234,7 +235,7 @@ class RecoveryLadder final
                SwitchMode mode, bool require_usable);
 
   [[nodiscard]] std::vector<RedundantSource> OrderedSources(
-      const manifest::TrackId& track);
+      StreamKind kind, const manifest::TrackId& track);
   [[nodiscard]] std::optional<size_t> BestSource(
       const StreamState& state, const std::optional<size_t>& skip) const;
   [[nodiscard]] bool SourceExcluded(const StreamState& state,

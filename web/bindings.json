@@ -1,5 +1,11 @@
 {
   "class": "LuxPlayer",
+  "events": [
+    "loadstart", "progress", "suspend", "abort", "error", "emptied", "stalled",
+    "loadedmetadata", "loadeddata", "canplay", "canplaythrough", "playing",
+    "waiting", "seeking", "seeked", "ended", "durationchange", "timeupdate",
+    "play", "pause", "ratechange", "resize", "volumechange", "warning"
+  ],
   "methods": [
     ["static create", "(module: LuxModule): LuxPlayer"],
     ["get src", "(): string"],
@@ -49,6 +55,8 @@
     ["getLoop", "(): boolean"],
     ["setLoop", "(loop: boolean): void"],
     ["getDuration", "(): number"],
+    ["getStartDate", "(): Date"],
+    ["dateAt", "(seconds: number): Date"],
     ["getBuffered", "(): readonly LuxTimeRange[]"],
     ["getSeekable", "(): readonly LuxTimeRange[]"],
     ["getPreload", "(): LuxPreload"],
@@ -69,7 +77,7 @@
     ["getStatistics", "(): LuxStatistics"],
     ["getTextTracks", "(): LuxTextTrack[]"],
     ["addTextTrack", "(kind: LuxTextTrackKind, label: string, language: string): LuxTextTrack"],
-    ["getSetting", "(key: string): string"],
-    ["setSetting", "(key: string, value: string): void"]
+    ["getSetting", "<K extends LuxSettingKey>(key: K): LuxSettingValues[K]"],
+    ["setSetting", "<K extends LuxSettingKey>(key: K, value: LuxSettingValues[K]): void"]
   ]
 }

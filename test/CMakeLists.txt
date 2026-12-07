@@ -34,6 +34,10 @@ if(LUX_NODE_EXECUTABLE)
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/source_buffer_queue.test.mjs"
     LABELS unit)
+  lux_add_test(NAME web_type_declarations_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/tools/web/types/check.test.mjs"
+    LABELS unit)
   lux_add_test(NAME web_bindings_copy_benchmark
     COMMAND "${LUX_NODE_EXECUTABLE}"
       "${PROJECT_SOURCE_DIR}/web/bindings.copy-benchmark.mjs"

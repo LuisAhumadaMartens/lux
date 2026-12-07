@@ -292,7 +292,7 @@ class CApiTextCueTest : public ::testing::Test {
           [this](std::string_view, umbra::player::TextTrackList*,
                  const umbra::player::internal::TextTrackRoutingOptions&,
                  const std::vector<std::string>&, bool,
-                 umbra::pipeline::CmcdOptions, std::size_t) {
+                 const umbra::pipeline::CmcdOptions&, std::size_t) {
             return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
                 source_);
           };
@@ -544,6 +544,64 @@ TEST_F(CApiTextCueTest, NetworkPlayFailureRetainsNetworkMediaCode) {
   EXPECT_TRUE(found);
 }
 
+class CApiCatalogueMediaCodeTest
+    : public CApiTextCueTest,
+      public ::testing::WithParamInterface<umbra::base::ErrorCatalogueEntry> {};
+
+TEST_P(CApiCatalogueMediaCodeTest, PlayDiagnosticCarriesTheDeclaredMediaCode) {
+  const umbra::base::ErrorCatalogueEntry& entry = GetParam();
+  const std::string url = "https://example.test/a.mp4";
+  ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+            LUX_STATUS_OK);
+  ASSERT_NE(source_->sink, nullptr);
+  ASSERT_EQ(lux_player_play_with_id(handle_, 91), LUX_STATUS_OK);
+  source_->FailOpen({entry.code,
+                     entry.category,
+                     entry.severity,
+                     entry.retryable,
+                     {},
+                     nullptr});
+  ASSERT_EQ(lux_player_load(handle_), LUX_STATUS_OK);
+  lux_queue_entry queue_entry{};
+  queue_entry.struct_size = sizeof(queue_entry);
+  uint8_t available = 0;
+  bool found = false;
+  while (!found) {
+    size_t size = 0;
+    const lux_status status = lux_player_poll_entry_with_detail(
+        handle_, &queue_entry, nullptr, &size, &available);
+    if (status == LUX_STATUS_BUFFER_TOO_SMALL) {
+      std::string detail(size, '\0');
+      ASSERT_EQ(lux_player_poll_entry_with_detail(
+                    handle_, &queue_entry, detail.data(), &size, &available),
+                LUX_STATUS_OK);
+      EXPECT_EQ(queue_entry.request_id, 91U);
+      EXPECT_NE(detail.find(
+                    "\"mediaCode\":" + std::to_string(entry.media_error) + ","),
+                std::string::npos)
+          << entry.name << ": " << detail;
+      EXPECT_NE(detail.find("\"code\":" +
+                            std::to_string(static_cast<uint32_t>(entry.code))),
+                std::string::npos)
+          << entry.name;
+      found = true;
+    } else {
+      ASSERT_EQ(status, LUX_STATUS_OK);
+      if (available == 0) {
+        break;
+      }
+    }
+  }
+  EXPECT_TRUE(found) << entry.name;
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    EveryEntry, CApiCatalogueMediaCodeTest,
+    ::testing::ValuesIn(umbra::base::kErrorCatalogue),
+    [](const ::testing::TestParamInfo<umbra::base::ErrorCatalogueEntry>& info) {
+      return std::string(info.param.name);
+    });
+
 TEST(CApiConsumerTest, PlayWhilePlayingDeliversCompletionWithoutEvent) {
   std::shared_ptr<penumbra::test::FakePort> port;
   const auto source = std::make_shared<umbra::pipeline::test::SourceControl>();
@@ -579,7 +637,7 @@ TEST(CApiConsumerTest, PlayWhilePlayingDeliversCompletionWithoutEvent) {
             [source](std::string_view, umbra::player::TextTrackList*,
                      const umbra::player::internal::TextTrackRoutingOptions&,
                      const std::vector<std::string>&, bool,
-                     umbra::pipeline::CmcdOptions, std::size_t) {
+                     const umbra::pipeline::CmcdOptions&, std::size_t) {
               return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
                   source);
             };
@@ -715,6 +773,118 @@ TEST_F(CApiTextCueTest, CopiesOrderedCueMetadataAndTextWithoutOwningCues) {
   EXPECT_EQ(cue.id, UINT64_MAX);
 }
 
+penumbra::StreamConfig VideoStreamConfig() {
+  penumbra::StreamConfig stream;
+  stream.info.track_id = 7;
+  stream.info.codec = penumbra::CodecId::kH264;
+  stream.info.codec_string = "avc1.64001f";
+  stream.info.time_base = penumbra::Rational::Of(1, 1000);
+  penumbra::VideoInfo video;
+  video.coded_width = 640;
+  video.coded_height = 360;
+  video.display_width = 640;
+  video.display_height = 360;
+  stream.info.format = video;
+  return stream;
+}
+
+void DrainEntries(lux_handle player) {
+  lux_queue_entry entry{};
+  entry.struct_size = sizeof(entry);
+  uint8_t available = 0;
+  do {
+    ASSERT_EQ(lux_player_poll_entry(player, &entry, &available), LUX_STATUS_OK);
+  } while (available != 0);
+}
+
+TEST_F(CApiTextCueTest, DatesReportWallClockMappingInMilliseconds) {
+  int64_t milliseconds = 123;
+  uint8_t available = 7;
+  ASSERT_EQ(lux_player_get_start_date(handle_, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+  EXPECT_EQ(milliseconds, 0);
+  source_->description.streams = {VideoStreamConfig()};
+  source_->description.duration = penumbra::MediaTime::FromSeconds(10);
+  source_->timeline_start = absl::FromUnixMillis(1'704'067'200'375);
+  const std::string url = "https://example.test/live.m3u8";
+  ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+            LUX_STATUS_OK);
+  source_->CompleteOpen();
+  DrainEntries(handle_);
+  milliseconds = 123;
+  ASSERT_EQ(lux_player_get_start_date(handle_, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 1);
+  EXPECT_EQ(milliseconds, 1'704'067'200'375);
+  ASSERT_EQ(lux_player_date_at(handle_, 2.625, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 1);
+  EXPECT_EQ(milliseconds, 1'704'067'203'000);
+  ASSERT_EQ(lux_player_date_at(handle_, -1.0, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+  EXPECT_EQ(milliseconds, 0);
+  ASSERT_EQ(
+      lux_player_date_at(handle_, std::nan(""), &milliseconds, &available),
+      LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+  source_->timeline_start.reset();
+  ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+            LUX_STATUS_OK);
+  source_->CompleteOpen();
+  DrainEntries(handle_);
+  ASSERT_EQ(lux_player_get_start_date(handle_, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 0);
+}
+
+TEST_F(CApiTextCueTest, DatesRoundTowardsEarlierMilliseconds) {
+  source_->description.streams = {VideoStreamConfig()};
+  source_->description.duration = penumbra::MediaTime::FromSeconds(10);
+  source_->timeline_start = absl::FromUnixMicros(-1'500);
+  const std::string url = "https://example.test/live.m3u8";
+  ASSERT_EQ(lux_player_set_source(handle_, url.data(), url.size()),
+            LUX_STATUS_OK);
+  source_->CompleteOpen();
+  DrainEntries(handle_);
+  int64_t milliseconds = 0;
+  uint8_t available = 0;
+  ASSERT_EQ(lux_player_get_start_date(handle_, &milliseconds, &available),
+            LUX_STATUS_OK);
+  EXPECT_EQ(available, 1);
+  EXPECT_EQ(milliseconds, -2);
+}
+
+TEST_F(CApiTextCueTest, DateEntryPointsRejectInvalidArgumentsAndThreads) {
+  int64_t milliseconds = 55;
+  uint8_t available = 9;
+  EXPECT_EQ(lux_player_get_start_date(0, &milliseconds, &available),
+            LUX_STATUS_INVALID_HANDLE);
+  EXPECT_EQ(lux_player_date_at(0, 0.0, &milliseconds, &available),
+            LUX_STATUS_INVALID_HANDLE);
+  EXPECT_EQ(lux_player_get_start_date(handle_, nullptr, &available),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_player_get_start_date(handle_, &milliseconds, nullptr),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_player_date_at(handle_, 0.0, nullptr, &available),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_player_date_at(handle_, 0.0, &milliseconds, nullptr),
+            LUX_STATUS_INVALID_ARGUMENT);
+  lux_status start_status = LUX_STATUS_OK;
+  lux_status date_status = LUX_STATUS_OK;
+  std::thread other([&] {
+    start_status =
+        lux_player_get_start_date(handle_, &milliseconds, &available);
+    date_status = lux_player_date_at(handle_, 0.0, &milliseconds, &available);
+  });
+  other.join();
+  EXPECT_EQ(start_status, LUX_STATUS_WRONG_THREAD);
+  EXPECT_EQ(date_status, LUX_STATUS_WRONG_THREAD);
+  EXPECT_EQ(milliseconds, 55);
+  EXPECT_EQ(available, 9);
+}
+
 TEST_F(CApiTextCueTest, RejectsInvalidOutputsHandlesAndWrongThreads) {
   umbra::player::TextCue value;
   value.id = 9;
@@ -805,7 +975,7 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
             [](std::string_view, umbra::player::TextTrackList*,
                const umbra::player::internal::TextTrackRoutingOptions&,
                const std::vector<std::string>&, bool,
-               umbra::pipeline::CmcdOptions,
+               const umbra::pipeline::CmcdOptions&,
                std::size_t) -> std::unique_ptr<umbra::pipeline::SampleSource> {
           return std::make_unique<FakeSource>();
         };

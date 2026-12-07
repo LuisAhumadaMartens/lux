@@ -3,13 +3,16 @@
 `ParseDashMpd` converts an MPD string into the shared presentation model. It
 accepts a caller supplied byte limit, defaults to 16 MiB, and rejects input
 larger than that limit. Its XML reader is non-validating and does not resolve
-external resources. DTD declarations and entity references other than the five
+external resources. A leading UTF-8 byte order mark is skipped; one anywhere
+else is an error. DTD declarations and entity references other than the five
 predefined XML references are rejected. Element nesting is limited to 64 and
 the parser limits the document to 200,000 elements.
 
 The parser maps MPD type and duration, live metadata, Period ids, starts and
 durations, AdaptationSet ids and media types, Representation ids, bandwidth,
-and RFC 6381 codec lists. BaseURL alternatives are resolved through each
+and RFC 6381 codec lists. A Period without an id is identified by its position,
+and an AdaptationSet without an id by `#` and its position within the Period;
+a Representation must still declare an id. BaseURL alternatives are resolved through each
 hierarchy level in declaration order and retained on the track. SegmentTemplate
 and SegmentList become resolved indexes; SegmentBase and SIDX locations remain
 deferred. Relative base paths retain unresolved parent segments. The adaptive
@@ -57,6 +60,9 @@ preserved and validated. An explicit SegmentTemplate `initialization` attribute
 takes precedence over the element.
 SegmentList entries without a `media` attribute also use the resolved base URL,
 including its query, and retain their `mediaRange`.
+For a final open SegmentList timeline repeat without a finite period end, the
+number of listed segment URLs bounds the repeat. A finite period end still
+limits the timeline, and a list with more URLs than timeline entries is rejected.
 The `ffmpeg-static.mpd` parser fixture was generated from
 `test/umbra/demux/fixtures/progressive_faststart.mp4` with
 `ffmpeg -i progressive_faststart.mp4 -c copy -f dash -seg_duration 1 index.mpd`.
@@ -67,7 +73,9 @@ EssentialProperty, SupplementalProperty, `UTCTiming`, `Location`,
 model. UTC synchronisation, availability and refresh are described in the
 [live DASH architecture](dash-live.md). Unknown
 EssentialProperty schemes exclude the containing AdaptationSet or
-Representation and produce a warning. Calendar components in `xs:duration`
+Representation and produce a warning. A fractional `xs:duration` second keeps at most
+six digits and truncates the rest, so `PT653.781333333S` reads as 653.781333
+seconds. Calendar components in `xs:duration`
 are measured from availabilityStartTime. When that attribute is absent, the
 Unix epoch is the deterministic calendar anchor for static presentations.
 

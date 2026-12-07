@@ -66,3 +66,12 @@ startup are measured; a size-only result cannot establish that the trade-off is 
 LTO, additional `wasm-opt` passes and `-sFILESYSTEM=0` have not yet been measured. Removing Embind is not an
 optimisation candidate for this binding, which uses a C ABI rather than Embind. TTML is not currently a separate
 loadable module. The FFmpeg add-on has its own scope and budget in #358.
+
+## Binding memory check
+
+`web/bindings.wasm.test.mjs` runs against the production module, which exports `_mallinfo` for it. After a warm-up
+of 50 player lifecycles, it records the bytes in use and the size of the WASM heap. It then creates and disposes 500
+players, each with a text track, a track enumeration, statistics reads and an active-cue read. The test fails when
+the bytes in use rise by more than 1 KiB of allocator slack, when the heap grows, or when a player instance stays
+registered. A control step first holds one player open and requires the measurement to rise, then requires it to
+fall back after `dispose()`, so a measurement that cannot see a leak fails the test too.

@@ -1,4 +1,6 @@
 add_executable(penumbra_reference_player_test
+  audio_continuity_test.cc
+  audio_ring_test.cc
   decoder_chain_test.cc
   decoder_selection_test.cc
   drop_attribution_test.cc

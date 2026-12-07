@@ -4,6 +4,7 @@
 #include <any>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -86,6 +87,16 @@ penumbra::MediaTime FromSeconds(double seconds) {
                                    -kMaxMicroseconds, kMaxMicroseconds);
   return penumbra::MediaTime::FromMicroseconds(
       static_cast<int64_t>(std::llround(micros)));
+}
+
+std::optional<std::chrono::system_clock::time_point> ToPublicDate(
+    std::optional<absl::Time> date) {
+  using TimePoint = std::chrono::system_clock::time_point;
+  if (!date.has_value() || *date < absl::FromChrono(TimePoint::min()) ||
+      *date > absl::FromChrono(TimePoint::max())) {
+    return std::nullopt;
+  }
+  return absl::ToChronoTime(*date);
 }
 
 MediaErrorCode ToPublic(pipeline::MediaErrorCode code) {
@@ -550,6 +561,11 @@ class Player::Impl {
     machine_.SetDecoderBlocklistOverrides(
         settings.Get(settings::kDecodeBlocklistExtraDecoders),
         settings.Get(settings::kDecodeBlocklistIgnoredEntries));
+    machine_.SetSyncSettings(
+        {.frame_drop_lateness_percent = static_cast<std::int32_t>(
+             settings.Get(settings::kPlaybackSyncFrameDropLatenessPercent)),
+         .audio_offset_ms = static_cast<std::int32_t>(
+             settings.Get(settings::kPlaybackSyncAudioOffsetMs))});
     if (!src_set_) {
       machine_.Load(nullptr);
       return;
@@ -572,15 +588,27 @@ class Player::Impl {
         std::holds_alternative<std::vector<std::string>>(*languages)) {
       preferred_languages = std::get<std::vector<std::string>>(*languages);
     }
-    const bool prefer_descriptions =
+    bool prefer_descriptions =
         descriptions.has_value() && std::holds_alternative<bool>(*descriptions)
             ? std::get<bool>(*descriptions)
             : false;
+    if (port_ != nullptr &&
+        (preferred_languages.empty() || !prefer_descriptions)) {
+      const auto platform = port_->GetAudioPreferences();
+      if (platform.ok()) {
+        if (preferred_languages.empty()) {
+          preferred_languages = platform->preferred_languages;
+        }
+        prefer_descriptions =
+            prefer_descriptions || platform->prefers_audio_descriptions;
+      }
+    }
     const auto snapshot = settings_.impl_->Store().TakeSnapshot();
     const pipeline::CmcdOptions cmcd{
         .enabled = snapshot.Get(settings::kNetworkCmcdEnabled),
         .query = snapshot.Get(settings::kNetworkCmcdMode) ==
-                 settings::NetworkCmcdMode::kQuery};
+                 settings::NetworkCmcdMode::kQuery,
+        .content_id = snapshot.Get(settings::kNetworkCmcdContentId)};
     return resolve_source_(src_, &tracks_, TextTrackOptions(),
                            preferred_languages, prefer_descriptions, cmcd,
                            max_mpd_bytes);
@@ -1224,6 +1252,20 @@ double Player::duration() const {
 TimeRanges Player::buffered() const { return impl_->Buffered(); }
 
 TimeRanges Player::seekable() const { return impl_->Seekable(); }
+
+std::optional<std::chrono::system_clock::time_point> Player::GetStartDate()
+    const {
+  return ToPublicDate(impl_->Machine().TimelineStartDate());
+}
+
+std::optional<std::chrono::system_clock::time_point> Player::DateAt(
+    double seconds) const {
+  if (!std::isfinite(seconds) || seconds < 0.0 ||
+      seconds > (kMaxMicroseconds / kMicrosecondsPerSecond)) {
+    return std::nullopt;
+  }
+  return ToPublicDate(impl_->Machine().DateAt(FromSeconds(seconds)));
+}
 
 ReadyState Player::ready_state() const {
   return impl_->Machine().GetReadyState();

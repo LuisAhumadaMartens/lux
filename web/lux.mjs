@@ -1,3 +1,5 @@
+import { settingKinds } from "./generated/settings.mjs";
+
 const eventNames = [
   "loadstart", "progress", "suspend", "abort", "error", "emptied", "stalled",
   "loadedmetadata", "loadeddata", "canplay", "canplaythrough", "playing",
@@ -82,6 +84,60 @@ function writeString(module, value) {
     throw error;
   }
   return { pointer, size };
+}
+
+function settingKind(key) {
+  return typeof key === "string" && Object.hasOwn(settingKinds, key) ? settingKinds[key] : undefined;
+}
+
+function encodeSetting(key, value) {
+  const kind = settingKind(key);
+  switch (kind) {
+    case undefined:
+      return value;
+    case "boolean":
+      if (typeof value !== "boolean") {
+        throw new TypeError(`Setting ${key} requires a boolean`);
+      }
+      return value ? "true" : "false";
+    case "integer":
+    case "duration":
+    case "byte_size":
+      if (!Number.isSafeInteger(value)) {
+        throw new TypeError(`Setting ${key} requires a safe integer`);
+      }
+      return String(value);
+    case "double":
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw new TypeError(`Setting ${key} requires a finite number`);
+      }
+      return String(value);
+    case "string_list":
+      if (!Array.isArray(value) || value.some((entry) => typeof entry !== "string" || entry === "" || entry.includes(","))) {
+        throw new TypeError(`Setting ${key} requires an array of non-empty strings without commas`);
+      }
+      return value.join(",");
+    default:
+      if (typeof value !== "string") {
+        throw new TypeError(`Setting ${key} requires a string`);
+      }
+      return value;
+  }
+}
+
+function decodeSetting(key, text) {
+  switch (settingKind(key)) {
+    case undefined:
+    case "enum":
+    case "string":
+      return text;
+    case "boolean":
+      return text === "true";
+    case "string_list":
+      return text === "" ? [] : text.split(",");
+    default:
+      return Number(text);
+  }
 }
 
 function readString(module, handle, functionName, value) {
@@ -301,6 +357,8 @@ export class LuxPlayer extends EventTarget {
   getLoop() { return this.readBoolean("_lux_player_get_loop", "loop"); }
   setLoop(value) { this.call("_lux_player_set_loop", "set loop", Number(value)); }
   getDuration() { return this.readNumber("_lux_player_get_duration", "duration"); }
+  getStartDate() { return this.readDate("_lux_player_get_start_date", "start date"); }
+  dateAt(seconds) { return this.readDate("_lux_player_date_at", "date at", seconds); }
   getBuffered() { return this.readTimeRanges(0); }
   getSeekable() { return this.readTimeRanges(1); }
   getPreload() { return this.readInteger("_lux_player_get_preload", "preload"); }
@@ -317,12 +375,13 @@ export class LuxPlayer extends EventTarget {
   setPreservesPitch(value) { this.call("_lux_player_set_preserves_pitch", "set preserves pitch", Number(value)); }
   getReadyState() { return this.readInteger("_lux_player_get_ready_state", "ready state"); }
   getNetworkState() { return this.readInteger("_lux_player_get_network_state", "network state"); }
-  getSetting(key) { return readString(this.module, this.handle, "_lux_settings_get", key); }
+  getSetting(key) { return decodeSetting(key, readString(this.module, this.handle, "_lux_settings_get", key)); }
   setSetting(key, value) {
+    const text = encodeSetting(key, value);
     const keyBytes = writeString(this.module, key);
     let valueBytes = null;
     try {
-      valueBytes = writeString(this.module, value);
+      valueBytes = writeString(this.module, text);
       check(this.module, this.module._lux_settings_set(this.handle, keyBytes.pointer, keyBytes.size, valueBytes.pointer, valueBytes.size), "setting update");
     } finally {
       this.module._free(keyBytes.pointer);
@@ -466,6 +525,24 @@ export class LuxPlayer extends EventTarget {
       return this.module.HEAPF64[output >>> 3];
     } finally {
       this.module._free(output);
+    }
+  }
+
+  readDate(name, operation, ...args) {
+    this.ensureLive();
+    let output = 0;
+    let availablePointer = 0;
+    try {
+      output = allocate(this.module, 8);
+      availablePointer = allocate(this.module, 4);
+      check(this.module, this.module[name](this.handle, ...args, output, availablePointer), operation);
+      if (this.module.HEAPU8[availablePointer] === 0) {
+        return new Date(Number.NaN);
+      }
+      return new Date(Number(BigInt.asIntN(64, this.module.HEAPU64[output >>> 3])));
+    } finally {
+      this.module._free(output);
+      this.module._free(availablePointer);
     }
   }
 

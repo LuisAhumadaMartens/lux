@@ -42,8 +42,9 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `RequestData` | Make the player emit `NeedsData{track, max_samples}` for the current ticket, and return the `OnEvent` delivery status. A port that issues grants itself leaves it unimplemented. | `kDataRequestHook` |
    | `RequestDecoderData` | The same for a granular `Decoder`. | `kDataRequestHook` |
    | `LoadDecoderVideoFixture` | Return a video configuration, encoded samples, expected presentation times and dimensions for CPU-readable I420 output. Optionally supply reference frame digests and a digest function. | `kDecoderVideoFixture` |
+   | `LoadDecoderAudioFixture` | Return an audio configuration, encoded samples, expected buffer timestamps, frame counts, and format. Optionally supply reference PCM digests and a digest function. | `kDecoderAudioFixture` |
    | `InjectError` | Make the player report the given `PortError` through its callbacks. | `kErrorInjection` |
-   | `AdvancePlayback` | Let the given amount of playback time pass for the player (a test-only clock step). | `kClockAdvance` |
+   | `AdvancePlayback` | Let the given amount of playback time pass for the player (a test-only clock step). The clock cases start playback at rate 1 and use a video-only player, because an audio master holds the media clock while its sink has nothing to play. | `kClockAdvance` |
    | `DriveVsync` | Make a started `VideoSink` call `TakeDueFrame` once, as its vsync thread would, and return the frame. | `kVsyncDrive` |
    | `DriveAudioRender` | Make a started `AudioSink` fill one buffer from its source, as its audio thread would. | `kAudioRenderDrive` |
    | `ServeHttp` | Make an `HttpFixture` (a status and body chunks, or an unreachable peer) available to the port's transport and return the URL that requests it. A fake scripts its transport; a real port serves the fixture from a loopback server that the harness owns. | `kHttpFixture` |
@@ -58,7 +59,10 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `LoadElementaryStreamErrorFixture` | Provide a URL through a registered elementary stream provider that reports `kNotFound` asynchronously without samples. | `kElementaryStreamErrorFixture` |
    | `StepElementaryStream` | Deliver at most the given number of pending elementary stream callbacks and return how many were delivered. Only for a provider that delivers nothing on its own. | `kElementaryStreamStep` |
 
-   Two more capabilities are declarations without a hook. `kCoarseHttpTiming` says that the transport reports
+   Three more capabilities are declarations without a hook. `kAsyncGrants` says that the port issues its own
+   `NeedsData` grants from decoder worker threads, so the kit waits (up to 30 seconds, by yielding rather than
+   sleeping) for a grant, creates players with `allow_preroll` set, and sends the synthetic payloads to the port's
+   real decoders. It needs no `RequestData` hook; a port may claim it instead of `kDataRequestHook`. `kCoarseHttpTiming` says that the transport reports
    `coarse_timing` in its metrics, as a `fetch` transport does; a port that does not claim it must report exact
    chunk arrival times. `kFallbackDemuxer` also says that the port fills the optional fallback-demuxer slot; a port
    that does not claim it must answer `kUnimplemented` from both calls of the slot.
@@ -100,7 +104,16 @@ are synthetic because the kit exercises the port contract, not codecs.
 
 ## Capability gates and skips
 
-A test that needs a hook or an optional path begins with `LUX_PORT_REQUIRE(capability)`. When the port does not
+A test that needs a hook or an optional path begins with `LUX_PORT_REQUIRE(capability)`. A test that only needs a
+grant to exist begins with `LUX_PORT_REQUIRE_GRANTS()`, which passes for a port that claims `kDataRequestHook` or
+`kAsyncGrants`. Such a test never asserts that a grant is absent outside one control-sequence task, because a port
+that grants on its own may already have issued it. It checks the rule inside a single task, in which no event is
+processed, instead. Tests that must observe the absence of a grant, count the grants issued, or inject a failing receiver
+(a write before any grant, `DeliveryFailureIsObservable`) still need `kDataRequestHook`.
+`GrantNamesAKnownTrackWithAPositiveMaximum`, `EventsQueuedBeforeASeekAreNeverDelivered`,
+`EventsAreDeliveredInsideACallbackScope` and `NoEventIsDeliveredAfterStop` also run for a port with `kAsyncGrants`.
+They then wait for the grants the port issues itself, accept more than the minimum number of events, and compare
+each event count against a snapshot taken at the seek or the stop. When the port does not
 claim the capability, the test reports **skipped** (GoogleTest `GTEST_SKIP`, shown as `[  SKIPPED ]` and mapped to
 a skipped CTest result), never passed. Claim a capability only when the hook works: an overclaim fails tests, an
 underclaim shows up as skips in the report. Tests that make no assumption about hooks run for every port.
@@ -114,14 +127,14 @@ port without the fallback-demuxer slot skips on a port that claims `kFallbackDem
 | Suite | Covers |
 |-------|--------|
 | `LifecycleConformance` | Limits and API version, create and destroy, terminal idempotent `Stop`, destruction with pending work, creation failure at the instance limit without retained callbacks, invalid configuration, unsupported codec. |
-| `FlowControlConformance` | Grants name a known track with a positive maximum, one write per grant, invalid writes keep the grant, per-track and aggregate end of stream, fragment input. |
+| `FlowControlConformance` | Grants name a known track with a positive maximum, one write per grant, invalid writes (including a batch larger than the grant) keep the grant, per-track and aggregate end of stream, fragment input. |
 | `SeekTicketConformance` | Strictly increasing tickets for Seek and Flush, a failed Seek leaving the generation unchanged, clock reset on Seek and preserved on Flush, counters reset, stale and future tickets, grants and end of stream reset, late events filtered. |
 | `ClockConformance` | Media time never decreases while playing, a paused player holds its position, Seek and Flush after playback. The snapshot's audio output latency is the unknown sentinel or a finite, non-negative duration when the player is new, playing, held, sought and flushed. |
 | `CallbackThreadingConformance` | Delivery inside a `CallbackScope`, no events after `Stop`, control-sequence delivery through `CallbackDispatcher`, observable delivery failure. |
 | `ErrorReportingConformance` | `PortError` keeps status, category and recovery hint; Status payloads survive; OK is never reported as an error; errors carry the current ticket. |
 | `CapabilityConformance` | Unsupported is `false` and not an error, repeated queries agree, queries allocate no player, a repeated query answers within the port's budget, `CanChangeType` is stable, false across stream types and consistent with `config_change` writes. |
 | `OutputConformance` | Bounds only on punch-out video, current frame only on texture video, playback rate and volume validation, initial counters. |
-| `ComponentConformance` | Video and audio sink lifecycle, vsync pulls only due frames and stops at the barrier, short audio reads fill with silence, output latency, decoder grants, flush tickets, and output lifetime after destruction. A fixture-backed video decode checks grants, end of stream, output timestamps, dimensions and storage; where supplied, reference digests check frame pixels after decoder destruction. |
+| `ComponentConformance` | Video and audio sink lifecycle, vsync pulls only due frames and stops at the barrier, short audio reads fill with silence, output latency, decoder grants, flush tickets, and output lifetime after destruction. Fixture-backed video and audio decodes check grants, end of stream, output timestamps, format and storage; where supplied, reference digests check decoded data after decoder destruction. Restart cases write the first half of a fixture, flush with a new ticket, then decode the whole fixture again and require exactly the fixture's output, so a decoder that keeps input, reorder state or output across a flush fails. Output carrying the old ticket is discarded as stale, as the receiver would. |
 | `TransportConformance` | One shared transport, invalid requests rejected without a callback, the head before the body and exactly one completion, an HTTP error status as a response, a transport failure as exactly one error, concurrent requests, arrival times that never decrease and metrics ordered from request start to completion, the declared timing precision, idempotent `Cancel`, handle destruction as cancellation, `Pause` and `Resume` without loss or duplication and `kFailedPrecondition` once the request ended, and `Stop` as the barrier after which no callback begins and `Start` is rejected. |
 | `StreamProviderConformance` | The byte and elementary stream provider catalogue registers with Umbra's scheme registry. Schemes must be valid and unique across providers; an empty catalogue is permitted. Byte stream fixtures are opened through registered providers and checked for callback order, metadata, exact bytes, monotonic arrival times, and a terminal missing-resource error. Elementary fixtures check stream metadata, ordered samples, monotonic arrival times, and a terminal error. Stepped providers also exercise cancellation, pausing, and resuming with pending callbacks. |
 | `FallbackDemuxerConformance` | A port without the slot answers `kUnimplemented` and retains no recipient. A port with it recognises its clip and rejects unknown bytes, rejects a missing recipient or a zero ticket, reports distinct playable streams, answers one grant with one delivery of at most the granted samples, follows the ticket rules for grants and seeks, ends every track exactly once, reports unknown bytes with one `kInvalidArgument` error, and makes no callback after `Stop`, which also releases the recipients. |
@@ -173,6 +186,8 @@ each named expectation as `WILL_FAIL`, so the kit regresses loudly if it stops d
 | `broken_ignored_seek_ticket` (accepts Seek and Flush without advancing its generation) | `SeekTicketConformance.SeekRequiresAStrictlyIncreasingTicket`, `SeekTicketConformance.FlushRequiresAStrictlyIncreasingTicket`, `SeekTicketConformance.StaleWriteIsDiscardedWithoutConsumingTheGrant` |
 | `broken_non_monotonic_audio_position` (media clock steps backwards) | `ClockConformance.MediaTimeNeverDecreasesWhilePlaying` |
 | `broken_decoder_flush_retains_grant` (retains a decoder grant after Flush) | `ComponentConformance.DecoderFlushInvalidatesOutstandingGrant` |
+| `broken_decoder_audio_timestamps` (decoded audio buffers carry shifted presentation times) | `ComponentConformance.DecoderProducesFixtureAudio` |
+| `broken_decoder_flush_leaks_output` (a flushed decoder emits a pre-flush output again under the new ticket) | `ComponentConformance.DecoderRestartsFixtureVideoAfterFlush`, `ComponentConformance.DecoderRestartsFixtureAudioAfterFlush` |
 | `broken_transport_callback_after_stop` (the transport's `Stop` succeeds but pending callbacks still arrive) | `TransportConformance.StopIsTheCallbackBarrier` |
 | `broken_transport_arrival_regresses` (chunk arrival times decrease) | `TransportConformance.ArrivalTimesNeverDecrease` |
 | `broken_fallback_retains_recipients` (answers `kUnimplemented` but keeps the source and the callbacks) | `FallbackDemuxerConformance.APortWithoutTheSlotAnswersUnimplemented` |
@@ -187,16 +202,19 @@ without updating the table is caught.
 
 Each of these is tracked on #71:
 
-- **The data path of a port that issues its own grants.** The flow-control, stale-write, clock-advance,
-  callback-threading and error-injection cases need the `kDataRequestHook`, `kClockAdvance` and `kErrorInjection`
-  hooks. The desktop port's reference player grants on its own once the rate is positive and decodes on workers, so
-  those cases report skipped for it. Running them needs the kit to wait for a port's own `NeedsData` events and to
-  feed real samples from the `frame-numbered-h264-mp4` and `tone-1khz-2khz-aac-m4a` clips of the conformance
-  manifest in place of the synthetic four-byte payloads, which a real decoder rejects.
-- **Further decoder data paths.** The fixture-backed component test covers desktop H.264 video, including reordered
-  frames and reference pixel digests, and the synthetic fake decoder. Audio, other codecs, and decoder data-path
-  flush and error cases are not covered by this test. It waits for decoder callbacks with a bounded 20-second
-  deadline; the fake uses its explicit grant hook while desktop supplies grants itself.
+- **Direct data requests for a port that issues its own grants.** The desktop port claims `kAsyncGrants`,
+  `kClockAdvance` and `kErrorInjection`, so the flow-control, stale-write, grant-invalidation, end-of-stream, clock and
+  error-reporting cases run against its reference player and real decoders, with the synthetic payloads: the decoder
+  reports errors for them, which these cases ignore. The desktop harness replaces the reference player's monotonic
+  clock with a counter that `AdvancePlayback` moves, and `InjectError` reaches the player through a test-only hook.
+  The callback-scope, stop-barrier, grant-naming and seek-ticket cases that used to require `kDataRequestHook` now
+  run against the desktop player too. A write before any grant and `DeliveryFailureIsObservable` still need the hook
+  and report skipped for desktop, because its player issues the first grant on its own.
+- **Further decoder data paths.** Fixture-backed component tests cover desktop H.264 video, including reordered
+  frames and reference pixel digests, desktop FLAC audio against a reference decode, and the synthetic fake decoder.
+  The same fixtures check a decoder restarting after a mid-stream flush. Other codecs and decoder error cases are
+  not covered by these tests. They wait for decoder callbacks with a bounded 20-second deadline; the fake uses its
+  explicit grant hook while desktop supplies grants itself.
 - **Refresh-rate reporting** ([ADR-0024](../adr/0024-media-clock-and-av-sync.md)). The contract has no refresh-rate
   query: the desktop port reports the rate through its own presenter interface, which the kit cannot reach. A
   conformance case needs a contract addition first.

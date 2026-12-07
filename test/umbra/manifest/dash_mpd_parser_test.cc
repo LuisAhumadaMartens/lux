@@ -77,6 +77,104 @@ TEST(DashMpdParserTest, SplitsCommaSeparatedProfiles) {
                                       "third"}));
 }
 
+TEST(DashMpdParserTest, AcceptsAUtf8ByteOrderMark) {
+  const std::string xml =
+      "\xEF\xBB\xBF<?xml version=\"1.0\" encoding=\"utf-8\"?>\r\n"
+      "<!-- generated -->\r\n"
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_EQ(result->duration.InMicroseconds(), 2'000'000);
+}
+
+TEST(DashMpdParserTest, RejectsAByteOrderMarkInsideTheDocument) {
+  const std::string xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>\xEF\xBB\xBF"
+      "</MPD>";
+  EXPECT_FALSE(ParseDashMpd(xml).ok());
+}
+
+TEST(DashMpdParserTest, TruncatesDurationFractionsBeyondMicroseconds) {
+  struct Case {
+    std::string_view duration;
+    int64_t microseconds;
+  };
+  const std::array<Case, 5> cases = {
+      {{.duration = "PT653.781333333S", .microseconds = 653'781'333},
+       {.duration = "PT0.9999999999999S", .microseconds = 999'999},
+       {.duration = "PT1.0000009S", .microseconds = 1'000'000},
+       {.duration = "PT2.5000000S", .microseconds = 2'500'000},
+       {.duration = "PT0H9M54.00S", .microseconds = 594'000'000}}};
+  for (const Case& test : cases) {
+    SCOPED_TRACE(test.duration);
+    const std::string xml = absl::StrCat(
+        "<MPD type='static' mediaPresentationDuration='", test.duration,
+        "'><Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='100'><SegmentBase/>"
+        "</Representation></AdaptationSet></Period></MPD>");
+    const auto result = ParseDashMpd(xml);
+    ASSERT_TRUE(result.ok()) << result.status();
+    EXPECT_EQ(result->duration.InMicroseconds(), test.microseconds);
+  }
+}
+
+TEST(DashMpdParserTest, RejectsMalformedDurationFractions) {
+  for (const std::string_view duration :
+       {"PT1.S", "PT1.2.3S", "PT1.5M", "PT1.5H", "P1.5D", "PT1.12a456789S"}) {
+    SCOPED_TRACE(duration);
+    const std::string xml = absl::StrCat(
+        "<MPD type='static' mediaPresentationDuration='", duration,
+        "'><Period id='p'><AdaptationSet id='a' mimeType='video/mp4'>"
+        "<Representation id='r' bandwidth='100'><SegmentBase/>"
+        "</Representation></AdaptationSet></Period></MPD>");
+    EXPECT_FALSE(ParseDashMpd(xml).ok());
+  }
+}
+
+TEST(DashMpdParserTest, NumbersAdaptationSetsThatDeclareNoId) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<Period id='p'>"
+      "<AdaptationSet mimeType='video/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='v$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet>"
+      "<AdaptationSet id='7' mimeType='audio/mp4'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='a$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet>"
+      "<AdaptationSet mimeType='audio/mp4' lang='fr'>"
+      "<Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='f$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_TRUE(result.ok()) << result.status();
+  const auto& sets = result->periods.at(0)->switching_sets;
+  ASSERT_EQ(sets.size(), 3U);
+  EXPECT_EQ(sets[0]->id, DashSwitchingSetId("#0"));
+  EXPECT_EQ(sets[1]->id, DashSwitchingSetId("7"));
+  EXPECT_EQ(sets[2]->id, DashSwitchingSetId("#2"));
+  EXPECT_EQ(sets[0]->tracks.at(0)->id, DashTrackId("#0", "r"));
+  EXPECT_EQ(sets[2]->tracks.at(0)->id, DashTrackId("#2", "r"));
+  EXPECT_NE(sets[0]->tracks.at(0)->id, sets[1]->tracks.at(0)->id);
+  EXPECT_NE(sets[1]->tracks.at(0)->id, sets[2]->tracks.at(0)->id);
+}
+
+TEST(DashMpdParserTest, StillRequiresARepresentationId) {
+  constexpr std::string_view xml =
+      "<MPD type='static' mediaPresentationDuration='PT2S'>"
+      "<Period id='p'><AdaptationSet mimeType='video/mp4'>"
+      "<Representation bandwidth='100'><SegmentBase/></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  const auto result = ParseDashMpd(xml);
+  ASSERT_FALSE(result.ok());
+  EXPECT_EQ(result.status().code(), absl::StatusCode::kInvalidArgument);
+}
+
 TEST(DashMpdParserTest, RetainsUnresolvedParentsInRelativeBaseUrls) {
   constexpr std::string_view xml =
       "<MPD type='static' mediaPresentationDuration='PT2S'>"
@@ -1105,6 +1203,49 @@ TEST(DashMpdParserTest, ExpandsNegativeTimelineRepeatToPeriodEnd) {
   ASSERT_EQ(index->size(), 3U);
   EXPECT_EQ(index->At(2).start, penumbra::MediaTime::FromSeconds(4));
   EXPECT_EQ(index->At(2).duration, penumbra::TimeDelta::FromSeconds(2));
+}
+
+TEST(DashMpdParserTest, BoundsOpenSegmentListRepeatByListedUrls) {
+  constexpr std::string_view xml =
+      "<MPD type='dynamic'><Period><AdaptationSet id='a' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentList startNumber='5'><SegmentTimeline>"
+      "<S t='0' d='1'/><S t='3' d='2' r='-1'/></SegmentTimeline>"
+      "<SegmentURL media='one.m4s'/><SegmentURL media='two.m4s'/>"
+      "<SegmentURL media='three.m4s'/></SegmentList></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  const auto parsed = ParseDashMpd(xml);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  const SegmentIndex* index =
+      parsed->periods[0]->switching_sets[0]->tracks[0]->segments.Index();
+  ASSERT_NE(index, nullptr);
+  ASSERT_EQ(index->size(), 3U);
+  EXPECT_EQ(index->At(0).start, penumbra::MediaTime::FromSeconds(0));
+  EXPECT_EQ(index->At(1).start, penumbra::MediaTime::FromSeconds(3));
+  EXPECT_EQ(index->At(2).start, penumbra::MediaTime::FromSeconds(5));
+  EXPECT_EQ(index->At(2).sequence_number, 7);
+  EXPECT_EQ(index->At(2).uri, "three.m4s");
+}
+
+TEST(DashMpdParserTest, SegmentListRepeatStillRespectsPeriodEnd) {
+  constexpr std::string_view xml =
+      "<MPD type='dynamic'><Period duration='PT2S'><AdaptationSet id='a' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentList><SegmentTimeline><S d='1' r='-1'/></SegmentTimeline>"
+      "<SegmentURL media='one.m4s'/><SegmentURL media='two.m4s'/>"
+      "<SegmentURL media='three.m4s'/></SegmentList></Representation>"
+      "</AdaptationSet></Period></MPD>";
+  EXPECT_FALSE(ParseDashMpd(xml).ok());
+}
+
+TEST(DashMpdParserTest, OpenTemplateRepeatStillNeedsAvailabilityHorizon) {
+  constexpr std::string_view xml =
+      "<MPD type='dynamic'><Period><AdaptationSet id='a' "
+      "mimeType='video/mp4'><Representation id='r' bandwidth='100'>"
+      "<SegmentTemplate media='$Number$.m4s' endNumber='3'>"
+      "<SegmentTimeline><S d='1' r='-1'/></SegmentTimeline>"
+      "</SegmentTemplate></Representation></AdaptationSet></Period></MPD>";
+  EXPECT_FALSE(ParseDashMpd(xml).ok());
 }
 
 TEST(DashMpdParserTest, PreservesTimelineGaps) {

@@ -40,6 +40,7 @@ struct AdaptiveSourceConfig {
   fetch::RecoveryConfig recovery;
   std::optional<settings::Snapshot> settings;
   std::optional<CmcdOptions> cmcd;
+  std::string cmcd_session_id;
   std::size_t max_mpd_bytes = manifest::kDefaultDashMpdMaxBytes;
   const base::TickClock* clock = nullptr;
   std::shared_ptr<fetch::JitterSource> jitter;
@@ -67,6 +68,9 @@ class AdaptiveSource final : public SampleSource {
   [[nodiscard]] bool ClearVideoTrackSelection() override;
   [[nodiscard]] std::string SelectedAudioTrackId() const override;
   [[nodiscard]] std::string SelectedVideoTrackId() const override;
+  [[nodiscard]] std::optional<absl::Time> DateAt(
+      penumbra::MediaTime position) const override;
+  [[nodiscard]] std::optional<absl::Time> TimelineStartDate() const override;
   [[nodiscard]] absl::Status SelectRendition(fetch::StreamKind kind,
                                              const manifest::TrackId& track);
   [[nodiscard]] bool OnPlaylistFailover(fetch::StreamKind kind);

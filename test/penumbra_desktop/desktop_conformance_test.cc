@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -26,6 +27,7 @@
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
+#include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
@@ -67,10 +69,23 @@ class DesktopHarness final : public conformance::PortHarness {
       port_ = std::move(*result);
       static_cast<void>(
           SetControlTaskRunnerForTesting(*port_, std::move(control)));
+      static_cast<void>(SetMonotonicClockForTesting(
+          *port_, [now = now_micros_] { return now->load(); }));
     }
   }
 
   Port& UnderTest() override { return *port_; }
+
+  absl::Status InjectError(Player& player, const PortError& error) override {
+    return InjectPlayerErrorForTesting(player, error);
+  }
+
+  absl::Status AdvancePlayback(Player& player,
+                               absl::Duration elapsed) override {
+    static_cast<void>(player);
+    now_micros_->fetch_add(absl::ToInt64Microseconds(elapsed));
+    return absl::OkStatus();
+  }
 
   absl::StatusOr<conformance::DecoderVideoFixture> LoadDecoderVideoFixture()
       override {
@@ -96,6 +111,34 @@ class DesktopHarness final : public conformance::PortHarness {
       return absl::NotFoundError("decoder reference frame digests are missing");
     }
     fixture.digest_frame = decode_test::DigestVideoFrame;
+    return fixture;
+  }
+
+  absl::StatusOr<conformance::DecoderAudioFixture> LoadDecoderAudioFixture()
+      override {
+    auto stream = decode_test::ReadFirstStream("flac.flac", StreamType::kAudio);
+    if (!stream.ok()) {
+      return stream.status();
+    }
+    auto reference = decode_test::ReferenceDecode(*stream);
+    if (!reference.ok()) {
+      return reference.status();
+    }
+    if (reference->audio.empty()) {
+      return absl::InvalidArgumentError("audio fixture has no decoded output");
+    }
+    conformance::DecoderAudioFixture fixture;
+    fixture.config.info = stream->info;
+    fixture.samples = std::move(stream->samples);
+    fixture.sample_rate = reference->audio.front().sample_rate;
+    fixture.channel_count = reference->audio.front().channel_count;
+    fixture.format = reference->audio.front().format;
+    for (const auto& buffer : reference->audio) {
+      fixture.presentation_times.push_back(buffer.presentation_time);
+      fixture.frame_counts.push_back(buffer.frame_count);
+      fixture.buffer_digests.push_back(decode_test::DigestAudioBuffer(buffer));
+    }
+    fixture.digest_buffer = decode_test::DigestAudioBuffer;
     return fixture;
   }
 
@@ -250,6 +293,8 @@ class DesktopHarness final : public conformance::PortHarness {
 
  private:
   std::vector<std::unique_ptr<HttpTestServer>> servers_;
+  std::shared_ptr<std::atomic<int64_t>> now_micros_ =
+      std::make_shared<std::atomic<int64_t>>(1'000'000);
   std::unique_ptr<Port> port_;
 };
 
@@ -261,8 +306,12 @@ const std::vector<conformance::PortCase>& Cases() {
              return std::make_unique<DesktopHarness>(std::move(control));
            },
        .capabilities = {conformance::Capability::kTextureOutput,
+                        conformance::Capability::kClockAdvance,
+                        conformance::Capability::kErrorInjection,
+                        conformance::Capability::kAsyncGrants,
                         conformance::Capability::kComponents,
                         conformance::Capability::kDecoderVideoFixture,
+                        conformance::Capability::kDecoderAudioFixture,
                         conformance::Capability::kHttpFixture,
                         conformance::Capability::kFallbackDemuxer,
                         conformance::Capability::kByteStreamFixture,

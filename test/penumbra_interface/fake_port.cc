@@ -54,7 +54,9 @@ absl::Status CheckConfig(const StreamConfig& config) {
   if (config.info.type() == StreamType::kAudio) {
     const auto& format = std::get<AudioInfo>(config.info.format);
     if (format.sample_rate <= 0 || format.channel_count != 2 ||
-        format.sample_format != SampleFormat::kF32) {
+        (format.sample_format != SampleFormat::kF32 &&
+         format.sample_format != SampleFormat::kF32Planar &&
+         format.sample_format != SampleFormat::kUnknown)) {
       return absl::UnimplementedError(
           "fake decoder emits stereo float audio only");
     }
@@ -502,6 +504,14 @@ absl::Status FakeDecoder::WriteSamples(SeekTicket ticket,
     }
   }
   grant_ = 0;
+  if (stale_output_.has_value()) {
+    const auto stale = *stale_output_;
+    stale_output_.reset();
+    status = EmitOutput(stale);
+    if (!status.ok()) {
+      return status;
+    }
+  }
   for (const auto& sample : samples) {
     const auto presentation_time = ToMediaTime(sample.pts, Rounding::kNearest);
     if (!presentation_time.has_value()) {
@@ -510,38 +520,48 @@ absl::Status FakeDecoder::WriteSamples(SeekTicket ticket,
     if (sample.config_change != nullptr) {
       config_.info = *sample.config_change;
     }
-    CallbackScope const scope;
-    if (config_.info.type() == StreamType::kVideo) {
-      DecodedVideoFrame frame;
-      auto storage = std::make_shared<std::array<uint8_t, 6>>();
-      frame.storage = storage;
-      frame.presentation_time = *presentation_time;
-      frame.width = frame.height = 2;
-      frame.format = PixelFormat::kI420;
-      frame.planes = {{{.data = storage->data(), .stride = 2},
-                       {.data = &(*storage)[4], .stride = 1},
-                       {.data = &(*storage)[5], .stride = 1}}};
-      status = callbacks_->OnDecoded(
-          {.ticket = ticket_, .detail = std::move(frame)});
-    } else {
-      DecodedAudioBuffer buffer;
-      auto storage = std::make_shared<std::array<uint8_t, 8>>();
-      buffer.storage = storage;
-      buffer.presentation_time = *presentation_time;
-      const auto& audio = std::get<AudioInfo>(config_.info.format);
-      buffer.sample_rate = audio.sample_rate;
-      buffer.channel_count = audio.channel_count;
-      buffer.format = audio.sample_format;
-      buffer.frame_count = 1;
-      buffer.planes[0] = storage->data();
-      status = callbacks_->OnDecoded(
-          {.ticket = ticket_, .detail = std::move(buffer)});
-    }
+    status = EmitOutput(*presentation_time);
     if (!status.ok()) {
       return status;
     }
   }
   return absl::OkStatus();
+}
+
+absl::Status FakeDecoder::EmitOutput(MediaTime presentation_time) {
+  absl::Status status;
+  CallbackScope const scope;
+  if (config_.info.type() == StreamType::kVideo) {
+    DecodedVideoFrame frame;
+    auto storage = std::make_shared<std::array<uint8_t, 6>>();
+    frame.storage = storage;
+    frame.presentation_time = presentation_time;
+    frame.width = frame.height = 2;
+    frame.format = PixelFormat::kI420;
+    frame.planes = {{{.data = storage->data(), .stride = 2},
+                     {.data = &(*storage)[4], .stride = 1},
+                     {.data = &(*storage)[5], .stride = 1}}};
+    status =
+        callbacks_->OnDecoded({.ticket = ticket_, .detail = std::move(frame)});
+  } else {
+    DecodedAudioBuffer buffer;
+    auto storage = std::make_shared<std::array<uint8_t, 8>>();
+    buffer.storage = storage;
+    buffer.presentation_time =
+        faults_.shift_decoder_audio_timestamps
+            ? presentation_time + TimeDelta::FromMicroseconds(1)
+            : presentation_time;
+    const auto& audio = std::get<AudioInfo>(config_.info.format);
+    buffer.sample_rate = audio.sample_rate;
+    buffer.channel_count = audio.channel_count;
+    buffer.format = SampleFormat::kF32;
+    buffer.frame_count = 1;
+    buffer.planes[0] = storage->data();
+    status =
+        callbacks_->OnDecoded({.ticket = ticket_, .detail = std::move(buffer)});
+  }
+  last_output_ = presentation_time;
+  return status;
 }
 
 absl::Status FakeDecoder::EndOfStream(SeekTicket ticket) {
@@ -580,6 +600,9 @@ absl::Status FakeDecoder::Flush(SeekTicket ticket) {
     grant_ = 0;
   }
   ended_ = false;
+  if (faults_.leak_stale_output_after_flush) {
+    stale_output_ = last_output_;
+  }
   return absl::OkStatus();
 }
 
@@ -964,6 +987,17 @@ absl::Status FakePort::SetCaptionPreferencesObserver(
   }
   caption_preferences_observer_ = std::move(observer);
   return absl::OkStatus();
+}
+
+absl::StatusOr<AudioPreferences> FakePort::GetAudioPreferences() const {
+  PortCallScope const scope;
+  std::scoped_lock const lock(hooks_mutex_);
+  return audio_preferences_;
+}
+
+void FakePort::SetAudioPreferences(AudioPreferences preferences) {
+  std::scoped_lock const lock(hooks_mutex_);
+  audio_preferences_ = std::move(preferences);
 }
 
 absl::Status FakePort::SignalMemoryPressure(MemoryPressure pressure) {

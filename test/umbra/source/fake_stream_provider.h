@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -45,6 +46,8 @@ class FakeStreamProvider final : public penumbra::ByteStreamProvider {
   void FailStreamAfterOpen(size_t stream_index, absl::Status status);
   void RejectOpens(absl::Status status);
   void SetSiblingFileUrls(std::vector<std::string> urls);
+  void SetSchemes(std::vector<std::string> schemes);
+  void SetFinalUrlTransform(std::function<std::string(std::string)> transform);
 
   [[nodiscard]] const std::vector<std::shared_ptr<FakeStreamState>>& Streams()
       const {
@@ -58,6 +61,8 @@ class FakeStreamProvider final : public penumbra::ByteStreamProvider {
   size_t chunk_bytes_;
   std::vector<std::shared_ptr<FakeStreamState>> streams_;
   std::vector<std::string> sibling_urls_;
+  std::vector<std::string> schemes_ = {"fake", "file"};
+  std::function<std::string(std::string)> final_url_transform_;
   std::optional<absl::Status> open_failure_;
   std::optional<absl::Status> reject_;
 };

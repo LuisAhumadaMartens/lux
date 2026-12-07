@@ -232,6 +232,37 @@ TEST(HlsParserTest, ParsesMultivariantPlaylistAndDeferredMedia) {
             "https://example.test/path/video.m3u8");
 }
 
+TEST(HlsParserTest,
+     ParseMediaPlaylistReturnsTheWholeIndexAcrossDiscontinuities) {
+  constexpr std::string_view input =
+      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n"
+      "#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXTINF:2.0,\na.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:2.0,\nb.ts\n"
+      "#EXT-X-ENDLIST\n";
+  HlsParserOptions options;
+  options.base_uri = "https://example.test/path/media.m3u8";
+  const auto media = ParseHlsMediaPlaylist(input, options);
+  ASSERT_TRUE(media.ok()) << media.status();
+  EXPECT_EQ(media->type, PresentationType::kStatic);
+  ASSERT_EQ(media->index->size(), 2U);
+  EXPECT_EQ(media->index->At(1).uri, "https://example.test/path/b.ts");
+  EXPECT_EQ(media->index->At(1).discontinuity_sequence, 1);
+  EXPECT_EQ(media->index->At(1).start.InMicroseconds(), 2'000'000);
+}
+
+TEST(HlsParserTest, ParseMediaPlaylistReportsLivePlaylistsAsDynamic) {
+  const auto media = ParseHlsMediaPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.0,\na.ts\n");
+  ASSERT_TRUE(media.ok()) << media.status();
+  EXPECT_EQ(media->type, PresentationType::kDynamic);
+}
+
+TEST(HlsParserTest, ParseMediaPlaylistRejectsMultivariantPlaylists) {
+  EXPECT_FALSE(ParseHlsMediaPlaylist("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n"
+                                     "low.m3u8\n")
+                   .ok());
+}
+
 TEST(HlsParserTest, MapsAppleHdrVideoRangeToH273TransferCodePoints) {
   constexpr std::string_view input =
       "#EXTM3U\n"
@@ -1111,6 +1142,51 @@ TEST(HlsParserTest, LeavesProgramDateTimeAbsentWithoutAnAnchor) {
   ASSERT_TRUE(parsed.ok()) << parsed.status();
   EXPECT_FALSE(
       ProgramDateTimeAt(*parsed, penumbra::MediaTime::FromMicroseconds(0)));
+}
+
+TEST(HlsParserTest, TimelineStartDateIsTheDateOfPresentationTimeZero) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:2.125,first\na.ts\n"
+      "#EXT-X-DISCONTINUITY\n"
+      "#EXTINF:1.500,second\nb.ts\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:04.000Z\n"
+      "#EXTINF:4,third\nc.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_EQ(TimelineStartDate(*parsed),
+            absl::FromUnixMillis(1'704'067'200'375));
+  EXPECT_EQ(TimelineStartDate(*parsed),
+            ProgramDateTimeAt(*parsed, penumbra::MediaTime::Zero()));
+}
+
+TEST(HlsParserTest, TimelineStartDateUsesTheEarliestSegmentAnchor) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-01-01T00:00:00.250Z\n"
+      "#EXTINF:4,first\na.ts\n"
+      "#EXT-X-DISCONTINUITY\n"
+      "#EXT-X-PROGRAM-DATE-TIME:2024-03-01T12:00:00.000Z\n"
+      "#EXTINF:4,second\nb.ts\n#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_EQ(TimelineStartDate(*parsed),
+            absl::FromUnixMillis(1'704'067'200'250));
+}
+
+TEST(HlsParserTest, TimelineStartDateIsAbsentWithoutAnAnchor) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,first\na.ts\n#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_FALSE(TimelineStartDate(*parsed));
+}
+
+TEST(HlsParserTest, TimelineStartDateIsAbsentForEmptyAndNonHlsPresentations) {
+  Presentation presentation;
+  EXPECT_FALSE(TimelineStartDate(presentation));
+  presentation.protocol = Protocol::kDash;
+  EXPECT_FALSE(TimelineStartDate(presentation));
 }
 
 TEST(HlsParserTest, ProgramDateTimeFollowsRoundedPresentationTimeline) {

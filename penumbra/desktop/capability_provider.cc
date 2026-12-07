@@ -219,9 +219,24 @@ absl::StatusOr<DecodingCapability> DesktopCapabilityProvider::Evaluate(
 }
 
 absl::StatusOr<bool> DesktopCapabilityProvider::CanChangeType(
-    [[maybe_unused]] const StreamConfig& from,
-    [[maybe_unused]] const StreamConfig& to) const {
-  return false;
+    const StreamConfig& from, const StreamConfig& to) const {
+  if (from.info.track_id != to.info.track_id ||
+      from.info.codec != CodecId::kH264 || to.info.codec != CodecId::kH264 ||
+      from.info.type() != StreamType::kVideo ||
+      to.info.type() != StreamType::kVideo ||
+      from.encryption_scheme != to.encryption_scheme ||
+      from.output_mode != OutputMode::kTexture ||
+      to.output_mode != OutputMode::kTexture) {
+    return false;
+  }
+  CapabilityRequest request;
+  request.stream = to.info;
+  request.encryption_scheme = to.encryption_scheme;
+  auto capability = QueryDecoding(request);
+  if (!capability.ok()) {
+    return capability.status();
+  }
+  return capability->supported;
 }
 
 }

@@ -76,6 +76,9 @@ absl::Status ValidateFetchConfig(const FetchConfig& config) {
     }
     source::CmcdData data;
     data.session_id = config.cmcd->session_id;
+    if (!config.cmcd->content_id.empty()) {
+      data.content_id = config.cmcd->content_id;
+    }
     auto headers = source::SerializeCmcdHeaders(data);
     if (!headers.ok()) {
       return headers.status();
@@ -306,6 +309,25 @@ std::optional<std::int64_t> CmcdDuration(penumbra::TimeDelta duration) {
   return millis;
 }
 
+std::optional<std::int64_t> CmcdBitrate(std::optional<std::int64_t> bandwidth) {
+  if (!bandwidth.has_value() || *bandwidth < 0) {
+    return std::nullopt;
+  }
+  const auto bitrate = (*bandwidth / 1000) + (*bandwidth % 1000 >= 500 ? 1 : 0);
+  return bitrate <= source::kCmcdMaxInteger ? std::make_optional(bitrate)
+                                            : std::nullopt;
+}
+
+std::optional<std::int64_t> RepresentableCmcdInteger(
+    std::optional<std::int64_t> value) {
+  constexpr std::int64_t kRoundingHeadroom = 50;
+  if (!value.has_value() || *value < 0 ||
+      *value > source::kCmcdMaxInteger - kRoundingHeadroom) {
+    return std::nullopt;
+  }
+  return value;
+}
+
 bool SameResolvedUrl(const std::string& first_base,
                      const std::string& second_base,
                      const std::string& reference) {
@@ -320,6 +342,16 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
                      std::string& injected_cmcd) {
   source::CmcdData data;
   data.session_id = config.session_id;
+  if (!config.content_id.empty()) {
+    data.content_id = config.content_id;
+  }
+  CmcdPlaybackState state;
+  if (config.playback_state) {
+    state = config.playback_state(kind);
+  }
+  data.startup = state.startup;
+  data.buffer_starvation = state.buffer_starvation;
+  data.playback_rate_milli = state.playback_rate_milli;
   data.streaming_format = config.format == CmcdFormat::kDash
                               ? source::CmcdStreamingFormat::kDash
                               : source::CmcdStreamingFormat::kHls;
@@ -339,11 +371,13 @@ absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
     } else if (config.format == CmcdFormat::kDash) {
       data.object_type = source::CmcdObjectType::kVideo;
     }
-    if (bandwidth.has_value() && *bandwidth >= 0) {
-      data.bitrate_kbps =
-          (*bandwidth / 1000) + (*bandwidth % 1000 >= 500 ? 1 : 0);
-    }
+    data.bitrate_kbps = CmcdBitrate(bandwidth);
     data.duration_ms = CmcdDuration(item.segment.duration);
+    data.buffer_length_ms = RepresentableCmcdInteger(state.buffer_length_ms);
+    data.measured_throughput_kbps =
+        RepresentableCmcdInteger(state.measured_throughput_kbps);
+    data.top_bitrate_kbps = RepresentableCmcdInteger(state.top_bitrate_kbps);
+    data.deadline_ms = RepresentableCmcdInteger(state.deadline_ms);
   }
   if (config.query) {
     auto query = source::SerializeCmcdQuery(data);
@@ -565,7 +599,8 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
   absl::Status UpdateTrack(StreamKind kind,
                            std::shared_ptr<const manifest::Track> track,
                            bool dynamic, std::optional<std::string> base_url,
-                           std::optional<MediaTime> period_end);
+                           std::optional<MediaTime> period_end,
+                           bool period_closed);
   void ClearTrack(StreamKind kind);
   uint64_t Seek(MediaTime position);
   void OnBufferChanged();
@@ -716,11 +751,18 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
     return absl::InvalidArgumentError("the track does not match the stream");
   }
   Stream& stream = StreamOf(kind);
-  if (stream.selected && stream.selection.track->id == selection.track->id) {
+  const bool handover = stream.selected && selection.period_start.has_value();
+  if (!handover && stream.selected &&
+      stream.selection.track->id == selection.track->id) {
     return UpdateTrack(kind, std::move(selection.track), selection.dynamic,
-                       std::move(selection.base_url), selection.period_end);
+                       std::move(selection.base_url), selection.period_end,
+                       selection.period_closed);
   }
-  if (!stream.selected) {
+  if (handover) {
+    CancelAll(stream);
+    stream.frontier = *selection.period_start;
+    stream.delivered_until = *selection.period_start;
+  } else if (!stream.selected) {
     stream.selected = true;
     stream.delivered_until = position_;
     stream.frontier = position_;
@@ -754,7 +796,8 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
 
 absl::Status SegmentFetcher::Impl::UpdateTrack(
     StreamKind kind, std::shared_ptr<const manifest::Track> track, bool dynamic,
-    std::optional<std::string> base_url, std::optional<MediaTime> period_end) {
+    std::optional<std::string> base_url, std::optional<MediaTime> period_end,
+    bool period_closed) {
   assert(sequence_.CalledOnValidSequence());
   Stream& stream = StreamOf(kind);
   if (!stream.selected || track == nullptr ||
@@ -771,6 +814,7 @@ absl::Status SegmentFetcher::Impl::UpdateTrack(
   stream.selection.track = std::move(track);
   stream.selection.dynamic = dynamic;
   stream.selection.period_end = period_end;
+  stream.selection.period_closed = period_closed;
   if (base_url.has_value()) {
     stream.selection.base_url = std::move(*base_url);
   }
@@ -1017,8 +1061,12 @@ bool SegmentFetcher::Impl::CheckEnd(StreamKind kind) {
     return false;
   }
   if (stream.selection.dynamic) {
-    if (!stream.selection.period_end.has_value() ||
-        stream.frontier < *stream.selection.period_end) {
+    const bool reached_end = stream.selection.period_end.has_value() &&
+                             stream.frontier >= *stream.selection.period_end;
+    const bool exhausted_closed_period =
+        stream.selection.period_closed &&
+        !LocateNext(*stream.provider.Index(), stream.frontier).has_value();
+    if (!reached_end && !exhausted_closed_period) {
       return false;
     }
   } else if (LocateNext(*stream.provider.Index(), stream.frontier)
@@ -1780,9 +1828,9 @@ absl::Status SegmentFetcher::SelectTrack(StreamKind kind,
 absl::Status SegmentFetcher::UpdateTrack(
     StreamKind kind, std::shared_ptr<const manifest::Track> track, bool dynamic,
     std::optional<std::string> base_url,
-    std::optional<penumbra::MediaTime> period_end) {
+    std::optional<penumbra::MediaTime> period_end, bool period_closed) {
   return impl_->UpdateTrack(kind, std::move(track), dynamic,
-                            std::move(base_url), period_end);
+                            std::move(base_url), period_end, period_closed);
 }
 
 void SegmentFetcher::ClearTrack(StreamKind kind) { impl_->ClearTrack(kind); }

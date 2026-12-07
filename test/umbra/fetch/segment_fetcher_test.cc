@@ -162,7 +162,9 @@ TEST(FetchConfigTest, RejectsOutOfRangeValues) {
   config = FetchConfig{};
   config.cmcd = CmcdConfig{.query = false,
                            .session_id = std::string(65, 'x'),
-                           .format = CmcdFormat::kDash};
+                           .format = CmcdFormat::kDash,
+                           .content_id = {},
+                           .playback_state = {}};
   EXPECT_FALSE(ValidateFetchConfig(config).ok());
   config.cmcd->session_id = "valid";
   config.cmcd->format = static_cast<CmcdFormat>(255);
@@ -179,8 +181,11 @@ TEST(SegmentFetcherTest, SendsCmcdHeadersOnlyWhenEnabled) {
 
   Fixture enabled;
   FetchConfig config;
-  config.cmcd = CmcdConfig{
-      .query = false, .session_id = "session", .format = CmcdFormat::kDash};
+  config.cmcd = CmcdConfig{.query = false,
+                           .session_id = "session",
+                           .format = CmcdFormat::kDash,
+                           .content_id = {},
+                           .playback_state = {}};
   enabled.Create(config);
   enabled.Select(StreamKind::kVideo,
                  MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
@@ -193,6 +198,165 @@ TEST(SegmentFetcherTest, SendsCmcdHeadersOnlyWhenEnabled) {
   ASSERT_EQ(requests[1].headers.size(), 2U);
   EXPECT_EQ(requests[1].headers[0].value, "br=2000,d=4000,ot=v");
   EXPECT_EQ(requests[1].headers[1].value, "sf=d,sid=\"session\",st=v");
+}
+
+TEST(FetchConfigTest, RejectsInvalidCmcdContentId) {
+  FetchConfig config;
+  config.cmcd = CmcdConfig{.query = false,
+                           .session_id = "session",
+                           .format = CmcdFormat::kDash,
+                           .content_id = std::string(65, 'x'),
+                           .playback_state = {}};
+  EXPECT_FALSE(ValidateFetchConfig(config).ok());
+  config.cmcd->content_id = "bad\nid";
+  EXPECT_FALSE(ValidateFetchConfig(config).ok());
+  config.cmcd->content_id = std::string(64, 'x');
+  EXPECT_TRUE(ValidateFetchConfig(config).ok());
+  config.cmcd->content_id.clear();
+  EXPECT_TRUE(ValidateFetchConfig(config).ok());
+}
+
+TEST(SegmentFetcherTest, CmcdContentIdAccompaniesInitAndMediaRequests) {
+  for (const bool query : {false, true}) {
+    SCOPED_TRACE(query);
+    Fixture fixture;
+    FetchConfig config;
+    config.cmcd = CmcdConfig{.query = query,
+                             .session_id = "session",
+                             .format = CmcdFormat::kDash,
+                             .content_id = "episode \"7\"",
+                             .playback_state = {}};
+    fixture.Create(config);
+    fixture.Select(StreamKind::kVideo,
+                   MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+    const auto requests = fixture.transport->Requests();
+    ASSERT_GE(requests.size(), 2U);
+    for (std::size_t i = 0; i < 2; ++i) {
+      if (query) {
+        EXPECT_NE(requests[i].url.find("cid%3D%22episode%20%5C%227%5C%22%22"),
+                  std::string::npos)
+            << requests[i].url;
+      } else {
+        ASSERT_EQ(requests[i].headers.size(), 2U);
+        EXPECT_NE(
+            requests[i].headers[1].value.find("cid=\"episode \\\"7\\\"\""),
+            std::string::npos)
+            << requests[i].headers[1].value;
+      }
+    }
+  }
+}
+
+TEST(SegmentFetcherTest, CmcdPlaybackStateAnnotatesRequestsPerStream) {
+  Fixture fixture;
+  FetchConfig config;
+  std::vector<StreamKind> asked;
+  config.cmcd =
+      CmcdConfig{.query = false,
+                 .session_id = "session",
+                 .format = CmcdFormat::kDash,
+                 .content_id = {},
+                 .playback_state = [&asked](StreamKind kind) {
+                   asked.push_back(kind);
+                   return CmcdPlaybackState{.buffer_length_ms = 1549,
+                                            .measured_throughput_kbps = 15049,
+                                            .top_bitrate_kbps = 6000,
+                                            .deadline_ms = std::nullopt,
+                                            .playback_rate_milli = std::nullopt,
+                                            .buffer_starvation = false,
+                                            .startup = true};
+                 }};
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  const auto requests = fixture.transport->Requests();
+  ASSERT_GE(requests.size(), 2U);
+  ASSERT_EQ(requests[0].headers.size(), 3U);
+  EXPECT_EQ(requests[0].headers[0].value, "ot=i");
+  EXPECT_EQ(requests[0].headers[1].name, "CMCD-Request");
+  EXPECT_EQ(requests[0].headers[1].value, "su");
+  ASSERT_EQ(requests[1].headers.size(), 3U);
+  EXPECT_EQ(requests[1].headers[0].value, "br=2000,d=4000,ot=v,tb=6000");
+  EXPECT_EQ(requests[1].headers[1].value, "bl=1500,mtp=15000,su");
+  EXPECT_EQ(requests[1].headers[2].value, "sf=d,sid=\"session\",st=v");
+  ASSERT_FALSE(asked.empty());
+  for (const StreamKind kind : asked) {
+    EXPECT_EQ(kind, StreamKind::kVideo);
+  }
+}
+
+TEST(SegmentFetcherTest, CmcdPlaybackStateCarriesRateDeadlineAndStarvation) {
+  Fixture fixture;
+  FetchConfig config;
+  config.cmcd = CmcdConfig{.query = false,
+                           .session_id = "session",
+                           .format = CmcdFormat::kDash,
+                           .content_id = {},
+                           .playback_state = [](StreamKind) {
+                             return CmcdPlaybackState{
+                                 .buffer_length_ms = 4000,
+                                 .measured_throughput_kbps = std::nullopt,
+                                 .top_bitrate_kbps = std::nullopt,
+                                 .deadline_ms = 2049,
+                                 .playback_rate_milli = 2000,
+                                 .buffer_starvation = true,
+                                 .startup = false};
+                           }};
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  const auto requests = fixture.transport->Requests();
+  ASSERT_GE(requests.size(), 2U);
+  ASSERT_EQ(requests[0].headers.size(), 3U);
+  EXPECT_EQ(requests[0].headers[0].value, "ot=i");
+  EXPECT_EQ(requests[0].headers[1].name, "CMCD-Session");
+  EXPECT_EQ(requests[0].headers[1].value, "pr=2,sf=d,sid=\"session\",st=v");
+  EXPECT_EQ(requests[0].headers[2].name, "CMCD-Status");
+  EXPECT_EQ(requests[0].headers[2].value, "bs");
+  ASSERT_EQ(requests[1].headers.size(), 4U);
+  EXPECT_EQ(requests[1].headers[0].value, "br=2000,d=4000,ot=v");
+  EXPECT_EQ(requests[1].headers[1].value, "bl=4000,dl=2000");
+  EXPECT_EQ(requests[1].headers[2].value, "pr=2,sf=d,sid=\"session\",st=v");
+  EXPECT_EQ(requests[1].headers[3].value, "bs");
+}
+
+TEST(SegmentFetcherTest, CmcdPlaybackStateOmitsUnrepresentableValues) {
+  for (const bool query : {false, true}) {
+    SCOPED_TRACE(query);
+    Fixture fixture;
+    FetchConfig config;
+    config.cmcd = CmcdConfig{
+        .query = query,
+        .session_id = "session",
+        .format = CmcdFormat::kDash,
+        .content_id = {},
+        .playback_state = [](StreamKind) {
+          return CmcdPlaybackState{
+              .buffer_length_ms = -1,
+              .measured_throughput_kbps = std::numeric_limits<int64_t>::max(),
+              .top_bitrate_kbps = -5,
+              .deadline_ms = std::nullopt,
+              .playback_rate_milli = std::nullopt,
+              .buffer_starvation = false,
+              .startup = false};
+        }};
+    fixture.Create(config);
+    fixture.Select(StreamKind::kVideo,
+                   MakeTrack("v1", StreamKind::kVideo,
+                             MakeIndex(IndexOptions().Count(1).NoInit())));
+    const auto requests = fixture.transport->Requests();
+    ASSERT_EQ(requests.size(), 1U);
+    EXPECT_TRUE(fixture.sink->errors.empty());
+    if (query) {
+      EXPECT_NE(requests[0].url.find("CMCD=br%3D2000%2Cd%3D4000%2Cot%3Dv%2C"),
+                std::string::npos)
+          << requests[0].url;
+      EXPECT_EQ(requests[0].url.find("mtp"), std::string::npos);
+    } else {
+      ASSERT_EQ(requests[0].headers.size(), 2U);
+      EXPECT_EQ(requests[0].headers[0].value, "br=2000,d=4000,ot=v");
+    }
+  }
 }
 
 TEST(SegmentFetcherTest, CmcdMediaDurationRoundsAndOmitsUnrepresentableValues) {
@@ -209,8 +373,11 @@ TEST(SegmentFetcherTest, CmcdMediaDurationRoundsAndOmitsUnrepresentableValues) {
     ASSERT_TRUE(index.ok()) << index.status();
     Fixture fixture;
     FetchConfig config;
-    config.cmcd = CmcdConfig{
-        .query = false, .session_id = "session", .format = CmcdFormat::kDash};
+    config.cmcd = CmcdConfig{.query = false,
+                             .session_id = "session",
+                             .format = CmcdFormat::kDash,
+                             .content_id = {},
+                             .playback_state = {}};
     fixture.Create(config);
     fixture.Select(StreamKind::kVideo,
                    MakeTrack("v1", StreamKind::kVideo, *index));
@@ -221,11 +388,55 @@ TEST(SegmentFetcherTest, CmcdMediaDurationRoundsAndOmitsUnrepresentableValues) {
   }
 }
 
+TEST(SegmentFetcherTest, CmcdBitrateRoundsAndOmitsUnrepresentableValues) {
+  for (const bool query : {false, true}) {
+    for (const auto& [bandwidth, bitrate] :
+         {std::pair{int64_t{1499}, "br=1"}, std::pair{int64_t{1500}, "br=2"},
+          std::pair{int64_t{999999999999999499}, "br=999999999999999"},
+          std::pair{int64_t{999999999999999500}, ""},
+          std::pair{std::numeric_limits<int64_t>::max(), ""}}) {
+      SCOPED_TRACE(absl::StrCat("query=", query, ", bandwidth=", bandwidth));
+      Fixture fixture;
+      FetchConfig config;
+      config.cmcd = CmcdConfig{.query = query,
+                               .session_id = "session",
+                               .format = CmcdFormat::kDash,
+                               .content_id = {},
+                               .playback_state = {}};
+      fixture.Create(config);
+      fixture.Select(
+          StreamKind::kVideo,
+          MakeTrack("v1", StreamKind::kVideo,
+                    MakeIndex(IndexOptions().Count(1).NoInit()), bandwidth));
+      const auto requests = fixture.transport->Requests();
+      ASSERT_EQ(requests.size(), 1U);
+      EXPECT_TRUE(fixture.sink->errors.empty());
+      const std::string bitrate_field = bitrate;
+      if (query) {
+        const std::string expected =
+            bitrate_field.empty()
+                ? "CMCD=d%3D4000%2Cot%3Dv"
+                : absl::StrCat("CMCD=br%3D", bitrate_field.substr(3),
+                               "%2Cd%3D4000%2Cot%3Dv");
+        EXPECT_NE(requests[0].url.find(expected), std::string::npos);
+      } else {
+        ASSERT_EQ(requests[0].headers.size(), 2U);
+        EXPECT_EQ(requests[0].headers[0].value,
+                  absl::StrCat(bitrate_field, bitrate_field.empty() ? "" : ",",
+                               "d=4000,ot=v"));
+      }
+    }
+  }
+}
+
 TEST(SegmentFetcherTest, AppendsCmcdQueryBeforeFragmentAndKeepsExistingQuery) {
   Fixture fixture;
   FetchConfig config;
-  config.cmcd = CmcdConfig{
-      .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+  config.cmcd = CmcdConfig{.query = true,
+                           .session_id = "session",
+                           .format = CmcdFormat::kHls,
+                           .content_id = {},
+                           .playback_state = {}};
   fixture.Create(config);
   fixture.Select(
       StreamKind::kAudio,
@@ -246,8 +457,11 @@ TEST(SegmentFetcherTest, CmcdStreamTypeTracksPresentationUpdates) {
   for (const bool query : {false, true}) {
     Fixture fixture;
     FetchConfig config;
-    config.cmcd = CmcdConfig{
-        .query = query, .session_id = "session", .format = CmcdFormat::kDash};
+    config.cmcd = CmcdConfig{.query = query,
+                             .session_id = "session",
+                             .format = CmcdFormat::kDash,
+                             .content_id = {},
+                             .playback_state = {}};
     fixture.Create(config);
     auto track = MakeTrack("v1", StreamKind::kVideo, MakeIndex());
     fixture.Select(StreamKind::kVideo, track, SwitchMode::kAfterInFlight, true);
@@ -291,8 +505,11 @@ TEST(SegmentFetcherTest,
     ASSERT_TRUE(index.ok()) << index.status();
     Fixture fixture;
     FetchConfig config;
-    config.cmcd = CmcdConfig{
-        .query = true, .session_id = "session", .format = CmcdFormat::kDash};
+    config.cmcd = CmcdConfig{.query = true,
+                             .session_id = "session",
+                             .format = CmcdFormat::kDash,
+                             .content_id = {},
+                             .playback_state = {}};
     fixture.Create(config);
     fixture.Select(StreamKind::kVideo,
                    MakeTrack("v1", StreamKind::kVideo, *index));
@@ -309,8 +526,11 @@ TEST(SegmentFetcherTest,
   ASSERT_TRUE(index.ok()) << index.status();
   Fixture fixture;
   FetchConfig config;
-  config.cmcd = CmcdConfig{
-      .query = true, .session_id = "session", .format = CmcdFormat::kDash};
+  config.cmcd = CmcdConfig{.query = true,
+                           .session_id = "session",
+                           .format = CmcdFormat::kDash,
+                           .content_id = {},
+                           .playback_state = {}};
   fixture.Create(config);
   fixture.Select(StreamKind::kVideo,
                  MakeTrack("v1", StreamKind::kVideo, *index));
@@ -442,6 +662,91 @@ TEST(SegmentFetcherTest, DynamicStreamEndsOnlyAtAKnownPeriodEnd) {
                       *period_end == penumbra::MediaTime::FromSeconds(8);
     EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), ends ? 1U : 0U);
   }
+}
+
+TEST(SegmentFetcherTest, DynamicStreamEndsWhenAClosedPeriodIsExhausted) {
+  const auto playlist = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg0.ts\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg1.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(playlist.ok()) << playlist.status();
+  const auto& index =
+      playlist->periods.at(0)->switching_sets.at(0)->tracks.at(0)->segments;
+  ASSERT_TRUE(index.is_resolved());
+  for (const bool closed : {false, true}) {
+    SCOPED_TRACE(closed);
+    Fixture fixture;
+    fixture.policy->Set(Seconds(8), Seconds(8));
+    fixture.Create();
+    fixture.Run([&] {
+      StreamSelection selection;
+      selection.track =
+          MakeTrack("v1", StreamKind::kVideo, index.SharedIndex());
+      selection.dynamic = true;
+      selection.period_end = penumbra::MediaTime::FromSeconds(12);
+      selection.period_closed = closed;
+      EXPECT_TRUE(fixture.fetcher
+                      ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                    SwitchMode::kAfterInFlight)
+                      .ok());
+    });
+    fixture.Settle();
+    EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 2U);
+    EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), closed ? 1U : 0U);
+  }
+}
+
+TEST(SegmentFetcherTest, ClosingAnExhaustedDynamicPeriodReportsItsEnd) {
+  const auto index = MakeIndex(IndexOptions().Count(2));
+  Fixture fixture;
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo, MakeTrack("v1", StreamKind::kVideo, index),
+                 SwitchMode::kAfterInFlight, true);
+  fixture.Settle();
+  EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 2U);
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 0U);
+  fixture.Run([&] {
+    EXPECT_TRUE(fixture.fetcher
+                    ->UpdateTrack(StreamKind::kVideo,
+                                  MakeTrack("v1", StreamKind::kVideo, index),
+                                  true, std::nullopt, std::nullopt, true)
+                    .ok());
+  });
+  fixture.Settle();
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+}
+
+TEST(SegmentFetcherTest, PeriodHandoverStartsAtThePeriodBoundary) {
+  IndexOptions second_options;
+  second_options.First(3).Count(2);
+  second_options.duration = 2;
+  Fixture fixture;
+  fixture.policy->Set(Seconds(12), Seconds(12));
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(2))));
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kInit), 1U);
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+  fixture.Run([&] {
+    StreamSelection selection;
+    selection.track =
+        MakeTrack("v1", StreamKind::kVideo, MakeIndex(second_options));
+    selection.period_start = Seconds(6);
+    EXPECT_TRUE(fixture.fetcher
+                    ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                  SwitchMode::kAfterInFlight)
+                    .ok());
+  });
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1, 3, 4));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kInit), 2U);
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 2U);
 }
 
 TEST(SegmentFetcherTest, FutureGapCanBeFilledBeforePrefetchWindowReachesIt) {
@@ -609,7 +914,9 @@ TEST(SegmentFetcherTest,
       if (mode != 0) {
         config.cmcd = CmcdConfig{.query = mode == 2,
                                  .session_id = "playback-session",
-                                 .format = CmcdFormat::kHls};
+                                 .format = CmcdFormat::kHls,
+                                 .content_id = {},
+                                 .playback_state = {}};
       }
       fixture.Run([&] {
         FetcherDependencies dependencies;
@@ -658,8 +965,11 @@ TEST(SegmentFetcherTest, RejectsExistingKeyCmcdQueryBeforeDispatch) {
   for (const std::string parameter : {"CMCD", "%43MCD"}) {
     Fixture fixture;
     FetchConfig config;
-    config.cmcd = CmcdConfig{
-        .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+    config.cmcd = CmcdConfig{.query = true,
+                             .session_id = "session",
+                             .format = CmcdFormat::kHls,
+                             .content_id = {},
+                             .playback_state = {}};
     fixture.Create(config);
     fixture.Select(
         StreamKind::kVideo,
@@ -1277,7 +1587,9 @@ void CheckDashIndexCmcd(bool ranged, bool dynamic, int mode) {
   if (mode != 0) {
     config.cmcd = CmcdConfig{.query = mode == 2,
                              .session_id = "session",
-                             .format = CmcdFormat::kDash};
+                             .format = CmcdFormat::kDash,
+                             .content_id = {},
+                             .playback_state = {}};
   }
   fixture.Create(config);
   fixture.Select(StreamKind::kVideo, MakeDashDeferredTrack(url, ranged),
@@ -1331,8 +1643,11 @@ TEST(SegmentFetcherTest, DashIndexQueryRejectsExistingCmcdBeforeDispatch) {
   for (const std::string parameter : {"CMCD", "%43MCD"}) {
     Fixture fixture;
     FetchConfig config;
-    config.cmcd = CmcdConfig{
-        .query = true, .session_id = "session", .format = CmcdFormat::kDash};
+    config.cmcd = CmcdConfig{.query = true,
+                             .session_id = "session",
+                             .format = CmcdFormat::kDash,
+                             .content_id = {},
+                             .playback_state = {}};
     fixture.Create(config);
     fixture.Select(StreamKind::kVideo,
                    MakeDashDeferredTrack("https://cdn.test/video.mp4?token=x&" +
@@ -1351,8 +1666,11 @@ TEST(SegmentFetcherTest, DashIndexExistingCmcdIsUntouchedOutsideQueryMode) {
     Fixture fixture;
     FetchConfig config;
     if (enabled) {
-      config.cmcd = CmcdConfig{
-          .query = false, .session_id = "session", .format = CmcdFormat::kDash};
+      config.cmcd = CmcdConfig{.query = false,
+                               .session_id = "session",
+                               .format = CmcdFormat::kDash,
+                               .content_id = {},
+                               .playback_state = {}};
     }
     fixture.Create(config);
     fixture.Select(StreamKind::kVideo, MakeDashDeferredTrack(url, false));
@@ -1385,7 +1703,9 @@ TEST(SegmentFetcherTest, HlsIndexCmcdUsesCleanRedirectedBase) {
       if (mode != 0) {
         config.cmcd = CmcdConfig{.query = mode == 2,
                                  .session_id = "session",
-                                 .format = CmcdFormat::kHls};
+                                 .format = CmcdFormat::kHls,
+                                 .content_id = {},
+                                 .playback_state = {}};
       }
       fixture.Create(config);
       const std::string url = "https://cdn.test/media.m3u8?token=x#f";
@@ -1450,7 +1770,7 @@ TEST(SegmentFetcherTest, HlsIndexCmcdUsesCleanRedirectedBase) {
 }
 
 TEST(SegmentFetcherTest, HlsRedirectRejectsAmbiguousInjectedCmcd) {
-  for (const std::string& final_url :
+  for (const char* const final_url :
        {"https://redirect.test/p.m3u8?CMCD=changed",
         "https://redirect.test/p.m3u8?CMCD=ot%3Dm%2Csf%3Dh%2Csid%3D%22session%"
         "22%2Cst%3Dv&CMCD=ot%3Dm%2Csf%3Dh%2Csid%3D%22session%22%2Cst%3Dv"}) {
@@ -1459,8 +1779,11 @@ TEST(SegmentFetcherTest, HlsRedirectRejectsAmbiguousInjectedCmcd) {
     script.final_url = final_url;
     ASSERT_TRUE(fixture.transport->SetScript(script).ok());
     FetchConfig config;
-    config.cmcd = CmcdConfig{
-        .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+    config.cmcd = CmcdConfig{.query = true,
+                             .session_id = "session",
+                             .format = CmcdFormat::kHls,
+                             .content_id = {},
+                             .playback_state = {}};
     fixture.Create(config);
     fixture.Select(StreamKind::kVideo,
                    MakeDeferredTrack("v1", "https://cdn.test/media.m3u8"));
@@ -1529,8 +1852,11 @@ TEST(SegmentFetcherTest, HlsIndexQueryHandlesSeparatorsAndRejectsExistingCmcd) {
         std::pair{"#f", "?CMCD="}}) {
     Fixture fixture;
     FetchConfig config;
-    config.cmcd = CmcdConfig{
-        .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+    config.cmcd = CmcdConfig{.query = true,
+                             .session_id = "session",
+                             .format = CmcdFormat::kHls,
+                             .content_id = {},
+                             .playback_state = {}};
     fixture.Create(config);
     fixture.Select(
         StreamKind::kVideo,
@@ -1543,8 +1869,11 @@ TEST(SegmentFetcherTest, HlsIndexQueryHandlesSeparatorsAndRejectsExistingCmcd) {
   for (const std::string parameter : {"CMCD", "%43MCD"}) {
     Fixture fixture;
     FetchConfig config;
-    config.cmcd = CmcdConfig{
-        .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+    config.cmcd = CmcdConfig{.query = true,
+                             .session_id = "session",
+                             .format = CmcdFormat::kHls,
+                             .content_id = {},
+                             .playback_state = {}};
     fixture.Create(config);
     fixture.Select(StreamKind::kVideo,
                    MakeDeferredTrack("v1", "https://cdn.test/media.m3u8?" +
@@ -1563,8 +1892,11 @@ TEST(SegmentFetcherTest, HlsIndexExistingCmcdIsUntouchedOutsideQueryMode) {
     Fixture fixture;
     FetchConfig config;
     if (enabled) {
-      config.cmcd = CmcdConfig{
-          .query = false, .session_id = "session", .format = CmcdFormat::kHls};
+      config.cmcd = CmcdConfig{.query = false,
+                               .session_id = "session",
+                               .format = CmcdFormat::kHls,
+                               .content_id = {},
+                               .playback_state = {}};
     }
     fixture.Create(config);
     fixture.Select(StreamKind::kVideo, MakeDeferredTrack("v1", url));
@@ -1582,8 +1914,11 @@ TEST(SegmentFetcherTest, HlsIndexFailureRetainsLogicalUrl) {
   script.final_url = "https://redirect.test/media.m3u8?CMCD=redirected";
   ASSERT_TRUE(fixture.transport->SetScript(script).ok());
   FetchConfig config;
-  config.cmcd = CmcdConfig{
-      .query = true, .session_id = "session", .format = CmcdFormat::kHls};
+  config.cmcd = CmcdConfig{.query = true,
+                           .session_id = "session",
+                           .format = CmcdFormat::kHls,
+                           .content_id = {},
+                           .playback_state = {}};
   fixture.Create(config);
   const std::string url = "https://cdn.test/media.m3u8?token=x#f";
   fixture.Select(StreamKind::kVideo, MakeDeferredTrack("v1", url));
@@ -1602,8 +1937,11 @@ TEST(SegmentFetcherTest, MismatchedIndexFormatDoesNotCarryCmcd) {
   for (const bool query : {false, true}) {
     Fixture fixture;
     FetchConfig config;
-    config.cmcd = CmcdConfig{
-        .query = query, .session_id = "session", .format = CmcdFormat::kDash};
+    config.cmcd = CmcdConfig{.query = query,
+                             .session_id = "session",
+                             .format = CmcdFormat::kDash,
+                             .content_id = {},
+                             .playback_state = {}};
     fixture.Create(config);
     const std::string url = "https://cdn.test/media.m3u8?token=x#f";
     fixture.Select(StreamKind::kVideo, MakeDeferredTrack("v1", url));
@@ -1613,8 +1951,11 @@ TEST(SegmentFetcherTest, MismatchedIndexFormatDoesNotCarryCmcd) {
     EXPECT_TRUE(requests.front().headers.empty());
 
     Fixture dash_fixture;
-    config.cmcd = CmcdConfig{
-        .query = query, .session_id = "session", .format = CmcdFormat::kHls};
+    config.cmcd = CmcdConfig{.query = query,
+                             .session_id = "session",
+                             .format = CmcdFormat::kHls,
+                             .content_id = {},
+                             .playback_state = {}};
     dash_fixture.Create(config);
     const std::string dash_url = "https://cdn.test/video.mp4?token=x#f";
     dash_fixture.Select(StreamKind::kVideo,
@@ -1700,8 +2041,11 @@ TEST(SegmentFetcherTest, CombinesDashRangesAndKeepsIndependentSlicesAlive) {
     ASSERT_TRUE(fixture.transport->SetScript(std::move(script)).ok());
     FetchConfig config;
     config.init_cache_max_entries = 1;
-    config.cmcd = CmcdConfig{
-        .query = false, .session_id = "session", .format = CmcdFormat::kDash};
+    config.cmcd = CmcdConfig{.query = false,
+                             .session_id = "session",
+                             .format = CmcdFormat::kDash,
+                             .content_id = {},
+                             .playback_state = {}};
     fixture.Create(config);
     fixture.Select(StreamKind::kVideo, manifest::Freeze(std::move(track)));
     auto requests = fixture.transport->Requests();

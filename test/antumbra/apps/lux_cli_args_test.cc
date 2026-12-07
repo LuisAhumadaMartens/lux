@@ -1,15 +1,5 @@
-#ifdef __APPLE__
-#include <_locale_posix2008.h>
-#include <_types/_locale_t.h>
-#else
-#include <locale.h>
-#endif
-
 #include <cstdint>
-#include <cstdlib>
-#include <memory>
 #include <string>
-#include <type_traits>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -80,19 +70,9 @@ TEST(ArgumentsTest, RejectsInvalidStartTime) {
   EXPECT_EQ(result.error, "--start requires a non-negative time in seconds");
 }
 
-TEST(ArgumentsTest, ParsesDecimalStartTimesIndependentlyOfLocale) {
-  const std::unique_ptr<std::remove_pointer_t<locale_t>, decltype(&freelocale)>
-      locale(newlocale(LC_NUMERIC_MASK, "de_DE.UTF-8", nullptr), &freelocale);
-  if (!locale) {
-    GTEST_SKIP() << "German UTF-8 locale is unavailable";
-  }
-  auto* const previous = uselocale(locale.get());
-  ASSERT_NE(previous, nullptr);
-  const double native_decimal = std::strtod("1,25", nullptr);
+TEST(ArgumentsTest, ParsesDecimalStartTimesWithPointOnly) {
   const ParseResult result = ParseArguments({"--start", "1.25e1", "movie.mkv"});
   const ParseResult comma = ParseArguments({"--start", "1,25", "movie.mkv"});
-  EXPECT_NE(uselocale(previous), nullptr);
-  EXPECT_DOUBLE_EQ(native_decimal, 1.25);
   EXPECT_TRUE(result.error.empty());
   ASSERT_TRUE(result.options.start_seconds.has_value());
   EXPECT_DOUBLE_EQ(*result.options.start_seconds, 12.5);

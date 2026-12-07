@@ -99,14 +99,16 @@ when the player wires the engine; the fetcher takes a plain struct and reads no 
 
 ## CMCD
 
-When `network.cmcd.enabled` is set, the adaptive source assigns a random
-session identifier per load and sends CMCD on HLS deferred media-playlist index,
-encryption-key, initialisation and media segment requests, DASH SegmentBase deferred index requests and live DASH MPD refresh
-requests. `network.cmcd.mode` selects headers or a query argument. A refresh carries `ot=m`, `sf=d` and the same
+When `network.cmcd.enabled` is set, a random session identifier is assigned per
+load (by the source router, or by the adaptive source when it is created
+directly) and CMCD is sent on HLS deferred media-playlist index,
+encryption-key, initialisation and media segment requests, DASH SegmentBase deferred index requests, live DASH MPD refresh
+requests and the initial manifest request. `network.cmcd.mode` selects headers or a query argument. A refresh carries `ot=m`, `sf=d` and the same
 session identifier as its segments. The segment request
 includes the streaming format, session identifier and, for media, the declared
-bitrate and playback duration when known. Duration is rounded to the nearest
-millisecond and omitted when it cannot be represented as a CMCD integer.
+bitrate and playback duration when known. Bitrate is rounded to the nearest
+kilobit per second and duration to the nearest millisecond. Either is omitted
+when it cannot be represented as a CMCD integer.
 Segment requests also identify the presentation as live
 (`st=l`) or VOD (`st=v`) using the selected track's current presentation type;
 live DASH refreshes carry `st=l`. A presentation update from dynamic to static
@@ -129,24 +131,92 @@ if it cannot be identified safely, the fetch fails. DASH index resolution retain
 the original URL and byte-range identity. Existing URL query arguments and
 fragments are preserved, and query mode rejects an existing CMCD parameter.
 
-Initial source-router manifest requests do not carry CMCD: the byte-stream
-request contract cannot carry per-request headers, and the source type is not
-known until the response is sniffed. A query-only extension would not support
-header mode; fetching again after sniffing would add another download rather
-than annotate the initial request. Replacing this path with HTTP must preserve
-custom byte-stream providers and progressive reads. Other manifest requests,
-including HLS playlist refreshes, are not connected. For DASH refreshes, query
-mode removes the injected value from the final URL before resolving segments or scheduling
-another refresh, including after redirects; other
-server parameters are preserved. Buffer and startup state, integrator-supplied
-content IDs and CMSD response hints are not yet connected. When supplied, buffer
-length is serialised only for audio, video or muxed audio/video objects, as
-recommended by CMCD v1. Redirected CMCD values that cannot be identified as
-the injected value, or multiple identical
-values, fail the refresh rather than being silently removed. CMCD errors are
-reported and stop the refresher; ordinary refresh failures retain their retry
-behaviour. The web player uses query mode as its port default, while an explicit
-setting can select header mode.
+### Playback state keys
+
+The fetcher asks the adaptive source for a `CmcdPlaybackState` each time it
+starts a request, so a long-running request never reports stale state. The
+adaptive source answers from the queues it already keeps:
+
+- `bl` is the media buffered for the requested stream beyond the playback
+  position, rounded to 100 ms by the serialiser. Before the sink reports a
+  position, the seek or initial position is used, so the first requests carry
+  `bl=0`. It is sent only on audio, video and muxed objects, as CMCD v1
+  requires.
+- `su` is sent on every request, including initialisation, key and index
+  requests, from load or a seek until the primary stream (video when present)
+  has buffered `buffer.start_threshold_ms`. It is then withheld until the next
+  seek.
+- `mtp` is the bandwidth estimator's current estimate in kilobits per second,
+  rounded to 100 kbps, and only once the estimator has measured at least one
+  transfer. It is sent only on media objects.
+- `tb` is the highest declared peak bitrate in the requested stream's active
+  switching set, so a video request reports the top video bitrate and an audio
+  request the top audio bitrate. It is sent only on media objects.
+- `cid` is sent only when `network.cmcd.content_id` is not empty, on every
+  request and on DASH MPD refreshes. A value longer than 64 characters or
+  containing anything other than printable ASCII fails the load when CMCD is
+  enabled, as a malformed value would otherwise fail every request.
+- `pr` is the playback rate: `0` while the element is paused (which includes
+  the start-up requests of a load that has not played yet) and the playback
+  rate otherwise. As CTA-5004 recommends it is omitted when the rate is
+  exactly 1. It is serialised as a decimal with at most three fractional
+  digits and is sent on every request.
+- `dl` is the object deadline: the buffered media beyond the playback position
+  divided by the playback rate, rounded to 100 ms by the serialiser. It is sent
+  only on audio, video and muxed objects, and is withheld while the rate is `0`.
+- `bs` marks buffer starvation. The playback state machine records an
+  underflow that drops readiness below `HAVE_FUTURE_DATA` during playback and
+  hands it over once: the next request carries `bs` and the flag is cleared. A
+  seek into unbuffered media, a pause and a source change are not starvation.
+
+The adaptive source reads `pr`, `dl` and `bs` through `SampleSink::PlaybackRate`
+and `SampleSink::TakeBufferStarvation`, which answer only for the current seek
+ticket, so a sink that does not override them leaves the keys out.
+
+A playback state value that cannot be represented as a CMCD integer is omitted.
+The serialiser supports every CMCD v1 key, including `nor`, `nrr` and `rtp`, but
+the fetcher never sends the next-object keys `nor` and `nrr`, because the issue
+and ADR-0020 forbid transmitting URLs, nor `rtp`, because the ABR controller has
+no requested-throughput signal. HLS video requests omit `ot`, so they also omit
+the object-specific keys above.
+
+The serialiser's tests include the complete CTA-5004 request example in header
+and query mode, which exercises all 17 version 1 keys, and the CTA-5004-B
+request-mode examples that are valid in v1 form: the manifest start-up request,
+the standard audio segment request and the minimal request, each in both modes,
+without the version-2 `v`, `sta` and inner-list syntax.
+
+### Initial manifest request
+
+The source router annotates the first manifest request of a load, with `ot=m`,
+`su`, the streaming format, the content identifier and the session identifier
+that the adaptive source then reuses for the load's segments and refreshes. The
+stream type is omitted because it is unknown until the manifest is parsed.
+
+The source type is not known until the response is sniffed, so the router
+annotates only `http` and `https` URLs whose path ends in `.mpd`, `.m3u8` or
+`.m3u`. Any other URL, such as an extensionless manifest, a progressive file or
+a `file` URL, is requested unannotated, as is every request when
+`network.cmcd.enabled` is off. In header mode the headers travel in
+`ByteStreamRequest::headers`, which the HTTP byte stream sends after the
+integrator headers. In query mode the router appends the `CMCD` argument to the
+request URL and keeps it out of everything else: the manifest URL that resolves
+relative DASH references and that live refreshes are built from is the final URL
+with the injected value removed, and a final URL whose `CMCD` value cannot be
+identified as the injected one fails the load. A content identifier that is not
+printable ASCII or exceeds 64 characters fails the load before any request is
+made. HLS playlists keep the requested URL as their base, so an injected value
+never reaches it.
+
+Other manifest requests, including HLS playlist refreshes, are not connected.
+For DASH refreshes, query mode removes the injected value from the final URL
+before resolving segments or scheduling another refresh, including after
+redirects; other server parameters are preserved. CMSD response hints are not
+yet connected. Redirected CMCD values that cannot be identified as the injected
+value, or multiple identical values, fail the refresh rather than being
+silently removed. CMCD errors are reported and stop the refresher; ordinary
+refresh failures retain their retry behaviour. The web player uses query mode as
+its port default, while an explicit setting can select header mode.
 
 ## Cancel on supersede
 
@@ -205,10 +275,18 @@ For a dynamic presentation the owner calls `UpdateTrack` with the refreshed trac
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
 frontier that fell behind the window jumps to its first segment. Scheduling the refreshes is the parser's job. The
 stream reports `OnEndOfStream` for a static presentation, including when its last segments are gaps. A dynamic
-presentation reports it only when the selection or the latest `UpdateTrack` supplies a `period_end` and the frontier has
-reached it. That lets a multi-period dynamic presentation hand over to the next period, while a live edge never ends.
-Passing a track whose identifier is already selected, as happens when a later period reuses a representation
-identifier, takes the `UpdateTrack` path and so keeps the stream generation and the delivered frontier.
+presentation reports it when the selection or the latest `UpdateTrack` supplies a `period_end` and the frontier has
+reached it, or when `period_closed` is set and the index has no segment past the frontier. That lets a multi-period
+dynamic presentation hand over to the next period, including when an explicit timeline stops short of its period, while
+a live edge never ends. `UpdateTrack` clears the reported end, so the fetcher reports it again for the refreshed period
+end.
+
+A selection that sets `period_start` is a period handover. It never takes the `UpdateTrack` path, even when the track
+identifier repeats from the previous period. The stream cancels any outstanding work, takes a new generation, forgets the
+cached initialisation key and restarts its frontier and delivered position at `period_start`. The recovery ladder
+forwards `period_start` with the first application of a selection and not with later failovers, and it carries
+`period_end` and `period_closed` into alternative renditions. `RedundancyProvider::SourcesFor` receives the stream kind so
+that audio and video can belong to different periods.
 
 ## Hand-off to the demuxer
 
