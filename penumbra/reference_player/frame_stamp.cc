@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <optional>
 #include <span>
+#include <utility>
 
 #include "penumbra/interface/decoded_frame.h"
 
@@ -35,8 +36,8 @@ bool ValidGeometry(int32_t width, int32_t height, int32_t stride,
   if (stride < row_bytes) {
     return false;
   }
-  const int64_t needed = int64_t{stride} * (height / 2 - 1) + row_bytes;
-  return needed >= 0 && static_cast<uint64_t>(needed) <= available;
+  const int64_t needed = (int64_t{stride} * ((height / 2) - 1)) + row_bytes;
+  return needed >= 0 && std::cmp_less_equal(needed, available);
 }
 
 Cell CellAt(int32_t index, int32_t width, int32_t height) {
@@ -47,8 +48,8 @@ Cell CellAt(int32_t index, int32_t width, int32_t height) {
   const int32_t top = row * height / divisions;
   return {.left = left,
           .top = top,
-          .width = (column + 1) * width / divisions - left,
-          .height = (row + 1) * height / divisions - top};
+          .width = ((column + 1) * width / divisions) - left,
+          .height = ((row + 1) * height / divisions) - top};
 }
 
 int32_t LatticeOffset(int32_t extent, int32_t step) {
@@ -57,8 +58,8 @@ int32_t LatticeOffset(int32_t extent, int32_t step) {
 
 int32_t Sample(const FrameStampLuma& luma, int32_t x, int32_t y) {
   const size_t offset =
-      static_cast<size_t>(y) * static_cast<size_t>(luma.stride) +
-      static_cast<size_t>(x) * static_cast<size_t>(luma.bytes_per_sample);
+      (static_cast<size_t>(y) * static_cast<size_t>(luma.stride)) +
+      (static_cast<size_t>(x) * static_cast<size_t>(luma.bytes_per_sample));
   if (luma.bytes_per_sample == 1) {
     return luma.bytes[offset];
   }
@@ -152,7 +153,7 @@ bool DrawFrameStamp(uint32_t word, std::span<uint8_t> luma, int32_t width,
         CellIsLight(word, index) ? kFrameStampLight : kFrameStampDark;
     for (int32_t y = cell.top; y < cell.top + cell.height; ++y) {
       const std::span<uint8_t> row =
-          luma.subspan(static_cast<size_t>(y) * static_cast<size_t>(stride) +
+          luma.subspan((static_cast<size_t>(y) * static_cast<size_t>(stride)) +
                            static_cast<size_t>(cell.left),
                        static_cast<size_t>(cell.width));
       for (uint8_t& sample : row) {

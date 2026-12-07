@@ -57,7 +57,7 @@ TEST(EvidenceLogTest, KeepsATimeThatTheProducerMeasured) {
 }
 
 TEST(EvidenceLogTest, DrainsInTheOrderRecordsEntered) {
-  base::FakeTickClock clock;
+  const base::FakeTickClock clock;
   EvidenceLog log(clock, 16);
   for (int64_t number = 0; number < 10; ++number) {
     log.Record(Numbered(1, number));
@@ -73,7 +73,7 @@ TEST(EvidenceLogTest, DrainsInTheOrderRecordsEntered) {
 }
 
 TEST(EvidenceLogTest, DrainAppendsToWhatTheCallerHolds) {
-  base::FakeTickClock clock;
+  const base::FakeTickClock clock;
   EvidenceLog log(clock, 8);
   std::vector<EvidenceRecord> records;
   records.push_back(Numbered(9, 99));
@@ -85,7 +85,7 @@ TEST(EvidenceLogTest, DrainAppendsToWhatTheCallerHolds) {
 }
 
 TEST(EvidenceLogTest, CapacityIsAPowerOfTwoWithinBounds) {
-  base::FakeTickClock clock;
+  const base::FakeTickClock clock;
   EXPECT_EQ(EvidenceLog(clock, 0).Capacity(), 2U);
   EXPECT_EQ(EvidenceLog(clock, 5).Capacity(), 8U);
   EXPECT_EQ(EvidenceLog(clock, 4096).Capacity(), 4096U);
@@ -119,7 +119,7 @@ TEST(EvidenceLogTest, AFullLogCountsWhatItRefusesAndReportsItOnce) {
 }
 
 TEST(EvidenceLogTest, AcceptsRecordsAgainAfterADrain) {
-  base::FakeTickClock clock;
+  const base::FakeTickClock clock;
   EvidenceLog log(clock, 4);
   std::vector<EvidenceRecord> records;
   int64_t next = 0;
@@ -138,7 +138,7 @@ TEST(EvidenceLogTest, AcceptsRecordsAgainAfterADrain) {
 }
 
 TEST(EvidenceLogTest, ARefusedRecordNeverReplacesAStoredOne) {
-  base::FakeTickClock clock;
+  const base::FakeTickClock clock;
   EvidenceLog log(clock, 2);
   log.Record(Numbered(1, 0));
   log.Record(Numbered(1, 1));

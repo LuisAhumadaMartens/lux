@@ -118,6 +118,16 @@ a startup or buffering stall. Rendition switches count only updates that change 
 renderer-reported frame drops, and live latency is the latest live-edge-to-playhead distance. These Lux-
 specific metrics do not claim CTA-2066 status.
 
+## Playback evidence
+
+The presentation log of [ADR-0052](../adr/0052-record-what-a-player-presents-in-one-log-and-check-it-with-one-tool.md)
+lives in this library but is not part of the logging and tracing facade. `EvidenceLog` (`evidence_log.h`) is the
+bounded recorder that a port writes to, and `evidence_format.h` writes its records as JSON Lines. It differs from
+the trace ring on purpose: records have a fixed layout, a full log refuses new records instead of overwriting old
+ones, and every refusal is reported in the log itself. It is not compiled out, has no categories and no settings,
+and exists only for a player that was created with a recorder. [Playback evidence](playback-evidence.md) holds the
+model.
+
 ## Benchmarks
 
 Two Google Benchmark executables live in `test/umbra/observability/`. Both run a parse-like unit of work

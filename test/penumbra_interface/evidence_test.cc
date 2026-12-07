@@ -1,10 +1,12 @@
 #include "penumbra/interface/evidence.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
-#include <vector>
+#include <span>
 
 #include "gtest/gtest.h"
 #include "penumbra/interface/evidence_records.h"
@@ -18,15 +20,20 @@ namespace {
 class CollectingRecorder final : public EvidenceRecorder {
  public:
   void Record(const EvidenceRecord& record) noexcept override {
-    records_.push_back(record);
+    if (size_ < records_.size()) {
+      const std::span<EvidenceRecord> records(records_);
+      records[size_] = record;
+      ++size_;
+    }
   }
 
-  [[nodiscard]] const std::vector<EvidenceRecord>& Records() const {
-    return records_;
+  [[nodiscard]] std::span<const EvidenceRecord> Records() const {
+    return std::span<const EvidenceRecord>(records_).first(size_);
   }
 
  private:
-  std::vector<EvidenceRecord> records_;
+  std::array<EvidenceRecord, 8> records_;
+  size_t size_ = 0;
 };
 
 TEST(FrameStampWordTest, PacksStreamAndFrameUnderTheMarker) {

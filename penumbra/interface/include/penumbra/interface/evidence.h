@@ -68,7 +68,7 @@ inline constexpr uint32_t kFrameStampMarker = 0x80000000U;
 
 [[nodiscard]] constexpr std::optional<FrameStamp> UnpackFrameStamp(
     int64_t word) noexcept {
-  if (word < 0 || word > std::numeric_limits<uint32_t>::max()) {
+  if (word < 0 || word > int64_t{std::numeric_limits<uint32_t>::max()}) {
     return std::nullopt;
   }
   const auto bits = static_cast<uint32_t>(word);

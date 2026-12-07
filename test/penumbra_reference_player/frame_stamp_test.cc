@@ -30,12 +30,12 @@ struct Picture {
   }
 
   [[nodiscard]] uint8_t At(int32_t x, int32_t y) const {
-    return luma[static_cast<size_t>(y) * static_cast<size_t>(stride) +
+    return luma[(static_cast<size_t>(y) * static_cast<size_t>(stride)) +
                 static_cast<size_t>(x)];
   }
 
   void Set(int32_t x, int32_t y, uint8_t value) {
-    luma[static_cast<size_t>(y) * static_cast<size_t>(stride) +
+    luma[(static_cast<size_t>(y) * static_cast<size_t>(stride)) +
          static_cast<size_t>(x)] = value;
   }
 };
@@ -68,8 +68,8 @@ class Noise {
   explicit Noise(uint32_t seed) : state_(seed) {}
 
   int32_t Next(int32_t amplitude) {
-    state_ = state_ * 1'664'525U + 1'013'904'223U;
-    const auto span = static_cast<uint32_t>(2 * amplitude + 1);
+    state_ = (state_ * 1'664'525U) + 1'013'904'223U;
+    const auto span = static_cast<uint32_t>((2 * amplitude) + 1);
     return static_cast<int32_t>((state_ >> 8U) % span) - amplitude;
   }
 
@@ -146,10 +146,10 @@ TEST(FrameStampTest, EveryPairHoldsOneLightAndOneDarkCell) {
   const int32_t cell_height = 360 / 16;
   int32_t light = 0;
   for (int32_t index = 0; index < 32; ++index) {
-    const int32_t x = (index % 8) * cell_width + cell_width / 2;
-    const int32_t y = (index / 8) * cell_height + cell_height / 2;
+    const int32_t x = ((index % 8) * cell_width) + (cell_width / 2);
+    const int32_t y = ((index / 8) * cell_height) + (cell_height / 2);
     const uint8_t direct = picture.At(x, y);
-    const uint8_t complement = picture.At(x, y + 4 * cell_height);
+    const uint8_t complement = picture.At(x, y + (4 * cell_height));
     EXPECT_NE(direct, complement);
     EXPECT_TRUE(direct == kFrameStampLight || direct == kFrameStampDark);
     EXPECT_TRUE(complement == kFrameStampLight ||
@@ -165,7 +165,7 @@ TEST(FrameStampTest, SurvivesBlurNoiseAndALevelChange) {
     Picture picture = Blurred(Blurred(Stamped(word, 320, 180)));
     Noise noise(word);
     for (uint8_t& sample : picture.luma) {
-      const int32_t changed = (sample * 6) / 10 + 30 + noise.Next(12);
+      const int32_t changed = ((sample * 6) / 10) + 30 + noise.Next(12);
       sample = static_cast<uint8_t>(std::clamp(changed, 0, 255));
     }
     EXPECT_EQ(ReadFrameStamp(picture.View()), word);
@@ -229,9 +229,9 @@ TEST(FrameStampTest, AWordWithoutTheMarkerIsNotAStamp) {
 }
 
 TEST(FrameStampTest, RefusesGeometryItCannotRead) {
-  std::vector<uint8_t> small(63 * 64, 128);
+  std::vector<uint8_t> small(size_t{63} * 64, 128);
   EXPECT_FALSE(DrawFrameStamp(Word(0, 0), small, 63, 64, 63));
-  Picture picture = Stamped(Word(0, 0), 640, 360);
+  const Picture picture = Stamped(Word(0, 0), 640, 360);
   FrameStampLuma view = picture.View();
   view.width = 63;
   EXPECT_FALSE(ReadFrameStamp(view).has_value());
@@ -239,7 +239,7 @@ TEST(FrameStampTest, RefusesGeometryItCannotRead) {
   view.stride = 639;
   EXPECT_FALSE(ReadFrameStamp(view).has_value());
   view = picture.View();
-  view.bytes = view.bytes.first(640 * 100);
+  view.bytes = view.bytes.first(size_t{640} * 100);
   EXPECT_FALSE(ReadFrameStamp(view).has_value());
   view = picture.View();
   view.bytes_per_sample = 3;
@@ -248,7 +248,7 @@ TEST(FrameStampTest, RefusesGeometryItCannotRead) {
   view.bytes = {};
   EXPECT_FALSE(ReadFrameStamp(view).has_value());
   EXPECT_FALSE(DrawFrameStamp(Word(0, 0), std::span<uint8_t>(), 640, 360, 640));
-  std::vector<uint8_t> narrow(640 * 360, 128);
+  std::vector<uint8_t> narrow(size_t{640} * 360, 128);
   EXPECT_FALSE(DrawFrameStamp(Word(0, 0), narrow, 640, 360, 320));
 }
 
@@ -274,7 +274,8 @@ TEST(FrameStampTest, ReadsTenBitFramesInBothLayouts) {
     uint32_t shift;
   };
   for (const Layout layout :
-       {Layout{PixelFormat::kP010, 8U}, Layout{PixelFormat::kI010, 2U}}) {
+       {Layout{.format = PixelFormat::kP010, .shift = 8U},
+        Layout{.format = PixelFormat::kI010, .shift = 2U}}) {
     std::vector<uint8_t> wide;
     wide.reserve(picture.luma.size() * 2);
     for (const uint8_t sample : picture.luma) {
