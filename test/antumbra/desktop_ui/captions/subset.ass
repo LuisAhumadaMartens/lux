@@ -1,10 +1,10 @@
 [Script Info]
-PlayResX: 480
-PlayResY: 300
+PlayResX: 240
+PlayResY: 150
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, Bold, Italic, Underline, Alignment
-Style: Main,Arial,14,&H0060D0FF,0,0,0,2
+Style: Main,Arial,7,&H0060D0FF,0,0,0,2
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text

@@ -106,6 +106,14 @@ typedef struct lux_ui_effect {
   uint32_t enabled;
 } lux_ui_effect;
 
+typedef struct lux_caption_frame {
+  uint32_t struct_size;
+  uint32_t changed;
+  uint64_t version;
+  uint32_t showing;
+  uint32_t cue_count;
+} lux_caption_frame;
+
 uint32_t lux_c_api_version(void);
 lux_status lux_negotiate_version(lux_version_info* info);
 lux_status lux_player_create(const lux_player_config* config,
@@ -210,6 +218,10 @@ lux_status lux_ui_poll_effect(lux_ui_handle ui, lux_ui_effect* effect,
                               char* text, size_t* text_size,
                               uint8_t* available);
 lux_status lux_ui_get_time(lux_ui_handle ui, int64_t* now_us);
+lux_status lux_player_take_caption_frame(lux_handle player,
+                                         lux_caption_frame* frame);
+lux_status lux_player_read_caption_frame(lux_handle player, char* json,
+                                         size_t* json_size);
 
 #ifdef __cplusplus
 }
