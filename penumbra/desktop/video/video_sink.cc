@@ -40,7 +40,7 @@ absl::Status DesktopVideoSink::SetBounds(OutputBounds bounds) {
   if (bounds.width < 0 || bounds.height < 0) {
     return absl::InvalidArgumentError("Video bounds cannot be negative");
   }
-  if (bounds.width <= 0 || bounds.height <= 0) {
+  if (bounds.width == 0 || bounds.height == 0) {
     bounds_.reset();
     return absl::OkStatus();
   }

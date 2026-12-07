@@ -6,10 +6,12 @@
 
 #include "absl/status/status.h"
 #include "gtest/gtest.h"
+#include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/media_time.h"
+#include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
 #include "recording_presenter.h"
 
@@ -42,6 +44,29 @@ struct Fixture {
   std::shared_ptr<DueAtTenMilliseconds> source =
       std::make_shared<DueAtTenMilliseconds>();
 };
+
+TEST(DesktopVideoSinkContract, DefaultHeadlessSinkFollowsItsLifecycle) {
+  DesktopPortOptions options;
+  options.headless = true;
+  auto port = CreatePort(options);
+  ASSERT_TRUE(port.ok()) << port.status();
+  auto sink = (*port)->CreateVideoSink(OutputMode::kTexture);
+  ASSERT_TRUE(sink.ok()) << sink.status();
+  auto source = std::make_shared<DueAtTenMilliseconds>();
+  EXPECT_EQ((*sink)->Start(nullptr).code(), absl::StatusCode::kInvalidArgument);
+  ASSERT_TRUE((*sink)->Start(source).ok());
+  EXPECT_EQ((*sink)->Start(source).code(),
+            absl::StatusCode::kFailedPrecondition);
+  EXPECT_EQ(
+      (*sink)
+          ->SetBounds({.x = 0, .y = 0, .width = -1, .height = 0, .z_order = 0})
+          .code(),
+      absl::StatusCode::kInvalidArgument);
+  EXPECT_TRUE((*sink)->Stop().ok());
+  EXPECT_TRUE((*sink)->Stop().ok());
+  EXPECT_EQ((*sink)->Start(source).code(),
+            absl::StatusCode::kFailedPrecondition);
+}
 
 TEST(DesktopVideoSinkContract, StartRejectsNullAndSecondStart) {
   Fixture fixture;

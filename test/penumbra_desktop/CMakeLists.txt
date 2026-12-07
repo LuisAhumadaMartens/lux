@@ -7,7 +7,7 @@ gtest_discover_tests(penumbra_desktop_video_test
 
 add_executable(penumbra_desktop_video_sink_test video_sink_test.cc)
 target_link_libraries(penumbra_desktop_video_sink_test PRIVATE
-  penumbra::desktop GTest::gtest_main)
+  penumbra::desktop penumbra::desktop_port GTest::gtest_main)
 lux_target_options(penumbra_desktop_video_sink_test)
 gtest_discover_tests(penumbra_desktop_video_sink_test
   TEST_PREFIX "penumbra_desktop_video_sink_test.")
