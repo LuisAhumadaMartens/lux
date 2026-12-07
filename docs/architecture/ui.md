@@ -308,6 +308,18 @@ Controls carry an APG role (`button` or `slider`), a label key, value text and s
 - Announcements cover discrete events only: `announce.play`, `announce.pause`, `announce.seeked{position_s}`,
   `announce.error{code}` (assertive) and `announce.ad_started`.
 
+## Menu tree and pointer selection
+
+`SetMenu{root}` replaces the menu tree. Each `MenuNode` has an `id`, a `label_key`, a kind (`submenu`, `choice` or
+`toggle`), a `selected` flag and children. A node whose label comes from the stream, such as an audio track name,
+carries `label_args` for its `label_key`, so a generic message such as `menu.literal` can show a name that is not
+localisable. `label_args` appears in the ViewModel JSON only when it is not empty.
+
+Keyboard and D-pad input move through the menu with `MenuNavigate`, `MenuActivate` and `MenuBack`. A pointer uses
+`MenuPick{index}`, which highlights the row at `index` in the current level and activates it as `MenuActivate` would:
+a submenu opens, a choice emits `MenuChoice{item_id}` and closes the menu, and a toggle emits `MenuChoice{item_id}`
+and stays open. An index past the end of the level, or a pick while the menu is closed, changes nothing.
+
 ## Custom controls and settings
 
 `RegisterControl{name, label_key, icon_token, slot}` adds a control of kind `custom` after the built-in controls of

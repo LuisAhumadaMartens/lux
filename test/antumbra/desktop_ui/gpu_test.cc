@@ -353,6 +353,21 @@ TEST_F(DesktopUiGoldenTest, ControlsHidden) {
 
 TEST_F(DesktopUiGoldenTest, FocusRing) { RunGolden("focus", testing::Focused); }
 
+TEST_F(DesktopUiGoldenTest, SettingsMenu) {
+  RunGolden("menu", testing::MenuOpened);
+}
+
+TEST_F(DesktopUiGoldenTest, SettingsSubmenuScrollsToTheHighlightedRow) {
+  RunGolden("menu_quality", testing::MenuQuality);
+}
+
+TEST_F(DesktopUiGoldenTest, MirroredSettingsMenu) {
+  RigOptions options;
+  options.ui.locale = Locale::kPseudoMirrored;
+  options.config.rtl = true;
+  RunGolden("menu_mirrored", testing::MenuOpened, options);
+}
+
 TEST_F(DesktopUiGoldenTest, HighContrast) {
   RigOptions options;
   options.ui.context.contrast = design_tokens::Contrast::kHigh;

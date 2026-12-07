@@ -4,7 +4,14 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-STYLE_FILES = ("layout.cc", "compose.cc", "style.cc", "animation.cc")
+STYLE_FILES = (
+    "layout.cc",
+    "compose.cc",
+    "style.cc",
+    "animation.cc",
+    "menu_layout.cc",
+    "menu_paint.cc",
+)
 STYLE_DIRECTORY = "antumbra/desktop_ui"
 ALLOWED_NUMBERS = {"0", "1", "2", "3", "0.0", "0.5", "1.0", "2.0"}
 FORBIDDEN_IDENTIFIERS = ("Srgb", "Srgba", "SDL_FColor", "SDL_Color")
