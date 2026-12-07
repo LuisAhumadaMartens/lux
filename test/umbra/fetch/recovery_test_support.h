@@ -154,7 +154,8 @@ class ErrorSink final : public SegmentSink {
 class FakeRedundancy final : public RedundancyProvider {
  public:
   std::vector<RedundantSource> SourcesFor(
-      StreamKind, const manifest::TrackId& track) override {
+      [[maybe_unused]] StreamKind kind,
+      const manifest::TrackId& track) override {
     const auto found = sources.find(track.Value());
     return found == sources.end() ? std::vector<RedundantSource>{}
                                   : found->second;

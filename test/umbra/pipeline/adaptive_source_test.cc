@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <sstream>
 #include <string>
@@ -6942,6 +6943,10 @@ struct TimedHarness {
     return found == urls.end() ? -1 : found - urls.begin();
   }
 
+  TimedHarness() = default;
+  TimedHarness(const TimedHarness&) = delete;
+  TimedHarness& operator=(const TimedHarness&) = delete;
+
   ~TimedHarness() {
     if (source != nullptr) {
       source->Close();
@@ -7165,6 +7170,10 @@ struct SplitPeriodHarness {
       environment.RunUntilIdle();
     }
   }
+
+  SplitPeriodHarness() = default;
+  SplitPeriodHarness(const SplitPeriodHarness&) = delete;
+  SplitPeriodHarness& operator=(const SplitPeriodHarness&) = delete;
 
   ~SplitPeriodHarness() {
     if (source != nullptr) {
