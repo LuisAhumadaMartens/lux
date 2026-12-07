@@ -865,6 +865,89 @@ TEST(ConfigChangeTest, DecodesH264ProfileChangeInPlace) {
   EXPECT_EQ(Digests(output.video), expected);
 }
 
+absl::StatusOr<ClipStream> DemuxTsLadderRung(std::string_view stem) {
+  ClipStream rung;
+  for (const int segment : {0, 1, 2, 3}) {
+    const auto bytes = ReadTsFixture(absl::StrCat(stem, "_", segment, ".ts"));
+    if (!bytes.ok()) {
+      return bytes.status();
+    }
+    auto part = DemuxTsVideo(*bytes, CodecId::kH264);
+    if (!part.ok()) {
+      return part.status();
+    }
+    if (segment == 0) {
+      rung.info = part->info;
+    }
+    rung.samples.insert(rung.samples.end(), part->samples.begin(),
+                        part->samples.end());
+  }
+  return rung;
+}
+
+constexpr size_t kLadderSegments = 4;
+constexpr size_t kLadderFramesPerSegment = 50;
+
+struct LadderRung {
+  ClipStream stream;
+  std::vector<std::string> reference;
+};
+
+void LoadLadderRung(std::string_view stem, LadderRung& rung) {
+  auto stream = DemuxTsLadderRung(stem);
+  ASSERT_TRUE(stream.ok()) << stream.status();
+  ASSERT_EQ(stream->samples.size(), kLadderSegments * kLadderFramesPerSegment);
+  rung.stream = *std::move(stream);
+  const Session session("ffmpeg.h264", rung.stream, Threads(1));
+  ASSERT_TRUE(session.Status().ok()) << session.Status();
+  const DecodeOutput whole = session.Run(rung.stream.samples);
+  ASSERT_TRUE(whole.end_of_stream);
+  ASSERT_THAT(whole.errors, IsEmpty());
+  rung.reference = Digests(whole.video);
+  ASSERT_EQ(rung.reference.size(), kLadderSegments * kLadderFramesPerSegment);
+}
+
+EncodedSample SwitchedSample(const LadderRung& rung, size_t index,
+                             uint32_t track_id) {
+  EncodedSample sample = rung.stream.samples.at(index);
+  sample.track_id = track_id;
+  sample.config_change.reset();
+  if (index >= kLadderFramesPerSegment &&
+      index % kLadderFramesPerSegment == 0) {
+    auto change = rung.stream.info;
+    change.track_id = track_id;
+    sample.config_change = std::make_shared<StreamInfo>(change);
+  }
+  return sample;
+}
+
+TEST(ConfigChangeTest, DecodesAForcedTsSwitchAtEverySegmentBoundary) {
+  std::array<LadderRung, 2> rungs;
+  LoadLadderRung("abr_ts_baseline_160x90", rungs.at(0));
+  LoadLadderRung("abr_ts_high_320x180", rungs.at(1));
+  ASSERT_FALSE(HasFatalFailure());
+  ASSERT_NE(rungs.at(0).reference, rungs.at(1).reference);
+
+  const uint32_t track_id = rungs.at(0).stream.info.track_id;
+  std::vector<EncodedSample> samples;
+  std::vector<std::string> expected;
+  for (size_t index = 0; index < kLadderSegments * kLadderFramesPerSegment;
+       ++index) {
+    const LadderRung& rung =
+        rungs.at((index / kLadderFramesPerSegment) % rungs.size());
+    samples.push_back(SwitchedSample(rung, index, track_id));
+    expected.push_back(rung.reference.at(index));
+  }
+
+  const Session session("ffmpeg.h264", rungs.at(0).stream, Threads(1));
+  ASSERT_TRUE(session.Status().ok()) << session.Status();
+  const DecodeOutput output = session.Run(samples);
+  EXPECT_FALSE(output.timed_out);
+  EXPECT_TRUE(output.end_of_stream);
+  EXPECT_THAT(output.errors, IsEmpty());
+  EXPECT_EQ(Digests(output.video), expected);
+}
+
 void ExpectChangeRefused(const Session& session, const ClipStream& stream,
                          const std::shared_ptr<StreamInfo>& change) {
   ASSERT_TRUE(session.Status().ok());

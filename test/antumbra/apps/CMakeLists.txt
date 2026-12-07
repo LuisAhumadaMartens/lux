@@ -94,6 +94,16 @@ add_test(NAME lux_cli_headless_hls_gap
 set_tests_properties(lux_cli_headless_hls_gap PROPERTIES
   LABELS "cli_integration")
 
+foreach(_variant IN ITEMS master master-invalid)
+  add_test(NAME lux_cli_headless_hls_${_variant}
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+      "$<TARGET_FILE:lux-cli>"
+      "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "hls-${_variant}")
+  set_tests_properties(lux_cli_headless_hls_${_variant} PROPERTIES
+    LABELS "cli_integration")
+endforeach()
+
 foreach(_container IN ITEMS ts fmp4)
   add_test(NAME lux_cli_headless_hls_paced_${_container}
     COMMAND "${Python3_EXECUTABLE}"
