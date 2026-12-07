@@ -9,6 +9,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "penumbra/desktop/decoder_probe.h"
+#include "penumbra/desktop/ffmpeg_frame.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/port_types.h"
@@ -18,12 +19,14 @@ namespace penumbra::desktop {
 
 inline constexpr std::string_view kFfmpegDecoderPrefix = "ffmpeg.";
 inline constexpr std::string_view kDav1dDecoderName = "dav1d";
+inline constexpr std::string_view kVideoToolboxDecoderPrefix = "videotoolbox.";
 
 struct DesktopDecoderOptions {
   int32_t video_threads = 0;
   bool av1_apply_film_grain = true;
   int32_t av1_max_frame_delay = 0;
   int32_t av1_operating_point = 0;
+  HardwareFrameWrapper videotoolbox_frame_wrapper;
 };
 
 class DesktopComponentFactory final : public ComponentFactory {

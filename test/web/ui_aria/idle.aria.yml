@@ -1,0 +1,11 @@
+- group "Media player":
+  - group "Media player":
+    - slider "Seek" [disabled]: "0"
+    - button "Play" [disabled]
+    - button "Mute"
+    - slider "Volume": "1"
+    - text: 0:00
+    - button "Speed": 1×
+    - button "Statistics"
+    - button "Full screen"
+  - status

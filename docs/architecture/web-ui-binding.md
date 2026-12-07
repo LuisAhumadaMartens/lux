@@ -4,7 +4,7 @@
 `lux_ui_*` functions of the C ABI for one `LuxPlayer`. A renderer sends intents and keys to it and reads six JSON
 sections from it. It holds no player state and no UI state. The headless machine owns both, as
 [ADR-0051](../adr/0051-drive-the-headless-ui-from-one-shared-driver-and-project-it-over-the-c-abi.md) decided.
-The `<lux-player>` element keeps its own logic until #927 makes it a renderer of these sections.
+The [`<lux-player>` element](web-player-element.md) is the renderer: it creates a `LuxUi` for the player it is given.
 
 ## Build
 
