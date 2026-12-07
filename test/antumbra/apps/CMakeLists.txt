@@ -115,6 +115,14 @@ foreach(_container IN ITEMS ts fmp4)
     LABELS "cli_integration")
 endforeach()
 
+add_test(NAME lux_cli_headless_dash_split_paced
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli_http_integration_test.py"
+    "$<TARGET_FILE:lux-cli>"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "dash-split-paced")
+set_tests_properties(lux_cli_headless_dash_split_paced PROPERTIES
+  LABELS "cli_integration")
+
 foreach(_format IN ITEMS hls dash)
   add_test(NAME lux_cli_headless_${_format}_plain
     COMMAND "${Python3_EXECUTABLE}"
