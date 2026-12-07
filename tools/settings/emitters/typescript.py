@@ -13,8 +13,29 @@ TYPE_NAMES = {
 }
 
 
+SAFE_INTEGER = 9007199254740991
+SLIDER_MAX_SPAN = 10000
+NUMERIC_TYPES = ("integer", "duration", "byte_size", "double")
+
+
 def literal(text):
     return json.dumps(text, ensure_ascii=True)
+
+
+def escape_comment_markers(text):
+    return text.replace("//", "/\\/").replace("/*", "/\\*")
+
+
+def number_text(value):
+    if isinstance(value, float):
+        return repr(value)
+    return str(value)
+
+
+def clamp_bound(setting, value):
+    if value is None or setting.type == "double":
+        return value
+    return max(-SAFE_INTEGER, min(SAFE_INTEGER, value))
 
 
 class TypeScriptEmitter(Emitter):
@@ -31,6 +52,8 @@ class TypeScriptEmitter(Emitter):
         return {
             f"{directory}/settings.d.mts": self.declarations(settings),
             f"{directory}/settings.mjs": self.runtime(settings),
+            f"{directory}/settings_panel.d.mts": self.panel_declarations(),
+            f"{directory}/settings_panel.mjs": self.panel_runtime(settings),
         }
 
     def value_type(self, setting):
@@ -71,3 +94,110 @@ class TypeScriptEmitter(Emitter):
                          f"{literal(setting.type)}{comma}")
         lines.append("});")
         return "\n".join(lines) + "\n"
+
+    def control(self, setting):
+        if setting.type == "boolean":
+            return "switch"
+        if setting.type == "enum":
+            return "select"
+        if setting.type in NUMERIC_TYPES:
+            if (setting.minimum is not None and setting.maximum is not None
+                    and setting.maximum - setting.minimum <= SLIDER_MAX_SPAN):
+                return "slider"
+            return "number"
+        if setting.type == "string_list":
+            return "list"
+        if setting.format == "rgb_hex":
+            return "colour"
+        return "text"
+
+    def range_message(self, setting):
+        if setting.type not in NUMERIC_TYPES:
+            return ""
+        unit = f" {setting.unit}" if setting.unit else ""
+        if setting.minimum is not None and setting.maximum is not None:
+            return (f"{setting.key} must be between "
+                    f"{number_text(setting.minimum)} and "
+                    f"{number_text(setting.maximum)}{unit}.")
+        if setting.minimum is not None:
+            return (f"{setting.key} must be at least "
+                    f"{number_text(setting.minimum)}{unit}.")
+        if setting.maximum is not None:
+            return (f"{setting.key} must be at most "
+                    f"{number_text(setting.maximum)}{unit}.")
+        return ""
+
+    def descriptor(self, setting):
+        return {
+            "key": setting.key,
+            "group": setting.key.split(".")[0],
+            "kind": setting.type,
+            "control": self.control(setting),
+            "default": setting.default,
+            "minimum": clamp_bound(setting, setting.minimum),
+            "maximum": clamp_bound(setting, setting.maximum),
+            "rangeMessage": self.range_message(setting),
+            "unit": setting.unit,
+            "format": setting.format,
+            "values": [{"value": value, "description": description}
+                       for value, description in setting.value_docs],
+            "description": setting.description,
+            "apply": setting.apply,
+            "audience": setting.audience,
+            "stability": setting.stability,
+            "since": setting.since,
+            "deprecated": setting.deprecated,
+            "replacement": setting.replacement,
+        }
+
+    def panel_declarations(self):
+        return "\n".join([
+            'import type { LuxSettingKey, LuxSettingKind } from "./settings.mjs";',
+            "",
+            "export type LuxSettingControl =",
+            '  | "switch"',
+            '  | "select"',
+            '  | "slider"',
+            '  | "number"',
+            '  | "text"',
+            '  | "colour"',
+            '  | "list";',
+            "",
+            'export type LuxSettingApply = "live" | "next_load" | "restart";',
+            "",
+            "export interface LuxSettingValueDescriptor {",
+            "  readonly value: string;",
+            "  readonly description: string;",
+            "}",
+            "",
+            "export interface LuxSettingDescriptor {",
+            "  readonly key: LuxSettingKey;",
+            "  readonly group: string;",
+            "  readonly kind: LuxSettingKind;",
+            "  readonly control: LuxSettingControl;",
+            "  readonly default: boolean | number | string | readonly string[];",
+            "  readonly minimum: number | null;",
+            "  readonly maximum: number | null;",
+            "  readonly rangeMessage: string;",
+            "  readonly unit: string;",
+            "  readonly format: string;",
+            "  readonly values: readonly LuxSettingValueDescriptor[];",
+            "  readonly description: string;",
+            "  readonly apply: LuxSettingApply;",
+            '  readonly audience: "integrator" | "end_user";',
+            '  readonly stability: "stable" | "experimental";',
+            "  readonly since: string;",
+            "  readonly deprecated: boolean;",
+            "  readonly replacement: string;",
+            "}",
+            "",
+            "export declare const settingsPanelDescriptors: "
+            "readonly LuxSettingDescriptor[];",
+            "",
+        ])
+
+    def panel_runtime(self, settings):
+        body = json.dumps([self.descriptor(setting) for setting in settings],
+                          indent=2, ensure_ascii=True)
+        return ("export const settingsPanelDescriptors = "
+                f"{escape_comment_markers(body)};\n")
