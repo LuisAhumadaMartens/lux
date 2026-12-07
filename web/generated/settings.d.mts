@@ -68,6 +68,9 @@ export interface LuxSettingValues {
   "live.catchup.max_rate_percent": number;
   "live.catchup.min_rate_percent": number;
   "live.low_latency.enabled": boolean;
+  "live.max_latency_ms": number;
+  "live.min_latency_ms": number;
+  "live.target_latency_ms": number;
   "network.cmcd.content_id": string;
   "network.cmcd.enabled": boolean;
   "network.cmcd.mode": "header" | "query";
