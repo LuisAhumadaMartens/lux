@@ -3158,6 +3158,26 @@ export const settingsPanelDescriptors = [
     "replacement": ""
   },
   {
+    "key": "ui.keyboard_shortcuts.enabled",
+    "group": "ui",
+    "kind": "boolean",
+    "control": "switch",
+    "default": true,
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [],
+    "description": "Whether the web player handles its single-key shortcuts for playback, seeking, volume, mute and captions while it has focus. Native control keys such as Space on a focused button always work.",
+    "apply": "live",
+    "audience": "end_user",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
     "key": "ui.pip.auto_enter",
     "group": "ui",
     "kind": "boolean",
@@ -3210,6 +3230,39 @@ export const settingsPanelDescriptors = [
     "format": "",
     "values": [],
     "description": "Mirrors captions to the platform while the caption overlay is suspended in picture-in-picture.",
+    "apply": "live",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
+    "key": "ui.spatial_navigation",
+    "group": "ui",
+    "kind": "enum",
+    "control": "select",
+    "default": "auto",
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [
+      {
+        "value": "auto",
+        "description": "Enable arrow-key focus navigation when no fine pointer such as a mouse is detected."
+      },
+      {
+        "value": "on",
+        "description": "Always move focus between controls with the arrow keys."
+      },
+      {
+        "value": "off",
+        "description": "Never use arrow-key focus navigation; arrow keys seek and change the volume."
+      }
+    ],
+    "description": "Arrow-key focus navigation between player controls, for TV remotes that deliver arrow and Enter keys.",
     "apply": "live",
     "audience": "integrator",
     "stability": "experimental",

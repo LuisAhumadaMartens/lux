@@ -868,6 +868,11 @@
       "type": "enum",
       "url": "reference/settings/ui/#ui.fullscreen.mode"
     },
+    "ui.keyboard_shortcuts.enabled": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/ui/#ui.keyboard_shortcuts.enabled"
+    },
     "ui.pip.auto_enter": {
       "default": false,
       "type": "boolean",
@@ -882,6 +887,11 @@
       "default": true,
       "type": "boolean",
       "url": "reference/settings/ui/#ui.pip.mirror_captions"
+    },
+    "ui.spatial_navigation": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/ui/#ui.spatial_navigation"
     },
     "ui.spinner.delay_ms": {
       "default": 500,
