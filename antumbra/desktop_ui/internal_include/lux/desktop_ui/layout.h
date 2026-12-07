@@ -1,6 +1,7 @@
 #ifndef LUX_DESKTOP_UI_LAYOUT_H_
 #define LUX_DESKTOP_UI_LAYOUT_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -46,6 +47,25 @@ struct SpinnerLayout {
   float dot = 0;
 };
 
+struct MenuRowLayout {
+  Rect hit;
+  TextBlock label;
+  std::optional<TextBlock> value;
+  std::optional<TextBlock> marker;
+  std::optional<Rect> check;
+  std::int32_t item = -1;
+  bool header = false;
+  bool selected = false;
+  bool highlighted = false;
+};
+
+struct MenuLayout {
+  Rect panel;
+  std::vector<MenuRowLayout> rows;
+
+  [[nodiscard]] std::optional<std::size_t> HitRow(Point point) const;
+};
+
 struct Layout {
   Size viewport;
   Rect band;
@@ -58,6 +78,7 @@ struct Layout {
   float time_font_size = 0;
   std::optional<ErrorLayout> error;
   std::optional<SpinnerLayout> spinner;
+  std::optional<MenuLayout> menu;
 
   [[nodiscard]] const ControlLayout* Find(umbra::ui::ControlId id) const;
   [[nodiscard]] std::optional<umbra::ui::ControlId> HitTest(Point point) const;
@@ -74,6 +95,9 @@ struct LayoutInput {
 };
 
 [[nodiscard]] Layout ComputeLayout(const LayoutInput& input);
+
+[[nodiscard]] std::optional<MenuLayout> PlaceMenu(const LayoutInput& input,
+                                                  const Layout& layout);
 
 [[nodiscard]] double SliderFraction(const ControlLayout& control, float x);
 [[nodiscard]] std::string ClockText(const umbra::ui::SeekBarSection& seek_bar,

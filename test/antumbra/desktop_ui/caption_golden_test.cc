@@ -35,7 +35,6 @@ using umbra::player::TextTrackMode;
 
 constexpr std::size_t kTrackBudgetBytes = 1U << 20;
 constexpr double kPresentationOffsetSeconds = 0.5;
-constexpr double kDefaultCuePosition = 50.0;
 
 std::string Fixture(const std::string& name) {
   const std::optional<std::string> bytes =
@@ -200,11 +199,8 @@ class CaptionGoldenTest : public UiGpuTest {
                         const penumbra::CaptionPreferences& preferences = {}) {
     auto track = DecodeCea(pushes);
     constexpr double kPresentationSeconds = 1.5;
-    std::vector<TextCue> cues = ActiveAt(*track, kPresentationSeconds);
-    for (TextCue& cue : cues) {
-      cue.position = kDefaultCuePosition;
-    }
-    Golden(name, std::move(cues), kPresentationSeconds, preferences);
+    Golden(name, ActiveAt(*track, kPresentationSeconds), kPresentationSeconds,
+           preferences);
   }
 };
 
@@ -214,6 +210,10 @@ TEST_F(CaptionGoldenTest, WebVttSidecar) {
 
 TEST_F(CaptionGoldenTest, WebVttHlsSegmentWithTimestampMap) {
   PayloadGolden("caption_hls_webvtt", "hls.vtt", 10.0);
+}
+
+TEST_F(CaptionGoldenTest, WebVttPlacement) {
+  PayloadGolden("caption_webvtt_placement", "placement.vtt");
 }
 
 TEST_F(CaptionGoldenTest, WebVttInMp4Sample) {
@@ -253,6 +253,16 @@ TEST_F(CaptionGoldenTest, Cea608PopOn) {
   CeaGolden("caption_cea608_pop_on", {Cc608(Join({{0x14, 0x20, 0x14, 0x20},
                                                   Ascii("POP-ON CAPTION"),
                                                   {0x14, 0x2F, 0x14, 0x2F}}))});
+}
+
+TEST_F(CaptionGoldenTest, Cea608PositionedRows) {
+  CeaGolden("caption_cea608_positioned",
+            {Cc608(Join({{0x14, 0x20},
+                         {0x12, 0x54},
+                         Ascii("THIRD ROW TEXT"),
+                         {0x12, 0x72},
+                         Ascii("FOURTH ROW, TEXT"),
+                         {0x14, 0x2F, 0x14, 0x2F}}))});
 }
 
 TEST_F(CaptionGoldenTest, Cea608RollUp) {
@@ -337,8 +347,8 @@ TEST_F(CaptionGoldenTest, DisabledCaptionsPaintNothing) {
 }
 
 TEST_F(CaptionGoldenTest, OnePixelLayoutShiftFailsWithDiffArtefacts) {
-  constexpr double kViewportHeight = testing::kLogicalHeight;
-  constexpr double kOnePixelPercent = 100.0 / kViewportHeight;
+  constexpr double kViewportWidth = testing::kLogicalWidth;
+  constexpr double kOnePixelPercent = 100.0 / kViewportWidth;
   const std::string artefact = "regression_caption_webvtt_sidecar";
   std::filesystem::remove(testing::ActualPath(artefact));
   std::filesystem::remove(testing::DiffPath(artefact));

@@ -1,9 +1,12 @@
 #ifndef PENUMBRA_DESKTOP_AV_SYNC_CAPTURE_H_
 #define PENUMBRA_DESKTOP_AV_SYNC_CAPTURE_H_
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -34,6 +37,8 @@ class AvSyncCapture final {
   [[nodiscard]] double CaptureTimeMilliseconds() const;
   [[nodiscard]] MediaTime PlaybackMediaTime(
       std::chrono::microseconds elapsed) const;
+  void SetPlayerMediaTime(MediaTime time);
+  [[nodiscard]] std::optional<MediaTime> PlayerMediaTime() const;
   [[nodiscard]] std::vector<AvSyncVideoObservation> Video() const;
   [[nodiscard]] std::vector<AvSyncAudioObservation> Audio() const;
   [[nodiscard]] double FirstAudioCaptureMs() const;
@@ -43,8 +48,12 @@ class AvSyncCapture final {
   [[nodiscard]] std::string Failure() const;
 
  private:
+  static constexpr int64_t kNoPlayerMediaTime =
+      std::numeric_limits<int64_t>::min();
+
   std::chrono::steady_clock::time_point start_;
   double playback_rate_;
+  std::atomic<int64_t> player_media_time_us_{kNoPlayerMediaTime};
   mutable std::mutex mutex_;
   std::vector<AvSyncVideoObservation> video_;
   std::vector<AvSyncAudioObservation> audio_;

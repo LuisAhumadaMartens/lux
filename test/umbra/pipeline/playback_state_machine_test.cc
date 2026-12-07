@@ -1687,6 +1687,31 @@ TEST_F(MachineTest, ReadyReportedByOurOwnPauseIsNotAnUnderflow) {
   EXPECT_EQ(machine_->GetState(), S::kPlaying);
 }
 
+TEST_F(MachineTest, LateEventsFromOurOwnRateCommandsAreNotAnUnderflow) {
+  ToReady();
+  StartPlayback();
+  Pause();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  PortState(PlayerState::kReady);
+  PortState(PlayerState::kPresenting);
+  Pull();
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+}
+
+TEST_F(MachineTest, ReadyAfterEveryOwnRateEventIsStillAnUnderflow) {
+  ToReady();
+  StartPlayback();
+  Pause();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  PortState(PlayerState::kReady);
+  PortState(PlayerState::kPresenting);
+  Pull();
+  Stall();
+  EXPECT_EQ(machine_->GetState(), S::kBuffering);
+}
+
 TEST_F(MachineTest, UnderflowWhilePausedIsNotReported) {
   ToPlaying();
   Pause();

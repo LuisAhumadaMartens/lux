@@ -24,6 +24,7 @@
 #include "absl/strings/numbers.h"
 #include "penumbra/desktop/av_sync_capture.h"
 #include "penumbra/desktop/desktop_port.h"
+#include "penumbra/interface/media_time.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
@@ -260,6 +261,8 @@ int RunCapture(int argc, char** argv) {
     while (tasks.RunReady()) {
     }
     player->DispatchEvents();
+    capture->SetPlayerMediaTime(penumbra::MediaTime::FromMicroseconds(
+        std::llround(player->current_time() * 1'000'000.0)));
     tasks.Wait();
   }
   player->DispatchEvents();

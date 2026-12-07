@@ -385,6 +385,7 @@ Layout ComputeLayout(const LayoutInput& input) {
   }
 
   PlaceContentElements(layout, input, style, band_height);
+  layout.menu = PlaceMenu(input, layout);
   return layout;
 }
 
