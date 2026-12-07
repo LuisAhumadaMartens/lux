@@ -788,6 +788,16 @@
       "type": "integer",
       "url": "reference/settings/text/#text.font_size_percent"
     },
+    "text.layout.avoid_controls": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/text/#text.layout.avoid_controls"
+    },
+    "text.layout.safe_area_percent": {
+      "default": 100,
+      "type": "integer",
+      "url": "reference/settings/text/#text.layout.safe_area_percent"
+    },
     "text.position_offset_percent": {
       "default": 0,
       "type": "integer",
