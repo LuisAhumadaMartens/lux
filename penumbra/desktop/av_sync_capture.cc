@@ -1,12 +1,14 @@
 #include "penumbra/desktop/av_sync_capture.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <ratio>
 #include <span>
 #include <string>
@@ -27,6 +29,21 @@ MediaTime AvSyncCapture::PlaybackMediaTime(
     return MediaTime::Infinite();
   }
   return MediaTime::FromMicroseconds(static_cast<int64_t>(media_us));
+}
+
+void AvSyncCapture::SetPlayerMediaTime(MediaTime time) {
+  if (time.is_finite()) {
+    player_media_time_us_.store(time.InMicroseconds(),
+                                std::memory_order_release);
+  }
+}
+
+std::optional<MediaTime> AvSyncCapture::PlayerMediaTime() const {
+  const int64_t value = player_media_time_us_.load(std::memory_order_acquire);
+  if (value == kNoPlayerMediaTime) {
+    return std::nullopt;
+  }
+  return MediaTime::FromMicroseconds(value);
 }
 
 double AvSyncCapture::CaptureTimeMilliseconds() const {
