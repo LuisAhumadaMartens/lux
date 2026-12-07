@@ -496,6 +496,30 @@ TEST(HlsParserTest, AppliesQueryAndImportedVariablesAndRejectsUndefinedNames) {
   EXPECT_TRUE(with_import.ok()) << with_import.status();
 }
 
+TEST(HlsParserTest, MultivariantPlaylistRetainsDefinedVariables) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-DEFINE:NAME=\"host\",VALUE=\"cdn.test\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=1000,CODECS=\"avc1.64001f\"\n"
+      "https://{$host}/video.m3u8\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  ASSERT_EQ(parsed->hls->variables.size(), 1U);
+  EXPECT_EQ(parsed->hls->variables.at("host"), "cdn.test");
+}
+
+TEST(HlsParserTest, MediaPlaylistDoesNotExportImportedVariables) {
+  HlsParserOptions options;
+  options.base_uri = "https://cdn.test/media.m3u8";
+  options.imported_variables.emplace("host", "cdn.test");
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-DEFINE:IMPORT=\"host\"\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://{$host}/segment.ts\n",
+      options);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  EXPECT_TRUE(parsed->hls->variables.empty());
+}
+
 TEST(HlsParserTest, ExpandsStandardVariableReferencesInPlaylistUris) {
   HlsParserOptions options;
   options.query_parameters.emplace("token", "a1");

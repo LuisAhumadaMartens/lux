@@ -26,7 +26,8 @@ decision describes precisely.
    queue: it forwards each port grant to the source and measures `readyState` against what it has written to the
    port. Once a port paces its grants by its decoded output, as gap 2 requires, at most about a second of media is
    ever written ahead, so the four-second rebuffer threshold cannot be reached and the 30-second forward goal means
-   nothing. A grant that the forward goal refuses is dropped, which is the first cause found in #886.
+   nothing. A grant that the forward goal refused was dropped, the first cause found in #886; #891 now retries
+   such grants on a timer, which keeps a stream alive but leaves the buffer where it was.
 
 The gaps cannot be closed one at a time. Emitting `kReady` without backpressure plays a file whose frames were
 already dropped, and adding backpressure without a sample queue makes `HAVE_FUTURE_DATA` unreachable.
@@ -146,7 +147,7 @@ because the meaning of `kReady` is now normative.
 **Follow-ups**
 - Wire `PresentationController` and no-drop output staging into the reference player.
 - Move the state machine to the sample store: fill loop, drain loop and the ready-state rule. This replaces the
-  refill timer that #891 adds for held grants.
+  refill timer that #891 added for held grants.
 - Add the presentation cases to the conformance kit and run them on the desktop port.
 - Use `SampleStore::Rewind` for seeks inside buffered media (#91).
 - A `lux-cli` regression that plays a clip longer than the forward goal in real time (#886, #99).

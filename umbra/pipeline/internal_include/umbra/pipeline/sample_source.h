@@ -60,6 +60,9 @@ class SampleSink {
   virtual void OnOpened(SourceDescription description) = 0;
   virtual void OnOpenFailed(base::ErrorDetail detail) = 0;
   virtual void OnDurationChanged(penumbra::MediaTime duration) = 0;
+  virtual void OnSeekableRangeChanged(std::optional<SeekableRange> range) {
+    static_cast<void>(range);
+  }
   virtual void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                          std::vector<penumbra::EncodedSample> samples) = 0;
   virtual void OnEndOfStream(penumbra::SeekTicket ticket,

@@ -264,6 +264,15 @@ track delivers it again with `from_cache` set, because a reset demuxer needs it.
 and no timing sample. A combined DASH index and init response retains its init slice until delivery even if its cache
 entry is evicted.
 
+A caller can name the track that follows the selected one with `SetSuccessor(kind, successor)`, giving the track, its base
+URL and the time at which it starts. When the stream has queued its last segment (for a dynamic presentation, when the
+period is closed or the frontier has reached its end), the fetcher queues one prefetch item for the initialisation
+section of the successor's first segment, so the period handover finds it in the cache. The item is a `kInit` request,
+so it is dispatched ahead of media. It is never delivered to the sink. The fetcher skips the prefetch when the section is
+already cached, queued or in flight, when the successor's index is not resolved, and when the section needs an HLS key.
+A failed prefetch is dropped without failing the stream; the handover then requests the section normally. A new
+selection or a seek discards the successor, so the caller sets it again after each one.
+
 The key cache is shared by the audio and video loaders and holds at most 64 entries. Its identity combines the
 resolved URI with the key tag's method, format and IV, so a rotation does not reuse the previous tag's bytes. A key
 response is accepted only when it contains exactly 16 bytes.
@@ -295,9 +304,35 @@ the gap is at most 64 KiB and no larger than the sum of their lengths. It passes
 Larger gaps and other cases use separate requests to bound unnecessary transfers. A SegmentBase without an index
 range fetches the complete resource.
 
+For a dynamic HLS presentation, `AdaptiveSource` refreshes each selected media playlist. The refresher parses and
+validates the response away from the control sequence, preserves the selected track identity, and publishes the
+resulting immutable snapshot back to the owner. The owner calls `UpdateTrack` with the refreshed provider. A
+resolver-less dynamic HLS stream waits for that update instead of failing its deferred index request. Playlist
+reload timing and stale-playlist recovery are tracked independently for each selected playlist; an `ENDLIST` response
+stops that playlist, and playback ends once all selected playlists are static. Refresh scheduling uses monotonic time.
+Overlapping media sequences retain their existing presentation times; a non-overlapping window needs program-date-time
+anchors or an exactly contiguous media sequence to be aligned. The first playlist of a selection starts its timeline
+at zero. A rendition whose playlist is first resolved while another selected rendition is already resolved is placed
+on that rendition's timeline using program-date-time, so renditions with different anchors keep their offset; without
+program-date-time on both sides it starts at zero. Media playlists are parsed with the variables that the multivariant
+playlist defines, so `EXT-X-DEFINE:IMPORT` resolves, and playlist requests carry credentials when
+`FetchConfig::include_credentials` is set. Invalid refreshed manifests stop further reloads and
+fail playback with the manifest error. Playlist request failures use per-playlist bounded manifest-load recovery,
+including backoff and eligible `Retry-After` delays; a selected-pathway failover is attempted when available. Exhausted
+or non-retryable failures surface a network error with HTTP status detail. The advertised live window is the
+intersection of selected playlists' available windows. Selected playlists are fetched one at a time, so a refreshed
+rendition can briefly have no overlap with the other rendition's previous snapshot, for example when both advance
+from `[0, 12]` to `[12, 24]`. That response is accepted and the previously published window is kept. The refresh is
+rejected only when the windows still have no overlap after every selected playlist has been refreshed since the
+disagreement began.
+
+Runtime refresh currently accepts a single resolved media index and a single discontinuity period. A refreshed
+playlist that requires combining multiple indexes or discontinuity periods is rejected rather than flattening
+potentially incompatible init segments, keys, or timeline state.
+
 For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
-frontier that fell behind the window jumps to its first segment. Scheduling the refreshes is the parser's job. The
+frontier that fell behind the window jumps to its first segment. The DASH MPD refresher and the HLS media playlist refresher schedule the refreshes. The
 stream reports `OnEndOfStream` for a static presentation, including when its last segments are gaps. A dynamic
 presentation reports it when the selection or the latest `UpdateTrack` supplies a `period_end` and the frontier has
 reached it, or when `period_closed` is set and the index has no segment past the frontier. That lets a multi-period

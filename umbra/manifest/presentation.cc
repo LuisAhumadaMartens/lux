@@ -166,6 +166,15 @@ const Track* SwitchingSet::FindTrack(const TrackId& track_id) const {
   return nullptr;
 }
 
+bool Period::IsContinuousWith(const PeriodId& previous) const {
+  return std::ranges::find(continuous_with, previous) != continuous_with.end();
+}
+
+bool Period::IsConnectedWith(const PeriodId& previous) const {
+  return IsContinuousWith(previous) ||
+         std::ranges::find(connected_with, previous) != connected_with.end();
+}
+
 MediaTime Period::End() const {
   if (!duration.is_finite()) {
     return MediaTime::Infinite();

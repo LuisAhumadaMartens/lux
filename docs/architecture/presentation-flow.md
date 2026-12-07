@@ -215,7 +215,7 @@ keeps the restart keyframe and never touches unread samples, and atomic rewinds.
 | `PresentationController` and its tests | Done, not yet used by the reference player |
 | `SampleStore` and its tests | Done, not yet used by the state machine |
 | Reference player: controller, staging and end of stream after the last output | Open |
-| State machine: fill loop, drain loop and the ready-state rule on the store | Open. Until then it forwards grants to the source, infers an underflow from an unexpected `kReady` and clears it on the next write |
+| State machine: fill loop, drain loop and the ready-state rule on the store | Open. Until then it forwards grants to the source, retries the grants that the goals refuse every 100 ms ([held grants](buffering.md#held-grants)), infers an underflow from an unexpected `kReady` and clears it on the next write |
 | Conformance cases for the presentation states | Open |
 | Seeks inside the store and recreation without a refetch, with the source generation split from the port ticket | Open (#91) |
 
