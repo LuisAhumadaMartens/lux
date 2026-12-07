@@ -13,9 +13,9 @@ function sniff(kind, bytes) {
   if (kind === "dash") {
     return text.includes("<MPD") ? null : "the body is not a DASH manifest";
   }
-  return bytes.length >= 8 && String.fromCharCode(...bytes.slice(4, 8)) === "ftyp"
-    ? null
-    : "the body does not start with an MP4 file type box";
+  const isMp4 = bytes.length >= 8 && String.fromCharCode(...bytes.slice(4, 8)) === "ftyp";
+  const isWebm = bytes.length >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3;
+  return isMp4 || isWebm ? null : "the body starts with neither an MP4 file type box nor a WebM header";
 }
 
 async function readPrefix(response, limit) {

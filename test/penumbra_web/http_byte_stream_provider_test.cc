@@ -180,6 +180,38 @@ TEST_F(HttpByteStreamProviderTest, WithoutRangeSupportTheStreamIsNotSeekable) {
   EXPECT_FALSE(recorder_->info.size.has_value());
 }
 
+TEST_F(HttpByteStreamProviderTest,
+       AKnownLengthWithoutVisibleRangeSupportIsSeekable) {
+  ASSERT_TRUE(Open().ok());
+  ASSERT_TRUE(
+      Wire()
+          .OnResponse(Head(200, {{.name = "Content-Length", .value = "9"}}))
+          .ok());
+  EXPECT_TRUE(recorder_->info.seekable);
+  EXPECT_THAT(recorder_->info.size, Eq(std::optional<uint64_t>(9)));
+}
+
+TEST_F(HttpByteStreamProviderTest,
+       RefusedRangesStayUnseekableWithAKnownLength) {
+  ASSERT_TRUE(Open().ok());
+  ASSERT_TRUE(
+      Wire()
+          .OnResponse(Head(200, {{.name = "Content-Length", .value = "9"},
+                                 {.name = "Accept-Ranges", .value = "none"}}))
+          .ok());
+  EXPECT_FALSE(recorder_->info.seekable);
+}
+
+TEST_F(HttpByteStreamProviderTest,
+       IgnoredRangesStayUnseekableWithAKnownLength) {
+  ASSERT_TRUE(Open(3, 4).ok());
+  ASSERT_TRUE(
+      Wire()
+          .OnResponse(Head(200, {{.name = "Content-Length", .value = "9"}}))
+          .ok());
+  EXPECT_FALSE(recorder_->info.seekable);
+}
+
 TEST_F(HttpByteStreamProviderTest, RangedRequestsAskForTheByteRange) {
   ASSERT_TRUE(Open(100, 50).ok());
   const HttpRequest& request = Transport().requests.at(0);
@@ -243,8 +275,30 @@ TEST_F(HttpByteStreamProviderTest, RejectsMisalignedPartialContent) {
   EXPECT_FALSE(recorder_->opened);
 }
 
-TEST_F(HttpByteStreamProviderTest, RejectsPartialContentWithoutARangeHeader) {
+TEST_F(HttpByteStreamProviderTest,
+       TrustsPartialContentWhoseRangeHeaderIsHidden) {
+  ASSERT_TRUE(Open(100, 4).ok());
+  ASSERT_TRUE(Wire().OnResponse(Head(206)).ok());
+  EXPECT_TRUE(recorder_->info.seekable);
+  EXPECT_FALSE(recorder_->info.size.has_value());
+  ASSERT_TRUE(Wire().OnChunk(Chunk({1, 2})).ok());
+  EXPECT_EQ(Wire().OnChunk(Chunk({3, 4, 5})).code(),
+            absl::StatusCode::kCancelled);
+  EXPECT_THAT(recorder_->data, ElementsAre(1, 2, 3, 4));
+  EXPECT_THAT(recorder_->errors, IsEmpty());
+}
+
+TEST_F(HttpByteStreamProviderTest, RejectsPartialContentWithABadRangeHeader) {
   ASSERT_TRUE(Open(100, 50).ok());
+  EXPECT_EQ(Wire()
+                .OnResponse(Head(206, {{.name = "Content-Range",
+                                        .value = "bytes nonsense"}}))
+                .code(),
+            absl::StatusCode::kDataLoss);
+}
+
+TEST_F(HttpByteStreamProviderTest, RejectsPartialContentWithoutARangeRequest) {
+  ASSERT_TRUE(Open().ok());
   EXPECT_EQ(Wire().OnResponse(Head(206)).code(), absl::StatusCode::kDataLoss);
 }
 

@@ -62,7 +62,8 @@ class WorkflowTest(unittest.TestCase):
         jobs = self.workflow["jobs"]
         gate = jobs["ci-ok"]
         self.assertEqual(gate["if"], "always()")
-        self.assertEqual(set(gate["needs"]), set(jobs) - {"ci-ok", "deploy"})
+        self.assertEqual(set(gate["needs"]),
+                         set(jobs) - {"ci-ok", "deploy", "demo-smoke"})
         step = gate["steps"][-1]
         self.assertEqual(step["env"], {"CI_NEEDS": "${{ toJSON(needs) }}"})
         self.assertEqual(step["run"], "python3 tools/ci/require_ci_jobs.py")
@@ -781,6 +782,58 @@ class PagesWorkflowTest(unittest.TestCase):
             self.assertTrue(deploy["steps"][0]["uses"].startswith(
                 "actions/deploy-pages@"))
         self.assertEqual(set(load("pages-deploy.yml")[1]["on"]), {"workflow_dispatch"})
+
+    def test_the_engine_is_built_for_deployments_and_the_demo_embeds_it(self):
+        jobs = self.workflow["jobs"]
+        engine = jobs["engine"]
+        self.assertEqual(engine["if"], "inputs.include-engine")
+        self.assertNotIn("needs", engine)
+        commands = "\n".join(step.get("run", "") for step in engine["steps"])
+        self.assertIn("cmake --preset wasm-release", commands)
+        self.assertIn("--target lux_web_bindings", commands)
+        self.assertIn("test \"$(jq -r '.\"builtin-baseline\"' vcpkg.json)\"", commands)
+        upload = engine["steps"][-1]
+        self.assertTrue(upload["uses"].startswith("actions/upload-artifact@"))
+        self.assertEqual(upload["with"]["name"], "demo-engine")
+        self.assertEqual(upload["with"]["if-no-files-found"], "error")
+        site = jobs["site"]
+        self.assertEqual(site["needs"], "engine")
+        self.assertIn("!cancelled()", site["if"])
+        self.assertIn("needs.engine.result == 'success'", site["if"])
+        self.assertIn("needs.engine.result == 'skipped'", site["if"])
+        names = [step["name"] for step in site["steps"]]
+        download = site["steps"][names.index("Download the playback engine")]
+        self.assertTrue(download["uses"].startswith("actions/download-artifact@"))
+        self.assertEqual(download["with"]["name"], "demo-engine")
+        self.assertEqual(download["if"], "env.INCLUDE_ENGINE == 'true'")
+        self.assertLess(names.index("Download the playback engine"),
+                        names.index("Build the demo"))
+        build = site["steps"][names.index("Build the demo")]
+        self.assertIn('--engine "$RUNNER_TEMP/engine"', build["run"])
+        self.assertEqual(self.workflow["on"]["workflow_call"]["inputs"]["include-engine"]
+                         ["default"], "false")
+
+    def test_deployments_include_the_engine_and_are_smoke_tested(self):
+        deploy_workflow = load("pages-deploy.yml")[1]["jobs"]
+        self.assertEqual(deploy_workflow["site"]["with"]["include-engine"], "true")
+        self.assertEqual(deploy_workflow["smoke"]["needs"], "deploy")
+        ci = load("ci.yml")[1]["jobs"]
+        self.assertEqual(ci["site"]["with"]["include-engine"],
+                         "${{ github.event_name != 'pull_request' }}")
+        smoke = ci["demo-smoke"]
+        self.assertEqual(smoke["needs"], "deploy")
+        self.assertEqual(smoke["uses"], "./.github/workflows/demo-smoke.yml")
+        self.assertIn("github.ref == 'refs/heads/main'", smoke["if"])
+        self.assertNotIn("pages", smoke.get("permissions", {}))
+        steps = load("demo-smoke.yml")[1]["jobs"]["smoke"]["steps"]
+        commands = "\n".join(step.get("run", "") for step in steps)
+        self.assertIn("demo/smoke.mjs", commands)
+        self.assertIn("--require-engine", commands)
+        wasm = ci["wasm"]["steps"]
+        names = [step["name"] for step in wasm]
+        preview = wasm[names.index("Publish the demo preview")]
+        self.assertEqual(preview["with"]["name"], "demo-preview")
+        self.assertIn("--engine", wasm[names.index("Build the demo preview with the engine")]["run"])
 
     def test_site_build_fails_on_warnings_and_broken_internal_links(self):
         steps = self.workflow["jobs"]["site"]["steps"]

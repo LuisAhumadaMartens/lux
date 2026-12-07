@@ -355,7 +355,7 @@ test("the post-deploy smoke test plays a preset through the ready engine on ever
   mode = "fake";
   for (const profile of ["desktop", "iphone", "android"]) {
     const result = await runSmoke({ url: `${origin}/demo/`, playwright, profile, browserName, timeoutMs: 10000 });
-    assert.deepEqual(result, { profile, engine: "ready", presets: 5, played: true });
+    assert.deepEqual(result, { profile, engine: "ready", presets: 6, played: true });
   }
 });
 
@@ -370,7 +370,15 @@ test("the smoke test fails when the engine is ready but playback never advances"
 test("the smoke test reports a missing engine without playing", { skip: withWasm }, async () => {
   mode = "real";
   const result = await runSmoke({ url: `${origin}/demo/`, playwright, browserName, timeoutMs: 10000 });
-  assert.deepEqual(result, { profile: "desktop", engine: "unavailable", presets: 5, played: false });
+  assert.deepEqual(result, { profile: "desktop", engine: "unavailable", presets: 6, played: false });
+});
+
+test("the smoke test can require the engine", { skip: withWasm }, async () => {
+  mode = "real";
+  await assert.rejects(
+    runSmoke({ url: `${origin}/demo/`, playwright, browserName, timeoutMs: 10000, requireEngine: true }),
+    /engine is unavailable/,
+  );
 });
 
 test("the smoke test fails when the page is missing", async () => {

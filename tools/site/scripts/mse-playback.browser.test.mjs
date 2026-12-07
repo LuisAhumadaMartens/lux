@@ -42,12 +42,37 @@ const fixtures = {
     width: 160,
     height: 96,
   },
+  "/opaque.mp4": {
+    label: "AV1 in progressive MP4 from a server that hides its range headers",
+    file: "test/fixtures/decode/av1_main.mp4",
+    type: "video/mp4",
+    duration: 2,
+    width: 160,
+    height: 96,
+    opaque: true,
+  },
 };
 
 const sources = ["lux", "media_output", "media_source_driver", "source_buffer_queue"];
 
 async function readText(path) {
   return readFile(resolve(repositoryRoot, path));
+}
+
+function trailingFreeBox(size) {
+  const box = Buffer.alloc(size);
+  box.writeUInt32BE(size, 0);
+  box.write("free", 4, "latin1");
+  return box;
+}
+
+async function respondSlowly(response, headers, body) {
+  response.writeHead(200, { ...headers, "content-length": body.length });
+  for (let offset = 0; offset < body.length && !response.destroyed; offset += 16384) {
+    response.write(body.subarray(offset, offset + 16384));
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 3));
+  }
+  response.end();
 }
 
 async function createFixtureServer() {
@@ -68,7 +93,13 @@ async function createFixtureServer() {
     type: "application/wasm",
   });
   for (const [path, fixture] of Object.entries(fixtures)) {
-    files.set(path, { body: await readText(fixture.file), type: fixture.type, ranges: true });
+    const body = await readText(fixture.file);
+    files.set(path, {
+      body: fixture.opaque === true ? Buffer.concat([body, trailingFreeBox(262144)]) : body,
+      type: fixture.type,
+      ranges: true,
+      opaque: fixture.opaque === true,
+    });
   }
   files.set("/", { body: Buffer.from("<!doctype html><title>mse</title>"), type: "text/html" });
   const requests = [];
@@ -83,8 +114,10 @@ async function createFixtureServer() {
     const headers = {
       "content-type": entry.type,
       "access-control-allow-origin": "*",
-      "access-control-expose-headers": "content-range, accept-ranges, content-length",
     };
+    if (!entry.opaque) {
+      headers["access-control-expose-headers"] = "content-range, accept-ranges, content-length";
+    }
     if (entry.ranges && range) {
       const first = Number(range[1]);
       const last = Math.min(range[2] === "" ? entry.body.length - 1 : Number(range[2]), entry.body.length - 1);
@@ -101,6 +134,10 @@ async function createFixtureServer() {
     }
     if (entry.ranges) {
       headers["accept-ranges"] = "bytes";
+    }
+    if (entry.opaque) {
+      respondSlowly(response, headers, entry.body);
+      return;
     }
     response.writeHead(200, headers).end(entry.body);
   });
