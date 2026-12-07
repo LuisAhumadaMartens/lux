@@ -147,7 +147,13 @@ class PlaybackStateMachine {
   EventQueue& Events() { return events_; }
 
  private:
-  enum class PortState : uint8_t { kNone, kReady, kPresenting, kEnded };
+  enum class PortState : uint8_t {
+    kNone,
+    kReady,
+    kPresenting,
+    kEnded,
+    kStarved
+  };
 
   struct TrackState {
     uint32_t track_id = 0;
