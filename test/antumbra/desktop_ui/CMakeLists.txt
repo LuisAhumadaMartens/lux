@@ -3,6 +3,7 @@ find_package(ZLIB REQUIRED)
 add_executable(desktop_ui_unit_test unit_test.cc)
 target_include_directories(desktop_ui_unit_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${PROJECT_SOURCE_DIR}/umbra/player/internal_include"
   "${PROJECT_SOURCE_DIR}/test/umbra/ui")
 target_link_libraries(desktop_ui_unit_test PRIVATE
   lux::desktop_ui umbra::caption_preferences umbra::settings

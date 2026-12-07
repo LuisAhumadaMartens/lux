@@ -225,26 +225,42 @@ void AddWarning(AssResult* result, std::size_t line, std::string reason) {
 }
 
 void SetAlignment(int alignment, TextCue* cue) {
+  const bool positioned = cue->ass_placement == AssCuePlacement::kPositioned;
   const int horizontal = (alignment - 1) % 3;
   if (horizontal == 0) {
     cue->alignment = "left";
     cue->position_alignment = "line-left";
+    if (!positioned) {
+      cue->position = 0.0;
+    }
   } else if (horizontal == 1) {
     cue->alignment = "center";
     cue->position_alignment = "center";
+    if (!positioned) {
+      cue->position = 50.0;
+    }
   } else {
     cue->alignment = "right";
     cue->position_alignment = "line-right";
+    if (!positioned) {
+      cue->position = 100.0;
+    }
   }
   const int vertical = (alignment - 1) / 3;
   if (vertical == 0) {
-    cue->line = 100.0;
+    if (!positioned) {
+      cue->line = 100.0;
+    }
     cue->line_alignment = "end";
   } else if (vertical == 1) {
-    cue->line = 50.0;
+    if (!positioned) {
+      cue->line = 50.0;
+    }
     cue->line_alignment = "center";
   } else {
-    cue->line = 0.0;
+    if (!positioned) {
+      cue->line = 0.0;
+    }
     cue->line_alignment = "start";
   }
   cue->snap_to_lines = false;
@@ -314,6 +330,7 @@ bool ApplyPosition(std::string_view tag, TextCue* cue, int play_res_x,
     cue->position = std::clamp((x * 100.0) / play_res_x, 0.0, 100.0);
     cue->line = std::clamp((y * 100.0) / play_res_y, 0.0, 100.0);
     cue->snap_to_lines = false;
+    cue->ass_placement = AssCuePlacement::kPositioned;
   } else {
     *unsupported = true;
   }
@@ -366,12 +383,6 @@ void ApplyOverride(std::string_view tag, const Style& base_style, Style* style,
 void ParseOverrideBlock(std::string_view block, const Style& base,
                         Style* current, TextCue* cue, int play_res_x,
                         int play_res_y, bool* unsupported) {
-  if (block.find("\\p") != std::string_view::npos ||
-      block.find("\\k") != std::string_view::npos ||
-      block.find("\\t(") != std::string_view::npos ||
-      block.find("\\move(") != std::string_view::npos) {
-    *unsupported = true;
-  }
   std::size_t tag_start = 0;
   while (tag_start < block.size()) {
     const std::size_t slash = block.find('\\', tag_start);
@@ -528,6 +539,7 @@ void ParseDialogueLine(std::string_view line, std::size_t line_number,
     }
   }
   TextCue cue;
+  cue.ass_placement = AssCuePlacement::kAligned;
   cue.id = result->cues.size() + 1;
   cue.start_time = start_time;
   cue.end_time = end_time;

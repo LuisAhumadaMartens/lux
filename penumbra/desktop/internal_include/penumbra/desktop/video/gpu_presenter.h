@@ -126,6 +126,7 @@ class GpuPresenter final : public Presenter {
   [[nodiscard]] std::shared_ptr<GpuContext> Context() const { return context_; }
   [[nodiscard]] PixelSize TargetPixels() const { return target_pixels_; }
   [[nodiscard]] float PixelDensity() const { return pixel_density_; }
+  [[nodiscard]] PixelRect VideoRect() const;
   [[nodiscard]] SDL_Window* Window() const { return options_.window; }
   [[nodiscard]] std::string DriverName() const;
 
@@ -178,6 +179,10 @@ class GpuPresenter final : public Presenter {
     std::shared_ptr<const void> keep_alive;
   };
 
+  static PixelRect FitVideo(const BoundFrame& frame, PixelSize target,
+                            Rational sample_aspect_ratio,
+                            const std::optional<PixelRect>& bounds);
+
   struct TargetSurface {
     SDL_GPUTexture* texture = nullptr;
     SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID;
@@ -226,6 +231,8 @@ class GpuPresenter final : public Presenter {
   std::map<SDL_GPUTextureFormat, PipelinePtr> pipelines_;
   PlaneTextures planes_;
   std::optional<BoundFrame> current_;
+  Rational sample_aspect_ratio_ = Rational::Of(1, 1);
+  std::optional<PixelRect> bounds_;
   TexturePtr offscreen_target_;
   PixelSize target_pixels_;
   float pixel_density_ = 1.0F;

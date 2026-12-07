@@ -298,7 +298,19 @@ range fetches the complete resource.
 For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
 frontier that fell behind the window jumps to its first segment. Scheduling the refreshes is the parser's job. The
-stream reports `OnEndOfStream` only for a static presentation, including when its last segments are gaps.
+stream reports `OnEndOfStream` for a static presentation, including when its last segments are gaps. A dynamic
+presentation reports it when the selection or the latest `UpdateTrack` supplies a `period_end` and the frontier has
+reached it, or when `period_closed` is set and the index has no segment past the frontier. That lets a multi-period
+dynamic presentation hand over to the next period, including when an explicit timeline stops short of its period, while
+a live edge never ends. `UpdateTrack` clears the reported end, so the fetcher reports it again for the refreshed period
+end.
+
+A selection that sets `period_start` is a period handover. It never takes the `UpdateTrack` path, even when the track
+identifier repeats from the previous period. The stream cancels any outstanding work, takes a new generation, forgets the
+cached initialisation key and restarts its frontier and delivered position at `period_start`. The recovery ladder
+forwards `period_start` with the first application of a selection and not with later failovers, and it carries
+`period_end` and `period_closed` into alternative renditions. `RedundancyProvider::SourcesFor` receives the stream kind so
+that audio and video can belong to different periods.
 
 ## Hand-off to the demuxer
 

@@ -207,6 +207,26 @@ TEST(CaptionLayoutTest, AppliesPercentagePositionAndSize) {
   EXPECT_FLOAT_EQ(result[0].rect.y, 300.0F);
 }
 
+TEST(CaptionLayoutTest, CentersLineAnchorAndPreservesFixedOverlaps) {
+  CaptionCueLayout cue;
+  cue.width = 100;
+  cue.height = 40;
+  cue.position_percent = 25;
+  cue.line_percent = 50;
+  cue.line_alignment = CaptionAlignment::kCentre;
+  cue.fixed_position = true;
+  const std::array cues = {cue, cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 400;
+  input.viewport_height = 200;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.x, 50.0F);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 80.0F);
+  EXPECT_EQ(result[0].rect, result[1].rect);
+}
+
 TEST(CaptionLayoutTest, PlacesVerticalCuesAgainstTheSelectedBlockEdge) {
   CaptionCueLayout right_to_left;
   right_to_left.width = 40;

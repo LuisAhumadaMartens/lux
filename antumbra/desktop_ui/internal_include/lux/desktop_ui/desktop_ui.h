@@ -70,11 +70,22 @@ class DesktopUi {
     umbra::ui::TimerFired timer;
   };
 
+  struct PresentationGeometry {
+    penumbra::desktop::PixelSize target;
+    penumbra::desktop::PixelRect video;
+    float density = 1.0F;
+
+    friend bool operator==(const PresentationGeometry&,
+                           const PresentationGeometry&) = default;
+  };
+
   DesktopUi(penumbra::desktop::GpuPresenter& presenter,
             umbra::ui::UiMachine& machine, const DesktopUiOptions& options);
 
   void Dispatch(const std::vector<umbra::ui::Input>& inputs);
   void Apply(const std::vector<umbra::ui::SequencedEffect>& effects);
+  [[nodiscard]] PresentationGeometry Geometry() const;
+  bool ComposeFrame(const PresentationGeometry& geometry);
 
   penumbra::desktop::GpuPresenter& presenter_;
   umbra::ui::UiMachine& machine_;
@@ -89,6 +100,8 @@ class DesktopUi {
   std::shared_ptr<const umbra::ui::ViewModel> snapshot_;
   Layout layout_;
   DrawList draw_list_;
+  PresentationGeometry geometry_;
+  std::int64_t frame_time_us_ = 0;
   std::vector<umbra::player::TextCue> caption_cues_;
   std::int64_t caption_media_time_us_ = 0;
   penumbra::CaptionPreferences caption_preferences_;
