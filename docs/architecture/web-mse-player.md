@@ -24,6 +24,14 @@ or a transport stream that starts at a negative value) never needs a negative de
 reported by the element equals the Umbra media time. `MuxedSegment::start`, `end` and `random_access_points` are
 presentation times in that element timeline.
 
+## Start of the timeline
+
+The player moves the element's playhead across a small hole in the buffered data, up to `gap_tolerance` (500 ms).
+A stream whose timestamps begin well after zero, such as Apple's HLS examples that start at 10 s, would leave the
+element waiting at zero with nothing buffered there. While the playhead still sits where the generation began and
+no track buffers it, the player therefore moves it to the start of the data once every track covers that point, whatever
+the distance. A hole after playback has begun is left to the engine.
+
 ## Fragmented MP4 muxer
 
 `Mp4FragmentMuxer` writes one `ftyp` and `moov` for the track and one `moof` and `mdat` per run of samples.
@@ -53,7 +61,7 @@ presentation times in that element timeline.
 
 ## Tests
 
-`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (36 cases) drives the player against a fake driver:
+`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (39 cases) drives the player against a fake driver:
 initialisation order, grants, ready and presenting transitions, extrapolated media time, seek generations,
 flush generations, gap closing, end of stream, back-buffer eviction at random access points, quota failures with ordered
 retry, streaming pause, user-agent eviction and error mapping. `Mp4FragmentMuxerTest` (13 cases) muxes samples and

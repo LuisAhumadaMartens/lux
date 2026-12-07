@@ -727,6 +727,39 @@ TEST_F(MsePlayerTest, GapBeyondToleranceIsLeftToTheEngine) {
   EXPECT_THAT(Events(), IsEmpty());
 }
 
+TEST_F(MsePlayerTest, StreamStartingLongAfterZeroMovesThePlayheadOnceBuffered) {
+  options_.gap_tolerance = TimeDelta::FromMilliseconds(500);
+  Create();
+  static_cast<void>(Commands());
+  Fill(kVideo, 10000, 2000);
+  source_.Notify();
+  EXPECT_THAT(Commands(), ElementsAre("append:1:init", "append:1:media"));
+
+  Fill(kAudio, 9980, 2000);
+  static_cast<void>(Commands());
+  static_cast<void>(Events());
+  source_.Notify();
+  EXPECT_THAT(Commands(), ElementsAre("current_time:10000"));
+  EXPECT_THAT(Events(), IsEmpty());
+
+  source_.Notify();
+  EXPECT_THAT(Commands(), IsEmpty());
+  EXPECT_THAT(Events(), ElementsAre("ready"));
+  EXPECT_EQ(Now(), Ms(10000));
+}
+
+TEST_F(MsePlayerTest, LateStartWaitsUntilEveryTrackHasData) {
+  options_.gap_tolerance = TimeDelta::FromMilliseconds(500);
+  Create();
+  static_cast<void>(Commands());
+  Fill(kVideo, 10000, 2000);
+  static_cast<void>(Commands());
+  static_cast<void>(Events());
+  source_.Notify();
+  EXPECT_THAT(Commands(), IsEmpty());
+  EXPECT_THAT(Events(), IsEmpty());
+}
+
 TEST_F(MsePlayerTest, EndOfStreamWaitsForEveryTrackAndTheElement) {
   Create();
   StartPresenting();
