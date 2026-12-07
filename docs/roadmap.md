@@ -15,6 +15,14 @@ flowchart LR
   M7 --> M8[M8 Live, Low Latency & Protocols] --> M9[M9 DRM] --> M10[M10 Ads II] --> M11[M11 Quality & 1.0]
 ```
 
+## Where things stand
+
+M0 is complete. M1 to M5 are partly built and none is closed: the desktop port, `lux-cli`, software decoding, the
+demuxers, HLS and DASH parsing and segment playback, the text parsers, the VAST parser and ad scheduling, and the
+web bindings exist, and the exit criteria below are still open. Work on M6 to M11 is ongoing. The
+[README](../README.md#what-works-today) records what was run and observed on `main`, area by area, and the
+[milestones](https://github.com/LuisAhumadaMartens/lux/milestones) show open and closed issues.
+
 ## M0 · Foundations
 
 The skeleton every later milestone builds on.
