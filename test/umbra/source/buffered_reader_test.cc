@@ -308,6 +308,23 @@ TEST_F(BufferedReaderTest, CloseCancelsWorkAndRejectsLaterReads) {
   EXPECT_EQ(late.status().code(), absl::StatusCode::kFailedPrecondition);
 }
 
+TEST_F(BufferedReaderTest, ReleaseCancelsReadAheadAndLeavesTheSourceOpen) {
+  Make(100000, true, true);
+  auto request = StartRead(0, 100);
+  ASSERT_GT(source_->InflightCount(), 0U);
+  Run([this] { reader_->Release(); });
+  EXPECT_FALSE(source_->Closed());
+  source_->DeliverAll();
+  environment_.RunUntilIdle();
+  EXPECT_TRUE(results_.empty());
+  Run([request] { EXPECT_TRUE(request->Cancelled()); });
+  EXPECT_EQ(reader_->BufferedBytes(), 0U);
+  const auto late = ReadAndWait(0, 10);
+  EXPECT_EQ(late.status().code(), absl::StatusCode::kFailedPrecondition);
+  Run([this] { reader_->Close(); });
+  EXPECT_FALSE(source_->Closed());
+}
+
 TEST_F(BufferedReaderTest, DestroyingTheReaderLeavesNoCallbacks) {
   Make(100000, true, true);
   StartRead(0, 100);

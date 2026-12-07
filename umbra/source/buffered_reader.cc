@@ -105,6 +105,23 @@ void BufferedReader::Close() {
   source_->Close();
 }
 
+void BufferedReader::Release() {
+  if (closed_) {
+    return;
+  }
+  closed_ = true;
+  if (fetch_ != nullptr) {
+    fetch_->Cancel();
+    fetch_.reset();
+  }
+  if (pending_.has_value()) {
+    pending_->request->Cancel();
+    pending_.reset();
+  }
+  buffer_.clear();
+  buffer_.shrink_to_fit();
+}
+
 void BufferedReader::Pump() {
   if (closed_) {
     return;
