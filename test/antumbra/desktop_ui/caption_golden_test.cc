@@ -328,6 +328,50 @@ TEST_F(CaptionGoldenTest, BackgroundOpacityPreference) {
   StyleGolden("caption_style_background_opacity", preferences);
 }
 
+penumbra::CaptionPreferences EdgePreferences(penumbra::CaptionEdgeStyle edge) {
+  penumbra::CaptionPreferences preferences;
+  preferences.edge_style = edge;
+  preferences.font_size_scale = 2.5;
+  preferences.text_color =
+      penumbra::CaptionColor{.red = 255, .green = 255, .blue = 255};
+  preferences.background_opacity = 0.0;
+  return preferences;
+}
+
+TEST_F(CaptionGoldenTest, UniformEdgePreference) {
+  StyleGolden("caption_style_edge_uniform",
+              EdgePreferences(penumbra::CaptionEdgeStyle::kUniform));
+}
+
+TEST_F(CaptionGoldenTest, DropShadowEdgePreference) {
+  StyleGolden("caption_style_edge_drop_shadow",
+              EdgePreferences(penumbra::CaptionEdgeStyle::kDropShadow));
+}
+
+TEST_F(CaptionGoldenTest, RaisedEdgePreference) {
+  StyleGolden("caption_style_edge_raised",
+              EdgePreferences(penumbra::CaptionEdgeStyle::kRaised));
+}
+
+TEST_F(CaptionGoldenTest, DepressedEdgePreference) {
+  StyleGolden("caption_style_edge_depressed",
+              EdgePreferences(penumbra::CaptionEdgeStyle::kDepressed));
+}
+
+TEST_F(CaptionGoldenTest, WindowColourPreference) {
+  penumbra::CaptionPreferences preferences;
+  preferences.window_color =
+      penumbra::CaptionColor{.red = 160, .green = 32, .blue = 32};
+  preferences.window_opacity = 1.0;
+  StyleGolden("caption_style_window_colour", preferences);
+}
+
+TEST_F(CaptionGoldenTest, WindowOpacityPreference) {
+  penumbra::CaptionPreferences preferences;
+  preferences.window_opacity = 0.5;
+  StyleGolden("caption_style_window_opacity", preferences);
+}
+
 TEST_F(CaptionGoldenTest, FontSizeScalePreference) {
   penumbra::CaptionPreferences preferences;
   preferences.font_size_scale = 1.5;
