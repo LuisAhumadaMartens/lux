@@ -760,6 +760,45 @@ TEST(TsDemuxerTest, SegmentsFedAfterResetAreFlaggedAndNotAnnouncedAgain) {
   EXPECT_FALSE(output.seek_map->IsSeekable());
 }
 
+TEST(TsDemuxerTest, TimestampUnwrappingContinuesAcrossResetAtRollover) {
+  constexpr uint64_t kTimestampWrap = uint64_t{1} << 33;
+  SyntheticSpec first;
+  first.start = kTimestampWrap - 10800;
+  first.frames = 2;
+  first.audio = false;
+  SyntheticSpec second;
+  second.start = kTimestampWrap + 3600;
+  second.frames = 2;
+  second.audio = false;
+  const Bytes a = Flatten(BuildSynthetic(first).packets);
+  const Bytes b = Flatten(BuildSynthetic(second).packets);
+
+  RecordingOutput output;
+  TsDemuxerOptions options;
+  options.probe_duration = false;
+  TsDemuxer demuxer(output, options);
+  ASSERT_TRUE(DriveBytes(demuxer, a, 4096).status.ok());
+  const size_t first_count = output.samples.size();
+  ASSERT_EQ(first_count, 2U);
+  EXPECT_EQ(output.samples.back().dts.value,
+            static_cast<int64_t>(kTimestampWrap - 7200));
+  EXPECT_EQ(output.samples.back().pts.value,
+            static_cast<int64_t>(kTimestampWrap));
+
+  demuxer.Reset(0);
+  ASSERT_TRUE(DriveBytes(demuxer, b, 4096).status.ok());
+  ASSERT_EQ(output.samples.size(), first_count + 2);
+  EXPECT_EQ(output.samples[first_count].dts.value,
+            static_cast<int64_t>(kTimestampWrap + 3600));
+  EXPECT_EQ(output.samples[first_count].pts.value,
+            static_cast<int64_t>(kTimestampWrap + 10800));
+  EXPECT_TRUE(output.samples[first_count].discontinuity);
+  EXPECT_EQ(output.samples[first_count + 1].dts.value,
+            static_cast<int64_t>(kTimestampWrap + 7200));
+  EXPECT_EQ(output.samples[first_count + 1].pts.value,
+            static_cast<int64_t>(kTimestampWrap + 14400));
+}
+
 TEST(TsDemuxerTest, InputsWithoutTransportPacketsAreCorrupt) {
   Playback empty;
   empty.Play(Bytes{});

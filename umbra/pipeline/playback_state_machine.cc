@@ -445,6 +445,10 @@ absl::Status PlaybackStateMachine::SetTimeUpdateInterval(int interval_ms) {
   return absl::OkStatus();
 }
 
+void PlaybackStateMachine::SetFastSeekSnap(FastSeekSnap snap) {
+  config_.fast_seek_snap = snap;
+}
+
 bool PlaybackStateMachine::Fetching() const {
   if (network_ != NetworkState::kLoading || fetch_complete_ || deferred_open_ ||
       error_.has_value()) {
