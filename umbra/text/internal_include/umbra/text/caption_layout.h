@@ -43,11 +43,14 @@ struct CaptionCueLayout {
   float size_percent = 100;
   std::optional<float> line_percent;
   std::optional<int> snap_line;
+  std::optional<bool> shift_toward_start;
   CaptionAlignment alignment = CaptionAlignment::kCentre;
+  CaptionAlignment line_alignment = CaptionAlignment::kStart;
   CaptionWritingMode writing_mode = CaptionWritingMode::kHorizontal;
   int region_id = 0;
   bool region_scroll_up = false;
   bool bottom_anchored = false;
+  bool fixed_position = false;
   bool grid_positioned = false;
   int grid_column = 0;
   int grid_row = 0;

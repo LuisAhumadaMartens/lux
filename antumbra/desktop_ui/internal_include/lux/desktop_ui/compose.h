@@ -3,9 +3,11 @@
 
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/geometry.h"
 #include "lux/desktop_ui/layout.h"
 #include "lux/desktop_ui/strings.h"
 #include "lux/desktop_ui/text_shaper.h"
@@ -31,6 +33,7 @@ struct FrameInput {
   Interaction interaction;
   float chrome_alpha = 0;
   Size viewport;
+  Rect video_rect;
   float pixel_density = 1;
   const std::vector<umbra::player::TextCue>* captions = nullptr;
   std::int64_t media_time_us = 0;

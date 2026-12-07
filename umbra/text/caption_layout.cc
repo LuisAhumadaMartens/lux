@@ -88,6 +88,8 @@ CaptionRect HorizontalRect(const CaptionCueLayout& cue, const CaptionRect& safe,
     rect.y = safe.y + PercentageOffset(safe.height, *cue.line_percent);
     if (cue.bottom_anchored) {
       rect.y -= height;
+    } else {
+      rect.y = AlignedStart(rect.y, 0.0F, height, cue.line_alignment);
     }
   } else {
     rect.y = safe.y + safe.height - height;
@@ -115,6 +117,8 @@ CaptionRect VerticalRect(const CaptionCueLayout& cue, const CaptionRect& safe,
     rect.x = safe.x + PercentageOffset(safe.width, *cue.line_percent);
     if (cue.bottom_anchored) {
       rect.x -= width;
+    } else {
+      rect.x = AlignedStart(rect.x, 0.0F, width, cue.line_alignment);
     }
   } else {
     rect.x = right_to_left ? safe.x + safe.width - width : safe.x;
@@ -180,15 +184,16 @@ CaptionRect AvoidOverlaps(CaptionRect rect, const CaptionCueLayout& cue,
                           const CaptionRect& safe,
                           const std::vector<PositionedCaption>& placed,
                           std::span<const CaptionCueLayout> cues) {
-  if (cue.grid_positioned || cue.width <= 0 || cue.height <= 0) {
+  if (cue.fixed_position || cue.grid_positioned || cue.width <= 0 ||
+      cue.height <= 0) {
     return rect;
   }
   const bool vertical = cue.writing_mode != CaptionWritingMode::kHorizontal;
-  const bool shift_toward_start =
+  const bool shift_toward_start = cue.shift_toward_start.value_or(
       cue.region_scroll_up ||
       cue.writing_mode == CaptionWritingMode::kVerticalRl ||
       (cue.writing_mode == CaptionWritingMode::kHorizontal &&
-       (cue.snap_line.value_or(-1) < 0 || cue.bottom_anchored));
+       (cue.snap_line.value_or(-1) < 0 || cue.bottom_anchored)));
   const OverlapSearch search{.region_id = cue.region_id,
                              .placed = placed,
                              .cues = cues,
