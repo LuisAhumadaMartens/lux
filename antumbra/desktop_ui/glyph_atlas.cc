@@ -27,7 +27,22 @@ void GlyphAtlas::Reset() {
   cursor_x_ = 0;
   cursor_y_ = 0;
   row_height_ = 0;
-  dirty_ = true;
+  dirty_ = AtlasRegion{.x = 0, .y = 0, .width = size_, .height = size_};
+}
+
+void GlyphAtlas::MarkDirty(const AtlasRegion& region) {
+  if (!dirty_.has_value()) {
+    dirty_ = region;
+    return;
+  }
+  const int left = std::min(dirty_->x, region.x);
+  const int top = std::min(dirty_->y, region.y);
+  const int right =
+      std::max(dirty_->x + dirty_->width, region.x + region.width);
+  const int bottom =
+      std::max(dirty_->y + dirty_->height, region.y + region.height);
+  dirty_ = AtlasRegion{
+      .x = left, .y = top, .width = right - left, .height = bottom - top};
 }
 
 bool GlyphAtlas::Reserve(int width, int height, int& x, int& y) {
@@ -90,7 +105,8 @@ std::optional<AtlasGlyph> GlyphAtlas::Lookup(const FontFace& font,
     entry.v0 = static_cast<float>(y) / atlas;
     entry.u1 = static_cast<float>(x + bitmap->width) / atlas;
     entry.v1 = static_cast<float>(y + bitmap->height) / atlas;
-    dirty_ = true;
+    MarkDirty(AtlasRegion{
+        .x = x, .y = y, .width = bitmap->width, .height = bitmap->height});
   }
   glyphs_.emplace(key, entry);
   return entry;

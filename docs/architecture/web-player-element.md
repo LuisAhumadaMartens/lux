@@ -116,8 +116,10 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
 - Playback of the conformance streams in each browser: the web output path (#146 to #149) is not present, so the
   element is tested against a fake player.
 - An axe-core scan: the dependency is not in the licence policy yet.
-- Sharing the state-machine test vectors from #97: the machine is C++ only today, so the element projects player state
-  directly.
+- Rendering the headless machine: the element still projects player state directly.
+  [ADR-0051](../adr/0051-drive-the-headless-ui-from-one-shared-driver-and-project-it-over-the-c-abi.md) projects the
+  machine through the C ABI, #926 adds the web binding and #927 makes the element render its sections and replay the
+  golden scenarios.
 - Visual snapshots, a style linter for the stylesheet beyond the token test, the buffering spinner delay
   (`ui.spinner.delay_ms`), the quality and audio menus, fullscreen and Picture-in-Picture, and cue markers from loaded
   caption tracks.

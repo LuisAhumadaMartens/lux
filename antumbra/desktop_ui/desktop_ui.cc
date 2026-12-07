@@ -19,8 +19,8 @@
 #include "lux/desktop_ui/embedded_font.h"
 #include "lux/desktop_ui/font_face.h"
 #include "lux/desktop_ui/geometry.h"
-#include "lux/desktop_ui/gpu_renderer.h"
 #include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/overlay_builder.h"
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
@@ -52,19 +52,19 @@ absl::StatusOr<std::unique_ptr<DesktopUi>> DesktopUi::Create(
     return shaper.status();
   }
   ui->shaper_ = *std::move(shaper);
-  absl::StatusOr<std::shared_ptr<UiGpuRenderer>> renderer =
-      UiGpuRenderer::Create(presenter.Context(), ui->shared_face_);
-  if (!renderer.ok()) {
-    return renderer.status();
+  absl::StatusOr<std::shared_ptr<UiOverlayBuilder>> overlay =
+      UiOverlayBuilder::Create(ui->shared_face_);
+  if (!overlay.ok()) {
+    return overlay.status();
   }
-  ui->renderer_ = *std::move(renderer);
-  ui->renderer_->SetBeforePrepare([view = ui.get()] {
+  ui->overlay_ = *std::move(overlay);
+  ui->overlay_->SetBeforeBuild([view = ui.get()] {
     const PresentationGeometry geometry = view->Geometry();
     if (view->snapshot_ != nullptr && geometry != view->geometry_) {
       view->ComposeFrame(geometry);
     }
   });
-  presenter.SetOverlay(ui->renderer_);
+  presenter.SetOverlaySource(ui->overlay_);
   return ui;
 }
 
@@ -78,10 +78,10 @@ DesktopUi::DesktopUi(penumbra::desktop::GpuPresenter& presenter,
       catalogue_(options.locale) {}
 
 DesktopUi::~DesktopUi() {
-  if (renderer_ != nullptr) {
-    renderer_->SetBeforePrepare({});
+  if (overlay_ != nullptr) {
+    overlay_->SetBeforeBuild({});
   }
-  presenter_.SetOverlay(nullptr);
+  presenter_.SetOverlaySource(nullptr);
 }
 
 void DesktopUi::SetTokens(const design_tokens::Context& context,
@@ -235,7 +235,7 @@ bool DesktopUi::ComposeFrame(const PresentationGeometry& geometry) {
   input.caption_preferences = caption_preferences_;
   input.caption_layout = caption_layout_;
   draw_list_ = Compose(input);
-  renderer_->SetDrawList(draw_list_);
+  overlay_->SetDrawList(draw_list_);
   return true;
 }
 
