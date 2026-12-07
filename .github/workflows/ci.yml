@@ -355,6 +355,16 @@ jobs:
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/demo.browser.test.mjs
+      - name: Build the demo preview with the engine
+        working-directory: src/tools/site
+        run: node demo/build.mjs --output "$RUNNER_TEMP/demo-preview" --engine ../../build/wasm-release/web
+      - name: Publish the demo preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: demo-preview
+          path: ${{ runner.temp }}/demo-preview
+          if-no-files-found: error
+          retention-days: 7
       - name: Test the isolation-aware loader
         working-directory: src/tools/site
         run: node scripts/wasm-loader.test.mjs
@@ -809,6 +819,7 @@ jobs:
     uses: ./.github/workflows/pages.yml
     with:
       include-cpp-reference: ${{ needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cpp_reference == 'true' }}
+      include-engine: ${{ github.event_name != 'pull_request' }}
 
   deploy:
     name: Deploy to GitHub Pages
@@ -829,6 +840,14 @@ jobs:
       - name: Deploy the Pages artefact
         id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+
+  demo-smoke:
+    name: Smoke test the deployed demo
+    needs: deploy
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: read
+    uses: ./.github/workflows/demo-smoke.yml
 
   build:
     name: ${{ matrix.name }}

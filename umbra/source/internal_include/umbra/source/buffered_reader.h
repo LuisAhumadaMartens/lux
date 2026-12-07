@@ -41,6 +41,7 @@ class BufferedReader {
   std::shared_ptr<ReadRequest> Read(uint64_t offset, size_t size,
                                     ReadRequest::Callback callback);
   void Close();
+  void Release();
 
   [[nodiscard]] const DataSourceInfo& Info() const;
   [[nodiscard]] size_t BufferedBytes() const;

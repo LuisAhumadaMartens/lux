@@ -94,9 +94,12 @@ class ByteStreamAdapter final : public HttpTransportCallbacks {
       info.content_type = *type;
     }
     const std::string* accept = FindHeader(head.headers, "accept-ranges");
+    const bool length_known =
+        FindHeader(head.headers, "content-length") != nullptr;
     info.seekable =
         head.status == 206 ||
-        (accept != nullptr && absl::EqualsIgnoreCase(*accept, "bytes"));
+        (accept != nullptr && absl::EqualsIgnoreCase(*accept, "bytes")) ||
+        (accept == nullptr && !range_sent_ && length_known);
     if (head.status == 206) {
       if (absl::Status status = ValidatePartial(head, info); !status.ok()) {
         return status;
@@ -179,9 +182,15 @@ class ByteStreamAdapter final : public HttpTransportCallbacks {
   absl::Status ValidatePartial(const HttpResponseHead& head,
                                ByteStreamInfo& info) {
     const std::string* header = FindHeader(head.headers, "content-range");
-    const std::optional<ContentRange> range =
-        header == nullptr ? std::nullopt : ParseContentRange(*header);
-    if (!range_sent_ || !range.has_value() || range->first != offset_) {
+    if (!range_sent_) {
+      return Invalid("HTTP 206 response has an invalid Content-Range");
+    }
+    if (header == nullptr) {
+      info.seekable = true;
+      return absl::OkStatus();
+    }
+    const std::optional<ContentRange> range = ParseContentRange(*header);
+    if (!range.has_value() || range->first != offset_) {
       return Invalid("HTTP 206 response has an invalid Content-Range");
     }
     const uint64_t span = range->last - range->first + 1;

@@ -81,4 +81,4 @@ jobs:
       - name: Install headless Chromium
         run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Open the demo on a desktop, an iPhone and an Android phone profile
-        run: node demo/smoke.mjs --url "$DEMO_URL"
+        run: node demo/smoke.mjs --url "$DEMO_URL" --require-engine

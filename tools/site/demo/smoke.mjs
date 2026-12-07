@@ -3,7 +3,7 @@ import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { contextOptions, profiles } from "./profiles.mjs";
 
-export const defaultPreset = "flower-progressive";
+export const defaultPreset = "big-buck-bunny-webm";
 
 export async function runSmoke({
   url,
@@ -12,6 +12,7 @@ export async function runSmoke({
   preset = defaultPreset,
   timeoutMs = 90000,
   browserName = "chromium",
+  requireEngine = false,
 }) {
   const browser = await playwright[browserName].launch({ headless: true });
   const context = await browser.newContext(contextOptions(profile));
@@ -31,6 +32,9 @@ export async function runSmoke({
     }
     const engine = await page.locator("html").getAttribute("data-engine");
     if (engine !== "ready") {
+      if (requireEngine) {
+        throw new Error(`The playback engine is ${engine}, so the page cannot play a preset`);
+      }
       return { profile, engine, presets, played: false };
     }
     await page.locator(`button[data-preset="${preset}"]`).click();
@@ -53,6 +57,7 @@ async function main() {
       profile: { type: "string", multiple: true },
       preset: { type: "string", default: defaultPreset },
       timeout: { type: "string", default: "90000" },
+      "require-engine": { type: "boolean", default: false },
     },
   });
   if (!values.url) {
@@ -71,6 +76,7 @@ async function main() {
         profile,
         preset: values.preset,
         timeoutMs: Number(values.timeout),
+        requireEngine: values["require-engine"],
       });
       console.log(JSON.stringify(result));
       if (!result.played) {

@@ -333,6 +333,7 @@ class RoutedSource final : public pipeline::SampleSource {
         ReadManifest(detected->type);
         return;
       }
+      reader_->Release();
       DiscoverSiblings();
       auto created = pipeline::ProgressiveSource::Create(
           data_source_, runner_, redactor_,
