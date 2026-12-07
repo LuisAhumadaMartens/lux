@@ -74,6 +74,17 @@ class PacedPlaybackTests(unittest.TestCase):
             )
         )
 
+    def test_splits_a_fragmented_file_at_its_first_moof(self):
+        data = (
+            (16).to_bytes(4, "big") + b"ftyp" + bytes(8)
+            + (12).to_bytes(4, "big") + b"moof" + bytes(4)
+        )
+        init, media = cli.split_at_moof(data)
+        self.assertEqual(init, data[:16])
+        self.assertEqual(media, data[16:])
+        with self.assertRaises(ValueError):
+            cli.split_at_moof(init)
+
 
 class ProgressTests(unittest.TestCase):
     STATS = (
@@ -113,17 +124,6 @@ class ProgressTests(unittest.TestCase):
             0, stats, b"Audio output opened", 2.1, 2.0, expect_progress=True
         )
         self.assertIn("backwards", problem)
-
-    def test_splits_a_fragmented_file_at_its_first_moof(self):
-        data = (
-            (16).to_bytes(4, "big") + b"ftyp" + bytes(8)
-            + (12).to_bytes(4, "big") + b"moof" + bytes(4)
-        )
-        init, media = cli.split_at_moof(data)
-        self.assertEqual(init, data[:16])
-        self.assertEqual(media, data[16:])
-        with self.assertRaises(ValueError):
-            cli.split_at_moof(init)
 
 
 if __name__ == "__main__":
