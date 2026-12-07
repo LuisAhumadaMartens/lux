@@ -235,8 +235,8 @@ class RecordingSink : public SampleSink {
   void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                  std::vector<penumbra::EncodedSample> values) override {
     sample_tickets.push_back(ticket);
-    static_cast<void>(track_id);
     for (auto& sample : values) {
+      sample_track_ids.push_back(track_id);
       samples.push_back(std::move(sample));
     }
   }
@@ -261,6 +261,7 @@ class RecordingSink : public SampleSink {
   SourceDescription description;
   std::vector<penumbra::EncodedSample> samples;
   std::vector<penumbra::SeekTicket> sample_tickets;
+  std::vector<uint32_t> sample_track_ids;
   std::vector<uint32_t> ended_tracks;
   std::vector<penumbra::SeekTicket> ended_tickets;
   std::optional<base::ErrorDetail> error;
@@ -903,9 +904,11 @@ TEST(AdaptiveSourceTest, HlsLiveSourceExposesFetchedSamplesAndSeekableRange) {
   environment.RunUntilIdle();
 
   ASSERT_TRUE(sink->opened);
-  ASSERT_EQ(sink->description.streams.size(), 1U);
+  ASSERT_EQ(sink->description.streams.size(), 2U);
   EXPECT_EQ(sink->description.streams.front().info.type(),
             penumbra::StreamType::kVideo);
+  EXPECT_EQ(sink->description.streams.back().info.type(),
+            penumbra::StreamType::kAudio);
   EXPECT_EQ(sink->description.duration, penumbra::MediaTime::Infinite());
   ASSERT_TRUE(sink->description.seekable_range.has_value());
   EXPECT_EQ(sink->description.seekable_range->start,
@@ -1623,8 +1626,7 @@ TEST(AdaptiveSourceTest, HlsLiveSeekableRangeRequiresValidBounds) {
   }
 }
 
-TEST(AdaptiveSourceTest,
-     HlsMuxedAudioGroupPreservesVideoWithoutUnrelatedAudio) {
+TEST(AdaptiveSourceTest, HlsMuxedAudioGroupPlaysItsAudioWithoutUnrelatedAudio) {
   for (const bool unrelated_audio : {false, true}) {
     SCOPED_TRACE(unrelated_audio);
     base::TestTaskEnvironment environment;
@@ -1685,9 +1687,12 @@ TEST(AdaptiveSourceTest,
     transport->Pump();
     environment.RunUntilIdle();
     ASSERT_TRUE(sink->opened);
-    ASSERT_EQ(sink->description.streams.size(), 1U);
+    ASSERT_EQ(sink->description.streams.size(), 2U);
     EXPECT_EQ(sink->description.streams.front().info.type(),
               penumbra::StreamType::kVideo);
+    EXPECT_EQ(sink->description.streams.back().info.type(),
+              penumbra::StreamType::kAudio);
+    EXPECT_EQ(sink->description.streams.back().info.track_id, 2U);
     EXPECT_TRUE(source->SelectedAudioTrackId().empty());
     ASSERT_EQ(transport->Requests().size(), 1U);
     EXPECT_EQ(transport->Requests().front().url,
@@ -1703,9 +1708,12 @@ TEST(AdaptiveSourceTest,
         EXPECT_FALSE(source->SelectAudioTrack(id.Value()));
       }
       source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+      source->RequestSamples(1, 2, std::numeric_limits<size_t>::max());
     });
     environment.RunUntilIdle();
     EXPECT_FALSE(sink->samples.empty());
+    EXPECT_GT(std::ranges::count(sink->sample_track_ids, 1U), 0);
+    EXPECT_GT(std::ranges::count(sink->sample_track_ids, 2U), 0);
     EXPECT_FALSE(sink->error.has_value());
   }
 }
@@ -2068,9 +2076,21 @@ struct HlsSeekFixture {
     }
   }
 
+  void RequestTrack(penumbra::SeekTicket ticket, uint32_t track_id) {
+    for (int round = 0; round < 8; ++round) {
+      runner->PostTask([this, ticket, track_id] {
+        source->RequestSamples(ticket, track_id,
+                               std::numeric_limits<size_t>::max());
+      });
+      environment.RunUntilIdle();
+      Settle();
+    }
+  }
+
   void SeekTo(penumbra::SeekTicket ticket, std::int64_t seconds) {
     sink->samples.clear();
     sink->sample_tickets.clear();
+    sink->sample_track_ids.clear();
     runner->PostTask([this, ticket, seconds] {
       source->Seek(ticket, penumbra::MediaTime::FromSeconds(seconds));
     });
@@ -2120,12 +2140,44 @@ TEST(AdaptiveSourceTest, HlsTransportStreamSeekKeepsTheOpenedDescription) {
   HlsSeekFixture fixture;
   fixture.Start({0, 0}, {"h264_aac.ts", "h264_aac.ts"});
   const size_t streams = fixture.sink->description.streams.size();
-  ASSERT_EQ(streams, 1U);
+  ASSERT_EQ(streams, 2U);
   fixture.SeekTo(2, 2);
   ASSERT_FALSE(fixture.sink->samples.empty());
   EXPECT_EQ(fixture.sink->description.streams.size(), streams);
   EXPECT_EQ(fixture.sink->description.streams.front().info.type(),
             penumbra::StreamType::kVideo);
+  EXPECT_EQ(fixture.sink->description.streams.back().info.type(),
+            penumbra::StreamType::kAudio);
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsTransportStreamDeliversItsMuxedAudioAndEndsIt) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "h264_aac.ts"});
+  fixture.Request(1);
+  fixture.RequestTrack(1, 2);
+  const auto audio_samples =
+      std::ranges::count(fixture.sink->sample_track_ids, 2U);
+  const auto video_samples =
+      std::ranges::count(fixture.sink->sample_track_ids, 1U);
+  EXPECT_GT(audio_samples, 0);
+  EXPECT_GT(video_samples, 0);
+  EXPECT_GT(std::ranges::count(fixture.sink->ended_tracks, 1U), 0);
+  EXPECT_GT(std::ranges::count(fixture.sink->ended_tracks, 2U), 0);
+  EXPECT_FALSE(fixture.sink->error.has_value());
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsTransportStreamDeliversMuxedAudioAfterASeek) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "h264_aac.ts"});
+  fixture.Request(1);
+  fixture.RequestTrack(1, 2);
+  fixture.SeekTo(2, 2);
+  fixture.RequestTrack(2, 2);
+  EXPECT_GT(std::ranges::count(fixture.sink->sample_track_ids, 2U), 0);
+  EXPECT_GT(std::ranges::count(fixture.sink->ended_tickets, 2U), 0);
+  EXPECT_FALSE(fixture.sink->error.has_value());
   fixture.Close();
 }
 
