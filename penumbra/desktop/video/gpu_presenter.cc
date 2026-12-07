@@ -26,7 +26,8 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "penumbra/desktop/video/color_conversion.h"
-#include "penumbra/desktop/video/overlay.h"
+#include "penumbra/desktop/video/gpu_overlay_renderer.h"
+#include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/plane_layout.h"
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
@@ -213,7 +214,8 @@ GpuPresenter::~GpuPresenter() {
   if (context_ != nullptr && context_->device != nullptr) {
     SDL_WaitForGPUIdle(context_->device);
   }
-  overlay_.reset();
+  overlay_renderer_.reset();
+  overlay_source_.reset();
   current_.reset();
   planes_ = PlaneTextures{};
   offscreen_target_.reset();
@@ -367,20 +369,44 @@ void GpuPresenter::SetWindowLifetime(std::shared_ptr<void> lifetime) {
   context_->window_lifetime = std::move(lifetime);
 }
 
-void GpuPresenter::SetOverlay(std::shared_ptr<GpuOverlay> overlay) {
+void GpuPresenter::SetOverlaySource(std::shared_ptr<OverlaySource> source) {
   if (context_ != nullptr && context_->device != nullptr) {
     SDL_WaitForGPUIdle(context_->device);
   }
-  overlay_ = std::move(overlay);
+  overlay_renderer_.reset();
+  overlay_source_ = std::move(source);
+  if (overlay_source_ != nullptr) {
+    overlay_renderer_ = std::make_unique<GpuOverlayRenderer>(context_);
+  }
 }
 
-OverlayTarget GpuPresenter::OverlayTargetOf(const TargetSurface& target) const {
-  OverlayTarget overlay;
-  overlay.texture = target.texture;
-  overlay.format = target.format;
-  overlay.pixels = target.size;
-  overlay.pixel_density = pixel_density_;
-  return overlay;
+OverlayTargetInfo GpuPresenter::OverlayTargetOf(
+    const TargetSurface& target) const {
+  OverlayTargetInfo info;
+  info.pixels = target.size;
+  info.pixel_density = pixel_density_;
+  return info;
+}
+
+absl::StatusOr<OverlayFrame> GpuPresenter::BuildOverlayFrame(
+    SDL_GPUCommandBuffer* commands, const TargetSurface& target) {
+  if (overlay_source_ == nullptr) {
+    return OverlayFrame{};
+  }
+  const OverlayTargetInfo info = OverlayTargetOf(target);
+  absl::StatusOr<OverlayFrame> frame = overlay_source_->BuildOverlay(info);
+  if (!frame.ok()) {
+    return frame.status();
+  }
+  if (absl::Status status = ValidateOverlayFrame(*frame, info); !status.ok()) {
+    return status;
+  }
+  if (absl::Status status =
+          overlay_renderer_->Prepare(commands, *frame, target.format);
+      !status.ok()) {
+    return status;
+  }
+  return frame;
 }
 
 RefreshRate GpuPresenter::CurrentRefreshRate() const { return refresh_rate_; }
@@ -734,7 +760,7 @@ PixelRect GpuPresenter::VideoRect() const {
 
 absl::StatusOr<PixelRect> GpuPresenter::RecordVideoPass(
     SDL_GPUCommandBuffer* commands, const TargetSurface& target,
-    const PresentRequest& request) {
+    const PresentRequest& request, const OverlayFrame& overlay) {
   SDL_GPUColorTargetInfo color_target{};
   color_target.texture = target.texture;
   color_target.clear_color =
@@ -760,8 +786,8 @@ absl::StatusOr<PixelRect> GpuPresenter::RecordVideoPass(
       DrawVideo(pass, commands, frame, *params, *pipeline, video_rect);
     }
   }
-  if (overlay_ != nullptr) {
-    overlay_->Draw(commands, pass, OverlayTargetOf(target));
+  if (overlay_renderer_ != nullptr) {
+    overlay_renderer_->Draw(commands, pass, overlay, target.size);
   }
   SDL_EndGPURenderPass(pass);
   return video_rect;
@@ -850,17 +876,15 @@ absl::Status GpuPresenter::Present(const PresentRequest& request) {
     return absl::OkStatus();
   }
   target_pixels_ = target->size;
-  if (overlay_ != nullptr) {
-    if (absl::Status status =
-            overlay_->Prepare(commands, OverlayTargetOf(*target));
-        !status.ok()) {
-      SDL_CancelGPUCommandBuffer(commands);
-      CountDrop(request);
-      return status;
-    }
+  const absl::StatusOr<OverlayFrame> overlay =
+      BuildOverlayFrame(commands, *target);
+  if (!overlay.ok()) {
+    SDL_CancelGPUCommandBuffer(commands);
+    CountDrop(request);
+    return overlay.status();
   }
   const absl::StatusOr<PixelRect> video_rect =
-      RecordVideoPass(commands, *target, request);
+      RecordVideoPass(commands, *target, request, *overlay);
   if (!video_rect.ok()) {
     SDL_SubmitGPUCommandBuffer(commands);
     CountDrop(request);

@@ -28,11 +28,13 @@
 #include "lux/desktop_ui/icons.h"
 #include "lux/desktop_ui/input_translator.h"
 #include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/overlay_builder.h"
 #include "lux/desktop_ui/player_menu.h"
 #include "lux/desktop_ui/strings.h"
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
 #include "lux/desktop_ui/text_wrap.h"
+#include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/interface/port_types.h"
 #include "scenarios.h"
 #include "umbra/observability/log.h"
@@ -2185,6 +2187,216 @@ TEST_F(ComposeTest, TheMenuFadesWithTheChrome) {
     }
   }
   EXPECT_TRUE(faded_panel);
+}
+
+class OverlayBuilderTest : public ::testing::Test {
+ protected:
+  static std::shared_ptr<UiOverlayBuilder> MakeBuilder(int atlas_size = 256) {
+    std::shared_ptr<const FontFace> face =
+        *FontFace::Create(EmbeddedFontData());
+    return *UiOverlayBuilder::Create(face, atlas_size);
+  }
+
+  static std::uint32_t GlyphOf(char letter) {
+    const ShapedText shaped =
+        Shaper().Shape(std::string(1, letter), TextDirection::kLeftToRight);
+    return shaped.glyphs.front().glyph;
+  }
+
+  static DrawList TextList(char letter, float size) {
+    DrawList list;
+    list.DrawGlyph(GlyphOf(letter), Point{10.0F, 40.0F}, size,
+                   Rgba{1.0F, 1.0F, 1.0F, 1.0F});
+    return list;
+  }
+
+  static penumbra::desktop::OverlayTargetInfo Target(float density = 1.0F) {
+    return penumbra::desktop::OverlayTargetInfo{
+        .pixels = penumbra::desktop::PixelSize{.width = 200, .height = 100},
+        .pixel_density = density};
+  }
+
+  static const penumbra::desktop::OverlayAtlasUpdate* Find(
+      const penumbra::desktop::OverlayFrame& frame,
+      penumbra::desktop::OverlayAtlas atlas) {
+    for (const penumbra::desktop::OverlayAtlasUpdate& update :
+         frame.atlas_updates) {
+      if (update.atlas == atlas) {
+        return &update;
+      }
+    }
+    return nullptr;
+  }
+};
+
+TEST_F(OverlayBuilderTest, RequiresAFontAndAPositiveAtlas) {
+  EXPECT_FALSE(UiOverlayBuilder::Create(nullptr).ok());
+  std::shared_ptr<const FontFace> face = *FontFace::Create(EmbeddedFontData());
+  EXPECT_FALSE(UiOverlayBuilder::Create(face, 0).ok());
+}
+
+TEST_F(OverlayBuilderTest, BuildsOneTrianglePairPerShape) {
+  auto builder = MakeBuilder();
+  DrawList list;
+  list.FillRoundedRect(Rect{10.0F, 10.0F, 50.0F, 20.0F}, 4.0F,
+                       Rgba{0.1F, 0.2F, 0.3F, 1.0F});
+  list.DrawIcon(Rect{70.0F, 10.0F, 20.0F, 20.0F}, IconId::kPlay,
+                Rgba{1.0F, 1.0F, 1.0F, 1.0F});
+  builder->SetDrawList(list);
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  EXPECT_EQ(frame->vertices.size(), 12U);
+  ASSERT_EQ(frame->batches.size(), 1U);
+  EXPECT_EQ(frame->batches.front().first_vertex, 0U);
+  EXPECT_EQ(frame->batches.front().vertex_count, 12U);
+  EXPECT_EQ(frame->batches.front().scissor,
+            (penumbra::desktop::PixelRect{0, 0, 200, 100}));
+  EXPECT_TRUE(penumbra::desktop::ValidateOverlayFrame(*frame, Target()).ok());
+}
+
+TEST_F(OverlayBuilderTest, ScalesGeometryByThePixelDensity) {
+  auto builder = MakeBuilder();
+  DrawList list;
+  list.FillRoundedRect(Rect{10.0F, 10.0F, 50.0F, 20.0F}, 4.0F,
+                       Rgba{1.0F, 1.0F, 1.0F, 1.0F});
+  builder->SetDrawList(list);
+  const auto frame = builder->BuildOverlay(Target(2.0F));
+  ASSERT_TRUE(frame.ok());
+  ASSERT_FALSE(frame->vertices.empty());
+  EXPECT_FLOAT_EQ(frame->vertices.front().half_width, 50.0F);
+  EXPECT_FLOAT_EQ(frame->vertices.front().half_height, 20.0F);
+  EXPECT_FLOAT_EQ(frame->vertices.front().radius, 8.0F);
+}
+
+TEST_F(OverlayBuilderTest, SplitsBatchesAtClipsAndDropsEmptyOnes) {
+  auto builder = MakeBuilder();
+  const Rgba white{1.0F, 1.0F, 1.0F, 1.0F};
+  const Rect box{10.0F, 10.0F, 30.0F, 30.0F};
+  DrawList list;
+  list.FillRoundedRect(box, 2.0F, white);
+  list.PushClip(Rect{20.0F, 20.0F, 40.0F, 40.0F});
+  list.FillRoundedRect(box, 2.0F, white);
+  list.PopClip();
+  list.PushClip(Rect{500.0F, 500.0F, 40.0F, 40.0F});
+  list.FillRoundedRect(box, 2.0F, white);
+  list.PopClip();
+  builder->SetDrawList(list);
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  ASSERT_EQ(frame->batches.size(), 2U);
+  EXPECT_EQ(frame->batches[1].scissor,
+            (penumbra::desktop::PixelRect{20, 20, 40, 40}));
+  EXPECT_EQ(frame->batches[1].first_vertex, 6U);
+  EXPECT_EQ(frame->vertices.size(), 12U);
+  EXPECT_TRUE(penumbra::desktop::ValidateOverlayFrame(*frame, Target()).ok());
+}
+
+TEST_F(OverlayBuilderTest, SendsBothAtlasesWholeOnTheFirstFrame) {
+  auto builder = MakeBuilder(256);
+  builder->SetDrawList(TextList('H', 16.0F));
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  ASSERT_EQ(frame->atlas_updates.size(), 2U);
+  const auto* icons = Find(*frame, penumbra::desktop::OverlayAtlas::kIcons);
+  const auto* glyphs = Find(*frame, penumbra::desktop::OverlayAtlas::kGlyphs);
+  ASSERT_NE(icons, nullptr);
+  ASSERT_NE(glyphs, nullptr);
+  EXPECT_EQ(icons->atlas_size.width, IconSdfAtlas::Size());
+  EXPECT_EQ(icons->region.width, IconSdfAtlas::Size());
+  EXPECT_EQ(
+      icons->coverage.size(),
+      static_cast<std::size_t>(IconSdfAtlas::Size()) * IconSdfAtlas::Size());
+  EXPECT_EQ(glyphs->atlas_size.width, 256);
+  EXPECT_EQ(glyphs->region.width, 256);
+  EXPECT_EQ(glyphs->region.height, 256);
+  EXPECT_EQ(glyphs->coverage.size(), 256U * 256U);
+  EXPECT_TRUE(penumbra::desktop::ValidateOverlayFrame(*frame, Target()).ok());
+}
+
+TEST_F(OverlayBuilderTest, SendsOnlyTheDirtyRectangleAfterwards) {
+  auto builder = MakeBuilder(256);
+  builder->SetDrawList(TextList('H', 16.0F));
+  ASSERT_TRUE(builder->BuildOverlay(Target()).ok());
+  const auto unchanged = builder->BuildOverlay(Target());
+  ASSERT_TRUE(unchanged.ok());
+  EXPECT_TRUE(unchanged->atlas_updates.empty());
+  builder->SetDrawList(TextList('W', 16.0F));
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  ASSERT_EQ(frame->atlas_updates.size(), 1U);
+  const penumbra::desktop::OverlayAtlasUpdate& update =
+      frame->atlas_updates.front();
+  EXPECT_EQ(update.atlas, penumbra::desktop::OverlayAtlas::kGlyphs);
+  EXPECT_LT(update.region.width, 256);
+  EXPECT_GT(update.region.width, 0);
+  EXPECT_GT(update.region.x, 0);
+  EXPECT_EQ(
+      update.coverage.size(),
+      static_cast<std::size_t>(update.region.width) * update.region.height);
+  EXPECT_TRUE(penumbra::desktop::ValidateOverlayFrame(*frame, Target()).ok());
+  const auto repeated = builder->BuildOverlay(Target());
+  ASSERT_TRUE(repeated.ok());
+  EXPECT_TRUE(repeated->atlas_updates.empty());
+}
+
+TEST_F(OverlayBuilderTest, CopiesTheDirtyRegionRowByRow) {
+  auto builder = MakeBuilder(256);
+  builder->SetDrawList(TextList('H', 16.0F));
+  ASSERT_TRUE(builder->BuildOverlay(Target()).ok());
+  GlyphAtlas reference(256);
+  const std::unique_ptr<FontFace> face = *FontFace::Create(EmbeddedFontData());
+  ASSERT_TRUE(reference.Lookup(*face, GlyphOf('H'), 16.0F).has_value());
+  ASSERT_TRUE(reference.Lookup(*face, GlyphOf('W'), 16.0F).has_value());
+  builder->SetDrawList(TextList('W', 16.0F));
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  const penumbra::desktop::OverlayAtlasUpdate& update =
+      frame->atlas_updates.front();
+  for (int row = 0; row < update.region.height; ++row) {
+    for (int column = 0; column < update.region.width; ++column) {
+      const std::size_t source =
+          (static_cast<std::size_t>(update.region.y + row) * 256) +
+          static_cast<std::size_t>(update.region.x + column);
+      const std::size_t packed =
+          (static_cast<std::size_t>(row) * update.region.width) +
+          static_cast<std::size_t>(column);
+      ASSERT_EQ(update.coverage[packed], reference.Pixels().at(source));
+    }
+  }
+}
+
+TEST_F(OverlayBuilderTest, ResendsTheWholeGlyphAtlasAfterAReset) {
+  auto builder = MakeBuilder(32);
+  builder->SetDrawList(TextList('H', 20.0F));
+  ASSERT_TRUE(builder->BuildOverlay(Target()).ok());
+  ASSERT_EQ(builder->AtlasGlyphCount(), 1U);
+  builder->SetDrawList(TextList('W', 28.0F));
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  EXPECT_EQ(builder->AtlasGlyphCount(), 1U);
+  EXPECT_EQ(frame->vertices.size(), 6U);
+  const auto* glyphs = Find(*frame, penumbra::desktop::OverlayAtlas::kGlyphs);
+  ASSERT_NE(glyphs, nullptr);
+  EXPECT_EQ(glyphs->region.x, 0);
+  EXPECT_EQ(glyphs->region.y, 0);
+  EXPECT_EQ(glyphs->region.width, 32);
+  EXPECT_EQ(glyphs->region.height, 32);
+  EXPECT_EQ(Find(*frame, penumbra::desktop::OverlayAtlas::kIcons), nullptr);
+  EXPECT_TRUE(penumbra::desktop::ValidateOverlayFrame(*frame, Target()).ok());
+}
+
+TEST_F(OverlayBuilderTest, CallsTheHookBeforeEachBuild) {
+  auto builder = MakeBuilder();
+  int calls = 0;
+  builder->SetBeforeBuild([&calls, &builder] {
+    ++calls;
+    builder->SetDrawList(TextList('H', 16.0F));
+  });
+  const auto frame = builder->BuildOverlay(Target());
+  ASSERT_TRUE(frame.ok());
+  EXPECT_EQ(calls, 1);
+  EXPECT_EQ(frame->vertices.size(), 6U);
+  builder->SetBeforeBuild({});
 }
 
 }

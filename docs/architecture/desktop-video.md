@@ -141,7 +141,8 @@ legs.
 ## Deferred
 
 - The frame loop that shares the window thread with the embedder's runner, the media clock and frame selection: #90.
-- The UI, caption and developer-overlay passes of the composition order, and the UI draw list: #98.
+- The developer-overlay pass of the composition order: #98. The UI and caption passes reach the presenter as an
+  `OverlayFrame` ([desktop presenters](desktop-presenters.md#the-overlay)).
 - The audio sink: #69, described in [desktop audio output](desktop-audio.md).
 - The platform vsync and present timing sources, and the `playback.display.rate_match` requests: #379, on the
   Metal presenter of [ADR-0050](../adr/0050-import-hardware-frames-in-the-presenter-and-build-the-native-metal-presenter.md).

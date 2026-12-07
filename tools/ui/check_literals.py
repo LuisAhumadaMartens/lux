@@ -23,6 +23,7 @@ HEX_NUMBER = re.compile(r"\b0[xX][0-9a-fA-F]+\b")
 NUMBER = re.compile(
     r"(?<![\w.])(\d[\d']*\.\d*|\.\d+|\d[\d']*)(?:[eE][+-]?\d+)?[fFuUlL]*(?![\w.])")
 COLOUR_CONSTRUCTION = re.compile(r"\bRgba\s*\{[^}]*\d")
+GPU_TYPE = re.compile(r"SDL_gpu|SDL_GPU")
 
 
 def normalise(number):
@@ -55,8 +56,26 @@ def violations_in(text, name):
     return found
 
 
-def check(root):
+def gpu_violations_in(text, name):
+    found = []
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        if GPU_TYPE.search(line):
+            found.append(f"{name}:{line_number}: SDL_GPU is the presenter's, not the UI's {line.strip()}")
+    return found
+
+
+def gpu_problems(root):
     problems = []
+    directory = root / STYLE_DIRECTORY
+    for path in sorted(directory.rglob("*")):
+        if path.suffix in (".cc", ".h") and path.is_file():
+            relative = f"{STYLE_DIRECTORY}/{path.relative_to(directory).as_posix()}"
+            problems.extend(gpu_violations_in(path.read_text(), relative))
+    return problems
+
+
+def check(root):
+    problems = gpu_problems(root)
     directory = root / STYLE_DIRECTORY
     for name in STYLE_FILES:
         path = directory / name
@@ -69,7 +88,7 @@ def check(root):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Reject literal colours and sizes in the desktop UI renderer's style code.")
+        description="Reject literal colours and sizes in the desktop UI renderer's style code and any SDL_GPU use in the desktop UI.")
     parser.add_argument("--root", type=pathlib.Path, default=ROOT)
     args = parser.parse_args(argv)
     problems = check(args.root)

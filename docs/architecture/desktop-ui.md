@@ -15,26 +15,32 @@ The code is in `antumbra/desktop_ui/` (target `lux::desktop_ui`, namespace `lux:
  SDL event ─► InputTranslator ─► UiMachine::Dispatch ─► effects ─► EffectSink (player, window)
                                         │
                                         ▼ TakeSnapshot() at frame start
- ViewModel ─► ComputeLayout ─► Compose ─► DrawList ─► UiGpuRenderer ─► GpuPresenter overlay pass
+ ViewModel ─► ComputeLayout ─► Compose ─► DrawList ─► UiOverlayBuilder ─► OverlayFrame ─► presenter overlay pass
    tokens ──────────┘             ▲
    playhead, hover, fade, time ───┘
 ```
 
 - `DesktopUi::Frame(now_us)` fires due timers, takes the latest snapshot, computes the layout in logical pixels,
-  composes the draw list and hands it to the GPU renderer. It returns whether anything still animates, so a frame loop
+  composes the draw list and hands it to the overlay builder. It returns whether anything still animates, so a frame loop
   can sleep when the video is paused and nothing moves.
 - `Compose` is a pure function of the ViewModel, the layout, the tokens, the frame time, the pointer's hover and
   press state and the chrome's fade value. It reads no clock and no GPU state, so its output is deterministic.
 - The playhead is extrapolated per frame with `position + rate × (t − anchor)`, clamped to the seekable window,
   as ADR-0028 specifies. The seek bar therefore moves smoothly at 120 and 144 Hz without a snapshot per refresh.
-- `GpuPresenter::SetOverlay` takes a `GpuOverlay`. The presenter calls `Prepare` after it has acquired the target and
-  before the render pass, for uploads, and `Draw` inside the same render pass after the video. Caption commands precede
-  the controls in the UI draw list. The developer overlay belongs after the UI.
+- `UiOverlayBuilder` implements `penumbra::desktop::OverlaySource`. It turns the draw list into an `OverlayFrame`
+  (vertices, batches and atlas updates) and includes no GPU header, so any presenter can draw it. `DesktopUi` passes
+  it to `Presenter::SetOverlaySource`; the presenter calls `BuildOverlay` once per `Present` after it has acquired
+  the target, validates the frame with `ValidateOverlayFrame` and draws the batches inside the same render pass after
+  the video. The presenter owns the `ui` shaders, the pipeline, the vertex buffer and the two atlas textures, as
+  [desktop presenters](desktop-presenters.md#the-overlay) describes. A frame that fails validation fails that
+  `Present` and draws no overlay. A repository check (`tools/ui/check_literals.py`) rejects any `SDL_gpu` include or
+  `SDL_GPU` type under `antumbra/desktop_ui/`. Caption commands precede the controls in the UI draw list. The
+  developer overlay belongs after the UI.
 
 ## Draw list
 
 The draw list is backend-neutral. Its primitives are rounded rectangles with an optional border, SDF icons, glyphs
-and push and pop of a clip rectangle. Coordinates are logical pixels; the GPU renderer multiplies by the window's pixel
+and push and pop of a clip rectangle. Coordinates are logical pixels; the overlay builder multiplies by the window's pixel
 density. `DrawList::Describe()` prints it as text, which the tests use for determinism.
 
 Images are in ADR-0030's list of primitives but M1 draws none, so there is no image command yet.
@@ -46,9 +52,10 @@ Images are in ADR-0030's list of primitives but M1 draws none, so there is no im
   catalogue's direction, which is how the mirrored pseudo-locale works without a bidi library (ADR-0030).
 - `FontFace` loads the same bytes into FreeType and rasterises one glyph at a pixel size, unhinted, so that glyph
   shapes and HarfBuzz advances agree.
-- `GlyphAtlas` packs those bitmaps into a 1024 by 1024 `R8` atlas on the CPU with shelf packing and tracks a dirty flag.
-  The GPU renderer uploads it when it changes. A glyph is keyed by index and pixel size, where the pixel size is the
-  logical size times the pixel density. When the atlas is full the renderer resets it and rebuilds the frame once.
+- `GlyphAtlas` packs those bitmaps into a 1024 by 1024 `R8` atlas on the CPU with shelf packing and tracks the dirty
+  rectangle. The overlay builder sends that rectangle to the presenter as an atlas update, or the whole atlas after the
+  first frame and after a reset. A glyph is keyed by index and pixel size, where the pixel size is the
+  logical size times the pixel density. When the atlas is full the builder resets it and rebuilds the frame once.
 - Glyph origins are rounded to whole device pixels.
 
 The font is Inter Regular 4.1 under the SIL Open Font License, embedded at build time by
