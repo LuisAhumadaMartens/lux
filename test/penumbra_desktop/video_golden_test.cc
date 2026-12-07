@@ -5,13 +5,17 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
 #include "absl/status/statusor.h"
 #include "gpu_test_environment.h"
+#include "offscreen_presenter.h"
 #include "penumbra/desktop/video/color_conversion.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/presentation_timing.h"
@@ -28,8 +32,13 @@
 namespace penumbra::desktop {
 namespace {
 
+using testing::AvailableBackends;
+using testing::CreateOffscreenPresenter;
 using testing::GpuTest;
 using testing::MakeColourBarFrame;
+using testing::OffscreenOptions;
+using testing::OffscreenPresenter;
+using testing::PresenterBackend;
 using testing::TestFrame;
 
 constexpr int kColourBarTolerance = 4;
@@ -185,23 +194,52 @@ void ExpectWithin(const RgbaImage& actual, const RgbaImage& expected,
   EXPECT_LE(total / static_cast<double>(samples), mean_tolerance);
 }
 
-class VideoGoldenTest : public GpuTest {
+std::unique_ptr<OffscreenPresenter> CreateSized(
+    PresenterBackend backend, PixelSize size,
+    ScalingFilter filter = ScalingFilter::kLinear) {
+  OffscreenOptions options;
+  options.logical_size = size;
+  options.scaling_filter = filter;
+  return CreateOffscreenPresenter(backend, options);
+}
+
+RgbaImage Render(OffscreenPresenter& presenter, const TestFrame& frame,
+                 Rational sar = Rational::Of(1, 1)) {
+  PresentRequest request;
+  request.frame = &frame.Frame();
+  request.sample_aspect_ratio = sar;
+  EXPECT_TRUE(presenter.Get().Present(request).ok());
+  absl::StatusOr<RgbaImage> image = presenter.ReadbackTarget();
+  EXPECT_TRUE(image.ok());
+  return image.ok() ? *std::move(image) : RgbaImage{};
+}
+
+std::string BackendCaseName(
+    const ::testing::TestParamInfo<PresenterBackend>& info) {
+  return testing::BackendName(info.param);
+}
+
+template <typename Param>
+std::string BackendTupleName(
+    const ::testing::TestParamInfo<std::tuple<PresenterBackend, Param>>& info) {
+  return testing::BackendName(std::get<0>(info.param)) + "_" +
+         std::to_string(info.index);
+}
+
+class VideoGoldenTest : public ::testing::TestWithParam<PresenterBackend> {
+ protected:
+  static std::unique_ptr<OffscreenPresenter> CreateSized(
+      PixelSize size, ScalingFilter filter = ScalingFilter::kLinear) {
+    return penumbra::desktop::CreateSized(GetParam(), size, filter);
+  }
+};
+
+class SdlGpuTest : public GpuTest {
  protected:
   static std::unique_ptr<GpuPresenter> CreateSized(PixelSize size) {
     GpuPresenterOptions options;
     options.offscreen_logical_size = size;
     return CreatePresenter(options);
-  }
-
-  static RgbaImage Render(GpuPresenter& presenter, const TestFrame& frame,
-                          Rational sar = Rational::Of(1, 1)) {
-    PresentRequest request;
-    request.frame = &frame.Frame();
-    request.sample_aspect_ratio = sar;
-    EXPECT_TRUE(presenter.Present(request).ok());
-    absl::StatusOr<RgbaImage> image = presenter.ReadbackTarget();
-    EXPECT_TRUE(image.ok());
-    return image.ok() ? *std::move(image) : RgbaImage{};
   }
 };
 
@@ -212,17 +250,15 @@ struct BarCase {
   bool full_range;
 };
 
-class ColourBarTest : public VideoGoldenTest,
-                      public ::testing::WithParamInterface<BarCase> {};
+class ColourBarTest
+    : public ::testing::TestWithParam<std::tuple<PresenterBackend, BarCase>> {};
 
 TEST_P(ColourBarTest, RendersReferenceRgbWithinTolerance) {
-  if (!available_) {
-    return;
-  }
-  const BarCase& test = GetParam();
-  auto presenter = CreateSized(testing::Size(128, 32));
+  const PresenterBackend backend = std::get<0>(GetParam());
+  const BarCase& test = std::get<1>(GetParam());
+  auto presenter = CreateSized(backend, testing::Size(128, 32));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   ColorSpace color;
   color.matrix = test.matrix_code;
@@ -244,24 +280,24 @@ TEST_P(ColourBarTest, RendersReferenceRgbWithinTolerance) {
 
 INSTANTIATE_TEST_SUITE_P(
     Bt601AndBt709LimitedAndFull, ColourBarTest,
-    ::testing::Values(
-        BarCase{PixelFormat::kI420, MatrixStandard::kBt601, 6, false},
-        BarCase{PixelFormat::kI420, MatrixStandard::kBt601, 6, true},
-        BarCase{PixelFormat::kI420, MatrixStandard::kBt709, 1, false},
-        BarCase{PixelFormat::kI420, MatrixStandard::kBt709, 1, true},
-        BarCase{PixelFormat::kNv12, MatrixStandard::kBt601, 6, false},
-        BarCase{PixelFormat::kNv12, MatrixStandard::kBt709, 1, true},
-        BarCase{PixelFormat::kP010, MatrixStandard::kBt601, 6, false},
-        BarCase{PixelFormat::kP010, MatrixStandard::kBt709, 1, false},
-        BarCase{PixelFormat::kP010, MatrixStandard::kBt709, 1, true}));
+    ::testing::Combine(
+        ::testing::ValuesIn(AvailableBackends()),
+        ::testing::Values(
+            BarCase{PixelFormat::kI420, MatrixStandard::kBt601, 6, false},
+            BarCase{PixelFormat::kI420, MatrixStandard::kBt601, 6, true},
+            BarCase{PixelFormat::kI420, MatrixStandard::kBt709, 1, false},
+            BarCase{PixelFormat::kI420, MatrixStandard::kBt709, 1, true},
+            BarCase{PixelFormat::kNv12, MatrixStandard::kBt601, 6, false},
+            BarCase{PixelFormat::kNv12, MatrixStandard::kBt709, 1, true},
+            BarCase{PixelFormat::kP010, MatrixStandard::kBt601, 6, false},
+            BarCase{PixelFormat::kP010, MatrixStandard::kBt709, 1, false},
+            BarCase{PixelFormat::kP010, MatrixStandard::kBt709, 1, true})),
+    BackendTupleName<BarCase>);
 
-TEST_F(VideoGoldenTest, WrongMatrixTagIsDetectable) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, WrongMatrixTagIsDetectable) {
   auto presenter = CreateSized(testing::Size(128, 32));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   ColorSpace tagged;
   tagged.matrix = 1;
@@ -279,17 +315,15 @@ struct GoldenCase {
   ChromaSiting siting;
 };
 
-class GoldenFrameTest : public VideoGoldenTest,
-                        public ::testing::WithParamInterface<GoldenCase> {};
+class GoldenFrameTest : public ::testing::TestWithParam<
+                            std::tuple<PresenterBackend, GoldenCase>> {};
 
 TEST_P(GoldenFrameTest, MatchesCpuReferenceFrame) {
-  if (!available_) {
-    return;
-  }
-  const GoldenCase& test = GetParam();
-  auto presenter = CreateSized(testing::Size(64, 48));
+  const PresenterBackend backend = std::get<0>(GetParam());
+  const GoldenCase& test = std::get<1>(GetParam());
+  auto presenter = CreateSized(backend, testing::Size(64, 48));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   ColorSpace color;
   color.matrix = test.matrix_code;
@@ -303,22 +337,23 @@ TEST_P(GoldenFrameTest, MatchesCpuReferenceFrame) {
 
 INSTANTIATE_TEST_SUITE_P(
     FormatsRangesAndSiting, GoldenFrameTest,
-    ::testing::Values(
-        GoldenCase{PixelFormat::kI420, 1, false, ChromaSiting::kLeft},
-        GoldenCase{PixelFormat::kI420, 1, false, ChromaSiting::kCenter},
-        GoldenCase{PixelFormat::kI420, 6, true, ChromaSiting::kTopLeft},
-        GoldenCase{PixelFormat::kNv12, 1, false, ChromaSiting::kUnspecified},
-        GoldenCase{PixelFormat::kNv12, 6, true, ChromaSiting::kCenter},
-        GoldenCase{PixelFormat::kP010, 1, false, ChromaSiting::kLeft},
-        GoldenCase{PixelFormat::kP010, 9, true, ChromaSiting::kTopLeft}));
+    ::testing::Combine(
+        ::testing::ValuesIn(AvailableBackends()),
+        ::testing::Values(
+            GoldenCase{PixelFormat::kI420, 1, false, ChromaSiting::kLeft},
+            GoldenCase{PixelFormat::kI420, 1, false, ChromaSiting::kCenter},
+            GoldenCase{PixelFormat::kI420, 6, true, ChromaSiting::kTopLeft},
+            GoldenCase{PixelFormat::kNv12, 1, false,
+                       ChromaSiting::kUnspecified},
+            GoldenCase{PixelFormat::kNv12, 6, true, ChromaSiting::kCenter},
+            GoldenCase{PixelFormat::kP010, 1, false, ChromaSiting::kLeft},
+            GoldenCase{PixelFormat::kP010, 9, true, ChromaSiting::kTopLeft})),
+    BackendTupleName<GoldenCase>);
 
-TEST_F(VideoGoldenTest, ChromaSitingChangesTheRenderedFrame) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, ChromaSitingChangesTheRenderedFrame) {
   auto presenter = CreateSized(testing::Size(64, 48));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   ColorSpace left;
   left.matrix = 1;
@@ -342,13 +377,10 @@ TEST_F(VideoGoldenTest, ChromaSitingChangesTheRenderedFrame) {
                kGoldenMeanTolerance);
 }
 
-TEST_F(VideoGoldenTest, AnamorphicClipUsesDisplayAspectRatio) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, AnamorphicClipUsesDisplayAspectRatio) {
   auto presenter = CreateSized(testing::Size(800, 480));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   ColorSpace color;
   color.matrix = 6;
@@ -368,13 +400,10 @@ TEST_F(VideoGoldenTest, AnamorphicClipUsesDisplayAspectRatio) {
   EXPECT_LT(PixelAt(square, 220 + 4, 240).red, 50);
 }
 
-TEST_F(VideoGoldenTest, WideFrameIsLetterboxed) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, WideFrameIsLetterboxed) {
   auto presenter = CreateSized(testing::Size(320, 320));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   ColorSpace color;
   color.matrix = 1;
@@ -388,13 +417,10 @@ TEST_F(VideoGoldenTest, WideFrameIsLetterboxed) {
   EXPECT_GT(PixelAt(image, 100, 248).green, 200);
 }
 
-TEST_F(VideoGoldenTest, BoundsRestrictTheVideoRectangle) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, BoundsRestrictTheVideoRectangle) {
   auto presenter = CreateSized(testing::Size(200, 200));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   ColorSpace color;
   color.matrix = 1;
@@ -403,22 +429,16 @@ TEST_F(VideoGoldenTest, BoundsRestrictTheVideoRectangle) {
   PresentRequest request;
   request.frame = &frame.Frame();
   request.bounds = testing::Rect(100, 100, 100, 100);
-  ASSERT_TRUE(presenter->Present(request).ok());
+  ASSERT_TRUE(presenter->Get().Present(request).ok());
   const RgbaImage image = *presenter->ReadbackTarget();
   EXPECT_EQ(PixelAt(image, 50, 50).green, 0);
   EXPECT_GT(PixelAt(image, 106, 150).green, 200);
 }
 
-TEST_F(VideoGoldenTest, ScalingFilterSelectsInterpolation) {
-  if (!available_) {
-    return;
-  }
-  GpuPresenterOptions options;
-  options.offscreen_logical_size = testing::Size(16, 16);
-  options.scaling_filter = ScalingFilter::kNearest;
-  auto presenter = CreatePresenter(options);
+TEST_P(VideoGoldenTest, ScalingFilterSelectsInterpolation) {
+  auto presenter = CreateSized(testing::Size(16, 16), ScalingFilter::kNearest);
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   ColorSpace color;
   color.full_range = true;
@@ -439,20 +459,17 @@ TEST_F(VideoGoldenTest, ScalingFilterSelectsInterpolation) {
   EXPECT_EQ(PixelAt(nearest, 4, 0).red, PixelAt(nearest, 7, 0).red);
   EXPECT_NE(PixelAt(nearest, 3, 0).red, PixelAt(nearest, 4, 0).red);
 
-  ASSERT_TRUE(presenter->SetScalingFilter(ScalingFilter::kLinear).ok());
+  ASSERT_TRUE(presenter->Get().SetScalingFilter(ScalingFilter::kLinear).ok());
   const RgbaImage linear = Render(*presenter, frame);
   const int middle = PixelAt(linear, 5, 0).red;
   EXPECT_GT(middle, 5);
   EXPECT_LT(middle, 250);
 }
 
-TEST_F(VideoGoldenTest, OpaqueSurfaceMatchesCpuPlanes) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, OpaqueSurfaceMatchesCpuPlanes) {
   auto presenter = CreateSized(testing::Size(64, 48));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   ColorSpace color;
   color.matrix = 1;
@@ -470,20 +487,17 @@ TEST_F(VideoGoldenTest, OpaqueSurfaceMatchesCpuPlanes) {
   opaque.storage = MakeOpaqueStorage(*std::move(surface));
   PresentRequest request;
   request.frame = &opaque;
-  ASSERT_TRUE(presenter->Present(request).ok());
+  ASSERT_TRUE(presenter->Get().Present(request).ok());
   const RgbaImage from_surface = *presenter->ReadbackTarget();
   ExpectWithin(from_surface, from_planes, 1, 0.1);
-  EXPECT_EQ(presenter->Capabilities().imported_surface_kinds.front(),
+  EXPECT_EQ(presenter->Get().Capabilities().imported_surface_kinds.front(),
             SurfaceKind::kTexturePlanes);
 }
 
-TEST_F(VideoGoldenTest, OpaqueFrameWithoutSurfaceIsDropped) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, OpaqueFrameWithoutSurfaceIsDropped) {
   auto presenter = CreateSized(testing::Size(32, 32));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   DecodedVideoFrame opaque;
   opaque.format = PixelFormat::kOpaque;
@@ -491,9 +505,9 @@ TEST_F(VideoGoldenTest, OpaqueFrameWithoutSurfaceIsDropped) {
   opaque.height = 16;
   PresentRequest request;
   request.frame = &opaque;
-  EXPECT_FALSE(presenter->Present(request).ok());
-  EXPECT_EQ(presenter->Stats().dropped_frames, 1U);
-  EXPECT_EQ(presenter->Stats().presented_frames, 0U);
+  EXPECT_FALSE(presenter->Get().Present(request).ok());
+  EXPECT_EQ(presenter->Get().Stats().dropped_frames, 1U);
+  EXPECT_EQ(presenter->Get().Stats().presented_frames, 0U);
 }
 
 class RecordingObserver final : public PresenterObserver {
@@ -513,16 +527,13 @@ class RecordingObserver final : public PresenterObserver {
   std::vector<PresentFeedback> feedback;
 };
 
-TEST_F(VideoGoldenTest, CountsPresentedAndDroppedFramesAndReportsTimestamps) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, CountsPresentedAndDroppedFramesAndReportsTimestamps) {
   auto presenter = CreateSized(testing::Size(64, 64));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   auto observer = std::make_shared<RecordingObserver>();
-  presenter->SetObserver(observer);
+  presenter->Get().SetObserver(observer);
   ColorSpace color;
   color.matrix = 1;
   TestFrame frame = MakeColourBarFrame(PixelFormat::kI420, 64, 64, color,
@@ -532,18 +543,18 @@ TEST_F(VideoGoldenTest, CountsPresentedAndDroppedFramesAndReportsTimestamps) {
         MediaTime::FromMilliseconds(static_cast<int64_t>(index) * 40);
     PresentRequest request;
     request.frame = &frame.Frame();
-    ASSERT_TRUE(presenter->Present(request).ok());
+    ASSERT_TRUE(presenter->Get().Present(request).ok());
   }
   for (int index = 0; index < 3; ++index) {
-    ASSERT_TRUE(presenter->Present(PresentRequest{}).ok());
+    ASSERT_TRUE(presenter->Get().Present(PresentRequest{}).ok());
   }
   TestFrame broken(PixelFormat::kI420, 64, 64, color);
   broken.Frame().planes[0].data = nullptr;
   PresentRequest bad;
   bad.frame = &broken.Frame();
-  EXPECT_FALSE(presenter->Present(bad).ok());
+  EXPECT_FALSE(presenter->Get().Present(bad).ok());
 
-  const PresenterStats stats = presenter->Stats();
+  const PresenterStats stats = presenter->Get().Stats();
   EXPECT_EQ(stats.presented_frames, 5U);
   EXPECT_EQ(stats.repeated_refreshes, 3U);
   EXPECT_EQ(stats.dropped_frames, 1U);
@@ -560,29 +571,23 @@ TEST_F(VideoGoldenTest, CountsPresentedAndDroppedFramesAndReportsTimestamps) {
   EXPECT_EQ(observer->records[0].video_rect, (testing::Rect(0, 0, 64, 64)));
 }
 
-TEST_F(VideoGoldenTest, ReportsCapabilitiesAndUnknownOffscreenRefreshRate) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, ReportsCapabilitiesAndUnknownOffscreenRefreshRate) {
   auto presenter = CreateSized(testing::Size(32, 32));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
-  const PresenterCapabilities capabilities = presenter->Capabilities();
+  const PresenterCapabilities capabilities = presenter->Get().Capabilities();
   EXPECT_TRUE(capabilities.offscreen);
   EXPECT_FALSE(capabilities.backend.empty());
   EXPECT_EQ(capabilities.present_timing, PresentTimingSupport::kNone);
   EXPECT_FALSE(capabilities.present_timing_fallback_reason.empty());
   EXPECT_EQ(capabilities.rate_match.status,
             DisplayRateMatchStatus::kUnknownContentRate);
-  EXPECT_FALSE(presenter->CurrentRefreshRate().is_known());
-  EXPECT_TRUE(presenter->CurrentRefreshRate().Interval().is_unknown());
+  EXPECT_FALSE(presenter->Get().CurrentRefreshRate().is_known());
+  EXPECT_TRUE(presenter->Get().CurrentRefreshRate().Interval().is_unknown());
 }
 
-TEST_F(VideoGoldenTest, RejectsInvalidFramesInFlight) {
-  if (!available_) {
-    return;
-  }
+TEST_F(SdlGpuTest, RejectsInvalidFramesInFlight) {
   GpuPresenterOptions options;
   options.frames_in_flight = 4;
   EXPECT_FALSE(GpuPresenter::Create(options).ok());
@@ -611,13 +616,10 @@ class ScriptedFrames final : public VideoFrameSource {
   size_t next_ = 0;
 };
 
-TEST_F(VideoGoldenTest, VideoSinkPullsDueFramesAndReportsQuality) {
-  if (!available_) {
-    return;
-  }
+TEST_F(SdlGpuTest, VideoSinkPullsDueFramesAndReportsQuality) {
   auto presenter = CreateSized(testing::Size(64, 64));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
   ColorSpace color;
   color.matrix = 1;
@@ -644,23 +646,20 @@ TEST_F(VideoGoldenTest, VideoSinkPullsDueFramesAndReportsQuality) {
   EXPECT_FALSE(sink.RunFrame(MediaTime::Zero()).ok());
 }
 
-TEST_F(VideoGoldenTest, RepeatedResizeAndPixelDensityChangesLeakNothing) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, RepeatedResizeAndPixelDensityChangesLeakNothing) {
   auto presenter = CreateSized(testing::Size(64, 64));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
-  const std::shared_ptr<GpuContext> context = presenter->Context();
+  const std::function<int64_t()> live = presenter->LiveObjects();
   ColorSpace color;
   color.matrix = 1;
   const TestFrame frame = MakeColourBarFrame(PixelFormat::kI420, 64, 48, color,
                                              MatrixStandard::kBt709);
   PresentRequest request;
   request.frame = &frame.Frame();
-  ASSERT_TRUE(presenter->Present(request).ok());
-  const int64_t baseline = context->counters.Live();
+  ASSERT_TRUE(presenter->Get().Present(request).ok());
+  const int64_t baseline = live();
   const std::array<float, 4> densities = {1.0F, 1.5F, 2.0F, 3.0F};
   for (int index = 0; index < 200; ++index) {
     const PixelSize logical =
@@ -669,29 +668,24 @@ TEST_F(VideoGoldenTest, RepeatedResizeAndPixelDensityChangesLeakNothing) {
         densities.at(static_cast<size_t>(index) % densities.size());
     ASSERT_TRUE(presenter->ResizeOffscreen(logical, density).ok());
     EXPECT_EQ(presenter->TargetPixels(), ScaleToPixels(logical, density));
-    ASSERT_TRUE(presenter->Present(request).ok());
+    ASSERT_TRUE(presenter->Get().Present(request).ok());
     if (index % 25 == 0) {
       const absl::StatusOr<RgbaImage> image = presenter->ReadbackTarget();
       ASSERT_TRUE(image.ok());
       EXPECT_EQ(image->size, ScaleToPixels(logical, density));
     }
-    EXPECT_EQ(context->counters.Live(), baseline);
+    EXPECT_EQ(live(), baseline);
   }
   presenter.reset();
-  EXPECT_EQ(context->counters.Live(), 0);
-  EXPECT_EQ(context->counters.textures.load(), 0);
-  EXPECT_EQ(context->counters.transfer_buffers.load(), 0);
+  EXPECT_EQ(live(), 0);
 }
 
-TEST_F(VideoGoldenTest, ChangingFrameSizeAndFormatReplacesPlaneTextures) {
-  if (!available_) {
-    return;
-  }
+TEST_P(VideoGoldenTest, ChangingFrameSizeAndFormatReplacesPlaneTextures) {
   auto presenter = CreateSized(testing::Size(64, 64));
   if (presenter == nullptr) {
-    return;
+    GTEST_SKIP() << "The presenter is unavailable";
   }
-  const std::shared_ptr<GpuContext> context = presenter->Context();
+  const std::function<int64_t()> live = presenter->LiveObjects();
   ColorSpace color;
   color.matrix = 1;
   const std::array<std::pair<PixelFormat, int32_t>, 6> sequence = {{
@@ -708,15 +702,19 @@ TEST_F(VideoGoldenTest, ChangingFrameSizeAndFormatReplacesPlaneTextures) {
         MakeColourBarFrame(format, width, 16, color, MatrixStandard::kBt709);
     PresentRequest request;
     request.frame = &frame.Frame();
-    ASSERT_TRUE(presenter->Present(request).ok());
-    counts.push_back(context->counters.Live());
+    ASSERT_TRUE(presenter->Get().Present(request).ok());
+    counts.push_back(live());
   }
   EXPECT_EQ(counts[0], counts[3]);
   EXPECT_EQ(counts[1], counts[4]);
   EXPECT_EQ(counts[2], counts[5]);
   presenter.reset();
-  EXPECT_EQ(context->counters.Live(), 0);
+  EXPECT_EQ(live(), 0);
 }
+
+INSTANTIATE_TEST_SUITE_P(Backends, VideoGoldenTest,
+                         ::testing::ValuesIn(AvailableBackends()),
+                         BackendCaseName);
 
 }
 }

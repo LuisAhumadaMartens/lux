@@ -82,8 +82,14 @@ endif()
 
 add_executable(penumbra_desktop_golden_test
   gpu_presenter_conformance_test.cc
+  offscreen_presenter.cc
   presenter_conformance.cc
   video_golden_test.cc)
+if(APPLE)
+  target_sources(penumbra_desktop_golden_test PRIVATE
+    metal_presenter_conformance_test.cc
+    metal_presenter_test.cc)
+endif()
 target_link_libraries(penumbra_desktop_golden_test PRIVATE
   penumbra::desktop penumbra::desktop_port GTest::gtest_main)
 lux_target_options(penumbra_desktop_golden_test)

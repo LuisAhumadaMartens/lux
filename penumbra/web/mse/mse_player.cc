@@ -673,12 +673,23 @@ class Core final : public MediaSourceClient,
     return end;
   }
 
+  [[nodiscard]] bool NothingBuffered(MediaTime position) const {
+    return std::ranges::none_of(tracks_, [position](const Track& track) {
+      return std::ranges::any_of(track.buffered,
+                                 [position](const BufferedRange& range) {
+                                   return Contains(range, position);
+                                 });
+    });
+  }
+
   void CloseGap() {
     if (!snapshot_.has_value() || snapshot_->advancing || snapshot_->ended ||
         presentation_ == Presentation::kEnded) {
       return;
     }
     const MediaTime position = snapshot_->current_time;
+    const bool leading_gap =
+        position == anchor_media_ && NothingBuffered(position);
     MediaTime target = MediaTime::Unknown();
     for (const Track& track : tracks_) {
       const auto ahead = std::ranges::find_if(
@@ -694,7 +705,7 @@ class Core final : public MediaSourceClient,
       if (Contains(*ahead, position)) {
         continue;
       }
-      if (ahead->start - position > options_.gap_tolerance) {
+      if (!leading_gap && ahead->start - position > options_.gap_tolerance) {
         return;
       }
       if (!target.is_finite() || ahead->start > target) {
