@@ -73,7 +73,9 @@ the monotonic clock drives media time.
 - **Flush.** A seek or flush clears the ring and ignores records taken before
   it. A read that races a flush is discarded.
 
-The ring drops audio that does not fit and counts it. The converter's own delay
+The ring drops audio that does not fit and counts it.
+[Presentation flow](presentation-flow.md#reference-player-rules) replaces this backpressure and the drop with
+watermarks and a staging list once the reference player adopts `PresentationController`. The converter's own delay
 is not part of this wiring yet.
 
 ## Output backpressure and readiness
