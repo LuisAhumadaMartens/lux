@@ -10,7 +10,7 @@ Matroska `S_TEXT/ASS` supplies the script header as codec private data and event
 
 Karaoke tags, transforms, vector drawings, movement, secondary and outline styling, margins, and effects outside the subset are not interpreted. The parser retains visible event text as styled text, strips override blocks, and returns a capability warning. These warnings let playback continue while exposing the fidelity loss.
 
-Input is bounded by script, event-count and event-size limits. A malformed event is skipped with a warning. Invalid or missing play resolution uses the ASS default of 384 by 288. Cue positions and sizes are percentages of the script resolution; run font size remains in script layout units for the renderer to scale.
+Input is bounded by script, event-count and event-size limits. A malformed event is skipped with a warning. Invalid or missing play resolution uses the ASS default of 384 by 288. Cue positions and sizes are percentages of the script resolution; run font size remains in script layout units for the renderer to scale. Every cue records the script height (`PlayResY`, or 288 when the script gives none or an invalid one) in `TextCue::ass_script_height`.
 
 Golden frame coverage is owned by the shared caption renderer tests (#141), where each subset case can be compared through the common layout and drawing path.
 
@@ -18,4 +18,6 @@ The desktop renderer uses the shared caption layout to place ASS cues by percent
 
 The desktop window refreshes active cues from showing caption and subtitle tracks, caption preferences and media time for each presented frame. Integrators enable the tracks they want to display.
 
-The desktop renderer draws with the bundled font. Embedded fonts, font-family selection, bold, italic, underline, script-resolution font scaling, wrapping, ASS margins and complete ASS collision handling remain follow-up work.
+The desktop renderer scales each ASS run's font size by the height of the rectangle it fits the cue to (the presented video, or the window before the first frame) divided by the cue's script height, so a script that targets 288 lines keeps the same proportions on a 1080-line video. The caption size preference multiplies the result. Run sizes of other caption formats are renderer pixels and are not scaled. The scaled size is used as the em size. Other ASS players treat the size as the height of the whole line cell, so glyph size differs slightly from theirs until the renderer matches that sizing.
+
+The desktop renderer draws with the bundled font. Embedded fonts, font-family selection, bold, italic, underline, ASS margins and complete ASS collision handling remain follow-up work.

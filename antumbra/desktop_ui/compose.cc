@@ -87,17 +87,27 @@ std::vector<const umbra::player::TextCue*> ActiveCaptions(
   return active_cues;
 }
 
+double RunSizeFactor(const umbra::player::TextCue& cue, const Rect& ass_area) {
+  if (cue.ass_placement == umbra::player::AssCuePlacement::kNotAss ||
+      !std::isfinite(cue.ass_script_height) || cue.ass_script_height <= 0 ||
+      !std::isfinite(ass_area.height) || ass_area.height <= 0) {
+    return 1.0;
+  }
+  return static_cast<double>(ass_area.height) / cue.ass_script_height;
+}
+
 double LargestCaptionSize(
     const std::vector<const umbra::player::TextCue*>& active_cues,
-    const Style& style, double max_size) {
+    const Style& style, double max_size, const Rect& ass_area) {
   double largest_size =
       std::max(static_cast<double>(style.font_caption),
                static_cast<double>(style.large + style.medium));
   for (const auto* cue : active_cues) {
+    const double factor = RunSizeFactor(*cue, ass_area);
     for (const auto& run : cue->runs) {
-      if (std::isfinite(run.font_size) && run.font_size > 0 &&
-          run.font_size <= max_size) {
-        largest_size = std::max(largest_size, run.font_size);
+      const double size = run.font_size * factor;
+      if (std::isfinite(size) && size > 0 && size <= max_size) {
+        largest_size = std::max(largest_size, size);
       }
     }
   }
@@ -300,7 +310,7 @@ void AppendSegment(CaptionPaint& paint, std::string_view text,
 
 CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
                           const CaptionPaintContext& context, double media_time,
-                          float max_width) {
+                          float max_width, double run_size_factor) {
   const float minimum_height = context.style->font_caption * context.scale;
   const TextDirection direction = cue.right_to_left
                                       ? TextDirection::kRightToLeft
@@ -310,7 +320,8 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
   paint.lines.emplace_back();
   for (const umbra::player::StyledTextRun& run : cue.runs) {
     const double requested_size =
-        (run.font_size > 0 ? run.font_size : context.style->font_caption) *
+        (run.font_size > 0 ? run.font_size * run_size_factor
+                           : context.style->font_caption) *
         context.scale;
     if (!std::isfinite(requested_size) || requested_size <= 0 ||
         requested_size > context.max_size) {
@@ -563,12 +574,14 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
   const double max_size =
       static_cast<double>(kGlyphAtlasSize) /
       (static_cast<double>(kCaptionGlyphAtlasSafetyDivisor) * density);
+  const Rect viewport{0, 0, input.viewport.width, input.viewport.height};
+  const Rect ass_area = input.video_rect.Empty() ? viewport : input.video_rect;
   const float scale = CaptionScale(
-      preferences, LargestCaptionSize(active_cues, style, max_size), max_size);
+      preferences, LargestCaptionSize(active_cues, style, max_size, ass_area),
+      max_size);
   const CaptionPaintContext context{
       .input = &input, .style = &style, .scale = scale, .max_size = max_size};
   const double media_time = static_cast<double>(input.media_time_us) / 1.0e6;
-  const Rect viewport{0, 0, input.viewport.width, input.viewport.height};
   const umbra::text::CaptionInsets insets = CaptionInsetsOf(input, viewport);
   const float safe_width =
       std::max(0.0F, viewport.width - insets.left - insets.right);
@@ -588,7 +601,8 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
                           (safe_width * CuePercent(cue.size, std::centi::den) /
                            static_cast<float>(std::centi::den)) -
                               (2 * padding));
-    CaptionPaint paint = ShapeCaption(cue, context, media_time, max_width);
+    CaptionPaint paint = ShapeCaption(cue, context, media_time, max_width,
+                                      RunSizeFactor(cue, ass_area));
     umbra::text::CaptionCueLayout layout = CaptionLayoutOf(paint, cue, context);
     layout.region_id = is_ass ? 0 : RegionId(cue.region, regions);
     CaptionGroup& group = is_ass ? ass : plain;
@@ -596,7 +610,6 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
     group.indices.push_back(index);
     items[index].paint = std::move(paint);
   }
-  const Rect ass_area = input.video_rect.Empty() ? viewport : input.video_rect;
   PlaceCaptions(items, viewport, input, plain.layouts, plain.indices);
   PlaceCaptions(items, ass_area, input, ass.layouts, ass.indices);
   std::vector<const CaptionItem*> to_paint;
