@@ -1138,12 +1138,38 @@ void PlaybackStateMachine::Reevaluate() {
 }
 
 void PlaybackStateMachine::RefreshPosition() {
-  if (player_ == nullptr || playback_ended_ || seeking_ || error_.has_value()) {
+  if (player_ == nullptr) {
     return;
   }
   const auto snapshot = player_->GetSnapshot();
-  if (snapshot.ok() && snapshot->media_time.is_finite()) {
+  if (!snapshot.ok()) {
+    return;
+  }
+  AccountDroppedFrames(*snapshot);
+  if (playback_ended_ || seeking_ || error_.has_value()) {
+    return;
+  }
+  if (snapshot->media_time.is_finite()) {
     position_ = std::max(snapshot->media_time, penumbra::MediaTime::Zero());
+  }
+}
+
+void PlaybackStateMachine::AccountDroppedFrames(
+    const penumbra::PlaybackSnapshot& snapshot) {
+  const uint64_t dropped = snapshot.frames.dropped;
+  const uint64_t previous = std::exchange(port_dropped_frames_, dropped);
+  if (dropped > previous && config_.on_frames_dropped) {
+    config_.on_frames_dropped(dropped - previous);
+  }
+}
+
+void PlaybackStateMachine::FlushDroppedFrames() {
+  if (player_ == nullptr) {
+    return;
+  }
+  const auto snapshot = player_->GetSnapshot();
+  if (snapshot.ok()) {
+    AccountDroppedFrames(*snapshot);
   }
 }
 
@@ -1246,6 +1272,7 @@ absl::Status PlaybackStateMachine::CreatePort() {
   player_ = *std::move(created);
   dispatcher_ = std::move(dispatcher);
   ticket_ = initial;
+  port_dropped_frames_ = 0;
   applied_rate_ = 0.0;
   port_state_ = PortState::kNone;
   absl::Status status = player_->SetPlaybackRate(0.0);
@@ -1279,6 +1306,8 @@ absl::Status PlaybackStateMachine::IssueSeek(penumbra::MediaTime position,
                           store_.Covers(point.presentation_time) &&
                           store_.Rewind(point.decode_time);
   port_state_ = PortState::kNone;
+  FlushDroppedFrames();
+  port_dropped_frames_ = 0;
   if (from_store) {
     RestartTracks();
   } else {
@@ -1338,6 +1367,8 @@ void PlaybackStateMachine::StopPort() {
   if (player_ == nullptr) {
     return;
   }
+  FlushDroppedFrames();
+  port_dropped_frames_ = 0;
   auto player = std::move(player_);
   auto dispatcher = std::move(dispatcher_);
   if (player->Stop().ok()) {

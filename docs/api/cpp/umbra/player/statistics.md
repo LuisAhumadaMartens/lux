@@ -55,7 +55,7 @@ CTA-2066 Average Initial Startup Time: arithmetic mean of successful initial sta
 `rendition_switch_count` counts rendition updates whose old and new bitrates differ. Repeated updates to the same bitrate are excluded; this is an Lux aggregate, not a CTA-2066 metric.
 
 \var umbra::player::StatisticsSnapshot::dropped_frames
-`dropped_frames` is the cumulative number of video frames reported dropped by the renderer. It is an Lux-specific count.
+`dropped_frames` is the cumulative number of video frames the port reported dropped instead of presented. It does not decrease on a seek. It is an Lux-specific count.
 
 \var umbra::player::StatisticsSnapshot::live_latency_ms
 `live_latency_ms` is the most recently reported live-edge-to-playhead distance in milliseconds. It is absent for non-live playback and is an Lux-specific metric.

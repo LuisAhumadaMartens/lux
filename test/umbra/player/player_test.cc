@@ -147,6 +147,28 @@ TEST_F(PlayerTest, SyncSettingsApplyOnNextLoad) {
   EXPECT_EQ(Fake()->GetSyncSettings().audio_offset_ms, -80);
 }
 
+TEST_F(PlayerTest, FramesTheRendererDroppedReachTheStatistics) {
+  Create();
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  StatisticsSnapshot snapshot;
+  Do([&] { snapshot = player_->Statistics(); });
+  ASSERT_TRUE(snapshot.dropped_frames.value.has_value());
+  EXPECT_EQ(*snapshot.dropped_frames.value, 0U);
+  Do([this] { Fake()->SetDroppedFrames(7); });
+  env_.FastForwardBy(absl::Milliseconds(250));
+  Do([&] { snapshot = player_->Statistics(); });
+  ASSERT_TRUE(snapshot.dropped_frames.value.has_value());
+  EXPECT_EQ(*snapshot.dropped_frames.value, 7U);
+  Do([this] { Fake()->SetDroppedFrames(9); });
+  env_.FastForwardBy(absl::Milliseconds(250));
+  Do([&] { snapshot = player_->Statistics(); });
+  EXPECT_EQ(*snapshot.dropped_frames.value, 9U);
+}
+
 TEST_F(PlayerTest, StatisticsAreIndependentAcrossPlayerInstances) {
   Create();
   settings::Store preview_settings(settings::GetRegistry(),

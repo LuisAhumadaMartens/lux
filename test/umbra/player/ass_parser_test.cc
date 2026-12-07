@@ -98,6 +98,32 @@ TEST(AssParserTest, ParsesMatroskaEventUsingCodecPrivateHeader) {
   EXPECT_DOUBLE_EQ(result.cues.front().end_time, 5.0);
   ASSERT_EQ(result.cues.front().runs.size(), 1U);
   EXPECT_EQ(result.cues.front().runs.front().text, "Attached font line");
+  EXPECT_DOUBLE_EQ(result.cues.front().ass_script_height, 360.0);
+}
+
+TEST(AssParserTest, RecordsTheScriptHeightOnEveryCue) {
+  const AssResult result = AssParser::Parse(
+      "[Script Info]\nPlayResX: 640\nPlayResY: 360\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,A\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\pos(10,10)}B\n");
+  ASSERT_EQ(result.cues.size(), 2U);
+  EXPECT_DOUBLE_EQ(result.cues[0].ass_script_height, 360.0);
+  EXPECT_DOUBLE_EQ(result.cues[1].ass_script_height, 360.0);
+}
+
+TEST(AssParserTest, UsesTheDefaultScriptHeightWhenPlayResIsMissingOrInvalid) {
+  const AssResult missing = AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,A\n");
+  ASSERT_EQ(missing.cues.size(), 1U);
+  EXPECT_DOUBLE_EQ(missing.cues[0].ass_script_height, 288.0);
+  const AssResult invalid = AssParser::Parse(
+      "[Script Info]\nPlayResX: 0\nPlayResY: 0\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,A\n");
+  ASSERT_EQ(invalid.cues.size(), 1U);
+  EXPECT_DOUBLE_EQ(invalid.cues[0].ass_script_height, 288.0);
 }
 
 TEST(AssParserTest, BoundsScriptAndEventInput) {
