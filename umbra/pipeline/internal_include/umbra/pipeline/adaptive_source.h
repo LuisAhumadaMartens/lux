@@ -41,6 +41,7 @@ struct AdaptiveSourceConfig {
   std::optional<settings::Snapshot> settings;
   std::optional<CmcdOptions> cmcd;
   std::string cmcd_session_id;
+  bool cmsd_enabled = false;
   std::size_t max_mpd_bytes = manifest::kDefaultDashMpdMaxBytes;
   const base::TickClock* clock = nullptr;
   std::shared_ptr<fetch::JitterSource> jitter;

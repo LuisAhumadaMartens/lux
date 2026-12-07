@@ -54,6 +54,15 @@ export interface LuxSettingValues {
   "decode.video.preferred_decoders": readonly string[];
   "demux.mp4.edit_lists.enabled": boolean;
   "demux.ts.program_number": number;
+  "drm.distinctive_identifier": "optional" | "required" | "not_allowed";
+  "drm.hdcp.minimum_version": "none" | "hdcp_1_0" | "hdcp_1_1" | "hdcp_1_2" | "hdcp_1_3" | "hdcp_1_4" | "hdcp_2_0" | "hdcp_2_1" | "hdcp_2_2" | "hdcp_2_3";
+  "drm.persistent_state": "optional" | "required" | "not_allowed";
+  "drm.robustness.audio": string;
+  "drm.robustness.video": string;
+  "drm.servers.com_apple_fps": string;
+  "drm.servers.com_microsoft_playready": string;
+  "drm.servers.com_widevine_alpha": string;
+  "drm.servers.org_w3_clearkey": string;
   "engine.mse.airplay_alternate_source.enabled": boolean;
   "engine.mse.managed_media_source": "auto" | "always" | "never";
   "engine.output_path": "auto" | "mse" | "webcodecs";
@@ -68,9 +77,13 @@ export interface LuxSettingValues {
   "live.catchup.max_rate_percent": number;
   "live.catchup.min_rate_percent": number;
   "live.low_latency.enabled": boolean;
+  "live.max_latency_ms": number;
+  "live.min_latency_ms": number;
+  "live.target_latency_ms": number;
   "network.cmcd.content_id": string;
   "network.cmcd.enabled": boolean;
   "network.cmcd.mode": "header" | "query";
+  "network.cmsd.enabled": boolean;
   "network.http.allow_https_to_http_redirect": boolean;
   "network.http.connect_timeout_ms": number;
   "network.http.credentials": "omit" | "same-origin" | "include";
@@ -115,6 +128,8 @@ export interface LuxSettingValues {
   "text.enabled": boolean;
   "text.font_family": "default" | "monospace_serif" | "proportional_serif" | "monospace_sans" | "proportional_sans" | "casual" | "cursive" | "small_caps";
   "text.font_size_percent": number;
+  "text.layout.avoid_controls": boolean;
+  "text.layout.safe_area_percent": number;
   "text.position_offset_percent": number;
   "text.sideload.auto_discover": boolean;
   "text.sideload.max_bytes": number;
@@ -136,9 +151,11 @@ export interface LuxSettingValues {
   "ui.controls.volume_step": number;
   "ui.fullscreen.lock_orientation": "none" | "landscape";
   "ui.fullscreen.mode": "auto" | "element" | "pseudo" | "native_video";
+  "ui.keyboard_shortcuts.enabled": boolean;
   "ui.pip.auto_enter": boolean;
   "ui.pip.enabled": boolean;
   "ui.pip.mirror_captions": boolean;
+  "ui.spatial_navigation": "auto" | "on" | "off";
   "ui.spinner.delay_ms": number;
 }
 

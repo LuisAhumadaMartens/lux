@@ -262,6 +262,13 @@ lux_add_fuzz_target(
   LIBRARIES umbra::source)
 
 lux_add_fuzz_target(
+  NAME cmsd_parser_fuzzer
+  SOURCES cmsd_parser_fuzzer/cmsd_parser_fuzzer.cc
+  CORPUS cmsd_parser_fuzzer/corpus
+  DICT cmsd_parser_fuzzer/cmsd_parser_fuzzer.dict
+  LIBRARIES umbra::source)
+
+lux_add_fuzz_target(
   NAME ttml_parser_fuzzer
   SOURCES ttml_parser_fuzzer/ttml_parser_fuzzer.cc
   CORPUS ttml_parser_fuzzer/corpus
@@ -301,4 +308,12 @@ if(LUX_FUZZ_CANARIES)
       SOURCES canary/${_kind}_canary.cc
       CORPUS canary/corpus)
   endforeach()
+endif()
+
+if(TARGET penumbra::web_mse)
+  lux_add_fuzz_target(
+    NAME mp4_fragment_muxer_fuzzer
+    SOURCES mp4_fragment_muxer_fuzzer/mp4_fragment_muxer_fuzzer.cc
+    CORPUS mp4_fragment_muxer_fuzzer/corpus
+    LIBRARIES penumbra::web_mse)
 endif()

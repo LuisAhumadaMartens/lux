@@ -203,6 +203,12 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
     }
   }
 
+  void OnSeekableRangeChanged(std::optional<SeekableRange> range) override {
+    if (PlaybackStateMachine* machine = Live()) {
+      machine->OnSourceSeekableRange(range);
+    }
+  }
+
   void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                  std::vector<penumbra::EncodedSample> samples) override {
     if (PlaybackStateMachine* machine = Live()) {
@@ -473,6 +479,7 @@ void PlaybackStateMachine::ResetTimers() {
   timeupdate_armed_ = false;
   progress_armed_ = false;
   stall_armed_ = false;
+  refill_armed_ = false;
   data_since_progress_ = false;
   data_since_stall_check_ = false;
   stalled_fired_ = false;
@@ -496,6 +503,11 @@ void PlaybackStateMachine::UpdateTimers() {
   if (!stall_armed_ && Fetching()) {
     stall_armed_ = true;
     ArmTimer(TimerKind::kStalled, absl::Milliseconds(kStalledAfterMs));
+  }
+  if (!refill_armed_ && !paused_ && !playback_ended_ && !error_.has_value() &&
+      HasDeferredGrant()) {
+    refill_armed_ = true;
+    ArmTimer(TimerKind::kRefill, absl::Milliseconds(kRefillIntervalMs));
   }
 }
 
@@ -533,6 +545,10 @@ void PlaybackStateMachine::OnTimer(TimerKind kind, uint64_t epoch) {
         }
       }
       data_since_stall_check_ = false;
+      break;
+    case TimerKind::kRefill:
+      refill_armed_ = false;
+      ServiceDeferredGrants();
       break;
   }
   UpdateTimers();
@@ -1081,7 +1097,7 @@ ReadyState PlaybackStateMachine::ComputeReadyState() const {
   if (port_state_ == PortState::kNone) {
     return ReadyState::kHaveMetadata;
   }
-  if (underflowed_) {
+  if (underflowed_ || port_state_ == PortState::kStarved) {
     return ReadyState::kHaveCurrentData;
   }
   penumbra::TimeDelta ahead = penumbra::TimeDelta::Infinite();
@@ -1292,6 +1308,7 @@ void PlaybackStateMachine::ResetTracks(penumbra::MediaTime position) {
     track.source_ended = false;
     track.grant = 0;
     track.source_grant = 0;
+    track.deferred_grant = 0;
     track.pending_samples.clear();
   }
 }
@@ -1398,6 +1415,7 @@ void PlaybackStateMachine::OnSourceOpened(SourceDescription description) {
                        .source_ended = false,
                        .grant = 0,
                        .source_grant = 0,
+                       .deferred_grant = 0,
                        .pending_samples = {}});
   }
   opened_ = true;
@@ -1442,6 +1460,15 @@ void PlaybackStateMachine::OnSourceDuration(penumbra::MediaTime duration) {
   if (duration_.is_finite() && position_ > duration_) {
     RunSeek(duration_);
   }
+}
+
+void PlaybackStateMachine::OnSourceSeekableRange(
+    std::optional<SeekableRange> range) {
+  assert(sequence_.CalledOnValidSequence());
+  if (!opened_) {
+    return;
+  }
+  description_.seekable_range = range;
 }
 
 void PlaybackStateMachine::OnSourceSamples(
@@ -1599,16 +1626,52 @@ void PlaybackStateMachine::OnNeedsData(const penumbra::NeedsData& request) {
     }
     return;
   }
+  if (!GrantFetch(*track, request.max_samples)) {
+    track->deferred_grant = request.max_samples;
+    UpdateTimers();
+  }
+}
+
+bool PlaybackStateMachine::GrantFetch(TrackState& track, size_t max_samples) {
   RefreshPosition();
   static_cast<void>(buffer_manager_.EvictBehind(position_));
-  if (!buffer_manager_.CanFetch(request.track_id, position_,
-                                track->buffered_end, 1000)) {
+  if (!buffer_manager_.CanFetch(track.track_id, position_, track.buffered_end,
+                                1000)) {
+    return false;
+  }
+  track.deferred_grant = 0;
+  track.grant = max_samples;
+  track.source_grant = max_samples;
+  UpdateTimers();
+  source_->RequestSamples(ticket_, track.track_id, max_samples);
+  return true;
+}
+
+bool PlaybackStateMachine::HasDeferredGrant() const {
+  return std::ranges::any_of(tracks_, [](const TrackState& track) {
+    return track.deferred_grant != 0 && !track.eos_written;
+  });
+}
+
+void PlaybackStateMachine::ServiceDeferredGrants() {
+  if (paused_) {
     return;
   }
-  track->grant = request.max_samples;
-  track->source_grant = request.max_samples;
-  UpdateTimers();
-  source_->RequestSamples(ticket_, request.track_id, request.max_samples);
+  std::vector<uint32_t> waiting;
+  for (const TrackState& track : tracks_) {
+    if (track.deferred_grant != 0 && !track.eos_written) {
+      waiting.push_back(track.track_id);
+    }
+  }
+  for (const uint32_t track_id : waiting) {
+    if (source_ == nullptr || player_ == nullptr || error_.has_value()) {
+      return;
+    }
+    TrackState* track = FindTrack(track_id);
+    if (track != nullptr && track->deferred_grant != 0 && !track->eos_written) {
+      static_cast<void>(GrantFetch(*track, track->deferred_grant));
+    }
+  }
 }
 
 void PlaybackStateMachine::OnMemoryPressure(penumbra::MemoryPressure pressure) {
@@ -1634,6 +1697,11 @@ void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
       }
       if (port_state_ != PortState::kEnded) {
         port_state_ = PortState::kReady;
+      }
+      break;
+    case penumbra::PlayerState::kStarved:
+      if (port_state_ == PortState::kPresenting) {
+        port_state_ = PortState::kStarved;
       }
       break;
     case penumbra::PlayerState::kPresenting:

@@ -7,6 +7,7 @@ add_library(penumbra_reference_player STATIC
   drop_attribution.cc
   media_clock.cc
   player.cc
+  presentation_controller.cc
   video_cadence.cc
   video_frame_selector.cc)
 add_library(penumbra::reference_player ALIAS penumbra_reference_player)

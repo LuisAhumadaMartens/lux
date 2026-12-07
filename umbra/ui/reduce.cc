@@ -309,6 +309,7 @@ std::optional<Input> NormalizeIntent(const View& view, const Intent& intent) {
           [&](const MenuNavigate&) { return allow(MenuIsOpen(prev)); },
           [&](const MenuBack&) { return allow(MenuIsOpen(prev)); },
           [&](const MenuActivate&) { return allow(MenuIsOpen(prev)); },
+          [&](const MenuPick&) { return allow(MenuIsOpen(prev)); },
           [&](const SkipAd&) {
             return allow(control_enabled(ControlId::kSkipAd));
           },
@@ -818,6 +819,14 @@ MenuRegion ReduceMenu(const MenuRegion& region, const View& view,
   }
   if (As<MenuActivate>(input) != nullptr) {
     return ActivateMenuItem(*open, (*items)[open->highlighted], fx);
+  }
+  if (const auto* pick = As<MenuPick>(input)) {
+    if (pick->index >= items->size()) {
+      return region;
+    }
+    menu::Open picked = *open;
+    picked.highlighted = pick->index;
+    return ActivateMenuItem(picked, (*items)[pick->index], fx);
   }
   return region;
 }

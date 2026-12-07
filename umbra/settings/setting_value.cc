@@ -26,6 +26,9 @@ namespace umbra::settings {
 namespace {
 
 constexpr std::size_t kMaxShownValueBytes = 64;
+constexpr std::size_t kMaxSrtStreamIdBytes = 512;
+constexpr std::string_view kSrtStreamIdFormat = "srt_streamid";
+constexpr std::string_view kSrtStreamIdAllowed = "a string of up to 512 bytes";
 constexpr int kShortPrecision = 6;
 constexpr int kRoundTripPrecision = 17;
 
@@ -178,6 +181,11 @@ std::optional<std::string> FindViolation(const SettingInfo& info,
       !IsRgbHex(std::get<std::string>(value))) {
     return "not a colour in #RRGGBB form";
   }
+  if (info.type == ValueType::kString &&
+      info.string_format == kSrtStreamIdFormat &&
+      std::get<std::string>(value).size() > kMaxSrtStreamIdBytes) {
+    return "exceeds the SRT stream identifier length limit";
+  }
   return std::nullopt;
 }
 
@@ -205,6 +213,9 @@ std::string DescribeAllowed(const SettingInfo& info) {
     case ValueType::kString:
       if (info.string_format == "rgb_hex") {
         return "a colour in #RRGGBB form";
+      }
+      if (info.string_format == kSrtStreamIdFormat) {
+        return std::string(kSrtStreamIdAllowed);
       }
       return info.allowed.empty() ? "any string"
                                   : absl::StrCat("one of: ", choices);
@@ -235,6 +246,9 @@ std::string FormatValue(const Value& value) {
 absl::Status RejectSetting(const base::UrlRedactor& redactor,
                            std::string_view key, std::string_view value,
                            std::string_view reason, std::string_view allowed) {
+  if (key == "network.srt.streamid" && !value.empty()) {
+    value = "[redacted]";
+  }
   const std::string shown =
       value.size() > kMaxShownValueBytes
           ? absl::StrCat(value.substr(0, kMaxShownValueBytes), "...")

@@ -25,9 +25,13 @@ add_library(antumbra_desktop_ui STATIC
   icons.cc
   input_translator.cc
   layout.cc
+  menu_layout.cc
+  menu_paint.cc
+  player_menu.cc
   strings.cc
   style.cc
   text_shaper.cc
+  text_wrap.cc
   "${_font_source}"
   "${_icon_source}")
 add_library(lux::desktop_ui ALIAS antumbra_desktop_ui)

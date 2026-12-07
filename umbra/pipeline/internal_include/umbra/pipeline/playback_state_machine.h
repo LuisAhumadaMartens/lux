@@ -42,6 +42,7 @@ class PlaybackStateMachine {
   static constexpr int kMaxTimeUpdateIntervalMs = 250;
   static constexpr int kProgressIntervalMs = 350;
   static constexpr int kStalledAfterMs = 3000;
+  static constexpr int kRefillIntervalMs = 100;
 
   struct Config {
     int preroll_ms = kDefaultPrerollMs;
@@ -147,7 +148,13 @@ class PlaybackStateMachine {
   EventQueue& Events() { return events_; }
 
  private:
-  enum class PortState : uint8_t { kNone, kReady, kPresenting, kEnded };
+  enum class PortState : uint8_t {
+    kNone,
+    kReady,
+    kPresenting,
+    kEnded,
+    kStarved
+  };
 
   struct TrackState {
     uint32_t track_id = 0;
@@ -156,6 +163,7 @@ class PlaybackStateMachine {
     bool source_ended = false;
     size_t grant = 0;
     size_t source_grant = 0;
+    size_t deferred_grant = 0;
     std::vector<penumbra::EncodedSample> pending_samples;
   };
 
@@ -169,7 +177,7 @@ class PlaybackStateMachine {
   friend class PortReceiver;
   friend class SourceReceiver;
 
-  enum class TimerKind : uint8_t { kTimeUpdate, kProgress, kStalled };
+  enum class TimerKind : uint8_t { kTimeUpdate, kProgress, kStalled, kRefill };
 
   void Fire(MediaEventType type,
             std::optional<base::ErrorDetail> detail = std::nullopt);
@@ -221,6 +229,7 @@ class PlaybackStateMachine {
   void OnSourceOpened(SourceDescription description);
   void OnSourceFailed(base::ErrorDetail detail);
   void OnSourceDuration(penumbra::MediaTime duration);
+  void OnSourceSeekableRange(std::optional<SeekableRange> range);
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
   bool WritePendingSamples(TrackState& track);
@@ -229,6 +238,9 @@ class PlaybackStateMachine {
 
   void OnPortEvent(penumbra::PlayerEvent event);
   void OnNeedsData(const penumbra::NeedsData& request);
+  bool GrantFetch(TrackState& track, size_t max_samples);
+  void ServiceDeferredGrants();
+  [[nodiscard]] bool HasDeferredGrant() const;
   void OnMemoryPressure(penumbra::MemoryPressure pressure);
   void OnPortState(const penumbra::StateChanged& change);
   void HandlePortFailure(const penumbra::PortError& error);
@@ -281,6 +293,7 @@ class PlaybackStateMachine {
   bool timeupdate_armed_ = false;
   bool progress_armed_ = false;
   bool stall_armed_ = false;
+  bool refill_armed_ = false;
   bool data_since_progress_ = false;
   bool data_since_stall_check_ = false;
   bool stalled_fired_ = false;

@@ -27,6 +27,7 @@ libFuzzer executable that CI runs with a fixed budget on every C++ pull request.
 | `settings_value_parser_fuzzer` | The settings `key=value` parser and type-aware value parser ([settings runtime](../../docs/architecture/settings.md)): every outcome is `InvalidArgument` or a value that satisfies its metadata and round-trips through its text form |
 | `ass_parser_fuzzer` | The bounded ASS/SSA script, Matroska event-line glue and dialogue parser ([ASS subset](../../docs/architecture/ass-subset-renderer.md)): arbitrary script bytes produce only bounded cues with valid time intervals |
 
+| `cmsd_parser_fuzzer` | The CMSD-Dynamic response header parser ([segment fetching](../../docs/architecture/segment-fetching.md)): every outcome is an absent hint or a positive integer within the CTA-5004 integer range |
 | `url_parser_fuzzer` | The RFC 3986 [URL parser and reference resolver](../../docs/architecture/data-sources.md): parse/print stability, dot-segment removal and resolution of a base and a reference separated by a newline |
 | `source_sniffer_fuzzer` | The [source-type sniffer](../../docs/architecture/data-sources.md#source-type-detection): the 4 KiB to 64 KiB budget, the need-more-bytes contract and that extension and `Content-Type` never override a signature |
 | `ttml_parser_fuzzer` | The bounded TTML parser: arbitrary XML bytes, secure rejection of DTD and entity declarations, depth limits and cue-count limits |
@@ -37,6 +38,7 @@ libFuzzer executable that CI runs with a fixed budget on every C++ pull request.
 | `ffmpeg_decoder_fuzzer` | One bounded arbitrary H.264 or HEVC sample through the desktop `FfmpegDecoder` wrapper |
 | `hls_playlist_fuzzer` | HLS media and multivariant playlist parsing |
 | `hls_attribute_list_fuzzer` | HLS attribute-list quoting, delimiters and typed values |
+| `mp4_fragment_muxer_fuzzer` | The [web MSE fragmented MP4 muxer](../../docs/architecture/web-mse-player.md): arbitrary Annex B, length-prefixed and ADTS sample bytes split into one or two samples, which must mux to a non-empty segment or fail with `InvalidArgument` or `Unimplemented` |
 | `hls_variable_substitution_fuzzer` | HLS query parameter, imported and local variable substitution |
 | `hls_packed_audio_id3_fuzzer` | Packed MPEG audio framing and ID3 metadata emitted by HLS audio playlists |
 | `hls_aes128_decrypt_fuzzer` | HLS AES-128 key declarations, IV parsing and encrypted playlist metadata |

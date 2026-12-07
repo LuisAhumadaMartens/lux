@@ -211,12 +211,36 @@ never reaches it.
 Other manifest requests, including HLS playlist refreshes, are not connected.
 For DASH refreshes, query mode removes the injected value from the final URL
 before resolving segments or scheduling another refresh, including after
-redirects; other server parameters are preserved. CMSD response hints are not
-yet connected. Redirected CMCD values that cannot be identified as the injected
-value, or multiple identical values, fail the refresh rather than being
-silently removed. CMCD errors are reported and stop the refresher; ordinary
-refresh failures retain their retry behaviour. The web player uses query mode as
-its port default, while an explicit setting can select header mode.
+redirects; other server parameters are preserved. Redirected CMCD values that
+cannot be identified as the injected value, or multiple identical values, fail
+the refresh rather than being silently removed. CMCD errors are reported and stop
+the refresher; ordinary refresh failures retain their retry behaviour. The web
+player uses query mode as its port default, while an explicit setting can select
+header mode.
+
+### CMSD hints
+
+The fetcher reads the `CMSD-Dynamic` response header of every successful init,
+media and prefetch response and attaches the two hints that
+[ADR-0020](../adr/0020-observability-logging-tracing-qoe-metrics.md) allows to
+the request's `TransferSample`: estimated throughput (`etp`) and maximum
+suggested bitrate (`mb`), both integers in kilobits per second. Other CMSD keys,
+and `CMSD-Static`, are ignored. A header such as
+`"CDNA-312.663";etp=11500;rtt=16;mb=5000` is a list whose members each start
+with a server identifier and carry parameters; bare `key=value` members are
+accepted too. When several servers or repeated header lines supply a value, the
+lowest wins. A value that is not a positive integer of at most fifteen digits is
+dropped, and the other key in the same header is still read.
+
+The adaptive source consumes the hints only when `network.cmsd.enabled` is true,
+which is off by default, and only from video media samples. Each such sample
+replaces the stored hint, so a response without CMSD data clears it. The
+automatic rendition decision converts the lower of the two values to bits per
+second and passes it to the rendition filter as `cmsd_max_bitrate_bps`. The cap
+is raised to the lowest known rendition bitrate, so a hint can lower the choice
+but never strands playback with no candidate. Decoder, viewport, user and manual
+limits are intersected with it as before. `rtt`, `rd` and the other dynamic keys
+are not used, and no CMSD data is ever sent upstream.
 
 ## Cancel on supersede
 
@@ -239,6 +263,15 @@ evicts the least recently used. When an init segment is cached, a seek or switch
 track delivers it again with `from_cache` set, because a reset demuxer needs it. A cached delivery makes no request
 and no timing sample. A combined DASH index and init response retains its init slice until delivery even if its cache
 entry is evicted.
+
+A caller can name the track that follows the selected one with `SetSuccessor(kind, successor)`, giving the track, its base
+URL and the time at which it starts. When the stream has queued its last segment (for a dynamic presentation, when the
+period is closed or the frontier has reached its end), the fetcher queues one prefetch item for the initialisation
+section of the successor's first segment, so the period handover finds it in the cache. The item is a `kInit` request,
+so it is dispatched ahead of media. It is never delivered to the sink. The fetcher skips the prefetch when the section is
+already cached, queued or in flight, when the successor's index is not resolved, and when the section needs an HLS key.
+A failed prefetch is dropped without failing the stream; the handover then requests the section normally. A new
+selection or a seek discards the successor, so the caller sets it again after each one.
 
 The key cache is shared by the audio and video loaders and holds at most 64 entries. Its identity combines the
 resolved URI with the key tag's method, format and IV, so a rotation does not reuse the previous tag's bytes. A key
@@ -271,10 +304,48 @@ the gap is at most 64 KiB and no larger than the sum of their lengths. It passes
 Larger gaps and other cases use separate requests to bound unnecessary transfers. A SegmentBase without an index
 range fetches the complete resource.
 
+For a dynamic HLS presentation, `AdaptiveSource` refreshes each selected media playlist. The refresher parses and
+validates the response away from the control sequence, preserves the selected track identity, and publishes the
+resulting immutable snapshot back to the owner. The owner calls `UpdateTrack` with the refreshed provider. A
+resolver-less dynamic HLS stream waits for that update instead of failing its deferred index request. Playlist
+reload timing and stale-playlist recovery are tracked independently for each selected playlist; an `ENDLIST` response
+stops that playlist, and playback ends once all selected playlists are static. Refresh scheduling uses monotonic time.
+Overlapping media sequences retain their existing presentation times; a non-overlapping window needs program-date-time
+anchors or an exactly contiguous media sequence to be aligned. The first playlist of a selection starts its timeline
+at zero. A rendition whose playlist is first resolved while another selected rendition is already resolved is placed
+on that rendition's timeline using program-date-time, so renditions with different anchors keep their offset; without
+program-date-time on both sides it starts at zero. Media playlists are parsed with the variables that the multivariant
+playlist defines, so `EXT-X-DEFINE:IMPORT` resolves, and playlist requests carry credentials when
+`FetchConfig::include_credentials` is set. Invalid refreshed manifests stop further reloads and
+fail playback with the manifest error. Playlist request failures use per-playlist bounded manifest-load recovery,
+including backoff and eligible `Retry-After` delays; a selected-pathway failover is attempted when available. Exhausted
+or non-retryable failures surface a network error with HTTP status detail. The advertised live window is the
+intersection of selected playlists' available windows. Selected playlists are fetched one at a time, so a refreshed
+rendition can briefly have no overlap with the other rendition's previous snapshot, for example when both advance
+from `[0, 12]` to `[12, 24]`. That response is accepted and the previously published window is kept. The refresh is
+rejected only when the windows still have no overlap after every selected playlist has been refreshed since the
+disagreement began.
+
+Runtime refresh currently accepts a single resolved media index and a single discontinuity period. A refreshed
+playlist that requires combining multiple indexes or discontinuity periods is rejected rather than flattening
+potentially incompatible init segments, keys, or timeline state.
+
 For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
-frontier that fell behind the window jumps to its first segment. Scheduling the refreshes is the parser's job. The
-stream reports `OnEndOfStream` only for a static presentation, including when its last segments are gaps.
+frontier that fell behind the window jumps to its first segment. The DASH MPD refresher and the HLS media playlist refresher schedule the refreshes. The
+stream reports `OnEndOfStream` for a static presentation, including when its last segments are gaps. A dynamic
+presentation reports it when the selection or the latest `UpdateTrack` supplies a `period_end` and the frontier has
+reached it, or when `period_closed` is set and the index has no segment past the frontier. That lets a multi-period
+dynamic presentation hand over to the next period, including when an explicit timeline stops short of its period, while
+a live edge never ends. `UpdateTrack` clears the reported end, so the fetcher reports it again for the refreshed period
+end.
+
+A selection that sets `period_start` is a period handover. It never takes the `UpdateTrack` path, even when the track
+identifier repeats from the previous period. The stream cancels any outstanding work, takes a new generation, forgets the
+cached initialisation key and restarts its frontier and delivered position at `period_start`. The recovery ladder
+forwards `period_start` with the first application of a selection and not with later failovers, and it carries
+`period_end` and `period_closed` into alternative renditions. `RedundancyProvider::SourcesFor` receives the stream kind so
+that audio and video can belong to different periods.
 
 ## Hand-off to the demuxer
 
@@ -291,7 +362,7 @@ source](adaptive-source.md)). The fetcher does not depend on `umbra::demux`.
 
 Every completed init, media or prefetch request produces one `TransferSample` for the `TransferTimingSink`: the
 request class, the body bytes, the time to first byte (response start minus request start), the transfer time
-(completion minus response start), the coarse-timing flag and the arrival time of each chunk
+(completion minus response start), the coarse-timing flag, the arrival time of each chunk and the CMSD hints of the response
 ([ADR-0026](../adr/0026-network-stack-and-http-transport.md), [ADR-0033](../adr/0033-abr-algorithm-and-bandwidth-estimation.md)).
 Cancelled and failed requests give no sample. The bandwidth estimator (#119) is not merged at the time of writing.
 Its interface takes `AddSample(bytes, ttfb, transfer_time, cache_hit)` and

@@ -627,6 +627,294 @@ TEST(SegmentFetcherTest, AllGapHlsPlaylistReachesEndWithoutRequests) {
   EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
 }
 
+TEST(SegmentFetcherTest, DynamicStreamEndsOnlyAtAKnownPeriodEnd) {
+  const auto playlist = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg0.ts\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg1.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(playlist.ok()) << playlist.status();
+  const auto& index =
+      playlist->periods.at(0)->switching_sets.at(0)->tracks.at(0)->segments;
+  ASSERT_TRUE(index.is_resolved());
+  const std::vector<std::optional<penumbra::MediaTime>> period_ends = {
+      std::nullopt, penumbra::MediaTime::FromSeconds(12),
+      penumbra::MediaTime::FromSeconds(8)};
+  for (const auto& period_end : period_ends) {
+    SCOPED_TRACE(period_end.has_value() ? period_end->InMicroseconds() : -1);
+    Fixture fixture;
+    fixture.policy->Set(Seconds(8), Seconds(8));
+    fixture.Create();
+    fixture.Run([&] {
+      StreamSelection selection;
+      selection.track =
+          MakeTrack("v1", StreamKind::kVideo, index.SharedIndex());
+      selection.dynamic = true;
+      selection.period_end = period_end;
+      EXPECT_TRUE(fixture.fetcher
+                      ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                    SwitchMode::kAfterInFlight)
+                      .ok());
+    });
+    fixture.Settle();
+    EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 2U);
+    const bool ends = period_end.has_value() &&
+                      *period_end == penumbra::MediaTime::FromSeconds(8);
+    EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), ends ? 1U : 0U);
+  }
+}
+
+TEST(SegmentFetcherTest, DynamicStreamEndsWhenAClosedPeriodIsExhausted) {
+  const auto playlist = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg0.ts\n"
+      "#EXTINF:4,\nhttps://cdn.test/seg1.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(playlist.ok()) << playlist.status();
+  const auto& index =
+      playlist->periods.at(0)->switching_sets.at(0)->tracks.at(0)->segments;
+  ASSERT_TRUE(index.is_resolved());
+  for (const bool closed : {false, true}) {
+    SCOPED_TRACE(closed);
+    Fixture fixture;
+    fixture.policy->Set(Seconds(8), Seconds(8));
+    fixture.Create();
+    fixture.Run([&] {
+      StreamSelection selection;
+      selection.track =
+          MakeTrack("v1", StreamKind::kVideo, index.SharedIndex());
+      selection.dynamic = true;
+      selection.period_end = penumbra::MediaTime::FromSeconds(12);
+      selection.period_closed = closed;
+      EXPECT_TRUE(fixture.fetcher
+                      ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                    SwitchMode::kAfterInFlight)
+                      .ok());
+    });
+    fixture.Settle();
+    EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 2U);
+    EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), closed ? 1U : 0U);
+  }
+}
+
+TEST(SegmentFetcherTest, ClosingAnExhaustedDynamicPeriodReportsItsEnd) {
+  const auto index = MakeIndex(IndexOptions().Count(2));
+  Fixture fixture;
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo, MakeTrack("v1", StreamKind::kVideo, index),
+                 SwitchMode::kAfterInFlight, true);
+  fixture.Settle();
+  EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 2U);
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 0U);
+  fixture.Run([&] {
+    EXPECT_TRUE(fixture.fetcher
+                    ->UpdateTrack(StreamKind::kVideo,
+                                  MakeTrack("v1", StreamKind::kVideo, index),
+                                  true, std::nullopt, std::nullopt, true)
+                    .ok());
+  });
+  fixture.Settle();
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+}
+
+TEST(SegmentFetcherTest, PeriodHandoverStartsAtThePeriodBoundary) {
+  IndexOptions second_options;
+  second_options.First(3).Count(2);
+  second_options.duration = 2;
+  Fixture fixture;
+  fixture.policy->Set(Seconds(12), Seconds(12));
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(2))));
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kInit), 1U);
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+  fixture.Run([&] {
+    StreamSelection selection;
+    selection.track =
+        MakeTrack("v1", StreamKind::kVideo, MakeIndex(second_options));
+    selection.period_start = Seconds(6);
+    EXPECT_TRUE(fixture.fetcher
+                    ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                  SwitchMode::kAfterInFlight)
+                    .ok());
+  });
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1, 3, 4));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kInit), 2U);
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 2U);
+}
+
+StreamSuccessor MakeSuccessor(const std::string& base) {
+  IndexOptions options;
+  options.Base(base).First(2).Count(2);
+  return StreamSuccessor{
+      .track = MakeTrack("v1", StreamKind::kVideo, MakeIndex(options)),
+      .base_url = "",
+      .start = Seconds(8)};
+}
+
+std::vector<std::string> InitRequests(const Fixture& fixture) {
+  std::vector<std::string> urls;
+  for (const penumbra::HttpRequest& request : fixture.transport->Requests()) {
+    if (request.url.ends_with("/init.mp4")) {
+      urls.push_back(request.url);
+    }
+  }
+  return urls;
+}
+
+TEST(SegmentFetcherTest, SuccessorInitialisationIsFetchedBeforeTheBoundary) {
+  Fixture fixture;
+  fixture.policy->Set(Seconds(20), Seconds(20));
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(2))));
+  fixture.Run([&] {
+    fixture.fetcher->SetSuccessor(StreamKind::kVideo,
+                                  MakeSuccessor("https://cdn.test/v2"));
+  });
+  fixture.Settle();
+  EXPECT_THAT(InitRequests(fixture),
+              ElementsAre("https://cdn.test/v1/init.mp4",
+                          "https://cdn.test/v2/init.mp4"));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kInit), 1U);
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kEnd), 1U);
+  fixture.Run([&] {
+    StreamSelection selection;
+    selection.track = MakeSuccessor("https://cdn.test/v2").track;
+    selection.period_start = Seconds(8);
+    EXPECT_TRUE(fixture.fetcher
+                    ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                  SwitchMode::kAfterInFlight)
+                    .ok());
+  });
+  fixture.Settle();
+  EXPECT_THAT(InitRequests(fixture),
+              ElementsAre("https://cdn.test/v1/init.mp4",
+                          "https://cdn.test/v2/init.mp4"));
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kInit), 2U);
+  ASSERT_GE(fixture.sink->events.size(), 2U);
+  const auto handover_init = std::ranges::find_if(
+      fixture.sink->events.rbegin(), fixture.sink->events.rend(),
+      [](const Event& event) { return event.kind == Event::Kind::kInit; });
+  ASSERT_NE(handover_init, fixture.sink->events.rend());
+  EXPECT_TRUE(handover_init->from_cache);
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1, 2, 3));
+}
+
+TEST(SegmentFetcherTest, SuccessorInitialisationWaitsForTheLastSegment) {
+  Fixture fixture;
+  fixture.policy->Set(Seconds(4), Seconds(4));
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(3))));
+  fixture.Run([&] {
+    fixture.fetcher->SetSuccessor(StreamKind::kVideo,
+                                  MakeSuccessor("https://cdn.test/v2"));
+  });
+  fixture.Settle();
+  EXPECT_THAT(InitRequests(fixture),
+              ElementsAre("https://cdn.test/v1/init.mp4"));
+  fixture.Run([&] {
+    fixture.policy->Set(Seconds(12), Seconds(12));
+    fixture.fetcher->OnBufferChanged();
+  });
+  fixture.Settle();
+  EXPECT_THAT(InitRequests(fixture),
+              ElementsAre("https://cdn.test/v1/init.mp4",
+                          "https://cdn.test/v2/init.mp4"));
+}
+
+TEST(SegmentFetcherTest, SuccessorInitialisationIsNotFetchedAgainWhenCached) {
+  Fixture fixture;
+  fixture.policy->Set(Seconds(12), Seconds(12));
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(2))));
+  fixture.Run([&] {
+    fixture.fetcher->SetSuccessor(StreamKind::kVideo,
+                                  MakeSuccessor("https://cdn.test/v1"));
+  });
+  fixture.Settle();
+  EXPECT_THAT(InitRequests(fixture),
+              ElementsAre("https://cdn.test/v1/init.mp4"));
+}
+
+TEST(SegmentFetcherTest, FailedSuccessorPrefetchDoesNotFailTheStream) {
+  Fixture fixture;
+  fixture.policy->Set(Seconds(12), Seconds(12));
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(2))));
+  fixture.Run([&] {
+    ASSERT_TRUE(fixture.transport->SetScript(BodyScript(500, 404)).ok());
+  });
+  fixture.Run([&] {
+    fixture.fetcher->SetSuccessor(StreamKind::kVideo,
+                                  MakeSuccessor("https://cdn.test/v2"));
+  });
+  fixture.Settle();
+  EXPECT_TRUE(fixture.sink->errors.empty());
+  EXPECT_EQ(fixture.State(StreamKind::kVideo), LoaderState::kIdle);
+}
+
+TEST(SegmentFetcherTest, ClearingTheSuccessorStopsThePrefetch) {
+  Fixture fixture;
+  fixture.policy->Set(Seconds(4), Seconds(4));
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(3))));
+  fixture.Run([&] {
+    fixture.fetcher->SetSuccessor(StreamKind::kVideo,
+                                  MakeSuccessor("https://cdn.test/v2"));
+    fixture.fetcher->SetSuccessor(StreamKind::kVideo, std::nullopt);
+    fixture.policy->Set(Seconds(20), Seconds(20));
+    fixture.fetcher->OnBufferChanged();
+  });
+  fixture.Settle();
+  EXPECT_THAT(InitRequests(fixture),
+              ElementsAre("https://cdn.test/v1/init.mp4"));
+}
+
+TEST(SegmentFetcherTest, ASelectionDiscardsAnEarlierSuccessor) {
+  Fixture fixture;
+  fixture.policy->Set(Seconds(4), Seconds(4));
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(3))));
+  fixture.Run([&] {
+    fixture.fetcher->SetSuccessor(StreamKind::kVideo,
+                                  MakeSuccessor("https://cdn.test/v2"));
+    StreamSelection selection;
+    selection.track = MakeTrack("v1b", StreamKind::kVideo,
+                                MakeIndex(IndexOptions().Count(3)));
+    EXPECT_TRUE(fixture.fetcher
+                    ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                  SwitchMode::kCancelInFlight)
+                    .ok());
+    fixture.policy->Set(Seconds(20), Seconds(20));
+    fixture.fetcher->OnBufferChanged();
+  });
+  fixture.Settle();
+  const std::vector<std::string> inits = InitRequests(fixture);
+  EXPECT_EQ(std::ranges::find(inits, "https://cdn.test/v2/init.mp4"),
+            inits.end());
+}
+
 TEST(SegmentFetcherTest, FutureGapCanBeFilledBeforePrefetchWindowReachesIt) {
   const auto initial = manifest::ParseHlsPlaylist(
       "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
@@ -1113,6 +1401,36 @@ TEST(SegmentFetcherTest, EveryCompletedRequestEmitsOneTimingSample) {
   EXPECT_EQ(media, 5U);
 }
 
+TEST(SegmentFetcherTest, TimingSamplesCarryCmsdHintsFromTheResponse) {
+  Fixture fixture;
+  penumbra::test::HttpScript script = BodyScript();
+  script.headers.push_back(
+      {.name = "CMSD-Dynamic", .value = "\"edge-1\";etp=4200;mb=3000"});
+  ASSERT_TRUE(fixture.transport->SetScript(std::move(script)).ok());
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  fixture.Settle();
+  ASSERT_FALSE(fixture.timing->samples.empty());
+  for (const TransferSample& sample : fixture.timing->samples) {
+    EXPECT_EQ(sample.cmsd_estimated_throughput_kbps, std::make_optional(4200));
+    EXPECT_EQ(sample.cmsd_max_bitrate_kbps, std::make_optional(3000));
+  }
+}
+
+TEST(SegmentFetcherTest, TimingSamplesWithoutCmsdHeadersCarryNoHints) {
+  Fixture fixture;
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  fixture.Settle();
+  ASSERT_FALSE(fixture.timing->samples.empty());
+  for (const TransferSample& sample : fixture.timing->samples) {
+    EXPECT_FALSE(sample.cmsd_estimated_throughput_kbps.has_value());
+    EXPECT_FALSE(sample.cmsd_max_bitrate_kbps.has_value());
+  }
+}
+
 TEST(SegmentFetcherTest, ByteRangesBecomeRangeRequests) {
   Fixture fixture;
   ASSERT_TRUE(fixture.transport->SetScript(BodyScript(250, 206)).ok());
@@ -1319,6 +1637,41 @@ TEST(SegmentFetcherTest, DeferredIndexIsResolvedThroughTheResolver) {
   EXPECT_EQ(fixture.sink->Count(Event::Kind::kIndex), 1U);
   EXPECT_THAT(fixture.resolver->urls,
               ElementsAre("https://cdn.test/v1/media.m3u8"));
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1));
+}
+
+TEST(SegmentFetcherTest, DynamicHlsIndexWaitsForRuntimeRefreshWithoutResolver) {
+  Fixture fixture;
+  fixture.Run([&fixture] {
+    FetcherDependencies dependencies;
+    dependencies.transport = fixture.transport;
+    dependencies.runner = fixture.runner;
+    dependencies.sink = fixture.sink;
+    dependencies.policy = fixture.policy;
+    dependencies.timing = fixture.timing;
+    auto created =
+        SegmentFetcher::Create(std::move(dependencies), FetchConfig{});
+    ASSERT_TRUE(created.ok()) << created.status();
+    fixture.fetcher = *std::move(created);
+  });
+  fixture.Select(StreamKind::kVideo,
+                 MakeDeferredTrack("v1", "https://cdn.test/v1/media.m3u8"),
+                 SwitchMode::kAfterInFlight, true);
+  EXPECT_EQ(fixture.State(StreamKind::kVideo),
+            LoaderState::kWaitingForAvailability);
+  EXPECT_TRUE(fixture.sink->errors.empty());
+
+  fixture.Run([&fixture] {
+    EXPECT_TRUE(fixture.fetcher
+                    ->UpdateTrack(
+                        StreamKind::kVideo,
+                        MakeTrack("v1", StreamKind::kVideo,
+                                  MakeIndex(IndexOptions().Count(2).NoInit())),
+                        true)
+                    .ok());
+  });
+  fixture.Settle();
   EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
               ElementsAre(0, 1));
 }

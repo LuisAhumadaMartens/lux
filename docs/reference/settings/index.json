@@ -328,6 +328,51 @@
       "type": "integer",
       "url": "reference/settings/demux/#demux.ts.program_number"
     },
+    "drm.distinctive_identifier": {
+      "default": "optional",
+      "type": "enum",
+      "url": "reference/settings/drm/#drm.distinctive_identifier"
+    },
+    "drm.hdcp.minimum_version": {
+      "default": "none",
+      "type": "enum",
+      "url": "reference/settings/drm/#drm.hdcp.minimum_version"
+    },
+    "drm.persistent_state": {
+      "default": "optional",
+      "type": "enum",
+      "url": "reference/settings/drm/#drm.persistent_state"
+    },
+    "drm.robustness.audio": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.robustness.audio"
+    },
+    "drm.robustness.video": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.robustness.video"
+    },
+    "drm.servers.com_apple_fps": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.servers.com_apple_fps"
+    },
+    "drm.servers.com_microsoft_playready": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.servers.com_microsoft_playready"
+    },
+    "drm.servers.com_widevine_alpha": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.servers.com_widevine_alpha"
+    },
+    "drm.servers.org_w3_clearkey": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/drm/#drm.servers.org_w3_clearkey"
+    },
     "engine.mse.airplay_alternate_source.enabled": {
       "default": true,
       "type": "boolean",
@@ -403,6 +448,21 @@
       "type": "boolean",
       "url": "reference/settings/live/#live.low_latency.enabled"
     },
+    "live.max_latency_ms": {
+      "default": 10000,
+      "type": "duration",
+      "url": "reference/settings/live/#live.max_latency_ms"
+    },
+    "live.min_latency_ms": {
+      "default": 2000,
+      "type": "duration",
+      "url": "reference/settings/live/#live.min_latency_ms"
+    },
+    "live.target_latency_ms": {
+      "default": 3500,
+      "type": "duration",
+      "url": "reference/settings/live/#live.target_latency_ms"
+    },
     "network.cmcd.content_id": {
       "default": "",
       "type": "string",
@@ -417,6 +477,11 @@
       "default": "header",
       "type": "enum",
       "url": "reference/settings/network/#network.cmcd.mode"
+    },
+    "network.cmsd.enabled": {
+      "default": false,
+      "type": "boolean",
+      "url": "reference/settings/network/#network.cmsd.enabled"
     },
     "network.http.allow_https_to_http_redirect": {
       "default": false,
@@ -478,6 +543,11 @@
       "type": "enum",
       "url": "reference/settings/network/#network.protocol.clock_recovery"
     },
+    "network.protocol.jitter_buffer_ms": {
+      "default": 200,
+      "type": "duration",
+      "url": "reference/settings/network/#network.protocol.jitter_buffer_ms"
+    },
     "network.protocol.reconnect.backoff_ms": {
       "default": 1000,
       "type": "duration",
@@ -538,6 +608,11 @@
       "type": "enum",
       "url": "reference/settings/network/#network.srt.pbkeylen"
     },
+    "network.srt.streamid": {
+      "default": "",
+      "type": "string",
+      "url": "reference/settings/network/#network.srt.streamid"
+    },
     "network.tls.post_quantum": {
       "default": "prefer",
       "type": "enum",
@@ -552,6 +627,11 @@
       "default": "",
       "type": "string",
       "url": "reference/settings/network/#network.udp.multicast_interface"
+    },
+    "network.udp.receive_buffer_bytes": {
+      "default": 2097152,
+      "type": "byte_size",
+      "url": "reference/settings/network/#network.udp.receive_buffer_bytes"
     },
     "observability.log.categories": {
       "default": [],
@@ -753,6 +833,16 @@
       "type": "integer",
       "url": "reference/settings/text/#text.font_size_percent"
     },
+    "text.layout.avoid_controls": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/text/#text.layout.avoid_controls"
+    },
+    "text.layout.safe_area_percent": {
+      "default": 100,
+      "type": "integer",
+      "url": "reference/settings/text/#text.layout.safe_area_percent"
+    },
     "text.position_offset_percent": {
       "default": 0,
       "type": "integer",
@@ -863,6 +953,11 @@
       "type": "enum",
       "url": "reference/settings/ui/#ui.fullscreen.mode"
     },
+    "ui.keyboard_shortcuts.enabled": {
+      "default": true,
+      "type": "boolean",
+      "url": "reference/settings/ui/#ui.keyboard_shortcuts.enabled"
+    },
     "ui.pip.auto_enter": {
       "default": false,
       "type": "boolean",
@@ -877,6 +972,11 @@
       "default": true,
       "type": "boolean",
       "url": "reference/settings/ui/#ui.pip.mirror_captions"
+    },
+    "ui.spatial_navigation": {
+      "default": "auto",
+      "type": "enum",
+      "url": "reference/settings/ui/#ui.spatial_navigation"
     },
     "ui.spinner.delay_ms": {
       "default": 500,

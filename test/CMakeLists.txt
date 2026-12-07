@@ -34,6 +34,18 @@ if(LUX_NODE_EXECUTABLE)
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/source_buffer_queue.test.mjs"
     LABELS unit)
+  lux_add_test(NAME web_settings_panel_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/settings_panel.test.mjs"
+    LABELS unit)
+  lux_add_test(NAME web_ui_format_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/ui_format.test.mjs"
+    LABELS unit)
+  lux_add_test(NAME web_player_element_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/lux_player_element.test.mjs"
+    LABELS unit)
   lux_add_test(NAME web_type_declarations_test
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/tools/web/types/check.test.mjs"
@@ -240,6 +252,7 @@ if(LUX_PORT STREQUAL "desktop")
     PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 60)
 endif()
 add_subdirectory(penumbra_reference_player)
+add_subdirectory(penumbra_web)
 
 add_subdirectory(umbra/base)
 add_subdirectory(umbra/text)

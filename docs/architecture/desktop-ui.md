@@ -87,7 +87,9 @@ list is split into one draw call per clip change.
 - The volume slider is three targets wide. The clock reserves the width of its widest text. When the leading controls
   do not fit, the layout drops the volume slider first, then the clock.
 - The error panel is centred in the area above the band. Its icon and text are aligned to the start edge, which is the
-  right edge in the mirrored pseudo-locale.
+  right edge in the mirrored pseudo-locale. The title and message wrap at spaces so that every line, and therefore
+  the trailing error code, stays inside the panel at narrow viewports. A single word wider than the panel breaks at a
+  character boundary, and the panel grows taller to hold the wrapped lines.
 - The spinner is eight dots on a circle at the centre of the window.
 
 ## States
@@ -103,6 +105,46 @@ The chrome fades with `motion.duration.medium` and `motion.easing.standard`, and
 three `motion.duration.long`. In reduced motion mode those durations are zero, so the chrome appears and disappears
 at once and the spinner stays still.
 
+## Settings menu
+
+The settings button appears when the UI machine has a menu tree with at least one entry, and it opens a panel above the
+control band. `DesktopWindow` builds the tree from the player's tracks (`BuildPlayerMenu` in `player_menu.cc`) and sends
+`SetMenu` whenever an audio or video track is added, removed or changed and when a source starts loading:
+
+- **Audio** lists `Player::audio_tracks()` and appears when there are at least two. The track label, or its language
+  and then its id when the label is empty, is the text, and the enabled track is marked.
+- **Quality** lists `Player::video_tracks()` and appears when there are at least two. It starts with **Auto**, then one
+  choice per representation labelled by height (`720p`). Representations of equal height add their bitrate
+  (`720p (2.5 Mbps)`). The window remembers a manual choice, so **Auto** is marked until a representation is chosen and
+  again after **Auto** is chosen.
+
+Track names come from the stream and cannot be localised, so those rows use the `menu.literal` message with the name
+as its `text` argument. The `menu.audio`, `menu.quality` and `menu.quality.auto` messages are localised.
+
+A `MenuChoice` effect ends in `Player::SelectAudioTrack`, `Player::SelectVideoTrack` (which disables ABR for the video
+type) or `Player::ClearVideoTrackSelection` (which resumes it). The ids are `audio:<id>`, `quality:track:<id>` and
+`quality:auto`, parsed by `ParsePlayerMenuChoice`.
+
+`PlaceMenu` (`menu_layout.cc`) places the panel in logical pixels from the tokens alone:
+
+- The panel's trailing edge lines up with the settings button and its bottom edge sits `spacing.small` above the band.
+  Rows are `target.minimum` high. The width fits the widest row and is capped at the window width minus the margins.
+- A submenu starts with a pinned row that carries a back marker and the submenu's name. The rows that follow scroll so
+  that the highlighted row stays visible when the window is too short for all of them.
+- A submenu row ends with a chevron and shows the selected choice as secondary text. A selected choice gets an accent
+  dot at the start. The chevrons are `›` and `‹`, which HarfBuzz mirrors in right-to-left text, and every row mirrors
+  its start and end in the mirrored locale.
+- No panel is placed during an ad break, which closes the menu in the UI machine.
+
+`PaintMenu` (`menu_paint.cc`) draws the elevated surface with the subtle border, the hover or keyboard highlight, the
+selected dot, the labels and the chevrons, all scaled by the chrome fade. The hovered row takes the highlight from the
+keyboard-highlighted row while the pointer is over the panel.
+
+`InputTranslator` handles the pointer on the panel. Releasing the button on the row where it was pressed sends
+`MenuPick` (or `MenuBack` for the back row). A press on the video outside the panel closes the menu with `OpenMenu` and
+does not toggle playback, and a press on a control activates that control. The wheel over the panel moves the
+highlight instead of changing the volume. Keyboard and D-pad input use the UI machine's menu navigation.
+
 ## Styling and the literal lint
 
 `StyleOf` is the one place that reads `lux::design_tokens`. Everything the renderer draws takes its colours,
@@ -112,7 +154,7 @@ spacing, radii, type sizes, durations and easing from there. Hover, pressed, foc
 and regenerating changes the screenshot with no renderer change. The tests prove this with an override of
 `player.seekbar.played`.
 
-`tools/ui/check_literals.py` fails when `layout.cc`, `compose.cc`, `style.cc` or `animation.cc` contain a hexadecimal
+`tools/ui/check_literals.py` fails when `layout.cc`, `compose.cc`, `style.cc`, `animation.cc`, `menu_layout.cc` or `menu_paint.cc` contain a hexadecimal
 or colour literal, a colour built from numbers, or a number other than 0, 1, 2, 3, 0.5 and 2.0 (as ratios and
 structure, not sizes). Counts that are not styles, such as the spinner's dot count and the atlas sizes, are in
 `structure.h`. CTest runs the lint as `desktop_ui_literal_lint`, and `desktop_ui_literal_lint.unit` tests the lint.
@@ -129,7 +171,9 @@ needs no conversion.
 | Left button on the seek bar | `ScrubBegin`, then `ScrubMove` on motion and `ScrubEnd` on release |
 | Left button on the volume slider | `SetVolume` on press and on motion |
 | Left click on the video | `TogglePlay` |
-| Mouse wheel | `VolumeSteps` |
+| Mouse wheel | `VolumeSteps`, or a menu move while the pointer is over the settings panel |
+| Left button on a settings row, released over the same row | `MenuPick`, or `MenuBack` for the back row |
+| Left button on the video or the scrim outside an open settings panel | `OpenMenu`, which closes it, and no `TogglePlay` |
 | Key down | The shared keyboard map (`KeyToIntent`) from the SDL keycode; keys with Ctrl, Alt or Cmd are left to the app |
 | Window fullscreen events | `PresentationChanged` |
 
@@ -148,16 +192,19 @@ player is driven until the effect driver of ui.md's follow-ups exists.
 
 ## Strings and pseudo-locales
 
-`StringCatalogue` is a minimal stand-in for the string catalogue (#335). It holds the English strings the renderer
-needs and two pseudo-locales: accented and expanded (vowels get accents and the text is longer and bracketed, with placeholders kept) and mirrored, which
-shapes labels right to left and aligns them to the right. The clock is built from digits and always runs left to right.
+`StringCatalogue` uses the generated table from the shared [UI string catalogue](../reference/ui-strings.md) (#335).
+English and Russian messages use the ICU MessageFormat subset enforced by the generator; `value.time_of_total` uses
+English and Russian plural selection, and the error message uses a select argument. The two screenshot pseudo-locales
+remain accented and expanded (`en-XA`) and right-to-left (`ar-XB`). The clock is built from digits and always runs left
+to right. Non-desktop outputs are catalogue data only; their runtime formatting remains pending as described in the
+[catalogue reference](../reference/ui-strings.md).
 
 ## Tests
 
 | Target | Covers |
 |--------|--------|
-| `desktop_ui_unit_test` | Shaping (kerning, tabular digits, right-to-left order), the glyph atlas, icons, strings, easing and fades, layout invariants (minimum targets, no overlap, the clock and volume dropping, no mirroring, token density), the draw list's determinism and the extrapolated playhead at 144 Hz. No GPU |
-| `desktop_ui_golden_test` (label `golden`) | Golden screenshots through the real SDL_GPU path (Metal on macOS, lavapipe on Linux CI) for playing with controls, paused, buffering, error, controls hidden, the focus ring, high contrast and both pseudo-locales; a token override; reduced motion; HiDPI; resource leak counters; and injected SDL keyboard and mouse events that drive play, pause, seek and volume |
+| `desktop_ui_unit_test` | Shaping (kerning, tabular digits, right-to-left order), the glyph atlas, icons, strings, easing and fades, layout invariants (minimum targets, no overlap, the clock and volume dropping, no mirroring, token density), the settings menu (track and quality lists, panel placement, scrolling, mirroring, pointer picks, dismissal, hover and wheel), the draw list's determinism and the extrapolated playhead at 144 Hz. No GPU |
+| `desktop_ui_golden_test` (label `golden`) | Golden screenshots through the real SDL_GPU path (Metal on macOS, lavapipe on Linux CI) for playing with controls, paused, buffering, error, controls hidden, the focus ring, high contrast, both pseudo-locales and the settings menu at its top level, scrolled in a submenu and mirrored; a token override; reduced motion; HiDPI; resource leak counters; and injected SDL keyboard and mouse events that drive play, pause, seek and volume |
 | `desktop_ui_literal_lint`, `desktop_ui_literal_lint.unit` | The literal-value lint and its tests |
 
 The goldens are binary PPM files in `test/antumbra/desktop_ui/golden/`, 480 by 300 pixels over a gradient video
@@ -169,14 +216,37 @@ are rendered on macOS with Metal. To update them after an intended change, run t
 `test/antumbra/desktop_ui/actual/`. Like the video tests, the GPU tests skip when no device exists unless
 `LUX_REQUIRE_GPU=1`.
 
+## Captions and the controls
+
+Caption layout runs in Umbra (`umbra::text::LayoutCaptions`) and the compositor only draws the boxes it returns.
+Two integrator settings shape it, and `RefreshCaptionFrame` reads both on every refresh, so both apply live:
+
+- `text.layout.safe_area_percent` (80 to 100, default 100) centres a safe rectangle inside the video area. Cue
+  positions, lines and grid cells are fractions of that rectangle, so a lower value also keeps captions clear of
+  television overscan. The default leaves existing placement unchanged.
+- `text.layout.avoid_controls` (default on) keeps captions above the control band. The compositor passes the layout
+  engine a `controls_top` limit equal to the video area's bottom edge minus the part of the band that overlaps it,
+  scaled by the chrome's fade value. The limit therefore glides with the fade instead of jumping, and it is zero
+  while the chrome is hidden. It moves only what the band would cover:
+  - flow cues (WebVTT and SRT) are placed above the limit before overlap avoidance runs, so stacked cues keep their
+    order and spacing;
+  - grid cues (CEA-608 and CEA-708) shift together by the largest overlap, so rows keep their spacing, and stop at
+    the top of the safe rectangle;
+  - fixed-position cues (ASS and SSA `\pos`) move one by one, so a sign in the middle of the picture stays where its
+    author put it.
+
+  A cue that is already above the limit does not move. The position offset preference cannot push the group back
+  into the band while the controls are visible. Moving a cue only changes its box, so the glyph atlas rasterises no
+  new glyph when the controls appear or hide.
+
 ## Stubs and follow-ups
 
-- The string catalogue (#335) is the minimal stand-in above.
 - A single active caption keeps its scaled box height and bottom-anchor position even when taller than the viewport.
   Multiple captions continue to use safe-area-clamped overlap layout.
-- Caption composition accepts supplied text cues, but player integration, control avoidance, complete format layout
-  and style preferences remain open in #140. The settings menu (#160), ad chrome (#164) and image primitives are
-  not drawn.
+- Caption composition accepts supplied text cues, but complete format layout (the legacy cue path still reads a cue's
+  `position` as its vertical line) and the remaining style preferences stay open in #140. The settings panel for
+  caption styles (#160), ad chrome (#164) and image primitives are not drawn. The settings menu lists audio tracks and
+  video quality only; text tracks and playback rate are not in it.
 - The Dear ImGui developer overlay is out of scope here; it needs a vcpkg review of its own and a place in the
   composition order after the UI.
 - Reading the operating system's contrast and motion preferences, a variable font for the weight tokens, and a

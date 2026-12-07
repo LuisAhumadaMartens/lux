@@ -1,0 +1,63 @@
+# Web MSE output path
+
+`penumbra/web/mse` implements the Penumbra `Player` contract on top of Media Source Extensions. It is the engine
+side of the MSE path chosen by [web output selection](web-output-selection.md). The code has no browser
+dependency: every browser call goes through the `MediaSourceDriver` interface, so the whole state machine runs
+on the host under GoogleTest with a fake driver and the fake clock. The Emscripten driver that wraps
+`MediaSource`, `ManagedMediaSource`, `SourceBuffer` and the `<video>` element, and the `web/source_buffer_queue.mjs`
+queue underneath it, is not part of this component yet. See [queueing web media buffers](web-source-buffer.md).
+
+## Pieces
+
+| Piece | Responsibility |
+|-------|----------------|
+| `CreateMsePlayer` | Validates the `PlayerConfig` (no text streams, no encrypted streams, every codec accepted by the driver) and returns a `Player`. |
+| `MediaSourceDriver` | The browser seam: open one buffer per track, append, remove, change type, seek, rate, volume, end of stream. Results come back through `MediaSourceClient`, tagged with the seek epoch. |
+| `FragmentMuxer` | Turns the samples of one grant into an initialisation segment and media segments for one track. |
+| `CreateMp4FragmentMuxerFactory` | The fragmented MP4 muxer used for every codec that MSE accepts in `video/mp4` or `audio/mp4`. |
+
+## Timeline
+
+All buffers use `timestampOffset = -decode_bias` (default 10 s). The muxer writes `baseMediaDecodeTime` as
+`dts + decode_bias`, so a stream whose first decode timestamp is below its first presentation timestamp (B-frames,
+or a transport stream that starts at a negative value) never needs a negative decode time, and the media time
+reported by the element equals the Umbra media time. `MuxedSegment::start`, `end` and `random_access_points` are
+presentation times in that element timeline.
+
+## Fragmented MP4 muxer
+
+`Mp4FragmentMuxer` writes one `ftyp` and `moov` for the track and one `moof` and `mdat` per run of samples.
+
+- **Codecs.** H.264 (`avc1`, or `avc3` when the codec string says in-band), HEVC (`hvc1` or `hev1`), VP9, AV1, AAC,
+  Opus, AC-3, E-AC-3 and FLAC. The sample entry carries the configuration record exactly as the demuxer found
+  it (`avcC`, `hvcC`, `vpcC`, `av1C`, `dOps`, `dac3`, `dec3`, `dfLa`). AAC wraps the `AudioSpecificConfig` in an
+  `esds`. MP3, VP8, Vorbis and Theora return `Unimplemented`, as does a text stream.
+- **Framing.** Annex B H.264 and HEVC access units become length-prefixed units with the length field size of the
+  configuration record. A unit that does not fit the field is rejected. AAC in ADTS loses its header (7 bytes, 9 with
+  a CRC), and the frame length must equal the sample size.
+- **Timing.** The track timescale is the stream time base when that is `1/N`, and microseconds otherwise.
+  Decode durations are the distance to the next decode timestamp, so the decode timeline reproduces the input
+  exactly; the last sample uses its own duration, or the previous one. Composition offsets are signed (`trun`
+  version 1). A decode timestamp that goes backwards inside one segment is an error.
+- **Discontinuities.** A sample flagged `discontinuity` starts a new `moof` with its own `tfdt` inside the same
+  `MuxedSegment`. The reported range is the hull of the fragments, so a gap that the browser does not buffer is not
+  visible in the range.
+- **Not carried.** Encrypted samples (`Unimplemented`), HDR mastering and light-level boxes, Dolby Vision
+  configuration and audio trimming (`trim_start`, `trim_end`). Colour is written as an `nclx` `colr` box and a
+  non-square pixel aspect ratio as `pasp`.
+
+## Tests
+
+`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (36 cases) drives the player against a fake driver:
+initialisation order, grants, ready and presenting transitions, extrapolated media time, seek generations,
+flush generations, gap closing, end of stream, back-buffer eviction at random access points, quota failures with ordered
+retry, streaming pause, user-agent eviction and error mapping. `Mp4FragmentMuxerTest` (13 cases) muxes samples and
+parses the result back with `umbra::demux::Mp4Demuxer`, checking streams, sample bytes, decode, and presentation
+timestamps, key frames, ADTS stripping, discontinuities, and every rejected input.
+
+## Open work for #147
+
+- The Emscripten `MediaSourceDriver` and its wiring into the web bindings and `engine.output_path`.
+- Remuxing MPEG-TS, Matroska and packed audio (the Layer 2 task, #345) beyond the codecs listed earlier.
+- The `web.*` MSE settings for ManagedMediaSource and AirPlay alternates.
+- Browser conformance on Chromium, Firefox and WebKit, and the iPhone device check.

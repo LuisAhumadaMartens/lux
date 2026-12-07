@@ -2,6 +2,7 @@ add_library(umbra_source STATIC
   buffered_reader.cc
   byte_stream_data_source.cc
   cmcd.cc
+  cmsd.cc
   credentials.cc
   file_url.cc
   http_byte_stream_provider.cc

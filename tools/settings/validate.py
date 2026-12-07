@@ -119,10 +119,15 @@ def validate_setting(record, release):
     elif kind == "string_list":
         string_set(value)
     if "format" in record:
-        require(kind == "string" and record["format"] == "rgb_hex",
-                "format must be rgb_hex on a string setting")
-        require(re.fullmatch(r"#[0-9a-fA-F]{6}", value) is not None,
-                "rgb_hex default must be #RRGGBB")
+        string_format = record["format"]
+        require(kind == "string" and string_format in ("rgb_hex", "srt_streamid"),
+                "format must be rgb_hex or srt_streamid on a string setting")
+        if string_format == "rgb_hex":
+            require(re.fullmatch(r"#[0-9a-fA-F]{6}", value) is not None,
+                    "rgb_hex default must be #RRGGBB")
+        else:
+            require(len(value.encode("utf-8")) <= 512,
+                    "srt_streamid default must be at most 512 bytes")
     if numeric:
         require("range" in record, "numeric setting requires a range")
         bounds = record["range"]

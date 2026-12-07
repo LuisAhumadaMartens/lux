@@ -24,13 +24,19 @@
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/caption_frame.h"
 #include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/geometry.h"
 #include "lux/desktop_ui/layout.h"
 #include "lux/desktop_ui/strings.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
 #include "scenarios.h"
+#include "test_frames.h"
 #include "ui_rig.h"
+#include "umbra/player/ass_parser.h"
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
 #include "umbra/player/settings_access.h"
@@ -109,6 +115,79 @@ TEST_F(DesktopUiGoldenTest, CaptionPreferencesApplyOnTheNextFrame) {
   EXPECT_EQ(rig->ui->GetDrawList(), visible);
 }
 
+TEST_F(DesktopUiGoldenTest, PositionedCaptionsFollowThePresentedVideoRect) {
+  std::unique_ptr<Rig> rig = MakeRig(Options());
+  if (rig == nullptr) {
+    return;
+  }
+  auto port = penumbra::desktop::CreatePort();
+  ASSERT_TRUE(port.ok()) << port.status();
+  umbra::player::PlayerOptions options;
+  options.post_task = [](const std::function<void()>&,
+                         std::chrono::microseconds) {};
+  auto player = umbra::player::internal::PlayerAccess::CreateWithPort(
+      std::move(options), std::move(*port));
+  ASSERT_NE(player, nullptr);
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 100\nPlayResY: 100\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:10.00,{\\an5\\pos(50,50)}A\n"
+      "Dialogue: 0:00:00.00,0:00:10.00,{\\an7\\pos(0,0)}B\n");
+  ASSERT_EQ(parsed.cues.size(), 2U);
+  auto track = player->AddTextTrack(umbra::player::TextTrackKind::kSubtitles,
+                                    "ass", "en");
+  for (const auto& cue : parsed.cues) {
+    ASSERT_TRUE(track->AddCue(cue));
+  }
+  track->set_mode(umbra::player::TextTrackMode::kShowing);
+  testing::Playing(rig->harness);
+  penumbra::test::FakePort preferences_port(nullptr);
+  penumbra::CaptionPreferences cached;
+  RefreshCaptionFrame(*player, preferences_port, *rig->ui, 0.5, cached);
+  rig->ui->Frame(0);
+  const auto boxes = [&] {
+    std::vector<Rect> result;
+    for (const auto& command : rig->ui->GetDrawList().Commands()) {
+      const auto* rect = std::get_if<RoundedRectCommand>(&command);
+      if (rect != nullptr && result.size() < 2) {
+        result.push_back(rect->rect);
+      }
+    }
+    return result;
+  };
+  const std::vector<Rect> full = boxes();
+  ASSERT_EQ(full.size(), 2U);
+  EXPECT_NEAR(full[0].Centre().x, testing::kLogicalWidth / 2.0F, 0.5F);
+  penumbra::ColorSpace color;
+  color.matrix = 1;
+  penumbra::desktop::testing::TestFrame narrow(penumbra::PixelFormat::kI420,
+                                               120, 300, color);
+  penumbra::desktop::PresentRequest request;
+  request.frame = &narrow.Frame();
+  ASSERT_TRUE(rig->presenter->Present(request).ok());
+  const penumbra::desktop::PixelRect video = rig->presenter->VideoRect();
+  EXPECT_EQ(video.width, 120);
+  EXPECT_EQ(video.height, testing::kLogicalHeight);
+  EXPECT_EQ(video.x, (testing::kLogicalWidth - 120) / 2);
+  const std::vector<Rect> fitted = boxes();
+  ASSERT_EQ(fitted.size(), 2U);
+  EXPECT_NEAR(fitted[0].Centre().x, video.x + (video.width / 2.0F), 0.5F);
+  EXPECT_NEAR(fitted[0].Centre().y, video.height / 2.0F, 0.5F);
+  EXPECT_NEAR(fitted[1].x, static_cast<float>(video.x), 0.5F);
+  EXPECT_NEAR(fitted[1].y, static_cast<float>(video.y), 0.5F);
+
+  penumbra::desktop::testing::TestFrame wide(penumbra::PixelFormat::kI420, 480,
+                                             120, color);
+  request.frame = &wide.Frame();
+  RefreshCaptionFrame(*player, preferences_port, *rig->ui, 0.5, cached);
+  rig->ui->Frame(0);
+  ASSERT_TRUE(rig->presenter->Present(request).ok());
+  const auto letterboxed = boxes();
+  ASSERT_EQ(letterboxed.size(), 2U);
+  EXPECT_NEAR(letterboxed[1].x, 0.0F, 0.5F);
+  EXPECT_NEAR(letterboxed[1].y, (testing::kLogicalHeight - 120) / 2.0F, 0.5F);
+}
+
 TEST_F(DesktopUiGoldenTest, CaptionFramePollsPlatformAndPlayerSettings) {
   std::unique_ptr<Rig> rig = MakeRig(Options());
   if (rig == nullptr) {
@@ -180,6 +259,56 @@ TEST_F(DesktopUiGoldenTest, CaptionFramePollsPlatformAndPlayerSettings) {
   EXPECT_EQ(glyph(), nullptr);
 }
 
+TEST_F(DesktopUiGoldenTest, CaptionLayoutSettingsReachTheCompositor) {
+  std::unique_ptr<Rig> rig = MakeRig(Options());
+  if (rig == nullptr) {
+    return;
+  }
+  auto port = penumbra::desktop::CreatePort();
+  ASSERT_TRUE(port.ok()) << port.status();
+  umbra::player::PlayerOptions options;
+  options.post_task = [](const std::function<void()>&,
+                         std::chrono::microseconds) {};
+  auto player = umbra::player::internal::PlayerAccess::CreateWithPort(
+      std::move(options), std::move(*port));
+  ASSERT_NE(player, nullptr);
+  auto track = player->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
+                                    "captions", "en");
+  auto cue = CaptionCue("A");
+  cue.position = 100;
+  ASSERT_TRUE(track->AddCue(std::move(cue)));
+  track->set_mode(umbra::player::TextTrackMode::kShowing);
+  testing::Playing(rig->harness);
+  penumbra::test::FakePort preferences_port(nullptr);
+  penumbra::CaptionPreferences cached;
+  const auto bottom = [&] {
+    RefreshCaptionFrame(*player, preferences_port, *rig->ui,
+                        player->current_time(), cached);
+    rig->ui->Frame(0);
+    for (const auto& command : rig->ui->GetDrawList().Commands()) {
+      if (const auto* rect = std::get_if<RoundedRectCommand>(&command)) {
+        return rect->rect.Bottom();
+      }
+    }
+    return -1.0F;
+  };
+  const auto set = [&](const char* key, const char* value) {
+    ASSERT_TRUE(umbra::player::internal::SettingsAccess::SetUserFromString(
+                    player->settings(), key, value)
+                    .ok());
+  };
+  const float avoiding = bottom();
+  ASSERT_GT(avoiding, 0.0F);
+  EXPECT_LT(avoiding, testing::kLogicalHeight * 0.75F);
+  set("text.layout.avoid_controls", "false");
+  const float covered = bottom();
+  EXPECT_FLOAT_EQ(covered, static_cast<float>(testing::kLogicalHeight));
+  set("text.layout.safe_area_percent", "80");
+  EXPECT_FLOAT_EQ(bottom(), testing::kLogicalHeight * 0.9F);
+  set("text.layout.avoid_controls", "true");
+  EXPECT_FLOAT_EQ(bottom(), avoiding);
+}
+
 TEST(DesktopUiGoldenComparisonTest, PngRoundTripsRgbPixels) {
   RgbaImage expected;
   expected.size = penumbra::desktop::PixelSize{.width = 2, .height = 1};
@@ -223,6 +352,21 @@ TEST_F(DesktopUiGoldenTest, ControlsHidden) {
 }
 
 TEST_F(DesktopUiGoldenTest, FocusRing) { RunGolden("focus", testing::Focused); }
+
+TEST_F(DesktopUiGoldenTest, SettingsMenu) {
+  RunGolden("menu", testing::MenuOpened);
+}
+
+TEST_F(DesktopUiGoldenTest, SettingsSubmenuScrollsToTheHighlightedRow) {
+  RunGolden("menu_quality", testing::MenuQuality);
+}
+
+TEST_F(DesktopUiGoldenTest, MirroredSettingsMenu) {
+  RigOptions options;
+  options.ui.locale = Locale::kPseudoMirrored;
+  options.config.rtl = true;
+  RunGolden("menu_mirrored", testing::MenuOpened, options);
+}
 
 TEST_F(DesktopUiGoldenTest, HighContrast) {
   RigOptions options;

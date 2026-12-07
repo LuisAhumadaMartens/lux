@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-30 settings in the `network` namespace. See the [settings reference index](README.md).
+34 settings in the `network` namespace. See the [settings reference index](README.md).
 
 <a id="network.cmcd.content_id"></a>
 
@@ -56,6 +56,22 @@ Where CMCD data is sent when enabled: header or query. The compiled default is h
 |-------|---------|
 | `header` | Send CMCD data in request headers. |
 | `query` | Send CMCD data as a query argument. |
+
+<a id="network.cmsd.enabled"></a>
+
+## `network.cmsd.enabled`
+
+Whether Umbra reads CMSD-Dynamic response hints (estimated throughput etp and maximum suggested bitrate mb) from video media responses and caps automatic rendition selection with the lowest valid value. The default is off, following ADR-0020 and ADR-0033. A hint can only lower the choice: it never removes the lowest rendition and never overrides decoder, viewport, user or manual bounds.
+
+| Field | Value |
+|-------|-------|
+| Type | `boolean` |
+| Default | `false` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
 
 <a id="network.http.allow_https_to_http_redirect"></a>
 
@@ -268,6 +284,24 @@ Clock recovery strategy for live protocol sources.
 | `pcr` | Use MPEG-TS programme clock references. |
 | `rtcp` | Use RTCP sender reports. |
 | `none` | Disable protocol clock recovery. |
+
+<a id="network.protocol.jitter_buffer_ms"></a>
+
+## `network.protocol.jitter_buffer_ms`
+
+Jitter buffer duration in milliseconds for live protocol sources. The 200 ms default is provisional until #229 settles jitter-buffer tuning.
+
+| Field | Value |
+|-------|-------|
+| Type | `duration` |
+| Default | `200` |
+| Range | `0` to `5000` |
+| Unit | `ms` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
 
 <a id="network.protocol.reconnect.backoff_ms"></a>
 
@@ -496,6 +530,22 @@ SRT encryption key length in bytes. Passphrases are credentials, not settings.
 | `24` | Use a 24-byte key. |
 | `32` | Use a 32-byte key. |
 
+<a id="network.srt.streamid"></a>
+
+## `network.srt.streamid`
+
+SRT stream identifier (`SRTO_STREAMID`), up to 512 bytes including access-control syntax. The empty default omits the option.
+
+| Field | Value |
+|-------|-------|
+| Type | `string` |
+| Default | `""` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
 <a id="network.tls.post_quantum"></a>
 
 ## `network.tls.post_quantum`
@@ -544,6 +594,24 @@ Multicast interface; empty selects the system default.
 |-------|-------|
 | Type | `string` |
 | Default | `""` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="network.udp.receive_buffer_bytes"></a>
+
+## `network.udp.receive_buffer_bytes`
+
+UDP socket receive buffer size in bytes (`SO_RCVBUF`). The 2 MiB default is provisional until #233 tunes socket buffering.
+
+| Field | Value |
+|-------|-------|
+| Type | `byte_size` |
+| Default | `2097152` |
+| Range | `65536` to `67108864` |
+| Unit | `bytes` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS |
 | Mutability | Next load |
 | Audience | Integrator |

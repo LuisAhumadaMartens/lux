@@ -5,6 +5,11 @@ import type {
   LuxSettingKey,
   LuxSettingValues
 } from "../../../web/lux.d.ts";
+import { SettingsModel, renderSettingsPanel } from "../../../web/settings_panel.mjs";
+import type { LuxSettingDescriptor } from "../../../web/settings_panel.mjs";
+import { defineLuxPlayer } from "../../../web/lux_player_element.mjs";
+import type { LuxPlayerElement } from "../../../web/lux_player_element.mjs";
+import { formatMessage, uiString } from "../../../web/ui_format.mjs";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
@@ -39,3 +44,24 @@ type NumberSetting = Assert<Equal<LuxSettingValues["abr.max_height"], number>>;
 type ListSetting = Assert<Equal<LuxSettingValues["tracks.audio.preferred_languages"], readonly string[]>>;
 
 export type Checks = [EventTypesMatchNames, EveryKeyHasAValue, BooleanSetting, NumberSetting, ListSetting];
+
+declare const container: HTMLElement;
+const panelModel = new SettingsModel({ storage: null, hash: "", target: player });
+const firstDescriptor: LuxSettingDescriptor | undefined = panelModel.descriptors[0];
+void firstDescriptor;
+const panelEnabled: boolean = panelModel.get("abr.enabled");
+void panelEnabled;
+void panelModel.set("abr.max_height", "720");
+void panelModel.applyTo(player, { restart: true });
+renderSettingsPanel(panelModel, container).dispose();
+
+const element: LuxPlayerElement = document.createElement("lux-player");
+element.player = player;
+element.statsExtras = { "Output path": "mse", "WASM variant": 1 };
+element.cueMarkers = [1, 2, 3];
+element.labels = { speed: "Rate" };
+element.addEventListener("timeupdate", (event) => { void event.detail; });
+const defined: typeof LuxPlayerElement = defineLuxPlayer();
+void defined;
+const message: string = formatMessage("{n}", { n: 1 }) + uiString("control.play");
+void message;

@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -194,6 +195,7 @@ struct HlsRenditionReport {
 
 struct HlsPresentationExtension {
   bool independent_segments = false;
+  std::optional<std::string> media_playlist_uri;
   std::optional<std::int32_t> program_id;
   std::optional<penumbra::TimeDelta> start_offset;
   bool start_time_precise = false;
@@ -204,6 +206,7 @@ struct HlsPresentationExtension {
   std::vector<HlsRenditionReport> rendition_reports;
   std::vector<HlsDateRange> date_ranges;
   std::vector<HlsRendition> renditions;
+  std::map<std::string, std::string, std::less<>> variables;
   bool strict_date_ranges = false;
   std::vector<HlsPart> trailing_parts;
   std::optional<penumbra::TimeDelta> part_target_duration;
@@ -324,7 +327,11 @@ struct Period {
   penumbra::TimeDelta duration = penumbra::TimeDelta::Unknown();
   std::vector<std::shared_ptr<const SwitchingSet>> switching_sets;
   std::vector<std::shared_ptr<const Track>> trick_play;
+  std::vector<PeriodId> continuous_with;
+  std::vector<PeriodId> connected_with;
 
+  [[nodiscard]] bool IsContinuousWith(const PeriodId& previous) const;
+  [[nodiscard]] bool IsConnectedWith(const PeriodId& previous) const;
   [[nodiscard]] penumbra::MediaTime End() const;
   [[nodiscard]] const SwitchingSet* FindSwitchingSet(
       const SwitchingSetId& set_id) const;

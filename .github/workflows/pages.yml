@@ -76,10 +76,12 @@ jobs:
         if: env.INCLUDE_CPP_REFERENCE == 'true'
         working-directory: .
         run: python3 tools/cpp-reference/build_reference.py --output "$RUNNER_TEMP/api/cpp"
+      - name: Build the demo
+        run: node demo/build.mjs --output "$RUNNER_TEMP/demo"
       - name: Assemble the Pages artefact
         id: assemble
         run: |
-          args=(--output "$RUNNER_TEMP/pages")
+          args=(--output "$RUNNER_TEMP/pages" --subtree "demo=$RUNNER_TEMP/demo")
           if [[ "$INCLUDE_CPP_REFERENCE" == "true" ]]; then
             args+=(--subtree "api/cpp=$RUNNER_TEMP/api/cpp")
           fi

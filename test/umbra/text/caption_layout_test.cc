@@ -3,6 +3,9 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cstddef>
+#include <limits>
+#include <span>
 #include <vector>
 
 namespace umbra::text {
@@ -207,6 +210,26 @@ TEST(CaptionLayoutTest, AppliesPercentagePositionAndSize) {
   EXPECT_FLOAT_EQ(result[0].rect.y, 300.0F);
 }
 
+TEST(CaptionLayoutTest, CentersLineAnchorAndPreservesFixedOverlaps) {
+  CaptionCueLayout cue;
+  cue.width = 100;
+  cue.height = 40;
+  cue.position_percent = 25;
+  cue.line_percent = 50;
+  cue.line_alignment = CaptionAlignment::kCentre;
+  cue.fixed_position = true;
+  const std::array cues = {cue, cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 400;
+  input.viewport_height = 200;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.x, 50.0F);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 80.0F);
+  EXPECT_EQ(result[0].rect, result[1].rect);
+}
+
 TEST(CaptionLayoutTest, PlacesVerticalCuesAgainstTheSelectedBlockEdge) {
   CaptionCueLayout right_to_left;
   right_to_left.width = 40;
@@ -251,5 +274,144 @@ TEST(CaptionLayoutTest, MapsGridCueIntoSafeAreaCells) {
   EXPECT_FLOAT_EQ(result[0].rect.y, 234.0F);
 }
 
+CaptionCueLayout FlowCue() {
+  CaptionCueLayout cue;
+  cue.width = 200;
+  cue.height = 24;
+  cue.line_height = 24;
+  return cue;
+}
+
+CaptionLayoutInput ControlsInput(std::span<const CaptionCueLayout> cues) {
+  CaptionLayoutInput input;
+  input.viewport_width = 640;
+  input.viewport_height = 360;
+  input.controls_top = 300;
+  input.cues = cues;
+  return input;
+}
+
+TEST(CaptionLayoutControlsTest, MovesBottomCuesAboveTheControls) {
+  const std::array cues = {FlowCue()};
+  const auto result = LayoutCaptions(ControlsInput(cues));
+
+  ASSERT_EQ(result.size(), 1U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 276.0F);
+  EXPECT_FLOAT_EQ(result[0].rect.x, 220.0F);
+}
+
+TEST(CaptionLayoutControlsTest, StackedCuesStayApartAboveTheControls) {
+  const std::array cues = {FlowCue(), FlowCue(), FlowCue()};
+  const auto result = LayoutCaptions(ControlsInput(cues));
+
+  ASSERT_EQ(result.size(), 3U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 276.0F);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 252.0F);
+  EXPECT_FLOAT_EQ(result[2].rect.y, 228.0F);
+}
+
+TEST(CaptionLayoutControlsTest, CuesAlreadyAboveTheControlsDoNotMove) {
+  CaptionCueLayout cue = FlowCue();
+  cue.line_percent = 20;
+  const std::array cues = {cue};
+  CaptionLayoutInput without = ControlsInput(cues);
+  without.controls_top.reset();
+
+  EXPECT_EQ(LayoutCaptions(ControlsInput(cues))[0].rect,
+            LayoutCaptions(without)[0].rect);
+}
+
+TEST(CaptionLayoutControlsTest, AvoidanceNeverMovesTheLimitBelowTheViewport) {
+  const std::array cues = {FlowCue()};
+  CaptionLayoutInput below = ControlsInput(cues);
+  below.controls_top = 500;
+  CaptionLayoutInput without = below;
+  without.controls_top.reset();
+
+  EXPECT_EQ(LayoutCaptions(below)[0].rect, LayoutCaptions(without)[0].rect);
+}
+
+TEST(CaptionLayoutControlsTest, NonFiniteLimitIsIgnored) {
+  const std::array cues = {FlowCue()};
+  CaptionLayoutInput without = ControlsInput(cues);
+  without.controls_top.reset();
+  for (const float limit : {std::numeric_limits<float>::quiet_NaN(),
+                            std::numeric_limits<float>::infinity()}) {
+    CaptionLayoutInput input = ControlsInput(cues);
+    input.controls_top = limit;
+    EXPECT_EQ(LayoutCaptions(input)[0].rect, LayoutCaptions(without)[0].rect);
+  }
+}
+
+TEST(CaptionLayoutControlsTest, CueTallerThanTheRoomAboveStopsAtTheSafeTop) {
+  CaptionCueLayout cue = FlowCue();
+  cue.height = 100;
+  const std::array cues = {cue};
+  CaptionLayoutInput input = ControlsInput(cues);
+  input.controls_top = 60;
+  input.safe_area.top = 10;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 1U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 10.0F);
+}
+
+TEST(CaptionLayoutControlsTest, GridCuesMoveTogetherKeepingTheirRows) {
+  CaptionCueLayout lower;
+  lower.width = 100;
+  lower.height = 20;
+  lower.grid_positioned = true;
+  lower.grid_row = 14;
+  CaptionCueLayout upper = lower;
+  upper.grid_row = 12;
+  CaptionCueLayout top = lower;
+  top.grid_row = 5;
+  const std::array cues = {lower, upper, top};
+  CaptionLayoutInput without = ControlsInput(cues);
+  without.controls_top.reset();
+  const auto baseline = LayoutCaptions(without);
+  const auto moved = LayoutCaptions(ControlsInput(cues));
+
+  ASSERT_EQ(moved.size(), 3U);
+  const float shift = baseline[0].rect.y + baseline[0].rect.height - 300;
+  ASSERT_GT(shift, 0.0F);
+  for (std::size_t index = 0; index < moved.size(); ++index) {
+    EXPECT_FLOAT_EQ(moved[index].rect.y, baseline[index].rect.y - shift);
+    EXPECT_FLOAT_EQ(moved[index].rect.x, baseline[index].rect.x);
+  }
+}
+
+TEST(CaptionLayoutControlsTest, GridShiftStopsAtTheSafeTop) {
+  CaptionCueLayout upper;
+  upper.width = 100;
+  upper.height = 20;
+  upper.grid_positioned = true;
+  upper.grid_row = 0;
+  CaptionCueLayout lower = upper;
+  lower.grid_row = 14;
+  const std::array cues = {upper, lower};
+  const auto result = LayoutCaptions(ControlsInput(cues));
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 0.0F);
+}
+
+TEST(CaptionLayoutControlsTest, FixedCuesMoveIndependently) {
+  CaptionCueLayout fixed = FlowCue();
+  fixed.fixed_position = true;
+  fixed.line_percent = 100;
+  fixed.bottom_anchored = true;
+  CaptionCueLayout sign = fixed;
+  sign.line_percent = 40;
+  const std::array cues = {fixed, sign};
+  CaptionLayoutInput without = ControlsInput(cues);
+  without.controls_top.reset();
+  const auto baseline = LayoutCaptions(without);
+  const auto moved = LayoutCaptions(ControlsInput(cues));
+
+  ASSERT_EQ(moved.size(), 2U);
+  EXPECT_FLOAT_EQ(moved[0].rect.y, 276.0F);
+  EXPECT_EQ(moved[1].rect, baseline[1].rect);
+}
 }
 }

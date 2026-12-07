@@ -13,3 +13,9 @@ Karaoke tags, transforms, vector drawings, movement, secondary and outline styli
 Input is bounded by script, event-count and event-size limits. A malformed event is skipped with a warning. Invalid or missing play resolution uses the ASS default of 384 by 288. Cue positions and sizes are percentages of the script resolution; run font size remains in script layout units for the renderer to scale.
 
 Golden frame coverage is owned by the shared caption renderer tests (#141), where each subset case can be compared through the common layout and drawing path.
+
+The desktop renderer uses the shared caption layout to place ASS cues by percentage position and alignment. It draws multiline text and applies each cue's fade opacity. Explicitly positioned cues may overlap. Alignment-only cues use collision avoidance. The presenter fits ASS cues to the rectangle of the frame it is about to draw, including letterboxed and pillarboxed video. It clips glyphs if a cue's content exceeds the available space. Before binding the first video frame, the presenter uses the whole window for captions. It also uses the whole window for other caption formats. The renderer paints all backgrounds before drawing any text so overlapping backgrounds leave earlier glyphs visible.
+
+The desktop window refreshes active cues from showing caption and subtitle tracks, caption preferences and media time for each presented frame. Integrators enable the tracks they want to display.
+
+The desktop renderer draws with the bundled font. Embedded fonts, font-family selection, bold, italic, underline, script-resolution font scaling, wrapping, ASS margins and complete ASS collision handling remain follow-up work.

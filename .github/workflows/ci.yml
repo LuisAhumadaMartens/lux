@@ -55,6 +55,11 @@ jobs:
           python3 tools/errors/generate.py --check
           python3 tools/errors/generate_test.py
 
+      - name: Check UI string catalogue
+        run: |
+          python3 tools/ui/generate_catalogue.py --check
+          python3 tools/ui/test_generate_catalogue.py
+
   format:
     name: Check C++ formatting
     needs: changes
@@ -334,6 +339,17 @@ jobs:
         env:
           LUX_TEST_WASM_FETCH_BRIDGE: "1"
         run: node scripts/fetch-transport.browser.test.mjs
+      - name: Test the settings panel in headless Chromium
+        working-directory: src/tools/site
+        run: node scripts/settings-panel.browser.test.mjs
+      - name: Test the player element in headless Chromium
+        working-directory: src/tools/site
+        run: node scripts/player-element.browser.test.mjs
+      - name: Test the demo with the built engine in headless Chromium
+        working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
+        run: node scripts/demo.browser.test.mjs
       - name: Test the isolation-aware loader
         working-directory: src/tools/site
         run: node scripts/wasm-loader.test.mjs
