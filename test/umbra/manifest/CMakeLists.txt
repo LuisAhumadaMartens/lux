@@ -3,6 +3,7 @@ add_executable(umbra_manifest_unittests
   ../source/fake_http_transport.cc
   ids_test.cc
   dash_mpd_parser_test.cc
+  hls_live_test.cc
   hls_refresh_test.cc
   hls_parser_test.cc
   presentation_test.cc

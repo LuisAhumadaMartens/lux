@@ -14,6 +14,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/status.h"
+#include "umbra/base/time_ticks.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/refresh.h"
@@ -24,6 +25,7 @@
 namespace umbra::manifest {
 namespace {
 
+using base::TimeTicks;
 using penumbra::MediaTime;
 using penumbra::TimeDelta;
 using test_data::Delta;
@@ -80,7 +82,7 @@ Presentation LivePresentation(std::int64_t first_sequence, bool with_index) {
 TEST(HlsPlaylistReloadPolicyTest, AppliesChangedAndUnchangedIntervals) {
   HlsPlaylistReloadPolicy policy;
   const Presentation presentation = LivePresentation(0, true);
-  const absl::Time start = absl::UnixEpoch();
+  const TimeTicks start = TimeTicks::FromSinceOrigin(absl::ZeroDuration());
   const HlsReloadDecision changed =
       policy.OnResponse(presentation, TrackId("v1"), true, start);
   EXPECT_TRUE(changed.reload);
@@ -105,7 +107,7 @@ TEST(HlsPlaylistReloadPolicyTest, StaticPlaylistsDoNotReload) {
   presentation.type = PresentationType::kStatic;
   presentation.live.reset();
   const HlsReloadDecision decision =
-      policy.OnResponse(presentation, TrackId("v1"), true, absl::UnixEpoch());
+      policy.OnResponse(presentation, TrackId("v1"), true, TimeTicks{});
   EXPECT_FALSE(decision.reload);
   EXPECT_FALSE(decision.failover);
 }
@@ -113,12 +115,29 @@ TEST(HlsPlaylistReloadPolicyTest, StaticPlaylistsDoNotReload) {
 TEST(HlsPlaylistReloadPolicyTest, StaleFailoverCanBeDisabled) {
   HlsPlaylistReloadPolicy policy;
   const Presentation presentation = LivePresentation(0, true);
-  const absl::Time start = absl::UnixEpoch();
+  const TimeTicks start = TimeTicks::FromSinceOrigin(absl::ZeroDuration());
   static_cast<void>(
       policy.OnResponse(presentation, TrackId("v1"), true, start));
   const HlsReloadDecision decision = policy.OnResponse(
       presentation, TrackId("v1"), false, start + absl::Seconds(9), false);
   EXPECT_FALSE(decision.failover);
+}
+
+TEST(HlsPlaylistReloadPolicyTest, TracksStaleResponsesIndependently) {
+  HlsPlaylistReloadPolicy policy;
+  const Presentation presentation = LivePresentation(0, true);
+  const TimeTicks start = TimeTicks::FromSinceOrigin(absl::ZeroDuration());
+  static_cast<void>(
+      policy.OnResponse(presentation, TrackId("v1"), true, start));
+  static_cast<void>(policy.OnResponse(presentation, TrackId("a1"), true,
+                                      start + absl::Seconds(4)));
+
+  const HlsReloadDecision stale_video = policy.OnResponse(
+      presentation, TrackId("v1"), false, start + absl::Seconds(9));
+  const HlsReloadDecision current_audio = policy.OnResponse(
+      presentation, TrackId("a1"), false, start + absl::Seconds(9));
+  EXPECT_TRUE(stale_video.failover);
+  EXPECT_FALSE(current_audio.failover);
 }
 
 TEST(HlsLiveStartPositionTest, FollowsManifestThenHoldBackThenDefault) {
@@ -171,7 +190,7 @@ TEST(HlsPlaylistSelectionTest, SlidesTwoHundredWindowsWithoutStalling) {
   HlsPlaylistReloadPolicy policy;
   auto snapshot = BuildPresentation(LivePresentation(0, true));
   ASSERT_TRUE(snapshot.ok()) << snapshot.status();
-  const absl::Time epoch = absl::UnixEpoch();
+  const TimeTicks epoch = TimeTicks::FromSinceOrigin(absl::ZeroDuration());
   static_cast<void>(policy.OnResponse(**snapshot, TrackId("v1"), true, epoch));
   for (std::int64_t refresh = 1; refresh <= 200; ++refresh) {
     auto next = RefreshPresentation(*snapshot, LivePresentation(refresh, true));
