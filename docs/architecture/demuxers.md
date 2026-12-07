@@ -342,8 +342,8 @@ configuration and removes ADTS headers before passing AAC access units with Audi
   Apple's HLS segmenter does not: its PES packets continue the previous access unit for a few bytes and then start
   the next one. The first access unit that starts in a PES takes that PES's timestamps and random access flag, and a
   later access unit in the same PES takes none, so its time is extrapolated from the previous sample. An access unit
-  is released when the next delimiter arrives or the input ends. A lost packet that tore an access unit drops it and
-  flags the next sample, and a stream without delimiters keeps one access unit per PES. The Annex B scan finds parameter sets, SEI messages and IDR (H.264) or
+  is released when the next delimiter arrives or the input ends. A lost or corrupt packet that may have removed part of an access unit drops it and
+  flags the next sample, unless the lost PES began at a delimiter, and a stream without delimiters keeps one access unit per PES. The Annex B scan finds parameter sets, SEI messages and IDR (H.264) or
   IRAP (HEVC) slices. A key frame is an IDR or IRAP access unit, or one whose packet sets
   `random_access_indicator`. The configuration comes from the in-band SPS, PPS and VPS through `umbra::codec`, so
   the codec string, size, aspect ratio and colour description match the MP4 demuxer's. Access units before the

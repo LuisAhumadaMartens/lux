@@ -238,13 +238,13 @@ U4 and U7 have their state-machine tests with the buffered seek (#904):
 | `SampleStore` and its tests | Done. The state machine uses it |
 | Reference player: controller, staging and end of stream after the last output | Done (#900) |
 | State machine: fill loop, drain loop and the ready-state rule on the store | Done (#901). Port grants only drain the store, `readyState` follows `SampleStore::Ahead`, and the refill timer, the ledger and the underflow inference are gone |
-| Conformance cases for the presentation states | Open |
+| Conformance cases for the presentation states | Done (#903). `PresentationConformance` runs on the modelled fake port and on the desktop port |
 | Seeks inside the store and recreation without a refetch, with the source generation split from the port ticket | Done (#904) |
 
-## Conformance cases to add
+## Conformance cases
 
-The conformance kit gains a presentation suite once a port can be fed decodable media through its harness. Each
-case states the events a port must produce:
+The [conformance kit](porting-guide.md#suites) runs these cases in `PresentationConformance` for every port that
+claims `kPresentationFixture`. Each case states the events a port must produce:
 
 1. After creation with a rate of zero and enough data, `kReady` arrives once and the media time does not move.
 2. No `kPresenting` arrives before `kReady` in a generation, also when the rate was set first.
@@ -254,3 +254,8 @@ case states the events a port must produce:
 6. The track-less `kEndOfStream` arrives only after the media time reached the end of the last output.
 7. After `Seek`, no event of the old generation arrives and `kReady` follows the first presentable output.
 8. Decoded output that was not late is never counted as dropped while the port is prerolling or ready.
+
+The cases are, in order, `ReadyArrivesOnceAfterPrerollAndHoldsTheClock`, `PresentingNeverPrecedesReady`,
+`StarvationIsReportedWhenTheMasterRunsOut`, `ReadyPrecedesPresentingAfterStarvation`,
+`VideoWithoutDataDoesNotStarveWhileAudioPlays`, `EndOfStreamFollowsTheLastOutput`,
+`SeekAbandonsTheOldGenerationAndPrerollsAgain` and `OutputThatWasNotLateIsNeverCountedAsDropped`.

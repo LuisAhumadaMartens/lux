@@ -10,6 +10,8 @@ import type { LuxSettingDescriptor } from "../../../web/settings_panel.mjs";
 import { defineLuxPlayer } from "../../../web/lux_player_element.mjs";
 import type { LuxPlayerElement } from "../../../web/lux_player_element.mjs";
 import { formatMessage, uiString } from "../../../web/ui_format.mjs";
+import { LuxUi, LuxUiEffect, LuxUiIntent, LuxUiSection } from "../../../web/lux_ui.mjs";
+import type { LuxUiEffectDetail, LuxUiFrame, LuxUiModesSection, LuxUiSectionName } from "../../../web/lux_ui.mjs";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
@@ -62,6 +64,9 @@ renderSettingsPanel(panelModel, container).dispose();
 
 const element: LuxPlayerElement = document.createElement("lux-player");
 element.player = player;
+element.uiFactory = (target, options) => LuxUi.create(target, options);
+element.addEventListener("uieffect", (event) => { void event.detail.kind; });
+element.addEventListener("uierror", (event) => { void event.detail.error; });
 element.statsExtras = { "Output path": "mse", "WASM variant": 1 };
 element.cueMarkers = [1, 2, 3];
 element.labels = { speed: "Rate" };
@@ -70,3 +75,35 @@ const defined: typeof LuxPlayerElement = defineLuxPlayer();
 void defined;
 const message: string = formatMessage("{n}", { n: 1 }) + uiString("control.play");
 void message;
+
+const ui: LuxUi = LuxUi.create(player, { layout: "tv", rtl: false });
+ui.dispatch("TOGGLE_FULLSCREEN");
+ui.dispatch(LuxUiIntent.SEEK_STEPS, { argument: -1 });
+ui.dispatch("SCRUB_MOVE", { value: 0.5 });
+const handled: boolean = ui.dispatchKey({ key: "Tab", shiftKey: true });
+void handled;
+ui.notifyPresentation("FULLSCREEN");
+ui.addEventListener("effect", (event) => {
+  const detail: LuxUiEffectDetail = event.detail;
+  if (detail.kind === LuxUiEffect.REQUEST_PRESENTATION) {
+    void detail.presentation;
+  }
+});
+ui.addEventListener("frame", (event) => {
+  const frame: LuxUiFrame = event.detail;
+  if ((frame.changed & (1 << LuxUiSection.MODES)) !== 0) {
+    const modes: LuxUiModesSection = ui.section("modes");
+    const phase: "idle" | "loading" | "playing" | "paused" | "buffering" | "ended" | "error" = modes.phase;
+    void phase;
+  }
+});
+const sectionName: LuxUiSectionName = "seek_bar";
+const playheadMicros: number = ui.section(sectionName).version;
+void playheadMicros;
+const controlLabel: string | undefined = ui.section("controls").items[0]?.label_key;
+void controlLabel;
+const rootLabel: string | undefined = ui.section("menu").root?.label_key;
+void rootLabel;
+const bar: number = ui.section("seek_bar").playhead.anchor_us - ui.now();
+void bar;
+ui.dispose();

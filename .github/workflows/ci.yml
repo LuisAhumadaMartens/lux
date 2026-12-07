@@ -344,12 +344,25 @@ jobs:
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/mse-playback.browser.test.mjs
+      - name: Test the UI binding in headless Chromium
+        working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
+        run: node scripts/ui-binding.browser.test.mjs
       - name: Test the settings panel in headless Chromium
         working-directory: src/tools/site
         run: node scripts/settings-panel.browser.test.mjs
       - name: Test the player element in headless Chromium
         working-directory: src/tools/site
         run: node scripts/player-element.browser.test.mjs
+      - name: Test the player element against the golden UI scenarios in headless Chromium
+        working-directory: src/tools/site
+        run: node scripts/player-element-golden.browser.test.mjs
+      - name: Test the player element on the built engine in headless Chromium
+        working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
+        run: node scripts/player-element-engine.browser.test.mjs
       - name: Test the demo with the built engine in headless Chromium
         working-directory: src/tools/site
         env:
