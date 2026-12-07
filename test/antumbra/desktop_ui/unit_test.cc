@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -27,6 +28,7 @@
 #include "lux/desktop_ui/icons.h"
 #include "lux/desktop_ui/input_translator.h"
 #include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/player_menu.h"
 #include "lux/desktop_ui/strings.h"
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
@@ -36,6 +38,7 @@
 #include "umbra/observability/log.h"
 #include "umbra/player/ass_parser.h"
 #include "umbra/player/text_track.h"
+#include "umbra/player/tracks.h"
 #include "umbra/player/webvtt_parser.h"
 #include "umbra/settings/platform.h"
 #include "umbra/settings/settings_keys.h"
@@ -1684,6 +1687,504 @@ TEST_F(ComposeTest, TheFocusedControlGetsARingInTheFocusToken) {
     }
   }
   EXPECT_EQ(rings, 1);
+}
+
+std::vector<umbra::player::AudioTrack> TwoLanguages() {
+  return {
+      umbra::player::AudioTrack{.id = "a-en",
+                                .kind = umbra::player::AudioTrackKind::kMain,
+                                .label = "English",
+                                .language = "en",
+                                .enabled = true},
+      umbra::player::AudioTrack{
+          .id = "a-es",
+          .kind = umbra::player::AudioTrackKind::kAlternative,
+          .label = "",
+          .language = "es",
+          .enabled = false}};
+}
+
+std::vector<umbra::player::VideoTrack> ThreeQualities() {
+  const auto track = [](std::string id, std::int32_t height,
+                        std::int64_t bitrate, bool selected) {
+    return umbra::player::VideoTrack{
+        .id = std::move(id),
+        .kind = umbra::player::VideoTrackKind::kMain,
+        .label = "",
+        .language = "",
+        .selected = selected,
+        .height = height,
+        .bitrate_bps = bitrate,
+        .codec = "avc1"};
+  };
+  return {track("v0", 360, 800'000, false), track("v1", 720, 2'500'000, true),
+          track("v2", 720, 4'000'000, false)};
+}
+
+void MenuOpen(umbra::ui::Harness& harness) {
+  testing::Playing(harness);
+  harness.Send(umbra::ui::SetMenu{
+      .root = BuildPlayerMenu(TwoLanguages(), ThreeQualities(), "")});
+  harness.Send(umbra::ui::Activate{.id = umbra::ui::ControlId::kSettings});
+}
+
+void MenuInQuality(umbra::ui::Harness& harness) {
+  MenuOpen(harness);
+  harness.Send(umbra::ui::MenuPick{.index = 1});
+}
+
+TEST(PlayerMenuTest, ListsAudioAndQualityOnlyWhenThereIsAChoice) {
+  const auto empty = BuildPlayerMenu({}, {}, "");
+  EXPECT_TRUE(empty->children.empty());
+  const auto single_audio =
+      BuildPlayerMenu({TwoLanguages().front()}, {ThreeQualities().front()}, "");
+  EXPECT_TRUE(single_audio->children.empty());
+  const auto both = BuildPlayerMenu(TwoLanguages(), ThreeQualities(), "");
+  ASSERT_EQ(both->children.size(), 2U);
+  EXPECT_EQ(both->children[0].label_key, "menu.audio");
+  EXPECT_EQ(both->children[1].label_key, "menu.quality");
+  const auto audio_only = BuildPlayerMenu(TwoLanguages(), {}, "");
+  ASSERT_EQ(audio_only->children.size(), 1U);
+  EXPECT_EQ(audio_only->children[0].id, "audio");
+}
+
+TEST(PlayerMenuTest, AudioItemsCarryTheTrackNameAndTheEnabledState) {
+  const auto menu = BuildPlayerMenu(TwoLanguages(), {}, "");
+  const auto& items = menu->children[0].children;
+  ASSERT_EQ(items.size(), 2U);
+  EXPECT_EQ(items[0].id, "audio:a-en");
+  EXPECT_TRUE(items[0].selected);
+  EXPECT_EQ(items[0].kind, umbra::ui::MenuItemKind::kChoice);
+  ASSERT_EQ(items[0].label_args.size(), 1U);
+  EXPECT_EQ(std::get<std::string>(items[0].label_args[0].value), "English");
+  EXPECT_FALSE(items[1].selected);
+  EXPECT_EQ(std::get<std::string>(items[1].label_args[0].value), "es");
+}
+
+TEST(PlayerMenuTest, AutoIsSelectedUntilAQualityIsChosenManually) {
+  const auto automatic = BuildPlayerMenu({}, ThreeQualities(), "");
+  const auto& items = automatic->children[0].children;
+  ASSERT_EQ(items.size(), 4U);
+  EXPECT_EQ(items[0].id, "quality:auto");
+  EXPECT_TRUE(items[0].selected);
+  for (std::size_t index = 1; index < items.size(); ++index) {
+    EXPECT_FALSE(items[index].selected);
+  }
+  const auto manual = BuildPlayerMenu({}, ThreeQualities(), "v2");
+  const auto& chosen = manual->children[0].children;
+  EXPECT_FALSE(chosen[0].selected);
+  EXPECT_TRUE(chosen[3].selected);
+  const auto stale = BuildPlayerMenu({}, ThreeQualities(), "gone");
+  EXPECT_TRUE(stale->children[0].children[0].selected);
+}
+
+TEST(PlayerMenuTest, QualityLabelsShowHeightAndSeparateEqualHeightsByBitrate) {
+  const auto menu = BuildPlayerMenu({}, ThreeQualities(), "");
+  const auto& items = menu->children[0].children;
+  EXPECT_EQ(std::get<std::string>(items[1].label_args[0].value), "360p");
+  EXPECT_EQ(std::get<std::string>(items[2].label_args[0].value),
+            "720p (2.5 Mbps)");
+  EXPECT_EQ(std::get<std::string>(items[3].label_args[0].value),
+            "720p (4.0 Mbps)");
+  EXPECT_EQ(QualityLabel(umbra::player::VideoTrack{
+                .id = "x",
+                .kind = umbra::player::VideoTrackKind::kMain,
+                .label = "",
+                .language = "",
+                .selected = false,
+                .height = 0,
+                .bitrate_bps = 640'000,
+                .codec = ""}),
+            "640 kbps");
+  EXPECT_EQ(QualityLabel(umbra::player::VideoTrack{
+                .id = "named",
+                .kind = umbra::player::VideoTrackKind::kMain,
+                .label = "Source",
+                .language = "",
+                .selected = false,
+                .height = 0,
+                .bitrate_bps = 0,
+                .codec = ""}),
+            "Source");
+}
+
+TEST(PlayerMenuTest, ChoicesParseBackToTheirActionAndTrack) {
+  EXPECT_EQ(ParsePlayerMenuChoice("audio:a-es"),
+            (PlayerMenuChoice{.action = PlayerMenuAction::kSelectAudio,
+                              .track_id = "a-es"}));
+  EXPECT_EQ(ParsePlayerMenuChoice("quality:track:v1"),
+            (PlayerMenuChoice{.action = PlayerMenuAction::kSelectQuality,
+                              .track_id = "v1"}));
+  EXPECT_EQ(ParsePlayerMenuChoice("quality:auto"),
+            (PlayerMenuChoice{.action = PlayerMenuAction::kAutoQuality,
+                              .track_id = ""}));
+  EXPECT_EQ(ParsePlayerMenuChoice("quality:track:auto"),
+            (PlayerMenuChoice{.action = PlayerMenuAction::kSelectQuality,
+                              .track_id = "auto"}));
+  for (const char* unknown : {"", "audio:", "quality:track:", "captions"}) {
+    EXPECT_EQ(ParsePlayerMenuChoice(unknown).action, PlayerMenuAction::kNone)
+        << unknown;
+  }
+}
+
+TEST_F(LayoutTest, NoMenuPanelIsPlacedWhileTheMenuIsClosed) {
+  const Layout layout = Compute(testing::Playing, Size{480, 270});
+  EXPECT_FALSE(layout.menu.has_value());
+}
+
+TEST_F(LayoutTest, TheMenuPanelSitsAboveTheBandAlignedToTheSettingsButton) {
+  const Layout layout = Compute(MenuOpen, Size{480, 270});
+  ASSERT_TRUE(layout.menu.has_value());
+  const MenuLayout& menu = *layout.menu;
+  const ControlLayout* settings = layout.Find(umbra::ui::ControlId::kSettings);
+  ASSERT_NE(settings, nullptr);
+  EXPECT_LE(menu.panel.Bottom(), layout.band.y);
+  EXPECT_FLOAT_EQ(menu.panel.Right(), settings->hit.Right());
+  EXPECT_GE(menu.panel.x, 0.0F);
+  ASSERT_EQ(menu.rows.size(), 2U);
+  const auto target = static_cast<float>(tokens_.lux_token_target_sminimum);
+  for (const MenuRowLayout& row : menu.rows) {
+    EXPECT_GE(row.hit.height, target);
+    EXPECT_GE(row.hit.x, menu.panel.x);
+    EXPECT_LE(row.hit.Right(), menu.panel.Right() + 0.001F);
+    EXPECT_FALSE(row.header);
+    EXPECT_TRUE(row.marker.has_value());
+  }
+  EXPECT_TRUE(menu.rows[0].highlighted);
+  EXPECT_FALSE(menu.rows[1].highlighted);
+  EXPECT_EQ(menu.rows[0].item, 0);
+  EXPECT_EQ(menu.rows[1].item, 1);
+  EXPECT_EQ(menu.rows[0].label.text, "Audio");
+  ASSERT_TRUE(menu.rows[0].value.has_value());
+  EXPECT_EQ(menu.rows[0].value->text, "English");
+  EXPECT_EQ(menu.rows[1].value->text, "Auto");
+}
+
+TEST_F(LayoutTest, ASubmenuHasAPinnedBackRowAndMarksTheSelectedChoice) {
+  const Layout layout = Compute(MenuInQuality, Size{480, 480});
+  ASSERT_TRUE(layout.menu.has_value());
+  const MenuLayout& menu = *layout.menu;
+  ASSERT_EQ(menu.rows.size(), 5U);
+  EXPECT_TRUE(menu.rows[0].header);
+  EXPECT_EQ(menu.rows[0].item, -1);
+  EXPECT_EQ(menu.rows[0].label.text, "Quality");
+  EXPECT_TRUE(menu.rows[1].selected);
+  EXPECT_TRUE(menu.rows[1].check.has_value());
+  EXPECT_EQ(menu.rows[1].label.text, "Auto");
+  EXPECT_FALSE(menu.rows[2].selected);
+  EXPECT_FALSE(menu.rows[2].check.has_value());
+  EXPECT_EQ(menu.rows[3].label.text, "720p (2.5 Mbps)");
+  for (std::size_t index = 1; index < menu.rows.size(); ++index) {
+    EXPECT_FALSE(menu.rows[index].marker.has_value());
+    EXPECT_LT(menu.rows[index - 1].hit.y, menu.rows[index].hit.y);
+  }
+}
+
+TEST_F(LayoutTest, ALongMenuScrollsAroundTheHighlightedRowInASmallWindow) {
+  const Layout layout = Compute(
+      [](umbra::ui::Harness& harness) {
+        MenuInQuality(harness);
+        harness.Send(
+            umbra::ui::MenuNavigate{.direction = umbra::ui::Direction::kDown});
+        harness.Send(
+            umbra::ui::MenuNavigate{.direction = umbra::ui::Direction::kDown});
+        harness.Send(
+            umbra::ui::MenuNavigate{.direction = umbra::ui::Direction::kDown});
+      },
+      Size{480, 330});
+  ASSERT_TRUE(layout.menu.has_value());
+  const MenuLayout& menu = *layout.menu;
+  EXPECT_GE(menu.panel.y, 0.0F);
+  EXPECT_LE(menu.panel.Bottom(), layout.band.y);
+  EXPECT_TRUE(menu.rows.front().header);
+  const auto highlighted = std::ranges::find_if(
+      menu.rows, [](const MenuRowLayout& row) { return row.highlighted; });
+  ASSERT_NE(highlighted, menu.rows.end());
+  EXPECT_EQ(highlighted->item, 3);
+  EXPECT_LT(menu.rows.size(), 5U);
+}
+
+TEST_F(LayoutTest, TheMenuPanelStaysInsideAVeryNarrowWindow) {
+  const Layout layout = Compute(MenuOpen, Size{160, 270});
+  ASSERT_TRUE(layout.menu.has_value());
+  EXPECT_GE(layout.menu->panel.x, 0.0F);
+  EXPECT_LE(layout.menu->panel.Right(), 160.0F);
+}
+
+TEST_F(LayoutTest, TheMirroredMenuStartsAtTheRightEdgeOfEachRow) {
+  const Layout ltr = Compute(MenuOpen, Size{480, 270});
+  const Layout rtl =
+      Compute(MenuOpen, Size{480, 270}, {}, Locale::kPseudoMirrored);
+  ASSERT_TRUE(ltr.menu.has_value());
+  ASSERT_TRUE(rtl.menu.has_value());
+  const MenuRowLayout& row = rtl.menu->rows[0];
+  EXPECT_GT(row.label.origin.x,
+            rtl.menu->panel.Centre().x - row.label.shaped.advance);
+  EXPECT_LT(rtl.menu->rows[0].marker->origin.x, row.label.origin.x);
+  EXPECT_GT(ltr.menu->rows[0].marker->origin.x,
+            ltr.menu->rows[0].label.origin.x);
+}
+
+TEST_F(LayoutTest, NoMenuIsPlacedDuringAnAdBreak) {
+  const Layout layout = Compute(
+      [](umbra::ui::Harness& harness) {
+        MenuOpen(harness);
+        harness.Send(umbra::ui::AdBreakStarted{});
+      },
+      Size{480, 270});
+  EXPECT_FALSE(layout.menu.has_value());
+}
+
+class MenuInputTest : public LayoutTest {
+ protected:
+  std::vector<umbra::ui::Input> Click(Point point,
+                                      InputTranslator& translator) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.x = point.x;
+    event.button.y = point.y;
+    std::vector<umbra::ui::Input> all =
+        translator.Translate(event, layout_, true);
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    for (umbra::ui::Input& input : translator.Translate(event, layout_, true)) {
+      all.push_back(std::move(input));
+    }
+    return all;
+  }
+
+  template <typename T>
+  static std::size_t Count(const std::vector<umbra::ui::Input>& inputs) {
+    std::size_t count = 0;
+    for (const umbra::ui::Input& input : inputs) {
+      const auto* intent = std::get_if<umbra::ui::Intent>(&input);
+      if (intent != nullptr && std::holds_alternative<T>(*intent)) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  template <typename T>
+  static const T* First(const std::vector<umbra::ui::Input>& inputs) {
+    for (const umbra::ui::Input& input : inputs) {
+      const auto* intent = std::get_if<umbra::ui::Intent>(&input);
+      if (intent != nullptr) {
+        if (const auto* found = std::get_if<T>(intent)) {
+          return found;
+        }
+      }
+    }
+    return nullptr;
+  }
+
+  Layout layout_;
+};
+
+TEST_F(MenuInputTest, ClickingARowPicksItAndNothingElseHappens) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  const auto inputs = Click(layout_.menu->rows[1].hit.Centre(), translator);
+  const auto* pick = First<umbra::ui::MenuPick>(inputs);
+  ASSERT_NE(pick, nullptr);
+  EXPECT_EQ(pick->index, 1U);
+  EXPECT_EQ(Count<umbra::ui::TogglePlay>(inputs), 0U);
+  EXPECT_EQ(Count<umbra::ui::OpenMenu>(inputs), 0U);
+}
+
+TEST_F(MenuInputTest, ClickingTheBackRowStepsOutOfTheSubmenu) {
+  layout_ = Compute(MenuInQuality, Size{480, 270});
+  InputTranslator translator;
+  const auto inputs = Click(layout_.menu->rows[0].hit.Centre(), translator);
+  EXPECT_EQ(Count<umbra::ui::MenuBack>(inputs), 1U);
+  EXPECT_EQ(Count<umbra::ui::MenuPick>(inputs), 0U);
+}
+
+TEST_F(MenuInputTest, APressThatLeavesTheRowBeforeReleaseDoesNotPick) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  SDL_Event event{};
+  event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  event.button.button = SDL_BUTTON_LEFT;
+  const Point first = layout_.menu->rows[0].hit.Centre();
+  const Point second = layout_.menu->rows[1].hit.Centre();
+  event.button.x = first.x;
+  event.button.y = first.y;
+  static_cast<void>(translator.Translate(event, layout_, true));
+  event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  event.button.x = second.x;
+  event.button.y = second.y;
+  EXPECT_EQ(
+      Count<umbra::ui::MenuPick>(translator.Translate(event, layout_, true)),
+      0U);
+}
+
+TEST_F(MenuInputTest,
+       ClickingTheVideoOutsideThePanelClosesTheMenuWithoutPausing) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  const auto inputs = Click(Point{20, 20}, translator);
+  EXPECT_EQ(Count<umbra::ui::OpenMenu>(inputs), 1U);
+  EXPECT_EQ(Count<umbra::ui::TogglePlay>(inputs), 0U);
+}
+
+TEST_F(MenuInputTest, ClickingAControlWithTheMenuOpenStillActivatesTheControl) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  const ControlLayout* mute = layout_.Find(umbra::ui::ControlId::kMute);
+  ASSERT_NE(mute, nullptr);
+  const auto inputs = Click(mute->hit.Centre(), translator);
+  const auto* activate = First<umbra::ui::Activate>(inputs);
+  ASSERT_NE(activate, nullptr);
+  EXPECT_EQ(activate->id, umbra::ui::ControlId::kMute);
+  EXPECT_EQ(Count<umbra::ui::OpenMenu>(inputs), 0U);
+}
+
+TEST_F(MenuInputTest, HoveringARowTracksItAndLeavingClearsIt) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  SDL_Event event{};
+  event.type = SDL_EVENT_MOUSE_MOTION;
+  const Point over = layout_.menu->rows[1].hit.Centre();
+  event.motion.x = over.x;
+  event.motion.y = over.y;
+  static_cast<void>(translator.Translate(event, layout_, true));
+  EXPECT_EQ(translator.GetInteraction().menu_row,
+            std::optional<std::size_t>(1));
+  EXPECT_FALSE(translator.GetInteraction().hover.has_value());
+  event.motion.x = 5;
+  event.motion.y = 5;
+  static_cast<void>(translator.Translate(event, layout_, true));
+  EXPECT_FALSE(translator.GetInteraction().menu_row.has_value());
+}
+
+TEST_F(MenuInputTest, TheWheelOverThePanelMovesTheHighlightInsteadOfTheVolume) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  SDL_Event event{};
+  event.type = SDL_EVENT_MOUSE_WHEEL;
+  const Point over = layout_.menu->rows[0].hit.Centre();
+  event.wheel.mouse_x = over.x;
+  event.wheel.mouse_y = over.y;
+  event.wheel.y = -1;
+  auto inputs = translator.Translate(event, layout_, true);
+  const auto* navigate = First<umbra::ui::MenuNavigate>(inputs);
+  ASSERT_NE(navigate, nullptr);
+  EXPECT_EQ(navigate->direction, umbra::ui::Direction::kDown);
+  EXPECT_EQ(Count<umbra::ui::VolumeSteps>(inputs), 0U);
+  event.wheel.mouse_x = 5;
+  event.wheel.mouse_y = 5;
+  inputs = translator.Translate(event, layout_, true);
+  EXPECT_EQ(Count<umbra::ui::VolumeSteps>(inputs), 1U);
+}
+
+TEST_F(MenuInputTest, ClicksReachThePlayerMenuEndToEnd) {
+  harness_ = std::make_unique<umbra::ui::Harness>();
+  MenuOpen(*harness_);
+  snapshot_ = harness_->Snapshot();
+  tokens_ = design_tokens::Resolve({});
+  catalogue_ = StringCatalogue{};
+  LayoutInput input;
+  input.viewport = Size{480, 480};
+  input.view_model = snapshot_.get();
+  input.tokens = &tokens_;
+  input.shaper = &Shaper();
+  input.catalogue = &catalogue_;
+  layout_ = ComputeLayout(input);
+  InputTranslator translator;
+  for (const umbra::ui::Input& click :
+       Click(layout_.menu->rows[0].hit.Centre(), translator)) {
+    harness_->Send(std::get<umbra::ui::Intent>(click));
+  }
+  ASSERT_EQ(harness_->Snapshot()->menu.path, std::vector<std::uint32_t>{0});
+  snapshot_ = harness_->Snapshot();
+  input.view_model = snapshot_.get();
+  layout_ = ComputeLayout(input);
+  ASSERT_TRUE(layout_.menu.has_value());
+  ASSERT_EQ(layout_.menu->rows.size(), 3U);
+  for (const umbra::ui::Input& click :
+       Click(layout_.menu->rows[2].hit.Centre(), translator)) {
+    harness_->Send(std::get<umbra::ui::Intent>(click));
+  }
+  const auto effects = harness_->Effects();
+  const auto choice = std::ranges::find_if(
+      effects, [](const umbra::ui::SequencedEffect& effect) {
+        return std::holds_alternative<umbra::ui::MenuChoice>(effect.effect);
+      });
+  ASSERT_NE(choice, effects.end());
+  EXPECT_EQ(std::get<umbra::ui::MenuChoice>(choice->effect).item_id,
+            "audio:a-es");
+  EXPECT_FALSE(harness_->Snapshot()->menu.open);
+}
+
+TEST_F(ComposeTest, TheMenuPanelAndItsRowsArePainted) {
+  const DrawList list = Run(MenuOpen, 1.0F);
+  const Style style = StyleOf(tokens_);
+  ASSERT_TRUE(layout_.menu.has_value());
+  bool panel = false;
+  std::size_t glyphs = 0;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
+      if (box->rect == layout_.menu->panel) {
+        panel = true;
+        EXPECT_EQ(box->fill, style.elevated);
+        EXPECT_EQ(box->border, style.border);
+      }
+    }
+    if (std::holds_alternative<GlyphCommand>(command)) {
+      ++glyphs;
+    }
+  }
+  EXPECT_TRUE(panel);
+  EXPECT_GT(glyphs, 10U);
+  const DrawList closed = Run(testing::Playing, 1.0F);
+  EXPECT_LT(closed.Size(), list.Size());
+}
+
+TEST_F(ComposeTest, TheSelectedChoiceGetsAnAccentDotAndTheHoverRowAFill) {
+  layout_ = Compute(MenuInQuality, Size{480, 480});
+  ASSERT_TRUE(layout_.menu.has_value());
+  const Style style = StyleOf(tokens_);
+  FrameInput input;
+  input.view_model = snapshot_.get();
+  input.layout = &layout_;
+  input.tokens = &tokens_;
+  input.shaper = &Shaper();
+  input.catalogue = &catalogue_;
+  input.chrome_alpha = 1.0F;
+  input.interaction.menu_row = 2;
+  const DrawList list = Compose(input);
+  std::size_t dots = 0;
+  bool hover_fill = false;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* icon = std::get_if<IconCommand>(&command)) {
+      if (icon->icon == IconId::kDot && icon->color == style.accent) {
+        ++dots;
+      }
+    }
+    if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
+      if (box->fill == style.hover.background &&
+          layout_.menu->rows[2].hit.Inflated(-style.tight) == box->rect) {
+        hover_fill = true;
+      }
+    }
+  }
+  EXPECT_EQ(dots, 1U);
+  EXPECT_TRUE(hover_fill);
+}
+
+TEST_F(ComposeTest, TheMenuFadesWithTheChrome) {
+  const DrawList list = Run(MenuOpen, 0.5F);
+  const Style style = StyleOf(tokens_);
+  bool faded_panel = false;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
+      if (layout_.menu.has_value() && box->rect == layout_.menu->panel) {
+        faded_panel = box->fill == Scaled(style.elevated, 0.5F);
+      }
+    }
+  }
+  EXPECT_TRUE(faded_panel);
 }
 
 }

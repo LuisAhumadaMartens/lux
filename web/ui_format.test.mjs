@@ -32,7 +32,7 @@ test("malformed patterns are rejected", () => {
 });
 
 test("every catalogue message renders in every locale with sample arguments", () => {
-  const samples = { seconds: 2, index: 1, count: 3, code: 4, position_s: 5, category: "network", behind_s: 6, percent: 7, elapsed_s: 8, total_s: 9 };
+  const samples = { seconds: 2, index: 1, count: 3, code: 4, position_s: 5, category: "network", behind_s: 6, percent: 7, elapsed_s: 8, total_s: 9, text: "English" };
   for (const [key, locales] of Object.entries(uiStrings)) {
     for (const locale of Object.keys(uiLocaleDirections)) {
       const text = uiString(key, samples, locale);
