@@ -7,8 +7,10 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -25,6 +27,9 @@
 #include "penumbra/desktop/decode_test_util.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/video/presentation_timing.h"
+#include "penumbra/desktop/video/video_sink.h"
+#include "penumbra/interface/components.h"
+#include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
@@ -35,6 +40,7 @@
 #include "penumbra_conformance/conformance.h"
 #include "penumbra_conformance/control_runner_adapter.h"
 #include "penumbra_conformance/port_harness.h"
+#include "recording_presenter.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/source/file_url.h"
@@ -64,7 +70,9 @@ class DesktopHarness final : public conformance::PortHarness {
                               .buffer_budgets = {},
                               .ca_bundle_path = {},
                               .audio_sink_factory = {},
-                              .video_sink_factory = {}});
+                              .video_sink_factory = [this](OutputMode mode) {
+                                return CreateRecordingVideoSink(mode);
+                              }});
     if (result.ok()) {
       port_ = std::move(*result);
       static_cast<void>(
@@ -284,6 +292,20 @@ class DesktopHarness final : public conformance::PortHarness {
                                           .seekable = true};
   }
 
+  std::optional<DecodedVideoFrame> DriveVsync(VideoSink& sink,
+                                              MediaTime time) override {
+    auto* const desktop_sink = dynamic_cast<DesktopVideoSink*>(&sink);
+    const auto found = presenters_.find(&sink);
+    if (desktop_sink == nullptr || found == presenters_.end()) {
+      return std::nullopt;
+    }
+    static_cast<void>(found->second->TakeLastFrame());
+    if (!desktop_sink->RunFrame(time).ok()) {
+      return std::nullopt;
+    }
+    return found->second->TakeLastFrame();
+  }
+
   absl::StatusOr<std::string> LoadByteStreamErrorFixture() override {
     conformance::HttpFixture response;
     response.status = 404;
@@ -292,6 +314,19 @@ class DesktopHarness final : public conformance::PortHarness {
   }
 
  private:
+  absl::StatusOr<std::unique_ptr<VideoSink>> CreateRecordingVideoSink(
+      OutputMode mode) {
+    if (mode != OutputMode::kTexture) {
+      return absl::UnimplementedError(
+          "the desktop port supports texture video output only");
+    }
+    auto presenter = std::make_shared<RecordingPresenter>();
+    auto sink = std::make_unique<DesktopVideoSink>(presenter);
+    presenters_[sink.get()] = std::move(presenter);
+    return std::unique_ptr<VideoSink>(std::move(sink));
+  }
+
+  std::map<const VideoSink*, std::shared_ptr<RecordingPresenter>> presenters_;
   std::vector<std::unique_ptr<HttpTestServer>> servers_;
   std::shared_ptr<std::atomic<int64_t>> now_micros_ =
       std::make_shared<std::atomic<int64_t>>(1'000'000);
@@ -310,6 +345,7 @@ const std::vector<conformance::PortCase>& Cases() {
                         conformance::Capability::kErrorInjection,
                         conformance::Capability::kAsyncGrants,
                         conformance::Capability::kComponents,
+                        conformance::Capability::kVsyncDrive,
                         conformance::Capability::kDecoderVideoFixture,
                         conformance::Capability::kDecoderAudioFixture,
                         conformance::Capability::kHttpFixture,
