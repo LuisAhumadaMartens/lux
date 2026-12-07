@@ -86,26 +86,39 @@ class TsDemuxer final : public Demuxer {
  private:
   enum class Mode : uint8_t { kStream, kTail, kBisect };
 
+  struct AccessUnit {
+    std::vector<uint8_t> data;
+    std::optional<int64_t> pts;
+    std::optional<int64_t> dts;
+    bool random_access = false;
+    bool discontinuity = false;
+    bool active = false;
+    bool lost = false;
+    bool torn = false;
+  };
+
   struct Stream {
     ts::PmtStream pmt;
-    ts::EsKind kind = ts::EsKind::kH264;
     std::optional<penumbra::StreamInfo> info;
-    bool dropped = false;
+    std::optional<TsSampleParts> held;
     std::vector<uint8_t> pes;
-    bool pes_active = false;
+    AccessUnit unit;
+    CaptionReorderQueue caption_reorder;
     size_t pes_expected = 0;
     uint64_t pes_offset = 0;
-    bool pes_random_access = false;
-    bool discontinuity_pending = false;
-    bool config_change_pending = false;
-    bool skip_until_key = false;
-    std::optional<TsSampleParts> held;
     int64_t last_duration = 0;
     std::optional<int64_t> last_ticks;
     std::optional<int64_t> next_ticks;
     uint32_t metadata_stream_id = 0;
     uint32_t caption_stream_id = 0;
-    CaptionReorderQueue caption_reorder;
+    ts::EsKind kind = ts::EsKind::kH264;
+    bool dropped = false;
+    bool pes_active = false;
+    bool pes_random_access = false;
+    bool discontinuity_pending = false;
+    bool config_change_pending = false;
+    bool skip_until_key = false;
+    bool delimiters_seen = false;
   };
 
   using PendingEvent =
@@ -159,6 +172,12 @@ class TsDemuxer final : public Demuxer {
                  bool random_access);
   void ProbePes(Stream& stream, std::span<const uint8_t> pes, uint64_t offset,
                 bool random_access);
+  void AssembleVideo(Stream& stream, std::span<const uint8_t> payload,
+                     std::optional<int64_t> pts, std::optional<int64_t> dts,
+                     bool random_access);
+  void EmitAccessUnit(Stream& stream, std::span<const uint8_t> data,
+                      const AccessUnit& unit);
+  void FlushAccessUnit(Stream& stream);
   void HandleVideo(Stream& stream, std::span<const uint8_t> payload,
                    std::optional<int64_t> pts, std::optional<int64_t> dts,
                    bool random_access);

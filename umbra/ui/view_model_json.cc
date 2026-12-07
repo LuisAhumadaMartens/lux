@@ -1,7 +1,8 @@
-#include "view_model_json.h"
+#include "umbra/ui/view_model_json.h"
 
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -13,7 +14,6 @@
 #include <variant>
 #include <vector>
 
-#include "umbra/ui/effect.h"
 #include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
@@ -28,74 +28,61 @@ struct Overloaded : Fs... {
 template <class... Fs>
 Overloaded(Fs...) -> Overloaded<Fs...>;
 
-class Writer {
- public:
-  void Begin(char open) {
-    Separate();
-    text_ += open;
-    stack_.push_back(false);
-  }
-  void End(char close) {
-    const bool had_items = stack_.back();
-    stack_.pop_back();
-    if (had_items) {
-      Newline();
-    }
-    text_ += close;
-  }
-  void Key(std::string_view key) {
-    Separate();
-    text_ += '"';
-    text_ += key;
-    text_ += "\": ";
-    after_key_ = true;
-  }
-  void String(std::string_view value) {
-    Separate();
-    text_ += '"';
-    text_ += value;
-    text_ += '"';
-  }
-  void Raw(std::string_view value) {
-    Separate();
-    text_ += value;
-  }
-  void Int(std::int64_t value) { Raw(std::to_string(value)); }
-  void Bool(bool value) { Raw(value ? "true" : "false"); }
-  void Null() { Raw("null"); }
-  void Double(double value) {
-    std::array<char, 32> buffer{};
-    const auto result =
-        std::to_chars(buffer.data(), std::to_address(buffer.end()), value);
-    Raw(std::string_view(buffer.data(), static_cast<std::size_t>(std::distance(
-                                            buffer.data(), result.ptr))));
-  }
-  std::string Take() { return std::move(text_) + "\n"; }
+constexpr std::string_view kHex = "0123456789abcdef";
+constexpr std::string_view kReplacement = "\\ufffd";
 
- private:
-  void Separate() {
-    if (after_key_) {
-      after_key_ = false;
-      return;
-    }
-    if (stack_.empty()) {
-      return;
-    }
-    if (stack_.back()) {
-      text_ += ',';
-    }
-    stack_.back() = true;
-    Newline();
+std::size_t SequenceLength(std::string_view text, std::size_t offset) {
+  const auto lead = static_cast<unsigned char>(text[offset]);
+  std::size_t length = 0;
+  if (lead >= 0xc2 && lead <= 0xdf) {
+    length = 2;
+  } else if (lead >= 0xe0 && lead <= 0xef) {
+    length = 3;
+  } else if (lead >= 0xf0 && lead <= 0xf4) {
+    length = 4;
   }
-  void Newline() {
-    text_ += '\n';
-    text_.append(stack_.size() * 2, ' ');
+  if (length == 0 || length > text.size() - offset) {
+    return 0;
   }
+  for (std::size_t index = 1; index < length; ++index) {
+    const auto next = static_cast<unsigned char>(text[offset + index]);
+    if (next < 0x80 || next > 0xbf) {
+      return 0;
+    }
+    if (index == 1 &&
+        ((lead == 0xe0 && next < 0xa0) || (lead == 0xed && next >= 0xa0) ||
+         (lead == 0xf0 && next < 0x90) || (lead == 0xf4 && next >= 0x90))) {
+      return 0;
+    }
+  }
+  return length;
+}
 
-  std::string text_;
-  std::vector<bool> stack_;
-  bool after_key_ = false;
-};
+void AppendEscaped(std::string_view value, std::string& text) {
+  for (std::size_t offset = 0; offset < value.size();) {
+    const auto byte = static_cast<unsigned char>(value[offset]);
+    if (byte == '"' || byte == '\\') {
+      text += '\\';
+      text += static_cast<char>(byte);
+      ++offset;
+    } else if (byte < 0x20) {
+      text += "\\u00";
+      text += kHex[(byte >> 4U) & 15U];
+      text += kHex[byte & 15U];
+      ++offset;
+    } else if (byte < 0x80) {
+      text += static_cast<char>(byte);
+      ++offset;
+    } else if (const std::size_t length = SequenceLength(value, offset);
+               length != 0) {
+      text.append(value.substr(offset, length));
+      offset += length;
+    } else {
+      text += kReplacement;
+      ++offset;
+    }
+  }
+}
 
 template <class E, std::size_t N>
 std::string_view Name(const std::array<std::string_view, N>& names, E value) {
@@ -120,8 +107,6 @@ constexpr std::array<std::string_view, 3> kPresentations{"inline", "fullscreen",
                                                          "picture_in_picture"};
 constexpr std::array<std::string_view, 7> kPhases{
     "idle", "loading", "playing", "paused", "buffering", "ended", "error"};
-constexpr std::array<std::string_view, 3> kTimers{"auto_hide", "spinner",
-                                                  "value_text"};
 constexpr std::array<std::string_view, 3> kMenuKinds{"submenu", "choice",
                                                      "toggle"};
 
@@ -132,7 +117,7 @@ std::string ControlName(const std::vector<ControlView>& controls,
                             : control->name;
 }
 
-void WriteOptionalId(Writer& out, const std::vector<ControlView>& controls,
+void WriteOptionalId(JsonWriter& out, const std::vector<ControlView>& controls,
                      const std::optional<ControlId>& id) {
   if (id) {
     out.String(ControlName(controls, *id));
@@ -141,7 +126,7 @@ void WriteOptionalId(Writer& out, const std::vector<ControlView>& controls,
   }
 }
 
-void WriteArgs(Writer& out, const std::vector<TextArg>& args) {
+void WriteArgs(JsonWriter& out, const std::vector<TextArg>& args) {
   out.Begin('{');
   for (const TextArg& arg : args) {
     out.Key(arg.name);
@@ -154,8 +139,10 @@ void WriteArgs(Writer& out, const std::vector<TextArg>& args) {
   out.End('}');
 }
 
-void WriteControl(Writer& out, const ControlView& control) {
+void WriteControl(JsonWriter& out, const ControlView& control) {
   out.Begin('{');
+  out.Key("control_id");
+  out.Int(static_cast<std::int64_t>(control.id));
   out.Key("name");
   out.String(control.name);
   out.Key("kind");
@@ -206,7 +193,7 @@ void WriteControl(Writer& out, const ControlView& control) {
   out.End('}');
 }
 
-void WriteMenuNode(Writer& out, const MenuNode& node) {
+void WriteMenuNode(JsonWriter& out, const MenuNode& node) {
   out.Begin('{');
   out.Key("id");
   out.String(node.id);
@@ -229,15 +216,14 @@ void WriteMenuNode(Writer& out, const MenuNode& node) {
   out.End('}');
 }
 
-void WriteRange(Writer& out, const TimeRange& range) {
+void WriteRange(JsonWriter& out, const TimeRange& range) {
   out.Begin('[');
   out.Int(range.start_us);
   out.Int(range.end_us);
   out.End(']');
 }
 
-void WriteControlsSection(Writer& out, const ViewModel& vm) {
-  out.Key("controls");
+void WriteControlsSection(JsonWriter& out, const ViewModel& vm) {
   out.Begin('{');
   out.Key("version");
   out.Int(static_cast<std::int64_t>(vm.controls.version));
@@ -250,8 +236,7 @@ void WriteControlsSection(Writer& out, const ViewModel& vm) {
   out.End('}');
 }
 
-void WriteMenuSection(Writer& out, const ViewModel& vm) {
-  out.Key("menu");
+void WriteMenuSection(JsonWriter& out, const ViewModel& vm) {
   out.Begin('{');
   out.Key("version");
   out.Int(static_cast<std::int64_t>(vm.menu.version));
@@ -274,9 +259,8 @@ void WriteMenuSection(Writer& out, const ViewModel& vm) {
   out.End('}');
 }
 
-void WriteSeekBarSection(Writer& out, const ViewModel& vm) {
+void WriteSeekBarSection(JsonWriter& out, const ViewModel& vm) {
   const SeekBarSection& seek = vm.seek_bar;
-  out.Key("seek_bar");
   out.Begin('{');
   out.Key("version");
   out.Int(static_cast<std::int64_t>(seek.version));
@@ -318,9 +302,8 @@ void WriteSeekBarSection(Writer& out, const ViewModel& vm) {
   out.End('}');
 }
 
-void WriteFocusSection(Writer& out, const ViewModel& vm) {
+void WriteFocusSection(JsonWriter& out, const ViewModel& vm) {
   const auto& controls = vm.controls.controls;
-  out.Key("focus");
   out.Begin('{');
   out.Key("version");
   out.Int(static_cast<std::int64_t>(vm.focus.version));
@@ -348,8 +331,7 @@ void WriteFocusSection(Writer& out, const ViewModel& vm) {
   out.End('}');
 }
 
-void WriteAnnouncementsSection(Writer& out, const ViewModel& vm) {
-  out.Key("announcements");
+void WriteAnnouncementsSection(JsonWriter& out, const ViewModel& vm) {
   out.Begin('{');
   out.Key("version");
   out.Int(static_cast<std::int64_t>(vm.announcements.version));
@@ -371,9 +353,8 @@ void WriteAnnouncementsSection(Writer& out, const ViewModel& vm) {
   out.End('}');
 }
 
-void WriteModesSection(Writer& out, const ViewModel& vm) {
+void WriteModesSection(JsonWriter& out, const ViewModel& vm) {
   const ModesSection& modes = vm.modes;
-  out.Key("modes");
   out.Begin('{');
   out.Key("version");
   out.Int(static_cast<std::int64_t>(modes.version));
@@ -437,106 +418,146 @@ void WriteModesSection(Writer& out, const ViewModel& vm) {
   out.End('}');
 }
 
-void WriteEffect(Writer& out, const SequencedEffect& sequenced) {
-  out.Begin('{');
-  out.Key("sequence");
-  out.Int(static_cast<std::int64_t>(sequenced.sequence));
-  std::visit(Overloaded{[&out](const PlayerPlay&) {
-                          out.Key("effect");
-                          out.String("player_play");
-                        },
-                        [&out](const PlayerPause&) {
-                          out.Key("effect");
-                          out.String("player_pause");
-                        },
-                        [&out](const PlayerSeek& seek) {
-                          out.Key("effect");
-                          out.String("player_seek");
-                          out.Key("position_us");
-                          out.Int(seek.position_us);
-                          out.Key("precise");
-                          out.Bool(seek.precise);
-                        },
-                        [&out](const PlayerSetVolume& volume) {
-                          out.Key("effect");
-                          out.String("player_set_volume");
-                          out.Key("volume");
-                          out.Double(volume.volume);
-                        },
-                        [&out](const PlayerSetMuted& muted) {
-                          out.Key("effect");
-                          out.String("player_set_muted");
-                          out.Key("muted");
-                          out.Bool(muted.muted);
-                        },
-                        [&out](const RequestPresentation& request) {
-                          out.Key("effect");
-                          out.String("request_presentation");
-                          out.Key("mode");
-                          out.String(Name(kPresentations, request.mode));
-                        },
-                        [&out](const StartTimer& timer) {
-                          out.Key("effect");
-                          out.String("start_timer");
-                          out.Key("kind");
-                          out.String(Name(kTimers, timer.kind));
-                          out.Key("generation");
-                          out.Int(static_cast<std::int64_t>(timer.generation));
-                          out.Key("delay_us");
-                          out.Int(timer.delay_us);
-                        },
-                        [&out](const BackToApp&) {
-                          out.Key("effect");
-                          out.String("back_to_app");
-                        },
-                        [&out](const CustomAction& action) {
-                          out.Key("effect");
-                          out.String("custom_action");
-                          out.Key("name");
-                          out.String(action.name);
-                        },
-                        [&out](const MenuChoice& choice) {
-                          out.Key("effect");
-                          out.String("menu_choice");
-                          out.Key("item");
-                          out.String(choice.item_id);
-                        },
-                        [&out](const SkipAdRequested&) {
-                          out.Key("effect");
-                          out.String("skip_ad");
-                        },
-                        [&out](const SetCaptionMirroring& mirroring) {
-                          out.Key("effect");
-                          out.String("set_caption_mirroring");
-                          out.Key("enabled");
-                          out.Bool(mirroring.enabled);
-                        }},
-             sequenced.effect);
-  out.End('}');
 }
 
+void JsonWriter::Begin(char open) {
+  Separate();
+  text_ += open;
+  stack_.push_back(false);
 }
 
-std::string ToJson(const ViewModel& view_model,
-                   const std::vector<SequencedEffect>& effects) {
-  Writer out;
-  out.Begin('{');
-  out.Key("effects");
-  out.Begin('[');
-  for (const SequencedEffect& effect : effects) {
-    WriteEffect(out, effect);
+void JsonWriter::End(char close) {
+  const bool had_items = stack_.back();
+  stack_.pop_back();
+  if (had_items) {
+    Newline();
   }
-  out.End(']');
-  out.Key("view_model");
-  out.Begin('{');
-  WriteControlsSection(out, view_model);
-  WriteMenuSection(out, view_model);
-  WriteSeekBarSection(out, view_model);
-  WriteFocusSection(out, view_model);
-  WriteAnnouncementsSection(out, view_model);
-  WriteModesSection(out, view_model);
-  out.End('}');
-  out.End('}');
+  text_ += close;
+}
+
+void JsonWriter::Key(std::string_view key) {
+  Separate();
+  text_ += '"';
+  AppendEscaped(key, text_);
+  text_ += style_ == JsonStyle::kIndented ? "\": " : "\":";
+  after_key_ = true;
+}
+
+void JsonWriter::String(std::string_view value) {
+  Separate();
+  text_ += '"';
+  AppendEscaped(value, text_);
+  text_ += '"';
+}
+
+void JsonWriter::Raw(std::string_view value) {
+  Separate();
+  text_ += value;
+}
+
+void JsonWriter::Int(std::int64_t value) { Raw(std::to_string(value)); }
+
+void JsonWriter::Bool(bool value) { Raw(value ? "true" : "false"); }
+
+void JsonWriter::Null() { Raw("null"); }
+
+void JsonWriter::Double(double value) {
+  if (!std::isfinite(value)) {
+    Null();
+    return;
+  }
+  std::array<char, 32> buffer{};
+  const auto result =
+      std::to_chars(buffer.data(), std::to_address(buffer.end()), value);
+  Raw(std::string_view(buffer.data(), static_cast<std::size_t>(std::distance(
+                                          buffer.data(), result.ptr))));
+}
+
+std::string JsonWriter::Take() {
+  if (style_ == JsonStyle::kIndented) {
+    text_ += '\n';
+  }
+  return std::move(text_);
+}
+
+void JsonWriter::Separate() {
+  if (after_key_) {
+    after_key_ = false;
+    return;
+  }
+  if (stack_.empty()) {
+    return;
+  }
+  if (stack_.back()) {
+    text_ += ',';
+  }
+  stack_.back() = true;
+  Newline();
+}
+
+void JsonWriter::Newline() {
+  if (style_ != JsonStyle::kIndented) {
+    return;
+  }
+  text_ += '\n';
+  text_.append(stack_.size() * 2, ' ');
+}
+
+std::string_view SectionName(Section section) {
+  constexpr std::array<std::string_view, 6> kNames{
+      "controls", "menu", "seek_bar", "focus", "announcements", "modes"};
+  return kNames.at(static_cast<std::size_t>(section));
+}
+
+std::string_view PresentationName(PresentationMode mode) {
+  return Name(kPresentations, mode);
+}
+
+std::uint64_t SectionVersion(const ViewModel& view_model, Section section) {
+  switch (section) {
+    case Section::kControls:
+      return view_model.controls.version;
+    case Section::kMenu:
+      return view_model.menu.version;
+    case Section::kSeekBar:
+      return view_model.seek_bar.version;
+    case Section::kFocus:
+      return view_model.focus.version;
+    case Section::kAnnouncements:
+      return view_model.announcements.version;
+    case Section::kModes:
+      return view_model.modes.version;
+  }
+  return 0;
+}
+
+void WriteSection(JsonWriter& out, const ViewModel& view_model,
+                  Section section) {
+  switch (section) {
+    case Section::kControls:
+      WriteControlsSection(out, view_model);
+      break;
+    case Section::kMenu:
+      WriteMenuSection(out, view_model);
+      break;
+    case Section::kSeekBar:
+      WriteSeekBarSection(out, view_model);
+      break;
+    case Section::kFocus:
+      WriteFocusSection(out, view_model);
+      break;
+    case Section::kAnnouncements:
+      WriteAnnouncementsSection(out, view_model);
+      break;
+    case Section::kModes:
+      WriteModesSection(out, view_model);
+      break;
+  }
+}
+
+std::string SectionToJson(const ViewModel& view_model, Section section) {
+  JsonWriter out(JsonStyle::kCompact);
+  WriteSection(out, view_model, section);
   return out.Take();
 }
 

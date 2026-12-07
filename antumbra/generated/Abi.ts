@@ -72,6 +72,87 @@ export enum LuxStatistic {
   LiveLatency = 9,
 }
 
+export enum LuxUiLayout {
+  Desktop = 0,
+  Mobile = 1,
+  Tv = 2,
+}
+
+export enum LuxUiSection {
+  Controls = 0,
+  Menu = 1,
+  SeekBar = 2,
+  Focus = 3,
+  Announcements = 4,
+  Modes = 5,
+}
+
+export enum LuxUiPresentation {
+  Inline = 0,
+  Fullscreen = 1,
+  PictureInPicture = 2,
+}
+
+export enum LuxUiDirection {
+  Up = 0,
+  Down = 1,
+  Left = 2,
+  Right = 3,
+}
+
+export enum LuxUiEffect {
+  RequestPresentation = 0,
+  BackToApp = 1,
+  CustomAction = 2,
+  MenuChoice = 3,
+  SkipAd = 4,
+  SetCaptionMirroring = 5,
+}
+
+export enum LuxUiIntent {
+  TogglePlay = 0,
+  Play = 1,
+  Pause = 2,
+  SeekSteps = 3,
+  SeekToFraction = 4,
+  ScrubBegin = 5,
+  ScrubMove = 6,
+  ScrubEnd = 7,
+  ScrubCancel = 8,
+  SetVolume = 9,
+  VolumeSteps = 10,
+  ToggleMute = 11,
+  ToggleFullscreen = 12,
+  ShowControls = 13,
+  HideControls = 14,
+  ToggleControls = 15,
+  PointerActivity = 16,
+  PointerEntered = 17,
+  PointerLeft = 18,
+  Navigate = 19,
+  Back = 20,
+  ActivateFocused = 21,
+  Activate = 22,
+  FocusControl = 23,
+  FocusTraverse = 24,
+  FocusChrome = 25,
+  MoveFocus = 26,
+  OpenMenu = 27,
+  MenuNavigate = 28,
+  MenuBack = 29,
+  MenuActivate = 30,
+  MenuPick = 31,
+  SkipAd = 32,
+  ActivateCustom = 33,
+  PassBack = 34,
+  EnterPip = 35,
+  ExitPip = 36,
+  TogglePip = 37,
+  CancelPip = 38,
+  AppBackgrounded = 39,
+  AppForegrounded = 40,
+}
+
 export interface LuxLoadStartEvent {
   readonly type: LuxEventType.LoadStart;
   readonly sequence: bigint;

@@ -8,6 +8,10 @@ controls and the prototype-gate results. Code comments are not used in Lux, so t
 The headers are in `umbra/ui/internal_include/umbra/ui/`. They use Abseil and the injected `TickClock`, so they are
 not installed. The module depends on `umbra::base` and `penumbra::interface` only, and no renderer or platform code.
 
+The driver that connects the machine to a player, and the projection of the machine to renderers through the C ABI,
+are described in [UI projection](ui-projection.md)
+([ADR-0051](../adr/0051-drive-the-headless-ui-from-one-shared-driver-and-project-it-over-the-c-abi.md)).
+
 ## Shape of the machine
 
 ```text
@@ -326,9 +330,11 @@ and stays open. An index past the end of the level, or a pick while the menu is 
 its slot. It joins the focus graph and the accessibility model. `UpdateControl{name, visible, enabled, pressed}`
 changes its state, and activating it emits `CustomAction{name}`. Ad mode hides custom controls.
 
-`UiConfig` holds the settings until #53 adds the schema keys and the settings runtime (#54) is on `main`:
+`UiConfig` holds the settings. `umbra::player_ui::UiConfigFromSettings` fills it from the schema keys when a UI is
+created through the driver ([UI projection](ui-projection.md)); a change to a key reaches a running machine once
+#930 lands. A machine constructed directly, as the desktop window still does, uses the defaults:
 
-| Field | Planned key | Default |
+| Field | Key | Default |
 |-------|-------------|---------|
 | `auto_hide_ms` | `ui.controls.auto_hide_ms` | 3000 |
 | `seek_step_ms` | `ui.controls.seek_step_ms` | 5000 |
@@ -342,7 +348,8 @@ changes its state, and activating it emits `CustomAction{name}`. Ad mode hides c
 
 ## Tests
 
-`test/umbra/ui/` holds three suites and a benchmark.
+`test/umbra/ui/` holds three suites for the machine and a benchmark. The suites for the driver, the menu and the
+serialiser are listed in [UI projection](ui-projection.md#tests).
 
 - **Behaviour tests** cover auto-hide, the spinner delay, the error panel, scrubbing and the seek preview, the
   playhead, frame coalescing, section versions, announcements, menus, ad mode, focus, custom controls, the keyboard
@@ -350,6 +357,8 @@ changes its state, and activating it emits `CustomAction{name}`. Ad mode hides c
 - **Golden tests** replay a scripted scenario of intents, engine events and clock advances for each of 35 states and
   compare the effects and the final snapshot, as JSON, with `test/umbra/ui/golden/<scenario>.json`. A missing golden
   is written and the test fails, so review and commit the new file. To change one on purpose, delete it and rerun.
+  The `view_model` object is written by the production serialiser in `umbra/ui/view_model_json.h`, one member per
+  section, so a golden file holds exactly what `lux_ui_read_section` returns.
 - **Intent fuzz.** Fixed seeds drive thousands of seeded intents, engine events, catalogue changes, timer events and
   clock advances through the machine and check the invariants after every step. A hidden or disabled control must
   never produce an effect. A failure reports its seed and the last twelve inputs; turn the sequence into a golden
@@ -375,7 +384,8 @@ entry or exit, so the typed reducer stays.
 - The diagram generator, which builds the Mermaid page from the variant alternatives at test time and checks it for
   drift.
 - The `ui.*` schema keys (#53) and their wiring to `UiConfig` once the settings runtime (#54) is on `main`.
-- A driver that applies effects to the player (ADR-0023) and to the embedder's runner.
+- The desktop window still applies effects itself; #928 moves it onto `UiDriver`
+  ([UI projection](ui-projection.md)).
 - The caption menu and its `c` shortcut (#140), the full ad region (#164), the settings panel (#160) and the
   fullscreen details of the presentation region (D-24). PiP is covered above.
 - The seek bar's UI timeline, ad and cue markers (D-26).
