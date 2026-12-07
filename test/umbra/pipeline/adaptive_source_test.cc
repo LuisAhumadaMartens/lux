@@ -53,6 +53,7 @@
 #include "umbra/pipeline/playback_state_machine.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/media_state.h"
+#include "umbra/player/tracks.h"
 #include "umbra/settings/platform.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
@@ -224,6 +225,11 @@ class RecordingSink : public SampleSink {
   void OnOpenFailed(base::ErrorDetail value) override {
     error = std::move(value);
   }
+  void OnTracksChanged(
+      const std::vector<umbra::player::AudioTrack>& audio,
+      const std::vector<umbra::player::VideoTrack>& video) override {
+    track_updates.push_back({.audio = audio, .video = video});
+  }
   void OnDurationChanged(penumbra::MediaTime duration) override {
     changed_duration = duration;
     if (on_duration_changed != nullptr) {
@@ -259,7 +265,13 @@ class RecordingSink : public SampleSink {
   int starvation_polls = 0;
   penumbra::SeekTicket position_ticket = 1;
   mutable std::vector<penumbra::SeekTicket> position_requests;
+  struct TrackUpdate {
+    std::vector<umbra::player::AudioTrack> audio;
+    std::vector<umbra::player::VideoTrack> video;
+  };
+
   SourceDescription description;
+  std::vector<TrackUpdate> track_updates;
   std::vector<penumbra::EncodedSample> samples;
   std::vector<penumbra::SeekTicket> sample_tickets;
   std::vector<uint32_t> sample_track_ids;
@@ -7538,6 +7550,65 @@ TEST(AdaptiveSourceTest, DashTransitionSelectsTheNextPeriodTrack) {
   EXPECT_EQ(source->SelectedVideoTrackId(), "video-next");
   EXPECT_TRUE(sink->ended);
   EXPECT_FALSE(sink->error.has_value());
+  ASSERT_EQ(sink->track_updates.size(), 1U);
+  ASSERT_EQ(sink->track_updates.front().video.size(), 1U);
+  EXPECT_EQ(sink->track_updates.front().video.front().id, "video-next");
+  EXPECT_TRUE(sink->track_updates.front().video.front().selected);
+  source->Close();
+}
+
+TEST(AdaptiveSourceTest, DashSeekBackIntoAnEarlierPeriodRepublishesItsTracks) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeTwoPeriodVideoConfig(environment);
+  manifest::Presentation presentation = *config.presentation;
+  manifest::Period second = *presentation.periods.back();
+  manifest::SwitchingSet video = *second.switching_sets.front();
+  video.tracks.front() = MakeTrackAt("video-next", penumbra::StreamType::kVideo,
+                                     4, "https://cdn.example/period1.m4s");
+  second.switching_sets.front() = manifest::Freeze(std::move(video));
+  presentation.periods.back() = manifest::Freeze(std::move(second));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(RepeatingFixtureScript()).ok());
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  const auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+  ASSERT_EQ(sink->description.video_tracks.size(), 1U);
+  EXPECT_EQ(sink->description.video_tracks.front().id, "video");
+  const auto seek_to = [&](penumbra::SeekTicket ticket, int64_t seconds) {
+    runner->PostTask([&source, ticket, seconds] {
+      source->Seek(ticket, penumbra::MediaTime::FromSeconds(seconds));
+    });
+    environment.RunUntilIdle();
+    transport->Pump();
+    environment.RunUntilIdle();
+  };
+  const auto videos_since = [&](size_t first) {
+    std::vector<std::string> ids;
+    for (size_t index = first; index < sink->track_updates.size(); ++index) {
+      EXPECT_EQ(sink->track_updates[index].video.size(), 1U);
+      ids.push_back(sink->track_updates[index].video.front().id);
+    }
+    return ids;
+  };
+  ASSERT_FALSE(sink->track_updates.empty());
+  EXPECT_EQ(sink->track_updates.back().video.front().id, "video-next");
+  const size_t before_rewind = sink->track_updates.size();
+  seek_to(1, 0);
+  const std::vector<std::string> rewound = videos_since(before_rewind);
+  ASSERT_FALSE(rewound.empty());
+  EXPECT_EQ(rewound.front(), "video");
+  EXPECT_EQ(rewound.size(), 2U);
+  EXPECT_EQ(rewound.back(), "video-next");
   source->Close();
 }
 
@@ -7618,6 +7689,19 @@ TEST(AdaptiveSourceTest, DashTransitionsKeepTheSelectedAudioLanguage) {
   EXPECT_EQ(source->SelectedAudioTrackId(), "audio-es-4");
   EXPECT_EQ(sink->ended_tracks.size(), 2U);
   EXPECT_FALSE(sink->error.has_value());
+  ASSERT_EQ(sink->track_updates.size(), static_cast<size_t>(kPeriods - 1));
+  for (size_t index = 0; index < sink->track_updates.size(); ++index) {
+    SCOPED_TRACE(index);
+    const std::string suffix = std::to_string(index + 1);
+    const auto& update = sink->track_updates[index];
+    ASSERT_EQ(update.video.size(), 1U);
+    EXPECT_EQ(update.video.front().id, "video-" + suffix);
+    ASSERT_EQ(update.audio.size(), 2U);
+    EXPECT_EQ(update.audio[0].language, "en");
+    EXPECT_FALSE(update.audio[0].enabled);
+    EXPECT_EQ(update.audio[1].id, "audio-es-" + suffix);
+    EXPECT_TRUE(update.audio[1].enabled);
+  }
   source->Close();
 }
 

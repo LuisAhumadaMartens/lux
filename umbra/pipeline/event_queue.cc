@@ -51,6 +51,19 @@ void EventQueue::Push(QueueEntry entry) {
   }
 }
 
+void EventQueue::Wake() {
+  NotifyHook notify;
+  {
+    base::AutoLock const lock(lock_);
+    if (!delivery_paused_) {
+      notify = hook_;
+    }
+  }
+  if (notify) {
+    notify();
+  }
+}
+
 std::vector<QueueEntry> EventQueue::Drain() {
   base::AutoLock const lock(lock_);
   if (delivery_paused_) {
