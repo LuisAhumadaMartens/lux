@@ -202,10 +202,12 @@ without updating the table is caught.
 
 Each of these is tracked on #71:
 
-- **Direct data requests for a port that issues its own grants.** The desktop port claims `kAsyncGrants`,
-  `kClockAdvance` and `kErrorInjection`, so the flow-control, stale-write, grant-invalidation, end-of-stream, clock and
-  error-reporting cases run against its reference player and real decoders, with the synthetic payloads: the decoder
-  reports errors for them, which these cases ignore. The desktop harness replaces the reference player's monotonic
+- **Direct data requests for a port that issues its own grants.** The desktop port claims `kAsyncGrants`
+  and `kErrorInjection`, so the flow-control, stale-write, grant-invalidation, end-of-stream and error-reporting cases
+  run against its reference player and real decoders, with the synthetic payloads: the decoder reports errors for
+  them, which these cases ignore. It no longer claims `kClockAdvance`: its clock runs only while the player reports
+  `kPresenting`, which needs a decoded frame, and the clock cases start playback without any output (the presentation
+  states suite of #903 covers the clock with real fixtures). The desktop harness replaces the reference player's monotonic
   clock with a counter that `AdvancePlayback` moves, and `InjectError` reaches the player through a test-only hook.
   The callback-scope, stop-barrier, grant-naming and seek-ticket cases that used to require `kDataRequestHook` now
   run against the desktop player too. A write before any grant and `DeliveryFailureIsObservable` still need the hook

@@ -1,9 +1,5 @@
-#include <cstddef>
-#include <cstdint>
 #include <memory>
-#include <span>
 #include <utility>
-#include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -34,25 +30,7 @@ class GpuHarness final : public PresenterHarness {
   void SettleFeedback() override {}
 
   DecodedVideoFrame MakeCpuFrame(MediaTime presentation_time) override {
-    constexpr int32_t kSide = 16;
-    constexpr size_t kLumaBytes = 256;
-    constexpr size_t kChromaBytes = 64;
-    auto pixels = std::make_shared<const std::vector<uint8_t>>(
-        kLumaBytes + (2 * kChromaBytes), 0x80);
-    DecodedVideoFrame frame;
-    frame.presentation_time = presentation_time;
-    frame.width = kSide;
-    frame.height = kSide;
-    frame.format = PixelFormat::kI420;
-    const std::span<const uint8_t> bytes(*pixels);
-    frame.planes.at(0) = VideoPlane{.data = bytes.data(), .stride = kSide};
-    frame.planes.at(1) = VideoPlane{.data = bytes.subspan(kLumaBytes).data(),
-                                    .stride = kSide / 2};
-    frame.planes.at(2) =
-        VideoPlane{.data = bytes.subspan(kLumaBytes + kChromaBytes).data(),
-                   .stride = kSide / 2};
-    frame.storage = std::move(pixels);
-    return frame;
+    return MakeUniformI420Frame(presentation_time);
   }
 
  private:
