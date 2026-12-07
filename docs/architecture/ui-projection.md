@@ -26,7 +26,7 @@ tables that translate between the player and the machine, and the format of ever
 | Piece | Where | Owns | Borrows |
 | --- | --- | --- | --- |
 | `UiMachine` | `umbra/ui` | UI state, the latest snapshot | The tick clock |
-| `UiDriver` | `umbra/ui/driver.h` | The machine, the input queue, the host-effect queue, the menu, the manual quality choice | The `UiPlayer`, the runner, the frame hook |
+| `UiDriver` | `umbra/ui/driver.h` | The machine, the input queue, the host-effect queue, the menu, the manual quality choice, the last shown caption track | The `UiPlayer`, the runner, the frame hook |
 | `UiPlayer` | `umbra/ui/ui_player.h` | Nothing: it is an interface | — |
 | `PlayerUiAdapter` | `umbra/player_ui` | Its event subscriptions | The `Player` |
 | UI handle | `umbra/c_api/ui_c_api.cc` | The adapter, the driver, the pinned snapshot, cached section text | The player handle |
@@ -42,11 +42,13 @@ depends on both `umbra::ui` and `umbra::player`. Both are built when `LUX_BUILD_
 `UiPlayer` is the player as the UI needs it.
 
 - **Commands:** `Play`, `Pause`, `Seek(position, precise)`, `SetVolume`, `SetMuted`, `SelectAudio`,
-  `SelectQuality` and `SelectAutomaticQuality`. A precise seek is `currentTime`; the other is `fastSeek`.
+  `SelectQuality`, `SelectAutomaticQuality`, `SelectText`, `HideText` and `SetRate`. A precise seek is `currentTime`;
+  the other is `fastSeek`.
 - **State:** `Sample()` returns a `PlayerSample`: whether a source is set, whether playback can start, paused,
   ended, seeking, the position, the duration and whether it is known or live, the seekable window, the buffered
   ranges, volume, muted, rate, resample ratio and the catalogue code of the current error. `Tracks()` returns the
-  audio and quality options.
+  audio and quality options, the subtitle and caption options (identifier, label, language, kind and whether it
+  is showing) and the current playback rate.
 - **Signals:** one observer receives a `PlayerSignal`. A signal carries no data. The driver reads the sample when
   it needs it.
 
@@ -60,8 +62,8 @@ The driver turns a signal into engine events for the machine.
 
 | Signal | Engine events, in order |
 | --- | --- |
-| `kLoadStart` | `LoadStarted`, then every media event below from a fresh sample, then the menu. The manual quality choice is cleared. |
-| `kEmptied` | `SourceCleared`, then the menu. The manual quality choice is cleared. |
+| `kLoadStart` | `LoadStarted`, then every media event below from a fresh sample, then the menu. The manual quality choice and the last shown caption track are cleared. |
+| `kEmptied` | `SourceCleared`, then the menu. The manual quality choice and the last shown caption track are cleared. |
 | `kCanPlay` | Changed media events, then `CanPlay` |
 | `kPlaying` | `PlaybackStarted` |
 | `kPause` | `PlaybackPaused` |
@@ -69,7 +71,8 @@ The driver turns a signal into engine events for the machine.
 | `kSeeking` | `Seeking` |
 | `kSeeked` | `Seeked{position}` |
 | `kTimeUpdate` | Changed ranges, then `TimeUpdate{position, anchor}` with the machine's clock as the anchor |
-| `kDurationChange`, `kVolumeChange`, `kRateChange` | Changed media events |
+| `kDurationChange`, `kVolumeChange` | Changed media events |
+| `kRateChange` | Changed media events, then `SetMenu` when the speed selection moved |
 | `kProgress` | Changed ranges |
 | `kEnded` | `PlaybackEnded` |
 | `kError` | `PlaybackFailed{code}` |
@@ -93,9 +96,17 @@ loading until its `playing` event arrives.
 | Effect | Route |
 | --- | --- |
 | `PlayerPlay`, `PlayerPause`, `PlayerSeek`, `PlayerSetVolume`, `PlayerSetMuted` | Called on the `UiPlayer` |
+| `PlayerToggleCaptions` | The driver hides the showing caption track, or shows the one shown last, or the first; then the menu is rebuilt |
 | `StartTimer{kind, generation, delay}` | Posted as a delayed task that dispatches `TimerFired{kind, generation}` |
-| `MenuChoice` with `audio:<id>`, `quality:track:<id>` or `quality:auto` | Called on the `UiPlayer`, then the menu is rebuilt |
+| `MenuChoice` with `audio:<id>`, `quality:track:<id>`, `quality:auto`, `captions:track:<id>`, `captions:off` or `speed:<rate>` | Called on the `UiPlayer`, then the menu is rebuilt |
 | Any other `MenuChoice`, `RequestPresentation`, `BackToApp`, `CustomAction`, `SkipAdRequested`, `SetCaptionMirroring` | Appended to the host-effect queue |
+
+The menu lists, in order, `audio` and `quality` when there is more than one choice, `captions` when the player has a
+subtitle or caption track (`captions:off`, then one `captions:track:<id>` per track; the chosen track is selected,
+otherwise off) and `speed` always (`speed:0.5`, `0.75`, `1`, `1.25`, `1.5` and `2`, the current rate selected when it
+is one of them). Choosing a track shows it and disables every other subtitle and caption track; off disables all of
+them. Descriptions, chapters and metadata tracks are not listed and are never touched. The `c` key sends
+`ToggleCaptions`: it hides the showing track, and shows the last one shown, or the first when there is none.
 
 A quality choice the player accepts becomes the manual choice, which the menu shows as selected. Choosing
 automatic, a new load or an emptied source clears it. A choice the player refuses changes nothing.
@@ -203,7 +214,7 @@ value that is not finite or an unknown kind returns `LUX_STATUS_INVALID_ARGUMENT
 | `OPEN_MENU`, `MENU_BACK`, `MENU_ACTIVATE` | — | — |
 | `MENU_PICK` | Index in the open menu level, 0 or more | — |
 | `SKIP_AD` | — | — |
-| `ENTER_PIP`, `EXIT_PIP`, `TOGGLE_PIP`, `CANCEL_PIP`, `APP_BACKGROUNDED`, `APP_FOREGROUNDED` | — | — |
+| `ENTER_PIP`, `EXIT_PIP`, `TOGGLE_PIP`, `CANCEL_PIP`, `APP_BACKGROUNDED`, `APP_FOREGROUNDED`, `TOGGLE_CAPTIONS` | — | — |
 
 The kinds are numbered in the order of the `Intent` variant, and a static assertion ties the last one to the
 variant's size. The machine clamps fractions and volumes and ignores an intent its state does not allow, so a
@@ -344,9 +355,9 @@ Animation, layout and the platform's accessibility objects stay with the rendere
 | Suite | What it holds |
 | --- | --- |
 | `UiDriverTest` (`test/umbra/ui/driver_test.cc`) | Attach, the signal table, effect order, run to completion, timers, the menu, the seek mode, host effects, the queue bound and the frame hook, against a fake player and the fake clock |
-| `PlayerMenuTest` | The audio and quality menu and its item identifiers |
+| `PlayerMenuTest` | The audio, quality, captions and speed menus and their item identifiers |
 | `JsonWriterTest`, `SectionJsonTest` | Compact and indented output, escaping, UTF-8 repair and the section members |
-| `GoldenTest` | The 35 scenarios, through the production serialiser |
+| `GoldenTest` | The 37 scenarios, through the production serialiser |
 | `umbra_player_ui_unittests` | The adapter against a real `Player` on the fake port, the settings mapping, and a driver end to end |
 | `CApiUiTest` in `lux_c_api_consumer` (`c_api_ui_test.cc`, `c_api_ui_consumer.c`) | Handle lifetime, the owner thread, argument checks, frames, pinned sections, every intent kind, keys, effects with and without text, the second pump and a pure C11 consumer |
 | `lux_c_api_ui_unsupported_test` | The functions of a build without the UI module |
@@ -357,7 +368,7 @@ Animation, layout and the platform's accessibility objects stay with the rendere
   [Web binding for the UI projection](web-ui-binding.md), and `<lux-player>` renders its sections
   ([the element](web-player-element.md)).
 - The desktop window still runs its own driver until #928.
-- Captions and speed in the menu (#929), live changes of the `ui.*` and `ads.ui.*` settings and of
+- Captions and speed in the web element's own menus (#929 still has to remove them), live changes of the `ui.*` and `ads.ui.*` settings and of
   `playback.seek.default_mode` through the C ABI (#930) and custom controls through the ABI (#931).
 - Ad events reach the driver through `UiDriver::Dispatch` from C++ only; the `AdManager` feeds them in M5 (#164).
 - `UiDriver` reports no resample ratio from `Player`, so the playhead rate is the playback rate.

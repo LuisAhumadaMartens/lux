@@ -58,6 +58,10 @@ void WriteEffect(JsonWriter& out, const SequencedEffect& sequenced) {
                    out.Key("muted");
                    out.Bool(muted.muted);
                  },
+                 [&out](const PlayerToggleCaptions&) {
+                   out.Key("effect");
+                   out.String("player_toggle_captions");
+                 },
                  [&out](const RequestPresentation& request) {
                    out.Key("effect");
                    out.String("request_presentation");

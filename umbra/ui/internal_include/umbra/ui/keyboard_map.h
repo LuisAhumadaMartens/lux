@@ -14,7 +14,7 @@ struct KeyBinding {
   Intent intent;
 };
 
-inline constexpr std::array<KeyBinding, 17> kKeyboardMap{{
+inline constexpr std::array<KeyBinding, 18> kKeyboardMap{{
     {.key = "Space", .intent = TogglePlay{}},
     {.key = "k", .intent = TogglePlay{}},
     {.key = "j", .intent = SeekSteps{.steps = -2}},
@@ -25,6 +25,7 @@ inline constexpr std::array<KeyBinding, 17> kKeyboardMap{{
     {.key = "ArrowDown", .intent = Navigate{.direction = Direction::kDown}},
     {.key = "m", .intent = ToggleMute{}},
     {.key = "f", .intent = ToggleFullscreen{}},
+    {.key = "c", .intent = ToggleCaptions{}},
     {.key = "Enter", .intent = ActivateFocused{}},
     {.key = "Escape", .intent = Back{}},
     {.key = "Tab", .intent = FocusTraverse{.backward = false}},
