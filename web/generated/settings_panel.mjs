@@ -1152,6 +1152,253 @@ export const settingsPanelDescriptors = [
     "replacement": ""
   },
   {
+    "key": "drm.distinctive_identifier",
+    "group": "drm",
+    "kind": "enum",
+    "control": "select",
+    "default": "optional",
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [
+      {
+        "value": "optional",
+        "description": "The key system may use a distinctive identifier if needed."
+      },
+      {
+        "value": "required",
+        "description": "Require a distinctive identifier."
+      },
+      {
+        "value": "not_allowed",
+        "description": "Forbid distinctive identifiers."
+      }
+    ],
+    "description": "Whether the key system may use a distinctive identifier for the device or origin.",
+    "apply": "next_load",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
+    "key": "drm.hdcp.minimum_version",
+    "group": "drm",
+    "kind": "enum",
+    "control": "select",
+    "default": "none",
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [
+      {
+        "value": "none",
+        "description": "No HDCP version requirement."
+      },
+      {
+        "value": "hdcp_1_0",
+        "description": "Require HDCP 1.0 or higher."
+      },
+      {
+        "value": "hdcp_1_1",
+        "description": "Require HDCP 1.1 or higher."
+      },
+      {
+        "value": "hdcp_1_2",
+        "description": "Require HDCP 1.2 or higher."
+      },
+      {
+        "value": "hdcp_1_3",
+        "description": "Require HDCP 1.3 or higher."
+      },
+      {
+        "value": "hdcp_1_4",
+        "description": "Require HDCP 1.4 or higher."
+      },
+      {
+        "value": "hdcp_2_0",
+        "description": "Require HDCP 2.0 or higher."
+      },
+      {
+        "value": "hdcp_2_1",
+        "description": "Require HDCP 2.1 or higher."
+      },
+      {
+        "value": "hdcp_2_2",
+        "description": "Require HDCP 2.2 or higher."
+      },
+      {
+        "value": "hdcp_2_3",
+        "description": "Require HDCP 2.3 or higher."
+      }
+    ],
+    "description": "Minimum HDCP output protection version required for encrypted playback. The default `none` imposes no HDCP requirement.",
+    "apply": "next_load",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
+    "key": "drm.persistent_state",
+    "group": "drm",
+    "kind": "enum",
+    "control": "select",
+    "default": "optional",
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [
+      {
+        "value": "optional",
+        "description": "The key system may persist state if needed."
+      },
+      {
+        "value": "required",
+        "description": "Require persistent state support."
+      },
+      {
+        "value": "not_allowed",
+        "description": "Forbid persistent state."
+      }
+    ],
+    "description": "Whether the key system may persist state across sessions. Persistent licences are out of scope before offline playback.",
+    "apply": "next_load",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
+    "key": "drm.robustness.audio",
+    "group": "drm",
+    "kind": "string",
+    "control": "text",
+    "default": "",
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [],
+    "description": "Portable audio robustness requirement forwarded to the active key system. An empty value uses the key system's default robustness.",
+    "apply": "next_load",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
+    "key": "drm.robustness.video",
+    "group": "drm",
+    "kind": "string",
+    "control": "text",
+    "default": "",
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [],
+    "description": "Portable video robustness requirement forwarded to the active key system. An empty value uses the key system's default robustness.",
+    "apply": "next_load",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
+    "key": "drm.servers.com_apple_fps",
+    "group": "drm",
+    "kind": "string",
+    "control": "text",
+    "default": "",
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [],
+    "description": "Licence server URL for the FairPlay Streaming key system (`com.apple.fps`). An empty value uses a configured request hook or manual session handling.",
+    "apply": "next_load",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
+    "key": "drm.servers.com_microsoft_playready",
+    "group": "drm",
+    "kind": "string",
+    "control": "text",
+    "default": "",
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [],
+    "description": "Licence server URL for the PlayReady key system (`com.microsoft.playready`). An empty value falls back to the PlayReady Object licence URL header or a configured request hook.",
+    "apply": "next_load",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
+    "key": "drm.servers.com_widevine_alpha",
+    "group": "drm",
+    "kind": "string",
+    "control": "text",
+    "default": "",
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [],
+    "description": "Licence server URL for the Widevine key system (`com.widevine.alpha`). An empty value uses a configured request hook or manual session handling.",
+    "apply": "next_load",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
+    "key": "drm.servers.org_w3_clearkey",
+    "group": "drm",
+    "kind": "string",
+    "control": "text",
+    "default": "",
+    "minimum": null,
+    "maximum": null,
+    "rangeMessage": "",
+    "unit": "",
+    "format": "",
+    "values": [],
+    "description": "Licence server URL for the ClearKey key system (`org.w3.clearkey`). An empty value uses a configured request hook or manual session handling.",
+    "apply": "next_load",
+    "audience": "integrator",
+    "stability": "experimental",
+    "since": "0.1.0",
+    "deprecated": false,
+    "replacement": ""
+  },
+  {
     "key": "engine.mse.airplay_alternate_source.enabled",
     "group": "engine",
     "kind": "boolean",

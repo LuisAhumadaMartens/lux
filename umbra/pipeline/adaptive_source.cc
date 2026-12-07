@@ -14,6 +14,7 @@
 #include <optional>
 #include <random>
 #include <ranges>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,6 +38,7 @@
 #include "umbra/abr/rendition_filter.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
+#include "umbra/base/status.h"
 #include "umbra/base/tick_clock.h"
 #include "umbra/base/time_ticks.h"
 #include "umbra/base/url_redactor.h"
@@ -46,10 +48,14 @@
 #include "umbra/demux/ts_demuxer.h"
 #include "umbra/fetch/backoff.h"
 #include "umbra/fetch/content_steering.h"
+#include "umbra/fetch/fetch_failure.h"
 #include "umbra/fetch/fetch_types.h"
+#include "umbra/fetch/recovery_errors.h"
 #include "umbra/fetch/recovery_ladder.h"
 #include "umbra/fetch/segment_fetcher.h"
 #include "umbra/manifest/dash_live.h"
+#include "umbra/manifest/hls_live.h"
+#include "umbra/manifest/hls_refresh.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
@@ -106,7 +112,34 @@ bool SameStreamConfiguration(const penumbra::StreamInfo& a,
   return true;
 }
 
+bool ContinuousStreamConfiguration(const penumbra::StreamInfo& a,
+                                   const penumbra::StreamInfo& b) {
+  if (a.codec != b.codec || a.type() != b.type() ||
+      !std::ranges::equal(a.codec_config.span(), b.codec_config.span()) ||
+      a.nal_unit_framing != b.nal_unit_framing ||
+      a.nal_length_size != b.nal_length_size ||
+      a.aac_framing != b.aac_framing) {
+    return false;
+  }
+  if (const auto* video = std::get_if<penumbra::VideoInfo>(&a.format)) {
+    return SameVideoInfo(*video, std::get<penumbra::VideoInfo>(b.format));
+  }
+  if (const auto* audio = std::get_if<penumbra::AudioInfo>(&a.format)) {
+    return SameAudioInfo(*audio, std::get<penumbra::AudioInfo>(b.format));
+  }
+  return true;
+}
+
 base::ErrorDetail ErrorFor(const absl::Status& status) {
+  const base::UrlRedactor redactor;
+  const auto attached = base::GetErrorDetail(status);
+  if (attached.ok() && attached->has_value()) {
+    base::ErrorDetail detail = **attached;
+    detail.context["status_message"] = redactor.RedactText(status.message());
+    detail.context["status_code"] =
+        std::string(absl::StatusCodeToString(status.code()));
+    return detail;
+  }
   const base::ErrorCode code =
       status.code() == absl::StatusCode::kInvalidArgument ||
               status.code() == absl::StatusCode::kFailedPrecondition
@@ -118,8 +151,15 @@ base::ErrorDetail ErrorFor(const absl::Status& status) {
           entry->category,
           entry->severity,
           entry->retryable,
-          {{"status", std::string(absl::StatusCodeToString(status.code()))}},
+          {{"status", std::string(absl::StatusCodeToString(status.code()))},
+           {"status_message", redactor.RedactText(status.message())}},
           nullptr};
+}
+
+bool IsInvalidManifestStatus(const absl::Status& status) {
+  const auto detail = base::GetErrorDetail(status);
+  return detail.ok() && detail->has_value() &&
+         detail->value().code == base::ErrorCode::kManifestInvalid;
 }
 
 std::shared_ptr<const manifest::Track> FindTrackOfType(
@@ -849,7 +889,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                 : PickTrack(*config_.presentation, penumbra::StreamType::kAudio,
                             config_.initial_audio_track)),
         bandwidth_estimator_(abr::CreateBandwidthEstimator()),
-        abr_policy_(abr::CreateAbrPolicy()) {}
+        abr_policy_(abr::CreateAbrPolicy()),
+        hls_live_timeline_(config_.presentation->protocol ==
+                               manifest::Protocol::kHls &&
+                           config_.presentation->type ==
+                               manifest::PresentationType::kDynamic) {}
 
   absl::Status Start(std::shared_ptr<SampleSink> sink) {
     sink_ = std::move(sink);
@@ -897,11 +941,266 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           });
       return absl::OkStatus();
     }
-    const absl::Status status = StartFetcher();
+    return StartPlayback();
+  }
+
+  absl::Status StartPlayback() {
+    absl::Status started = absl::OkStatus();
+    if (!hls_live_timeline_) {
+      started = StartFetcher();
+    } else if (HlsTargets().empty()) {
+      ConfigureHlsStartPosition();
+      started = StartFetcher();
+    } else {
+      started = StartHlsRefresher();
+    }
+    if (!started.ok()) {
+      Fail(started);
+    }
+    return started;
+  }
+
+  absl::Status StartHlsRefresher() {
+    const std::weak_ptr<Impl> weak = weak_from_this();
+    auto refresher = manifest::HlsMediaPlaylistRefresher::Create(
+        {.presentation = config_.presentation,
+         .targets = HlsTargets(),
+         .transport = config_.transport,
+         .runner = config_.runner,
+         .strict = config_.settings.has_value() &&
+                   config_.settings->Get(settings::kHlsParserStrict),
+         .stale_playlist_failover =
+             !config_.settings.has_value() ||
+             config_.settings->Get(settings::kHlsLiveStalePlaylistFailover),
+         .include_credentials = config_.fetch.include_credentials,
+         .cmcd = config_.fetch.cmcd.has_value()
+                     ? std::make_optional(manifest::HlsRefreshCmcd{
+                           .query = config_.fetch.cmcd->query,
+                           .session_id = config_.fetch.cmcd->session_id,
+                           .content_id = config_.fetch.cmcd->content_id})
+                     : std::nullopt,
+         .clock = config_.clock,
+         .on_update =
+             [weak](const manifest::HlsMediaPlaylistRefreshUpdate& update) {
+               const std::shared_ptr<Impl> owner = weak.lock();
+               if (owner == nullptr || owner->closed_) {
+                 return;
+               }
+               owner->ApplyHlsRefresh(update);
+             }});
+    if (!refresher.ok()) {
+      return refresher.status();
+    }
+    hls_refresher_ = std::move(*refresher);
+    hls_refresher_->Start();
+    return absl::OkStatus();
+  }
+
+  std::vector<manifest::HlsMediaPlaylistTarget> HlsTargets() const {
+    std::vector<manifest::HlsMediaPlaylistTarget> targets;
+    const auto add = [this, &targets](
+                         const std::shared_ptr<const manifest::Track>& track,
+                         bool video) {
+      if (track == nullptr) {
+        return;
+      }
+      std::string uri;
+      if (track->segments.Location().has_value()) {
+        uri = track->segments.Location()->uri;
+      } else if (track->segments.is_resolved() &&
+                 config_.presentation->hls.has_value() &&
+                 config_.presentation->hls->media_playlist_uri.has_value()) {
+        uri = *config_.presentation->hls->media_playlist_uri;
+      }
+      if (uri.empty()) {
+        return;
+      }
+      targets.push_back(
+          {.track = track->id, .uri = std::move(uri), .video = video});
+    };
+    add(video_track_, true);
+    add(audio_track_, false);
+    return targets;
+  }
+
+  void PublishHlsSeekableRange() {
+    if (!opened_ || sink_ == nullptr ||
+        config_.presentation->protocol != manifest::Protocol::kHls) {
+      return;
+    }
+    const std::optional<SeekableRange> range = LiveSeekableRange();
+    const bool unchanged =
+        range.has_value() == published_seekable_range_.has_value() &&
+        (!range.has_value() ||
+         (range->start == published_seekable_range_->start &&
+          range->end == published_seekable_range_->end));
+    if (unchanged) {
+      return;
+    }
+    published_seekable_range_ = range;
+    sink_->OnSeekableRangeChanged(range);
+  }
+
+  void RefreshHlsSelection() {
+    if (hls_refresher_ != nullptr && config_.presentation != nullptr) {
+      hls_refresher_->UpdateSelection(config_.presentation, HlsTargets());
+    }
+  }
+
+  void ConfigureHlsStartPosition() {
+    if (config_.presentation->protocol != manifest::Protocol::kHls ||
+        config_.presentation->type != manifest::PresentationType::kDynamic ||
+        !config_.presentation->live.has_value()) {
+      return;
+    }
+    if (config_.initial_position == penumbra::MediaTime::Zero()) {
+      const std::int64_t start_offset_ms =
+          config_.settings.has_value()
+              ? config_.settings->Get(settings::kHlsLiveStartOffsetMs)
+              : -1;
+      const auto start = manifest::HlsLiveStartPosition(*config_.presentation,
+                                                        start_offset_ms);
+      if (start.ok()) {
+        config_.initial_position = *start;
+      }
+    }
+    if (config_.presentation->live->window_start.is_finite() &&
+        config_.presentation->live->window_end.is_finite() &&
+        config_.presentation->live->window_end >=
+            config_.presentation->live->window_start) {
+      config_.initial_position = std::clamp(
+          config_.initial_position, config_.presentation->live->window_start,
+          config_.presentation->live->window_end);
+    }
+  }
+
+  void ApplyHlsRefresh(const manifest::HlsMediaPlaylistRefreshUpdate& update) {
+    if (closed_) {
+      return;
+    }
+    if (!update.status.ok()) {
+      HandleHlsRefreshFailure(update);
+      return;
+    }
+    if (update.presentation == nullptr) {
+      return;
+    }
+    hls_playlist_recovery_.erase(update.playlist_uri);
+    for (const auto& target : update.targets) {
+      HlsFailedPathways(target.video).clear();
+    }
+    const absl::Status status = ApplyHlsPresentation(update.presentation);
     if (!status.ok()) {
       Fail(status);
+      return;
     }
-    return status;
+    static_cast<void>(ApplyHlsFailover(update.stale_targets));
+    RefreshHlsSelection();
+  }
+
+  void HandleHlsRefreshFailure(
+      const manifest::HlsMediaPlaylistRefreshUpdate& update) {
+    if (IsInvalidManifestStatus(update.status)) {
+      FailHlsRefresh(update.status);
+      return;
+    }
+    if (hls_failed_) {
+      return;
+    }
+    for (const auto& target : update.targets) {
+      HlsFailedPathways(target.video).insert(update.playlist_uri);
+    }
+    if (ApplyHlsFailover(update.targets)) {
+      const auto selected = HlsTargets();
+      const bool still_selected =
+          std::ranges::any_of(update.targets, [&selected](const auto& target) {
+            return std::ranges::find(selected, target) != selected.end();
+          });
+      if (!still_selected) {
+        const bool revisited =
+            std::ranges::any_of(selected, [this, &update](const auto& target) {
+              const bool affected = std::ranges::any_of(
+                  update.targets, [&target](const auto& failed) {
+                    return failed.video == target.video;
+                  });
+              return affected &&
+                     HlsFailedPathways(target.video).contains(target.uri);
+            });
+        if (revisited) {
+          const base::UrlRedactor redactor;
+          FailHlsRefresh(fetch::MakeManifestLoadError(
+              redactor, update.playlist_uri, update.status, update.http_status,
+              0));
+          return;
+        }
+        hls_playlist_recovery_.erase(update.playlist_uri);
+        RefreshHlsSelection();
+        return;
+      }
+    }
+    auto& recovery = hls_playlist_recovery_[update.playlist_uri];
+    if (recovery == nullptr) {
+      auto jitter = config_.jitter;
+      if (jitter == nullptr) {
+        jitter = std::make_shared<fetch::SeededJitter>(std::random_device{}());
+      }
+      recovery = std::make_unique<fetch::ManifestLoadRecovery>(
+          config_.recovery.backoff, std::move(jitter),
+          std::make_shared<base::UrlRedactor>());
+    }
+    const fetch::ManifestRetryDecision decision = recovery->OnFailure(
+        update.playlist_uri, update.status, update.http_status,
+        fetch::ParseRetryAfter(update.response_headers));
+    if (!decision.retry) {
+      FailHlsRefresh(decision.error);
+      return;
+    }
+    if (hls_refresher_ != nullptr) {
+      hls_refresher_->DeferRetry(update.playlist_uri, decision.delay);
+    }
+  }
+
+  void FailHlsRefresh(const absl::Status& status) {
+    hls_failed_ = true;
+    Fail(status);
+    if (hls_refresher_ != nullptr) {
+      hls_refresher_->Stop();
+      hls_refresher_.reset();
+    }
+  }
+
+  std::set<std::string>& HlsFailedPathways(bool video) {
+    return video ? hls_failed_video_pathways_ : hls_failed_audio_pathways_;
+  }
+
+  bool ApplyHlsFailover(
+      const std::vector<manifest::HlsMediaPlaylistTarget>& targets) {
+    if (recovery_ == nullptr) {
+      return false;
+    }
+    bool switched = false;
+    for (const manifest::HlsMediaPlaylistTarget& target : targets) {
+      switched |= recovery_->OnPlaylistFailover(
+          target.video ? fetch::StreamKind::kVideo : fetch::StreamKind::kAudio);
+    }
+    return switched;
+  }
+
+  absl::Status ApplyHlsPresentation(
+      std::shared_ptr<const manifest::Presentation> presentation) {
+    if (fetcher_ != nullptr) {
+      return UpdatePresentation(std::move(presentation));
+    }
+    config_.presentation = std::move(presentation);
+    if (video_track_ != nullptr) {
+      video_track_ = FindManifestTrack(*config_.presentation, video_track_->id);
+      automatic_video_track_ = video_track_;
+    }
+    if (audio_track_ != nullptr) {
+      audio_track_ = FindManifestTrack(*config_.presentation, audio_track_->id);
+    }
+    ConfigureHlsStartPosition();
+    return StartFetcher();
   }
 
   absl::Time WallClockNow() const {
@@ -1034,10 +1333,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     dependencies.timing = shared_from_this();
     dependencies.resolver = config_.index_resolver;
     if (dependencies.resolver == nullptr) {
-      dependencies.resolver =
-          config_.presentation->protocol == manifest::Protocol::kDash
-              ? CreateDashIndexResolver()
-              : CreateHlsIndexResolver();
+      if (config_.presentation->protocol == manifest::Protocol::kDash) {
+        dependencies.resolver = CreateDashIndexResolver();
+      } else if (config_.presentation->type !=
+                 manifest::PresentationType::kDynamic) {
+        dependencies.resolver = CreateHlsIndexResolver();
+      }
     }
     auto created =
         fetch::SegmentFetcher::Create(std::move(dependencies), config_.fetch);
@@ -1053,6 +1354,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           std::shared_ptr<const manifest::Track>& current =
               kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
           current = selection.track;
+          RefreshHlsSelection();
         },
         [this] { return seek_epoch_; });
     recovery_->SetTarget(recovery_target_.get());
@@ -1325,11 +1627,19 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                                           config_.manifest_url);
       RefreshRecoveryPeriods();
     }
+    if (video_track_ != nullptr) {
+      PublishSuccessor(fetch::StreamKind::kVideo, video_track_);
+    }
+    if (audio_track_ != nullptr) {
+      PublishSuccessor(fetch::StreamKind::kAudio, audio_track_);
+    }
     if (ended_live && sink_ != nullptr &&
         config_.presentation->duration.is_finite()) {
       sink_->OnDurationChanged(penumbra::MediaTime::FromMicroseconds(
           config_.presentation->duration.InMicroseconds()));
     }
+    PublishHlsSeekableRange();
+    RefreshHlsSelection();
     ResumeAwaitingPeriods();
   }
 
@@ -1640,6 +1950,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       video_track_ = candidates[selected_index];
       automatic_video_track_ = video_track_;
       last_video_switch_ms_ = snapshot.now_ms;
+      RefreshHlsSelection();
     }
   }
 
@@ -1748,6 +2059,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       if (kind == fetch::StreamKind::kVideo) {
         manual_video_selection_ = true;
       }
+      RefreshHlsSelection();
     }
     return status;
   }
@@ -1771,6 +2083,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       video_track_ = automatic_video_track_;
       manual_video_selection_ = false;
       last_video_switch_ms_ = -1;
+      RefreshHlsSelection();
     }
     return status;
   }
@@ -1818,6 +2131,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       if (window.ok()) {
         position = std::clamp(position, window->start, window->available_end);
       }
+    } else if (config_.presentation->protocol == manifest::Protocol::kHls &&
+               config_.presentation->type ==
+                   manifest::PresentationType::kDynamic &&
+               config_.presentation->live.has_value()) {
+      position = std::clamp(position, config_.presentation->live->window_start,
+                            config_.presentation->live->window_end);
     }
     penumbra::MediaTime decode = position;
     if (mode == SeekMode::kFast) {
@@ -1992,6 +2311,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                       bool keep_stream_info) {
     ticket_ = ticket;
     awaiting_period_.fill(false);
+    continuous_handover_.fill(false);
     orphan_period_end_.fill(std::nullopt);
     cmcd_startup_complete_ = false;
     ResetQueue(video_queue_);
@@ -2082,6 +2402,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   void Close() {
     ++seek_epoch_;
     closed_ = true;
+    if (hls_refresher_ != nullptr) {
+      hls_refresher_->Stop();
+      hls_refresher_.reset();
+    }
     pending_seek_.reset();
     pending_presentation_.reset();
     pending_grants_.fill(std::nullopt);
@@ -2239,22 +2563,67 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (!first.has_value()) {
       return false;
     }
-    const penumbra::StreamType type = kind == fetch::StreamKind::kVideo
-                                          ? penumbra::StreamType::kVideo
-                                          : penumbra::StreamType::kAudio;
-    for (size_t index = *first; index < periods.size(); ++index) {
-      const std::shared_ptr<const manifest::Track> next =
-          TrackForPeriod(*periods[index], current, type);
-      if (next != nullptr) {
-        orphan_period_end_.at(slot).reset();
-        EnterDashPeriod(kind, *periods[index], next);
-        return true;
-      }
+    if (const std::optional<Successor> next =
+            FindSuccessor(kind, current, *first);
+        next.has_value()) {
+      orphan_period_end_.at(slot).reset();
+      const std::optional<size_t> outgoing = OwnerIndex(current);
+      continuous_handover_.at(slot) =
+          outgoing.has_value() &&
+          periods[next->index]->IsContinuousWith(periods[*outgoing]->id);
+      EnterDashPeriod(kind, *periods[next->index], next->track);
+      return true;
     }
     const bool dynamic =
         config_.presentation->type == manifest::PresentationType::kDynamic;
     awaiting_period_.at(slot) = dynamic;
     return dynamic;
+  }
+
+  struct Successor {
+    size_t index = 0;
+    std::shared_ptr<const manifest::Track> track;
+  };
+
+  std::optional<Successor> FindSuccessor(
+      fetch::StreamKind kind,
+      const std::shared_ptr<const manifest::Track>& current,
+      size_t first) const {
+    const auto& periods = config_.presentation->periods;
+    const penumbra::StreamType type = kind == fetch::StreamKind::kVideo
+                                          ? penumbra::StreamType::kVideo
+                                          : penumbra::StreamType::kAudio;
+    for (size_t index = first; index < periods.size(); ++index) {
+      std::shared_ptr<const manifest::Track> next =
+          TrackForPeriod(*periods[index], current, type);
+      if (next != nullptr) {
+        return Successor{.index = index, .track = std::move(next)};
+      }
+    }
+    return std::nullopt;
+  }
+
+  void PublishSuccessor(fetch::StreamKind kind,
+                        const std::shared_ptr<const manifest::Track>& current) {
+    if (config_.presentation->protocol != manifest::Protocol::kDash ||
+        fetcher_ == nullptr) {
+      return;
+    }
+    std::optional<fetch::StreamSuccessor> successor;
+    if (current != nullptr) {
+      const std::optional<size_t> owner = OwnerIndex(current);
+      if (owner.has_value()) {
+        if (const std::optional<Successor> next =
+                FindSuccessor(kind, current, *owner + 1);
+            next.has_value()) {
+          successor = fetch::StreamSuccessor{
+              .track = next->track,
+              .base_url = TrackBaseUrl(*next->track, config_.manifest_url),
+              .start = config_.presentation->periods.at(next->index)->start};
+        }
+      }
+    }
+    fetcher_->SetSuccessor(kind, std::move(successor));
   }
 
   std::optional<size_t> FirstSuccessorIndex(
@@ -2419,14 +2788,19 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       updated->track_id = id;
       std::optional<penumbra::StreamInfo>& delivered =
           delivered_config_.at(static_cast<size_t>(type));
+      const bool continuous =
+          continuous_handover_.at(static_cast<size_t>(kind));
       if (delivered.has_value() &&
-          SameStreamConfiguration(*delivered, *updated)) {
+          (SameStreamConfiguration(*delivered, *updated) ||
+           (continuous &&
+            ContinuousStreamConfiguration(*delivered, *updated)))) {
         sample.config_change = nullptr;
       } else {
         delivered = *updated;
         sample.config_change = std::move(updated);
       }
     }
+    continuous_handover_.at(static_cast<size_t>(kind)) = false;
     Queue& queue = QueueFor(id);
     const std::optional<manifest::TimelineMapping> timeline =
         RebasedTimeline(kind, sample.pts, sample.dts, true);
@@ -2773,11 +3147,16 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     selection.period_end = bounds.end;
     selection.period_closed = bounds.closed;
     selection.period_start = period_start;
-    return recovery == nullptr
-               ? fetcher->SelectTrack(kind, std::move(selection),
-                                      fetch::SwitchMode::kAfterInFlight)
-               : recovery->SelectTrack(kind, selection,
-                                       fetch::SwitchMode::kAfterInFlight);
+    absl::Status status =
+        recovery == nullptr
+            ? fetcher->SelectTrack(kind, std::move(selection),
+                                   fetch::SwitchMode::kAfterInFlight)
+            : recovery->SelectTrack(kind, selection,
+                                    fetch::SwitchMode::kAfterInFlight);
+    if (status.ok() && !closed_ && fetcher_ == fetcher) {
+      PublishSuccessor(kind, track);
+    }
+    return status;
   }
 
   std::shared_ptr<const manifest::Track> FindTrack(
@@ -2887,6 +3266,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     rebase.shift = penumbra::TimeDelta::Zero();
     rebase.target = segment.start;
     if (segment.discontinuity_sequence == *rebase.anchor) {
+      if (hls_live_shift_.has_value()) {
+        rebase.shift = *hls_live_shift_;
+        rebase.skew = penumbra::TimeDelta::Zero();
+        return;
+      }
       rebase.measuring = !rebase.skew.has_value() && segment.start.is_finite();
       return;
     }
@@ -2918,6 +3302,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         if (rebase.measuring) {
           rebase.skew = mapping->ToPresentation(*media) - rebase.target;
           rebase.measuring = false;
+          if (hls_live_timeline_) {
+            hls_live_shift_ = penumbra::TimeDelta::Zero() - *rebase.skew;
+            rebase.shift = *hls_live_shift_;
+            rebase.skew = penumbra::TimeDelta::Zero();
+          }
         } else {
           const penumbra::MediaTime target =
               rebase.target + rebase.skew.value_or(penumbra::TimeDelta::Zero());
@@ -3092,6 +3481,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     description.duration = PresentationDuration();
     description.seekable_range = LiveSeekableRange();
+    published_seekable_range_ = description.seekable_range;
     opened_ = true;
     const auto sink = sink_;
     sink->OnOpened(std::move(description));
@@ -3256,6 +3646,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::shared_ptr<fetch::RecoveryTarget> recovery_target_;
   std::unique_ptr<fetch::SteeringClient> steering_client_;
   std::unique_ptr<manifest::DashMpdRefresher> dash_refresher_;
+  std::unique_ptr<manifest::HlsMediaPlaylistRefresher> hls_refresher_;
+  std::map<std::string, std::unique_ptr<fetch::ManifestLoadRecovery>>
+      hls_playlist_recovery_;
+  std::set<std::string> hls_failed_video_pathways_;
+  std::set<std::string> hls_failed_audio_pathways_;
   std::shared_ptr<const manifest::Presentation> dash_refresh_base_;
   absl::Duration utc_offset_ = absl::ZeroDuration();
   std::array<std::unique_ptr<demux::Demuxer>, fetch::kStreamKindCount>
@@ -3271,6 +3666,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::optional<manifest::TimelineMapping>, fetch::kStreamKindCount>
       timelines_;
   std::array<DiscontinuityRebase, fetch::kStreamKindCount> rebases_;
+  std::optional<penumbra::TimeDelta> hls_live_shift_;
   std::array<std::optional<ResolvedIndex>, fetch::kStreamKindCount>
       resolved_indexes_;
   std::shared_ptr<const manifest::Track> video_track_;
@@ -3281,7 +3677,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::optional<manifest::SwitchingSetId> audio_set_id_;
   std::unique_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
   std::unique_ptr<abr::AbrPolicy> abr_policy_;
+  bool hls_live_timeline_ = false;
   bool manual_video_selection_ = false;
+  bool hls_failed_ = false;
   std::int64_t last_video_switch_ms_ = -1;
   Queue video_queue_;
   Queue audio_queue_;
@@ -3298,11 +3696,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   bool pending_seek_posted_ = false;
   penumbra::MediaTime active_position_ = penumbra::MediaTime::Zero();
   std::array<bool, 2> awaiting_period_ = {false, false};
+  std::array<bool, 2> continuous_handover_ = {false, false};
   std::array<std::optional<penumbra::MediaTime>, 2> orphan_period_end_;
   int applying_update_ = 0;
   bool cmcd_startup_complete_ = false;
   std::optional<std::int64_t> cmsd_cap_bps_;
   bool opened_ = false;
+  std::optional<SeekableRange> published_seekable_range_;
   bool published_video_ = false;
   bool published_audio_ = false;
   bool dash_at_end_ = false;

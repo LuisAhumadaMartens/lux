@@ -1,6 +1,7 @@
 add_library(umbra_manifest STATIC
   dash_live.cc
   dash_mpd_parser.cc
+  hls_live.cc
   ids.cc
   hls_parser.cc
   hls_refresh.cc

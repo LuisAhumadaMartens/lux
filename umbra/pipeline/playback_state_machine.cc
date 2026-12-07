@@ -203,6 +203,12 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
     }
   }
 
+  void OnSeekableRangeChanged(std::optional<SeekableRange> range) override {
+    if (PlaybackStateMachine* machine = Live()) {
+      machine->OnSourceSeekableRange(range);
+    }
+  }
+
   void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                  std::vector<penumbra::EncodedSample> samples) override {
     if (PlaybackStateMachine* machine = Live()) {
@@ -1454,6 +1460,15 @@ void PlaybackStateMachine::OnSourceDuration(penumbra::MediaTime duration) {
   if (duration_.is_finite() && position_ > duration_) {
     RunSeek(duration_);
   }
+}
+
+void PlaybackStateMachine::OnSourceSeekableRange(
+    std::optional<SeekableRange> range) {
+  assert(sequence_.CalledOnValidSequence());
+  if (!opened_) {
+    return;
+  }
+  description_.seekable_range = range;
 }
 
 void PlaybackStateMachine::OnSourceSamples(

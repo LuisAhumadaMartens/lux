@@ -1356,6 +1356,33 @@ TEST_F(MachineTest, SeekClampsToTheSeekableRange) {
   EXPECT_EQ(Fake()->Seeks().back(), MediaTime::Zero());
 }
 
+TEST_F(MachineTest, SeekFollowsPublishedSeekableRangeChanges) {
+  ToReady();
+  Do([this] {
+    source_->sink->OnSeekableRangeChanged(SeekableRange{
+        .start = MediaTime::FromSeconds(5), .end = MediaTime::FromSeconds(8)});
+  });
+  Do([this] {
+    ASSERT_TRUE(machine_->GetSeekableRange().has_value());
+    EXPECT_EQ(machine_->GetSeekableRange()->start, MediaTime::FromSeconds(5));
+    EXPECT_EQ(machine_->GetSeekableRange()->end, MediaTime::FromSeconds(8));
+  });
+  Seek(10000);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromSeconds(8));
+  Seek(0);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromSeconds(5));
+}
+
+TEST_F(MachineTest, SeekableRangeChangesBeforeOpenAreIgnored) {
+  Create();
+  Load();
+  Do([this] {
+    source_->sink->OnSeekableRangeChanged(SeekableRange{
+        .start = MediaTime::FromSeconds(5), .end = MediaTime::FromSeconds(8)});
+  });
+  Do([this] { EXPECT_FALSE(machine_->GetSeekableRange().has_value()); });
+}
+
 TEST_F(MachineTest, SeekRejectsNonFinitePositions) {
   ToReady();
   Do([this] {
