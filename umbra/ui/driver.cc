@@ -91,14 +91,14 @@ void UiDriver::OnPlayerSignal(PlayerSignal signal) {
   switch (signal) {
     case PlayerSignal::kLoadStart:
       manual_quality_id_.clear();
-      sent_.reset();
+      has_sent_ = false;
       Dispatch(EngineEvent{LoadStarted{}});
       SyncMedia(player_.Sample());
       RefreshMenu();
       break;
     case PlayerSignal::kEmptied:
       manual_quality_id_.clear();
-      sent_.reset();
+      has_sent_ = false;
       Dispatch(EngineEvent{SourceCleared{}});
       RefreshMenu();
       break;
@@ -267,29 +267,30 @@ void UiDriver::ArmTimer(const StartTimer& timer) {
 }
 
 void UiDriver::SyncMedia(const PlayerSample& sample) {
-  const bool first = !sent_.has_value();
+  const bool first = !has_sent_;
   if (first) {
-    sent_.emplace();
+    sent_ = PlayerSample{};
+    has_sent_ = true;
   }
   if (sample.duration_known &&
-      (!sent_->duration_known || sent_->duration_us != sample.duration_us ||
-       sent_->live != sample.live)) {
-    sent_->duration_known = true;
-    sent_->duration_us = sample.duration_us;
-    sent_->live = sample.live;
+      (!sent_.duration_known || sent_.duration_us != sample.duration_us ||
+       sent_.live != sample.live)) {
+    sent_.duration_known = true;
+    sent_.duration_us = sample.duration_us;
+    sent_.live = sample.live;
     Dispatch(EngineEvent{DurationChanged{.duration_us = sample.duration_us,
                                          .live = sample.live}});
   }
-  if (first || sent_->volume != sample.volume || sent_->muted != sample.muted) {
-    sent_->volume = sample.volume;
-    sent_->muted = sample.muted;
+  if (first || sent_.volume != sample.volume || sent_.muted != sample.muted) {
+    sent_.volume = sample.volume;
+    sent_.muted = sample.muted;
     Dispatch(EngineEvent{
         VolumeChanged{.volume = sample.volume, .muted = sample.muted}});
   }
-  if (first || sent_->rate != sample.rate ||
-      sent_->resample_ratio != sample.resample_ratio) {
-    sent_->rate = sample.rate;
-    sent_->resample_ratio = sample.resample_ratio;
+  if (first || sent_.rate != sample.rate ||
+      sent_.resample_ratio != sample.resample_ratio) {
+    sent_.rate = sample.rate;
+    sent_.resample_ratio = sample.resample_ratio;
     Dispatch(EngineEvent{RateChanged{.rate = sample.rate,
                                      .resample_ratio = sample.resample_ratio}});
   }
@@ -297,17 +298,17 @@ void UiDriver::SyncMedia(const PlayerSample& sample) {
 }
 
 void UiDriver::SyncRanges(const PlayerSample& sample) {
-  if (!sent_) {
+  if (!has_sent_) {
     SyncMedia(sample);
     return;
   }
-  if (sample.seekable && sent_->seekable != sample.seekable) {
-    sent_->seekable = sample.seekable;
+  if (sample.seekable && sent_.seekable != sample.seekable) {
+    sent_.seekable = sample.seekable;
     Dispatch(EngineEvent{SeekableChanged{.start_us = sample.seekable->start_us,
                                          .end_us = sample.seekable->end_us}});
   }
-  if (sent_->buffered != sample.buffered) {
-    sent_->buffered = sample.buffered;
+  if (sent_.buffered != sample.buffered) {
+    sent_.buffered = sample.buffered;
     Dispatch(EngineEvent{BufferedChanged{.ranges = sample.buffered}});
   }
 }

@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -142,7 +143,8 @@ std::optional<umbra::ui::Direction> ToDirection(int32_t argument) {
 }
 
 std::optional<umbra::ui::ControlId> ToControl(int32_t argument) {
-  if (argument <= 0 || argument > std::numeric_limits<std::uint16_t>::max()) {
+  if (argument <= 0 ||
+      std::cmp_greater(argument, std::numeric_limits<std::uint16_t>::max())) {
     return std::nullopt;
   }
   return static_cast<umbra::ui::ControlId>(argument);
@@ -499,15 +501,17 @@ lux_status lux_ui_take_frame(lux_ui_handle ui, lux_ui_frame* frame) {
   context.frame = context.driver->TakeSnapshot();
   frame->changed_sections = 0;
   frame->now_us = context.driver->NowMicros();
+  const std::span<uint64_t, LUX_UI_SECTION_COUNT> versions(
+      frame->section_versions);
   for (std::size_t index = 0; index < umbra::ui::kSections.size(); ++index) {
-    const umbra::ui::Section section = umbra::ui::kSections[index];
+    const umbra::ui::Section section = umbra::ui::kSections.at(index);
     const std::uint64_t version =
         umbra::ui::SectionVersion(*context.frame, section);
-    frame->section_versions[index] = version;
+    versions[index] = version;
     if (previous == nullptr ||
         umbra::ui::SectionVersion(*previous, section) != version) {
       frame->changed_sections |= 1U << index;
-      context.json[index].reset();
+      context.json.at(index).reset();
     }
   }
   return LUX_STATUS_OK;
@@ -524,10 +528,10 @@ lux_status lux_ui_read_section(lux_ui_handle ui, uint32_t section, char* json,
       context.frame == nullptr) {
     return LUX_STATUS_INVALID_ARGUMENT;
   }
-  std::optional<std::string>& cached = context.json[section];
+  std::optional<std::string>& cached = context.json.at(section);
   if (!cached) {
-    cached =
-        umbra::ui::SectionToJson(*context.frame, umbra::ui::kSections[section]);
+    cached = umbra::ui::SectionToJson(*context.frame,
+                                      umbra::ui::kSections.at(section));
   }
   return CopyText(*cached, json, json_size);
 }

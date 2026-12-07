@@ -1,6 +1,5 @@
 #include "umbra/player_ui/player_ui_adapter.h"
 
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -10,7 +9,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -1111,8 +1109,8 @@ class PlayerUiDriverTest : public PlayerUiAdapterTest {
     });
   }
 
-  void Send(ui::Intent intent) {
-    Do([this, intent = std::move(intent)] { driver_->Dispatch(intent); });
+  void Send(const ui::Intent& intent) {
+    Do([this, intent] { driver_->Dispatch(intent); });
   }
 
   void PickMenuItem(std::uint32_t submenu, std::uint32_t item) {

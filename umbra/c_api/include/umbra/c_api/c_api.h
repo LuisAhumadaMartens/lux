@@ -20,7 +20,7 @@ extern "C" {
 #define LUX_PLAY_NOT_SUPPORTED 2
 #define LUX_PLAY_ABORT 3
 
-#define LUX_UI_SECTION_COUNT 6u
+#define LUX_UI_SECTION_COUNT 6U
 
 typedef uint64_t lux_handle;
 typedef uint64_t lux_track_handle;

@@ -19,6 +19,10 @@ namespace umbra::player_ui {
 class PlayerUiAdapter final : public ui::UiPlayer {
  public:
   explicit PlayerUiAdapter(player::Player& player);
+  PlayerUiAdapter(const PlayerUiAdapter&) = delete;
+  PlayerUiAdapter& operator=(const PlayerUiAdapter&) = delete;
+  PlayerUiAdapter(PlayerUiAdapter&&) = delete;
+  PlayerUiAdapter& operator=(PlayerUiAdapter&&) = delete;
   ~PlayerUiAdapter() override;
 
   void SetObserver(Observer* observer) override;

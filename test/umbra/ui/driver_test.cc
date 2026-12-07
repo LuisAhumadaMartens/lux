@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -53,7 +54,7 @@ class UiDriverTest : public testing::Test {
   }
 
   void AdvanceMillis(int millis) {
-    const Micros target = Now() + static_cast<Micros>(millis) * 1000;
+    const Micros target = Now() + (static_cast<Micros>(millis) * 1000);
     for (;;) {
       const auto due = std::ranges::min_element(
           tasks_, [](const Task& lhs, const Task& rhs) {
@@ -62,7 +63,7 @@ class UiDriverTest : public testing::Test {
       if (due == tasks_.end() || due->due_us > target) {
         break;
       }
-      Task task = std::move(*due);
+      const Task task = std::move(*due);
       tasks_.erase(due);
       clock_.SetNowTicks(base::TimeTicks::FromSinceOrigin(
           absl::Microseconds(std::max(task.due_us, Now()))));
@@ -126,7 +127,7 @@ class UiDriverTest : public testing::Test {
 
 TEST_F(UiDriverTest, AttachesToAnIdlePlayer) {
   Create();
-  EXPECT_TRUE(player_.observed());
+  EXPECT_TRUE(player_.Observed());
   EXPECT_EQ(Phase(), PlaybackPhase::kIdle);
   EXPECT_TRUE(player_.calls.empty());
 }
@@ -368,7 +369,7 @@ TEST_F(UiDriverTest, TimersPostedBeforeDestructionAreIgnored) {
   driver_->Dispatch(Intent{PointerActivity{}});
   ASSERT_FALSE(tasks_.empty());
   driver_.reset();
-  EXPECT_FALSE(player_.observed());
+  EXPECT_FALSE(player_.Observed());
   AdvanceMillis(10'000);
   EXPECT_TRUE(tasks_.empty());
 }
@@ -391,14 +392,14 @@ TEST_F(UiDriverTest, TheDefaultSeekModeChoosesPreciseOrFastSeeks) {
 }
 
 TEST_F(UiDriverTest, ThePlayerIsObservedExactlyWhileADriverExists) {
-  EXPECT_FALSE(player_.observed());
+  EXPECT_FALSE(player_.Observed());
   Create();
-  EXPECT_TRUE(player_.observed());
+  EXPECT_TRUE(player_.Observed());
   driver_.reset();
-  EXPECT_FALSE(player_.observed());
+  EXPECT_FALSE(player_.Observed());
   player_.Emit(PlayerSignal::kPlaying);
   Create();
-  EXPECT_TRUE(player_.observed());
+  EXPECT_TRUE(player_.Observed());
   EXPECT_EQ(Phase(), PlaybackPhase::kIdle);
 }
 
@@ -463,7 +464,7 @@ TEST_F(UiDriverTest, TheHostEffectQueueDropsTheOldestBeyondItsCapacity) {
   const std::uint64_t first = driver_->PeekHostEffect()->sequence;
   driver_->Dispatch(Intent{ToggleFullscreen{}});
   driver_->Dispatch(Intent{ToggleFullscreen{}});
-  EXPECT_EQ(driver_->dropped_host_effects(), 1U);
+  EXPECT_EQ(driver_->DroppedHostEffects(), 1U);
   ASSERT_NE(driver_->PeekHostEffect(), nullptr);
   EXPECT_GT(driver_->PeekHostEffect()->sequence, first);
   EXPECT_EQ(DrainHostEffects().size(), 2U);

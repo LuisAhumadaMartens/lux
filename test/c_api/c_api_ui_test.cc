@@ -1,8 +1,8 @@
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -35,6 +35,12 @@ constexpr uint32_t kAllSections = (1U << LUX_UI_SECTION_COUNT) - 1U;
 constexpr std::string_view kUrl = "https://example.test/a.mp4";
 
 uint32_t Bit(uint32_t section) { return 1U << section; }
+
+uint64_t Version(const lux_ui_frame& frame, uint32_t section) {
+  const std::span<const uint64_t, LUX_UI_SECTION_COUNT> versions(
+      frame.section_versions);
+  return versions[section];
+}
 
 lux_ui_intent Intent(uint32_t kind, int32_t argument = 0, double value = 0) {
   lux_ui_intent intent{};
@@ -89,7 +95,8 @@ class CApiUiTest : public ::testing::Test {
     return handle;
   }
 
-  lux_ui_handle CreateUi(uint32_t layout = LUX_UI_LAYOUT_DESKTOP) {
+  [[nodiscard]] lux_ui_handle CreateUi(
+      uint32_t layout = LUX_UI_LAYOUT_DESKTOP) const {
     lux_ui_config config{};
     config.struct_size = sizeof(config);
     config.layout = layout;
@@ -99,7 +106,7 @@ class CApiUiTest : public ::testing::Test {
     return ui;
   }
 
-  void SetSource() {
+  void SetSource() const {
     ASSERT_EQ(lux_player_set_source(player_handle_, kUrl.data(), kUrl.size()),
               LUX_STATUS_OK);
   }
@@ -298,7 +305,7 @@ TEST_F(CApiUiTest, TheFirstFrameReportsEverySection) {
   for (uint32_t section = 0; section < LUX_UI_SECTION_COUNT; ++section) {
     const std::string text = Read(ui, section);
     const std::string prefix =
-        "{\"version\":" + std::to_string(first.section_versions[section]);
+        "{\"version\":" + std::to_string(Version(first, section));
     EXPECT_EQ(text.substr(0, prefix.size()), prefix) << section;
     EXPECT_EQ(text.back(), '}') << section;
     EXPECT_EQ(text.find('\n'), std::string::npos) << section;
@@ -307,8 +314,7 @@ TEST_F(CApiUiTest, TheFirstFrameReportsEverySection) {
   const lux_ui_frame second = Take(ui);
   EXPECT_EQ(second.changed_sections, 0U);
   for (uint32_t section = 0; section < LUX_UI_SECTION_COUNT; ++section) {
-    EXPECT_EQ(second.section_versions[section],
-              first.section_versions[section]);
+    EXPECT_EQ(Version(second, section), Version(first, section));
   }
   EXPECT_GE(second.now_us, first.now_us);
 }
@@ -357,12 +363,11 @@ TEST_F(CApiUiTest, APinnedFrameIsConsistentAcrossDispatches) {
   const lux_ui_frame second = Take(ui);
   EXPECT_NE(second.changed_sections & Bit(LUX_UI_SECTION_CONTROLS), 0U);
   EXPECT_NE(second.changed_sections & Bit(LUX_UI_SECTION_MODES), 0U);
-  EXPECT_GT(second.section_versions[LUX_UI_SECTION_CONTROLS],
-            first.section_versions[LUX_UI_SECTION_CONTROLS]);
+  EXPECT_GT(Version(second, LUX_UI_SECTION_CONTROLS),
+            Version(first, LUX_UI_SECTION_CONTROLS));
   for (uint32_t section = 0; section < LUX_UI_SECTION_COUNT; ++section) {
-    EXPECT_EQ(
-        (second.changed_sections & Bit(section)) != 0U,
-        second.section_versions[section] != first.section_versions[section])
+    EXPECT_EQ((second.changed_sections & Bit(section)) != 0U,
+              Version(second, section) != Version(first, section))
         << section;
   }
   EXPECT_NE(Read(ui, LUX_UI_SECTION_CONTROLS), controls_before);
@@ -405,8 +410,7 @@ TEST_F(CApiUiTest, InvalidIntentsReduceNothing) {
   const lux_ui_frame after = Take(ui);
   EXPECT_EQ(after.changed_sections, 0U);
   for (uint32_t section = 0; section < LUX_UI_SECTION_COUNT; ++section) {
-    EXPECT_EQ(after.section_versions[section],
-              before.section_versions[section]);
+    EXPECT_EQ(Version(after, section), Version(before, section));
   }
   uint8_t muted = 1;
   ASSERT_EQ(lux_player_get_muted(player_handle_, &muted), LUX_STATUS_OK);

@@ -58,7 +58,7 @@ class FakeUiPlayer final : public UiPlayer {
       observer_->OnPlayerSignal(signal);
     }
   }
-  [[nodiscard]] bool observed() const { return observer_ != nullptr; }
+  [[nodiscard]] bool Observed() const { return observer_ != nullptr; }
 
   PlayerSample sample;
   TrackCatalogue tracks;

@@ -9,7 +9,6 @@
 #include <vector>
 
 #include "umbra/ui/effect.h"
-#include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 #include "umbra/ui/view_model_json.h"
 

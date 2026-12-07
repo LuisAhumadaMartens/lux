@@ -48,7 +48,7 @@ class UiDriver final : private UiPlayer::Observer {
   [[nodiscard]] std::shared_ptr<const ViewModel> TakeSnapshot();
   [[nodiscard]] const SequencedEffect* PeekHostEffect() const;
   void PopHostEffect();
-  [[nodiscard]] std::size_t dropped_host_effects() const {
+  [[nodiscard]] std::size_t DroppedHostEffects() const {
     return dropped_host_effects_;
   }
 
@@ -76,7 +76,8 @@ class UiDriver final : private UiPlayer::Observer {
   bool draining_ = false;
   std::deque<SequencedEffect> host_effects_;
   std::size_t dropped_host_effects_ = 0;
-  std::optional<PlayerSample> sent_;
+  PlayerSample sent_;
+  bool has_sent_ = false;
   std::shared_ptr<const MenuNode> menu_;
   std::string manual_quality_id_;
   std::shared_ptr<int> alive_ = std::make_shared<int>(0);

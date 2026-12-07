@@ -1,7 +1,6 @@
 #include "umbra/ui/player_menu.h"
 
 #include <string>
-#include <variant>
 
 #include "gtest/gtest.h"
 #include "umbra/ui/types.h"
