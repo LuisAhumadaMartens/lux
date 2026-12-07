@@ -220,6 +220,7 @@ export class LuxPlayer extends EventTarget {
         if (userData !== 0) {
           const player = LuxPlayer.instances.get(userData)?.deref();
           player?.scheduleDrain();
+          player?.ui?.scheduleFrame();
         }
       }, "vi");
       module.HEAPU32[(config >>> 2) + 1] = notifyPointer;
@@ -263,6 +264,7 @@ export class LuxPlayer extends EventTarget {
     this.deferredEvent = null;
     this.mediaOutput = null;
     this.pumpTimer = null;
+    this.ui = null;
     LuxPlayer.instances.set(token, new WeakRef(this));
   }
 
@@ -290,6 +292,7 @@ export class LuxPlayer extends EventTarget {
     check(this.module, this.module._lux_player_destroy(this.handle), "player destruction");
     this.cancelPendingPlay("AbortError", "Player was disposed before playback began");
     this.disposed = true;
+    this.ui?.release();
     if (this.pumpTimer !== null) {
       clearInterval(this.pumpTimer);
       this.pumpTimer = null;
