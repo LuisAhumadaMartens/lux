@@ -567,8 +567,8 @@ linking anything beyond `penumbra::interface`, or if `lux::design_tokens`
 links anything at all. Version `0.0.0`, exact-version
 matching and these skeleton coordinates are provisional pending D-34. The
 temporary `umbra::base::detail` link probe is not a stable engine API.
-`antumbra/apps/lux-cli/` is reserved for the reference app; no executable or
-playback behaviour is implemented yet.
+`antumbra/apps/lux-cli/` holds the reference command-line player; its options are in
+[docs/apps/lux-cli.md](docs/apps/lux-cli.md).
 
 ## Documentation site
 
