@@ -1,0 +1,42 @@
+[
+  {
+    "id": "apple-bipbop-fmp4",
+    "title": "Apple bip-bop, HLS with fragmented MP4",
+    "kind": "hls",
+    "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_fmp4/master.m3u8",
+    "source": "https://developer.apple.com/streaming/examples/",
+    "terms": "Apple example streams for HTTP Live Streaming development and testing."
+  },
+  {
+    "id": "apple-bipbop-ts",
+    "title": "Apple bip-bop, HLS with MPEG-TS",
+    "kind": "hls",
+    "url": "https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_4x3/bipbop_4x3_variant.m3u8",
+    "source": "https://developer.apple.com/streaming/examples/",
+    "terms": "Apple example streams for HTTP Live Streaming development and testing."
+  },
+  {
+    "id": "big-buck-bunny-dash",
+    "title": "Big Buck Bunny, MPEG-DASH on demand",
+    "kind": "dash",
+    "url": "https://dash.akamaized.net/akamai/bbb_30fps/bbb_30fps.mpd",
+    "source": "https://dash.akamaized.net/akamai/bbb_30fps/",
+    "terms": "Big Buck Bunny is by the Blender Foundation under CC BY 3.0 and is hosted by Akamai for DASH testing."
+  },
+  {
+    "id": "tears-of-steel-dash",
+    "title": "Tears of Steel, MPEG-DASH",
+    "kind": "dash",
+    "url": "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.ism/.mpd",
+    "source": "https://demo.unified-streaming.com/k8s/features/stable/",
+    "terms": "Tears of Steel is by the Blender Foundation under CC BY 3.0 and is packaged by Unified Streaming for demonstrations."
+  },
+  {
+    "id": "flower-progressive",
+    "title": "Flower, progressive MP4",
+    "kind": "progressive",
+    "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4",
+    "source": "https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/video",
+    "terms": "Public-domain CC0 clip from the MDN interactive examples."
+  }
+]
