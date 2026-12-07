@@ -41,6 +41,8 @@ class PresenterConformanceTest
   std::unique_ptr<PresenterHarness> harness_;
 };
 
+DecodedVideoFrame MakeUniformI420Frame(MediaTime presentation_time);
+
 std::string PresenterCaseName(
     const ::testing::TestParamInfo<PresenterCase>& info);
 
