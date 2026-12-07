@@ -1708,7 +1708,7 @@ TEST_F(MachineTest, ReadyAfterEveryOwnRateEventIsStillAnUnderflow) {
   PortState(PlayerState::kReady);
   PortState(PlayerState::kPresenting);
   Pull();
-  Stall();
+  PortState(PlayerState::kReady);
   EXPECT_EQ(machine_->GetState(), S::kBuffering);
 }
 
