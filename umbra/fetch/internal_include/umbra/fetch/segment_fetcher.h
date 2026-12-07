@@ -26,6 +26,12 @@ struct StreamSelection {
   bool period_closed = false;
 };
 
+struct StreamSuccessor {
+  std::shared_ptr<const manifest::Track> track;
+  std::string base_url;
+  penumbra::MediaTime start;
+};
+
 struct FetcherDependencies {
   std::shared_ptr<penumbra::HttpTransport> transport;
   std::shared_ptr<penumbra::CryptoProvider> crypto;
@@ -53,6 +59,7 @@ class SegmentFetcher {
       std::optional<penumbra::MediaTime> period_end = std::nullopt,
       bool period_closed = false);
   void ClearTrack(StreamKind kind);
+  void SetSuccessor(StreamKind kind, std::optional<StreamSuccessor> successor);
   uint64_t Seek(penumbra::MediaTime position);
   void OnBufferChanged();
   void Retry(StreamKind kind);

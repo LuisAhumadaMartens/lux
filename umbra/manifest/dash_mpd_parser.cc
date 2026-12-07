@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_split.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/encryption_info.h"
 #include "penumbra/interface/media_time.h"
@@ -2436,6 +2437,30 @@ absl::StatusOr<std::shared_ptr<const SwitchingSet>> ParseAdaptationSet(
   return Freeze(std::move(set));
 }
 
+void ReadPeriodLinks(const Node& period_node, Period& period) {
+  for (const std::string_view name :
+       {"SupplementalProperty", "EssentialProperty"}) {
+    for (const Node* property : Children(period_node, name)) {
+      const DashDescriptor descriptor = Descriptor(*property);
+      std::vector<PeriodId>* target = nullptr;
+      if (descriptor.scheme_id_uri == "urn:mpeg:dash:period-continuity:2015") {
+        target = &period.continuous_with;
+      } else if (descriptor.scheme_id_uri ==
+                 "urn:mpeg:dash:period-connectivity:2015") {
+        target = &period.connected_with;
+      }
+      if (target == nullptr) {
+        continue;
+      }
+      for (const std::string_view token :
+           absl::StrSplit(descriptor.value, absl::ByAnyChar(", \t\r\n"),
+                          absl::SkipEmpty())) {
+        target->push_back(DashPeriodId(token));
+      }
+    }
+  }
+}
+
 absl::StatusOr<Period> ParsePeriod(
     const Node& mpd_node, const Node& period_node, std::size_t period_index,
     penumbra::TimeDelta period_start,
@@ -2462,6 +2487,7 @@ absl::StatusOr<Period> ParsePeriod(
     index_duration.reset();
   }
   period.duration = model_duration.value_or(penumbra::TimeDelta::Unknown());
+  ReadPeriodLinks(period_node, period);
   auto bases = ResolveBaseUrls(period_node, root_bases, manifest_url);
   if (!bases.ok()) {
     return bases.status();
