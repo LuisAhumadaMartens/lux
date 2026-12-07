@@ -33,7 +33,9 @@
 #include "penumbra/interface/port_types.h"
 #include "scenarios.h"
 #include "umbra/observability/log.h"
+#include "umbra/player/ass_parser.h"
 #include "umbra/player/text_track.h"
+#include "umbra/player/webvtt_parser.h"
 #include "umbra/settings/platform.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
@@ -771,9 +773,15 @@ class ComposeTest : public LayoutTest {
     return Compose(input);
   }
 
+  DrawList Captions(const std::vector<umbra::player::TextCue>& cues,
+                    std::int64_t media_time_us) {
+    return RunCaptions(cues, media_time_us, Size{480, 270});
+  }
+
   DrawList RunCaptions(const std::vector<umbra::player::TextCue>& cues,
                        std::int64_t media_time_us, Size viewport,
-                       penumbra::CaptionPreferences preferences = {}) {
+                       penumbra::CaptionPreferences preferences = {},
+                       Rect video_rect = {}) {
     layout_ = Compute(testing::Playing, viewport);
     FrameInput input;
     input.view_model = snapshot_.get();
@@ -783,6 +791,7 @@ class ComposeTest : public LayoutTest {
     input.catalogue = &catalogue_;
     input.chrome_alpha = 0;
     input.viewport = viewport;
+    input.video_rect = video_rect;
     input.captions = &cues;
     input.media_time_us = media_time_us;
     input.caption_preferences = preferences;
@@ -791,6 +800,181 @@ class ComposeTest : public LayoutTest {
 
   Layout layout_;
 };
+
+TEST_F(ComposeTest, RendersParsedAssPositionAndFade) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 480\nPlayResY: 270\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:01.00,0:00:03.00,"
+      "{\\pos(120,135)\\an5\\fad(1000,1000)}Hi\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  const DrawList half = Captions(parsed.cues, 1500000);
+  ASSERT_GE(half.Size(), 2U);
+  const auto* box = std::get_if<RoundedRectCommand>(half.Commands().data());
+  const auto* glyph = std::get_if<GlyphCommand>(&half.Commands()[1]);
+  ASSERT_NE(box, nullptr);
+  ASSERT_NE(glyph, nullptr);
+  EXPECT_NEAR(box->rect.Centre().x, 120.0F, 0.001F);
+  EXPECT_NEAR(box->rect.Centre().y, 135.0F, 0.001F);
+  EXPECT_NEAR(glyph->color.alpha, 0.5F, 0.001F);
+  const DrawList full = Captions(parsed.cues, 2000000);
+  const auto* full_box =
+      std::get_if<RoundedRectCommand>(full.Commands().data());
+  const auto* full_glyph = std::get_if<GlyphCommand>(&full.Commands()[1]);
+  ASSERT_NE(full_box, nullptr);
+  ASSERT_NE(full_glyph, nullptr);
+  EXPECT_NEAR(box->fill.alpha * 2, full_box->fill.alpha, 0.001F);
+  EXPECT_NEAR(full_glyph->color.alpha, 1.0F, 0.001F);
+  EXPECT_EQ(Captions(parsed.cues, 2500000), half);
+  const DrawList start = Captions(parsed.cues, 1000000);
+  const auto* start_glyph = std::get_if<GlyphCommand>(&start.Commands()[1]);
+  ASSERT_NE(start_glyph, nullptr);
+  EXPECT_FLOAT_EQ(start_glyph->color.alpha, 0.0F);
+  EXPECT_TRUE(Captions(parsed.cues, 3000000).Empty());
+}
+
+TEST_F(ComposeTest, OverlappingFadesMultiplyRunAlpha) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\fad(2000,2000)}A\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  auto cues = parsed.cues;
+  cues[0].runs[0].has_foreground_color = true;
+  cues[0].runs[0].foreground_argb = 0x80FFFFFF;
+  const DrawList result = Captions(cues, 500000);
+  const auto* glyph = std::get_if<GlyphCommand>(&result.Commands()[1]);
+  ASSERT_NE(glyph, nullptr);
+  EXPECT_NEAR(glyph->color.alpha, (128.0F / 255.0F) * 0.25F, 0.001F);
+}
+
+TEST_F(ComposeTest, RendersAssLinesAndKeepsPositionedCuesOverlapping) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 480\nPlayResY: 270\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,"
+      "{\\an7\\pos(100,80)}A\\NB\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,"
+      "{\\an7\\pos(100,80)}C\n");
+  ASSERT_EQ(parsed.cues.size(), 2U);
+  const DrawList list = Captions(parsed.cues, 1000000);
+  ASSERT_EQ(list.Size(), 5U);
+  const auto* first = std::get_if<RoundedRectCommand>(list.Commands().data());
+  const auto* second = std::get_if<RoundedRectCommand>(&list.Commands()[1]);
+  const auto* first_glyph = std::get_if<GlyphCommand>(&list.Commands()[2]);
+  const auto* second_glyph = std::get_if<GlyphCommand>(&list.Commands()[3]);
+  const auto* third_glyph = std::get_if<GlyphCommand>(&list.Commands()[4]);
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  ASSERT_NE(first_glyph, nullptr);
+  ASSERT_NE(second_glyph, nullptr);
+  ASSERT_NE(third_glyph, nullptr);
+  EXPECT_FLOAT_EQ(first->rect.x, 100.0F);
+  EXPECT_FLOAT_EQ(first->rect.y, 80.0F);
+  EXPECT_FLOAT_EQ(second->rect.x, 100.0F);
+  EXPECT_FLOAT_EQ(second->rect.y, 80.0F);
+  EXPECT_GT(second_glyph->origin.y, first_glyph->origin.y);
+  EXPECT_FLOAT_EQ(third_glyph->origin.y, first_glyph->origin.y);
+}
+
+TEST_F(ComposeTest, PositionedCaptionsFollowTheFittedVideoRectangle) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 100\nPlayResY: 100\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an5\\pos(50,50)}A\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an7\\pos(0,0)}B\n");
+  ASSERT_EQ(parsed.cues.size(), 2U);
+  const DrawList full =
+      RunCaptions(parsed.cues, 1000000, Size{480, 270}, {}, Rect{});
+  const Rect video{60, 0, 360, 270};
+  const DrawList fitted =
+      RunCaptions(parsed.cues, 1000000, Size{480, 270}, {}, video);
+  ASSERT_EQ(fitted.Size(), full.Size());
+  const auto* centre =
+      std::get_if<RoundedRectCommand>(fitted.Commands().data());
+  const auto* corner = std::get_if<RoundedRectCommand>(&fitted.Commands()[1]);
+  ASSERT_NE(centre, nullptr);
+  ASSERT_NE(corner, nullptr);
+  EXPECT_NEAR(centre->rect.Centre().x, video.Centre().x, 0.5F);
+  EXPECT_NEAR(centre->rect.Centre().y, video.Centre().y, 0.5F);
+  EXPECT_NEAR(corner->rect.x, video.x, 0.5F);
+  EXPECT_NEAR(corner->rect.y, video.y, 0.5F);
+  EXPECT_NE(fitted, full);
+}
+
+TEST_F(ComposeTest, WebVttCaptionsStayOnTheWindowViewport) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000\nV\n");
+  ASSERT_EQ(webvtt.cues.size(), 1U);
+  EXPECT_EQ(RunCaptions(webvtt.cues, 1000000, Size{480, 270}, {},
+                        Rect{60, 0, 360, 270}),
+            Captions(webvtt.cues, 1000000));
+}
+
+TEST_F(ComposeTest, ClipsAssGlyphsThatOverflowTheVideoRectangle) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an7}Wide caption\\NSecond line\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  const Rect video{200, 100, 35, 30};
+  const DrawList list =
+      RunCaptions(parsed.cues, 1000000, Size{480, 270}, {}, video);
+  ASSERT_GE(list.Size(), 4U);
+  const auto* clip = std::get_if<PushClipCommand>(&list.Commands()[1]);
+  ASSERT_NE(clip, nullptr);
+  EXPECT_EQ(clip->rect, video);
+  EXPECT_TRUE(std::holds_alternative<PopClipCommand>(list.Commands().back()));
+}
+
+TEST_F(ComposeTest, PreservesPercentageWebVttRenderingAndCueOrder) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000 "
+      "line:30% position:25% size:80% vertical:rl\nV\n");
+  ASSERT_EQ(webvtt.cues.size(), 1U);
+  ASSERT_FALSE(webvtt.cues[0].snap_to_lines);
+  auto legacy = webvtt.cues;
+  legacy[0].snap_to_lines = true;
+  const DrawList original = Captions(legacy, 1000000);
+  EXPECT_EQ(Captions(webvtt.cues, 1000000), original);
+  const auto* box = std::get_if<RoundedRectCommand>(original.Commands().data());
+  ASSERT_NE(box, nullptr);
+  EXPECT_FLOAT_EQ(box->rect.width, 384.0F);
+  EXPECT_FLOAT_EQ(box->rect.x, 48.0F);
+  const auto ass = umbra::player::AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an7}A\n");
+  ASSERT_EQ(ass.cues.size(), 1U);
+  const std::vector cues = {ass.cues[0], webvtt.cues[0]};
+  const DrawList mixed = Captions(cues, 1000000);
+  ASSERT_EQ(mixed.Size(), 4U);
+  const auto* second = std::get_if<RoundedRectCommand>(&mixed.Commands()[1]);
+  ASSERT_NE(second, nullptr);
+  EXPECT_EQ(second->rect, box->rect);
+}
+
+TEST_F(ComposeTest, AvoidsOverlapsForAlignmentOnlyAssCues) {
+  for (const std::string alignment : {"2", "8"}) {
+    std::string script =
+        "[Events]\nFormat: Start,End,Text\n"
+        "Dialogue: 0:00:00.00,0:00:02.00,{\\an";
+    script += alignment;
+    script += "}A\nDialogue: 0:00:00.00,0:00:02.00,{\\an";
+    script += alignment;
+    script += "}B\n";
+    const auto parsed = umbra::player::AssParser::Parse(script);
+    ASSERT_EQ(parsed.cues.size(), 2U);
+    const DrawList list = Captions(parsed.cues, 1000000);
+    ASSERT_EQ(list.Size(), 4U);
+    const auto* first = std::get_if<RoundedRectCommand>(list.Commands().data());
+    const auto* second = std::get_if<RoundedRectCommand>(&list.Commands()[1]);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    if (alignment == "2") {
+      EXPECT_LE(second->rect.Bottom(), first->rect.y);
+    } else {
+      EXPECT_GE(second->rect.y, first->rect.Bottom());
+    }
+  }
+}
 
 umbra::player::TextCue CaptionCue(std::string text) {
   umbra::player::TextCue cue;
@@ -1036,7 +1220,7 @@ TEST_F(ComposeTest, ResolvedPreferencesRestyleAndHideCaptions) {
   const Size viewport{480, 270};
   const auto baseline = RunCaptions(cues, 500000, viewport);
   const auto& base_box = std::get<RoundedRectCommand>(baseline.Commands()[0]);
-  const auto& base_glyph = std::get<GlyphCommand>(baseline.Commands()[1]);
+  const auto& base_glyph = std::get<GlyphCommand>(baseline.Commands()[2]);
   EXPECT_FLOAT_EQ(base_glyph.font_size, 20);
   EXPECT_FLOAT_EQ(base_glyph.color.red, 64.0F / 255.0F);
   EXPECT_NEAR(base_glyph.color.alpha, 128.0F / 255.0F, 2e-5F);
@@ -1059,7 +1243,7 @@ TEST_F(ComposeTest, ResolvedPreferencesRestyleAndHideCaptions) {
       umbra::text::ResolveCaptionPreferences(store.TakeSnapshot(), platform);
   const auto changed = RunCaptions(cues, 500000, viewport, resolved);
   const auto& box = std::get<RoundedRectCommand>(changed.Commands()[0]);
-  const auto& glyph = std::get<GlyphCommand>(changed.Commands()[1]);
+  const auto& glyph = std::get<GlyphCommand>(changed.Commands()[2]);
   EXPECT_FLOAT_EQ(box.rect.height, base_box.rect.height * 1.5F);
   EXPECT_EQ(box.fill.red, base_box.fill.red);
   EXPECT_EQ(box.fill.green, base_box.fill.green);
@@ -1091,7 +1275,7 @@ TEST_F(ComposeTest, ResolvedPreferencesRestyleAndHideCaptions) {
   const auto settings_only = RunCaptions(
       cues, 500000, viewport,
       umbra::text::ResolveCaptionPreferences(store.TakeSnapshot(), platform));
-  EXPECT_FLOAT_EQ(std::get<GlyphCommand>(settings_only.Commands()[1]).font_size,
+  EXPECT_FLOAT_EQ(std::get<GlyphCommand>(settings_only.Commands()[2]).font_size,
                   20);
   EXPECT_EQ(std::get<RoundedRectCommand>(settings_only.Commands()[0]).fill,
             base_box.fill);

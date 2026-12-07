@@ -39,6 +39,7 @@ TEST(AssParserTest, ParsesStylePositionColourAndLineBreaks) {
   EXPECT_EQ(cue.runs.front().foreground_argb, 0xFF00FF00U);
   EXPECT_DOUBLE_EQ(cue.position, 50.0);
   EXPECT_DOUBLE_EQ(cue.line, 600.0 * 100.0 / 720.0);
+  EXPECT_EQ(cue.ass_placement, AssCuePlacement::kPositioned);
   EXPECT_EQ(result.play_res_x, 1280);
 }
 
@@ -56,6 +57,27 @@ TEST(AssParserTest, ParsesFadeAndDegradesUnsupportedTags) {
   ASSERT_EQ(result.cues.front().runs.size(), 1U);
   EXPECT_EQ(result.cues.front().runs.front().text, "Text");
   ASSERT_FALSE(result.warnings.empty());
+}
+
+TEST(AssParserTest, AlignmentDoesNotReplaceExplicitPosition) {
+  const AssResult result = AssParser::Parse(
+      "[Script Info]\nPlayResX: 400\nPlayResY: 200\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\pos(100,80)\\an9}Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an7}Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\pos(bad,80)}Text\n");
+  ASSERT_EQ(result.cues.size(), 3U);
+  EXPECT_DOUBLE_EQ(result.cues[0].position, 25.0);
+  EXPECT_DOUBLE_EQ(result.cues[0].line, 40.0);
+  EXPECT_EQ(result.cues[0].position_alignment, "line-right");
+  EXPECT_EQ(result.cues[0].line_alignment, "start");
+  EXPECT_EQ(result.cues[0].ass_placement, AssCuePlacement::kPositioned);
+  EXPECT_DOUBLE_EQ(result.cues[1].position, 0.0);
+  EXPECT_DOUBLE_EQ(result.cues[1].line, 0.0);
+  EXPECT_EQ(result.cues[1].ass_placement, AssCuePlacement::kAligned);
+  EXPECT_EQ(result.cues[2].ass_placement, AssCuePlacement::kAligned);
+  ASSERT_EQ(result.warnings.size(), 1U);
+  EXPECT_EQ(result.warnings[0].line, 8U);
 }
 
 TEST(AssParserTest, ParsesMatroskaEventUsingCodecPrivateHeader) {

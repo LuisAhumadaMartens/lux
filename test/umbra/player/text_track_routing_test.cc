@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -358,6 +359,35 @@ TEST(TextTrackRoutingTest, MapsWithoutHeaderRelativeToSegment) {
   ASSERT_TRUE(MapWebVttCues(cues, std::nullopt, 10.0));
   EXPECT_DOUBLE_EQ(cues.front().start_time, 11.0);
   EXPECT_DOUBLE_EQ(cues.front().end_time, 12.0);
+}
+
+TEST(TextTrackRoutingTest, MappingDropsCuesThatEndBeforeTheyStart) {
+  std::vector<TextCue> cues = {Cue(1.0, 2.0), Cue(3.0, 2.5), Cue(4.0, 5.0)};
+  ASSERT_TRUE(MapWebVttCues(cues, std::nullopt, 10.0));
+  ASSERT_EQ(cues.size(), 2U);
+  EXPECT_DOUBLE_EQ(cues[0].start_time, 11.0);
+  EXPECT_DOUBLE_EQ(cues[1].start_time, 14.0);
+}
+
+TEST(TextTrackRoutingTest, MappingRejectsNonFiniteCueTimes) {
+  std::vector<TextCue> cues = {Cue(1.0, std::numeric_limits<double>::max())};
+  EXPECT_FALSE(
+      MapWebVttCues(cues, std::nullopt, std::numeric_limits<double>::max()));
+}
+
+TEST(TextTrackRoutingTest, WebVttTrackKeepsValidCuesBesideMalformedTiming) {
+  TextTrack track(TextTrackKind::kSubtitles, "English", "en", 4096);
+  const std::string payload =
+      "WEBVTT\n\n"
+      "00:00:03.000 --> 00:00:02.000\nbackwards\n\n"
+      "00:00:04.000 --> 00:00:05.000\nforwards\n\n"
+      "00:00:06.000 --> broken\nignored\n\n"
+      "00:00:07.000 --> 00:00:08.000\nlast\n";
+  ASSERT_TRUE(LoadTextTrackPayload(track, payload, "windows-1252", true));
+  const std::vector<TextCue> cues = track.cues();
+  ASSERT_EQ(cues.size(), 2U);
+  EXPECT_EQ(cues[0].runs.front().text, "forwards");
+  EXPECT_EQ(cues[1].runs.front().text, "last");
 }
 
 TEST(TextTrackRoutingTest, MapsTimestampAcrossPtsRollover) {

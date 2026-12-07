@@ -388,11 +388,12 @@ bool MapWebVttCues(std::vector<TextCue>& cues,
   for (TextCue& cue : cues) {
     cue.start_time += offset;
     cue.end_time += offset;
-    if (!std::isfinite(cue.start_time) || !std::isfinite(cue.end_time) ||
-        cue.end_time < cue.start_time) {
+    if (!std::isfinite(cue.start_time) || !std::isfinite(cue.end_time)) {
       return false;
     }
   }
+  std::erase_if(
+      cues, [](const TextCue& cue) { return cue.end_time < cue.start_time; });
   return true;
 }
 

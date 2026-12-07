@@ -1444,6 +1444,34 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     fetcher_->OnBufferChanged();
   }
 
+  static std::optional<std::int64_t> CmsdCapBps(
+      const fetch::TransferSample& sample) {
+    std::optional<std::int64_t> kbps = sample.cmsd_max_bitrate_kbps;
+    if (sample.cmsd_estimated_throughput_kbps.has_value() &&
+        (!kbps.has_value() || *sample.cmsd_estimated_throughput_kbps < *kbps)) {
+      kbps = sample.cmsd_estimated_throughput_kbps;
+    }
+    if (!kbps.has_value() || *kbps <= 0 || *kbps > source::kCmcdMaxInteger) {
+      return std::nullopt;
+    }
+    return *kbps * 1000;
+  }
+
+  void ApplyCmsdCap(abr::AbrSnapshot& snapshot) const {
+    if (!cmsd_cap_bps_.has_value()) {
+      return;
+    }
+    std::int64_t lowest = 0;
+    for (const abr::Rendition& candidate : snapshot.candidates) {
+      if (candidate.bitrate_bps > 0 &&
+          (lowest == 0 || candidate.bitrate_bps < lowest)) {
+        lowest = candidate.bitrate_bps;
+      }
+    }
+    snapshot.filter_policy.cmsd_max_bitrate_bps =
+        std::max(*cmsd_cap_bps_, lowest);
+  }
+
   static std::optional<std::int64_t> CmcdKbps(std::int64_t bits_per_second) {
     constexpr std::int64_t kRoundingHalf = 500;
     if (bits_per_second < 0 ||
@@ -1594,6 +1622,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       snapshot.filter_policy =
           abr::ReadFilterPolicy(*config_.settings, true, 0);
     }
+    ApplyCmsdCap(snapshot);
     const abr::AbrDecision decision = abr_policy_->Decide(snapshot);
     const std::size_t selected_index =
         decision.rendition_id == 0
@@ -2082,6 +2111,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     bandwidth_estimator_->AddSample(sample.bytes, sample.time_to_first_byte,
                                     sample.transfer_time);
+    if (config_.cmsd_enabled) {
+      cmsd_cap_bps_ = CmsdCapBps(sample);
+    }
     if (!manual_video_selection_) {
       const std::weak_ptr<Impl> weak = weak_from_this();
       static_cast<void>(config_.runner->PostTask([weak] {
@@ -3268,6 +3300,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::optional<penumbra::MediaTime>, 2> orphan_period_end_;
   int applying_update_ = 0;
   bool cmcd_startup_complete_ = false;
+  std::optional<std::int64_t> cmsd_cap_bps_;
   bool opened_ = false;
   bool published_video_ = false;
   bool published_audio_ = false;
@@ -3308,6 +3341,7 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
   }
   if (config.settings.has_value()) {
     const settings::Snapshot& snapshot = *config.settings;
+    config.cmsd_enabled = snapshot.Get(settings::kNetworkCmsdEnabled);
     config.max_mpd_bytes =
         static_cast<std::size_t>(snapshot.Get(settings::kDashMpdMaxBytes));
     config.recovery.failover_enabled =

@@ -15,7 +15,8 @@ string-typed fallback overload.
 ## Settings
 
 The settings generator has a `typescript` emitter. It writes `web/generated/settings.d.mts` and
-`web/generated/settings.mjs` for the settings available on the `web` platform, from `settings/schema/`. Run
+`web/generated/settings.mjs` for the settings available on the `web` platform, from `settings/schema/`. It also writes
+the descriptors that drive the [settings panel](web-settings-panel.md). Run
 `python3 tools/settings/generate.py` after a schema change and commit the result.
 
 | Schema type | TypeScript type |

@@ -71,6 +71,7 @@ export const settingKinds = Object.freeze({
   "network.cmcd.content_id": "string",
   "network.cmcd.enabled": "boolean",
   "network.cmcd.mode": "enum",
+  "network.cmsd.enabled": "boolean",
   "network.http.allow_https_to_http_redirect": "boolean",
   "network.http.connect_timeout_ms": "duration",
   "network.http.credentials": "enum",
