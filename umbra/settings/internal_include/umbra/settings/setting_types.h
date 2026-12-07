@@ -108,6 +108,7 @@ struct SettingInfo {
   double min_double;
   double max_double;
   std::string_view allowed;
+  std::string_view string_format;
   bool default_boolean;
   std::int64_t default_integer;
   double default_double;
@@ -235,7 +236,7 @@ struct ValueTraits<E> {
   static E FromValue(const Value& value) {
     return static_cast<E>(
         ListIndexOf(EnumNames<E>::kNames, std::get<std::string>(value))
-            .value());
+            .value_or(0));
   }
 };
 

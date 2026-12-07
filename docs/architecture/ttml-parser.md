@@ -6,19 +6,70 @@ tree is limited to 100,000 nodes, and it emits at most 10,000 cues. Callers
 can lower or raise those limits through `TtmlParserOptions`; `text.ttml.max_document_bytes` is the configured
 document-size setting.
 
-DTD declarations and entity declarations are rejected before XML parsing. Only XML's five predefined entities
-are decoded. External resources are never opened, and general entity expansion is unavailable. Invalid markup,
-unsupported entities, invalid timing expressions and limit violations return an `absl::Status` carrying the
-structured media-corrupt error detail.
+DTD declarations and entity declarations are rejected during XML parsing. XML's five predefined entities and
+decimal and hexadecimal numeric character references are decoded in text and attributes. Numeric references must
+name an XML 1.0 character and are encoded as UTF-8; they are not recursively expanded. External resources are
+never opened, and general entity expansion is unavailable. Invalid markup, unsupported entities, invalid timing
+expressions and limit violations return an `absl::Status` carrying the structured media-corrupt error detail.
 
 The parser resolves inherited begin times and end bounds, explicit `end` and `dur` values, clock and offset times,
 frame-rate multipliers, tick rates and `timeBase="media"`. A sample caller supplies its media-time offset through
 `sample_time_offset`, so every sample's cue times are mapped onto the containing media timeline.
+Offset times require a non-negative decimal number and a TTML metric; bare numbers, signs and exponents are rejected.
+Clock times require the TTML field widths and digit syntax. Minutes and seconds are range checked, and frame and
+sub-frame numbers are bounded by their nominal rates. Sub-frames are converted using the effective frame rate.
+The value 60 for seconds is accepted, but leap-second semantics are not interpreted.
+When both `end` and `dur` are present, the earlier bound applies, subject to the parent end. Frame-rate multipliers
+contain two positive integers separated by XML whitespace.
+When no tick rate is specified, the default is one tick per second without an explicit frame rate; otherwise it is
+the effective frame rate multiplied by the sub-frame rate.
+
+Text-track routing assigns `stpp` cue identifiers uniquely within the track across documents. Each document's
+sample-relative times are offset by the sample presentation time, including composition offsets. DASH text loading
+maps that time from the track media timeline to the presentation timeline using the period start and presentation
+time offset; timestamps are rounded to microseconds. Already-mapped in-band samples are not mapped a second time.
+Samples with unknown, unrepresentable or negative presentation times are not routed. Cue times are not clipped to
+sample or period boundaries.
+
+This path is limited to resolved text indexes, the first representation and first initialisation section, up to 4096
+segments, and MP4 text signalled with the exact codec `stpp`. The text loader does not apply byte ranges or refresh
+live text indexes, and does not decrypt samples or extract image subsamples. Full `stpp` playback and verification
+against DASH conformance streams remain open.
 
 Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` values. The current player cue model
-retains basic bold, italic, underline, language, direction, writing orientation, ruby text, region identity and cue
-origin. The model does not yet represent the complete IMSC style tree or decode embedded PNG images. DASH `stpp`
-sample extraction and conformance-stream presentation are not connected to this parser yet.
+retains basic bold, italic, underline, language, direction, writing orientation, ruby text, region identity, and cue
+origin. Text before, between and after inline elements retains its document order and inherited run styling.
+Inline bold, italic and underline styles inherit through content ancestors; `normal`, `noUnderline` and `none`
+can reset the corresponding inherited style. TTML `fontStyle="oblique"` maps to italic because the cue model
+cannot distinguish the two slanted styles. For these run styles, `style` references resolve definitions that
+are descendants of `styling`, including forward references and chains. Following
+[TTML1 specified style set processing](https://www.w3.org/TR/2018/REC-ttml1-20181108/#semantics-style-resolution-processing-sss),
+references are merged in listed order (later values win), then the element's inline values override them;
+unspecified properties inherit from the content parent. Duplicate nonempty IDs, unknown processed style references
+and cycles in style definitions are rejected as corrupt input. Definitions are resolved once using an iterative graph
+walk, bounded by the document and node limits. IDs and element names follow the parser's existing local-name
+handling rather than full XML namespace resolution.
+Paragraph direction also resolves inline and referenced `ltr` and `rtl` values with the same precedence and
+inherits from content ancestors. Other nonempty values fall back to `ltr`. Individual runs cannot represent
+direction changes within a paragraph.
+Language and region references inherit from content ancestors. The model does not yet represent the complete
+IMSC style tree or decode embedded PNG images.
+Named regions under `layout` resolve inline and referenced `origin` and `writingMode` using the same style
+precedence. Paragraphs use their inherited region reference; an unknown region retains its identity but has
+no layout effect. A paragraph's own inline or referenced origin overrides its region origin. Writing mode on
+content inherits from ancestors and overrides the region's mode. Supported origins are pairs of percentage
+lengths separated by XML whitespace; finite values are clamped to 0–100. Unsupported or malformed origins
+leave the cue's default position unchanged. Supported vertical writing modes are `tb`, `tbrl`, `tblr`, `tb-rl`
+and `tb-lr`; other values fall back to horizontal. The percentage origin maps to `position` and `line` in the
+cue's inline and block axes respectively. Alignment is at the start and line snapping is off. The model's boolean
+vertical flag cannot distinguish the two vertical block directions.
+This mapping approximates a region by a cue position: region extent, display alignment, padding, and other
+region styling are not resolved, and the cue model cannot express a complete region rectangle. The desktop
+caption compositor does not yet apply these origin and writing-mode fields. Referenced styles do not yet apply
+to ruby or other unsupported properties; nested style elements and style animations are not resolved.
+Inherited `xml:space` controls paragraph whitespace: `default` collapses XML whitespace across inline spans and
+removes it at paragraph and explicit line boundaries, while `preserve` retains it, including line feeds. A nested
+`default` resets an inherited `preserve`. Literal XML line endings are normalised before text processing.
 
 The parser has unit tests for offset timing, frame and tick rates, sample offsets, document and depth limits, and
 external-entity and billion-laughs rejection. `ttml_parser_fuzzer` runs arbitrary byte inputs through the same

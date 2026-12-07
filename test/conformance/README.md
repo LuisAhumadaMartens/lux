@@ -15,7 +15,7 @@ Third-party works are credited on the generated
 |------|--------|-----------|---------------|
 | `download` | A file fetched from one of its `urls`, tried in order. | `sha256` and `size` are required and checked while downloading and on every cache hit. | Blocking tests, once fetched. |
 | `generated` | A committed FFmpeg `lavfi` script in [`generators/`](generators/). | The output is probed with `ffprobe` against `expected` (codecs, profile and level, dimensions, frame rate, frame count, sample rate, channels, duration). DASH generators write an MPD and its sibling segments; the cache retains the complete generated directory. Encoder versions change the bytes, so no digest is pinned. | Blocking tests, offline. |
-| `remote` | A public HLS or DASH presentation streamed from its publisher. | The `urls` must answer with an HLS playlist or a DASH MPD. Live and moving content has no fixed digest or duration. | The non-blocking **Probe remote conformance vectors** job only. |
+| `remote` | A public HLS or DASH presentation streamed from its publisher. | The `urls` must answer with an HLS playlist or a DASH MPD. Live and moving content has no fixed digest or duration. | The **Probe remote conformance vectors** job only. |
 
 ## Manifest format
 
@@ -82,7 +82,12 @@ Each entry has these fields:
 `text_golden_cases` registers rendered caption cases separately from media
 stream entries. Each record names its format, source, PNG reference and the
 style keys exercised by the case. The validator requires every supported text
-format and every display style key to appear in the registered corpus.
+format and every display style key to appear in the registered corpus, every
+referenced PNG to exist in `test/antumbra/desktop_ui/golden/`, every
+`caption_*.png` there to be registered, and `caption_golden_test.cc` to name
+each golden. Formats and style keys that the desktop renderer cannot draw yet
+are listed in `docs/architecture/text-golden-testing.md` instead of being
+claimed here.
 
 ## Rules for adding an entry
 
@@ -117,8 +122,8 @@ python3 tools/conformance/assets.py probe --tags remote
 - **Selection.** `--tags a,b` selects the entries that have every listed tag,
   `--ids` names entries, and `--kind` filters by kind. Unknown tags, kinds or ids
   and empty selections are errors.
-- **Cache.** `--cache`, else `ALUMBRA_ASSET_CACHE`, else
-  `$XDG_CACHE_HOME/alumbra/assets` (default `~/.cache/alumbra/assets`).
+- **Cache.** `--cache`, else `LUX_ASSET_CACHE`, else
+  `$XDG_CACHE_HOME/lux/assets` (default `~/.cache/lux/assets`).
   Downloads live at `sha256/<digest>/<file>`; generated clips at
   `generated/<id>/<recipe>/<file>`, where the recipe hashes the id and the
   generator script, so editing a script regenerates its clips. Files are written
@@ -126,7 +131,7 @@ python3 tools/conformance/assets.py probe --tags remote
 - **Integrity.** A digest or size mismatch fails with the entry id, the URL and
   both digests, and never leaves a file in the cache. A cached file is
   re-hashed on every use; a corrupt one is removed and fetched again.
-- **Offline.** `--offline` or `ALUMBRA_ASSET_OFFLINE=1` forbids network access.
+- **Offline.** `--offline` or `LUX_ASSET_OFFLINE=1` forbids network access.
   Cached downloads and generated clips still work; an uncached download fails
   visibly. A second run is served from the cache without network access.
 - **Retries.** Each URL gets `--attempts` tries (default 3) with exponential
@@ -149,7 +154,7 @@ python3 tools/conformance/assets.py probe --tags remote
 
 Generating clips needs `bash` and an FFmpeg build with `libx264` and the
 `lavfi` sources on `PATH`, or set `FFMPEG` and `FFPROBE`. FFmpeg runs as a host
-tool: it is not linked into or shipped with Alumbra, and its output is not
+tool: it is not linked into or shipped with Lux, and its output is not
 committed. CI installs the Ubuntu `ffmpeg` package for this.
 
 ## Synthetic clips
@@ -159,12 +164,12 @@ committed. CI installs the Ubuntu `ffmpeg` package for this.
 | [`frame_numbered.sh`](generators/frame_numbered.sh) | `frame-numbered-h264-mp4` | 300 frames of 640x360 at 30 fps; FFmpeg's `testsrc` counter shows each frame's index. H.264 High 3.0 with a key frame every second and no B-frames. |
 | [`tone.sh`](generators/tone.sh) | `tone-1khz-2khz-aac-m4a` | 10 s of 48 kHz stereo at -20 dBFS, 1 kHz on the left and 2 kHz on the right, in AAC-LC. |
 | [`av_sync.sh`](generators/av_sync.sh) | `av-sync-flash-beep-h264-aac-mp4` | The frame counter with a full white frame on every 30th frame, and a one-frame (1600-sample) 1 kHz beep that starts at the same instant, for 10 s. |
-| [`hls_fixtures.sh`](generators/hls_fixtures.sh) | `hls-aes128-generated`, `hls-discontinuity-generated`, `hls-packed-audio-generated`, `hls-gap-generated`, `hls-byte-range-generated`, `hls-live-simulator-generated` | Short H.264/AAC HLS playlists with AES-128 encryption, discontinuities, packed AAC audio, a gap marker, single-file byte ranges and a bounded sliding-window simulator state. The playlist, key and media segments are generated into the local cache and are never committed. |
+| [`hls_fixtures.sh`](generators/hls_fixtures.sh) | `hls-aes128-generated`, `hls-discontinuity-generated`, `hls-timestamp-rebase-generated`, `hls-packed-audio-generated`, `hls-gap-generated`, `hls-byte-range-generated`, `hls-live-simulator-generated` | Short H.264/AAC HLS playlists with AES-128 encryption, discontinuities, a discontinuity between two encodes whose timestamps are an hour apart, packed AAC audio, a gap marker, single-file byte ranges and a bounded sliding-window simulator state. The playlist, key and media segments are generated into the local cache and are never committed. |
 
 `testsrc` draws its counter with built-in segments, so no font is involved.
 
 The built-in ad parser fixtures live in [`test/umbra/ads/fixtures/conformance/`](../umbra/ads/fixtures/conformance/).
-They use Alumbra-authored XML to keep pull-request tests deterministic and
+They use Lux-authored XML to keep pull-request tests deterministic and
 record the IAB and IMA source URLs without redistributing their response bodies.
 The scheduled **Ad response drift** workflow compares the live IAB and IMA
 sample responses with pinned digests and uploads a report when a response
@@ -183,12 +188,12 @@ a fixture (`FIXTURES_SETUP conformance.asset.<id>`) that later conformance
 tests can require.
 
 The tests are registered but disabled unless the build is configured with
-`-DALUMBRA_CONFORMANCE_ASSETS=ON`, because they fetch media. Tag selection maps
+`-DLUX_CONFORMANCE_ASSETS=ON`, because they fetch media. Tag selection maps
 directly to labels; anchor the expressions, since `ctest -L` matches regular
 expressions and repeated `-L` options must all match:
 
 ```sh
-cmake --preset debug -DALUMBRA_CONFORMANCE_ASSETS=ON
+cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON
 python3 tools/conformance/assets.py fetch --tags progressive,h264
 ctest --preset debug -L '^progressive$' -L '^h264$'
 ctest --preset debug -L '^generated$'
@@ -204,9 +209,7 @@ fails unless the CTest label selection equals `assets.py list --tags`.
 - **Validate conformance manifest** (blocking, part of `ci-ok`): validates the
   manifest, rejects a stale attribution page, runs the tool unit tests (a local
   `http.server` fixture, no real network) with PyYAML parity required, and
-  generates and verifies every synthetic clip with `ALUMBRA_ASSET_OFFLINE=1`,
+  generates and verifies every synthetic clip with `LUX_ASSET_OFFLINE=1`,
   then fails unless a second run serves every clip from the cache.
-- **Probe remote conformance vectors** (non-blocking, `continue-on-error`, not
-  required by `ci-ok`): probes the remote streams and every download URL, then
-  downloads and probes the downloads of up to 16 MiB. A failure there reports
-  an outage or link rot; it is not merge evidence.
+- **Probe remote conformance vectors** runs on full CI and probes the remote streams and every download URL, then
+  downloads and probes the downloads of up to 16 MiB. A failure reports an outage or link rot and fails `ci-ok`.

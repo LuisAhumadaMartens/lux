@@ -109,7 +109,10 @@ def main():
             sys.stdout.buffer.write(os.fsencode(path) + b"\0")
         return
     files = changed_files()
-    if files is None:
+    if os.environ.get("EVENT") == "push":
+        reason = "full run on main"
+        cxx = tokens = reference = site = av_sync = wasm = True
+    elif files is None:
         reason = "full run: no comparable base for this event"
         cxx = tokens = reference = site = av_sync = wasm = True
     elif not files:
@@ -121,10 +124,20 @@ def main():
         tokens = any(needs_tokens(path) for path in files)
         reference = any(is_reference_input(path) for path in files)
         site = any(is_site_input(path) for path in files)
-        wasm = any(path in {"CMakeLists.txt", "CMakePresets.json",
-                            ".github/workflows/ci.yml"}
-                   or path.startswith(("cmake/", "settings/schema/", "test/wasm/",
-                                       "web/", "tools/site/scripts/wasm-loader"))
+        wasm = any((not is_docs_only(path) or path.startswith(("tools/site/scripts/wasm-loader",
+                                                               "tools/site/scripts/wasm-startup-report",
+                                                               "tools/site/scripts/fetch-transport",
+                                                               "tools/site/scripts/demo.browser",
+                                                               "tools/site/demo/"))) and
+                   (path in {"CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
+                             ".github/workflows/ci.yml"}
+                    or path.startswith(("cmake/", "settings/schema/", "test/wasm/", "tools/wasm/",
+                                        "tools/web/", "web/", "tools/site/scripts/wasm-loader",
+                                        "tools/site/scripts/wasm-startup-report", "umbra/",
+                                        "penumbra/interface/", "penumbra/web/", "errors/",
+                                        "tools/site/scripts/fetch-transport",
+                                        "tools/site/scripts/demo.browser",
+                                        "tools/site/demo/")))
                    for path in files)
         av_sync = any(is_av_sync_input(path) for path in files)
         reason = (f"{len(code)} of {len(files)} changed files need the C++ matrix"

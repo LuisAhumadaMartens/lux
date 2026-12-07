@@ -2,13 +2,13 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-24 settings in the `text` namespace. See the [settings reference index](README.md).
+26 settings in the `text` namespace. See the [settings reference index](README.md).
 
 <a id="text.ass.enabled"></a>
 
 ## `text.ass.enabled`
 
-Enable rendering of the supported ASS and SSA subset in Alumbra's own renderer.
+Enable rendering of the supported ASS and SSA subset in Lux's own renderer.
 
 | Field | Value |
 |-------|-------|
@@ -54,6 +54,7 @@ Preferred caption background colour in #RRGGBB form. An unset value preserves th
 | Type | `string` |
 | Default | `"#000000"` |
 | Explicit state | Whether the user supplied a value |
+| Format | `#RRGGBB` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |
@@ -187,6 +188,7 @@ Whether the user wants available text captions presented. This is a user-selecta
 |-------|-------|
 | Type | `boolean` |
 | Default | `true` |
+| Explicit state | Whether the user supplied a value |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |
@@ -237,6 +239,40 @@ Caption font size as a percentage of the author's or default size. The default s
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="text.layout.avoid_controls"></a>
+
+## `text.layout.avoid_controls`
+
+Move captions clear of the playback controls while the controls are visible, and back when they hide. When disabled, captions stay where layout places them and the controls may cover them.
+
+| Field | Value |
+|-------|-------|
+| Type | `boolean` |
+| Default | `true` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Live |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="text.layout.safe_area_percent"></a>
+
+## `text.layout.safe_area_percent`
+
+Share of the display width and height, centred, within which caption layout keeps captions. The default of 100 uses the whole display; lower values keep captions clear of overscan on televisions.
+
+| Field | Value |
+|-------|-------|
+| Type | `integer` |
+| Default | `100` |
+| Range | `80` to `100` |
+| Unit | `percent` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Live |
+| Audience | Integrator |
 | Stability | Experimental |
 | Since | 0.1.0 |
 
@@ -328,7 +364,7 @@ Select the source of caption preferences. The default uses available platform ac
 
 | Value | Meaning |
 |-------|---------|
-| `settings` | Use caption values supplied through Alumbra settings. |
+| `settings` | Use caption values supplied through Lux settings. |
 | `platform` | Use platform accessibility preferences where available. |
 
 <a id="text.text_colour"></a>
@@ -342,6 +378,7 @@ Preferred caption text colour in #RRGGBB form. An unset value preserves the auth
 | Type | `string` |
 | Default | `"#FFFFFF"` |
 | Explicit state | Whether the user supplied a value |
+| Format | `#RRGGBB` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |
@@ -430,6 +467,7 @@ Preferred caption window colour in #RRGGBB form. An unset value preserves the au
 | Type | `string` |
 | Default | `"#000000"` |
 | Explicit state | Whether the user supplied a value |
+| Format | `#RRGGBB` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Live |
 | Audience | End user |

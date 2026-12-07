@@ -161,6 +161,7 @@ class ValidatorTest(unittest.TestCase):
         record = dict(self.records[1], default=0, range={"min": 0, "max": 5},
                       auto={"value": 0, "policy": "hardware_concurrency_budget"})
         self.validate_records([record])
+        self.validate_records([dict(record, auto={"value": 0, "policy": "decoder_default"})])
         self.validate_records([dict(self.records[6], default=0, range={"min": 0, "max": 8},
                                    auto={"value": 0, "policy": "half_frame_interval_capped"})])
         for auto in ({"value": 1, "policy": "hardware_concurrency_budget"},
@@ -168,6 +169,10 @@ class ValidatorTest(unittest.TestCase):
                      {"value": 0, "policy": "unknown"}, {"value": 0}):
             with self.subTest(auto=auto), self.assertRaises(validate.ValidationError):
                 self.validate_records([dict(record, auto=auto)])
+        for policy in ([], {}, 1):
+            with self.subTest(policy=policy), self.assertRaisesRegex(
+                    validate.ValidationError, "auto policy does not match"):
+                self.validate_records([dict(record, auto={"value": 0, "policy": policy})])
         with self.assertRaises(validate.ValidationError):
             self.validate_records([dict(record, default=1)])
         with self.assertRaises(validate.ValidationError):
@@ -183,6 +188,24 @@ class ValidatorTest(unittest.TestCase):
                         {"default_state": "implicit"}):
             with self.subTest(changes=changes), self.assertRaises(validate.ValidationError):
                 self.validate_records([dict(self.records[1], **changes)])
+
+    def test_rgb_hex_format_requires_string_and_valid_default(self):
+        record = dict(self.records[4], format="rgb_hex", default="#aB12ef")
+        self.validate_records([record])
+        for value in ("#123", "#12345678", "123456", "#12345g", ""):
+            with self.subTest(value=value), self.assertRaises(validate.ValidationError):
+                self.validate_records([dict(record, default=value)])
+        for changes in ({"format": "unknown"}, {"format": []}):
+            with self.subTest(changes=changes), self.assertRaises(validate.ValidationError):
+                self.validate_records([dict(record, **changes)])
+        with self.assertRaises(validate.ValidationError):
+            self.validate_records([dict(self.records[0], format="rgb_hex")])
+
+    def test_srt_streamid_format_limits_utf8_bytes(self):
+        record = dict(self.records[4], format="srt_streamid", default="é" * 256)
+        self.validate_records([record])
+        with self.assertRaises(validate.ValidationError):
+            self.validate_records([dict(record, default=record["default"] + "a")])
 
     def test_text_schema_has_expected_defaults_and_explicit_state(self):
         _, settings, _ = validate.validate_documents(
@@ -207,6 +230,43 @@ class ValidatorTest(unittest.TestCase):
         self.assertFalse(any(key in settings for key in (
             "text.ass.glyph_cache_max", "text.ass.bitmap_cache_mb",
             "text.ass.apply_user_style")))
+
+    def test_desktop_decoder_settings_contract(self):
+        _, records, _ = validate.validate_documents(
+            validate.read_directory(validate.ROOT / "settings/schema"))
+        for key, maximum in (("decode.video.threads", 64),
+                             ("decode.av1.max_frame_delay", 256)):
+            with self.subTest(key=key):
+                record = records[key]
+                self.assertEqual(record["type"], "integer")
+                self.assertEqual(record["default"], 0)
+                self.assertEqual(record["range"], {"min": 0, "max": maximum})
+                self.assertEqual(record["auto"], {"value": 0, "policy": "decoder_default"})
+                self.assertEqual(record["apply"], "next_load")
+                self.assertEqual(record["platforms"], ["linux", "macos", "windows"])
+        grain = records["decode.av1.apply_film_grain"]
+        self.assertEqual((grain["type"], grain["default"], grain["apply"]),
+                         ("boolean", True, "next_load"))
+        self.assertEqual(grain["platforms"], ["linux", "macos", "windows"])
+
+    def test_android_video_settings(self):
+        _, settings, _ = validate.validate_documents(
+            validate.read_directory(validate.ROOT / "settings/schema"))
+        for key, default, values in (
+                ("playback.video.surface_type", "surface_view",
+                 {"surface_view", "texture_view"}),
+                ("playback.video.tunneling", "off", {"off", "auto", "on"})):
+            with self.subTest(key=key):
+                record = settings[key]
+                self.assertEqual(record["type"], "enum")
+                self.assertEqual(record["default"], default)
+                self.assertEqual(record["unit"], "")
+                self.assertEqual(set(record["platforms"]), {"android", "google_tv"})
+                self.assertEqual(record["apply"], "next_load")
+                self.assertEqual({value["value"] for value in record["values"]},
+                                 values)
+                with self.assertRaises(validate.ValidationError):
+                    validate.validate_setting(dict(record, default="invalid"), (0, 1, 0))
 
     def test_root_validation(self):
         for document in ({}, dict(self.document, schema_version=True),
@@ -362,6 +422,55 @@ class ValidatorTest(unittest.TestCase):
             self.assertEqual(records[key]["apply"], "live")
         self.assertNotIn("playback.stall.timeout_ms", records)
         self.assertNotIn("playback.gap_jump.max_gap_ms", records)
+
+    def test_ima_settings_contract(self):
+        _, records, _ = validate.validate_documents(
+            validate.read_directory(validate.ROOT / "settings/schema"))
+        for key, type_, default in (
+                ("ads.ima.locale", "string", ""),
+                ("ads.ima.ppid", "string", ""),
+                ("ads.ima.debug.enabled", "boolean", False)):
+            with self.subTest(key=key):
+                record = records[key]
+                self.assertEqual((record["type"], record["default"]), (type_, default))
+                self.assertEqual(record["unit"], "")
+                self.assertEqual(record["audience"], "integrator")
+                self.assertEqual(record["apply"], "next_load")
+                self.assertEqual(set(record["platforms"]),
+                                 {"android", "google_tv", "ios", "ipados", "tvos", "web"})
+
+    def test_live_and_protocol_m8_settings_contract(self):
+        _, records, _ = validate.validate_documents(
+            validate.read_directory(validate.ROOT / "settings/schema"))
+        all_platforms = {
+            "linux", "macos", "windows", "android", "google_tv",
+            "ios", "ipados", "tvos", "web",
+        }
+        native_platforms = all_platforms - {"web"}
+        cases = (
+            ("live.target_latency_ms", "duration", 3500, "ms",
+             {"min": 500, "max": 120000}, all_platforms),
+            ("live.min_latency_ms", "duration", 2000, "ms",
+             {"min": 500, "max": 120000}, all_platforms),
+            ("live.max_latency_ms", "duration", 10000, "ms",
+             {"min": 500, "max": 120000}, all_platforms),
+            ("network.protocol.jitter_buffer_ms", "duration", 200, "ms",
+             {"min": 0, "max": 5000}, native_platforms),
+            ("network.srt.streamid", "string", "", "", None, native_platforms),
+            ("network.udp.receive_buffer_bytes", "byte_size", 2097152, "bytes",
+             {"min": 65536, "max": 67108864}, native_platforms),
+        )
+        for key, kind, default, unit, bounds, platforms in cases:
+            with self.subTest(key=key):
+                record = records[key]
+                self.assertEqual((record["type"], record["default"], record["unit"]),
+                                 (kind, default, unit))
+                self.assertEqual(record.get("range"), bounds)
+                self.assertEqual(record["audience"], "integrator")
+                self.assertEqual(record["stability"], "experimental")
+                self.assertEqual(record["apply"], "next_load")
+                self.assertEqual(set(record["platforms"]), platforms)
+        self.assertEqual(records["network.srt.streamid"]["format"], "srt_streamid")
 
     def test_cli_reports_success_failure_and_history_errors(self):
         script = pathlib.Path(validate.__file__)

@@ -125,7 +125,7 @@ is the trigger for the desktop libavformat fallback ([fallback demuxer](fallback
 6. **Flag, do not hide.** Set `discontinuity` on the first sample after `Seek` or `Reset`, and where the stream's own
    timeline jumps. Set `config_change` when the codec configuration changes.
 7. **Leave the sample alone.** Do not rewrite sample bytes; extract metadata beside them.
-8. **Ship a fuzz target** with seed corpora, registered with `alumbra_add_fuzz_target`.
+8. **Ship a fuzz target** with seed corpora, registered with `lux_add_fuzz_target`.
 
 ## ISO-BMFF
 
@@ -333,6 +333,7 @@ configuration and removes ADTS headers before passing AAC access units with Audi
   `random_access_indicator`. The configuration comes from the in-band SPS, PPS and VPS through `umbra::codec`, so
   the codec string, size, aspect ratio and colour description match the MP4 demuxer's. Access units before the
   first parameter set are dropped. A parameter set that changes the record puts a `config_change` on its sample.
+  A PES with no video payload is dropped and flags the next sample as discontinuous.
 - **Duration.** A video sample's duration is the difference to the next DTS, so each video sample is held back until
   the next one arrives. The last one is released at the end of input, a seek or a reset with the previous duration.
   An audio sample's duration comes from its sample count, and the start times inside a PES are the PES time plus
@@ -410,4 +411,6 @@ A transport stream has no index, so the demuxer builds one from timestamps.
   `trim_start`, and ID3 frames as `kId3` streams.
 - **Pipeline:** a driver that connects `Demuxer` to the buffered reader and posts `kYield` steps, and wires
   `demux.mp4.edit_lists.enabled`.
-- **#236:** `senc`, `saiz`, `saio`, `pssh` and `tenc` into `EncryptionInfo` (the boxes are skipped today).
+- **#236:** `pssh` versions 0 and 1 are parsed in movie and fragment boxes, preserving the system ID, key IDs,
+  data and original payload. Unknown versions remain opaque. These headers are not yet delivered to a DRM
+  consumer; encrypted sample entries and per-sample `senc`, `saiz`, `saio` and `tenc` metadata remain open.

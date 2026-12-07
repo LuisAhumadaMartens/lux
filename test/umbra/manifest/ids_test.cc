@@ -122,8 +122,7 @@ TEST(UrlTemplateTest, RejectsMalformedTemplates) {
     EXPECT_FALSE(parsed.ok()) << text;
     if (!parsed.ok()) {
       EXPECT_EQ(parsed.status().code(), absl::StatusCode::kInvalidArgument);
-      EXPECT_NE(parsed.status().message().find("ALUMBRA-2001"),
-                std::string::npos);
+      EXPECT_NE(parsed.status().message().find("LUX-2001"), std::string::npos);
     }
   }
 }

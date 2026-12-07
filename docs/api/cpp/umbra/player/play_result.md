@@ -1,7 +1,7 @@
 \file umbra/player/play_result.h
 The result type of Player::Play().
 
-C++ has no promise, so `play()` takes a callback (ADR-0023). The result is an Alumbra-owned C++20 type: no
+C++ has no promise, so `play()` takes a callback (ADR-0023). The result is an Lux-owned C++20 type: no
 `absl::Status`, `std::expected` or `std::move_only_function` appears in a public signature.
 
 \enum umbra::player::PlayResultCode

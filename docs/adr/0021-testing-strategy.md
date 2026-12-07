@@ -19,10 +19,10 @@ configuration. Fake ports and simulators are useful test tools, not evidence of 
 large media. [ADR-0020](0020-observability-logging-tracing-qoe-metrics.md#cost-budget) fixes observability
 overhead requirements. This record complements those accepted decisions without changing their bodies.
 
-The [reviewed brief](https://github.com/LuisAhumadaMartens/alumbra/issues/31#issuecomment-6554694989)
+The [reviewed brief](https://github.com/LuisAhumadaMartens/lux/issues/31#issuecomment-6554694989)
 remained a proposal for owner review. When the focused owner-choice request returned that the owner was
 unavailable and directed autonomous judgment, the coordinator selected the policy in the
-[decision note](https://github.com/LuisAhumadaMartens/alumbra/issues/31#issuecomment-6555064887).
+[decision note](https://github.com/LuisAhumadaMartens/lux/issues/31#issuecomment-6555064887).
 This is a coordinator-selected decision under delegated authority, **not a claim that Luis personally
 reviewed or approved this design**. The coordinator's review and merge accepts this ADR; #31 remains open
 until that merge, following [ADR-0001](0001-record-architecture-decisions.md).
@@ -131,7 +131,7 @@ video and audible audio: suitable loopback/frame capture where it represents the
 physical light-sensor/microphone capture where hardware, overlays or secure output hide that path.
 Decoder timestamps or a fake audio sink alone cannot prove presented-output sync.
 
-[D-02](https://github.com/LuisAhumadaMartens/alumbra/issues/2) owns the signed offset definition,
+[D-02](https://github.com/LuisAhumadaMartens/lux/issues/2) owns the signed offset definition,
 tolerance, calibration/measurement method and route/startup/steady-state conditions. No numeric sync
 threshold from its proposal is accepted by this ADR. A claimed output path requires that definition and
 matching measured evidence before its sync coverage is verified.
@@ -166,7 +166,7 @@ coverage where applicable, not proof of physical hardware decoders or commercial
 results do not establish FairPlay coverage. #246 owns the encrypted conformance cases and actual
 key-system/output-path evidence.
 
-[D-22](https://github.com/LuisAhumadaMartens/alumbra/issues/22) owns the support tiers, exact
+[D-22](https://github.com/LuisAhumadaMartens/lux/issues/22) owns the support tiers, exact
 configurations and confirmed device inventory. Release candidates require the applicable offline corpus,
 goldens, port/platform suites and actual A/V capture for each claimed configuration, including real-port
 results for tier 1 and the designated tier-2 reference-device runs. Results link to the compatibility
@@ -268,9 +268,9 @@ baseline or overhead compliance is certified by this ADR.
 
 ## References
 
-- [D-31 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/31),
-  [reviewed brief](https://github.com/LuisAhumadaMartens/alumbra/issues/31#issuecomment-6554694989) and
-  [coordinator-selected policy](https://github.com/LuisAhumadaMartens/alumbra/issues/31#issuecomment-6555064887)
+- [D-31 discussion](https://github.com/LuisAhumadaMartens/lux/issues/31),
+  [reviewed brief](https://github.com/LuisAhumadaMartens/lux/issues/31#issuecomment-6554694989) and
+  [coordinator-selected policy](https://github.com/LuisAhumadaMartens/lux/issues/31#issuecomment-6555064887)
 - [ADR-0001](0001-record-architecture-decisions.md), [ADR-0009](0009-toolchain.md),
   [ADR-0012](0012-repository-topology-and-packaging.md), [ADR-0015](0015-threading-and-task-runners.md),
   [ADR-0016](0016-penumbra-port-contract.md), [ADR-0020](0020-observability-logging-tracing-qoe-metrics.md)

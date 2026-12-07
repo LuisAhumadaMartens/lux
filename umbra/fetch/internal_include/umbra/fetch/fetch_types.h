@@ -3,8 +3,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -36,6 +38,26 @@ enum class LoaderState : uint8_t {
 
 enum class SwitchMode : uint8_t { kAfterInFlight, kCancelInFlight };
 
+enum class CmcdFormat : uint8_t { kDash, kHls };
+
+struct CmcdPlaybackState {
+  std::optional<std::int64_t> buffer_length_ms;
+  std::optional<std::int64_t> measured_throughput_kbps;
+  std::optional<std::int64_t> top_bitrate_kbps;
+  std::optional<std::int64_t> deadline_ms;
+  std::optional<std::int64_t> playback_rate_milli;
+  bool buffer_starvation = false;
+  bool startup = false;
+};
+
+struct CmcdConfig {
+  bool query = false;
+  std::string session_id;
+  CmcdFormat format = CmcdFormat::kDash;
+  std::string content_id;
+  std::function<CmcdPlaybackState(StreamKind)> playback_state;
+};
+
 struct FetchConfig {
   int max_concurrent_requests = 6;
   int max_concurrent_requests_per_host = 6;
@@ -48,6 +70,7 @@ struct FetchConfig {
   bool include_credentials = false;
   bool allow_insecure_key_uri = false;
   absl::Duration connect_timeout = absl::Seconds(10);
+  std::optional<CmcdConfig> cmcd;
 };
 
 [[nodiscard]] absl::Status ValidateFetchConfig(const FetchConfig& config);
@@ -137,6 +160,8 @@ struct TransferSample {
   absl::Duration transfer_time;
   bool coarse_timing = false;
   std::vector<ChunkTiming> chunks;
+  std::optional<std::int64_t> cmsd_estimated_throughput_kbps;
+  std::optional<std::int64_t> cmsd_max_bitrate_kbps;
 };
 
 class TransferTimingSink {

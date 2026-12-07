@@ -7,7 +7,7 @@
       "tier": 1,
       "evidence": [
         {
-          "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
+          "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
           "label": "ADR-0039"
         }
       ]
@@ -18,11 +18,11 @@
       "tier": 1,
       "evidence": [
         {
-          "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
+          "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
           "label": "ADR-0039"
         },
         {
-          "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0004-web-output-hybrid-mse-webcodecs.md",
+          "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0004-web-output-hybrid-mse-webcodecs.md",
           "label": "ADR-0004"
         }
       ]
@@ -33,7 +33,7 @@
       "tier": 1,
       "evidence": [
         {
-          "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
+          "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
           "label": "ADR-0039"
         }
       ]
@@ -44,7 +44,7 @@
       "tier": 2,
       "evidence": [
         {
-          "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
+          "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
           "label": "ADR-0039"
         }
       ]
@@ -55,11 +55,11 @@
       "tier": 1,
       "evidence": [
         {
-          "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
+          "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
           "label": "ADR-0039"
         },
         {
-          "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0013-cpp-language-standard.md",
+          "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0013-cpp-language-standard.md",
           "label": "ADR-0013"
         }
       ]
@@ -70,11 +70,11 @@
       "tier": 1,
       "evidence": [
         {
-          "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
+          "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0039-compatibility-matrix-and-support-tiers.md",
           "label": "ADR-0039"
         },
         {
-          "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0013-cpp-language-standard.md",
+          "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0013-cpp-language-standard.md",
           "label": "ADR-0013"
         }
       ]
@@ -87,7 +87,7 @@
       "platform": "Desktop",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -97,7 +97,7 @@
       "platform": "Web",
       "target": "● M4",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -107,7 +107,7 @@
       "platform": "Android / Google TV",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -117,7 +117,7 @@
       "platform": "iOS / iPadOS / tvOS",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -127,7 +127,7 @@
       "platform": "Desktop",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -137,7 +137,7 @@
       "platform": "Web",
       "target": "● M4",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -147,7 +147,7 @@
       "platform": "Android / Google TV",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -157,7 +157,7 @@
       "platform": "iOS / iPadOS / tvOS",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -167,7 +167,7 @@
       "platform": "Desktop",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -177,7 +177,7 @@
       "platform": "Web",
       "target": "◐ M4 ¹",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -187,7 +187,7 @@
       "platform": "Android / Google TV",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -197,7 +197,7 @@
       "platform": "iOS / iPadOS / tvOS",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -207,7 +207,7 @@
       "platform": "Desktop",
       "target": "● M2",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -217,7 +217,7 @@
       "platform": "Web",
       "target": "● M4",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -227,7 +227,7 @@
       "platform": "Android / Google TV",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -237,7 +237,7 @@
       "platform": "iOS / iPadOS / tvOS",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -247,7 +247,7 @@
       "platform": "Desktop",
       "target": "● M2",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -257,7 +257,7 @@
       "platform": "Web",
       "target": "● M4",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -267,7 +267,7 @@
       "platform": "Android / Google TV",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -277,7 +277,7 @@
       "platform": "iOS / iPadOS / tvOS",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -287,7 +287,7 @@
       "platform": "Desktop",
       "target": "● M8",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -297,7 +297,7 @@
       "platform": "Web",
       "target": "● M8",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -307,7 +307,7 @@
       "platform": "Android / Google TV",
       "target": "● M8",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -317,7 +317,7 @@
       "platform": "iOS / iPadOS / tvOS",
       "target": "● M8",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -327,7 +327,7 @@
       "platform": "Desktop",
       "target": "● M8",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -337,7 +337,7 @@
       "platform": "Web",
       "target": "● M8",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -347,7 +347,7 @@
       "platform": "Android / Google TV",
       "target": "● M8",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -357,7 +357,7 @@
       "platform": "iOS / iPadOS / tvOS",
       "target": "● M8",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -367,7 +367,7 @@
       "platform": "Desktop",
       "target": "● M8",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -377,7 +377,7 @@
       "platform": "Android / Google TV",
       "target": "● M8",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -387,7 +387,7 @@
       "platform": "iOS / iPadOS / tvOS",
       "target": "◐ M8 ³",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -397,7 +397,7 @@
       "platform": "Desktop (FFmpeg/dav1d)",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -407,7 +407,7 @@
       "platform": "Web (MSE/WebCodecs)",
       "target": "● M4",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -417,7 +417,7 @@
       "platform": "Android (MediaCodec)",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -427,7 +427,7 @@
       "platform": "Apple (VideoToolbox/AudioToolbox)",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -437,7 +437,7 @@
       "platform": "Desktop (FFmpeg/dav1d)",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -447,7 +447,7 @@
       "platform": "Web (MSE/WebCodecs)",
       "target": "◐ browser-dependent",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -457,7 +457,7 @@
       "platform": "Android (MediaCodec)",
       "target": "◐ device-dependent",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -467,7 +467,7 @@
       "platform": "Apple (VideoToolbox/AudioToolbox)",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -477,7 +477,7 @@
       "platform": "Desktop (FFmpeg/dav1d)",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -487,7 +487,7 @@
       "platform": "Web (MSE/WebCodecs)",
       "target": "◐ browser-dependent",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -497,7 +497,7 @@
       "platform": "Android (MediaCodec)",
       "target": "◐ device-dependent",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -507,7 +507,7 @@
       "platform": "Apple (VideoToolbox/AudioToolbox)",
       "target": "◐ device-dependent",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -517,7 +517,7 @@
       "platform": "Desktop (FFmpeg/dav1d)",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -527,7 +527,7 @@
       "platform": "Web (MSE/WebCodecs)",
       "target": "◐ browser-dependent",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -537,7 +537,7 @@
       "platform": "Android (MediaCodec)",
       "target": "◐ device-dependent",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -547,7 +547,7 @@
       "platform": "Apple (VideoToolbox/AudioToolbox)",
       "target": "◐ device-dependent",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -557,7 +557,7 @@
       "platform": "Desktop (FFmpeg/dav1d)",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -567,7 +567,7 @@
       "platform": "Web (MSE/WebCodecs)",
       "target": "● M4",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -577,7 +577,7 @@
       "platform": "Android (MediaCodec)",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -587,7 +587,7 @@
       "platform": "Apple (VideoToolbox/AudioToolbox)",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -597,7 +597,7 @@
       "platform": "Desktop (FFmpeg/dav1d)",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -607,7 +607,7 @@
       "platform": "Web (MSE/WebCodecs)",
       "target": "● M4",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -617,7 +617,7 @@
       "platform": "Android (MediaCodec)",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -627,7 +627,7 @@
       "platform": "Apple (VideoToolbox/AudioToolbox)",
       "target": "◐",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -637,7 +637,7 @@
       "platform": "Desktop (FFmpeg/dav1d)",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -647,7 +647,7 @@
       "platform": "Web (MSE/WebCodecs)",
       "target": "◐",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -657,7 +657,7 @@
       "platform": "Android (MediaCodec)",
       "target": "◐ passthrough/decoder",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -667,7 +667,7 @@
       "platform": "Apple (VideoToolbox/AudioToolbox)",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -677,7 +677,7 @@
       "platform": "Desktop (FFmpeg/dav1d)",
       "target": "● M1",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -687,7 +687,7 @@
       "platform": "Web (MSE/WebCodecs)",
       "target": "● M4",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -697,7 +697,7 @@
       "platform": "Android (MediaCodec)",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -707,7 +707,7 @@
       "platform": "Apple (VideoToolbox/AudioToolbox)",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -717,7 +717,7 @@
       "platform": "Desktop (FFmpeg/dav1d)",
       "target": "◐ M11",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -727,7 +727,7 @@
       "platform": "Web (MSE/WebCodecs)",
       "target": "◐ M11",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -737,7 +737,7 @@
       "platform": "Android (MediaCodec)",
       "target": "◐ M11",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -747,7 +747,7 @@
       "platform": "Apple (VideoToolbox/AudioToolbox)",
       "target": "◐ M11",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -757,7 +757,7 @@
       "platform": "All platforms",
       "target": "● M3",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -767,7 +767,7 @@
       "platform": "All platforms",
       "target": "● M3",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -777,7 +777,7 @@
       "platform": "All platforms",
       "target": "◐ M3, supported subset (see note)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -787,7 +787,7 @@
       "platform": "All platforms",
       "target": "● M3",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -797,7 +797,7 @@
       "platform": "All platforms",
       "target": "● M3",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/overview.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/overview.md",
         "label": "Architecture overview"
       }
     },
@@ -807,7 +807,7 @@
       "platform": "Desktop",
       "target": "● M5 (built-in)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -817,7 +817,7 @@
       "platform": "Web",
       "target": "● M5 (IMA)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -827,7 +827,7 @@
       "platform": "Android / Google TV",
       "target": "● M6 (IMA)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -837,7 +837,7 @@
       "platform": "iOS / tvOS",
       "target": "● M7 (IMA)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -847,7 +847,7 @@
       "platform": "Web",
       "target": "● M10",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -857,7 +857,7 @@
       "platform": "Android / Google TV",
       "target": "● M10",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -867,7 +867,7 @@
       "platform": "iOS / tvOS",
       "target": "● M10",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -877,7 +877,7 @@
       "platform": "Desktop",
       "target": "◐ M10 (built-in)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -887,7 +887,7 @@
       "platform": "Web",
       "target": "● M10",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -897,7 +897,7 @@
       "platform": "Android / Google TV",
       "target": "● M10",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -907,7 +907,7 @@
       "platform": "iOS / tvOS",
       "target": "● M10",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -917,7 +917,7 @@
       "platform": "Desktop",
       "target": "● M5",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -927,7 +927,7 @@
       "platform": "Web",
       "target": "◐ M5 ⁴",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -937,7 +937,7 @@
       "platform": "Android / Google TV",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -947,7 +947,7 @@
       "platform": "iOS / tvOS",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -957,7 +957,7 @@
       "platform": "Android / Google TV",
       "target": "● M6",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -967,7 +967,7 @@
       "platform": "iOS / tvOS",
       "target": "● M7",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0008-ads-architecture.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0008-ads-architecture.md",
         "label": "ADR-0008"
       }
     },
@@ -977,7 +977,7 @@
       "platform": "Desktop",
       "target": "● M9",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0005-drm-scope.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0005-drm-scope.md",
         "label": "ADR-0005"
       }
     },
@@ -987,7 +987,7 @@
       "platform": "Web",
       "target": "● M9 (EME)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0005-drm-scope.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0005-drm-scope.md",
         "label": "ADR-0005"
       }
     },
@@ -997,7 +997,7 @@
       "platform": "Android / Google TV",
       "target": "● M9",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0005-drm-scope.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0005-drm-scope.md",
         "label": "ADR-0005"
       }
     },
@@ -1007,7 +1007,7 @@
       "platform": "iOS / iPadOS / tvOS",
       "target": "◐ M9",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0005-drm-scope.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0005-drm-scope.md",
         "label": "ADR-0005"
       }
     },
@@ -1017,7 +1017,7 @@
       "platform": "Web",
       "target": "● M9 (EME)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0005-drm-scope.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0005-drm-scope.md",
         "label": "ADR-0005"
       }
     },
@@ -1027,7 +1027,7 @@
       "platform": "Android / Google TV",
       "target": "● M9 (MediaDrm)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0005-drm-scope.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0005-drm-scope.md",
         "label": "ADR-0005"
       }
     },
@@ -1037,7 +1037,7 @@
       "platform": "Web",
       "target": "● M9 (Safari EME)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0005-drm-scope.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0005-drm-scope.md",
         "label": "ADR-0005"
       }
     },
@@ -1047,7 +1047,7 @@
       "platform": "iOS / iPadOS / tvOS",
       "target": "● M9",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0005-drm-scope.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0005-drm-scope.md",
         "label": "ADR-0005"
       }
     },
@@ -1057,7 +1057,7 @@
       "platform": "Web",
       "target": "◐ M9 (Edge EME)",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0005-drm-scope.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0005-drm-scope.md",
         "label": "ADR-0005"
       }
     },
@@ -1067,7 +1067,7 @@
       "platform": "Android / Google TV",
       "target": "◐ device-dependent",
       "evidence": {
-        "url": "https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/adr/0005-drm-scope.md",
+        "url": "https://github.com/LuisAhumadaMartens/lux/blob/main/docs/adr/0005-drm-scope.md",
         "label": "ADR-0005"
       }
     }

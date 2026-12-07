@@ -6,8 +6,27 @@
 #include <optional>
 
 #include "absl/time/time.h"
+#include "absl/types/span.h"
 
 namespace umbra::abr {
+
+namespace internal {
+
+struct ChunkArrival {
+  std::uint64_t bytes = 0;
+  absl::Duration arrival_time = absl::ZeroDuration();
+};
+
+struct ActiveTransferMeasurement {
+  std::uint64_t bytes = 0;
+  absl::Duration active_transfer_time = absl::ZeroDuration();
+};
+
+[[nodiscard]] std::optional<ActiveTransferMeasurement> MeasureActiveTransfer(
+    absl::Span<const ChunkArrival> chunks, absl::Duration max_inter_arrival_gap,
+    std::uint64_t min_burst_bytes);
+
+}
 
 struct BandwidthEstimatorConfig {
   std::int64_t default_bandwidth_bps = 1000000;

@@ -31,9 +31,9 @@ int Evaluate(int& counter) { return ++counter; }
 TEST_F(TraceTest, NothingIsRecordedWhileEveryCategoryIsDisabled) {
   int evaluations = 0;
   {
-    ALUMBRA_TRACE(kNet, "disabled_scope");
-    ALUMBRA_TRACE_INSTANT(kNet, "disabled_instant");
-    ALUMBRA_TRACE_COUNTER(kNet, "disabled_counter", Evaluate(evaluations));
+    LUX_TRACE(kNet, "disabled_scope");
+    LUX_TRACE_INSTANT(kNet, "disabled_instant");
+    LUX_TRACE_COUNTER(kNet, "disabled_counter", Evaluate(evaluations));
   }
   EXPECT_TRUE(DumpTrace().empty());
   EXPECT_EQ(evaluations, 0);
@@ -43,10 +43,10 @@ TEST_F(TraceTest, ScopesInstantsAndCountersAreRecordedInOrder) {
   SetTraceCategoryMask(CategoryBit(Category::kDecode) |
                        CategoryBit(Category::kBuffer));
   {
-    ALUMBRA_TRACE(kDecode, "decode_sample");
-    ALUMBRA_TRACE_COUNTER(kBuffer, "buffer_ms", 1234);
-    ALUMBRA_TRACE_INSTANT(kDecode, "keyframe");
-    ALUMBRA_TRACE(kNet, "other_category");
+    LUX_TRACE(kDecode, "decode_sample");
+    LUX_TRACE_COUNTER(kBuffer, "buffer_ms", 1234);
+    LUX_TRACE_INSTANT(kDecode, "keyframe");
+    LUX_TRACE(kNet, "other_category");
   }
   const auto events = DumpTrace();
   ASSERT_EQ(events.size(), 4U);
@@ -67,10 +67,10 @@ TEST_F(TraceTest, ScopesInstantsAndCountersAreRecordedInOrder) {
 
 TEST_F(TraceTest, CounterValueIsOnlyEvaluatedForEnabledCategories) {
   int evaluations = 0;
-  ALUMBRA_TRACE_COUNTER(kAudio, "samples", Evaluate(evaluations));
+  LUX_TRACE_COUNTER(kAudio, "samples", Evaluate(evaluations));
   EXPECT_EQ(evaluations, 0);
   SetTraceCategoryMask(CategoryBit(Category::kAudio));
-  ALUMBRA_TRACE_COUNTER(kAudio, "samples", Evaluate(evaluations));
+  LUX_TRACE_COUNTER(kAudio, "samples", Evaluate(evaluations));
   EXPECT_EQ(evaluations, 1);
   EXPECT_EQ(DumpTrace().back().value, 1);
 }
@@ -79,7 +79,7 @@ TEST_F(TraceTest, TheRingIsBoundedAndKeepsTheNewestEvents) {
   SetTraceCategoryMask(CategoryBit(Category::kRender));
   const auto total = static_cast<std::int64_t>(kTraceRingCapacity) + 100;
   for (std::int64_t i = 0; i < total; ++i) {
-    ALUMBRA_TRACE_COUNTER(kRender, "frame", i);
+    LUX_TRACE_COUNTER(kRender, "frame", i);
   }
   const auto events = DumpTrace();
   ASSERT_EQ(events.size(), kTraceRingCapacity);
@@ -96,8 +96,8 @@ TEST_F(TraceTest, ConcurrentWritersAndDumpsStayConsistent) {
   for (std::size_t t = 0; t < kWriters; ++t) {
     threads.emplace_back([] {
       for (int i = 0; i < 5000; ++i) {
-        ALUMBRA_TRACE(kPlayer, "writer_scope");
-        ALUMBRA_TRACE_COUNTER(kPlayer, "writer_counter", i);
+        LUX_TRACE(kPlayer, "writer_scope");
+        LUX_TRACE_COUNTER(kPlayer, "writer_counter", i);
       }
     });
   }
@@ -118,8 +118,8 @@ TEST_F(TraceTest, ConcurrentWritersAndDumpsStayConsistent) {
 
 TEST_F(TraceTest, DumpOnDemandFormatsReadableLines) {
   SetTraceCategoryMask(CategoryBit(Category::kAbr));
-  ALUMBRA_TRACE_COUNTER(kAbr, "throughput_bps", 5000);
-  ALUMBRA_TRACE_INSTANT(kAbr, "switch");
+  LUX_TRACE_COUNTER(kAbr, "throughput_bps", 5000);
+  LUX_TRACE_INSTANT(kAbr, "switch");
   const std::string text = FormatTrace(DumpTrace());
   EXPECT_NE(text.find(" C abr throughput_bps 5000\n"), std::string::npos);
   EXPECT_NE(text.find(" I abr switch\n"), std::string::npos);

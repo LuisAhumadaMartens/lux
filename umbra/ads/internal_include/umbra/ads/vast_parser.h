@@ -50,6 +50,7 @@ struct VastCreative {
   std::vector<VastTrackingEvent> tracking_events;
   std::vector<std::string> click_through_urls;
   std::vector<std::string> click_tracking_urls;
+  std::optional<std::string> duration;
   std::optional<std::string> skip_offset;
 };
 

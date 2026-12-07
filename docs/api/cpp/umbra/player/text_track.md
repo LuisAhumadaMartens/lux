@@ -47,6 +47,18 @@ A track was removed.
 \var umbra::player::TextTrackListEventType::kChange
 The track list changed.
 
+\enum umbra::player::AssCuePlacement
+Identifies ASS/SSA cue placement independently of percentage-based placement in other formats.
+
+\var umbra::player::AssCuePlacement::kNotAss
+The cue does not use ASS/SSA placement.
+
+\var umbra::player::AssCuePlacement::kAligned
+The cue uses ASS/SSA alignment without an explicit valid position.
+
+\var umbra::player::AssCuePlacement::kPositioned
+The cue has an explicit valid ASS/SSA `\pos` position.
+
 \struct umbra::player::StyledTextRun
 A cue text segment with voice, language and author emphasis.
 
@@ -130,6 +142,9 @@ Line alignment from WebVTT cue settings.
 
 \var umbra::player::TextCue::snap_to_lines
 Whether the cue line is measured in line units rather than a percentage.
+
+\var umbra::player::TextCue::ass_placement
+ASS/SSA placement mode. Defaults to `kNotAss`; the parser sets it for ASS/SSA cues.
 
 \var umbra::player::TextCue::fade_in_seconds
 Fade-in duration in seconds when supplied by the source format.
@@ -220,6 +235,14 @@ Returns text cues in start-time order.
 
 \fn std::vector<TextCue> umbra::player::TextTrack::active_cues() const
 Returns active text cues in start-time order.
+
+\fn size_t umbra::player::TextTrack::ActiveCueCount() const
+Returns the number of active text cues without allocating.
+
+\fn const TextCue* umbra::player::TextTrack::ActiveCueAt(size_t index) const
+Borrows an active text cue in start-time order without allocating, or returns null for an out-of-range index.
+
+The track retains ownership. The pointer must not be retained across track mutations or destruction.
 
 \fn std::vector<BitmapCue> umbra::player::TextTrack::bitmap_cues() const
 Returns bitmap cues in start-time order.

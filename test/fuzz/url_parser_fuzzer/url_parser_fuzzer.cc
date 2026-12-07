@@ -5,6 +5,7 @@
 #include <string_view>
 
 #include "fuzz_target.h"
+#include "umbra/source/cmcd.h"
 #include "umbra/source/url.h"
 
 namespace {
@@ -34,6 +35,63 @@ void CheckStable(const umbra::source::UrlReference& url) {
   }
 }
 
+void CheckCmcdRemoval(std::string_view url, std::string_view cmcd) {
+  const auto result = umbra::source::RemoveInjectedCmcdQuery(std::string(url),
+                                                             std::string(cmcd));
+  if (!result.ok()) {
+    return;
+  }
+  const std::string_view cleaned = *result;
+  if (cleaned.size() > url.size()) {
+    std::abort();
+  }
+  std::size_t prefix = 0;
+  while (prefix < cleaned.size() && cleaned[prefix] == url[prefix]) {
+    ++prefix;
+  }
+  if (cleaned.substr(prefix) !=
+      url.substr(prefix + url.size() - cleaned.size())) {
+    std::abort();
+  }
+  const auto fragment = url.find('#');
+  if (fragment != std::string_view::npos &&
+      (cleaned.find('#') == std::string_view::npos ||
+       cleaned.substr(cleaned.find('#')) != url.substr(fragment))) {
+    std::abort();
+  }
+  const auto repeated =
+      umbra::source::RemoveInjectedCmcdQuery(*result, std::string(cmcd));
+  if (repeated.ok() && *repeated != *result) {
+    std::abort();
+  }
+}
+
+void CheckCmcdQueries(std::string_view url, std::string_view supplied_cmcd) {
+  constexpr std::string_view kCmcd = "CMCD=ot%3Dm%2Csf%3Dd%2Csid%3D%22fuzz%22";
+  CheckCmcdRemoval(url, kCmcd);
+  CheckCmcdRemoval(url, supplied_cmcd);
+  std::string injected(url);
+  const auto status = umbra::source::AddCmcdQuery(injected, std::string(kCmcd));
+  if (!status.ok()) {
+    if (injected != url) {
+      std::abort();
+    }
+    return;
+  }
+  const auto removed =
+      umbra::source::RemoveInjectedCmcdQuery(injected, std::string(kCmcd));
+  if (!removed.ok()) {
+    std::abort();
+  }
+  const std::size_t fragment = url.find('#');
+  const std::size_t end =
+      fragment == std::string_view::npos ? url.size() : fragment;
+  if ((end == 0 || (url[end - 1] != '?' && url[end - 1] != '&')) &&
+      *removed != url) {
+    std::abort();
+  }
+}
+
 }
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
@@ -44,6 +102,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   const std::string_view reference_text = split == std::string_view::npos
                                               ? std::string_view()
                                               : input.substr(split + 1);
+  CheckCmcdQueries(base_text, reference_text);
 
   const std::string cleaned = umbra::source::RemoveDotSegments(input);
   if (umbra::source::RemoveDotSegments(cleaned) != cleaned) {

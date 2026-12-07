@@ -10,5 +10,5 @@ target_link_libraries(penumbra_interface INTERFACE
   "$<BUILD_INTERFACE:absl::statusor>"
   "$<BUILD_INTERFACE:absl::any_invocable>"
   "$<BUILD_INTERFACE:absl::time>")
-install(TARGETS penumbra_interface EXPORT AlumbraTargets)
+install(TARGETS penumbra_interface EXPORT LuxTargets)
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

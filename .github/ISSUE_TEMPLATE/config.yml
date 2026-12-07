@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Security vulnerability
-    url: https://github.com/LuisAhumadaMartens/alumbra/security/advisories/new
+    url: https://github.com/LuisAhumadaMartens/lux/security/advisories/new
     about: Report security issues privately — never in a public issue.
   - name: How we work
-    url: https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/process.md
+    url: https://github.com/LuisAhumadaMartens/lux/blob/main/docs/process.md
     about: Definitions, ADRs, labels and the board.

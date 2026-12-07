@@ -17,7 +17,7 @@ using SeekTicket = uint64_t;
 
 enum class OutputMode { kTexture, kPunchOut };
 enum class InputMode { kSamples, kFragments };
-enum class PlayerState { kReady, kPresenting, kEndOfStream };
+enum class PlayerState { kReady, kPresenting, kEndOfStream, kStarved };
 enum class RecoveryHint { kTransient, kRecreate, kFatal };
 enum class PortErrorCategory { kDecode, kOutput, kCapability, kPlatform };
 enum class MemoryPressure { kNormal, kModerate, kCritical };
@@ -67,6 +67,11 @@ struct CaptionPreferences {
   std::optional<std::int32_t> position_offset_percent;
 };
 
+struct AudioPreferences {
+  std::vector<std::string> preferred_languages;
+  bool prefers_audio_descriptions = false;
+};
+
 struct OutputBounds {
   int32_t x = 0;
   int32_t y = 0;
@@ -88,6 +93,11 @@ struct StreamConfig {
   OutputMode output_mode = OutputMode::kTexture;
 };
 
+struct SyncSettings {
+  int32_t frame_drop_lateness_percent = 100;
+  int32_t audio_offset_ms = 0;
+};
+
 struct PlayerConfig {
   int api_version = kApiVersion;
   SeekTicket initial_ticket = 1;
@@ -95,6 +105,7 @@ struct PlayerConfig {
   InputMode input_mode = InputMode::kSamples;
   std::optional<VideoCeiling> video_ceiling;
   DecoderSettings decoder;
+  SyncSettings sync;
   bool allow_preroll = false;
   bool preserves_pitch = true;
   double playback_rate = 1.0;

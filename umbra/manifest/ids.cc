@@ -27,6 +27,8 @@ std::string_view TypeKey(RenditionType type) {
       return "subtitles";
     case RenditionType::kClosedCaptions:
       return "cc";
+    case RenditionType::kVideo:
+      return "video";
   }
   return "unknown";
 }

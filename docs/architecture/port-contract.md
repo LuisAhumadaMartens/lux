@@ -18,12 +18,12 @@ installed header. The layering allowlist now checks the installed and internal d
 internal directory permits only standard headers, Abseil and Penumbra interface headers. Abseil links and
 internal include paths are build-only, never exported to installed consumers.
 
-`penumbra::kApiVersion` is **12**. Version 1 was the player, component and platform-hook contract. Version 2
+`penumbra::kApiVersion` is **16**. Version 1 was the player, component and platform-hook contract. Version 2
 (#84, #73, ADR-0026 and ADR-0027) replaced `ComponentFactory::CreateVideoDecoder` and `CreateAudioDecoder` with
 `GetDecoderCandidates` and `CreateDecoder`, added `PlayerConfig.decoder`, and added the HTTP transport and
 stream-provider interfaces below, whose new pure virtual methods on `Port` are source-incompatible.
 `PlayerConfig.api_version` and
-`PortLimits.api_version` must match it. Version 3 added a port byte-budget query and a normal memory-pressure signal. Version 4 (#322, ADR-0025) added the optional fallback-demuxer slot, `FallbackDemuxerProvider`, which `Port` implements. Version 5 added VP8, Vorbis and Theora codec identifiers. Version 6 added sample framing to `StreamInfo`: H.264 and HEVC declare Annex B or length-prefixed NAL units and their length-field size, while AAC declares raw access units or ADTS headers. Version 7 adds `Port::GetCryptoProvider`, an optional AES-128-CBC capability that returns null when unsupported. Version 8 adds H.273 colour, HDR static metadata and Dolby Vision configuration to `VideoInfo`, plus HDR dynamic metadata on encoded samples. Version 9 adds `PlayerConfig.allow_preroll` and `Port::SetControlTaskRunner` for control-sequence binding and preroll before playback. Version 10 adds pitch-preservation control to `Player` and the initial playback rate and audible playback-rate bounds to `PlayerConfig`. Version 11 adds caption preference queries and a change observer. Version 12 adds optional sibling-file enumeration to byte-stream providers for local subtitle discovery. Reject a mismatch with `kInvalidArgument`; never guess a compatible layout. A source-incompatible change (including a new pure virtual method, changed ownership/thread semantics or changed enum meaning) increments the integer. Additive optional value fields may keep the version only when their defaults preserve old behaviour. Enum values cannot be reused or silently reinterpreted. There is no
+`PortLimits.api_version` must match it. Version 3 added a port byte-budget query and a normal memory-pressure signal. Version 4 (#322, ADR-0025) added the optional fallback-demuxer slot, `FallbackDemuxerProvider`, which `Port` implements. Version 5 added VP8, Vorbis and Theora codec identifiers. Version 6 added sample framing to `StreamInfo`: H.264 and HEVC declare Annex B or length-prefixed NAL units and their length-field size, while AAC declares raw access units or ADTS headers. Version 7 adds `Port::GetCryptoProvider`, an optional AES-128-CBC capability that returns null when unsupported. Version 8 adds H.273 colour, HDR static metadata and Dolby Vision configuration to `VideoInfo`, plus HDR dynamic metadata on encoded samples. Version 9 adds `PlayerConfig.allow_preroll` and `Port::SetControlTaskRunner` for control-sequence binding and preroll before playback. Version 10 adds pitch-preservation control to `Player` and the initial playback rate and audible playback-rate bounds to `PlayerConfig`. Version 11 adds caption preference queries and a change observer. Version 12 adds optional sibling-file enumeration to byte-stream providers for local subtitle discovery. Version 13 adds `HttpTransport::SetTlsPostQuantumMode` and optional TLS version and key-exchange-group values to HTTP completion metrics. Version 14 adds a per-instance CA bundle argument to `CreateDefaultPort`. Version 15 adds `AudioPreferenceProvider::GetAudioPreferences`, which `Port` implements with a default that expresses no preference. Version 16 adds `PlayerState::kStarved` and makes the meaning of `kReady` and `kPresenting` normative ([presentation states](#presentation-states)). `PlayerConfig.sync` (`SyncSettings`, with the audio offset and the frame-drop lateness threshold) is an additive value field whose defaults preserve old behaviour, so it keeps the version. Reject a mismatch with `kInvalidArgument`; never guess a compatible layout. A source-incompatible change (including a new pure virtual method, changed ownership/thread semantics or changed enum meaning) increments the integer. Additive optional value fields may keep the version only when their defaults preserve old behaviour. Enum values cannot be reused or silently reinterpreted. There is no
 stable binary ABI: core and ports rebuild together with one toolchain. An out-of-tree installed port contract
 requires a separately reviewed packaging/ABI decision.
 
@@ -59,9 +59,31 @@ Unless a table overrides it:
   Stop. The platform implementation must cancel work and synchronise the barrier without holding locks while
   invoking recipients.
 
+## HTTP transport TLS policy
+
+`HttpTransport::SetTlsPostQuantumMode` applies to new connections; requests
+already in progress keep their captured mode. `prefer` offers
+`X25519MLKEM768` before X25519, P-256 and P-384 when the desktop libcurl
+backend supports explicit OpenSSL groups. `off` offers only the classical
+groups. `require` uses TLS 1.3 and only `X25519MLKEM768`, rejects non-HTTPS
+requests and HTTPS-to-HTTP redirects, and reports a catalogued
+`NetworkTlsPostQuantumRequired` error when the policy cannot be met. A
+transport that does not control TLS groups uses the default no-op method, so
+Apple URLSession and web `fetch` behaviour is unchanged. The optional
+`HttpMetrics.tls_version` and `HttpMetrics.tls_key_exchange_group` fields are
+empty when a transport cannot observe them.
+
 ## Caption preferences
 
 `CaptionPreferenceProvider::GetCaptionPreferences` returns the current platform accessibility preferences. Each field is optional; an unset field leaves author styling available to Umbra. `SetCaptionPreferencesObserver` replaces the observer, and a null observer unregisters it. Notifications carry a complete snapshot and may arrive on a platform thread. A callback must not call a port method; Umbra marshals the snapshot to the player's control sequence. Desktop and web ports may return an empty snapshot.
+
+## Audio preferences
+
+`AudioPreferenceProvider::GetAudioPreferences` returns the platform's audio track preferences: the language tags of the user's locale settings in priority order, and whether the platform accessibility settings request audio description. Umbra reads it when a source loads, so there is no observer; a change takes effect on the next load, matching `apply = next_load` for the `tracks.audio.*` settings. The default implementation returns an empty `AudioPreferences`, which expresses no preference, and a port that cannot answer may return an error, which Umbra treats the same way.
+
+Umbra uses `tracks.audio.preferred_languages` when it is not empty. Otherwise it falls back to `AudioPreferences::preferred_languages`. `tracks.audio.prefer_descriptions` and `AudioPreferences::prefers_audio_descriptions` combine with a logical OR, so either source can request description tracks. Tags use BCP 47 syntax with hyphens and are matched with the RFC 4647 filtering and truncation rules.
+
+The desktop port reads `NSLocale.preferredLanguages` and the `MAAudibleMediaCopyPreferredCharacteristics` accessibility characteristics on macOS. On other desktop platforms it reads the POSIX locale variables `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG`: `LANGUAGE` is honoured only when the locale is not `C` or `POSIX`, and it never reports an audio description preference. It drops malformed entries and removes duplicates.
 
 ## Tickets, flow control and callback delivery
 
@@ -106,6 +128,34 @@ threads may only call `OnEvent` or read `GetDeliveryStatus`. Do not shut down th
 | `CallbackDispatcher::GetDeliveryStatus` | Any thread; returns the most recent non-OK target-delivery Status, including its payload. OK means no observed target failure, not that pending tasks have run. The owner must inspect it after drains; enqueue failures are returned directly by OnEvent. |
 | `CallbackScope` construction/destruction | Callback thread; scoped thread-local marker, no ownership transfer; nestable and non-copyable. |
 | `PortCallScope` construction | Port-call thread; debug assertion on callback reentrancy; no release-build enforcement or ownership. |
+
+## Presentation states
+
+[ADR-0049](../adr/0049-report-port-readiness-and-starvation-and-keep-the-forward-buffer-in-umbra.md) defines the
+events a player reports about presentation, and [presentation flow](presentation-flow.md) holds the full model.
+Every `StateChanged` event without a track describes the whole player and carries the current ticket.
+
+- **Prerolling.** A new player and every accepted `Seek` or `Flush` start here, with the clock held. A port
+  reports nothing on entry. With `PlayerConfig::allow_preroll` set, the port asks for data at a rate of zero.
+- **`kReady`.** Every stream holds its preroll of decoded output at or after the clock position, or has drained,
+  or cannot hold more. The clock is held. A port reports it when prerolling completes, and when the rate returns
+  to zero while presenting. It never reports `kReady` for a player that has nothing to present.
+- **`kPresenting`.** The clock advances. It only follows `kReady`. A positive rate set while prerolling takes
+  effect when the preroll completes, reported as `kReady` then `kPresenting`.
+- **`kStarved`.** While presenting, the clock master (audio while an audio stream is still playing, otherwise
+  video) ran out of decoded output before its input ended. The port holds the clock, prerolls again and reports
+  `kReady` when it has recovered, followed by `kPresenting` if the rate is still positive. A stream that is not
+  the master never causes `kStarved`: late video is dropped and counted.
+- **`kEndOfStream`.** For a track, its decoder drained and its last output reached its presentation time. Without
+  a track, every stream has ended; nothing follows in that generation.
+
+**Backpressure.** A port grants a stream only while that stream's decoded output is below the port's high
+watermark, and never discards decoded output that has not reached its presentation time. A stream at its watermark
+counts as prerolled. Umbra keeps the media that a port has not asked for in its sample store, so a port needs no
+encoded queue beyond one grant.
+
+**Rate.** `SetPlaybackRate` never reports an event by itself while prerolling. While ready, a positive rate gives
+`kPresenting`; while presenting, a rate of zero gives `kReady`.
 
 ## Player and capabilities
 
@@ -302,7 +352,7 @@ lowercase `Schemes()`.
 |------|----------------------------------------|
 | `StreamProviderCatalogue::ByteStreamProviders`, `ElementaryStreamProviders` | Control; return the shared providers the port supports, which may be none. Umbra registers them once when it starts. |
 | `ByteStreamProvider::Schemes`, `ElementaryStreamProvider::Schemes` | Control; the lowercase schemes the provider serves. Empty, invalid or duplicate schemes make registration fail. |
-| `ByteStreamProvider::Open` | Network; consumes a request: the stripped URL (never user information), a start offset and optional length, an optional `Credential` that Umbra moved out of the URL, and the request class. Retains the shared callbacks. An offset on a stream that is not seekable gives `kInvalidArgument`. |
+| `ByteStreamProvider::Open` | Network; consumes a request: the stripped URL (never user information), a start offset and optional length, an optional `Credential` that Umbra moved out of the URL, the request class and optional extra request headers (Umbra's CMCD header mode for an initial manifest; the field is additive, defaults to none and leaves `kApiVersion` unchanged, and a provider with no network request ignores it). Retains the shared callbacks. An offset on a stream that is not seekable gives `kInvalidArgument`. |
 | `ByteStreamProvider::ListSiblingFileUrls` | Network; optionally enumerates sibling file URLs and reports the result from any platform thread. The default reports `kUnimplemented`; the caller posts results back to its sequence. |
 | `ByteStreamCallbacks::OnOpen` | Any platform thread; first callback. Reports `seekable`, the `size` if known, the content type and the final URL. Live transports are neither seekable nor sized. |
 | `ByteStreamCallbacks::OnData`, `OnEnd`, `OnError` | Any platform thread; each chunk is `SharedBytes` with its arrival time. `OnEnd` and `OnError` are terminal and exclusive. |
@@ -338,7 +388,7 @@ reservation rather than modifying the accepted ADR body or designing the later f
 | MIME/key-system capability probe | CapabilityRequest and synchronous QueryDecoding, supported/smooth/power-efficient per ADR-0016. Speed budget/cache conformance is #71. |
 | In-place codec-switch query | CanChangeType and sample config_change, with recreate fallback for unsupported changes. |
 | Maximum video capabilities | PlayerConfig.video_ceiling before resource allocation. |
-| Capability changed/restart | PortErrorCategory::kCapability plus RecoveryHint::kRecreate and canonical non-OK Status. The catalogue code is `CapabilityChanged` (4004, category decode, degraded, MediaError 3), which Umbra maps to the recreate step of ADR-0018. |
+| Capability changed/restart | PortErrorCategory::kCapability plus RecoveryHint::kRecreate and canonical non-OK Status. Umbra attempts recreation and, if its attempt budget is exhausted, maps an untagged status to `CapabilityChanged` (4004, category decode, degraded, MediaError 3). An attached authenticated detail takes precedence; a failure to create the replacement uses the creation failure mapping instead. |
 | EME DRM handle/session model | ADR-0016 explicitly reserves CDM attachment to D-27; encryption metadata and StreamConfig scheme are present now, no invented CDM interface. |
 | Player instance limit | GetLimits and CreatePlayer's `kResourceExhausted`; one instance per playback. |
 | Local/remote audio latency | PlaybackSnapshot and AudioSink::GetOutputLatency. |
@@ -351,13 +401,13 @@ interfaces that D-08 (#8) and D-14 (#14) left open are declared in
 
 **Errors:** the existing Status boundary deliberately contains no new structured payload/catalogue. #49's merged
 `MakeError`/`GetErrorDetail` helpers and catalogue integrate without changing these interfaces; an integration
-test passes their `kDecoderFallback` ErrorDetail through both port events and delivery failures. Capability
-change/recreate and instance exhaustion still use canonical codes because the current catalogue has no dedicated
-entries for them. Assigning those codes is a catalogue/D-06 follow-up, not a second payload here.
+test passes their `kDecoderFallback` ErrorDetail through both port events and delivery failures. For capability
+change/recreate, the port supplies the canonical status and Umbra applies the catalogue fallback above without
+requiring Penumbra to depend on Umbra. Instance exhaustion uses the creation failure mapping.
 
 **API reference:** every call's semantics are documented here, without source comments. The installed value
 types (`port_types.h`, `interface.h` and the media types) are in the
-[C++ API reference](https://luisahumadamartens.github.io/alumbra/api/cpp/), whose build fails on an undocumented
+[C++ API reference](https://lux.cat/api/cpp/), whose build fails on an undocumented
 or stale symbol. The abstract interfaces in `internal_include/` are not installed, so this page remains their
 reference.
 

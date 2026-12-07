@@ -8,4 +8,4 @@ set_target_properties(umbra_base_test_support PROPERTIES
 target_include_directories(umbra_base_test_support PUBLIC
   "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_link_libraries(umbra_base_test_support PUBLIC umbra::base)
-alumbra_target_options(umbra_base_test_support)
+lux_target_options(umbra_base_test_support)

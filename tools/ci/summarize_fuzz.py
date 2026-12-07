@@ -22,11 +22,13 @@ def render(title, report_dir):
     budget = next((result["budget"] for result in results
                    if "budget" in result), None)
     if budget:
+        cap = budget.get("max_total_time")
+        limit = f" `-max_total_time={cap}`" if cap else ""
         lines += [f"Budget per target: `-runs={budget['runs']}` "
                   f"`-seed={budget['seed']}` "
                   f"`-rss_limit_mb={budget['rss_limit_mb']}` "
                   f"`-malloc_limit_mb={budget['rss_limit_mb']}` "
-                  f"`-timeout={budget['timeout']}`.", ""]
+                  f"`-timeout={budget['timeout']}`{limit}.", ""]
     lines += ["| Target | Result | Runs | Seconds | exec/s | New units | "
               "Slowest unit (s) | Peak RSS (MB) | Reproducers |",
               "|--------|--------|------|---------|--------|-----------|"

@@ -70,7 +70,7 @@ absl::Status ValidateChunkMap(const RawSampleTable& table) {
 }
 
 absl::Status AssignOffsets(const RawSampleTable& table, SampleList& list) {
-  ALUMBRA_RETURN_IF_ERROR(ValidateChunkMap(table));
+  LUX_RETURN_IF_ERROR(ValidateChunkMap(table));
   size_t sample = 0;
   size_t run = 0;
   for (size_t chunk = 0;
@@ -144,9 +144,9 @@ absl::StatusOr<std::shared_ptr<const SampleList>> BuildSampleList(
   }
   auto list = std::make_shared<SampleList>(table.sample_count);
   AssignSizes(table, *list);
-  ALUMBRA_RETURN_IF_ERROR(AssignDurations(table, *list));
+  LUX_RETURN_IF_ERROR(AssignDurations(table, *list));
   AssignCompositionOffsets(table, *list);
-  ALUMBRA_RETURN_IF_ERROR(AssignOffsets(table, *list));
+  LUX_RETURN_IF_ERROR(AssignOffsets(table, *list));
   AssignSync(table, *list);
   return std::shared_ptr<const SampleList>(std::move(list));
 }

@@ -1,5 +1,5 @@
-framework module Alumbra {
-  umbrella header "Alumbra.h"
+framework module Lux {
+  umbrella header "Lux.h"
   export *
   link "c++"
   module * { export * }

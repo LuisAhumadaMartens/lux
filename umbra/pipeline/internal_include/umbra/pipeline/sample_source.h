@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
@@ -42,9 +43,26 @@ struct SourceDescription {
 class SampleSink {
  public:
   virtual ~SampleSink() = default;
+  [[nodiscard]] virtual std::optional<penumbra::MediaTime> PlaybackPosition(
+      penumbra::SeekTicket ticket) const {
+    static_cast<void>(ticket);
+    return std::nullopt;
+  }
+  [[nodiscard]] virtual std::optional<double> PlaybackRate(
+      penumbra::SeekTicket ticket) const {
+    static_cast<void>(ticket);
+    return std::nullopt;
+  }
+  [[nodiscard]] virtual bool TakeBufferStarvation(penumbra::SeekTicket ticket) {
+    static_cast<void>(ticket);
+    return false;
+  }
   virtual void OnOpened(SourceDescription description) = 0;
   virtual void OnOpenFailed(base::ErrorDetail detail) = 0;
   virtual void OnDurationChanged(penumbra::MediaTime duration) = 0;
+  virtual void OnSeekableRangeChanged(std::optional<SeekableRange> range) {
+    static_cast<void>(range);
+  }
   virtual void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                          std::vector<penumbra::EncodedSample> samples) = 0;
   virtual void OnEndOfStream(penumbra::SeekTicket ticket,
@@ -74,6 +92,14 @@ class SampleSource {
   [[nodiscard]] virtual bool ClearVideoTrackSelection() { return false; }
   [[nodiscard]] virtual std::string SelectedAudioTrackId() const { return {}; }
   [[nodiscard]] virtual std::string SelectedVideoTrackId() const { return {}; }
+  [[nodiscard]] virtual std::optional<absl::Time> DateAt(
+      penumbra::MediaTime position) const {
+    static_cast<void>(position);
+    return std::nullopt;
+  }
+  [[nodiscard]] virtual std::optional<absl::Time> TimelineStartDate() const {
+    return std::nullopt;
+  }
   virtual void Close() = 0;
 };
 

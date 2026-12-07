@@ -7,7 +7,7 @@
 
 ## Context
 
-D-23 decides which z-order, input ownership and obstruction rules guarantee that Alumbra's UI never masks the ad
+D-23 decides which z-order, input ownership and obstruction rules guarantee that Lux's UI never masks the ad
 SDK's interactive UI, and the reverse. [ADR-0008](0008-ads-architecture.md) requires an explicit contract, and
 [ADR-0028](0028-headless-ui-state-machine.md) provides the place to enforce it: its ad region already knows when an
 ad break is active, who owns input (D-23 is named there) and which controls may be activated. The contract is
@@ -21,14 +21,14 @@ viewability unless the SDK is told it is a friendly obstruction.
 Platform facts, as recorded in the definition issue:
 
 - **IMA HTML5** has no friendly-obstruction API. It embeds the OM SDK and takes access modes through
-  `AdsRequest.omidAccessModeRules`. On the web the only safe contract is that no Alumbra UI is drawn over the ad
+  `AdsRequest.omidAccessModeRules`. On the web the only safe contract is that no Lux UI is drawn over the ad
   container while an ad plays.
 - **IMA Android** registers obstructions with `ImaSdkFactory.createFriendlyObstruction` and
   `AdDisplayContainer.registerFriendlyObstruction`. **IMA iOS and tvOS** (3.9.0 and later) use
   `IMAFriendlyObstruction`, whose `detailedReason` is at most 50 characters of letters, digits and spaces.
 - **TV** needs D-pad focus on the skip button. IMA HTML5 offers `adsManager.focus()` and IMA Android offers
   `AdsRenderingSettings.setFocusSkipButtonWhenAvailable`.
-- **Desktop** has no IMA SDK. The built-in VAST provider draws its own ad UI, so Alumbra owns both sides. Whether an
+- **Desktop** has no IMA SDK. The built-in VAST provider draws its own ad UI, so Lux owns both sides. Whether an
   OM SDK exists for native desktop is unverified; it is out of scope here.
 
 [ADR-0030](0030-desktop-graphics-audio-and-ui-renderer.md) already draws captions in a layer separate from the
@@ -37,7 +37,7 @@ native obstruction registration belongs to M6 and M7.
 
 ## Decision drivers
 
-- Alumbra UI never masks an ad, and the ad never masks Alumbra's controls once it ends.
+- Lux UI never masks an ad, and the ad never masks Lux's controls once it ends.
 - Viewers keep basic control during an ad, such as pause and mute, instead of depending on each SDK's own controls.
 - One contract on every platform, with a per-platform geometry rule rather than per-platform behaviour.
 - The contract is enforced by the headless state machine and checked by automated hit tests.
@@ -63,7 +63,7 @@ an ad, and it is the only rule that holds on the web, where obstructions cannot 
   container, or the built-in provider's UI on desktop); ad band; system overlays such as picture-in-picture and
   native fullscreen.
 - Ad mode exposes `inputOwner = ad | band | none` from the state machine, derived from geometry and focus.
-  Alumbra never handles pointer events inside the ad rectangle.
+  Lux never handles pointer events inside the ad rectangle.
 - The ViewModel already makes hidden controls inert, so a control that ad mode hides cannot be activated by input
   or through the API.
 
@@ -97,7 +97,7 @@ each platform registers the same elements the same way.
 ### Tests
 
 - **Web.** Playwright hit tests call `document.elementsFromPoint` over a grid inside the ad rectangle and assert
-  that the top element belongs to the ad container, and that band targets belong to Alumbra.
+  that the top element belongs to the ad container, and that band targets belong to Lux.
 - **Android and Apple.** Espresso and XCUITest equivalents arrive with M6 and M7.
 
 ## Consequences

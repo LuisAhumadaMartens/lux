@@ -102,13 +102,10 @@ size_t NalHeaderSize(CaptionCodec codec) {
   return codec == CaptionCodec::kH264 ? 1 : 2;
 }
 
-}
-
-std::vector<std::vector<uint8_t>> ExtractCaptionDataFromSei(
-    std::span<const uint8_t> sei_rbsp) {
+std::vector<std::vector<uint8_t>> ParseSei(std::span<const uint8_t> sei_rbsp,
+                                           size_t& messages) {
   std::vector<std::vector<uint8_t>> result;
   base::ByteReader reader(sei_rbsp);
-  size_t messages = 0;
   while (reader.remaining() > 1 && messages < kMaxCaptionMessagesPerSample) {
     const absl::StatusOr<uint32_t> type = ReadSeiValue(reader);
     if (!type.ok()) {
@@ -133,6 +130,35 @@ std::vector<std::vector<uint8_t>> ExtractCaptionDataFromSei(
     }
   }
   return result;
+}
+
+std::vector<std::vector<uint8_t>> ExtractFromUnits(
+    CaptionCodec codec, const std::vector<std::span<const uint8_t>>& units) {
+  std::vector<std::vector<uint8_t>> result;
+  const size_t header_size = NalHeaderSize(codec);
+  size_t messages = 0;
+  for (const std::span<const uint8_t> nal : units) {
+    if (messages >= kMaxCaptionMessagesPerSample) {
+      break;
+    }
+    if (!IsSeiNal(codec, nal) || nal.size() <= header_size) {
+      continue;
+    }
+    const std::vector<uint8_t> rbsp =
+        codec::RemoveEmulationPrevention(nal.subspan(header_size));
+    for (std::vector<uint8_t>& item : ParseSei(rbsp, messages)) {
+      result.push_back(std::move(item));
+    }
+  }
+  return result;
+}
+
+}
+
+std::vector<std::vector<uint8_t>> ExtractCaptionDataFromSei(
+    std::span<const uint8_t> sei_rbsp) {
+  size_t messages = 0;
+  return ParseSei(sei_rbsp, messages);
 }
 
 std::vector<uint8_t> ExtractHdrDynamicMetadata(
@@ -182,24 +208,22 @@ std::vector<uint8_t> ExtractHdrDynamicMetadata(
 std::vector<std::vector<uint8_t>> ExtractCaptionData(
     CaptionCodec codec, size_t nal_length_size,
     std::span<const uint8_t> sample) {
-  std::vector<std::vector<uint8_t>> result;
   const absl::StatusOr<std::vector<std::span<const uint8_t>>> units =
       codec::SplitLengthPrefixed(sample, nal_length_size);
   if (!units.ok()) {
-    return result;
+    return {};
   }
-  const size_t header_size = NalHeaderSize(codec);
-  for (const std::span<const uint8_t>& nal : *units) {
-    if (!IsSeiNal(codec, nal) || nal.size() <= header_size) {
-      continue;
-    }
-    const std::vector<uint8_t> rbsp =
-        codec::RemoveEmulationPrevention(nal.subspan(header_size));
-    for (std::vector<uint8_t>& item : ExtractCaptionDataFromSei(rbsp)) {
-      result.push_back(std::move(item));
-    }
+  return ExtractFromUnits(codec, *units);
+}
+
+std::vector<std::vector<uint8_t>> ExtractCaptionDataAnnexB(
+    CaptionCodec codec, std::span<const uint8_t> sample) {
+  const absl::StatusOr<std::vector<std::span<const uint8_t>>> units =
+      codec::SplitAnnexB(sample);
+  if (!units.ok()) {
+    return {};
   }
-  return result;
+  return ExtractFromUnits(codec, *units);
 }
 
 }

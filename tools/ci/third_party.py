@@ -839,7 +839,7 @@ def render_triplet(records, baseline, triplet, policy, features):
         "Rows include the complete installed dependency closure. Linkage is detected from the "
         "installed package file list (`.a`/`.lib` versus `.dylib`/`.so`), not inferred from "
         "the triplet. `build tool` denotes host/build-only dependency paths; it is not a "
-        "claim that the package is linked into an Alumbra artefact.",
+        "claim that the package is linked into an Lux artefact.",
         "",
         "| Port | Version | SPDX expression / reviewed terms | Installed linkage | Owning feature | Role | Purpose | Upstream/source |",
         "|------|---------|-----------------------------------|-------------------|----------------|------|---------|-----------------|",
@@ -961,7 +961,7 @@ def check_policy(args):
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="Generate and check Alumbra's vcpkg inventory.")
+    parser = argparse.ArgumentParser(description="Generate and check Lux's vcpkg inventory.")
     parser.add_argument("command", choices=("generate", "check", "policy"))
     parser.add_argument("--triplet", required=True)
     parser.add_argument("--installed-root", required=True)

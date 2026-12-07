@@ -1,6 +1,8 @@
 add_library(umbra_source STATIC
   buffered_reader.cc
   byte_stream_data_source.cc
+  cmcd.cc
+  cmsd.cc
   credentials.cc
   file_url.cc
   http_byte_stream_provider.cc
@@ -25,7 +27,7 @@ target_link_libraries(umbra_source
     "$<BUILD_INTERFACE:absl::status>"
     "$<BUILD_INTERFACE:absl::statusor>"
   PRIVATE absl::strings)
-alumbra_target_options(umbra_source)
-target_compile_options(umbra_source PRIVATE -fno-exceptions)
-install(TARGETS umbra_source EXPORT AlumbraTargets
+lux_target_options(umbra_source)
+lux_disable_exceptions(umbra_source)
+install(TARGETS umbra_source EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

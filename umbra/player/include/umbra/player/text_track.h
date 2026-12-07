@@ -12,6 +12,10 @@
 
 namespace umbra::player {
 
+namespace internal {
+class TextTrackCueIdAllocator;
+}
+
 enum class TextTrackKind : uint8_t {
   kSubtitles,
   kCaptions,
@@ -25,6 +29,8 @@ enum class TextTrackListEventType : uint8_t {
   kRemoveTrack,
   kChange
 };
+
+enum class AssCuePlacement : uint8_t { kNotAss, kAligned, kPositioned };
 
 struct StyledTextRun {
   std::string text;
@@ -61,6 +67,7 @@ struct TextCue {
   bool vertical = false;
   bool right_to_left = false;
   std::string ruby_annotation;
+  AssCuePlacement ass_placement = AssCuePlacement::kNotAss;
 };
 
 struct BitmapCue {
@@ -97,11 +104,14 @@ class TextTrack {
   void Update(double media_time);
   [[nodiscard]] std::vector<TextCue> cues() const;
   [[nodiscard]] std::vector<TextCue> active_cues() const;
+  [[nodiscard]] size_t ActiveCueCount() const;
+  [[nodiscard]] const TextCue* ActiveCueAt(size_t index) const;
   [[nodiscard]] std::vector<BitmapCue> bitmap_cues() const;
   [[nodiscard]] size_t memory_usage_bytes() const;
   Subscription AddCueChangeListener(std::function<void()> listener);
 
  private:
+  friend class internal::TextTrackCueIdAllocator;
   class Impl;
   std::unique_ptr<Impl> impl_;
 };

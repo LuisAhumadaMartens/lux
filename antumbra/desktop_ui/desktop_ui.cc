@@ -1,8 +1,9 @@
-#include "alumbra/desktop_ui/desktop_ui.h"
+#include "lux/desktop_ui/desktop_ui.h"
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -12,26 +13,28 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
-#include "alumbra/design_tokens/design_tokens.h"
-#include "alumbra/desktop_ui/animation.h"
-#include "alumbra/desktop_ui/compose.h"
-#include "alumbra/desktop_ui/embedded_font.h"
-#include "alumbra/desktop_ui/font_face.h"
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/gpu_renderer.h"
-#include "alumbra/desktop_ui/layout.h"
-#include "alumbra/desktop_ui/style.h"
-#include "alumbra/desktop_ui/text_shaper.h"
+#include "lux/design_tokens/design_tokens.h"
+#include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/compose.h"
+#include "lux/desktop_ui/embedded_font.h"
+#include "lux/desktop_ui/font_face.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/gpu_renderer.h"
+#include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/style.h"
+#include "lux/desktop_ui/text_shaper.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/interface/port_types.h"
 #include "umbra/player/text_track.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/machine.h"
+#include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 
 absl::StatusOr<std::unique_ptr<DesktopUi>> DesktopUi::Create(
     penumbra::desktop::GpuPresenter& presenter, umbra::ui::UiMachine& machine,
@@ -55,6 +58,12 @@ absl::StatusOr<std::unique_ptr<DesktopUi>> DesktopUi::Create(
     return renderer.status();
   }
   ui->renderer_ = *std::move(renderer);
+  ui->renderer_->SetBeforePrepare([view = ui.get()] {
+    const PresentationGeometry geometry = view->Geometry();
+    if (view->snapshot_ != nullptr && geometry != view->geometry_) {
+      view->ComposeFrame(geometry);
+    }
+  });
   presenter.SetOverlay(ui->renderer_);
   return ui;
 }
@@ -68,7 +77,12 @@ DesktopUi::DesktopUi(penumbra::desktop::GpuPresenter& presenter,
       tokens_(design_tokens::Resolve(options.context, options.overrides)),
       catalogue_(options.locale) {}
 
-DesktopUi::~DesktopUi() { presenter_.SetOverlay(nullptr); }
+DesktopUi::~DesktopUi() {
+  if (renderer_ != nullptr) {
+    renderer_->SetBeforePrepare({});
+  }
+  presenter_.SetOverlay(nullptr);
+}
 
 void DesktopUi::SetTokens(const design_tokens::Context& context,
                           const design_tokens::Overrides& overrides) {
@@ -81,6 +95,15 @@ void DesktopUi::SetCaptionCues(std::vector<umbra::player::TextCue> cues,
                                std::int64_t media_time_us) {
   caption_cues_ = std::move(cues);
   caption_media_time_us_ = media_time_us;
+}
+
+void DesktopUi::SetCaptionPreferences(
+    penumbra::CaptionPreferences preferences) {
+  caption_preferences_ = preferences;
+}
+
+void DesktopUi::SetCaptionLayout(const CaptionLayoutOptions& options) {
+  caption_layout_ = options;
 }
 
 void DesktopUi::Apply(const std::vector<umbra::ui::SequencedEffect>& effects) {
@@ -119,8 +142,8 @@ bool DesktopUi::HandleEvent(const SDL_Event& event) {
   const bool chrome_visible =
       snapshot_ != nullptr && snapshot_->modes.chrome_visible;
   const bool fullscreen =
-      snapshot_ != nullptr &&
-      snapshot_->modes.presentation == umbra::ui::PresentationMode::kFullscreen;
+      std::holds_alternative<umbra::ui::presentation::Fullscreen>(
+          machine_.State().presentation);
   const std::vector<umbra::ui::Input> inputs =
       translator_.Translate(event, layout_, chrome_visible, fullscreen);
   Dispatch(inputs);
@@ -157,14 +180,30 @@ bool DesktopUi::Frame(std::int64_t now_us) {
   if (taken != nullptr) {
     snapshot_ = std::move(taken);
   }
-  if (snapshot_ == nullptr) {
+  frame_time_us_ = now_us;
+  if (snapshot_ == nullptr || !ComposeFrame(Geometry())) {
     return false;
   }
-  const penumbra::desktop::PixelSize pixels = presenter_.TargetPixels();
-  const float density = presenter_.PixelDensity();
-  if (pixels.width <= 0 || pixels.height <= 0 || density <= 0) {
+  const umbra::ui::SeekBarSection& seek = snapshot_->seek_bar;
+  animating_ = snapshot_->modes.spinner || !fade_.Settled() ||
+               seek.scrub.has_value() ||
+               (snapshot_->modes.chrome_visible && seek.playhead.rate != 0);
+  return animating_;
+}
+
+DesktopUi::PresentationGeometry DesktopUi::Geometry() const {
+  return {.target = presenter_.TargetPixels(),
+          .video = presenter_.VideoRect(),
+          .density = presenter_.PixelDensity()};
+}
+
+bool DesktopUi::ComposeFrame(const PresentationGeometry& geometry) {
+  const auto& [pixels, video, density] = geometry;
+  if (pixels.width <= 0 || pixels.height <= 0 || !std::isfinite(density) ||
+      density <= 0) {
     return false;
   }
+  geometry_ = geometry;
   const Size logical{static_cast<float>(pixels.width) / density,
                      static_cast<float>(pixels.height) / density};
   LayoutInput layout_input;
@@ -181,20 +220,23 @@ bool DesktopUi::Frame(std::int64_t now_us) {
   input.tokens = &tokens_;
   input.shaper = shaper_.get();
   input.catalogue = &catalogue_;
-  input.now_us = now_us;
+  input.now_us = frame_time_us_;
   input.interaction = translator_.GetInteraction();
   input.chrome_alpha =
-      fade_.Advance(snapshot_->modes.chrome_visible, now_us, style);
+      fade_.Advance(snapshot_->modes.chrome_visible, frame_time_us_, style);
   input.viewport = logical;
+  input.video_rect = Rect{static_cast<float>(video.x) / density,
+                          static_cast<float>(video.y) / density,
+                          static_cast<float>(video.width) / density,
+                          static_cast<float>(video.height) / density};
+  input.pixel_density = density;
   input.captions = &caption_cues_;
   input.media_time_us = caption_media_time_us_;
+  input.caption_preferences = caption_preferences_;
+  input.caption_layout = caption_layout_;
   draw_list_ = Compose(input);
   renderer_->SetDrawList(draw_list_);
-  const umbra::ui::SeekBarSection& seek = snapshot_->seek_bar;
-  animating_ = snapshot_->modes.spinner || !fade_.Settled() ||
-               seek.scrub.has_value() ||
-               (snapshot_->modes.chrome_visible && seek.playhead.rate != 0);
-  return animating_;
+  return true;
 }
 
 }

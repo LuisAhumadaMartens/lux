@@ -20,13 +20,14 @@ def digest(path, algorithm):
 
 
 def run(identifier, executable):
+    executable = str(pathlib.Path(executable).resolve())
     entries = manifest.load()["entries"]
     selected = manifest.select(entries, ids=[identifier])
     entry = selected[0]
     vector = entry["decoder_vector"]
-    with tempfile.TemporaryDirectory(prefix="alumbra-itu-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="lux-itu-") as temporary:
         archive = pathlib.Path(temporary) / "vector.zip"
-        request = urllib.request.Request(entry["urls"][0], headers={"User-Agent": "alumbra-conformance/1"})
+        request = urllib.request.Request(entry["urls"][0], headers={"User-Agent": "lux-conformance/1"})
         with urllib.request.urlopen(request, timeout=60) as response, open(archive, "wb") as output:
             while True:
                 block = response.read(1 << 20)
@@ -64,7 +65,7 @@ def run(identifier, executable):
             str(vector["frames"]),
             str(vector["bit_depth"]),
         ]
-        result = subprocess.run(arguments, check=False)
+        result = subprocess.run(arguments, check=False, cwd=temporary)
         return result.returncode
 
 

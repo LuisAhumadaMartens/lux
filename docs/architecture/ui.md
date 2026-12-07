@@ -3,7 +3,7 @@
 [ADR-0028](../adr/0028-headless-ui-state-machine.md) (D-28) chose a typed reducer over `std::variant` regions that
 publishes frame-coalesced snapshots. This page documents the `umbra::ui` module that implements it (#97): the
 regions, the order in which they reduce, timers, the ViewModel, the playhead, input, focus, accessibility, custom
-controls and the prototype-gate results. Code comments are not used in Alumbra, so these rules live here.
+controls and the prototype-gate results. Code comments are not used in Lux, so these rules live here.
 
 The headers are in `umbra/ui/internal_include/umbra/ui/`. They use Abseil and the injected `TickClock`, so they are
 not installed. The module depends on `umbra::base` and `penumbra::interface` only, and no renderer or platform code.
@@ -178,7 +178,7 @@ Effects a renderer or SDK applies:
 
 **Suspend.** While in PiP the chrome is hidden, so no control is visible or focusable. The modes section sets
 `suspended`, which tells the renderer to hide the controls and the caption overlay. An open menu is closed, a scrub
-ends and focus is cleared, and the PiP state keeps the menu and the focus target. Intents that address Alumbra's own
+ends and focus is cleared, and the PiP state keeps the menu and the focus target. Intents that address Lux's own
 surface (menu, focus, chrome, scrub, fullscreen and control activation) are dropped. Play, pause, seek, volume, mute,
 `Back` and `PassBack` still work, because a media key or a native PiP control can reach them.
 
@@ -190,13 +190,13 @@ reopens when it still exists and the machine is not in an ad break. Focus return
 made while an ad provider owns input, becomes `Held{automatic}` and nothing is emitted. When the break ends, the
 machine emits one `RequestPresentation{picture_in_picture}` if the request is still wanted. It is dropped when the
 user cancels it, when an automatic request meets `AppForegrounded`, when playback becomes unavailable and when the
-platform enters PiP on its own. The modes section exposes `pip.held`. [Erratum #326](https://github.com/LuisAhumadaMartens/alumbra/issues/326)
+platform enters PiP on its own. The modes section exposes `pip.held`. The [ADR-0040 erratum](adr-0040-erratum.md)
 records that ADR-0040's "no PiP entry during breaks" means held and then entered, not dropped. If the platform enters
 PiP itself during a break, the machine records the fact and emits nothing.
 
-**Settings.** `UiConfig` has `pip_auto_enter` (planned key `ui.pip.auto_enter`, default off) and
-`pip_mirror_captions` (`ui.pip.mirror_captions`, default on). The settings keys of #344 are not on `main`, so these
-fields stand in for them until the schema and runtime wire them, as for the other `UiConfig` fields.
+**Settings.** `UiConfig` has `pip_auto_enter` (`ui.pip.auto_enter`, default off) and
+`pip_mirror_captions` (`ui.pip.mirror_captions`, default on). These fields stand in for the schema settings until
+the runtime wires them, as for the other `UiConfig` fields.
 
 The PiP button itself is a renderer control that sends `TogglePip`. A built-in control with capability detection
 belongs to the web renderer (#155).
@@ -307,6 +307,18 @@ Controls carry an APG role (`button` or `slider`), a label key, value text and s
   state, so a control never changes both its label and its pressed state.
 - Announcements cover discrete events only: `announce.play`, `announce.pause`, `announce.seeked{position_s}`,
   `announce.error{code}` (assertive) and `announce.ad_started`.
+
+## Menu tree and pointer selection
+
+`SetMenu{root}` replaces the menu tree. Each `MenuNode` has an `id`, a `label_key`, a kind (`submenu`, `choice` or
+`toggle`), a `selected` flag and children. A node whose label comes from the stream, such as an audio track name,
+carries `label_args` for its `label_key`, so a generic message such as `menu.literal` can show a name that is not
+localisable. `label_args` appears in the ViewModel JSON only when it is not empty.
+
+Keyboard and D-pad input move through the menu with `MenuNavigate`, `MenuActivate` and `MenuBack`. A pointer uses
+`MenuPick{index}`, which highlights the row at `index` in the current level and activates it as `MenuActivate` would:
+a submenu opens, a choice emits `MenuChoice{item_id}` and closes the menu, and a toggle emits `MenuChoice{item_id}`
+and stays open. An index past the end of the level, or a pick while the menu is closed, changes nothing.
 
 ## Custom controls and settings
 

@@ -1,0 +1,1107 @@
+#include "penumbra/web/mse/mse_player.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/time/time.h"
+#include "penumbra/interface/callback_dispatcher.h"
+#include "penumbra/interface/decoded_frame.h"
+#include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/interface.h"
+#include "penumbra/interface/media_time.h"
+#include "penumbra/interface/player.h"
+#include "penumbra/interface/port_types.h"
+#include "penumbra/interface/shared_bytes.h"
+#include "penumbra/interface/stream_info.h"
+#include "penumbra/interface/task_runner.h"
+#include "penumbra/web/mse/fragment_muxer.h"
+#include "penumbra/web/mse/media_source_driver.h"
+
+namespace penumbra::web {
+namespace {
+
+enum class Presentation : uint8_t { kPending, kReady, kPresenting, kEnded };
+
+struct Segment {
+  SharedBytes bytes;
+  MediaTime start = MediaTime::Unknown();
+  MediaTime end = MediaTime::Unknown();
+  std::vector<MediaTime> random_access_points;
+  bool media = false;
+};
+
+struct Operation {
+  uint64_t id = 0;
+  bool append = false;
+  Segment segment;
+};
+
+struct Track {
+  uint32_t id = 0;
+  StreamType type = StreamType::kVideo;
+  size_t max_samples = 0;
+  std::unique_ptr<FragmentMuxer> muxer;
+  bool needs_initialization = true;
+  bool granted = false;
+  bool input_closed = false;
+  bool quota_hold = false;
+  bool quota_reported = false;
+  bool removing = false;
+  bool appended = false;
+  std::deque<Operation> operations;
+  std::deque<Segment> held;
+  std::vector<BufferedRange> buffered;
+  std::vector<MediaTime> random_access_points;
+  MediaTime settled_end = MediaTime::Unknown();
+};
+
+struct PreparedRun {
+  std::unique_ptr<FragmentMuxer> muxer;
+  bool change_type = false;
+  std::optional<Segment> initialization;
+  Segment media;
+};
+
+bool Contains(const BufferedRange& range, MediaTime position) {
+  return range.start <= position && position < range.end;
+}
+
+class Core final : public MediaSourceClient,
+                   public std::enable_shared_from_this<Core> {
+ public:
+  Core(SeekTicket ticket, std::shared_ptr<PlayerCallbacks> callbacks,
+       MsePlayerDependencies dependencies, std::vector<Track> tracks)
+      : ticket_(ticket),
+        callbacks_(std::move(callbacks)),
+        driver_(std::move(dependencies.driver)),
+        muxers_(std::move(dependencies.muxers)),
+        control_(std::move(dependencies.control)),
+        now_(std::move(dependencies.now)),
+        options_(dependencies.options),
+        tracks_(std::move(tracks)),
+        anchor_at_(now_()) {}
+
+  absl::Status Open(bool preserves_pitch) {
+    OpenRequest request;
+    request.epoch = ticket_;
+    request.timestamp_offset = TimeDelta::Zero() - options_.decode_bias;
+    for (const Track& track : tracks_) {
+      request.buffers.push_back(
+          {.track_id = track.id, .mime_type = track.muxer->MimeType()});
+    }
+    driver_->Open(std::move(request), this);
+    driver_->SetPreservesPitch(preserves_pitch);
+    driver_->SetPlaybackRate(0.0);
+    ScheduleService();
+    if (failed_) {
+      Stop().IgnoreError();
+      return absl::UnavailableError("the control sequence rejected a task");
+    }
+    return absl::OkStatus();
+  }
+
+  absl::Status WriteSamples(SeekTicket ticket, uint32_t track_id,
+                            std::span<const EncodedSample> samples) {
+    if (absl::Status status = CheckTicket(ticket); !status.ok()) {
+      return status;
+    }
+    if (ticket < ticket_) {
+      return absl::OkStatus();
+    }
+    Track* track = Find(track_id);
+    if (track == nullptr) {
+      return absl::InvalidArgumentError("unknown track");
+    }
+    if (samples.empty() || samples.size() > track->max_samples) {
+      return absl::InvalidArgumentError("sample count is outside the grant");
+    }
+    for (const EncodedSample& sample : samples) {
+      if (sample.track_id != track_id) {
+        return absl::InvalidArgumentError("sample belongs to another track");
+      }
+      if (sample.config_change != nullptr &&
+          sample.config_change->type() != track->type) {
+        return absl::InvalidArgumentError(
+            "configuration change alters the stream type");
+      }
+      if (sample.encryption.has_value()) {
+        return absl::UnimplementedError(
+            "encrypted samples need the media key path");
+      }
+    }
+    if (!track->granted) {
+      return absl::FailedPreconditionError("no outstanding grant");
+    }
+    if (failed_) {
+      track->granted = false;
+      return absl::OkStatus();
+    }
+    auto prepared = Prepare(*track, samples);
+    if (!prepared.ok()) {
+      return prepared.status();
+    }
+    track->granted = false;
+    for (PreparedRun& run : *prepared) {
+      if (run.muxer != nullptr) {
+        if (run.change_type) {
+          driver_->ChangeType(track->id, run.muxer->MimeType());
+        }
+        track->muxer = std::move(run.muxer);
+      }
+      if (run.initialization.has_value()) {
+        Submit(*track, std::move(*run.initialization));
+      }
+      Submit(*track, std::move(run.media));
+    }
+    track->needs_initialization = false;
+    ScheduleService();
+    return absl::OkStatus();
+  }
+
+  absl::Status EndOfStream(SeekTicket ticket, uint32_t track_id) {
+    if (absl::Status status = CheckTicket(ticket); !status.ok()) {
+      return status;
+    }
+    if (ticket < ticket_) {
+      return absl::OkStatus();
+    }
+    Track* track = Find(track_id);
+    if (track == nullptr) {
+      return absl::InvalidArgumentError("unknown track");
+    }
+    if (!track->granted) {
+      return absl::FailedPreconditionError("no outstanding grant");
+    }
+    track->granted = false;
+    track->input_closed = true;
+    ScheduleService();
+    return absl::OkStatus();
+  }
+
+  absl::Status Seek(SeekTicket ticket, MediaTime position) {
+    if (stopped_) {
+      return absl::FailedPreconditionError("player is stopped");
+    }
+    if (ticket <= ticket_) {
+      return absl::InvalidArgumentError("seek ticket must increase");
+    }
+    if (!position.is_finite()) {
+      return absl::InvalidArgumentError("seek position must be finite");
+    }
+    StartGeneration(ticket, position);
+    driver_->Reset(ticket, position);
+    ScheduleService();
+    return absl::OkStatus();
+  }
+
+  absl::Status Flush(SeekTicket ticket) {
+    if (stopped_) {
+      return absl::FailedPreconditionError("player is stopped");
+    }
+    if (ticket <= ticket_) {
+      return absl::InvalidArgumentError("flush ticket must increase");
+    }
+    StartGeneration(ticket, EstimatedTime());
+    driver_->Reset(ticket, std::nullopt);
+    ScheduleService();
+    return absl::OkStatus();
+  }
+
+  absl::Status SetPlaybackRate(double rate) {
+    if (stopped_) {
+      return absl::FailedPreconditionError("player is stopped");
+    }
+    if (!std::isfinite(rate) || rate < 0.0) {
+      return absl::InvalidArgumentError("invalid playback rate");
+    }
+    anchor_media_ = EstimatedTime();
+    anchor_at_ = now_();
+    rate_ = rate;
+    driver_->SetPlaybackRate(rate);
+    return absl::OkStatus();
+  }
+
+  absl::Status SetPreservesPitch(bool preserves_pitch) {
+    if (stopped_) {
+      return absl::FailedPreconditionError("player is stopped");
+    }
+    driver_->SetPreservesPitch(preserves_pitch);
+    return absl::OkStatus();
+  }
+
+  absl::Status SetVolume(double volume) {
+    if (stopped_) {
+      return absl::FailedPreconditionError("player is stopped");
+    }
+    if (!std::isfinite(volume) || volume < 0.0 || volume > 1.0) {
+      return absl::InvalidArgumentError("volume is outside [0, 1]");
+    }
+    driver_->SetVolume(volume);
+    return absl::OkStatus();
+  }
+
+  absl::Status SetBounds(uint32_t track_id, OutputBounds bounds) const {
+    if (stopped_) {
+      return absl::FailedPreconditionError("player is stopped");
+    }
+    const Track* track = Find(track_id);
+    if (track == nullptr || track->type != StreamType::kVideo) {
+      return absl::InvalidArgumentError("bounds need a video track");
+    }
+    if (bounds.width < 0 || bounds.height < 0) {
+      return absl::InvalidArgumentError("bounds extent is negative");
+    }
+    return absl::OkStatus();
+  }
+
+  [[nodiscard]] absl::StatusOr<PlaybackSnapshot> GetSnapshot() const {
+    if (stopped_) {
+      return absl::FailedPreconditionError("player is stopped");
+    }
+    PlaybackSnapshot snapshot;
+    snapshot.media_time = EstimatedTime();
+    const uint64_t total = Since(frames_.total, baseline_.total);
+    const uint64_t dropped = Since(frames_.dropped, baseline_.dropped);
+    snapshot.frames.dropped = dropped;
+    snapshot.frames.decoded = total > dropped ? total - dropped : 0;
+    snapshot.frames.corrupted = Since(frames_.corrupted, baseline_.corrupted);
+    return snapshot;
+  }
+
+  absl::Status Stop() {
+    if (stopped_) {
+      return absl::OkStatus();
+    }
+    stopped_ = true;
+    driver_->Close();
+    callbacks_.reset();
+    for (Track& track : tracks_) {
+      track.operations.clear();
+      track.held.clear();
+    }
+    return absl::OkStatus();
+  }
+
+  void OnOperation(OperationResult result) override {
+    if (stopped_) {
+      return;
+    }
+    Track* track = Find(result.track_id);
+    if (track == nullptr || track->operations.empty() ||
+        track->operations.front().id != result.operation) {
+      return;
+    }
+    Operation operation = std::move(track->operations.front());
+    track->operations.pop_front();
+    if (result.outcome == OperationOutcome::kDone ||
+        result.outcome == OperationOutcome::kQuotaExceeded) {
+      track->buffered = std::move(result.buffered);
+    }
+    if (!operation.append) {
+      track->removing = false;
+      PruneRandomAccessPoints(*track);
+      if (result.outcome == OperationOutcome::kFailed) {
+        Fail(absl::DataLossError("the source buffer rejected a removal"),
+             PortErrorCategory::kOutput, RecoveryHint::kRecreate);
+      } else if (track->quota_hold && track->operations.empty()) {
+        Resubmit(*track);
+      }
+    } else {
+      SettleAppend(*track, std::move(operation.segment), result.outcome);
+    }
+    if (failed_) {
+      return;
+    }
+    RelieveQuota(*track);
+    Evict(*track);
+    FinishInput();
+    EvaluateEnd();
+    GrantEligible();
+  }
+
+  void OnElement(const ElementSnapshot& snapshot) override {
+    if (stopped_) {
+      return;
+    }
+    frames_.total = std::max(frames_.total, snapshot.total_video_frames);
+    frames_.dropped = std::max(frames_.dropped, snapshot.dropped_video_frames);
+    frames_.corrupted =
+        std::max(frames_.corrupted, snapshot.corrupted_video_frames);
+    if (snapshot.epoch != ticket_) {
+      return;
+    }
+    snapshot_ = snapshot;
+    anchor_media_ = snapshot.current_time;
+    anchor_at_ = snapshot.observed_at;
+    anchor_running_ = snapshot.advancing;
+    if (failed_) {
+      return;
+    }
+    for (Track& track : tracks_) {
+      RelieveQuota(track);
+      if (failed_) {
+        return;
+      }
+    }
+    CloseGap();
+    if (!EvaluateEnd()) {
+      EvaluatePresentation();
+    }
+    for (Track& track : tracks_) {
+      Evict(track);
+    }
+    GrantEligible();
+  }
+
+  void OnBufferedChanged(uint32_t track_id,
+                         std::vector<BufferedRange> buffered) override {
+    if (stopped_) {
+      return;
+    }
+    Track* track = Find(track_id);
+    if (track == nullptr) {
+      return;
+    }
+    track->buffered = std::move(buffered);
+    PruneRandomAccessPoints(*track);
+    if (failed_ || !track->appended || !track->settled_end.is_finite()) {
+      return;
+    }
+    const MediaTime position = EstimatedTime();
+    if (ContiguousEnd(*track, position) + options_.gap_tolerance <
+        track->settled_end) {
+      Fail(absl::DataLossError(
+               "the user agent evicted media ahead of the playhead"),
+           PortErrorCategory::kOutput, RecoveryHint::kRecreate);
+    }
+  }
+
+  void OnStreamingChanged(bool streaming) override {
+    if (stopped_) {
+      return;
+    }
+    streaming_ = streaming;
+    GrantEligible();
+  }
+
+  void OnElementError(ElementError error) override {
+    if (stopped_) {
+      return;
+    }
+    switch (error.kind) {
+      case ElementErrorKind::kDecode:
+        Fail(absl::DataLossError(error.message), PortErrorCategory::kDecode,
+             RecoveryHint::kRecreate);
+        return;
+      case ElementErrorKind::kNotSupported:
+        Fail(absl::UnimplementedError(error.message),
+             PortErrorCategory::kCapability, RecoveryHint::kFatal);
+        return;
+      case ElementErrorKind::kSourceClosed:
+        Fail(absl::UnavailableError(error.message), PortErrorCategory::kOutput,
+             RecoveryHint::kRecreate);
+        return;
+      case ElementErrorKind::kPlaybackNotAllowed:
+        Emit(PortError{.status = absl::PermissionDeniedError(error.message),
+                       .category = PortErrorCategory::kPlatform,
+                       .recovery = RecoveryHint::kTransient});
+        return;
+    }
+  }
+
+ private:
+  struct Frames {
+    uint64_t total = 0;
+    uint64_t dropped = 0;
+    uint64_t corrupted = 0;
+  };
+
+  static uint64_t Since(uint64_t value, uint64_t baseline) {
+    return value > baseline ? value - baseline : 0;
+  }
+
+  [[nodiscard]] absl::Status CheckTicket(SeekTicket ticket) const {
+    if (stopped_) {
+      return absl::FailedPreconditionError("player is stopped");
+    }
+    if (ticket > ticket_) {
+      return absl::InvalidArgumentError("ticket is in the future");
+    }
+    return absl::OkStatus();
+  }
+
+  [[nodiscard]] Track* Find(uint32_t track_id) {
+    const auto found = std::ranges::find(tracks_, track_id, &Track::id);
+    return found == tracks_.end() ? nullptr : &*found;
+  }
+
+  [[nodiscard]] const Track* Find(uint32_t track_id) const {
+    const auto found = std::ranges::find(tracks_, track_id, &Track::id);
+    return found == tracks_.end() ? nullptr : &*found;
+  }
+
+  [[nodiscard]] absl::StatusOr<std::unique_ptr<FragmentMuxer>>
+  CreateReplacement(const StreamInfo& stream, const FragmentMuxer& current,
+                    bool& change_type) const {
+    auto created = muxers_->Create(
+        {.stream = stream, .decode_bias = options_.decode_bias});
+    if (!created.ok()) {
+      return created.status();
+    }
+    if (*created == nullptr) {
+      return absl::InternalError("the muxer factory returned no muxer");
+    }
+    if ((*created)->MimeType() != current.MimeType()) {
+      if (!driver_->SupportsChangeType() ||
+          !driver_->IsTypeSupported((*created)->MimeType())) {
+        return absl::UnimplementedError(
+            "the source buffer cannot change to the new type");
+      }
+      change_type = true;
+    }
+    return created;
+  }
+
+  [[nodiscard]] absl::StatusOr<std::vector<PreparedRun>> Prepare(
+      const Track& track, std::span<const EncodedSample> samples) const {
+    std::vector<PreparedRun> runs;
+    FragmentMuxer* muxer = track.muxer.get();
+    bool needs_initialization = track.needs_initialization;
+    size_t begin = 0;
+    while (begin < samples.size()) {
+      size_t end = begin + 1;
+      while (end < samples.size() && samples[end].config_change == nullptr) {
+        ++end;
+      }
+      PreparedRun run;
+      if (samples[begin].config_change != nullptr) {
+        auto created = CreateReplacement(*samples[begin].config_change, *muxer,
+                                         run.change_type);
+        if (!created.ok()) {
+          return created.status();
+        }
+        run.muxer = *std::move(created);
+        muxer = run.muxer.get();
+        needs_initialization = true;
+      }
+      if (needs_initialization) {
+        auto initialization = muxer->InitializationSegment();
+        if (!initialization.ok()) {
+          return initialization.status();
+        }
+        Segment segment;
+        segment.bytes = *std::move(initialization);
+        run.initialization = std::move(segment);
+        needs_initialization = false;
+      }
+      auto media = muxer->MediaSegment(samples.subspan(begin, end - begin));
+      if (!media.ok()) {
+        return media.status();
+      }
+      run.media.bytes = std::move(media->bytes);
+      run.media.start = media->start;
+      run.media.end = media->end;
+      run.media.random_access_points = std::move(media->random_access_points);
+      run.media.media = true;
+      runs.push_back(std::move(run));
+      begin = end;
+    }
+    return runs;
+  }
+
+  void Submit(Track& track, Segment segment) {
+    if (track.quota_hold) {
+      track.held.push_back(std::move(segment));
+      return;
+    }
+    const uint64_t id = next_operation_++;
+    SharedBytes bytes = segment.bytes;
+    track.operations.push_back(
+        {.id = id, .append = true, .segment = std::move(segment)});
+    driver_->Append(id, track.id, std::move(bytes));
+  }
+
+  void Resubmit(Track& track) {
+    track.quota_hold = false;
+    std::deque<Segment> held = std::move(track.held);
+    track.held.clear();
+    for (Segment& segment : held) {
+      Submit(track, std::move(segment));
+    }
+  }
+
+  void SettleAppend(Track& track, Segment segment, OperationOutcome outcome) {
+    switch (outcome) {
+      case OperationOutcome::kDone:
+        if (!segment.media) {
+          return;
+        }
+        track.appended = true;
+        track.quota_reported = false;
+        if (segment.end.is_finite() && (!track.settled_end.is_finite() ||
+                                        segment.end > track.settled_end)) {
+          track.settled_end = segment.end;
+        }
+        for (const MediaTime point : segment.random_access_points) {
+          const auto place =
+              std::ranges::lower_bound(track.random_access_points, point);
+          if (place == track.random_access_points.end() || *place != point) {
+            track.random_access_points.insert(place, point);
+          }
+        }
+        return;
+      case OperationOutcome::kQuotaExceeded:
+        track.quota_hold = true;
+        track.held.push_back(std::move(segment));
+        if (!track.quota_reported) {
+          track.quota_reported = true;
+          Emit(PortError{.status = absl::ResourceExhaustedError(
+                             "the source buffer quota is exhausted"),
+                         .category = PortErrorCategory::kOutput,
+                         .recovery = RecoveryHint::kTransient});
+        }
+        return;
+      case OperationOutcome::kAborted:
+        if (track.quota_hold) {
+          track.held.push_back(std::move(segment));
+        }
+        return;
+      case OperationOutcome::kFailed:
+        Fail(absl::DataLossError("the source buffer rejected an append"),
+             PortErrorCategory::kDecode, RecoveryHint::kRecreate);
+        return;
+    }
+  }
+
+  [[nodiscard]] static MediaTime RemovalCutoff(const Track& track,
+                                               MediaTime limit) {
+    if (track.type != StreamType::kVideo) {
+      return limit;
+    }
+    const auto after =
+        std::ranges::upper_bound(track.random_access_points, limit);
+    if (after == track.random_access_points.begin()) {
+      return MediaTime::Unknown();
+    }
+    return *std::prev(after);
+  }
+
+  void Remove(Track& track, MediaTime start, MediaTime end) {
+    const uint64_t id = next_operation_++;
+    track.operations.push_back({.id = id, .append = false, .segment = {}});
+    track.removing = true;
+    driver_->Remove(id, track.id, start, end);
+  }
+
+  void Evict(Track& track) {
+    if (track.removing || track.quota_hold || track.buffered.empty() ||
+        !snapshot_.has_value()) {
+      return;
+    }
+    const MediaTime start = track.buffered.front().start;
+    const MediaTime cutoff = RemovalCutoff(
+        track, snapshot_->current_time - options_.back_buffer_goal);
+    if (!cutoff.is_finite() || cutoff <= start ||
+        cutoff - start < options_.eviction_step) {
+      return;
+    }
+    Remove(track, start, cutoff);
+  }
+
+  void RelieveQuota(Track& track) {
+    if (!track.quota_hold || track.removing || !track.operations.empty()) {
+      return;
+    }
+    if (track.buffered.empty()) {
+      Fail(absl::ResourceExhaustedError(
+               "the source buffer rejects a segment with nothing buffered"),
+           PortErrorCategory::kOutput, RecoveryHint::kFatal);
+      return;
+    }
+    const MediaTime position = EstimatedTime();
+    const MediaTime start = track.buffered.front().start;
+    for (const MediaTime limit :
+         {position - options_.back_buffer_goal, position}) {
+      const MediaTime cutoff = RemovalCutoff(track, limit);
+      if (cutoff.is_finite() && cutoff > start) {
+        Remove(track, start, cutoff);
+        return;
+      }
+    }
+    const MediaTime end = track.buffered.back().end;
+    if (end <= position) {
+      Remove(track, start, end);
+    }
+  }
+
+  static void PruneRandomAccessPoints(Track& track) {
+    if (track.buffered.empty()) {
+      track.random_access_points.clear();
+      return;
+    }
+    const auto first = std::ranges::lower_bound(track.random_access_points,
+                                                track.buffered.front().start);
+    track.random_access_points.erase(track.random_access_points.begin(), first);
+  }
+
+  [[nodiscard]] MediaTime ContiguousEnd(const Track& track,
+                                        MediaTime position) const {
+    MediaTime end = position;
+    for (const BufferedRange& range : track.buffered) {
+      if (range.end <= end) {
+        continue;
+      }
+      if (range.start > end + options_.gap_tolerance) {
+        break;
+      }
+      end = range.end;
+    }
+    return end;
+  }
+
+  void CloseGap() {
+    if (!snapshot_.has_value() || snapshot_->advancing || snapshot_->ended ||
+        presentation_ == Presentation::kEnded) {
+      return;
+    }
+    const MediaTime position = snapshot_->current_time;
+    MediaTime target = MediaTime::Unknown();
+    for (const Track& track : tracks_) {
+      const auto ahead = std::ranges::find_if(
+          track.buffered, [position](const BufferedRange& range) {
+            return range.end > position;
+          });
+      if (ahead == track.buffered.end()) {
+        if (track.input_closed) {
+          continue;
+        }
+        return;
+      }
+      if (Contains(*ahead, position)) {
+        continue;
+      }
+      if (ahead->start - position > options_.gap_tolerance) {
+        return;
+      }
+      if (!target.is_finite() || ahead->start > target) {
+        target = ahead->start;
+      }
+    }
+    if (!target.is_finite() || nudged_to_ == target) {
+      return;
+    }
+    for (const Track& track : tracks_) {
+      const bool covered = std::ranges::any_of(
+          track.buffered, [target](const BufferedRange& range) {
+            return Contains(range, target);
+          });
+      if (!covered &&
+          !(track.input_closed &&
+            (track.buffered.empty() || track.buffered.back().end <= target))) {
+        return;
+      }
+    }
+    nudged_to_ = target;
+    driver_->SetCurrentTime(target);
+  }
+
+  void FinishInput() {
+    if (end_signalled_) {
+      return;
+    }
+    for (const Track& track : tracks_) {
+      if (!track.input_closed || !track.operations.empty() ||
+          !track.held.empty()) {
+        return;
+      }
+    }
+    end_signalled_ = true;
+    driver_->EndOfStream();
+  }
+
+  bool EvaluateEnd() {
+    if (presentation_ == Presentation::kEnded) {
+      return true;
+    }
+    if (!end_signalled_) {
+      return false;
+    }
+    const bool appended = std::ranges::any_of(
+        tracks_, [](const Track& track) { return track.appended; });
+    if (appended && !(snapshot_.has_value() && snapshot_->ended)) {
+      return false;
+    }
+    presentation_ = Presentation::kEnded;
+    for (const Track& track : tracks_) {
+      Emit(StateChanged{.state = PlayerState::kEndOfStream,
+                        .track_id = track.id});
+    }
+    Emit(StateChanged{.state = PlayerState::kEndOfStream,
+                      .track_id = std::nullopt});
+    return true;
+  }
+
+  void EvaluatePresentation() {
+    if (!snapshot_.has_value()) {
+      return;
+    }
+    const bool element_advancing = snapshot_->advancing;
+    const bool advancing = element_advancing && rate_ > 0.0;
+    if (presentation_ == Presentation::kPending) {
+      const bool filled = std::ranges::all_of(tracks_, [](const Track& track) {
+        return track.appended || track.input_closed;
+      });
+      if (!filled || snapshot_->seeking ||
+          snapshot_->ready_state < ElementReadyState::kHaveCurrentData) {
+        return;
+      }
+      presentation_ = Presentation::kReady;
+      Emit(
+          StateChanged{.state = PlayerState::kReady, .track_id = std::nullopt});
+    }
+    if (presentation_ == Presentation::kReady && advancing) {
+      presentation_ = Presentation::kPresenting;
+      Emit(StateChanged{.state = PlayerState::kPresenting,
+                        .track_id = std::nullopt});
+    } else if (presentation_ == Presentation::kPresenting &&
+               !element_advancing) {
+      presentation_ = Presentation::kReady;
+      Emit(
+          StateChanged{.state = PlayerState::kReady, .track_id = std::nullopt});
+    }
+  }
+
+  [[nodiscard]] static size_t UnsettledSegments(const Track& track) {
+    const auto media =
+        std::ranges::count_if(track.operations, [](const Operation& operation) {
+          return operation.append && operation.segment.media;
+        });
+    return static_cast<size_t>(media) + track.held.size();
+  }
+
+  void GrantEligible() {
+    if (stopped_ || failed_ || !streaming_) {
+      return;
+    }
+    for (Track& track : tracks_) {
+      if (track.granted || track.input_closed || track.quota_hold ||
+          UnsettledSegments(track) >= options_.max_unsettled_segments) {
+        continue;
+      }
+      track.granted = true;
+      Emit(NeedsData{.track_id = track.id, .max_samples = track.max_samples});
+      if (stopped_ || failed_) {
+        return;
+      }
+    }
+  }
+
+  void ScheduleService() {
+    if (service_scheduled_ || stopped_) {
+      return;
+    }
+    service_scheduled_ = true;
+    const absl::Status posted = control_->PostTask(
+        [weak = weak_from_this()] {
+          if (const std::shared_ptr<Core> self = weak.lock()) {
+            self->Service();
+          }
+        },
+        absl::ZeroDuration());
+    if (!posted.ok()) {
+      service_scheduled_ = false;
+      failed_ = true;
+    }
+  }
+
+  void Service() {
+    service_scheduled_ = false;
+    if (stopped_ || failed_) {
+      return;
+    }
+    FinishInput();
+    EvaluateEnd();
+    GrantEligible();
+  }
+
+  void StartGeneration(SeekTicket ticket, MediaTime position) {
+    ticket_ = ticket;
+    anchor_media_ = position;
+    anchor_at_ = now_();
+    anchor_running_ = false;
+    snapshot_.reset();
+    nudged_to_ = MediaTime::Unknown();
+    presentation_ = Presentation::kPending;
+    end_signalled_ = false;
+    baseline_ = frames_;
+    for (Track& track : tracks_) {
+      track.needs_initialization = true;
+      track.granted = false;
+      track.input_closed = false;
+      track.quota_hold = false;
+      track.quota_reported = false;
+      track.removing = false;
+      track.appended = false;
+      track.operations.clear();
+      track.held.clear();
+      track.buffered.clear();
+      track.random_access_points.clear();
+      track.settled_end = MediaTime::Unknown();
+    }
+  }
+
+  [[nodiscard]] MediaTime EstimatedTime() const {
+    MediaTime time = anchor_media_;
+    if (!anchor_running_ || rate_ <= 0.0) {
+      return time;
+    }
+    const absl::Duration elapsed =
+        std::min(now_() - anchor_at_, options_.max_extrapolation);
+    if (elapsed <= absl::ZeroDuration()) {
+      return time;
+    }
+    time = time + TimeDelta::FromMicroseconds(static_cast<int64_t>(std::llround(
+                      absl::ToDoubleMicroseconds(elapsed) * rate_)));
+    MediaTime limit = MediaTime::Unknown();
+    for (const Track& track : tracks_) {
+      for (const BufferedRange& range : track.buffered) {
+        if (Contains(range, anchor_media_) &&
+            (!limit.is_finite() || range.end < limit)) {
+          limit = range.end;
+        }
+      }
+    }
+    return limit.is_finite() ? std::min(time, limit) : time;
+  }
+
+  void Fail(absl::Status status, PortErrorCategory category,
+            RecoveryHint recovery) {
+    if (failed_) {
+      return;
+    }
+    failed_ = true;
+    Emit(PortError{.status = std::move(status),
+                   .category = category,
+                   .recovery = recovery});
+  }
+
+  void Emit(std::variant<NeedsData, StateChanged, PortError> detail) {
+    if (stopped_ || callbacks_ == nullptr) {
+      return;
+    }
+    const CallbackScope scope;
+    const absl::Status delivered = callbacks_->OnEvent(
+        PlayerEvent{.ticket = ticket_, .detail = std::move(detail)});
+    if (!delivered.ok()) {
+      failed_ = true;
+    }
+  }
+
+  SeekTicket ticket_;
+  std::shared_ptr<PlayerCallbacks> callbacks_;
+  std::unique_ptr<MediaSourceDriver> driver_;
+  std::shared_ptr<FragmentMuxerFactory> muxers_;
+  std::shared_ptr<ControlTaskRunner> control_;
+  std::function<absl::Duration()> now_;
+  MsePlayerOptions options_;
+  std::vector<Track> tracks_;
+  std::optional<ElementSnapshot> snapshot_;
+  Presentation presentation_ = Presentation::kPending;
+  MediaTime anchor_media_ = MediaTime::Zero();
+  absl::Duration anchor_at_;
+  bool anchor_running_ = false;
+  MediaTime nudged_to_ = MediaTime::Unknown();
+  double rate_ = 0.0;
+  Frames frames_;
+  Frames baseline_;
+  uint64_t next_operation_ = 1;
+  bool streaming_ = true;
+  bool end_signalled_ = false;
+  bool service_scheduled_ = false;
+  bool failed_ = false;
+  bool stopped_ = false;
+};
+
+class MsePlayer final : public Player {
+ public:
+  explicit MsePlayer(std::shared_ptr<Core> core) : core_(std::move(core)) {}
+  MsePlayer(const MsePlayer&) = delete;
+  MsePlayer& operator=(const MsePlayer&) = delete;
+  ~MsePlayer() override { core_->Stop().IgnoreError(); }
+
+  absl::Status WriteSamples(SeekTicket ticket, uint32_t track_id,
+                            std::span<const EncodedSample> samples) override {
+    const PortCallScope scope;
+    return core_->WriteSamples(ticket, track_id, samples);
+  }
+  absl::Status WriteFragment(
+      [[maybe_unused]] SeekTicket ticket,
+      [[maybe_unused]] uint32_t requested_track,
+      [[maybe_unused]] const MediaFragment& fragment) override {
+    const PortCallScope scope;
+    return absl::FailedPreconditionError("the player takes samples");
+  }
+  absl::Status EndOfStream(SeekTicket ticket, uint32_t track_id) override {
+    const PortCallScope scope;
+    return core_->EndOfStream(ticket, track_id);
+  }
+  absl::Status Seek(SeekTicket ticket, MediaTime position) override {
+    const PortCallScope scope;
+    return core_->Seek(ticket, position);
+  }
+  absl::Status Flush(SeekTicket ticket) override {
+    const PortCallScope scope;
+    return core_->Flush(ticket);
+  }
+  absl::Status SetPlaybackRate(double rate) override {
+    const PortCallScope scope;
+    return core_->SetPlaybackRate(rate);
+  }
+  absl::Status SetPreservesPitch(bool preserves_pitch) override {
+    const PortCallScope scope;
+    return core_->SetPreservesPitch(preserves_pitch);
+  }
+  absl::Status SetVolume(double volume) override {
+    const PortCallScope scope;
+    return core_->SetVolume(volume);
+  }
+  absl::Status SetBounds(uint32_t track_id, OutputBounds bounds) override {
+    const PortCallScope scope;
+    return core_->SetBounds(track_id, bounds);
+  }
+  [[nodiscard]] absl::StatusOr<PlaybackSnapshot> GetSnapshot() const override {
+    const PortCallScope scope;
+    return core_->GetSnapshot();
+  }
+  [[nodiscard]] absl::StatusOr<std::optional<DecodedVideoFrame>>
+  GetCurrentFrame([[maybe_unused]] uint32_t track_id) const override {
+    const PortCallScope scope;
+    return absl::InvalidArgumentError(
+        "the media element presents video outside the engine");
+  }
+  absl::Status Stop() override {
+    const PortCallScope scope;
+    return core_->Stop();
+  }
+
+ private:
+  std::shared_ptr<Core> core_;
+};
+
+absl::Status ValidateConfig(const PlayerConfig& config,
+                            const std::shared_ptr<PlayerCallbacks>& callbacks,
+                            const MsePlayerDependencies& dependencies) {
+  if (callbacks == nullptr || dependencies.driver == nullptr ||
+      dependencies.muxers == nullptr || dependencies.control == nullptr ||
+      !dependencies.now) {
+    return absl::InvalidArgumentError("a player dependency is missing");
+  }
+  if (config.api_version != kApiVersion) {
+    return absl::InvalidArgumentError("port contract version mismatch");
+  }
+  if (config.initial_ticket == 0) {
+    return absl::InvalidArgumentError("the initial ticket must not be zero");
+  }
+  if (config.streams.empty()) {
+    return absl::InvalidArgumentError("a player needs a stream");
+  }
+  if (config.input_mode != InputMode::kSamples) {
+    return absl::UnimplementedError("the player takes samples only");
+  }
+  const MsePlayerOptions& options = dependencies.options;
+  if (options.video_samples_per_grant == 0 ||
+      options.audio_samples_per_grant == 0 ||
+      options.max_unsettled_segments == 0 || !options.decode_bias.is_finite() ||
+      options.decode_bias < TimeDelta::Zero() ||
+      !options.back_buffer_goal.is_finite() ||
+      options.back_buffer_goal < TimeDelta::Zero() ||
+      !options.eviction_step.is_finite() ||
+      options.eviction_step <= TimeDelta::Zero() ||
+      !options.gap_tolerance.is_finite() ||
+      options.gap_tolerance < TimeDelta::Zero()) {
+    return absl::InvalidArgumentError("invalid player options");
+  }
+  return absl::OkStatus();
+}
+
+}
+
+absl::StatusOr<std::unique_ptr<Player>> CreateMsePlayer(
+    const PlayerConfig& config, std::shared_ptr<PlayerCallbacks> callbacks,
+    MsePlayerDependencies dependencies) {
+  if (absl::Status status = ValidateConfig(config, callbacks, dependencies);
+      !status.ok()) {
+    return status;
+  }
+  std::vector<Track> tracks;
+  size_t video_tracks = 0;
+  size_t audio_tracks = 0;
+  for (const StreamConfig& stream : config.streams) {
+    const uint32_t id = stream.info.track_id;
+    if (std::ranges::find(tracks, id, &Track::id) != tracks.end()) {
+      return absl::InvalidArgumentError("duplicate track identifier");
+    }
+    const StreamType type = stream.info.type();
+    if (type == StreamType::kText) {
+      return absl::UnimplementedError("text streams are rendered by the UI");
+    }
+    if (stream.encryption_scheme.has_value()) {
+      return absl::UnimplementedError(
+          "encrypted streams need the media key path");
+    }
+    if (type == StreamType::kVideo &&
+        stream.output_mode != OutputMode::kPunchOut) {
+      return absl::UnimplementedError(
+          "the media element presents video in punch-out mode only");
+    }
+    size_t& count = type == StreamType::kVideo ? video_tracks : audio_tracks;
+    if (++count > 1) {
+      return absl::UnimplementedError(
+          "one video and one audio stream are supported");
+    }
+    auto muxer = dependencies.muxers->Create(
+        {.stream = stream.info,
+         .decode_bias = dependencies.options.decode_bias});
+    if (!muxer.ok()) {
+      return muxer.status();
+    }
+    if (*muxer == nullptr) {
+      return absl::InternalError("the muxer factory returned no muxer");
+    }
+    if (!dependencies.driver->IsTypeSupported((*muxer)->MimeType())) {
+      return absl::UnimplementedError(
+          "the media source does not support the stream type");
+    }
+    Track track;
+    track.id = id;
+    track.type = type;
+    track.max_samples = type == StreamType::kVideo
+                            ? dependencies.options.video_samples_per_grant
+                            : dependencies.options.audio_samples_per_grant;
+    track.muxer = *std::move(muxer);
+    tracks.push_back(std::move(track));
+  }
+  auto core =
+      std::make_shared<Core>(config.initial_ticket, std::move(callbacks),
+                             std::move(dependencies), std::move(tracks));
+  if (absl::Status opened = core->Open(config.preserves_pitch); !opened.ok()) {
+    return opened;
+  }
+  return std::make_unique<MsePlayer>(std::move(core));
+}
+
+}

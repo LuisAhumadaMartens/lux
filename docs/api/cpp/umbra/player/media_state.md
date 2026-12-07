@@ -17,7 +17,8 @@ HTML counterpart: the `NETWORK_*` constants of `HTMLMediaElement`, with the same
 `NETWORK_LOADING` (2): the player is fetching data.
 
 \var umbra::player::NetworkState::kNoSource
-`NETWORK_NO_SOURCE` (3): the resource selection found no usable resource.
+`NETWORK_NO_SOURCE` (3): the resource selection found no usable resource. It is also the value between a load with
+a source and the task that runs its resource selection.
 
 \enum umbra::player::ReadyState
 How much of the media the element has.

@@ -1,0 +1,136 @@
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  margin: 0;
+  background: var(--lux-color-surface-base);
+  color: var(--lux-color-text-primary);
+  font-family: var(--lux-typography-font_family-ui);
+  font-size: var(--lux-typography-font_size-body);
+  line-height: var(--lux-typography-line_height-body);
+}
+
+.page-header,
+main {
+  box-sizing: border-box;
+  max-width: 64rem;
+  margin: 0 auto;
+  padding: var(--lux-spacing-medium);
+}
+
+h1,
+h2,
+h3 {
+  line-height: var(--lux-typography-line_height-compact);
+}
+
+a {
+  color: var(--lux-color-accent-played);
+}
+
+nav a + a {
+  margin-inline-start: var(--lux-spacing-medium);
+}
+
+lux-player {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--lux-radius-medium);
+  overflow: hidden;
+  background: var(--lux-color-neutral-950);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--lux-spacing-small);
+}
+
+input[type="url"],
+input[type="text"] {
+  flex: 1 1 16rem;
+  min-height: var(--lux-target-minimum);
+  box-sizing: border-box;
+  padding: 0 var(--lux-spacing-small);
+  border: 1px solid var(--lux-color-border-subtle);
+  border-radius: var(--lux-radius-medium);
+  background: var(--lux-color-surface-elevated);
+  color: inherit;
+  font: inherit;
+}
+
+button {
+  min-height: var(--lux-target-minimum);
+  padding: 0 var(--lux-spacing-medium);
+  border: 0;
+  border-radius: var(--lux-radius-medium);
+  background: var(--lux-player-button-background);
+  color: var(--lux-player-button-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover {
+  background: var(--lux-player-button-background-hover);
+}
+
+button[aria-pressed="true"] {
+  outline: 2px solid var(--lux-color-accent-played);
+}
+
+:focus-visible {
+  outline: var(--lux-spacing-tight) solid var(--lux-player-focus-ring);
+  outline-offset: 2px;
+}
+
+.presets {
+  display: grid;
+  gap: var(--lux-spacing-small);
+  padding: 0;
+  list-style: none;
+}
+
+.presets li {
+  display: grid;
+  gap: var(--lux-spacing-tight);
+}
+
+.presets button {
+  justify-self: start;
+  text-align: start;
+}
+
+.preset-source {
+  color: var(--lux-color-text-secondary);
+  font-size: var(--lux-typography-font_size-caption);
+}
+
+.hint {
+  color: var(--lux-color-text-secondary);
+  font-size: var(--lux-typography-font_size-caption);
+}
+
+#engine-status,
+#message {
+  margin: var(--lux-spacing-small) 0;
+  padding: var(--lux-spacing-small);
+  border-radius: var(--lux-radius-medium);
+  background: var(--lux-color-surface-elevated);
+}
+
+#engine-status[data-state="unavailable"],
+#message[data-tone="warning"] {
+  border-inline-start: var(--lux-spacing-small) solid var(--lux-color-accent-played);
+}
+
+#message[data-tone="error"] {
+  border-inline-start: var(--lux-spacing-small) solid var(--lux-color-border-subtle);
+  font-weight: var(--lux-typography-font_weight-bold);
+}
+
+@media (max-width: 40rem) {
+  .row > button {
+    flex: 1 1 100%;
+  }
+}

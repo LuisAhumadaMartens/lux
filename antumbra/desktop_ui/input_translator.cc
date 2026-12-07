@@ -1,21 +1,23 @@
-#include "alumbra/desktop_ui/input_translator.h"
+#include "lux/desktop_ui/input_translator.h"
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_mouse.h>
 
+#include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
 
-#include "alumbra/desktop_ui/compose.h"
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/layout.h"
+#include "lux/desktop_ui/compose.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/layout.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/keyboard_map.h"
 #include "umbra/ui/types.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 using umbra::ui::ControlId;
@@ -82,6 +84,12 @@ void InputTranslator::OnMotion(Point point, const Layout& layout,
     return;
   }
   out.emplace_back(umbra::ui::Intent{umbra::ui::PointerActivity{}});
+  interaction_.menu_row = std::nullopt;
+  if (layout.menu.has_value() && layout.menu->panel.Contains(point)) {
+    interaction_.menu_row = layout.menu->HitRow(point);
+    interaction_.hover = std::nullopt;
+    return;
+  }
   interaction_.hover =
       chrome_visible ? layout.HitTest(point) : std::optional<ControlId>();
   const bool in_band = chrome_visible && layout.InBand(point);
@@ -119,6 +127,9 @@ void InputTranslator::OnButtonDown(Point point, const Layout& layout,
   out.emplace_back(umbra::ui::Intent{umbra::ui::PointerActivity{}});
   interaction_.pressed = std::nullopt;
   press_started_on_video_ = false;
+  if (OnMenuButton(point, layout, true, out)) {
+    return;
+  }
   const std::optional<ControlId> hit =
       chrome_visible ? layout.HitTest(point) : std::optional<ControlId>();
   interaction_.hover = hit;
@@ -152,6 +163,9 @@ void InputTranslator::OnButtonUp(Point point, const Layout& layout,
     press_started_on_video_ = false;
     return;
   }
+  if (OnMenuButton(point, layout, false, out)) {
+    return;
+  }
   const std::optional<ControlId> hit =
       chrome_visible ? layout.HitTest(point) : std::optional<ControlId>();
   if (drag_ == Drag::kSeek) {
@@ -166,6 +180,68 @@ void InputTranslator::OnButtonUp(Point point, const Layout& layout,
   drag_ = Drag::kNone;
   interaction_.pressed = std::nullopt;
   press_started_on_video_ = false;
+}
+
+void InputTranslator::OnWheel(const SDL_MouseWheelEvent& wheel,
+                              const Layout& layout, std::vector<Input>& out) {
+  if (wheel.y == 0) {
+    return;
+  }
+  const bool up = wheel.y > 0;
+  if (layout.menu.has_value() &&
+      layout.menu->panel.Contains(Point{wheel.mouse_x, wheel.mouse_y})) {
+    out.emplace_back(umbra::ui::Intent{umbra::ui::MenuNavigate{
+        .direction =
+            up ? umbra::ui::Direction::kUp : umbra::ui::Direction::kDown}});
+    return;
+  }
+  out.emplace_back(
+      umbra::ui::Intent{umbra::ui::VolumeSteps{.steps = up ? 1 : -1}});
+}
+
+bool InputTranslator::OnMenuButton(Point point, const Layout& layout,
+                                   bool pressed, std::vector<Input>& out) {
+  if (!layout.menu.has_value()) {
+    interaction_.menu_row = std::nullopt;
+    menu_press_ = std::nullopt;
+    menu_dismiss_ = false;
+    return false;
+  }
+  const MenuLayout& menu = *layout.menu;
+  if (menu.panel.Contains(point)) {
+    const std::optional<std::size_t> row = menu.HitRow(point);
+    if (pressed) {
+      menu_press_ = row;
+      menu_dismiss_ = false;
+      return true;
+    }
+    const std::optional<std::size_t> started = menu_press_;
+    menu_press_ = std::nullopt;
+    if (row.has_value() && started == row) {
+      const MenuRowLayout& picked = menu.rows[*row];
+      if (picked.header) {
+        out.emplace_back(umbra::ui::Intent{umbra::ui::MenuBack{}});
+      } else {
+        out.emplace_back(umbra::ui::Intent{umbra::ui::MenuPick{
+            .index = static_cast<std::uint32_t>(picked.item)}});
+      }
+    }
+    return true;
+  }
+  if (pressed) {
+    const std::optional<ControlId> hit = layout.HitTest(point);
+    menu_press_ = std::nullopt;
+    menu_dismiss_ = !hit.has_value();
+    return menu_dismiss_;
+  }
+  const bool dismiss = menu_dismiss_;
+  menu_dismiss_ = false;
+  menu_press_ = std::nullopt;
+  if (dismiss && !layout.HitTest(point).has_value()) {
+    out.emplace_back(umbra::ui::Intent{umbra::ui::OpenMenu{}});
+    return true;
+  }
+  return dismiss;
 }
 
 std::vector<Input> InputTranslator::Translate(const SDL_Event& event,
@@ -193,14 +269,9 @@ std::vector<Input> InputTranslator::Translate(const SDL_Event& event,
       }
       break;
     }
-    case SDL_EVENT_MOUSE_WHEEL: {
-      const auto& wheel = EventAs<SDL_MouseWheelEvent>(event);
-      if (wheel.y != 0) {
-        out.emplace_back(umbra::ui::Intent{
-            umbra::ui::VolumeSteps{.steps = wheel.y > 0 ? 1 : -1}});
-      }
+    case SDL_EVENT_MOUSE_WHEEL:
+      OnWheel(EventAs<SDL_MouseWheelEvent>(event), layout, out);
       break;
-    }
     case SDL_EVENT_WINDOW_MOUSE_LEAVE:
       interaction_.hover = std::nullopt;
       if (pointer_in_band_) {

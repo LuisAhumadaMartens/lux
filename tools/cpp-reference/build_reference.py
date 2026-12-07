@@ -201,9 +201,16 @@ def read_xml(xml_dir, inputs):
                     name = member.findtext("name")
                     member_counts[name] += documented(member)
                     if member.get("kind") == "enum":
+                        location = member.find("location")
+                        where = header_location(inputs, location.get("file"),
+                                                location.get("line"))
                         for value in member.iter("enumvalue"):
-                            member_counts[f"{name}::{value.findtext('name')}"] += (
-                                documented(value))
+                            value_name = f"{name}::{value.findtext('name')}"
+                            if documented(value):
+                                member_counts[value_name] += 1
+                            else:
+                                errors.append(f"{where}: enumerator {value_name} "
+                                              "is not documented; add a \\var entry")
                 continue
             if kind not in COMPOUND_KINDS:
                 continue

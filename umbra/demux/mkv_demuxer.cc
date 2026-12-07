@@ -210,8 +210,8 @@ MatroskaDemuxer::Advance MatroskaDemuxer::AdvanceElements() {
     in_segment_ = false;
     in_cluster_ = false;
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::optional<StepResult> moved,
-                           MoveTo(next_element_));
+  LUX_ASSIGN_OR_RETURN(const std::optional<StepResult> moved,
+                       MoveTo(next_element_));
   if (moved.has_value()) {
     return Return(*moved);
   }
@@ -359,7 +359,7 @@ MatroskaDemuxer::Advance MatroskaDemuxer::HandleClusterChild(
 MatroskaDemuxer::Advance MatroskaDemuxer::EnterCluster(const EbmlHeader& header,
                                                        uint64_t start) {
   if (tracks_pending_) {
-    ALUMBRA_RETURN_IF_ERROR(Announce());
+    LUX_RETURN_IF_ERROR(Announce());
   } else if (!announced_) {
     return codec::Corrupt("a cluster appears before the tracks");
   }
@@ -439,13 +439,13 @@ MatroskaDemuxer::Advance MatroskaDemuxer::Buffered(const EbmlHeader& header,
     return Truncated();
   }
   next_element_ = start + total;
-  ALUMBRA_RETURN_IF_ERROR((this->*handler)(*element, header.header_size));
+  LUX_RETURN_IF_ERROR((this->*handler)(*element, header.header_size));
   return Continue();
 }
 
 absl::Status MatroskaDemuxer::OnEbmlHeader(const penumbra::SharedBytes& element,
                                            size_t header_size) {
-  ALUMBRA_RETURN_IF_ERROR(
+  LUX_RETURN_IF_ERROR(
       ParseEbmlHeaderElement(element.span().subspan(header_size)));
   header_seen_ = true;
   in_segment_ = false;
@@ -456,8 +456,8 @@ absl::Status MatroskaDemuxer::OnEbmlHeader(const penumbra::SharedBytes& element,
 
 absl::Status MatroskaDemuxer::OnSeekHead(const penumbra::SharedBytes& element,
                                          size_t header_size) {
-  ALUMBRA_ASSIGN_OR_RETURN(const MkvSeekHead head,
-                           ParseSeekHead(element.span().subspan(header_size)));
+  LUX_ASSIGN_OR_RETURN(const MkvSeekHead head,
+                       ParseSeekHead(element.span().subspan(header_size)));
   if (!cues_position_.has_value()) {
     cues_position_ = head.cues_position;
   }
@@ -466,8 +466,7 @@ absl::Status MatroskaDemuxer::OnSeekHead(const penumbra::SharedBytes& element,
 
 absl::Status MatroskaDemuxer::OnInfo(const penumbra::SharedBytes& element,
                                      size_t header_size) {
-  ALUMBRA_ASSIGN_OR_RETURN(info_,
-                           ParseInfo(element.span().subspan(header_size)));
+  LUX_ASSIGN_OR_RETURN(info_, ParseInfo(element.span().subspan(header_size)));
   info_seen_ = true;
   if (tracks_pending_) {
     return Announce();
@@ -477,8 +476,8 @@ absl::Status MatroskaDemuxer::OnInfo(const penumbra::SharedBytes& element,
 
 absl::Status MatroskaDemuxer::OnTracks(const penumbra::SharedBytes& element,
                                        size_t header_size) {
-  ALUMBRA_ASSIGN_OR_RETURN(raw_tracks_,
-                           ParseTracks(element.span().subspan(header_size)));
+  LUX_ASSIGN_OR_RETURN(raw_tracks_,
+                       ParseTracks(element.span().subspan(header_size)));
   tracks_pending_ = true;
   if (info_seen_) {
     return Announce();
@@ -488,8 +487,8 @@ absl::Status MatroskaDemuxer::OnTracks(const penumbra::SharedBytes& element,
 
 absl::Status MatroskaDemuxer::OnCues(const penumbra::SharedBytes& element,
                                      size_t header_size) {
-  ALUMBRA_ASSIGN_OR_RETURN(cue_points_,
-                           ParseCues(element.span().subspan(header_size)));
+  LUX_ASSIGN_OR_RETURN(cue_points_,
+                       ParseCues(element.span().subspan(header_size)));
   cues_seen_ = true;
   scan_points_.clear();
   scan_dirty_ = false;
@@ -505,9 +504,8 @@ absl::Status MatroskaDemuxer::OnCues(const penumbra::SharedBytes& element,
 
 absl::Status MatroskaDemuxer::OnClusterTimestamp(
     const penumbra::SharedBytes& element, size_t header_size) {
-  ALUMBRA_ASSIGN_OR_RETURN(
-      const uint64_t ticks,
-      ReadEbmlUnsigned(element.span().subspan(header_size)));
+  LUX_ASSIGN_OR_RETURN(const uint64_t ticks,
+                       ReadEbmlUnsigned(element.span().subspan(header_size)));
   if (ticks > kMaxMkvTimeline) {
     return codec::Corrupt("cluster timestamp is out of range");
   }
@@ -614,8 +612,8 @@ absl::Status MatroskaDemuxer::Announce() {
   size_t skipped = 0;
   std::string unsupported_codec;
   for (const MkvTrack& raw : raw_tracks_) {
-    ALUMBRA_ASSIGN_OR_RETURN(std::optional<MkvTrackConfig> config,
-                             BuildTrackConfig(raw, *base));
+    LUX_ASSIGN_OR_RETURN(std::optional<MkvTrackConfig> config,
+                         BuildTrackConfig(raw, *base));
     if (!config.has_value()) {
       ++skipped;
       if (unsupported_codec.empty() && !raw.codec_id.empty()) {

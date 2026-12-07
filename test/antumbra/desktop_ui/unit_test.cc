@@ -6,34 +6,50 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
-#include "alumbra/design_tokens/design_tokens.h"
-#include "alumbra/desktop_ui/animation.h"
-#include "alumbra/desktop_ui/compose.h"
-#include "alumbra/desktop_ui/draw_list.h"
-#include "alumbra/desktop_ui/embedded_font.h"
-#include "alumbra/desktop_ui/font_face.h"
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/glyph_atlas.h"
-#include "alumbra/desktop_ui/icons.h"
-#include "alumbra/desktop_ui/input_translator.h"
-#include "alumbra/desktop_ui/layout.h"
-#include "alumbra/desktop_ui/strings.h"
-#include "alumbra/desktop_ui/style.h"
-#include "alumbra/desktop_ui/text_shaper.h"
 #include "harness.h"
+#include "lux/design_tokens/design_tokens.h"
+#include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/compose.h"
+#include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/embedded_font.h"
+#include "lux/desktop_ui/font_face.h"
+#include "lux/desktop_ui/generated/icon_ids.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/glyph_atlas.h"
+#include "lux/desktop_ui/icons.h"
+#include "lux/desktop_ui/input_translator.h"
+#include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/player_menu.h"
+#include "lux/desktop_ui/strings.h"
+#include "lux/desktop_ui/style.h"
+#include "lux/desktop_ui/text_shaper.h"
+#include "lux/desktop_ui/text_wrap.h"
+#include "penumbra/interface/port_types.h"
 #include "scenarios.h"
+#include "umbra/observability/log.h"
+#include "umbra/player/ass_parser.h"
+#include "umbra/player/text_track.h"
+#include "umbra/player/tracks.h"
+#include "umbra/player/webvtt_parser.h"
+#include "umbra/settings/platform.h"
+#include "umbra/settings/settings_keys.h"
+#include "umbra/settings/store.h"
+#include "umbra/text/caption_preferences.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/keyboard_map.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 const TextShaper& Shaper() {
@@ -126,6 +142,12 @@ TEST(GlyphAtlasTest, ReportsFullnessAndRecoversAfterReset) {
 TEST(IconTest, MapsTokensAndFallsBackToADot) {
   EXPECT_EQ(IconFromToken("icon.play"), IconId::kPlay);
   EXPECT_EQ(IconFromToken("icon.volume_off"), IconId::kVolumeOff);
+  EXPECT_EQ(IconFromToken("icon.volume"), IconId::kVolumeOn);
+  EXPECT_EQ(IconFromToken("icon.seek"), IconId::kSeek);
+  EXPECT_EQ(IconFromToken("icon.pip"), IconId::kPip);
+  EXPECT_EQ(IconFromToken("icon.captions"), IconId::kCaptions);
+  EXPECT_EQ(IconFromToken("icon.spinner"), IconId::kSpinner);
+  EXPECT_EQ(IconFromToken("icon.error"), IconId::kError);
   EXPECT_EQ(IconFromToken("icon.something_custom"), IconId::kDot);
 }
 
@@ -155,15 +177,159 @@ TEST(IconTest, SignedDistanceFieldsAreInsideAtTheirCentres) {
   }
 }
 
+TEST(StringsTest, SelectorsAcceptWhitespaceAfterTheLastBranch) {
+  const std::vector<umbra::ui::TextArg> args = {
+      umbra::ui::TextArg{.name = "seconds", .value = std::int64_t{2}}};
+  EXPECT_EQ(
+      FormatPattern("{seconds, plural, one {# second} other {# seconds} }",
+                    args, Locale::kEnglish),
+      "2 seconds");
+  EXPECT_EQ(
+      FormatPattern("{seconds, plural,\n one {# second}\n other {# seconds}\n}",
+                    args, Locale::kEnglish),
+      "2 seconds");
+  EXPECT_EQ(
+      FormatPattern(
+          "{seconds, plural, one {# second} other {# seconds} \t\n}",
+          {umbra::ui::TextArg{.name = "seconds", .value = std::int64_t{1}}},
+          Locale::kEnglish),
+      "1 second");
+  EXPECT_EQ(FormatPattern("{seconds, plural, one {# секунду} few {# секунды} "
+                          "many {# секунд} other {# секунды} }",
+                          args, Locale::kRussian),
+            "2 секунды");
+}
+
 TEST(StringsTest, FormatsClocksAndPlaceholders) {
   EXPECT_EQ(FormatClock(0, false), "0:00");
   EXPECT_EQ(FormatClock(75'000'000, false), "1:15");
   EXPECT_EQ(FormatClock(3'725'000'000, false), "1:02:05");
   const StringCatalogue english;
+  EXPECT_EQ(
+      english.Resolve(
+          "error.message",
+          {umbra::ui::TextArg{.name = "category",
+                              .value = std::string("network")},
+           umbra::ui::TextArg{.name = "code", .value = std::int64_t{1001}}}),
+      "Network error 1001.");
   EXPECT_EQ(english.Resolve("error.message",
+                            {umbra::ui::TextArg{.name = "category",
+                                                .value = std::string("decode")},
+                             umbra::ui::TextArg{.name = "code",
+                                                .value = std::int64_t{4001}}}),
+            "Decoder error 4001.");
+  EXPECT_EQ(
+      english.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{1}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "1 second of 2 seconds");
+  EXPECT_EQ(
+      english.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{65}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{3600}}}),
+      "65 seconds of 3600 seconds");
+  EXPECT_EQ(
+      english.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{-1}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "-1 second of 2 seconds");
+  EXPECT_EQ(english.Resolve("announce.seeked",
+                            {umbra::ui::TextArg{.name = "position_s",
+                                                .value = std::int64_t{1}}}),
+            "Playback position changed to 1 second");
+  EXPECT_EQ(english.Resolve("announce.error",
                             {umbra::ui::TextArg{.name = "code",
                                                 .value = std::int64_t{1001}}}),
-            "Playback stopped. Error 1001.");
+            "Playback error 1001");
+  EXPECT_EQ(
+      StringCatalogue(Locale::kPseudoAccented)
+          .Resolve(
+              "ad.pod_position",
+              {umbra::ui::TextArg{.name = "index", .value = std::int64_t{2}},
+               umbra::ui::TextArg{.name = "count", .value = std::int64_t{3}}}),
+      "[Ád 2 óf 3 ~~~]");
+  EXPECT_EQ(
+      StringCatalogue(Locale::kPseudoMirrored)
+          .Resolve(
+              "ad.pod_position",
+              {umbra::ui::TextArg{.name = "index", .value = std::int64_t{2}},
+               umbra::ui::TextArg{.name = "count", .value = std::int64_t{3}}}),
+      "[Ad 2 of 3]");
+  EXPECT_EQ(english.Resolve("value.live",
+                            {umbra::ui::TextArg{.name = "behind_s",
+                                                .value = std::int64_t{1}}}),
+            "Live, 1 second behind");
+  EXPECT_EQ(english.Resolve("value.live",
+                            {umbra::ui::TextArg{.name = "behind_s",
+                                                .value = std::int64_t{101}}}),
+            "Live, 101 seconds behind");
+  EXPECT_EQ(english.Resolve("value.live",
+                            {umbra::ui::TextArg{
+                                .name = "behind_s",
+                                .value = std::int64_t{9'007'199'254'740'993}}}),
+            "Live, 9007199254740993 seconds behind");
+  const StringCatalogue russian(Locale::kRussian);
+  EXPECT_EQ(russian.Resolve("value.live",
+                            {umbra::ui::TextArg{.name = "behind_s",
+                                                .value = std::int64_t{5}}}),
+            "Прямой эфир, отставание на 5 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{1}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "1 секунда из 2 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{3}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{5}}}),
+      "3 секунды из 5 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{11}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{21}}}),
+      "11 секунд из 21 секунды");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{-2}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "-2 секунды из 2 секунд");
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = std::int64_t{-5}},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{2}}}),
+      "-5 секунд из 2 секунд");
+  EXPECT_EQ(russian.Resolve("announce.seeked",
+                            {umbra::ui::TextArg{.name = "position_s",
+                                                .value = std::int64_t{5}}}),
+            "Позиция воспроизведения изменена на 5 секунд");
+  const std::vector<std::pair<std::int64_t, std::string>> russian_forms{
+      {0, "0 секунд из 1 секунды"},    {2, "2 секунды из 1 секунды"},
+      {4, "4 секунды из 1 секунды"},   {5, "5 секунд из 1 секунды"},
+      {14, "14 секунд из 1 секунды"},  {21, "21 секунда из 1 секунды"},
+      {22, "22 секунды из 1 секунды"}, {25, "25 секунд из 1 секунды"},
+  };
+  for (const auto& [elapsed, expected] : russian_forms) {
+    EXPECT_EQ(
+        russian.Resolve(
+            "value.time_of_total",
+            {umbra::ui::TextArg{.name = "elapsed_s", .value = elapsed},
+             umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{1}}}),
+        expected);
+  }
+  EXPECT_EQ(
+      russian.Resolve(
+          "value.time_of_total",
+          {umbra::ui::TextArg{.name = "elapsed_s", .value = 1.5},
+           umbra::ui::TextArg{.name = "total_s", .value = std::int64_t{1}}}),
+      "1.5 секунды из 1 секунды");
 }
 
 TEST(InputTranslatorTest, LetterKeysUseSharedLowercaseBindings) {
@@ -251,7 +417,7 @@ class LayoutTest : public ::testing::Test {
 
 TEST_F(LayoutTest, EveryControlMeetsTheMinimumTargetAndStaysInside) {
   const Layout layout = Compute(testing::Playing, Size{480, 270});
-  const auto target = static_cast<float>(tokens_.alumbra_token_target_sminimum);
+  const auto target = static_cast<float>(tokens_.lux_token_target_sminimum);
   ASSERT_GE(layout.controls.size(), 5U);
   for (const ControlLayout& control : layout.controls) {
     EXPECT_GE(control.hit.height, target);
@@ -285,7 +451,7 @@ TEST_F(LayoutTest, AdControlsDoNotIntersectTheProviderReservedRegion) {
   ASSERT_TRUE(layout.ad_position.has_value());
   ASSERT_TRUE(layout.ad_countdown.has_value());
   EXPECT_EQ(layout.ad_position->text, "Ad 1 of 3");
-  EXPECT_EQ(layout.ad_countdown->text, "Skip in 7s");
+  EXPECT_EQ(layout.ad_countdown->text, "Skip in 7 seconds");
   for (const ControlLayout& control : layout.controls) {
     EXPECT_FALSE(layout.IntersectsProviderReserved(control.hit));
   }
@@ -454,11 +620,124 @@ TEST_F(LayoutTest, ErrorPanelIsCentredAndStartAligned) {
   EXPECT_NEAR(panel.Centre().x, 240.0F, 0.5F);
   EXPECT_NEAR(panel.Centre().y, layout.band.y / 2, 0.5F);
   EXPECT_LT(layout.error->icon.x, panel.Centre().x);
-  EXPECT_FALSE(layout.error->title.shaped.glyphs.empty());
+  ASSERT_FALSE(layout.error->title.empty());
+  EXPECT_FALSE(layout.error->title.front().shaped.glyphs.empty());
   const Layout mirrored =
       Compute(testing::Failed, Size{480, 270}, {}, Locale::kPseudoMirrored);
   ASSERT_TRUE(mirrored.error.has_value());
   EXPECT_GT(mirrored.error->icon.x, mirrored.error->panel.Centre().x);
+}
+
+TEST_F(LayoutTest, ErrorTextWrapsToStayInsideThePanelAtNarrowViewports) {
+  const std::vector<Locale> locales = {Locale::kEnglish, Locale::kRussian,
+                                       Locale::kPseudoAccented,
+                                       Locale::kPseudoMirrored};
+  for (const Locale locale : locales) {
+    for (const float width : {320.0F, 200.0F, 120.0F}) {
+      for (auto* scenario : {&testing::Failed, &testing::FailedOther}) {
+        SCOPED_TRACE(::testing::Message()
+                     << "locale " << static_cast<int>(locale) << " width "
+                     << width);
+        const Layout layout = Compute(scenario, Size{width, 270}, {}, locale);
+        ASSERT_TRUE(layout.error.has_value());
+        const ErrorLayout& error = *layout.error;
+        EXPECT_GE(error.panel.x, 0.0F);
+        EXPECT_LE(error.panel.Right(), width + 0.01F);
+        ASSERT_FALSE(error.title.empty());
+        ASSERT_FALSE(error.message.empty());
+        for (const std::vector<TextBlock>* group :
+             {&error.title, &error.message}) {
+          for (const TextBlock& line : *group) {
+            const float advance = line.shaped.advance * line.font_size;
+            EXPECT_GE(line.origin.x, error.panel.x) << line.text;
+            EXPECT_LE(line.origin.x + advance, error.panel.Right() + 0.01F)
+                << line.text;
+            EXPECT_LE(line.origin.y, error.panel.Bottom()) << line.text;
+          }
+        }
+      }
+    }
+  }
+}
+
+TEST_F(LayoutTest, WrappedErrorMessageKeepsTheTrailingErrorCode) {
+  const Layout layout =
+      Compute(testing::FailedOther, Size{320, 270}, {}, Locale::kRussian);
+  ASSERT_TRUE(layout.error.has_value());
+  EXPECT_GT(layout.error->message.size(), 1U);
+  std::string joined;
+  for (const TextBlock& line : layout.error->message) {
+    if (!joined.empty()) {
+      joined += ' ';
+    }
+    joined += line.text;
+  }
+  EXPECT_EQ(joined, "Воспроизведение остановлено. Ошибка 2001.");
+  const Layout wide =
+      Compute(testing::FailedOther, Size{1280, 270}, {}, Locale::kRussian);
+  ASSERT_TRUE(wide.error.has_value());
+  EXPECT_EQ(wide.error->message.size(), 1U);
+  EXPECT_GT(layout.error->panel.height, wide.error->panel.height);
+}
+
+TEST(TextWrapTest, KeepsShortTextOnOneLineAndWrapsAtSpaces) {
+  const TextShaper& shaper = Shaper();
+  const std::string text = "Playback stopped. Error 2001.";
+  const float full = shaper.Shape(text, TextDirection::kLeftToRight).advance;
+  EXPECT_EQ(WrapText(shaper, TextDirection::kLeftToRight, text, 1.0F, full + 1),
+            std::vector<std::string>{text});
+  EXPECT_EQ(WrapText(shaper, TextDirection::kLeftToRight, text, 1.0F, 0.0F),
+            std::vector<std::string>{text});
+  const std::vector<std::string> lines =
+      WrapText(shaper, TextDirection::kLeftToRight, text, 1.0F, full * 0.6F);
+  ASSERT_GT(lines.size(), 1U);
+  std::string joined;
+  for (const std::string& line : lines) {
+    EXPECT_LE(shaper.Shape(line, TextDirection::kLeftToRight).advance,
+              full * 0.6F);
+    joined += joined.empty() ? line : " " + line;
+  }
+  EXPECT_EQ(joined, text);
+}
+
+TEST(TextWrapTest, BreaksOverlongWordsOnCodePointBoundaries) {
+  const TextShaper& shaper = Shaper();
+  const std::string word = "Воспроизведение";
+  const float full = shaper.Shape(word, TextDirection::kLeftToRight).advance;
+  const std::vector<std::string> lines =
+      WrapText(shaper, TextDirection::kLeftToRight, word, 1.0F, full / 3);
+  ASSERT_GT(lines.size(), 1U);
+  std::string joined;
+  for (const std::string& line : lines) {
+    EXPECT_FALSE(line.empty());
+    EXPECT_NE(static_cast<unsigned char>(line.front()) & 0xC0, 0x80);
+    joined += line;
+  }
+  EXPECT_EQ(joined, word);
+}
+
+TEST(TextWrapTest, CollapsesRepeatedSpacesAndNeverReturnsNoLines) {
+  const TextShaper& shaper = Shaper();
+  EXPECT_EQ(
+      WrapText(shaper, TextDirection::kLeftToRight, "   ", 1.0F, 0.001F).size(),
+      1U);
+  const std::vector<std::string> lines =
+      WrapText(shaper, TextDirection::kLeftToRight, "aa    bb", 1.0F, 0.001F);
+  for (const std::string& line : lines) {
+    EXPECT_FALSE(line.empty());
+  }
+}
+
+TEST_F(LayoutTest, AnUnbreakableErrorWordIsBrokenAtCharacterBoundaries) {
+  const Layout layout =
+      Compute(testing::FailedOther, Size{60, 270}, {}, Locale::kRussian);
+  ASSERT_TRUE(layout.error.has_value());
+  std::string joined;
+  for (const TextBlock& line : layout.error->message) {
+    joined += line.text;
+    EXPECT_FALSE(line.text.empty());
+  }
+  EXPECT_NE(joined.find("Воспроизведение"), std::string::npos);
 }
 
 TEST_F(LayoutTest, SpinnerOnlyAppearsWhileBuffering) {
@@ -497,8 +776,230 @@ class ComposeTest : public LayoutTest {
     return Compose(input);
   }
 
+  DrawList Captions(const std::vector<umbra::player::TextCue>& cues,
+                    std::int64_t media_time_us) {
+    return RunCaptions(cues, media_time_us, Size{480, 270});
+  }
+
+  DrawList RunCaptions(const std::vector<umbra::player::TextCue>& cues,
+                       std::int64_t media_time_us, Size viewport,
+                       penumbra::CaptionPreferences preferences = {},
+                       Rect video_rect = {}, float chrome_alpha = 0,
+                       CaptionLayoutOptions caption_layout = {}) {
+    layout_ = Compute(testing::Playing, viewport);
+    FrameInput input;
+    input.view_model = snapshot_.get();
+    input.layout = &layout_;
+    input.tokens = &tokens_;
+    input.shaper = &Shaper();
+    input.catalogue = &catalogue_;
+    input.chrome_alpha = chrome_alpha;
+    input.viewport = viewport;
+    input.video_rect = video_rect;
+    input.captions = &cues;
+    input.media_time_us = media_time_us;
+    input.caption_preferences = preferences;
+    input.caption_layout = caption_layout;
+    return Compose(input);
+  }
+
   Layout layout_;
 };
+
+TEST_F(ComposeTest, RendersParsedAssPositionAndFade) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 480\nPlayResY: 270\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:01.00,0:00:03.00,"
+      "{\\pos(120,135)\\an5\\fad(1000,1000)}Hi\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  const DrawList half = Captions(parsed.cues, 1500000);
+  ASSERT_GE(half.Size(), 2U);
+  const auto* box = std::get_if<RoundedRectCommand>(half.Commands().data());
+  const auto* glyph = std::get_if<GlyphCommand>(&half.Commands()[1]);
+  ASSERT_NE(box, nullptr);
+  ASSERT_NE(glyph, nullptr);
+  EXPECT_NEAR(box->rect.Centre().x, 120.0F, 0.001F);
+  EXPECT_NEAR(box->rect.Centre().y, 135.0F, 0.001F);
+  EXPECT_NEAR(glyph->color.alpha, 0.5F, 0.001F);
+  const DrawList full = Captions(parsed.cues, 2000000);
+  const auto* full_box =
+      std::get_if<RoundedRectCommand>(full.Commands().data());
+  const auto* full_glyph = std::get_if<GlyphCommand>(&full.Commands()[1]);
+  ASSERT_NE(full_box, nullptr);
+  ASSERT_NE(full_glyph, nullptr);
+  EXPECT_NEAR(box->fill.alpha * 2, full_box->fill.alpha, 0.001F);
+  EXPECT_NEAR(full_glyph->color.alpha, 1.0F, 0.001F);
+  EXPECT_EQ(Captions(parsed.cues, 2500000), half);
+  const DrawList start = Captions(parsed.cues, 1000000);
+  const auto* start_glyph = std::get_if<GlyphCommand>(&start.Commands()[1]);
+  ASSERT_NE(start_glyph, nullptr);
+  EXPECT_FLOAT_EQ(start_glyph->color.alpha, 0.0F);
+  EXPECT_TRUE(Captions(parsed.cues, 3000000).Empty());
+}
+
+TEST_F(ComposeTest, OverlappingFadesMultiplyRunAlpha) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\fad(2000,2000)}A\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  auto cues = parsed.cues;
+  cues[0].runs[0].has_foreground_color = true;
+  cues[0].runs[0].foreground_argb = 0x80FFFFFF;
+  const DrawList result = Captions(cues, 500000);
+  const auto* glyph = std::get_if<GlyphCommand>(&result.Commands()[1]);
+  ASSERT_NE(glyph, nullptr);
+  EXPECT_NEAR(glyph->color.alpha, (128.0F / 255.0F) * 0.25F, 0.001F);
+}
+
+TEST_F(ComposeTest, RendersAssLinesAndKeepsPositionedCuesOverlapping) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 480\nPlayResY: 270\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,"
+      "{\\an7\\pos(100,80)}A\\NB\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,"
+      "{\\an7\\pos(100,80)}C\n");
+  ASSERT_EQ(parsed.cues.size(), 2U);
+  const DrawList list = Captions(parsed.cues, 1000000);
+  ASSERT_EQ(list.Size(), 5U);
+  const auto* first = std::get_if<RoundedRectCommand>(list.Commands().data());
+  const auto* second = std::get_if<RoundedRectCommand>(&list.Commands()[1]);
+  const auto* first_glyph = std::get_if<GlyphCommand>(&list.Commands()[2]);
+  const auto* second_glyph = std::get_if<GlyphCommand>(&list.Commands()[3]);
+  const auto* third_glyph = std::get_if<GlyphCommand>(&list.Commands()[4]);
+  ASSERT_NE(first, nullptr);
+  ASSERT_NE(second, nullptr);
+  ASSERT_NE(first_glyph, nullptr);
+  ASSERT_NE(second_glyph, nullptr);
+  ASSERT_NE(third_glyph, nullptr);
+  EXPECT_FLOAT_EQ(first->rect.x, 100.0F);
+  EXPECT_FLOAT_EQ(first->rect.y, 80.0F);
+  EXPECT_FLOAT_EQ(second->rect.x, 100.0F);
+  EXPECT_FLOAT_EQ(second->rect.y, 80.0F);
+  EXPECT_GT(second_glyph->origin.y, first_glyph->origin.y);
+  EXPECT_FLOAT_EQ(third_glyph->origin.y, first_glyph->origin.y);
+}
+
+TEST_F(ComposeTest, PositionedCaptionsFollowTheFittedVideoRectangle) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 100\nPlayResY: 100\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an5\\pos(50,50)}A\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an7\\pos(0,0)}B\n");
+  ASSERT_EQ(parsed.cues.size(), 2U);
+  const DrawList full =
+      RunCaptions(parsed.cues, 1000000, Size{480, 270}, {}, Rect{});
+  const Rect video{60, 0, 360, 270};
+  const DrawList fitted =
+      RunCaptions(parsed.cues, 1000000, Size{480, 270}, {}, video);
+  ASSERT_EQ(fitted.Size(), full.Size());
+  const auto* centre =
+      std::get_if<RoundedRectCommand>(fitted.Commands().data());
+  const auto* corner = std::get_if<RoundedRectCommand>(&fitted.Commands()[1]);
+  ASSERT_NE(centre, nullptr);
+  ASSERT_NE(corner, nullptr);
+  EXPECT_NEAR(centre->rect.Centre().x, video.Centre().x, 0.5F);
+  EXPECT_NEAR(centre->rect.Centre().y, video.Centre().y, 0.5F);
+  EXPECT_NEAR(corner->rect.x, video.x, 0.5F);
+  EXPECT_NEAR(corner->rect.y, video.y, 0.5F);
+  EXPECT_NE(fitted, full);
+}
+
+TEST_F(ComposeTest, WebVttCaptionsStayOnTheWindowViewport) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000\nV\n");
+  ASSERT_EQ(webvtt.cues.size(), 1U);
+  EXPECT_EQ(RunCaptions(webvtt.cues, 1000000, Size{480, 270}, {},
+                        Rect{60, 0, 360, 270}),
+            Captions(webvtt.cues, 1000000));
+}
+
+TEST_F(ComposeTest, ClipsAssGlyphsThatOverflowTheVideoRectangle) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an7}Wide caption\\NSecond line\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  const Rect video{200, 100, 35, 30};
+  const DrawList list =
+      RunCaptions(parsed.cues, 1000000, Size{480, 270}, {}, video);
+  ASSERT_GE(list.Size(), 4U);
+  const auto* clip = std::get_if<PushClipCommand>(&list.Commands()[1]);
+  ASSERT_NE(clip, nullptr);
+  EXPECT_EQ(clip->rect, video);
+  EXPECT_TRUE(std::holds_alternative<PopClipCommand>(list.Commands().back()));
+}
+
+TEST_F(ComposeTest, PreservesPercentageWebVttRenderingAndCueOrder) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000 "
+      "line:30% position:25% size:80% vertical:rl\nV\n");
+  ASSERT_EQ(webvtt.cues.size(), 1U);
+  ASSERT_FALSE(webvtt.cues[0].snap_to_lines);
+  auto legacy = webvtt.cues;
+  legacy[0].snap_to_lines = true;
+  const DrawList original = Captions(legacy, 1000000);
+  EXPECT_EQ(Captions(webvtt.cues, 1000000), original);
+  const auto* box = std::get_if<RoundedRectCommand>(original.Commands().data());
+  ASSERT_NE(box, nullptr);
+  EXPECT_FLOAT_EQ(box->rect.width, 384.0F);
+  EXPECT_FLOAT_EQ(box->rect.x, 48.0F);
+  const auto ass = umbra::player::AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\an7}A\n");
+  ASSERT_EQ(ass.cues.size(), 1U);
+  const std::vector cues = {ass.cues[0], webvtt.cues[0]};
+  const DrawList mixed = Captions(cues, 1000000);
+  ASSERT_EQ(mixed.Size(), 4U);
+  const auto* second = std::get_if<RoundedRectCommand>(&mixed.Commands()[1]);
+  ASSERT_NE(second, nullptr);
+  EXPECT_EQ(second->rect, box->rect);
+}
+
+TEST_F(ComposeTest, AvoidsOverlapsForAlignmentOnlyAssCues) {
+  for (const std::string alignment : {"2", "8"}) {
+    std::string script =
+        "[Events]\nFormat: Start,End,Text\n"
+        "Dialogue: 0:00:00.00,0:00:02.00,{\\an";
+    script += alignment;
+    script += "}A\nDialogue: 0:00:00.00,0:00:02.00,{\\an";
+    script += alignment;
+    script += "}B\n";
+    const auto parsed = umbra::player::AssParser::Parse(script);
+    ASSERT_EQ(parsed.cues.size(), 2U);
+    const DrawList list = Captions(parsed.cues, 1000000);
+    ASSERT_EQ(list.Size(), 4U);
+    const auto* first = std::get_if<RoundedRectCommand>(list.Commands().data());
+    const auto* second = std::get_if<RoundedRectCommand>(&list.Commands()[1]);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+    if (alignment == "2") {
+      EXPECT_LE(second->rect.Bottom(), first->rect.y);
+    } else {
+      EXPECT_GE(second->rect.y, first->rect.Bottom());
+    }
+  }
+}
+
+umbra::player::TextCue CaptionCue(std::string text) {
+  umbra::player::TextCue cue;
+  cue.start_time = 0;
+  cue.end_time = 1;
+  umbra::player::StyledTextRun run;
+  run.text = std::move(text);
+  cue.runs.push_back(std::move(run));
+  return cue;
+}
+
+std::vector<Rect> CaptionBoxes(const DrawList& list) {
+  std::vector<Rect> boxes;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
+      boxes.push_back(box->rect);
+    }
+  }
+  return boxes;
+}
 
 TEST_F(ComposeTest, IsADeterministicFunctionOfItsInputs) {
   const DrawList first = Run(testing::Playing, 1.0F, 1234);
@@ -520,6 +1021,546 @@ TEST_F(ComposeTest, ChromeAlphaScalesEveryChromeColour) {
       EXPECT_LE(box->fill.alpha, 0.5F + 1e-6F);
     }
   }
+}
+
+TEST_F(ComposeTest, PositionOffsetTranslatesCaptionGroupAndPreservesSpacing) {
+  auto first = CaptionCue("A");
+  auto second = CaptionCue("B");
+  first.position = 50;
+  second.position = 50;
+  const std::vector cues = {first, second};
+  const Size viewport{480, 270};
+  const auto baseline = CaptionBoxes(RunCaptions(cues, 500000, viewport));
+  ASSERT_EQ(baseline.size(), 2U);
+
+  penumbra::CaptionPreferences preferences;
+  preferences.position_offset_percent = 10;
+  const auto down =
+      CaptionBoxes(RunCaptions(cues, 500000, viewport, preferences));
+  ASSERT_EQ(down.size(), 2U);
+  EXPECT_FLOAT_EQ(down[0].y - baseline[0].y, 27.0F);
+  EXPECT_FLOAT_EQ(down[1].y - baseline[1].y, 27.0F);
+  EXPECT_FLOAT_EQ(down[1].y - down[0].y, baseline[1].y - baseline[0].y);
+
+  preferences.position_offset_percent = -10;
+  const auto up =
+      CaptionBoxes(RunCaptions(cues, 500000, viewport, preferences));
+  ASSERT_EQ(up.size(), 2U);
+  EXPECT_FLOAT_EQ(up[0].y - baseline[0].y, -27.0F);
+  EXPECT_FLOAT_EQ(up[1].y - baseline[1].y, -27.0F);
+
+  preferences.position_offset_percent = 0;
+  const auto zero =
+      CaptionBoxes(RunCaptions(cues, 500000, viewport, preferences));
+  ASSERT_EQ(zero.size(), 2U);
+  EXPECT_FLOAT_EQ(zero[0].y, baseline[0].y);
+  EXPECT_FLOAT_EQ(zero[1].y, baseline[1].y);
+}
+
+TEST_F(ComposeTest, PositionOffsetClampsCaptionGroupToViewport) {
+  auto cue = CaptionCue("A");
+  cue.position = 50;
+  const Size viewport{480, 270};
+  penumbra::CaptionPreferences preferences;
+  preferences.position_offset_percent = 50;
+  const auto down =
+      CaptionBoxes(RunCaptions({cue}, 500000, viewport, preferences));
+  ASSERT_EQ(down.size(), 1U);
+  EXPECT_FLOAT_EQ(down[0].Bottom(), viewport.height);
+
+  preferences.position_offset_percent = -50;
+  const auto up =
+      CaptionBoxes(RunCaptions({cue}, 500000, viewport, preferences));
+  ASSERT_EQ(up.size(), 1U);
+  EXPECT_FLOAT_EQ(up[0].y, 0.0F);
+}
+
+TEST_F(ComposeTest, PositionOffsetDoesNotForceOversizedCaptionIntoViewport) {
+  const auto cue = CaptionCue("A");
+  const Size viewport{480, 20};
+  const auto baseline = CaptionBoxes(RunCaptions({cue}, 500000, viewport));
+  ASSERT_EQ(baseline.size(), 1U);
+  ASSERT_GT(baseline[0].height, viewport.height);
+
+  penumbra::CaptionPreferences preferences;
+  preferences.position_offset_percent = 10;
+  const auto shifted =
+      CaptionBoxes(RunCaptions({cue}, 500000, viewport, preferences));
+  ASSERT_EQ(shifted.size(), 1U);
+  EXPECT_FLOAT_EQ(shifted[0].y - baseline[0].y, 2.0F);
+}
+
+TEST_F(ComposeTest, InvalidPositionOffsetsAreIgnoredAndLogged) {
+  class CapturingSink final : public umbra::observability::Sink {
+   public:
+    void Write(const umbra::observability::LogRecord& record) override {
+      messages.push_back(record.message);
+    }
+    std::vector<std::string> messages;
+  };
+  const auto cue = CaptionCue("A");
+  const Size viewport{480, 270};
+  const auto baseline = CaptionBoxes(RunCaptions({cue}, 500000, viewport));
+  ASSERT_EQ(baseline.size(), 1U);
+  const auto sink = std::make_shared<CapturingSink>();
+  umbra::observability::SetSink(sink);
+  penumbra::CaptionPreferences preferences;
+  for (const int offset : {-51, 51, std::numeric_limits<int>::max()}) {
+    preferences.position_offset_percent = offset;
+    const auto boxes =
+        CaptionBoxes(RunCaptions({cue}, 500000, viewport, preferences));
+    EXPECT_EQ(boxes.size(), 1U);
+    if (boxes.size() == 1U) {
+      EXPECT_FLOAT_EQ(boxes[0].y, baseline[0].y);
+    }
+  }
+  umbra::observability::SetSink(nullptr);
+  EXPECT_TRUE(std::ranges::any_of(sink->messages, [](const auto& message) {
+    return message == "Invalid caption position offset preference";
+  }));
+}
+
+class CaptionControlsTest : public ComposeTest {
+ protected:
+  static constexpr Size kViewport{480, 270};
+
+  static umbra::player::TextCue BottomCue(std::string text) {
+    auto cue = CaptionCue(std::move(text));
+    cue.position = 100;
+    return cue;
+  }
+
+  Rect OnlyBox(const std::vector<umbra::player::TextCue>& cues, float alpha,
+               const CaptionLayoutOptions& options = {},
+               penumbra::CaptionPreferences preferences = {}) {
+    const auto boxes = CaptionBoxes(RunCaptions(
+        cues, 500000, kViewport, preferences, Rect{}, alpha, options));
+    EXPECT_FALSE(boxes.empty());
+    return boxes.empty() ? Rect{} : boxes.front();
+  }
+};
+
+TEST_F(CaptionControlsTest, VisibleControlsMoveBottomCaptionsAboveTheBand) {
+  const std::vector cues = {BottomCue("A")};
+  const Rect hidden = OnlyBox(cues, 0);
+  ASSERT_GT(hidden.Bottom(), layout_.band.y);
+  const Rect shown = OnlyBox(cues, 1);
+  EXPECT_LE(shown.Bottom(), layout_.band.y + 0.001F);
+  EXPECT_FLOAT_EQ(shown.height, hidden.height);
+  EXPECT_FLOAT_EQ(shown.x, hidden.x);
+  EXPECT_LT(shown.y, hidden.y);
+}
+
+TEST_F(CaptionControlsTest, HidingTheControlsRestoresTheOriginalPosition) {
+  const std::vector cues = {BottomCue("A")};
+  const Rect hidden = OnlyBox(cues, 0);
+  const Rect shown = OnlyBox(cues, 1);
+  const Rect hiding = OnlyBox(cues, 0.5F);
+  EXPECT_GT(hiding.y, shown.y);
+  EXPECT_LT(hiding.y, hidden.y);
+  EXPECT_EQ(OnlyBox(cues, 0), hidden);
+  EXPECT_EQ(OnlyBox(cues, 1), shown);
+}
+
+TEST_F(CaptionControlsTest, MovingForTheControlsOnlyTranslatesTheGlyphs) {
+  const std::vector cues = {BottomCue("AB")};
+  const auto glyphs = [&](float alpha) {
+    std::vector<GlyphCommand> result;
+    for (const DrawCommand& command :
+         RunCaptions(cues, 500000, kViewport, {}, Rect{}, alpha, {})
+             .Commands()) {
+      if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+        result.push_back(*glyph);
+      }
+      if (result.size() == 2U) {
+        break;
+      }
+    }
+    return result;
+  };
+  const auto hidden = glyphs(0);
+  const auto shown = glyphs(1);
+  ASSERT_EQ(hidden.size(), 2U);
+  ASSERT_EQ(shown.size(), 2U);
+  const float delta = shown[0].origin.y - hidden[0].origin.y;
+  EXPECT_LT(delta, 0.0F);
+  for (std::size_t index = 0; index < hidden.size(); ++index) {
+    EXPECT_EQ(shown[index].glyph, hidden[index].glyph);
+    EXPECT_FLOAT_EQ(shown[index].font_size, hidden[index].font_size);
+    EXPECT_FLOAT_EQ(shown[index].origin.x, hidden[index].origin.x);
+    EXPECT_FLOAT_EQ(shown[index].origin.y - hidden[index].origin.y, delta);
+  }
+}
+
+TEST_F(CaptionControlsTest, AvoidanceCanBeDisabled) {
+  const std::vector cues = {BottomCue("A")};
+  const Rect hidden = OnlyBox(cues, 0);
+  CaptionLayoutOptions options;
+  options.avoid_controls = false;
+  EXPECT_EQ(OnlyBox(cues, 1, options), hidden);
+  EXPECT_EQ(OnlyBox(cues, 0.5F, options), hidden);
+}
+
+TEST_F(CaptionControlsTest, CaptionsAboveTheBandDoNotMove) {
+  auto cue = CaptionCue("A");
+  cue.position = 10;
+  const std::vector cues = {cue};
+  const Rect hidden = OnlyBox(cues, 0);
+  ASSERT_LT(hidden.Bottom(), layout_.band.y);
+  EXPECT_EQ(OnlyBox(cues, 1), hidden);
+}
+
+TEST_F(CaptionControlsTest, PositionOffsetCannotPushCaptionsIntoTheControls) {
+  penumbra::CaptionPreferences preferences;
+  preferences.position_offset_percent = 50;
+  const std::vector cues = {BottomCue("A")};
+  const Rect shown = OnlyBox(cues, 1, {}, preferences);
+  EXPECT_LE(shown.Bottom(), layout_.band.y + 0.001F);
+  CaptionLayoutOptions options;
+  options.avoid_controls = false;
+  EXPECT_GT(OnlyBox(cues, 1, options, preferences).Bottom(), layout_.band.y);
+}
+
+TEST_F(CaptionControlsTest, PositionedCaptionsAvoidTheBandInsideTheVideoRect) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 480\nPlayResY: 270\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:10.00,{\\an2\\pos(240,268)}Low\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  const Rect video{0, 0, 480, 270};
+  const auto place = [&](float alpha) {
+    const auto boxes = CaptionBoxes(
+        RunCaptions(parsed.cues, 500000, kViewport, {}, video, alpha, {}));
+    EXPECT_FALSE(boxes.empty());
+    return boxes.empty() ? Rect{} : boxes.front();
+  };
+  const Rect hidden = place(0);
+  ASSERT_GT(hidden.Bottom(), layout_.band.y);
+  EXPECT_LE(place(1).Bottom(), layout_.band.y + 0.001F);
+  EXPECT_EQ(place(0), hidden);
+}
+
+TEST_F(CaptionControlsTest, SafeAreaKeepsCaptionsInsideTheCentredFraction) {
+  const std::vector cues = {BottomCue("A")};
+  CaptionLayoutOptions options;
+  options.safe_area_percent = 80;
+  const Rect box = OnlyBox(cues, 0, options);
+  EXPECT_LE(box.Bottom(), (kViewport.height * 0.9F) + 0.001F);
+  EXPECT_GE(box.x, (kViewport.width * 0.1F) - 0.001F);
+  EXPECT_LE(box.Right(), (kViewport.width * 0.9F) + 0.001F);
+  EXPECT_GT(OnlyBox(cues, 0).Bottom(), box.Bottom());
+}
+
+TEST_F(CaptionControlsTest, SafeAreaPercentIsClampedToItsRange) {
+  const std::vector cues = {BottomCue("A")};
+  CaptionLayoutOptions options;
+  options.safe_area_percent = 10;
+  const Rect tight = OnlyBox(cues, 0, options);
+  options.safe_area_percent = 80;
+  EXPECT_EQ(OnlyBox(cues, 0, options), tight);
+  options.safe_area_percent = 500;
+  EXPECT_EQ(OnlyBox(cues, 0, options), OnlyBox(cues, 0));
+}
+
+TEST_F(ComposeTest, AvoidsActiveCaptionOverlapsAndKeepsCueIdentity) {
+  auto inactive = CaptionCue("X");
+  inactive.start_time = 2;
+  inactive.end_time = 3;
+  auto first = CaptionCue("A");
+  auto second = CaptionCue("B");
+  first.position = 75;
+  second.position = 75;
+  const std::vector cues = {inactive, first, second};
+
+  const DrawList list = RunCaptions(cues, 500000, Size{480, 270});
+  const DrawList repeated = RunCaptions(cues, 500000, Size{480, 270});
+  EXPECT_EQ(list, repeated);
+
+  const std::vector<Rect> boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 2U);
+  const Style style = StyleOf(tokens_);
+  EXPECT_FLOAT_EQ(boxes[0].x, (480.0F - boxes[0].width) / 2.0F);
+  EXPECT_FLOAT_EQ(boxes[0].y, (270.0F * 0.75F) - boxes[0].height);
+  EXPECT_FLOAT_EQ(boxes[1].y, boxes[0].y - boxes[0].height);
+  EXPECT_FLOAT_EQ(boxes[0].height, style.large + style.medium);
+
+  std::vector<std::uint32_t> glyphs;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      glyphs.push_back(glyph->glyph);
+    }
+  }
+  ASSERT_EQ(glyphs.size(), 2U);
+  EXPECT_EQ(
+      glyphs[0],
+      Shaper().Shape("A", TextDirection::kLeftToRight).glyphs.front().glyph);
+  EXPECT_EQ(
+      glyphs[1],
+      Shaper().Shape("B", TextDirection::kLeftToRight).glyphs.front().glyph);
+}
+
+TEST_F(ComposeTest, PreservesDefaultCaptionPlacement) {
+  const DrawList list = RunCaptions({CaptionCue("A")}, 500000, Size{480, 270});
+  const std::vector<Rect> boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 1U);
+  EXPECT_FLOAT_EQ(boxes[0].x, 0.0F);
+  EXPECT_FLOAT_EQ(boxes[0].width, 480.0F);
+  EXPECT_FLOAT_EQ(boxes[0].y, 135.0F - boxes[0].height);
+}
+
+TEST_F(ComposeTest, PreservesSingleCaptionGeometryInShortViewports) {
+  Compute(testing::Playing, Size{480, 270});
+  const Style style = StyleOf(tokens_);
+  auto cue = CaptionCue("A");
+  cue.size = 50;
+  auto inactive = CaptionCue("X");
+  inactive.start_time = 2;
+  inactive.end_time = 3;
+  for (const float scale : {1.0F, 2.0F}) {
+    penumbra::CaptionPreferences preferences;
+    preferences.font_size_scale = scale;
+    const float height = (style.large + style.medium) * scale;
+    for (const double position : {0.0, 50.0, 100.0}) {
+      cue.position = position;
+      const Size viewport{480, height / 2};
+      const auto list =
+          RunCaptions({inactive, cue}, 500000, viewport, preferences);
+      const auto boxes = CaptionBoxes(list);
+      ASSERT_EQ(boxes.size(), 1U);
+      EXPECT_FLOAT_EQ(boxes[0].x, 120.0F);
+      EXPECT_FLOAT_EQ(boxes[0].width, 240.0F);
+      EXPECT_FLOAT_EQ(boxes[0].height, height);
+      EXPECT_FLOAT_EQ(
+          boxes[0].y,
+          (viewport.height * static_cast<float>(position / 100)) - height);
+      const auto& glyph = std::get<GlyphCommand>(list.Commands()[1]);
+      const auto shaped = Shaper().Shape("A", TextDirection::kLeftToRight);
+      ASSERT_EQ(shaped.glyphs.size(), 1U);
+      EXPECT_FLOAT_EQ(glyph.origin.y,
+                      boxes[0].Bottom() - (style.small * scale) -
+                          (shaped.glyphs[0].y_offset * glyph.font_size));
+    }
+  }
+}
+
+TEST_F(ComposeTest, MultipleCaptionsStayClampedInShortViewports) {
+  Compute(testing::Playing, Size{480, 270});
+  const Style style = StyleOf(tokens_);
+  const float viewport_height = (style.large + style.medium) / 2;
+  const auto boxes = CaptionBoxes(RunCaptions(
+      {CaptionCue("A"), CaptionCue("B")}, 500000, Size{480, viewport_height}));
+  ASSERT_EQ(boxes.size(), 2U);
+  for (const Rect& box : boxes) {
+    EXPECT_FLOAT_EQ(box.y, 0);
+    EXPECT_FLOAT_EQ(box.height, viewport_height);
+  }
+}
+
+TEST_F(ComposeTest, ResolvedPreferencesRestyleAndHideCaptions) {
+  umbra::settings::Store store(umbra::settings::GetRegistry(),
+                               umbra::settings::Platform::kMacos);
+  auto cue = CaptionCue("A");
+  cue.runs.front().font_size = 20;
+  cue.runs.front().has_foreground_color = true;
+  cue.runs.front().foreground_argb = 0x80402010;
+  const std::vector cues = {cue, cue};
+  const Size viewport{480, 270};
+  const auto baseline = RunCaptions(cues, 500000, viewport);
+  const auto& base_box = std::get<RoundedRectCommand>(baseline.Commands()[0]);
+  const auto& base_glyph = std::get<GlyphCommand>(baseline.Commands()[2]);
+  EXPECT_FLOAT_EQ(base_glyph.font_size, 20);
+  EXPECT_FLOAT_EQ(base_glyph.color.red, 64.0F / 255.0F);
+  EXPECT_NEAR(base_glyph.color.alpha, 128.0F / 255.0F, 2e-5F);
+
+  penumbra::CaptionPreferences platform;
+  platform.font_size_scale = 1.5;
+  platform.text_color =
+      penumbra::CaptionColor{.red = 255, .green = 0, .blue = 0};
+  platform.background_opacity = 0.25;
+  ASSERT_TRUE(store
+                  .Set(umbra::settings::Layer::kUser,
+                       umbra::settings::kTextTextOpacityPercent,
+                       std::int64_t{0})
+                  .ok());
+  ASSERT_TRUE(store
+                  .Set(umbra::settings::Layer::kUser,
+                       umbra::settings::kTextTextColour, std::string("#00FF80"))
+                  .ok());
+  const auto resolved =
+      umbra::text::ResolveCaptionPreferences(store.TakeSnapshot(), platform);
+  const auto changed = RunCaptions(cues, 500000, viewport, resolved);
+  const auto& box = std::get<RoundedRectCommand>(changed.Commands()[0]);
+  const auto& glyph = std::get<GlyphCommand>(changed.Commands()[2]);
+  EXPECT_FLOAT_EQ(box.rect.height, base_box.rect.height * 1.5F);
+  EXPECT_EQ(box.fill.red, base_box.fill.red);
+  EXPECT_EQ(box.fill.green, base_box.fill.green);
+  EXPECT_EQ(box.fill.blue, base_box.fill.blue);
+  EXPECT_FLOAT_EQ(box.fill.alpha, 0.25F);
+  EXPECT_FLOAT_EQ(glyph.font_size, 30);
+  EXPECT_EQ(glyph.color, (Rgba{0, 1, 128.0F / 255.0F, 0}));
+  const auto boxes = CaptionBoxes(changed);
+  ASSERT_EQ(boxes.size(), 2U);
+  EXPECT_FLOAT_EQ(boxes[1].y, boxes[0].y - boxes[0].height);
+
+  ASSERT_TRUE(store
+                  .Set(umbra::settings::Layer::kUser,
+                       umbra::settings::kTextEnabled, false)
+                  .ok());
+  EXPECT_TRUE(RunCaptions(cues, 500000, viewport,
+                          umbra::text::ResolveCaptionPreferences(
+                              store.TakeSnapshot(), platform))
+                  .Empty());
+  ASSERT_TRUE(store
+                  .Set(umbra::settings::Layer::kUser,
+                       umbra::settings::kTextEnabled, true)
+                  .ok());
+  ASSERT_TRUE(store
+                  .Set(umbra::settings::Layer::kUser,
+                       umbra::settings::kTextStyleSource,
+                       umbra::settings::TextStyleSource::kSettings)
+                  .ok());
+  const auto settings_only = RunCaptions(
+      cues, 500000, viewport,
+      umbra::text::ResolveCaptionPreferences(store.TakeSnapshot(), platform));
+  EXPECT_FLOAT_EQ(std::get<GlyphCommand>(settings_only.Commands()[2]).font_size,
+                  20);
+  EXPECT_EQ(std::get<RoundedRectCommand>(settings_only.Commands()[0]).fill,
+            base_box.fill);
+}
+
+TEST_F(ComposeTest, CaptionColourAndOpacityOverrideIndependently) {
+  auto cue = CaptionCue("A");
+  cue.runs.front().has_foreground_color = true;
+  cue.runs.front().foreground_argb = 0x80402010;
+  const auto original = RunCaptions({cue}, 500000, Size{480, 270});
+  penumbra::CaptionPreferences preferences;
+  preferences.text_opacity = 1;
+  preferences.background_color =
+      penumbra::CaptionColor{.red = 3, .green = 6, .blue = 9};
+  const auto changed = RunCaptions({cue}, 500000, Size{480, 270}, preferences);
+  const auto original_glyph = std::get<GlyphCommand>(original.Commands()[1]);
+  const auto glyph = std::get<GlyphCommand>(changed.Commands()[1]);
+  EXPECT_FLOAT_EQ(glyph.color.red, original_glyph.color.red);
+  EXPECT_FLOAT_EQ(glyph.color.green, original_glyph.color.green);
+  EXPECT_FLOAT_EQ(glyph.color.blue, original_glyph.color.blue);
+  EXPECT_FLOAT_EQ(glyph.color.alpha, 1);
+  const auto box = std::get<RoundedRectCommand>(changed.Commands()[0]);
+  EXPECT_FLOAT_EQ(box.fill.red, 3.0F / 255.0F);
+  EXPECT_FLOAT_EQ(box.fill.green, 6.0F / 255.0F);
+  EXPECT_FLOAT_EQ(box.fill.blue, 9.0F / 255.0F);
+  EXPECT_FLOAT_EQ(
+      box.fill.alpha,
+      std::get<RoundedRectCommand>(original.Commands()[0]).fill.alpha);
+
+  preferences = {};
+  preferences.text_color =
+      penumbra::CaptionColor{.red = 1, .green = 2, .blue = 3};
+  preferences.background_opacity = 0;
+  const auto swapped = RunCaptions({cue}, 500000, Size{480, 270}, preferences);
+  const auto swapped_glyph = std::get<GlyphCommand>(swapped.Commands()[1]);
+  EXPECT_FLOAT_EQ(swapped_glyph.color.red, 1.0F / 255.0F);
+  EXPECT_FLOAT_EQ(swapped_glyph.color.alpha, original_glyph.color.alpha);
+  EXPECT_FLOAT_EQ(
+      std::get<RoundedRectCommand>(swapped.Commands()[0]).fill.alpha, 0);
+}
+
+TEST_F(ComposeTest, RejectsAndLogsInvalidAndUnsafePreferences) {
+  class CapturingSink final : public umbra::observability::Sink {
+   public:
+    void Write(const umbra::observability::LogRecord& record) override {
+      messages.push_back(record.message);
+    }
+    std::vector<std::string> messages;
+  };
+  const auto sink = std::make_shared<CapturingSink>();
+  umbra::observability::SetSink(sink);
+  const auto cue = CaptionCue("A");
+  const auto original = RunCaptions({cue}, 500000, Size{480, 270});
+  for (const double value :
+       {0.0, -1.0, std::numeric_limits<double>::quiet_NaN(),
+        std::numeric_limits<double>::infinity(), 1e200}) {
+    penumbra::CaptionPreferences preferences;
+    preferences.font_size_scale = value;
+    preferences.text_opacity = value;
+    if (value == 0) {
+      preferences.text_opacity = -1;
+    }
+    EXPECT_EQ(RunCaptions({cue}, 500000, Size{480, 270}, preferences),
+              original);
+  }
+  umbra::observability::SetSink(nullptr);
+  EXPECT_TRUE(std::ranges::any_of(sink->messages, [](const auto& message) {
+    return message == "Invalid or unsupported caption font size scale";
+  }));
+  EXPECT_TRUE(std::ranges::any_of(sink->messages, [](const auto& message) {
+    return message == "Invalid caption opacity preference";
+  }));
+  penumbra::CaptionPreferences supported;
+  supported.font_size_scale = 4;
+  const auto enlarged = RunCaptions({cue}, 500000, Size{480, 270}, supported);
+  EXPECT_FLOAT_EQ(std::get<GlyphCommand>(enlarged.Commands()[1]).font_size,
+                  std::get<GlyphCommand>(original.Commands()[1]).font_size * 4);
+  auto oversized = cue;
+  oversized.runs.front().font_size = std::numeric_limits<double>::max();
+  const auto skipped =
+      RunCaptions({oversized}, 500000, Size{480, 270}, supported);
+  EXPECT_EQ(skipped.Size(), 1U);
+}
+
+TEST_F(ComposeTest, UsesSafeDefaultsForNonFiniteCueCoordinates) {
+  for (const double value : {std::numeric_limits<double>::quiet_NaN(),
+                             std::numeric_limits<double>::infinity(),
+                             -std::numeric_limits<double>::infinity()}) {
+    auto cue = CaptionCue("A");
+    cue.position = value;
+    cue.size = value;
+    cue.line = value;
+    const DrawList list = RunCaptions({cue}, 500000, Size{480, 270});
+    const std::vector<Rect> boxes = CaptionBoxes(list);
+    ASSERT_EQ(boxes.size(), 1U);
+    EXPECT_FLOAT_EQ(boxes[0].x, 0.0F);
+    EXPECT_FLOAT_EQ(boxes[0].width, 480.0F);
+    EXPECT_FLOAT_EQ(boxes[0].y, 135.0F - boxes[0].height);
+  }
+}
+
+TEST_F(ComposeTest, AllowsLongTextOverflow) {
+  auto cue = CaptionCue(
+      "A caption long enough to extend beyond the narrow cue box at the edge");
+  cue.position = 0;
+  cue.size = 25;
+
+  const DrawList list = RunCaptions({cue}, 500000, Size{480, 270});
+  const std::vector<Rect> boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 1U);
+  EXPECT_FLOAT_EQ(boxes[0].x, 180.0F);
+  EXPECT_FLOAT_EQ(boxes[0].y, 0.0F);
+  EXPECT_FLOAT_EQ(boxes[0].width, 120.0F);
+
+  bool has_clip = false;
+  bool has_glyph_outside_box = false;
+  for (const DrawCommand& command : list.Commands()) {
+    if (std::holds_alternative<PushClipCommand>(command)) {
+      has_clip = true;
+    } else if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      has_glyph_outside_box |= glyph->origin.x > boxes.front().Right();
+    }
+  }
+  EXPECT_FALSE(has_clip);
+  EXPECT_TRUE(has_glyph_outside_box);
+}
+
+TEST_F(ComposeTest, KeepsDifferentCaptionRegionsIndependent) {
+  auto first = CaptionCue("A");
+  auto second = CaptionCue("B");
+  first.region = "first";
+  second.region = "second";
+  const std::vector cues = {first, second};
+
+  const DrawList list = RunCaptions(cues, 500000, Size{480, 270});
+  const std::vector<Rect> boxes = CaptionBoxes(list);
+  ASSERT_EQ(boxes.size(), 2U);
+  EXPECT_FLOAT_EQ(boxes[0].y, boxes[1].y);
 }
 
 TEST_F(ComposeTest, TheSeekThumbFollowsTheExtrapolatedPlayhead) {
@@ -564,7 +1605,7 @@ TEST_F(ComposeTest, TheErrorPanelAndSpinnerComeFromTheModes) {
 
 TEST_F(ComposeTest, TheFocusedControlGetsARingInTheFocusToken) {
   const DrawList list = Run(testing::Focused, 1.0F);
-  const Rgba ring = FromToken(tokens_.alumbra_token_player_sfocus_sring);
+  const Rgba ring = FromToken(tokens_.lux_token_player_sfocus_sring);
   int rings = 0;
   for (const DrawCommand& command : list.Commands()) {
     if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
@@ -575,6 +1616,504 @@ TEST_F(ComposeTest, TheFocusedControlGetsARingInTheFocusToken) {
     }
   }
   EXPECT_EQ(rings, 1);
+}
+
+std::vector<umbra::player::AudioTrack> TwoLanguages() {
+  return {
+      umbra::player::AudioTrack{.id = "a-en",
+                                .kind = umbra::player::AudioTrackKind::kMain,
+                                .label = "English",
+                                .language = "en",
+                                .enabled = true},
+      umbra::player::AudioTrack{
+          .id = "a-es",
+          .kind = umbra::player::AudioTrackKind::kAlternative,
+          .label = "",
+          .language = "es",
+          .enabled = false}};
+}
+
+std::vector<umbra::player::VideoTrack> ThreeQualities() {
+  const auto track = [](std::string id, std::int32_t height,
+                        std::int64_t bitrate, bool selected) {
+    return umbra::player::VideoTrack{
+        .id = std::move(id),
+        .kind = umbra::player::VideoTrackKind::kMain,
+        .label = "",
+        .language = "",
+        .selected = selected,
+        .height = height,
+        .bitrate_bps = bitrate,
+        .codec = "avc1"};
+  };
+  return {track("v0", 360, 800'000, false), track("v1", 720, 2'500'000, true),
+          track("v2", 720, 4'000'000, false)};
+}
+
+void MenuOpen(umbra::ui::Harness& harness) {
+  testing::Playing(harness);
+  harness.Send(umbra::ui::SetMenu{
+      .root = BuildPlayerMenu(TwoLanguages(), ThreeQualities(), "")});
+  harness.Send(umbra::ui::Activate{.id = umbra::ui::ControlId::kSettings});
+}
+
+void MenuInQuality(umbra::ui::Harness& harness) {
+  MenuOpen(harness);
+  harness.Send(umbra::ui::MenuPick{.index = 1});
+}
+
+TEST(PlayerMenuTest, ListsAudioAndQualityOnlyWhenThereIsAChoice) {
+  const auto empty = BuildPlayerMenu({}, {}, "");
+  EXPECT_TRUE(empty->children.empty());
+  const auto single_audio =
+      BuildPlayerMenu({TwoLanguages().front()}, {ThreeQualities().front()}, "");
+  EXPECT_TRUE(single_audio->children.empty());
+  const auto both = BuildPlayerMenu(TwoLanguages(), ThreeQualities(), "");
+  ASSERT_EQ(both->children.size(), 2U);
+  EXPECT_EQ(both->children[0].label_key, "menu.audio");
+  EXPECT_EQ(both->children[1].label_key, "menu.quality");
+  const auto audio_only = BuildPlayerMenu(TwoLanguages(), {}, "");
+  ASSERT_EQ(audio_only->children.size(), 1U);
+  EXPECT_EQ(audio_only->children[0].id, "audio");
+}
+
+TEST(PlayerMenuTest, AudioItemsCarryTheTrackNameAndTheEnabledState) {
+  const auto menu = BuildPlayerMenu(TwoLanguages(), {}, "");
+  const auto& items = menu->children[0].children;
+  ASSERT_EQ(items.size(), 2U);
+  EXPECT_EQ(items[0].id, "audio:a-en");
+  EXPECT_TRUE(items[0].selected);
+  EXPECT_EQ(items[0].kind, umbra::ui::MenuItemKind::kChoice);
+  ASSERT_EQ(items[0].label_args.size(), 1U);
+  EXPECT_EQ(std::get<std::string>(items[0].label_args[0].value), "English");
+  EXPECT_FALSE(items[1].selected);
+  EXPECT_EQ(std::get<std::string>(items[1].label_args[0].value), "es");
+}
+
+TEST(PlayerMenuTest, AutoIsSelectedUntilAQualityIsChosenManually) {
+  const auto automatic = BuildPlayerMenu({}, ThreeQualities(), "");
+  const auto& items = automatic->children[0].children;
+  ASSERT_EQ(items.size(), 4U);
+  EXPECT_EQ(items[0].id, "quality:auto");
+  EXPECT_TRUE(items[0].selected);
+  for (std::size_t index = 1; index < items.size(); ++index) {
+    EXPECT_FALSE(items[index].selected);
+  }
+  const auto manual = BuildPlayerMenu({}, ThreeQualities(), "v2");
+  const auto& chosen = manual->children[0].children;
+  EXPECT_FALSE(chosen[0].selected);
+  EXPECT_TRUE(chosen[3].selected);
+  const auto stale = BuildPlayerMenu({}, ThreeQualities(), "gone");
+  EXPECT_TRUE(stale->children[0].children[0].selected);
+}
+
+TEST(PlayerMenuTest, QualityLabelsShowHeightAndSeparateEqualHeightsByBitrate) {
+  const auto menu = BuildPlayerMenu({}, ThreeQualities(), "");
+  const auto& items = menu->children[0].children;
+  EXPECT_EQ(std::get<std::string>(items[1].label_args[0].value), "360p");
+  EXPECT_EQ(std::get<std::string>(items[2].label_args[0].value),
+            "720p (2.5 Mbps)");
+  EXPECT_EQ(std::get<std::string>(items[3].label_args[0].value),
+            "720p (4.0 Mbps)");
+  EXPECT_EQ(QualityLabel(umbra::player::VideoTrack{
+                .id = "x",
+                .kind = umbra::player::VideoTrackKind::kMain,
+                .label = "",
+                .language = "",
+                .selected = false,
+                .height = 0,
+                .bitrate_bps = 640'000,
+                .codec = ""}),
+            "640 kbps");
+  EXPECT_EQ(QualityLabel(umbra::player::VideoTrack{
+                .id = "named",
+                .kind = umbra::player::VideoTrackKind::kMain,
+                .label = "Source",
+                .language = "",
+                .selected = false,
+                .height = 0,
+                .bitrate_bps = 0,
+                .codec = ""}),
+            "Source");
+}
+
+TEST(PlayerMenuTest, ChoicesParseBackToTheirActionAndTrack) {
+  EXPECT_EQ(ParsePlayerMenuChoice("audio:a-es"),
+            (PlayerMenuChoice{.action = PlayerMenuAction::kSelectAudio,
+                              .track_id = "a-es"}));
+  EXPECT_EQ(ParsePlayerMenuChoice("quality:track:v1"),
+            (PlayerMenuChoice{.action = PlayerMenuAction::kSelectQuality,
+                              .track_id = "v1"}));
+  EXPECT_EQ(ParsePlayerMenuChoice("quality:auto"),
+            (PlayerMenuChoice{.action = PlayerMenuAction::kAutoQuality,
+                              .track_id = ""}));
+  EXPECT_EQ(ParsePlayerMenuChoice("quality:track:auto"),
+            (PlayerMenuChoice{.action = PlayerMenuAction::kSelectQuality,
+                              .track_id = "auto"}));
+  for (const char* unknown : {"", "audio:", "quality:track:", "captions"}) {
+    EXPECT_EQ(ParsePlayerMenuChoice(unknown).action, PlayerMenuAction::kNone)
+        << unknown;
+  }
+}
+
+TEST_F(LayoutTest, NoMenuPanelIsPlacedWhileTheMenuIsClosed) {
+  const Layout layout = Compute(testing::Playing, Size{480, 270});
+  EXPECT_FALSE(layout.menu.has_value());
+}
+
+TEST_F(LayoutTest, TheMenuPanelSitsAboveTheBandAlignedToTheSettingsButton) {
+  const Layout layout = Compute(MenuOpen, Size{480, 270});
+  ASSERT_TRUE(layout.menu.has_value());
+  const MenuLayout& menu = *layout.menu;
+  const ControlLayout* settings = layout.Find(umbra::ui::ControlId::kSettings);
+  ASSERT_NE(settings, nullptr);
+  EXPECT_LE(menu.panel.Bottom(), layout.band.y);
+  EXPECT_FLOAT_EQ(menu.panel.Right(), settings->hit.Right());
+  EXPECT_GE(menu.panel.x, 0.0F);
+  ASSERT_EQ(menu.rows.size(), 2U);
+  const auto target = static_cast<float>(tokens_.lux_token_target_sminimum);
+  for (const MenuRowLayout& row : menu.rows) {
+    EXPECT_GE(row.hit.height, target);
+    EXPECT_GE(row.hit.x, menu.panel.x);
+    EXPECT_LE(row.hit.Right(), menu.panel.Right() + 0.001F);
+    EXPECT_FALSE(row.header);
+    EXPECT_TRUE(row.marker.has_value());
+  }
+  EXPECT_TRUE(menu.rows[0].highlighted);
+  EXPECT_FALSE(menu.rows[1].highlighted);
+  EXPECT_EQ(menu.rows[0].item, 0);
+  EXPECT_EQ(menu.rows[1].item, 1);
+  EXPECT_EQ(menu.rows[0].label.text, "Audio");
+  ASSERT_TRUE(menu.rows[0].value.has_value());
+  EXPECT_EQ(menu.rows[0].value->text, "English");
+  EXPECT_EQ(menu.rows[1].value->text, "Auto");
+}
+
+TEST_F(LayoutTest, ASubmenuHasAPinnedBackRowAndMarksTheSelectedChoice) {
+  const Layout layout = Compute(MenuInQuality, Size{480, 480});
+  ASSERT_TRUE(layout.menu.has_value());
+  const MenuLayout& menu = *layout.menu;
+  ASSERT_EQ(menu.rows.size(), 5U);
+  EXPECT_TRUE(menu.rows[0].header);
+  EXPECT_EQ(menu.rows[0].item, -1);
+  EXPECT_EQ(menu.rows[0].label.text, "Quality");
+  EXPECT_TRUE(menu.rows[1].selected);
+  EXPECT_TRUE(menu.rows[1].check.has_value());
+  EXPECT_EQ(menu.rows[1].label.text, "Auto");
+  EXPECT_FALSE(menu.rows[2].selected);
+  EXPECT_FALSE(menu.rows[2].check.has_value());
+  EXPECT_EQ(menu.rows[3].label.text, "720p (2.5 Mbps)");
+  for (std::size_t index = 1; index < menu.rows.size(); ++index) {
+    EXPECT_FALSE(menu.rows[index].marker.has_value());
+    EXPECT_LT(menu.rows[index - 1].hit.y, menu.rows[index].hit.y);
+  }
+}
+
+TEST_F(LayoutTest, ALongMenuScrollsAroundTheHighlightedRowInASmallWindow) {
+  const Layout layout = Compute(
+      [](umbra::ui::Harness& harness) {
+        MenuInQuality(harness);
+        harness.Send(
+            umbra::ui::MenuNavigate{.direction = umbra::ui::Direction::kDown});
+        harness.Send(
+            umbra::ui::MenuNavigate{.direction = umbra::ui::Direction::kDown});
+        harness.Send(
+            umbra::ui::MenuNavigate{.direction = umbra::ui::Direction::kDown});
+      },
+      Size{480, 330});
+  ASSERT_TRUE(layout.menu.has_value());
+  const MenuLayout& menu = *layout.menu;
+  EXPECT_GE(menu.panel.y, 0.0F);
+  EXPECT_LE(menu.panel.Bottom(), layout.band.y);
+  EXPECT_TRUE(menu.rows.front().header);
+  const auto highlighted = std::ranges::find_if(
+      menu.rows, [](const MenuRowLayout& row) { return row.highlighted; });
+  ASSERT_NE(highlighted, menu.rows.end());
+  EXPECT_EQ(highlighted->item, 3);
+  EXPECT_LT(menu.rows.size(), 5U);
+}
+
+TEST_F(LayoutTest, TheMenuPanelStaysInsideAVeryNarrowWindow) {
+  const Layout layout = Compute(MenuOpen, Size{160, 270});
+  ASSERT_TRUE(layout.menu.has_value());
+  EXPECT_GE(layout.menu->panel.x, 0.0F);
+  EXPECT_LE(layout.menu->panel.Right(), 160.0F);
+}
+
+TEST_F(LayoutTest, TheMirroredMenuStartsAtTheRightEdgeOfEachRow) {
+  const Layout ltr = Compute(MenuOpen, Size{480, 270});
+  const Layout rtl =
+      Compute(MenuOpen, Size{480, 270}, {}, Locale::kPseudoMirrored);
+  ASSERT_TRUE(ltr.menu.has_value());
+  ASSERT_TRUE(rtl.menu.has_value());
+  const MenuRowLayout& row = rtl.menu->rows[0];
+  EXPECT_GT(row.label.origin.x,
+            rtl.menu->panel.Centre().x - row.label.shaped.advance);
+  EXPECT_LT(rtl.menu->rows[0].marker->origin.x, row.label.origin.x);
+  EXPECT_GT(ltr.menu->rows[0].marker->origin.x,
+            ltr.menu->rows[0].label.origin.x);
+}
+
+TEST_F(LayoutTest, NoMenuIsPlacedDuringAnAdBreak) {
+  const Layout layout = Compute(
+      [](umbra::ui::Harness& harness) {
+        MenuOpen(harness);
+        harness.Send(umbra::ui::AdBreakStarted{});
+      },
+      Size{480, 270});
+  EXPECT_FALSE(layout.menu.has_value());
+}
+
+class MenuInputTest : public LayoutTest {
+ protected:
+  std::vector<umbra::ui::Input> Click(Point point,
+                                      InputTranslator& translator) {
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.x = point.x;
+    event.button.y = point.y;
+    std::vector<umbra::ui::Input> all =
+        translator.Translate(event, layout_, true);
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    for (umbra::ui::Input& input : translator.Translate(event, layout_, true)) {
+      all.push_back(std::move(input));
+    }
+    return all;
+  }
+
+  template <typename T>
+  static std::size_t Count(const std::vector<umbra::ui::Input>& inputs) {
+    std::size_t count = 0;
+    for (const umbra::ui::Input& input : inputs) {
+      const auto* intent = std::get_if<umbra::ui::Intent>(&input);
+      if (intent != nullptr && std::holds_alternative<T>(*intent)) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  template <typename T>
+  static const T* First(const std::vector<umbra::ui::Input>& inputs) {
+    for (const umbra::ui::Input& input : inputs) {
+      const auto* intent = std::get_if<umbra::ui::Intent>(&input);
+      if (intent != nullptr) {
+        if (const auto* found = std::get_if<T>(intent)) {
+          return found;
+        }
+      }
+    }
+    return nullptr;
+  }
+
+  Layout layout_;
+};
+
+TEST_F(MenuInputTest, ClickingARowPicksItAndNothingElseHappens) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  const auto inputs = Click(layout_.menu->rows[1].hit.Centre(), translator);
+  const auto* pick = First<umbra::ui::MenuPick>(inputs);
+  ASSERT_NE(pick, nullptr);
+  EXPECT_EQ(pick->index, 1U);
+  EXPECT_EQ(Count<umbra::ui::TogglePlay>(inputs), 0U);
+  EXPECT_EQ(Count<umbra::ui::OpenMenu>(inputs), 0U);
+}
+
+TEST_F(MenuInputTest, ClickingTheBackRowStepsOutOfTheSubmenu) {
+  layout_ = Compute(MenuInQuality, Size{480, 270});
+  InputTranslator translator;
+  const auto inputs = Click(layout_.menu->rows[0].hit.Centre(), translator);
+  EXPECT_EQ(Count<umbra::ui::MenuBack>(inputs), 1U);
+  EXPECT_EQ(Count<umbra::ui::MenuPick>(inputs), 0U);
+}
+
+TEST_F(MenuInputTest, APressThatLeavesTheRowBeforeReleaseDoesNotPick) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  SDL_Event event{};
+  event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+  event.button.button = SDL_BUTTON_LEFT;
+  const Point first = layout_.menu->rows[0].hit.Centre();
+  const Point second = layout_.menu->rows[1].hit.Centre();
+  event.button.x = first.x;
+  event.button.y = first.y;
+  static_cast<void>(translator.Translate(event, layout_, true));
+  event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+  event.button.x = second.x;
+  event.button.y = second.y;
+  EXPECT_EQ(
+      Count<umbra::ui::MenuPick>(translator.Translate(event, layout_, true)),
+      0U);
+}
+
+TEST_F(MenuInputTest,
+       ClickingTheVideoOutsideThePanelClosesTheMenuWithoutPausing) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  const auto inputs = Click(Point{20, 20}, translator);
+  EXPECT_EQ(Count<umbra::ui::OpenMenu>(inputs), 1U);
+  EXPECT_EQ(Count<umbra::ui::TogglePlay>(inputs), 0U);
+}
+
+TEST_F(MenuInputTest, ClickingAControlWithTheMenuOpenStillActivatesTheControl) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  const ControlLayout* mute = layout_.Find(umbra::ui::ControlId::kMute);
+  ASSERT_NE(mute, nullptr);
+  const auto inputs = Click(mute->hit.Centre(), translator);
+  const auto* activate = First<umbra::ui::Activate>(inputs);
+  ASSERT_NE(activate, nullptr);
+  EXPECT_EQ(activate->id, umbra::ui::ControlId::kMute);
+  EXPECT_EQ(Count<umbra::ui::OpenMenu>(inputs), 0U);
+}
+
+TEST_F(MenuInputTest, HoveringARowTracksItAndLeavingClearsIt) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  SDL_Event event{};
+  event.type = SDL_EVENT_MOUSE_MOTION;
+  const Point over = layout_.menu->rows[1].hit.Centre();
+  event.motion.x = over.x;
+  event.motion.y = over.y;
+  static_cast<void>(translator.Translate(event, layout_, true));
+  EXPECT_EQ(translator.GetInteraction().menu_row,
+            std::optional<std::size_t>(1));
+  EXPECT_FALSE(translator.GetInteraction().hover.has_value());
+  event.motion.x = 5;
+  event.motion.y = 5;
+  static_cast<void>(translator.Translate(event, layout_, true));
+  EXPECT_FALSE(translator.GetInteraction().menu_row.has_value());
+}
+
+TEST_F(MenuInputTest, TheWheelOverThePanelMovesTheHighlightInsteadOfTheVolume) {
+  layout_ = Compute(MenuOpen, Size{480, 270});
+  InputTranslator translator;
+  SDL_Event event{};
+  event.type = SDL_EVENT_MOUSE_WHEEL;
+  const Point over = layout_.menu->rows[0].hit.Centre();
+  event.wheel.mouse_x = over.x;
+  event.wheel.mouse_y = over.y;
+  event.wheel.y = -1;
+  auto inputs = translator.Translate(event, layout_, true);
+  const auto* navigate = First<umbra::ui::MenuNavigate>(inputs);
+  ASSERT_NE(navigate, nullptr);
+  EXPECT_EQ(navigate->direction, umbra::ui::Direction::kDown);
+  EXPECT_EQ(Count<umbra::ui::VolumeSteps>(inputs), 0U);
+  event.wheel.mouse_x = 5;
+  event.wheel.mouse_y = 5;
+  inputs = translator.Translate(event, layout_, true);
+  EXPECT_EQ(Count<umbra::ui::VolumeSteps>(inputs), 1U);
+}
+
+TEST_F(MenuInputTest, ClicksReachThePlayerMenuEndToEnd) {
+  harness_ = std::make_unique<umbra::ui::Harness>();
+  MenuOpen(*harness_);
+  snapshot_ = harness_->Snapshot();
+  tokens_ = design_tokens::Resolve({});
+  catalogue_ = StringCatalogue{};
+  LayoutInput input;
+  input.viewport = Size{480, 480};
+  input.view_model = snapshot_.get();
+  input.tokens = &tokens_;
+  input.shaper = &Shaper();
+  input.catalogue = &catalogue_;
+  layout_ = ComputeLayout(input);
+  InputTranslator translator;
+  for (const umbra::ui::Input& click :
+       Click(layout_.menu->rows[0].hit.Centre(), translator)) {
+    harness_->Send(std::get<umbra::ui::Intent>(click));
+  }
+  ASSERT_EQ(harness_->Snapshot()->menu.path, std::vector<std::uint32_t>{0});
+  snapshot_ = harness_->Snapshot();
+  input.view_model = snapshot_.get();
+  layout_ = ComputeLayout(input);
+  ASSERT_TRUE(layout_.menu.has_value());
+  ASSERT_EQ(layout_.menu->rows.size(), 3U);
+  for (const umbra::ui::Input& click :
+       Click(layout_.menu->rows[2].hit.Centre(), translator)) {
+    harness_->Send(std::get<umbra::ui::Intent>(click));
+  }
+  const auto effects = harness_->Effects();
+  const auto choice = std::ranges::find_if(
+      effects, [](const umbra::ui::SequencedEffect& effect) {
+        return std::holds_alternative<umbra::ui::MenuChoice>(effect.effect);
+      });
+  ASSERT_NE(choice, effects.end());
+  EXPECT_EQ(std::get<umbra::ui::MenuChoice>(choice->effect).item_id,
+            "audio:a-es");
+  EXPECT_FALSE(harness_->Snapshot()->menu.open);
+}
+
+TEST_F(ComposeTest, TheMenuPanelAndItsRowsArePainted) {
+  const DrawList list = Run(MenuOpen, 1.0F);
+  const Style style = StyleOf(tokens_);
+  ASSERT_TRUE(layout_.menu.has_value());
+  bool panel = false;
+  std::size_t glyphs = 0;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
+      if (box->rect == layout_.menu->panel) {
+        panel = true;
+        EXPECT_EQ(box->fill, style.elevated);
+        EXPECT_EQ(box->border, style.border);
+      }
+    }
+    if (std::holds_alternative<GlyphCommand>(command)) {
+      ++glyphs;
+    }
+  }
+  EXPECT_TRUE(panel);
+  EXPECT_GT(glyphs, 10U);
+  const DrawList closed = Run(testing::Playing, 1.0F);
+  EXPECT_LT(closed.Size(), list.Size());
+}
+
+TEST_F(ComposeTest, TheSelectedChoiceGetsAnAccentDotAndTheHoverRowAFill) {
+  layout_ = Compute(MenuInQuality, Size{480, 480});
+  ASSERT_TRUE(layout_.menu.has_value());
+  const Style style = StyleOf(tokens_);
+  FrameInput input;
+  input.view_model = snapshot_.get();
+  input.layout = &layout_;
+  input.tokens = &tokens_;
+  input.shaper = &Shaper();
+  input.catalogue = &catalogue_;
+  input.chrome_alpha = 1.0F;
+  input.interaction.menu_row = 2;
+  const DrawList list = Compose(input);
+  std::size_t dots = 0;
+  bool hover_fill = false;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* icon = std::get_if<IconCommand>(&command)) {
+      if (icon->icon == IconId::kDot && icon->color == style.accent) {
+        ++dots;
+      }
+    }
+    if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
+      if (box->fill == style.hover.background &&
+          layout_.menu->rows[2].hit.Inflated(-style.tight) == box->rect) {
+        hover_fill = true;
+      }
+    }
+  }
+  EXPECT_EQ(dots, 1U);
+  EXPECT_TRUE(hover_fill);
+}
+
+TEST_F(ComposeTest, TheMenuFadesWithTheChrome) {
+  const DrawList list = Run(MenuOpen, 0.5F);
+  const Style style = StyleOf(tokens_);
+  bool faded_panel = false;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* box = std::get_if<RoundedRectCommand>(&command)) {
+      if (layout_.menu.has_value() && box->rect == layout_.menu->panel) {
+        faded_panel = box->fill == Scaled(style.elevated, 0.5F);
+      }
+    }
+  }
+  EXPECT_TRUE(faded_panel);
 }
 
 }

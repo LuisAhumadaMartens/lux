@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <fstream>
 #include <ios>
+#include <iostream>
 #include <map>
 #include <memory>
 #include <span>
@@ -21,8 +22,9 @@ constexpr std::string_view kReportFlag = "--conformance_report=";
 constexpr int kReportSchema = 1;
 
 std::string Escape(const std::string& text) {
+  constexpr std::string_view kHex = "0123456789abcdef";
   std::string result;
-  for (const char c : text) {
+  for (const unsigned char c : text) {
     switch (c) {
       case '"':
         result += "\\\"";
@@ -34,7 +36,13 @@ std::string Escape(const std::string& text) {
         result += "\\n";
         break;
       default:
-        result += c;
+        if (c < 0x20) {
+          result += "\\u00";
+          result += kHex[c >> 4];
+          result += kHex[c & 0x0f];
+        } else {
+          result += static_cast<char>(c);
+        }
     }
   }
   return result;
@@ -85,7 +93,8 @@ std::string FormatReport(const std::vector<ReportEntry>& entries,
   return text;
 }
 
-ReportListener::ReportListener(std::string path) : path_(std::move(path)) {}
+ReportListener::ReportListener(std::string path, bool& write_failed)
+    : path_(std::move(path)), write_failed_(&write_failed) {}
 
 void ReportListener::OnTestEnd(const ::testing::TestInfo& info) {
   const std::string name = info.name();
@@ -108,20 +117,28 @@ void ReportListener::OnTestProgramEnd(
     [[maybe_unused]] const ::testing::UnitTest& unit_test) {
   std::ofstream out(path_, std::ios::binary | std::ios::trunc);
   out << FormatReport(entries_, kApiVersion);
+  out.close();
+  if (!out) {
+    std::cerr << "Could not write conformance report: " << path_ << '\n';
+    *write_failed_ = true;
+  }
 }
 
-void InstallReportFromArguments(int argc, char** argv) {
+void InstallReportFromArguments(int argc, char** argv, bool& write_failed) {
   std::string path;
+  bool requested = false;
   for (const std::string_view argument :
        std::span<char*>(argv, static_cast<size_t>(argc))) {
     if (argument.starts_with(kReportFlag)) {
+      requested = true;
       path = std::string(argument.substr(kReportFlag.size()));
     }
   }
-  if (path.empty()) {
+  if (!requested) {
     return;
   }
-  auto listener = std::make_unique<ReportListener>(std::move(path));
+  auto listener =
+      std::make_unique<ReportListener>(std::move(path), write_failed);
   ::testing::UnitTest::GetInstance()->listeners().Append(listener.release());
 }
 

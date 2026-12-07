@@ -33,6 +33,31 @@ written to a port. The ledger therefore tracks its scheduling estimate, but cann
 free samples already held inside a port. An actual port quota response and HLS/DASH segment-level admission need
 the segment scheduler and quota integration work described by ADR-0034.
 
+## Held grants
+
+A port grants one write per stream and asks again only after that write, so a `NeedsData` that the forward goal or
+byte cap holds back must not be dropped: the port would never ask again and the stream would stall at the goal.
+`PlaybackStateMachine` keeps the held grant on the track (`deferred_grant`) and checks it every
+`kRefillIntervalMs` (100 ms) while playback is not paused, ended or failed. The first check that passes the
+forward goal and byte cap issues the source request, with the original maximum, on the same ticket. A paused
+player does not poll; `Play` arms the check again. A seek, a flush, a port recreation and a new load discard held
+grants, because the port issues new ones for the new generation.
+
+This also covers the end of the stream. A clip whose length equals the forward goal has its final request, the one
+that returns end of stream, held at position zero, and releases it once the playhead moves.
+
+## Sample store
+
+[ADR-0049](../adr/0049-report-port-readiness-and-starvation-and-keep-the-forward-buffer-in-umbra.md) gives the
+forward and back buffers a single owner, `umbra::pipeline::SampleStore`, described in
+[presentation flow](presentation-flow.md#sample-store-and-ready-state). The store holds the samples themselves, so
+its byte totals are real and its buffered end does not depend on what a port has accepted. Fetching follows the
+goals above and port grants only drain the store. `EvictBefore` implements the back goal with the keyframe rule of
+this page and never removes unread samples, so memory pressure evicts the back buffer and stops fetching; it does
+not remove media ahead of the playhead. The store is on main with its tests. The state machine still forwards
+grants to the source, holds the ones the goals refuse as described above and keeps the ledger until it adopts the
+store. A recorded grant and the fill loop then replace the refill check.
+
 ## State and events
 
 The start threshold controls the initial transition to `HAVE_FUTURE_DATA`; the rebuffer threshold controls the
@@ -43,5 +68,6 @@ source requests independently of the port's needs-data grants.
 ## Tests
 
 `BufferManagerTest` covers accounting, the forward goal, byte caps, the rebuffer exception, pressure reductions,
-back-buffer eviction and live config changes. Pipeline tests use the fake port and fake source, with no wall-clock
+back-buffer eviction and live config changes. `MachineTest` covers held grants: one track, every track, the end of
+the stream at the goal, no polling while paused, and a seek discarding them. Pipeline tests use the fake port and fake source, with no wall-clock
 delays.

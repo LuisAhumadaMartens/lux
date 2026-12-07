@@ -115,6 +115,11 @@ using CodecDescription =
                  FlacCodec, Ac3Codec, Eac3Codec, Vp8Codec, VorbisCodec,
                  TheoraCodec, DolbyVisionCodec>;
 
+struct SupplementalCodec {
+  CodecDescription codec;
+  std::vector<std::string> compatibility_brands;
+};
+
 [[nodiscard]] std::string FormatCodecString(const CodecDescription& codec);
 
 [[nodiscard]] absl::StatusOr<CodecDescription> ParseCodecString(
@@ -122,6 +127,9 @@ using CodecDescription =
 
 [[nodiscard]] absl::StatusOr<std::vector<CodecDescription>> ParseCodecList(
     std::string_view attribute);
+
+[[nodiscard]] absl::StatusOr<std::vector<SupplementalCodec>>
+ParseSupplementalCodecList(std::string_view attribute);
 
 [[nodiscard]] penumbra::CodecId CodecIdOf(const CodecDescription& codec);
 

@@ -1,10 +1,10 @@
 # Roadmap
 
-Alumbra is delivered in milestones. Each is a demoable increment with **exit criteria** that must be verifiably
+Lux is delivered in milestones. Each is a demoable increment with **exit criteria** that must be verifiably
 true before it closes. There are no dates: a milestone is done when its criteria are met.
 
-Live progress is on the **Alumbra Roadmap** project board and in
-[milestones](https://github.com/LuisAhumadaMartens/alumbra/milestones). Open design questions that gate each
+Live progress is on the **Lux Roadmap** project board and in
+[milestones](https://github.com/LuisAhumadaMartens/lux/milestones). Open design questions that gate each
 milestone are listed as **definitions** (see [how we work](process.md)).
 
 ```mermaid
@@ -14,6 +14,14 @@ flowchart LR
   M5 --> M6[M6 Android & Google TV] --> M7[M7 iOS, iPadOS & tvOS]
   M7 --> M8[M8 Live, Low Latency & Protocols] --> M9[M9 DRM] --> M10[M10 Ads II] --> M11[M11 Quality & 1.0]
 ```
+
+## Where things stand
+
+M0 is complete. M1 to M5 are partly built and none is closed: the desktop port, `lux-cli`, software decoding, the
+demuxers, HLS and DASH parsing and segment playback, the text parsers, the VAST parser and ad scheduling, and the
+web bindings exist, and the exit criteria below are still open. Work on M6 to M11 is ongoing. The
+[README](../README.md#what-works-today) records what was run and observed on `main`, area by area, and the
+[milestones](https://github.com/LuisAhumadaMartens/lux/milestones) show open and closed issues.
 
 ## M0 · Foundations
 
@@ -30,7 +38,7 @@ The skeleton every later milestone builds on.
 
 Play a local or HTTP file on desktop, correctly.
 
-- `alumbra-cli <url>` plays progressive MP4, MPEG-TS and WebM/MKV over `file://` and `http(s)://`.
+- `lux-cli <url>` plays progressive MP4, MPEG-TS and WebM/MKV over `file://` and `http(s)://`.
 - Software decode of H.264, HEVC, VP9, AV1, AAC, Opus, AC-3, FLAC and MP3.
 - A/V sync stays within the D-02 tolerance over a 10-minute conformance clip; seeking is frame-accurate.
 - The HTMLMediaElement-shaped API (`play`, `pause`, `currentTime`, `duration`, `readyState`, events, `MediaError`)
@@ -65,7 +73,7 @@ Every common subtitle format, styled by settings.
 Umbra in the browser.
 
 - Emscripten build of Umbra; Penumbra web backend with MSE output and WebCodecs + WebGL fallback chosen per stream.
-- `<alumbra-player>` web component and TypeScript SDK, packed for npm as `alumbra` in CI dry runs only. Nothing is
+- `<lux-player>` web component and TypeScript SDK, packed for npm as `@lux.cat/player` in CI dry runs only. Nothing is
   published before 1.0.0, and package and product names are provisional until then
   ([ADR-0041](adr/0041-releases-and-package-publication.md)).
 - GitHub Pages demo (URL box, settings panel, stats overlay) and the live design-token playground.

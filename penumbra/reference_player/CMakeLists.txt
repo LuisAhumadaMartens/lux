@@ -1,10 +1,13 @@
 add_library(penumbra_reference_player STATIC
+  audio_continuity.cc
+  audio_ring.cc
   decoder_blocklist.cc
   decoder_chain.cc
   decoder_selection.cc
   drop_attribution.cc
   media_clock.cc
   player.cc
+  presentation_controller.cc
   video_cadence.cc
   video_frame_selector.cc)
 add_library(penumbra::reference_player ALIAS penumbra_reference_player)
@@ -19,7 +22,8 @@ target_link_libraries(penumbra_reference_player PUBLIC
   absl::status
   absl::statusor
   absl::strings
-  absl::time)
-alumbra_target_options(penumbra_reference_player)
-install(TARGETS penumbra_reference_player EXPORT AlumbraTargets
+  absl::time
+  PRIVATE absl::int128)
+lux_target_options(penumbra_reference_player)
+install(TARGETS penumbra_reference_player EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <variant>
 
@@ -30,6 +31,45 @@ penumbra::LogLevel ToPortLevel(Level level) {
   return penumbra::LogLevel::kError;
 }
 
+void AppendEscapedLineBreaks(std::string_view value, std::string& text) {
+  for (const char ch : value) {
+    if (ch == '\n') {
+      text += "\\n";
+    } else if (ch == '\r') {
+      text += "\\r";
+    } else {
+      text += ch;
+    }
+  }
+}
+
+void AppendEscapedFieldValue(std::string_view value, std::string& text) {
+  for (const char ch : value) {
+    if (ch == '\n') {
+      text += "\\n";
+    } else if (ch == '\r') {
+      text += "\\r";
+    } else {
+      if (ch == '"' || ch == '\\') {
+        text += '\\';
+      }
+      text += ch;
+    }
+  }
+}
+
+void AppendStringValue(std::string_view value, std::string& text) {
+  const bool quote =
+      value.empty() || value.find_first_of(" \t\r\n\"=") != std::string::npos;
+  if (quote) {
+    text += '"';
+    AppendEscapedFieldValue(value, text);
+    text += '"';
+  } else {
+    text += value;
+  }
+}
+
 void AppendValue(const FieldValue& value, std::string& text) {
   std::visit(
       [&text](const auto& item) {
@@ -37,20 +77,7 @@ void AppendValue(const FieldValue& value, std::string& text) {
         if constexpr (std::is_same_v<T, bool>) {
           text += item ? "true" : "false";
         } else if constexpr (std::is_same_v<T, std::string>) {
-          const bool quote =
-              item.empty() || item.find_first_of(" \t\"=") != std::string::npos;
-          if (quote) {
-            text += '"';
-            for (const char ch : item) {
-              if (ch == '"' || ch == '\\') {
-                text += '\\';
-              }
-              text += ch;
-            }
-            text += '"';
-          } else {
-            text += item;
-          }
+          AppendStringValue(item, text);
         } else {
           text += std::to_string(item);
         }
@@ -64,7 +91,7 @@ std::string FormatRecord(const LogRecord& record) {
   std::string text = "[";
   text += CategoryName(record.category);
   text += "] ";
-  text += record.message;
+  AppendEscapedLineBreaks(record.message, text);
   for (const LogField& field : record.fields) {
     text += ' ';
     text += field.name;

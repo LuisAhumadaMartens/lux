@@ -7,17 +7,17 @@
 
 ## Context
 
-D-05 decides who parses media containers: Alumbra's own incremental C++ parsers, FFmpeg's libavformat, or a
+D-05 decides who parses media containers: Lux's own incremental C++ parsers, FFmpeg's libavformat, or a
 defined split between them. The parser decides what the engine can see: CENC metadata (`tenc`, `senc`,
 `saiz`/`saio`, `pssh`) for D-27 (#27), `emsg` and ID3 timed metadata for D-26 (#26), `prft` and `sidx` boxes,
 CEA-608/708 captions carried in H.264 and HEVC SEI (#136), exact timestamps, and the codec configuration behind
 RFC 6381 codec strings (#81). Container parsers are also the largest attack surface for untrusted input: Android's
 2015 Stagefright vulnerabilities were in its MP4 parser.
 
-Alumbra needs ISO-BMFF (progressive MP4 and fMP4/CMAF), MPEG-TS and HLS packed audio, WebM/Matroska, and a
+Lux needs ISO-BMFF (progressive MP4 and fMP4/CMAF), MPEG-TS and HLS packed audio, WebM/Matroska, and a
 VLC-like long tail on desktop: AVI, FLV, Ogg, WAV, FLAC and unusual MOV files. D-05 blocks probing (#76), the MP4,
 TS and WebM demuxers (#78, #79, #80) and codec strings (#81). M1's exit containers (progressive MP4, MPEG-TS and
-WebM/MKV) are all parsed by Alumbra's own code under this decision, so libavformat is not on M1's critical path.
+WebM/MKV) are all parsed by Lux's own code under this decision, so libavformat is not on M1's critical path.
 Where MPEG-TS is remuxed to fMP4 for MSE remains D-16's (#16) decision.
 
 Prior art splits the same way. Chromium has its own stream parsers for MSE in `media/formats` and uses
@@ -35,7 +35,7 @@ Accepted decisions already settle several parts, and this ADR does not reopen th
   cites ADR-0011 for the linking rule; the rule is ADR-0010's, made precise by ADR-0014.
 - **Fuzzing** ([ADR-0021](0021-testing-strategy.md#fuzzing-sanitizers-and-failure-handling)). Every parser of
   untrusted input gets a registered libFuzzer target. #45 owns the harness and bounded smoke runs, #267 owns
-  corpus growth, and Alumbra applies to OSS-Fuzz only once it is eligible. This closes the issue's question about
+  corpus growth, and Lux applies to OSS-Fuzz only once it is eligible. This closes the issue's question about
   fuzz corpora and OSS-Fuzz onboarding.
 - **The sample type** (#51, [media types](../architecture/media-types.md)). `EncodedSample` carries exact
   `Timestamp`s, key-frame and discontinuity flags, configuration changes, `trim_start`/`trim_end`, HDR dynamic
@@ -112,7 +112,7 @@ Rejections and platform scope:
 
 ## Decision
 
-Chosen options: **A for all seven questions.** Alumbra needs its own parsers on the web, Android and Apple
+Chosen options: **A for all seven questions.** Lux needs its own parsers on the web, Android and Apple
 platforms anyway, and they give full control on the streaming path. libavformat adds breadth on desktop without
 entering Umbra, so the layering check stays strict. The split follows Chromium's structure, and the parser API
 follows Media3's extractors.
@@ -287,7 +287,7 @@ that implement them, not through this ADR:
   that pull bytes.
 - The caption scan reads the NAL units of every H.264 and HEVC sample.
 - Malformed files can reach a second parser on desktop. libavformat is fuzzed upstream on OSS-Fuzz, but it is
-  memory-unsafe code that processes untrusted input inside Alumbra's process. ADR-0014's narrowed build limits the
+  memory-unsafe code that processes untrusted input inside Lux's process. ADR-0014's narrowed build limits the
   enabled demuxers; process isolation is not part of this decision.
 - Multi-entry edit lists are approximated, and Matroska ordered chapters and linked segments are not supported.
 - AVI, FLV, Ogg, WAV and FLAC files do not play on Android, Apple mobile platforms or the web in v1. An own parser
@@ -333,7 +333,7 @@ that implement them, not through this ADR:
 - **A — Hybrid (chosen).** Good, because it gives full control on the streaming path, small WASM and mobile
   builds, and VLC-like breadth on desktop. Bad, because desktop has two parsing paths to test.
 - **B — Own parsers only.** Good, because there is one path, all in C++ and fuzzed in-house. Bad, because the
-  desktop "plays anything" goal weakens, and AVI, FLV and Ogg cost Alumbra's time.
+  desktop "plays anything" goal weakens, and AVI, FLV and Ogg cost Lux's time.
 - **C — libavformat first.** Good, because it is the quickest route to First Light. Bad, because ADR-0014 bars it
   from the web and Apple mobile platforms, so own parsers are needed anyway, and FFmpeg's side-data gaps and
   blocking I/O model would be baked into M1.
@@ -392,7 +392,7 @@ that implement them, not through this ADR:
 
 ## References
 
-- [D-05 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/5)
+- [D-05 discussion](https://github.com/LuisAhumadaMartens/lux/issues/5)
 - [ADR-0002](0002-portable-engine-porting-layer-html5-api.md), [ADR-0010](0010-license-and-visibility.md),
   [ADR-0014](0014-dependency-and-licensing-policy.md), [ADR-0015](0015-threading-and-task-runners.md),
   [ADR-0016](0016-penumbra-port-contract.md), [ADR-0017](0017-settings-schema-and-configuration.md),

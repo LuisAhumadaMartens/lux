@@ -13,7 +13,7 @@ contradicts that. The roadmap's M4 line says that when the web package is first 
 #153 (M4) and #273 (M11).
 
 [ADR-0012](0012-repository-topology-and-packaging.md) sets one repository and one SemVer version for every package,
-released from one tag. It names the CLI `alumbra-cli`, where the issue proposes a formula named `alumbra`. It also
+released from one tag. It names the CLI `lux-cli`, where the issue proposes a formula named `lux`. It also
 allows satellite repositories only where a tool forces one, and names a CI-generated SwiftPM distribution
 repository and the Homebrew tap.
 [ADR-0014](0014-dependency-and-licensing-policy.md) needs FFmpeg source packaged with any FFmpeg binary before it
@@ -61,19 +61,20 @@ may rename the player, so **package and product names are provisional until 1.0.
 
 ### Planned coordinates
 
-- **npm:** one package, `alumbra`, with subpath exports (`alumbra/ima`, `alumbra/ui`, `alumbra/settings-panel`).
-  The name was unclaimed on the registry on 2026-11-01 (a request returned 404). The WASM binary is fetched on
-  demand. The `alumbra-ffmpeg` add-on ([ADR-0036](0036-web-output-selection-and-ffmpeg-wasm-addon.md)) ships beside it.
-- **Maven:** groupId `io.github.luisahumadamartens`, with artefacts `alumbra-core`, `alumbra-compose` and
-  `alumbra-ima`, through the Central Portal. No snapshots. Central Portal namespace verification for this
-  groupId is unverified and is checked at the rehearsal.
+- **npm:** one package, `@lux.cat/player`, with subpath exports (`@lux.cat/player/ima`, `@lux.cat/player/ui`,
+  `@lux.cat/player/settings-panel`), under the `@lux.cat` organisation the maintainer registered on npm on
+  2026-12-05. The WASM binary is fetched on demand. The `lux-ffmpeg` add-on
+  ([ADR-0036](0036-web-output-selection-and-ffmpeg-wasm-addon.md)) ships beside it as `@lux.cat/ffmpeg`.
+- **Maven:** groupId `cat.lux`, matching the lux.cat domain the maintainer registered, with artefacts
+  `lux-core`, `lux-compose` and `lux-ima`, through the Central Portal. No snapshots. The Central Portal
+  verifies the namespace through a DNS TXT record on lux.cat, added at the rehearsal.
 - **SwiftPM:** the CI-generated distribution repository that ADR-0012 already names, holding only `Package.swift`
   with `binaryTarget`s that point at release zips. A root manifest in the monorepo is not used, for two
   reasons that are tool constraints, which is the only case ADR-0012 allows a satellite for. SwiftPM clones the
   whole repository it resolves, and a tagged `binaryTarget` manifest must carry the checksums of zips built from that
   same tag, so a root manifest would need a commit after the tag. The satellite is generated per release, which
   avoids both. The repository is created at 1.0.0, not before.
-- **Homebrew:** formula `alumbra-cli`, matching ADR-0012, built from source or CI bottles. **vcpkg:** an overlay port
+- **Homebrew:** formula `lux-cli`, matching ADR-0012, built from source or CI bottles. **vcpkg:** an overlay port
   at 1.0, with a curated-registry submission after.
 
 ### Provenance and signing

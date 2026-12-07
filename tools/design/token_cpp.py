@@ -129,8 +129,8 @@ def render_cpp(catalogue):
     modifiers = catalogue.modifiers
     public = catalogue.public
     lines = [
-        "#ifndef ALUMBRA_DESIGN_TOKENS_DESIGN_TOKENS_H_",
-        "#define ALUMBRA_DESIGN_TOKENS_DESIGN_TOKENS_H_",
+        "#ifndef LUX_DESIGN_TOKENS_DESIGN_TOKENS_H_",
+        "#define LUX_DESIGN_TOKENS_DESIGN_TOKENS_H_",
         "",
         "#include <array>",
         "#include <chrono>",
@@ -140,7 +140,7 @@ def render_cpp(catalogue):
         "#include <span>",
         "#include <string_view>",
         "",
-        "namespace alumbra::design_tokens {",
+        "namespace lux::design_tokens {",
         "",
     ]
     for modifier in modifiers:
@@ -279,7 +279,7 @@ def render_cpp(catalogue):
         for name in GROUP_ORDER:
             if deprecations[name]:
                 lines.append(f"  ApplyDeprecations(k{name}Deprecations, effective);")
-    lines.append("  Tokens tokens;")
+    lines.append("  Tokens tokens{};")
     for name in GROUP_ORDER:
         if tables[name][0]:
             lines.append(f"  ResolveValues(k{name}Values, context, {effective}, tokens);")
@@ -411,7 +411,8 @@ CPP_GENERIC_BLOCK = [
     "constexpr void ResolveAliases(const AliasTable<T, N>& entries,",
     "                              const Overrides& overrides, Tokens& tokens) {",
     "  for (const AliasEntry<T>& entry : entries) {",
-    "    const T target = tokens.*entry.target;",
+    "    T target{};",
+    "    target = tokens.*entry.target;",
     "    tokens.*entry.token = entry.value == nullptr",
     "                              ? target",
     "                              : (overrides.*entry.value).value_or(target);",

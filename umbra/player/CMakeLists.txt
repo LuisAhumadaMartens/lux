@@ -21,6 +21,23 @@ target_include_directories(umbra_player PUBLIC
   "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_include_directories(umbra_player PRIVATE
   "${PROJECT_SOURCE_DIR}/umbra/text/internal_include")
+if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+  set(_lux_settings_platform 8)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
+  set(_lux_settings_platform 3)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+  set(_lux_settings_platform 5)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
+  set(_lux_settings_platform 7)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+  set(_lux_settings_platform 2)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+  set(_lux_settings_platform 1)
+else()
+  set(_lux_settings_platform 0)
+endif()
+target_compile_definitions(umbra_player PRIVATE
+  LUX_SETTINGS_PLATFORM=${_lux_settings_platform})
 target_link_libraries(umbra_player
   PUBLIC
     umbra::base
@@ -39,11 +56,11 @@ target_link_libraries(umbra_player
     absl::strings
     absl::str_format
     absl::time)
-if(ALUMBRA_PORT STREQUAL "desktop")
-  target_compile_definitions(umbra_player PRIVATE ALUMBRA_DEFAULT_DESKTOP_PORT=1)
+if(LUX_PORT STREQUAL "desktop")
+  target_compile_definitions(umbra_player PRIVATE LUX_DEFAULT_DESKTOP_PORT=1)
 endif()
-alumbra_target_options(umbra_player)
-target_compile_options(umbra_player PRIVATE -fno-exceptions)
-install(TARGETS umbra_player EXPORT AlumbraTargets
+lux_target_options(umbra_player)
+lux_disable_exceptions(umbra_player)
+install(TARGETS umbra_player EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")
 install(DIRECTORY include/ DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}")

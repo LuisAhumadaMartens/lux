@@ -114,7 +114,7 @@ TEST(UrlRedactorTest, ProhibitedFieldsRemainProhibitedInDebugMode) {
 }
 
 [[nodiscard]] absl::Status Propagate(const absl::Status& status, int& calls) {
-  ALUMBRA_RETURN_IF_ERROR(([&] {
+  LUX_RETURN_IF_ERROR(([&] {
     ++calls;
     return status;
   })());
@@ -131,13 +131,13 @@ TEST(UrlRedactorTest, ProhibitedFieldsRemainProhibitedInDebugMode) {
 
 [[nodiscard]] absl::StatusOr<int> Assign(bool fail, const absl::Status& error,
                                          int& lhs_calls) {
-  ALUMBRA_ASSIGN_OR_RETURN(auto value, MoveOnly(fail, error));
+  LUX_ASSIGN_OR_RETURN(auto value, MoveOnly(fail, error));
   std::unique_ptr<int> assigned;
-  ALUMBRA_ASSIGN_OR_RETURN(assigned, MoveOnly(false, error));
-  ALUMBRA_ASSIGN_OR_RETURN(assigned, MoveOnly(false, error));
+  LUX_ASSIGN_OR_RETURN(assigned, MoveOnly(false, error));
+  LUX_ASSIGN_OR_RETURN(assigned, MoveOnly(false, error));
   int result = 0;
-  ALUMBRA_ASSIGN_OR_RETURN((++lhs_calls, result),
-                           absl::StatusOr<int>(*value + *assigned));
+  LUX_ASSIGN_OR_RETURN((++lhs_calls, result),
+                       absl::StatusOr<int>(*value + *assigned));
   return result;
 }
 

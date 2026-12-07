@@ -2,17 +2,19 @@ name: CI
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches:
       - main
+  schedule:
+    - cron: "13 2 * * 4"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: ci-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.event_name == 'push' && 'main' || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -21,6 +23,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     outputs:
+      full_ci: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci') }}
       cxx: ${{ steps.classify.outputs.cxx }}
       site: ${{ steps.classify.outputs.site }}
       tokens: ${{ steps.classify.outputs.tokens }}
@@ -52,6 +55,11 @@ jobs:
           python3 tools/errors/generate.py --check
           python3 tools/errors/generate_test.py
 
+      - name: Check UI string catalogue
+        run: |
+          python3 tools/ui/generate_catalogue.py --check
+          python3 tools/ui/test_generate_catalogue.py
+
   format:
     name: Check C++ formatting
     needs: changes
@@ -75,7 +83,7 @@ jobs:
   tidy:
     name: Check C++ lint and feature policy
     needs: changes
-    if: needs.changes.outputs.cxx == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
@@ -87,19 +95,18 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
           persist-credentials: false
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install pinned LLVM tools
@@ -116,14 +123,14 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: tidy-${{ runner.os }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          key: tidy-v2-${{ runner.os }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
           restore-keys: |
-            vcpkg-linux-clang-x64-linux-
+            vcpkg-v2-linux-clang-x64-linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure debug
         run: cmake --preset debug
       - name: Build debug prerequisites
         run: cmake --build --preset debug
-      - name: Lint every Alumbra translation unit
+      - name: Lint every Lux translation unit
         run: scripts/tidy -j 2
 
   actionlint:
@@ -159,7 +166,7 @@ jobs:
   cpp-reference:
     name: Build the C++ API reference
     needs: changes
-    if: needs.changes.outputs.cpp_reference == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cpp_reference == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
@@ -185,38 +192,52 @@ jobs:
   wasm:
     name: WebAssembly builds and loader smoke
     needs: changes
-    if: needs.changes.outputs.wasm == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.wasm == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
+      CMAKE_BUILD_PARALLEL_LEVEL: "3"
+      VCPKG_MAX_CONCURRENCY: "3"
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
+          persist-credentials: false
+      - name: Check out pull request base
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
           persist-credentials: false
       - name: Read the pinned SDK and vcpkg baseline
         id: pins
         working-directory: src
         run: |
-          echo "emsdk=$(cat cmake/emsdk-version.txt)" >> "$GITHUB_OUTPUT"
-          echo "vcpkg=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+          emsdk="$(cat cmake/emsdk-version.txt)"
+          [[ "$emsdk" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "emsdk=$emsdk" >> "$GITHUB_OUTPUT"
+          test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the manifest baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.pins.outputs.vcpkg }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install Emscripten SDK manager
         env:
           EMSDK: ${{ runner.temp }}/emsdk
+          EMSDK_MANAGER_COMMIT: 35659964bc2762fffec0d257997fb61475f765b7
+          EMSDK_MANAGER_SHA256: e3ef5e4a46753aecc700ec72f81abda6d0601a262c5afe2669323ce2721a22b8
         run: |
           archive="$RUNNER_TEMP/emsdk.tar.gz"
-          curl -fsSL https://github.com/emscripten-core/emsdk/archive/refs/heads/main.tar.gz -o "$archive"
+          curl -fsSL --retry 3 "https://github.com/emscripten-core/emsdk/archive/${EMSDK_MANAGER_COMMIT}.tar.gz" -o "$archive"
+          echo "${EMSDK_MANAGER_SHA256}  $archive" | sha256sum --check --strict
           mkdir -p "$EMSDK"
           tar -xzf "$archive" -C "$EMSDK" --strip-components=1
       - name: Install pinned Emscripten SDK
@@ -242,6 +263,34 @@ jobs:
           test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.js
           test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.wasm
           test -f build/wasm-threaded/test/wasm/umbra_wasm_smoke_test.wasm
+      - name: Configure, build and test base WASM variants
+        if: github.event_name == 'pull_request'
+        env:
+          EMSDK: ${{ runner.temp }}/emsdk
+        working-directory: base
+        run: |
+          source "$EMSDK/emsdk_env.sh"
+          cmake --workflow --preset wasm-release
+          cmake --workflow --preset wasm-threaded
+      - name: Measure and check WASM bundle sizes
+        env:
+          EMSDK: ${{ runner.temp }}/emsdk
+          EVENT_NAME: ${{ github.event_name }}
+        working-directory: src
+        run: |
+          node --test tools/wasm/size-report.test.mjs
+          if [ "$EVENT_NAME" = pull_request ]; then
+            node tools/wasm/size-report.mjs build "$RUNNER_TEMP/wasm-size-report" ../base/build
+          else
+            node tools/wasm/size-report.mjs build "$RUNNER_TEMP/wasm-size-report"
+          fi
+      - name: Publish WASM size report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wasm-size-report
+          path: ${{ runner.temp }}/wasm-size-report
+          if-no-files-found: warn
       - name: Install pinned pnpm
         env:
           PNPM_VERSION: 12.16.1
@@ -258,21 +307,61 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: src/tools/site/.nvmrc
+          package-manager-cache: false
       - name: Install locked Playwright dependency
         working-directory: src/tools/site
         run: pnpm install --frozen-lockfile
       - name: Install headless Chromium
         working-directory: src/tools/site
         run: pnpm exec playwright install --with-deps --only-shell chromium
+      - name: Measure WASM startup
+        working-directory: src
+        run: |
+          LUX_TEST_WASM_STARTUP=1 node --test tools/site/scripts/wasm-startup-report.test.mjs
+          node tools/site/scripts/wasm-startup-report.mjs build "$RUNNER_TEMP/wasm-startup-report"
+      - name: Publish WASM startup report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wasm-startup-report
+          path: ${{ runner.temp }}/wasm-startup-report
+          if-no-files-found: warn
       - name: Test loader settings in Node.js
         working-directory: src/tools/site
         run: node scripts/wasm-loader.unit.test.mjs
       - name: Test media bindings in headless Chromium
         working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/bindings.browser.test.mjs
+      - name: Test fetch transport in headless Chromium
+        working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_FETCH_BRIDGE: "1"
+        run: node scripts/fetch-transport.browser.test.mjs
+      - name: Test the settings panel in headless Chromium
+        working-directory: src/tools/site
+        run: node scripts/settings-panel.browser.test.mjs
+      - name: Test the player element in headless Chromium
+        working-directory: src/tools/site
+        run: node scripts/player-element.browser.test.mjs
+      - name: Test the demo with the built engine in headless Chromium
+        working-directory: src/tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
+        run: node scripts/demo.browser.test.mjs
       - name: Test the isolation-aware loader
         working-directory: src/tools/site
         run: node scripts/wasm-loader.test.mjs
+      - name: Install the locked TypeScript compiler
+        working-directory: src/tools/web/types
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check the typed SDK declarations
+        working-directory: src/tools/web/types
+        run: node --test check.test.mjs
+      - name: Test the bindings generator
+        working-directory: src
+        run: python3 -m unittest discover -s tools/web -p 'test_*.py'
 
   settings:
     name: Validate settings
@@ -339,7 +428,7 @@ jobs:
           "$RUNNER_TEMP/ci-venv/bin/python" -m pip install -r tools/ci/requirements.txt
       - name: Test the manifest tools
         env:
-          ALUMBRA_REQUIRE_PYYAML: "1"
+          LUX_REQUIRE_PYYAML: "1"
         run: '"$RUNNER_TEMP/ci-venv/bin/python" -m unittest discover -s tools/conformance -p ''test_*.py'''
       - name: Install FFmpeg
         run: |
@@ -347,7 +436,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Generate and verify synthetic clips offline
         env:
-          ALUMBRA_ASSET_OFFLINE: "1"
+          LUX_ASSET_OFFLINE: "1"
         run: |
           ffmpeg -hide_banner -version | head -n 1
           python3 tools/conformance/assets.py --cache "$RUNNER_TEMP/assets" fetch --tags generated
@@ -361,7 +450,7 @@ jobs:
   av_sync:
     name: A/V synchronisation smoke check
     needs: changes
-    if: needs.changes.outputs.av_sync == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.av_sync == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     env:
@@ -393,8 +482,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: av-sync-Linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
-          restore-keys: av-sync-Linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
+          key: av-sync-v2-Linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('vcpkg.json', 'cmake/triplets/**') }}
+          restore-keys: av-sync-v2-Linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure debug
         run: cmake --preset debug
       - name: Build capture runner
@@ -412,9 +501,9 @@ jobs:
           done
           python3 tools/av_sync/generate_clip.py "$RUNNER_TEMP/av-sync/clips/capture.mp4" \
             --container mp4 --fps 25 --sample-rate 48000 --duration 8
-          build/debug/test/av_sync_capture_runner --require-gpu \
+          (cd "$RUNNER_TEMP/av-sync" && "$GITHUB_WORKSPACE/build/debug/test/av_sync_capture_runner" --require-gpu \
             "$RUNNER_TEMP/av-sync/clips/capture.mp4" \
-            "$RUNNER_TEMP/av-sync/capture.json"
+            "$RUNNER_TEMP/av-sync/capture.json")
           python3 tools/av_sync/av_sync.py analyse "$RUNNER_TEMP/av-sync/capture.json" \
             --json "$RUNNER_TEMP/av-sync/report/report.json" \
             --plot "$RUNNER_TEMP/av-sync/report/report.svg" --enforce
@@ -428,9 +517,10 @@ jobs:
 
   conformance-remote:
     name: Probe remote conformance vectors
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    continue-on-error: true
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -449,6 +539,8 @@ jobs:
 
   licence:
     name: Licence inventory (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -481,19 +573,18 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
           persist-credentials: false
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install Linux packages
@@ -502,14 +593,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev
-      - name: Hash the compiler and SDK
-        id: toolchain
-        run: |
-          {
-            "$CXX" --version
-            if [ "$RUNNER_OS" = "macOS" ]; then xcodebuild -version; fi
-          } > "$RUNNER_TEMP/compiler.txt"
-          echo "hash=$(shasum -a 256 "$RUNNER_TEMP/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Bootstrap vcpkg
         run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
       - name: Restore the vcpkg binary cache
@@ -517,10 +600,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          key: vcpkg-v2-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
           restore-keys: |
-            vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-
-            vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-
+            vcpkg-v2-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Install desktop and test dependency closure
         id: inventory
         run: |
@@ -578,8 +660,9 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 24.22.2
+          package-manager-cache: false
       - name: Set up the pinned JDK
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: 21.0.13+9
@@ -718,14 +801,34 @@ jobs:
     if: needs.changes.outputs.site == 'true'
     permissions:
       contents: read
+    uses: ./.github/workflows/pages.yml
+    with:
+      include-cpp-reference: ${{ needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cpp_reference == 'true' }}
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: site
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
       pages: write
       id-token: write
-    uses: ./.github/workflows/pages.yml
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - name: Deploy the Pages artefact
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
 
   build:
     name: ${{ matrix.name }}
     needs: changes
-    if: needs.changes.outputs.cxx == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     strategy:
@@ -757,7 +860,7 @@ jobs:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
-      ALUMBRA_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
+      LUX_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
@@ -765,7 +868,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -777,14 +880,13 @@ jobs:
         run: |
           echo "CC=clang-$LLVM_MAJOR" >> "$GITHUB_ENV"
           echo "CXX=clang++-$LLVM_MAJOR" >> "$GITHUB_ENV"
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install Linux packages
@@ -793,9 +895,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
-            mesa-vulkan-drivers libvulkan1
+            mesa-vulkan-drivers libvulkan1 xvfb xauth
       - name: Record the toolchain
-        id: toolchain
         run: |
           mkdir -p "$RUNNER_TEMP/reports/junit"
           {
@@ -809,7 +910,6 @@ jobs:
             if [ "$RUNNER_OS" = "Linux" ]; then nasm --version; fi
             echo "runner image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
           } | tee "$RUNNER_TEMP/reports/toolchain.txt"
-          echo "hash=$(shasum -a 256 "$RUNNER_TEMP/reports/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Bootstrap vcpkg
         run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
       - name: Restore the vcpkg binary cache
@@ -817,10 +917,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          key: vcpkg-v2-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
           restore-keys: |
-            vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-
-            vcpkg-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-
+            vcpkg-v2-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure debug
         run: cmake --preset debug
       - name: Save the vcpkg binary cache
@@ -831,22 +930,39 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Build debug
         run: cmake --build --preset debug
+      - name: Report C ABI changes
+        run: ctest --preset debug -R '^lux_c_abi_stability$' -V --no-tests=error
       - name: Test debug
-        run: ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+          else
+            ctest --preset debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+          fi
       - name: Check test labels and list quarantined tests
         run: python3 tools/testing/check_test_labels.py --test-dir build/debug >> "$GITHUB_STEP_SUMMARY"
       - name: Run quarantined tests without gating
         continue-on-error: true
-        run: ctest --test-dir build/debug -L '^quarantine$' --no-tests=ignore --output-on-failure
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --test-dir build/debug -L '^quarantine$' --no-tests=ignore --output-on-failure
+          else
+            ctest --test-dir build/debug -L '^quarantine$' --no-tests=ignore --output-on-failure
+          fi
       - name: Configure release
         run: cmake --preset release
       - name: Build release
         run: cmake --build --preset release
       - name: Test release
-        run: ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+          else
+            ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+          fi
       - name: Configure patent-free FFmpeg
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: cmake --preset debug -B build/patent-free -DALUMBRA_FFMPEG_PATENT_DECODERS=OFF
+        run: cmake --preset debug -B build/patent-free -DLUX_FFMPEG_PATENT_DECODERS=OFF
       - name: Build patent-free FFmpeg checks
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cmake --build build/patent-free --target ffmpeg_components_test ffmpeg_license_test
@@ -884,7 +1000,7 @@ jobs:
   sanitizers:
     name: ${{ matrix.name }}
     needs: changes
-    if: needs.changes.outputs.cxx == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     strategy:
@@ -931,7 +1047,7 @@ jobs:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
-      ALUMBRA_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
+      LUX_REQUIRE_GPU: ${{ startsWith(matrix.id, 'linux') && '1' || '' }}
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
@@ -942,7 +1058,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -954,14 +1070,13 @@ jobs:
         run: |
           echo "CC=clang-$LLVM_MAJOR" >> "$GITHUB_ENV"
           echo "CXX=clang++-$LLVM_MAJOR" >> "$GITHUB_ENV"
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Install Linux packages
@@ -970,9 +1085,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev \
             wayland-protocols libxkbcommon-dev libegl1-mesa-dev \
-            mesa-vulkan-drivers libvulkan1
+            mesa-vulkan-drivers libvulkan1 xvfb xauth
+      - name: Keep the software Vulkan driver loaded for leak checks
+        if: matrix.id == 'linux-asan'
+        run: |
+          driver="$(dpkg -L mesa-vulkan-drivers | grep '/libvulkan_lvp\.so$')"
+          test -f "$driver"
+          echo "LUX_LAVAPIPE_LIBRARY=$driver" >> "$GITHUB_ENV"
       - name: Record the toolchain
-        id: toolchain
         run: |
           mkdir -p "$RUNNER_TEMP/reports/junit"
           {
@@ -986,7 +1106,6 @@ jobs:
             if [ "$RUNNER_OS" = "Linux" ]; then nasm --version; fi
             echo "runner image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
           } | tee "$RUNNER_TEMP/reports/toolchain.txt"
-          echo "hash=$(shasum -a 256 "$RUNNER_TEMP/reports/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Bootstrap vcpkg
         run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
       - name: Restore the sanitizer vcpkg binary cache
@@ -994,10 +1113,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-sanitizer-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          key: vcpkg-v2-sanitizer-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
           restore-keys: |
-            vcpkg-sanitizer-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-
-            vcpkg-sanitizer-${{ matrix.id }}-${{ matrix.triplet }}-${{ steps.toolchain.outputs.hash }}-
+            vcpkg-v2-sanitizer-${{ matrix.id }}-${{ matrix.triplet }}-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure sanitizer build
         run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }}
       - name: Save the sanitizer vcpkg binary cache
@@ -1014,14 +1132,28 @@ jobs:
           SANITIZER: ${{ matrix.sanitizer }}
         run: python3 tools/ci/verify_sanitizer_instrumentation.py --build-dir "build/${{ matrix.preset }}" --triplet "$TRIPLET" --sanitizer "$SANITIZER"
       - name: Test full sanitizer suite
-        run: ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+        env:
+          MATRIX_ID: ${{ matrix.id }}
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+          elif [ "$MATRIX_ID" = "macos-asan" ]; then
+            ctest --preset "${{ matrix.preset }}" -E '^desktop_ui_golden_test[.]DesktopWindowLifetimeTest[.]' --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+          else
+            ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+          fi
+      - name: Test macOS sanitizer window lifetime
+        if: matrix.id == 'macos-asan'
+        env:
+          ASAN_OPTIONS: ${{ matrix.asan_options }}:intercept_strndup=0
+        run: ctest --preset "${{ matrix.preset }}" -R '^desktop_ui_golden_test[.]DesktopWindowLifetimeTest[.]' --output-junit "$RUNNER_TEMP/reports/junit/sanitizer-window.xml"
       - name: Configure sanitizer canaries
-        run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DALUMBRA_SANITIZER_CANARIES=ON
+        run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DLUX_SANITIZER_CANARIES=ON
       - name: Build sanitizer canaries
-        run: cmake --build --preset "${{ matrix.preset }}" --target alumbra_sanitizer_canaries
+        run: cmake --build --preset "${{ matrix.preset }}" --target lux_sanitizer_canaries
       - name: Prove the sanitizer canaries fail with the expected diagnostics
         env:
-          ALUMBRA_CANARY_REPORT_DIR: ${{ runner.temp }}/reports/canaries
+          LUX_CANARY_REPORT_DIR: ${{ runner.temp }}/reports/canaries
         run: ctest --preset "${{ matrix.preset }}" -L sanitizer_canary --output-junit "$RUNNER_TEMP/reports/junit/canaries.xml"
       - name: Upload sanitizer reports and canary evidence
         if: always()
@@ -1034,7 +1166,7 @@ jobs:
   fuzz:
     name: Linux x64 Clang ${{ needs.changes.outputs.llvm_major }} libFuzzer smoke
     needs: changes
-    if: needs.changes.outputs.cxx == 'true'
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     env:
@@ -1048,7 +1180,7 @@ jobs:
       run:
         working-directory: src
     steps:
-      - name: Check out Alumbra
+      - name: Check out Lux
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: src
@@ -1060,18 +1192,16 @@ jobs:
             "clang-$LLVM_MAJOR" "libclang-rt-$LLVM_MAJOR-dev" "llvm-$LLVM_MAJOR"
           echo "CC=clang-$LLVM_MAJOR" >> "$GITHUB_ENV"
           echo "CXX=clang++-$LLVM_MAJOR" >> "$GITHUB_ENV"
-      - name: Read the vcpkg baseline
-        id: baseline
-        run: echo "sha=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
       - name: Check out vcpkg at the baseline
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: microsoft/vcpkg
-          ref: ${{ steps.baseline.outputs.sha }}
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
           path: vcpkg
           persist-credentials: false
       - name: Record the toolchain
-        id: toolchain
         run: |
           mkdir -p "$RUNNER_TEMP/reports/junit"
           "$CXX" --version > "$RUNNER_TEMP/reports/compiler.txt"
@@ -1082,7 +1212,6 @@ jobs:
             echo "runner image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
             echo "cpus $(nproc), memory $(free -m | awk '/^Mem:/ {print $2}') MB"
           } | tee "$RUNNER_TEMP/reports/toolchain.txt"
-          echo "hash=$(shasum -a 256 "$RUNNER_TEMP/reports/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
       - name: Bootstrap vcpkg
         run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
       - name: Restore the fuzzing vcpkg binary cache
@@ -1090,10 +1219,9 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ${{ github.workspace }}/vcpkg-cache
-          key: vcpkg-fuzz-x64-linux-asan-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          key: vcpkg-v2-fuzz-x64-linux-asan-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
           restore-keys: |
-            vcpkg-fuzz-x64-linux-asan-${{ steps.toolchain.outputs.hash }}-${{ steps.baseline.outputs.sha }}-
-            vcpkg-fuzz-x64-linux-asan-${{ steps.toolchain.outputs.hash }}-
+            vcpkg-v2-fuzz-x64-linux-asan-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
       - name: Configure fuzz build
         run: cmake --preset fuzz -DVCPKG_TARGET_TRIPLET=x64-linux-asan
       - name: Save the fuzzing vcpkg binary cache
@@ -1104,14 +1232,14 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Build fuzz targets and corpus replays
         run: cmake --build --preset fuzz
-      - name: Replay corpora and run every registered target with the fixed budget
+      - name: Replay corpora and run every registered target in parallel with the fixed budget
         id: fuzz-smoke
         env:
-          ALUMBRA_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
+          LUX_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
           LLVM_PROFILE_FILE: ${{ runner.temp }}/reports/coverage/%p-%m.profraw
         run: |
           mkdir -p "$RUNNER_TEMP/reports/coverage"
-          ctest --preset fuzz --output-junit "$RUNNER_TEMP/reports/junit/fuzz.xml"
+          ctest --preset fuzz --parallel "$(nproc)" --output-junit "$RUNNER_TEMP/reports/junit/fuzz.xml"
       - name: Report demux parser coverage
         if: always() && steps.fuzz-smoke.outcome == 'success'
         run: |
@@ -1136,12 +1264,12 @@ jobs:
             cat "$summary" >> "$GITHUB_STEP_SUMMARY"
           done
       - name: Configure fuzz canaries
-        run: cmake --preset fuzz -DVCPKG_TARGET_TRIPLET=x64-linux-asan -DALUMBRA_FUZZ_CANARIES=ON
+        run: cmake --preset fuzz -DVCPKG_TARGET_TRIPLET=x64-linux-asan -DLUX_FUZZ_CANARIES=ON
       - name: Build fuzz canaries
-        run: cmake --build --preset fuzz --target alumbra_fuzz_canaries
+        run: cmake --build --preset fuzz --target lux_fuzz_canaries
       - name: Prove seeded bugs fail the smoke run and keep their reproducers
         env:
-          ALUMBRA_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
+          LUX_FUZZ_REPORT_DIR: ${{ runner.temp }}/reports/fuzz
         run: ctest --preset fuzz -L fuzz_canary --output-junit "$RUNNER_TEMP/reports/junit/fuzz-canaries.xml"
       - name: Summarize
         if: always()
@@ -1156,6 +1284,123 @@ jobs:
           path: ${{ runner.temp }}/reports
           if-no-files-found: warn
 
+  windows:
+    name: Windows x64 clang-cl ${{ needs.changes.outputs.llvm_major }} MSVC STL
+    needs: changes
+    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 180
+    env:
+      LLVM_VERSION: 21.1.8
+      LLVM_SHA256: 7a5386c26497db1691f320121e5b113364dd0274b98e55f15f4dbc00c0450113
+      TRIPLET: x64-windows-clang
+      PYTHONUTF8: "1"
+      VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+      VCPKG_DISABLE_METRICS: "1"
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+    steps:
+      - name: Check out Lux
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: src
+          persist-credentials: false
+      - name: Verify the vcpkg baseline
+        run: test "$(jq -r '."builtin-baseline"' vcpkg.json)" = "9a5dfef5d1a0438a7d24856a85bd60f309d355e9"
+      - name: Check out vcpkg at the baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: microsoft/vcpkg
+          ref: 9a5dfef5d1a0438a7d24856a85bd60f309d355e9
+          path: vcpkg
+          persist-credentials: false
+      - name: Install the pinned LLVM release
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o llvm.exe \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/LLVM-${LLVM_VERSION}-win64.exe"
+          echo "${LLVM_SHA256}  llvm.exe" | sha256sum --check --strict
+          7z x -y -ollvm llvm.exe > /dev/null
+          cygpath -w "$RUNNER_TEMP/llvm/bin" >> "$GITHUB_PATH"
+          compiler="$(cygpath -m "$RUNNER_TEMP/llvm/bin/clang-cl.exe")"
+          {
+            echo "CC=$compiler"
+            echo "CXX=$compiler"
+            echo "LUX_CLANG_CL=$compiler"
+          } >> "$GITHUB_ENV"
+      - name: Set up the MSVC x64 environment
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        with:
+          arch: x64
+          toolset: "14.44"
+      - name: Select the checked-out vcpkg
+        run: |
+          {
+            echo "VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
+            echo "LUX_VCPKG_ROOT=$(cygpath -m "$GITHUB_WORKSPACE/vcpkg")"
+          } >> "$GITHUB_ENV"
+      - name: Record the toolchain
+        id: toolchain
+        run: |
+          mkdir -p "$RUNNER_TEMP/reports/junit"
+          {
+            "$CXX" --version
+            echo "MSVC toolset ${VCToolsVersion:-unknown}"
+            echo "Windows SDK ${WindowsSDKVersion:-unknown}"
+          } > "$RUNNER_TEMP/reports/compiler.txt"
+          {
+            cat "$RUNNER_TEMP/reports/compiler.txt"
+            cmake --version | head -n 1
+            echo "ninja $(ninja --version)"
+            echo "runner image ${ImageOS:-unknown} ${ImageVersion:-unknown}"
+          } | tee "$RUNNER_TEMP/reports/toolchain.txt"
+          echo "hash=$(sha256sum "$RUNNER_TEMP/reports/compiler.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - name: Bootstrap vcpkg
+        run: ../vcpkg/bootstrap-vcpkg.bat -disableMetrics
+      - name: Install every manifest feature for the Windows triplet
+        run: |
+          ../vcpkg/vcpkg install --triplet="$TRIPLET" \
+            --overlay-triplets=cmake/triplets \
+            --x-feature=desktop --x-feature=tests --x-no-default-features \
+            --x-install-root=build/vcpkg-all --no-print-usage
+      - name: Verify the dav1d Meson compiler
+        run: grep -E "^c = .*clang-cl[.]exe" "../vcpkg/buildtrees/dav1d/meson-$TRIPLET-rel.log"
+      - name: Configure debug
+        run: cmake --preset windows-debug
+      - name: Build debug
+        run: cmake --build --preset windows-debug
+      - name: Test debug
+        run: ctest --preset windows-debug --output-junit "$RUNNER_TEMP/reports/junit/debug.xml"
+      - name: Configure release
+        run: cmake --preset windows-release
+      - name: Build release
+        run: cmake --build --preset windows-release
+      - name: Test release
+        run: ctest --preset windows-release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
+      - name: Summarize
+        if: always()
+        env:
+          TITLE: Windows x64 clang-cl MSVC STL
+        run: |
+          for preset in debug release; do
+            result="build/windows-$preset/test/cxx-probe/cxx-probe-results.json"
+            if [ -f "$result" ]; then cp "$result" "$RUNNER_TEMP/reports/cxx-probe-$preset.json"; fi
+          done
+          python tools/ci/summarize.py --title "$TITLE" \
+            --probe "$RUNNER_TEMP/reports/cxx-probe-debug.json" \
+            --junit "debug=$RUNNER_TEMP/reports/junit/debug.xml" \
+            --junit "release=$RUNNER_TEMP/reports/junit/release.xml" \
+            >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: reports-windows-clang-cl
+          path: ${{ runner.temp }}/reports
+          if-no-files-found: warn
+
   ci-ok:
     name: ci-ok
     if: always()
@@ -1165,6 +1410,7 @@ jobs:
       - settings
       - licence
       - conformance
+      - conformance-remote
       - av_sync
       - compatibility
       - build
@@ -1172,6 +1418,7 @@ jobs:
       - tidy
       - sanitizers
       - fuzz
+      - windows
       - tokens
       - tokens_swift
       - tokens_validate
@@ -1186,26 +1433,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Require every job to succeed or be skipped by the path filter
+      - name: Check job results against the CI policy
         env:
-          FOUNDATION_RESULTS: ${{ needs.changes.result }} ${{ needs.actionlint.result }} ${{ needs.settings.result }} ${{ needs.licence.result }} ${{ needs.conformance.result }} ${{ needs.compatibility.result }}
-          CXX_NEEDED: ${{ needs.changes.outputs.cxx }}
-          BUILD_RESULT: ${{ needs.build.result }}
-          FORMAT_RESULT: ${{ needs.format.result }}
-          TIDY_RESULT: ${{ needs.tidy.result }}
-          SANITIZERS_RESULT: ${{ needs.sanitizers.result }}
-          FUZZ_RESULT: ${{ needs.fuzz.result }}
-          TOKENS_NEEDED: ${{ needs.changes.outputs.tokens }}
-          TOKENS_RESULT: ${{ needs.tokens.result }}
-          TOKENS_SWIFT_RESULT: ${{ needs.tokens_swift.result }}
-          TOKENS_VALIDATE_RESULT: ${{ needs.tokens_validate.result }}
-          CPP_REFERENCE_NEEDED: ${{ needs.changes.outputs.cpp_reference }}
-          CPP_REFERENCE_RESULT: ${{ needs.cpp-reference.result }}
-          SITE_NEEDED: ${{ needs.changes.outputs.site }}
-          PROSE_RESULT: ${{ needs.prose.result }}
-          SITE_RESULT: ${{ needs.site.result }}
-          WASM_NEEDED: ${{ needs.changes.outputs.wasm }}
-          WASM_RESULT: ${{ needs.wasm.result }}
-          AV_SYNC_NEEDED: ${{ needs.changes.outputs.av_sync }}
-          AV_SYNC_RESULT: ${{ needs.av_sync.result }}
+          CI_NEEDS: ${{ toJSON(needs) }}
         run: python3 tools/ci/require_ci_jobs.py

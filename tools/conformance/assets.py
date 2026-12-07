@@ -16,7 +16,7 @@ import urllib.request
 
 import manifest
 
-USER_AGENT = "alumbra-conformance-fetcher/1"
+USER_AGENT = "lux-conformance-fetcher/1"
 CHUNK = 1 << 20
 PROBE_LIMIT = 1 << 20
 RETRYABLE_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
@@ -63,15 +63,15 @@ class SecureRedirects(urllib.request.HTTPRedirectHandler):
 
 
 def offline_from(environ):
-    return environ.get("ALUMBRA_ASSET_OFFLINE", "").strip().lower() in TRUE
+    return environ.get("LUX_ASSET_OFFLINE", "").strip().lower() in TRUE
 
 
 def default_cache(environ):
-    configured = environ.get("ALUMBRA_ASSET_CACHE", "")
+    configured = environ.get("LUX_ASSET_CACHE", "")
     if configured:
         return pathlib.Path(configured).expanduser()
     base = environ.get("XDG_CACHE_HOME", "") or pathlib.Path.home() / ".cache"
-    return pathlib.Path(base).expanduser() / "alumbra" / "assets"
+    return pathlib.Path(base).expanduser() / "lux" / "assets"
 
 
 def sha256_file(path):
@@ -173,7 +173,7 @@ class Cache:
     def generated_path(self, entry, root=manifest.ROOT):
         script = (root / entry["generator"]).read_bytes()
         recipe = hashlib.sha256(
-            b"\0".join([b"alumbra-generated-1", entry["id"].encode(), script])).hexdigest()
+            b"\0".join([b"lux-generated-1", entry["id"].encode(), script])).hexdigest()
         return self.root / "generated" / entry["id"] / recipe / entry["file"]
 
     def scratch(self):
@@ -415,8 +415,8 @@ def render_attribution(entries):
         "# Conformance asset attribution", "",
         "Generated from [`manifest.yaml`](manifest.yaml) by",
         "`python3 tools/conformance/assets.py attribution`; CI rejects a stale copy.", "",
-        "Alumbra does not commit these works. The asset fetcher downloads them into a",
-        "local cache, or the remote checks stream them from their publishers. Alumbra",
+        "Lux does not commit these works. The asset fetcher downloads them into a",
+        "local cache, or the remote checks stream them from their publishers. Lux",
         "uses every file and stream exactly as published and makes no adaptations.",
         "See the [conformance README](README.md) for the rules every entry follows.", "",
         "## Creative Commons Attribution works", ""]
@@ -431,10 +431,10 @@ def render_attribution(entries):
 def render_cmake(entries):
     def bracket(value):
         return f"[=[{value}]=]"
-    lines = [f"set(ALUMBRA_CONFORMANCE_ASSET_IDS {bracket(';'.join(e['id'] for e in entries))})"]
+    lines = [f"set(LUX_CONFORMANCE_ASSET_IDS {bracket(';'.join(e['id'] for e in entries))})"]
     for entry in entries:
-        lines.append(f"set(ALUMBRA_CONFORMANCE_ASSET_KIND_{entry['id']} {entry['kind']})")
-        lines.append(f"set(ALUMBRA_CONFORMANCE_ASSET_TAGS_{entry['id']} "
+        lines.append(f"set(LUX_CONFORMANCE_ASSET_KIND_{entry['id']} {entry['kind']})")
+        lines.append(f"set(LUX_CONFORMANCE_ASSET_TAGS_{entry['id']} "
                      f"{bracket(';'.join(entry['tags']))})")
     return "\n".join(lines) + "\n"
 
@@ -508,9 +508,9 @@ def _positive(value):
 def parser():
     result = argparse.ArgumentParser(description="Validate, fetch and verify conformance assets.")
     result.add_argument("--manifest", default=str(manifest.DEFAULT_MANIFEST))
-    result.add_argument("--cache", help="cache directory (default: $ALUMBRA_ASSET_CACHE)")
+    result.add_argument("--cache", help="cache directory (default: $LUX_ASSET_CACHE)")
     result.add_argument("--offline", action="store_true",
-                        help="never use the network (also: ALUMBRA_ASSET_OFFLINE=1)")
+                        help="never use the network (also: LUX_ASSET_OFFLINE=1)")
     result.add_argument("--attempts", type=_positive, default=3, help="attempts per URL")
     commands = result.add_subparsers(dest="command", required=True)
     commands.add_parser("validate", help="validate the manifest")

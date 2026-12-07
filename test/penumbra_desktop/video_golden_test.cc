@@ -14,6 +14,7 @@
 #include "gpu_test_environment.h"
 #include "penumbra/desktop/video/color_conversion.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
+#include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/desktop/video/video_sink.h"
@@ -550,6 +551,8 @@ TEST_F(VideoGoldenTest, CountsPresentedAndDroppedFramesAndReportsTimestamps) {
             observer->records[1].submit_ticks_ns);
   EXPECT_LE(observer->records[0].acquire_ticks_ns,
             observer->records[0].submit_ticks_ns);
+  EXPECT_FALSE(observer->records[0].deadline_ticks_ns.has_value());
+  EXPECT_FALSE(observer->records[0].actual_present_ticks_ns.has_value());
   EXPECT_EQ(observer->records[0].video_rect, (testing::Rect(0, 0, 64, 64)));
 }
 
@@ -566,6 +569,8 @@ TEST_F(VideoGoldenTest, ReportsCapabilitiesAndUnknownOffscreenRefreshRate) {
   EXPECT_FALSE(capabilities.backend.empty());
   EXPECT_EQ(capabilities.present_timing, PresentTimingSupport::kNone);
   EXPECT_FALSE(capabilities.present_timing_fallback_reason.empty());
+  EXPECT_EQ(capabilities.rate_match.status,
+            DisplayRateMatchStatus::kUnknownContentRate);
   EXPECT_FALSE(presenter->CurrentRefreshRate().is_known());
   EXPECT_TRUE(presenter->CurrentRefreshRate().Interval().is_unknown());
 }

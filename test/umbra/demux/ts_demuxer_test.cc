@@ -177,6 +177,43 @@ TEST(TsDemuxerTest, BoundedAndUnboundedVideoPesGiveTheSameSamples) {
   EXPECT_EQ(unbounded.output.SamplesOf(kVideoPid).size(), 20U);
 }
 
+TEST(TsDemuxerTest, HeaderOnlyVideoPesIsDropped) {
+  for (const bool bounded : {false, true}) {
+    TsWriter writer;
+    std::vector<Bytes> packets;
+    const auto add = [&packets](const std::vector<Bytes>& more) {
+      packets.insert(packets.end(), more.begin(), more.end());
+    };
+    add(writer.Pat({{1, 0x100}}));
+    add(writer.Pmt(0x100, 1, kVideoPid, {{0x1B, kVideoPid, {}}}));
+    for (uint64_t index = 0; index < 4; ++index) {
+      PesOptions options;
+      options.pts = 90000 + (index * 3600);
+      options.dts = options.pts;
+      options.bounded = bounded;
+      options.random_access = index == 2;
+      add(writer.Pes(kVideoPid,
+                     index == 2 ? Bytes{} : H264AccessUnit(index == 0, 100),
+                     options));
+    }
+    Playback run;
+    run.Play(Flatten(packets));
+    ASSERT_TRUE(run.status.ok()) << run.status;
+    const auto frames = run.output.SamplesOf(kVideoPid);
+    EXPECT_EQ(frames.size(), 3U) << bounded;
+    if (frames.size() != 3U) {
+      continue;
+    }
+    EXPECT_EQ(run.stats.dropped_pes, 1U) << bounded;
+    EXPECT_EQ(frames[1].duration.value, 3600) << bounded;
+    EXPECT_EQ(frames[2].dts.value, 100800) << bounded;
+    EXPECT_TRUE(frames[2].discontinuity) << bounded;
+    for (const auto& frame : frames) {
+      EXPECT_FALSE(frame.data.empty()) << bounded;
+    }
+  }
+}
+
 TEST(TsDemuxerTest, TimestampsCrossingThe33BitWrapStayContinuous) {
   SyntheticSpec spec;
   spec.start = (uint64_t{1} << 33) - (uint64_t{20} * 3600);

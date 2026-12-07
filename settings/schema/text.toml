@@ -12,7 +12,7 @@ stability = "experimental"
 apply = "live"
 since = "0.1.0"
 explicitly_set = true
-description = "Enable rendering of the supported ASS and SSA subset in Alumbra's own renderer."
+description = "Enable rendering of the supported ASS and SSA subset in Lux's own renderer."
 
 [[settings]]
 key = "text.auto_select"
@@ -35,6 +35,7 @@ values = [
 key = "text.background_colour"
 type = "string"
 default = "#000000"
+format = "rgb_hex"
 unit = ""
 platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
 audience = "end_user"
@@ -142,6 +143,31 @@ explicitly_set = true
 description = "Caption font size as a percentage of the author's or default size. The default scale is 100 per cent."
 
 [[settings]]
+key = "text.layout.avoid_controls"
+type = "boolean"
+default = true
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Move captions clear of the playback controls while the controls are visible, and back when they hide. When disabled, captions stay where layout places them and the controls may cover them."
+
+[[settings]]
+key = "text.layout.safe_area_percent"
+type = "integer"
+default = 100
+range = { min = 80, max = 100 }
+unit = "percent"
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Share of the display width and height, centred, within which caption layout keeps captions. The default of 100 uses the whole display; lower values keep captions clear of overscan on televisions."
+
+[[settings]]
 key = "text.position_offset_percent"
 type = "integer"
 default = 0
@@ -205,7 +231,7 @@ since = "0.1.0"
 explicitly_set = true
 description = "Select the source of caption preferences. The default uses available platform accessibility preferences and falls back to app settings."
 values = [
-  { value = "settings", description = "Use caption values supplied through Alumbra settings." },
+  { value = "settings", description = "Use caption values supplied through Lux settings." },
   { value = "platform", description = "Use platform accessibility preferences where available." },
 ]
 
@@ -213,6 +239,7 @@ values = [
 key = "text.text_colour"
 type = "string"
 default = "#FFFFFF"
+format = "rgb_hex"
 unit = ""
 platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
 audience = "end_user"
@@ -278,6 +305,7 @@ description = "Maximum cue text accepted from a WebVTT cue."
 key = "text.window_colour"
 type = "string"
 default = "#000000"
+format = "rgb_hex"
 unit = ""
 platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
 audience = "end_user"
@@ -311,6 +339,7 @@ audience = "end_user"
 stability = "experimental"
 apply = "live"
 since = "0.1.0"
+explicitly_set = true
 description = "Whether the user wants available text captions presented. This is a user-selectable presentation preference and defaults to enabled."
 
 [[settings]]

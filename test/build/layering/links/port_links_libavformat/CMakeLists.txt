@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(AlumbraLayeringPortLinksLibavformat LANGUAGES NONE)
+project(LuxLayeringPortLinksLibavformat LANGUAGES NONE)
 include("${CMAKE_CURRENT_LIST_DIR}/../common.cmake")
 
 add_library(Threads::Threads INTERFACE IMPORTED)
@@ -18,4 +18,4 @@ target_link_libraries(umbra_engine INTERFACE umbra::helper)
 target_link_libraries(penumbra_desktop INTERFACE
   avformat "-framework CoreFoundation")
 
-alumbra_write_link_graph("${CMAKE_BINARY_DIR}/link-graph.tsv")
+lux_write_link_graph("${CMAKE_BINARY_DIR}/link-graph.tsv")

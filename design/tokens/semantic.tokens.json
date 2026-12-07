@@ -7,7 +7,7 @@
         "$value": "{color.scheme.normal.surface}",
         "$description": "Primary player surface.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic"
           }
         }
@@ -16,7 +16,7 @@
         "$value": "{color.scheme.normal.surface_elevated}",
         "$description": "Raised control and panel surface.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic"
           }
         }
@@ -25,7 +25,7 @@
         "$value": "{color.scheme.normal.surface_overlay}",
         "$description": "Top-level player overlay surface.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic"
           }
         }
@@ -34,7 +34,7 @@
         "$value": "{color.scrim.media}",
         "$description": "Translucent scrim composited over the current video frame.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic",
             "backdrop": "current video frame"
           }
@@ -47,7 +47,7 @@
         "$value": "{color.scheme.normal.text_primary}",
         "$description": "Primary text on base and elevated surfaces.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic",
             "contrast": {
               "against": ["color.surface.base", "color.surface.elevated"],
@@ -60,7 +60,7 @@
         "$value": "{color.scheme.normal.text_secondary}",
         "$description": "Secondary text on base and elevated surfaces.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic",
             "contrast": {
               "against": ["color.surface.base", "color.surface.elevated"],
@@ -96,7 +96,7 @@
         "$value": "{color.scheme.normal.control_foreground}",
         "$description": "Control label and icon color on control.background.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic",
             "contrast": {
               "against": ["color.control.background"],
@@ -119,7 +119,7 @@
         "$value": "{color.scheme.normal.focus}",
         "$description": "Visible keyboard and D-pad focus indicator on base and elevated surfaces.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic",
             "contrast": {
               "against": ["color.surface.base", "color.surface.elevated"],
@@ -145,7 +145,7 @@
         "$value": "{typography.font_family.system_ui}",
         "$description": "Platform-neutral system UI font family.",
         "$extensions": {
-          "com.alumbra": {
+          "com.lux": {
             "tier": "semantic"
           }
         }

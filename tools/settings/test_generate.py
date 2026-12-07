@@ -1,5 +1,7 @@
 import json
 import pathlib
+import shutil
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -9,6 +11,7 @@ import generate
 import model
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 RECORD = """schema_version = 1
 release = "0.1.0"
@@ -84,6 +87,158 @@ class GeneratorTest(unittest.TestCase):
                       if path.endswith(".cc"))
         self.assertIn('.name = "test.old_timeout_ms"', source)
         self.assertIn(".deprecated = true", source)
+
+    def render_web(self, root=None):
+        emitter = emitters.EMITTERS["typescript"](
+            {"directory": "out", "platform": "web"})
+        return emitter.render(model.build(root or ROOT / "settings/schema"))
+
+    def test_typescript_output_covers_exactly_the_web_settings(self):
+        outputs = self.render_web()
+        schema = model.build(ROOT / "settings/schema")
+        web = schema.platforms.index("web")
+        expected = {s.key: s for s in schema.settings if web in s.platforms}
+        declarations = outputs["out/settings.d.mts"]
+        runtime = outputs["out/settings.mjs"]
+        for key, setting in expected.items():
+            self.assertIn(f'  "{key}": ', declarations)
+            self.assertIn(f'  "{key}": "{setting.type}"', runtime)
+        interface = declarations.split("}")[0]
+        self.assertEqual(interface.count('": '), len(expected))
+        for setting in schema.settings:
+            if setting.key not in expected:
+                self.assertNotIn(f'"{setting.key}"', declarations)
+
+    def test_typescript_types_follow_the_setting_types(self):
+        declarations = self.render_web()["out/settings.d.mts"]
+        self.assertIn('"abr.enabled": boolean;', declarations)
+        self.assertIn('"abr.max_height": number;', declarations)
+        self.assertIn('"network.cmcd.mode": "header" | "query";',
+                      declarations)
+        self.assertIn('"tracks.audio.preferred_languages": '
+                      "readonly string[];", declarations)
+
+    def test_typescript_output_is_deterministic_and_comment_free(self):
+        first = self.render_web()
+        self.assertEqual(first, self.render_web())
+        for content in first.values():
+            self.assertNotIn("//", content)
+            self.assertNotIn("/*", content)
+
+    def test_typescript_rejects_an_unknown_platform(self):
+        emitter = emitters.EMITTERS["typescript"](
+            {"directory": "out", "platform": "nowhere"})
+        with self.assertRaisesRegex(emitters.EmitError, "unknown platform"):
+            emitter.render(model.build(ROOT / "settings/schema"))
+
+    def render_panel_fixture(self):
+        emitter = emitters.EMITTERS["typescript"](
+            {"directory": "out", "platform": "web"})
+        return emitter.render(model.build(FIXTURES / "panel"))
+
+    def panel_descriptors(self, outputs):
+        text = outputs["out/settings_panel.mjs"]
+        prefix = "export const settingsPanelDescriptors = "
+        self.assertTrue(text.startswith(prefix))
+        return {entry["key"]: entry
+                for entry in json.loads(text[len(prefix):].rstrip().rstrip(";"))}
+
+    def test_panel_contains_a_fixture_key_with_the_right_control_and_range(self):
+        descriptors = self.panel_descriptors(self.render_panel_fixture())
+        controls = {key: entry["control"] for key, entry in descriptors.items()}
+        self.assertEqual(controls, {
+            "panel.fixture_enabled": "switch",
+            "panel.fixture_level": "slider",
+            "panel.fixture_timeout_ms": "number",
+            "panel.fixture_mode": "select",
+            "panel.fixture_tint": "colour",
+            "panel.fixture_names": "list",
+            "panel.fixture_ratio": "slider"})
+        level = descriptors["panel.fixture_level"]
+        self.assertEqual((level["minimum"], level["maximum"]), (1, 9))
+        self.assertEqual(level["rangeMessage"],
+                         "panel.fixture_level must be between 1 and 9.")
+        timeout = descriptors["panel.fixture_timeout_ms"]
+        self.assertEqual((timeout["minimum"], timeout["maximum"], timeout["unit"]),
+                         (10, 60000, "ms"))
+        self.assertEqual(timeout["rangeMessage"],
+                         "panel.fixture_timeout_ms must be between 10 and 60000 ms.")
+        self.assertEqual(descriptors["panel.fixture_mode"]["values"], [
+            {"value": "fast", "description": "Fast mode."},
+            {"value": "slow", "description": "Slow mode."}])
+        self.assertEqual(descriptors["panel.fixture_ratio"]["rangeMessage"],
+                         "panel.fixture_ratio must be between 0.0 and 1.0.")
+
+    def test_panel_carries_defaults_and_apply_modes_from_the_schema(self):
+        descriptors = self.panel_descriptors(self.render_panel_fixture())
+        self.assertEqual(descriptors["panel.fixture_enabled"]["default"], True)
+        self.assertEqual(descriptors["panel.fixture_tint"]["default"], "#102030")
+        self.assertEqual(descriptors["panel.fixture_names"]["default"], ["a"])
+        self.assertEqual(
+            {key: entry["apply"] for key, entry in descriptors.items()},
+            {"panel.fixture_enabled": "live",
+             "panel.fixture_level": "live",
+             "panel.fixture_timeout_ms": "next_load",
+             "panel.fixture_mode": "restart",
+             "panel.fixture_tint": "live",
+             "panel.fixture_names": "live",
+             "panel.fixture_ratio": "live"})
+        self.assertTrue(all(entry["group"] == "panel"
+                            for entry in descriptors.values()))
+
+    def test_panel_omits_keys_that_are_not_available_on_web(self):
+        outputs = self.render_panel_fixture()
+        self.assertNotIn("panel.fixture_native_ms",
+                         outputs["out/settings_panel.mjs"])
+        self.assertNotIn("panel.fixture_native_ms",
+                         outputs["out/settings_panel.d.mts"])
+
+    def test_panel_clamps_unsafe_integer_bounds_but_keeps_the_message(self):
+        descriptors = self.panel_descriptors(self.render_web())
+        entry = descriptors["abr.rendition_exclusion_ms"]
+        self.assertEqual(entry["maximum"], 9007199254740991)
+        self.assertIn("9223372036854775807", entry["rangeMessage"])
+        self.assertEqual(entry["control"], "number")
+
+    def test_panel_output_is_deterministic_and_comment_free(self):
+        first = self.render_web()
+        self.assertEqual(first, self.render_web())
+        for path in ("out/settings_panel.mjs", "out/settings_panel.d.mts"):
+            self.assertNotIn("//", first[path])
+            self.assertNotIn("/*", first[path])
+
+    def test_panel_is_a_new_output_of_the_web_profile(self):
+        outputs = generate.render(["web"])
+        self.assertIn("web/generated/settings_panel.mjs", outputs)
+        self.assertIn("web/generated/settings_panel.d.mts", outputs)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed")
+    def test_fixture_key_is_validated_by_the_generated_panel_in_node(self):
+        outputs = self.render_panel_fixture()
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / "generated").mkdir()
+            (root / "generated" / "settings_panel.mjs").write_text(
+                outputs["out/settings_panel.mjs"], encoding="utf-8")
+            shutil.copy(ROOT / "web/settings_panel.mjs",
+                        root / "settings_panel.mjs")
+            script = (
+                "import { SettingsModel } from './settings_panel.mjs';"
+                "const model = new SettingsModel();"
+                "const bad = await model.set('panel.fixture_level', 10);"
+                "const good = await model.set('panel.fixture_level', 9);"
+                "console.log(JSON.stringify([model.descriptors.length, bad, good,"
+                " model.get('panel.fixture_level')]));")
+            result = subprocess.run(
+                ["node", "--input-type=module", "-e", script],
+                cwd=root, capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [
+            7,
+            {"ok": False,
+             "message": "panel.fixture_level must be between 1 and 9."},
+            {"ok": True, "value": 9},
+            9])
 
     def render_reference_fixture(self):
         emitter = emitters.EMITTERS["markdown"](

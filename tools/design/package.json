@@ -1,5 +1,5 @@
 {
-  "name": "alumbra-design-token-checks",
+  "name": "lux-design-token-checks",
   "version": "0.0.0",
   "private": true,
   "license": "Apache-2.0",
@@ -13,8 +13,8 @@
     "golden": "node golden/dump.ts"
   },
   "devDependencies": {
-    "stylelint": "17.16.0",
-    "stylelint-config-standard": "40.0.0",
+    "stylelint": "18.2.0",
+    "stylelint-config-standard": "41.1.0",
     "typescript": "7.0.2"
   }
 }

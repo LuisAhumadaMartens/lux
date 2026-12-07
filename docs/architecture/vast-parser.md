@@ -20,6 +20,13 @@ fetch maps to VAST error 301, a depth overrun to 302 and a response with no ads
 to 303. The caller supplies the fetch callback so the provider integration can
 use the platform HTTP stack and the AdManager lifecycle.
 
+Verification tracking URLs are read from `Verification/TrackingEvents` and
+only `verificationNotExecuted` events are retained. The tracking session sends
+them once on ad start with `[REASON]` set to 2, because the built-in path does
+not execute verification resources. Wrapper verification events are included
+after resolution. Connecting the tracking session to ad playback remains
+follow-up work.
+
 The settings schema defines the wrapper depth, request timeout and response
 size. Their defaults are five wrappers, 5000 ms and 1 MiB. The parser and
 resolver accept explicit options so tests can exercise limits without changing
@@ -31,9 +38,18 @@ macros they have values for without damaging a URL.
 
 ## Linear media selection
 
+Media files with malformed or unrepresentable numeric dimensions or bitrates
+are excluded rather than passed to capability checks with truncated values.
+Missing metadata retains its existing unknown-value behaviour.
+
 The built-in selector skips mezzanine files, VPAID files, files with an unsupported delivery type, and MIME types that are not video or a supported streaming playlist. It queries the Penumbra capability provider for each remaining file and keeps only files marked supported and smooth. The ad media bitrate cap and estimated bandwidth are hard limits. Among eligible files, selection prefers the configured delivery, then the dimensions nearest the player viewport, then the highest bitrate. If no file remains, selection returns VAST error 403.
 
 The VAST `bitrate` attribute is expressed in kilobits per second. Parsed media files store it in bits per second so selection can compare it with the capability query and bandwidth estimate. `ads.media.max_bitrate_kbps` converts to bits per second when the setting snapshot is read.
+
+For inline schedules, creative duration and clock or percentage skip offsets
+are converted to ad times. A percentage requires a valid creative duration.
+The built-in provider reports skip availability at the offset and rejects early
+skip requests. Playback and UI integration still need to supply ad progress.
 
 ## VMAP schedule parsing
 

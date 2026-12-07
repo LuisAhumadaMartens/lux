@@ -62,14 +62,14 @@ absl::StatusOr<std::vector<size_t>> EbmlSizes(EbmlBytes data, size_t& position,
   if (count < 2) {
     return sizes;
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const Vint first, ParseVint(data.subspan(position)));
+  LUX_ASSIGN_OR_RETURN(const Vint first, ParseVint(data.subspan(position)));
   position += first.length;
   if (first.value > data.size()) {
     return codec::Corrupt("EBML lacing size is larger than the block");
   }
   sizes.push_back(static_cast<size_t>(first.value));
   for (size_t index = 2; index < count; ++index) {
-    ALUMBRA_ASSIGN_OR_RETURN(const Vint raw, ParseVint(data.subspan(position)));
+    LUX_ASSIGN_OR_RETURN(const Vint raw, ParseVint(data.subspan(position)));
     position += raw.length;
     const auto bias =
         static_cast<int64_t>((uint64_t{1} << (7 * raw.length - 1)) - 1);
@@ -100,7 +100,7 @@ absl::Status PlaceFrames(const std::vector<size_t>& sizes, size_t position,
 }
 
 absl::StatusOr<MkvBlock> ParseBlock(EbmlBytes block) {
-  ALUMBRA_ASSIGN_OR_RETURN(const Vint track, ParseVint(block));
+  LUX_ASSIGN_OR_RETURN(const Vint track, ParseVint(block));
   if (track.all_ones || track.value == 0) {
     return codec::Corrupt("block has an invalid track number");
   }
@@ -144,11 +144,11 @@ absl::StatusOr<MkvBlock> ParseBlock(EbmlBytes block) {
   }
   std::vector<size_t> sizes;
   if (result.lacing == Lacing::kXiph) {
-    ALUMBRA_ASSIGN_OR_RETURN(sizes, XiphSizes(block, position, count));
+    LUX_ASSIGN_OR_RETURN(sizes, XiphSizes(block, position, count));
   } else {
-    ALUMBRA_ASSIGN_OR_RETURN(sizes, EbmlSizes(block, position, count));
+    LUX_ASSIGN_OR_RETURN(sizes, EbmlSizes(block, position, count));
   }
-  ALUMBRA_RETURN_IF_ERROR(PlaceFrames(sizes, position, block.size(), result));
+  LUX_RETURN_IF_ERROR(PlaceFrames(sizes, position, block.size(), result));
   return result;
 }
 

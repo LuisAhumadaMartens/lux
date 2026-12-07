@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-11 settings in the `playback` namespace. See the [settings reference index](README.md).
+14 settings in the `playback` namespace. See the [settings reference index](README.md).
 
 <a id="playback.display.rate_match"></a>
 
@@ -25,6 +25,28 @@ Display refresh-rate matching, ADR-0030. The default is `seamless`.
 | `off` | Matching is disabled. |
 | `seamless` | Only switches that do not blank the screen are made. |
 | `always` | Mode switches that blank the screen are also allowed. |
+
+<a id="playback.path"></a>
+
+## `playback.path`
+
+Playback path preference on ports with a URL-player capability.
+
+| Field | Value |
+|-------|-------|
+| Type | `enum` |
+| Default | `"auto"` |
+| Platforms | macOS, iOS, iPadOS, tvOS |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+| Value | Meaning |
+|-------|---------|
+| `auto` | Choose the path for the session. |
+| `pipeline` | Use the sample-buffer pipeline. |
+| `avplayer` | Use the AVPlayer URL capability. |
 
 <a id="playback.preserves_pitch"></a>
 
@@ -210,3 +232,46 @@ Largest speed change display resampling may apply. The default of 1.0 follows AD
 | Audience | End user |
 | Stability | Experimental |
 | Since | 0.1.0 |
+
+<a id="playback.video.surface_type"></a>
+
+## `playback.video.surface_type`
+
+Selects the Android video surface on the next load. SurfaceView is the default; TextureView requires explicit opt-in and must not be used for protected content.
+
+| Field | Value |
+|-------|-------|
+| Type | `enum` |
+| Default | `"surface_view"` |
+| Platforms | Android, Google TV |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+| Value | Meaning |
+|-------|---------|
+| `surface_view` | Use a SurfaceView. |
+| `texture_view` | Use a TextureView for unprotected content. |
+
+<a id="playback.video.tunneling"></a>
+
+## `playback.video.tunneling`
+
+Selects Android tunnelled playback on the next load. The compiled default is off; the port should default to auto only on TV-class devices that pass the port conformance kit. Automatic mode enables tunnelling only on eligible TV-class devices.
+
+| Field | Value |
+|-------|-------|
+| Type | `enum` |
+| Default | `"off"` |
+| Platforms | Android, Google TV |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+| Value | Meaning |
+|-------|---------|
+| `off` | Do not use tunnelled playback. |
+| `auto` | Use tunnelled playback only on eligible TV-class devices. |
+| `on` | Request tunnelled playback when supported. |

@@ -7,7 +7,7 @@
 
 ## Context
 
-Every tunable in Alumbra (buffer goals, network timeouts, ABR caps, decoder preferences, caption style, ad
+Every tunable in Lux (buffer goals, network timeouts, ABR caps, decoder preferences, caption style, ad
 behaviour) lives in one settings registry. One source must generate typed C++ accessors in Umbra, the TS, Kotlin
 and Swift surfaces (D-18, #18), the reference documentation (#55) and the playground's settings panel (#160), and
 a CI drift check (#56) fails when generated code or docs are stale.
@@ -15,7 +15,7 @@ a CI drift check (#56) fails when generated code or docs are stale.
 Each setting needs a type, a default, a range or enum values, a unit, platform availability, a stability level,
 an apply mode, a deprecation path and documentation text. Values come from several layers: ports adjust defaults
 for the device, integrators configure the player, users set preferences, and some sources need per-URL
-overrides (D-14, #14). Alumbra is a player, not a platform: the app persists user preferences, and the engine
+overrides (D-14, #14). Lux is a player, not a platform: the app persists user preferences, and the engine
 only receives values.
 
 ## Decision drivers
@@ -29,12 +29,12 @@ only receives values.
 ## Considered options
 
 1. **A — Protocol Buffers as the schema** (custom options, no runtime library).
-2. **B — JSON Schema 2020-12** with `x-alumbra-*` keywords.
-3. **C — Alumbra's own schema format** with its own generator, as Chromium does for enterprise policies.
+2. **B — JSON Schema 2020-12** with `x-lux-*` keywords.
+3. **C — Lux's own schema format** with its own generator, as Chromium does for enterprise policies.
 
 ## Decision
 
-Chosen option: **C, written in TOML.** All three options need an Alumbra-written generator, so the choice is
+Chosen option: **C, written in TOML.** All three options need an Lux-written generator, so the choice is
 about authoring. Setting records are small and regular; a dedicated format keeps them concise and readable in
 review, and Python's standard library parses TOML, so the generator needs no extra packages. Protocol Buffers
 would add `protoc` and a protobuf runtime for the generator and spread docs text across option syntax; JSON
@@ -128,7 +128,7 @@ budget applies to any single-threaded build, and the key was never released, so 
 - Shared configuration code works on every platform.
 
 **Negative / costs**
-- Alumbra owns a schema format, its validator and its generator.
+- Lux owns a schema format, its validator and its generator.
 - Regenerating requires Python 3.11 or newer; macOS's bundled Python is older, so maintainers install a newer one.
 - Rejecting invalid values means an integrator that passes an out-of-range value gets an error rather than a
   nearby value.
@@ -142,7 +142,7 @@ budget applies to any single-threaded build, and the key was never released, so 
 
 ## References
 
-- [D-07 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/7)
+- [D-07 discussion](https://github.com/LuisAhumadaMartens/lux/issues/7)
 - [Chromium: policy_definitions (YAML)](https://chromium.googlesource.com/chromium/src/+/main/components/policy/resources/templates/policy_definitions/)
 - [Chromium: components/prefs/pref_value_store.h](https://chromium.googlesource.com/chromium/src/+/main/components/prefs/pref_value_store.h)
 - [GStreamer: gstparamspecs.h (mutable flags)](https://gitlab.freedesktop.org/gstreamer/gstreamer/-/blob/main/subprojects/gstreamer/gst/gstparamspecs.h)

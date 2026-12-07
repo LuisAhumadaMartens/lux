@@ -21,6 +21,7 @@
 #include "penumbra/desktop/video/color_conversion.h"
 #include "penumbra/desktop/video/overlay.h"
 #include "penumbra/desktop/video/plane_layout.h"
+#include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/decoded_frame.h"
@@ -51,6 +52,7 @@ struct GpuContext {
 
   SDL_GPUDevice* device = nullptr;
   SDL_Window* claimed_window = nullptr;
+  std::shared_ptr<void> window_lifetime;
   GpuResourceCounters counters;
 };
 
@@ -91,6 +93,7 @@ struct GpuPresenterOptions {
   float offscreen_pixel_density = 1.0F;
   ScalingFilter scaling_filter = ScalingFilter::kLinear;
   uint32_t frames_in_flight = 1;
+  DisplayRateMatch display_rate_match = DisplayRateMatch::kSeamless;
   bool debug_mode = false;
 };
 
@@ -106,7 +109,9 @@ class GpuPresenter final : public Presenter {
   absl::Status Present(const PresentRequest& request) override;
   absl::Status SetScalingFilter(ScalingFilter filter) override;
   void SetObserver(std::shared_ptr<PresenterObserver> observer) override;
+  void SetContentFrameRate(Rational frame_rate) override;
   void SetOverlay(std::shared_ptr<GpuOverlay> overlay);
+  void SetWindowLifetime(std::shared_ptr<void> lifetime);
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override;
   [[nodiscard]] PresenterStats Stats() const override;
   [[nodiscard]] PresenterCapabilities Capabilities() const override;
@@ -121,6 +126,7 @@ class GpuPresenter final : public Presenter {
   [[nodiscard]] std::shared_ptr<GpuContext> Context() const { return context_; }
   [[nodiscard]] PixelSize TargetPixels() const { return target_pixels_; }
   [[nodiscard]] float PixelDensity() const { return pixel_density_; }
+  [[nodiscard]] PixelRect VideoRect() const;
   [[nodiscard]] SDL_Window* Window() const { return options_.window; }
   [[nodiscard]] std::string DriverName() const;
 
@@ -173,6 +179,10 @@ class GpuPresenter final : public Presenter {
     std::shared_ptr<const void> keep_alive;
   };
 
+  static PixelRect FitVideo(const BoundFrame& frame, PixelSize target,
+                            Rational sample_aspect_ratio,
+                            const std::optional<PixelRect>& bounds);
+
   struct TargetSurface {
     SDL_GPUTexture* texture = nullptr;
     SDL_GPUTextureFormat format = SDL_GPU_TEXTUREFORMAT_INVALID;
@@ -210,6 +220,7 @@ class GpuPresenter final : public Presenter {
                        int64_t submit_ticks, const PixelRect& video_rect);
   void CountDrop(const PresentRequest& request);
   void RefreshDisplayState();
+  void RefreshRateMatchPlan();
 
   std::shared_ptr<GpuContext> context_;
   GpuPresenterOptions options_;
@@ -220,10 +231,15 @@ class GpuPresenter final : public Presenter {
   std::map<SDL_GPUTextureFormat, PipelinePtr> pipelines_;
   PlaneTextures planes_;
   std::optional<BoundFrame> current_;
+  Rational sample_aspect_ratio_ = Rational::Of(1, 1);
+  std::optional<PixelRect> bounds_;
   TexturePtr offscreen_target_;
   PixelSize target_pixels_;
   float pixel_density_ = 1.0F;
   RefreshRate refresh_rate_;
+  Rational content_frame_rate_;
+  PlatformTimingState platform_timing_;
+  DisplayRateMatchPlan rate_match_;
   PresenterStats stats_;
   std::shared_ptr<PresenterObserver> observer_;
   std::shared_ptr<GpuOverlay> overlay_;

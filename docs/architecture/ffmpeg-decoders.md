@@ -48,13 +48,15 @@ and shared linkage.
 ### Patent-encumbered decoders
 
 ADR-0014 asks #85 to define a build option that removes the decoders covered by patent pools. Lines of
-`components.txt` marked `patent` (the decoders `h264`, `hevc`, `aac`, `ac3` and `eac3`, and their parsers) are skipped
-when a triplet sets `ALUMBRA_FFMPEG_PATENT_DECODERS` to `OFF`. They are then missing from libavcodec, not merely
-unselected at runtime. Set the CMake option `ALUMBRA_FFMPEG_PATENT_DECODERS=OFF` to select the vcpkg
-`patent-free-ffmpeg` feature and omit those components. The result is a desktop port that decodes VP8, VP9, Theora,
-Vorbis, AV1, Opus, MP3 and FLAC only. The capability provider reports the missing decoders as unsupported through its
-probe, so `canPlayType()` stays truthful. The main Linux GCC CI job builds this variant and checks its component list
-and licence; pull requests do not build it. The option is not a patent-clearance guarantee.
+`components.txt` marked `patent` (the decoders `h264`, `hevc`, `aac`, `ac3` and `eac3`, and the `h264`, `hevc` and
+`aac` parsers) are skipped when a triplet sets `LUX_FFMPEG_PATENT_DECODERS` to `OFF`. They are then missing from
+libavcodec, not merely unselected at runtime. The `ac3` parser is intentionally not marked `patent`: it remains as a
+non-patent dependency of the enabled `ac3` and `eac3` demuxers, even though their decoders are omitted. Set the CMake
+option `LUX_FFMPEG_PATENT_DECODERS=OFF` to select the vcpkg `patent-free-ffmpeg` feature and omit the marked
+components. The result is a desktop port that decodes VP8, VP9, Theora, Vorbis, Opus, MP3 and FLAC only. The capability
+provider reports the missing decoders as unsupported through its probe, so `canPlayType()` stays truthful. The main
+Linux GCC CI job builds this variant and checks its component list and licence; pull requests do not build it. The
+option is not a patent-clearance guarantee.
 
 ### Licence inventory
 
@@ -110,13 +112,13 @@ Decoded events may therefore arrive on any thread, as the contract allows.
   goes on with the next sample. A frame that FFmpeg flags as corrupt is dropped and reported the same way. A pixel or
   sample format that the frame descriptors cannot hold is `kUnimplemented` with category `kCapability` and hint `kFatal`.
   Any other failure is `kRecreate`; after a fatal or recreate error the decoder is silent until the next `Flush`.
-  Messages start with their catalogue number (`ALUMBRA-3001`, `ALUMBRA-4001`, `ALUMBRA-4003`), as in
+  Messages start with their catalogue number (`LUX-3001`, `LUX-4001`, `LUX-4003`), as in
   [codec configuration](codec-config.md).
 
 ### Codec configuration
 
 `StreamInfo::codec_config` holds the record that the container carries, and `FfmpegExtradata` turns it into what
-libavcodec expects. H.264, HEVC and AAC pass `avcC`, `hvcC` and `AudioSpecificConfig` unchanged. Annex B NAL units are converted to the declared length-prefixed form, and ADTS AAC headers are removed before decode. Vorbis and Theora pass their validated Matroska Xiph-laced headers unchanged. Opus accepts an `OpusHead`or a `dOps` payload, which `umbra::codec::ParseDOps` validates and the port rewrites as an `OpusHead`. FLAC accepts a
+libavcodec expects. H.264, HEVC and AAC pass `avcC`, `hvcC` and `AudioSpecificConfig` unchanged. Annex B NAL units are converted to the declared length-prefixed form when codec configuration is present or retained by the decoder; otherwise they pass through as Annex B. ADTS AAC headers are removed before decode. Vorbis and Theora pass their validated Matroska Xiph-laced headers unchanged. Opus accepts an `OpusHead`or a `dOps` payload, which `umbra::codec::ParseDOps` validates and the port rewrites as an `OpusHead`. FLAC accepts a
 34-byte STREAMINFO or a `dfLa` payload, validated by `umbra::codec`. VP8, VP9, AC-3, E-AC-3 and MP3 need none. Annex B H.264 and
 HEVC need no configuration at all.
 
@@ -155,9 +157,11 @@ blocking tests need no tool and no network). It covers:
 `test/conformance/manifest.yaml` records three remote ITU-T H.264.1 and H.265.1
 vectors. The H.264 High and H.265 Main streams exercise 8-bit 4:2:0 output;
 the H.265 Main 10 stream exercises 10-bit 4:2:0 output. When
-`ALUMBRA_CONFORMANCE_ASSETS=ON`, CTest fetches each archive to a temporary
+`LUX_CONFORMANCE_ASSETS=ON`, CTest fetches each archive to a temporary
 directory, verifies its SHA-256 and the published reference MD5, then compares
 the FFmpeg decoder output with that MD5. The files are not cached or committed.
+The decoder test runs with that directory as its working directory and accepts
+bitstream paths only inside it, after resolving symlinks.
 
 The selection omits the remaining standard vectors from routine tests. H.264
 4:2:2, 4:4:4, scalable and multiview profiles are outside the selected 4:2:0

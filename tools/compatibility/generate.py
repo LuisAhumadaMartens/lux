@@ -108,7 +108,7 @@ def render_document(data):
     evidence = data["evidence"]
     lines = [
         "# Compatibility matrix", "",
-        "This matrix records Alumbra's target platforms and planned media compatibility. A support claim is only verified when the linked evidence meets its tier's cadence.", "",
+        "This matrix records Lux's target platforms and planned media compatibility. A support claim is only verified when the linked evidence meets its tier's cadence.", "",
         "## Support floors", "",
         "Tier 1 is verified in CI on every change, or on a named device on a fixed cadence where CI cannot run it. Tier 2 is verified on a reference device before each release. Tier 3 is best effort; defects do not block a release. Floors move only in a minor release.", "",
     ]

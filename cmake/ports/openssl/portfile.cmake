@@ -11,7 +11,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO openssl/openssl
     REF "openssl-${VERSION}"
-    SHA512 a741933f67f0c8e58e41eea2a16f6172c9a7e164f8f33bea3440561907c36191bde06dee3d94097af33f27bc66cad27fa861c9b734fa25bcbc6c1b24928fadec
+    SHA512 8da7ce9dee11935eec89ae914cc520d721559b9cf530bef6144b5c582c831464e82da33b6cfb0cbf54a3b4ce77f194a1c695a15b01f9095d5039c174ec38fa69
     PATCHES
         cmake-config.patch
         command-line-length.patch
@@ -27,6 +27,9 @@ vcpkg_from_github(
 vcpkg_list(SET CONFIGURE_OPTIONS
     enable-static-engine
     enable-capieng
+    no-dtls
+    no-dtls1-method
+    no-dtls1_2-method
     no-tests
     no-docs
 )

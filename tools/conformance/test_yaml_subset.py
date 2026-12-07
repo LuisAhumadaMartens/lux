@@ -64,7 +64,7 @@ INVALID = {
 
 
 def require_pyyaml():
-    return os.environ.get("ALUMBRA_REQUIRE_PYYAML", "") == "1"
+    return os.environ.get("LUX_REQUIRE_PYYAML", "") == "1"
 
 
 class YamlSubsetTest(unittest.TestCase):
@@ -91,7 +91,7 @@ class YamlSubsetTest(unittest.TestCase):
     def test_matches_pyyaml(self):
         if yaml is None:
             if require_pyyaml():
-                self.fail("PyYAML is required by ALUMBRA_REQUIRE_PYYAML=1")
+                self.fail("PyYAML is required by LUX_REQUIRE_PYYAML=1")
             self.skipTest("PyYAML is not installed")
         sources = [manifest.DEFAULT_MANIFEST.read_text(encoding="utf-8"), *VALID]
         for source in sources:

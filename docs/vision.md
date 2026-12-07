@@ -1,13 +1,13 @@
 # Vision
 
-## Why Alumbra exists
+## Why Lux exists
 
 Most players that run everywhere are really *several* players: a JavaScript player on the web, ExoPlayer/Media3
 on Android, AVPlayer on Apple platforms, each with its own bugs, features and settings. YouTube's living-room
 stack takes a different approach: a single C++ runtime (Cobalt) implements the HTML5 media contract on top of a
 thin porting layer (Starboard), so the same application logic runs on thousands of very different devices.
 
-Alumbra applies that idea to a standalone player:
+Lux applies that idea to a standalone player:
 
 1. **One engine.** Streaming, adaptive bitrate, demuxing, A/V synchronisation, subtitles, ads and settings are
    written once, in portable C++ (**Umbra**): C++23 inside, C++20 public headers.
@@ -32,15 +32,15 @@ It is also a learning project, written in the open: the reasoning behind each de
 - **Styled, consistent UI** on every platform, including fullscreen during ad breaks, from a single design
   source of truth.
 - **Every option in one place:** a single settings schema drives code, validation, defaults and documentation.
-- **Easy to use:** one-line embed on the web, one-dependency install on mobile, `alumbra <url>` on desktop.
+- **Easy to use:** one-line embed on the web, one-dependency install on mobile, `lux <url>` on desktop.
 - **Documented like a product:** guides, API reference, ADRs, research notes.
 
 ## Non-goals
 
 - **Not a platform.** No video hosting, CMS, transcoding, analytics backend, user accounts or licence server.
-- **Not a browser.** Alumbra does not implement HTML, CSS or JavaScript; it implements the *media* contract.
-- **Not an encoder or editor.** Alumbra plays media; it does not produce it.
-- **No GPL dependencies.** Alumbra stays Apache-2.0-compatible (see [ADR-0010](adr/0010-license-and-visibility.md)).
+- **Not a browser.** Lux does not implement HTML, CSS or JavaScript; it implements the *media* contract.
+- **Not an encoder or editor.** Lux plays media; it does not produce it.
+- **No GPL dependencies.** Lux stays Apache-2.0-compatible (see [ADR-0010](adr/0010-license-and-visibility.md)).
 - **No bypassing platform rules.** DRM goes through each platform's official CDM; ads follow IMA policies.
 
 ## Who it is for

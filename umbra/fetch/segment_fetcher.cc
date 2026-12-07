@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -38,6 +39,8 @@
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
+#include "umbra/source/cmcd.h"
+#include "umbra/source/cmsd.h"
 #include "umbra/source/url.h"
 
 namespace umbra::fetch {
@@ -65,6 +68,22 @@ absl::Status ValidateFetchConfig(const FetchConfig& config) {
   }
   if (config.connect_timeout <= absl::ZeroDuration()) {
     return absl::InvalidArgumentError("connect_timeout must be positive");
+  }
+  if (config.cmcd.has_value()) {
+    if (config.cmcd->session_id.empty() ||
+        (config.cmcd->format != CmcdFormat::kDash &&
+         config.cmcd->format != CmcdFormat::kHls)) {
+      return absl::InvalidArgumentError("invalid CMCD configuration");
+    }
+    source::CmcdData data;
+    data.session_id = config.cmcd->session_id;
+    if (!config.cmcd->content_id.empty()) {
+      data.content_id = config.cmcd->content_id;
+    }
+    auto headers = source::SerializeCmcdHeaders(data);
+    if (!headers.ok()) {
+      return headers.status();
+    }
   }
   return absl::OkStatus();
 }
@@ -97,10 +116,13 @@ struct Item {
   manifest::IndexLocation location;
   std::string url;
   std::string cache_key;
+  std::optional<manifest::ByteRange> combined_init_range;
   std::optional<manifest::ByteRange> range;
+  std::string index_base_url;
   uint64_t estimated_bytes = 0;
   uint64_t request_id = 0;
   bool from_cache = false;
+  bool prefetch = false;
   penumbra::SharedBytes bytes;
   bool streamed = false;
 };
@@ -108,12 +130,16 @@ struct Item {
 struct Stream {
   bool selected = false;
   StreamSelection selection;
+  std::string media_base_url;
   manifest::SegmentIndexProvider provider;
   uint64_t generation = 0;
   MediaTime frontier;
   MediaTime delivered_until;
   std::deque<Item> queue;
   std::optional<std::string> last_init_key;
+  std::optional<std::pair<std::string, penumbra::SharedBytes>> combined_init;
+  std::optional<StreamSuccessor> successor;
+  std::string prefetched_init_key;
   absl::Status error;
   bool end_reported = false;
   bool waiting = false;
@@ -124,6 +150,9 @@ struct Request {
   RequestClass request_class = RequestClass::kMedia;
   std::string host;
   std::string url;
+  std::string wire_url;
+  std::string response_url;
+  std::string injected_cmcd;
   std::string key_uri;
   std::unique_ptr<penumbra::HttpRequestHandle> handle;
   std::optional<uint64_t> expected_length;
@@ -135,6 +164,8 @@ struct Request {
   bool decrypting = false;
   bool stream_media = false;
   uint64_t bytes = 0;
+  std::optional<std::int64_t> cmsd_estimated_throughput_kbps;
+  std::optional<std::int64_t> cmsd_max_bitrate_kbps;
 };
 
 struct CachedKey {
@@ -145,6 +176,45 @@ struct KeyTarget {
   std::string uri;
   std::string cache_key;
 };
+
+bool ValidRange(const manifest::ByteRange& range) {
+  return range.offset >= 0 && range.length > 0 &&
+         range.offset <=
+             std::numeric_limits<std::int64_t>::max() - range.length;
+}
+
+std::optional<manifest::ByteRange> CombineRanges(
+    const manifest::ByteRange& first, const manifest::ByteRange& second) {
+  if (!ValidRange(first) || !ValidRange(second)) {
+    return std::nullopt;
+  }
+  const auto first_end = first.offset + first.length;
+  const auto second_end = second.offset + second.length;
+  const auto gap = std::max(
+      {std::int64_t{0}, second.offset - first_end, first.offset - second_end});
+  constexpr std::int64_t kMaxGapBytes = 65'536;
+  if (gap > kMaxGapBytes || static_cast<std::uint64_t>(gap) >
+                                static_cast<std::uint64_t>(first.length) +
+                                    static_cast<std::uint64_t>(second.length)) {
+    return std::nullopt;
+  }
+  const auto start = std::min(first.offset, second.offset);
+  return manifest::ByteRange{.offset = start,
+                             .length = std::max(first_end, second_end) - start};
+}
+
+std::optional<penumbra::SharedBytes> SliceRange(
+    const penumbra::SharedBytes& bytes, const manifest::ByteRange& outer,
+    const manifest::ByteRange& inner) {
+  if (!ValidRange(outer) || !ValidRange(inner) || inner.offset < outer.offset ||
+      inner.offset + inner.length > outer.offset + outer.length ||
+      !std::in_range<size_t>(inner.offset - outer.offset) ||
+      !std::in_range<size_t>(inner.length)) {
+    return std::nullopt;
+  }
+  return bytes.Slice(static_cast<size_t>(inner.offset - outer.offset),
+                     static_cast<size_t>(inner.length));
+}
 
 std::vector<std::uint8_t> SequenceIv(std::int64_t sequence_number) {
   std::vector<std::uint8_t> iv(16, 0);
@@ -231,6 +301,161 @@ absl::StatusOr<std::string> ResolveUrl(const std::string& base,
     return resolved.status();
   }
   return resolved->ToString();
+}
+
+std::optional<std::int64_t> CmcdDuration(penumbra::TimeDelta duration) {
+  if (!duration.is_finite() || duration.InMicroseconds() < 0) {
+    return std::nullopt;
+  }
+  const auto micros = duration.InMicroseconds();
+  const auto millis = (micros / 1000) + (micros % 1000 >= 500 ? 1 : 0);
+  if (millis > source::kCmcdMaxInteger) {
+    return std::nullopt;
+  }
+  return millis;
+}
+
+std::optional<std::int64_t> CmcdBitrate(std::optional<std::int64_t> bandwidth) {
+  if (!bandwidth.has_value() || *bandwidth < 0) {
+    return std::nullopt;
+  }
+  const auto bitrate = (*bandwidth / 1000) + (*bandwidth % 1000 >= 500 ? 1 : 0);
+  return bitrate <= source::kCmcdMaxInteger ? std::make_optional(bitrate)
+                                            : std::nullopt;
+}
+
+std::optional<std::int64_t> RepresentableCmcdInteger(
+    std::optional<std::int64_t> value) {
+  constexpr std::int64_t kRoundingHeadroom = 50;
+  if (!value.has_value() || *value < 0 ||
+      *value > source::kCmcdMaxInteger - kRoundingHeadroom) {
+    return std::nullopt;
+  }
+  return value;
+}
+
+bool SameResolvedUrl(const std::string& first_base,
+                     const std::string& second_base,
+                     const std::string& reference) {
+  const auto first = ResolveUrl(first_base, reference);
+  const auto second = ResolveUrl(second_base, reference);
+  return first.ok() && second.ok() && *first == *second;
+}
+
+absl::Status AddCmcd(penumbra::HttpRequest& request, const CmcdConfig& config,
+                     StreamKind kind, const Item& item,
+                     std::optional<std::int64_t> bandwidth, bool dynamic,
+                     std::string& injected_cmcd) {
+  source::CmcdData data;
+  data.session_id = config.session_id;
+  if (!config.content_id.empty()) {
+    data.content_id = config.content_id;
+  }
+  CmcdPlaybackState state;
+  if (config.playback_state) {
+    state = config.playback_state(kind);
+  }
+  data.startup = state.startup;
+  data.buffer_starvation = state.buffer_starvation;
+  data.playback_rate_milli = state.playback_rate_milli;
+  data.streaming_format = config.format == CmcdFormat::kDash
+                              ? source::CmcdStreamingFormat::kDash
+                              : source::CmcdStreamingFormat::kHls;
+  data.stream_type =
+      dynamic ? source::CmcdStreamType::kLive : source::CmcdStreamType::kVod;
+  if (item.kind == ItemKind::kIndex) {
+    data.object_type = config.format == CmcdFormat::kHls
+                           ? source::CmcdObjectType::kManifest
+                           : source::CmcdObjectType::kOther;
+  } else if (item.kind == ItemKind::kKey) {
+    data.object_type = source::CmcdObjectType::kKey;
+  } else if (item.kind == ItemKind::kInit) {
+    data.object_type = source::CmcdObjectType::kInitialization;
+  } else {
+    if (kind == StreamKind::kAudio) {
+      data.object_type = source::CmcdObjectType::kAudio;
+    } else if (config.format == CmcdFormat::kDash) {
+      data.object_type = source::CmcdObjectType::kVideo;
+    }
+    data.bitrate_kbps = CmcdBitrate(bandwidth);
+    data.duration_ms = CmcdDuration(item.segment.duration);
+    data.buffer_length_ms = RepresentableCmcdInteger(state.buffer_length_ms);
+    data.measured_throughput_kbps =
+        RepresentableCmcdInteger(state.measured_throughput_kbps);
+    data.top_bitrate_kbps = RepresentableCmcdInteger(state.top_bitrate_kbps);
+    data.deadline_ms = RepresentableCmcdInteger(state.deadline_ms);
+  }
+  if (config.query) {
+    auto query = source::SerializeCmcdQuery(data);
+    if (!query.ok()) {
+      return query.status();
+    }
+    auto status = source::AddCmcdQuery(request.url, *query);
+    if (status.ok()) {
+      injected_cmcd = std::move(*query);
+    }
+    return status;
+  }
+  auto headers = source::SerializeCmcdHeaders(data);
+  if (!headers.ok()) {
+    return headers.status();
+  }
+  for (auto& [name, value] : *headers) {
+    request.headers.push_back(
+        {.name = std::move(name), .value = std::move(value)});
+  }
+  return absl::OkStatus();
+}
+
+absl::Status MaybeAddCmcd(penumbra::HttpRequest& request,
+                          const std::optional<CmcdConfig>& config,
+                          StreamKind kind, const Item& item,
+                          std::optional<std::int64_t> bandwidth, bool dynamic,
+                          std::string& injected_cmcd) {
+  if (!config.has_value()) {
+    return absl::OkStatus();
+  }
+  if (item.kind == ItemKind::kIndex) {
+    const auto index_source = item.location.source;
+    const bool hls =
+        config->format == CmcdFormat::kHls &&
+        index_source == manifest::IndexLocation::Source::kHlsMediaPlaylist;
+    const bool dash =
+        config->format == CmcdFormat::kDash &&
+        (index_source == manifest::IndexLocation::Source::kDashSegmentBase ||
+         index_source == manifest::IndexLocation::Source::kDashSegmentIndexBox);
+    if (!hls && !dash) {
+      return absl::OkStatus();
+    }
+  }
+  return AddCmcd(request, *config, kind, item, bandwidth, dynamic,
+                 injected_cmcd);
+}
+
+absl::StatusOr<std::string> HlsIndexBaseUrl(
+    const Request& request, const Item& item,
+    const penumbra::HttpMetrics& metrics) {
+  std::string final_url =
+      !request.response_url.empty() ? request.response_url : metrics.final_url;
+  if (final_url.empty() || final_url == request.wire_url) {
+    final_url = item.url;
+  } else if (!request.injected_cmcd.empty()) {
+    auto logical_url = source::RemoveInjectedCmcdQuery(std::move(final_url),
+                                                       request.injected_cmcd);
+    if (!logical_url.ok()) {
+      return logical_url.status();
+    }
+    final_url = std::move(*logical_url);
+  }
+  auto validated_url = ResolveUrl("", final_url);
+  if (!validated_url.ok()) {
+    return validated_url.status();
+  }
+  if (IsHttpsUrl(item.url) && IsHttpUrl(*validated_url)) {
+    return absl::PermissionDeniedError(
+        "the HLS playlist redirect downgraded HTTPS");
+  }
+  return *std::move(validated_url);
 }
 
 absl::Status HttpStatusError(int status) {
@@ -379,8 +604,11 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
                            SwitchMode mode);
   absl::Status UpdateTrack(StreamKind kind,
                            std::shared_ptr<const manifest::Track> track,
-                           bool dynamic, std::optional<std::string> base_url);
+                           bool dynamic, std::optional<std::string> base_url,
+                           std::optional<MediaTime> period_end,
+                           bool period_closed);
   void ClearTrack(StreamKind kind);
+  void SetSuccessor(StreamKind kind, std::optional<StreamSuccessor> successor);
   uint64_t Seek(MediaTime position);
   void OnBufferChanged();
   void Retry(StreamKind kind);
@@ -412,15 +640,19 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
 
   void Schedule();
   bool DeliverStream(StreamKind kind);
+  absl::Status DeliverIndex(StreamKind kind, Stream& stream, Item& item);
   bool CheckEnd(StreamKind kind);
   bool PlanStream(StreamKind kind);
   bool PlanIndexFetch(StreamKind kind, Stream& stream);
   bool PlanMedia(StreamKind kind, Stream& stream,
                  const manifest::SegmentIndex& index);
+  bool QueueSuccessorInit(Stream& stream);
   std::vector<Candidate> CollectCandidates() const;
   void DispatchAll();
   absl::Status StartItem(StreamKind kind, Item& item,
                          RequestClass request_class);
+  absl::Status PrepareDecryption(StreamKind kind, const Item& item,
+                                 Request& tracked);
   [[nodiscard]] bool CanStart(RequestClass request_class,
                               const std::string& host) const;
   [[nodiscard]] int ClassCap(RequestClass request_class) const;
@@ -527,12 +759,18 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
     return absl::InvalidArgumentError("the track does not match the stream");
   }
   Stream& stream = StreamOf(kind);
-  if (stream.selected && stream.selection.track->id == selection.track->id) {
-    stream.selection.base_url = std::move(selection.base_url);
+  const bool handover = stream.selected && selection.period_start.has_value();
+  if (!handover && stream.selected &&
+      stream.selection.track->id == selection.track->id) {
     return UpdateTrack(kind, std::move(selection.track), selection.dynamic,
-                       stream.selection.base_url);
+                       std::move(selection.base_url), selection.period_end,
+                       selection.period_closed);
   }
-  if (!stream.selected) {
+  if (handover) {
+    CancelAll(stream);
+    stream.frontier = *selection.period_start;
+    stream.delivered_until = *selection.period_start;
+  } else if (!stream.selected) {
     stream.selected = true;
     stream.delivered_until = position_;
     stream.frontier = position_;
@@ -553,8 +791,12 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
   }
   stream.generation = ++generation_;
   stream.selection = std::move(selection);
+  stream.media_base_url = stream.selection.base_url;
   stream.provider = stream.selection.track->segments;
   stream.last_init_key.reset();
+  stream.combined_init.reset();
+  stream.successor.reset();
+  stream.prefetched_init_key.clear();
   stream.error = absl::OkStatus();
   stream.end_reported = false;
   stream.waiting = false;
@@ -564,21 +806,42 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
 
 absl::Status SegmentFetcher::Impl::UpdateTrack(
     StreamKind kind, std::shared_ptr<const manifest::Track> track, bool dynamic,
-    std::optional<std::string> base_url) {
+    std::optional<std::string> base_url, std::optional<MediaTime> period_end,
+    bool period_closed) {
   assert(sequence_.CalledOnValidSequence());
   Stream& stream = StreamOf(kind);
   if (!stream.selected || track == nullptr ||
       track->id != stream.selection.track->id) {
     return absl::FailedPreconditionError("the track is not selected");
   }
+  const auto& location = track->segments.Location();
+  const bool base_changed =
+      base_url.has_value() && location.has_value() &&
+      (!SameResolvedUrl(stream.selection.base_url, *base_url, location->uri) ||
+       (location->init_section.has_value() &&
+        !SameResolvedUrl(stream.selection.base_url, *base_url,
+                         location->init_section->uri)));
   stream.selection.track = std::move(track);
   stream.selection.dynamic = dynamic;
+  stream.selection.period_end = period_end;
+  stream.selection.period_closed = period_closed;
   if (base_url.has_value()) {
     stream.selection.base_url = std::move(*base_url);
   }
   const manifest::SegmentIndexProvider& incoming =
       stream.selection.track->segments;
-  if (incoming.is_resolved()) {
+  const bool deferred_location_changed =
+      (incoming.Location().has_value() ||
+       stream.provider.Location().has_value()) &&
+      (incoming.Location() != stream.provider.Location() || base_changed);
+  if (deferred_location_changed) {
+    CancelAll(stream);
+    stream.generation = ++generation_;
+    stream.frontier = stream.delivered_until;
+    stream.last_init_key.reset();
+    stream.combined_init.reset();
+    stream.waiting = false;
+  } else if (incoming.is_resolved()) {
     for (auto it = stream.queue.begin(); it != stream.queue.end();) {
       if (it->kind == ItemKind::kIndex) {
         CancelItem(*it);
@@ -587,10 +850,12 @@ absl::Status SegmentFetcher::Impl::UpdateTrack(
         ++it;
       }
     }
+  }
+  if (incoming.is_resolved() || !stream.provider.is_resolved() ||
+      deferred_location_changed) {
     stream.provider = incoming;
-  } else if (!stream.provider.is_resolved() ||
-             incoming.Location() != stream.provider.Location()) {
-    stream.provider = incoming;
+    stream.waiting = false;
+    stream.media_base_url = stream.selection.base_url;
   }
   stream.end_reported = false;
   Schedule();
@@ -603,6 +868,23 @@ void SegmentFetcher::Impl::ClearTrack(StreamKind kind) {
   CancelAll(stream);
   stream = Stream();
   stream.generation = ++generation_;
+}
+
+void SegmentFetcher::Impl::SetSuccessor(
+    StreamKind kind, std::optional<StreamSuccessor> successor) {
+  assert(sequence_.CalledOnValidSequence());
+  Stream& stream = StreamOf(kind);
+  const bool same = stream.successor.has_value() == successor.has_value() &&
+                    (!successor.has_value() ||
+                     (stream.successor->track == successor->track &&
+                      stream.successor->base_url == successor->base_url &&
+                      stream.successor->start == successor->start));
+  if (same) {
+    return;
+  }
+  stream.successor = std::move(successor);
+  stream.prefetched_init_key.clear();
+  Schedule();
 }
 
 uint64_t SegmentFetcher::Impl::Seek(MediaTime position) {
@@ -619,6 +901,7 @@ uint64_t SegmentFetcher::Impl::Seek(MediaTime position) {
     stream.frontier = position;
     stream.delivered_until = position;
     stream.last_init_key.reset();
+    stream.prefetched_init_key.clear();
     stream.error = absl::OkStatus();
     stream.end_reported = false;
     stream.waiting = false;
@@ -705,20 +988,19 @@ bool SegmentFetcher::Impl::DeliverStream(StreamKind kind) {
     const uint64_t generation = stream.generation;
     switch (item.kind) {
       case ItemKind::kIndex: {
-        auto parsed =
-            deps_.resolver->ParseIndex(item.location, item.url, item.bytes);
-        if (!parsed.ok()) {
-          Fail(kind, parsed.status());
+        const absl::Status status = DeliverIndex(kind, stream, item);
+        if (!status.ok()) {
+          Fail(kind, status);
           return true;
         }
-        stream.provider = stream.provider.WithIndex(*std::move(parsed));
-        deps_.sink->OnIndexResolved(kind, stream.selection.track->id,
-                                    stream.provider);
         break;
       }
       case ItemKind::kKey:
         break;
       case ItemKind::kInit: {
+        if (item.prefetch) {
+          break;
+        }
         InitSegmentData data;
         data.kind = kind;
         data.track = item.track;
@@ -727,6 +1009,11 @@ bool SegmentFetcher::Impl::DeliverStream(StreamKind kind) {
         data.bytes = std::move(item.bytes);
         data.from_cache = item.from_cache;
         deps_.sink->OnInitSegment(std::move(data));
+        if (stream.generation == generation &&
+            stream.combined_init.has_value() &&
+            stream.combined_init->first == item.cache_key) {
+          stream.combined_init.reset();
+        }
         break;
       }
       case ItemKind::kMedia: {
@@ -750,14 +1037,72 @@ bool SegmentFetcher::Impl::DeliverStream(StreamKind kind) {
   }
 }
 
+absl::Status SegmentFetcher::Impl::DeliverIndex(StreamKind kind, Stream& stream,
+                                                Item& item) {
+  std::optional<penumbra::SharedBytes> init_bytes;
+  if (item.combined_init_range.has_value()) {
+    if (!item.range.has_value() || !item.location.byte_range.has_value()) {
+      return absl::DataLossError("invalid combined index response");
+    }
+    auto index_bytes =
+        SliceRange(item.bytes, *item.range, *item.location.byte_range);
+    init_bytes = SliceRange(item.bytes, *item.range, *item.combined_init_range);
+    if (!index_bytes.has_value() || !init_bytes.has_value()) {
+      return absl::DataLossError("invalid combined index response");
+    }
+    item.bytes = std::move(*index_bytes);
+  }
+  const std::string& index_url =
+      item.index_base_url.empty() ? item.url : item.index_base_url;
+  auto parsed =
+      deps_.resolver->ParseIndex(item.location, index_url, item.bytes);
+  if (!parsed.ok()) {
+    return parsed.status();
+  }
+  if (!item.location.init_section.has_value() &&
+      (*parsed)->InitSections().size() == 1) {
+    const auto& init = (*parsed)->InitSections().front();
+    if (init.uri == item.url && init.byte_range.has_value() &&
+        !init.key_index.has_value() &&
+        std::in_range<std::int64_t>(item.bytes.size())) {
+      const auto response_range = item.range.value_or(manifest::ByteRange{
+          .offset = 0, .length = static_cast<std::int64_t>(item.bytes.size())});
+      init_bytes = SliceRange(item.bytes, response_range, *init.byte_range);
+      if (init_bytes.has_value()) {
+        item.cache_key = InitCacheKey(item.url, init.byte_range);
+      }
+    }
+  }
+  if (init_bytes.has_value()) {
+    stream.combined_init.emplace(item.cache_key, *init_bytes);
+    cache_.Insert(item.cache_key, std::move(*init_bytes));
+  }
+  stream.provider = stream.provider.WithIndex(*std::move(parsed));
+  if (!item.index_base_url.empty()) {
+    stream.media_base_url = item.index_base_url;
+  }
+  deps_.sink->OnIndexResolved(kind, stream.selection.track->id,
+                              stream.provider);
+  return absl::OkStatus();
+}
+
 bool SegmentFetcher::Impl::CheckEnd(StreamKind kind) {
   Stream& stream = StreamOf(kind);
   if (!stream.selected || !stream.error.ok() || stream.end_reported ||
-      stream.selection.dynamic || !stream.provider.is_resolved() ||
-      !stream.queue.empty()) {
+      !stream.provider.is_resolved() || !stream.queue.empty()) {
     return false;
   }
-  if (LocateNext(*stream.provider.Index(), stream.frontier).has_value()) {
+  if (stream.selection.dynamic) {
+    const bool reached_end = stream.selection.period_end.has_value() &&
+                             stream.frontier >= *stream.selection.period_end;
+    const bool exhausted_closed_period =
+        stream.selection.period_closed &&
+        !LocateNext(*stream.provider.Index(), stream.frontier).has_value();
+    if (!reached_end && !exhausted_closed_period) {
+      return false;
+    }
+  } else if (LocateNext(*stream.provider.Index(), stream.frontier)
+                 .has_value()) {
     return false;
   }
   stream.end_reported = true;
@@ -780,6 +1125,12 @@ bool SegmentFetcher::Impl::PlanStream(StreamKind kind) {
 bool SegmentFetcher::Impl::PlanIndexFetch(StreamKind kind, Stream& stream) {
   const auto& location = stream.provider.Location();
   if (deps_.resolver == nullptr || !location.has_value()) {
+    if (location.has_value() && stream.selection.dynamic &&
+        location->source ==
+            manifest::IndexLocation::Source::kHlsMediaPlaylist) {
+      stream.waiting = true;
+      return false;
+    }
     Fail(kind, absl::FailedPreconditionError(
                    "the segment index is deferred and cannot be resolved"));
     return true;
@@ -798,6 +1149,22 @@ bool SegmentFetcher::Impl::PlanIndexFetch(StreamKind kind, Stream& stream) {
   item.location = *location;
   item.url = *std::move(url);
   item.range = location->byte_range;
+  if ((location->source == manifest::IndexLocation::Source::kDashSegmentBase ||
+       location->source ==
+           manifest::IndexLocation::Source::kDashSegmentIndexBox) &&
+      location->byte_range.has_value() && location->init_section.has_value() &&
+      location->init_section->byte_range.has_value() &&
+      !location->init_section->key_index.has_value()) {
+    auto init_url =
+        ResolveUrl(stream.selection.base_url, location->init_section->uri);
+    auto combined = CombineRanges(*location->byte_range,
+                                  *location->init_section->byte_range);
+    if (init_url.ok() && *init_url == item.url && combined.has_value()) {
+      item.range = *combined;
+      item.combined_init_range = *location->init_section->byte_range;
+      item.cache_key = InitCacheKey(*init_url, item.combined_init_range);
+    }
+  }
   stream.queue.push_back(std::move(item));
   return true;
 }
@@ -815,18 +1182,21 @@ bool SegmentFetcher::Impl::PlanMedia(StreamKind kind, Stream& stream,
     const auto position = LocateNext(index, stream.frontier);
     if (!position.has_value()) {
       stream.waiting = stream.selection.dynamic;
+      changed = QueueSuccessorInit(stream) || changed;
       break;
     }
     const manifest::Segment segment = index.At(*position);
     if (segment.End() <= stream.frontier) {
       break;
     }
+    if (segment.start >= window.prefetch_until &&
+        (!segment.gap || stream.selection.dynamic)) {
+      break;
+    }
     if (segment.gap) {
       stream.frontier = segment.End();
+      changed = true;
       continue;
-    }
-    if (segment.start >= window.prefetch_until) {
-      break;
     }
     const uint64_t estimate = EstimateBytes(*stream.selection.track, segment);
     if (totals.bytes > 0 && totals.bytes + estimate > window.byte_budget) {
@@ -840,6 +1210,61 @@ bool SegmentFetcher::Impl::PlanMedia(StreamKind kind, Stream& stream,
     changed = true;
   }
   return changed;
+}
+
+bool SegmentFetcher::Impl::QueueSuccessorInit(Stream& stream) {
+  if (!stream.successor.has_value() || stream.successor->track == nullptr) {
+    return false;
+  }
+  if (stream.selection.dynamic && !stream.selection.period_closed &&
+      !(stream.selection.period_end.has_value() &&
+        stream.frontier >= *stream.selection.period_end)) {
+    return false;
+  }
+  const StreamSuccessor& successor = *stream.successor;
+  const manifest::SegmentIndex* index = successor.track->segments.Index();
+  if (index == nullptr) {
+    return false;
+  }
+  const auto position = LocateNext(*index, successor.start);
+  if (!position.has_value()) {
+    return false;
+  }
+  const manifest::Segment segment = index->At(*position);
+  if (!segment.init_index.has_value() ||
+      *segment.init_index >= index->InitSections().size()) {
+    return false;
+  }
+  const manifest::InitSection& section =
+      index->InitSections()[*segment.init_index];
+  if (section.key_index.has_value()) {
+    return false;
+  }
+  auto url = ResolveUrl(successor.base_url, section.uri);
+  if (!url.ok()) {
+    return false;
+  }
+  std::string key = InitCacheKey(*url, section.byte_range);
+  if (stream.prefetched_init_key == key) {
+    return false;
+  }
+  stream.prefetched_init_key = key;
+  if (stream.last_init_key == key || cache_.Find(key).has_value() ||
+      std::ranges::any_of(stream.queue, [&](const Item& queued) {
+        return queued.kind == ItemKind::kInit && queued.cache_key == key;
+      })) {
+    return false;
+  }
+  Item item;
+  item.kind = ItemKind::kInit;
+  item.prefetch = true;
+  item.track = successor.track->id;
+  item.init = section;
+  item.url = *std::move(url);
+  item.range = section.byte_range;
+  item.cache_key = std::move(key);
+  stream.queue.push_back(std::move(item));
+  return true;
 }
 
 absl::StatusOr<KeyTarget> SegmentFetcher::Impl::QueueKey(
@@ -857,11 +1282,11 @@ absl::StatusOr<KeyTarget> SegmentFetcher::Impl::QueueKey(
       reference.key_format != "identity") {
     return absl::UnimplementedError("HLS key format is unsupported");
   }
-  auto key_url = ResolveUrl(stream.selection.base_url, reference.uri);
+  auto key_url = ResolveUrl(stream.media_base_url, reference.uri);
   if (!key_url.ok()) {
     return key_url.status();
   }
-  if (IsHttpsUrl(stream.selection.base_url) && IsHttpUrl(*key_url) &&
+  if (IsHttpsUrl(stream.media_base_url) && IsHttpUrl(*key_url) &&
       !config_.allow_insecure_key_uri) {
     return absl::PermissionDeniedError(
         "an HTTPS playlist cannot fetch an HTTP key URI");
@@ -914,7 +1339,7 @@ absl::Status SegmentFetcher::Impl::QueueMedia(
   if (segment.init_index.has_value()) {
     const manifest::InitSection& section =
         index.InitSections()[*segment.init_index];
-    auto url = ResolveUrl(stream.selection.base_url, section.uri);
+    auto url = ResolveUrl(stream.media_base_url, section.uri);
     if (!url.ok()) {
       return url.status();
     }
@@ -934,7 +1359,12 @@ absl::Status SegmentFetcher::Impl::QueueMedia(
       init.url = *std::move(url);
       init.range = section.byte_range;
       init.cache_key = key;
-      if (auto cached = cache_.Find(key)) {
+      if (stream.combined_init.has_value() &&
+          stream.combined_init->first == key) {
+        init.state = ItemState::kDone;
+        init.from_cache = true;
+        init.bytes = stream.combined_init->second;
+      } else if (auto cached = cache_.Find(key)) {
         init.state = ItemState::kDone;
         init.from_cache = true;
         init.bytes = *std::move(cached);
@@ -943,7 +1373,7 @@ absl::Status SegmentFetcher::Impl::QueueMedia(
       stream.last_init_key = std::move(key);
     }
   }
-  auto url = ResolveUrl(stream.selection.base_url, segment.uri);
+  auto url = ResolveUrl(stream.media_base_url, segment.uri);
   if (!url.ok()) {
     return url.status();
   }
@@ -1030,7 +1460,12 @@ void SegmentFetcher::Impl::DispatchAll() {
     }
     const absl::Status started = StartItem(kind, item, candidate.request_class);
     if (!started.ok()) {
-      Fail(kind, started);
+      if (item.prefetch) {
+        item.state = ItemState::kDone;
+        dirty_ = true;
+      } else {
+        Fail(kind, started);
+      }
     }
   }
 }
@@ -1065,6 +1500,43 @@ bool SegmentFetcher::Impl::CanStart(RequestClass request_class,
          found->second < config_.max_concurrent_requests_per_host;
 }
 
+absl::Status SegmentFetcher::Impl::PrepareDecryption(StreamKind kind,
+                                                     const Item& item,
+                                                     Request& tracked) {
+  if ((item.kind != ItemKind::kInit && item.kind != ItemKind::kMedia) ||
+      item.required_key_cache_key.empty()) {
+    return absl::OkStatus();
+  }
+  if (deps_.crypto == nullptr) {
+    return MediaCorruptStatus();
+  }
+  const auto key = key_cache_.find(item.required_key_cache_key);
+  const manifest::SegmentIndex* index = StreamOf(kind).provider.Index();
+  const std::optional<std::uint32_t> key_index = item.kind == ItemKind::kInit
+                                                     ? item.init.key_index
+                                                     : item.segment.key_index;
+  if (key == key_cache_.end() || index == nullptr || !key_index.has_value()) {
+    return absl::FailedPreconditionError("the HLS key is unavailable");
+  }
+  if (key_index.value_or(0) >= index->KeyReferences().size()) {
+    return absl::FailedPreconditionError("the HLS key is unavailable");
+  }
+  const manifest::KeyReference& reference =
+      index->KeyReferences()[key_index.value_or(0)];
+  const std::vector<std::uint8_t> iv =
+      reference.iv.empty() ? SequenceIv(item.kind == ItemKind::kInit
+                                            ? item.sequence_number
+                                            : item.segment.sequence_number)
+                           : reference.iv;
+  tracked.decryptor =
+      deps_.crypto->CreateAes128CbcDecryptor(key->second.bytes.span(), iv);
+  if (tracked.decryptor == nullptr) {
+    return MediaCorruptStatus();
+  }
+  tracked.decrypting = true;
+  return absl::OkStatus();
+}
+
 absl::Status SegmentFetcher::Impl::StartItem(StreamKind kind, Item& item,
                                              RequestClass request_class) {
   penumbra::HttpRequest request;
@@ -1074,46 +1546,31 @@ absl::Status SegmentFetcher::Impl::StartItem(StreamKind kind, Item& item,
   request.include_credentials = config_.include_credentials;
   request.connect_timeout = config_.connect_timeout;
   Request tracked;
+  absl::Status cmcd_status =
+      MaybeAddCmcd(request, config_.cmcd, kind, item,
+                   StreamOf(kind).selection.track->bandwidth_bps,
+                   StreamOf(kind).selection.dynamic, tracked.injected_cmcd);
+  if (!cmcd_status.ok()) {
+    return cmcd_status;
+  }
   tracked.kind = kind;
   tracked.request_class = request_class;
   tracked.host = HostOf(item.url);
   tracked.url = item.url;
+  tracked.wire_url = request.url;
   if (item.kind == ItemKind::kKey) {
     tracked.key_uri = item.key_cache_key;
   }
-  if ((item.kind == ItemKind::kInit || item.kind == ItemKind::kMedia) &&
-      !item.required_key_cache_key.empty()) {
-    if (deps_.crypto == nullptr) {
-      return MediaCorruptStatus();
-    }
-    const auto key = key_cache_.find(item.required_key_cache_key);
-    const manifest::SegmentIndex* index = StreamOf(kind).provider.Index();
-    const std::optional<std::uint32_t> key_index = item.kind == ItemKind::kInit
-                                                       ? item.init.key_index
-                                                       : item.segment.key_index;
-    if (key == key_cache_.end() || index == nullptr || !key_index.has_value()) {
-      return absl::FailedPreconditionError("the HLS key is unavailable");
-    }
-    if (key_index.value_or(0) >= index->KeyReferences().size()) {
-      return absl::FailedPreconditionError("the HLS key is unavailable");
-    }
-    const manifest::KeyReference& reference =
-        index->KeyReferences()[key_index.value_or(0)];
-    const std::vector<std::uint8_t> iv =
-        reference.iv.empty() ? SequenceIv(item.kind == ItemKind::kInit
-                                              ? item.sequence_number
-                                              : item.segment.sequence_number)
-                             : reference.iv;
-    tracked.decryptor =
-        deps_.crypto->CreateAes128CbcDecryptor(key->second.bytes.span(), iv);
-    if (tracked.decryptor == nullptr) {
-      return MediaCorruptStatus();
-    }
-    tracked.decrypting = true;
+  absl::Status decrypt_status = PrepareDecryption(kind, item, tracked);
+  if (!decrypt_status.ok()) {
+    return decrypt_status;
   }
   tracked.stream_media =
       item.kind == ItemKind::kMedia && deps_.sink->SupportsStreamingMedia();
   if (item.range.has_value()) {
+    if (!ValidRange(*item.range)) {
+      return absl::InvalidArgumentError("invalid byte range");
+    }
     request.range = penumbra::ByteRange{
         .offset = static_cast<uint64_t>(item.range->offset),
         .length = static_cast<uint64_t>(item.range->length)};
@@ -1197,6 +1654,13 @@ void SegmentFetcher::Impl::FailRequest(uint64_t id, absl::Status status) {
   }
   const StreamKind request_kind = found->second.kind;
   const std::string key_cache_key = found->second.key_uri;
+  if (Item* failed_item = FindItem(request_kind, id);
+      failed_item != nullptr && failed_item->prefetch) {
+    failed_item->state = ItemState::kDone;
+    ReleaseRequest(id, true);
+    Schedule();
+    return;
+  }
   if (key_cache_key.empty()) {
     Fail(request_kind, std::move(status));
     return;
@@ -1249,7 +1713,12 @@ void SegmentFetcher::Impl::HandleResponse(
         id,
         AttachFetchFailure(
             absl::InvalidArgumentError("the byte range was ignored"), failure));
+    return;
   }
+  found->second.response_url = head.final_url;
+  const source::CmsdHints cmsd = source::CmsdHintsFromHeaders(head.headers);
+  found->second.cmsd_estimated_throughput_kbps = cmsd.estimated_throughput_kbps;
+  found->second.cmsd_max_bitrate_kbps = cmsd.max_bitrate_kbps;
 }
 
 void SegmentFetcher::Impl::HandleChunk(uint64_t id, penumbra::HttpChunk chunk) {
@@ -1259,6 +1728,15 @@ void SegmentFetcher::Impl::HandleChunk(uint64_t id, penumbra::HttpChunk chunk) {
     return;
   }
   Request& request = found->second;
+  if (chunk.data.size() >
+          std::numeric_limits<uint64_t>::max() - request.bytes ||
+      (request.expected_length.has_value() &&
+       (request.bytes > *request.expected_length ||
+        chunk.data.size() > *request.expected_length - request.bytes))) {
+    FailRequest(id,
+                absl::DataLossError("the response body has the wrong size"));
+    return;
+  }
   request.bytes += chunk.data.size();
   request.chunks.push_back(ChunkTiming{.bytes = chunk.data.size(),
                                        .arrival_time = chunk.arrival_time});
@@ -1318,6 +1796,9 @@ void SegmentFetcher::Impl::RecordTransferSample(
                                   absl::ZeroDuration());
   sample.coarse_timing = metrics.coarse_timing;
   sample.chunks = request.chunks;
+  sample.cmsd_estimated_throughput_kbps =
+      request.cmsd_estimated_throughput_kbps;
+  sample.cmsd_max_bitrate_kbps = request.cmsd_max_bitrate_kbps;
   deps_.timing->OnTransferSample(sample);
 }
 
@@ -1396,6 +1877,16 @@ void SegmentFetcher::Impl::HandleComplete(
     FailRequest(id, absl::DataLossError("the HLS key must contain 16 bytes"));
     return;
   }
+  if (item->kind == ItemKind::kIndex &&
+      item->location.source ==
+          manifest::IndexLocation::Source::kHlsMediaPlaylist) {
+    auto index_base_url = HlsIndexBaseUrl(request, *item, metrics);
+    if (!index_base_url.ok()) {
+      FailRequest(id, index_base_url.status());
+      return;
+    }
+    item->index_base_url = std::move(*index_base_url);
+  }
   RecordTransferSample(kind, request, metrics);
   const absl::Status finish_status = FinishBody(kind, request, *item);
   if (!finish_status.ok()) {
@@ -1448,12 +1939,18 @@ absl::Status SegmentFetcher::SelectTrack(StreamKind kind,
 
 absl::Status SegmentFetcher::UpdateTrack(
     StreamKind kind, std::shared_ptr<const manifest::Track> track, bool dynamic,
-    std::optional<std::string> base_url) {
+    std::optional<std::string> base_url,
+    std::optional<penumbra::MediaTime> period_end, bool period_closed) {
   return impl_->UpdateTrack(kind, std::move(track), dynamic,
-                            std::move(base_url));
+                            std::move(base_url), period_end, period_closed);
 }
 
 void SegmentFetcher::ClearTrack(StreamKind kind) { impl_->ClearTrack(kind); }
+
+void SegmentFetcher::SetSuccessor(StreamKind kind,
+                                  std::optional<StreamSuccessor> successor) {
+  impl_->SetSuccessor(kind, std::move(successor));
+}
 
 uint64_t SegmentFetcher::Seek(penumbra::MediaTime position) {
   return impl_->Seek(position);

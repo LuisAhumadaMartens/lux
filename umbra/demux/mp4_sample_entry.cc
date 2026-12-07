@@ -108,17 +108,16 @@ const ChildBox* FindChild(const std::vector<ChildBox>& children,
 
 absl::StatusOr<VisualEntry> ReadVisualEntry(std::span<const uint8_t> payload) {
   codec::RecordReader reader(payload, "visual sample entry");
-  ALUMBRA_RETURN_IF_ERROR(reader.Skip(24));
+  LUX_RETURN_IF_ERROR(reader.Skip(24));
   VisualEntry entry;
-  ALUMBRA_ASSIGN_OR_RETURN(const uint16_t width, reader.U16());
-  ALUMBRA_ASSIGN_OR_RETURN(const uint16_t height, reader.U16());
-  ALUMBRA_RETURN_IF_ERROR(reader.Skip(50));
+  LUX_ASSIGN_OR_RETURN(const uint16_t width, reader.U16());
+  LUX_ASSIGN_OR_RETURN(const uint16_t height, reader.U16());
+  LUX_RETURN_IF_ERROR(reader.Skip(50));
   entry.width = width;
   entry.height = height;
-  ALUMBRA_ASSIGN_OR_RETURN(const std::span<const uint8_t> rest,
-                           reader.Take(reader.remaining()));
-  ALUMBRA_ASSIGN_OR_RETURN(entry.children,
-                           SplitChildren(rest, kSampleEntryDepth));
+  LUX_ASSIGN_OR_RETURN(const std::span<const uint8_t> rest,
+                       reader.Take(reader.remaining()));
+  LUX_ASSIGN_OR_RETURN(entry.children, SplitChildren(rest, kSampleEntryDepth));
   return entry;
 }
 
@@ -134,20 +133,19 @@ absl::Status SkipSoundExtras(codec::RecordReader& reader, uint16_t version) {
 
 absl::StatusOr<AudioEntry> ReadAudioEntry(std::span<const uint8_t> payload) {
   codec::RecordReader reader(payload, "audio sample entry");
-  ALUMBRA_RETURN_IF_ERROR(reader.Skip(8));
-  ALUMBRA_ASSIGN_OR_RETURN(const uint16_t version, reader.U16());
-  ALUMBRA_RETURN_IF_ERROR(reader.Skip(6));
+  LUX_RETURN_IF_ERROR(reader.Skip(8));
+  LUX_ASSIGN_OR_RETURN(const uint16_t version, reader.U16());
+  LUX_RETURN_IF_ERROR(reader.Skip(6));
   AudioEntry entry;
-  ALUMBRA_ASSIGN_OR_RETURN(const uint16_t channels, reader.U16());
-  ALUMBRA_RETURN_IF_ERROR(reader.Skip(6));
-  ALUMBRA_ASSIGN_OR_RETURN(const uint32_t rate, reader.U32());
+  LUX_ASSIGN_OR_RETURN(const uint16_t channels, reader.U16());
+  LUX_RETURN_IF_ERROR(reader.Skip(6));
+  LUX_ASSIGN_OR_RETURN(const uint32_t rate, reader.U32());
   entry.channels = channels;
   entry.sample_rate = static_cast<int32_t>(rate >> 16);
-  ALUMBRA_RETURN_IF_ERROR(SkipSoundExtras(reader, version));
-  ALUMBRA_ASSIGN_OR_RETURN(const std::span<const uint8_t> rest,
-                           reader.Take(reader.remaining()));
-  ALUMBRA_ASSIGN_OR_RETURN(entry.children,
-                           SplitChildren(rest, kSampleEntryDepth));
+  LUX_RETURN_IF_ERROR(SkipSoundExtras(reader, version));
+  LUX_ASSIGN_OR_RETURN(const std::span<const uint8_t> rest,
+                       reader.Take(reader.remaining()));
+  LUX_ASSIGN_OR_RETURN(entry.children, SplitChildren(rest, kSampleEntryDepth));
   return entry;
 }
 
@@ -318,8 +316,8 @@ absl::StatusOr<SampleEntryInfo> BuildAvc(uint32_t fourcc,
   if (box == nullptr) {
     return codec::Corrupt("avc sample entry has no avcC box");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::AvcConfig config,
-                           codec::ParseAvcC(box->payload));
+  LUX_ASSIGN_OR_RETURN(const codec::AvcConfig config,
+                       codec::ParseAvcC(box->payload));
   penumbra::VideoInfo info = FallbackVideoInfo(visual);
   if (!config.sps.empty()) {
     const absl::StatusOr<codec::H264Sps> sps =
@@ -345,8 +343,8 @@ absl::StatusOr<SampleEntryInfo> BuildHevc(uint32_t fourcc,
   if (box == nullptr) {
     return codec::Corrupt("hevc sample entry has no hvcC box");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::HevcConfig config,
-                           codec::ParseHvcC(box->payload));
+  LUX_ASSIGN_OR_RETURN(const codec::HevcConfig config,
+                       codec::ParseHvcC(box->payload));
   penumbra::VideoInfo info = FallbackVideoInfo(visual);
   for (const codec::HevcNalArray& array : config.arrays) {
     if (array.nal_unit_type != codec::kHevcSpsNalType || array.units.empty()) {
@@ -374,8 +372,8 @@ absl::StatusOr<SampleEntryInfo> BuildVp9(const VisualEntry& visual,
   if (box == nullptr) {
     return codec::Corrupt("vp09 sample entry has no vpcC box");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::Vp9Config config,
-                           codec::ParseVpcC(box->payload));
+  LUX_ASSIGN_OR_RETURN(const codec::Vp9Config config,
+                       codec::ParseVpcC(box->payload));
   penumbra::VideoInfo info = FallbackVideoInfo(visual);
   info.color = codec::ToColorSpace(config);
   FinishVideoInfo(visual, info);
@@ -388,8 +386,8 @@ absl::StatusOr<SampleEntryInfo> BuildAv1(const VisualEntry& visual,
   if (box == nullptr) {
     return codec::Corrupt("av01 sample entry has no av1C box");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::Av1Config config,
-                           codec::ParseAv1C(box->payload));
+  LUX_ASSIGN_OR_RETURN(const codec::Av1Config config,
+                       codec::ParseAv1C(box->payload));
   penumbra::VideoInfo info = FallbackVideoInfo(visual);
   if (config.sequence_header.has_value()) {
     const penumbra::VideoInfo from_header =
@@ -413,14 +411,14 @@ absl::StatusOr<SampleEntryInfo> BuildMp4a(const AudioEntry& audio,
   if (box == nullptr) {
     return codec::Corrupt("mp4a sample entry has no esds box");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const EsdsInfo esds, ParseEsds(box->payload));
+  LUX_ASSIGN_OR_RETURN(const EsdsInfo esds, ParseEsds(box->payload));
   if (esds.object_type_indication == kObjectTypeMp3Layer3 ||
       esds.object_type_indication == kObjectTypeMp3Layer2) {
     codec::Mp4aCodec description;
     description.object_type_indication = esds.object_type_indication;
     return MakeEntry(context, description, {}, EntryAudioInfo(audio));
   }
-  ALUMBRA_ASSIGN_OR_RETURN(
+  LUX_ASSIGN_OR_RETURN(
       const codec::AacConfig config,
       codec::ParseAudioSpecificConfig(esds.decoder_specific_info));
   codec::Mp4aCodec description = codec::ToCodec(config);
@@ -435,8 +433,8 @@ absl::StatusOr<SampleEntryInfo> BuildOpus(const AudioEntry& audio,
   if (box == nullptr) {
     return codec::Corrupt("Opus sample entry has no dOps box");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::OpusConfig config,
-                           codec::ParseDOps(box->payload));
+  LUX_ASSIGN_OR_RETURN(const codec::OpusConfig config,
+                       codec::ParseDOps(box->payload));
   return MakeEntry(context, codec::ToCodec(config), box->payload,
                    codec::ToAudioInfo(config));
 }
@@ -447,8 +445,8 @@ absl::StatusOr<SampleEntryInfo> BuildAc3(const AudioEntry& audio,
   if (box == nullptr) {
     return codec::Corrupt("ac-3 sample entry has no dac3 box");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::Ac3Config config,
-                           codec::ParseDac3(box->payload));
+  LUX_ASSIGN_OR_RETURN(const codec::Ac3Config config,
+                       codec::ParseDac3(box->payload));
   penumbra::AudioInfo info = codec::ToAudioInfo(config);
   if (info.sample_rate == 0) {
     info.sample_rate = audio.sample_rate;
@@ -462,8 +460,8 @@ absl::StatusOr<SampleEntryInfo> BuildEac3(const AudioEntry& audio,
   if (box == nullptr) {
     return codec::Corrupt("ec-3 sample entry has no dec3 box");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::Eac3Config config,
-                           codec::ParseDec3(box->payload));
+  LUX_ASSIGN_OR_RETURN(const codec::Eac3Config config,
+                       codec::ParseDec3(box->payload));
   penumbra::AudioInfo info = codec::ToAudioInfo(config);
   if (info.sample_rate == 0) {
     info.sample_rate = audio.sample_rate;
@@ -477,8 +475,8 @@ absl::StatusOr<SampleEntryInfo> BuildFlac(const AudioEntry& audio,
   if (box == nullptr) {
     return codec::Corrupt("fLaC sample entry has no dfLa box");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const codec::FlacStreamInfo info,
-                           codec::ParseDfLa(box->payload));
+  LUX_ASSIGN_OR_RETURN(const codec::FlacStreamInfo info,
+                       codec::ParseDfLa(box->payload));
   return MakeEntry(context, codec::ToCodec(info), box->payload,
                    codec::ToAudioInfo(info));
 }
@@ -486,7 +484,7 @@ absl::StatusOr<SampleEntryInfo> BuildFlac(const AudioEntry& audio,
 absl::StatusOr<SampleEntryInfo> ParseVisual(uint32_t fourcc,
                                             std::span<const uint8_t> payload,
                                             const SampleEntryContext& context) {
-  ALUMBRA_ASSIGN_OR_RETURN(const VisualEntry visual, ReadVisualEntry(payload));
+  LUX_ASSIGN_OR_RETURN(const VisualEntry visual, ReadVisualEntry(payload));
   if (fourcc == kAvc1 || fourcc == kAvc3) {
     return BuildAvc(fourcc, visual, context);
   }
@@ -502,7 +500,7 @@ absl::StatusOr<SampleEntryInfo> ParseVisual(uint32_t fourcc,
 absl::StatusOr<SampleEntryInfo> ParseAudio(uint32_t fourcc,
                                            std::span<const uint8_t> payload,
                                            const SampleEntryContext& context) {
-  ALUMBRA_ASSIGN_OR_RETURN(const AudioEntry audio, ReadAudioEntry(payload));
+  LUX_ASSIGN_OR_RETURN(const AudioEntry audio, ReadAudioEntry(payload));
   if (fourcc == kMp4a) {
     return BuildMp4a(audio, context);
   }
@@ -530,10 +528,10 @@ bool IsAudioFourCc(uint32_t fourcc) {
 
 absl::StatusOr<uint8_t> ReadDescriptorTag(codec::RecordReader& reader,
                                           size_t& size) {
-  ALUMBRA_ASSIGN_OR_RETURN(const uint8_t tag, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const uint8_t tag, reader.U8());
   size = 0;
   for (int index = 0; index < 4; ++index) {
-    ALUMBRA_ASSIGN_OR_RETURN(const uint8_t byte, reader.U8());
+    LUX_ASSIGN_OR_RETURN(const uint8_t byte, reader.U8());
     size = (size << 7) | (byte & 0x7F);
     if ((byte & 0x80) == 0) {
       return tag;
@@ -543,17 +541,17 @@ absl::StatusOr<uint8_t> ReadDescriptorTag(codec::RecordReader& reader,
 }
 
 absl::Status SkipEsDescriptorFields(codec::RecordReader& reader) {
-  ALUMBRA_RETURN_IF_ERROR(reader.Skip(2));
-  ALUMBRA_ASSIGN_OR_RETURN(const uint8_t flags, reader.U8());
+  LUX_RETURN_IF_ERROR(reader.Skip(2));
+  LUX_ASSIGN_OR_RETURN(const uint8_t flags, reader.U8());
   if ((flags & kStreamDependenceFlag) != 0) {
-    ALUMBRA_RETURN_IF_ERROR(reader.Skip(2));
+    LUX_RETURN_IF_ERROR(reader.Skip(2));
   }
   if ((flags & kUrlFlag) != 0) {
-    ALUMBRA_ASSIGN_OR_RETURN(const uint8_t length, reader.U8());
-    ALUMBRA_RETURN_IF_ERROR(reader.Skip(length));
+    LUX_ASSIGN_OR_RETURN(const uint8_t length, reader.U8());
+    LUX_RETURN_IF_ERROR(reader.Skip(length));
   }
   if ((flags & kOcrStreamFlag) != 0) {
-    ALUMBRA_RETURN_IF_ERROR(reader.Skip(2));
+    LUX_RETURN_IF_ERROR(reader.Skip(2));
   }
   return absl::OkStatus();
 }
@@ -562,32 +560,30 @@ absl::Status SkipEsDescriptorFields(codec::RecordReader& reader) {
 
 absl::StatusOr<EsdsInfo> ParseEsds(std::span<const uint8_t> payload) {
   codec::RecordReader reader(payload, "esds");
-  ALUMBRA_RETURN_IF_ERROR(reader.Skip(4));
+  LUX_RETURN_IF_ERROR(reader.Skip(4));
   size_t size = 0;
-  ALUMBRA_ASSIGN_OR_RETURN(const uint8_t es_tag,
-                           ReadDescriptorTag(reader, size));
+  LUX_ASSIGN_OR_RETURN(const uint8_t es_tag, ReadDescriptorTag(reader, size));
   if (es_tag != kEsDescriptorTag) {
     return codec::Corrupt("esds does not start with an ES descriptor");
   }
-  ALUMBRA_RETURN_IF_ERROR(SkipEsDescriptorFields(reader));
-  ALUMBRA_ASSIGN_OR_RETURN(const uint8_t config_tag,
-                           ReadDescriptorTag(reader, size));
+  LUX_RETURN_IF_ERROR(SkipEsDescriptorFields(reader));
+  LUX_ASSIGN_OR_RETURN(const uint8_t config_tag,
+                       ReadDescriptorTag(reader, size));
   if (config_tag != kDecoderConfigTag) {
     return codec::Corrupt("esds has no decoder configuration descriptor");
   }
   EsdsInfo info;
-  ALUMBRA_ASSIGN_OR_RETURN(info.object_type_indication, reader.U8());
-  ALUMBRA_RETURN_IF_ERROR(reader.Skip(12));
+  LUX_ASSIGN_OR_RETURN(info.object_type_indication, reader.U8());
+  LUX_RETURN_IF_ERROR(reader.Skip(12));
   if (reader.remaining() == 0) {
     return info;
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const uint8_t specific_tag,
-                           ReadDescriptorTag(reader, size));
+  LUX_ASSIGN_OR_RETURN(const uint8_t specific_tag,
+                       ReadDescriptorTag(reader, size));
   if (specific_tag != kDecoderSpecificTag) {
     return info;
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::span<const uint8_t> bytes,
-                           reader.Take(size));
+  LUX_ASSIGN_OR_RETURN(const std::span<const uint8_t> bytes, reader.Take(size));
   info.decoder_specific_info.assign(bytes.begin(), bytes.end());
   return info;
 }

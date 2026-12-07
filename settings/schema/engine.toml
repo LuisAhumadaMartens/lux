@@ -88,3 +88,32 @@ stability = "experimental"
 apply = "next_load"
 since = "0.1.0"
 description = "Preferred web output path. The default `auto` selects MSE when it supports any rendition, then WebCodecs. Encrypted or HDR media and iPhone playback require MSE. An unavailable preference falls back with a warning."
+
+[[settings]]
+key = "engine.mse.managed_media_source"
+type = "enum"
+default = "auto"
+values = [
+  { value = "auto", description = "Use Managed Media Source where required or Media Source is unavailable." },
+  { value = "always", description = "Prefer Managed Media Source where permitted and available." },
+  { value = "never", description = "Do not prefer Managed Media Source." },
+]
+unit = ""
+platforms = ["web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Managed Media Source preference. ADR-0036 permits it only when Media Source is missing, except that iPhone requires it. These rules take precedence over the preference."
+
+[[settings]]
+key = "engine.mse.airplay_alternate_source.enabled"
+type = "boolean"
+default = true
+unit = ""
+platforms = ["web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Allows an alternate HLS source for AirPlay when using Managed Media Source."

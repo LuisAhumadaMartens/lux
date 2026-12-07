@@ -13,6 +13,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/media_time.h"
 #include "umbra/base/time_ticks.h"
 #include "umbra/fetch/backoff.h"
 #include "umbra/fetch/content_steering.h"
@@ -22,6 +23,7 @@
 #include "umbra/fetch/recovery_errors.h"
 #include "umbra/fetch/segment_fetcher.h"
 #include "umbra/manifest/ids.h"
+#include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment_index.h"
 
 namespace umbra::fetch {
@@ -88,14 +90,16 @@ StreamSelection RecoveryLadder::SelectionFor(const StreamState& state,
   selection.track = source.track;
   selection.base_url = source.base_url;
   selection.dynamic = state.dynamic;
+  selection.period_end = state.requested.period_end;
+  selection.period_closed = state.requested.period_closed;
   return selection;
 }
 
 std::vector<RedundantSource> RecoveryLadder::OrderedSources(
-    const manifest::TrackId& track) {
+    StreamKind kind, const manifest::TrackId& track) {
   std::vector<RedundantSource> sources;
   if (config_.failover_enabled && deps_.redundancy != nullptr) {
-    sources = deps_.redundancy->SourcesFor(track);
+    sources = deps_.redundancy->SourcesFor(kind, track);
   }
   if (config_.content_steering_enabled && !steering_order_.empty()) {
     const size_t unlisted = steering_order_.size();
@@ -146,7 +150,7 @@ bool RecoveryLadder::Install(StreamKind kind, const StreamSelection& selection,
     return false;
   }
   state.rendition = selection.track->id;
-  state.sources = OrderedSources(state.rendition);
+  state.sources = OrderedSources(kind, state.rendition);
   if (state.sources.empty()) {
     RedundantSource only;
     only.pathway_id = OriginOf(selection.base_url);
@@ -167,9 +171,10 @@ bool RecoveryLadder::Apply(StreamKind kind, SwitchMode mode, size_t source) {
   if (target_ == nullptr) {
     return false;
   }
-  const absl::Status status = target_->SelectTrack(
-      kind, SelectionFor(state, state.sources.at(source)), mode);
-  return status.ok();
+  StreamSelection selection = SelectionFor(state, state.sources.at(source));
+  selection.period_start =
+      std::exchange(state.requested.period_start, std::nullopt);
+  return target_->SelectTrack(kind, std::move(selection), mode).ok();
 }
 
 absl::Status RecoveryLadder::SelectTrack(StreamKind kind,
@@ -185,6 +190,33 @@ absl::Status RecoveryLadder::SelectTrack(StreamKind kind,
     return absl::InvalidArgumentError("the selection could not be applied");
   }
   return absl::OkStatus();
+}
+
+void RecoveryLadder::OnTrackUpdated(
+    StreamKind kind, const std::shared_ptr<const manifest::Track>& track,
+    bool dynamic, std::optional<penumbra::MediaTime> period_end,
+    bool period_closed) {
+  StreamState& state = StateOf(kind);
+  if (!state.active || track == nullptr ||
+      state.current >= state.sources.size() ||
+      state.sources[state.current].track == nullptr ||
+      state.sources[state.current].track->id != track->id) {
+    return;
+  }
+  const auto previous = state.sources[state.current].track;
+  state.dynamic = dynamic;
+  state.requested.dynamic = dynamic;
+  state.requested.period_end = period_end;
+  state.requested.period_closed = period_closed;
+  if (!state.sources[state.current].cloned &&
+      state.requested.track == previous) {
+    state.requested.track = track;
+  }
+  for (RedundantSource& source : state.sources) {
+    if (!source.cloned && source.track == previous) {
+      source.track = track;
+    }
+  }
 }
 
 void RecoveryLadder::ClearTrack(StreamKind kind) {
@@ -439,6 +471,8 @@ bool RecoveryLadder::ExcludeRendition(StreamKind kind,
     if (!alternative.has_value() || alternative->track == nullptr) {
       return false;
     }
+    alternative->period_end = StateOf(kind).requested.period_end;
+    alternative->period_closed = StateOf(kind).requested.period_closed;
     if (Install(kind, *alternative, SwitchMode::kCancelInFlight, true)) {
       return true;
     }
@@ -498,7 +532,7 @@ void RecoveryLadder::OnSteeringManifest(const SteeringManifest& manifest) {
       continue;
     }
     const RedundantSource current = state.sources[state.current];
-    state.sources = OrderedSources(state.rendition);
+    state.sources = OrderedSources(kind, state.rendition);
     if (state.sources.empty()) {
       state.sources.push_back(current);
     }

@@ -16,11 +16,11 @@ namespace {
 std::string Describe(base::ErrorCode code) {
   for (const base::ErrorCatalogueEntry& entry : base::kErrorCatalogue) {
     if (entry.code == code) {
-      return absl::StrCat("ALUMBRA-", static_cast<std::uint32_t>(code), ": ",
+      return absl::StrCat("LUX-", static_cast<std::uint32_t>(code), ": ",
                           entry.description);
     }
   }
-  return "ALUMBRA: unknown error";
+  return "LUX: unknown error";
 }
 
 }

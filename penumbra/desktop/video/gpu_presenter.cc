@@ -4,6 +4,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_pixels.h>
+#include <SDL3/SDL_platform.h>
 #include <SDL3/SDL_rect.h>
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_timer.h>
@@ -27,6 +28,7 @@
 #include "penumbra/desktop/video/color_conversion.h"
 #include "penumbra/desktop/video/overlay.h"
 #include "penumbra/desktop/video/plane_layout.h"
+#include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/shader_blobs.h"
 #include "penumbra/desktop/video/video_geometry.h"
@@ -234,14 +236,14 @@ absl::Status GpuPresenter::Initialize() {
     return status;
   }
   if (options_.window != nullptr) {
-    if (!SDL_WindowSupportsGPUPresentMode(context_->device, options_.window,
-                                          SDL_GPU_PRESENTMODE_VSYNC)) {
-      return SdlError("SDL_WindowSupportsGPUPresentMode");
-    }
     if (!SDL_ClaimWindowForGPUDevice(context_->device, options_.window)) {
       return SdlError("SDL_ClaimWindowForGPUDevice");
     }
     context_->claimed_window = options_.window;
+    if (!SDL_WindowSupportsGPUPresentMode(context_->device, options_.window,
+                                          SDL_GPU_PRESENTMODE_VSYNC)) {
+      return SdlError("SDL_WindowSupportsGPUPresentMode");
+    }
     if (!SDL_SetGPUSwapchainParameters(context_->device, options_.window,
                                        SDL_GPU_SWAPCHAINCOMPOSITION_SDR,
                                        SDL_GPU_PRESENTMODE_VSYNC)) {
@@ -352,6 +354,15 @@ void GpuPresenter::SetObserver(std::shared_ptr<PresenterObserver> observer) {
   observer_ = std::move(observer);
 }
 
+void GpuPresenter::SetContentFrameRate(Rational frame_rate) {
+  content_frame_rate_ = frame_rate;
+  RefreshRateMatchPlan();
+}
+
+void GpuPresenter::SetWindowLifetime(std::shared_ptr<void> lifetime) {
+  context_->window_lifetime = std::move(lifetime);
+}
+
 void GpuPresenter::SetOverlay(std::shared_ptr<GpuOverlay> overlay) {
   if (context_ != nullptr && context_->device != nullptr) {
     SDL_WaitForGPUIdle(context_->device);
@@ -377,10 +388,12 @@ PresenterCapabilities GpuPresenter::Capabilities() const {
   capabilities.backend = DriverName();
   capabilities.offscreen = options_.window == nullptr;
   capabilities.imported_surface_kinds = {SurfaceKind::kTexturePlanes};
-  capabilities.present_timing = PresentTimingSupport::kNone;
+  capabilities.present_timing = platform_timing_.available
+                                    ? PresentTimingSupport::kPlatform
+                                    : PresentTimingSupport::kNone;
   capabilities.present_timing_fallback_reason =
-      "No platform presentation-time source is implemented yet; present "
-      "records carry swapchain acquire and submit times only";
+      platform_timing_.fallback_reason;
+  capabilities.rate_match = rate_match_;
   capabilities.cpu_formats = {PixelFormat::kI420, PixelFormat::kNv12,
                               PixelFormat::kP010};
   return capabilities;
@@ -392,20 +405,36 @@ std::string GpuPresenter::DriverName() const {
 }
 
 void GpuPresenter::RefreshDisplayState() {
-  if (options_.window == nullptr) {
-    return;
-  }
-  const float density = SDL_GetWindowPixelDensity(options_.window);
-  if (density > 0.0F) {
-    pixel_density_ = density;
-  }
-  const RefreshRate rate = ReadRefreshRate(options_.window);
-  if (rate.hertz != refresh_rate_.hertz) {
-    refresh_rate_ = rate;
-    if (observer_ != nullptr) {
-      observer_->OnRefreshRateChanged(refresh_rate_);
+  if (options_.window != nullptr) {
+    const float density = SDL_GetWindowPixelDensity(options_.window);
+    if (density > 0.0F) {
+      pixel_density_ = density;
+    }
+    const RefreshRate rate = ReadRefreshRate(options_.window);
+    if (rate.hertz != refresh_rate_.hertz) {
+      refresh_rate_ = rate;
+      if (observer_ != nullptr) {
+        observer_->OnRefreshRateChanged(refresh_rate_);
+      }
     }
   }
+  const char* const platform = SDL_GetPlatform();
+  const char* const driver = SDL_GetCurrentVideoDriver();
+  platform_timing_ =
+      DescribePlatformTiming(options_.window == nullptr,
+                             platform == nullptr ? std::string() : platform,
+                             driver == nullptr ? std::string() : driver);
+  RefreshRateMatchPlan();
+}
+
+void GpuPresenter::RefreshRateMatchPlan() {
+  std::vector<Rational> rates;
+  if (refresh_rate_.is_known()) {
+    rates.push_back(refresh_rate_.hertz);
+  }
+  rate_match_ =
+      PlanDisplayRateMatch(options_.display_rate_match, content_frame_rate_,
+                           refresh_rate_.hertz, rates, false, false);
 }
 
 bool GpuPresenter::HandleEvent(const SDL_Event& event) {
@@ -680,6 +709,25 @@ void GpuPresenter::DrawVideo(SDL_GPURenderPass* pass,
   SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 }
 
+PixelRect GpuPresenter::FitVideo(const BoundFrame& frame, PixelSize target,
+                                 Rational sample_aspect_ratio,
+                                 const std::optional<PixelRect>& bounds) {
+  const PixelRect area = bounds.value_or(PixelRect{
+      .x = 0, .y = 0, .width = target.width, .height = target.height});
+  const DisplayAspect fallback{.numerator = frame.size.width,
+                               .denominator = frame.size.height};
+  return FitInside(
+      area,
+      ComputeDisplayAspect(frame.size, sample_aspect_ratio).value_or(fallback));
+}
+
+PixelRect GpuPresenter::VideoRect() const {
+  if (!current_.has_value()) {
+    return PixelRect{.x = 0, .y = 0, .width = 0, .height = 0};
+  }
+  return FitVideo(*current_, target_pixels_, sample_aspect_ratio_, bounds_);
+}
+
 absl::StatusOr<PixelRect> GpuPresenter::RecordVideoPass(
     SDL_GPUCommandBuffer* commands, const TargetSurface& target,
     const PresentRequest& request) {
@@ -697,16 +745,8 @@ absl::StatusOr<PixelRect> GpuPresenter::RecordVideoPass(
   PixelRect video_rect;
   if (current_.has_value()) {
     const BoundFrame frame = *current_;
-    const PixelRect bounds =
-        request.bounds.value_or(PixelRect{.x = 0,
-                                          .y = 0,
-                                          .width = target.size.width,
-                                          .height = target.size.height});
-    const DisplayAspect fallback{.numerator = frame.size.width,
-                                 .denominator = frame.size.height};
-    video_rect = FitInside(
-        bounds, ComputeDisplayAspect(frame.size, request.sample_aspect_ratio)
-                    .value_or(fallback));
+    video_rect = FitVideo(frame, target.size, request.sample_aspect_ratio,
+                          request.bounds);
     const std::optional<ConversionParams> params = ComputeConversionParams(
         frame.format, frame.color, frame.size.width, frame.size.height);
     const absl::StatusOr<SDL_GPUGraphicsPipeline*> pipeline =
@@ -759,6 +799,8 @@ void GpuPresenter::RecordPresented(const PresentRequest& request,
 }
 
 absl::Status GpuPresenter::Present(const PresentRequest& request) {
+  sample_aspect_ratio_ = request.sample_aspect_ratio;
+  bounds_ = request.bounds;
   if (request.frame != nullptr) {
     if (absl::Status status = BindNewFrame(*request.frame); !status.ok()) {
       CountDrop(request);

@@ -1,0 +1,10 @@
+#ifndef LUX_CLI_SETTINGS_INDEX_H_
+#define LUX_CLI_SETTINGS_INDEX_H_
+
+#include <string_view>
+
+namespace lux::cli {
+inline constexpr std::string_view kSettingsIndex = R"luxsettings(@LUX_CLI_SETTINGS_DATA@)luxsettings";
+}
+
+#endif

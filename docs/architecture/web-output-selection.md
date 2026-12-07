@@ -8,7 +8,7 @@ portable policy and browser probes are in `web/output_selection.mjs`; browser AP
 
 Each presentation supplies renditions containing audio and video stream descriptions. A stream has a stable `id`,
 `type`, RFC 6381 `codec`, coded dimensions where applicable, a `frameRate`, bitrate, and a browser `mimeType`. When
-Alumbra can remux a container gap to fMP4, `mseMimeType` is the resulting fMP4 type. The caller supplies that value
+Lux can remux a container gap to fMP4, `mseMimeType` is the resulting fMP4 type. The caller supplies that value
 only when the own-demuxer remux path is available.
 
 `CapabilitySession` probes `MediaSource.isTypeSupported`, or

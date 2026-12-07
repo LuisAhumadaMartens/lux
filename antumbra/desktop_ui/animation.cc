@@ -1,13 +1,13 @@
-#include "alumbra/desktop_ui/animation.h"
+#include "lux/desktop_ui/animation.h"
 
 #include <algorithm>
 #include <cstdint>
 
-#include "alumbra/design_tokens/design_tokens.h"
-#include "alumbra/desktop_ui/structure.h"
-#include "alumbra/desktop_ui/style.h"
+#include "lux/design_tokens/design_tokens.h"
+#include "lux/desktop_ui/structure.h"
+#include "lux/desktop_ui/style.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 float Axis(float first, float second, float t) {

@@ -1,7 +1,7 @@
 # Architecture Decision Records
 
 Settled decisions. Open questions live in
-[definition issues](https://github.com/LuisAhumadaMartens/alumbra/issues?q=label%3Atype%3Adefinition); see
+[definition issues](https://github.com/LuisAhumadaMartens/lux/issues?q=label%3Atype%3Adefinition); see
 [how we work](../process.md).
 
 | # | Decision | Status |
@@ -35,12 +35,12 @@ Settled decisions. Open questions live in
 | [0027](0027-protocol-scope-and-url-resolution.md) | Resolve URLs through a scheme registry and build live protocols on libsrt and shared native code | Accepted |
 | [0028](0028-headless-ui-state-machine.md) | Build the headless UI as typed region reducers that publish frame-coalesced snapshots | Accepted |
 | [0029](0029-decoder-selection-and-fallback.md) | Select decoders in the reference player through an ordered fallback chain | Accepted |
-| [0030](0030-desktop-graphics-audio-and-ui-renderer.md) | Build the desktop port on SDL3 and SDL_GPU, with Alumbra's own UI renderer and a replaceable presenter | Accepted |
+| [0030](0030-desktop-graphics-audio-and-ui-renderer.md) | Build the desktop port on SDL3 and SDL_GPU, with Lux's own UI renderer and a replaceable presenter | Accepted |
 | [0031](0031-windows-support-scope-and-toolchain.md) | Build and test the engine on Windows 11 with clang-cl from M1, and defer playback until after M7 | Accepted |
 | [0032](0032-unified-presentation-model.md) | Parse HLS and DASH into one presentation model with explicit periods | Accepted |
 | [0033](0033-abr-algorithm-and-bandwidth-estimation.md) | Ship a hybrid ABR policy over a dual-EWMA estimator, with caps applied first | Accepted |
 | [0034](0034-buffer-model-and-memory-budgets.md) | Set buffer goals in time, clamp them by byte budgets and keep pull-based pacing in the port | Accepted |
-| [0035](0035-text-cue-model-styling-and-ass-renderer.md) | Resolve text layout in Umbra, merge user styles field by field and render ASS with Alumbra's own subset renderer | Accepted |
+| [0035](0035-text-cue-model-styling-and-ass-renderer.md) | Resolve text layout in Umbra, merge user styles field by field and render ASS with Lux's own subset renderer | Accepted |
 | [0036](0036-web-output-selection-and-ffmpeg-wasm-addon.md) | Select the web output path by probe and add an on-demand FFmpeg WASM add-on for full compatibility | Accepted |
 | [0037](0037-wasm-threading-and-cross-origin-isolation.md) | Build the web engine twice, threaded when the page is cross-origin isolated and single-threaded otherwise | Accepted |
 | [0038](0038-sdk-bindings-through-a-public-c-abi.md) | Bind every SDK through one public C ABI that stays experimental until 1.0 | Accepted |
@@ -54,5 +54,6 @@ Settled decisions. Open questions live in
 | [0046](0046-hold-live-latency-with-one-controller-and-a-narrow-catch-up-rate-band.md) | Hold live latency with one controller and a narrow catch-up rate band | Accepted |
 | [0047](0047-shape-drm-like-eme-and-ship-playready-on-edge-and-android-tv.md) | Shape DRM like EME and ship PlayReady on Edge and Android TV | Accepted |
 | [0048](0048-map-ad-timelines-explicitly-and-split-current-time-by-ad-model.md) | Map ad timelines explicitly and split `currentTime` by ad model | Accepted |
+| [0049](0049-report-port-readiness-and-starvation-and-keep-the-forward-buffer-in-umbra.md) | Report port readiness and starvation, pace decoding by decoded output and keep the forward buffer in Umbra | Accepted |
 
 New ADRs start from [0000-template.md](0000-template.md).

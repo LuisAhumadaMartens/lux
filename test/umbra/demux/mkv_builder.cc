@@ -210,6 +210,9 @@ Bytes TrackEntry(const MkvTrackSpec& track) {
     Writer video;
     video.Add(UintElement(kIdPixelWidth, track.width));
     video.Add(UintElement(kIdPixelHeight, track.height));
+    if (!track.colour.empty()) {
+      video.Add(Element(kIdColour, track.colour));
+    }
     writer.Add(Element(kIdVideo, video.Data()));
   } else {
     Writer audio;

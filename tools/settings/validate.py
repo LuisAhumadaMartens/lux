@@ -118,6 +118,16 @@ def validate_setting(record, release):
         require(isinstance(value, str), f"{kind} default must be a string")
     elif kind == "string_list":
         string_set(value)
+    if "format" in record:
+        string_format = record["format"]
+        require(kind == "string" and string_format in ("rgb_hex", "srt_streamid"),
+                "format must be rgb_hex or srt_streamid on a string setting")
+        if string_format == "rgb_hex":
+            require(re.fullmatch(r"#[0-9a-fA-F]{6}", value) is not None,
+                    "rgb_hex default must be #RRGGBB")
+        else:
+            require(len(value.encode("utf-8")) <= 512,
+                    "srt_streamid default must be at most 512 bytes")
     if numeric:
         require("range" in record, "numeric setting requires a range")
         bounds = record["range"]
@@ -141,7 +151,8 @@ def validate_setting(record, release):
         require(type(auto["value"]) is int and auto["value"] == 0 and value == 0,
                 "auto must reserve integer zero and use it as the default")
         require((kind == "integer" and record["unit"] == "" and record["range"]["min"] == 0
-                 and auto["policy"] == "hardware_concurrency_budget")
+                 and isinstance(auto["policy"], str)
+                 and auto["policy"] in {"hardware_concurrency_budget", "decoder_default"})
                 or (kind == "duration" and auto["policy"] == "half_frame_interval_capped"
                     and record["range"] == {"min": 0, "max": 8}),
                 "auto policy does not match setting type, unit or range")

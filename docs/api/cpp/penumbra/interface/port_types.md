@@ -5,7 +5,7 @@ Caption accessibility settings are optional snapshots. An unset field means the 
 that field, so Umbra can retain author styling.
 
 The abstract interfaces that exchange these values are internal and not installed; the
-[port contract](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/port-contract.md)
+[port contract](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/port-contract.md)
 documents each call, its thread and its errors.
 
 \typedef penumbra::SeekTicket
@@ -38,13 +38,18 @@ needed.
 State reported by a player event.
 
 \var penumbra::PlayerState::kReady
-The player is ready to present.
+Every stream holds its preroll of decoded output, or has drained, and the clock is held. Reported when prerolling
+completes and when the rate returns to zero while presenting.
 
 \var penumbra::PlayerState::kPresenting
-The player is presenting media.
+The clock advances. It only follows kReady.
 
 \var penumbra::PlayerState::kEndOfStream
 Output has drained after end of stream: for one stream when the event names a track, otherwise for every stream.
+
+\var penumbra::PlayerState::kStarved
+The player held the clock because the clock master ran out of decoded output before its input ended. The player
+prerolls again and reports kReady when it has recovered.
 
 \enum penumbra::RecoveryHint
 Recovery that a port suggests with a runtime error.
@@ -170,6 +175,16 @@ Preferred caption text edge effect.
 \var penumbra::CaptionPreferences::position_offset_percent
 Preferred vertical position offset in percent.
 
+\struct penumbra::AudioPreferences
+Current platform audio track preferences, consulted when a source loads.
+
+\var penumbra::AudioPreferences::preferred_languages
+Preferred audio language tags in priority order, taken from the platform locale settings. An empty list means the
+platform expressed no preference.
+
+\var penumbra::AudioPreferences::prefers_audio_descriptions
+Whether the platform accessibility settings request audio description tracks.
+
 \var penumbra::MemoryPressure::kNormal
 Memory pressure has cleared.
 
@@ -193,7 +208,8 @@ Optional maximum bytes for audio samples.
 Severity of a port log message, preserved into Umbra's logging (ADR-0020).
 
 Messages are already redacted: they never contain secrets, URL queries, fragments or user information, or
-credential bodies.
+credential bodies. Formatted log records escape carriage returns and newlines so each record remains on one
+physical line.
 
 \var penumbra::LogLevel::kVerbose
 The most detailed level.
@@ -259,6 +275,17 @@ Encryption scheme of the stream, or empty when it is clear.
 \var OutputMode penumbra::StreamConfig::output_mode
 Presentation mode of a video stream; OutputMode::kTexture by default.
 
+\struct penumbra::SyncSettings
+Resolved audio and video synchronisation settings that a player applies from creation.
+
+The defaults apply no audio offset and drop a frame once it is a whole frame interval late, which matches ADR-0024.
+
+\var int32_t penumbra::SyncSettings::frame_drop_lateness_percent
+Lateness, as a percentage of the frame interval, beyond which a video frame is dropped; 100 by default.
+
+\var int32_t penumbra::SyncSettings::audio_offset_ms
+User audio offset against video in milliseconds; a positive value delays audio. 0 by default.
+
 \struct penumbra::PlayerConfig
 Configuration from which a port creates a player.
 
@@ -279,6 +306,9 @@ Largest video that will be requested, if known.
 
 \var DecoderSettings penumbra::PlayerConfig::decoder
 Resolved decoder settings, which the reference player uses to order candidates and to fall back.
+
+\var SyncSettings penumbra::PlayerConfig::sync
+Resolved synchronisation settings, which the reference player applies to its media clock and frame queue.
 
 \var bool penumbra::PlayerConfig::allow_preroll
 Whether Umbra may request decoded samples before playback becomes active.

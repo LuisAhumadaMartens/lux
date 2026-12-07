@@ -1,0 +1,377 @@
+#include <gtest/gtest.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <initializer_list>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "golden_expect.h"
+#include "golden_image.h"
+#include "lux/desktop_ui/desktop_ui.h"
+#include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
+#include "scenarios.h"
+#include "ui_rig.h"
+#include "umbra/player/text_track.h"
+#include "umbra/player/text_track_routing.h"
+#include "umbra/text/cea_decoder.h"
+
+namespace lux::desktop_ui {
+namespace {
+
+using testing::Rig;
+using testing::UiGpuTest;
+using umbra::player::TextCue;
+using umbra::player::TextTrack;
+using umbra::player::TextTrackKind;
+using umbra::player::TextTrackMode;
+
+constexpr std::size_t kTrackBudgetBytes = 1U << 20;
+constexpr double kPresentationOffsetSeconds = 0.5;
+constexpr double kDefaultCuePosition = 50.0;
+
+std::string Fixture(const std::string& name) {
+  const std::optional<std::string> bytes =
+      testing::ReadFile(std::string(LUX_UI_CAPTION_FIXTURE_DIR) + "/" + name);
+  EXPECT_TRUE(bytes.has_value()) << name;
+  return bytes.value_or(std::string());
+}
+
+std::unique_ptr<TextTrack> NewTrack(TextTrackKind kind) {
+  auto track = std::make_unique<TextTrack>(kind, "", "en", kTrackBudgetBytes);
+  track->set_mode(TextTrackMode::kShowing);
+  return track;
+}
+
+std::vector<TextCue> ActiveAt(TextTrack& track, double seconds) {
+  track.Update(seconds);
+  return track.active_cues();
+}
+
+std::vector<std::uint8_t> Box(std::string_view type,
+                              const std::vector<std::uint8_t>& payload) {
+  const auto size = static_cast<std::uint32_t>(payload.size() + 8);
+  std::vector<std::uint8_t> bytes = {static_cast<std::uint8_t>(size >> 24),
+                                     static_cast<std::uint8_t>(size >> 16),
+                                     static_cast<std::uint8_t>(size >> 8),
+                                     static_cast<std::uint8_t>(size),
+                                     static_cast<std::uint8_t>(type[0]),
+                                     static_cast<std::uint8_t>(type[1]),
+                                     static_cast<std::uint8_t>(type[2]),
+                                     static_cast<std::uint8_t>(type[3])};
+  bytes.insert(bytes.end(), payload.begin(), payload.end());
+  return bytes;
+}
+
+penumbra::EncodedSample Sample(std::vector<std::uint8_t> bytes,
+                               std::int64_t start_ms,
+                               std::int64_t duration_ms) {
+  penumbra::EncodedSample sample;
+  sample.track_id = 1;
+  sample.data = penumbra::SharedBytes::Copy(bytes);
+  sample.pts.value = start_ms;
+  sample.pts.time_base = penumbra::Rational::Of(1, 1000);
+  sample.duration.value = duration_ms;
+  sample.duration.time_base = penumbra::Rational::Of(1, 1000);
+  return sample;
+}
+
+std::vector<std::uint8_t> Cc608(const std::vector<std::uint8_t>& bytes) {
+  constexpr std::uint8_t kField1Valid = 0xFC;
+  std::vector<std::uint8_t> padded = bytes;
+  if (padded.size() % 2 != 0) {
+    padded.push_back(0);
+  }
+  std::vector<std::uint8_t> data;
+  for (std::size_t index = 0; index < padded.size(); index += 2) {
+    data.insert(data.end(), {kField1Valid, padded[index], padded[index + 1]});
+  }
+  return data;
+}
+
+std::vector<std::uint8_t> Cc708(std::vector<std::uint8_t> packet) {
+  constexpr std::uint8_t kPacketStart = 0xFF;
+  constexpr std::uint8_t kPacketData = 0xFE;
+  if (packet.size() % 2 == 0) {
+    packet.push_back(0);
+  }
+  std::vector<std::uint8_t> data = {
+      kPacketStart, static_cast<std::uint8_t>((packet.size() + 1) / 2),
+      packet.front()};
+  for (std::size_t index = 1; index < packet.size(); index += 2) {
+    data.insert(data.end(), {kPacketData, packet[index], packet[index + 1]});
+  }
+  return data;
+}
+
+std::vector<std::uint8_t> Ascii(std::string_view text) {
+  return {text.begin(), text.end()};
+}
+
+std::vector<std::uint8_t> Join(
+    std::initializer_list<std::vector<std::uint8_t>> parts) {
+  std::vector<std::uint8_t> joined;
+  for (const auto& part : parts) {
+    joined.insert(joined.end(), part.begin(), part.end());
+  }
+  return joined;
+}
+
+std::unique_ptr<TextTrack> DecodeCea(
+    const std::vector<std::vector<std::uint8_t>>& pushes) {
+  auto track = NewTrack(TextTrackKind::kCaptions);
+  umbra::player::internal::CaptionCueTimeline timeline;
+  umbra::text::CeaDecoder decoder;
+  double time = 1.0;
+  for (const auto& data : pushes) {
+    for (const auto& snapshot : decoder.Push(data, time)) {
+      timeline.Apply(*track, snapshot);
+    }
+    time += 0.1;
+  }
+  return track;
+}
+
+TextCue PlainCue(std::string text) {
+  TextCue cue;
+  cue.start_time = 0;
+  cue.end_time = 1;
+  umbra::player::StyledTextRun run;
+  run.text = std::move(text);
+  cue.runs.push_back(std::move(run));
+  return cue;
+}
+
+class CaptionGoldenTest : public UiGpuTest {
+ protected:
+  static std::unique_ptr<Rig> CaptionRig(
+      std::vector<TextCue> cues, double seconds,
+      const penumbra::CaptionPreferences& preferences = {}) {
+    std::unique_ptr<Rig> rig = MakeRig(testing::RigOptions{});
+    if (rig == nullptr) {
+      return nullptr;
+    }
+    testing::Playing(rig->harness);
+    rig->ui->SetCaptionPreferences(preferences);
+    rig->ui->SetCaptionCues(std::move(cues),
+                            static_cast<std::int64_t>(seconds * 1.0e6));
+    return rig;
+  }
+
+  static void Golden(const std::string& name, std::vector<TextCue> cues,
+                     double seconds,
+                     const penumbra::CaptionPreferences& preferences = {}) {
+    ASSERT_FALSE(cues.empty()) << name;
+    std::unique_ptr<Rig> rig =
+        CaptionRig(std::move(cues), seconds, preferences);
+    if (rig == nullptr) {
+      return;
+    }
+    testing::ExpectGolden(name, rig->Render());
+  }
+
+  static void StyleGolden(const std::string& name,
+                          const penumbra::CaptionPreferences& preferences) {
+    Golden(name, {PlainCue("Style preference caption")},
+           kPresentationOffsetSeconds, preferences);
+  }
+
+  static void PayloadGolden(const std::string& name, const std::string& fixture,
+                            double segment_start = 0.0) {
+    auto track = NewTrack(TextTrackKind::kSubtitles);
+    ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
+        *track, Fixture(fixture), "", false, segment_start))
+        << fixture;
+    const std::vector<TextCue> all = track->cues();
+    ASSERT_FALSE(all.empty());
+    const double seconds = all.front().start_time + kPresentationOffsetSeconds;
+    Golden(name, ActiveAt(*track, seconds), seconds);
+  }
+
+  static void CeaGolden(const std::string& name,
+                        const std::vector<std::vector<std::uint8_t>>& pushes,
+                        const penumbra::CaptionPreferences& preferences = {}) {
+    auto track = DecodeCea(pushes);
+    constexpr double kPresentationSeconds = 1.5;
+    std::vector<TextCue> cues = ActiveAt(*track, kPresentationSeconds);
+    for (TextCue& cue : cues) {
+      cue.position = kDefaultCuePosition;
+    }
+    Golden(name, std::move(cues), kPresentationSeconds, preferences);
+  }
+};
+
+TEST_F(CaptionGoldenTest, WebVttSidecar) {
+  PayloadGolden("caption_webvtt_sidecar", "sidecar.vtt");
+}
+
+TEST_F(CaptionGoldenTest, WebVttHlsSegmentWithTimestampMap) {
+  PayloadGolden("caption_hls_webvtt", "hls.vtt", 10.0);
+}
+
+TEST_F(CaptionGoldenTest, WebVttInMp4Sample) {
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  penumbra::StreamInfo stream;
+  stream.codec_string = "wvtt";
+  const std::vector<std::uint8_t> sample =
+      Box("vttc", Box("payl", Ascii("MP4 WebVTT sample")));
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackSample(
+      *track, stream, Sample(sample, 2000, 2000)));
+  Golden("caption_mp4_webvtt", ActiveAt(*track, 2.5), 2.5);
+}
+
+TEST_F(CaptionGoldenTest, SubRipSidecar) {
+  PayloadGolden("caption_subrip", "sidecar.srt");
+}
+
+TEST_F(CaptionGoldenTest, ImscTextSidecar) {
+  PayloadGolden("caption_imsc_text", "imsc_text.ttml");
+}
+
+TEST_F(CaptionGoldenTest, ImscTextInMp4Sample) {
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  penumbra::StreamInfo stream;
+  stream.codec_string = "stpp";
+  const std::string document = Fixture("imsc_text.ttml");
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackSample(
+      *track, stream, Sample(Ascii(document), 10000, 4000)));
+  Golden("caption_imsc_text_mp4", ActiveAt(*track, 10.5), 10.5);
+}
+
+TEST_F(CaptionGoldenTest, AssSubset) {
+  PayloadGolden("caption_ass_subset", "subset.ass");
+}
+
+TEST_F(CaptionGoldenTest, Cea608PopOn) {
+  CeaGolden("caption_cea608_pop_on", {Cc608(Join({{0x14, 0x20, 0x14, 0x20},
+                                                  Ascii("POP-ON CAPTION"),
+                                                  {0x14, 0x2F, 0x14, 0x2F}}))});
+}
+
+TEST_F(CaptionGoldenTest, Cea608RollUp) {
+  CeaGolden(
+      "caption_cea608_roll_up",
+      {Cc608(Join({{0x14, 0x25, 0x14, 0x25}, Ascii("ROLL-UP CAPTION")}))});
+}
+
+TEST_F(CaptionGoldenTest, Cea608PaintOn) {
+  CeaGolden("caption_cea608_paint_on",
+            {Cc608(Join({{0x14, 0x29, 0x14, 0x29, 0x14, 0x60},
+                         Ascii("PAINT-ON CAPTION")}))});
+}
+
+TEST_F(CaptionGoldenTest, Cea708Window) {
+  constexpr std::uint8_t kServiceOne = 0x20;
+  constexpr std::size_t kDefineWindowBytes = 7;
+  const std::vector<std::uint8_t> text = Ascii("708 WINDOW CAPTION");
+  std::vector<std::uint8_t> packet = {
+      static_cast<std::uint8_t>(kServiceOne |
+                                (kDefineWindowBytes + text.size())),
+      0x98,
+      0x20,
+      30,
+      209,
+      0x82,
+      0x03,
+      0x00};
+  packet.insert(packet.end(), text.begin(), text.end());
+  CeaGolden("caption_cea708_window", {Cc708(std::move(packet))});
+}
+
+TEST_F(CaptionGoldenTest, RightToLeftCue) {
+  TextCue cue = PlainCue("abc");
+  cue.right_to_left = true;
+  Golden("caption_right_to_left", {std::move(cue)}, kPresentationOffsetSeconds);
+}
+
+TEST_F(CaptionGoldenTest, TextColourPreference) {
+  penumbra::CaptionPreferences preferences;
+  preferences.text_color =
+      penumbra::CaptionColor{.red = 255, .green = 208, .blue = 96};
+  StyleGolden("caption_style_text_colour", preferences);
+}
+
+TEST_F(CaptionGoldenTest, TextOpacityPreference) {
+  penumbra::CaptionPreferences preferences;
+  preferences.text_opacity = 0.4;
+  StyleGolden("caption_style_text_opacity", preferences);
+}
+
+TEST_F(CaptionGoldenTest, BackgroundColourPreference) {
+  penumbra::CaptionPreferences preferences;
+  preferences.background_color =
+      penumbra::CaptionColor{.red = 0, .green = 64, .blue = 160};
+  preferences.background_opacity = 1.0;
+  StyleGolden("caption_style_background_colour", preferences);
+}
+
+TEST_F(CaptionGoldenTest, BackgroundOpacityPreference) {
+  penumbra::CaptionPreferences preferences;
+  preferences.background_opacity = 0.0;
+  StyleGolden("caption_style_background_opacity", preferences);
+}
+
+TEST_F(CaptionGoldenTest, FontSizeScalePreference) {
+  penumbra::CaptionPreferences preferences;
+  preferences.font_size_scale = 1.5;
+  StyleGolden("caption_style_font_size", preferences);
+}
+
+TEST_F(CaptionGoldenTest, PositionOffsetPreference) {
+  penumbra::CaptionPreferences preferences;
+  preferences.position_offset_percent = -20;
+  StyleGolden("caption_style_position_offset", preferences);
+}
+
+TEST_F(CaptionGoldenTest, DisabledCaptionsPaintNothing) {
+  penumbra::CaptionPreferences preferences;
+  preferences.enabled = false;
+  StyleGolden("caption_style_disabled", preferences);
+}
+
+TEST_F(CaptionGoldenTest, OnePixelLayoutShiftFailsWithDiffArtefacts) {
+  constexpr double kViewportHeight = testing::kLogicalHeight;
+  constexpr double kOnePixelPercent = 100.0 / kViewportHeight;
+  const std::string artefact = "regression_caption_webvtt_sidecar";
+  std::filesystem::remove(testing::ActualPath(artefact));
+  std::filesystem::remove(testing::DiffPath(artefact));
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
+      *track, Fixture("sidecar.vtt"), "", false));
+  std::vector<TextCue> cues = ActiveAt(*track, kPresentationOffsetSeconds);
+  ASSERT_EQ(cues.size(), 1U);
+  const double seconds = kPresentationOffsetSeconds;
+  std::unique_ptr<Rig> reference = CaptionRig(cues, seconds);
+  if (reference == nullptr) {
+    return;
+  }
+  const testing::GoldenComparison same = testing::CompareGolden(
+      "caption_webvtt_sidecar", reference->Render(), artefact);
+  ASSERT_TRUE(same.loaded);
+  EXPECT_TRUE(same.within);
+  EXPECT_FALSE(std::filesystem::exists(same.diff_path));
+
+  cues.front().position += kOnePixelPercent;
+  std::unique_ptr<Rig> shifted = CaptionRig(cues, seconds);
+  ASSERT_NE(shifted, nullptr);
+  const testing::GoldenComparison regression = testing::CompareGolden(
+      "caption_webvtt_sidecar", shifted->Render(), artefact);
+  ASSERT_TRUE(regression.loaded);
+  EXPECT_FALSE(regression.within)
+      << "exceeding " << regression.result.exceeding_fraction << ", mean "
+      << regression.result.mean_difference;
+  EXPECT_TRUE(std::filesystem::exists(regression.actual_path));
+  EXPECT_TRUE(std::filesystem::exists(regression.diff_path));
+  std::filesystem::remove(regression.actual_path);
+  std::filesystem::remove(regression.diff_path);
+}
+
+}
+}

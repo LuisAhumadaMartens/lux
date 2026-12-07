@@ -15,8 +15,8 @@
 #include "umbra/base/url_redactor.h"
 #include "umbra/observability/category.h"
 
-#ifndef ALUMBRA_LOG_FLOOR_LEVEL
-#define ALUMBRA_LOG_FLOOR_LEVEL 0
+#ifndef LUX_LOG_FLOOR_LEVEL
+#define LUX_LOG_FLOOR_LEVEL 0
 #endif
 
 namespace umbra::observability {
@@ -164,42 +164,42 @@ class LogMessage {
 
 }
 
-#define ALUMBRA_LOG(category, level)                                \
-  if (!::umbra::observability::LogEnabled<ALUMBRA_LOG_FLOOR_LEVEL>( \
-          ::umbra::observability::Category::category,               \
-          ::umbra::observability::Level::level)) {                  \
-  } else                                                            \
-    ::umbra::observability::LogMessage(                             \
-        ::umbra::observability::Category::category,                 \
+#define LUX_LOG(category, level)                                \
+  if (!::umbra::observability::LogEnabled<LUX_LOG_FLOOR_LEVEL>( \
+          ::umbra::observability::Category::category,           \
+          ::umbra::observability::Level::level)) {              \
+  } else                                                        \
+    ::umbra::observability::LogMessage(                         \
+        ::umbra::observability::Category::category,             \
         ::umbra::observability::Level::level)
 
-#define ALUMBRA_LOG_EVERY_N(category, level, n)                     \
-  if (!::umbra::observability::LogEnabled<ALUMBRA_LOG_FLOOR_LEVEL>( \
-          ::umbra::observability::Category::category,               \
-          ::umbra::observability::Level::level) ||                  \
-      ![&] {                                                        \
-        static std::atomic<std::uint64_t> alumbra_log_counter{0};   \
-        return ::umbra::observability::internal::EveryN(            \
-            alumbra_log_counter, static_cast<std::uint64_t>(n));    \
-      }()) {                                                        \
-  } else                                                            \
-    ::umbra::observability::LogMessage(                             \
-        ::umbra::observability::Category::category,                 \
+#define LUX_LOG_EVERY_N(category, level, n)                     \
+  if (!::umbra::observability::LogEnabled<LUX_LOG_FLOOR_LEVEL>( \
+          ::umbra::observability::Category::category,           \
+          ::umbra::observability::Level::level) ||              \
+      ![&] {                                                    \
+        static std::atomic<std::uint64_t> lux_log_counter{0};   \
+        return ::umbra::observability::internal::EveryN(        \
+            lux_log_counter, static_cast<std::uint64_t>(n));    \
+      }()) {                                                    \
+  } else                                                        \
+    ::umbra::observability::LogMessage(                         \
+        ::umbra::observability::Category::category,             \
         ::umbra::observability::Level::level)
 
-#define ALUMBRA_LOG_EVERY_MS(category, level, interval_ms)                \
-  if (!::umbra::observability::LogEnabled<ALUMBRA_LOG_FLOOR_LEVEL>(       \
-          ::umbra::observability::Category::category,                     \
-          ::umbra::observability::Level::level) ||                        \
-      ![&] {                                                              \
-        static std::atomic<std::int64_t> alumbra_log_last_ms{             \
-            ::umbra::observability::internal::kNeverLoggedMs};            \
-        return ::umbra::observability::internal::EveryMs(                 \
-            alumbra_log_last_ms, static_cast<std::int64_t>(interval_ms)); \
-      }()) {                                                              \
-  } else                                                                  \
-    ::umbra::observability::LogMessage(                                   \
-        ::umbra::observability::Category::category,                       \
+#define LUX_LOG_EVERY_MS(category, level, interval_ms)                \
+  if (!::umbra::observability::LogEnabled<LUX_LOG_FLOOR_LEVEL>(       \
+          ::umbra::observability::Category::category,                 \
+          ::umbra::observability::Level::level) ||                    \
+      ![&] {                                                          \
+        static std::atomic<std::int64_t> lux_log_last_ms{             \
+            ::umbra::observability::internal::kNeverLoggedMs};        \
+        return ::umbra::observability::internal::EveryMs(             \
+            lux_log_last_ms, static_cast<std::int64_t>(interval_ms)); \
+      }()) {                                                          \
+  } else                                                              \
+    ::umbra::observability::LogMessage(                               \
+        ::umbra::observability::Category::category,                   \
         ::umbra::observability::Level::level)
 
 #endif

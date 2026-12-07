@@ -210,28 +210,27 @@ absl::Status FfmpegDecoder::CheckConfigChange(const StreamInfo& from,
   return absl::OkStatus();
 }
 
-absl::Status FfmpegDecoder::ApplyConfigChange(AVPacket& packet,
-                                              const EncodedSample& sample) {
-  if (sample.config_change == nullptr) {
+absl::Status FfmpegDecoder::ApplyConfigChange(
+    AVPacket& packet, std::vector<uint8_t>& new_extradata) {
+  if (!config_pending_) {
     return absl::OkStatus();
   }
-  const StreamInfo& change = *sample.config_change;
-  if (const auto* video = std::get_if<VideoInfo>(&change.format)) {
+  if (const auto* video = std::get_if<VideoInfo>(&info_.format)) {
     frame_rate_ = video->frame_rate;
   }
-  auto extradata = FfmpegExtradata(change);
+  auto extradata = FfmpegExtradata(info_);
   if (!extradata.ok() || *extradata == extradata_ || extradata->empty() ||
-      !AcceptsNewExtradata(change.codec)) {
+      !AcceptsNewExtradata(info_.codec)) {
     return absl::OkStatus();
   }
-  extradata_ = *std::move(extradata);
   uint8_t* side = av_packet_new_side_data(&packet, AV_PKT_DATA_NEW_EXTRADATA,
-                                          extradata_.size());
+                                          extradata->size());
   if (side == nullptr) {
     return StatusFromAvError(AVERROR(ENOMEM), "av_packet_new_side_data");
   }
-  std::ranges::copy(extradata_,
-                    std::span<uint8_t>(side, extradata_.size()).begin());
+  std::ranges::copy(*extradata,
+                    std::span<uint8_t>(side, extradata->size()).begin());
+  new_extradata = *std::move(extradata);
   return absl::OkStatus();
 }
 
@@ -241,6 +240,9 @@ absl::Status FfmpegDecoder::PreparePacketData(
   data = sample.data.span();
   if ((info_.codec == CodecId::kH264 || info_.codec == CodecId::kHevc) &&
       info_.nal_unit_framing == NalUnitFraming::kAnnexB) {
+    if (info_.codec_config.empty() && extradata_.empty()) {
+      return absl::OkStatus();
+    }
     if (info_.nal_length_size < 1 || info_.nal_length_size > 4) {
       return CorruptSampleError("an invalid NAL length size");
     }
@@ -302,6 +304,7 @@ absl::Status FfmpegDecoder::Decode(const EncodedSample& sample) {
   av_packet_unref(packet);
   if (sample.config_change != nullptr) {
     info_ = *sample.config_change;
+    config_pending_ = true;
   }
   std::vector<uint8_t> owned_data;
   std::span<const uint8_t> data;
@@ -327,7 +330,8 @@ absl::Status FfmpegDecoder::Decode(const EncodedSample& sample) {
   if (sample.key_frame) {
     packet->flags |= AV_PKT_FLAG_KEY;
   }
-  auto prepared = ApplyConfigChange(*packet, sample);
+  std::vector<uint8_t> new_extradata;
+  auto prepared = ApplyConfigChange(*packet, new_extradata);
   if (!prepared.ok()) {
     return prepared;
   }
@@ -349,6 +353,10 @@ absl::Status FfmpegDecoder::Decode(const EncodedSample& sample) {
   if (sent < 0) {
     return StatusFromAvError(sent, "avcodec_send_packet");
   }
+  if (!new_extradata.empty()) {
+    extradata_ = std::move(new_extradata);
+  }
+  config_pending_ = false;
   return received;
 }
 

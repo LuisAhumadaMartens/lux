@@ -30,23 +30,27 @@ std::shared_ptr<const MenuNode> Menu() {
                    .label_key = "menu.quality",
                    .kind = MenuItemKind::kSubmenu,
                    .selected = false,
-                   .children = {}};
+                   .children = {},
+                   .label_args = {}};
   quality.children.push_back(MenuNode{.id = "quality.auto",
                                       .label_key = "menu.quality.auto",
                                       .kind = MenuItemKind::kChoice,
                                       .selected = true,
-                                      .children = {}});
+                                      .children = {},
+                                      .label_args = {}});
   quality.children.push_back(MenuNode{.id = "quality.1080",
                                       .label_key = "menu.quality.1080",
                                       .kind = MenuItemKind::kChoice,
                                       .selected = false,
-                                      .children = {}});
+                                      .children = {},
+                                      .label_args = {}});
   root.children.push_back(std::move(quality));
   root.children.push_back(MenuNode{.id = "captions",
                                    .label_key = "menu.captions",
                                    .kind = MenuItemKind::kToggle,
                                    .selected = false,
-                                   .children = {}});
+                                   .children = {},
+                                   .label_args = {}});
   return std::make_shared<const MenuNode>(std::move(root));
 }
 
@@ -352,7 +356,7 @@ TEST_P(GoldenTest, ViewModelAndEffectsMatchTheRecordedOutput) {
   scenario.run(harness);
   const std::string actual = ToJson(*harness.Snapshot(), harness.Effects());
   const std::string path =
-      std::string(ALUMBRA_UI_GOLDEN_DIR) + "/" + scenario.name + ".json";
+      std::string(LUX_UI_GOLDEN_DIR) + "/" + scenario.name + ".json";
   const std::string expected = ReadFile(path);
   if (expected.empty()) {
     std::ofstream(path, std::ios::binary) << actual;

@@ -16,6 +16,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/codec/pssh.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/mp4_demuxer.h"
 
@@ -104,10 +105,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data,
   if (size == 0) {
     return 0;
   }
-  const alumbra::fuzz::DemuxInput fuzz_input =
-      alumbra::fuzz::ConsumeDemuxInput(data, size);
+  const lux::fuzz::DemuxInput fuzz_input =
+      lux::fuzz::ConsumeDemuxInput(data, size);
   const std::uint8_t selector = fuzz_input.selector;
   const std::span<const std::uint8_t> body(fuzz_input.file_bytes);
+  const auto protection = umbra::codec::ParseProtectionSystemHeader(body);
+  if (!protection.ok()) {
+    CheckError(protection.status());
+  }
   static constexpr std::array<std::size_t, 5> kChunks = {1, 7, 64, 1500, 65536};
   const std::size_t chunk = kChunks.at(selector % kChunks.size());
   umbra::demux::Mp4DemuxerOptions options;

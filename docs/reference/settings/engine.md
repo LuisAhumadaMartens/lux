@@ -2,7 +2,45 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-6 settings in the `engine` namespace. See the [settings reference index](README.md).
+8 settings in the `engine` namespace. See the [settings reference index](README.md).
+
+<a id="engine.mse.airplay_alternate_source.enabled"></a>
+
+## `engine.mse.airplay_alternate_source.enabled`
+
+Allows an alternate HLS source for AirPlay when using Managed Media Source.
+
+| Field | Value |
+|-------|-------|
+| Type | `boolean` |
+| Default | `true` |
+| Platforms | Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="engine.mse.managed_media_source"></a>
+
+## `engine.mse.managed_media_source`
+
+Managed Media Source preference. ADR-0036 permits it only when Media Source is missing, except that iPhone requires it. These rules take precedence over the preference.
+
+| Field | Value |
+|-------|-------|
+| Type | `enum` |
+| Default | `"auto"` |
+| Platforms | Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+| Value | Meaning |
+|-------|---------|
+| `auto` | Use Managed Media Source where required or Media Source is unavailable. |
+| `always` | Prefer Managed Media Source where permitted and available. |
+| `never` | Do not prefer Managed Media Source. |
 
 <a id="engine.output_path"></a>
 

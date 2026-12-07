@@ -14,7 +14,7 @@ function page(directory, text) {
 }
 
 beforeEach(() => {
-  work = mkdtempSync(join(tmpdir(), 'alumbra-assemble-'));
+  work = mkdtempSync(join(tmpdir(), 'lux-assemble-'));
   page(join(work, 'site'), 'docs');
   page(join(work, 'site', 'adr'), 'decisions');
 });
@@ -24,9 +24,9 @@ afterEach(() => {
 });
 
 test('places the documentation under the base path', () => {
-  const { root, artefact } = assemble({ site: join(work, 'site'), output: join(work, 'out'), base: '/alumbra/' });
+  const { root, artefact } = assemble({ site: join(work, 'site'), output: join(work, 'out'), base: '/lux/' });
   assert.equal(root, join(work, 'out'));
-  assert.equal(artefact, join(work, 'out', 'alumbra'));
+  assert.equal(artefact, join(work, 'out', 'lux'));
   assert.equal(readFileSync(join(artefact, 'index.html'), 'utf8'), 'docs');
   assert.equal(readFileSync(join(artefact, 'adr', 'index.html'), 'utf8'), 'decisions');
 });
@@ -41,7 +41,7 @@ test('adds every reserved subtree at its route', () => {
     page(join(work, 'subtrees', route), route);
     return parseSubtree(`${route}=${join(work, 'subtrees', route)}`);
   });
-  const { artefact } = assemble({ site: join(work, 'site'), output: join(work, 'out'), subtrees, base: '/alumbra/' });
+  const { artefact } = assemble({ site: join(work, 'site'), output: join(work, 'out'), subtrees, base: '/lux/' });
   for (const route of reservedSubtrees) {
     assert.equal(readFileSync(join(artefact, ...route.split('/'), 'index.html'), 'utf8'), route);
   }

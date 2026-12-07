@@ -72,6 +72,16 @@ absl::StatusOr<UrlTemplate::Part> UrlTemplate::ParseToken(
 }
 
 absl::StatusOr<UrlTemplate> UrlTemplate::Parse(std::string_view text) {
+  return ParseInternal(text, false);
+}
+
+absl::StatusOr<UrlTemplate> UrlTemplate::ParseInitialization(
+    std::string_view text) {
+  return ParseInternal(text, true);
+}
+
+absl::StatusOr<UrlTemplate> UrlTemplate::ParseInternal(std::string_view text,
+                                                       bool initialization) {
   UrlTemplate parsed;
   parsed.text_ = std::string(text);
   std::string literal;
@@ -112,7 +122,11 @@ absl::StatusOr<UrlTemplate> UrlTemplate::Parse(std::string_view text) {
     parsed.parts_.push_back(*std::move(part));
   }
   flush();
-  if (!parsed.uses_number_ && !parsed.uses_time_) {
+  if (initialization && (parsed.uses_number_ || parsed.uses_time_)) {
+    return InvalidManifest(
+        "initialization template cannot use $Number$ or $Time$");
+  }
+  if (!initialization && !parsed.uses_number_ && !parsed.uses_time_) {
     return InvalidManifest("segment template needs $Number$ or $Time$");
   }
   return parsed;
