@@ -504,8 +504,8 @@ class RecordingObserver final : public PresenterObserver {
   void OnPresented(const PresentRecord& record) override {
     records.push_back(record);
   }
-  void OnPresentFeedback(const PresentFeedback& feedback) override {
-    this->feedback.push_back(feedback);
+  void OnPresentFeedback(const PresentFeedback& value) override {
+    feedback.push_back(value);
   }
 
   RefreshRate last_rate;
