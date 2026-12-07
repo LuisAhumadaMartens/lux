@@ -16,6 +16,7 @@ add_executable(umbra_pipeline_unittests
   playback_state_machine_test.cc
   playback_state_test.cc
   progressive_source_test.cc
+  sample_store_test.cc
   "${PROJECT_SOURCE_DIR}/test/umbra/source/fake_data_source.cc")
 target_include_directories(umbra_pipeline_unittests PRIVATE
   "${PROJECT_SOURCE_DIR}/test/umbra/source")
