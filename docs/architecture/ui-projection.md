@@ -420,10 +420,10 @@ Animation, layout and the platform's accessibility objects stay with the rendere
 
 ## Not yet covered
 
-- The web renderer (#927) and the browser's presentation calls (#155). The web binding is `LuxUi`, described in
-  [Web binding for the UI projection](web-ui-binding.md). The caption layer that paints the
-  [caption frames](#caption-frames) is described in [Web caption layer](web-caption-layer.md); `<lux-player>` does
-  not create it yet.
+- The browser's picture-in-picture and iOS fullscreen calls (#155). The web binding is `LuxUi`, described in
+  [Web binding for the UI projection](web-ui-binding.md), and `<lux-player>` renders its sections
+  ([the element](web-player-element.md)). The caption layer that paints the [caption frames](#caption-frames) is
+  described in [Web caption layer](web-caption-layer.md).
 - The desktop window still runs its own driver until #928.
 - Captions and speed in the menu (#929), live changes of the `ui.*` and `ads.ui.*` settings and of
   `playback.seek.default_mode` through the C ABI (#930) and custom controls through the ABI (#931).

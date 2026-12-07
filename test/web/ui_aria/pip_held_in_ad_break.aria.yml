@@ -1,0 +1,12 @@
+- group "Media player":
+  - text: Skip in 0 seconds
+  - group "Media player":
+    - button "Pause"
+    - button "Mute"
+    - slider "Volume": "1"
+    - text: 0:00 / 10:00
+    - button "Speed": 1×
+    - button "Statistics"
+    - button "Full screen"
+    - button "Skip ad" [disabled]
+  - status: Advertisement
