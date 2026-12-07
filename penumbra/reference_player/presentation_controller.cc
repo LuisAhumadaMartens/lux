@@ -1,6 +1,5 @@
 #include "penumbra/reference_player/presentation_controller.h"
 
-#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -105,7 +104,7 @@ absl::Status PresentationController::SetRate(double rate) {
 }
 
 void PresentationController::Reset() {
-  std::ranges::fill(finished_, false);
+  finished_.assign(finished_.size(), false);
   phase_ = PresentationPhase::kPrerolling;
 }
 
