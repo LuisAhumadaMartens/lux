@@ -10,7 +10,7 @@
 [ADR-0007](0007-ui-architecture.md) puts the player's UI behaviour in `umbra::ui`, a headless state machine in C++
 that every platform shares. It decides what the chrome shows, what is enabled, what has focus and what is announced.
 Thin renderers draw its output and forward input: the desktop renderer (#98 in M1, built with the technology D-19
-(#19) chooses), the `<alumbra-player>` web component (#154 in M4), the Compose renderer (#192 in M6) and the SwiftUI
+(#19) chooses), the `<lux-player>` web component (#154 in M4), the Compose renderer (#192 in M6) and the SwiftUI
 renderer (#210 in M7). D-28 settles the machine's shape: how it is implemented and authored, what its ViewModel
 contains, how snapshots reach renderers, how its focus graph coexists with TV focus engines, its accessibility and
 localisation model, and how apps customise the controls. It blocks #97, and the desktop renderer depends on #97.
@@ -44,7 +44,7 @@ Accepted decisions already settle several parts, and this ADR does not reopen th
   tokens, with the interaction states `hover`, `focus`, `pressed` and `disabled`, and a reduced-motion mode.
 - **Settings** ([ADR-0017](0017-settings-schema-and-configuration.md)). Behaviour is configured through `ui.*` keys
   in the TOML schema, and a key that has a unit ends in it.
-- **No comments** ([ADR-0022](0022-documentation-site-and-api-reference.md)). Alumbra-owned code has no comments,
+- **No comments** ([ADR-0022](0022-documentation-site-and-api-reference.md)). Lux-owned code has no comments,
   and API documentation lives in sidecar files.
 - **Packaging** ([ADR-0012](0012-repository-topology-and-packaging.md)). The UI ships as opt-in packages that are
   built from one commit and versioned in lockstep.
@@ -485,7 +485,7 @@ The issue's proposal is also corrected in three places:
 
 ## References
 
-- [D-28 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/28)
+- [D-28 discussion](https://github.com/LuisAhumadaMartens/lux/issues/28)
 - [WAI-ARIA Authoring Practices Guide](https://www.w3.org/WAI/ARIA/apg/):
   [slider](https://www.w3.org/WAI/ARIA/apg/patterns/slider/) ·
   [menu button](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) ·

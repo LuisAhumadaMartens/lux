@@ -1,7 +1,7 @@
-#undef ALUMBRA_TRACE_ENABLED
-#define ALUMBRA_TRACE_ENABLED 0
-#undef ALUMBRA_LOG_FLOOR_LEVEL
-#define ALUMBRA_LOG_FLOOR_LEVEL 5
+#undef LUX_TRACE_ENABLED
+#define LUX_TRACE_ENABLED 0
+#undef LUX_LOG_FLOOR_LEVEL
+#define LUX_LOG_FLOOR_LEVEL 5
 
 #include <memory>
 
@@ -24,9 +24,9 @@ TEST(CompiledOutTest, TraceMacroArgumentsAreNeverEvaluated) {
   ClearTrace();
   const EvaluationCounter evaluate{};
   {
-    ALUMBRA_TRACE(kNet, "compiled_out_scope");
-    ALUMBRA_TRACE_INSTANT(kNet, "compiled_out_instant");
-    ALUMBRA_TRACE_COUNTER(kNet, "compiled_out_counter", evaluate());
+    LUX_TRACE(kNet, "compiled_out_scope");
+    LUX_TRACE_INSTANT(kNet, "compiled_out_instant");
+    LUX_TRACE_COUNTER(kNet, "compiled_out_counter", evaluate());
   }
   EXPECT_EQ(evaluate.calls, 0);
   EXPECT_TRUE(DumpTrace().empty());
@@ -39,9 +39,9 @@ TEST(CompiledOutTest, LogMacroArgumentsAreNeverEvaluatedAtAnyRuntimeSetting) {
   SetLogLevel(Level::kVerbose);
   SetLogCategoryMask(kAllCategories);
   const EvaluationCounter evaluate{};
-  ALUMBRA_LOG(kNet, kError).Field("value", evaluate()) << evaluate();
-  ALUMBRA_LOG_EVERY_N(kNet, kError, 1) << evaluate();
-  ALUMBRA_LOG_EVERY_MS(kNet, kError, 0) << evaluate();
+  LUX_LOG(kNet, kError).Field("value", evaluate()) << evaluate();
+  LUX_LOG_EVERY_N(kNet, kError, 1) << evaluate();
+  LUX_LOG_EVERY_MS(kNet, kError, 0) << evaluate();
   EXPECT_EQ(evaluate.calls, 0);
   EXPECT_TRUE(sink->Records().empty());
   SetSink(nullptr);

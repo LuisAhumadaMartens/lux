@@ -5,7 +5,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/ui/input.h"
 
-namespace alumbra::desktop_ui::testing {
+namespace lux::desktop_ui::testing {
 
 inline void Start(umbra::ui::Harness& harness) {
   harness.Prepare(true);

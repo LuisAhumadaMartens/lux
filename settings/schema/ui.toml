@@ -88,3 +88,73 @@ stability = "experimental"
 apply = "live"
 since = "0.1.0"
 description = "Whether a double tap on the left or right half of a touch screen seeks by the seek step. The default is on, offered on touch platforms only, following ADR-0028 and the maintainer default recorded for #97."
+
+[[settings]]
+key = "ui.fullscreen.mode"
+type = "enum"
+default = "auto"
+values = [
+  { value = "auto", description = "Select the platform fullscreen mode." },
+  { value = "element", description = "Prefer element fullscreen." },
+  { value = "pseudo", description = "Prefer pseudo-fullscreen." },
+  { value = "native_video", description = "Prefer native video fullscreen where allowed." },
+]
+unit = ""
+platforms = ["web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Fullscreen presentation preference. Auto selects pseudo-fullscreen on iPhone and element fullscreen where supported. Native video fullscreen is not permitted during an ad break."
+
+[[settings]]
+key = "ui.fullscreen.lock_orientation"
+type = "enum"
+default = "none"
+values = [
+  { value = "none", description = "Leave orientation unchanged." },
+  { value = "landscape", description = "Request landscape orientation when supported." },
+]
+unit = ""
+platforms = ["web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Orientation lock requested in fullscreen where the platform supports it."
+
+[[settings]]
+key = "ui.pip.enabled"
+type = "boolean"
+default = true
+unit = ""
+platforms = ["android", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Allows picture-in-picture where the platform supports it."
+
+[[settings]]
+key = "ui.pip.auto_enter"
+type = "boolean"
+default = false
+unit = ""
+platforms = ["android", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Requests picture-in-picture when playback is backgrounded where the platform supports automatic entry."
+
+[[settings]]
+key = "ui.pip.mirror_captions"
+type = "boolean"
+default = true
+unit = ""
+platforms = ["android", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Mirrors captions to the platform while the caption overlay is suspended in picture-in-picture."

@@ -1,21 +1,30 @@
 #include "umbra/player/text_track_routing.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/media_time.h"
+#include "penumbra/interface/rational.h"
+#include "penumbra/interface/stream_info.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/observability/log.h"
 #include "umbra/player/ass_parser.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/webvtt_parser.h"
+#include "umbra/text/cea_decoder.h"
 #include "umbra/text/ttml_parser.h"
 
 namespace umbra::player::internal {
@@ -23,6 +32,78 @@ namespace {
 
 constexpr std::uint64_t kMpegTsModulus = std::uint64_t{1} << 33;
 constexpr double kMpegTsRate = 90000.0;
+constexpr size_t kMaxCaptionHistory = 4096;
+
+class CaptionCueBatch {
+ public:
+  explicit CaptionCueBatch(TextTrack& track) : track_(track) {
+    TextTrackCueIdAllocator::BeginBatch(track_);
+  }
+  CaptionCueBatch(const CaptionCueBatch&) = delete;
+  CaptionCueBatch& operator=(const CaptionCueBatch&) = delete;
+  ~CaptionCueBatch() { TextTrackCueIdAllocator::EndBatch(track_); }
+
+ private:
+  TextTrack& track_;
+};
+
+void LogCaptionHistoryLimit() {
+  LUX_LOG(kText, kWarning) << "Caption update precedes retained history";
+}
+
+void LogCaptionInsertionFailure() {
+  LUX_LOG(kText, kWarning) << "Caption cue allocation or insertion failed";
+}
+
+uint32_t CaptionForeground(uint8_t color) {
+  constexpr std::array<uint32_t, 4> kAlpha = {255, 255, 128, 0};
+  const uint32_t opacity = color >> 6;
+  const uint32_t alpha = kAlpha.at(opacity);
+  const uint32_t red = ((color >> 4) & 3) * 85;
+  const uint32_t green = ((color >> 2) & 3) * 85;
+  const uint32_t blue = (color & 3) * 85;
+  return (alpha << 24) | (red << 16) | (green << 8) | blue;
+}
+
+TextCue MakeCaptionCue(const text::CaptionSnapshot& snapshot, double end_time) {
+  TextCue cue;
+  cue.start_time = snapshot.time;
+  cue.end_time = end_time;
+  cue.line = snapshot.row;
+  cue.position = snapshot.column;
+  if (!snapshot.text.empty() && snapshot.runs.empty()) {
+    StyledTextRun run;
+    run.text = snapshot.text;
+    cue.runs.push_back(std::move(run));
+    return cue;
+  }
+  for (const text::CaptionRun& caption_run : snapshot.runs) {
+    StyledTextRun run;
+    run.text = caption_run.text;
+    if (caption_run.style.has_attributes) {
+      run.italic = (caption_run.style.attributes[1] & 0x80) != 0;
+      run.underline = (caption_run.style.attributes[1] & 0x40) != 0;
+    }
+    if (caption_run.style.has_colors) {
+      run.foreground_argb = CaptionForeground(caption_run.style.colors[0]);
+      run.has_foreground_color = true;
+    }
+    cue.runs.push_back(std::move(run));
+  }
+  return cue;
+}
+
+std::optional<uint64_t> AddCaptionCue(TextTrack& track, TextCue cue,
+                                      bool has_text) {
+  if (!has_text) {
+    return std::nullopt;
+  }
+  uint64_t id = 0;
+  if (TextTrackCueIdAllocator::Add(track, std::move(cue), &id)) {
+    return id;
+  }
+  return std::nullopt;
+}
 
 std::string_view Trim(std::string_view value) {
   while (!value.empty() && (value.front() == ' ' || value.front() == '\t' ||
@@ -135,6 +216,82 @@ bool ParseTimestampMapField(std::string_view field,
   return true;
 }
 
+}
+
+void CaptionCueTimeline::Apply(TextTrack& track,
+                               const text::CaptionSnapshot& snapshot) {
+  if (!std::isfinite(snapshot.time) || snapshot.time < 0.0) {
+    return;
+  }
+  const uint8_t window = snapshot.digital ? snapshot.window : 0;
+  const auto floor = history_floor_.find(window);
+  if (floor != history_floor_.end() && snapshot.time < floor->second) {
+    LogCaptionHistoryLimit();
+    return;
+  }
+  const CaptionCueBatch batch(track);
+  auto& edits = edits_[window];
+  auto next = edits.lower_bound(snapshot.time);
+  const bool replace = next != edits.end() && next->first == snapshot.time;
+  const auto following = replace ? std::next(next) : next;
+  const double end_time = following == edits.end()
+                              ? std::numeric_limits<double>::max()
+                              : following->first;
+  TextCue cue = MakeCaptionCue(snapshot, end_time);
+  if (replace && next->second.has_value()) {
+    if (!snapshot.text.empty() && TextTrackCueIdAllocator::MatchesCaption(
+                                      track, next->second.value(), cue)) {
+      return;
+    }
+    track.RemoveCue(next->second.value());
+  }
+  if (replace) {
+    next = edits.erase(next);
+  }
+  const auto previous = next == edits.begin() ? edits.end() : std::prev(next);
+  if (previous != edits.end()) {
+    const auto previous_id = previous->second;
+    if (previous_id.has_value()) {
+      TextTrackCueIdAllocator::End(track, previous_id.value(), snapshot.time);
+    }
+  }
+  const auto id = AddCaptionCue(track, std::move(cue), !snapshot.text.empty());
+  edits.emplace(snapshot.time, id);
+  if (id.has_value()) {
+    owned_.push_back(id.value());
+  }
+  if (edits.size() > kMaxCaptionHistory) {
+    edits.erase(edits.begin());
+    history_floor_[window] = edits.begin()->first;
+  }
+  Prune(track);
+  if (!snapshot.text.empty() && !id.has_value()) {
+    LogCaptionInsertionFailure();
+  }
+}
+
+void CaptionCueTimeline::Prune(TextTrack& track) {
+  if (++changes_ != 256) {
+    return;
+  }
+  changes_ = 0;
+  std::set<uint64_t> present;
+  for (const TextCue& item : track.cues()) {
+    present.insert(item.id);
+  }
+  std::erase_if(owned_,
+                [&present](uint64_t item) { return !present.contains(item); });
+}
+
+void CaptionCueTimeline::Reset(TextTrack& track) {
+  const std::vector<uint64_t> owned = std::exchange(owned_, {});
+  edits_.clear();
+  history_floor_.clear();
+  changes_ = 0;
+  const CaptionCueBatch batch(track);
+  for (const uint64_t id : owned) {
+    track.RemoveCue(id);
+  }
 }
 
 std::optional<TextFormat> SniffTextFormat(std::string_view bytes) {
@@ -278,23 +435,53 @@ bool LoadTextTrackPayload(TextTrack& track, std::string_view bytes,
   return true;
 }
 
+namespace {
+
+bool LoadStppSample(TextTrack& track, std::string_view bytes,
+                    double sample_start_seconds) {
+  text::TtmlParserOptions options;
+  options.sample_time_offset = sample_start_seconds;
+  auto parsed = text::ParseTtml(bytes, options);
+  if (!parsed.ok()) {
+    return false;
+  }
+  for (TextCue& cue : parsed->text_cues) {
+    if (!TextTrackCueIdAllocator::Add(track, std::move(cue))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}
+
 bool LoadTextTrackSample(TextTrack& track, const penumbra::StreamInfo& stream,
                          const penumbra::EncodedSample& sample,
                          double segment_start_seconds) {
+  if (stream.codec_string == "stpp" && !sample.pts.is_known()) {
+    return false;
+  }
   const auto start_micros = penumbra::Rescale(
       sample.pts.value, sample.pts.time_base, penumbra::kMicrosecondTimeBase,
       penumbra::Rounding::kNearest);
-  const auto duration_micros = penumbra::Rescale(
-      sample.duration.value, sample.duration.time_base,
-      penumbra::kMicrosecondTimeBase, penumbra::Rounding::kNearest);
-  if (!start_micros.has_value() || !duration_micros.has_value()) {
+  if (!start_micros.has_value()) {
     return false;
   }
   const double start =
-      static_cast<double>(*start_micros) / 1000000.0 + segment_start_seconds;
-  const double end = start + static_cast<double>(*duration_micros) / 1000000.0;
+      (static_cast<double>(*start_micros) / 1000000.0) + segment_start_seconds;
   const std::string_view bytes(
       reinterpret_cast<const char*>(sample.data.data()), sample.data.size());
+  if (stream.codec_string == "stpp") {
+    return LoadStppSample(track, bytes, start);
+  }
+  const auto duration_micros = penumbra::Rescale(
+      sample.duration.value, sample.duration.time_base,
+      penumbra::kMicrosecondTimeBase, penumbra::Rounding::kNearest);
+  if (!duration_micros.has_value()) {
+    return false;
+  }
+  const double end =
+      start + (static_cast<double>(*duration_micros) / 1000000.0);
   if (stream.codec_string == "wvtt") {
     WebVttResult parsed = WebVttParser::ParseWvttSample(bytes, start, end);
     const bool has_cues = !parsed.cues.empty();
@@ -331,9 +518,6 @@ bool LoadTextTrackSample(TextTrack& track, const penumbra::StreamInfo& stream,
     run.text = std::string(bytes);
     cue.runs.push_back(std::move(run));
     return track.AddCue(std::move(cue));
-  }
-  if (stream.codec_string == "stpp") {
-    return LoadTextTrackPayload(track, bytes, "", true, segment_start_seconds);
   }
   if (stream.codec_string == "ass" || stream.codec_string == "ssa") {
     const std::string_view codec_private(

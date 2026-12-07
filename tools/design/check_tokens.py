@@ -220,9 +220,9 @@ def load_source(root, reference):
         where = f"{path}:{'.'.join(token_path)}"
         description = token.get("$description")
         require_description(description, where)
-        extension = token.get("$extensions", {}).get("com.alumbra", {})
+        extension = token.get("$extensions", {}).get("com.lux", {})
         if not isinstance(extension, dict):
-            fail(f"{where}: com.alumbra extension must be an object")
+            fail(f"{where}: com.lux extension must be an object")
         declared = extension.get("tier")
         if declared is not None and file_tier is not None and declared != file_tier:
             fail(f"{where}: declares tier {declared!r} but lives in the {file_tier} tier file")
@@ -393,7 +393,7 @@ def contrast_ratio(foreground, background, backdrop=None):
 def check_contrast(resolved, selection, minimums, pairs=CONTRASTS):
     actual = {}
     for path, (kind, value, token) in resolved.items():
-        meta = token.get("$extensions", {}).get("com.alumbra", {}).get("contrast")
+        meta = token.get("$extensions", {}).get("com.lux", {}).get("contrast")
         if meta:
             if not isinstance(meta, dict):
                 fail(f"{'.'.join(path)} contrast metadata must be an object")

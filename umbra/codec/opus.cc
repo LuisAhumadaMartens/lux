@@ -54,10 +54,9 @@ absl::Status ReadMapping(RecordReader& reader, OpusConfig& config) {
     config.coupled_count = config.channel_count == 2 ? 1 : 0;
     return absl::OkStatus();
   }
-  ALUMBRA_ASSIGN_OR_RETURN(config.stream_count, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(config.coupled_count, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(const Bytes mapping,
-                           reader.Take(config.channel_count));
+  LUX_ASSIGN_OR_RETURN(config.stream_count, reader.U8());
+  LUX_ASSIGN_OR_RETURN(config.coupled_count, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const Bytes mapping, reader.Take(config.channel_count));
   config.channel_mapping.assign(mapping.begin(), mapping.end());
   return absl::OkStatus();
 }
@@ -66,7 +65,7 @@ absl::StatusOr<std::uint32_t> ReadLittleEndian(RecordReader& reader,
                                                int bytes) {
   std::uint32_t value = 0;
   for (int i = 0; i < bytes; ++i) {
-    ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t byte, reader.U8());
+    LUX_ASSIGN_OR_RETURN(const std::uint8_t byte, reader.U8());
     value |= static_cast<std::uint32_t>(byte) << (8 * i);
   }
   return value;
@@ -76,47 +75,45 @@ absl::StatusOr<std::uint32_t> ReadLittleEndian(RecordReader& reader,
 
 absl::StatusOr<OpusConfig> ParseOpusHead(Bytes data) {
   RecordReader reader(data, "OpusHead");
-  ALUMBRA_ASSIGN_OR_RETURN(const Bytes magic, reader.Take(kMagic.size()));
+  LUX_ASSIGN_OR_RETURN(const Bytes magic, reader.Take(kMagic.size()));
   if (!std::equal(magic.begin(), magic.end(), kMagic.begin())) {
     return Corrupt("OpusHead signature is missing");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t version, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t version, reader.U8());
   if ((version >> 4U) != 0) {
     return Unsupported(
         absl::StrCat("OpusHead version ", static_cast<int>(version)));
   }
   OpusConfig config;
-  ALUMBRA_ASSIGN_OR_RETURN(config.channel_count, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t pre_skip,
-                           ReadLittleEndian(reader, 2));
-  ALUMBRA_ASSIGN_OR_RETURN(config.input_sample_rate,
-                           ReadLittleEndian(reader, 4));
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t gain,
-                           ReadLittleEndian(reader, 2));
+  LUX_ASSIGN_OR_RETURN(config.channel_count, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t pre_skip,
+                       ReadLittleEndian(reader, 2));
+  LUX_ASSIGN_OR_RETURN(config.input_sample_rate, ReadLittleEndian(reader, 4));
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t gain, ReadLittleEndian(reader, 2));
   config.pre_skip = static_cast<std::uint16_t>(pre_skip);
   config.output_gain = static_cast<std::int16_t>(gain);
-  ALUMBRA_ASSIGN_OR_RETURN(config.mapping_family, reader.U8());
-  ALUMBRA_RETURN_IF_ERROR(ReadMapping(reader, config));
-  ALUMBRA_RETURN_IF_ERROR(ValidateMapping(config));
+  LUX_ASSIGN_OR_RETURN(config.mapping_family, reader.U8());
+  LUX_RETURN_IF_ERROR(ReadMapping(reader, config));
+  LUX_RETURN_IF_ERROR(ValidateMapping(config));
   return config;
 }
 
 absl::StatusOr<OpusConfig> ParseDOps(Bytes data) {
   RecordReader reader(data, "dOps");
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t version, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t version, reader.U8());
   if (version != 0) {
     return Unsupported(
         absl::StrCat("dOps version ", static_cast<int>(version)));
   }
   OpusConfig config;
-  ALUMBRA_ASSIGN_OR_RETURN(config.channel_count, reader.U8());
-  ALUMBRA_ASSIGN_OR_RETURN(config.pre_skip, reader.U16());
-  ALUMBRA_ASSIGN_OR_RETURN(config.input_sample_rate, reader.U32());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint16_t gain, reader.U16());
+  LUX_ASSIGN_OR_RETURN(config.channel_count, reader.U8());
+  LUX_ASSIGN_OR_RETURN(config.pre_skip, reader.U16());
+  LUX_ASSIGN_OR_RETURN(config.input_sample_rate, reader.U32());
+  LUX_ASSIGN_OR_RETURN(const std::uint16_t gain, reader.U16());
   config.output_gain = static_cast<std::int16_t>(gain);
-  ALUMBRA_ASSIGN_OR_RETURN(config.mapping_family, reader.U8());
-  ALUMBRA_RETURN_IF_ERROR(ReadMapping(reader, config));
-  ALUMBRA_RETURN_IF_ERROR(ValidateMapping(config));
+  LUX_ASSIGN_OR_RETURN(config.mapping_family, reader.U8());
+  LUX_RETURN_IF_ERROR(ReadMapping(reader, config));
+  LUX_RETURN_IF_ERROR(ValidateMapping(config));
   return config;
 }
 

@@ -6,8 +6,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -19,6 +21,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
@@ -29,9 +32,11 @@
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/manifest_error.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/manifest/validate.h"
+#include "umbra/observability/log.h"
 
 namespace umbra::manifest {
 namespace {
@@ -53,7 +58,33 @@ std::int64_t MicrosecondsFromSeconds(double seconds) {
   return static_cast<std::int64_t>(microseconds);
 }
 
+std::optional<std::int64_t> ScaledDecimal(double value, double scale) {
+  const double scaled = value * scale;
+  if (!std::isfinite(scaled) || scaled < 0 ||
+      scaled >= std::ldexp(1.0, std::numeric_limits<std::int64_t>::digits)) {
+    return std::nullopt;
+  }
+  return static_cast<std::int64_t>(scaled);
+}
+
 using AttributeMap = std::map<std::string, std::string, std::less<>>;
+
+KeySystem KeySystemForKeyFormat(std::string_view key_format) {
+  if (key_format == "identity") {
+    return KeySystem::kIdentity;
+  }
+  if (absl::EqualsIgnoreCase(key_format,
+                             "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed")) {
+    return KeySystem::kWidevine;
+  }
+  if (key_format == "com.apple.streamingkeydelivery") {
+    return KeySystem::kFairPlay;
+  }
+  if (key_format == "com.microsoft.playready") {
+    return KeySystem::kPlayReady;
+  }
+  return KeySystem::kUnknown;
+}
 
 enum class Tag {
   kUnknown,
@@ -315,10 +346,26 @@ absl::StatusOr<std::string> Expand(
     }
     const std::size_t close = input.find('}', cursor + 1);
     if (close == std::string_view::npos) {
-      return InvalidManifest("unterminated variable reference");
+      if (input.find("{$", cursor) != std::string_view::npos) {
+        return InvalidManifest("unterminated variable reference");
+      }
+      result.append(input.substr(cursor));
+      break;
     }
-    const auto found =
-        variables.find(input.substr(cursor + 1, close - cursor - 1));
+    if (input[cursor + 1] != '$') {
+      const auto inner =
+          input.substr(cursor + 1, close - cursor - 1).find("{$");
+      if (inner != std::string_view::npos) {
+        result.append(input.substr(cursor, inner + 1));
+        cursor += inner + 1;
+        continue;
+      }
+    }
+    auto name = input.substr(cursor + 1, close - cursor - 1);
+    if (name.starts_with('$')) {
+      name.remove_prefix(1);
+    }
+    const auto found = variables.find(name);
     if (found == variables.end()) {
       return InvalidManifest("undefined variable reference");
     }
@@ -344,6 +391,7 @@ struct PlaylistVariant {
   AttributeMap attributes;
   std::string uri;
   bool ignored = false;
+  std::size_t line = 0;
 };
 
 struct PlaylistRendition {
@@ -357,7 +405,12 @@ class HlsParser {
         options_(options),
         variables_(options.imported_variables) {
     result_.protocol = Protocol::kHls;
+    result_.hls_strict_date_ranges = options.strict;
     hls_.strict_date_ranges = options.strict;
+  }
+
+  [[nodiscard]] const std::shared_ptr<const SegmentIndex>& MediaIndex() const {
+    return media_index_;
   }
 
   absl::StatusOr<Presentation> Run() {
@@ -589,6 +642,7 @@ class HlsParser {
     }
     PlaylistVariant variant;
     variant.attributes = *parsed;
+    variant.line = line_number_;
     for (const auto& [name, value] : variant.attributes) {
       static_cast<void>(value);
       if (name.starts_with("REQ-")) {
@@ -660,7 +714,8 @@ class HlsParser {
     iframe_variants_.push_back(
         PlaylistVariant{.attributes = *parsed,
                         .uri = Resolve(options_.base_uri, *expanded),
-                        .ignored = HasRequiredUnknown(*parsed)});
+                        .ignored = HasRequiredUnknown(*parsed),
+                        .line = line_number_});
     return absl::OkStatus();
   }
 
@@ -739,6 +794,21 @@ class HlsParser {
     }
     key.uri = Resolve(options_.base_uri, *expanded);
     key.key_format = Get(attributes, "KEYFORMAT").value_or("identity");
+    key.key_format_versions =
+        Get(attributes, "KEYFORMATVERSIONS").value_or("1");
+    if (key.key_format_versions.empty()) {
+      return Failure(line_number_, tag, "empty KEYFORMATVERSIONS");
+    }
+    key.key_system = KeySystemForKeyFormat(key.key_format);
+    if (key.key_system == KeySystem::kUnknown) {
+      constexpr std::string_view warning =
+          "HLS KEYFORMAT has an unknown key system; protection metadata is "
+          "retained";
+      LUX_LOG(kManifest, kWarning) << warning;
+      if (options_.warning_sink) {
+        options_.warning_sink(warning);
+      }
+    }
     const auto iv = Get(attributes, "IV");
     if (iv) {
       absl::Status status = ParseIv(*iv, key.iv, tag);
@@ -854,7 +924,7 @@ class HlsParser {
     if (!Integer(line.substr(15), &bitrate) || bitrate <= 0) {
       return Failure(line_number_, "EXT-X-BITRATE", "invalid value");
     }
-    pending_bitrate_kbps_ = bitrate;
+    active_bitrate_kbps_ = bitrate;
     return absl::OkStatus();
   }
 
@@ -989,32 +1059,92 @@ class HlsParser {
     HlsDateRange range;
     range.id = *id;
     range.attributes = *parsed;
-    hls_.date_ranges.push_back(std::move(range));
-    has_hls_metadata_ = true;
-    const auto klass = Get(*parsed, "CLASS");
-    if (!klass) {
-      if (options_.strict) {
-        return Failure(line_number_, "EXT-X-DATERANGE", "missing CLASS");
+    const bool repeated = date_range_indexes_.contains(*id);
+    absl::Status status = StoreDateRange(range);
+    if (!status.ok()) {
+      return status;
+    }
+    return UpdateDateRangeAd(range, repeated);
+  }
+
+  absl::Status StoreDateRange(HlsDateRange& range) {
+    const auto existing = date_range_indexes_.find(range.id);
+    if (existing != date_range_indexes_.end()) {
+      const auto warning = [this](std::string_view message) {
+        LUX_LOG(kManifest, kWarning) << message;
+        if (options_.warning_sink) {
+          options_.warning_sink(message);
+        }
+      };
+      HlsDateRange& previous = hls_.date_ranges[existing->second];
+      absl::Status status =
+          MergeHlsDateRange(previous, range, options_.strict, warning);
+      if (!status.ok()) {
+        return status;
       }
+      previous = range;
+    } else {
+      date_range_indexes_.emplace(range.id, hls_.date_ranges.size());
+      hls_.date_ranges.push_back(range);
+    }
+    has_hls_metadata_ = true;
+    return absl::OkStatus();
+  }
+
+  absl::Status UpdateAdStartDate(const HlsDateRange& range, bool repeated) {
+    const auto start_date = Get(range.attributes, "START-DATE");
+    if (!start_date) {
+      return absl::OkStatus();
+    }
+    absl::Time parsed_start;
+    const std::string_view format(static_cast<const char*>(absl::RFC3339_full));
+    if (!absl::ParseTime(format, *start_date, &parsed_start, nullptr)) {
+      return Failure(line_number_, "EXT-X-DATERANGE", "invalid START-DATE");
+    }
+    if (repeated) {
+      std::erase_if(ad_break_start_dates_, [&range](const auto& entry) {
+        return entry.first == range.id;
+      });
+    }
+    ad_break_start_dates_.emplace_back(range.id, parsed_start);
+    return absl::OkStatus();
+  }
+
+  absl::Status UpdateDateRangeAd(const HlsDateRange& range, bool repeated) {
+    const std::string& id = range.id;
+    const auto klass = Get(range.attributes, "CLASS");
+    if (options_.strict && !HlsDateRangeEndOnNextValid(range)) {
+      return Failure(line_number_, "EXT-X-DATERANGE", "invalid END-ON-NEXT");
+    }
+    if (!klass) {
       return absl::OkStatus();
     }
     if (!klass->starts_with("com.apple.hls.interstitial")) {
+      if (repeated) {
+        std::erase_if(ad_breaks_,
+                      [&id](const AdBreak& value) { return value.id == id; });
+        std::erase_if(ad_break_start_dates_,
+                      [&id](const auto& entry) { return entry.first == id; });
+      }
       return absl::OkStatus();
     }
     AdBreak ad;
-    ad.id = *id;
+    ad.id = id;
     ad.start = penumbra::MediaTime::FromMicroseconds(
         MicrosecondsFromSeconds(cursor_seconds_));
-    const auto duration = Get(*parsed, "DURATION");
-    const auto start_date = Get(*parsed, "START-DATE");
-    if (start_date) {
-      absl::Time parsed_start;
-      const std::string_view format(
-          static_cast<const char*>(absl::RFC3339_full));
-      if (!absl::ParseTime(format, *start_date, &parsed_start, nullptr)) {
-        return Failure(line_number_, "EXT-X-DATERANGE", "invalid START-DATE");
-      }
-      ad_break_start_dates_.emplace_back(*id, parsed_start);
+    const auto previous_ad =
+        !repeated
+            ? ad_breaks_.end()
+            : std::ranges::find_if(ad_breaks_, [&id](const AdBreak& value) {
+                return value.id == id;
+              });
+    if (previous_ad != ad_breaks_.end()) {
+      ad.start = previous_ad->start;
+    }
+    const auto duration = Get(range.attributes, "DURATION");
+    absl::Status date_status = UpdateAdStartDate(range, repeated);
+    if (!date_status.ok()) {
+      return date_status;
     }
     if (duration) {
       const auto seconds = Decimal(*duration, false);
@@ -1024,27 +1154,33 @@ class HlsParser {
       ad.duration = penumbra::TimeDelta::FromMicroseconds(
           MicrosecondsFromSeconds(*seconds));
     }
-    const auto resume_offset = Get(*parsed, "X-RESUME-OFFSET");
+    const auto resume_offset = Get(range.attributes, "X-RESUME-OFFSET");
     if (resume_offset) {
       const auto seconds = Decimal(*resume_offset, false);
-      if (!seconds) {
+      const auto microseconds =
+          seconds ? ScaledDecimal(*seconds, 1'000'000) : std::nullopt;
+      if (!microseconds) {
         return Failure(line_number_, "EXT-X-DATERANGE",
                        "invalid X-RESUME-OFFSET");
       }
-      ad.resume_offset = penumbra::TimeDelta::FromMicroseconds(
-          static_cast<std::int64_t>(*seconds * 1'000'000));
+      ad.resume_offset = penumbra::TimeDelta::FromMicroseconds(*microseconds);
     }
-    const auto playout_limit = Get(*parsed, "X-PLAYOUT-LIMIT");
+    const auto playout_limit = Get(range.attributes, "X-PLAYOUT-LIMIT");
     if (playout_limit) {
       const auto seconds = Decimal(*playout_limit, false);
-      if (!seconds) {
+      const auto microseconds =
+          seconds ? ScaledDecimal(*seconds, 1'000'000) : std::nullopt;
+      if (!microseconds) {
         return Failure(line_number_, "EXT-X-DATERANGE",
                        "invalid X-PLAYOUT-LIMIT");
       }
-      ad.playout_limit = penumbra::TimeDelta::FromMicroseconds(
-          static_cast<std::int64_t>(*seconds * 1'000'000));
+      ad.playout_limit = penumbra::TimeDelta::FromMicroseconds(*microseconds);
     }
-    ad_breaks_.push_back(std::move(ad));
+    if (previous_ad == ad_breaks_.end()) {
+      ad_breaks_.push_back(std::move(ad));
+    } else {
+      *previous_ad = std::move(ad);
+    }
     return absl::OkStatus();
   }
 
@@ -1052,31 +1188,39 @@ class HlsParser {
     if (ad_break_start_dates_.empty() || index.empty()) {
       return;
     }
-    std::optional<Segment> anchor;
+    std::vector<std::pair<absl::Time, penumbra::MediaTime>> anchors;
     for (std::size_t position = 0; position < index.size(); ++position) {
-      Segment candidate = index.At(position);
-      if (candidate.program_date_time.has_value()) {
-        anchor = std::move(candidate);
-        break;
+      const Segment segment = index.At(position);
+      if (!segment.program_date_time) {
+        continue;
+      }
+      if (anchors.empty() ||
+          *segment.program_date_time - anchors.back().first !=
+              absl::Microseconds(
+                  (segment.start - anchors.back().second).InMicroseconds())) {
+        anchors.emplace_back(*segment.program_date_time, segment.start);
       }
     }
-    if (!anchor) {
+    if (anchors.empty()) {
       return;
     }
-    const auto anchor_program_date_time = anchor->program_date_time;
-    if (!anchor_program_date_time) {
-      return;
-    }
+    std::ranges::stable_sort(anchors, {},
+                             [](const auto& anchor) { return anchor.first; });
     for (const auto& [id, start_date] : ad_break_start_dates_) {
       const auto found = std::ranges::find_if(
           ad_breaks_, [&id](const AdBreak& value) { return value.id == id; });
       if (found == ad_breaks_.end()) {
         continue;
       }
+      const auto upper = std::ranges::upper_bound(
+          anchors, start_date, {},
+          [](const auto& anchor) { return anchor.first; });
+      const auto& anchor =
+          upper == anchors.begin() ? anchors.front() : *std::prev(upper);
       const std::int64_t offset_us =
-          absl::ToInt64Microseconds(start_date - *anchor_program_date_time);
+          absl::ToInt64Microseconds(start_date - anchor.first);
       found->start =
-          anchor->start + penumbra::TimeDelta::FromMicroseconds(offset_us);
+          anchor.second + penumbra::TimeDelta::FromMicroseconds(offset_us);
     }
   }
 
@@ -1107,9 +1251,26 @@ class HlsParser {
       std::int64_t length = 0;
       std::int64_t offset = 0;
       if (!Integer(std::string_view(*range).substr(0, at), &length) ||
-          length <= 0 || at == std::string::npos ||
-          !Integer(std::string_view(*range).substr(at + 1), &offset) ||
-          offset < 0) {
+          length <= 0) {
+        return Failure(line_number_, "EXT-X-PART", "invalid BYTERANGE");
+      }
+      if (at == std::string::npos) {
+        if (pending_parts_.empty() || pending_parts_.back().uri != part.uri) {
+          return Failure(line_number_, "EXT-X-PART",
+                         "implicit offset without previous range");
+        }
+        const auto& previous_range = pending_parts_.back().byte_range;
+        if (!previous_range.has_value()) {
+          return Failure(line_number_, "EXT-X-PART",
+                         "implicit offset without previous range");
+        }
+        const ByteRange& previous = *previous_range;
+        offset = previous.offset + previous.length;
+      } else if (!Integer(std::string_view(*range).substr(at + 1), &offset) ||
+                 offset < 0) {
+        return Failure(line_number_, "EXT-X-PART", "invalid BYTERANGE");
+      }
+      if (offset > std::numeric_limits<std::int64_t>::max() - length) {
         return Failure(line_number_, "EXT-X-PART", "invalid BYTERANGE");
       }
       part.byte_range = ByteRange{.offset = offset, .length = length};
@@ -1248,7 +1409,7 @@ class HlsParser {
 
   absl::Status HandleProgramId(std::string_view line) {
     std::int32_t program_id = 0;
-    if (!Integer(line.substr(16), &program_id)) {
+    if (!Integer(line.substr(18), &program_id)) {
       return Failure(line_number_, "EXT-X-PROGRAM-ID", "invalid value");
     }
     hls_.program_id = program_id;
@@ -1327,20 +1488,23 @@ class HlsParser {
     segment.byte_range = pending_range_;
     segment.discontinuity_sequence = current_discontinuity_;
     segment.gap = pending_gap_;
-    segment.bitrate_kbps = pending_bitrate_kbps_;
+    if (!pending_range_.has_value()) {
+      segment.bitrate_kbps = active_bitrate_kbps_;
+    }
     segment.program_date_time = pending_program_date_time_;
     segment.init_index = active_init_index_;
     segment.key_index = active_key_index_;
     segment.hls_parts = std::move(pending_parts_);
-    const std::int64_t duration_us = segment.duration.InMicroseconds();
+    pending_parts_.clear();
+    const std::int64_t segment_start_us = segment.start.InMicroseconds();
     segments_.push_back(std::move(segment));
     cursor_seconds_ += *pending_duration_;
     pending_duration_.reset();
     pending_range_.reset();
     pending_gap_ = false;
-    pending_bitrate_kbps_.reset();
     if (pending_program_date_time_) {
-      *pending_program_date_time_ += absl::Microseconds(duration_us);
+      *pending_program_date_time_ += absl::Microseconds(
+          MicrosecondsFromSeconds(cursor_seconds_) - segment_start_us);
     }
     return absl::OkStatus();
   }
@@ -1368,6 +1532,21 @@ class HlsParser {
     if (pending_duration_) {
       return Failure(line_number_, "EXTINF", "segment URI missing");
     }
+    const auto first_anchor =
+        std::ranges::find_if(segments_, [](const Segment& segment) {
+          return segment.program_date_time.has_value();
+        });
+    if (first_anchor != segments_.end()) {
+      const auto anchor_time = first_anchor->program_date_time;
+      if (anchor_time.has_value()) {
+        for (auto it = segments_.begin(); it != first_anchor; ++it) {
+          it->program_date_time =
+              *anchor_time -
+              absl::Microseconds(
+                  (first_anchor->start - it->start).InMicroseconds());
+        }
+      }
+    }
     hls_.trailing_parts = std::move(pending_parts_);
     ExplicitSegmentIndexParameters parameters;
     parameters.segments = std::move(segments_);
@@ -1378,6 +1557,7 @@ class HlsParser {
     if (!index.ok()) {
       return Failure(line_number_, "playlist", index.status().message());
     }
+    media_index_ = *index;
     ReanchorDateRanges(**index);
     absl::Status periods_status = BuildPeriods(**index);
     if (!periods_status.ok()) {
@@ -1492,7 +1672,7 @@ class HlsParser {
         continue;
       }
       const auto rendition_type = ParseRenditionType(*type);
-      if (!rendition_type) {
+      if (!rendition_type || *rendition_type == RenditionType::kVideo) {
         continue;
       }
       AddRenditionSet(period, rendition, *rendition_type, *group, *name, audio);
@@ -1502,6 +1682,9 @@ class HlsParser {
 
   [[nodiscard]] static std::optional<RenditionType> ParseRenditionType(
       std::string_view value) {
+    if (value == "VIDEO") {
+      return RenditionType::kVideo;
+    }
     if (value == "AUDIO") {
       return RenditionType::kAudio;
     }
@@ -1699,18 +1882,19 @@ class HlsParser {
     const auto bandwidth_text = Get(variant.attributes, "BANDWIDTH");
     if (!bandwidth_text || !Integer(*bandwidth_text, &bandwidth) ||
         bandwidth <= 0) {
-      return Failure(line_number_, "EXT-X-STREAM-INF", "invalid BANDWIDTH");
+      return Failure(variant.line, "EXT-X-STREAM-INF", "invalid BANDWIDTH");
     }
     const std::string codecs_text =
         Get(variant.attributes, "CODECS").value_or("");
     auto codecs = codec::ParseCodecList(codecs_text);
     if (!codecs.ok()) {
-      return Failure(line_number_, "EXT-X-STREAM-INF", "invalid CODECS");
+      return Failure(variant.line, "EXT-X-STREAM-INF", "invalid CODECS");
     }
     HlsVariantKey key;
     key.bandwidth = bandwidth;
     key.codecs = codecs_text;
-    absl::Status resolution_status = SetResolution(variant.attributes, key);
+    absl::Status resolution_status =
+        SetResolution(variant.attributes, key, variant.line);
     if (!resolution_status.ok()) {
       return resolution_status;
     }
@@ -1719,13 +1903,14 @@ class HlsParser {
     const auto frame_rate = Get(variant.attributes, "FRAME-RATE");
     if (frame_rate) {
       const auto parsed_rate = Decimal(*frame_rate, false);
-      if (!parsed_rate || *parsed_rate <= 0) {
-        return Failure(line_number_, "EXT-X-STREAM-INF", "invalid FRAME-RATE");
+      if (!parsed_rate || *parsed_rate <= 0 ||
+          !ScaledDecimal(*parsed_rate, 1000)) {
+        return Failure(variant.line, "EXT-X-STREAM-INF", "invalid FRAME-RATE");
       }
     }
     if (!key.video_range.empty() && key.video_range != "SDR" &&
         key.video_range != "PQ" && key.video_range != "HLG") {
-      return Failure(line_number_, "EXT-X-STREAM-INF", "invalid VIDEO-RANGE");
+      return Failure(variant.line, "EXT-X-STREAM-INF", "invalid VIDEO-RANGE");
     }
     const std::string ordinal_key =
         absl::StrCat(bandwidth, "/", key.width, "/", key.height, "/",
@@ -1739,35 +1924,21 @@ class HlsParser {
       std::int64_t parsed_average = 0;
       if (!Integer(*average_bandwidth, &parsed_average) ||
           parsed_average <= 0) {
-        return Failure(line_number_, "EXT-X-STREAM-INF",
+        return Failure(variant.line, "EXT-X-STREAM-INF",
                        "invalid AVERAGE-BANDWIDTH");
       }
       track.average_bandwidth_bps = parsed_average;
     }
     track.codecs = std::move(*codecs);
     track.format = MakeVideoFormat(variant.attributes, key);
-    auto extension = MakeVariantExtension(variant.attributes);
+    auto extension = MakeVariantExtension(variant.attributes, variant.line);
     if (!extension.ok()) {
       return extension.status();
     }
-    if (extension->supplemental_codecs.has_value()) {
-      const auto supplemental =
-          codec::ParseCodecList(*extension->supplemental_codecs);
-      if (!supplemental.ok()) {
-        return Failure(line_number_, "EXT-X-STREAM-INF",
-                       "invalid SUPPLEMENTAL-CODECS");
-      }
-      auto& format = std::get<VideoTrackFormat>(track.format);
-      for (const codec::CodecDescription& description : *supplemental) {
-        if (const auto* dolby =
-                std::get_if<codec::DolbyVisionCodec>(&description)) {
-          format.dolby_vision =
-              penumbra::DolbyVisionConfig{.profile = dolby->profile,
-                                          .level = dolby->level,
-                                          .base_layer_compatibility_id = 0};
-          break;
-        }
-      }
+    if (absl::Status status =
+            ApplySupplementalCodecs(track, *extension, variant.line);
+        !status.ok()) {
+      return status;
     }
     track.extension = std::move(*extension);
     SetAllowedAudio(track);
@@ -1778,8 +1949,43 @@ class HlsParser {
     return track;
   }
 
-  absl::Status SetResolution(const AttributeMap& attributes,
-                             HlsVariantKey& key) const {
+  static absl::Status ApplySupplementalCodecs(
+      Track& track, const HlsTrackExtension& extension, std::size_t line) {
+    if (!extension.supplemental_codecs.has_value()) {
+      return absl::OkStatus();
+    }
+    const auto supplemental =
+        codec::ParseSupplementalCodecList(*extension.supplemental_codecs);
+    if (!supplemental.ok()) {
+      return Failure(line, "EXT-X-STREAM-INF", "invalid SUPPLEMENTAL-CODECS");
+    }
+    auto& format = std::get<VideoTrackFormat>(track.format);
+    for (const auto& description : *supplemental) {
+      const auto* dolby =
+          std::get_if<codec::DolbyVisionCodec>(&description.codec);
+      if (dolby == nullptr) {
+        continue;
+      }
+      const auto base_id = codec::CodecIdOf(description.codec);
+      if (std::ranges::none_of(track.codecs, [base_id](const auto& base) {
+            return !std::holds_alternative<codec::DolbyVisionCodec>(base) &&
+                   codec::CodecIdOf(base) == base_id;
+          })) {
+        return Failure(line, "EXT-X-STREAM-INF",
+                       "missing supplemental Dolby Vision base codec");
+      }
+      if (!format.dolby_vision.has_value()) {
+        format.dolby_vision =
+            penumbra::DolbyVisionConfig{.profile = dolby->profile,
+                                        .level = dolby->level,
+                                        .base_layer_compatibility_id = 0};
+      }
+    }
+    return absl::OkStatus();
+  }
+
+  static absl::Status SetResolution(const AttributeMap& attributes,
+                                    HlsVariantKey& key, std::size_t line) {
     const auto value = Get(attributes, "RESOLUTION");
     if (!value) {
       return absl::OkStatus();
@@ -1789,7 +1995,7 @@ class HlsParser {
         !Integer(std::string_view(*value).substr(0, separator), &key.width) ||
         !Integer(std::string_view(*value).substr(separator + 1), &key.height) ||
         key.width <= 0 || key.height <= 0) {
-      return Failure(line_number_, "EXT-X-STREAM-INF", "invalid RESOLUTION");
+      return Failure(line, "EXT-X-STREAM-INF", "invalid RESOLUTION");
     }
     return absl::OkStatus();
   }
@@ -1803,8 +2009,10 @@ class HlsParser {
     if (rate) {
       const auto value = Decimal(*rate, false);
       if (value && *value > 0) {
-        format.frame_rate = penumbra::Rational::Create(
-            static_cast<std::int64_t>(*value * 1000), 1000);
+        const auto numerator = ScaledDecimal(*value, 1000);
+        if (numerator) {
+          format.frame_rate = penumbra::Rational::Create(*numerator, 1000);
+        }
       }
     }
     const auto range = Get(attributes, "VIDEO-RANGE");
@@ -1821,8 +2029,9 @@ class HlsParser {
   }
 
   [[nodiscard]] static absl::StatusOr<HlsTrackExtension> MakeVariantExtension(
-      const AttributeMap& attributes) {
+      const AttributeMap& attributes, std::size_t line) {
     HlsTrackExtension extension;
+    extension.video_group = Get(attributes, "VIDEO");
     extension.audio_group = Get(attributes, "AUDIO");
     extension.subtitle_group = Get(attributes, "SUBTITLES");
     extension.closed_captions_group = Get(attributes, "CLOSED-CAPTIONS");
@@ -1833,7 +2042,7 @@ class HlsParser {
     if (score) {
       extension.score = Decimal(*score, false);
       if (!extension.score) {
-        return InvalidManifest("EXT-X-STREAM-INF has an invalid SCORE");
+        return Failure(line, "EXT-X-STREAM-INF", "invalid SCORE");
       }
     }
     const auto hdcp = Get(attributes, "HDCP-LEVEL");
@@ -1844,7 +2053,7 @@ class HlsParser {
     } else if (hdcp == "TYPE-1") {
       extension.hdcp_level = HdcpLevel::kType1;
     } else if (hdcp) {
-      return InvalidManifest("EXT-X-STREAM-INF has an invalid HDCP-LEVEL");
+      return Failure(line, "EXT-X-STREAM-INF", "invalid HDCP-LEVEL");
     }
     return extension;
   }
@@ -1898,9 +2107,11 @@ class HlsParser {
 
   std::string_view input_;
   HlsParserOptions options_;
+  std::shared_ptr<const SegmentIndex> media_index_;
   std::map<std::string, std::string, std::less<>> variables_;
   Presentation result_;
   HlsPresentationExtension hls_;
+  std::map<std::string, std::size_t, std::less<>> date_range_indexes_;
   LiveInfo live_;
   std::vector<PlaylistVariant> variants_;
   std::vector<PlaylistVariant> iframe_variants_;
@@ -1915,7 +2126,7 @@ class HlsParser {
   std::optional<PlaylistVariant> pending_variant_;
   std::optional<double> pending_duration_;
   std::optional<ByteRange> pending_range_;
-  std::optional<std::int64_t> pending_bitrate_kbps_;
+  std::optional<std::int64_t> active_bitrate_kbps_;
   std::optional<std::int64_t> range_cursor_;
   std::optional<std::uint32_t> active_init_index_;
   std::optional<std::uint32_t> active_key_index_;
@@ -1972,6 +2183,20 @@ absl::StatusOr<std::vector<HlsAttribute>> ParseHlsAttributeList(
 absl::StatusOr<Presentation> ParseHlsPlaylist(std::string_view input,
                                               const HlsParserOptions& options) {
   return HlsParser(input, options).Run();
+}
+
+absl::StatusOr<HlsMediaPlaylist> ParseHlsMediaPlaylist(
+    std::string_view input, const HlsParserOptions& options) {
+  HlsParser parser(input, options);
+  absl::StatusOr<Presentation> presentation = parser.Run();
+  if (!presentation.ok()) {
+    return presentation.status();
+  }
+  if (parser.MediaIndex() == nullptr) {
+    return InvalidManifest("expected an HLS media playlist");
+  }
+  return HlsMediaPlaylist{.index = parser.MediaIndex(),
+                          .type = presentation->type};
 }
 
 absl::Status SetHlsPresentationTypeFromMediaPlaylists(

@@ -15,8 +15,7 @@ namespace umbra::demux::test {
 void Writer::Reserve(size_t additional) {
   const size_t required = bytes_.size() + additional;
   if (required > bytes_.capacity()) {
-    bytes_.reserve(
-        std::max(required, std::max<size_t>(64, bytes_.capacity() * 2)));
+    bytes_.reserve(std::max<size_t>({required, 64, bytes_.capacity() * 2}));
   }
 }
 

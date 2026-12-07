@@ -45,7 +45,7 @@ struct Obu {
 absl::StatusOr<std::uint64_t> ReadLeb128(RecordReader& reader) {
   std::uint64_t value = 0;
   for (int i = 0; i < kMaxLeb128Bytes; ++i) {
-    ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t byte, reader.U8());
+    LUX_ASSIGN_OR_RETURN(const std::uint8_t byte, reader.U8());
     value |= static_cast<std::uint64_t>(byte & 0x7fU) << (7 * i);
     if ((byte & 0x80U) == 0) {
       return value;
@@ -56,7 +56,7 @@ absl::StatusOr<std::uint64_t> ReadLeb128(RecordReader& reader) {
 
 absl::StatusOr<Obu> ReadObu(Bytes data) {
   RecordReader reader(data, "AV1 OBU");
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t header, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t header, reader.U8());
   if ((header & 0x80U) != 0) {
     return Corrupt("AV1 OBU forbidden bit is set");
   }
@@ -64,16 +64,16 @@ absl::StatusOr<Obu> ReadObu(Bytes data) {
   obu.type = (header >> 3U) & 0x0fU;
   obu.has_size_field = (header & 2U) != 0;
   if ((header & 4U) != 0) {
-    ALUMBRA_RETURN_IF_ERROR(reader.Skip(1));
+    LUX_RETURN_IF_ERROR(reader.Skip(1));
   }
   std::uint64_t size = reader.remaining();
   if (obu.has_size_field) {
-    ALUMBRA_ASSIGN_OR_RETURN(size, ReadLeb128(reader));
+    LUX_ASSIGN_OR_RETURN(size, ReadLeb128(reader));
   }
   if (size > reader.remaining()) {
     return Corrupt("AV1 OBU payload is truncated");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(obu.payload, reader.Take(size));
+  LUX_ASSIGN_OR_RETURN(obu.payload, reader.Take(size));
   obu.total_size = reader.position();
   return obu;
 }
@@ -255,7 +255,7 @@ absl::StatusOr<Av1SequenceHeader> ParseSequenceHeaderPayload(Bytes payload) {
   ReadFrameSize(bits, header);
   ReadFlagsBeforeColour(bits, header);
   ReadColorConfig(bits, header);
-  ALUMBRA_RETURN_IF_ERROR(bits.FirstError());
+  LUX_RETURN_IF_ERROR(bits.FirstError());
   return header;
 }
 
@@ -281,7 +281,7 @@ bool ConfigInRange(const Av1Config& config) {
 }
 
 absl::StatusOr<Av1SequenceHeader> ParseAv1SequenceHeaderObu(Bytes obu) {
-  ALUMBRA_ASSIGN_OR_RETURN(const Obu parsed, ReadObu(obu));
+  LUX_ASSIGN_OR_RETURN(const Obu parsed, ReadObu(obu));
   if (parsed.type != kAv1SequenceHeaderObu) {
     return Corrupt("OBU is not an AV1 sequence header");
   }
@@ -291,10 +291,10 @@ absl::StatusOr<Av1SequenceHeader> ParseAv1SequenceHeaderObu(Bytes obu) {
 absl::StatusOr<std::optional<Av1SequenceHeader>> FindAv1SequenceHeader(
     Bytes obus) {
   while (!obus.empty()) {
-    ALUMBRA_ASSIGN_OR_RETURN(const Obu obu, ReadObu(obus));
+    LUX_ASSIGN_OR_RETURN(const Obu obu, ReadObu(obus));
     if (obu.type == kAv1SequenceHeaderObu) {
-      ALUMBRA_ASSIGN_OR_RETURN(Av1SequenceHeader header,
-                               ParseSequenceHeaderPayload(obu.payload));
+      LUX_ASSIGN_OR_RETURN(Av1SequenceHeader header,
+                           ParseSequenceHeaderPayload(obu.payload));
       return std::optional<Av1SequenceHeader>(header);
     }
     obus = obus.subspan(obu.total_size);
@@ -305,17 +305,17 @@ absl::StatusOr<std::optional<Av1SequenceHeader>> FindAv1SequenceHeader(
 absl::StatusOr<Av1Config> ParseAv1C(Bytes record) {
   RecordReader reader(record, "av1C");
   Av1Config config;
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t marker, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t marker, reader.U8());
   if ((marker & 0x80U) == 0) {
     return Corrupt("av1C marker bit is not set");
   }
   if ((marker & 0x7fU) != 1) {
     return Unsupported(absl::StrCat("av1C version ", marker & 0x7fU));
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t levels, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t levels, reader.U8());
   config.profile = levels >> 5U;
   config.level = levels & 0x1fU;
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t flags, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t flags, reader.U8());
   config.high_tier = (flags & 0x80U) != 0;
   config.high_bitdepth = (flags & 0x40U) != 0;
   config.twelve_bit = (flags & 0x20U) != 0;
@@ -323,17 +323,17 @@ absl::StatusOr<Av1Config> ParseAv1C(Bytes record) {
   config.subsampling_x = (flags & 0x08U) != 0;
   config.subsampling_y = (flags & 0x04U) != 0;
   config.chroma_sample_position = flags & 3U;
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t delay, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t delay, reader.U8());
   if ((delay & 0x10U) != 0) {
     config.initial_presentation_delay_minus_one = delay & 0x0fU;
   }
   if (!ConfigInRange(config)) {
     return Corrupt("av1C field is out of range");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const Bytes rest, reader.Take(reader.remaining()));
+  LUX_ASSIGN_OR_RETURN(const Bytes rest, reader.Take(reader.remaining()));
   config.config_obus.assign(rest.begin(), rest.end());
-  ALUMBRA_ASSIGN_OR_RETURN(config.sequence_header,
-                           FindAv1SequenceHeader(config.config_obus));
+  LUX_ASSIGN_OR_RETURN(config.sequence_header,
+                       FindAv1SequenceHeader(config.config_obus));
   return config;
 }
 
@@ -362,12 +362,12 @@ absl::StatusOr<std::vector<std::uint8_t>> SerializeAv1C(
 }
 
 absl::StatusOr<Av1Config> Av1ConfigFromSequenceHeaderObu(Bytes obu) {
-  ALUMBRA_ASSIGN_OR_RETURN(const Obu parsed, ReadObu(obu));
+  LUX_ASSIGN_OR_RETURN(const Obu parsed, ReadObu(obu));
   if (!parsed.has_size_field || parsed.total_size != obu.size()) {
     return Corrupt("AV1 configuration OBU must be a single sized OBU");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const Av1SequenceHeader header,
-                           ParseAv1SequenceHeaderObu(obu));
+  LUX_ASSIGN_OR_RETURN(const Av1SequenceHeader header,
+                       ParseAv1SequenceHeaderObu(obu));
   Av1Config config;
   config.profile = header.profile;
   config.level = header.level;

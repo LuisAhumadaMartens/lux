@@ -6,7 +6,7 @@
 
 ## Context
 
-Alumbra is designed in the open and is meant to be read: the *why* behind each part matters as much as the code.
+Lux is designed in the open and is meant to be read: the *why* behind each part matters as much as the code.
 Decisions made in chat or in someone's head are lost; decisions made only in code are hard to review.
 
 ## Decision drivers

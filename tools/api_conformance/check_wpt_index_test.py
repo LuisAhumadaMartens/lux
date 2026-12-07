@@ -50,15 +50,17 @@ class WptIndexTest(unittest.TestCase):
             [])
 
     def test_a_deviation_names_a_disabled_test_and_an_issue(self):
-        disabled = ("`WptLoopFromEnded.DISABLED_SettingLoopAfterTheEndClears"
-                    "Ended`")
-        enabled = "`WptNetworkState.InitialValueIsEmpty`"
-        self.assertTrue(self.verify(row("a.html", "deviation", enabled,
-                                        "Known deviation #411 here.")))
-        self.assertTrue(self.verify(row("a.html", "deviation", disabled,
-                                        "Known deviation without a link.")))
-        self.assertEqual(self.verify(row("a.html", "deviation", disabled,
-                                         "Known deviation #411 here.")), [])
+        tests = {"WptExample.Enabled", "WptExample.DISABLED_Example"}
+
+        def verify(test, reason):
+            rows = check.parse(row("a.html", "deviation", f"`{test}`", reason))
+            return check.verify(rows, tests, set())
+
+        self.assertEqual(verify("WptExample.Enabled", "See #123"),
+                         ["a.html: a deviation names its disabled test"])
+        self.assertEqual(verify("WptExample.DISABLED_Example", "No link"),
+                         ["a.html: a deviation links its issue"])
+        self.assertEqual(verify("WptExample.DISABLED_Example", "See #123"), [])
 
     def test_a_path_is_listed_once(self):
         text = (row("a.html", "adopted", "`WptNetworkState.InitialValueIs"

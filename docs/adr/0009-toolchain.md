@@ -6,7 +6,7 @@
 
 ## Context
 
-Alumbra targets six build environments: macOS, Linux, Emscripten (web), Android NDK (Android/Google TV), and
+Lux targets six build environments: macOS, Linux, Emscripten (web), Android NDK (Android/Google TV), and
 Xcode (iOS/iPadOS/tvOS). The build must be reproducible, cross-compile cleanly and integrate with each platform's
 native tooling (Gradle, Xcode, npm).
 

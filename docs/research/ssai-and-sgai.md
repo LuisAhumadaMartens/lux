@@ -5,7 +5,7 @@ Last verified: 2026-10-31
 This note defines client-side (CSAI), server-side (SSAI) and server-guided (SGAI) ad insertion as the DASH Industry
 Forum and Google use the terms. It shows how Google's IMA DAI products implement SSAI and SGAI on each platform, and
 compares the standard SGAI primitives: HLS Interstitials and DASH events, XLink and Alternative MPD. It ends with the
-stream-time vs content-time problem and what it implies for Alumbra's `AdManager` and timeline model (D-25, D-26).
+stream-time vs content-time problem and what it implies for Lux's `AdManager` and timeline model (D-25, D-26).
 
 ## 1. Definitions
 
@@ -202,14 +202,14 @@ SGAI and interstitials change the picture:
   primary time: replace, as in live, or insert, as in VOD with offset 0.
 - **Restrictions.** `X-RESTRICT` and `noJump` move snapback rules into the manifest, where the player must enforce them.
 
-## 6. Implications for Alumbra
+## 6. Implications for Lux
 
 - **One `AdBreak` model, several providers.** Umbra's `AdManager` (ADR 0008) should normalise every signal (VMAP;
   SCTE-35 from DATERANGE, `EventStream` or `emsg`; HLS interstitial date ranges; DASH Alternative MPD events; IMA DAI
   cue points) into `AdBreak { id, scheduledTime, duration, resumeOffset, restrictions, assets[] }`.
 - **Two playback strategies.** Stitched (SSAI) uses one pipeline with ad ranges marked on the timeline. Interstitial
   (SGAI) uses either a second pipeline or in-place appending into the same Penumbra `SbPlayer`-like contract, as hls.js
-  does with MSE. Desktop needs Umbra's own interstitial scheduler. On iOS and tvOS, Alumbra can delegate to
+  does with MSE. Desktop needs Umbra's own interstitial scheduler. On iOS and tvOS, Lux can delegate to
   AVFoundation when it uses `AVPlayer`.
 - **Timeline API.** Expose content time as the public `currentTime`, with stream time as an explicit secondary
   property. Alternatively, mirror HTMLMediaElement strictly and add mapping helpers like IMA's. This is the core of

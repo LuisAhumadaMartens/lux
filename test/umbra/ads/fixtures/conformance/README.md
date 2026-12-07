@@ -1,6 +1,6 @@
 # Ad parser conformance fixtures
 
-The XML fixtures in this directory are authored for Alumbra and contain no
+The XML fixtures in this directory are authored for Lux and contain no
 third-party response bodies. They cover structures represented by the public
 [IAB VAST samples](https://github.com/InteractiveAdvertisingBureau/VAST_Samples)
 and Google's [IMA sample ad tags](https://developers.google.com/interactive-media-ads/docs/sdks/html5/client-side/tags).

@@ -18,9 +18,9 @@ if(NOT _assets_result EQUAL 0)
 endif()
 include("${_assets_data}")
 
-foreach(_id IN LISTS ALUMBRA_CONFORMANCE_ASSET_IDS)
+foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
   set(_test "conformance.asset.${_id}")
-  if(ALUMBRA_CONFORMANCE_ASSET_KIND_${_id} STREQUAL "remote")
+  if(LUX_CONFORMANCE_ASSET_KIND_${_id} STREQUAL "remote")
     add_test(NAME "${_test}"
       COMMAND "${Python3_EXECUTABLE}" "${_assets}" probe --ids "${_id}")
     set_tests_properties("${_test}" PROPERTIES SKIP_RETURN_CODE 77)
@@ -29,14 +29,61 @@ foreach(_id IN LISTS ALUMBRA_CONFORMANCE_ASSET_IDS)
       COMMAND "${Python3_EXECUTABLE}" "${_assets}" fetch --ids "${_id}")
   endif()
   set_tests_properties("${_test}" PROPERTIES
-    LABELS "conformance;${ALUMBRA_CONFORMANCE_ASSET_TAGS_${_id}}"
+    LABELS "conformance;${LUX_CONFORMANCE_ASSET_TAGS_${_id}}"
     FIXTURES_SETUP "${_test}")
-  if(NOT ALUMBRA_CONFORMANCE_ASSETS)
+  if(NOT LUX_CONFORMANCE_ASSETS)
     set_tests_properties("${_test}" PROPERTIES DISABLED TRUE)
   endif()
 endforeach()
 
-if(ALUMBRA_CONFORMANCE_ASSETS AND TARGET ffmpeg_decoder_conformance_test)
+if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
+    AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  add_test(NAME conformance.desktop_playback.frame-numbered-h264-mp4
+    COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/desktop_playback.py"
+      "${_assets}" "$<TARGET_FILE:lux-cli>")
+  set_tests_properties(conformance.desktop_playback.frame-numbered-h264-mp4
+    PROPERTIES
+      LABELS "conformance"
+      FIXTURES_REQUIRED "conformance.asset.frame-numbered-h264-mp4"
+      TIMEOUT 40)
+  foreach(_transport IN ITEMS file http https)
+    lux_add_test(NAME "conformance.desktop_playback.frame-numbered-h264-mp4.${_transport}"
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/desktop_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>" --transport "${_transport}"
+      LABELS conformance
+      PROPERTIES
+        FIXTURES_REQUIRED "conformance.asset.frame-numbered-h264-mp4"
+        TIMEOUT 300)
+  endforeach()
+  foreach(_transport IN ITEMS file http https)
+    lux_add_test(NAME "conformance.desktop_playback.av-sync-flash-beep-h264-aac-mp4.${_transport}"
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/desktop_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>"
+        --asset-id av-sync-flash-beep-h264-aac-mp4
+        --transport "${_transport}"
+      LABELS conformance
+      PROPERTIES
+        FIXTURES_REQUIRED "conformance.asset.av-sync-flash-beep-h264-aac-mp4"
+        TIMEOUT 300)
+  endforeach()
+  if(LUX_BUILD_UI)
+    add_test(NAME conformance.desktop_playback.frame-numbered-h264-mp4.windowed
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/desktop_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>" --windowed)
+    set_tests_properties(conformance.desktop_playback.frame-numbered-h264-mp4.windowed
+      PROPERTIES
+        LABELS "conformance"
+        FIXTURES_REQUIRED "conformance.asset.frame-numbered-h264-mp4"
+        SKIP_RETURN_CODE 77
+        TIMEOUT 40)
+  endif()
+endif()
+
+if(LUX_CONFORMANCE_ASSETS AND TARGET ffmpeg_decoder_conformance_test)
   foreach(_id IN ITEMS
       itu-h264-high-8bit-420
       itu-h265-main-8bit-420
@@ -57,6 +104,9 @@ add_test(NAME conformance_attribution_current
 add_test(NAME conformance_tools_unittests
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${_conformance_tools}" -p "test_*.py")
+add_test(NAME conformance_desktop_playback_unittests
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_desktop_playback.py")
 add_test(NAME conformance_tag_labels
   COMMAND "${Python3_EXECUTABLE}" "${_assets}" check-labels
     --ctest "${CMAKE_CTEST_COMMAND}"
@@ -65,5 +115,5 @@ add_test(NAME conformance_tag_labels
     --combination progressive,h264)
 set_tests_properties(
   conformance_manifest_validation conformance_attribution_current
-  conformance_tools_unittests conformance_tag_labels
+  conformance_tools_unittests conformance_desktop_playback_unittests conformance_tag_labels
   PROPERTIES LABELS conformance_tools)

@@ -112,6 +112,7 @@ struct TextTrackFormat {
 };
 
 struct HlsTrackExtension {
+  std::optional<std::string> video_group;
   std::optional<std::string> audio_group;
   std::optional<std::string> subtitle_group;
   std::optional<std::string> closed_captions_group;
@@ -218,6 +219,7 @@ struct HlsPresentationExtension {
 struct DashTrackExtension {
   std::optional<std::int32_t> quality_ranking;
   std::optional<std::string> mime_type;
+  std::optional<std::int32_t> start_with_sap;
   std::optional<std::string> text_codec;
   std::optional<penumbra::TimeDelta> availability_time_offset;
   bool availability_time_offset_infinite = false;
@@ -365,6 +367,7 @@ struct Presentation {
   std::vector<std::shared_ptr<const Period>> periods;
   std::vector<AdBreak> ad_breaks;
   std::optional<HlsPresentationExtension> hls;
+  std::optional<bool> hls_strict_date_ranges;
   std::uint64_t generation = 0;
 
   [[nodiscard]] const Period* FindPeriod(penumbra::MediaTime time) const;
@@ -373,6 +376,9 @@ struct Presentation {
 
 [[nodiscard]] std::optional<absl::Time> ProgramDateTimeAt(
     const Presentation& presentation, penumbra::MediaTime position);
+
+[[nodiscard]] std::optional<absl::Time> TimelineStartDate(
+    const Presentation& presentation);
 
 [[nodiscard]] bool operator==(const SwitchingSet& a, const SwitchingSet& b);
 [[nodiscard]] bool operator==(const Period& a, const Period& b);

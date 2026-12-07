@@ -1,6 +1,7 @@
 #ifndef UMBRA_PIPELINE_ADAPTIVE_SOURCE_H_
 #define UMBRA_PIPELINE_ADAPTIVE_SOURCE_H_
 
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -15,8 +16,10 @@
 #include "umbra/base/tick_clock.h"
 #include "umbra/fetch/fetch_types.h"
 #include "umbra/fetch/recovery_ladder.h"
+#include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/pipeline/buffer_manager.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/progressive_source.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/settings/store.h"
@@ -36,6 +39,9 @@ struct AdaptiveSourceConfig {
   fetch::FetchConfig fetch;
   fetch::RecoveryConfig recovery;
   std::optional<settings::Snapshot> settings;
+  std::optional<CmcdOptions> cmcd;
+  std::string cmcd_session_id;
+  std::size_t max_mpd_bytes = manifest::kDefaultDashMpdMaxBytes;
   const base::TickClock* clock = nullptr;
   std::shared_ptr<fetch::JitterSource> jitter;
   penumbra::MediaTime initial_position = penumbra::MediaTime::Zero();
@@ -62,6 +68,9 @@ class AdaptiveSource final : public SampleSource {
   [[nodiscard]] bool ClearVideoTrackSelection() override;
   [[nodiscard]] std::string SelectedAudioTrackId() const override;
   [[nodiscard]] std::string SelectedVideoTrackId() const override;
+  [[nodiscard]] std::optional<absl::Time> DateAt(
+      penumbra::MediaTime position) const override;
+  [[nodiscard]] std::optional<absl::Time> TimelineStartDate() const override;
   [[nodiscard]] absl::Status SelectRendition(fetch::StreamKind kind,
                                              const manifest::TrackId& track);
   [[nodiscard]] bool OnPlaylistFailover(fetch::StreamKind kind);

@@ -19,7 +19,7 @@ export default defineConfig({
   },
   integrations: [
     starlight({
-      title: 'Alumbra',
+      title: 'Lux',
       description: 'A portable media player engine with an HTMLMediaElement-shaped API on every platform.',
       favicon: '/favicon.svg',
       locales: { root: { label: 'English', lang: siteLanguage } },

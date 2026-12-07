@@ -1,7 +1,7 @@
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
-include("${PROJECT_SOURCE_DIR}/cmake/AlumbraLayering.cmake")
+include("${PROJECT_SOURCE_DIR}/cmake/LuxLayering.cmake")
 cmake_language(DEFER DIRECTORY "${PROJECT_SOURCE_DIR}"
-  CALL alumbra_write_link_graph
+  CALL lux_write_link_graph
   "${PROJECT_BINARY_DIR}/layering/link-graph-$<CONFIG>.tsv")
 
 set(_layering_check "${PROJECT_SOURCE_DIR}/tools/layering/check_layering.py")
@@ -20,26 +20,55 @@ add_executable(umbra_wasm_smoke_test
   ../umbra/base/byte_reader_test.cc)
 target_link_libraries(umbra_wasm_smoke_test PRIVATE
   umbra::base GTest::gtest_main)
-alumbra_target_options(umbra_wasm_smoke_test)
+lux_target_options(umbra_wasm_smoke_test)
 target_compile_options(umbra_wasm_smoke_test PRIVATE -fno-exceptions)
-alumbra_add_test(TARGET umbra_wasm_smoke_test
+lux_add_test(TARGET umbra_wasm_smoke_test
   TEST_PREFIX "umbra_wasm_smoke_test."
   LABELS unit)
 
-find_program(ALUMBRA_NODE_EXECUTABLE NAMES node REQUIRED)
-alumbra_add_test(NAME web_bindings_test
-  COMMAND "${ALUMBRA_NODE_EXECUTABLE}" --test
+find_program(LUX_NODE_EXECUTABLE NAMES node REQUIRED)
+lux_add_test(NAME web_ui_icon_assets_test
+  COMMAND "${LUX_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/check_web_icon_assets.mjs"
+    "${PROJECT_SOURCE_DIR}/design/icons/icons.json"
+    "${PROJECT_BINARY_DIR}/web/ui/icon-url.mjs"
+  LABELS integration)
+lux_add_test(NAME web_bindings_test
+  COMMAND "${LUX_NODE_EXECUTABLE}" --test
     "${PROJECT_SOURCE_DIR}/web/bindings.test.mjs"
   LABELS unit)
-alumbra_add_test(NAME web_fetch_transport_test
-  COMMAND "${ALUMBRA_NODE_EXECUTABLE}" --test
+lux_add_test(NAME web_bindings_wasm_test
+  COMMAND "${LUX_NODE_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/web/bindings.wasm.test.mjs"
+    "$<TARGET_FILE:lux_web_bindings>"
+  LABELS integration)
+lux_add_test(NAME web_fetch_transport_test
+  COMMAND "${LUX_NODE_EXECUTABLE}" --test
     "${PROJECT_SOURCE_DIR}/web/fetch_transport.test.mjs"
   LABELS unit)
-alumbra_add_test(NAME web_bindings_copy_benchmark
-  COMMAND "${ALUMBRA_NODE_EXECUTABLE}"
+lux_add_test(NAME web_source_buffer_queue_test
+  COMMAND "${LUX_NODE_EXECUTABLE}" --test
+    "${PROJECT_SOURCE_DIR}/web/source_buffer_queue.test.mjs"
+  LABELS unit)
+add_executable(web_fetch_http_bridge fetch_http_bridge.cc)
+target_link_libraries(web_fetch_http_bridge PRIVATE penumbra::web_http)
+target_compile_options(web_fetch_http_bridge PRIVATE -fno-exceptions)
+target_link_options(web_fetch_http_bridge PRIVATE
+  "-sEXPORTED_FUNCTIONS=['_main','_malloc','_free']"
+  "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8']"
+  -sNO_EXIT_RUNTIME=1)
+set_target_properties(web_fetch_http_bridge PROPERTIES SUFFIX ".mjs")
+lux_target_options(web_fetch_http_bridge)
+lux_add_test(NAME web_fetch_http_bridge_test
+  COMMAND "${CMAKE_COMMAND}" -E env
+    "LUX_FETCH_TEST_MODULE=$<TARGET_FILE:web_fetch_http_bridge>"
+    "${LUX_NODE_EXECUTABLE}" --test
+    "${CMAKE_CURRENT_SOURCE_DIR}/fetch_http_bridge.test.mjs"
+  LABELS unit)
+lux_add_test(NAME web_bindings_copy_benchmark
+  COMMAND "${LUX_NODE_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/web/bindings.copy-benchmark.mjs"
   LABELS benchmark)
-alumbra_add_test(NAME web_bindings_codegen_test
+lux_add_test(NAME web_bindings_codegen_test
   COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tools/web/generate_bindings.py" --check
   LABELS unit)

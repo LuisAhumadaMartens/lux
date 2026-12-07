@@ -1,5 +1,6 @@
 add_executable(penumbra_reference_player_test
-  audio_trim_test.cc
+  audio_continuity_test.cc
+  audio_ring_test.cc
   decoder_chain_test.cc
   decoder_selection_test.cc
   drop_attribution_test.cc
@@ -16,6 +17,6 @@ target_link_libraries(penumbra_reference_player_test PRIVATE
   penumbra_fake_port
   umbra::base_test_support
   GTest::gtest_main)
-alumbra_target_options(penumbra_reference_player_test)
+lux_target_options(penumbra_reference_player_test)
 gtest_discover_tests(penumbra_reference_player_test
   TEST_PREFIX "penumbra_reference_player_test.")

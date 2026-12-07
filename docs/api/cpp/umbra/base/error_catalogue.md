@@ -2,7 +2,7 @@
 Public error catalogue, generated from `errors/catalogue.toml`.
 
 Codes are grouped by category in thousands. A released code is never renumbered, reused or given a new
-meaning. The [generated catalogue](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/reference/error-catalogue.md)
+meaning. The [generated catalogue](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/reference/error-catalogue.md)
 lists every code with its defaults.
 
 \include look_up_errors.cc
@@ -50,7 +50,7 @@ Playback continues with reduced function, for example without captions or ads.
 Playback cannot continue.
 
 \enum umbra::base::ErrorCode
-Stable numeric code of a catalogue error, shown in messages as `ALUMBRA-` followed by the number.
+Stable numeric code of a catalogue error, shown in messages as `LUX-` followed by the number.
 
 \struct umbra::base::ErrorCatalogueEntry
 Metadata of one catalogue error.

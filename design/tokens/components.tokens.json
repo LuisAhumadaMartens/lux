@@ -8,7 +8,7 @@
           "$value": "{color.control.background}",
           "$description": "Default player button surface.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -18,7 +18,7 @@
           "$value": "{color.control.hover}",
           "$description": "Hovered or D-pad highlighted button surface.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -28,7 +28,7 @@
           "$value": "{color.control.background}",
           "$description": "Focused button fill; the separate player.focus.ring token supplies the focus indicator.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -38,7 +38,7 @@
           "$value": "{color.control.pressed}",
           "$description": "Pressed button surface.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -48,7 +48,7 @@
           "$value": "{color.control.disabled}",
           "$description": "Disabled button surface.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -61,7 +61,7 @@
           "$value": "{color.control.foreground}",
           "$description": "Default player button label and icon on the default surface.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -71,7 +71,7 @@
           "$value": "{color.control.foreground}",
           "$description": "Hovered or D-pad highlighted player button label and icon.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -81,7 +81,7 @@
           "$value": "{color.control.foreground}",
           "$description": "Focused player button label and icon on the focused button fill.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -91,7 +91,7 @@
           "$value": "{color.control.foreground}",
           "$description": "Pressed player button label and icon.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -101,7 +101,7 @@
           "$value": "{color.text.disabled}",
           "$description": "Disabled player button label and icon; disabled controls are exempt from the enabled-state contrast threshold.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -114,7 +114,7 @@
           "$value": "{radius.medium}",
           "$description": "Player button corner radius.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -129,7 +129,7 @@
           "$value": "{color.focus.ring}",
           "$description": "Visible keyboard and D-pad focus ring.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -144,7 +144,7 @@
           "$value": "{color.border.subtle}",
           "$description": "Unplayed seekbar track.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "stable"
             }
@@ -157,7 +157,7 @@
           "$value": "{color.accent.played}",
           "$description": "Played seekbar track color.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "experimental"
             }
@@ -172,7 +172,7 @@
           "$value": "{color.text.primary}",
           "$description": "Caption text foreground; reserved for the M3 caption-style milestone.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "experimental"
             }
@@ -185,7 +185,7 @@
           "$value": "{color.surface.scrim}",
           "$description": "Caption background window; reserved for the M3 caption-style milestone.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "experimental"
             }
@@ -198,7 +198,7 @@
           "$value": "{typography.font_size.caption}",
           "$description": "Caption text size; reserved for M3 user-adjustable styles.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "experimental"
             }
@@ -214,7 +214,7 @@
             "$value": "{color.control.background}",
             "$description": "Reserved surface for player-owned ad chrome in M5.",
             "$extensions": {
-              "com.alumbra": {
+              "com.lux": {
                 "tier": "component",
                 "stability": "experimental"
               }
@@ -230,7 +230,7 @@
           "$value": "{color.surface.overlay}",
           "$description": "Reserved ad-band surface; path mapping example preserving underscores.",
           "$extensions": {
-            "com.alumbra": {
+            "com.lux": {
               "tier": "component",
               "stability": "experimental"
             }
@@ -246,7 +246,7 @@
             "$value": "{color.surface.elevated}",
             "$description": "Distinct reserved ad band path used to prove injective output-name mapping.",
             "$extensions": {
-              "com.alumbra": {
+              "com.lux": {
                 "tier": "component",
                 "stability": "experimental"
               }

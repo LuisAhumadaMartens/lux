@@ -30,7 +30,7 @@ struct Cursor {
 };
 
 std::map<std::string, std::set<std::string>> ReadComponents() {
-  std::ifstream file(ALUMBRA_FFMPEG_COMPONENTS_FILE);
+  std::ifstream file(LUX_FFMPEG_COMPONENTS_FILE);
   std::map<std::string, std::set<std::string>> components;
   std::string line;
   while (std::getline(file, line)) {
@@ -42,7 +42,7 @@ std::map<std::string, std::set<std::string>> ReadComponents() {
                 (fields.size() == 3 && fields[2] == "patent"))
         << line;
     if (fields.size() >= 2) {
-      if (fields.size() == 3 && !ALUMBRA_FFMPEG_PATENT_DECODERS) {
+      if (fields.size() == 3 && !LUX_FFMPEG_PATENT_DECODERS) {
         continue;
       }
       components[fields[0]].insert(fields[1]);
@@ -59,9 +59,19 @@ std::set<std::string> Split(const char* names) {
 TEST(FfmpegComponentsTest, TheListFileIsNotEmpty) {
   const auto components = ReadComponents();
   EXPECT_EQ(components.at("decoder").size(),
-            ALUMBRA_FFMPEG_PATENT_DECODERS ? 13U : 8U);
+            LUX_FFMPEG_PATENT_DECODERS ? 13U : 8U);
   EXPECT_FALSE(components.at("parser").empty());
   EXPECT_FALSE(components.at("demuxer").empty());
+}
+
+TEST(FfmpegComponentsTest, PatentFreeBuildKeepsParserRequiredByAc3Demuxers) {
+  if (LUX_FFMPEG_PATENT_DECODERS) {
+    GTEST_SKIP() << "This requirement is exercised by the patent-free build.";
+  }
+  const auto components = ReadComponents();
+  EXPECT_THAT(components.at("parser"), ::testing::Contains("ac3"));
+  EXPECT_THAT(components.at("demuxer"), ::testing::Contains("ac3"));
+  EXPECT_THAT(components.at("demuxer"), ::testing::Contains("eac3"));
 }
 
 TEST(FfmpegComponentsTest, ConfigureLineCarriesTheReviewedBaseline) {
@@ -160,7 +170,8 @@ TEST(FfmpegComponentsTest, OnlyTheDecoderDependenciesAmongBitstreamFilters) {
   while (const AVBitStreamFilter* filter = av_bsf_iterate(&cursor.state)) {
     filters.emplace_back(filter->name);
   }
-  EXPECT_THAT(filters, ::testing::ElementsAre("vp9_superframe_split"));
+  EXPECT_THAT(filters,
+              ::testing::ElementsAre("vp9_superframe_split", "source", "sink"));
 }
 
 TEST(FfmpegComponentsTest, NativeAv1DecodingIsAbsent) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -138,6 +139,43 @@ CaptionRect InitialRect(const CaptionCueLayout& cue, const CaptionRect& safe) {
   return VerticalRect(cue, safe, width, height);
 }
 
+struct OverlapSearch {
+  int region_id;
+  std::span<const PositionedCaption> placed;
+  std::span<const CaptionCueLayout> cues;
+  bool vertical;
+  float low;
+  float high;
+  float step;
+
+  [[nodiscard]] bool Collides(const CaptionRect& candidate) const {
+    return std::ranges::any_of(placed, [&](const PositionedCaption& item) {
+      const CaptionCueLayout& other = cues[item.cue_index];
+      return (region_id == 0 || other.region_id == 0 ||
+              region_id == other.region_id) &&
+             Intersects(candidate, item.rect);
+    });
+  }
+
+  [[nodiscard]] std::optional<CaptionRect> Find(const CaptionRect& rect,
+                                                bool toward_start) const {
+    CaptionRect candidate = rect;
+    float& coordinate = vertical ? candidate.x : candidate.y;
+    const float boundary = toward_start ? low : high;
+    const float delta = toward_start ? -step : step;
+    for (int count = 0; count < kMaxAvoidanceSteps; ++count) {
+      if (coordinate == boundary) {
+        break;
+      }
+      coordinate = Clamp(coordinate + delta, low, high);
+      if (!Collides(candidate)) {
+        return candidate;
+      }
+    }
+    return std::nullopt;
+  }
+};
+
 CaptionRect AvoidOverlaps(CaptionRect rect, const CaptionCueLayout& cue,
                           const CaptionRect& safe,
                           const std::vector<PositionedCaption>& placed,
@@ -146,36 +184,28 @@ CaptionRect AvoidOverlaps(CaptionRect rect, const CaptionCueLayout& cue,
     return rect;
   }
   const bool vertical = cue.writing_mode != CaptionWritingMode::kHorizontal;
-  const float step = std::max(1.0F, cue.line_height);
   const bool shift_toward_start =
       cue.region_scroll_up ||
       cue.writing_mode == CaptionWritingMode::kVerticalRl ||
       (cue.writing_mode == CaptionWritingMode::kHorizontal &&
        (cue.snap_line.value_or(-1) < 0 || cue.bottom_anchored));
-  for (int count = 0; count < kMaxAvoidanceSteps; ++count) {
-    bool collision = false;
-    for (const PositionedCaption& item : placed) {
-      const CaptionCueLayout& other = cues[item.cue_index];
-      if (cue.region_id != 0 && other.region_id != 0 &&
-          cue.region_id != other.region_id) {
-        continue;
-      }
-      if (Intersects(rect, item.rect)) {
-        collision = true;
-        break;
-      }
-    }
-    if (!collision) {
-      return rect;
-    }
-    const float delta = shift_toward_start ? -step : step;
-    if (vertical) {
-      rect.x += delta;
-      rect.x = Clamp(rect.x, safe.x, safe.x + safe.width - rect.width);
-    } else {
-      rect.y += delta;
-      rect.y = Clamp(rect.y, safe.y, safe.y + safe.height - rect.height);
-    }
+  const OverlapSearch search{.region_id = cue.region_id,
+                             .placed = placed,
+                             .cues = cues,
+                             .vertical = vertical,
+                             .low = vertical ? safe.x : safe.y,
+                             .high = vertical
+                                         ? safe.x + safe.width - rect.width
+                                         : safe.y + safe.height - rect.height,
+                             .step = std::max(1.0F, cue.line_height)};
+  if (!search.Collides(rect)) {
+    return rect;
+  }
+  if (const auto preferred = search.Find(rect, shift_toward_start)) {
+    return *preferred;
+  }
+  if (const auto alternate = search.Find(rect, !shift_toward_start)) {
+    return *alternate;
   }
   return rect;
 }

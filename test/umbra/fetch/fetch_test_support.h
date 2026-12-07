@@ -5,7 +5,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -50,6 +53,7 @@ struct Event {
 class RecordingSink final : public SegmentSink {
  public:
   void OnInitSegment(InitSegmentData init) override {
+    init_bytes.push_back(init.bytes);
     events.push_back({.kind = Event::Kind::kInit,
                       .stream = init.kind,
                       .generation = init.generation,
@@ -58,6 +62,9 @@ class RecordingSink final : public SegmentSink {
                       .track = init.track.Value(),
                       .bytes = init.bytes.size(),
                       .code = absl::StatusCode::kOk});
+    if (on_init_segment) {
+      on_init_segment(init.kind);
+    }
   }
   void OnMediaSegment(MediaSegmentData media) override {
     events.push_back({.kind = Event::Kind::kMedia,
@@ -118,6 +125,9 @@ class RecordingSink final : public SegmentSink {
                       .track = track.Value(),
                       .bytes = provider.is_resolved() ? 1U : 0U,
                       .code = absl::StatusCode::kOk});
+    if (on_index_resolved) {
+      on_index_resolved(kind);
+    }
   }
 
   [[nodiscard]] std::vector<int64_t> MediaSequences(StreamKind kind) const {
@@ -136,9 +146,12 @@ class RecordingSink final : public SegmentSink {
   }
 
   std::vector<Event> events;
+  std::vector<penumbra::SharedBytes> init_bytes;
   std::vector<absl::Status> errors;
   std::vector<size_t> media_chunk_sizes;
   bool stream_media = false;
+  std::function<void(StreamKind)> on_init_segment;
+  std::function<void(StreamKind)> on_index_resolved;
 };
 
 class FixedPolicy final : public LoadPolicy {
@@ -174,13 +187,21 @@ class FakeResolver final : public IndexResolver {
     urls.push_back(url);
     locations.push_back(location.uri);
     sizes.push_back(bytes.size());
+    bodies.push_back(bytes);
+    ranges.push_back(location.byte_range);
+    if (const auto found = indexes.find(url); found != indexes.end()) {
+      return found->second;
+    }
     return index;
   }
 
   std::shared_ptr<const manifest::SegmentIndex> index;
+  std::map<std::string, std::shared_ptr<const manifest::SegmentIndex>> indexes;
   std::vector<std::string> urls;
   std::vector<std::string> locations;
   std::vector<size_t> sizes;
+  std::vector<penumbra::SharedBytes> bodies;
+  std::vector<std::optional<manifest::ByteRange>> ranges;
 };
 
 inline MediaTime Seconds(int64_t seconds) {

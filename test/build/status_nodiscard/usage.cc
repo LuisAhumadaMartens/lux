@@ -4,7 +4,7 @@
 [[nodiscard]] absl::StatusOr<int> FallibleValue();
 
 void UseStatus() {
-#ifdef ALUMBRA_IGNORE_STATUS
+#ifdef LUX_IGNORE_STATUS
   Fallible();
   FallibleValue();
   umbra::base::MakeError(umbra::base::ErrorCode::kPlayerInternal,

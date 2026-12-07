@@ -1,0 +1,22 @@
+{
+  "icon.play": "icon_play",
+  "icon.pause": "icon_pause",
+  "icon.volume_on": "icon_volume_on",
+  "icon.volume": "icon_volume_on",
+  "icon.volume_off": "icon_volume_off",
+  "icon.mute": "icon_volume_off",
+  "icon.fullscreen_enter": "icon_fullscreen_enter",
+  "icon.fullscreen": "icon_fullscreen_enter",
+  "icon.fullscreen_exit": "icon_fullscreen_exit",
+  "icon.settings": "icon_settings",
+  "icon.skip_ad": "icon_skip_ad",
+  "icon.error": "icon_error",
+  "icon.dot": "icon_dot",
+  "icon.seek": "icon_seek",
+  "icon.seek_back": "icon_seek_back",
+  "icon.seek_forward": "icon_seek_forward",
+  "icon.volume_low": "icon_volume_low",
+  "icon.pip": "icon_pip",
+  "icon.captions": "icon_captions",
+  "icon.spinner": "icon_spinner"
+}

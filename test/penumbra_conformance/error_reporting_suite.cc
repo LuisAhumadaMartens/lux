@@ -16,7 +16,7 @@
 namespace penumbra::conformance {
 namespace {
 
-constexpr absl::string_view kPayloadUrl = "type.alumbra.dev/conformance";
+constexpr absl::string_view kPayloadUrl = "type.lux.dev/conformance";
 
 std::optional<PortError> LastError(const std::vector<PlayerEvent>& events) {
   std::optional<PortError> result;
@@ -31,7 +31,7 @@ std::optional<PortError> LastError(const std::vector<PlayerEvent>& events) {
 }
 
 TEST_P(ErrorReportingConformance, ErrorEventKeepsStatusCategoryAndHint) {
-  ALUMBRA_PORT_REQUIRE(Capability::kErrorInjection);
+  LUX_PORT_REQUIRE(Capability::kErrorInjection);
   ASSERT_TRUE(Create().ok());
   Run([this] {
     EXPECT_TRUE(
@@ -51,7 +51,7 @@ TEST_P(ErrorReportingConformance, ErrorEventKeepsStatusCategoryAndHint) {
 }
 
 TEST_P(ErrorReportingConformance, StatusPayloadsSurviveTheBoundary) {
-  ALUMBRA_PORT_REQUIRE(Capability::kErrorInjection);
+  LUX_PORT_REQUIRE(Capability::kErrorInjection);
   ASSERT_TRUE(Create().ok());
   absl::Status status = absl::InternalError("decoder failed");
   status.SetPayload(kPayloadUrl, absl::Cord("detail"));
@@ -71,7 +71,7 @@ TEST_P(ErrorReportingConformance, StatusPayloadsSurviveTheBoundary) {
 }
 
 TEST_P(ErrorReportingConformance, AnOkStatusIsNeverReportedAsAnError) {
-  ALUMBRA_PORT_REQUIRE(Capability::kErrorInjection);
+  LUX_PORT_REQUIRE(Capability::kErrorInjection);
   ASSERT_TRUE(Create().ok());
   Run([this] {
     EXPECT_FALSE(Harness().InjectError(CurrentPlayer(), {}).ok());
@@ -80,7 +80,7 @@ TEST_P(ErrorReportingConformance, AnOkStatusIsNeverReportedAsAnError) {
 }
 
 TEST_P(ErrorReportingConformance, ErrorsCarryTheCurrentTicket) {
-  ALUMBRA_PORT_REQUIRE(Capability::kErrorInjection);
+  LUX_PORT_REQUIRE(Capability::kErrorInjection);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(DoSeek(2, MediaTime::Zero()).ok());
   Run([this] {

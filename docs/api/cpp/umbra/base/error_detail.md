@@ -3,7 +3,7 @@ Structured detail of an Umbra error.
 
 Umbra attaches it to a non-OK `absl::Status`. The Abseil-based helpers that attach and read it, `MakeError`,
 `AttachErrorDetail` and `GetErrorDetail`, are internal; see
-[errors](https://github.com/LuisAhumadaMartens/alumbra/blob/main/docs/architecture/errors.md).
+[errors](https://github.com/LuisAhumadaMartens/lux/blob/main/docs/architecture/errors.md).
 
 \struct umbra::base::ErrorDetail
 Catalogue code, runtime classification, diagnostic context and cause of an error.

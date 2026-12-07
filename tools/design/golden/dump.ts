@@ -84,11 +84,11 @@ for (const selection of selections()) {
 }
 
 const semantic: Overrides = {
-  alumbra_token_color_scontrol_sbackground: srgb(0.25, 0.5, 0.75, 1),
+  lux_token_color_scontrol_sbackground: srgb(0.25, 0.5, 0.75, 1),
 };
 const component: Overrides = {
   ...semantic,
-  alumbra_token_player_sbutton_sbackground_sfocus: srgb(0.125, 0.25, 0.375, 0.5),
+  lux_token_player_sbutton_sbackground_sfocus: srgb(0.125, 0.25, 0.375, 0.5),
 };
 
 console.log(

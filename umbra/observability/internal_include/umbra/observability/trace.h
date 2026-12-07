@@ -10,8 +10,8 @@
 
 #include "umbra/observability/category.h"
 
-#ifndef ALUMBRA_TRACE_ENABLED
-#define ALUMBRA_TRACE_ENABLED 1
+#ifndef LUX_TRACE_ENABLED
+#define LUX_TRACE_ENABLED 1
 #endif
 
 namespace umbra::observability {
@@ -77,17 +77,17 @@ class ScopedTrace {
 
 }
 
-#define ALUMBRA_INTERNAL_CONCAT_(a, b) a##b
-#define ALUMBRA_INTERNAL_CONCAT(a, b) ALUMBRA_INTERNAL_CONCAT_(a, b)
+#define LUX_INTERNAL_CONCAT_(a, b) a##b
+#define LUX_INTERNAL_CONCAT(a, b) LUX_INTERNAL_CONCAT_(a, b)
 
-#if ALUMBRA_TRACE_ENABLED
+#if LUX_TRACE_ENABLED
 
-#define ALUMBRA_TRACE(category, name)                                \
-  const ::umbra::observability::ScopedTrace ALUMBRA_INTERNAL_CONCAT( \
-      alumbra_trace_scope_, __LINE__)(                               \
-      ::umbra::observability::Category::category, "" name)
+#define LUX_TRACE(category, name)                                             \
+  const ::umbra::observability::ScopedTrace LUX_INTERNAL_CONCAT(              \
+      lux_trace_scope_, __LINE__)(::umbra::observability::Category::category, \
+                                  "" name)
 
-#define ALUMBRA_TRACE_INSTANT(category, name)            \
+#define LUX_TRACE_INSTANT(category, name)                \
   if (!::umbra::observability::TraceEnabled(             \
           ::umbra::observability::Category::category)) { \
   } else                                                 \
@@ -95,7 +95,7 @@ class ScopedTrace {
         ::umbra::observability::Category::category,      \
         ::umbra::observability::TracePhase::kInstant, "" name, 0)
 
-#define ALUMBRA_TRACE_COUNTER(category, name, value)           \
+#define LUX_TRACE_COUNTER(category, name, value)               \
   if (!::umbra::observability::TraceEnabled(                   \
           ::umbra::observability::Category::category)) {       \
   } else                                                       \
@@ -106,9 +106,9 @@ class ScopedTrace {
 
 #else
 
-#define ALUMBRA_TRACE(category, name) static_assert(true)
-#define ALUMBRA_TRACE_INSTANT(category, name) static_assert(true)
-#define ALUMBRA_TRACE_COUNTER(category, name, value) \
+#define LUX_TRACE(category, name) static_assert(true)
+#define LUX_TRACE_INSTANT(category, name) static_assert(true)
+#define LUX_TRACE_COUNTER(category, name, value) \
   static_cast<void>(sizeof(value))
 
 #endif

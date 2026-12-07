@@ -1,6 +1,6 @@
 # C++ feature policy
 
-This page implements [ADR-0013](adr/0013-cpp-language-standard.md). Alumbra's own targets build as **C++23**;
+This page implements [ADR-0013](adr/0013-cpp-language-standard.md). Lux's own targets build as **C++23**;
 installed public headers stay **C++20**, so embedders need only a C++20 compiler. Like Chromium's
 [Modern C++ use in Chromium](https://chromium.googlesource.com/chromium/src/+/main/styleguide/c++/c++-features.md),
 every C++23 feature has one of three states:
@@ -30,7 +30,7 @@ platform-enablement tasks (#143 for Emscripten, #181 for the NDK) add it.
 ## Pinned toolchains
 
 **Requested** floors are the ADR-0013 floors. Configuration checks the compiler, its standard library and, on
-Apple, the Xcode or Command Line Tools version (`cmake/AlumbraToolchain.cmake`) and rejects anything older.
+Apple, the Xcode or Command Line Tools version (`cmake/LuxToolchain.cmake`) and rejects anything older.
 **Verified** lists the exact toolchains whose probe results are recorded under [Probe evidence](#probe-evidence).
 
 | Requested floor | Verified with | Status |
@@ -188,7 +188,7 @@ check the pass/fail rules:
 ctest --preset debug -L cxx_probe --output-on-failure
 ```
 
-The probe project also runs on its own, with any toolchain file, including cross toolchains that Alumbra
+The probe project also runs on its own, with any toolchain file, including cross toolchains that Lux
 itself cannot build for yet:
 
 ```sh

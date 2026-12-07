@@ -159,9 +159,8 @@ absl::Status MatroskaDemuxer::OnSimpleBlock(
 
 absl::Status MatroskaDemuxer::OnBlockGroup(const penumbra::SharedBytes& element,
                                            size_t header_size) {
-  ALUMBRA_ASSIGN_OR_RETURN(
-      const MkvBlockGroup group,
-      ParseBlockGroup(element.span().subspan(header_size)));
+  LUX_ASSIGN_OR_RETURN(const MkvBlockGroup group,
+                       ParseBlockGroup(element.span().subspan(header_size)));
   MkvBlockInput input;
   input.element = &element;
   input.block_offset = header_size + group.block_offset;
@@ -176,7 +175,7 @@ absl::Status MatroskaDemuxer::OnBlockGroup(const penumbra::SharedBytes& element,
 absl::Status MatroskaDemuxer::EmitBlock(const MkvBlockInput& input) {
   const EbmlBytes bytes =
       input.element->span().subspan(input.block_offset, input.block_size);
-  ALUMBRA_ASSIGN_OR_RETURN(const MkvBlock block, ParseBlock(bytes));
+  LUX_ASSIGN_OR_RETURN(const MkvBlock block, ParseBlock(bytes));
   Track* track = FindTrack(block.track_number);
   if (track == nullptr) {
     ++stats_.dropped_blocks;
@@ -206,17 +205,17 @@ absl::Status MatroskaDemuxer::EmitFrames(Track& track,
                                          int64_t first_pts) {
   const MkvTrackConfig& config = track.config;
   const penumbra::Rational base = config.stream.time_base;
-  ALUMBRA_ASSIGN_OR_RETURN(const std::vector<penumbra::SharedBytes> frames,
-                           SliceFrames(*input.element, input.block_offset,
-                                       block, config.header_strip));
+  LUX_ASSIGN_OR_RETURN(const std::vector<penumbra::SharedBytes> frames,
+                       SliceFrames(*input.element, input.block_offset, block,
+                                   config.header_strip));
   std::optional<int64_t> block_duration;
   if (input.duration.has_value() && *input.duration <= kMaxMkvTimeline) {
     block_duration =
         penumbra::Rescale(static_cast<int64_t>(*input.duration), scale_base_,
                           NanosecondBase(), penumbra::Rounding::kNearest);
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::vector<std::optional<int64_t>> durations,
-                           FrameDurations(config, frames, block_duration));
+  LUX_ASSIGN_OR_RETURN(const std::vector<std::optional<int64_t>> durations,
+                       FrameDurations(config, frames, block_duration));
   const std::optional<int64_t> padding = PaddingTicks(input, base);
   int64_t offset_ns = 0;
   for (size_t index = 0; index < frames.size(); ++index) {

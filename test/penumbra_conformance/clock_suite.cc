@@ -16,12 +16,57 @@ namespace {
 
 constexpr int kSteps = 10;
 
+PlayerConfig VideoOnlyConfig() {
+  PlayerConfig config = DefaultPlayerConfig();
+  config.streams = {VideoStream()};
+  return config;
+}
+
+}
+
+TEST_P(ClockConformance, SnapshotLatencyIsUnknownOrNonNegative) {
+  ASSERT_TRUE(Create().ok());
+  absl::StatusOr<PlaybackSnapshot> created;
+  absl::StatusOr<PlaybackSnapshot> playing;
+  absl::StatusOr<PlaybackSnapshot> held;
+  Run([&] {
+    created = CurrentPlayer().GetSnapshot();
+    EXPECT_TRUE(CurrentPlayer().SetPlaybackRate(1).ok());
+    playing = CurrentPlayer().GetSnapshot();
+    EXPECT_TRUE(CurrentPlayer().SetPlaybackRate(0).ok());
+    held = CurrentPlayer().GetSnapshot();
+  });
+  for (const auto* snapshot : {&created, &playing, &held}) {
+    ASSERT_TRUE(snapshot->ok()) << snapshot->status();
+    const TimeDelta latency = (*snapshot)->audio_output_latency;
+    EXPECT_TRUE(latency.is_unknown() ||
+                (latency.is_finite() && latency >= TimeDelta::Zero()));
+    const MediaTime position = (*snapshot)->media_time;
+    EXPECT_TRUE(position.is_unknown() || position.is_finite());
+  }
+}
+
+TEST_P(ClockConformance, SnapshotLatencySurvivesSeekAndFlush) {
+  ASSERT_TRUE(Create().ok());
+  ASSERT_TRUE(DoSeek(2, MediaTime::FromSeconds(5)).ok());
+  absl::StatusOr<PlaybackSnapshot> sought;
+  Run([&] { sought = CurrentPlayer().GetSnapshot(); });
+  ASSERT_TRUE(DoFlush(3).ok());
+  absl::StatusOr<PlaybackSnapshot> flushed;
+  Run([&] { flushed = CurrentPlayer().GetSnapshot(); });
+  for (const auto* snapshot : {&sought, &flushed}) {
+    ASSERT_TRUE(snapshot->ok()) << snapshot->status();
+    const TimeDelta latency = (*snapshot)->audio_output_latency;
+    EXPECT_TRUE(latency.is_unknown() ||
+                (latency.is_finite() && latency >= TimeDelta::Zero()));
+  }
 }
 
 TEST_P(ClockConformance, MediaTimeNeverDecreasesWhilePlaying) {
-  ALUMBRA_PORT_REQUIRE(Capability::kClockAdvance);
-  ASSERT_TRUE(Create().ok());
+  LUX_PORT_REQUIRE(Capability::kClockAdvance);
+  ASSERT_TRUE(Create(VideoOnlyConfig()).ok());
   ASSERT_TRUE(DoSeek(2, MediaTime::FromSeconds(10)).ok());
+  Run([this] { EXPECT_TRUE(CurrentPlayer().SetPlaybackRate(1).ok()); });
   std::vector<MediaTime> positions;
   for (int step = 0; step < kSteps; ++step) {
     absl::StatusOr<PlaybackSnapshot> snapshot;
@@ -42,7 +87,7 @@ TEST_P(ClockConformance, MediaTimeNeverDecreasesWhilePlaying) {
 }
 
 TEST_P(ClockConformance, PausedPlayerDoesNotAdvance) {
-  ALUMBRA_PORT_REQUIRE(Capability::kClockAdvance);
+  LUX_PORT_REQUIRE(Capability::kClockAdvance);
   ASSERT_TRUE(Create().ok());
   ASSERT_TRUE(DoSeek(2, MediaTime::FromSeconds(3)).ok());
   absl::StatusOr<PlaybackSnapshot> snapshot;
@@ -57,12 +102,17 @@ TEST_P(ClockConformance, PausedPlayerDoesNotAdvance) {
 }
 
 TEST_P(ClockConformance, SeekAfterPlaybackResetsTheClock) {
-  ALUMBRA_PORT_REQUIRE(Capability::kClockAdvance);
-  ASSERT_TRUE(Create().ok());
+  LUX_PORT_REQUIRE(Capability::kClockAdvance);
+  ASSERT_TRUE(Create(VideoOnlyConfig()).ok());
+  Run([this] { EXPECT_TRUE(CurrentPlayer().SetPlaybackRate(1).ok()); });
   Run([this] {
     EXPECT_TRUE(
         Harness().AdvancePlayback(CurrentPlayer(), absl::Seconds(2)).ok());
   });
+  absl::StatusOr<PlaybackSnapshot> advanced;
+  Run([&] { advanced = CurrentPlayer().GetSnapshot(); });
+  ASSERT_TRUE(advanced.ok()) << advanced.status();
+  EXPECT_GE(advanced->media_time, MediaTime::FromSeconds(2));
   ASSERT_TRUE(DoSeek(2, MediaTime::FromSeconds(1)).ok());
   absl::StatusOr<PlaybackSnapshot> snapshot;
   Run([&] { snapshot = CurrentPlayer().GetSnapshot(); });
@@ -71,9 +121,10 @@ TEST_P(ClockConformance, SeekAfterPlaybackResetsTheClock) {
 }
 
 TEST_P(ClockConformance, FlushAfterPlaybackPreservesTheClock) {
-  ALUMBRA_PORT_REQUIRE(Capability::kClockAdvance);
-  ASSERT_TRUE(Create().ok());
+  LUX_PORT_REQUIRE(Capability::kClockAdvance);
+  ASSERT_TRUE(Create(VideoOnlyConfig()).ok());
   ASSERT_TRUE(DoSeek(2, MediaTime::FromSeconds(4)).ok());
+  Run([this] { EXPECT_TRUE(CurrentPlayer().SetPlaybackRate(1).ok()); });
   absl::StatusOr<PlaybackSnapshot> before;
   Run([&] {
     EXPECT_TRUE(
@@ -81,6 +132,7 @@ TEST_P(ClockConformance, FlushAfterPlaybackPreservesTheClock) {
     before = CurrentPlayer().GetSnapshot();
   });
   ASSERT_TRUE(before.ok()) << before.status();
+  EXPECT_GT(before->media_time, MediaTime::FromSeconds(4));
   ASSERT_TRUE(DoFlush(3).ok());
   absl::StatusOr<PlaybackSnapshot> after;
   Run([&] { after = CurrentPlayer().GetSnapshot(); });

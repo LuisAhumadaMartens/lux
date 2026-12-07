@@ -29,8 +29,6 @@ namespace internal {
 class PlayerAccess;
 }
 
-enum class FastSeekSnap { kPrevious, kNearest };
-
 struct PlayerOptions {
   std::function<void(std::function<void()> task,
                      std::chrono::microseconds delay)>
@@ -43,10 +41,10 @@ struct PlayerOptions {
   TraceSink trace_sink;
   bool headless = false;
   int preroll_ms = 500;
-  FastSeekSnap fast_seek_snap = FastSeekSnap::kPrevious;
   int text_cue_memory_budget_kb = 1024;
   double minimum_audible_rate = 0.25;
   double maximum_audible_rate = 4.0;
+  std::optional<std::string> ca_bundle_path;
 };
 
 class Player {
@@ -79,6 +77,10 @@ class Player {
   [[nodiscard]] double duration() const;
   [[nodiscard]] TimeRanges buffered() const;
   [[nodiscard]] TimeRanges seekable() const;
+  [[nodiscard]] std::optional<std::chrono::system_clock::time_point>
+  GetStartDate() const;
+  [[nodiscard]] std::optional<std::chrono::system_clock::time_point> DateAt(
+      double seconds) const;
 
   [[nodiscard]] ReadyState ready_state() const;
   [[nodiscard]] Preload preload() const;

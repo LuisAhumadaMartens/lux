@@ -5,10 +5,12 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "absl/time/time.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "umbra/base/error_detail.h"
@@ -36,6 +38,7 @@ struct SourceControl {
   std::vector<std::string> audio_selections;
   std::vector<std::string> video_selections;
   size_t video_selection_clears = 0;
+  std::optional<absl::Time> timeline_start;
   std::map<uint32_t, int64_t> cursor_ms;
 
   void CompleteOpen();
@@ -62,6 +65,9 @@ class FakeSampleSource final : public SampleSource {
   [[nodiscard]] bool ClearVideoTrackSelection() override;
   [[nodiscard]] std::string SelectedAudioTrackId() const override;
   [[nodiscard]] std::string SelectedVideoTrackId() const override;
+  [[nodiscard]] std::optional<absl::Time> DateAt(
+      penumbra::MediaTime position) const override;
+  [[nodiscard]] std::optional<absl::Time> TimelineStartDate() const override;
   void Close() override;
 
  private:

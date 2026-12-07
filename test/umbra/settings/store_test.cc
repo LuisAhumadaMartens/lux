@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -66,6 +67,26 @@ TEST_F(StoreTest, ExplicitStyleValuesOverrideAuthorValuesFieldByField) {
   EXPECT_TRUE(opacity.default_is_unset);
 }
 
+TEST_F(StoreTest, CaptionColoursRequireSixHexDigits) {
+  for (const auto key :
+       {kTextTextColour, kTextBackgroundColour, kTextWindowColour}) {
+    ASSERT_TRUE(store_.Set(Layer::kUser, key, std::string("#aB12ef")).ok());
+    for (const char* invalid :
+         {"", "#123", "#12345678", "123456", "#12345g", "#12345\n"}) {
+      EXPECT_TRUE(absl::IsInvalidArgument(
+          store_.Set(Layer::kUser, key, std::string(invalid))))
+          << invalid;
+      EXPECT_EQ(store_.Get(key), "#aB12ef");
+    }
+  }
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.SetFromString(Layer::kUser, "text.text_colour", "#xyzxyz")));
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.SetTyped(
+      Layer::kUser, "text.background_colour", std::string("#1122"))));
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.SetFromAssignment(Layer::kUser, "text.window_colour=#11223344")));
+}
+
 TEST_F(StoreTest, EachLayerOverridesLowerOnesAndResetRestoresTheLowerValue) {
   const Key<std::int64_t> key = kNetworkRetryMaxAttempts;
   ASSERT_TRUE(store_.Set(Layer::kPortDefault, key, 5).ok());
@@ -105,6 +126,22 @@ TEST_F(StoreTest, ResetLayerClearsEveryKeyInThatLayerOnly) {
   store_.Reset(Layer::kUser);
   EXPECT_EQ(store_.Get(kNetworkRetryMaxAttempts), 4);
   EXPECT_EQ(store_.Get(kObservabilityLogLevel), ObservabilityLogLevel::kInfo);
+}
+
+TEST_F(StoreTest, ResetByNameClearsOnlyTheNamedLayerAndRejectsUnknownKeys) {
+  ASSERT_TRUE(store_.Set(Layer::kIntegrator, kTextFontSizePercent, 150).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 100).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextTextColour, "#112233").ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kTextFontSizePercent, 200).ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Reset(Layer::kUser, "missing")));
+  EXPECT_TRUE(store_.IsExplicitlySet(kTextFontSizePercent));
+  ASSERT_TRUE(store_.Reset(Layer::kUser, "text.font_size_percent").ok());
+  EXPECT_FALSE(store_.IsExplicitlySet(kTextFontSizePercent));
+  EXPECT_TRUE(store_.IsExplicitlySet(kTextTextColour));
+  EXPECT_EQ(store_.Get(kTextFontSizePercent), 200);
+  store_.Reset(Layer::kSource, kTextFontSizePercent);
+  EXPECT_EQ(store_.Get(kTextFontSizePercent), 150);
+  EXPECT_TRUE(store_.Reset(Layer::kUser, "text.font_size_percent").ok());
 }
 
 TEST_F(StoreTest, InvalidSetReturnsInvalidArgumentAndLeavesTheStoreUnchanged) {
@@ -191,6 +228,44 @@ TEST_F(StoreTest, RestartKeysCannotBeOverriddenPerSource) {
                   .ok());
 }
 
+TEST_F(StoreTest, LiveSettingsValidatePerSourceAndRestoreLowerLayers) {
+  ASSERT_TRUE(store_.Set(Layer::kUser, kLiveCatchupMinRatePercent, 95).ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kLiveCatchupMinRatePercent, 98).ok());
+  EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 98);
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.Set(Layer::kSource, kLiveCatchupMinRatePercent, 49)));
+  EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 98);
+  ASSERT_TRUE(store_.Set(Layer::kSource, kLiveCatchupMaxRatePercent, 105).ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kLiveLowLatencyEnabled, true).ok());
+  store_.Reset(Layer::kSource);
+  EXPECT_EQ(store_.Get(kLiveCatchupMinRatePercent), 95);
+  EXPECT_EQ(store_.Get(kLiveCatchupMaxRatePercent), 103);
+  EXPECT_FALSE(store_.Get(kLiveLowLatencyEnabled));
+}
+
+TEST_F(StoreTest, ProtocolSettingsValidateAndRespectPlatformSupport) {
+  EXPECT_EQ(store_.Get(kNetworkSrtLatencyMs), absl::Milliseconds(120));
+  ASSERT_TRUE(
+      store_.Set(Layer::kSource, kNetworkSrtLatencyMs, absl::Milliseconds(20))
+          .ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.Set(
+      Layer::kSource, kNetworkSrtLatencyMs, absl::Milliseconds(8001))));
+  EXPECT_EQ(store_.Get(kNetworkSrtLatencyMs), absl::Milliseconds(20));
+  ASSERT_TRUE(
+      store_.SetFromString(Layer::kSource, "network.rtsp.transport", "udp")
+          .ok());
+  EXPECT_EQ(store_.Get(kNetworkRtspTransport), NetworkRtspTransport::kUdp);
+  EXPECT_TRUE(absl::IsInvalidArgument(store_.SetFromString(
+      Layer::kSource, "network.rtsp.transport", "udp_multicast")));
+  ASSERT_TRUE(
+      store_.SetFromString(Layer::kSource, "network.srt.pbkeylen", "32").ok());
+  EXPECT_TRUE(absl::IsInvalidArgument(
+      store_.SetFromString(Layer::kSource, "network.srt.pbkeylen", "17")));
+  const Store web(GetRegistry(), Platform::kWeb);
+  EXPECT_FALSE(web.IsSupported(kNetworkSrtLatencyMs));
+  EXPECT_TRUE(web.IsSupported(kLiveCatchupMinRatePercent));
+}
+
 TEST_F(StoreTest, UnsupportedPlatformWritesAreAcceptedAndIgnored) {
   EXPECT_FALSE(store_.IsSupported(kEngineThreadsYieldBudgetMs));
   EXPECT_TRUE(store_.IsSupported(kNetworkRetryMaxAttempts));
@@ -206,6 +281,72 @@ TEST_F(StoreTest, UnsupportedPlatformWritesAreAcceptedAndIgnored) {
       web.Set(Layer::kUser, kEngineThreadsYieldBudgetMs, absl::Milliseconds(4))
           .ok());
   EXPECT_EQ(web.Get(kEngineThreadsYieldBudgetMs), absl::Milliseconds(4));
+}
+
+TEST_F(StoreTest, PlaybackPathIsValidatedAndAvailableOnApplePlatforms) {
+  for (const Platform platform :
+       {Platform::kMacos, Platform::kIos, Platform::kIpados, Platform::kTvos}) {
+    Store apple(GetRegistry(), platform);
+    EXPECT_TRUE(apple.IsSupported(kPlaybackPath));
+    EXPECT_EQ(apple.Get(kPlaybackPath), PlaybackPath::kAuto);
+    for (const auto& [text, expected] :
+         {std::pair{"pipeline", PlaybackPath::kPipeline},
+          std::pair{"avplayer", PlaybackPath::kAvplayer},
+          std::pair{"auto", PlaybackPath::kAuto}}) {
+      ASSERT_TRUE(
+          apple.SetFromString(Layer::kSource, "playback.path", text).ok());
+      EXPECT_EQ(apple.Get(kPlaybackPath), expected);
+    }
+    EXPECT_TRUE(absl::IsInvalidArgument(
+        apple.SetFromString(Layer::kSource, "playback.path", "invalid")));
+    EXPECT_EQ(apple.Get(kPlaybackPath), PlaybackPath::kAuto);
+  }
+  for (const Platform platform :
+       {Platform::kLinux, Platform::kWindows, Platform::kAndroid,
+        Platform::kGoogleTv, Platform::kWeb}) {
+    Store other(GetRegistry(), platform);
+    EXPECT_FALSE(other.IsSupported(kPlaybackPath));
+    ASSERT_TRUE(
+        other.SetFromString(Layer::kIntegrator, "playback.path", "pipeline")
+            .ok());
+    EXPECT_EQ(other.Get(kPlaybackPath), PlaybackPath::kAuto);
+  }
+}
+
+TEST_F(StoreTest, WebPresentationSettingsValidateAndRespectPlatformSupport) {
+  Store web(GetRegistry(), Platform::kWeb);
+  EXPECT_TRUE(web.IsSupported(kEngineMseManagedMediaSource));
+  EXPECT_EQ(web.Get(kEngineMseManagedMediaSource),
+            EngineMseManagedMediaSource::kAuto);
+  EXPECT_TRUE(web.IsSupported(kEngineMseAirplayAlternateSourceEnabled));
+  EXPECT_TRUE(web.Get(kEngineMseAirplayAlternateSourceEnabled));
+  EXPECT_FALSE(store_.IsSupported(kEngineMseAirplayAlternateSourceEnabled));
+  EXPECT_TRUE(web.IsSupported(kUiFullscreenMode));
+  EXPECT_EQ(web.Get(kUiFullscreenMode), UiFullscreenMode::kAuto);
+  EXPECT_TRUE(web.IsSupported(kUiFullscreenLockOrientation));
+  EXPECT_EQ(web.Get(kUiFullscreenLockOrientation),
+            UiFullscreenLockOrientation::kNone);
+  EXPECT_FALSE(store_.IsSupported(kUiFullscreenLockOrientation));
+  EXPECT_TRUE(web.IsSupported(kUiPipEnabled));
+  EXPECT_TRUE(web.Get(kUiPipEnabled));
+  EXPECT_TRUE(web.IsSupported(kUiPipAutoEnter));
+  EXPECT_TRUE(web.IsSupported(kUiPipMirrorCaptions));
+  EXPECT_FALSE(store_.IsSupported(kEngineMseManagedMediaSource));
+  EXPECT_FALSE(store_.IsSupported(kUiFullscreenMode));
+  EXPECT_FALSE(web.Get(kUiPipAutoEnter));
+  EXPECT_TRUE(web.Get(kUiPipMirrorCaptions));
+  ASSERT_TRUE(web.SetFromAssignment(Layer::kIntegrator,
+                                    "engine.mse.managed_media_source=always")
+                  .ok());
+  EXPECT_EQ(web.Get(kEngineMseManagedMediaSource),
+            EngineMseManagedMediaSource::kAlways);
+  EXPECT_TRUE(absl::IsInvalidArgument(web.SetFromAssignment(
+      Layer::kIntegrator, "engine.mse.managed_media_source=invalid")));
+  EXPECT_EQ(web.Get(kEngineMseManagedMediaSource),
+            EngineMseManagedMediaSource::kAlways);
+  ASSERT_TRUE(
+      web.SetFromAssignment(Layer::kUser, "ui.pip.auto_enter=true").ok());
+  EXPECT_TRUE(web.Get(kUiPipAutoEnter));
 }
 
 TEST_F(StoreTest, AutomaticZeroIsALiteralValueWithAnExplicitPolicy) {
@@ -315,6 +456,55 @@ TEST_F(ObserverTest, LockChangesNotifyWhenTheEffectiveValueChanges) {
             (std::vector<ObservabilityLogLevel>{
                 ObservabilityLogLevel::kDebug, ObservabilityLogLevel::kInfo,
                 ObservabilityLogLevel::kDebug}));
+}
+
+TEST_F(ObserverTest, ExplicitObserversReceiveSameValueSetResetAndLockChanges) {
+  std::vector<std::pair<std::int64_t, bool>> seen;
+  std::vector<std::int64_t> ordinary;
+  auto explicit_subscription = store_.ObserveWithExplicit<std::int64_t>(
+      kTextFontSizePercent, runner_,
+      [&](const std::int64_t& value, bool explicit_set) {
+        EXPECT_TRUE(runner_->RunsTasksInCurrentSequence());
+        seen.emplace_back(value, explicit_set);
+      });
+  auto ordinary_subscription = store_.Observe<std::int64_t>(
+      kTextFontSizePercent, runner_,
+      [&](const std::int64_t& value) { ordinary.push_back(value); });
+  ASSERT_TRUE(explicit_subscription.ok());
+  ASSERT_TRUE(ordinary_subscription.ok());
+
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 100).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 100).ok());
+  store_.SetUserLocked(kTextFontSizePercent, true);
+  store_.SetUserLocked(kTextFontSizePercent, true);
+  store_.SetUserLocked(kTextFontSizePercent, false);
+  ASSERT_TRUE(store_.Reset(Layer::kUser, "text.font_size_percent").ok());
+  EXPECT_TRUE(seen.empty());
+  environment_.RunUntilIdle();
+  EXPECT_EQ(seen, (std::vector<std::pair<std::int64_t, bool>>{
+                      {100, true}, {100, false}, {100, true}, {100, false}}));
+  EXPECT_TRUE(ordinary.empty());
+}
+
+TEST_F(ObserverTest, ExplicitObserversCaptureValueAndStateOncePerChange) {
+  std::vector<std::pair<std::int64_t, bool>> seen;
+  auto subscription = store_.ObserveWithExplicit<std::int64_t>(
+      kTextFontSizePercent, runner_,
+      [&](const std::int64_t& value, bool explicit_set) {
+        seen.emplace_back(value, explicit_set);
+      });
+  ASSERT_TRUE(subscription.ok());
+  ASSERT_TRUE(store_.Set(Layer::kSource, kTextFontSizePercent, 150).ok());
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 120).ok());
+  store_.Reset(Layer::kUser);
+  store_.Reset(Layer::kSource);
+  environment_.RunUntilIdle();
+  EXPECT_EQ(seen, (std::vector<std::pair<std::int64_t, bool>>{
+                      {150, false}, {150, true}, {150, false}, {100, false}}));
+  ASSERT_TRUE(store_.Set(Layer::kUser, kTextFontSizePercent, 120).ok());
+  subscription->Cancel();
+  environment_.RunUntilIdle();
+  EXPECT_EQ(seen.size(), 4);
 }
 
 TEST_F(ObserverTest, EachSubscriberIsDeliveredOnItsOwnRunnerAndCanCancel) {

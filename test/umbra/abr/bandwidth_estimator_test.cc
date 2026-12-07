@@ -1,11 +1,13 @@
 #include "umbra/abr/bandwidth_estimator.h"
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <variant>
 #include <vector>
 
 #include "absl/time/time.h"
+#include "absl/types/span.h"
 #include "gtest/gtest.h"
 #include "umbra/observability/metrics.h"
 
@@ -122,6 +124,123 @@ TEST(BandwidthEstimatorTest, ChunkSamplesUseActiveTransferDuration) {
   EXPECT_EQ(estimate.bandwidth_bps, 16000000);
   EXPECT_EQ(estimate.ttfb_ms, 300);
   EXPECT_EQ(estimate.sample_count, 1U);
+}
+
+TEST(BandwidthEstimatorTest, SaturatesExtremelyFastChunkSamples) {
+  auto estimator = CreateBandwidthEstimator(TestConfig());
+  estimator->AddChunkSample(std::numeric_limits<std::uint64_t>::max(),
+                            absl::Milliseconds(1), absl::Nanoseconds(1));
+  EXPECT_EQ(estimator->GetEstimate().bandwidth_bps,
+            std::numeric_limits<std::int64_t>::max());
+}
+
+TEST(ActiveTransferMeasurementTest, CombinesOnlyObservedIntervalsAcrossBursts) {
+  const std::vector<internal::ChunkArrival> chunks = {
+      {900000, absl::Milliseconds(0)},
+      {200000, absl::Milliseconds(100)},
+      {300000, absl::Milliseconds(200)},
+      {800000, absl::Milliseconds(1200)},
+      {500000, absl::Milliseconds(1300)}};
+  const auto measurement =
+      internal::MeasureActiveTransfer(chunks, absl::Milliseconds(100), 500000);
+  ASSERT_TRUE(measurement.has_value());
+  EXPECT_EQ(measurement->bytes, 1000000U);
+  EXPECT_EQ(measurement->active_transfer_time, absl::Milliseconds(300));
+
+  auto estimator = CreateBandwidthEstimator(TestConfig());
+  estimator->AddChunkSample(measurement->bytes, absl::Milliseconds(50),
+                            measurement->active_transfer_time);
+  EXPECT_EQ(estimator->GetEstimate().bandwidth_bps, 26666666);
+}
+
+TEST(ActiveTransferMeasurementTest, DiscardsSmallBurstsIndividually) {
+  const std::vector<internal::ChunkArrival> chunks = {
+      {1000, absl::Milliseconds(0)},  {99, absl::Milliseconds(1)},
+      {1000, absl::Milliseconds(20)}, {100, absl::Milliseconds(21)},
+      {1000, absl::Milliseconds(40)}, {99, absl::Milliseconds(41)}};
+  const auto measurement =
+      internal::MeasureActiveTransfer(chunks, absl::Milliseconds(1), 100);
+  ASSERT_TRUE(measurement.has_value());
+  EXPECT_EQ(measurement->bytes, 100U);
+  EXPECT_EQ(measurement->active_transfer_time, absl::Milliseconds(1));
+  EXPECT_FALSE(
+      internal::MeasureActiveTransfer(chunks, absl::Milliseconds(1), 101));
+}
+
+TEST(ActiveTransferMeasurementTest, DoesNotCountFirstChunkAfterIdle) {
+  const std::vector<internal::ChunkArrival> chunks = {
+      {1, absl::Milliseconds(0)},
+      {100, absl::Milliseconds(10)},
+      {10000, absl::Milliseconds(21)}};
+  const auto measurement =
+      internal::MeasureActiveTransfer(chunks, absl::Milliseconds(10), 100);
+  ASSERT_TRUE(measurement.has_value());
+  EXPECT_EQ(measurement->bytes, 100U);
+  EXPECT_EQ(measurement->active_transfer_time, absl::Milliseconds(10));
+  EXPECT_FALSE(internal::MeasureActiveTransfer(
+      std::vector<internal::ChunkArrival>{{100, absl::ZeroDuration()},
+                                          {10000, absl::Milliseconds(11)}},
+      absl::Milliseconds(10), 1));
+}
+
+TEST(ActiveTransferMeasurementTest, RejectsInvalidParametersAndLittleEvidence) {
+  const std::vector<internal::ChunkArrival> chunks = {
+      {100, absl::ZeroDuration()}, {1, absl::Milliseconds(1)}};
+  EXPECT_FALSE(internal::MeasureActiveTransfer({}, absl::Milliseconds(1), 1));
+  EXPECT_FALSE(internal::MeasureActiveTransfer(
+      absl::MakeConstSpan(chunks).first(1), absl::Milliseconds(1), 1));
+  EXPECT_FALSE(
+      internal::MeasureActiveTransfer(chunks, absl::ZeroDuration(), 1));
+  EXPECT_FALSE(
+      internal::MeasureActiveTransfer(chunks, absl::Milliseconds(-1), 1));
+  EXPECT_FALSE(
+      internal::MeasureActiveTransfer(chunks, absl::InfiniteDuration(), 1));
+  EXPECT_FALSE(
+      internal::MeasureActiveTransfer(chunks, absl::Milliseconds(1), 0));
+  EXPECT_FALSE(
+      internal::MeasureActiveTransfer(chunks, absl::Milliseconds(1), 2));
+  EXPECT_TRUE(
+      internal::MeasureActiveTransfer(chunks, absl::Milliseconds(1), 1));
+}
+
+TEST(ActiveTransferMeasurementTest, RejectsInvalidArrivalTimesAndEmptyChunks) {
+  const auto measure = [](const std::vector<internal::ChunkArrival>& chunks) {
+    return internal::MeasureActiveTransfer(chunks, absl::Milliseconds(10), 1);
+  };
+  EXPECT_FALSE(
+      measure({{1, absl::Milliseconds(-1)}, {1, absl::Milliseconds(1)}}));
+  EXPECT_FALSE(measure({{1, absl::ZeroDuration()}, {1, absl::ZeroDuration()}}));
+  EXPECT_FALSE(
+      measure({{1, absl::Milliseconds(2)}, {1, absl::Milliseconds(1)}}));
+  EXPECT_FALSE(
+      measure({{1, absl::ZeroDuration()}, {1, absl::InfiniteDuration()}}));
+  EXPECT_FALSE(
+      measure({{1, absl::InfiniteDuration()}, {1, absl::InfiniteDuration()}}));
+  EXPECT_FALSE(
+      measure({{0, absl::ZeroDuration()}, {1, absl::Milliseconds(1)}}));
+  EXPECT_FALSE(
+      measure({{1, absl::ZeroDuration()}, {0, absl::Milliseconds(1)}}));
+  EXPECT_FALSE(measure({{1, absl::ZeroDuration()},
+                        {1, absl::Milliseconds(1)},
+                        {1, absl::ZeroDuration()}}));
+}
+
+TEST(ActiveTransferMeasurementTest, RejectsByteOverflowWithinAndAcrossBursts) {
+  constexpr auto max = std::numeric_limits<std::uint64_t>::max();
+  const auto measure = [](const std::vector<internal::ChunkArrival>& chunks) {
+    return internal::MeasureActiveTransfer(chunks, absl::Milliseconds(1), 1);
+  };
+  EXPECT_FALSE(measure({{1, absl::Milliseconds(0)},
+                        {max, absl::Milliseconds(1)},
+                        {1, absl::Milliseconds(2)}}));
+  EXPECT_FALSE(measure({{1, absl::Milliseconds(0)},
+                        {max, absl::Milliseconds(1)},
+                        {1, absl::Milliseconds(3)},
+                        {1, absl::Milliseconds(4)}}));
+  const auto measurement =
+      measure({{1, absl::Milliseconds(0)}, {max, absl::Milliseconds(1)}});
+  ASSERT_TRUE(measurement.has_value());
+  EXPECT_EQ(measurement->bytes, max);
 }
 
 TEST(BandwidthEstimatorTest, PublishesEstimateForQoeMetrics) {

@@ -19,6 +19,7 @@ MediaError numbers are metadata for #96, not a mapping implementation.
 | 1011 | NetworkTlsFailed | network | fatal | false | 2 | `Unavailable` | TLS connection could not be established or verified |
 | 1012 | NetworkRedirectRefused | network | fatal | false | 2 | `FailedPrecondition` | Redirect was refused or exceeded the limit |
 | 1013 | NetworkRangeUnsatisfiable | network | fatal | false | 2 | `OutOfRange` | Server cannot satisfy the requested byte range |
+| 1014 | NetworkTlsPostQuantumRequired | network | fatal | false | 2 | `FailedPrecondition` | TLS peer cannot negotiate the required post-quantum key exchange |
 | 2001 | ManifestInvalid | manifest | fatal | false | 4 | `InvalidArgument` | Manifest is invalid |
 | 3001 | MediaCorrupt | demux | fatal | false | 3 | `DataLoss` | Media data is corrupt |
 | 3002 | SourceTypeUnsupported | demux | fatal | false | 4 | `Unimplemented` | Source type is not supported |
@@ -27,6 +28,10 @@ MediaError numbers are metadata for #96, not a mapping implementation.
 | 4003 | DecoderInitializationFailed | decode | fatal | false | 3 | `Internal` | Video decoder failed to initialize |
 | 4004 | CapabilityChanged | decode | degraded | true | 3 | `Unavailable` | Decoder or output capability changed during playback |
 | 5001 | DrmLicenseDenied | drm | fatal | false | 3 | `PermissionDenied` | DRM licence denied |
+| 5002 | DrmConfigurationUnsupported | drm | fatal | false | 3 | `FailedPrecondition` | DRM configuration is unsupported |
+| 5003 | DrmSessionInvalidState | drm | fatal | false | 3 | `FailedPrecondition` | DRM session operation is invalid in the current state |
+| 5004 | DrmBackendFailure | drm | fatal | false | 3 | `Internal` | DRM backend failed without an error detail |
+| 5005 | DrmBackendOperationFailed | drm | fatal | false | 3 | `Internal` | DRM backend operation failed |
 | 6001 | TextInvalid | text | degraded | false | 3 | `InvalidArgument` | Caption data is invalid |
 | 7001 | AdsUnavailable | ads | degraded | false | 2 | `Unavailable` | Ad source is unavailable |
 | 8001 | SettingsInvalid | player | fatal | false | 4 | `InvalidArgument` | Setting value is invalid |

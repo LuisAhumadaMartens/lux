@@ -75,9 +75,9 @@ for theme in DesignTokens.Theme.allCases {
 }
 
 var semantic = DesignTokens.Overrides()
-semantic.alumbra_token_color_scontrol_sbackground = srgb(0.25, 0.5, 0.75, 1)
+semantic.lux_token_color_scontrol_sbackground = srgb(0.25, 0.5, 0.75, 1)
 var component = semantic
-component.alumbra_token_player_sbutton_sbackground_sfocus = srgb(0.125, 0.25, 0.375, 0.5)
+component.lux_token_player_sbutton_sbackground_sfocus = srgb(0.125, 0.25, 0.375, 0.5)
 
 print(
   "{\"language\":\"swift\",\"contexts\":{" + contexts.joined(separator: ",") + "},"

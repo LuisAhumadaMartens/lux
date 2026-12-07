@@ -1,7 +1,7 @@
 schema_version = 1
 root_fields = ["schema_version", "release", "settings"]
 required_fields = ["key", "type", "default", "unit", "platforms", "audience", "stability", "apply", "since", "description"]
-optional_fields = ["range", "values", "aliases", "deprecation", "auto", "explicitly_set", "default_state"]
+optional_fields = ["range", "values", "aliases", "deprecation", "auto", "explicitly_set", "default_state", "format"]
 types = ["boolean", "integer", "double", "enum", "string", "string_list", "duration", "byte_size"]
 units = ["", "ms", "bytes", "bps", "percent", "kb", "kbps"]
 platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]

@@ -3,8 +3,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -66,6 +68,7 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   void SetUp() override;
   void TearDown() override;
   [[nodiscard]] static bool Has(Capability capability);
+  [[nodiscard]] static bool HasGrantSource();
   void Run(ControlTaskRunner::Task task);
   void Settle();
   absl::Status Create(PlayerConfig config = {});
@@ -74,6 +77,11 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
                          std::shared_ptr<PlayerCallbacks> callbacks);
   void SetTicket(SeekTicket ticket) { ticket_ = ticket; }
   bool Grant(uint32_t track_id, size_t max_samples = 1);
+  std::optional<size_t> TakeGrant(uint32_t track_id, size_t max_samples = 1);
+  bool WaitForEvents(
+      const std::function<bool(const std::vector<PlayerEvent>&)>& done);
+  absl::Status SeekInBlock(SeekTicket ticket, MediaTime position);
+  absl::Status FlushInBlock(SeekTicket ticket);
   absl::Status DoSeek(SeekTicket ticket, MediaTime position);
   absl::Status DoFlush(SeekTicket ticket);
   void DestroyPlayer();
@@ -97,37 +105,49 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   SeekTicket ticket_ = 1;
 };
 
-#define ALUMBRA_PORT_REQUIRE(capability)                                      \
+#define LUX_PORT_REQUIRE(capability)                                          \
   do {                                                                        \
     if (!Has(capability)) {                                                   \
       GTEST_SKIP() << "port does not declare " << CapabilityName(capability); \
     }                                                                         \
   } while (false)
 
-#define ALUMBRA_PORT_CONFORMANCE_SUITES(X, ...) \
-  X(LifecycleConformance, __VA_ARGS__)          \
-  X(FlowControlConformance, __VA_ARGS__)        \
-  X(SeekTicketConformance, __VA_ARGS__)         \
-  X(ClockConformance, __VA_ARGS__)              \
-  X(CallbackThreadingConformance, __VA_ARGS__)  \
-  X(ErrorReportingConformance, __VA_ARGS__)     \
-  X(CapabilityConformance, __VA_ARGS__)         \
-  X(OutputConformance, __VA_ARGS__)             \
-  X(ComponentConformance, __VA_ARGS__)
+#define LUX_PORT_REQUIRE_GRANTS()                                             \
+  do {                                                                        \
+    if (!HasGrantSource()) {                                                  \
+      GTEST_SKIP() << "port declares neither "                                \
+                   << CapabilityName(Capability::kDataRequestHook) << " nor " \
+                   << CapabilityName(Capability::kAsyncGrants);               \
+    }                                                                         \
+  } while (false)
 
-#define ALUMBRA_PORT_CONFORMANCE_DECLARE(suite, ...) \
+#define LUX_PORT_CONFORMANCE_SUITES(X, ...)    \
+  X(LifecycleConformance, __VA_ARGS__)         \
+  X(FlowControlConformance, __VA_ARGS__)       \
+  X(SeekTicketConformance, __VA_ARGS__)        \
+  X(ClockConformance, __VA_ARGS__)             \
+  X(CallbackThreadingConformance, __VA_ARGS__) \
+  X(ErrorReportingConformance, __VA_ARGS__)    \
+  X(CapabilityConformance, __VA_ARGS__)        \
+  X(OutputConformance, __VA_ARGS__)            \
+  X(ComponentConformance, __VA_ARGS__)         \
+  X(TransportConformance, __VA_ARGS__)         \
+  X(StreamProviderConformance, __VA_ARGS__)    \
+  X(FallbackDemuxerConformance, __VA_ARGS__)
+
+#define LUX_PORT_CONFORMANCE_DECLARE(suite, ...) \
   class suite : public PortConformanceTest {};
 
-ALUMBRA_PORT_CONFORMANCE_SUITES(ALUMBRA_PORT_CONFORMANCE_DECLARE)
+LUX_PORT_CONFORMANCE_SUITES(LUX_PORT_CONFORMANCE_DECLARE)
 
-#define ALUMBRA_PORT_CONFORMANCE_INSTANTIATE_ONE(suite, prefix, cases) \
-  using ::penumbra::conformance::suite;                                \
-  INSTANTIATE_TEST_SUITE_P(prefix, suite, ::testing::ValuesIn(cases),  \
+#define LUX_PORT_CONFORMANCE_INSTANTIATE_ONE(suite, prefix, cases)    \
+  using ::penumbra::conformance::suite;                               \
+  INSTANTIATE_TEST_SUITE_P(prefix, suite, ::testing::ValuesIn(cases), \
                            ::penumbra::conformance::PortCaseName);
 
-#define ALUMBRA_INSTANTIATE_PORT_CONFORMANCE(prefix, cases)                 \
-  ALUMBRA_PORT_CONFORMANCE_SUITES(ALUMBRA_PORT_CONFORMANCE_INSTANTIATE_ONE, \
-                                  prefix, cases)
+#define LUX_INSTANTIATE_PORT_CONFORMANCE(prefix, cases)                     \
+  LUX_PORT_CONFORMANCE_SUITES(LUX_PORT_CONFORMANCE_INSTANTIATE_ONE, prefix, \
+                              cases)
 
 }
 

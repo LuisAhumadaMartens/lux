@@ -1,0 +1,7 @@
+1
+00:00:00,000 --> 00:00:02,000
+<b>SubRip</b> <font color="#ffd060">caption</font>
+
+2
+00:00:03,000 --> 00:00:04,000
+Second cue

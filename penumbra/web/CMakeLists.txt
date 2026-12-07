@@ -8,4 +8,4 @@ target_link_libraries(penumbra_web_http
 target_link_options(penumbra_web_http INTERFACE
   "SHELL:--pre-js ${PROJECT_SOURCE_DIR}/web/fetch_transport.mjs")
 target_compile_options(penumbra_web_http PRIVATE -fno-exceptions)
-alumbra_target_options(penumbra_web_http)
+lux_target_options(penumbra_web_http)

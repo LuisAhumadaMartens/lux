@@ -48,7 +48,7 @@ under SemVer ([ADR-0041](0041-releases-and-package-publication.md)).
 
 ### The boundary
 
-- Names start with `alumbra_`. An API version constant is exposed. Extensible structs begin with `struct_size`.
+- Names start with `lux_`. An API version constant is exposed. Extensible structs begin with `struct_size`.
   Deprecations are kept for one minor release, as in ADR-0023.
 - The generator from ADR-0017 emits enums, settings accessors, event payloads and the error catalogue. Behaviour is
   written by hand.
@@ -58,7 +58,7 @@ under SemVer ([ADR-0041](0041-releases-and-package-publication.md)).
 - **Handles.** Handles are opaque, generation-checked ids, not raw pointers. A released handle returns a defined
   error code. A player has a single owner. Only shared objects, such as tracks and events, are reference-counted.
 - **Errors.** Each call returns a code, with an `ErrorDetail` from the catalogue. Kotlin throws only for programmer
-  errors and delivers playback errors as events. Swift uses one `AlumbraError` type.
+  errors and delivers playback errors as events. Swift uses one `LuxError` type.
 
 ### Per language
 

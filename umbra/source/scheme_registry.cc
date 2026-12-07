@@ -92,17 +92,20 @@ absl::Status SchemeRegistry::RegisterElementaryStream(
 
 absl::Status SchemeRegistry::RegisterFrom(
     const penumbra::StreamProviderCatalogue& catalogue) {
+  SchemeRegistry staged = *this;
   for (auto& provider : catalogue.ByteStreamProviders()) {
-    if (absl::Status status = RegisterByteStream(provider); !status.ok()) {
-      return status;
-    }
-  }
-  for (auto& provider : catalogue.ElementaryStreamProviders()) {
-    if (absl::Status status = RegisterElementaryStream(provider);
+    if (absl::Status status = staged.RegisterByteStream(provider);
         !status.ok()) {
       return status;
     }
   }
+  for (auto& provider : catalogue.ElementaryStreamProviders()) {
+    if (absl::Status status = staged.RegisterElementaryStream(provider);
+        !status.ok()) {
+      return status;
+    }
+  }
+  entries_.merge(staged.entries_);
   return absl::OkStatus();
 }
 

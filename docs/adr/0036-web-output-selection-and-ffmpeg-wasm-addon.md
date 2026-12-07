@@ -54,7 +54,7 @@ first frame is error recovery, not a path switch.
 ### The layers
 
 1. **Hardware first.** MSE, then WebCodecs. This is the default and covers most streams.
-2. **Container gaps.** Alumbra's own C++ demuxers, running in WASM, remux the stream to fMP4 with no decoding, and the
+2. **Container gaps.** Lux's own C++ demuxers, running in WASM, remux the stream to fMP4 with no decoding, and the
    result feeds MSE. This ships in M4 and adds no licence cost.
 3. **Audio codec gaps** (AC-3, E-AC-3, DTS, TrueHD, MP2 and others). FFmpeg audio decoders in WASM produce PCM for
    the Web Audio sink (#149).
@@ -62,7 +62,7 @@ first frame is error recovery, not a path switch.
    resort. The player reports clearly when a weak device cannot keep up, using the drop trigger of ADR-0029 and a cap
    on ABR (D-11), and it reports it through the error and warning model, not silently.
 
-Layers 3 and 4 live in an on-demand add-on, **`alumbra-ffmpeg`**. It is downloaded only when a stream needs it, and
+Layers 3 and 4 live in an on-demand add-on, **`lux-ffmpeg`**. It is downloaded only when a stream needs it, and
 lands right after M4.
 
 ### Selection rules
@@ -94,7 +94,7 @@ lands right after M4.
 
 This ADR supersedes ADR-0014's web restriction for this one module only:
 
-- `alumbra-ffmpeg` is a separately loaded, separately versioned and replaceable WASM module. The core WASM bundle
+- `lux-ffmpeg` is a separately loaded, separately versioned and replaceable WASM module. The core WASM bundle
   stays free of LGPL code.
 - Apple artefacts stay LGPL-free. The add-on is not built for them.
 - The ADR-0014 conditions apply: a review entry with exact version, features and build flags, a narrow decoder-only
@@ -104,7 +104,7 @@ This ADR supersedes ADR-0014's web restriction for this one module only:
 - Whether a replaceable WASM module satisfies LGPL section 6 in practice is unverified and needs a legal read
   before release. If it does not, the add-on does not ship, and layers 3 and 4 fall back to a clear "unsupported
   codec" error.
-- The add-on is fetched from the integrator's hosting by default and checked against an integrity hash. Alumbra
+- The add-on is fetched from the integrator's hosting by default and checked against an integrity hash. Lux
   fetches nothing from a third-party host on its own.
 
 ### Settings
@@ -129,7 +129,7 @@ Keys follow ADR-0017, where platforms never appear in a key, so the brief's `web
 **Follow-ups**
 - #147 builds the MSE path, #148 the WebCodecs and WebGL path, #149 the Web Audio sink and #151 probing and
   selection. #151 implements the rules above, and decides the mixed-path question.
-- New task: build the `alumbra-ffmpeg` WASM add-on, with a narrow FFmpeg decoder build, SIMD, a threaded variant
+- New task: build the `lux-ffmpeg` WASM add-on, with a narrow FFmpeg decoder build, SIMD, a threaded variant
   (depends on [ADR-0037](0037-wasm-threading-and-cross-origin-isolation.md)), an on-demand loader and a size budget.
   It lands right after M4 and needs its own milestone entry.
 - New task: ADR-0014 review entry and legal read for the add-on, before it ships (D-32 process).

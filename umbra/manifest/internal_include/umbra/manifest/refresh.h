@@ -5,10 +5,17 @@
 #include <memory>
 #include <string_view>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "umbra/manifest/presentation.h"
 
 namespace umbra::manifest {
+
+[[nodiscard]] bool HlsDateRangeEndOnNextValid(const HlsDateRange& range);
+
+[[nodiscard]] absl::Status MergeHlsDateRange(
+    const HlsDateRange& previous, HlsDateRange& next, bool strict,
+    const std::function<void(std::string_view)>& warning_sink = {});
 
 [[nodiscard]] absl::StatusOr<std::shared_ptr<const Presentation>>
 RefreshPresentation(

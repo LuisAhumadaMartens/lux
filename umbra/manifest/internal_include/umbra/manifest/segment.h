@@ -32,11 +32,21 @@ enum class KeyMethod : std::uint8_t {
   kSampleAesCtr,
 };
 
+enum class KeySystem : std::uint8_t {
+  kIdentity,
+  kWidevine,
+  kFairPlay,
+  kPlayReady,
+  kUnknown,
+};
+
 struct KeyReference {
   KeyMethod method = KeyMethod::kAes128;
   std::string uri;
   std::vector<std::uint8_t> iv;
   std::string key_format;
+  std::string key_format_versions = "1";
+  KeySystem key_system = KeySystem::kIdentity;
 
   friend bool operator==(const KeyReference&, const KeyReference&) = default;
 };

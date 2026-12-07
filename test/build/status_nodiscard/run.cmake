@@ -1,10 +1,10 @@
 foreach(_ignore IN ITEMS OFF ON)
-  set(_build "${ALUMBRA_TEST_DIR}/${_ignore}")
+  set(_build "${LUX_TEST_DIR}/${_ignore}")
   execute_process(
-    COMMAND "${CMAKE_COMMAND}" --fresh -G "${ALUMBRA_GENERATOR}"
-      -C "${ALUMBRA_CONSUMER_CACHE}"
-      "-DALUMBRA_SOURCE=${ALUMBRA_SOURCE}" "-DALUMBRA_IGNORE_STATUS=${_ignore}"
-      -S "${ALUMBRA_SOURCE}/test/build/status_nodiscard" -B "${_build}"
+    COMMAND "${CMAKE_COMMAND}" --fresh -G "${LUX_GENERATOR}"
+      -C "${LUX_CONSUMER_CACHE}"
+      "-DLUX_SOURCE=${LUX_SOURCE}" "-DLUX_IGNORE_STATUS=${_ignore}"
+      -S "${LUX_SOURCE}/test/build/status_nodiscard" -B "${_build}"
     RESULT_VARIABLE _result OUTPUT_VARIABLE _output ERROR_VARIABLE _error)
   if(NOT _result EQUAL 0)
     message(FATAL_ERROR "Status fixture configure failed: ${_output}${_error}")

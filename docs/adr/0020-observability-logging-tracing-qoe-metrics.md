@@ -21,7 +21,7 @@ platform-specific collection and a web implementation that does not ship Perfett
 - Structured fields and category gates shared by logs and traces.
 - No general-purpose logging backend dependency in the portable engine.
 - One bounded, queryable observability model, with the overlay and public statistics using the same data.
-- Standards-compatible QoE and CMCD semantics without claiming that Alumbra-specific metrics are standardized.
+- Standards-compatible QoE and CMCD semantics without claiming that Lux-specific metrics are standardized.
 - No secrets in default diagnostics and no unsolicited telemetry.
 - No measurable disabled overhead, and a bounded enabled-tracing cost.
 
@@ -40,7 +40,7 @@ and is excluded from web builds.
 
 ### Logging API and categories
 
-- `ALUMBRA_LOG(category, level)` accepts structured fields. Formatting and field construction are lazy and
+- `LUX_LOG(category, level)` accepts structured fields. Formatting and field construction are lazy and
   happen only when both the compile-time floor and runtime category/level gates admit the message.
 - Penumbra installs the platform output: stderr on desktop, `os_log` on Apple platforms, logcat on Android,
   and `console` on web.
@@ -54,11 +54,11 @@ and is excluded from web builds.
   `audio`, `text`, `ads`, `drm`, `settings`, `player` and `port`.
 - Structured field names use lower snake case and unit suffixes consistent with settings, such as
   `throughput_bps` and `buffer_ms`.
-- Alumbra does not use spdlog or Abseil logging as a backend.
+- Lux does not use spdlog or Abseil logging as a backend.
 
 ### Tracing
 
-- `ALUMBRA_TRACE(category, name)` provides scopes and counters, with category checks before event data is
+- `LUX_TRACE(category, name)` provides scopes and counters, with category checks before event data is
   evaluated.
 - A bounded in-process ring buffer supports dump-on-demand. Native Perfetto track events and system tracing
   are available where the target platform supports the relevant backend; this does not imply a Perfetto
@@ -76,7 +76,7 @@ and is excluded from web builds.
   average and time-weighted bitrate, rendition switches, dropped frames and live latency. These public
   fields carry explicit stability labels. Additional diagnostic values live only in an explicitly unstable
   debug extension.
-- Where a metric maps exactly to CTA-2066, Alumbra uses its defined name and calculation. The public
+- Where a metric maps exactly to CTA-2066, Lux uses its defined name and calculation. The public
   version defines `Average Initial Startup Time`, `Playback Failure Percentage`, `Average Playback
   Stalled Count`, `Average Stalled Time Percentage` and `Average Playback Bitrate`; the latter is
   calculated from bits played divided by media time. Its session-level fields and events include
@@ -85,17 +85,17 @@ and is excluded from web builds.
 - CTA-2066's `Playback Failure Percentage` covers playback failure anywhere in a session; it is not a
   startup-failure metric. `renditionUpdate` is an event, not a standardized rendition-switch aggregate.
   Dropped frames and live latency are not metrics defined by the cited public CTA-2066 version. These
-  values, and any other non-matching metric, use documented Alumbra-specific names, semantics and units;
+  values, and any other non-matching metric, use documented Lux-specific names, semantics and units;
   they are not presented as CTA-defined.
-- Alumbra's unweighted average bitrate is distinct from CTA-2066's time-weighted `Average Playback
+- Lux's unweighted average bitrate is distinct from CTA-2066's time-weighted `Average Playback
   Bitrate`. The implementation issue must specify the sample population for the unweighted statistic
   before implementation.
-- Analytics callbacks are integrator opt-in. Alumbra does not make unsolicited analytics or phone-home
+- Analytics callbacks are integrator opt-in. Lux does not make unsolicited analytics or phone-home
   requests.
 
 ### CMCD and CMSD
 
-- CMCD v1 supports header and query transmission modes and is off by default. When enabled, Alumbra sends
+- CMCD v1 supports header and query transmission modes and is off by default. When enabled, Lux sends
   only applicable v1 keys for values the player knows, using the standard's required types, units and
   applicability rules. It does not send unknown or inapplicable values.
 - `sid` is random and scoped to one playback. `cid` is sent only when the integrator supplies a content ID.
@@ -132,7 +132,7 @@ and is excluded from web builds.
 - Enabled tracing must add no more than 3% CPU on the reference desktop workload. The comparison uses the
   same build, stream, device and playback conditions, with trace capture disabled as the baseline; the
   benchmark report records the workload and measurement conditions.
-- [D-31](https://github.com/LuisAhumadaMartens/alumbra/issues/31) and #263 own Google Benchmark CI
+- [D-31](https://github.com/LuisAhumadaMartens/lux/issues/31) and #263 own Google Benchmark CI
   comparisons and baseline reporting. This decision does not assert that a performance-budget CI gate
   already exists.
 
@@ -141,19 +141,19 @@ and is excluded from web builds.
 **Positive**
 
 - Logging, tracing and QoE data share a stable, platform-neutral model and category vocabulary.
-- Apps and the debug overlay see the same metrics, while CTA-defined and Alumbra-specific semantics remain
+- Apps and the debug overlay see the same metrics, while CTA-defined and Lux-specific semantics remain
   distinguishable.
 - URL correlation is possible without retaining URL path, query or fragment by default.
-- Alumbra does not collect or transmit analytics without an explicit integrator choice.
+- Lux does not collect or transmit analytics without an explicit integrator choice.
 
 **Negative / costs**
 
-- Alumbra owns the facade, bounded ring buffer, platform sink integrations and redaction tests.
+- Lux owns the facade, bounded ring buffer, platform sink integrations and redaction tests.
 - Platform tracing capabilities differ; the in-process ring buffer remains available where a system
   tracing backend is not.
 - The short URL digest is not a security guarantee, and full-URL debug output remains risky for opaque
   token formats.
-- Public metrics require stable semantics and stability labels; non-standard values need Alumbra-specific
+- Public metrics require stable semantics and stability labels; non-standard values need Lux-specific
   definitions.
 
 **Follow-ups**
@@ -166,17 +166,17 @@ and is excluded from web builds.
 - #263 measures overhead and reports Google Benchmark comparisons with explicit workload and baseline
   details under D-31.
 - #53 adds the observability settings to the generated settings schema.
-- [D-08](https://github.com/LuisAhumadaMartens/alumbra/issues/8) and its network implementation follow-up
+- [D-08](https://github.com/LuisAhumadaMartens/lux/issues/8) and its network implementation follow-up
   own CMCD request serialization and settings: CMCD v1 header/query modes, off by default, sending only
-  applicable keys the player knows with standard types and units. See the [D-08 decision note](https://github.com/LuisAhumadaMartens/alumbra/issues/8#issuecomment-6551703671).
-- [D-11](https://github.com/LuisAhumadaMartens/alumbra/issues/11) owns CMSD parsing and ABR-hint integration,
+  applicable keys the player knows with standard types and units. See the [D-08 decision note](https://github.com/LuisAhumadaMartens/lux/issues/8#issuecomment-6551703671).
+- [D-11](https://github.com/LuisAhumadaMartens/lux/issues/11) owns CMSD parsing and ABR-hint integration,
   limited to estimated-throughput and maximum-suggested-bitrate hints that cannot override safety checks
-  or user bounds. See the [D-11 decision note](https://github.com/LuisAhumadaMartens/alumbra/issues/11#issuecomment-6551703673).
+  or user bounds. See the [D-11 decision note](https://github.com/LuisAhumadaMartens/lux/issues/11#issuecomment-6551703673).
 
 ## References
 
-- [D-30 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/30)
-- [D-31 testing strategy](https://github.com/LuisAhumadaMartens/alumbra/issues/31)
+- [D-30 discussion](https://github.com/LuisAhumadaMartens/lux/issues/30)
+- [D-31 testing strategy](https://github.com/LuisAhumadaMartens/lux/issues/31)
 - [ADR-0017: Settings schema](0017-settings-schema-and-configuration.md)
 - [ADR-0018: Error model and recovery](0018-error-model-and-recovery.md)
 - [CTA-2066: Streaming QoE events, properties and metrics](https://shop.cta.tech/products/cta-2066)
