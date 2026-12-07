@@ -2165,12 +2165,33 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           audio.reset();
         }
       }
-      decode = SegmentStart(fetch::StreamKind::kVideo, video, position, snap,
-                            SegmentStart(fetch::StreamKind::kAudio, audio,
-                                         position, snap, position));
+      const bool independent = SegmentsAreIndependent(video);
+      const FastSeekSnap effective =
+          independent ? snap : FastSeekSnap::kPrevious;
+      decode =
+          SegmentStart(fetch::StreamKind::kVideo, video, position, effective,
+                       SegmentStart(fetch::StreamKind::kAudio, audio, position,
+                                    effective, position));
+      if (independent) {
+        return {.presentation_time = decode, .decode_time = decode};
+      }
     }
     const penumbra::MediaTime presentation = std::max(position, decode);
     return {.presentation_time = presentation, .decode_time = decode};
+  }
+
+  bool SegmentsAreIndependent(
+      const std::shared_ptr<const manifest::Track>& video) const {
+    if (video == nullptr) {
+      return true;
+    }
+    if (const auto* dash =
+            std::get_if<manifest::DashTrackExtension>(&video->extension)) {
+      return dash->start_with_sap.has_value() &&
+             (*dash->start_with_sap == 1 || *dash->start_with_sap == 2);
+    }
+    return config_.presentation->hls.has_value() &&
+           config_.presentation->hls->independent_segments;
   }
 
   void DoSeek(penumbra::SeekTicket ticket,

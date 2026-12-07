@@ -1,10 +1,15 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_keycode.h>
+#include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_platform.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -12,12 +17,17 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 #include "absl/status/statusor.h"
+#include "fake_port.h"
+#include "fake_sample_source.h"
 #include "gpu_test_environment.h"
+#include "lux/desktop_ui/desktop_ui.h"
 #include "lux/desktop_ui/desktop_window.h"
 #include "lux/desktop_ui/desktop_window_access.h"
 #include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/layout.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
@@ -25,12 +35,23 @@
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/media_time.h"
+#include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
+#include "player_fixture.h"
+#include "test_frames.h"
+#include "umbra/pipeline/cmcd_options.h"
+#include "umbra/pipeline/sample_source.h"
+#include "umbra/player/observability.h"
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
 #include "umbra/player/settings_access.h"
+#include "umbra/player/source_router.h"
 #include "umbra/player/text_track.h"
+#include "umbra/ui/input.h"
+#include "umbra/ui/machine.h"
+#include "umbra/ui/types.h"
 
 namespace lux::desktop_ui {
 namespace {
@@ -44,8 +65,13 @@ class DesktopWindowLifetimeTest : public ::testing::Test {
     auto port = penumbra::desktop::CreatePort();
     ASSERT_TRUE(port.ok()) << port.status();
     umbra::player::PlayerOptions options;
-    options.post_task = [](const std::function<void()>&,
-                           std::chrono::microseconds) {};
+    options.post_task = [this](std::function<void()> task,
+                               std::chrono::microseconds) {
+      tasks_.push_back(std::move(task));
+    };
+    options.trace_sink = [this](const umbra::player::TraceRecord& record) {
+      traces_.push_back(record.name);
+    };
     options.runs_on_sequence = [this] { return on_sequence_; };
     player_ = umbra::player::internal::PlayerAccess::CreateWithPort(
         std::move(options), std::move(*port));
@@ -71,6 +97,28 @@ class DesktopWindowLifetimeTest : public ::testing::Test {
     return std::move(*sink);
   }
 
+  void RunPendingTasks() {
+    while (!tasks_.empty()) {
+      std::vector<std::function<void()>> batch;
+      batch.swap(tasks_);
+      for (auto& task : batch) {
+        task();
+      }
+    }
+  }
+
+  void PressRight() {
+    SDL_Event event{};
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = SDLK_RIGHT;
+    event.key.down = true;
+    ASSERT_TRUE(SDL_PushEvent(&event));
+    ASSERT_TRUE(window_->PumpEvents());
+    static_cast<void>(window_->RenderFrame());
+  }
+
+  std::vector<std::function<void()>> tasks_;
+  std::vector<std::string> traces_;
   std::unique_ptr<umbra::player::Player> player_;
   std::shared_ptr<penumbra::Port> port_;
   std::unique_ptr<DesktopWindow> window_;
@@ -333,6 +381,292 @@ TEST_F(DesktopWindowLifetimeTest, KeyboardVolumeControlsPlayer) {
   ASSERT_TRUE(window_->PumpEvents());
   EXPECT_GT(player_->volume(), lowered);
   EXPECT_DOUBLE_EQ(player_->volume(), 1.0);
+}
+
+TEST_F(DesktopWindowLifetimeTest,
+       KeyboardSeekFollowsTheDefaultSeekModeSetting) {
+  auto sink = CreateSink();
+  if (sink == nullptr) {
+    GTEST_SKIP() << "Windowed GPU presenter unavailable";
+  }
+  ASSERT_FALSE(player_->settings().Set("observability.trace.categories",
+                                       std::vector<std::string>{"player"}));
+  RunPendingTasks();
+  static_cast<void>(window_->RenderFrame());
+  umbra::ui::UiMachine& machine =
+      internal::DesktopWindowAccess::Machine(*window_);
+  static_cast<void>(machine.Dispatch(umbra::ui::Input{
+      umbra::ui::DurationChanged{.duration_us = 600'000'000, .live = false}}));
+  static_cast<void>(machine.Dispatch(umbra::ui::Input{umbra::ui::CanPlay{}}));
+  static_cast<void>(
+      machine.Dispatch(umbra::ui::Input{umbra::ui::PlaybackStarted{}}));
+
+  PressRight();
+  EXPECT_EQ(std::count(traces_.begin(), traces_.end(), "player.seek"), 1);
+  EXPECT_EQ(std::count(traces_.begin(), traces_.end(), "player.fast_seek"), 0);
+
+  ASSERT_FALSE(player_->settings().Set("playback.seek.default_mode",
+                                       std::string("fast")));
+  RunPendingTasks();
+  traces_.clear();
+  PressRight();
+  EXPECT_EQ(std::count(traces_.begin(), traces_.end(), "player.fast_seek"), 1);
+  EXPECT_EQ(std::count(traces_.begin(), traces_.end(), "player.seek"), 0);
+
+  ASSERT_FALSE(player_->settings().Set("playback.seek.default_mode",
+                                       std::string("accurate")));
+  RunPendingTasks();
+  traces_.clear();
+  PressRight();
+  EXPECT_EQ(std::count(traces_.begin(), traces_.end(), "player.seek"), 1);
+  EXPECT_EQ(std::count(traces_.begin(), traces_.end(), "player.fast_seek"), 0);
+}
+
+SDL_Event MouseButton(SDL_EventType type, float x, float y) {
+  SDL_MouseButtonEvent button{};
+  button.type = type;
+  button.button = SDL_BUTTON_LEFT;
+  button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+  button.clicks = 1;
+  button.x = x;
+  button.y = y;
+  SDL_Event event{};
+  std::memcpy(&event, &button, sizeof(button));
+  return event;
+}
+
+SDL_Event MouseMotion(float x, float y) {
+  SDL_MouseMotionEvent motion{};
+  motion.type = SDL_EVENT_MOUSE_MOTION;
+  motion.x = x;
+  motion.y = y;
+  SDL_Event event{};
+  std::memcpy(&event, &motion, sizeof(motion));
+  return event;
+}
+
+class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
+ protected:
+  void SetUp() override {
+    if (std::string_view(SDL_GetPlatform()) == "Linux") {
+      SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
+    }
+    auto port = penumbra::desktop::CreatePort();
+    ASSERT_TRUE(port.ok()) << port.status();
+    desktop_port_ = std::move(*port);
+    Do([this] { player_ = MakePlayer(); });
+    ASSERT_NE(player_, nullptr);
+    Do([this] {
+      ASSERT_FALSE(player_->settings()
+                       .Set("buffer.start_threshold_ms", std::int64_t{200})
+                       .has_value());
+      ASSERT_FALSE(player_->settings()
+                       .Set("buffer.rebuffer_threshold_ms", std::int64_t{200})
+                       .has_value());
+    });
+    Do([this] { window_ = DesktopWindow::Create(*player_); });
+    if (window_ == nullptr) {
+      if (penumbra::desktop::testing::GpuRequired()) {
+        FAIL() << "Desktop window unavailable";
+      }
+      GTEST_SKIP() << "Desktop window unavailable";
+    }
+    auto sink = desktop_port_->CreateVideoSink(penumbra::OutputMode::kTexture);
+    if (!sink.ok()) {
+      if (penumbra::desktop::testing::GpuRequired()) {
+        FAIL() << sink.status();
+      }
+      GTEST_SKIP() << "Windowed GPU presenter unavailable";
+    }
+    sink_ = std::move(*sink);
+    penumbra::ColorSpace color;
+    color.matrix = 1;
+    backdrop_ = std::make_unique<penumbra::desktop::testing::TestFrame>(
+        penumbra::PixelFormat::kI420, 64, 36, color);
+    frames_ = std::make_shared<BackdropFrames>(backdrop_->Frame());
+    ASSERT_TRUE(sink_->Start(frames_).ok());
+  }
+
+  void TearDown() override {
+    sink_.reset();
+    window_.reset();
+    PlayerFixture::TearDown();
+  }
+
+  class BackdropFrames final : public penumbra::VideoFrameSource {
+   public:
+    explicit BackdropFrames(penumbra::DecodedVideoFrame frame)
+        : frame_(std::move(frame)) {}
+
+    std::optional<penumbra::DecodedVideoFrame> TakeDueFrame(
+        penumbra::MediaTime time) noexcept override {
+      penumbra::DecodedVideoFrame frame = frame_;
+      frame.presentation_time = time;
+      return frame;
+    }
+
+   private:
+    penumbra::DecodedVideoFrame frame_;
+  };
+
+  std::unique_ptr<umbra::player::Player> MakePlayer() {
+    umbra::player::PlayerOptions options = options_;
+    umbra::player::internal::PlayerDependencies dependencies;
+    dependencies.port = desktop_port_;
+    dependencies.factory = std::shared_ptr<penumbra::PlayerFactory>(
+        std::shared_ptr<void>(), static_cast<penumbra::PlayerFactory*>(&port_));
+    dependencies.capabilities = std::shared_ptr<penumbra::CapabilityProvider>(
+        std::shared_ptr<void>(),
+        static_cast<penumbra::CapabilityProvider*>(&port_));
+    dependencies.resolve_source =
+        [this](std::string_view, umbra::player::TextTrackList*,
+               const umbra::player::internal::TextTrackRoutingOptions&,
+               const std::vector<std::string>&, bool,
+               const umbra::pipeline::CmcdOptions&,
+               std::size_t) -> std::unique_ptr<umbra::pipeline::SampleSource> {
+      return std::make_unique<umbra::pipeline::test::FakeSampleSource>(source_);
+    };
+    dependencies.load_text_track =
+        [](const std::string&, std::size_t,
+           const umbra::player::internal::TextPayloadCallback& callback) {
+          callback(std::string());
+        };
+    return umbra::player::internal::PlayerAccess::Create(
+        std::move(options), control_, std::move(dependencies));
+  }
+
+  void Prepare() {
+    SetSrc("https://example.test/a.mp4", 600000);
+    Open();
+    Preroll();
+    source_->keyframe_interval_ms = 1000;
+    Dispatch();
+    Frame();
+    Frame();
+  }
+
+  void Frame() {
+    Do([this] { static_cast<void>(window_->RenderFrame()); });
+  }
+
+  void SetDefaultMode(const char* mode) {
+    Do([this, mode] {
+      ASSERT_FALSE(player_->settings().Set("playback.seek.default_mode",
+                                           std::string(mode)));
+    });
+  }
+
+  const ControlLayout& SeekBar() {
+    static const ControlLayout missing;
+    const DesktopUi* ui = internal::DesktopWindowAccess::Ui(*window_);
+    if (ui == nullptr) {
+      ADD_FAILURE() << "the window has no interface";
+      return missing;
+    }
+    const ControlLayout* seek =
+        ui->GetLayout().Find(umbra::ui::ControlId::kSeekBar);
+    if (seek == nullptr) {
+      ADD_FAILURE() << "the layout has " << ui->GetLayout().controls.size()
+                    << " controls and no seek bar";
+      return missing;
+    }
+    return *seek;
+  }
+
+  float XAt(double fraction) {
+    const ControlLayout& seek = SeekBar();
+    return seek.track.x + static_cast<float>(seek.track.width * fraction);
+  }
+
+  void Send(const SDL_Event& event) {
+    SDL_Event copy = event;
+    ASSERT_TRUE(SDL_PushEvent(&copy));
+    Do([this] { ASSERT_TRUE(window_->PumpEvents()); });
+  }
+
+  void Click(double fraction) {
+    const float y = SeekBar().track.Centre().y;
+    Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, XAt(fraction), y));
+    Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP, XAt(fraction), y));
+  }
+
+  void Drag(double from, double to) {
+    const float y = SeekBar().track.Centre().y;
+    Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, XAt(from), y));
+    Send(MouseMotion(XAt((from + to) / 2), y));
+    Send(MouseMotion(XAt(to), y));
+    Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP, XAt(to), y));
+  }
+
+  void FinishSeek() {
+    Grant(umbra::player::test::kVideoTrack);
+    Grant(umbra::player::test::kAudioTrack);
+    PortState(penumbra::PlayerState::kReady);
+    Dispatch();
+  }
+
+  std::int64_t PlayheadMicros() {
+    return internal::DesktopWindowAccess::Machine(*window_)
+        .TakeSnapshot()
+        ->seek_bar.playhead.position_us;
+  }
+
+  penumbra::MediaTime LastSeek() {
+    if (Fake()->Seeks().empty()) {
+      ADD_FAILURE() << "the player issued no seek";
+      return penumbra::MediaTime::Unknown();
+    }
+    return Fake()->Seeks().back();
+  }
+
+  std::shared_ptr<penumbra::Port> desktop_port_;
+  std::unique_ptr<penumbra::VideoSink> sink_;
+  std::unique_ptr<penumbra::desktop::testing::TestFrame> backdrop_;
+  std::shared_ptr<BackdropFrames> frames_;
+  std::unique_ptr<DesktopWindow> window_;
+};
+
+TEST_F(DesktopWindowSeekTest, ASeekBarClickFollowsTheDefaultSeekMode) {
+  Prepare();
+  SetDefaultMode("accurate");
+  Click(0.5003);
+  const penumbra::MediaTime exact = LastSeek();
+  EXPECT_NE(exact.InMicroseconds() % 1'000'000, 0);
+  EXPECT_NEAR(static_cast<double>(exact.InMicroseconds()), 300'180'000.0,
+              2'000'000.0);
+  FinishSeek();
+
+  SetDefaultMode("fast");
+  Click(0.5003);
+  EXPECT_EQ(LastSeek().InMicroseconds() % 1'000'000, 0);
+  EXPECT_EQ(LastSeek().InMicroseconds(),
+            (exact.InMicroseconds() / 1'000'000) * 1'000'000);
+}
+
+TEST_F(DesktopWindowSeekTest, ADragEndsWithAnAccurateSeekWhateverTheDefault) {
+  Prepare();
+  SetDefaultMode("fast");
+  Drag(0.25, 0.7503);
+  const penumbra::MediaTime last = LastSeek();
+  EXPECT_NE(last.InMicroseconds() % 1'000'000, 0);
+  EXPECT_NEAR(static_cast<double>(last.InMicroseconds()), 450'180'000.0,
+              2'000'000.0);
+}
+
+TEST_F(DesktopWindowSeekTest, ThePlayheadLandsOnThePositionTheSeekResolvedTo) {
+  Prepare();
+  SetDefaultMode("fast");
+  Click(0.5003);
+  const std::int64_t resolved = LastSeek().InMicroseconds();
+  EXPECT_EQ(resolved % 1'000'000, 0);
+  EXPECT_NE(PlayheadMicros(), resolved);
+  EXPECT_TRUE(
+      internal::DesktopWindowAccess::Machine(*window_).State().media.seeking);
+  FinishSeek();
+  Frame();
+  EXPECT_EQ(PlayheadMicros(), resolved);
+  EXPECT_FALSE(
+      internal::DesktopWindowAccess::Machine(*window_).State().media.seeking);
 }
 
 }

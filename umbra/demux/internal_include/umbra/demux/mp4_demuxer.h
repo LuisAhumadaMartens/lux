@@ -19,6 +19,7 @@
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/mp4_box.h"
 #include "umbra/demux/mp4_fragment.h"
+#include "umbra/demux/mp4_seek_map.h"
 #include "umbra/demux/mp4_types.h"
 
 namespace umbra::demux {
@@ -128,7 +129,7 @@ class Mp4Demuxer final : public Demuxer {
   std::vector<PendingEmsg> pending_emsg_;
   std::map<std::pair<std::string, std::string>, uint32_t> emsg_streams_;
   uint32_t next_metadata_stream_id_ = 1;
-  std::map<int64_t, SeekPoint> index_points_;
+  std::map<int64_t, IndexedSeekPoint> index_points_;
   std::optional<uint32_t> index_reference_id_;
   int64_t index_end_micros_ = 0;
 };

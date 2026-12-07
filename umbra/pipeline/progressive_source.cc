@@ -336,15 +336,14 @@ class ProgressiveSource::Impl final
 
   SeekPoint ResolveSeek(penumbra::MediaTime position, SeekMode mode,
                         FastSeekSnap snap) const {
-    static_cast<void>(snap);
-    penumbra::MediaTime decode = position;
     if (mode == SeekMode::kFast && seek_map_ != nullptr) {
-      const auto point = seek_map_->SeekPointFor(position);
-      if (point.has_value()) {
-        decode = point->time;
+      const auto access = seek_map_->VerifiedAccessPointFor(
+          position, snap == FastSeekSnap::kNearest);
+      if (access.has_value()) {
+        return {.presentation_time = *access, .decode_time = *access};
       }
     }
-    return {.presentation_time = position, .decode_time = decode};
+    return {.presentation_time = position, .decode_time = position};
   }
 
   void Seek(penumbra::SeekTicket ticket, penumbra::MediaTime position) {
