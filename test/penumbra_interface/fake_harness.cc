@@ -34,8 +34,10 @@ using conformance::PortHarness;
 
 class FakeHarness final : public PortHarness {
  public:
-  FakeHarness(std::shared_ptr<ControlTaskRunner> control, FakeFaults faults)
-      : port_(std::move(control), faults),
+  FakeHarness(std::shared_ptr<ControlTaskRunner> control, FakeFaults faults,
+              bool modelled)
+      : port_(std::move(control), faults, modelled),
+        modelled_(modelled),
         elementary_samples_before_streams_(
             faults.elementary_samples_before_streams),
         elementary_duplicate_error_(faults.elementary_duplicate_error),
@@ -75,6 +77,30 @@ class FakeHarness final : public PortHarness {
         .format = SampleFormat::kF32,
         .buffer_digests = {},
         .digest_buffer = {}};
+  }
+
+  absl::StatusOr<conformance::PresentationFixture> LoadPresentationFixture()
+      override {
+    if (!modelled_) {
+      return absl::UnimplementedError("the scripted fake port has no model");
+    }
+    conformance::PresentationFixture fixture;
+    fixture.video = conformance::VideoStream();
+    fixture.audio = conformance::AudioStream();
+    for (int64_t index = 0; index < 20; ++index) {
+      fixture.video_samples.push_back(
+          conformance::MakeSample(conformance::kVideoTrack, index));
+    }
+    for (int64_t index = 0; index < 30; ++index) {
+      fixture.audio_samples.push_back(
+          conformance::MakeSample(conformance::kAudioTrack, index));
+    }
+    fixture.video_preroll_samples = 2;
+    fixture.audio_preroll_samples = 10;
+    fixture.video_end = MediaTime::FromMicroseconds(666'000);
+    fixture.audio_end = MediaTime::FromMicroseconds(639'000);
+    fixture.steppable_clock = true;
+    return fixture;
   }
 
   absl::Status RequestData(Player& player, uint32_t track_id,
@@ -214,39 +240,39 @@ class FakeHarness final : public PortHarness {
   }
 
   FakePort port_;
+  bool modelled_;
   bool elementary_samples_before_streams_;
   bool elementary_duplicate_error_;
   bool elementary_ignore_pause_;
 };
 
-PortCase MakeCase(std::string name, FakeFaults faults) {
-  return {.name = std::move(name),
-          .factory =
-              [faults](std::shared_ptr<ControlTaskRunner> control) {
-                return std::make_unique<FakeHarness>(std::move(control),
-                                                     faults);
-              },
-          .capabilities = {Capability::kDataRequestHook,
-                           Capability::kErrorInjection,
-                           Capability::kClockAdvance,
-                           Capability::kFragmentInput,
-                           Capability::kPunchOutOutput,
-                           Capability::kTextureOutput,
-                           Capability::kComponents,
-                           Capability::kDecoderVideoFixture,
-                           Capability::kDecoderAudioFixture,
-                           Capability::kVsyncDrive,
-                           Capability::kAudioRenderDrive,
-                           Capability::kHttpFixture,
-                           Capability::kTransportStep,
-                           Capability::kByteStreamFixture,
-                           Capability::kByteStreamRangeFixture,
-                           Capability::kByteStreamStep,
-                           Capability::kByteStreamErrorFixture,
-                           Capability::kElementaryStreamFixture,
-                           Capability::kElementaryStreamStep,
-                           Capability::kElementaryStreamErrorFixture},
-          .capability_query_budget = absl::Milliseconds(1)};
+PortCase MakeCase(std::string name, FakeFaults faults, bool modelled = false) {
+  PortCase port_case = {
+      .name = std::move(name),
+      .factory =
+          [faults, modelled](std::shared_ptr<ControlTaskRunner> control) {
+            return std::make_unique<FakeHarness>(std::move(control), faults,
+                                                 modelled);
+          },
+      .capabilities =
+          {Capability::kDataRequestHook, Capability::kErrorInjection,
+           Capability::kFragmentInput, Capability::kPunchOutOutput,
+           Capability::kTextureOutput, Capability::kComponents,
+           Capability::kDecoderVideoFixture, Capability::kDecoderAudioFixture,
+           Capability::kVsyncDrive, Capability::kAudioRenderDrive,
+           Capability::kHttpFixture, Capability::kTransportStep,
+           Capability::kByteStreamFixture, Capability::kByteStreamRangeFixture,
+           Capability::kByteStreamStep, Capability::kByteStreamErrorFixture,
+           Capability::kElementaryStreamFixture,
+           Capability::kElementaryStreamStep,
+           Capability::kElementaryStreamErrorFixture},
+      .capability_query_budget = absl::Milliseconds(1)};
+  if (modelled) {
+    port_case.capabilities.insert(Capability::kPresentationFixture);
+  } else {
+    port_case.capabilities.insert(Capability::kClockAdvance);
+  }
+  return port_case;
 }
 
 }
@@ -254,6 +280,7 @@ PortCase MakeCase(std::string name, FakeFaults faults) {
 std::vector<PortCase> FakePortCases() {
   std::vector<PortCase> cases;
   cases.push_back(MakeCase("fake", {}));
+  cases.push_back(MakeCase("fake_modelled", {}, true));
   return cases;
 }
 
@@ -283,6 +310,12 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.elementary_duplicate_error = true}));
   cases.push_back(MakeCase("broken_elementary_ignores_pause",
                            {.elementary_ignore_pause = true}));
+  cases.push_back(MakeCase("broken_ready_before_preroll",
+                           {.ready_before_preroll = true}, true));
+  cases.push_back(MakeCase("broken_presenting_without_ready",
+                           {.presenting_without_ready = true}, true));
+  cases.push_back(MakeCase("broken_end_before_last_output",
+                           {.end_before_last_output = true}, true));
   return cases;
 }
 

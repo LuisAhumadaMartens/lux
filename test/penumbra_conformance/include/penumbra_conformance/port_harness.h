@@ -53,6 +53,7 @@ enum class Capability {
   kElementaryStreamFixture,
   kElementaryStreamStep,
   kElementaryStreamErrorFixture,
+  kPresentationFixture,
 };
 
 struct HttpFixture {
@@ -100,6 +101,18 @@ struct DecoderAudioFixture {
   std::function<std::string(const DecodedAudioBuffer&)> digest_buffer;
 };
 
+struct PresentationFixture {
+  StreamConfig video;
+  StreamConfig audio;
+  std::vector<EncodedSample> video_samples;
+  std::vector<EncodedSample> audio_samples;
+  size_t video_preroll_samples = 0;
+  size_t audio_preroll_samples = 0;
+  MediaTime video_end = MediaTime::Zero();
+  MediaTime audio_end = MediaTime::Zero();
+  bool steppable_clock = false;
+};
+
 std::string CapabilityName(Capability capability);
 
 class PortHarness {
@@ -128,6 +141,7 @@ class PortHarness {
   virtual absl::StatusOr<ElementaryStreamFixture> LoadElementaryStreamFixture();
   virtual absl::StatusOr<std::string> LoadElementaryStreamErrorFixture();
   virtual size_t StepElementaryStream(size_t max_events);
+  virtual absl::StatusOr<PresentationFixture> LoadPresentationFixture();
 };
 
 using PortFactory = std::function<std::unique_ptr<PortHarness>(

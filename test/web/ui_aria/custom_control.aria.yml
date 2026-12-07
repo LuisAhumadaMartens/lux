@@ -1,0 +1,12 @@
+- group "Media player":
+  - group "Media player":
+    - slider "Seek": "0"
+    - button "Play"
+    - button "Mute"
+    - slider "Volume": "1"
+    - text: 0:00 / 10:00
+    - button "Speed": 1×
+    - button "Statistics"
+    - button "Full screen"
+    - button "app.cast" [pressed]
+  - status

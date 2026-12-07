@@ -133,6 +133,18 @@ bool IsSmooth(const DecoderEntry& entry, const VideoInfo& video) {
   return rate <= static_cast<double>(entry.smooth_luma_samples_per_second);
 }
 
+bool HardwareAccepts(const ParsedCodec& parsed) {
+  switch (parsed.codec) {
+    case CodecId::kH264:
+      return parsed.profile == -1 || parsed.profile == 66 ||
+             parsed.profile == 77 || parsed.profile == 100;
+    case CodecId::kHevc:
+      return parsed.profile == -1 || parsed.profile == 1 || parsed.profile == 2;
+    default:
+      return false;
+  }
+}
+
 }
 
 DesktopCapabilityProvider::DesktopCapabilityProvider(
@@ -213,6 +225,12 @@ absl::StatusOr<DecodingCapability> DesktopCapabilityProvider::Evaluate(
   capability.supported = true;
   capability.smooth = video == nullptr || IsSmooth(*entry, *video);
   capability.power_efficient = false;
+  if (video != nullptr && limits_.hardware_decode_offered &&
+      HardwareAccepts(parsed) &&
+      probe_->IsHardwareDecodeSupported(parsed.codec)) {
+    capability.smooth = true;
+    capability.power_efficient = true;
+  }
   capability.preferred_output_mode = OutputMode::kTexture;
   capability.accepts_fragments = false;
   return capability;

@@ -118,6 +118,27 @@ bool IsCorruptFrame(const AVFrame& frame) {
          frame.decode_error_flags != 0;
 }
 
+namespace {
+
+void FillVideoTiming(const AVFrame& frame, Rational time_base,
+                     Rational frame_rate, DecodedVideoFrame& output) {
+  output.width = frame.width;
+  output.height = frame.height;
+  const int64_t pts =
+      frame.pts != AV_NOPTS_VALUE ? frame.pts : frame.best_effort_timestamp;
+  output.presentation_time = TimeOf(pts, time_base);
+  output.duration = DurationOf(frame.duration, time_base);
+  if (frame.duration <= 0 && frame_rate.is_positive()) {
+    const auto base =
+        Rational::Create(frame_rate.denominator(), frame_rate.numerator());
+    if (base.has_value()) {
+      output.duration = DurationOf(1, *base);
+    }
+  }
+}
+
+}
+
 absl::StatusOr<DecodedVideoFrame> WrapVideoFrame(AvFramePtr frame,
                                                  Rational time_base,
                                                  Rational frame_rate) {
@@ -130,20 +151,8 @@ absl::StatusOr<DecodedVideoFrame> WrapVideoFrame(AvFramePtr frame,
                      " has no frame descriptor"));
   }
   DecodedVideoFrame output;
-  output.width = frame->width;
-  output.height = frame->height;
   output.format = layout.format;
-  const int64_t pts =
-      frame->pts != AV_NOPTS_VALUE ? frame->pts : frame->best_effort_timestamp;
-  output.presentation_time = TimeOf(pts, time_base);
-  output.duration = DurationOf(frame->duration, time_base);
-  if (frame->duration <= 0 && frame_rate.is_positive()) {
-    const auto base =
-        Rational::Create(frame_rate.denominator(), frame_rate.numerator());
-    if (base.has_value()) {
-      output.duration = DurationOf(1, *base);
-    }
-  }
+  FillVideoTiming(*frame, time_base, frame_rate, output);
   output.color = ColorOf(*frame, layout.full_range);
   const std::span<uint8_t*> data(frame->data);
   const std::span<int> strides(frame->linesize);
@@ -151,6 +160,24 @@ absl::StatusOr<DecodedVideoFrame> WrapVideoFrame(AvFramePtr frame,
     output.planes.at(plane) = {.data = data[plane], .stride = strides[plane]};
   }
   output.storage = ShareFrame(std::move(frame));
+  return output;
+}
+
+absl::StatusOr<DecodedVideoFrame> WrapVideoToolboxFrame(
+    AvFramePtr frame, Rational time_base, Rational frame_rate,
+    const HardwareFrameWrapper& wrap) {
+  if (frame->format != AV_PIX_FMT_VIDEOTOOLBOX || frame->data[3] == nullptr) {
+    return CodecUnsupportedError("a hardware frame without a pixel buffer");
+  }
+  auto storage = wrap(frame->data[3]);
+  if (!storage.ok()) {
+    return storage.status();
+  }
+  DecodedVideoFrame output;
+  output.format = PixelFormat::kOpaque;
+  FillVideoTiming(*frame, time_base, frame_rate, output);
+  output.color = ColorOf(*frame, false);
+  output.storage = *std::move(storage);
   return output;
 }
 

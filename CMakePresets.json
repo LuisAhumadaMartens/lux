@@ -187,7 +187,7 @@
         "LUX_BUILD_TESTS": true,
         "LUX_WARNINGS_AS_ERRORS": true,
         "LUX_PORT": "none",
-        "LUX_BUILD_UI": false,
+        "LUX_BUILD_UI": true,
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_CXX_SCAN_FOR_MODULES": false,
         "CMAKE_CROSSCOMPILING_EMULATOR": "$env{EMSDK_NODE};${sourceDir}/tools/wasm/run_gtest.mjs",

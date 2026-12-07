@@ -46,7 +46,9 @@ add_test(NAME penumbra_conformance_report
     "${PROJECT_SOURCE_DIR}/test/penumbra_conformance/check_report.py"
     --executable "$<TARGET_FILE:penumbra_fake_port_conformance_test>"
     --output "${CMAKE_CURRENT_BINARY_DIR}/fake_port_conformance_report.json"
-    --port fake)
+    --port fake --port fake_modelled
+    --skipped fake:PresentationConformance
+    --ran fake_modelled:PresentationConformance)
 
 add_executable(penumbra_broken_port_conformance_test
   fake_harness.cc broken_port_conformance_test.cc)
@@ -69,7 +71,10 @@ set(_broken_port_expectations
   "broken_fallback_retains_recipients|FallbackDemuxerConformance|APortWithoutTheSlotAnswersUnimplemented"
   "broken_elementary_samples_before_streams|StreamProviderConformance|ElementaryStreamDeliversFixtureInOrder"
   "broken_elementary_duplicate_error|StreamProviderConformance|ElementaryStreamReportsFixtureErrorOnce"
-  "broken_elementary_ignores_pause|StreamProviderConformance|ElementaryStreamPauseAndResumePreserveDelivery")
+  "broken_elementary_ignores_pause|StreamProviderConformance|ElementaryStreamPauseAndResumePreserveDelivery"
+  "broken_ready_before_preroll|PresentationConformance|ReadyArrivesOnceAfterPrerollAndHoldsTheClock"
+  "broken_presenting_without_ready|PresentationConformance|PresentingNeverPrecedesReady"
+  "broken_end_before_last_output|PresentationConformance|EndOfStreamFollowsTheLastOutput")
 foreach(_expectation IN LISTS _broken_port_expectations)
   string(REPLACE "|" ";" _fields "${_expectation}")
   list(GET _fields 0 _port)
