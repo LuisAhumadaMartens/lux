@@ -93,7 +93,6 @@ class TsDemuxer final : public Demuxer {
     bool random_access = false;
     bool discontinuity = false;
     bool active = false;
-    bool lost = false;
     bool torn = false;
   };
 

@@ -44,7 +44,7 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `LoadDecoderVideoFixture` | Return a video configuration, encoded samples, expected presentation times and dimensions for CPU-readable I420 output. Optionally supply reference frame digests and a digest function. | `kDecoderVideoFixture` |
    | `LoadDecoderAudioFixture` | Return an audio configuration, encoded samples, expected buffer timestamps, frame counts, and format. Optionally supply reference PCM digests and a digest function. | `kDecoderAudioFixture` |
    | `InjectError` | Make the player report the given `PortError` through its callbacks. | `kErrorInjection` |
-   | `AdvancePlayback` | Let the given amount of playback time pass for the player (a test-only clock step). The clock cases start playback at rate 1 and use a video-only player, because an audio master holds the media clock while its sink has nothing to play. | `kClockAdvance` |
+   | `AdvancePlayback` | Let the given amount of playback time pass for the player (a test-only clock step). The clock cases start playback at rate 1 and use a video-only player, because an audio master holds the media clock while its sink has nothing to play. The presentation suite calls it only when the fixture says the clock is steppable. | `kClockAdvance` |
    | `DriveVsync` | Make a started `VideoSink` call `TakeDueFrame` once, as its vsync thread would, and return the frame. | `kVsyncDrive` |
    | `DriveAudioRender` | Make a started `AudioSink` fill one buffer from its source, as its audio thread would. | `kAudioRenderDrive` |
    | `ServeHttp` | Make an `HttpFixture` (a status and body chunks, or an unreachable peer) available to the port's transport and return the URL that requests it. A fake scripts its transport; a real port serves the fixture from a loopback server that the harness owns. | `kHttpFixture` |
@@ -58,6 +58,7 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `LoadElementaryStreamFixture` | Make an elementary stream available through a registered provider and return its URL, stream configurations, and expected samples in delivery order. Include at least two samples for the cancellation test. | `kElementaryStreamFixture` |
    | `LoadElementaryStreamErrorFixture` | Provide a URL through a registered elementary stream provider that reports `kNotFound` asynchronously without samples. | `kElementaryStreamErrorFixture` |
    | `StepElementaryStream` | Deliver at most the given number of pending elementary stream callbacks and return how many were delivered. Only for a provider that delivers nothing on its own. | `kElementaryStreamStep` |
+   | `LoadPresentationFixture` | Return a `PresentationFixture`: one video and one audio `StreamConfig` with distinct track identifiers, their encoded samples in decode order, how many leading samples of each stream preroll it (at least 200 ms of audio, at least one displayed frame), the end of the last output of each stream, and whether `AdvancePlayback` steps the port's presentation clock. A port that decodes real media returns a short clip whose two streams end at about the same time, and uses one decoder thread so that the first frame needs no more input than the preroll count. | `kPresentationFixture` |
 
    Three more capabilities are declarations without a hook. `kAsyncGrants` says that the port issues its own
    `NeedsData` grants from decoder worker threads, so the kit waits (up to 30 seconds, by yielding rather than
@@ -104,6 +105,8 @@ are synthetic because the kit exercises the port contract, not codecs.
 
 ## Capability gates and skips
 
+The presentation suite needs `kPresentationFixture` and a grant source. A port with real threads leaves the fixture's `steppable_clock` unset. The kit then waits for events: each wait moves the fake time of the control sequence forward by the wall time that passed, so that the port's delayed control tasks (its output poll) run, and nothing sleeps. A port that sets `steppable_clock` is driven through `AdvancePlayback` in steps of 10 ms. The fake port claims `kClockAdvance` in its scripted mode and `kPresentationFixture` in its modelled mode, never both, because a model that derives its states from data has no free-running clock.
+
 A test that needs a hook or an optional path begins with `LUX_PORT_REQUIRE(capability)`. A test that only needs a
 grant to exist begins with `LUX_PORT_REQUIRE_GRANTS()`, which passes for a port that claims `kDataRequestHook` or
 `kAsyncGrants`. Such a test never asserts that a grant is absent outside one control-sequence task, because a port
@@ -122,6 +125,13 @@ Some tests also skip on a property of the port: the instance-limit test skips wh
 exhaust, the supported-streams test skips when the port does not decode the synthetic clip codecs, and the test for a
 port without the fallback-demuxer slot skips on a port that claims `kFallbackDemuxer`.
 
+The fake port has two modes. In the scripted mode, which the state-machine tests use, a test emits every event itself
+and the clock runs freely when `Advance` is called. In the modelled mode, selected through the `fake_modelled` port
+case, `FakePlayer` derives `kReady`, `kPresenting`, `kStarved` and `kEndOfStream` from the samples written, the rate and
+`Advance`, with the preroll of 200 ms of audio or one displayed frame and the watermark of one second that
+[presentation flow](presentation-flow.md) gives. The model is independent of `PresentationController` on purpose: the
+suite then checks the contract and not the reference player.
+
 ## Suites
 
 | Suite | Covers |
@@ -137,6 +147,7 @@ port without the fallback-demuxer slot skips on a port that claims `kFallbackDem
 | `ComponentConformance` | Video and audio sink lifecycle, vsync pulls only due frames and stops at the barrier, short audio reads fill with silence, output latency, decoder grants, flush tickets, and output lifetime after destruction. Fixture-backed video and audio decodes check grants, end of stream, output timestamps, format and storage; where supplied, reference digests check decoded data after decoder destruction. Restart cases write the first half of a fixture, flush with a new ticket, then decode the whole fixture again and require exactly the fixture's output, so a decoder that keeps input, reorder state or output across a flush fails. Output carrying the old ticket is discarded as stale, as the receiver would. |
 | `TransportConformance` | One shared transport, invalid requests rejected without a callback, the head before the body and exactly one completion, an HTTP error status as a response, a transport failure as exactly one error, concurrent requests, arrival times that never decrease and metrics ordered from request start to completion, the declared timing precision, idempotent `Cancel`, handle destruction as cancellation, `Pause` and `Resume` without loss or duplication and `kFailedPrecondition` once the request ended, and `Stop` as the barrier after which no callback begins and `Start` is rejected. |
 | `StreamProviderConformance` | The byte and elementary stream provider catalogue registers with Umbra's scheme registry. Schemes must be valid and unique across providers; an empty catalogue is permitted. Byte stream fixtures are opened through registered providers and checked for callback order, metadata, exact bytes, monotonic arrival times, and a terminal missing-resource error. Elementary fixtures check stream metadata, ordered samples, monotonic arrival times, and a terminal error. Stepped providers also exercise cancellation, pausing, and resuming with pending callbacks. |
+| `PresentationConformance` | The presentation states of [port contract](port-contract.md#presentation-states) with a fixture of one video and one audio stream: `kReady` arrives once after preroll at a rate of zero and holds the clock (and not before the audio stream is prerolled); `kPresenting` never precedes `kReady`, also when the rate was set first; `kStarved` arrives when the master runs out and holds the clock; `kReady` precedes `kPresenting` after starvation; a video stream without data never starves playback while audio plays; the track-less `kEndOfStream` arrives only after the clock reached the end of the last output, follows both track events and is last; after `Seek` the new generation reports nothing until a presentable output and prerolls again; output that was not late is never counted as dropped. |
 | `FallbackDemuxerConformance` | A port without the slot answers `kUnimplemented` and retains no recipient. A port with it recognises its clip and rejects unknown bytes, rejects a missing recipient or a zero ticket, reports distinct playable streams, answers one grant with one delivery of at most the granted samples, follows the ticket rules for grants and seeks, ends every track exactly once, reports unknown bytes with one `kInvalidArgument` error, and makes no callback after `Stop`, which also releases the recipients. |
 
 ### Capability query speed
@@ -172,7 +183,10 @@ future conformance dashboard (#268):
 
 `result` is `passed`, `failed` or `skipped`. `interface_version` is `penumbra::kApiVersion` at build time. The
 `penumbra_conformance_report` CTest runs the fake port and validates this shape, and
-`penumbra_desktop_conformance_report` does the same for the desktop port.
+`penumbra_desktop_conformance_report` does the same for the desktop port. `check_report.py` also takes
+`--skipped PORT:SUITE` and `--ran PORT:SUITE`, which require every case of the suite to be reported as skipped or as
+passed for that port. The fake report uses them to show that the scripted fake reports all of `PresentationConformance`
+as skipped, and the modelled fake runs all of it.
 An empty or unwritable report path makes the test process fail instead of silently omitting the report.
 
 ## Proving the kit detects broken ports
@@ -194,6 +208,9 @@ each named expectation as `WILL_FAIL`, so the kit regresses loudly if it stops d
 | `broken_elementary_samples_before_streams` (delivers samples before stream metadata) | `StreamProviderConformance.ElementaryStreamDeliversFixtureInOrder` |
 | `broken_elementary_duplicate_error` (delivers an error twice) | `StreamProviderConformance.ElementaryStreamReportsFixtureErrorOnce` |
 | `broken_elementary_ignores_pause` (delivers samples while paused) | `StreamProviderConformance.ElementaryStreamPauseAndResumePreserveDelivery` |
+| `broken_ready_before_preroll` (modelled; reports `kReady` once any stream holds data) | `PresentationConformance.ReadyArrivesOnceAfterPrerollAndHoldsTheClock` |
+| `broken_presenting_without_ready` (modelled; reports `kPresenting` without `kReady`) | `PresentationConformance.PresentingNeverPrecedesReady` |
+| `broken_end_before_last_output` (modelled; ends when the input ends, before the last output is presented) | `PresentationConformance.EndOfStreamFollowsTheLastOutput` |
 
 A filter that matches no test makes GoogleTest exit successfully, which fails a `WILL_FAIL` test, so renaming a test
 without updating the table is caught.
@@ -208,7 +225,7 @@ Each of these is tracked on #71:
   them, which these cases ignore. It no longer claims `kClockAdvance`: its clock runs only while the player reports
   `kPresenting`, which needs a decoded frame, and the clock cases start playback without any output (the presentation
   states suite of #903 covers the clock with real fixtures). The desktop harness replaces the reference player's monotonic
-  clock with a counter that `AdvancePlayback` moves, and `InjectError` reaches the player through a test-only hook.
+  clock with the steady clock plus an offset that `AdvancePlayback` moves, and `InjectError` reaches the player through a test-only hook.
   The callback-scope, stop-barrier, grant-naming and seek-ticket cases that used to require `kDataRequestHook` now
   run against the desktop player too. A write before any grant and `DeliveryFailureIsObservable` still need the hook
   and report skipped for desktop, because its player issues the first grant on its own.

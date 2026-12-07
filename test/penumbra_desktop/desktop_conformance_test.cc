@@ -55,7 +55,7 @@ class DesktopHarness final : public conformance::PortHarness {
                               .av_sync_capture = {},
                               .display_rate_match = DisplayRateMatch::kSeamless,
                               .audio_output_device = {},
-                              .video_threads = 0,
+                              .video_threads = 1,
                               .av1_apply_film_grain = true,
                               .av1_max_frame_delay = 0,
                               .av1_operating_point = 0,
@@ -78,7 +78,13 @@ class DesktopHarness final : public conformance::PortHarness {
       static_cast<void>(
           SetControlTaskRunnerForTesting(*port_, std::move(control)));
       static_cast<void>(SetMonotonicClockForTesting(
-          *port_, [now = now_micros_] { return now->load(); }));
+          *port_,
+          [now = now_micros_, start = std::chrono::steady_clock::now()] {
+            return now->load() +
+                   std::chrono::duration_cast<std::chrono::microseconds>(
+                       std::chrono::steady_clock::now() - start)
+                       .count();
+          }));
     }
   }
 
@@ -147,6 +153,57 @@ class DesktopHarness final : public conformance::PortHarness {
       fixture.buffer_digests.push_back(decode_test::DigestAudioBuffer(buffer));
     }
     fixture.digest_buffer = decode_test::DigestAudioBuffer;
+    return fixture;
+  }
+
+  absl::StatusOr<conformance::PresentationFixture> LoadPresentationFixture()
+      override {
+    constexpr uint32_t kVideoTrackId = 1;
+    constexpr uint32_t kAudioTrackId = 2;
+    constexpr size_t kVideoFrames = 12;
+    auto video = decode_test::ReadFirstStream("h264_high_bframes.mp4",
+                                              StreamType::kVideo);
+    if (!video.ok()) {
+      return video.status();
+    }
+    auto audio = decode_test::ReadFirstStream("flac.flac", StreamType::kAudio);
+    if (!audio.ok()) {
+      return audio.status();
+    }
+    auto reference = decode_test::ReferenceDecode(*audio);
+    if (!reference.ok()) {
+      return reference.status();
+    }
+    if (video->samples.size() < kVideoFrames || reference->audio.empty()) {
+      return absl::InvalidArgumentError("presentation fixture is too short");
+    }
+    video->samples.resize(kVideoFrames);
+    const auto times = decode_test::SortedPresentationMicros(*video);
+    const int64_t frame_micros = times.size() > 1 ? times[1] - times[0] : 0;
+    conformance::PresentationFixture fixture;
+    video->info.track_id = kVideoTrackId;
+    audio->info.track_id = kAudioTrackId;
+    fixture.video.info = video->info;
+    fixture.video.output_mode = OutputMode::kTexture;
+    fixture.audio.info = audio->info;
+    fixture.video_samples = std::move(video->samples);
+    fixture.audio_samples = std::move(audio->samples);
+    for (auto& sample : fixture.video_samples) {
+      sample.track_id = kVideoTrackId;
+    }
+    for (auto& sample : fixture.audio_samples) {
+      sample.track_id = kAudioTrackId;
+    }
+    const auto& last = reference->audio.back();
+    fixture.video_preroll_samples = 6;
+    fixture.audio_preroll_samples = 3;
+    fixture.video_end =
+        MediaTime::FromMicroseconds(times.back() + frame_micros);
+    fixture.audio_end =
+        last.presentation_time +
+        TimeDelta::FromMicroseconds(int64_t{last.frame_count} * 1'000'000 /
+                                    last.sample_rate);
+    fixture.steppable_clock = false;
     return fixture;
   }
 
@@ -352,7 +409,8 @@ const std::vector<conformance::PortCase>& Cases() {
                         conformance::Capability::kByteStreamFixture,
                         conformance::Capability::kByteStreamRangeFixture,
                         conformance::Capability::kByteStreamHttpRangeFixture,
-                        conformance::Capability::kByteStreamErrorFixture},
+                        conformance::Capability::kByteStreamErrorFixture,
+                        conformance::Capability::kPresentationFixture},
        .capability_query_budget = absl::Milliseconds(1)}};
   return cases;
 }
