@@ -155,40 +155,53 @@ The Penumbra `Player` has no play or pause call. Contract version 16
 - `kStarved` after `kPresenting` is an **underflow**. `readyState` drops to `HAVE_CURRENT_DATA` and stays there
   until the port reports `kReady` again; data written in between does not end the stall. A `kStarved` that does not
   follow `kPresenting` is ignored.
-- Until the machine moves to the sample store ([presentation flow](presentation-flow.md#status-on-main)), it also
-  keeps the earlier inference for ports that predate version 16: a `kReady` event while the clock is presenting,
-  the element is not paused, and no rate command was sent since the last `kPresenting`, is an underflow that the
-  next write clears. A `kReady` caused by the machine's own rate 0 is not.
-- Events reach the machine after the commands that caused them, so a pause and a resume can be sent before the
-  `kPresenting` for the first resume arrives. Every rate command that moves the clock between stopped and running
-  adds one expected state event, and each `kReady` or `kPresenting` that arrives consumes one. A `kReady` that
-  consumes an expected event is never an underflow, however late it is. Without this rule a load-induced delay
-  turned the acknowledgement of the machine's own pause into an underflow, which paused playback again with the
-  port unable to decode further.
+- The machine does not infer an underflow from a `kReady` event. `kReady` while presenting is only a report that
+  the clock is held, which the machine's own rate 0 and a pause both cause.
 - Buffering holds the port at rate 0, so the machine, not the port, decides when to resume: playback restarts when
   `readyState` is back at `HAVE_FUTURE_DATA`, which needs the preroll amount of data after a stall.
 
-Writes follow the pull flow: `NeedsData{track, max}` is forwarded to the source with the current ticket. The source
-may deliver up to `max` samples in one or more batches; each sample consumes one unit of the source grant. It must
-signal end of stream if fewer than `max` samples remain. Each port grant permits one write, so the machine writes
-available samples promptly and retains the remaining source grant independently. Samples arriving without a port
-grant are queued and delivered in order on later grants, splitting them if necessary. End of stream follows any
-queued samples on a separate port grant. A batch exceeding the remaining source grant is a fatal source contract
-violation. Answers with an old ticket, or without an outstanding source grant, are dropped; seeking clears pending
-samples and grants.
+Two loops move media, and neither drives the other ([presentation flow](presentation-flow.md#sample-store-and-ready-state)).
+The machine owns a `SampleStore` between the source and the port.
+
+The **fill loop** asks the source for samples. For each track with no outstanding request, whose store has not
+ended, and for which `BufferManager::CanFetch` accepts the store's buffered end and byte total, the machine calls
+`SampleSource::RequestSamples` with the current ticket and `Config::fetch_batch_samples` (32 by default). The
+source may answer in one or more batches; each sample consumes one unit of the request, and the request is
+outstanding until it is used up or the source signals end of stream. A batch that exceeds the outstanding request is
+a fatal source contract violation, and an answer with an old ticket, or without an outstanding request, is dropped.
+The loop runs after the source opens or seeks, after each batch and end of stream, after each port grant, after each
+port event, after a memory pressure change and on every `timeupdate` tick, so it follows the playhead without a timer
+of its own. While the element is paused, has not been played, and `preload` is not `auto`, the goal is lowered to
+the amount that gives `HAVE_ENOUGH_DATA`, so a `preload="metadata"` element does not download the forward goal.
+
+The **drain loop** serves the port. `NeedsData{track, max}` is recorded against the track and stays until a write or
+an end of stream consumes it, or the generation changes. It is served from the store at once when the store has
+unread samples (a write of at most `max` samples, in decode order) and otherwise when the next batch arrives. When
+the store has ended and every sample was read, the grant carries end of stream. Each port grant permits one write.
+A grant is never dropped, and a write never exceeds its grant.
+
+Before every request the back buffer is trimmed: `SampleStore::EvictBefore` removes read samples older than
+`buffer.back_goal_ms` behind the playhead, keeping the keyframe that a restart needs, and removes everything behind
+the playhead when the byte budget is exhausted or a memory pressure signal is active. Unread samples are never
+evicted. Memory pressure also lowers the forward goal and the byte budgets, which stops fetching without removing
+media ahead of the playhead.
 
 ## `readyState`
 
 `readyState` is the minimum over the selected audio and video tracks, as ADR-0023 decides. It is computed from the
-machine's own accounting: the end of the media written to the port per track, and the position.
+sample store: the end of the media that Umbra holds per track, which does not depend on what the port has accepted,
+and the position.
 
 | Value | Condition |
 |-------|-----------|
 | `HAVE_NOTHING` | No metadata |
 | `HAVE_METADATA` | The port has not reported `kReady` for this generation. Every seek, flush and recreation starts here |
-| `HAVE_CURRENT_DATA` | The port is ready, and the lowest track has less than `playback.preroll_ms` of data ahead of the position, or the output underflowed since the last write, or the port reported `kStarved` and has not reported `kReady` since |
-| `HAVE_FUTURE_DATA` | The lowest track has at least `playback.preroll_ms` ahead |
-| `HAVE_ENOUGH_DATA` | The lowest track has at least twice `playback.preroll_ms` ahead. A track whose end of stream was accepted counts as unlimited |
+| `HAVE_CURRENT_DATA` | The port is ready, and `SampleStore::Ahead(position)` is below the threshold, or the port reported `kStarved` and has not reported `kReady` since |
+| `HAVE_FUTURE_DATA` | `Ahead` is at least the threshold: the larger of `playback.preroll_ms` and `buffer.start_threshold_ms` before playback first starts, or `buffer.rebuffer_threshold_ms` afterwards |
+| `HAVE_ENOUGH_DATA` | `Ahead` is at least twice `playback.preroll_ms`, or the threshold if that is larger. A track whose source has ended counts as unlimited |
+
+Both amounts are capped at the forward goal, so a threshold above the goal cannot make `HAVE_FUTURE_DATA`
+unreachable.
 
 `playback.preroll_ms` is an integer from 0 to 10000. The machine's default is 500 ms until #2 and the settings schema
 (#7) fix the default. `PlaybackStateMachine::ValidateConfig` rejects values outside the range. The doubled amount for
@@ -227,10 +240,10 @@ algorithms give.
 | `play()` | `play`, then `waiting` below `HAVE_FUTURE_DATA`, otherwise `playing` followed by the resolved promises. Already playing: only the resolution. At the end it seeks to 0 first |
 | `pause()` | `timeupdate`, `pause`, then the pending promises reject with `kAbort` |
 | Seek | `seeking`, the `readyState` drop above, and when data is back `timeupdate`, `seeked`, then the `readyState` rise above |
-| Fetch completed (end of stream accepted on every track) | `progress`, `suspend`, `networkState` becomes `IDLE` |
+| Fetch completed (the source ended every track) | `progress`, `suspend`, `networkState` becomes `IDLE` |
 | Metadata with a video stream | `durationchange`, `resize`, then `loadedmetadata`. Audio-only media fires no `resize` |
 | Fetching, every 350 ms | `progress`, only if data arrived since the last one. The cadence stops when the fetch completes, fails or is aborted |
-| Fetching, no data for 3 s | `stalled`, once per stall. It needs a pending data request, or a source that has not opened yet |
+| Fetching, no data for 3 s | `stalled`, once per stall. It needs an outstanding source request, or a source that has not opened yet |
 | Playing, every `timeupdate_interval_ms` | `timeupdate`, unless one is still queued. The interval is 15 to 250 ms, 250 by default |
 | `Load()` with `preload` `none` and no autoplay | `loadstart`, `suspend`, `networkState` becomes `IDLE`, and the source is opened by `Play()` or by leaving `none` |
 | Degraded source error | `warning` with the `ErrorDetail`. Playback continues |
@@ -269,9 +282,9 @@ the port. Retries, failover and rendition exclusion belong to the sources (#127)
 ## Deliberate differences from the HTML algorithms
 
 - `load()` resets `readyState` to `HAVE_NOTHING` without firing the ready state change events, as browsers do.
-- Every seek drops `readyState` to `HAVE_METADATA` until the flushed port is ready again, because the machine does
-  not know the port's buffered ranges. Seeking inside buffered data therefore fires `canplay` after `seeked`.
-  Seeking modes and buffered-range checks are #91.
+- Every seek drops `readyState` to `HAVE_METADATA` until the flushed port is ready again, and clears the sample
+  store and seeks the source, so seeking inside buffered data refetches it and fires `canplay` after `seeked`.
+  Rewinding the store instead is a follow-up (#904)
 - Event attribute values are captured when an event is queued, not when a task would run.
 - `playbackRate` accepts finite non-negative values only: reverse playback is out (ADR-0024, port contract).
   The public error mapping is #95.

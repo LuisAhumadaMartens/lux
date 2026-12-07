@@ -203,9 +203,17 @@ accepted, so both thresholds are reachable on every port.
 
 `SampleStoreTest` covers the store's part of U2 and U4: read order, retention, the end of a track, eviction that
 keeps the restart keyframe and never touches unread samples, and atomic rewinds. `MachineTest` covers the
-`kStarved` half of U5 (`StarvedPortBuffersUntilThePortIsReadyAgain`,
-`StarvationWhilePausedSettlesInPausedOnceReady`, `StarvedIsIgnoredUnlessThePortWasPresenting`,
-`SeekWhileStarvedAbandonsTheStall`). U1, U2 and U3 gain their state-machine tests with the fill and drain loops.
+state machine's part:
+
+| | `MachineTest` cases |
+|-|---------------------|
+| U1 | `FetchingStopsAtTheForwardGoalWithoutAnyPortGrant`, `AtMostOneRequestIsOutstandingPerTrack`, `RequestsResumeWhenThePlayheadAdvancesWithoutAGrant`, `ThePortCanNeverStopOrStartARequest` |
+| U2 | `AGrantIsServedWhenTheNextBatchArrives`, `AGrantAtTheEndOfATrackCarriesEndOfStream`, `AnEndOfStreamWaitsForAGrantAndIsNeverDropped`, `StoredSamplesDrainBeforeEndOfStream` |
+| U3 | `AWriteNeverExceedsItsGrant`, `SmallerBatchesAreStoredAndServedAsGrantsArrive` |
+| U5 | `WritesAloneDoNotResumeAStarvedPlayer`, `StarvedPortBuffersUntilThePortIsReadyAgain`, `StarvationWhilePausedSettlesInPausedOnceReady`, `StarvedIsIgnoredUnlessThePortWasPresenting`, `SeekWhileStarvedAbandonsTheStall` |
+| U6 | `APositiveRateWaitsForFutureData`, `TheRebufferThresholdIsReachableWithASmallPortGrant` |
+
+U4 and U7 gain their state-machine tests with the buffered seek (#904).
 
 ## Status on main
 
@@ -213,9 +221,9 @@ keeps the restart keyframe and never touches unread samples, and atomic rewinds.
 |------|-------|
 | Contract version 16 and `PlayerState::kStarved` | Done. The state machine holds `HAVE_CURRENT_DATA` from `kStarved` until `kReady` |
 | `PresentationController` and its tests | Done, not yet used by the reference player |
-| `SampleStore` and its tests | Done, not yet used by the state machine |
+| `SampleStore` and its tests | Done. The state machine uses it |
 | Reference player: controller, staging and end of stream after the last output | Open |
-| State machine: fill loop, drain loop and the ready-state rule on the store | Open. Until then it forwards grants to the source, retries the grants that the goals refuse every 100 ms ([held grants](buffering.md#held-grants)), infers an underflow from an unexpected `kReady` and clears it on the next write |
+| State machine: fill loop, drain loop and the ready-state rule on the store | Done (#901). Port grants only drain the store, `readyState` follows `SampleStore::Ahead`, and the refill timer, the ledger and the underflow inference are gone |
 | Conformance cases for the presentation states | Open |
 | Seeks inside the store and recreation without a refetch, with the source generation split from the port ticket | Open (#91) |
 

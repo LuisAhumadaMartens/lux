@@ -14,8 +14,8 @@ them. Configured buffer values can lower these limits. The profile caps video
 height at `perf.low_memory.max_video_height`, whose provisional default is
 1080 pixels. Moderate and critical memory pressure lower the maximum height to
 720 and 480 pixels respectively; a normal-pressure signal restores the
-profile's limit. BufferManager independently trims its back buffer and reduces
-its active byte budgets and forward goal.
+profile's limit. The state machine independently trims the sample store's back
+buffer, and the buffer policy reduces its active byte budgets and forward goal.
 
 `PlaybackStateMachine::MaxVideoHeight()` exposes the current cap for ABR
 callers. The profile policy is integrated with the existing buffer manager and
@@ -24,8 +24,8 @@ signals, and the ABR caller must apply the exposed cap before selection.
 
 The current port sample contract cannot evict samples already owned by a
 decoder or renderer, and this branch has no thumbnail, surface or texture cache
-trim interface. Pressure handling therefore trims the engine's buffer ledger
-and reduces future quality and buffering without stopping playback; it cannot
+trim interface. Pressure handling therefore trims the engine's sample store
+behind the playhead and reduces future quality and buffering without stopping playback; it cannot
 claim that platform allocations have been released. Android lifecycle
 callbacks, Apple warning notifications, browser quota retry, ad-pipeline
 changes and the 1 GB device soak remain platform or follow-up work.
