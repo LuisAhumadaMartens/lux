@@ -6,6 +6,8 @@ target_include_directories(umbra_player_ui PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")
 target_include_directories(umbra_player_ui PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/../player/internal_include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../observability/internal_include"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../pipeline/internal_include"
   "${CMAKE_CURRENT_SOURCE_DIR}/../settings/internal_include")
 target_link_libraries(umbra_player_ui
   PUBLIC

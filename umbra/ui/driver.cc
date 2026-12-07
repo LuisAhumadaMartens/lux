@@ -73,6 +73,10 @@ void UiDriver::SetDefaultSeekMode(DefaultSeekMode mode) {
   machine_.SetDefaultSeekMode(mode);
 }
 
+void UiDriver::SetConfig(UiConfig config) {
+  machine_.SetConfig(std::move(config));
+}
+
 std::shared_ptr<const ViewModel> UiDriver::TakeSnapshot() {
   return machine_.TakeSnapshot();
 }

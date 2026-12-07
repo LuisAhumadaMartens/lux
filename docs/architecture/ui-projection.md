@@ -104,8 +104,33 @@ A `PlayerSeek` is precise or fast as the machine decided. A step, a click on the
 that did not move follow `UiConfig::default_seek_mode`, which `UiConfigFromSettings` reads from
 `playback.seek.default_mode`; the end of a drag is always precise. `UiDriver::SetDefaultSeekMode` changes the mode of
 a running machine. The desktop window calls it before a seek gesture, as it does on its own machine today, so the
-setting stays live there. Through the C ABI the mode is the one read at `lux_ui_create` until #930 applies setting
-changes to a running machine.
+setting stays live there. Through the C ABI the mode follows the setting, as described under
+[Live configuration](#live-configuration).
+
+## Live configuration
+
+`UiMachine::SetConfig` (and `UiDriver::SetConfig` above it) replaces the whole `UiConfig` of a running machine. A
+configuration equal to the current one changes nothing. Otherwise the machine:
+
+- keeps every running timer and every stored deadline, so an auto-hide that is already counting down ends when it
+  would have ended; the next arm reads the new delay;
+- settles the focus with the rule a dispatched input uses at its end: a focus target the new configuration hides or
+  disables moves to the nearest focusable control, and with no focusable control the region becomes `none`;
+- rebuilds the view model, so a hidden control disappears from the next `controls` section, and requests one frame
+  when any section changed;
+- asserts the invariants in debug builds, as after an input.
+
+`umbra::player_ui::WatchUiConfig` connects a player to a driver. It subscribes to the player's setting changes through
+an internal hook beside the player's own change handler (`internal::PlayerAccess::AddSettingsListener`), because
+`Settings` keeps a single handler. The hook runs on the player's control sequence, after the player has applied the
+setting, so the driver sees the same sequence as its timers. For every key that `IsUiConfigSetting` accepts, which
+means `ui.*`, `ads.ui.*` and `playback.seek.default_mode`, the watch calls `UiConfigFromSettings` with the layout and
+direction given at creation and hands the result to its callback. The returned subscription cancels the watch; a
+callback queued before the cancellation does not run.
+
+`lux_ui_create` installs a watch that calls `UiDriver::SetConfig`, and `lux_ui_destroy` removes it. A change made with
+`lux_settings_set` therefore takes effect at the next call that pumps the player, which every `lux_ui_*` function does.
+The desktop window installs the same watch when it moves to the driver (#928).
 
 ## Invariants
 
@@ -163,7 +188,7 @@ All functions return a `lux_status`. In a build without the UI module every one 
 
 | Function | Purpose |
 | --- | --- |
-| `lux_ui_create(player, config, &ui)` | Attach. `config` gives the layout (`LUX_UI_LAYOUT_*`) and the direction. The other machine settings are read from the player's `ui.*` and `ads.ui.*` settings and from `playback.seek.default_mode` at this moment. |
+| `lux_ui_create(player, config, &ui)` | Attach. `config` gives the layout (`LUX_UI_LAYOUT_*`) and the direction. The other machine settings are read from the player's `ui.*` and `ads.ui.*` settings and from `playback.seek.default_mode` at this moment, and follow later changes to those settings. |
 | `lux_ui_destroy(ui)` | Detach. The player keeps playing. |
 | `lux_ui_dispatch(ui, &intent)` | Reduce one intent. |
 | `lux_ui_dispatch_key(ui, key, size, &handled)` | Map a key name to an intent and reduce it. `handled` is 1 when the map knows the key. |
@@ -343,12 +368,13 @@ Animation, layout and the platform's accessibility objects stay with the rendere
 
 | Suite | What it holds |
 | --- | --- |
-| `UiDriverTest` (`test/umbra/ui/driver_test.cc`) | Attach, the signal table, effect order, run to completion, timers, the menu, the seek mode, host effects, the queue bound and the frame hook, against a fake player and the fake clock |
+| `UiDriverTest` (`test/umbra/ui/driver_test.cc`) | Attach, the signal table, effect order, run to completion, timers, the menu, the seek mode, live configuration changes, host effects, the queue bound and the frame hook, against a fake player and the fake clock |
+| `IntentFuzz` (`test/umbra/ui/fuzz_test.cc`) | Random inputs, including random configuration changes, with the invariants checked after every step |
 | `PlayerMenuTest` | The audio and quality menu and its item identifiers |
 | `JsonWriterTest`, `SectionJsonTest` | Compact and indented output, escaping, UTF-8 repair and the section members |
 | `GoldenTest` | The 35 scenarios, through the production serialiser |
-| `umbra_player_ui_unittests` | The adapter against a real `Player` on the fake port, the settings mapping, and a driver end to end |
-| `CApiUiTest` in `lux_c_api_consumer` (`c_api_ui_test.cc`, `c_api_ui_consumer.c`) | Handle lifetime, the owner thread, argument checks, frames, pinned sections, every intent kind, keys, effects with and without text, the second pump and a pure C11 consumer |
+| `umbra_player_ui_unittests` | The adapter against a real `Player` on the fake port, the settings mapping, `WatchUiConfig`, and a driver end to end |
+| `CApiUiTest` in `lux_c_api_consumer` (`c_api_ui_test.cc`, `c_api_ui_consumer.c`) | Handle lifetime, the owner thread, argument checks, frames, pinned sections, every intent kind, keys, effects with and without text, live `ui.*` and seek-mode settings, the second pump and a pure C11 consumer |
 | `lux_c_api_ui_unsupported_test` | The functions of a build without the UI module |
 
 ## Not yet covered
@@ -357,7 +383,6 @@ Animation, layout and the platform's accessibility objects stay with the rendere
   [Web binding for the UI projection](web-ui-binding.md), and `<lux-player>` renders its sections
   ([the element](web-player-element.md)).
 - The desktop window still runs its own driver until #928.
-- Captions and speed in the menu (#929), live changes of the `ui.*` and `ads.ui.*` settings and of
-  `playback.seek.default_mode` through the C ABI (#930) and custom controls through the ABI (#931).
+- Captions and speed in the menu (#929) and custom controls through the ABI (#931).
 - Ad events reach the driver through `UiDriver::Dispatch` from C++ only; the `AdManager` feeds them in M5 (#164).
 - `UiDriver` reports no resample ratio from `Player`, so the playhead rate is the playback rate.

@@ -218,6 +218,27 @@ assert.equal(LuxPlayer.instances.size, baseline);
 
 {
   const player = LuxPlayer.create(module);
+  const ui = LuxUi.create(player, { layout: "tv", requestFrame: null });
+  ui.takeFrame();
+  const controlNames = () => ui.section("controls").items.map((control) => control.name);
+  assert.ok(controlNames().includes("mute"));
+  player.setSetting("ui.controls.hidden", ["mute"]);
+  const changed = ui.takeFrame();
+  assert.equal(changed.changed & (1 << luxUiSectionNames.indexOf("controls")), 1 << luxUiSectionNames.indexOf("controls"));
+  assert.ok(!controlNames().includes("mute"));
+  assert.ok(controlNames().includes("volume"));
+  assert.equal(ui.section("modes").layout, "tv");
+  player.setSetting("ui.controls.hidden", []);
+  ui.takeFrame();
+  assert.ok(controlNames().includes("mute"));
+  ui.dispose();
+  player.setSetting("ui.controls.hidden", ["mute"]);
+  assert.doesNotThrow(() => LuxUi.create(player, { requestFrame: null }).dispose());
+  player.dispose();
+}
+
+{
+  const player = LuxPlayer.create(module);
   const ui = LuxUi.create(player, { requestFrame: null });
   ui.takeFrame();
   player.dispose();

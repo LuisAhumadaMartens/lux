@@ -173,6 +173,5 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
 - Playback of the conformance streams in each browser and an axe-core scan: the dependency is not in the licence
   policy yet.
 - Visual snapshots and a style linter for the stylesheet beyond the token test.
-- Picture-in-picture, iOS video fullscreen and caption frames (#155 and #932), and live changes of the `ui.*`
-  settings (#930).
+- Picture-in-picture, iOS video fullscreen and caption frames (#155 and #932).
 - Cue markers from loaded caption tracks.

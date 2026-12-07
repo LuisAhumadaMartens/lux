@@ -40,6 +40,8 @@ class PlayerAccess {
                            const observability::MetricsEvent& event);
   static std::shared_ptr<penumbra::Port> GetPort(Player& player);
   static bool RunsOnControlSequence(Player& player);
+  [[nodiscard]] static Subscription AddSettingsListener(
+      Player& player, std::function<void(std::string_view)> listener);
 };
 
 }

@@ -44,6 +44,7 @@ class UiDriver final : private UiPlayer::Observer {
   bool DispatchKey(std::string_view key);
   void NotifyPresentation(PresentationMode mode);
   void SetDefaultSeekMode(DefaultSeekMode mode);
+  void SetConfig(UiConfig config);
 
   [[nodiscard]] std::shared_ptr<const ViewModel> TakeSnapshot();
   [[nodiscard]] const SequencedEffect* PeekHostEffect() const;
@@ -52,6 +53,7 @@ class UiDriver final : private UiPlayer::Observer {
     return dropped_host_effects_;
   }
 
+  [[nodiscard]] const UiConfig& Config() const { return machine_.Config(); }
   [[nodiscard]] Micros NowMicros() const { return machine_.NowMicros(); }
   [[nodiscard]] const UiState& State() const { return machine_.State(); }
 

@@ -981,6 +981,118 @@ TEST_F(PlayerUiAdapterTest, ConfigFollowsTheDefaultSeekModeSetting) {
   EXPECT_EQ(Config().default_seek_mode, ui::DefaultSeekMode::kAccurate);
 }
 
+TEST_F(PlayerUiAdapterTest, TheUiConfigKeysAreThoseTheConfigurationReads) {
+  EXPECT_TRUE(IsUiConfigSetting("ui.controls.hidden"));
+  EXPECT_TRUE(IsUiConfigSetting("ui.pip.auto_enter"));
+  EXPECT_TRUE(IsUiConfigSetting("ads.ui.show_countdown"));
+  EXPECT_TRUE(IsUiConfigSetting("playback.seek.default_mode"));
+  EXPECT_FALSE(IsUiConfigSetting("buffer.forward_goal_ms"));
+  EXPECT_FALSE(IsUiConfigSetting("playback.seek.fast_mode_snap"));
+  EXPECT_FALSE(IsUiConfigSetting("network.cmcd.enabled"));
+}
+
+class UiConfigWatchTest : public PlayerUiAdapterTest {
+ protected:
+  void Watch(ui::Layout layout, bool rtl) {
+    Attach();
+    Do([this, layout, rtl] {
+      watch_ = WatchUiConfig(
+          *player_, layout, rtl,
+          [this](ui::UiConfig config) { seen_.push_back(std::move(config)); });
+    });
+  }
+
+  void TearDown() override {
+    Do([this] { watch_.Cancel(); });
+    PlayerUiAdapterTest::TearDown();
+  }
+
+  player::Subscription watch_;
+  std::vector<ui::UiConfig> seen_;
+};
+
+TEST_F(UiConfigWatchTest,
+       AChangedKeyDeliversAFreshConfigurationOnTheControlSequence) {
+  Watch(ui::Layout::kTv, true);
+  EXPECT_TRUE(seen_.empty());
+  SetUser("ui.controls.auto_hide_ms", "1500");
+  ASSERT_EQ(seen_.size(), 1U);
+  EXPECT_EQ(seen_.back().auto_hide_ms, 1500);
+  EXPECT_EQ(seen_.back().layout, ui::Layout::kTv);
+  EXPECT_TRUE(seen_.back().rtl);
+}
+
+TEST_F(UiConfigWatchTest, EveryUiKeyFamilyIsDelivered) {
+  Watch(ui::Layout::kDesktop, false);
+  SetUser("ui.controls.hidden", "mute,volume");
+  SetUser("ads.ui.show_countdown", "false");
+  SetUser("playback.seek.default_mode", "fast");
+  ASSERT_EQ(seen_.size(), 3U);
+  EXPECT_EQ(seen_[0].hidden_controls,
+            (std::vector<std::string>{"mute", "volume"}));
+  EXPECT_FALSE(seen_[1].ads_show_countdown);
+  EXPECT_EQ(seen_[2].default_seek_mode, ui::DefaultSeekMode::kFast);
+}
+
+TEST_F(UiConfigWatchTest, OtherKeysAreNotDelivered) {
+  Watch(ui::Layout::kDesktop, false);
+  SetUser("buffer.forward_goal_ms", "2000");
+  Do([this] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("buffer.back_goal_ms", std::int64_t{1000})
+                     .has_value());
+  });
+  EXPECT_TRUE(seen_.empty());
+}
+
+TEST_F(UiConfigWatchTest, ACancelledWatchReceivesNothing) {
+  Watch(ui::Layout::kDesktop, false);
+  Do([this] { watch_.Cancel(); });
+  EXPECT_FALSE(watch_.active());
+  SetUser("ui.controls.auto_hide_ms", "1500");
+  EXPECT_TRUE(seen_.empty());
+}
+
+TEST_F(UiConfigWatchTest, ATaskQueuedBeforeCancellationIsNotDelivered) {
+  Watch(ui::Layout::kDesktop, false);
+  ASSERT_TRUE(player::internal::SettingsAccess::SetUserFromString(
+                  player_->settings(), "ui.controls.auto_hide_ms", "900")
+                  .ok());
+  watch_.Cancel();
+  env_.RunUntilIdle();
+  EXPECT_TRUE(seen_.empty());
+}
+
+TEST_F(UiConfigWatchTest, ACallbackMayCancelItsOwnWatch) {
+  Attach();
+  Do([this] {
+    watch_ = WatchUiConfig(*player_, ui::Layout::kDesktop, false,
+                           [this](ui::UiConfig config) {
+                             seen_.push_back(std::move(config));
+                             watch_.Cancel();
+                           });
+  });
+  SetUser("ui.controls.auto_hide_ms", "1500");
+  SetUser("ui.controls.auto_hide_ms", "1600");
+  EXPECT_EQ(seen_.size(), 1U);
+}
+
+TEST_F(UiConfigWatchTest, TwoWatchesBothHearAChange) {
+  Watch(ui::Layout::kDesktop, false);
+  std::vector<ui::UiConfig> other;
+  player::Subscription second;
+  Do([this, &other, &second] {
+    second = WatchUiConfig(
+        *player_, ui::Layout::kMobile, false,
+        [&other](ui::UiConfig config) { other.push_back(std::move(config)); });
+  });
+  SetUser("ui.controls.volume_step", "0.1");
+  EXPECT_EQ(seen_.size(), 1U);
+  ASSERT_EQ(other.size(), 1U);
+  EXPECT_EQ(other.back().layout, ui::Layout::kMobile);
+  Do([&second] { second.Cancel(); });
+}
+
 TEST_F(PlayerUiAdapterTest, ConfigFollowsTheAutoHideSetting) {
   Attach();
   SetUser("ui.controls.auto_hide_ms", "1234");

@@ -19,6 +19,7 @@
 #include "umbra/base/time_ticks.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
+#include "umbra/ui/reduce.h"
 #include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/ui_player.h"
@@ -389,6 +390,78 @@ TEST_F(UiDriverTest, TheDefaultSeekModeChoosesPreciseOrFastSeeks) {
   driver_->Dispatch(Intent{SeekSteps{.steps = -1}});
   ASSERT_EQ(player_.calls.size(), 3U);
   EXPECT_EQ(player_.calls.back().rfind("seek:", 0), 0U);
+}
+
+TEST_F(UiDriverTest,
+       ARunningAutoHideKeepsItsDeadlineAndTheNextArmUsesTheNewDelay) {
+  Create();
+  StartPlaying();
+  driver_->Dispatch(Intent{PointerActivity{}});
+  AdvanceMillis(2000);
+  UiConfig config = driver_->Config();
+  config.auto_hide_ms = 1000;
+  driver_->SetConfig(config);
+  AdvanceMillis(999);
+  EXPECT_TRUE(driver_->TakeSnapshot()->modes.chrome_visible);
+  AdvanceMillis(1);
+  EXPECT_FALSE(driver_->TakeSnapshot()->modes.chrome_visible);
+  driver_->Dispatch(Intent{PointerActivity{}});
+  AdvanceMillis(999);
+  EXPECT_TRUE(driver_->TakeSnapshot()->modes.chrome_visible);
+  AdvanceMillis(1);
+  EXPECT_FALSE(driver_->TakeSnapshot()->modes.chrome_visible);
+}
+
+TEST_F(UiDriverTest, HidingAControlRemovesItAndMovesFocusByTheExistingRule) {
+  Create();
+  StartPlaying();
+  driver_->Dispatch(Intent{FocusControl{.id = ControlId::kMute}});
+  ASSERT_TRUE(Is<focus::On>(driver_->State().focus));
+  const auto before = driver_->TakeSnapshot();
+  const auto has_mute = [](const ViewModel& model) {
+    return std::ranges::any_of(
+        model.controls.controls,
+        [](const ControlView& view) { return view.name == "mute"; });
+  };
+  ASSERT_TRUE(has_mute(*before));
+  UiConfig config = driver_->Config();
+  config.hidden_controls = {"mute"};
+  driver_->SetConfig(config);
+  const auto after = driver_->TakeSnapshot();
+  EXPECT_FALSE(has_mute(*after));
+  EXPECT_GT(after->controls.version, before->controls.version);
+  const auto* on = std::get_if<focus::On>(&driver_->State().focus);
+  ASSERT_NE(on, nullptr);
+  EXPECT_NE(on->target, ControlId::kMute);
+  EXPECT_TRUE(CheckInvariants(driver_->State(), driver_->Config()).empty());
+}
+
+TEST_F(UiDriverTest, ConfigurationChangesRequestAFrameOnlyWhenTheViewChanges) {
+  Create();
+  StartPlaying();
+  static_cast<void>(driver_->TakeSnapshot());
+  const int frames = frames_requested_;
+  driver_->SetConfig(driver_->Config());
+  EXPECT_EQ(frames_requested_, frames);
+  UiConfig config = driver_->Config();
+  config.auto_hide_ms = 100;
+  driver_->SetConfig(config);
+  EXPECT_EQ(frames_requested_, frames);
+  config.hidden_controls = {"fullscreen"};
+  driver_->SetConfig(config);
+  EXPECT_EQ(frames_requested_, frames + 1);
+}
+
+TEST_F(UiDriverTest, ChangingTheDefaultSeekModeThroughTheConfigurationApplies) {
+  Create();
+  StartPlaying();
+  player_.calls.clear();
+  UiConfig config = driver_->Config();
+  config.default_seek_mode = DefaultSeekMode::kFast;
+  driver_->SetConfig(config);
+  driver_->Dispatch(Intent{SeekSteps{.steps = 1}});
+  ASSERT_EQ(player_.calls.size(), 1U);
+  EXPECT_EQ(player_.calls.back().rfind("fast_seek:", 0), 0U);
 }
 
 TEST_F(UiDriverTest, ThePlayerIsObservedExactlyWhileADriverExists) {

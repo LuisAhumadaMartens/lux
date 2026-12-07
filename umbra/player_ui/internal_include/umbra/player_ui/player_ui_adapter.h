@@ -1,6 +1,7 @@
 #ifndef UMBRA_PLAYER_UI_PLAYER_UI_ADAPTER_H_
 #define UMBRA_PLAYER_UI_PLAYER_UI_ADAPTER_H_
 
+#include <functional>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -15,6 +16,11 @@ namespace umbra::player_ui {
 [[nodiscard]] ui::Micros SecondsToMicros(double seconds);
 [[nodiscard]] ui::UiConfig UiConfigFromSettings(const player::Player& player,
                                                 ui::Layout layout, bool rtl);
+
+[[nodiscard]] bool IsUiConfigSetting(std::string_view key);
+[[nodiscard]] player::Subscription WatchUiConfig(
+    player::Player& player, ui::Layout layout, bool rtl,
+    std::function<void(ui::UiConfig)> apply);
 
 class PlayerUiAdapter final : public ui::UiPlayer {
  public:

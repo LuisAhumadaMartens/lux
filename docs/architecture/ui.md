@@ -331,8 +331,8 @@ its slot. It joins the focus graph and the accessibility model. `UpdateControl{n
 changes its state, and activating it emits `CustomAction{name}`. Ad mode hides custom controls.
 
 `UiConfig` holds the settings. `umbra::player_ui::UiConfigFromSettings` fills it from the schema keys when a UI is
-created through the driver ([UI projection](ui-projection.md)); a change to a key reaches a running machine once
-#930 lands. A machine constructed directly, as the desktop window still does, uses the defaults:
+created through the driver ([UI projection](ui-projection.md)); a change to a key reaches a running machine through
+`UiMachine::SetConfig` ([live configuration](ui-projection.md#live-configuration)). A machine constructed directly, as the desktop window still does, uses the defaults:
 
 | Field | Key | Default |
 |-------|-------------|---------|

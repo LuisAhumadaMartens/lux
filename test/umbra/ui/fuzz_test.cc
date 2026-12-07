@@ -322,6 +322,39 @@ std::string CheckEffects(const Harness& harness, const Input& input,
   return {};
 }
 
+UiConfig RandomConfig(Rng& rng, const UiConfig& base) {
+  constexpr std::array<const char*, 8> kNames{
+      "seek_bar", "play_pause", "mute",    "volume",
+      "settings", "fullscreen", "custom0", "custom1"};
+  UiConfig config = base;
+  config.hidden_controls.clear();
+  config.control_order.clear();
+  for (const char* name : kNames) {
+    if (rng.Below(4) == 0) {
+      config.hidden_controls.emplace_back(name);
+    }
+    if (rng.Below(3) == 0) {
+      config.control_order.insert(
+          config.control_order.begin() + static_cast<std::ptrdiff_t>(rng.Below(
+                                             config.control_order.size() + 1)),
+          name);
+    }
+  }
+  constexpr std::array<std::int64_t, 4> kDelays{100, 500, 3000, 10'000};
+  config.auto_hide_ms = kDelays.at(rng.Below(kDelays.size()));
+  config.spinner_delay_ms = kDelays.at(rng.Below(kDelays.size()));
+  config.layout = static_cast<Layout>(rng.Below(3));
+  config.rtl = rng.Below(2) == 0;
+  config.default_seek_mode = static_cast<DefaultSeekMode>(rng.Below(2));
+  config.pip_auto_enter = rng.Below(2) == 0;
+  config.pip_mirror_captions = rng.Below(2) == 0;
+  config.ads_show_countdown = rng.Below(2) == 0;
+  config.ads_show_pod_position = rng.Below(2) == 0;
+  config.ads_keyboard_shortcuts =
+      static_cast<AdKeyboardShortcuts>(rng.Below(3));
+  return config;
+}
+
 struct FuzzRun {
   std::string failure;
   std::string final_json;
@@ -338,7 +371,11 @@ FuzzRun RunSeed(std::uint64_t seed, int steps) {
   std::vector<std::string> trace;
   for (int step = 0; step < steps; ++step) {
     std::string description;
-    if (rng.Below(4) == 0) {
+    if (rng.Below(40) == 0) {
+      config = RandomConfig(rng, config);
+      description = "config";
+      harness.Machine().SetConfig(config);
+    } else if (rng.Below(4) == 0) {
       constexpr std::array<int, 8> kAdvances{0,   1,    50,   499,
                                              500, 2999, 3000, 5000};
       const int millis = kAdvances.at(rng.Below(kAdvances.size()));

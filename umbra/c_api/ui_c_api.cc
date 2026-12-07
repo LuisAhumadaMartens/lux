@@ -21,6 +21,7 @@
 #include "umbra/c_api/c_api.h"
 #include "umbra/c_api/player_bridge.h"
 #include "umbra/c_api/ui_testing.h"
+#include "umbra/player/events.h"
 #include "umbra/player_ui/player_ui_adapter.h"
 #include "umbra/ui/driver.h"
 #include "umbra/ui/effect.h"
@@ -41,6 +42,7 @@ struct UiContext {
   std::unique_ptr<umbra::ui::UiDriver> driver;
   std::shared_ptr<const umbra::ui::ViewModel> frame;
   std::array<std::optional<std::string>, LUX_UI_SECTION_COUNT> json;
+  umbra::player::Subscription config_watch;
 };
 
 struct UiSlot {
@@ -409,6 +411,11 @@ lux_status lux_ui_create(lux_handle player, const lux_ui_config* config,
   context->driver = std::make_unique<umbra::ui::UiDriver>(
       umbra::base::GetDefaultTickClock(), *context->adapter,
       std::move(options));
+  context->config_watch = umbra::player_ui::WatchUiConfig(
+      *bridge.player, *layout, config->right_to_left != 0,
+      [driver = context->driver.get()](umbra::ui::UiConfig updated) {
+        driver->SetConfig(std::move(updated));
+      });
   const std::scoped_lock lock(GetRegistry().mutex);
   for (std::size_t index = 0; index < GetRegistry().slots.size(); ++index) {
     UiSlot& slot = GetRegistry().slots[index];

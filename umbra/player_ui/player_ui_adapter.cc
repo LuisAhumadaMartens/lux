@@ -3,10 +3,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/time/time.h"
@@ -15,6 +17,7 @@
 #include "umbra/player/media_state.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
+#include "umbra/player/player_access.h"
 #include "umbra/player/settings_access.h"
 #include "umbra/player/time_ranges.h"
 #include "umbra/player/tracks.h"
@@ -95,6 +98,23 @@ ui::UiConfig UiConfigFromSettings(const player::Player& player,
                                  ? ui::DefaultSeekMode::kFast
                                  : ui::DefaultSeekMode::kAccurate;
   return config;
+}
+
+bool IsUiConfigSetting(std::string_view key) {
+  return key.starts_with("ui.") || key.starts_with("ads.ui.") ||
+         key == "playback.seek.default_mode";
+}
+
+player::Subscription WatchUiConfig(player::Player& player, ui::Layout layout,
+                                   bool rtl,
+                                   std::function<void(ui::UiConfig)> apply) {
+  return player::internal::PlayerAccess::AddSettingsListener(
+      player,
+      [&player, layout, rtl, apply = std::move(apply)](std::string_view key) {
+        if (IsUiConfigSetting(key)) {
+          apply(UiConfigFromSettings(player, layout, rtl));
+        }
+      });
 }
 
 PlayerUiAdapter::PlayerUiAdapter(player::Player& player) : player_(player) {
