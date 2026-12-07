@@ -342,6 +342,9 @@ jobs:
       - name: Test the settings panel in headless Chromium
         working-directory: src/tools/site
         run: node scripts/settings-panel.browser.test.mjs
+      - name: Test the player element in headless Chromium
+        working-directory: src/tools/site
+        run: node scripts/player-element.browser.test.mjs
       - name: Test the isolation-aware loader
         working-directory: src/tools/site
         run: node scripts/wasm-loader.test.mjs

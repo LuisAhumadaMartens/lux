@@ -142,9 +142,11 @@ export interface LuxSettingValues {
   "ui.controls.volume_step": number;
   "ui.fullscreen.lock_orientation": "none" | "landscape";
   "ui.fullscreen.mode": "auto" | "element" | "pseudo" | "native_video";
+  "ui.keyboard_shortcuts.enabled": boolean;
   "ui.pip.auto_enter": boolean;
   "ui.pip.enabled": boolean;
   "ui.pip.mirror_captions": boolean;
+  "ui.spatial_navigation": "auto" | "on" | "off";
   "ui.spinner.delay_ms": number;
 }
 

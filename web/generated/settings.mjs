@@ -142,8 +142,10 @@ export const settingKinds = Object.freeze({
   "ui.controls.volume_step": "double",
   "ui.fullscreen.lock_orientation": "enum",
   "ui.fullscreen.mode": "enum",
+  "ui.keyboard_shortcuts.enabled": "boolean",
   "ui.pip.auto_enter": "boolean",
   "ui.pip.enabled": "boolean",
   "ui.pip.mirror_captions": "boolean",
+  "ui.spatial_navigation": "enum",
   "ui.spinner.delay_ms": "duration"
 });

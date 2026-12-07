@@ -220,6 +220,12 @@ enum class UiFullscreenMode {
   kNativeVideo,
 };
 
+enum class UiSpatialNavigation {
+  kAuto,
+  kOn,
+  kOff,
+};
+
 inline constexpr Key<std::uint64_t> kAbrBandwidthMinSampleBytes{0};
 inline constexpr Key<bool> kAbrCapToViewport{1};
 inline constexpr Key<std::int64_t> kAbrDefaultBandwidthBps{2};
@@ -410,10 +416,12 @@ inline constexpr Key<bool> kUiDoubleTapSeekEnabled{178};
 inline constexpr Key<UiFullscreenLockOrientation> kUiFullscreenLockOrientation{
     179};
 inline constexpr Key<UiFullscreenMode> kUiFullscreenMode{180};
-inline constexpr Key<bool> kUiPipAutoEnter{181};
-inline constexpr Key<bool> kUiPipEnabled{182};
-inline constexpr Key<bool> kUiPipMirrorCaptions{183};
-inline constexpr Key<absl::Duration> kUiSpinnerDelayMs{184};
+inline constexpr Key<bool> kUiKeyboardShortcutsEnabled{181};
+inline constexpr Key<bool> kUiPipAutoEnter{182};
+inline constexpr Key<bool> kUiPipEnabled{183};
+inline constexpr Key<bool> kUiPipMirrorCaptions{184};
+inline constexpr Key<UiSpatialNavigation> kUiSpatialNavigation{185};
+inline constexpr Key<absl::Duration> kUiSpinnerDelayMs{186};
 
 [[nodiscard]] Registry GetRegistry();
 
@@ -696,6 +704,14 @@ struct EnumNames<UiFullscreenMode> {
       "element\n"
       "pseudo\n"
       "native_video\n";
+};
+
+template <>
+struct EnumNames<UiSpatialNavigation> {
+  static constexpr std::string_view kNames =
+      "auto\n"
+      "on\n"
+      "off\n";
 };
 
 }
