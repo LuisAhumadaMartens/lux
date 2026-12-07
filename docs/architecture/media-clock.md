@@ -58,14 +58,16 @@ clock is audio-driven only while playback is active and the rate lies inside
 the audible range (`minimum_audible_rate` to `maximum_audible_rate`); outside it
 the monotonic clock drives media time.
 
-- **Start and underrun.** While the sink reads and finds no audio, the player
-  holds the clock. It resumes when the next read returns audio, so the clock
-  stays at the start position, or after a seek, until the first real sample
-  reaches the sink. A sink that has never called `Read` does not hold the clock.
+- **Start and underrun.** The clock runs only while the presentation controller reports `kPresenting`. While the
+  sink reads and finds no audio, the player holds the clock at once and the controller reports `kStarved` on the
+  next update. After the preroll completes, the clock resumes when the next read returns audio, so the clock stays
+  at the start position, or after a seek, until the first real sample reaches the sink. A sink that has never called
+  `Read` does not hold the clock.
 - **Latency changes.** A change of more than one millisecond in the reported
   output latency starts a 300 ms slew instead of a jump.
-- **Pause.** Pausing fades the ring out over five milliseconds and stops
-  consuming it, so buffered audio resumes where it stopped. Resuming fades in.
+- **Pause.** The ring starts paused and is paused whenever the clock is held: before the preroll completes, while
+  paused and while starved. It fades out over five milliseconds and stops consuming, so buffered audio resumes where
+  it stopped. Resuming fades in, which includes the start of playback.
 - **End of stream.** Once a sink is reading, the end of an audio track is
   reported when the ring has drained. After the audio ends the monotonic clock
   carries video to its end.
@@ -73,46 +75,43 @@ the monotonic clock drives media time.
 - **Flush.** A seek or flush clears the ring and ignores records taken before
   it. A read that races a flush is discarded.
 
-The ring drops audio that does not fit and counts it.
-[Presentation flow](presentation-flow.md#reference-player-rules) replaces this backpressure and the drop with
-watermarks and a staging list once the reference player adopts `PresentationController`. The converter's own delay
-is not part of this wiring yet.
+The converter's own delay is not part of this wiring yet.
 
 ## Output backpressure and readiness
 
-Umbra writes ahead of the clock, so the reference player separates the samples
-it accepts from the samples it decodes. A write is appended to a per-track
-input backlog, and the player grants the next write while the backlog holds
-fewer than 8,192 samples and 128 MiB. The decoder chain receives samples from
-that backlog only while the track's output has room:
+The reference player follows [presentation flow](presentation-flow.md#reference-player-rules). It owns one
+`PresentationController` and ends every decoder event, rate change, seek, flush and output poll with one update on
+the control sequence. Umbra's writes go straight to the decoder chain, and a decoder's `NeedsData` reaches Umbra only
+for a track in the controller's `grantable` set, so the amount of decoded output bounds the amount of input.
 
-- **Audio.** A sink that has called `Read` and holds more than one second of
-  decoded audio holds decoding. The decoder resumes when the sink has drained below one
-  second, so a clip longer than the six-second ring loses no audio during
-  preroll or while paused.
-- **Video.** The frame queue holds sixteen frames and the player stops decoding
-  at eight queued frames. A sink that takes a frame frees room for the next
-  decode.
-- **Stalled sinks.** A sink that has not called `Read` or `TakeDueFrame` for
-  fifty ten-millisecond polls no longer holds decoding or end of stream, so a
-  headless port without a presenter still finishes. A sink that has never
-  called reports end of stream at once, and holds decoding only for a video
-  track, until the fifty polls pass.
-- **Polling.** While playback is active and decoding is held, the player polls
-  every ten milliseconds. While paused it resumes when playback starts, or at a
-  seek, which discards the backlog.
+- **Levels.** Each update measures every audio and video track against the media clock. `buffered` is the end of the
+  last decoded output minus the clock, never below zero. `units` is the number of video frames in the staging list
+  and the frame queue. `input_ended` is set when Umbra wrote the track's end of stream, `drained` when the decoder
+  chain reported it, and `underrun` is the audio ring's starved flag.
+- **Limits.** Audio holds one second, video eight frames or one second, whichever comes first. A paused player with
+  `allow_preroll` therefore stops granting after about one second of audio and eight frames of video plus one
+  grant, and drops nothing.
+- **Staging.** A decoded frame or converted audio block that does not fit the frame queue (sixteen frames) or the
+  ring (six seconds) waits in a per-track staging list on the control sequence and moves when the sink has made room.
+  Nothing ahead of the clock is dropped.
+- **Seek position.** After a seek or flush, video frames before the position are discarded on arrival and do not
+  count towards a level. Audio before the position is trimmed by the continuity plan.
+- **Expiry.** A frame that the clock has passed without a sink pull, by the lateness threshold of
+  `playback.sync.frame_drop_lateness_percent` of its duration, is removed by the output poll and counted as dropped.
+  A frame without a duration is judged against 100 ms. A sink that never pulls therefore cannot stop playback or the
+  end of stream.
+- **Polling.** The player polls every ten milliseconds while the clock runs or output waits in a staging list. A
+  paused player with nothing staged does not poll.
+- **Clock and ring.** The clock is held and the audio ring paused in every phase but presenting. A seek returns the
+  player to prerolling with the clock at the seek position.
 
-End of stream follows the same order. The track's end is queued behind its
-backlog, the decoder drains, and a reading sink then has to empty the ring or
-the frame queue before the track reports its end. The aggregate end of stream
-follows the last track. Every sample delivered is therefore decoded and
-presented at the media clock's pace before `ended` can become true.
+End of stream follows the levels. A track ends when its input has ended, its decoder has drained and the clock has
+passed the end of its last output. The track-less end follows the last track, so a paused player that holds the tail
+never ends, and every sample delivered is presented at the media clock's pace before `ended` can become true.
 
-The player emits `kReady` when it is not presenting and every track holds
-presentable output: a decoded frame for video, buffered audio for audio, or a
-delivered end of stream. It emits `kReady` once per generation, so a load and
-each seek or flush that leaves the player paused ends with one. Umbra's ready
-state stays at `HAVE_METADATA` until that event arrives.
+The controller reports `kReady` once the preroll of every stream is held (a video frame and 200 ms of audio), `kReady`
+and `kPresenting` when a positive rate was already set, and `kStarved` when the clock master has no output left.
+Umbra's ready state stays at `HAVE_METADATA` until the first `kReady` of a generation arrives.
 
 ## Audio continuity and aligned start
 

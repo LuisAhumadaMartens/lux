@@ -100,6 +100,11 @@ posts.
   `Accept-Ranges` to scripts, so the provider treats a response with a known length and no visible `Accept-Ranges` as
   seekable, and trusts a 206 response to a range request that carries no visible `Content-Range`. The total size of
   such a 206 response stays unknown; a visible `Content-Range` is still validated.
+- A browser hides `Content-Encoding` from the same servers and reports the compressed `Content-Length` of a body that
+  it has already decoded. A `200` response therefore reports a size, and counts as seekable without a visible
+  `Accept-Ranges`, only for audio, video and image types, and for responses with no `Content-Type`. Manifests,
+  playlists and subtitles are read to the end of the stream instead of to the declared length, which a compressing CDN
+  would otherwise truncate.
 - Browser timer throttling in background tabs slows the task pump.
 
 ## Tests

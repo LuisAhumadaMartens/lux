@@ -304,7 +304,36 @@ def first_fragment(data):
 PACED_TOLERANCE_SECONDS = 0.3
 
 
-def check_paced_playback(returncode, stdout, stderr, elapsed, duration):
+def parse_stats(stdout):
+    stats = {}
+    for line in stdout.decode(errors="replace").splitlines():
+        key, separator, value = line.partition("=")
+        if separator:
+            stats[key] = value
+    return stats
+
+
+def check_progress(stats, duration):
+    if stats.get("timeupdate_monotonic") not in ("true", "false"):
+        return f"The progress statistics are missing: {stats}"
+    if stats["timeupdate_monotonic"] == "false":
+        return "The timeupdate positions went backwards"
+    try:
+        events = int(stats.get("timeupdate_events", ""))
+        last = float(stats.get("timeupdate_last_seconds", ""))
+    except ValueError:
+        return f"The progress statistics are missing: {stats}"
+    if events < 2:
+        return f"Only {events} timeupdate events were dispatched"
+    if abs(last - duration) > PACED_TOLERANCE_SECONDS:
+        return f"The last timeupdate position was {last:.3f} s for {duration:.3f} s of media"
+    return None
+
+
+def check_paced_playback(
+    returncode, stdout, stderr, elapsed, duration, expect_audio=True,
+    expect_progress=False,
+):
     if returncode != 0:
         return f"Playback exited with {returncode}\n{stderr.decode(errors='replace')}"
     if elapsed < duration - PACED_TOLERANCE_SECONDS:
@@ -312,11 +341,53 @@ def check_paced_playback(returncode, stdout, stderr, elapsed, duration):
             f"Playback took {elapsed:.2f} s for {duration:.2f} s of media; "
             "it was not paced"
         )
-    if b"Audio output opened" not in stderr:
+    if expect_audio and b"Audio output opened" not in stderr:
         return "The audio output was never opened"
     if b"dropped_frames=0" not in stdout:
         return f"Frames were dropped: {stdout.decode(errors='replace')}"
+    if expect_progress:
+        return check_progress(parse_stats(stdout), duration)
     return None
+
+
+PACED_CLIPS = {
+    "av": ("progressive_faststart.mp4", 2.0, True),
+    "video-only": ("abr_baseline_160x90.mp4", 8.0, False),
+    "audio-only": ("abr_audio_en.m4a", 8.021, True),
+}
+PACED_FORWARD_GOAL_MS = 1000
+
+
+def clip_paced_test(executable, fixtures, kind):
+    name, duration, expect_audio = PACED_CLIPS[kind]
+    started = time.monotonic()
+    result = subprocess.run(
+        [
+            executable,
+            "--headless",
+            "--stats",
+            "--set",
+            f"buffer.forward_goal_ms={PACED_FORWARD_GOAL_MS}",
+            str(fixtures / name),
+        ],
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    elapsed = time.monotonic() - started
+    problem = check_paced_playback(
+        result.returncode,
+        result.stdout,
+        result.stderr,
+        elapsed,
+        duration,
+        expect_audio=expect_audio,
+        expect_progress=True,
+    )
+    if problem is not None:
+        sys.stderr.write(problem + "\n")
+        return 1
+    return 0
 
 
 def hls_paced_test(executable, fixtures, kind):
@@ -591,6 +662,8 @@ def main():
         return hls_master_invalid_test(executable, fixtures)
     if mode in ("hls-paced-ts", "hls-paced-fmp4"):
         return hls_paced_test(executable, fixtures, mode.split("-")[2])
+    if mode.startswith("clip-paced-") and mode[len("clip-paced-"):] in PACED_CLIPS:
+        return clip_paced_test(executable, fixtures, mode[len("clip-paced-"):])
     if mode == "dash-split-paced":
         return dash_split_paced_test(executable, fixtures)
     if mode == "plain-dash":

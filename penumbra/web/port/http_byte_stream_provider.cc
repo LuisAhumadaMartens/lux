@@ -1,6 +1,7 @@
 #include "penumbra/web/port/http_byte_stream_provider.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -50,6 +51,25 @@ std::optional<std::optional<uint64_t>> ParseTotal(std::string_view text) {
   return std::optional<uint64_t>(total);
 }
 
+bool IsNeverContentEncoded(std::string_view content_type) {
+  const size_t end = content_type.find(';');
+  const std::string_view type = absl::StripAsciiWhitespace(
+      end == std::string_view::npos ? content_type
+                                    : content_type.substr(0, end));
+  constexpr std::array<std::string_view, 3> kPrefixes = {"video/", "audio/",
+                                                         "image/"};
+  constexpr std::array<std::string_view, 3> kTypes = {
+      "application/mp4", "application/ogg", "application/x-matroska"};
+  return type.empty() ||
+         std::ranges::any_of(kPrefixes,
+                             [type](std::string_view prefix) {
+                               return absl::StartsWithIgnoreCase(type, prefix);
+                             }) ||
+         std::ranges::any_of(kTypes, [type](std::string_view exact) {
+           return absl::EqualsIgnoreCase(type, exact);
+         });
+}
+
 const std::string* FindHeader(const std::vector<HttpHeader>& headers,
                               std::string_view name) {
   for (const HttpHeader& header : headers) {
@@ -94,24 +114,23 @@ class ByteStreamAdapter final : public HttpTransportCallbacks {
       info.content_type = *type;
     }
     const std::string* accept = FindHeader(head.headers, "accept-ranges");
-    const bool length_known =
-        FindHeader(head.headers, "content-length") != nullptr;
+    const std::string* declared_length =
+        FindHeader(head.headers, "content-length");
+    const bool length_trusted =
+        declared_length != nullptr && IsNeverContentEncoded(info.content_type);
     info.seekable =
         head.status == 206 ||
         (accept != nullptr && absl::EqualsIgnoreCase(*accept, "bytes")) ||
-        (accept == nullptr && !range_sent_ && length_known);
+        (accept == nullptr && !range_sent_ && length_trusted);
     if (head.status == 206) {
       if (absl::Status status = ValidatePartial(head, info); !status.ok()) {
         return status;
       }
     } else {
       to_skip_ = offset_;
-      if (const std::string* length =
-              FindHeader(head.headers, "content-length")) {
-        uint64_t size = 0;
-        if (ParseNumber(*length, size)) {
-          info.size = size;
-        }
+      uint64_t size = 0;
+      if (length_trusted && ParseNumber(*declared_length, size)) {
+        info.size = size;
       }
     }
     absl::Status status = callbacks_->OnOpen(std::move(info));
