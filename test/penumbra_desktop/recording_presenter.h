@@ -42,6 +42,10 @@ class RecordingPresenter final : public Presenter {
     static_cast<void>(demand);
   }
 
+  void SetOverlaySource(std::shared_ptr<OverlaySource> source) override {
+    static_cast<void>(source);
+  }
+
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override {
     return RefreshRate{.hertz = Rational::Of(60, 1)};
   }

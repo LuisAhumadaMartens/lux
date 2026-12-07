@@ -171,6 +171,7 @@ add_library(penumbra_desktop_port STATIC
   audio_preferences.cc
   caption_preferences.cc
   desktop_port.cc
+  video/gpu_overlay_renderer.cc
   video/gpu_presenter.cc
   video/sdl_session.cc)
 set_source_files_properties(caption_preferences.cc audio_preferences.cc
