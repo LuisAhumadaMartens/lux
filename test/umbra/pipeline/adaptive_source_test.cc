@@ -1366,6 +1366,116 @@ TEST(AdaptiveSourceTest, AutomaticHlsRenditionPreservesSelectedAudio) {
   }
 }
 
+TEST(AdaptiveSourceTest, CmsdHintsCapAutomaticVideoRendition) {
+  struct Case {
+    const char* name;
+    bool enabled;
+    bool through_settings;
+    const char* header;
+    const char* expected;
+  };
+  for (const Case& test : {Case{.name = "maximum suggested bitrate",
+                                .enabled = true,
+                                .through_settings = false,
+                                .header = "\"edge\";mb=2000",
+                                .expected = "mid"},
+                           Case{.name = "estimated throughput",
+                                .enabled = true,
+                                .through_settings = false,
+                                .header = "\"edge\";etp=900",
+                                .expected = "low"},
+                           Case{.name = "lowest value wins",
+                                .enabled = true,
+                                .through_settings = false,
+                                .header = "\"edge\";etp=900;mb=2000",
+                                .expected = "low"},
+                           Case{.name = "never removes the lowest rendition",
+                                .enabled = true,
+                                .through_settings = false,
+                                .header = "\"edge\";mb=10",
+                                .expected = "low"},
+                           Case{.name = "invalid hint is ignored",
+                                .enabled = true,
+                                .through_settings = false,
+                                .header = "\"edge\";mb=0",
+                                .expected = "high"},
+                           Case{.name = "disabled",
+                                .enabled = false,
+                                .through_settings = false,
+                                .header = "\"edge\";mb=2000",
+                                .expected = "high"},
+                           Case{.name = "settings key",
+                                .enabled = false,
+                                .through_settings = true,
+                                .header = "\"edge\";mb=2000",
+                                .expected = "mid"},
+                           Case{.name = "absent",
+                                .enabled = true,
+                                .through_settings = false,
+                                .header = "",
+                                .expected = "high"}}) {
+    SCOPED_TRACE(test.name);
+    base::TestTaskEnvironment environment;
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    config.cmsd_enabled = test.enabled;
+    settings::Store store(settings::GetRegistry(), settings::Platform::kLinux);
+    if (test.through_settings) {
+      ASSERT_TRUE(store
+                      .Set(settings::Layer::kIntegrator,
+                           settings::kNetworkCmsdEnabled, true)
+                      .ok());
+      config.settings = store.TakeSnapshot();
+    }
+    manifest::Presentation presentation = *config.presentation;
+    manifest::Period period = *presentation.periods.front();
+    manifest::SwitchingSet video = *period.switching_sets.front();
+    manifest::Track high = *MakeVideoTrack("m4s", 1, "high");
+    high.bandwidth_bps = 8'000'000;
+    manifest::Track mid = *MakeVideoTrack("m4s", 1, "mid");
+    mid.bandwidth_bps = 1'500'000;
+    manifest::Track low = *MakeVideoTrack("m4s", 1, "low");
+    low.bandwidth_bps = 500'000;
+    video.tracks = {manifest::Freeze(std::move(high)),
+                    manifest::Freeze(std::move(mid)),
+                    manifest::Freeze(std::move(low))};
+    period.switching_sets.front() = manifest::Freeze(std::move(video));
+    presentation.periods.front() = manifest::Freeze(std::move(period));
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(std::move(presentation));
+
+    auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+    const auto fixture = ReadFixture("fragmented_sidx.mp4");
+    ASSERT_FALSE(fixture.empty());
+    penumbra::test::HttpScript script;
+    script.response_start = absl::Milliseconds(1);
+    script.completion = absl::Milliseconds(11);
+    if (*test.header != '\0') {
+      script.headers.push_back({.name = "CMSD-Dynamic", .value = test.header});
+    }
+    penumbra::HttpChunk chunk;
+    chunk.data = penumbra::SharedBytes::Adopt(fixture);
+    chunk.arrival_time = script.completion;
+    script.chunks.push_back(std::move(chunk));
+    ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+    config.transport = transport;
+    auto runner = config.runner;
+    auto created = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(created.ok()) << created.status();
+    auto source = std::move(*created);
+    auto sink = std::make_shared<RecordingSink>();
+    sink->position = penumbra::MediaTime::Zero();
+    sink->on_open = [&] { source->RequestSamples(1, 1, 1); };
+    runner->PostTask([&] { source->Open(sink); });
+    environment.RunUntilIdle();
+    transport->Pump();
+    environment.RunUntilIdle();
+
+    ASSERT_TRUE(sink->opened);
+    EXPECT_FALSE(sink->error.has_value());
+    EXPECT_EQ(source->SelectedVideoTrackId(), test.expected);
+  }
+}
+
 penumbra::test::HttpScript TimedFixtureScript(
     const std::vector<uint8_t>& fixture, const std::vector<size_t>& offsets,
     const std::vector<uint64_t>& decode_times, uint64_t sequence) {

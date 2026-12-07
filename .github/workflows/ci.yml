@@ -55,6 +55,11 @@ jobs:
           python3 tools/errors/generate.py --check
           python3 tools/errors/generate_test.py
 
+      - name: Check UI string catalogue
+        run: |
+          python3 tools/ui/generate_catalogue.py --check
+          python3 tools/ui/test_generate_catalogue.py
+
   format:
     name: Check C++ formatting
     needs: changes

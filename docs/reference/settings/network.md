@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-30 settings in the `network` namespace. See the [settings reference index](README.md).
+31 settings in the `network` namespace. See the [settings reference index](README.md).
 
 <a id="network.cmcd.content_id"></a>
 
@@ -56,6 +56,22 @@ Where CMCD data is sent when enabled: header or query. The compiled default is h
 |-------|---------|
 | `header` | Send CMCD data in request headers. |
 | `query` | Send CMCD data as a query argument. |
+
+<a id="network.cmsd.enabled"></a>
+
+## `network.cmsd.enabled`
+
+Whether Umbra reads CMSD-Dynamic response hints (estimated throughput etp and maximum suggested bitrate mb) from video media responses and caps automatic rendition selection with the lowest valid value. The default is off, following ADR-0020 and ADR-0033. A hint can only lower the choice: it never removes the lowest rendition and never overrides decoder, viewport, user or manual bounds.
+
+| Field | Value |
+|-------|-------|
+| Type | `boolean` |
+| Default | `false` |
+| Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
 
 <a id="network.http.allow_https_to_http_redirect"></a>
 

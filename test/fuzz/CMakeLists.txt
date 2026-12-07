@@ -262,6 +262,13 @@ lux_add_fuzz_target(
   LIBRARIES umbra::source)
 
 lux_add_fuzz_target(
+  NAME cmsd_parser_fuzzer
+  SOURCES cmsd_parser_fuzzer/cmsd_parser_fuzzer.cc
+  CORPUS cmsd_parser_fuzzer/corpus
+  DICT cmsd_parser_fuzzer/cmsd_parser_fuzzer.dict
+  LIBRARIES umbra::source)
+
+lux_add_fuzz_target(
   NAME ttml_parser_fuzzer
   SOURCES ttml_parser_fuzzer/ttml_parser_fuzzer.cc
   CORPUS ttml_parser_fuzzer/corpus
