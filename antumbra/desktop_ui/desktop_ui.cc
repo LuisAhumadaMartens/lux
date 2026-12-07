@@ -102,6 +102,10 @@ void DesktopUi::SetCaptionPreferences(
   caption_preferences_ = preferences;
 }
 
+void DesktopUi::SetCaptionLayout(const CaptionLayoutOptions& options) {
+  caption_layout_ = options;
+}
+
 void DesktopUi::Apply(const std::vector<umbra::ui::SequencedEffect>& effects) {
   std::vector<umbra::ui::SequencedEffect> forwarded;
   for (const umbra::ui::SequencedEffect& sequenced : effects) {
@@ -229,6 +233,7 @@ bool DesktopUi::ComposeFrame(const PresentationGeometry& geometry) {
   input.captions = &caption_cues_;
   input.media_time_us = caption_media_time_us_;
   input.caption_preferences = caption_preferences_;
+  input.caption_layout = caption_layout_;
   draw_list_ = Compose(input);
   renderer_->SetDrawList(draw_list_);
   return true;

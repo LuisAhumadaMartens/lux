@@ -259,6 +259,56 @@ TEST_F(DesktopUiGoldenTest, CaptionFramePollsPlatformAndPlayerSettings) {
   EXPECT_EQ(glyph(), nullptr);
 }
 
+TEST_F(DesktopUiGoldenTest, CaptionLayoutSettingsReachTheCompositor) {
+  std::unique_ptr<Rig> rig = MakeRig(Options());
+  if (rig == nullptr) {
+    return;
+  }
+  auto port = penumbra::desktop::CreatePort();
+  ASSERT_TRUE(port.ok()) << port.status();
+  umbra::player::PlayerOptions options;
+  options.post_task = [](const std::function<void()>&,
+                         std::chrono::microseconds) {};
+  auto player = umbra::player::internal::PlayerAccess::CreateWithPort(
+      std::move(options), std::move(*port));
+  ASSERT_NE(player, nullptr);
+  auto track = player->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
+                                    "captions", "en");
+  auto cue = CaptionCue("A");
+  cue.position = 100;
+  ASSERT_TRUE(track->AddCue(std::move(cue)));
+  track->set_mode(umbra::player::TextTrackMode::kShowing);
+  testing::Playing(rig->harness);
+  penumbra::test::FakePort preferences_port(nullptr);
+  penumbra::CaptionPreferences cached;
+  const auto bottom = [&] {
+    RefreshCaptionFrame(*player, preferences_port, *rig->ui,
+                        player->current_time(), cached);
+    rig->ui->Frame(0);
+    for (const auto& command : rig->ui->GetDrawList().Commands()) {
+      if (const auto* rect = std::get_if<RoundedRectCommand>(&command)) {
+        return rect->rect.Bottom();
+      }
+    }
+    return -1.0F;
+  };
+  const auto set = [&](const char* key, const char* value) {
+    ASSERT_TRUE(umbra::player::internal::SettingsAccess::SetUserFromString(
+                    player->settings(), key, value)
+                    .ok());
+  };
+  const float avoiding = bottom();
+  ASSERT_GT(avoiding, 0.0F);
+  EXPECT_LT(avoiding, testing::kLogicalHeight * 0.75F);
+  set("text.layout.avoid_controls", "false");
+  const float covered = bottom();
+  EXPECT_FLOAT_EQ(covered, static_cast<float>(testing::kLogicalHeight));
+  set("text.layout.safe_area_percent", "80");
+  EXPECT_FLOAT_EQ(bottom(), testing::kLogicalHeight * 0.9F);
+  set("text.layout.avoid_controls", "true");
+  EXPECT_FLOAT_EQ(bottom(), avoiding);
+}
+
 TEST(DesktopUiGoldenComparisonTest, PngRoundTripsRgbPixels) {
   RgbaImage expected;
   expected.size = penumbra::desktop::PixelSize{.width = 2, .height = 1};

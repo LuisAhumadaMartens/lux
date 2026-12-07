@@ -382,12 +382,44 @@ void PaintPositionedCaptionText(DrawList* list, const CaptionItem& item,
   }
 }
 
+float ControlsInset(const FrameInput& input, const Rect& area) {
+  if (!input.caption_layout.avoid_controls || input.layout == nullptr ||
+      !(input.chrome_alpha > 0) || input.layout->band.Empty()) {
+    return 0;
+  }
+  const float overlap =
+      std::clamp(area.Bottom() - input.layout->band.y, 0.0F, area.height);
+  return overlap * std::min(input.chrome_alpha, 1.0F);
+}
+
+umbra::text::CaptionInsets CaptionInsetsOf(const FrameInput& input,
+                                           const Rect& area) {
+  constexpr int kMinimumSafeAreaPercent = kCaptionMinimumSafeAreaPercent;
+  constexpr int kFullPercent = std::centi::den;
+  const int percent = std::clamp(input.caption_layout.safe_area_percent,
+                                 kMinimumSafeAreaPercent, kFullPercent);
+  const float fraction = static_cast<float>(kFullPercent - percent) /
+                         static_cast<float>(2 * kFullPercent);
+  umbra::text::CaptionInsets insets;
+  insets.left = area.width * fraction;
+  insets.right = insets.left;
+  insets.top = area.height * fraction;
+  insets.bottom = insets.top;
+  return insets;
+}
+
 void PlaceCaptions(std::vector<CaptionItem>& items, const Rect& area,
+                   const FrameInput& input,
                    std::span<const umbra::text::CaptionCueLayout> layouts,
                    const std::vector<std::size_t>& indices) {
   umbra::text::CaptionLayoutInput layout_input;
   layout_input.viewport_width = area.width;
   layout_input.viewport_height = area.height;
+  layout_input.safe_area = CaptionInsetsOf(input, area);
+  const float inset = ControlsInset(input, area);
+  if (inset > 0) {
+    layout_input.controls_top = area.height - inset;
+  }
   layout_input.cues = layouts;
   for (const umbra::text::PositionedCaption& positioned :
        umbra::text::LayoutCaptions(layout_input)) {
@@ -421,7 +453,11 @@ float CaptionOffsetDelta(const FrameInput& input,
   const float requested = input.viewport.height * static_cast<float>(offset) /
                           static_cast<float>(std::centi::den);
   const float top_delta = -min_y;
-  const float bottom_delta = input.viewport.height - max_bottom;
+  const float bottom_delta =
+      input.viewport.height -
+      ControlsInset(input,
+                    Rect{0, 0, input.viewport.width, input.viewport.height}) -
+      max_bottom;
   if (top_delta <= bottom_delta) {
     return std::clamp(requested, top_delta, bottom_delta);
   }
@@ -473,9 +509,11 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
     }
   }
   const Rect viewport{0, 0, input.viewport.width, input.viewport.height};
-  PlaceCaptions(items, viewport, legacy_layouts, legacy_indices);
-  PlaceCaptions(items, input.video_rect.Empty() ? viewport : input.video_rect,
-                positioned_layouts, positioned_indices);
+  const Rect positioned_area =
+      input.video_rect.Empty() ? viewport : input.video_rect;
+  PlaceCaptions(items, viewport, input, legacy_layouts, legacy_indices);
+  PlaceCaptions(items, positioned_area, input, positioned_layouts,
+                positioned_indices);
   if (items.size() == 1 && items.front().placed && !items.front().positioned &&
       input.viewport.height >= 0 && input.viewport.height < box_height) {
     CaptionItem& only = items.front();

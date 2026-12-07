@@ -784,7 +784,8 @@ class ComposeTest : public LayoutTest {
   DrawList RunCaptions(const std::vector<umbra::player::TextCue>& cues,
                        std::int64_t media_time_us, Size viewport,
                        penumbra::CaptionPreferences preferences = {},
-                       Rect video_rect = {}) {
+                       Rect video_rect = {}, float chrome_alpha = 0,
+                       CaptionLayoutOptions caption_layout = {}) {
     layout_ = Compute(testing::Playing, viewport);
     FrameInput input;
     input.view_model = snapshot_.get();
@@ -792,12 +793,13 @@ class ComposeTest : public LayoutTest {
     input.tokens = &tokens_;
     input.shaper = &Shaper();
     input.catalogue = &catalogue_;
-    input.chrome_alpha = 0;
+    input.chrome_alpha = chrome_alpha;
     input.viewport = viewport;
     input.video_rect = video_rect;
     input.captions = &cues;
     input.media_time_us = media_time_us;
     input.caption_preferences = preferences;
+    input.caption_layout = caption_layout;
     return Compose(input);
   }
 
@@ -1116,6 +1118,148 @@ TEST_F(ComposeTest, InvalidPositionOffsetsAreIgnoredAndLogged) {
   EXPECT_TRUE(std::ranges::any_of(sink->messages, [](const auto& message) {
     return message == "Invalid caption position offset preference";
   }));
+}
+
+class CaptionControlsTest : public ComposeTest {
+ protected:
+  static constexpr Size kViewport{480, 270};
+
+  static umbra::player::TextCue BottomCue(std::string text) {
+    auto cue = CaptionCue(std::move(text));
+    cue.position = 100;
+    return cue;
+  }
+
+  Rect OnlyBox(const std::vector<umbra::player::TextCue>& cues, float alpha,
+               const CaptionLayoutOptions& options = {},
+               penumbra::CaptionPreferences preferences = {}) {
+    const auto boxes = CaptionBoxes(RunCaptions(
+        cues, 500000, kViewport, preferences, Rect{}, alpha, options));
+    EXPECT_FALSE(boxes.empty());
+    return boxes.empty() ? Rect{} : boxes.front();
+  }
+};
+
+TEST_F(CaptionControlsTest, VisibleControlsMoveBottomCaptionsAboveTheBand) {
+  const std::vector cues = {BottomCue("A")};
+  const Rect hidden = OnlyBox(cues, 0);
+  ASSERT_GT(hidden.Bottom(), layout_.band.y);
+  const Rect shown = OnlyBox(cues, 1);
+  EXPECT_LE(shown.Bottom(), layout_.band.y + 0.001F);
+  EXPECT_FLOAT_EQ(shown.height, hidden.height);
+  EXPECT_FLOAT_EQ(shown.x, hidden.x);
+  EXPECT_LT(shown.y, hidden.y);
+}
+
+TEST_F(CaptionControlsTest, HidingTheControlsRestoresTheOriginalPosition) {
+  const std::vector cues = {BottomCue("A")};
+  const Rect hidden = OnlyBox(cues, 0);
+  const Rect shown = OnlyBox(cues, 1);
+  const Rect hiding = OnlyBox(cues, 0.5F);
+  EXPECT_GT(hiding.y, shown.y);
+  EXPECT_LT(hiding.y, hidden.y);
+  EXPECT_EQ(OnlyBox(cues, 0), hidden);
+  EXPECT_EQ(OnlyBox(cues, 1), shown);
+}
+
+TEST_F(CaptionControlsTest, MovingForTheControlsOnlyTranslatesTheGlyphs) {
+  const std::vector cues = {BottomCue("AB")};
+  const auto glyphs = [&](float alpha) {
+    std::vector<GlyphCommand> result;
+    for (const DrawCommand& command :
+         RunCaptions(cues, 500000, kViewport, {}, Rect{}, alpha, {})
+             .Commands()) {
+      if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+        result.push_back(*glyph);
+      }
+      if (result.size() == 2U) {
+        break;
+      }
+    }
+    return result;
+  };
+  const auto hidden = glyphs(0);
+  const auto shown = glyphs(1);
+  ASSERT_EQ(hidden.size(), 2U);
+  ASSERT_EQ(shown.size(), 2U);
+  const float delta = shown[0].origin.y - hidden[0].origin.y;
+  EXPECT_LT(delta, 0.0F);
+  for (std::size_t index = 0; index < hidden.size(); ++index) {
+    EXPECT_EQ(shown[index].glyph, hidden[index].glyph);
+    EXPECT_FLOAT_EQ(shown[index].font_size, hidden[index].font_size);
+    EXPECT_FLOAT_EQ(shown[index].origin.x, hidden[index].origin.x);
+    EXPECT_FLOAT_EQ(shown[index].origin.y - hidden[index].origin.y, delta);
+  }
+}
+
+TEST_F(CaptionControlsTest, AvoidanceCanBeDisabled) {
+  const std::vector cues = {BottomCue("A")};
+  const Rect hidden = OnlyBox(cues, 0);
+  CaptionLayoutOptions options;
+  options.avoid_controls = false;
+  EXPECT_EQ(OnlyBox(cues, 1, options), hidden);
+  EXPECT_EQ(OnlyBox(cues, 0.5F, options), hidden);
+}
+
+TEST_F(CaptionControlsTest, CaptionsAboveTheBandDoNotMove) {
+  auto cue = CaptionCue("A");
+  cue.position = 10;
+  const std::vector cues = {cue};
+  const Rect hidden = OnlyBox(cues, 0);
+  ASSERT_LT(hidden.Bottom(), layout_.band.y);
+  EXPECT_EQ(OnlyBox(cues, 1), hidden);
+}
+
+TEST_F(CaptionControlsTest, PositionOffsetCannotPushCaptionsIntoTheControls) {
+  penumbra::CaptionPreferences preferences;
+  preferences.position_offset_percent = 50;
+  const std::vector cues = {BottomCue("A")};
+  const Rect shown = OnlyBox(cues, 1, {}, preferences);
+  EXPECT_LE(shown.Bottom(), layout_.band.y + 0.001F);
+  CaptionLayoutOptions options;
+  options.avoid_controls = false;
+  EXPECT_GT(OnlyBox(cues, 1, options, preferences).Bottom(), layout_.band.y);
+}
+
+TEST_F(CaptionControlsTest, PositionedCaptionsAvoidTheBandInsideTheVideoRect) {
+  const auto parsed = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 480\nPlayResY: 270\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:10.00,{\\an2\\pos(240,268)}Low\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  const Rect video{0, 0, 480, 270};
+  const auto place = [&](float alpha) {
+    const auto boxes = CaptionBoxes(
+        RunCaptions(parsed.cues, 500000, kViewport, {}, video, alpha, {}));
+    EXPECT_FALSE(boxes.empty());
+    return boxes.empty() ? Rect{} : boxes.front();
+  };
+  const Rect hidden = place(0);
+  ASSERT_GT(hidden.Bottom(), layout_.band.y);
+  EXPECT_LE(place(1).Bottom(), layout_.band.y + 0.001F);
+  EXPECT_EQ(place(0), hidden);
+}
+
+TEST_F(CaptionControlsTest, SafeAreaKeepsCaptionsInsideTheCentredFraction) {
+  const std::vector cues = {BottomCue("A")};
+  CaptionLayoutOptions options;
+  options.safe_area_percent = 80;
+  const Rect box = OnlyBox(cues, 0, options);
+  EXPECT_LE(box.Bottom(), (kViewport.height * 0.9F) + 0.001F);
+  EXPECT_GE(box.x, (kViewport.width * 0.1F) - 0.001F);
+  EXPECT_LE(box.Right(), (kViewport.width * 0.9F) + 0.001F);
+  EXPECT_GT(OnlyBox(cues, 0).Bottom(), box.Bottom());
+}
+
+TEST_F(CaptionControlsTest, SafeAreaPercentIsClampedToItsRange) {
+  const std::vector cues = {BottomCue("A")};
+  CaptionLayoutOptions options;
+  options.safe_area_percent = 10;
+  const Rect tight = OnlyBox(cues, 0, options);
+  options.safe_area_percent = 80;
+  EXPECT_EQ(OnlyBox(cues, 0, options), tight);
+  options.safe_area_percent = 500;
+  EXPECT_EQ(OnlyBox(cues, 0, options), OnlyBox(cues, 0));
 }
 
 TEST_F(ComposeTest, AvoidsActiveCaptionOverlapsAndKeepsCueIdentity) {
