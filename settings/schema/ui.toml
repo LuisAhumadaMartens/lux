@@ -158,3 +158,32 @@ stability = "experimental"
 apply = "live"
 since = "0.1.0"
 description = "Mirrors captions to the platform while the caption overlay is suspended in picture-in-picture."
+
+[[settings]]
+key = "ui.keyboard_shortcuts.enabled"
+type = "boolean"
+default = true
+unit = ""
+platforms = ["web"]
+audience = "end_user"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Whether the web player handles its single-key shortcuts for playback, seeking, volume, mute and captions while it has focus. Native control keys such as Space on a focused button always work."
+
+[[settings]]
+key = "ui.spatial_navigation"
+type = "enum"
+default = "auto"
+values = [
+  { value = "auto", description = "Enable arrow-key focus navigation when no fine pointer such as a mouse is detected." },
+  { value = "on", description = "Always move focus between controls with the arrow keys." },
+  { value = "off", description = "Never use arrow-key focus navigation; arrow keys seek and change the volume." },
+]
+unit = ""
+platforms = ["web"]
+audience = "integrator"
+stability = "experimental"
+apply = "live"
+since = "0.1.0"
+description = "Arrow-key focus navigation between player controls, for TV remotes that deliver arrow and Enter keys."
