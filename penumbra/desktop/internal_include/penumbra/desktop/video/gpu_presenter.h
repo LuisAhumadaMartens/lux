@@ -75,6 +75,9 @@ class TexturePlanesSurface final : public GpuSurfaceHandle {
   [[nodiscard]] SurfaceKind Kind() const override {
     return SurfaceKind::kTexturePlanes;
   }
+  [[nodiscard]] SurfaceLayout Layout() const override {
+    return SurfaceLayout{.format = pixel_format_, .size = size_};
+  }
   [[nodiscard]] const GpuContext* Context() const { return context_.get(); }
   [[nodiscard]] PixelFormat Format() const { return pixel_format_; }
   [[nodiscard]] PixelSize Size() const { return size_; }
@@ -110,6 +113,7 @@ class GpuPresenter final : public Presenter {
   absl::Status SetScalingFilter(ScalingFilter filter) override;
   void SetObserver(std::shared_ptr<PresenterObserver> observer) override;
   void SetContentFrameRate(Rational frame_rate) override;
+  void RequestRefresh(RefreshDemand demand) override;
   void SetOverlay(std::shared_ptr<GpuOverlay> overlay);
   void SetWindowLifetime(std::shared_ptr<void> lifetime);
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override;
