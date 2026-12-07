@@ -8,7 +8,7 @@ and `UrlRedactor`; Abseil-based helpers live in the non-installed
 not depend on Umbra: adaptation at that boundary belongs to its consumer.
 MediaError mapping (#96) is not implemented here. Recovery policy is in [error recovery](error-recovery.md).
 The installed types are documented in the
-[C++ API reference](https://luisahumadamartens.github.io/alumbra/api/cpp/).
+[C++ API reference](https://lux.cat/api/cpp/).
 
 ## Creating and propagating errors
 
@@ -19,14 +19,14 @@ The installed types are documented in the
 }
 
 [[nodiscard]] absl::Status Decode(const UrlRedactor& redactor) {
-  ALUMBRA_RETURN_IF_ERROR(LoadSegment(redactor));
-  ALUMBRA_ASSIGN_OR_RETURN(auto frame, ReadFrame());
+  LUX_RETURN_IF_ERROR(LoadSegment(redactor));
+  LUX_ASSIGN_OR_RETURN(auto frame, ReadFrame());
   return Consume(std::move(frame));
 }
 ```
 
 `MakeError` chooses the catalogue's canonical code and default severity and
-retryability. Its message is static catalogue text prefixed with `ALUMBRA-NNNN`.
+retryability. Its message is static catalogue text prefixed with `LUX-NNNN`.
 `AttachErrorDetail` attaches explicit runtime severity/retryability to an
 existing non-OK status, redacting its message and the whole cause chain.
 Unrelated payloads are preserved: their owning types must enforce their own
@@ -66,8 +66,8 @@ payload/message proof verifies. Reading raw externally supplied payloads
 validates structure, not provenance: verification happens at the typed writer
 before emission.
 
-`ALUMBRA_RETURN_IF_ERROR` is one statement and evaluates its argument once.
-`ALUMBRA_ASSIGN_OR_RETURN` accepts an assignment target or a declaration,
+`LUX_RETURN_IF_ERROR` is one statement and evaluates its argument once.
+`LUX_ASSIGN_OR_RETURN` accepts an assignment target or a declaration,
 evaluates the right side once, moves the value on success and preserves the
 status on failure without evaluating the left side. It expands to several
 statements so declarations remain in the caller's scope: always put it inside
@@ -92,7 +92,7 @@ may differ from the default when recovery succeeds or playback degrades.
 | manifest (2xxx) | Invalid manifest supplied to a parser | `InvalidArgument` | `ManifestInvalid`, malformed playlist |
 | demux and media (3xxx) | Corrupt media bytes | `DataLoss` | `MediaCorrupt`, truncated media box |
 | decode (4xxx) | Unsupported codec | `Unimplemented` | `CodecUnsupported`, unsupported codec profile |
-| DRM (5xxx) | Licence access denied | `PermissionDenied` | `DrmLicenseDenied`, licence server rejection |
+| DRM (5xxx) | Licence denial, unsupported configuration, invalid session state or backend operation failure | `PermissionDenied`, `FailedPrecondition` or `Internal` | `DrmLicenseDenied`, `DrmConfigurationUnsupported`, `DrmSessionInvalidState`, `DrmBackendOperationFailed` |
 | text (6xxx) | Invalid optional captions | `InvalidArgument` | `TextInvalid`, malformed cue |
 | ads (7xxx) | Ad source unavailable | `Unavailable` | `AdsUnavailable`, failed optional ad request |
 | player, API and settings (8xxx) | Invalid setting | `InvalidArgument` | `SettingsInvalid`, value outside schema range |
@@ -155,14 +155,23 @@ register credential values in the debug allowlist.
 `tomllib` like the settings schema. Each record declares code, category,
 severity, retryability, canonical code, future MediaError code and plain text.
 The generator rejects duplicates, wrong ranges, incomplete category coverage,
-invalid metadata and unrecognised fields. Generated C++20 metadata, TypeScript,
-Kotlin and Swift enums and reference Markdown are committed:
+invalid metadata and unrecognised fields. Generated C++20 metadata, C ABI
+constants, TypeScript, Kotlin and Swift enums, a JSON table for the web binding
+tests (`web/generated/error_catalogue.json`) and reference Markdown are
+committed. Catalogue codes are distinct from the HTML MediaError codes carried
+by the current C event payload:
 
 ```sh
 python3 tools/errors/generate.py
 python3 tools/errors/generate.py --check
 python3 tools/errors/generate_test.py
 ```
+
+Every catalogue entry is tested at each boundary. The C++ mapping test checks that
+`MediaErrorCodeFor` returns the declared MediaError code. A parameterised C ABI test
+fails a source open with each entry and checks that the play diagnostic carries the
+same `mediaCode`. The JavaScript binding test reads the generated table and checks
+that `LuxMediaError` reports the declared code for every entry.
 
 CI runs the drift check explicitly. Ordinary builds need no generator or
 Python 3.11; CTest also runs generator checks when a suitable interpreter is

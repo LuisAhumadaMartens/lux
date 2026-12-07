@@ -31,8 +31,9 @@ std::string Normalize(std::string_view text) {
 bool Prohibited(std::string_view key) {
   const std::string normalized = Normalize(key);
   for (std::string_view const word :
-       {"authorization", "cookie", "token", "password", "passwd", "secret",
-        "credential", "signature", "apikey", "license", "licence", "drmbody"}) {
+       {"authorization", "cookie", "token", "password", "passwd", "passphrase",
+        "secret", "credential", "signature", "apikey", "license", "licence",
+        "drmbody"}) {
     if (normalized.find(word) != std::string::npos) {
       return true;
     }
@@ -58,8 +59,58 @@ std::string Digest(std::string_view url, std::array<std::uint64_t, 2> key) {
 }
 
 bool IsKeyChar(char ch) {
-  return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-         (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+  return ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n' && ch != ':' &&
+         ch != '=';
+}
+
+std::size_t QuotedValueEnd(std::string_view text, std::size_t offset) {
+  const char quote = text[offset++];
+  bool escaped = false;
+  while (offset < text.size() && text[offset] != '\r' && text[offset] != '\n') {
+    const char ch = text[offset++];
+    if (!escaped && ch == quote) {
+      break;
+    }
+    escaped = !escaped && ch == '\\';
+  }
+  return offset;
+}
+
+std::size_t AuthorizationValueEnd(std::string_view text, std::size_t offset) {
+  const auto scheme_end = text.find_first_of(" \t\r\n&;,", offset);
+  if (scheme_end == std::string_view::npos ||
+      (text[scheme_end] != ' ' && text[scheme_end] != '\t')) {
+    return std::string_view::npos;
+  }
+  offset = scheme_end;
+  while (offset < text.size() &&
+         (text[offset] == ' ' || text[offset] == '\t')) {
+    ++offset;
+  }
+  if (offset == text.size() || text[offset] == '\r' || text[offset] == '\n' ||
+      text[offset] == '&' || text[offset] == ';' || text[offset] == ',') {
+    return scheme_end;
+  }
+  const auto credential_end = text.find_first_of(" \t\r\n&;,", offset);
+  return credential_end == std::string_view::npos ? text.size()
+                                                  : credential_end;
+}
+
+std::size_t SecretValueEnd(std::string_view text, std::size_t offset,
+                           bool header, bool authorization) {
+  if (!header && offset < text.size() &&
+      (text[offset] == '"' || text[offset] == '\'')) {
+    return QuotedValueEnd(text, offset);
+  }
+  if (authorization && !header) {
+    const auto end = AuthorizationValueEnd(text, offset);
+    if (end != std::string_view::npos) {
+      return end;
+    }
+  }
+  const auto end =
+      text.find_first_of(header ? "\r\n" : " \t\r\n&;,\"'", offset);
+  return end == std::string_view::npos ? text.size() : end;
 }
 
 bool IsSchemeChar(char ch) {
@@ -287,6 +338,10 @@ std::string UrlRedactor::RedactSecretPairs(std::string_view text) const {
       continue;
     }
     auto key_end = separator;
+    while (key_end > 0 &&
+           (text[key_end - 1] == ' ' || text[key_end - 1] == '\t')) {
+      --key_end;
+    }
     if (key_end > 0 &&
         (text[key_end - 1] == '"' || text[key_end - 1] == '\'')) {
       --key_end;
@@ -304,11 +359,9 @@ std::string UrlRedactor::RedactSecretPairs(std::string_view text) const {
            (text[offset] == ' ' || text[offset] == '\t')) {
       result += text[offset++];
     }
-    auto value_end =
-        text.find_first_of(header ? "\r\n" : " \t\r\n&;,\"'", offset);
-    if (value_end == std::string_view::npos) {
-      value_end = text.size();
-    }
+    const bool authorization =
+        Normalize(key).find("authorization") != std::string::npos;
+    const auto value_end = SecretValueEnd(text, offset, header, authorization);
     result += "[redacted]";
     offset = value_end;
   }

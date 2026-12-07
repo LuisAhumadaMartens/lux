@@ -1,6 +1,6 @@
 {
   "$schema": "https://www.designtokens.org/schemas/2025.10/resolver.json",
-  "name": "Alumbra design tokens",
+  "name": "Lux design tokens",
   "version": "2025.10",
   "description": "DTCG token sources and orthogonal player presentation contexts.",
   "sets": {

@@ -51,6 +51,14 @@ TEST_F(CanPlayTypeTest, AContainerWithoutCodecsIsOnlyMaybeSupported) {
   EXPECT_EQ(Ask("audio/webm"), CanPlayTypeResult::kMaybe);
 }
 
+TEST_F(CanPlayTypeTest,
+       ADanglingOrEmptyCodecsParameterDoesNotExcludeAKnownContainer) {
+  for (const char* type :
+       {"video/mp4;", "video/mp4; codecs", "video/mp4; codecs="}) {
+    EXPECT_EQ(Ask(type), CanPlayTypeResult::kMaybe) << type;
+  }
+}
+
 TEST_F(CanPlayTypeTest, WithoutACapabilityProviderTheAnswerNeverExceedsMaybe) {
   EXPECT_EQ(AskWithoutCapabilities("video/mp4; codecs=\"avc1.64001f\""),
             CanPlayTypeResult::kMaybe);
@@ -67,13 +75,17 @@ TEST_F(CanPlayTypeTest, MalformedTypesAreNotSupported) {
   EXPECT_EQ(Ask("/mp4"), CanPlayTypeResult::kNone);
   EXPECT_EQ(Ask("video/"), CanPlayTypeResult::kNone);
   EXPECT_EQ(Ask("video/mp4/extra"), CanPlayTypeResult::kNone);
-  EXPECT_EQ(Ask("video/mp4; codecs"), CanPlayTypeResult::kNone);
 }
 
 TEST_F(CanPlayTypeTest, UnknownParametersAreNotSupported) {
   EXPECT_EQ(Ask("video/mp4; profiles=isom"), CanPlayTypeResult::kNone);
   EXPECT_EQ(Ask("video/mp4; codecs=avc1.64001f; codecs=avc1.64001f"),
             CanPlayTypeResult::kNone);
+  for (const char* type : {"video/mp4; codecs=; codecs=avc1.64001f",
+                           "video/mp4; codecs; codecs=avc1.64001f",
+                           "video/mp4; codecs=avc1.64001f; codecs="}) {
+    EXPECT_EQ(Ask(type), CanPlayTypeResult::kNone) << type;
+  }
 }
 
 TEST_F(CanPlayTypeTest, AnUnparsableCodecStringIsNotSupported) {
@@ -95,6 +107,17 @@ TEST_F(CanPlayTypeTest, WebmAndMatroskaLegacyCodecsAreRecognised) {
             CanPlayTypeResult::kProbably);
   EXPECT_EQ(Ask("video/x-matroska; codecs=\"theora, vorbis\""),
             CanPlayTypeResult::kProbably);
+}
+
+TEST_F(CanPlayTypeTest, RegisteredMatroskaTypesMatchLegacyAliases) {
+  for (const char* type : {"video/matroska", "audio/matroska"}) {
+    EXPECT_EQ(Ask(type), CanPlayTypeResult::kMaybe) << type;
+  }
+  EXPECT_EQ(Ask("video/matroska; codecs=\"theora, vorbis\""),
+            CanPlayTypeResult::kProbably);
+  EXPECT_EQ(Ask("audio/matroska; codecs=\"opus\""),
+            CanPlayTypeResult::kProbably);
+  EXPECT_EQ(Ask("audio/matroska; codecs=\"theora\""), CanPlayTypeResult::kNone);
 }
 
 TEST_F(CanPlayTypeTest, MatchingIsCaseInsensitiveForTheTypeAndParameterName) {

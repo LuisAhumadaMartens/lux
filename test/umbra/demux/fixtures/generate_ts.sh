@@ -19,6 +19,10 @@ x264=(-c:v libx264 -preset veryfast -threads 1 -profile:v main -g 25 -bf 2)
   "${x264[@]}" -c:a aac -b:a 64k "${bitexact[@]}" -f mpegts "$out/h264_aac.ts"
 
 "$ffmpeg" "${quiet[@]}" -f lavfi -i "$video_src" -f lavfi -i "$audio_src" \
+  "${x264[@]}" -c:a aac -b:a 64k "${bitexact[@]}" -output_ts_offset 3600 \
+  -f mpegts "$out/h264_aac_rebased.ts"
+
+"$ffmpeg" "${quiet[@]}" -f lavfi -i "$video_src" -f lavfi -i "$audio_src" \
   -c:v libx265 -x265-params log-level=none:frame-threads=1:keyint=25:bframes=2 \
   -tag:v hvc1 -c:a ac3 -b:a 96k "${bitexact[@]}" -f mpegts "$out/hevc_ac3.ts"
 

@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/text_shaper.h"
+#include "lux/desktop_ui/text_shaper.h"
 
 #include <hb-ot.h>
 #include <hb.h>
@@ -13,7 +13,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 struct BufferDeleter {

@@ -8,6 +8,7 @@ add_library(umbra_codec STATIC
   hevc.cc
   nal_unit.cc
   opus.cc
+  pssh.cc
   reader_util.cc
   video_geometry.cc
   vp9.cc)
@@ -20,7 +21,7 @@ target_link_libraries(umbra_codec
     umbra::base
     penumbra::interface
   PRIVATE absl::status absl::statusor absl::strings absl::str_format)
-alumbra_target_options(umbra_codec)
-target_compile_options(umbra_codec PRIVATE -fno-exceptions)
-install(TARGETS umbra_codec EXPORT AlumbraTargets
+lux_target_options(umbra_codec)
+lux_disable_exceptions(umbra_codec)
+install(TARGETS umbra_codec EXPORT LuxTargets
   ARCHIVE DESTINATION "${CMAKE_INSTALL_LIBDIR}")

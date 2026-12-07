@@ -46,36 +46,36 @@ absl::StatusOr<FlacStreamInfo> ParseFlacStreamInfo(Bytes data) {
   }
   RecordReader reader(data.first(kFlacStreamInfoSize), "FLAC STREAMINFO");
   FlacStreamInfo info;
-  ALUMBRA_ASSIGN_OR_RETURN(info.min_block_size, reader.U16());
-  ALUMBRA_ASSIGN_OR_RETURN(info.max_block_size, reader.U16());
-  ALUMBRA_ASSIGN_OR_RETURN(info.min_frame_size, reader.U24());
-  ALUMBRA_ASSIGN_OR_RETURN(info.max_frame_size, reader.U24());
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint64_t packed, reader.Unsigned(8));
+  LUX_ASSIGN_OR_RETURN(info.min_block_size, reader.U16());
+  LUX_ASSIGN_OR_RETURN(info.max_block_size, reader.U16());
+  LUX_ASSIGN_OR_RETURN(info.min_frame_size, reader.U24());
+  LUX_ASSIGN_OR_RETURN(info.max_frame_size, reader.U24());
+  LUX_ASSIGN_OR_RETURN(const std::uint64_t packed, reader.Unsigned(8));
   info.sample_rate = static_cast<std::uint32_t>(packed >> 44U);
   info.channel_count = static_cast<std::uint8_t>(((packed >> 41U) & 7U) + 1);
   info.bits_per_sample = static_cast<std::uint8_t>(((packed >> 36U) & 31U) + 1);
   info.total_samples = packed & 0xfffffffffULL;
-  ALUMBRA_ASSIGN_OR_RETURN(const Bytes digest, reader.Take(info.md5.size()));
+  LUX_ASSIGN_OR_RETURN(const Bytes digest, reader.Take(info.md5.size()));
   std::ranges::copy(digest, info.md5.begin());
-  ALUMBRA_RETURN_IF_ERROR(Validate(info));
+  LUX_RETURN_IF_ERROR(Validate(info));
   return info;
 }
 
 absl::StatusOr<FlacStreamInfo> ParseDfLa(Bytes full_box_payload) {
   RecordReader reader(full_box_payload, "dfLa");
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t header, reader.U32());
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t header, reader.U32());
   if ((header >> 24U) != 0) {
     return Unsupported("dfLa version");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint8_t block_header, reader.U8());
+  LUX_ASSIGN_OR_RETURN(const std::uint8_t block_header, reader.U8());
   if ((block_header & 0x7fU) != kStreamInfoType) {
     return Corrupt("dfLa does not begin with STREAMINFO");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const std::uint32_t length, reader.U24());
+  LUX_ASSIGN_OR_RETURN(const std::uint32_t length, reader.U24());
   if (length != kFlacStreamInfoSize) {
     return Corrupt("dfLa STREAMINFO has the wrong length");
   }
-  ALUMBRA_ASSIGN_OR_RETURN(const Bytes block, reader.Take(length));
+  LUX_ASSIGN_OR_RETURN(const Bytes block, reader.Take(length));
   return ParseFlacStreamInfo(block);
 }
 

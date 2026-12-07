@@ -25,7 +25,7 @@ ad behaviour later.
 
 ## Decision drivers
 
-- Alumbra's UI, captions and skippable ads keep working in fullscreen wherever possible.
+- Lux's UI, captions and skippable ads keep working in fullscreen wherever possible.
 - Capability detection, not device detection.
 - PiP must not leave a dead overlay behind, or lose captions.
 - The same pattern on every platform, so behaviour is easy to explain and test.
@@ -35,7 +35,7 @@ ad behaviour later.
 
 iPhone default:
 
-1. **Pseudo-fullscreen**: Alumbra's UI, captions and skippable ads keep working. The system player's controls and
+1. **Pseudo-fullscreen**: Lux's UI, captions and skippable ads keep working. The system player's controls and
    its fullscreen PiP integration are lost.
 2. **Auto**: native fullscreen when no ads and no custom captions are active, pseudo otherwise.
 3. **Native by default**: the system player, with IMA and custom UI lost.
@@ -66,9 +66,9 @@ the browser supports it.
 
 ### Picture-in-picture handoff
 
-- PiP is entered from Alumbra's PiP button, and automatically when the app or tab goes to the background, where the
+- PiP is entered from Lux's PiP button, and automatically when the app or tab goes to the background, where the
   platform allows automatic entry. Per-platform support for automatic entry is unverified and #155 confirms it.
-- **While in PiP, Alumbra's controls and caption overlay are suspended.** Captions are mirrored to native text tracks
+- **While in PiP, Lux's controls and caption overlay are suspended.** Captions are mirrored to native text tracks
   so they show in the PiP window.
 - Everything returns when PiP ends: controls, the caption overlay, and the previous presentation mode, including
   fullscreen.
@@ -110,7 +110,7 @@ the browser supports it.
 ## Pros and cons of the options
 
 ### Pseudo-fullscreen
-- Good, because Alumbra's UI, captions and skippable ads keep working.
+- Good, because Lux's UI, captions and skippable ads keep working.
 - Bad, because the system player's controls and its fullscreen PiP integration are lost.
 
 ### Auto

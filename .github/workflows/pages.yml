@@ -2,12 +2,14 @@ name: Pages
 
 on:
   workflow_call:
-  workflow_dispatch:
     inputs:
-      external-links:
-        description: Also check external links
+      include-cpp-reference:
         type: boolean
-        default: true
+        required: true
+      external-links:
+        type: boolean
+        required: false
+        default: false
   schedule:
     - cron: "23 5 * * 1"
 
@@ -24,6 +26,7 @@ jobs:
       base: ${{ steps.assemble.outputs.base }}
     env:
       ASTRO_TELEMETRY_DISABLED: "1"
+      INCLUDE_CPP_REFERENCE: ${{ github.event_name != 'pull_request' || inputs.include-cpp-reference }}
     defaults:
       run:
         working-directory: tools/site
@@ -48,6 +51,7 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: tools/site/.nvmrc
+          package-manager-cache: false
       - name: Install site dependencies from the lockfile
         run: pnpm install --frozen-lockfile
       - name: Install the browser that renders Mermaid diagrams
@@ -63,16 +67,23 @@ jobs:
             exit 1
           fi
       - name: Install pinned Doxygen
+        if: env.INCLUDE_CPP_REFERENCE == 'true'
         working-directory: .
         run: |
           doxygen="$(python3 tools/cpp-reference/doxygen.py --install-dir "$RUNNER_TEMP/doxygen")"
           echo "DOXYGEN=$doxygen" >> "$GITHUB_ENV"
       - name: Build the C++ API reference
+        if: env.INCLUDE_CPP_REFERENCE == 'true'
         working-directory: .
         run: python3 tools/cpp-reference/build_reference.py --output "$RUNNER_TEMP/api/cpp"
       - name: Assemble the Pages artefact
         id: assemble
-        run: node scripts/assemble.mjs --output "$RUNNER_TEMP/pages" --subtree "api/cpp=$RUNNER_TEMP/api/cpp" >> "$GITHUB_OUTPUT"
+        run: |
+          args=(--output "$RUNNER_TEMP/pages")
+          if [[ "$INCLUDE_CPP_REFERENCE" == "true" ]]; then
+            args+=(--subtree "api/cpp=$RUNNER_TEMP/api/cpp")
+          fi
+          node scripts/assemble.mjs "${args[@]}" >> "$GITHUB_OUTPUT"
       - name: Install lychee
         env:
           LYCHEE_VERSION: 0.24.2
@@ -96,7 +107,7 @@ jobs:
   external-links:
     name: Check external links
     needs: site
-    if: github.event_name == 'schedule' || inputs.external-links
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.external-links)
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -138,23 +149,3 @@ jobs:
             --exclude "^${URL}" \
             --cookie-jar "$RUNNER_TEMP/lychee-cookies.json" \
             "$RUNNER_TEMP/site$BASE"
-
-  deploy:
-    name: Deploy to GitHub Pages
-    needs: site
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    concurrency:
-      group: pages
-      cancel-in-progress: false
-    steps:
-      - name: Deploy the Pages artefact
-        id: deployment
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346

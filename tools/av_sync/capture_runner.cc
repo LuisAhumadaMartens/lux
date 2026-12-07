@@ -1,4 +1,5 @@
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -6,9 +7,11 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <iomanip>
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <queue>
 #include <span>
 #include <string>
@@ -17,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+#include "../path_validation.h"
+#include "absl/strings/numbers.h"
 #include "penumbra/desktop/av_sync_capture.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "umbra/player/play_result.h"
@@ -24,6 +29,39 @@
 #include "umbra/player/player_access.h"
 
 namespace {
+
+bool ParsePlaybackRate(std::string_view text, double& rate) {
+  size_t position = 0;
+  const auto consume_digits = [&] {
+    const size_t start = position;
+    while (position < text.size() && text[position] >= '0' &&
+           text[position] <= '9') {
+      ++position;
+    }
+    return position != start;
+  };
+  bool has_digits = consume_digits();
+  if (position < text.size() && text[position] == '.') {
+    ++position;
+    has_digits = consume_digits() || has_digits;
+  }
+  if (!has_digits) {
+    return false;
+  }
+  if (position < text.size() &&
+      (text[position] == 'e' || text[position] == 'E')) {
+    ++position;
+    if (position < text.size() &&
+        (text[position] == '+' || text[position] == '-')) {
+      ++position;
+    }
+    if (!consume_digits()) {
+      return false;
+    }
+  }
+  return position == text.size() && absl::SimpleAtod(text, &rate) &&
+         std::isfinite(rate) && rate > 0;
+}
 
 class TaskQueue final {
  public:
@@ -77,7 +115,8 @@ class TaskQueue final {
 };
 
 bool WriteCapture(const std::filesystem::path& path,
-                  const penumbra::desktop::AvSyncCapture& capture) {
+                  const penumbra::desktop::AvSyncCapture& capture,
+                  double rate) {
   const auto video = capture.Video();
   const auto audio = capture.Audio();
   if (video.empty() || audio.empty() || capture.SampleRate() <= 0) {
@@ -87,11 +126,16 @@ bool WriteCapture(const std::filesystem::path& path,
   if (!output) {
     return false;
   }
+  output << std::setprecision(17);
   output << R"({
   "schema": 1,
   "metadata": {
     "route": "headless desktop capture",
-    "display": "offscreen GPU presenter"
+    "display": "offscreen GPU presenter",
+    "playback_rate": )"
+         << rate << R"(,
+    "startup_capture_ms": )"
+         << video.front().present_ms << R"(
   },
   "calibration": {"offset_ms": 0.0, "uncertainty_ms": 1.0},
   "frames": [
@@ -101,9 +145,7 @@ bool WriteCapture(const std::filesystem::path& path,
     output << "    {\"media_time_ms\": "
            << static_cast<double>(frame.media_time_us) / 1000.0
            << R"(, "present_ms": )" << frame.present_ms << R"(, "luma": )"
-           << frame.luma << R"(, "phase": ")"
-           << (frame.media_time_us < 5'000'000 ? "startup" : "steady_state")
-           << R"("})" << (index + 1 == video.size() ? "\n" : ",\n");
+           << frame.luma << "}" << (index + 1 == video.size() ? "\n" : ",\n");
   }
   output << R"(  ],
   "audio": {
@@ -127,17 +169,55 @@ bool WriteCapture(const std::filesystem::path& path,
   return output.good();
 }
 
-int RunCapture(int argc, char** argv) {
-  const std::span<char*> arguments(argv, static_cast<size_t>(argc));
-  const bool require_gpu =
-      argc == 4 && std::string_view(arguments[1]) == "--require-gpu";
-  if (argc != (require_gpu ? 4 : 3)) {
-    std::cerr << "usage: av_sync_capture_runner [--require-gpu] <clip> "
+struct CaptureArguments {
+  bool require_gpu = false;
+  double rate = 1.0;
+  const char* clip = nullptr;
+  const char* output = nullptr;
+};
+
+std::optional<CaptureArguments> ParseArguments(std::span<char*> arguments) {
+  CaptureArguments result;
+  size_t index = 1;
+  bool rate_seen = false;
+  while (index < arguments.size()) {
+    const std::string_view argument(arguments[index]);
+    if (argument == "--require-gpu" && !result.require_gpu) {
+      result.require_gpu = true;
+      ++index;
+    } else if (argument == "--rate" && !rate_seen &&
+               index + 1 < arguments.size()) {
+      const std::string_view value(arguments[index + 1]);
+      if (!ParsePlaybackRate(value, result.rate)) {
+        std::cerr << "invalid playback rate\n";
+        return std::nullopt;
+      }
+      rate_seen = true;
+      index += 2;
+    } else {
+      break;
+    }
+  }
+  if (arguments.size() - index != 2 ||
+      std::string_view(arguments[index]).starts_with("--")) {
+    std::cerr << "usage: av_sync_capture_runner [--require-gpu] [--rate "
+                 "<rate>] <clip> "
                  "<capture.json>\n";
+    return std::nullopt;
+  }
+  result.clip = arguments[index];
+  result.output = arguments[index + 1];
+  return result;
+}
+
+int RunCapture(int argc, char** argv) {
+  const auto arguments =
+      ParseArguments(std::span<char*>(argv, static_cast<size_t>(argc)));
+  if (!arguments.has_value()) {
     return 2;
   }
-  const size_t clip_index = require_gpu ? 2 : 1;
-  const size_t capture_index = clip_index + 1;
+  const auto clip_path = lux::tools::ValidatePath(arguments->clip);
+  const auto capture_path = lux::tools::ValidatePath(arguments->output, true);
   TaskQueue tasks;
   const std::thread::id main_thread = std::this_thread::get_id();
   umbra::player::PlayerOptions options;
@@ -149,7 +229,8 @@ int RunCapture(int argc, char** argv) {
   options.runs_on_sequence = [main_thread] {
     return std::this_thread::get_id() == main_thread;
   };
-  auto capture = std::make_shared<penumbra::desktop::AvSyncCapture>();
+  auto capture =
+      std::make_shared<penumbra::desktop::AvSyncCapture>(arguments->rate);
   penumbra::desktop::DesktopPortOptions port_options;
   port_options.headless = true;
   port_options.av_sync_capture = capture;
@@ -164,10 +245,13 @@ int RunCapture(int argc, char** argv) {
     std::cerr << "could not create the capture player\n";
     return 1;
   }
-  player->set_src(
-      "file://" +
-      std::filesystem::absolute(arguments[clip_index]).generic_string());
+  player->set_src("file://" + clip_path.generic_string());
   player->Load();
+  if (!player->set_playback_rate(arguments->rate) ||
+      player->playback_rate() != arguments->rate) {
+    std::cerr << "player rejected playback rate\n";
+    return 1;
+  }
   player->Play([](const umbra::player::PlayResult&) {});
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(30);
@@ -182,7 +266,7 @@ int RunCapture(int argc, char** argv) {
   if (player->error().has_value()) {
     const std::string capture_failure = capture->Failure();
     if (!capture_failure.empty()) {
-      if (require_gpu) {
+      if (arguments->require_gpu) {
         std::cerr << "desktop GPU capture is required but unavailable: "
                   << capture_failure << '\n';
         return 1;
@@ -202,7 +286,7 @@ int RunCapture(int argc, char** argv) {
     return 1;
   }
   player.reset();
-  if (!WriteCapture(arguments[capture_index], *capture)) {
+  if (!WriteCapture(capture_path, *capture, arguments->rate)) {
     std::cerr << "capture did not contain video and audio observations\n";
     return 1;
   }

@@ -477,7 +477,7 @@ Chromium's estimator with hysteresis.
 
 ## References
 
-- [D-02 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/2)
+- [D-02 discussion](https://github.com/LuisAhumadaMartens/lux/issues/2)
 - [EBU R 37: Relative timing of sound and vision components of a TV signal](https://tech.ebu.ch/publications/r037)
 - [Recommendation ITU-R BT.1359: Relative timing of sound and vision for broadcasting](https://www.itu.int/rec/R-REC-BT.1359/en)
 - [Chromium: media/filters/video_renderer_algorithm.h](https://chromium.googlesource.com/chromium/src/+/main/media/filters/video_renderer_algorithm.h) ·

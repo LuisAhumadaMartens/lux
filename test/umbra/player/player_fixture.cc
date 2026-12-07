@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/time/time.h"
 #include "fake_port.h"
@@ -14,16 +15,21 @@
 #include "gtest/gtest.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
+#include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
+#include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
+#include "umbra/player/source_router.h"
+#include "umbra/player/text_track.h"
+#include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
 
@@ -114,28 +120,34 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
     return settings.Get(settings::kQoeEnabled);
   };
   internal::PlayerDependencies dependencies;
+  dependencies.port = {std::shared_ptr<void>(),
+                       static_cast<penumbra::Port*>(&port_)};
   dependencies.factory = Borrow(port_);
   dependencies.capabilities = BorrowCapabilities(port_);
   dependencies.resolve_source =
-      [this](
-          std::string_view url, TextTrackList*,
-          internal::TextTrackRoutingOptions,
-          const std::vector<std::string>& preferred_languages,
-          bool prefer_descriptions) -> std::unique_ptr<pipeline::SampleSource> {
+      [this](std::string_view url, TextTrackList*,
+             const internal::TextTrackRoutingOptions&,
+             const std::vector<std::string>& preferred_languages,
+             bool prefer_descriptions, const pipeline::CmcdOptions& cmcd,
+             std::size_t max_mpd_bytes)
+      -> std::unique_ptr<pipeline::SampleSource> {
     resolved_.emplace_back(url);
     resolved_audio_languages_ = preferred_languages;
     resolved_prefer_descriptions_ = prefer_descriptions;
+    resolved_cmcd_.push_back(cmcd);
+    resolved_mpd_limits_.push_back(max_mpd_bytes);
     if (source_factory_) {
       return source_factory_(url);
     }
     return std::make_unique<pipeline::test::FakeSampleSource>(source_);
   };
-  dependencies.load_text_track = [](std::string, size_t,
-                                    internal::TextPayloadCallback callback) {
-    callback(
-        std::string("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n"
-                    "A subtitle\n"));
-  };
+  dependencies.load_text_track =
+      [](const std::string&, size_t,
+         const internal::TextPayloadCallback& callback) {
+        callback(
+            std::string("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n"
+                        "A subtitle\n"));
+      };
   return internal::PlayerAccess::Create(std::move(options), control_,
                                         std::move(dependencies));
 }

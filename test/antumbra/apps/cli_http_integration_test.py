@@ -1,26 +1,53 @@
 import functools
 import http.server
+import os
 import pathlib
+import shutil
+import ssl
 import subprocess
 import sys
+import tempfile
 import threading
+
+
+MEDIA_FILES = (
+    "progressive_faststart.mp4",
+    "h264_aac.ts",
+    "webm_vp8_vorbis.webm",
+    "cli_h264_aac.mkv",
+)
 
 
 class RangeHandler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, format, *args):
         return
 
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionResetError, ssl.SSLError):
+            pass
+
     def do_GET(self):
+        self.server.requests += 1
+        self.server.request_paths.append(self.path)
         filename = pathlib.Path(self.path.lstrip("/"))
         if filename.name != self.path.lstrip("/"):
             self.send_error(404)
             return
+        is_plain_manifest = (
+            self.path == "/manifest" and hasattr(self.server, "manifest_fixture")
+        )
+        if is_plain_manifest:
+            filename = pathlib.Path(self.server.manifest_fixture)
         media = pathlib.Path(self.directory) / filename
         if not media.is_file():
             self.send_error(404)
             return
         content = media.read_bytes()
         requested = self.headers.get("Range")
+        if hasattr(self.server, "request_ranges"):
+            self.server.request_ranges.append((self.path, requested))
         start = 0
         end = len(content) - 1
         if requested is not None:
@@ -39,42 +66,320 @@ class RangeHandler(http.server.SimpleHTTPRequestHandler):
             self.send_header("Content-Range", f"bytes {start}-{end}/{len(content)}")
         else:
             self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
+        content_type = (
+            "text/plain"
+            if is_plain_manifest or filename.name == "manifest"
+            else "application/octet-stream"
+        )
+        self.send_header("Content-Type", content_type)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end - start + 1))
         self.end_headers()
         self.wfile.write(content[start : end + 1])
 
 
-def main():
-    executable = sys.argv[1]
-    fixtures = pathlib.Path(sys.argv[2])
+def play(executable, urls, options=(), windowed=False):
+    for url in urls:
+        result = subprocess.run(
+            [executable, *([] if windowed else ["--headless"]), *options, url],
+            capture_output=True,
+            check=False,
+            timeout=60,
+        )
+        if result.returncode != 0:
+            sys.stderr.write(f"Playback failed for {url}\n")
+            sys.stderr.write(result.stderr.decode(errors="replace"))
+            return result.returncode
+    return 0
+
+
+def conformance_play(executable, media, mode):
+    media = pathlib.Path(media).resolve()
+    if mode == "conformance-file":
+        return play(executable, (media.as_uri(),))
+    if mode == "conformance-http":
+        handler = functools.partial(RangeHandler, directory=str(media.parent))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            address, port = server.server_address
+            result = play(executable, (f"http://{address}:{port}/{media.name}",))
+            if result == 0 and f"/{media.name}" not in server.request_paths:
+                sys.stderr.write(f"Conformance media was not requested: {server.request_paths}\n")
+                return 1
+            return result
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+    if mode == "conformance-https":
+        return https_test(executable, media.parent, media)
+    raise SystemExit(f"Unknown conformance mode: {mode}")
+
+
+def reject(executable, url, options):
+    result = subprocess.run(
+        [executable, "--headless", *options, url],
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    if result.returncode != 14 or b"LUX-1009" not in result.stderr:
+        sys.stderr.write(
+            f"Expected source read failure for {url}, got {result.returncode}\n"
+        )
+        sys.stderr.write(result.stderr.decode(errors="replace"))
+        return False
+    return True
+
+
+def https_test(executable, fixtures, conformance_media=None):
+    with tempfile.TemporaryDirectory(prefix="cli-https-", dir=".") as directory:
+        root = pathlib.Path(directory).resolve()
+        config = root / "openssl.cnf"
+        certificate = root / "cert.pem"
+        key = root / "key.pem"
+        config.write_text(
+            "[req]\n"
+            "distinguished_name = dn\n"
+            "x509_extensions = extensions\n"
+            "prompt = no\n"
+            "[dn]\n"
+            "CN = localhost\n"
+            "[extensions]\n"
+            "subjectAltName = DNS:localhost\n"
+            "basicConstraints = critical,CA:TRUE\n"
+            "keyUsage = critical,digitalSignature,keyCertSign\n"
+        )
+        subprocess.run(
+            [
+                "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                "-days", "1", "-keyout", str(key), "-out", str(certificate),
+                "-config", str(config),
+            ],
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        handler = functools.partial(RangeHandler, directory=str(fixtures))
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.requests = 0
+        server.request_paths = []
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(certificate, key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            port = server.server_address[1]
+            local = f"https://localhost:{port}/{MEDIA_FILES[0]}"
+            wrong_host = f"https://127.0.0.1:{port}/{MEDIA_FILES[0]}"
+            if not reject(executable, local, ()):
+                return 1
+            if not reject(executable, wrong_host, ("--ca-bundle", str(certificate))):
+                return 1
+            if not reject(executable, local, ("--ca-bundle", str(root / "missing.pem"))):
+                return 1
+            if server.requests != 0:
+                sys.stderr.write("Rejected TLS connections reached the HTTP server\n")
+                return 1
+            names = (conformance_media.name,) if conformance_media else MEDIA_FILES
+            urls = (f"https://localhost:{port}/{name}" for name in names)
+            result = play(executable, urls, ("--ca-bundle", str(certificate)))
+            if result == 0 and not conformance_media:
+                result = check_media_requests(server, names)
+            if (
+                conformance_media
+                and result == 0
+                and f"/{conformance_media.name}" not in server.request_paths
+            ):
+                sys.stderr.write(f"Conformance media was not requested: {server.request_paths}\n")
+                return 1
+            return result
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+
+
+def hls_gap_test(executable, fixtures):
+    with tempfile.TemporaryDirectory(prefix="cli-hls-gap-", dir=".") as directory:
+        root = pathlib.Path(directory)
+        for name in ("first.ts", "gap.ts", "last.ts"):
+            shutil.copyfile(fixtures / "h264_aac.ts", root / name)
+        (root / "playlist.m3u8").write_text(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+            "#EXTINF:4,\nfirst.ts\n"
+            "#EXT-X-GAP\n#EXTINF:4,\ngap.ts\n"
+            "#EXTINF:4,\nlast.ts\n#EXT-X-ENDLIST\n",
+            encoding="utf-8",
+        )
+        handler = functools.partial(RangeHandler, directory=directory)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = False
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/playlist.m3u8"
+            result = play(executable, (url,))
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+        if result != 0:
+            return result
+        paths = set(server.request_paths)
+        if not {"/playlist.m3u8", "/first.ts", "/last.ts"} <= paths:
+            sys.stderr.write(f"Missing HLS requests: {server.request_paths}\n")
+            return 1
+        if "/gap.ts" in paths:
+            sys.stderr.write(f"Gap segment was requested: {server.request_paths}\n")
+            return 1
+        return 0
+
+
+def plain_manifest_test(executable, fixtures, manifest, media):
     handler = functools.partial(RangeHandler, directory=str(fixtures))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.requests = 0
+    server.request_paths = []
+    server.request_ranges = []
+    server.manifest_fixture = manifest
     server_thread = threading.Thread(target=server.serve_forever)
     server_thread.start()
     try:
-        address, port = server.server_address
-        for filename in (
-            "progressive_faststart.mp4",
-            "h264_aac.ts",
-            "webm_vp8_vorbis.webm",
-        ):
-            url = f"http://{address}:{port}/{filename}"
-            result = subprocess.run(
-                [executable, "--headless", url],
-                capture_output=True,
-                check=False,
-        timeout=60,
-            )
-            if result.returncode != 0:
-                sys.stderr.write(result.stderr.decode(errors="replace"))
-                return result.returncode or 1
+        url = f"http://127.0.0.1:{server.server_port}/manifest"
+        result = play(executable, (url,))
     finally:
         server.shutdown()
         server.server_close()
         server_thread.join()
+    if result != 0:
+        return result
+    if not {"/manifest", f"/{media}"} <= set(server.request_paths):
+        sys.stderr.write(f"Missing manifest or media requests: {server.request_paths}\n")
+        return 1
+    if manifest.endswith(".mpd"):
+        expected = {
+            (f"/{media}", "bytes=0-1276"),
+            (f"/{media}", "bytes=1341-14557"),
+        }
+        if not expected <= set(server.request_ranges):
+            sys.stderr.write(f"Missing DASH range requests: {server.request_ranges}\n")
+            return 1
     return 0
+
+
+def adaptive_plain_test(executable, fixtures, kind, windowed=False):
+    with tempfile.TemporaryDirectory(prefix="cli-adaptive-", dir=".") as directory:
+        root = pathlib.Path(directory)
+        if kind == "hls":
+            shutil.copyfile(fixtures / "h264_aac.ts", root / "segment.ts")
+            manifest = (
+                "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"
+                "#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n"
+            )
+            expected = {"/manifest", "/segment.ts"}
+        else:
+            data = (fixtures / "fragmented_sidx.mp4").read_bytes()
+            moof = 0
+            while moof + 8 <= len(data) and data[moof + 4 : moof + 8] != b"moof":
+                size = int.from_bytes(data[moof : moof + 4], "big")
+                if size < 8 or moof + size > len(data):
+                    raise ValueError("Invalid fixture MP4 box")
+                moof += size
+            if moof + 8 > len(data):
+                raise ValueError("Fixture has no moof box")
+            (root / "init.mp4").write_bytes(data[:moof])
+            (root / "segment.m4s").write_bytes(data[moof:])
+            manifest = (
+                "<MPD type='static' mediaPresentationDuration='PT4S'>"
+                "<Period id='p' duration='PT4S'><AdaptationSet id='v' "
+                "mimeType='video/mp4'><Representation id='r' bandwidth='1000'>"
+                "<SegmentList duration='4'><Initialization sourceURL='init.mp4'/>"
+                "<SegmentURL media='segment.m4s'/></SegmentList>"
+                "</Representation></AdaptationSet></Period></MPD>"
+            )
+            expected = {"/manifest", "/init.mp4", "/segment.m4s"}
+        (root / "manifest").write_text(manifest, encoding="utf-8")
+        handler = functools.partial(RangeHandler, directory=directory)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = False
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/manifest"
+            result = play(executable, (url,), windowed=windowed)
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+        if result != 0:
+            return result
+        if not expected <= set(server.request_paths):
+            sys.stderr.write(f"Missing adaptive requests: {server.request_paths}\n")
+            return 1
+        return 0
+
+
+def check_media_requests(server, names):
+    missing = [name for name in names if f"/{name}" not in server.request_paths]
+    if missing:
+        sys.stderr.write(f"Missing media GET requests: {', '.join(missing)}\n")
+        return 1
+    return 0
+
+
+def main():
+    executable = sys.argv[1]
+    fixtures = pathlib.Path(sys.argv[2])
+    mode = sys.argv[3] if len(sys.argv) > 3 else "http"
+    if mode.startswith("conformance-"):
+        if len(sys.argv) < 5:
+            raise SystemExit("Conformance mode requires a media path")
+        return conformance_play(executable, sys.argv[4], mode)
+    if mode == "file":
+        urls = ((fixtures / name).resolve().as_uri() for name in MEDIA_FILES)
+        return play(executable, urls)
+    if mode == "https":
+        return https_test(executable, fixtures)
+    if mode == "hls-gap":
+        return hls_gap_test(executable, fixtures)
+    if mode == "plain-dash":
+        return plain_manifest_test(
+            executable, fixtures, "cli_plain_dash.mpd", "fragmented_sidx.mp4"
+        )
+    if mode in ("hls-plain", "dash-plain"):
+        return adaptive_plain_test(executable, fixtures, mode.split("-")[0])
+    if mode in ("hls-plain-windowed", "dash-plain-windowed"):
+        if os.environ.get("LUX_RUN_WINDOWED_CONFORMANCE") != "1":
+            print("Set LUX_RUN_WINDOWED_CONFORMANCE=1 to run windowed playback")
+            return 77
+        return adaptive_plain_test(executable, fixtures, mode.split("-")[0], True)
+    if mode != "http":
+        raise SystemExit(f"Unknown test mode: {mode}")
+    handler = functools.partial(RangeHandler, directory=str(fixtures))
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.requests = 0
+    server.request_paths = []
+    server_thread = threading.Thread(target=server.serve_forever)
+    server_thread.start()
+    try:
+        address, port = server.server_address
+        urls = (f"http://{address}:{port}/{name}" for name in MEDIA_FILES)
+        result = play(executable, urls)
+        return result or check_media_requests(server, MEDIA_FILES)
+    finally:
+        server.shutdown()
+        server.server_close()
+        server_thread.join()
 
 
 if __name__ == "__main__":

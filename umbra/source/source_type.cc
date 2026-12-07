@@ -377,9 +377,9 @@ SignatureResult MatchText(std::span<const uint8_t> bytes, bool end_of_source) {
     if (rest.starts_with(kHlsSignature)) {
       return Found(SourceType::kHls);
     }
-    if (!end_of_source && rest.size() < kHlsSignature.size() &&
-        kHlsSignature.starts_with(rest)) {
-      return NeedMore(kSniffBytes);
+    if (!end_of_source && bytes.size() < kMaxSniffBytes &&
+        rest.size() < kHlsSignature.size() && kHlsSignature.starts_with(rest)) {
+      return NeedMoreTextBudget(bytes.size());
     }
     return {};
   }
@@ -437,7 +437,7 @@ std::optional<SourceType> TypeFromExtension(std::string_view extension) {
 }
 
 std::optional<SourceType> TypeFromContentType(std::string_view content_type) {
-  static constexpr std::array<std::pair<std::string_view, SourceType>, 20>
+  static constexpr std::array<std::pair<std::string_view, SourceType>, 22>
       kTable = {{{"application/vnd.apple.mpegurl", SourceType::kHls},
                  {"application/x-mpegurl", SourceType::kHls},
                  {"audio/mpegurl", SourceType::kHls},
@@ -450,6 +450,8 @@ std::optional<SourceType> TypeFromContentType(std::string_view content_type) {
                  {"audio/webm", SourceType::kMatroska},
                  {"video/x-matroska", SourceType::kMatroska},
                  {"audio/x-matroska", SourceType::kMatroska},
+                 {"video/matroska", SourceType::kMatroska},
+                 {"audio/matroska", SourceType::kMatroska},
                  {"video/mp2t", SourceType::kMpegTs},
                  {"video/mpeg", SourceType::kMpegTs},
                  {"audio/aac", SourceType::kAdts},

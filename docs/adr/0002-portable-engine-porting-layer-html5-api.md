@@ -6,7 +6,7 @@
 
 ## Context
 
-Alumbra must play the same media, with the same behaviour and settings, on Web, Android/Google TV,
+Lux must play the same media, with the same behaviour and settings, on Web, Android/Google TV,
 iOS/iPadOS/tvOS and desktop. The usual industry answer is a *different player per platform* (hls.js/Shaka on the
 web, ExoPlayer/Media3 on Android, AVPlayer on Apple), which multiplies bugs and diverges behaviour.
 

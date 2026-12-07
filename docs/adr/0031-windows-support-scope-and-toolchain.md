@@ -10,7 +10,7 @@
 [ADR-0006](0006-platform-order.md) defines desktop as macOS and Linux, and no other accepted decision mentions
 Windows. Windows is the largest desktop platform, and VLC and mpv both treat it as a core platform, so leaving it
 out of a player that aims to play anything, anywhere has to be a deliberate choice. D-35 decides whether Windows is
-an Alumbra platform, when each level of support arrives and which compiler builds it.
+an Lux platform, when each level of support arrives and which compiler builds it.
 
 Two forces pull in opposite directions:
 
@@ -41,7 +41,7 @@ media, so this ADR settles only what the engine build needs now.
 - Keep Umbra and the Penumbra interface portable to Windows while that is cheap.
 - Keep ADR-0006's order: no third desktop operating system on M1's critical path.
 - One compiler family across platforms, producing the ABI that Windows C++ applications use.
-- ADR-0013's feature probes cover every toolchain that builds Alumbra.
+- ADR-0013's feature probes cover every toolchain that builds Lux.
 - A small, fixed cost: one CI job on runners that are free for public repositories.
 - Decide now only what M1 needs, and settle playback details when playback is scheduled.
 
@@ -50,9 +50,9 @@ media, so this ADR settles only what the engine build needs now.
 Scope and timing:
 
 1. **A — Engine builds from M1, playback after M7.** CI compiles Umbra and the Penumbra interface and runs the unit
-   tests on Windows; a best-effort `alumbra-cli` follows after M7.
+   tests on Windows; a best-effort `lux-cli` follows after M7.
 2. **B — Out of scope before 1.0.** No Windows builds.
-3. **C — Best-effort playback in M1.** As A, plus a smoke-tested desktop port and an `alumbra-cli` archive marked
+3. **C — Best-effort playback in M1.** As A, plus a smoke-tested desktop port and an `lux-cli` archive marked
    best effort.
 4. **D — First-class in M1.** Windows joins macOS and Linux as a reference platform with full conformance.
 
@@ -73,7 +73,7 @@ against.
 
 - From M1, CI builds Umbra and the Penumbra interface on Windows and runs their unit tests, using ADR-0021's fakes
   and virtual time. No Windows Penumbra port is built, and Windows has no user-facing support yet.
-- A best-effort `alumbra-cli` for Windows, with software decoding, is a roadmap item after M7 and before 1.0. It is
+- A best-effort `lux-cli` for Windows, with software decoding, is a roadmap item after M7 and before 1.0. It is
   scheduled once the four reference ports exist and the port contract has settled.
 - Windows does not join M1's exit criteria, or the conformance requirements of any milestone before that item.
 
@@ -88,8 +88,8 @@ against.
 
 ### Toolchain
 
-- Alumbra's own targets are built on Windows with clang-cl, using the MSVC STL and the MSVC ABI. Only this pair is
-  pinned and probed; `cl.exe` and MinGW toolchains are not Alumbra build toolchains.
+- Lux's own targets are built on Windows with clang-cl, using the MSVC STL and the MSVC ABI. Only this pair is
+  pinned and probed; `cl.exe` and MinGW toolchains are not Lux build toolchains.
 - The exact versions, an LLVM release for clang-cl and an MSVC toolset for its STL, are to be pinned by the CI
   task. clang-cl is not pinned below ADR-0013's Clang floor, Clang 21.
 
@@ -184,8 +184,8 @@ Windows playback milestone is scheduled.
   `ci-ok`, and updates the CI table and toolchain notes in [process](../process.md#continuous-integration).
 - **cxx-probe on Windows:** run `tools/cxx-probe` on the pinned clang-cl pair, record its evidence in
   [`docs/cpp-features.md`](../cpp-features.md), replace that page's "MSVC — Not selected" row with the clang-cl and
-  MSVC STL floor, and add the pair to the configure-time floor check in `cmake/AlumbraToolchain.cmake`.
-- **Roadmap:** add the best-effort Windows `alumbra-cli` item, with software decoding, after M7 and before 1.0, when
+  MSVC STL floor, and add the pair to the configure-time floor check in `cmake/LuxToolchain.cmake`.
+- **Roadmap:** add the best-effort Windows `lux-cli` item, with software decoding, after M7 and before 1.0, when
   it is scheduled. Its definition confirms or changes the deferred defaults above.
 - **D-22 (#22):** the compatibility matrix lists Windows 11 x64 as "engine builds, not supported" until playback
   lands, and records the clang-cl and MSVC STL floor with the other toolchain floors.
@@ -239,8 +239,8 @@ Windows playback milestone is scheduled.
 
 ## References
 
-- [D-35 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/35) and
-  [D-19: desktop graphics, audio and UI renderer](https://github.com/LuisAhumadaMartens/alumbra/issues/19)
+- [D-35 discussion](https://github.com/LuisAhumadaMartens/lux/issues/35) and
+  [D-19: desktop graphics, audio and UI renderer](https://github.com/LuisAhumadaMartens/lux/issues/19)
 - [ADR-0001](0001-record-architecture-decisions.md), [ADR-0006](0006-platform-order.md),
   [ADR-0009](0009-toolchain.md), [ADR-0012](0012-repository-topology-and-packaging.md),
   [ADR-0013](0013-cpp-language-standard.md), [ADR-0014](0014-dependency-and-licensing-policy.md),

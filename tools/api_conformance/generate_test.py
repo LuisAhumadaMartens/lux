@@ -7,6 +7,17 @@ import generate
 
 HEADER = (generate.ROOT / generate.HEADER).read_text()
 EVENTS = (generate.ROOT / generate.EVENTS).read_text()
+DEVIATION_SOURCE = """version = 1
+[[row]]
+name = "ended"
+kind = "attribute"
+cpp = ["ended"]
+status = "implemented"
+since = "M1"
+stability = "stable"
+tests = ["WptExample.Ended"]
+deviations = ["WptExample.DISABLED_Loop: example deviation (#123)"]
+"""
 
 
 def write(directory, text):
@@ -78,17 +89,15 @@ class GeneratorTest(unittest.TestCase):
             self.rows(text)
 
     def test_a_deviation_must_name_an_existing_test_and_an_issue(self):
-        rows = self.rows(self.source)
-        self.assertEqual(generate.verify(rows, HEADER, self.tests), [])
-        broken = self.source.replace(
-            "WptLoopFromEnded.DISABLED_SettingLoopAfterTheEndClearsEnded",
-            "WptLoopFromEnded.DISABLED_Missing", 1)
-        errors = generate.verify(self.rows(broken), HEADER, self.tests)
-        self.assertTrue(any("WptLoopFromEnded.DISABLED_Missing" in error
-                            for error in errors))
-        for invalid in (
-                broken.replace("(#411)", "", 1),
-                broken.replace("(#411)", "(411)", 1)):
+        rows = self.rows(DEVIATION_SOURCE)
+        header = "class Player { public: bool ended() const; };"
+        tests = {"WptExample.Ended"}
+        self.assertEqual(generate.verify(rows, header, tests), [
+            "ended: deviation test WptExample.DISABLED_Loop does not exist"])
+        tests.add("WptExample.DISABLED_Loop")
+        self.assertEqual(generate.verify(rows, header, tests), [])
+        for invalid in (DEVIATION_SOURCE.replace("(#123)", ""),
+                        DEVIATION_SOURCE.replace("(#123)", "(123)")):
             with self.assertRaises(ValueError):
                 self.rows(invalid)
 
@@ -101,10 +110,10 @@ class GeneratorTest(unittest.TestCase):
             self.rows(text)
 
     def test_the_page_states_coverage_and_links_deviations(self):
-        page = generate.render(self.rows(self.source))
+        page = generate.render(self.rows(DEVIATION_SOURCE))
         self.assertIn("## Conformance coverage", page)
         self.assertIn("Known deviation:", page)
-        self.assertIn("/issues/411)", page)
+        self.assertIn("/issues/123)", page)
 
     def test_every_implemented_member_has_a_conformance_test_but_known_gaps(
             self):

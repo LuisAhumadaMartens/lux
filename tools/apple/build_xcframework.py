@@ -1,8 +1,12 @@
 import argparse
+import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
+
+from icon_bundle import build_icon_bundle
 
 
 SLICES = {
@@ -27,34 +31,65 @@ def run(command, cwd, environment=None):
     subprocess.run(command, cwd=cwd, env=environment, check=True)
 
 
+def archive_closure(build_dir):
+    reply_dir = build_dir / ".cmake/api/v1/reply"
+    indexes = sorted(reply_dir.glob("index-*.json"), key=lambda path: path.stat().st_mtime_ns)
+    if not indexes:
+        raise RuntimeError("CMake did not produce an archive dependency codemodel")
+    index = json.loads(indexes[-1].read_text(encoding="utf-8"))
+    codemodel_file = index["reply"]["client-lux-xcframework"]["codemodel-v2"]["jsonFile"]
+    codemodel = json.loads((reply_dir / codemodel_file).read_text(encoding="utf-8"))
+    configurations = codemodel["configurations"]
+    if len(configurations) != 1:
+        raise RuntimeError("Expected a single CMake configuration for an Apple slice")
+    targets = {target["name"]: target for target in configurations[0]["targets"]}
+
+    def target_data(name):
+        return json.loads((reply_dir / targets[name]["jsonFile"]).read_text(encoding="utf-8"))
+
+    probe = target_data("lux_apple_archive_probe")
+    fragments = probe["link"]["commandFragments"]
+    archives = {
+        (build_dir / value).resolve()
+        for fragment in fragments
+        if fragment["role"] == "libraries"
+        for value in shlex.split(fragment["fragment"])
+        if value.endswith(".a")
+    }
+    api = target_data("umbra_c_api")
+    api_archive = (build_dir / api["artifacts"][0]["path"]).resolve()
+    if api_archive not in archives:
+        raise RuntimeError("C API archive is missing from its CMake link closure")
+    missing = sorted(path for path in archives if not path.is_file())
+    if missing:
+        raise RuntimeError(f"Static libraries are missing: {', '.join(map(str, missing))}")
+    return sorted(archives)
+
+
 def create_framework(source, build_root, slice_name, preset, sdk, platform, arch):
     build_dir = build_root / preset
-    run(["cmake", "--preset", preset], source)
+    query = build_dir / ".cmake/api/v1/query/client-lux-xcframework/codemodel-v2"
+    query.parent.mkdir(parents=True, exist_ok=True)
+    query.touch()
+    run(["cmake", "--preset", preset, "-DLUX_APPLE_ARCHIVE_PROBE=ON"], source)
     run(["cmake", "--build", "--preset", preset, "--target", "umbra_c_api"], source)
 
-    archives = sorted(
-        path
-        for path in build_dir.rglob("*.a")
-        if "debug" not in path.parts
-        and ("vcpkg_installed" in path.parts or path.parent.name != "CMakeFiles")
-    )
-    archives = [path for path in archives if "install" not in path.parts]
-    if not archives:
-        raise RuntimeError(f"No static libraries were built for {slice_name}")
+    archives = archive_closure(build_dir)
 
     slice_root = build_root / "framework-slices" / slice_name
-    framework = slice_root / "Alumbra.framework"
+    framework = slice_root / "Lux.framework"
     if slice_root.exists():
         shutil.rmtree(slice_root)
     (framework / "Headers").mkdir(parents=True)
     (framework / "Modules").mkdir()
-    library = framework / "Alumbra"
+    library = framework / "Lux"
     run(["xcrun", "libtool", "-static", "-o", str(library), *map(str, archives)], source)
-    shutil.copy2(
-        source / "umbra/c_api/include/umbra/c_api/c_api.h",
-        framework / "Headers" / "c_api.h",
-    )
-    shutil.copy2(source / "tools/apple/Alumbra.h", framework / "Headers" / "Alumbra.h")
+    for header in ("abi.h", "c_api.h", "error_codes.h"):
+        shutil.copy2(
+            source / "umbra/c_api/include/umbra/c_api" / header,
+            framework / "Headers" / header,
+        )
+    shutil.copy2(source / "tools/apple/Lux.h", framework / "Headers" / "Lux.h")
     shutil.copy2(source / "tools/apple/module.modulemap", framework / "Modules/module.modulemap")
     shutil.copy2(source / "tools/apple/PrivacyInfo.xcprivacy", framework / "PrivacyInfo.xcprivacy")
     (framework / "Info.plist").write_text(
@@ -62,13 +97,13 @@ def create_framework(source, build_root, slice_name, preset, sdk, platform, arch
         "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
         "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
         "<plist version=\"1.0\"><dict>"
-        "<key>CFBundleIdentifier</key><string>org.alumbra.sdk</string>"
-        "<key>CFBundleName</key><string>Alumbra</string>"
+        "<key>CFBundleIdentifier</key><string>cat.lux.sdk</string>"
+        "<key>CFBundleName</key><string>Lux</string>"
         "<key>CFBundlePackageType</key><string>FMWK</string>"
         "<key>MinimumOSVersion</key><string>17.0</string>"
-        f"<key>AlumbraPlatform</key><string>{platform}</string>"
-        f"<key>AlumbraSDK</key><string>{sdk}</string>"
-        f"<key>AlumbraArchitecture</key><string>{arch}</string>"
+        f"<key>LuxPlatform</key><string>{platform}</string>"
+        f"<key>LuxSDK</key><string>{sdk}</string>"
+        f"<key>LuxArchitecture</key><string>{arch}</string>"
         "</dict></plist>\n",
         encoding="utf-8",
     )
@@ -100,8 +135,9 @@ def main():
             args.source, args.build_root, slice_name, preset, sdk, platform, arch
         )
         frameworks.extend(["-framework", str(framework)])
+        build_icon_bundle(args.source, args.build_root / "ui" / slice_name / "LuxIcons.bundle", sdk)
 
-    xcframework = args.build_root / "Alumbra.xcframework"
+    xcframework = args.build_root / "Lux.xcframework"
     if xcframework.exists():
         shutil.rmtree(xcframework)
     run(["xcodebuild", "-create-xcframework", *frameworks, "-output", str(xcframework)], args.source)
@@ -109,7 +145,7 @@ def main():
     if consumer.exists():
         shutil.rmtree(consumer)
     shutil.copytree(args.source / "tools/apple/swiftpm-consumer", consumer)
-    shutil.copytree(xcframework, consumer / "Frameworks/Alumbra.xcframework")
+    shutil.copytree(xcframework, consumer / "Frameworks/Lux.xcframework")
     swift_cache = args.build_root / "swiftpm-cache"
     swift_config = args.build_root / "swiftpm-config"
     swift_security = args.build_root / "swiftpm-security"

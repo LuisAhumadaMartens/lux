@@ -94,7 +94,7 @@ class Collector final : public ByteStreamCallbacks {
 class FileProviderTest : public ::testing::Test {
  protected:
   void SetUp() override {
-    root_ = fs::path(ALUMBRA_FILE_TEST_DIRECTORY) /
+    root_ = fs::path(LUX_FILE_TEST_DIRECTORY) /
             ::testing::UnitTest::GetInstance()->current_test_info()->name();
     fs::remove_all(root_);
     fs::create_directories(root_);

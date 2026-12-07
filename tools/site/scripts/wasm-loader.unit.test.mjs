@@ -9,7 +9,7 @@ test("honours explicit single mode and worker preference", () => {
     crossOriginIsolated: true,
     sharedArrayBuffer: true,
   }), {
-    asset: "alumbra-single.js",
+    asset: "lux-single.js",
     threaded: false,
     useWorker: false,
   });
@@ -21,7 +21,7 @@ test("falls back when threaded mode lacks isolation support", () => {
     crossOriginIsolated: false,
     sharedArrayBuffer: true,
   }), {
-    asset: "alumbra-single.js",
+    asset: "lux-single.js",
     threaded: false,
     useWorker: true,
   });
@@ -31,8 +31,8 @@ test("loads only the selected artifact", async () => {
   const seen = [];
   const result = await loadWasm({
     artifacts: {
-      "alumbra-single.js": "single",
-      "alumbra-threaded.js": "threaded",
+      "lux-single.js": "single",
+      "lux-threaded.js": "threaded",
     },
     settings: { threading: "auto", useWorker: false },
     environment: { crossOriginIsolated: false, sharedArrayBuffer: false },

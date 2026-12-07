@@ -20,16 +20,17 @@ std::string FormatReport(const std::vector<ReportEntry>& entries,
 
 class ReportListener final : public ::testing::EmptyTestEventListener {
  public:
-  explicit ReportListener(std::string path);
+  ReportListener(std::string path, bool& write_failed);
   void OnTestEnd(const ::testing::TestInfo& info) override;
   void OnTestProgramEnd(const ::testing::UnitTest& unit_test) override;
 
  private:
   std::string path_;
+  bool* write_failed_;
   std::vector<ReportEntry> entries_;
 };
 
-void InstallReportFromArguments(int argc, char** argv);
+void InstallReportFromArguments(int argc, char** argv, bool& write_failed);
 
 }
 

@@ -75,7 +75,7 @@ constexpr std::size_t kMaxCauseDepth = 16;
 constexpr std::size_t kMaxContextEntries = 64;
 
 [[nodiscard]] absl::Status InvalidDetail() {
-  return absl::InvalidArgumentError("Invalid Alumbra error detail");
+  return absl::InvalidArgumentError("Invalid Lux error detail");
 }
 
 void WriteNumber(std::uint32_t value, std::string& output) {
@@ -144,7 +144,7 @@ bool ReadString(std::string_view& input, std::string& value) {
   }
   WriteNumber(static_cast<std::uint32_t>(detail.cause != nullptr), output);
   if (detail.cause) {
-    ALUMBRA_RETURN_IF_ERROR(Encode(*detail.cause, redactor, depth + 1, output));
+    LUX_RETURN_IF_ERROR(Encode(*detail.cause, redactor, depth + 1, output));
   }
   return output.size() <= kMaxPayloadBytes - kAuthenticatorBytes
              ? absl::OkStatus()
@@ -193,7 +193,7 @@ bool ReadString(std::string_view& input, std::string& value) {
     return InvalidDetail();
   }
   if (cause != 0U) {
-    ALUMBRA_ASSIGN_OR_RETURN(auto nested, Decode(input, depth + 1, proof));
+    LUX_ASSIGN_OR_RETURN(auto nested, Decode(input, depth + 1, proof));
     result.cause = std::make_shared<const ErrorDetail>(std::move(nested));
   }
   internal::ErrorDetailAccess::SetProvenance(result, proof);
@@ -263,7 +263,7 @@ absl::Status MakeError(ErrorCode code, const UrlRedactor& redactor,
                            std::move(cause)};
   const absl::Status status(
       Canonical(entry->canonical),
-      absl::StrCat("ALUMBRA-", static_cast<std::uint32_t>(code), ": ",
+      absl::StrCat("LUX-", static_cast<std::uint32_t>(code), ": ",
                    entry->description));
   return AttachErrorDetail(status, detail, redactor);
 }
@@ -275,7 +275,7 @@ absl::Status AttachErrorDetail(const absl::Status& status,
     return absl::InvalidArgumentError("Cannot attach error detail to OK");
   }
   std::string payload;
-  ALUMBRA_RETURN_IF_ERROR(Encode(detail, redactor, 0, payload));
+  LUX_RETURN_IF_ERROR(Encode(detail, redactor, 0, payload));
   const auto previous = ReadProof(status);
   const std::string message =
       previous && internal::ErrorDetailAccess::Matches(redactor, *previous)
@@ -308,7 +308,7 @@ absl::StatusOr<std::optional<ErrorDetail>> GetErrorDetail(
     return InvalidDetail();
   }
   std::string_view input(proof->bytes);
-  ALUMBRA_ASSIGN_OR_RETURN(auto detail, Decode(input, 0, proof));
+  LUX_ASSIGN_OR_RETURN(auto detail, Decode(input, 0, proof));
   if (!input.empty()) {
     return InvalidDetail();
   }

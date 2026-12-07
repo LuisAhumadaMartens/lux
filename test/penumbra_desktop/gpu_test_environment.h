@@ -16,7 +16,7 @@
 namespace penumbra::desktop::testing {
 
 inline bool GpuRequired() {
-  const char* value = SDL_getenv("ALUMBRA_REQUIRE_GPU");
+  const char* value = SDL_getenv("LUX_REQUIRE_GPU");
   return value != nullptr && std::string_view(value) == "1";
 }
 

@@ -1,4 +1,4 @@
-#include "alumbra/desktop_ui/layout.h"
+#include "lux/desktop_ui/layout.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -8,16 +8,16 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
-#include "alumbra/desktop_ui/geometry.h"
-#include "alumbra/desktop_ui/icons.h"
-#include "alumbra/desktop_ui/strings.h"
-#include "alumbra/desktop_ui/structure.h"
-#include "alumbra/desktop_ui/style.h"
-#include "alumbra/desktop_ui/text_shaper.h"
+#include "lux/desktop_ui/geometry.h"
+#include "lux/desktop_ui/icons.h"
+#include "lux/desktop_ui/strings.h"
+#include "lux/desktop_ui/structure.h"
+#include "lux/desktop_ui/style.h"
+#include "lux/desktop_ui/text_shaper.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
-namespace alumbra::desktop_ui {
+namespace lux::desktop_ui {
 namespace {
 
 using umbra::ui::ControlId;

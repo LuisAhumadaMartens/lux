@@ -17,10 +17,10 @@ std::string MessageFor(const base::ErrorDetail& detail) {
   const base::ErrorCatalogueEntry* entry = base::FindError(detail.code);
   const auto number = static_cast<std::uint32_t>(detail.code);
   if (entry == nullptr) {
-    return absl::StrCat("ALUMBRA-", absl::Dec(number, absl::kZeroPad4),
+    return absl::StrCat("LUX-", absl::Dec(number, absl::kZeroPad4),
                         ": Unknown error");
   }
-  return absl::StrCat("ALUMBRA-", absl::Dec(number, absl::kZeroPad4), ": ",
+  return absl::StrCat("LUX-", absl::Dec(number, absl::kZeroPad4), ": ",
                       entry->description);
 }
 

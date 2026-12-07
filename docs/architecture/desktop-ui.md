@@ -3,11 +3,11 @@
 [ADR-0030](../adr/0030-desktop-graphics-audio-and-ui-renderer.md) gives the desktop port its own UI renderer. This page
 describes what #98 builds: a renderer that draws the [headless UI machine](ui.md)'s ViewModel as an overlay on the
 video plane, on the same SDL_GPU device as video ([desktop video output](desktop-video.md)). Code comments are not used
-in Alumbra, so these rules live here.
+in Lux, so these rules live here.
 
-The code is in `antumbra/desktop_ui/` (target `alumbra::desktop_ui`, namespace `alumbra::desktop_ui`). It links
+The code is in `antumbra/desktop_ui/` (target `lux::desktop_ui`, namespace `lux::desktop_ui`). It links
 `umbra::ui`, the design tokens and the desktop port, so Umbra stays free of platform headers. It is built when
-`ALUMBRA_PORT` is `desktop` and `ALUMBRA_BUILD_UI` is on.
+`LUX_PORT` is `desktop` and `LUX_BUILD_UI` is on.
 
 ## Frame flow
 
@@ -28,8 +28,8 @@ The code is in `antumbra/desktop_ui/` (target `alumbra::desktop_ui`, namespace `
 - The playhead is extrapolated per frame with `position + rate × (t − anchor)`, clamped to the seekable window,
   as ADR-0028 specifies. The seek bar therefore moves smoothly at 120 and 144 Hz without a snapshot per refresh.
 - `GpuPresenter::SetOverlay` takes a `GpuOverlay`. The presenter calls `Prepare` after it has acquired the target and
-  before the render pass, for uploads, and `Draw` inside the same render pass after the video, so the order is video,
-  then UI. Captions (#140) and the developer overlay will slot between and after them.
+  before the render pass, for uploads, and `Draw` inside the same render pass after the video. Caption commands precede
+  the controls in the UI draw list. The developer overlay belongs after the UI.
 
 ## Draw list
 
@@ -52,17 +52,15 @@ Images are in ADR-0030's list of primitives but M1 draws none, so there is no im
 - Glyph origins are rounded to whole device pixels.
 
 The font is Inter Regular 4.1 under the SIL Open Font License, embedded at build time by
-`cmake/AlumbraEmbedBlob.cmake`. The token `typography.font_family.ui` is `system-ui`, which the desktop renderer maps to
+`cmake/LuxEmbedBlob.cmake`. The token `typography.font_family.ui` is `system-ui`, which the desktop renderer maps to
 the bundled font. All three weight tokens use the one regular file; a variable font is a follow-up.
 
 ## Icons
 
-`IconSdfAtlas` builds a signed distance field for each icon on the CPU at start-up from polygons, capsules, circles and
-rings on a 24-unit grid, into a 256 by 256 `R8` texture of 64 pixel cells. The fragment shader anti-aliases the edge
-from the field's screen-space derivative, so an icon is sharp at any size and pixel density. `IconFromToken` maps the
-ViewModel's `icon_token` strings (`icon.play`, `icon.pause`, `icon.volume_on`, `icon.volume_off`,
-`icon.fullscreen_enter`, `icon.fullscreen_exit`, `icon.settings`, `icon.skip_ad`) and falls back to a dot. This is a
-minimal stand-in for the shared icon set (#336).
+`IconSdfAtlas` loads the generated shared icon atlas into a 512 by 512 `R8` texture of 64 pixel cells. The fragment
+shader anti-aliases the edge from the field's screen-space derivative. `IconFromToken` maps the ViewModel's
+`icon_token` strings to atlas cells and falls back to a dot. The source paths, generated platform assets and
+verification are described in [shared icons](shared-icons.md).
 
 ## Shaders
 
@@ -107,7 +105,7 @@ at once and the spinner stays still.
 
 ## Styling and the literal lint
 
-`StyleOf` is the one place that reads `alumbra::design_tokens`. Everything the renderer draws takes its colours,
+`StyleOf` is the one place that reads `lux::design_tokens`. Everything the renderer draws takes its colours,
 spacing, radii, type sizes, durations and easing from there. Hover, pressed, focus and disabled states use the
 `player.button.*` token states, the focus ring uses `player.focus.ring` and the seek bar uses `player.seekbar.*`.
 `DesktopUiOptions` takes a token context (theme, contrast, density, motion) and overrides, so changing a token value
@@ -167,14 +165,18 @@ frame. Comparison is calibrated for each path as ADR-0021 requires: a pixel coun
 differs by more than 24, the image fails when more than 0.4 % of its pixels differ or the mean channel difference is
 above 0.5. These numbers are #98's calibration for Metal and lavapipe, not a project-wide threshold. The references
 are rendered on macOS with Metal. To update them after an intended change, run the test with
-`ALUMBRA_UI_GOLDEN_UPDATE=1` and review the files; a failing run writes the actual image next to the build tree under
+`LUX_UI_GOLDEN_UPDATE=1` and review the files; a failing run writes the actual image next to the build tree under
 `test/antumbra/desktop_ui/actual/`. Like the video tests, the GPU tests skip when no device exists unless
-`ALUMBRA_REQUIRE_GPU=1`.
+`LUX_REQUIRE_GPU=1`.
 
 ## Stubs and follow-ups
 
-- The shared icon set (#336) and the string catalogue (#335) are the minimal stand-ins above.
-- The settings menu (#160), captions (#140), ad chrome (#164) and image primitives are not drawn.
+- The string catalogue (#335) is the minimal stand-in above.
+- A single active caption keeps its scaled box height and bottom-anchor position even when taller than the viewport.
+  Multiple captions continue to use safe-area-clamped overlap layout.
+- Caption composition accepts supplied text cues, but player integration, control avoidance, complete format layout
+  and style preferences remain open in #140. The settings menu (#160), ad chrome (#164) and image primitives are
+  not drawn.
 - The Dear ImGui developer overlay is out of scope here; it needs a vcpkg review of its own and a place in the
   composition order after the UI.
 - Reading the operating system's contrast and motion preferences, a variable font for the weight tokens, and a

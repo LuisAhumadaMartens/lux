@@ -9,6 +9,7 @@ import generate
 import model
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
+ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 RECORD = """schema_version = 1
 release = "0.1.0"
@@ -84,6 +85,49 @@ class GeneratorTest(unittest.TestCase):
                       if path.endswith(".cc"))
         self.assertIn('.name = "test.old_timeout_ms"', source)
         self.assertIn(".deprecated = true", source)
+
+    def render_web(self, root=None):
+        emitter = emitters.EMITTERS["typescript"](
+            {"directory": "out", "platform": "web"})
+        return emitter.render(model.build(root or ROOT / "settings/schema"))
+
+    def test_typescript_output_covers_exactly_the_web_settings(self):
+        outputs = self.render_web()
+        schema = model.build(ROOT / "settings/schema")
+        web = schema.platforms.index("web")
+        expected = {s.key: s for s in schema.settings if web in s.platforms}
+        declarations = outputs["out/settings.d.mts"]
+        runtime = outputs["out/settings.mjs"]
+        for key, setting in expected.items():
+            self.assertIn(f'  "{key}": ', declarations)
+            self.assertIn(f'  "{key}": "{setting.type}"', runtime)
+        interface = declarations.split("}")[0]
+        self.assertEqual(interface.count('": '), len(expected))
+        for setting in schema.settings:
+            if setting.key not in expected:
+                self.assertNotIn(f'"{setting.key}"', declarations)
+
+    def test_typescript_types_follow_the_setting_types(self):
+        declarations = self.render_web()["out/settings.d.mts"]
+        self.assertIn('"abr.enabled": boolean;', declarations)
+        self.assertIn('"abr.max_height": number;', declarations)
+        self.assertIn('"network.cmcd.mode": "header" | "query";',
+                      declarations)
+        self.assertIn('"tracks.audio.preferred_languages": '
+                      "readonly string[];", declarations)
+
+    def test_typescript_output_is_deterministic_and_comment_free(self):
+        first = self.render_web()
+        self.assertEqual(first, self.render_web())
+        for content in first.values():
+            self.assertNotIn("//", content)
+            self.assertNotIn("/*", content)
+
+    def test_typescript_rejects_an_unknown_platform(self):
+        emitter = emitters.EMITTERS["typescript"](
+            {"directory": "out", "platform": "nowhere"})
+        with self.assertRaisesRegex(emitters.EmitError, "unknown platform"):
+            emitter.render(model.build(ROOT / "settings/schema"))
 
     def render_reference_fixture(self):
         emitter = emitters.EMITTERS["markdown"](

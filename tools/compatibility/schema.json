@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Alumbra compatibility matrix",
+  "title": "Lux compatibility matrix",
   "type": "object",
   "required": ["schema_version", "tiers", "evidence", "platforms", "tables"],
   "properties": {

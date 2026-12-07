@@ -7,7 +7,7 @@
 
 ## Context
 
-D-06 decides how Alumbra chooses a decoder for each stream and when it may switch to another one: the order of
+D-06 decides how Lux chooses a decoder for each stream and when it may switch to another one: the order of
 hardware and software candidates, what triggers a fallback, how much data is kept to re-feed a new decoder, and how
 decoder limits feed ABR. The choice decides how smooth playback is and how much power it uses. Hardware decoders
 keep 4K and high frame rates smooth at a fraction of the CPU and power cost. Software decoders are deterministic,
@@ -53,7 +53,7 @@ The issue's proposal conflicts with accepted decisions in places, which this ADR
   ([who orders candidates](#who-orders-candidates)), not in Umbra.
 - Its learned per-device history would need state the engine does not keep: the app persists preferences and the
   engine only receives values ([ADR-0017](0017-settings-schema-and-configuration.md#context)), so a history would
-  need app-provided storage. Remote blocklist updates would be a request Alumbra makes on its own, which
+  need app-provided storage. Remote blocklist updates would be a request Lux makes on its own, which
   [ADR-0020](0020-observability-logging-tracing-qoe-metrics.md#qoe-metrics-and-statistics) allows only as an
   explicit integrator opt-in. This ADR rejects both.
 - Hardware decoding on desktop needs FFmpeg hwaccels added to #85's reviewed list under ADR-0014. Autodetection
@@ -272,8 +272,8 @@ policy. A static, reviewed blocklist keeps behaviour reproducible, and nothing p
   drift in CI.
 - The blocklist ships with each release. Changing it takes a pull request reviewed like code.
 - Integrators can exclude further decoders and ignore built-in entries through settings or the API, for example to
-  work around a device before Alumbra's next release. They may deliver those values from their own configuration
-  service, but Alumbra itself fetches nothing.
+  work around a device before Lux's next release. They may deliver those values from their own configuration
+  service, but Lux itself fetches nothing.
 - There are no remote updates.
 
 ### Testing and observability
@@ -313,7 +313,7 @@ blocklisted candidate or give a secure stream a non-secure decoder.
   cost.
 - A slow decoder is handled by lowering the resolution first, and compositor stalls never swap a decoder.
 - Every port built from components shares one policy, and the player contract does not change.
-- The blocklist is auditable and reproducible, integrators can work around a device at once, and Alumbra makes no
+- The blocklist is auditable and reproducible, integrators can work around a device at once, and Lux makes no
   network requests of its own.
 - Desktop hardware decoding can follow M1 without a renderer redesign, bringing smooth 4K and high frame rates at
   lower power.
@@ -471,7 +471,7 @@ blocklisted candidate or give a secure stream a non-secure decoder.
 
 ## References
 
-- [D-06 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/6)
+- [D-06 discussion](https://github.com/LuisAhumadaMartens/lux/issues/6)
 - [ADR-0004](0004-web-output-hybrid-mse-webcodecs.md), [ADR-0014](0014-dependency-and-licensing-policy.md),
   [ADR-0016](0016-penumbra-port-contract.md), [ADR-0017](0017-settings-schema-and-configuration.md),
   [ADR-0018](0018-error-model-and-recovery.md), [ADR-0020](0020-observability-logging-tracing-qoe-metrics.md),

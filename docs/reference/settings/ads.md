@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-21 settings in the `ads` namespace. See the [settings reference index](README.md).
+24 settings in the `ads` namespace. See the [settings reference index](README.md).
 
 <a id="ads.beacon.timeout_ms"></a>
 
@@ -42,7 +42,7 @@ Pause ad playback while the host handles a click-through.
 
 ## `ads.consent.child_directed.enabled`
 
-Signals the integrator's child-directed treatment choice. The default is `false`; Alumbra passes the flag through without interpreting or storing it.
+Signals the integrator's child-directed treatment choice. The default is `false`; Lux passes the flag through without interpreting or storing it.
 
 | Field | Value |
 |-------|-------|
@@ -58,7 +58,7 @@ Signals the integrator's child-directed treatment choice. The default is `false`
 
 ## `ads.consent.gpp_string`
 
-The integrator-supplied IAB GPP consent string. Alumbra passes it unchanged where the provider does not read it itself and never interprets, stores or logs it.
+The integrator-supplied IAB GPP consent string. Lux passes it unchanged where the provider does not read it itself and never interprets, stores or logs it.
 
 | Field | Value |
 |-------|-------|
@@ -74,7 +74,7 @@ The integrator-supplied IAB GPP consent string. Alumbra passes it unchanged wher
 
 ## `ads.consent.limited_ads.enabled`
 
-Signals the integrator's limited-ads choice. The default is `false`; Alumbra passes the flag through without interpreting or storing it.
+Signals the integrator's limited-ads choice. The default is `false`; Lux passes the flag through without interpreting or storing it.
 
 | Field | Value |
 |-------|-------|
@@ -90,7 +90,7 @@ Signals the integrator's limited-ads choice. The default is `false`; Alumbra pas
 
 ## `ads.consent.tcf_string`
 
-The integrator-supplied IAB TCF consent string. Alumbra passes it unchanged where the provider does not read it itself and never interprets, stores or logs it.
+The integrator-supplied IAB TCF consent string. Lux passes it unchanged where the provider does not read it itself and never interprets, stores or logs it.
 
 | Field | Value |
 |-------|-------|
@@ -113,6 +113,54 @@ Enables client-side ad requests and playback. The default is `true`; disabled ad
 | Type | `boolean` |
 | Default | `true` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="ads.ima.debug.enabled"></a>
+
+## `ads.ima.debug.enabled`
+
+Enables IMA SDK debug mode. The default is `false`; on the next load, apply it before creating the provider.
+
+| Field | Value |
+|-------|-------|
+| Type | `boolean` |
+| Default | `false` |
+| Platforms | Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="ads.ima.locale"></a>
+
+## `ads.ima.locale`
+
+IMA UI language. An empty value uses the browser or app language. On the next load, apply it before creating the provider.
+
+| Field | Value |
+|-------|-------|
+| Type | `string` |
+| Default | `""` |
+| Platforms | Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="ads.ima.ppid"></a>
+
+## `ads.ima.ppid`
+
+Publisher-provided identifier passed to IMA where the SDK does not read it itself. An empty value leaves the identifier unset. Changes apply on the next load.
+
+| Field | Value |
+|-------|-------|
+| Type | `string` |
+| Default | `""` |
+| Platforms | Android, Google TV, iOS, iPadOS, tvOS, Web |
 | Mutability | Next load |
 | Audience | Integrator |
 | Stability | Experimental |

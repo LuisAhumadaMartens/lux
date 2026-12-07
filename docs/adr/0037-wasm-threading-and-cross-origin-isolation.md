@@ -62,7 +62,7 @@ never required, so the fallback stays permanently.
   `Document-Isolation-Policy` header, over `require-corp`, to reduce the loss of cross-origin resources.
   Support differs by browser and version, and which browsers support which policy is unverified. #143 verifies
   it and records the result in the compatibility matrix.
-- Alumbra cannot set a page's headers. Isolation is the integrator's choice, and the player reports whether the
+- Lux cannot set a page's headers. Isolation is the integrator's choice, and the player reports whether the
   page is isolated, and which build runs, in stats.
 - A static host that cannot set response headers, such as GitHub Pages (unverified against current documentation),
   runs the single-threaded build unless #158 chooses a workaround.
@@ -104,7 +104,7 @@ checks `crossOriginIsolated`.
 - #173 (M5) uses the single-threaded build as the IMA baseline.
 - New task: CI parity tests that run the conformance set on both builds.
 - Add `engine.threading` and `engine.use_worker` to the settings schema (#143).
-- The threaded build is also the one the `alumbra-ffmpeg` add-on uses for threaded video decode (ADR-0036).
+- The threaded build is also the one the `lux-ffmpeg` add-on uses for threaded video decode (ADR-0036).
 
 ## Pros and cons of the options
 

@@ -2,8 +2,8 @@ InheritParentConfig: true
 Checks: '-modernize-use-using,-cppcoreguidelines-macro-to-enum,-modernize-macro-to-enum'
 CheckOptions:
   - key: readability-identifier-naming.ClassIgnoredRegexp
-    value: '^alumbra_.*$'
+    value: '^lux_.*$'
   - key: readability-identifier-naming.TypedefIgnoredRegexp
-    value: '^alumbra_.*$'
+    value: '^lux_.*$'
   - key: readability-identifier-naming.FunctionIgnoredRegexp
-    value: '^alumbra_.*$'
+    value: '^lux_.*$'

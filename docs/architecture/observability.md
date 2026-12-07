@@ -2,7 +2,7 @@
 
 [ADR-0020](../adr/0020-observability-logging-tracing-qoe-metrics.md) gives Umbra its own small observability
 facade and lets Penumbra install the output. This page documents the `umbra::observability` library that
-implements the logging and tracing part (#50). Code comments are not used in Alumbra, so the rules live here.
+implements the logging and tracing part (#50). Code comments are not used in Lux, so the rules live here.
 
 The headers are in `umbra/observability/internal_include/umbra/observability/`. They are internal engine
 headers and are **not installed**: the public statistics and overlay API arrives with #126, and no integrator
@@ -12,13 +12,13 @@ Penumbra interface; `umbra::observability_settings` adds the settings binding.
 ## Logging
 
 ```cpp
-ALUMBRA_LOG(kNet, kWarning)
+LUX_LOG(kNet, kWarning)
         .Field("throughput_bps", throughput)
         .Field("buffer_ms", buffer)
     << "segment fetch is slow";
 ```
 
-`ALUMBRA_LOG(category, level)` takes a `Category` and a `Level` enumerator name. It expands to an `if` statement
+`LUX_LOG(category, level)` takes a `Category` and a `Level` enumerator name. It expands to an `if` statement
 whose condition is the only code that always runs, so use it as a statement. The message and every `Field` value
 are built only when the compile-time floor and the runtime filters admit the message, so their arguments are not
 evaluated otherwise.
@@ -29,13 +29,13 @@ evaluated otherwise.
 | Levels | `kVerbose`, `kDebug`, `kInfo`, `kWarning`, `kError`. |
 | Fields | `Field(name, value)` takes a string, an integer, a floating-point number or a `bool`. Names are lower snake case with a unit suffix such as `_bps` or `_ms`; the facade replaces any other name with `invalid_field_name`. |
 | Message | `operator<<` appends strings, integers, floating-point numbers and booleans. |
-| `ALUMBRA_LOG_EVERY_N(category, level, n)` | Emits the first call and every `n`th call of that call site that passes the gates. |
-| `ALUMBRA_LOG_EVERY_MS(category, level, interval_ms)` | Emits at most once per interval for that call site. |
+| `LUX_LOG_EVERY_N(category, level, n)` | Emits the first call and every `n`th call of that call site that passes the gates. |
+| `LUX_LOG_EVERY_MS(category, level, interval_ms)` | Emits at most once per interval for that call site. |
 
 ### Build-time floor
 
-The CMake cache variable `ALUMBRA_LOG_FLOOR` (`verbose`, `debug`, `info`, `warning`, `error` or `off`) sets the
-macro `ALUMBRA_LOG_FLOOR_LEVEL` for every target that links `umbra::observability`. When it is empty, Debug
+The CMake cache variable `LUX_LOG_FLOOR` (`verbose`, `debug`, `info`, `warning`, `error` or `off`) sets the
+macro `LUX_LOG_FLOOR_LEVEL` for every target that links `umbra::observability`. When it is empty, Debug
 builds use `verbose` and other builds use `info`. A message below the floor is never evaluated, whatever the
 runtime settings say, and changing the floor requires a rebuild. The runtime level can only raise the effective
 severity above the floor.
@@ -71,15 +71,15 @@ Penumbra installs the output. `PortSink` formats a record as one line, `[net] me
 it to a `penumbra::LogSink` with the matching severity; a rejection is counted, never retried. The desktop port
 provides `penumbra::desktop::StderrLogSink`, which writes `I [net] message` lines to `std::cerr`. The `os_log`,
 logcat and `console` sinks belong to the Apple, Android and web ports; they implement the same
-`penumbra::LogSink` and need no change to this library. Alumbra uses neither spdlog nor Abseil logging.
+`penumbra::LogSink` and need no change to this library. Lux uses neither spdlog nor Abseil logging.
 
 ## Tracing
 
 | Macro | Meaning |
 |-------|---------|
-| `ALUMBRA_TRACE(category, name)` | Scope: records a begin event now and an end event when the enclosing block exits. |
-| `ALUMBRA_TRACE_INSTANT(category, name)` | A point event. |
-| `ALUMBRA_TRACE_COUNTER(category, name, value)` | A counter sample; `value` is evaluated only when the category records. |
+| `LUX_TRACE(category, name)` | Scope: records a begin event now and an end event when the enclosing block exits. |
+| `LUX_TRACE_INSTANT(category, name)` | A point event. |
+| `LUX_TRACE_COUNTER(category, name, value)` | A counter sample; `value` is evaluated only when the category records. |
 
 `name` must be a string literal, which the macros enforce. Tracing is off until a category is enabled, so a
 disabled call site costs one relaxed atomic load and a branch.
@@ -91,7 +91,7 @@ text lines `timestamp_ns thread phase category name [value]`, and `ClearTrace` e
 
 ### Compiling tracing out
 
-Setting `ALUMBRA_TRACE=OFF` in CMake defines `ALUMBRA_TRACE_ENABLED=0`. The trace macros then expand to nothing
+Setting `LUX_TRACE=OFF` in CMake defines `LUX_TRACE_ENABLED=0`. The trace macros then expand to nothing
 that evaluates or names their arguments, so neither the argument expressions nor the category and scope strings
 reach the binary. Two tests prove it: one counts evaluations of macro arguments in a translation unit built
 without tracing, and `tools/testing/check_binary_strings.py` checks that a probe executable built without
@@ -111,11 +111,11 @@ CTA-2066 Average Playback Bitrate is total `bitsPlayed` divided by total session
 in kbit/s. Average Playback Stalled Count is the mean count over all playback sessions. Average Stalled Time
 Percentage is total stall duration divided by total watched time. Average Initial Startup Time is expressed in
 seconds and excludes sessions without a successful startup. Playback Failure Percentage counts a session once
-when any playback failure occurs. The Alumbra-specific
+when any playback failure occurs. The Lux-specific
 unweighted bitrate average uses one sample per successfully completed media segment, excluding failed, retried
 and initialisation segments. Startup failures count only failures before the first playback start; seeking is not
 a startup or buffering stall. Rendition switches count only updates that change bitrate. Dropped frames are
-renderer-reported frame drops, and live latency is the latest live-edge-to-playhead distance. These Alumbra-
+renderer-reported frame drops, and live latency is the latest live-edge-to-playhead distance. These Lux-
 specific metrics do not claim CTA-2066 status.
 
 ## Benchmarks

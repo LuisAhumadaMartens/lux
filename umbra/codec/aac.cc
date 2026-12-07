@@ -236,13 +236,13 @@ absl::StatusOr<AacConfig> ParseAudioSpecificConfig(Bytes data) {
   AacConfig config;
   config.audio_object_type = ReadObjectType(bits);
   config.sampling_frequency = ReadFrequency(bits);
-  ALUMBRA_RETURN_IF_ERROR(bits.FirstError());
-  ALUMBRA_RETURN_IF_ERROR(ReadChannelConfiguration(bits, config));
+  LUX_RETURN_IF_ERROR(bits.FirstError());
+  LUX_RETURN_IF_ERROR(ReadChannelConfiguration(bits, config));
   if (config.audio_object_type == kAacSbr ||
       config.audio_object_type == kAacPs) {
     ReadExplicitExtension(bits, config);
   }
-  ALUMBRA_RETURN_IF_ERROR(bits.FirstError());
+  LUX_RETURN_IF_ERROR(bits.FirstError());
   if (!UsesGaSpecificConfig(config.audio_object_type)) {
     return Unsupported(absl::StrCat(
         "AAC audio object type ", static_cast<int>(config.audio_object_type)));
@@ -254,7 +254,7 @@ absl::StatusOr<AacConfig> ParseAudioSpecificConfig(Bytes data) {
   if (!config.explicit_extension) {
     ReadBackwardCompatibleExtension(bits, config);
   }
-  ALUMBRA_RETURN_IF_ERROR(bits.FirstError());
+  LUX_RETURN_IF_ERROR(bits.FirstError());
   if (config.channel_count <= 0) {
     return Corrupt("AudioSpecificConfig describes no channels");
   }

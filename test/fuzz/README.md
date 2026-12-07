@@ -75,7 +75,7 @@ and the [Apple HLS authoring specification](https://developer.apple.com/streamin
 ## Registering a target
 
 ```cmake
-alumbra_add_fuzz_target(
+lux_add_fuzz_target(
   NAME byte_reader_fuzzer
   SOURCES byte_reader_fuzzer/byte_reader_fuzzer.cc
   CORPUS byte_reader_fuzzer/corpus byte_reader_fuzzer/regressions
@@ -83,7 +83,7 @@ alumbra_add_fuzz_target(
   LIBRARIES umbra::base)
 ```
 
-`alumbra_add_fuzz_target` is defined in [`cmake/AlumbraFuzz.cmake`](../../cmake/AlumbraFuzz.cmake) and
+`lux_add_fuzz_target` is defined in [`cmake/LuxFuzz.cmake`](../../cmake/LuxFuzz.cmake) and
 is available wherever tests are built. Relative paths resolve against the calling `CMakeLists.txt`.
 
 | Argument | Meaning |
@@ -104,12 +104,12 @@ The helper always creates:
   test. It needs no libFuzzer, so corpora replay in `ctest` on every preset and every CI leg: GCC, Clang
   and Xcode, debug and release, and the ASan/UBSan and TSan builds.
 
-With `ALUMBRA_FUZZING=ON` it also creates:
+With `LUX_FUZZING=ON` it also creates:
 
 - `<NAME>`, the libFuzzer executable (`-fsanitize=fuzzer,address,undefined`), and the CTest test
   `fuzz_smoke.<NAME>` (label `fuzz_smoke`), which runs it with the smoke budget below.
 
-Both are added to the `alumbra_fuzz` build target. The sources are compiled with Alumbra's usual target
+Both are added to the `lux_fuzz` build target. The sources are compiled with Lux's usual target
 options, so warnings, sanitizers and clang-tidy apply to them as to any test.
 
 ## Writing a target
@@ -143,8 +143,8 @@ fuzzer finds logic errors as well as memory errors. Return 0.
 ## Fuzzing builds
 
 The `fuzz` preset builds with upstream Clang, ASan and UBSan (`-fno-sanitize-recover=undefined`), libFuzzer
-coverage instrumentation on every Alumbra target, and `ALUMBRA_PORT=none`, because no current target needs
-the desktop port. Its build preset builds only `alumbra_fuzz` and its test preset runs only the fuzz labels.
+coverage instrumentation on every Lux target, and `LUX_PORT=none`, because no current target needs
+the desktop port. Its build preset builds only `lux_fuzz` and its test preset runs only the fuzz labels.
 Configuration fails unless the compiler is upstream Clang that can link `-fsanitize=fuzzer`. Apple Clang
 and GCC do not ship libFuzzer.
 
@@ -174,28 +174,40 @@ the target with a fixed budget, a fresh writable corpus directory under `build/f
 registered corpus directories after it, which libFuzzer only reads:
 
 ```text
-<NAME> -runs=100000 -seed=1 -rss_limit_mb=2048 -timeout=10 -print_final_stats=1
+<NAME> -runs=100000 -seed=1 -rss_limit_mb=2048 -timeout=10 -max_total_time=300 -print_final_stats=1
        -artifact_prefix=<reports>/<NAME>/ [-dict=<DICT>] <work corpus> <CORPUS>...
 ```
 
 | Cache variable | Flag | Value | Why |
 |----------------|------|-------|-----|
-| `ALUMBRA_FUZZ_RUNS` | `-runs` | 100000 | Each target adds hundreds of new corpus units beyond its seeds, and the whole smoke, canaries included, takes under two minutes on the CI runner (measurements below). |
-| `ALUMBRA_FUZZ_SEED` | `-seed` | 1 | A fixed seed makes a pull request's run reproducible from its commit. libFuzzer treats 0 as "random", so the seed must be positive. |
-| `ALUMBRA_FUZZ_RSS_LIMIT_MB` | `-rss_limit_mb` | 2048 | About four times the measured peak of about 500 MB, which ASan's shadow memory and quarantine dominate, and an eighth of the runner's 16 GB. |
-| `ALUMBRA_FUZZ_TIMEOUT` | `-timeout` | 10 | No measured input takes a second; ten seconds flags a hang with a wide margin for a shared runner and keeps the timeout canary short. |
+| `LUX_FUZZ_RUNS` | `-runs` | 100000 | Each target adds hundreds of new corpus units beyond its seeds. Most targets finish the whole budget in seconds to a few minutes on the CI runner, so their run is the same on every commit (measurements below). |
+| `LUX_FUZZ_SEED` | `-seed` | 1 | A fixed seed makes a pull request's run reproducible from its commit. libFuzzer treats 0 as "random", so the seed must be positive. |
+| `LUX_FUZZ_RSS_LIMIT_MB` | `-rss_limit_mb` | 2048 | About three times the largest measured peak, 672 MB, which ASan's shadow memory and quarantine dominate. Four targets at the limit use half the runner's 16 GB. |
+| `LUX_FUZZ_TIMEOUT` | `-timeout` | 10 | No measured input takes a second; ten seconds flags a hang with a wide margin for a shared runner and keeps the timeout canary short. |
+| `LUX_FUZZ_MAX_TOTAL_TIME` | `-max_total_time` | 300 | The slowest targets, the MP4 and packed audio demuxers, run at 43 and 29 executions per second on the CI runner, so `-runs` alone takes each of them 38 minutes or more. Five minutes, about 12,900 runs of `mp4_demuxer_fuzzer` on its own, still finds 401 of the 591 inputs that its whole `-runs` budget logged as `NEW`. With one target per CPU, even if all 36 targets reached the cap the smoke would take 45 minutes, so the job, its coverage reports and canaries stay within the 90-minute limit. |
 
-Measured with `-print_final_stats=1` and the budget above; every CI run reports the same statistics in
-its job summary and `fuzz-reports` artefact. The CI runner is GitHub's `ubuntu-26.04` image 20261026.180.1
-(4 x64 CPUs, 16 GB) with Clang 21.1.8 and `x64-linux-asan` dependencies; the container used the host's
-uninstrumented `arm64-linux` dependencies.
+Measured with `-print_final_stats=1` and `-runs=100000` without a time cap, one target at a time; every
+CI run reports the same statistics in its job summary and `fuzz-reports` artefact. The CI runner is
+GitHub's `ubuntu-26.04` image (4 x64 CPUs, 16 GB) with Clang 21.1.8 and `x64-linux-asan` dependencies,
+at the image version the host column names; the container used the host's uninstrumented `arm64-linux`
+dependencies.
 
 | Target | Host | Seconds | exec/s | New units | Slowest unit (s) | Peak RSS (MB) |
 |--------|------|---------|--------|-----------|------------------|---------------|
-| `byte_reader_fuzzer` | CI runner | 19.5 | 5263 | 701 | 0 | 486 |
-| `error_detail_fuzzer` | CI runner | 68.6 | 1470 | 914 | 0 | 496 |
+| `byte_reader_fuzzer` | CI runner, image 20261026.180.1 | 19.5 | 5263 | 701 | 0 | 486 |
+| `error_detail_fuzzer` | CI runner, image 20261026.180.1 | 68.6 | 1470 | 914 | 0 | 496 |
+| `ass_parser_fuzzer` | CI runner, image 20261101.186.1 | 30.5 | 3333 | 1676 | 0 | 454 |
+| `ffmpeg_decoder_fuzzer` | CI runner, image 20261101.186.1 | 214.7 | 467 | 86 | 0 | 607 |
+| `mp4_demuxer_fuzzer` | CI runner, image 20261101.186.1 | 2275.2 | 43 | 1963 | 0 | 672 |
 | `byte_reader_fuzzer` | Ubuntu 26.04 container, 4 arm64 CPUs | 7.8 | 14285 | 723 | 0 | 481 |
 | `error_detail_fuzzer` | Ubuntu 26.04 container, 4 arm64 CPUs | 26.9 | 3846 | 626 | 0 | 504 |
+
+On image 20261101.186.1, `packed_audio_demuxer_fuzzer` had executed about 59,000 runs at 29 executions
+per second when the 90-minute job limit cancelled it after 33 minutes, so the serial smoke run with
+`-runs` alone no longer fits the job. CI therefore runs `ctest --preset fuzz --parallel "$(nproc)"`, one
+target per CPU. Each target has its own work corpus, report directory and coverage profile directory, so
+parallel runs share no state, and each target's `-seed` and `-runs` budget is unchanged by the
+parallelism.
 
 The timeout canary adds about 12 seconds, because libFuzzer checks the timeout every few seconds; the
 other canaries finish in under a second.
@@ -203,15 +215,19 @@ other canaries finish in under a second.
 The runner fails the test when libFuzzer reports a crash (including any ASan or UBSan error), a leak,
 running out of memory (`-malloc_limit_mb` bounds a single allocation and `-rss_limit_mb` bounds total RSS) or a
 timeout; when it exits with an error it does not recognise; when the corpus is missing or empty; or when it
-finishes without executing the whole `-runs` budget. Change a budget only with new measurements, and
-record them here.
+stops before executing the whole `-runs` budget without reaching the time cap. It reads the time from
+libFuzzer's final `Done <runs> runs in <seconds> second(s)` line, and a target that the cap ends without a
+finding passes with the verdict `passed at the 300 s time cap`. A run that the cap ends depends on the
+runner's speed, so its exact inputs are not reproducible from the commit; any finding still saves its
+reproducer. Change a budget only with new measurements, and record them here.
 
-Each run writes `libfuzzer.log`, `result.json` (budget, statistics, finding and reproducers) and any
-`crash-`, `leak-`, `oom-` or `timeout-` reproducer to `$ALUMBRA_FUZZ_REPORT_DIR/<NAME>/`, or to
-`build/fuzz/fuzz/reports/<NAME>/` when the variable is unset. On failure it prints the log, the
-reproducer and the command that replays it. CI sets the variable, summarises every `result.json` in the
-job summary with [`tools/ci/summarize_fuzz.py`](../../tools/ci/summarize_fuzz.py) and uploads the whole
-directory as the `fuzz-reports` artefact, whether or not the job passed.
+Each run writes `libfuzzer.log`, `result.json` (budget, statistics, finding, whether the time cap ended
+the run, and reproducers) and any `crash-`, `leak-`, `oom-` or `timeout-` reproducer to
+`$LUX_FUZZ_REPORT_DIR/<NAME>/`, or to `build/fuzz/fuzz/reports/<NAME>/` when the variable is unset.
+On failure it prints the log, the reproducer and the command that replays it. CI sets the variable,
+summarises every `result.json` in the job summary with
+[`tools/ci/summarize_fuzz.py`](../../tools/ci/summarize_fuzz.py) and uploads the whole directory as the
+`fuzz-reports` artefact, whether or not the job passed.
 
 The Linux fuzz job also combines source profiles from the six container targets. Its job summary shows
 the file-level coverage table; the `fuzz-reports` artefact contains `demux-coverage.txt`, with detailed
@@ -220,7 +236,7 @@ contains separate line and function reports for each available text target under
 
 ## Canaries
 
-`ALUMBRA_FUZZ_CANARIES=ON` (fuzzing builds only) adds four deliberately broken targets in
+`LUX_FUZZ_CANARIES=ON` (fuzzing builds only) adds four deliberately broken targets in
 [`canary/`](canary/), each registered as `fuzz_canary.<kind>` (label `fuzz_canary`) and run by the same
 runner with the same budget and seed corpus:
 
@@ -228,7 +244,7 @@ runner with the same budget and seed corpus:
 |------|------------|--------|
 | `fuzz_canary.crash` | Reads one byte past an input that starts with `FUZZ`; the seed is `FUZz`, so libFuzzer must mutate it (seed 1 finds it after 1286 runs) | Mutation, ASan, and a `crash-` reproducer |
 | `fuzz_canary.leak` | Leaks an allocation for every non-empty input | LeakSanitizer and a `leak-` reproducer |
-| `fuzz_canary.oom` | Allocates `ALUMBRA_FUZZ_RSS_LIMIT_MB` + 1 MiB | The memory limit and an `oom-` reproducer |
+| `fuzz_canary.oom` | Allocates `LUX_FUZZ_RSS_LIMIT_MB` + 1 MiB | The memory limit and an `oom-` reproducer |
 | `fuzz_canary.timeout` | Never returns for a non-empty input | `-timeout` and a `timeout-` reproducer |
 
 `--expect <kind>` inverts the runner's verdict: a canary passes only if the run fails with exactly that
@@ -255,4 +271,4 @@ A finding in code that is already on `main` may be a vulnerability. Report it pr
 workflow artefact once you have it: artefacts and logs of this public repository are public. The smoke
 run's fixed seed and corpus normally reproduce a finding on the pull request that introduced it, so a
 public reproducer usually concerns unmerged code. Longer scheduled fuzzing, corpus growth and private
-crash triage are [#267](https://github.com/LuisAhumadaMartens/alumbra/issues/267).
+crash triage are [#267](https://github.com/LuisAhumadaMartens/lux/issues/267).

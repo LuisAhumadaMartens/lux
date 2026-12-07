@@ -12,6 +12,7 @@ class Player;
 namespace internal {
 
 [[nodiscard]] std::shared_ptr<penumbra::Port> GetPort(Player& player);
+[[nodiscard]] bool RunsOnControlSequence(Player& player);
 
 }
 

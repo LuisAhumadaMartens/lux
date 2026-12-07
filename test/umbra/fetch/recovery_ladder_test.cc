@@ -76,6 +76,58 @@ TEST(RecoveryLadderTest, CreateRejectsMissingDependencies) {
   EXPECT_FALSE(RecoveryLadder::Create(dependencies, RecoveryConfig{}).ok());
 }
 
+TEST(RecoveryLadderTest, RefreshDoesNotReplaceCloneWithPrimaryTrack) {
+  class RecordingTarget final : public RecoveryTarget {
+   public:
+    absl::Status SelectTrack([[maybe_unused]] StreamKind kind,
+                             StreamSelection selection,
+                             [[maybe_unused]] SwitchMode mode) override {
+      tracks.push_back(std::move(selection.track));
+      return absl::OkStatus();
+    }
+    void Retry([[maybe_unused]] StreamKind kind) override {}
+    void Resync([[maybe_unused]] StreamKind kind) override {}
+    void ClearTrack([[maybe_unused]] StreamKind kind) override {}
+    std::vector<std::shared_ptr<const manifest::Track>> tracks;
+  };
+
+  RecoveryFixture fixture;
+  const auto primary = HostTrack("v1", "a");
+  const auto clone = HostTrack("v1", "b");
+  const auto refreshed = HostTrack("v1", "c");
+  auto cloned_source = Source("clone", clone, "https://a.test/manifest");
+  cloned_source.cloned = true;
+  fixture.redundancy->sources["v1"] = {
+      Source("primary", primary, "https://a.test/manifest"), cloned_source};
+  RecoveryConfig config;
+  config.pathway_exclusion = absl::Seconds(1);
+  fixture.Create(config);
+  RecordingTarget target;
+  fixture.Run([&] {
+    fixture.ladder->SetTarget(&target);
+    StreamSelection selection;
+    selection.track = primary;
+    selection.base_url = "https://a.test/manifest";
+    ASSERT_TRUE(fixture.ladder
+                    ->SelectTrack(StreamKind::kVideo, selection,
+                                  SwitchMode::kAfterInFlight)
+                    .ok());
+    ASSERT_TRUE(fixture.ladder->OnPlaylistFailover(StreamKind::kVideo));
+    fixture.ladder->OnTrackUpdated(StreamKind::kVideo, refreshed, false);
+  });
+  fixture.env.FastForwardBy(absl::Seconds(2));
+  fixture.Run([&] {
+    ASSERT_TRUE(fixture.ladder->OnPlaylistFailover(StreamKind::kVideo));
+  });
+  fixture.env.FastForwardBy(absl::Seconds(2));
+  fixture.Run([&] {
+    ASSERT_TRUE(fixture.ladder->OnPlaylistFailover(StreamKind::kVideo));
+    fixture.ladder->SetTarget(fixture.target.get());
+  });
+  ASSERT_EQ(target.tracks.size(), 4U);
+  EXPECT_EQ(target.tracks.back(), clone);
+}
+
 TEST(RecoveryLadderTest, CleanPlaybackPassesThroughUntouched) {
   RecoveryFixture fixture;
   fixture.Create();

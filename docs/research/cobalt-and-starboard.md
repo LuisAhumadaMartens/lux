@@ -5,7 +5,7 @@ Last verified: 2026-10-31
 Cobalt is Google's web runtime for TVs and other resource-constrained devices. It runs the YouTube living-room
 application on top of Starboard, a C porting layer that device makers implement. This note covers how the two fit
 together, where the release lines stand today, and how media flows through `SbPlayer`. It closes with the lessons
-that shape Penumbra, Alumbra's porting layer.
+that shape Penumbra, Lux's porting layer.
 
 ## 1. What Cobalt is
 
@@ -206,7 +206,7 @@ translation of EME.
   - the subsample map.
 - Decryption is therefore inside the platform's decode path, so the app never sees clear compressed data.
 
-## 7. Lessons for Alumbra
+## 7. Lessons for Lux
 
 | Cobalt/Starboard concept | Penumbra design consequence |
 |--------------------------|-----------------------------|

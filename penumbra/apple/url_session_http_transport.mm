@@ -26,7 +26,7 @@
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/shared_bytes.h"
 
-@interface AlumbraSessionDelegate : NSObject <NSURLSessionDataDelegate> {
+@interface LuxSessionDelegate : NSObject <NSURLSessionDataDelegate> {
  @public
   penumbra::apple::UrlSessionHttpTransport::Core* core_;
 }
@@ -118,10 +118,10 @@ class UrlSessionHttpTransport::Core
         configuration_.allowsConstrainedNetworkAccess = options_.allows_constrained_network_access;
         configuration_.allowsExpensiveNetworkAccess = options_.allows_expensive_network_access;
       }
-      delegate_ = [[AlumbraSessionDelegate alloc] initWithCore:this];
+      delegate_ = [[LuxSessionDelegate alloc] initWithCore:this];
       NSOperationQueue* const queue = [[NSOperationQueue alloc] init];
       queue.maxConcurrentOperationCount = 1;
-      queue.name = @"com.alumbra.url-session-transport";
+      queue.name = @"com.lux.url-session-transport";
       session_ = [NSURLSession sessionWithConfiguration:configuration_
                                                delegate:delegate_
                                           delegateQueue:queue];
@@ -368,7 +368,7 @@ std::optional<absl::Duration> MapSessionPhase(std::optional<double> start,
 
 }
 
-@implementation AlumbraSessionDelegate
+@implementation LuxSessionDelegate
 - (instancetype)initWithCore:(penumbra::apple::UrlSessionHttpTransport::Core*)core {
   self = [super init];
   if (self != nil) {

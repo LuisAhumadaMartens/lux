@@ -6,18 +6,29 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SPEC = ROOT / "web/bindings.json"
-OUTPUT = ROOT / "web/alumbra.d.ts"
-HEADER = """export type AlumbraStatus = 0 | 1 | 2 | 3 | 4 | 5;
-export type AlumbraTextTrackKind = 0 | 1 | 2 | 3 | 4;
-export type AlumbraTextTrackMode = 0 | 1 | 2;
-export type AlumbraPreload = 0 | 1 | 2;
+OUTPUT = ROOT / "web/lux.d.ts"
+HEADER = """import type { LuxSettingKey, LuxSettingValues } from "./generated/settings.mjs";
 
-export interface AlumbraTimeRange {
+export type { LuxSettingKey, LuxSettingKind, LuxSettingValues } from "./generated/settings.mjs";
+
+export type LuxStatus = 0 | 1 | 2 | 3 | 4 | 5;
+export type LuxTextTrackKind = 0 | 1 | 2 | 3 | 4;
+export type LuxTextTrackMode = 0 | 1 | 2;
+export type LuxPreload = 0 | 1 | 2;
+
+export interface LuxTextCue {
+  readonly id: bigint;
+  readonly startTime: number;
+  readonly endTime: number;
+  readonly text: string;
+}
+
+export interface LuxTimeRange {
   readonly start: number;
   readonly end: number;
 }
 
-export interface AlumbraStatistics {
+export interface LuxStatistics {
   readonly averageInitialStartupTimeSeconds: number | null;
   readonly startupFailures: bigint | null;
   readonly playbackFailurePercentage: number | null;
@@ -30,16 +41,30 @@ export interface AlumbraStatistics {
   readonly liveLatencyMs: number | null;
 }
 
-export interface AlumbraEventData {
-  readonly type: string;
+export interface LuxEventData<T extends string = string> {
+  readonly type: T;
   readonly sequence: bigint;
   readonly currentTime: number;
   readonly duration: number;
-  readonly error?: AlumbraMediaError;
+  readonly error?: LuxMediaError;
 }
 
-export interface AlumbraModule {
-  AlumbraRequestHook?: AlumbraRequestHook | null;
+export interface LuxErrorDetail {
+  readonly code: number;
+  readonly category: number;
+  readonly severity: number;
+  readonly retryable: boolean;
+  readonly context: readonly (readonly [string, string])[];
+  readonly cause: LuxErrorDetail | { readonly truncated: true } | null;
+}
+
+export interface LuxPlayError extends DOMException {
+  readonly cause?: LuxMediaError;
+  readonly detail?: LuxErrorDetail;
+}
+
+export interface LuxModule {
+  LuxRequestHook?: LuxRequestHook | null;
   readonly HEAPU8: Uint8Array;
   readonly HEAPU32: Uint32Array;
   readonly HEAPF64: Float64Array;
@@ -48,64 +73,71 @@ export interface AlumbraModule {
   readonly _free: (pointer: number) => void;
   readonly addFunction: (callback: (userData: number) => void, signature: string) => number;
   readonly removeFunction: (pointer: number) => void;
-  readonly _alumbra_c_api_version: () => number;
-  readonly _alumbra_negotiate_version: (info: number) => number;
-  readonly _alumbra_player_create: (config: number, handle: number) => number;
-  readonly _alumbra_player_destroy: (handle: bigint) => number;
-  readonly _alumbra_player_get_source: (handle: bigint, source: number, size: number) => number;
-  readonly _alumbra_player_set_source: (handle: bigint, source: number, size: number) => number;
-  readonly _alumbra_player_load: (handle: bigint) => number;
-  readonly _alumbra_player_play: (handle: bigint) => number;
-  readonly _alumbra_player_pause: (handle: bigint) => number;
-  readonly _alumbra_player_fast_seek: (handle: bigint, seconds: number) => number;
-  readonly _alumbra_player_can_play_type: (handle: bigint, type: number, typeSize: number, result: number) => number;
-  readonly _alumbra_player_get_paused: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_ended: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_autoplay: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_set_autoplay: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_loop: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_set_loop: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_duration: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_preload: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_set_preload: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_default_playback_rate: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_set_default_playback_rate: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_preserves_pitch: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_set_preserves_pitch: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_time_ranges: (handle: bigint, kind: number, count: number) => number;
-  readonly _alumbra_player_get_time_range: (handle: bigint, kind: number, index: number, start: number, end: number) => number;
-  readonly _alumbra_player_get_current_time: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_set_current_time: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_seeking: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_volume: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_set_volume: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_muted: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_set_muted: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_playback_rate: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_set_playback_rate: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_ready_state: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_network_state: (handle: bigint, value: number) => number;
-  readonly _alumbra_player_get_statistics: (handle: bigint, statistics: number) => number;
-  readonly _alumbra_player_get_error: (handle: bigint, info: number, message: number, size: number) => number;
-  readonly _alumbra_player_poll_event: (handle: bigint, event: number, available: number) => number;
-  readonly _alumbra_settings_get: (handle: bigint, key: number, keySize: number, value: number, valueSize: number) => number;
-  readonly _alumbra_settings_set: (handle: bigint, key: number, keySize: number, value: number, valueSize: number) => number;
-  readonly _alumbra_player_text_track_count: (handle: bigint, count: number) => number;
-  readonly _alumbra_player_text_track_at: (handle: bigint, index: number, track: number) => number;
-  readonly _alumbra_player_add_text_track: (handle: bigint, kind: number, label: number, labelSize: number, language: number, languageSize: number, track: number) => number;
-  readonly _alumbra_text_track_release: (track: bigint) => number;
-  readonly _alumbra_text_track_get_kind: (track: bigint, kind: number) => number;
-  readonly _alumbra_text_track_get_mode: (track: bigint, mode: number) => number;
-  readonly _alumbra_text_track_set_mode: (track: bigint, mode: number) => number;
-  readonly _alumbra_text_track_get_id: (track: bigint, id: number, size: number) => number;
-  readonly _alumbra_text_track_get_label: (track: bigint, label: number, size: number) => number;
-  readonly _alumbra_text_track_get_language: (track: bigint, language: number, size: number) => number;
+  readonly _lux_c_api_version: () => number;
+  readonly _lux_negotiate_version: (info: number) => number;
+  readonly _lux_player_create: (config: number, handle: number) => number;
+  readonly _lux_player_destroy: (handle: bigint) => number;
+  readonly _lux_player_get_source: (handle: bigint, source: number, size: number) => number;
+  readonly _lux_player_set_source: (handle: bigint, source: number, size: number) => number;
+  readonly _lux_player_load: (handle: bigint) => number;
+  readonly _lux_player_play: (handle: bigint) => number;
+  readonly _lux_player_play_with_id: (handle: bigint, requestId: bigint) => number;
+  readonly _lux_player_pause: (handle: bigint) => number;
+  readonly _lux_player_fast_seek: (handle: bigint, seconds: number) => number;
+  readonly _lux_player_can_play_type: (handle: bigint, type: number, typeSize: number, result: number) => number;
+  readonly _lux_player_get_paused: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_ended: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_autoplay: (handle: bigint, value: number) => number;
+  readonly _lux_player_set_autoplay: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_loop: (handle: bigint, value: number) => number;
+  readonly _lux_player_set_loop: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_duration: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_start_date: (handle: bigint, milliseconds: number, available: number) => number;
+  readonly _lux_player_date_at: (handle: bigint, seconds: number, milliseconds: number, available: number) => number;
+  readonly _lux_player_get_preload: (handle: bigint, value: number) => number;
+  readonly _lux_player_set_preload: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_default_playback_rate: (handle: bigint, value: number) => number;
+  readonly _lux_player_set_default_playback_rate: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_preserves_pitch: (handle: bigint, value: number) => number;
+  readonly _lux_player_set_preserves_pitch: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_time_ranges: (handle: bigint, kind: number, count: number) => number;
+  readonly _lux_player_get_time_range: (handle: bigint, kind: number, index: number, start: number, end: number) => number;
+  readonly _lux_player_get_current_time: (handle: bigint, value: number) => number;
+  readonly _lux_player_set_current_time: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_seeking: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_volume: (handle: bigint, value: number) => number;
+  readonly _lux_player_set_volume: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_muted: (handle: bigint, value: number) => number;
+  readonly _lux_player_set_muted: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_playback_rate: (handle: bigint, value: number) => number;
+  readonly _lux_player_set_playback_rate: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_ready_state: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_network_state: (handle: bigint, value: number) => number;
+  readonly _lux_player_get_statistics: (handle: bigint, statistics: number) => number;
+  readonly _lux_player_get_error: (handle: bigint, info: number, message: number, size: number) => number;
+  readonly _lux_player_poll_event: (handle: bigint, event: number, available: number) => number;
+  readonly _lux_player_poll_entry: (handle: bigint, entry: number, available: number) => number;
+  readonly _lux_player_poll_entry_with_detail: (handle: bigint, entry: number, detail: number, detailSize: number, available: number) => number;
+  readonly _lux_settings_get: (handle: bigint, key: number, keySize: number, value: number, valueSize: number) => number;
+  readonly _lux_settings_set: (handle: bigint, key: number, keySize: number, value: number, valueSize: number) => number;
+  readonly _lux_player_text_track_count: (handle: bigint, count: number) => number;
+  readonly _lux_player_text_track_at: (handle: bigint, index: number, track: number) => number;
+  readonly _lux_player_add_text_track: (handle: bigint, kind: number, label: number, labelSize: number, language: number, languageSize: number, track: number) => number;
+  readonly _lux_text_track_release: (track: bigint) => number;
+  readonly _lux_text_track_get_kind: (track: bigint, kind: number) => number;
+  readonly _lux_text_track_get_mode: (track: bigint, mode: number) => number;
+  readonly _lux_text_track_set_mode: (track: bigint, mode: number) => number;
+  readonly _lux_text_track_get_id: (track: bigint, id: number, size: number) => number;
+  readonly _lux_text_track_get_label: (track: bigint, label: number, size: number) => number;
+  readonly _lux_text_track_get_language: (track: bigint, language: number, size: number) => number;
+  readonly _lux_text_track_active_cue_count: (track: bigint, count: number) => number;
+  readonly _lux_text_track_active_cue_at: (track: bigint, index: number, cue: number, text: number, size: number) => number;
   readonly UTF8ToString: (pointer: number, maxBytesToRead?: number) => string;
   readonly stringToUTF8: (value: string, pointer: number, maxBytesToWrite: number) => number;
   readonly lengthBytesUTF8: (value: string) => number;
 }
 
-export type AlumbraRequestHook = (request: {
+export type LuxRequestHook = (request: {
   readonly url: string;
   readonly init: RequestInit;
 }) => void | {
@@ -113,27 +145,30 @@ export type AlumbraRequestHook = (request: {
   readonly init?: RequestInit;
 };
 
-export declare function setRequestHook(module: AlumbraModule, hook: AlumbraRequestHook | null): void;
+export declare function setRequestHook(module: LuxModule, hook: LuxRequestHook | null): void;
 
-export class AlumbraBindingError extends Error {
-  readonly status: AlumbraStatus;
+export class LuxBindingError extends Error {
+  readonly status: LuxStatus;
 }
 
-export class AlumbraMediaError extends Error {
+export class LuxMediaError extends Error {
   readonly code: 1 | 2 | 3 | 4;
   readonly name: "MediaError";
+  readonly detail?: LuxErrorDetail;
 }
 
-export class AlumbraTextTrack {
-  private constructor(module: AlumbraModule, handle: bigint);
-  private readonly module: AlumbraModule;
+export class LuxTextTrack {
+  private constructor(module: LuxModule, handle: bigint);
+  private readonly module: LuxModule;
   private readonly handle: bigint;
   dispose(): void;
-  readonly kind: AlumbraTextTrackKind;
-  mode: AlumbraTextTrackMode;
+  readonly kind: LuxTextTrackKind;
+  mode: LuxTextTrackMode;
   readonly id: string;
   readonly label: string;
   readonly language: string;
+  readonly activeCues: readonly LuxTextCue[];
+  getActiveCues(): readonly LuxTextCue[];
 }
 
 """
@@ -145,7 +180,7 @@ export interface MediaPayloadCopyStats {
   readonly bytesCopied: number;
 }
 
-export interface AlumbraEncodedVideoChunkOptions {
+export interface LuxEncodedVideoChunkOptions {
   readonly type: "key" | "delta";
   readonly timestamp: number;
   readonly duration?: number;
@@ -154,7 +189,7 @@ export interface AlumbraEncodedVideoChunkOptions {
 export class MediaPayloadTransfer {
   appendBuffer(sourceBuffer: SourceBuffer, bytes: Uint8Array): void;
   copyForBrowser(bytes: Uint8Array): Uint8Array;
-  createEncodedVideoChunk(EncodedVideoChunkType: new (options: AlumbraEncodedVideoChunkOptions & { readonly data: Uint8Array }) => unknown, init: AlumbraEncodedVideoChunkOptions, bytes: Uint8Array): unknown;
+  createEncodedVideoChunk(EncodedVideoChunkType: new (options: LuxEncodedVideoChunkOptions & { readonly data: Uint8Array }) => unknown, init: LuxEncodedVideoChunkOptions, bytes: Uint8Array): unknown;
   readonly stats: MediaPayloadCopyStats;
   reset(): void;
 }
@@ -164,10 +199,27 @@ export function mapErrorCategory(category: string): 2 | 3 | 4;
 """
 
 
+def render_event_map(events):
+    entries = "\n".join(
+        f"  {name}: CustomEvent<LuxEventData<\"{name}\">>;" for name in events)
+    return f"export interface LuxPlayerEventMap {{\n{entries}\n}}\n\n"
+
+
+def render_listener_methods(class_name):
+    listener = (f"((this: {class_name}, event: LuxPlayerEventMap[K]) => void)"
+                " | { handleEvent(event: LuxPlayerEventMap[K]): void } | null")
+    return (
+        f"  addEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: {listener}, options?: boolean | AddEventListenerOptions): void;\n"
+        f"  removeEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: {listener}, options?: boolean | EventListenerOptions): void;"
+    )
+
+
 def render():
     spec = json.loads(SPEC.read_text())
     methods = "\n".join(f"  {name}{signature};" for name, signature in spec["methods"])
-    return f"{HEADER}export class {spec['class']} extends EventTarget {{\n  private constructor(module: AlumbraModule, handle: bigint, notifyPointer: number);\n  private readonly module: AlumbraModule;\n  private readonly handle: bigint;\n{methods}\n}}{TAIL}"
+    event_map = render_event_map(spec["events"])
+    listeners = render_listener_methods(spec["class"])
+    return f"{HEADER}{event_map}export class {spec['class']} extends EventTarget {{\n  private constructor(module: LuxModule, handle: bigint, notifyPointer: number);\n  private readonly module: LuxModule;\n  private readonly handle: bigint;\n{listeners}\n{methods}\n}}{TAIL}"
 
 
 def main():

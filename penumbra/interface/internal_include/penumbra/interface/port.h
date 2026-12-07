@@ -35,6 +35,15 @@ class CaptionPreferenceProvider {
       std::shared_ptr<CaptionPreferencesObserver> observer) = 0;
 };
 
+class AudioPreferenceProvider {
+ public:
+  virtual ~AudioPreferenceProvider() = default;
+  [[nodiscard]] virtual absl::StatusOr<AudioPreferences> GetAudioPreferences()
+      const {
+    return AudioPreferences{};
+  }
+};
+
 class Port : public PlayerFactory,
              public CapabilityProvider,
              public ComponentFactory,
@@ -43,7 +52,8 @@ class Port : public PlayerFactory,
              public StreamProviderCatalogue,
              public FallbackDemuxerProvider,
              public LogSink,
-             public CaptionPreferenceProvider {
+             public CaptionPreferenceProvider,
+             public AudioPreferenceProvider {
  public:
   [[nodiscard]] virtual std::shared_ptr<CryptoProvider> GetCryptoProvider() {
     return nullptr;

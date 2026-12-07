@@ -13,6 +13,9 @@ inline constexpr std::size_t kDefaultDashMpdMaxBytes = 16'777'216;
 
 [[nodiscard]] absl::StatusOr<Presentation> ParseDashMpd(
     std::string_view xml, std::size_t max_bytes = kDefaultDashMpdMaxBytes);
+[[nodiscard]] absl::StatusOr<Presentation> ParseDashMpd(
+    std::string_view xml, std::string_view manifest_url,
+    std::size_t max_bytes = kDefaultDashMpdMaxBytes);
 
 }
 

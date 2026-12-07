@@ -3,21 +3,34 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "gtest/gtest.h"
 #include "mp4_builder.h"
+#include "penumbra/interface/stream_info.h"
 #include "test_support.h"
+#include "umbra/codec/pssh.h"
 #include "umbra/demux/mp4_demuxer.h"
+#include "umbra/demux/mp4_fragment.h"
 #include "umbra/demux/mp4_sample_entry.h"
+#include "umbra/demux/mp4_tables.h"
 #include "umbra/demux/mp4_types.h"
+#include "umbra/observability/category.h"
+#include "umbra/observability/log.h"
 
 namespace umbra::demux::test {
 namespace {
+
+using codec::ParseProtectionSystemHeader;
 
 constexpr uint32_t kMoov = FourCc('m', 'o', 'o', 'v');
 
@@ -121,6 +134,261 @@ TEST(Mp4BoxTest, KnowsTheTopLevelBoxTypes) {
   EXPECT_TRUE(IsKnownTopLevelBox(kMoov));
   EXPECT_TRUE(IsKnownTopLevelBox(FourCc('f', 't', 'y', 'p')));
   EXPECT_FALSE(IsKnownTopLevelBox(FourCc('R', 'I', 'F', 'F')));
+}
+
+Bytes PsshPayload(uint8_t version) {
+  Writer payload;
+  payload.U32(static_cast<uint32_t>(version) << 24).Text("0123456789abcdef");
+  if (version == 1) {
+    payload.U32(2).Text("abcdefghijklmnop").Text("ABCDEFGHIJKLMNOP");
+  }
+  payload.U32(3).Text("abc");
+  return payload.Data();
+}
+
+TEST(Mp4ProtectionHeaderTest, ParsesBothVersionsAndPreservesPayload) {
+  for (const uint8_t version : {0, 1}) {
+    const Bytes payload = PsshPayload(version);
+    auto parsed = ParseProtectionSystemHeader(payload);
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    EXPECT_EQ(parsed->version, version);
+    EXPECT_EQ(Bytes(parsed->system_id.begin(), parsed->system_id.end()),
+              Bytes({'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b',
+                     'c', 'd', 'e', 'f'}));
+    EXPECT_EQ(parsed->key_ids.size(), version == 1 ? 2U : 0U);
+    if (version == 1) {
+      EXPECT_EQ(Bytes(parsed->key_ids[0].begin(), parsed->key_ids[0].end()),
+                Bytes({'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k',
+                       'l', 'm', 'n', 'o', 'p'}));
+    }
+    EXPECT_EQ(Bytes(parsed->data.span().begin(), parsed->data.span().end()),
+              Bytes({'a', 'b', 'c'}));
+    EXPECT_EQ(
+        Bytes(parsed->payload.span().begin(), parsed->payload.span().end()),
+        payload);
+  }
+}
+
+TEST(Mp4ProtectionHeaderTest, RejectsTruncationAndInvalidLengths) {
+  const Bytes payload = PsshPayload(1);
+  for (size_t size = 0; size < payload.size(); ++size) {
+    EXPECT_FALSE(ParseProtectionSystemHeader(
+                     std::span<const uint8_t>(payload).first(size))
+                     .ok())
+        << size;
+  }
+  Bytes bad_count = payload;
+  bad_count[20] = 0xff;
+  EXPECT_FALSE(ParseProtectionSystemHeader(bad_count).ok());
+  Bytes trailing = payload;
+  trailing.push_back(0);
+  EXPECT_FALSE(ParseProtectionSystemHeader(trailing).ok());
+  Bytes flags = payload;
+  flags[3] = 1;
+  EXPECT_FALSE(ParseProtectionSystemHeader(flags).ok());
+}
+
+TEST(Mp4ProtectionHeaderTest, OwnsEmptyAndNonEmptyData) {
+  Writer empty;
+  empty.U32(0).Text("0123456789abcdef").U32(0);
+  const auto empty_header = ParseProtectionSystemHeader(empty.Data());
+  ASSERT_TRUE(empty_header.ok()) << empty_header.status();
+  EXPECT_EQ(empty_header->data.size(), 0U);
+  auto owned = ParseProtectionSystemHeader(PsshPayload(0));
+  ASSERT_TRUE(owned.ok()) << owned.status();
+  owned->payload = {};
+  EXPECT_EQ(Bytes(owned->data.span().begin(), owned->data.span().end()),
+            Bytes({'a', 'b', 'c'}));
+}
+
+TEST(Mp4ProtectionHeaderTest, RetainsUnknownVersionsAsOpaqueData) {
+  const Bytes payload = PsshPayload(2);
+  const auto parsed = ParseProtectionSystemHeader(payload);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_EQ(parsed->version, 2);
+  EXPECT_EQ(Bytes(parsed->payload.span().begin(), parsed->payload.span().end()),
+            payload);
+  EXPECT_TRUE(parsed->key_ids.empty());
+  EXPECT_EQ(parsed->data.size(), 0U);
+}
+
+TEST(Mp4ProtectionHeaderTest, ExtractsMovieAndFragmentHeaders) {
+  const Bytes first = PsshPayload(0);
+  const Bytes second = PsshPayload(1);
+  const Bytes boxes = Concat({Box("pssh", first), Box("pssh", second)});
+  const auto movie = ParseMovie(boxes);
+  ASSERT_TRUE(movie.ok()) << movie.status();
+  ASSERT_EQ(movie->protection_headers.size(), 2U);
+  EXPECT_EQ(Bytes(movie->protection_headers[0].payload.span().begin(),
+                  movie->protection_headers[0].payload.span().end()),
+            first);
+  EXPECT_EQ(Bytes(movie->protection_headers[1].payload.span().begin(),
+                  movie->protection_headers[1].payload.span().end()),
+            second);
+
+  const std::vector<TrackDef> tracks;
+  const std::vector<std::optional<int64_t>> expected_dts;
+  const FragmentContext context{
+      .tracks = &tracks, .expected_dts = &expected_dts, .sample_budget = 0};
+  const auto fragment = ParseMoof(boxes, 0, boxes.size() + 8, context);
+  ASSERT_TRUE(fragment.ok()) << fragment.status();
+  ASSERT_EQ(fragment->protection_headers.size(), 2U);
+  EXPECT_EQ(Bytes(fragment->protection_headers[0].payload.span().begin(),
+                  fragment->protection_headers[0].payload.span().end()),
+            first);
+  EXPECT_EQ(Bytes(fragment->protection_headers[1].payload.span().begin(),
+                  fragment->protection_headers[1].payload.span().end()),
+            second);
+}
+
+class PsshLogSink final : public observability::Sink {
+ public:
+  void Write(const observability::LogRecord& record) override {
+    const std::scoped_lock lock(mutex_);
+    records_.push_back(record);
+  }
+
+  [[nodiscard]] std::vector<observability::LogRecord> Records() const {
+    const std::scoped_lock lock(mutex_);
+    return records_;
+  }
+
+ private:
+  mutable std::mutex mutex_;
+  std::vector<observability::LogRecord> records_;
+};
+
+class Mp4MalformedPsshTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    sink_ = std::make_shared<PsshLogSink>();
+    observability::SetSink(sink_);
+  }
+  void TearDown() override { observability::SetSink(nullptr); }
+
+  std::shared_ptr<PsshLogSink> sink_;
+};
+
+Bytes MixedPsshBoxes() {
+  Bytes flags = PsshPayload(0);
+  flags[3] = 1;
+  Bytes bad_count = PsshPayload(1);
+  bad_count[20] = 0xff;
+  return Concat({Box("pssh", flags), Box("pssh", Bytes(2, 0)),
+                 Box("pssh", bad_count), Box("pssh", PsshPayload(0))});
+}
+
+void ExpectPsshWarnings(const PsshLogSink& sink) {
+  const auto records = sink.Records();
+  ASSERT_EQ(records.size(), 3U);
+  for (const auto& record : records) {
+    EXPECT_EQ(record.category, observability::Category::kDemux);
+    EXPECT_EQ(record.level, observability::Level::kWarning);
+    EXPECT_NE(record.message.find("pssh"), std::string::npos);
+    ASSERT_EQ(record.fields.size(), 1U);
+    EXPECT_EQ(record.fields[0].name, "status");
+    EXPECT_FALSE(std::get<std::string>(record.fields[0].value).empty());
+  }
+}
+
+TEST_F(Mp4MalformedPsshTest, MovieKeepsTracksAndValidHeaders) {
+  FragmentedSpec spec;
+  TrackSpec track;
+  track.id = 1;
+  track.timescale = 1000;
+  track.codec = TestCodec::kAvc;
+  spec.tracks.push_back(track);
+  const Bytes init = InitSegment(spec);
+  const auto top = SplitChildren(init, 0);
+  ASSERT_TRUE(top.ok()) << top.status();
+  ASSERT_EQ(top->size(), 2U);
+  const Bytes moov((*top)[1].payload.begin(), (*top)[1].payload.end());
+  const auto movie = ParseMovie(Concat({MixedPsshBoxes(), moov}));
+  ASSERT_TRUE(movie.ok()) << movie.status();
+  ASSERT_EQ(movie->tracks.size(), 1U);
+  ASSERT_EQ(movie->protection_headers.size(), 1U);
+  EXPECT_EQ(Bytes(movie->protection_headers[0].payload.span().begin(),
+                  movie->protection_headers[0].payload.span().end()),
+            PsshPayload(0));
+  ExpectPsshWarnings(*sink_);
+}
+
+TEST_F(Mp4MalformedPsshTest, FragmentKeepsSamplesAndValidHeaders) {
+  TrackDef track;
+  track.track_id = 1;
+  const std::vector<TrackDef> tracks{track};
+  const Bytes tfhd = FullBox("tfhd", 0, 0, Writer().U32(1).Data());
+  const Bytes trun =
+      FullBox("trun", 0, 0x300, Writer().U32(1).U32(100).U32(12).Data());
+  const Bytes moof =
+      Concat({MixedPsshBoxes(), Box("traf", Concat({tfhd, trun}))});
+  const std::vector<std::optional<int64_t>> dts(1);
+  const FragmentContext context{
+      .tracks = &tracks, .expected_dts = &dts, .sample_budget = 1};
+  const auto fragment = ParseMoof(moof, 0, moof.size() + 8, context);
+  ASSERT_TRUE(fragment.ok()) << fragment.status();
+  ASSERT_EQ(fragment->tracks.size(), 1U);
+  ASSERT_EQ(fragment->tracks[0].samples.size(), 1U);
+  EXPECT_EQ(fragment->tracks[0].samples[0].size, 12U);
+  ASSERT_EQ(fragment->protection_headers.size(), 1U);
+  EXPECT_EQ(Bytes(fragment->protection_headers[0].payload.span().begin(),
+                  fragment->protection_headers[0].payload.span().end()),
+            PsshPayload(0));
+  ExpectPsshWarnings(*sink_);
+}
+
+TEST_F(Mp4MalformedPsshTest, RejectsInvalidChildBoxBoundaries) {
+  Bytes box = Box("pssh", PsshPayload(0));
+  box[3] = 0xff;
+  EXPECT_EQ(ParseMovie(box).status().code(), absl::StatusCode::kDataLoss);
+  const std::vector<TrackDef> tracks;
+  const std::vector<std::optional<int64_t>> dts;
+  const FragmentContext context{
+      .tracks = &tracks, .expected_dts = &dts, .sample_budget = 0};
+  EXPECT_EQ(ParseMoof(box, 0, box.size() + 8, context).status().code(),
+            absl::StatusCode::kDataLoss);
+  EXPECT_TRUE(sink_->Records().empty());
+}
+
+TEST_F(Mp4MalformedPsshTest, DemuxesSamplesWithMalformedMovieAndFragmentPssh) {
+  FragmentedSpec spec;
+  spec.fragments = 1;
+  spec.samples_per_fragment = 1;
+  TrackSpec track;
+  track.id = 1;
+  track.timescale = 1000;
+  track.codec = TestCodec::kAvc;
+  SampleSpec sample;
+  sample.size = 12;
+  sample.duration = 100;
+  track.samples.push_back(sample);
+  spec.tracks.push_back(track);
+  const FragmentedFile file = BuildFragmented(spec);
+  Bytes bytes = file.bytes;
+  const size_t moov_offset = Ftyp().size();
+  const Bytes malformed = Box("pssh", Bytes(2, 0));
+  const auto moov_size =
+      static_cast<uint32_t>(file.init_size - moov_offset + malformed.size());
+  for (size_t index = 0; index < 4; ++index) {
+    bytes[moov_offset + index] =
+        static_cast<uint8_t>(moov_size >> (24 - index * 8));
+  }
+  const auto moof_offset =
+      static_cast<std::ptrdiff_t>(file.fragment_offsets[0]);
+  const Bytes pssh_type{'p', 's', 's', 'h'};
+  std::ranges::copy(pssh_type, bytes.begin() + moof_offset + 12);
+  bytes.insert(bytes.begin() + static_cast<std::ptrdiff_t>(file.init_size),
+               malformed.begin(), malformed.end());
+
+  RecordingOutput output;
+  Mp4Demuxer demuxer(output);
+  const DriveResult result = DriveBytes(demuxer, bytes, 128);
+  ASSERT_TRUE(result.status.ok()) << result.status;
+  ASSERT_EQ(output.streams.size(), 1U);
+  ASSERT_EQ(output.samples.size(), 1U);
+  EXPECT_EQ(output.samples[0].track_id, 1U);
+  EXPECT_EQ(output.samples[0].data.size(), sample.size);
+  EXPECT_EQ(sink_->Records().size(), 2U);
 }
 
 TEST(Mp4EsdsTest, ParsesTheObjectTypeAndDecoderSpecificInfo) {

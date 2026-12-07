@@ -66,11 +66,11 @@ std::vector<uint8_t> ReadFile(const std::string& path) {
 }
 
 std::vector<uint8_t> Fixture(std::string_view name) {
-  return ReadFile(absl::StrCat(ALUMBRA_FALLBACK_FIXTURE_DIR, "/", name));
+  return ReadFile(absl::StrCat(LUX_FALLBACK_FIXTURE_DIR, "/", name));
 }
 
 std::vector<uint8_t> DemuxFixture(std::string_view name) {
-  return ReadFile(absl::StrCat(ALUMBRA_DEMUX_FIXTURE_DIR, "/", name));
+  return ReadFile(absl::StrCat(LUX_DEMUX_FIXTURE_DIR, "/", name));
 }
 
 class MemorySource final : public FallbackByteSource {

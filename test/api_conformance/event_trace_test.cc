@@ -25,7 +25,7 @@ std::string ReadFile(const std::filesystem::path& path) {
 std::vector<std::filesystem::path> TraceFiles() {
   std::vector<std::filesystem::path> files;
   for (const auto& entry :
-       std::filesystem::directory_iterator(ALUMBRA_TRACE_DIRECTORY)) {
+       std::filesystem::directory_iterator(LUX_TRACE_DIRECTORY)) {
     if (entry.path().extension() == ".trace") {
       files.push_back(entry.path());
     }

@@ -8,12 +8,14 @@
 #include <iterator>
 #include <limits>
 #include <map>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
 
+#include "absl/strings/charconv.h"
 #include "umbra/player/text_track.h"
 
 namespace umbra::player {
@@ -78,8 +80,10 @@ bool Number(std::string_view value, double* output) {
     return false;
   }
   double parsed = 0.0;
-  const char* const value_end = value.data() + value.size();
-  const auto conversion = std::from_chars(value.data(), value_end, parsed);
+  const char* const value_begin = std::to_address(value.begin());
+  const char* const value_end = std::to_address(value.end());
+  const absl::from_chars_result conversion =
+      absl::from_chars(value_begin, value_end, parsed);
   if (conversion.ec != std::errc() || conversion.ptr != value_end ||
       !std::isfinite(parsed)) {
     return false;
@@ -111,8 +115,9 @@ bool Integer(std::string_view value, int* output) {
     return false;
   }
   int parsed = 0;
-  const char* const value_end = value.data() + value.size();
-  const auto conversion = std::from_chars(value.data(), value_end, parsed);
+  const char* const value_begin = std::to_address(value.begin());
+  const char* const value_end = std::to_address(value.end());
+  const auto conversion = std::from_chars(value_begin, value_end, parsed);
   if (conversion.ec != std::errc() || conversion.ptr != value_end) {
     return false;
   }
@@ -132,8 +137,9 @@ bool AssColor(std::string_view value, uint32_t* output) {
     return false;
   }
   uint32_t parsed = 0;
-  const char* const value_end = value.data() + value.size();
-  const auto conversion = std::from_chars(value.data(), value_end, parsed, 16);
+  const char* const value_begin = std::to_address(value.begin());
+  const char* const value_end = std::to_address(value.end());
+  const auto conversion = std::from_chars(value_begin, value_end, parsed, 16);
   if (conversion.ec != std::errc() || conversion.ptr != value_end) {
     return false;
   }

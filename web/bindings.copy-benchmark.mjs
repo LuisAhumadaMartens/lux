@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 
-import { MediaPayloadTransfer } from "./alumbra.mjs";
+import { MediaPayloadTransfer } from "./lux.mjs";
 
 const sample = new Uint8Array(256 * 1024);
 const transfer = new MediaPayloadTransfer();

@@ -1,4 +1,4 @@
-# 0030 — Build the desktop port on SDL3 and SDL_GPU, with Alumbra's own UI renderer and a replaceable presenter
+# 0030 — Build the desktop port on SDL3 and SDL_GPU, with Lux's own UI renderer and a replaceable presenter
 
 - **Status:** Accepted
 - **Date:** 2026-11-01
@@ -84,8 +84,8 @@ LGPLv3, which ADR-0014 denies, and using it would need a new ADR.
 
 The desktop stack:
 
-1. **A — SDL3 plus Alumbra's own UI renderer.** SDL3 provides the window, input and audio. SDL_GPU presents video
-   through Alumbra's YUV shaders, and a small renderer written for Alumbra draws the UI. Dear ImGui draws only the
+1. **A — SDL3 plus Lux's own UI renderer.** SDL3 provides the window, input and audio. SDL_GPU presents video
+   through Lux's YUV shaders, and a small renderer written for Lux draws the UI. Dear ImGui draws only the
    developer overlay.
 2. **B — SDL3 plus RmlUi.** The product UI is written in RmlUi's RML and RCSS (MIT).
 3. **C — GLFW, native GPU APIs and miniaudio.** GLFW for windows, Metal and Vulkan written directly, and miniaudio
@@ -106,7 +106,7 @@ Shader language and toolchain:
 Present mode and refresh-rate changes:
 
 1. **A — `VSYNC`, following the display's refresh rate.**
-2. **B — `MAILBOX` with Alumbra's own pacing.**
+2. **B — `MAILBOX` with Lux's own pacing.**
 3. **C — `VSYNC` plus automatic display-mode switching** to match the content from M1.
 
 Audio position, latency and the trigger for native sinks:
@@ -143,7 +143,7 @@ Desktop accessibility in M1:
 
 Chosen options: **A for all nine questions, with video presentation behind a narrow presenter interface** that a
 native Metal or Vulkan presenter can replace. SDL3 and SDL_GPU give the quickest route to First Light with one GPU
-API for Metal and Vulkan and a direct path to HDR. Alumbra's own renderer maps 1:1 onto the ViewModel with the least
+API for Metal and Vulkan and a direct path to HDR. Lux's own renderer maps 1:1 onto the ViewModel with the least
 code to own. The presenter boundary keeps a measured way out, because SDL_GPU's known gaps, no present feedback and no
 import of platform textures, are exactly where a native presenter would be stronger. Type and member names below are
 illustrative; #68, #69 and #98 fix them.
@@ -151,8 +151,8 @@ illustrative; #68, #69 and #98 fix them.
 ### Stack
 
 - SDL3 provides the window, input, display information and audio output.
-- SDL_GPU presents video through Alumbra's YUV-to-RGB shaders on Metal (macOS) and Vulkan (Linux).
-- Alumbra's own renderer draws the product UI on the same GPU device.
+- SDL_GPU presents video through Lux's YUV-to-RGB shaders on Metal (macOS) and Vulkan (Linux).
+- Lux's own renderer draws the product UI on the same GPU device.
 - Dear ImGui (MIT) draws only the developer and statistics overlay, the debug overlay of
   [ADR-0020](0020-observability-logging-tracing-qoe-metrics.md) (#126). It never appears in product screenshot tests.
 - SDL_Renderer is not used for product rendering, and there is no fallback renderer. A machine without SDL_GPU
@@ -194,7 +194,7 @@ The comparison behind this contingency, for macOS:
 - SDL_GPU is used from the start. Video, captions, UI and the developer overlay draw on one device.
 - **CPU frames (M1).** Software decoders (#85, #86) produce I420, NV12 and P010 frames. Each plane is uploaded as its
   own one- or two-channel texture (`R8`, `R8G8`, `R16` or `R16G16`) through transfer buffers.
-- **Conversion.** Alumbra's shaders convert YUV to RGB with the stream's matrix (BT.601, BT.709 or BT.2020
+- **Conversion.** Lux's shaders convert YUV to RGB with the stream's matrix (BT.601, BT.709 or BT.2020
   non-constant luminance), its range (limited or full) and its chroma siting, then scale to the window at the display
   aspect ratio. #51's `ColorSpace` carries primaries, transfer, matrix and range but not chroma siting yet, so #68
   adds it.
@@ -319,7 +319,7 @@ a swapchain wait never delays queued tasks (ADR-0015).
   label as a single run in the paragraph's direction, which HarfBuzz supports without a bidi library. Mixed-direction
   text needs a bidi library.
 - When the first right-to-left locale arrives, the renderer reuses FriBidi if D-15 (#15) puts libass, which requires
-  FriBidi, on desktop. Otherwise it uses SheenBidi (Apache-2.0) with libunibreak. Alumbra never ships two bidi
+  FriBidi, on desktop. Otherwise it uses SheenBidi (Apache-2.0) with libunibreak. Lux never ships two bidi
   libraries.
 
 ### Captions
@@ -435,7 +435,7 @@ display resample belongs to the Windows playback milestone that
 
 ### Desktop stack
 
-- **A. SDL3 plus Alumbra's own UI renderer.** Good, because it maps 1:1 onto the ViewModel, is C++ throughout and
+- **A. SDL3 plus Lux's own UI renderer.** Good, because it maps 1:1 onto the ViewModel, is C++ throughout and
   keeps the dependency set light. Bad, because menus, focus rings and scrolling lists are built by hand.
 - **B. SDL3 plus RmlUi.** Good, because there is less widget code and CSS-like styling. Bad, because a DOM-like layer
   sits between the ViewModel and the pixels, it needs an RCSS token output that ADR-0019 does not list, and an
@@ -515,7 +515,7 @@ display resample belongs to the Windows playback milestone that
 
 ## References
 
-- [D-19 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/19)
+- [D-19 discussion](https://github.com/LuisAhumadaMartens/lux/issues/19)
 - SDL3: [GPU API](https://wiki.libsdl.org/SDL3/CategoryGPU) ·
   [SDL_GPUPresentMode](https://wiki.libsdl.org/SDL3/SDL_GPUPresentMode) ·
   [SDL_GPUSwapchainComposition](https://wiki.libsdl.org/SDL3/SDL_GPUSwapchainComposition) ·

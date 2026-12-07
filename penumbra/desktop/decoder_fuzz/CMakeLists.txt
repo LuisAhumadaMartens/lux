@@ -21,4 +21,4 @@ target_link_libraries(penumbra_ffmpeg_fuzz_decode
     absl::statusor
     absl::strings
     Threads::Threads)
-alumbra_target_options(penumbra_ffmpeg_fuzz_decode)
+lux_target_options(penumbra_ffmpeg_fuzz_decode)

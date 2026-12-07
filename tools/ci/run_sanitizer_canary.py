@@ -23,7 +23,7 @@ def main():
         return 1
 
     output = result.stdout + result.stderr
-    report_dir = os.environ.get("ALUMBRA_CANARY_REPORT_DIR")
+    report_dir = os.environ.get("LUX_CANARY_REPORT_DIR")
     if report_dir:
         report_path = pathlib.Path(report_dir) / f"{args.case}.log"
         report_path.parent.mkdir(parents=True, exist_ok=True)

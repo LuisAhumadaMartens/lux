@@ -1,10 +1,11 @@
 import json
 import pathlib
+import shlex
 import unittest
 
 import yaml
 
-from require_ci_jobs import FOUNDATION_JOBS
+from require_ci_jobs import FOUNDATION_JOBS, FULL_JOBS, FULL_PATH_JOBS, PATH_JOBS
 
 
 WORKFLOWS = pathlib.Path(__file__).resolve().parents[2] / ".github/workflows"
@@ -20,11 +21,14 @@ class WorkflowTest(unittest.TestCase):
     def setUpClass(cls):
         cls.text, cls.workflow = load("ci.yml")
 
-    def test_pull_request_default_activities_and_retargeting(self):
+    def test_pull_request_activities_and_full_run_triggers(self):
         self.assertCountEqual(
             self.workflow["on"]["pull_request"]["types"],
-            ["opened", "synchronize", "reopened", "edited"])
+            ["opened", "synchronize", "reopened", "labeled"])
         self.assertNotIn("pull_request_target", self.workflow["on"])
+        self.assertEqual(self.workflow["on"]["push"], {"branches": ["main"]})
+        self.assertIn("schedule", self.workflow["on"])
+        self.assertIn("workflow_dispatch", self.workflow["on"])
 
     def test_pull_requests_restore_caches_and_only_main_pushes_save_them(self):
         saver = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
@@ -43,14 +47,42 @@ class WorkflowTest(unittest.TestCase):
         self.assertGreater(restores, 0)
         self.assertGreater(saves, 0)
 
-    def test_non_pr_runs_have_unique_groups(self):
+    def test_concurrency_groups_isolate_manual_and_scheduled_runs(self):
         self.assertEqual(
             self.workflow["concurrency"]["group"],
             "ci-${{ github.event.pull_request.number && "
             "format('pr-{0}', github.event.pull_request.number) || "
-            "format('run-{0}', github.run_id) }}")
+            "github.event_name == 'push' && 'main' || format('run-{0}', github.run_id) }}")
         self.assertEqual(self.workflow["concurrency"]["cancel-in-progress"],
                          "${{ github.event_name == 'pull_request' }}")
+
+    def test_ci_ok_checks_every_job_against_its_workflow_condition(self):
+        jobs = self.workflow["jobs"]
+        gate = jobs["ci-ok"]
+        self.assertEqual(gate["if"], "always()")
+        self.assertEqual(set(gate["needs"]), set(jobs) - {"ci-ok", "deploy"})
+        step = gate["steps"][-1]
+        self.assertEqual(step["env"], {"CI_NEEDS": "${{ toJSON(needs) }}"})
+        self.assertEqual(step["run"], "python3 tools/ci/require_ci_jobs.py")
+
+        full = "needs.changes.outputs.full_ci == 'true'"
+        self.assertEqual(jobs["changes"]["outputs"]["full_ci"],
+                         "${{ github.event_name != 'pull_request' || "
+                         "contains(github.event.pull_request.labels.*.name, 'full-ci') }}")
+        conditions = dict.fromkeys(FOUNDATION_JOBS)
+        conditions.update(dict.fromkeys(FULL_JOBS, full))
+        for flags, prefix in ((PATH_JOBS, ""), (FULL_PATH_JOBS, full + " && ")):
+            for flag, names in flags.items():
+                self.assertEqual(jobs["changes"]["outputs"][flag],
+                                 f"${{{{ steps.classify.outputs.{flag} }}}}")
+                condition = f"{prefix}needs.changes.outputs.{flag} == 'true'"
+                conditions.update(dict.fromkeys(names, condition))
+        self.assertEqual(set(conditions), set(gate["needs"]))
+        for name, condition in conditions.items():
+            with self.subTest(job=name):
+                self.assertEqual(jobs[name].get("if"), condition)
+                if condition:
+                    self.assertEqual(jobs[name]["needs"], "changes")
 
     def test_read_only_permissions_and_credentials_are_preserved(self):
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
@@ -72,21 +104,22 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(install, tests)
         self.assertLess(tests, checker)
 
+    def test_emsdk_manager_is_pinned_and_verified_before_extraction(self):
+        steps = self.workflow["jobs"]["wasm"]["steps"]
+        step = next(step for step in steps if step.get("name") == "Install Emscripten SDK manager")
+        self.assertRegex(step["env"]["EMSDK_MANAGER_COMMIT"], r"^[0-9a-f]{40}$")
+        self.assertRegex(step["env"]["EMSDK_MANAGER_SHA256"], r"^[0-9a-f]{64}$")
+        command = step["run"]
+        self.assertIn("/archive/${EMSDK_MANAGER_COMMIT}.tar.gz", command)
+        self.assertNotIn("/heads/main", command)
+        self.assertLess(command.index("sha256sum --check --strict"), command.index("tar -xzf"))
+
     def test_quality_gates_share_the_compiler_pin_and_aggregate(self):
         jobs = self.workflow["jobs"]
         self.assertIn("llvm_major", jobs["changes"]["outputs"])
         for name in ("format", "tidy"):
             self.assertEqual(jobs[name]["needs"], "changes")
-            self.assertEqual(jobs[name]["if"],
-                             "needs.changes.outputs.cxx == 'true'")
             self.assertIn(name, jobs["ci-ok"]["needs"])
-        gate = next(
-            step for step in jobs["ci-ok"]["steps"]
-            if step.get("name") ==
-            "Require every job to succeed or be skipped by the path filter")
-        self.assertEqual(gate["env"]["FORMAT_RESULT"],
-                         "${{ needs.format.result }}")
-        self.assertEqual(gate["env"]["TIDY_RESULT"], "${{ needs.tidy.result }}")
         self.assertIn("scripts/format --check", self.text)
         self.assertIn("scripts/tidy -j 2", self.text)
         self.assertNotIn("clang-21", self.text)
@@ -151,10 +184,10 @@ class WorkflowTest(unittest.TestCase):
             "python3 tools/conformance/assets.py validate\n"
             "python3 tools/conformance/assets.py attribution --check\n")
         tests = steps["Test the manifest tools"]
-        self.assertEqual(tests["env"]["ALUMBRA_REQUIRE_PYYAML"], "1")
+        self.assertEqual(tests["env"]["LUX_REQUIRE_PYYAML"], "1")
         self.assertIn("unittest discover -s tools/conformance", tests["run"])
         generated = steps["Generate and verify synthetic clips offline"]
-        self.assertEqual(generated["env"]["ALUMBRA_ASSET_OFFLINE"], "1")
+        self.assertEqual(generated["env"]["LUX_ASSET_OFFLINE"], "1")
         self.assertEqual(generated["run"].count("fetch --tags generated"), 2)
         self.assertIn("grep -v ': cached '", generated["run"])
         self.assertNotIn("probe", " ".join(step.get("run", "") for step in job["steps"]))
@@ -165,19 +198,16 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(classifier["av_sync"], "${{ steps.classify.outputs.av_sync }}")
         job = jobs["av_sync"]
         self.assertEqual(job["needs"], "changes")
-        self.assertEqual(job["if"], "needs.changes.outputs.av_sync == 'true'")
         self.assertEqual(job["runs-on"], "ubuntu-26.04")
         self.assertNotIn("strategy", job)
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         self.assertIn("unittest discover -s tools/av_sync", commands)
         self.assertIn("--duration 3", commands)
         self.assertIn("tools/av_sync/verify_clip.py", commands)
+        self.assertIn(
+            '(cd "$RUNNER_TEMP/av-sync" && "$GITHUB_WORKSPACE/build/debug/test/av_sync_capture_runner"',
+            commands)
         self.assertIn("av_sync", jobs["ci-ok"]["needs"])
-        gate = next(step for step in jobs["ci-ok"]["steps"] if "env" in step)
-        self.assertEqual(gate["env"]["AV_SYNC_NEEDED"],
-                         "${{ needs.changes.outputs.av_sync }}")
-        self.assertEqual(gate["env"]["AV_SYNC_RESULT"],
-                         "${{ needs.av_sync.result }}")
 
     def test_av_sync_full_matrix_is_schedule_and_dispatch_only(self):
         _, workflow = load("av-sync-full.yml")
@@ -190,6 +220,14 @@ class WorkflowTest(unittest.TestCase):
              for runner in ("ubuntu-26.04", "macos-26")
              for container in ("mp4", "ts", "webm")])
         commands = "\n".join(step.get("run", "") for step in job["steps"])
+        self.assertIn(
+            '(cd "$RUNNER_TEMP/av-sync" && "$GITHUB_WORKSPACE/build/debug/test/av_sync_capture_runner"',
+            commands)
+        analysis = next(line for line in commands.replace("\\\n", " ").splitlines()
+                        if "python3 tools/av_sync/av_sync.py analyse" in line)
+        arguments = shlex.split(analysis)
+        self.assertIn("--enforce", arguments)
+        self.assertIn("--require-steady-state", arguments)
         for fps in ("23.976", "25", "29.97", "50", "59.94"):
             self.assertIn(fps, commands)
         for sample_rate in ("44100", "48000"):
@@ -199,21 +237,18 @@ class WorkflowTest(unittest.TestCase):
             if action.startswith("actions/"):
                 self.assertRegex(action, r"\Aactions/[^@]+@[0-9a-f]{40}\Z")
 
-    def test_remote_vectors_run_in_a_separate_non_blocking_job(self):
+    def test_remote_probe_reports_its_result_to_ci_ok(self):
         jobs = self.workflow["jobs"]
         remote = jobs["conformance-remote"]
-        self.assertEqual(remote["continue-on-error"], "true")
-        self.assertNotIn("conformance-remote", jobs["ci-ok"]["needs"])
+        self.assertNotIn("continue-on-error", remote)
+        self.assertIn("conformance-remote", jobs["ci-ok"]["needs"])
         self.assertNotIn("conformance-remote", FOUNDATION_JOBS)
-        gate = next(step for step in jobs["ci-ok"]["steps"] if "env" in step)
-        self.assertNotIn("conformance-remote", " ".join(gate["env"].values()))
         commands = [step.get("run", "") for step in remote["steps"]]
         self.assertIn("python3 tools/conformance/assets.py probe", commands)
         self.assertTrue(any("fetch --kind download" in command for command in commands))
 
     def test_licence_inventory_covers_each_supported_native_triplet(self):
         job = self.workflow["jobs"]["licence"]
-        self.assertNotIn("if", job)
         self.assertIn("licence", self.workflow["jobs"]["ci-ok"]["needs"])
         targets = {entry["triplet"] for entry in job["strategy"]["matrix"]["include"]}
         self.assertEqual(targets, {"x64-linux", "arm64-osx"})
@@ -228,19 +263,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("--x-no-default-features", install)
         self.assertLess(commands.index(install), commands.index(inventory))
         self.assertLess(commands.index(inventory), commands.index(policy))
-        gate = next(
-            step for step in self.workflow["jobs"]["ci-ok"]["steps"]
-            if step.get("name") ==
-            "Require every job to succeed or be skipped by the path filter")
-        self.assertIn("${{ needs.licence.result }}",
-                      gate["env"]["FOUNDATION_RESULTS"])
 
     def test_sanitizer_legs_are_classified_and_required_by_ci_ok(self):
         jobs = self.workflow["jobs"]
         sanitizer = jobs["sanitizers"]
         self.assertEqual(sanitizer["needs"], "changes")
-        self.assertEqual(
-            sanitizer["if"], "needs.changes.outputs.cxx == 'true'")
         matrix = sanitizer["strategy"]["matrix"]["include"]
         self.assertCountEqual(
             [entry["triplet"] for entry in matrix],
@@ -250,17 +277,24 @@ class WorkflowTest(unittest.TestCase):
             step for step in jobs["ci-ok"]["steps"]
             if step.get("name") == "Check out")
         self.assertRegex(checkout["uses"], r"\Aactions/checkout@[0-9a-f]{40}\Z")
-        gate = next(
-            step for step in jobs["ci-ok"]["steps"]
-            if step.get("name") ==
-            "Require every job to succeed or be skipped by the path filter")
-        self.assertEqual(gate["run"], "python3 tools/ci/require_ci_jobs.py")
-        self.assertEqual(
-            gate["env"]["FOUNDATION_RESULTS"],
-            " ".join(f"${{{{ needs.{job}.result }}}}" for job in FOUNDATION_JOBS))
-        self.assertEqual(
-            gate["env"]["SANITIZERS_RESULT"],
-            "${{ needs.sanitizers.result }}")
+
+    def test_linux_gpu_suites_have_a_display_without_skipping_tests(self):
+        for job_name, suite_names in (
+                ("build", ("Test debug", "Test release",
+                           "Run quarantined tests without gating")),
+                ("sanitizers", ("Test full sanitizer suite",))):
+            with self.subTest(job=job_name):
+                job = self.workflow["jobs"][job_name]
+                self.assertIn("LUX_REQUIRE_GPU", job["env"])
+                steps = {step["name"]: step for step in job["steps"]}
+                packages = steps["Install Linux packages"]["run"]
+                self.assertIn("xvfb", packages)
+                self.assertIn("xauth", packages)
+                for name in suite_names:
+                    command = steps[name]["run"]
+                    self.assertIn('if [ "$RUNNER_OS" = "Linux" ]', command)
+                    self.assertIn("xvfb-run -a ctest ", command)
+                    self.assertIn("else\n  ctest ", command)
 
     def test_design_token_jobs_are_classified_pinned_and_required(self):
         jobs = self.workflow["jobs"]
@@ -269,20 +303,7 @@ class WorkflowTest(unittest.TestCase):
         for name in ("tokens", "tokens_swift", "tokens_validate"):
             with self.subTest(job=name):
                 self.assertEqual(jobs[name]["needs"], "changes")
-                self.assertEqual(jobs[name]["if"],
-                                 "needs.changes.outputs.tokens == 'true'")
                 self.assertIn(name, jobs["ci-ok"]["needs"])
-        gate = next(
-            step for step in jobs["ci-ok"]["steps"]
-            if step.get("name") ==
-            "Require every job to succeed or be skipped by the path filter")
-        self.assertEqual(gate["env"]["TOKENS_NEEDED"],
-                         "${{ needs.changes.outputs.tokens }}")
-        self.assertEqual(gate["env"]["TOKENS_RESULT"], "${{ needs.tokens.result }}")
-        self.assertEqual(gate["env"]["TOKENS_SWIFT_RESULT"],
-                         "${{ needs.tokens_swift.result }}")
-        self.assertEqual(gate["env"]["TOKENS_VALIDATE_RESULT"],
-                         "${{ needs.tokens_validate.result }}")
         validate_commands = "\n".join(
             step.get("run", "") for step in jobs["tokens_validate"]["steps"])
         self.assertIn("python3 tools/design/check_tokens.py", validate_commands)
@@ -344,17 +365,37 @@ class WorkflowTest(unittest.TestCase):
             thread[0]["tsan_options"],
             "halt_on_error=1:second_deadlock_stack=1")
         commands = [step.get("run", "") for step in sanitizer["steps"]]
+        steps = {step["name"]: step for step in sanitizer["steps"]}
+        window_filter = "^desktop_ui_golden_test[.]DesktopWindowLifetimeTest[.]"
+        self.assertIn(f"-E '{window_filter}'", steps["Test full sanitizer suite"]["run"])
+        window = steps["Test macOS sanitizer window lifetime"]
+        self.assertEqual(window["if"], "matrix.id == 'macos-asan'")
+        self.assertEqual(window["env"]["ASAN_OPTIONS"],
+                         "${{ matrix.asan_options }}:intercept_strndup=0")
+        self.assertIn(f"-R '{window_filter}'", window["run"])
         self.assertTrue(any("verify_sanitizer_instrumentation.py" in command
                             for command in commands))
         self.assertTrue(any("sanitizer_canary" in command
                             for command in commands))
 
+    def test_linux_window_tests_have_a_display(self):
+        for job_name, test_names in (
+                ("build", ("Test debug", "Test release")),
+                ("sanitizers", ("Test full sanitizer suite",))):
+            steps = self.workflow["jobs"][job_name]["steps"]
+            install = next(step["run"] for step in steps
+                           if step.get("name") == "Install Linux packages")
+            self.assertIn("xvfb xauth", install)
+            for name in test_names:
+                command = next(step["run"] for step in steps
+                               if step.get("name") == name)
+                self.assertIn('if [ "$RUNNER_OS" = "Linux" ]', command)
+                self.assertIn("xvfb-run -a ctest", command)
+
     def test_cpp_reference_is_classified_pinned_and_required_by_ci_ok(self):
         jobs = self.workflow["jobs"]
         job = jobs["cpp-reference"]
         self.assertEqual(job["needs"], "changes")
-        self.assertEqual(job["if"],
-                         "needs.changes.outputs.cpp_reference == 'true'")
         self.assertEqual(jobs["changes"]["outputs"]["cpp_reference"],
                          "${{ steps.classify.outputs.cpp_reference }}")
         self.assertIn("cpp-reference", jobs["ci-ok"]["needs"])
@@ -369,32 +410,17 @@ class WorkflowTest(unittest.TestCase):
             '"$RUNNER_TEMP/api/cpp"')
         self.assertLess(install, tests)
         self.assertLess(tests, build)
-        gate = next(
-            step for step in jobs["ci-ok"]["steps"]
-            if step.get("name") ==
-            "Require every job to succeed or be skipped by the path filter")
-        self.assertEqual(gate["env"]["CPP_REFERENCE_NEEDED"],
-                         "${{ needs.changes.outputs.cpp_reference }}")
-        self.assertEqual(gate["env"]["CPP_REFERENCE_RESULT"],
-                         "${{ needs.cpp-reference.result }}")
 
     def test_fuzz_smoke_is_classified_pinned_and_required_by_ci_ok(self):
         jobs = self.workflow["jobs"]
         fuzz = jobs["fuzz"]
         self.assertEqual(fuzz["needs"], "changes")
-        self.assertEqual(fuzz["if"], "needs.changes.outputs.cxx == 'true'")
         self.assertEqual(fuzz["runs-on"], "ubuntu-26.04")
         self.assertEqual(fuzz["env"]["LLVM_MAJOR"],
                          "${{ needs.changes.outputs.llvm_major }}")
         self.assertIn("detect_leaks=1", fuzz["env"]["ASAN_OPTIONS"])
         self.assertIn("halt_on_error=1", fuzz["env"]["UBSAN_OPTIONS"])
         self.assertIn("fuzz", jobs["ci-ok"]["needs"])
-        gate = next(
-            step for step in jobs["ci-ok"]["steps"]
-            if step.get("name") ==
-            "Require every job to succeed or be skipped by the path filter")
-        self.assertEqual(gate["env"]["FUZZ_RESULT"],
-                         "${{ needs.fuzz.result }}")
         steps = fuzz["steps"]
         commands = [step.get("run", "") for step in steps]
         install = next(command for command in commands
@@ -409,14 +435,18 @@ class WorkflowTest(unittest.TestCase):
                      if step.get("id") == "fuzz-smoke")
         canary_configure = commands.index(
             "cmake --preset fuzz -DVCPKG_TARGET_TRIPLET=x64-linux-asan "
-            "-DALUMBRA_FUZZ_CANARIES=ON")
+            "-DLUX_FUZZ_CANARIES=ON")
         canary_build = commands.index(
-            "cmake --build --preset fuzz --target alumbra_fuzz_canaries")
+            "cmake --build --preset fuzz --target lux_fuzz_canaries")
         canaries = next(index for index, command in enumerate(commands)
                         if command.startswith(
                             "ctest --preset fuzz -L fuzz_canary "))
         self.assertLess(configure, build)
         self.assertLess(build, smoke)
+        self.assertIn(
+            'ctest --preset fuzz --parallel "$(nproc)" --output-junit ',
+            commands[smoke])
+        self.assertLessEqual(int(fuzz["timeout-minutes"]), 90)
         coverage = next(index for index, step in enumerate(steps)
                         if step.get("name") == "Report demux parser coverage")
         self.assertLess(smoke, coverage)
@@ -431,11 +461,11 @@ class WorkflowTest(unittest.TestCase):
         self.assertLess(canary_configure, canary_build)
         self.assertLess(canary_build, canaries)
         reports = "${{ runner.temp }}/reports/fuzz"
-        self.assertEqual(steps[smoke]["env"]["ALUMBRA_FUZZ_REPORT_DIR"],
+        self.assertEqual(steps[smoke]["env"]["LUX_FUZZ_REPORT_DIR"],
                          reports)
         self.assertIn("%p-%m.profraw",
                       steps[smoke]["env"]["LLVM_PROFILE_FILE"])
-        self.assertEqual(steps[canaries]["env"]["ALUMBRA_FUZZ_REPORT_DIR"],
+        self.assertEqual(steps[canaries]["env"]["LUX_FUZZ_REPORT_DIR"],
                          reports)
         upload = next(step for step in steps
                       if step.get("uses", "").startswith(
@@ -447,6 +477,64 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/reports")
         self.assertIn("summarize_fuzz.py", "\n".join(commands))
 
+    def test_windows_engine_job_is_classified_pinned_and_required_by_ci_ok(self):
+        jobs = self.workflow["jobs"]
+        windows = jobs["windows"]
+        self.assertEqual(windows["needs"], "changes")
+        self.assertEqual(windows["runs-on"], "windows-2025-vs2026")
+        self.assertEqual(windows["defaults"]["run"]["shell"], "bash")
+        self.assertEqual(windows["env"]["TRIPLET"], "x64-windows-clang")
+        llvm_major = (pathlib.Path(__file__).resolve().parent
+                      / "llvm-major").read_text().strip()
+        self.assertRegex(windows["env"]["LLVM_VERSION"],
+                         rf"\A{llvm_major}\.[0-9]+\.[0-9]+\Z")
+        self.assertRegex(windows["env"]["LLVM_SHA256"], r"\A[0-9a-f]{64}\Z")
+        self.assertIn("windows", jobs["ci-ok"]["needs"])
+        steps = windows["steps"]
+        commands = [step.get("run", "") for step in steps]
+        self.assertIn("sha256sum --check --strict", "\n".join(commands))
+        install = next(index for index, command in enumerate(commands)
+                       if command.startswith("../vcpkg/vcpkg install "))
+        self.assertIn("--x-feature=desktop --x-feature=tests",
+                      commands[install])
+        self.assertIn("--x-no-default-features", commands[install])
+        configure = commands.index("cmake --preset windows-debug")
+        self.assertLess(install, configure)
+        self.assertEqual(
+            [command for command in commands
+             if command.startswith(("cmake --build", "ctest"))],
+            ["cmake --build --preset windows-debug",
+             'ctest --preset windows-debug --output-junit '
+             '"$RUNNER_TEMP/reports/junit/debug.xml"',
+             "cmake --build --preset windows-release",
+             'ctest --preset windows-release --output-junit '
+             '"$RUNNER_TEMP/reports/junit/release.xml"'])
+        self.assertFalse(any(step.get("uses", "").startswith("actions/cache/")
+                             for step in steps))
+
+    def test_windows_presets_build_the_engine_only_with_the_overlay_triplet(self):
+        presets = json.loads((pathlib.Path(__file__).resolve().parents[2]
+                              / "CMakePresets.json").read_text())
+        configure = {preset["name"]: preset
+                     for preset in presets["configurePresets"]}
+        base = configure["windows"]
+        self.assertEqual(base["generator"], "Ninja")
+        self.assertEqual(base["condition"]["rhs"], "Windows")
+        self.assertEqual(base["cacheVariables"]["LUX_PORT"], "none")
+        self.assertEqual(base["cacheVariables"]["VCPKG_TARGET_TRIPLET"],
+                         "x64-windows-clang")
+        self.assertNotIn("CMAKE_CXX_COMPILER", base["cacheVariables"])
+        for name, build_type in (("windows-debug", "Debug"),
+                                 ("windows-release", "Release")):
+            self.assertEqual(configure[name]["inherits"], "windows")
+            self.assertEqual(
+                configure[name]["cacheVariables"]["CMAKE_BUILD_TYPE"],
+                build_type)
+        triplet = (pathlib.Path(__file__).resolve().parents[2]
+                   / "cmake/triplets/x64-windows.cmake").read_text()
+        self.assertIn("VCPKG_LIBRARY_LINKAGE static", triplet)
+        self.assertIn('PORT STREQUAL "ffmpeg"', triplet)
+
     def test_fuzz_preset_builds_and_runs_only_the_fuzz_targets(self):
         presets = json.loads((pathlib.Path(__file__).resolve().parents[2]
                               / "CMakePresets.json").read_text())
@@ -457,9 +545,9 @@ class WorkflowTest(unittest.TestCase):
 
         configure = named("configurePresets")
         self.assertEqual(configure["inherits"], "asan")
-        self.assertIs(configure["cacheVariables"]["ALUMBRA_FUZZING"], True)
-        self.assertEqual(configure["cacheVariables"]["ALUMBRA_PORT"], "none")
-        self.assertEqual(named("buildPresets")["targets"], ["alumbra_fuzz"])
+        self.assertIs(configure["cacheVariables"]["LUX_FUZZING"], True)
+        self.assertEqual(configure["cacheVariables"]["LUX_PORT"], "none")
+        self.assertEqual(named("buildPresets")["targets"], ["lux_fuzz"])
         test = named("testPresets")
         self.assertEqual(test["filter"]["include"]["label"], "^fuzz_")
         self.assertEqual(test["execution"]["noTestsAction"], "error")
@@ -473,19 +561,7 @@ class WorkflowTest(unittest.TestCase):
                          "${{ steps.classify.outputs.site }}")
         for name in ("prose", "site"):
             self.assertEqual(jobs[name]["needs"], "changes")
-            self.assertEqual(jobs[name]["if"],
-                             "needs.changes.outputs.site == 'true'")
             self.assertIn(name, jobs["ci-ok"]["needs"])
-        gate = next(
-            step for step in jobs["ci-ok"]["steps"]
-            if step.get("name") ==
-            "Require every job to succeed or be skipped by the path filter")
-        self.assertEqual(gate["env"]["SITE_NEEDED"],
-                         "${{ needs.changes.outputs.site }}")
-        self.assertEqual(gate["env"]["PROSE_RESULT"],
-                         "${{ needs.prose.result }}")
-        self.assertEqual(gate["env"]["SITE_RESULT"],
-                         "${{ needs.site.result }}")
 
     def test_wasm_job_is_classified_linux_only_and_required_by_ci_ok(self):
         jobs = self.workflow["jobs"]
@@ -493,17 +569,8 @@ class WorkflowTest(unittest.TestCase):
                          "${{ steps.classify.outputs.wasm }}")
         job = jobs["wasm"]
         self.assertEqual(job["needs"], "changes")
-        self.assertEqual(job["if"], "needs.changes.outputs.wasm == 'true'")
         self.assertEqual(job["runs-on"], "ubuntu-26.04")
         self.assertIn("wasm", jobs["ci-ok"]["needs"])
-        gate = next(
-            step for step in jobs["ci-ok"]["steps"]
-            if step.get("name") ==
-            "Require every job to succeed or be skipped by the path filter")
-        self.assertEqual(gate["env"]["WASM_NEEDED"],
-                         "${{ needs.changes.outputs.wasm }}")
-        self.assertEqual(gate["env"]["WASM_RESULT"],
-                         "${{ needs.wasm.result }}")
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         for preset in ("wasm-debug", "wasm-release", "wasm-threaded"):
             self.assertIn(f"cmake --workflow --preset {preset}", commands)
@@ -512,10 +579,11 @@ class WorkflowTest(unittest.TestCase):
     def test_pages_workflow_is_called_with_only_the_tokens_it_needs(self):
         jobs = self.workflow["jobs"]
         self.assertEqual(jobs["site"]["uses"], "./.github/workflows/pages.yml")
-        self.assertEqual(jobs["site"]["permissions"], {
-            "contents": "read", "pages": "write", "id-token": "write"})
+        self.assertEqual(jobs["site"]["with"]["include-cpp-reference"],
+                         "${{ " + jobs["cpp-reference"]["if"] + " }}")
+        self.assertEqual(jobs["site"]["permissions"], {"contents": "read"})
         for name, job in jobs.items():
-            if name != "site":
+            if name != "deploy":
                 self.assertNotIn("pages", job.get("permissions", {}))
                 self.assertNotIn("id-token", job.get("permissions", {}))
 
@@ -532,34 +600,58 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("xargs -0 vale", commands)
 
 
+class AppleWorkflowTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        _, cls.workflow = load("apple.yml")
+
+    def test_pull_request_filter_includes_configuration_and_coverage_inputs(self):
+        paths = self.workflow["on"]["pull_request"]["paths"]
+        for path in ("CMakeLists.txt", "CMakePresets.json", "cmake/**", "vcpkg.json",
+                     "umbra/**", "penumbra/interface/**", "penumbra/apple/**",
+                     "antumbra/generated/*.swift", "tools/apple/**"):
+            self.assertIn(path, paths)
+
+    def test_main_pushes_can_save_cache_without_pull_request_writes(self):
+        self.assertEqual(self.workflow["on"]["push"]["branches"], ["main"])
+        self.assertEqual(self.workflow["on"]["push"]["paths"],
+                         self.workflow["on"]["pull_request"]["paths"])
+        steps = self.workflow["jobs"]["apple-xcframework"]["steps"]
+        save = next(step for step in steps
+                    if step.get("uses", "").startswith("actions/cache/save@"))
+        self.assertEqual(
+            save["if"],
+            "github.event_name == 'push' && github.ref == 'refs/heads/main' "
+            "&& steps.cache.outputs.cache-hit != 'true'")
+
+
 class PagesWorkflowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.text, cls.workflow = load("pages.yml")
 
-    def test_runs_only_when_called_scheduled_or_dispatched(self):
+    def test_runs_only_when_called_or_scheduled(self):
         self.assertCountEqual(self.workflow["on"],
-                              ["workflow_call", "workflow_dispatch", "schedule"])
+                              ["workflow_call", "schedule"])
         self.assertEqual(self.workflow["permissions"], {"contents": "read"})
 
     def test_only_the_deploy_job_can_write_pages(self):
         jobs = self.workflow["jobs"]
-        for name, job in jobs.items():
-            if name == "deploy":
-                self.assertEqual(job["permissions"],
-                                 {"pages": "write", "id-token": "write"})
-            else:
-                self.assertNotIn("permissions", job)
-        deploy = jobs["deploy"]
-        self.assertEqual(deploy["needs"], "site")
-        self.assertIn("github.ref == 'refs/heads/main'", deploy["if"])
-        self.assertIn("github.event_name == 'push'", deploy["if"])
-        self.assertNotIn("pull_request", deploy["if"])
-        self.assertEqual(deploy["environment"]["name"], "github-pages")
-        self.assertEqual(deploy["concurrency"],
-                         {"group": "pages", "cancel-in-progress": "false"})
-        self.assertTrue(deploy["steps"][0]["uses"].startswith(
-            "actions/deploy-pages@"))
+        for job in jobs.values():
+            self.assertNotIn("permissions", job)
+        for workflow in ("ci.yml", "pages-deploy.yml"):
+            deploy = load(workflow)[1]["jobs"]["deploy"]
+            self.assertEqual(deploy["permissions"],
+                             {"pages": "write", "id-token": "write"})
+            self.assertEqual(deploy["needs"], "site")
+            self.assertIn("github.ref == 'refs/heads/main'", deploy["if"])
+            self.assertEqual(deploy["environment"]["name"], "github-pages")
+            self.assertEqual(deploy["concurrency"],
+                             {"group": "pages", "cancel-in-progress": "false"})
+            self.assertEqual(len(deploy["steps"]), 1)
+            self.assertTrue(deploy["steps"][0]["uses"].startswith(
+                "actions/deploy-pages@"))
+        self.assertEqual(set(load("pages-deploy.yml")[1]["on"]), {"workflow_dispatch"})
 
     def test_site_build_fails_on_warnings_and_broken_internal_links(self):
         steps = self.workflow["jobs"]["site"]["steps"]
@@ -583,6 +675,11 @@ class PagesWorkflowTest(unittest.TestCase):
         steps = self.workflow["jobs"]["site"]["steps"]
         names = [step["name"] for step in steps]
         assemble = steps[names.index("Assemble the Pages artefact")]
+        self.assertEqual(self.workflow["jobs"]["site"]["env"]["INCLUDE_CPP_REFERENCE"],
+                         "${{ github.event_name != 'pull_request' || inputs.include-cpp-reference }}")
+        for name in ("Build the C++ API reference", "Install pinned Doxygen"):
+            self.assertEqual(steps[names.index(name)]["if"], "env.INCLUDE_CPP_REFERENCE == 'true'")
+        self.assertIn('if [[ "$INCLUDE_CPP_REFERENCE" == "true" ]]', assemble["run"])
         self.assertIn('--subtree "api/cpp=$RUNNER_TEMP/api/cpp"',
                       assemble["run"])
         build = steps[names.index("Build the C++ API reference")]
@@ -592,13 +689,15 @@ class PagesWorkflowTest(unittest.TestCase):
         self.assertLess(names.index("Build the C++ API reference"),
                         names.index("Assemble the Pages artefact"))
 
-    def test_external_links_are_scheduled_and_never_called_from_ci(self):
+    def test_external_links_run_on_schedule_or_explicit_request(self):
         job = self.workflow["jobs"]["external-links"]
         self.assertEqual(job["needs"], "site")
         self.assertEqual(
             job["if"],
-            "github.event_name == 'schedule' || inputs.external-links")
-        self.assertNotIn("inputs", self.workflow["on"]["workflow_call"] or {})
+            "github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && "
+            "(github.event_name == 'schedule' || inputs.external-links)")
+        self.assertEqual(self.workflow["on"]["workflow_call"]["inputs"]
+                         ["external-links"]["default"], "false")
         run = job["steps"][-1]["run"]
         self.assertNotIn("--offline", run)
         self.assertIn("--exclude", run)

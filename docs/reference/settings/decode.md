@@ -2,7 +2,7 @@
 
 > **Generated file. Do not edit.** This page is generated from `settings/schema/*.toml` by `tools/settings/generate.py`. Change the schema and run `python3 tools/settings/generate.py`; hand edits are overwritten and fail the drift check.
 
-12 settings in the `decode` namespace. See the [settings reference index](README.md).
+15 settings in the `decode` namespace. See the [settings reference index](README.md).
 
 <a id="decode.addon_enabled"></a>
 
@@ -31,6 +31,40 @@ Integrator-hosted URL for a compatible FFmpeg WASM add-on. The empty default con
 | Type | `string` |
 | Default | `""` |
 | Platforms | Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="decode.av1.apply_film_grain"></a>
+
+## `decode.av1.apply_film_grain`
+
+Whether dav1d applies AV1 film grain to decoded pictures. The default is true.
+
+| Field | Value |
+|-------|-------|
+| Type | `boolean` |
+| Default | `true` |
+| Platforms | Linux, macOS, Windows |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="decode.av1.max_frame_delay"></a>
+
+## `decode.av1.max_frame_delay`
+
+Maximum dav1d frame delay. Zero lets dav1d choose automatically; 1 selects low latency.
+
+| Field | Value |
+|-------|-------|
+| Type | `integer` |
+| Default | `0` |
+| Range | `0` to `256` |
+| Automatic value | `0` selects `decoder_default` |
+| Platforms | Linux, macOS, Windows |
 | Mutability | Next load |
 | Audience | Integrator |
 | Stability | Experimental |
@@ -219,6 +253,24 @@ Decoder names that move to the front of the filtered candidates, in the given or
 | Type | `string_list` |
 | Default | `[]` |
 | Platforms | Linux, macOS, Windows, Android, Google TV, iOS, iPadOS, tvOS, Web |
+| Mutability | Next load |
+| Audience | Integrator |
+| Stability | Experimental |
+| Since | 0.1.0 |
+
+<a id="decode.video.threads"></a>
+
+## `decode.video.threads`
+
+Number of software video decoder threads. Zero lets the decoder choose automatically.
+
+| Field | Value |
+|-------|-------|
+| Type | `integer` |
+| Default | `0` |
+| Range | `0` to `64` |
+| Automatic value | `0` selects `decoder_default` |
+| Platforms | Linux, macOS, Windows |
 | Mutability | Next load |
 | Audience | Integrator |
 | Stability | Experimental |

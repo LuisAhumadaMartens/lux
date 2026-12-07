@@ -27,6 +27,88 @@ TEST(EventQueueTest, NotifiesOnceWhenTheQueueBecomesNonEmpty) {
   EXPECT_EQ(notifications, 2);
 }
 
+TEST(EventQueueTest, ResumingDeliveryNotifiesAfterAnEarlyPull) {
+  EventQueue queue;
+  int notifications = 0;
+  queue.SetNotifyHook([&notifications] { ++notifications; });
+  queue.Push(Event(MediaEventType::kEmptied));
+  queue.SetDeliveryPaused(true);
+  queue.Push(Event(MediaEventType::kVolumeChange));
+  EXPECT_TRUE(queue.Drain().empty());
+  EXPECT_EQ(notifications, 1);
+  queue.Push(Event(MediaEventType::kLoadStart));
+  queue.SetDeliveryPaused(false);
+  queue.SetDeliveryPaused(false);
+  EXPECT_EQ(notifications, 2);
+  const auto events = queue.Drain();
+  ASSERT_EQ(events.size(), 3U);
+  EXPECT_EQ(std::get<MediaEvent>(events[0]).type, MediaEventType::kEmptied);
+  EXPECT_EQ(std::get<MediaEvent>(events[1]).type,
+            MediaEventType::kVolumeChange);
+  EXPECT_EQ(std::get<MediaEvent>(events[2]).type, MediaEventType::kLoadStart);
+}
+
+TEST(EventQueueTest, ResumingDeliveryKeepsAnOutstandingNotification) {
+  EventQueue queue;
+  int notifications = 0;
+  queue.SetNotifyHook([&notifications] { ++notifications; });
+  queue.Push(Event(MediaEventType::kEmptied));
+  queue.SetDeliveryPaused(true);
+  queue.Push(Event(MediaEventType::kLoadStart));
+  queue.SetDeliveryPaused(false);
+  EXPECT_EQ(notifications, 1);
+  EXPECT_EQ(queue.Drain().size(), 2U);
+}
+
+TEST(EventQueueTest, PausedPushOntoAnEmptyQueueNotifiesOnResume) {
+  EventQueue queue;
+  int notifications = 0;
+  queue.SetNotifyHook([&notifications] { ++notifications; });
+  queue.SetDeliveryPaused(true);
+  queue.SetDeliveryPaused(true);
+  queue.Push(Event(MediaEventType::kVolumeChange));
+  queue.Push(Event(MediaEventType::kLoadStart));
+  EXPECT_EQ(notifications, 0);
+  EXPECT_FALSE(queue.empty());
+  EXPECT_TRUE(queue.HasPending(MediaEventType::kLoadStart));
+  queue.SetDeliveryPaused(false);
+  EXPECT_EQ(notifications, 1);
+  EXPECT_EQ(queue.Drain().size(), 2U);
+  queue.Push(Event(MediaEventType::kPlay));
+  EXPECT_EQ(notifications, 2);
+}
+
+TEST(EventQueueTest, ResumingAnEmptyQueueDoesNotNotify) {
+  EventQueue queue;
+  int notifications = 0;
+  queue.SetNotifyHook([&notifications] { ++notifications; });
+  queue.SetDeliveryPaused(true);
+  EXPECT_TRUE(queue.Drain().empty());
+  queue.Push(Event(MediaEventType::kVolumeChange));
+  queue.DropEvents();
+  queue.SetDeliveryPaused(false);
+  EXPECT_EQ(notifications, 0);
+  queue.Push(Event(MediaEventType::kPlay));
+  EXPECT_EQ(notifications, 1);
+}
+
+TEST(EventQueueTest, APausedQueueKeepsPlayCompletionsWhenEventsAreDropped) {
+  EventQueue queue;
+  int notifications = 0;
+  queue.SetNotifyHook([&notifications] { ++notifications; });
+  queue.SetDeliveryPaused(true);
+  queue.Push(Event(MediaEventType::kPlay));
+  queue.Push(PlayCompletion{
+      .callback = nullptr,
+      .result = {.code = PlayResultCode::kAbort, .detail = std::nullopt}});
+  queue.DropEvents();
+  queue.SetDeliveryPaused(false);
+  EXPECT_EQ(notifications, 1);
+  const auto entries = queue.Drain();
+  ASSERT_EQ(entries.size(), 1U);
+  EXPECT_TRUE(std::holds_alternative<PlayCompletion>(entries[0]));
+}
+
 TEST(EventQueueTest, DrainPreservesOrderAndEmptiesTheQueue) {
   EventQueue queue;
   queue.Push(Event(MediaEventType::kLoadStart));

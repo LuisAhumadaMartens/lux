@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -10,6 +11,8 @@
 #include <vector>
 
 #include "penumbra/interface/stream_info.h"
+#include "penumbra/reference_player/feature_blocklist.h"
+#include "penumbra/reference_player/feature_blocklist_table.h"
 
 namespace penumbra {
 namespace {
@@ -20,7 +23,11 @@ std::optional<std::vector<uint64_t>> ParseVersion(std::string_view text) {
   bool in_part = false;
   for (const char character : text) {
     if (character >= '0' && character <= '9') {
-      current = (current * 10) + static_cast<uint64_t>(character - '0');
+      const auto digit = static_cast<uint64_t>(character - '0');
+      if (current > (std::numeric_limits<uint64_t>::max() - digit) / 10) {
+        return std::nullopt;
+      }
+      current = (current * 10) + digit;
       in_part = true;
     } else if (character == '.' && in_part) {
       parts.push_back(current);
@@ -78,11 +85,8 @@ bool RangeMatches(std::string_view low, std::string_view high,
   return true;
 }
 
-bool Matches(const BlocklistEntry& entry, std::string_view decoder,
-             CodecId codec, const DeviceProfile& device) {
-  return entry.decoder == decoder &&
-         (entry.codec.empty() || entry.codec == CodecName(codec)) &&
-         TextMatches(entry.port, device.port) &&
+bool MatchesDevice(const BlocklistEntry& entry, const DeviceProfile& device) {
+  return TextMatches(entry.port, device.port) &&
          TextMatches(entry.device_model, device.device_model) &&
          TextMatches(entry.gpu_vendor, device.gpu_vendor) &&
          TextMatches(entry.gpu_device, device.gpu_device) &&
@@ -101,11 +105,34 @@ const BlocklistEntry* FindBlocklistEntry(
     if (std::ranges::find(ignored_entries, entry.id) != ignored_entries.end()) {
       continue;
     }
-    if (Matches(entry, decoder, codec, device)) {
+    if (!entry.decoder.empty() && entry.decoder == decoder &&
+        (entry.codec.empty() || entry.codec == CodecName(codec)) &&
+        MatchesDevice(entry, device)) {
       return &entry;
     }
   }
   return nullptr;
+}
+
+const FeatureBlocklistEntry* FindFeatureBlocklistEntry(
+    std::span<const FeatureBlocklistEntry> entries, BlocklistedFeature feature,
+    const DeviceProfile& device, std::span<const std::string> ignored_entries) {
+  for (const auto& entry : entries) {
+    if (entry.feature == feature &&
+        std::ranges::find(ignored_entries, entry.match.id) ==
+            ignored_entries.end() &&
+        MatchesDevice(entry.match, device)) {
+      return &entry;
+    }
+  }
+  return nullptr;
+}
+
+const FeatureBlocklistEntry* FindFeatureBlocklistEntry(
+    BlocklistedFeature feature, const DeviceProfile& device,
+    std::span<const std::string> ignored_entries) {
+  return FindFeatureBlocklistEntry(kFeatureBlocklist, feature, device,
+                                   ignored_entries);
 }
 
 }

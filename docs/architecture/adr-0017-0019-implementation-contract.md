@@ -45,11 +45,11 @@ it may not contain a dot, hyphen, leading/trailing underscore or consecutive und
 
 The candidate output mappings are:
 
-- **CSS:** `--alumbra-` followed by path components joined with `-`; underscores within a component are
+- **CSS:** `--lux-` followed by path components joined with `-`; underscores within a component are
   preserved. Because hyphens are excluded from source components, the mapping is injective. For example,
-  `player.ad_band.background` becomes `--alumbra-player-ad_band-background`, distinct from
-  `player.ad.band.background` → `--alumbra-player-ad-band-background`.
-- **TypeScript, Swift, Kotlin and C++ flat identifiers:** prefix `alumbra_token_`, encode each source underscore
+  `player.ad_band.background` becomes `--lux-player-ad_band-background`, distinct from
+  `player.ad.band.background` → `--lux-player-ad-band-background`.
+- **TypeScript, Swift, Kotlin and C++ flat identifiers:** prefix `lux_token_`, encode each source underscore
   as `_u`, and join path components with `_s`. Letters and digits are copied. The source grammar excludes literal
   hyphens, and encoding underscores and separators independently makes the mapping injective and valid as an
   identifier in all four languages.

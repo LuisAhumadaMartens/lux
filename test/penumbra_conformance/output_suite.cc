@@ -23,7 +23,7 @@ PlayerConfig PunchOutConfig() {
 }
 
 TEST_P(OutputConformance, BoundsApplyToPunchOutVideoTracksOnly) {
-  ALUMBRA_PORT_REQUIRE(Capability::kPunchOutOutput);
+  LUX_PORT_REQUIRE(Capability::kPunchOutOutput);
   ASSERT_TRUE(Create(PunchOutConfig()).ok());
   Run([this] {
     EXPECT_TRUE(CurrentPlayer()
@@ -49,7 +49,7 @@ TEST_P(OutputConformance, BoundsApplyToPunchOutVideoTracksOnly) {
 }
 
 TEST_P(OutputConformance, PunchOutTracksHaveNoCurrentFrame) {
-  ALUMBRA_PORT_REQUIRE(Capability::kPunchOutOutput);
+  LUX_PORT_REQUIRE(Capability::kPunchOutOutput);
   ASSERT_TRUE(Create(PunchOutConfig()).ok());
   Run([this] {
     EXPECT_EQ(CurrentPlayer().GetCurrentFrame(kVideoTrack).status().code(),
@@ -58,7 +58,7 @@ TEST_P(OutputConformance, PunchOutTracksHaveNoCurrentFrame) {
 }
 
 TEST_P(OutputConformance, TextureVideoTracksReportAnOptionalCurrentFrame) {
-  ALUMBRA_PORT_REQUIRE(Capability::kTextureOutput);
+  LUX_PORT_REQUIRE(Capability::kTextureOutput);
   ASSERT_TRUE(Create().ok());
   Run([this] {
     EXPECT_TRUE(CurrentPlayer().GetCurrentFrame(kVideoTrack).ok());

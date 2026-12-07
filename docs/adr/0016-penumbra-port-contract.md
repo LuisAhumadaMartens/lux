@@ -7,7 +7,7 @@
 
 ## Context
 
-Penumbra is Alumbra's Starboard: the contract each platform port implements to turn encoded media into picture
+Penumbra is Lux's Starboard: the contract each platform port implements to turn encoded media into picture
 and sound. Once four ports implement it, changing it means changing all of them.
 
 The platforms pull in different directions. Media Source Extensions accept container bytes and decode, render
@@ -118,8 +118,8 @@ decision.
 
 ## References
 
-- [D-04 discussion](https://github.com/LuisAhumadaMartens/alumbra/issues/4)
-- [Alumbra research: Cobalt and Starboard](../research/cobalt-and-starboard.md)
+- [D-04 discussion](https://github.com/LuisAhumadaMartens/lux/issues/4)
+- [Lux research: Cobalt and Starboard](../research/cobalt-and-starboard.md)
 - [Cobalt: starboard/player.h](https://github.com/youtube/cobalt/blob/main/starboard/player.h)
 - [Cobalt: starboard/shared/starboard/player/filter](https://github.com/youtube/cobalt/tree/main/starboard/shared/starboard/player/filter)
 - [Cobalt: starboard/nplb](https://github.com/youtube/cobalt/tree/main/starboard/nplb)

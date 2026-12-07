@@ -12,6 +12,7 @@
 #include "absl/functional/any_invocable.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/cord.h"
 #include "absl/time/time.h"
 #include "fake_http_transport.h"
 #include "gtest/gtest.h"
@@ -261,6 +262,25 @@ TEST_F(HttpProviderTest, MediaRequestsAskForIdentityEncodingAndARange) {
   EXPECT_EQ(request.request_class, penumbra::RequestClass::kMedia);
 }
 
+TEST_F(HttpProviderTest, SendsRequestHeadersAfterTheOptionHeaders) {
+  MakeProvider({.connect_timeout = absl::Seconds(3),
+                .read_timeout = absl::Seconds(9),
+                .max_redirects = 5,
+                .allow_https_to_http_redirect = false,
+                .user_agent = "Player/9",
+                .headers = {{.name = "X-Custom", .value = "1"}}});
+  penumbra::ByteStreamRequest request;
+  request.url = std::string(kUrl);
+  request.headers = {{.name = "CMCD-Object", .value = "ot=m"},
+                     {.name = "CMCD-Request", .value = "su"}};
+  OpenStream(std::move(request));
+  ASSERT_EQ(transport_->Requests().size(), 1U);
+  const penumbra::HttpRequest& sent = transport_->Requests()[0]->request;
+  EXPECT_EQ(HeaderValue(sent, "X-Custom"), "1");
+  EXPECT_EQ(HeaderValue(sent, "CMCD-Object"), "ot=m");
+  EXPECT_EQ(HeaderValue(sent, "CMCD-Request"), "su");
+}
+
 TEST_F(HttpProviderTest, DefaultsFollowTheSchema) {
   OpenUrl();
   const penumbra::HttpRequest& request = transport_->Requests()[0]->request;
@@ -442,6 +462,12 @@ TEST_F(HttpProviderTest, TransportErrorsMapByCanonicalCode) {
                         ErrorCode::kNetworkRedirectRefused));
   cases.push_back(MakeTransportCase(absl::UnavailableError("reset"),
                                     ErrorCode::kNetworkRequestFailed));
+  absl::Status post_quantum_required =
+      absl::FailedPreconditionError("hybrid key exchange was not negotiated");
+  post_quantum_required.SetPayload(penumbra::kTlsPostQuantumRequiredPayload,
+                                   absl::Cord());
+  cases.push_back(MakeTransportCase(std::move(post_quantum_required),
+                                    ErrorCode::kNetworkTlsPostQuantumRequired));
   size_t index = 0;
   for (const TransportCase& test_case : cases) {
     const auto recorder = OpenUrl();

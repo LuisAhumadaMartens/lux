@@ -2,6 +2,8 @@
 #define PENUMBRA_INTERFACE_DEFAULT_PORT_H_
 
 #include <memory>
+#include <optional>
+#include <string>
 
 #include "absl/status/statusor.h"
 #include "penumbra/interface/port.h"
@@ -9,7 +11,7 @@
 namespace penumbra {
 
 [[nodiscard]] absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(
-    bool headless);
+    bool headless, std::optional<std::string> ca_bundle_path);
 
 }
 

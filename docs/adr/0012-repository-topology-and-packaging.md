@@ -6,7 +6,7 @@
 
 ## Context
 
-Alumbra is a player, not a platform ([vision](../vision.md)). One C++ engine (Umbra) runs behind a porting layer
+Lux is a player, not a platform ([vision](../vision.md)). One C++ engine (Umbra) runs behind a porting layer
 (Penumbra) on desktop, the web, Android and Google TV, and iOS, iPadOS and tvOS. User-facing pieces (Antumbra) wrap it
 for each ecosystem: SDKs, UI renderers and apps ([ADR-0002](0002-portable-engine-porting-layer-html5-api.md),
 [ADR-0003](0003-layer-naming.md)). That raises three questions:
@@ -56,7 +56,7 @@ Package managers also impose constraints:
 
 Chosen option: **1**.
 
-**One repository.** `alumbra` contains:
+**One repository.** `lux` contains:
 
 - Umbra and the Penumbra interface;
 - every port;
@@ -73,11 +73,11 @@ opt-in:
 
 | Ecosystem | Packages (shape; final coordinates in D-34) | Who uses it |
 |-----------|---------------------------------------------|-------------|
-| C++ | CMake package (`find_package(Alumbra)`): engine plus a selected port; a vcpkg port | Desktop and embedded integrators: the libVLC / libmpv role |
-| Web | npm: core SDK, `<alumbra-player>` web component with UI, IMA provider | Web apps |
+| C++ | CMake package (`find_package(Lux)`): engine plus a selected port; a vcpkg port | Desktop and embedded integrators: the libVLC / libmpv role |
+| Web | npm: core SDK, `<lux-player>` web component with UI, IMA provider | Web apps |
 | Android / Google TV | Maven: core, Compose UI, IMA | Android apps |
 | iOS / iPadOS / tvOS | SwiftPM products: core, SwiftUI UI, IMA, shipped as XCFramework binary targets | Apple apps |
-| CLI | `alumbra-cli` command-line player, via a Homebrew tap and release archives | People who want to just play something |
+| CLI | `lux-cli` command-line player, via a Homebrew tap and release archives | People who want to just play something |
 
 **One version.** All packages share a single SemVer version and are released together from one tag. A release is
 one coherent engine, so integrators never have to match versions across ecosystems.
@@ -86,7 +86,7 @@ one coherent engine, so integrators never have to match versions across ecosyste
 and contains no playback, streaming or ad logic. The rule: if an app needs a workaround, the bug is in the SDK. The
 apps are:
 
-- `alumbra-cli`, the desktop player;
+- `lux-cli`, the desktop player;
 - the web demo and design playground;
 - the Android and Google TV samples;
 - the iOS/iPadOS and tvOS samples.
@@ -97,7 +97,7 @@ GitHub Releases. App-store publishing is out of scope.
 **Satellite repositories only where a tool forces one.** CI generates them from each release; nobody edits them by
 hand:
 
-- `homebrew-alumbra`, the Homebrew tap;
+- `homebrew-lux`, the Homebrew tap;
 - a SwiftPM distribution repository holding only `Package.swift` with binary targets, following Google's IMA pattern.
 
 **Monorepo hygiene.**

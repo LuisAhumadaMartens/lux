@@ -1,13 +1,13 @@
-set(_binary_dir "${ALUMBRA_TEST_DIR}/${ALUMBRA_FIXTURE}")
+set(_binary_dir "${LUX_TEST_DIR}/${LUX_FIXTURE}")
 set(_results "${_binary_dir}/cxx-probe-results.json")
 file(REMOVE_RECURSE "${_binary_dir}")
 execute_process(
   COMMAND "${CMAKE_COMMAND}"
-    -S "${ALUMBRA_PROBE_SOURCE_DIR}" -B "${_binary_dir}"
-    -G "${ALUMBRA_GENERATOR}"
-    -C "${ALUMBRA_CONSUMER_CACHE}"
-    "-DALUMBRA_CXX_FEATURES=${CMAKE_CURRENT_LIST_DIR}/${ALUMBRA_FIXTURE}.md"
-    "-DALUMBRA_CXX_PROBES=${CMAKE_CURRENT_LIST_DIR}/probes"
+    -S "${LUX_PROBE_SOURCE_DIR}" -B "${_binary_dir}"
+    -G "${LUX_GENERATOR}"
+    -C "${LUX_CONSUMER_CACHE}"
+    "-DLUX_CXX_FEATURES=${CMAKE_CURRENT_LIST_DIR}/${LUX_FIXTURE}.md"
+    "-DLUX_CXX_PROBES=${CMAKE_CURRENT_LIST_DIR}/probes"
   RESULT_VARIABLE _result
   OUTPUT_VARIABLE _output
   ERROR_VARIABLE _output)
@@ -35,7 +35,7 @@ function(expect_feature probe status result)
   message(FATAL_ERROR "${probe} is missing from the result matrix.")
 endfunction()
 
-if(ALUMBRA_FIXTURE STREQUAL "allowed_failure")
+if(LUX_FIXTURE STREQUAL "allowed_failure")
   if(_result EQUAL 0)
     message(FATAL_ERROR "Failing allowed features did not fail the probe run.")
   endif()
@@ -48,7 +48,7 @@ if(ALUMBRA_FIXTURE STREQUAL "allowed_failure")
   expect_feature(fixture_supported allowed supported)
   expect_feature(fixture_compile_error allowed unsupported)
   expect_feature(fixture_run_failure allowed run-failed)
-elseif(ALUMBRA_FIXTURE STREQUAL "informative")
+elseif(LUX_FIXTURE STREQUAL "informative")
   if(NOT _result EQUAL 0)
     message(FATAL_ERROR "Unsupported pending or banned features failed the run.")
   endif()
@@ -56,5 +56,5 @@ elseif(ALUMBRA_FIXTURE STREQUAL "informative")
   expect_feature(fixture_compile_error pending unsupported)
   expect_feature(fixture_run_failure pending run-failed)
 else()
-  message(FATAL_ERROR "Unknown fixture ${ALUMBRA_FIXTURE}")
+  message(FATAL_ERROR "Unknown fixture ${LUX_FIXTURE}")
 endif()

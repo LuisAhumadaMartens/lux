@@ -41,7 +41,7 @@ def translation_units(build):
                 is_source(str(file.relative_to(ROOT)))):
             selected.append((file, entry))
     if not selected:
-        raise RuntimeError("No Alumbra translation units in compile_commands.json")
+        raise RuntimeError("No Lux translation units in compile_commands.json")
     return selected
 
 

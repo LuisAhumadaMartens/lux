@@ -6,20 +6,20 @@
 #include <span>
 #include <vector>
 
-#if defined(ALUMBRA_USE_LIBFUZZER_PROVIDER) && \
+#if defined(LUX_USE_LIBFUZZER_PROVIDER) && \
     __has_include(<fuzzer/FuzzedDataProvider.h>)
-#define ALUMBRA_HAS_LIBFUZZER_PROVIDER 1
+#define LUX_HAS_LIBFUZZER_PROVIDER 1
 #include <fuzzer/FuzzedDataProvider.h>
 #else
 #include <algorithm>
 #endif
 
-namespace alumbra::fuzz {
+namespace lux::fuzz {
 
 class FuzzedDataProvider {
  public:
   explicit FuzzedDataProvider(std::span<const std::uint8_t> remaining)
-#ifdef ALUMBRA_HAS_LIBFUZZER_PROVIDER
+#ifdef LUX_HAS_LIBFUZZER_PROVIDER
       : provider_(remaining.data(), remaining.size()){}
 #else
       : remaining_(remaining) {
@@ -27,7 +27,7 @@ class FuzzedDataProvider {
 #endif
 
         std::vector<std::uint8_t> ConsumeBytes(std::size_t count) {
-#ifdef ALUMBRA_HAS_LIBFUZZER_PROVIDER
+#ifdef LUX_HAS_LIBFUZZER_PROVIDER
     return provider_.ConsumeBytes<std::uint8_t>(count);
 #else
     count = std::min(count, remaining_.size());
@@ -42,7 +42,7 @@ class FuzzedDataProvider {
   }
 
   std::vector<std::uint8_t> ConsumeRemainingBytes() {
-#ifdef ALUMBRA_HAS_LIBFUZZER_PROVIDER
+#ifdef LUX_HAS_LIBFUZZER_PROVIDER
     return provider_.ConsumeRemainingBytes<std::uint8_t>();
 #else
     return ConsumeBytes(remaining_.size());
@@ -50,7 +50,7 @@ class FuzzedDataProvider {
   }
 
  private:
-#ifdef ALUMBRA_HAS_LIBFUZZER_PROVIDER
+#ifdef LUX_HAS_LIBFUZZER_PROVIDER
   ::FuzzedDataProvider provider_;
 #else
   std::span<const std::uint8_t> remaining_;

@@ -52,7 +52,7 @@ def main():
     ]
     if uninstrumented:
         parser.error(
-            "Alumbra compile commands are missing sanitizer flags for: "
+            "Lux compile commands are missing sanitizer flags for: "
             + ", ".join(uninstrumented))
 
     install_dir = args.build_dir / "vcpkg_installed" / args.triplet
@@ -107,7 +107,7 @@ def main():
                     f"{len(archives)} archives reference {hook} "
                     f"(for example {examples})")
     print(
-        f"Verified {args.sanitizer} compile flags in Alumbra's compile "
+        f"Verified {args.sanitizer} compile flags in Lux's compile "
         f"database and instrumented dependency archives for {args.triplet}.")
 
 

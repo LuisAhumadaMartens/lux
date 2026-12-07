@@ -43,7 +43,7 @@ standards and toolchains as of 2026-10-31:
 ## Decision
 
 Chosen option: **2**, because it uses the standard library only where every selected toolchain is validated to
-support it, keeps the embedder contract at C++20, and follows Chromium's allowlist model. Alumbra's own targets
+support it, keeps the embedder contract at C++20, and follows Chromium's allowlist model. Lux's own targets
 use `CMAKE_CXX_STANDARD 23`, `CMAKE_CXX_STANDARD_REQUIRED ON` and
   `CMAKE_CXX_EXTENSIONS OFF`.
 - **Public headers:** C++20. The package keeps `target_compile_features(... PUBLIC cxx_std_20)`, and the
@@ -88,7 +88,7 @@ use `CMAKE_CXX_STANDARD 23`, `CMAKE_CXX_STANDARD_REQUIRED ON` and
 
 **Negative / costs**
 - A documented deviation from the Google C++ Style Guide.
-- Ubuntu 24.04's default toolchains (GCC 13, Clang 18, libstdc++ 13) cannot build Alumbra; the Linux floor is
+- Ubuntu 24.04's default toolchains (GCC 13, Clang 18, libstdc++ 13) cannot build Lux; the Linux floor is
   Ubuntu 26.04, or 24.04 with an upgraded compiler and standard library. An upgraded Clang alone is not enough:
   on libstdc++ 13 it still lacks `std::out_ptr`, `std::ranges::to` and `std::flat_map`.
 - Two language levels to keep apart: implementation files may use allowed features, public headers may not.
@@ -106,7 +106,7 @@ use `CMAKE_CXX_STANDARD 23`, `CMAKE_CXX_STANDARD_REQUIRED ON` and
 
 ## References
 
-- [D-36: C++ language standard and library feature policy](https://github.com/LuisAhumadaMartens/alumbra/issues/274)
+- [D-36: C++ language standard and library feature policy](https://github.com/LuisAhumadaMartens/lux/issues/274)
 - [Google C++ Style Guide: C++ version](https://google.github.io/styleguide/cppguide.html#C++_Version)
 - [Chromium: Modern C++ use in Chromium](https://chromium.googlesource.com/chromium/src/+/main/styleguide/c++/c++-features.md)
 - [Train IT: The result of the C++26 DIS ballot](https://train-it.eu/blog/cpp26-contracts-the-ballot-result/)

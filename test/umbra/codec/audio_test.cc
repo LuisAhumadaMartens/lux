@@ -265,6 +265,13 @@ TEST(Ac3Test, CountsLfeAndRejectsReservedRates) {
             absl::StatusCode::kDataLoss);
 }
 
+TEST(Ac3Test, SerializerRejectsReservedRate) {
+  Ac3Config config;
+  config.fscod = 3;
+  EXPECT_EQ(SerializeDac3(config).status().code(),
+            absl::StatusCode::kInvalidArgument);
+}
+
 TEST(Eac3Test, ParsesTheDec3BoxOfAnFfmpegStream) {
   const absl::StatusOr<Eac3Config> config =
       ParseDec3(FromHex(test_data::kDec3));
@@ -317,6 +324,28 @@ TEST(Eac3Test, RejectsTruncatedAndReservedConfigurations) {
             absl::StatusCode::kDataLoss);
   EXPECT_EQ(SerializeDec3({}).status().code(),
             absl::StatusCode::kInvalidArgument);
+}
+
+TEST(Eac3Test, SerializerRejectsReservedRate) {
+  Eac3Config config;
+  config.substreams.emplace_back();
+  config.substreams.front().fscod = 3;
+  EXPECT_EQ(SerializeDec3(config).status().code(),
+            absl::StatusCode::kInvalidArgument);
+}
+
+TEST(Eac3Test, DisabledJocComplexityRoundTrips) {
+  std::vector<std::uint8_t> box = FromHex(test_data::kDec3);
+  box.insert(box.end(), {0, 127});
+  const auto config = ParseDec3(box);
+  ASSERT_TRUE(config.ok()) << config.status();
+  EXPECT_FALSE(config->joc);
+  EXPECT_EQ(config->joc_complexity_index, 0);
+  const auto serialised = SerializeDec3(*config);
+  ASSERT_TRUE(serialised.ok()) << serialised.status();
+  const auto reparsed = ParseDec3(*serialised);
+  ASSERT_TRUE(reparsed.ok()) << reparsed.status();
+  EXPECT_EQ(*reparsed, *config);
 }
 
 TEST(FlacTest, ParsesTheDfLaBoxOfAnFfmpegStream) {
