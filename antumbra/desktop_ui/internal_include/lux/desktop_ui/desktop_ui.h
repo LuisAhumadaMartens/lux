@@ -16,9 +16,9 @@
 #include "lux/desktop_ui/compose.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/font_face.h"
-#include "lux/desktop_ui/gpu_renderer.h"
 #include "lux/desktop_ui/input_translator.h"
 #include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/overlay_builder.h"
 #include "lux/desktop_ui/strings.h"
 #include "lux/desktop_ui/text_shaper.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
@@ -95,7 +95,7 @@ class DesktopUi {
   StringCatalogue catalogue_;
   std::shared_ptr<const FontFace> shared_face_;
   std::unique_ptr<TextShaper> shaper_;
-  std::shared_ptr<UiGpuRenderer> renderer_;
+  std::shared_ptr<UiOverlayBuilder> overlay_;
   InputTranslator translator_;
   ChromeFade fade_;
   std::shared_ptr<const umbra::ui::ViewModel> snapshot_;

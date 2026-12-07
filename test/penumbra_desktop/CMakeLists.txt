@@ -125,6 +125,17 @@ gtest_discover_tests(penumbra_desktop_golden_test
   TEST_PREFIX "penumbra_desktop_golden_test."
   PROPERTIES ${_golden_properties})
 
+if(APPLE)
+  add_executable(penumbra_desktop_core_video_test core_video_surface_test.cc)
+  target_link_libraries(penumbra_desktop_core_video_test PRIVATE
+    penumbra::desktop penumbra::desktop_port GTest::gtest_main
+    "-framework CoreFoundation" "-framework CoreVideo")
+  lux_target_options(penumbra_desktop_core_video_test)
+  gtest_discover_tests(penumbra_desktop_core_video_test
+    TEST_PREFIX "penumbra_desktop_core_video_test."
+    PROPERTIES ${_golden_properties})
+endif()
+
 set(_shader_host_root "${VCPKG_INSTALLED_DIR}/x64-linux")
 find_program(LUX_SHADERCROSS shadercross
   PATHS "${_shader_host_root}/tools/sdl3-shadercross"

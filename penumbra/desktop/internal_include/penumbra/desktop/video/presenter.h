@@ -10,6 +10,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/decoded_frame.h"
@@ -167,6 +168,7 @@ class Presenter {
   virtual void SetObserver(std::shared_ptr<PresenterObserver> observer) = 0;
   virtual void SetContentFrameRate(Rational frame_rate) = 0;
   virtual void RequestRefresh(RefreshDemand demand) = 0;
+  virtual void SetOverlaySource(std::shared_ptr<OverlaySource> source) = 0;
   [[nodiscard]] virtual RefreshRate CurrentRefreshRate() const = 0;
   [[nodiscard]] virtual PresenterStats Stats() const = 0;
   [[nodiscard]] virtual PresenterCapabilities Capabilities() const = 0;

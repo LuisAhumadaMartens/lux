@@ -29,7 +29,9 @@ tell which submission they describe. Both of ADR-0030's triggers for a native pr
 | `surface_path.h` | `ResolveSurfacePath`, `AllowsHardwareCandidate` and `PrepareFrameForPresenter`. |
 | `present_feedback.h` | `PresentFeedbackQueue` and `HostTimeBridge`. |
 | `overlay_frame.h` | `OverlayFrame`, `OverlaySource` and `ValidateOverlayFrame`. |
+| `gpu_overlay_renderer.h` | `GpuOverlayRenderer`, the SDL_GPU presenter's drawing of an `OverlayFrame`. |
 | `presenter_selection.h` | `SelectPresenterBackend`. |
+| `core_video_surface.h` | `CoreVideoSurface`, the macOS handle for a `CVPixelBuffer` (Apple platforms only). |
 
 ## A hardware frame
 
@@ -45,6 +47,20 @@ A hardware decoder emits a `DecodedVideoFrame` with `PixelFormat::kOpaque`. Its 
 A handle states its `SurfaceLayout`: the plane format (`kNv12`, `kP010` or `kI420`) and the size in pixels. It may
 also be mappable. `Map()` returns the planes as read-only system memory and a keep-alive; the memory stays valid
 until the keep-alive is released.
+
+### The Core Video handle
+
+`CoreVideoSurface::Create` takes the pixel buffer as an opaque pointer, so the header holds no Objective-C or Core
+Video type, and retains it. It accepts bi-planar 4:2:0 in 8 bits (`kNv12`) and 10 bits (`kP010`), in video or full
+range, and returns `kUnimplemented` for any other pixel format, `kInvalidArgument` for a null buffer, and retains
+nothing on failure. A buffer without an `IOSurface` is accepted: `HasIoSurface()` is false, and a presenter must
+not try to import it, though it can still be mapped.
+
+`Layout()` is the buffer's pixel size and plane format. `Map()` locks the buffer read-only, returns both planes with
+their real strides (a stride may exceed the plane's row bytes), and its keep-alive unlocks and releases the buffer's
+own reference. A mapping therefore stays valid after the surface and the frame are gone, and any number of mappings
+can coexist. The range and the matrix stay on `DecodedVideoFrame::color`; the handle carries no colour. `PixelBuffer()`
+returns the retained buffer for the Metal presenter's import.
 
 ### Ownership
 
@@ -153,8 +169,18 @@ The spans stay valid until the next `BuildOverlay` call. `ValidateOverlayFrame` 
 rely on: batches in order and inside the vertices, scissors inside the target, updates inside their atlas with one
 byte per pixel, and finite positions.
 
-The SDL_GPU presenter still draws the overlay through `GpuOverlay`, which hands SDL types to the UI renderer.
-Moving it to `OverlayFrame` is the first follow-up, because the Metal presenter cannot run that code.
+`Presenter::SetOverlaySource` installs the source, and a null source removes it. A presenter calls `BuildOverlay` once
+per presented refresh, after it has acquired its target, and passes the target's size in pixels and its pixel density.
+It validates the frame before it draws anything. An invalid frame fails that `Present` with the validation status,
+draws no overlay and counts a dropped video frame only when the request carried one. The presenter conformance suite
+checks both rules for the model presenter and the SDL_GPU presenter.
+
+The SDL_GPU presenter draws the overlay with `GpuOverlayRenderer`. It owns the `ui` shader pair and pipeline, the
+vertex buffer and its transfer buffer, the two single-channel atlas textures and the sampler, all counted by
+`GpuResourceCounters`. It creates or replaces an atlas texture when an update names a different size, uploads only the
+rectangle of each update and draws the batches inside the video render pass, after the video. Replacing the source
+creates a fresh renderer, so the new source's first frame sends both atlases whole. The desktop UI's
+`UiOverlayBuilder` is the production source ([desktop UI renderer](desktop-ui.md)).
 
 ## Choosing a presenter
 
@@ -175,3 +201,4 @@ Moving it to `OverlayFrame` is the first follow-up, because the Metal presenter 
 |--------|--------|
 | `penumbra_desktop_presenter_test` | The path table and the hardware rule, frame preparation and its lifetimes, the sink's three surface outcomes, the feedback queue, the clock bridge, overlay validation, presenter selection, and the conformance suite on the model presenter in both drive modes. No GPU. |
 | `penumbra_desktop_golden_test` | The same conformance suite on the SDL_GPU presenter, next to the golden frames. |
+| `penumbra_desktop_core_video_test` | macOS only. `CoreVideoSurface` on NV12 and P010 buffers in both ranges: layout, strides, retain and lock balance in every release order, rejected formats, and the mapped path rendering the same pixels as the CPU frame, with padded rows. |

@@ -19,7 +19,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "penumbra/desktop/video/color_conversion.h"
-#include "penumbra/desktop/video/overlay.h"
+#include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/plane_layout.h"
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
@@ -28,6 +28,8 @@
 #include "penumbra/interface/stream_info.h"
 
 namespace penumbra::desktop {
+
+class GpuOverlayRenderer;
 
 struct GpuResourceCounters {
   std::atomic<int64_t> textures{0};
@@ -114,7 +116,7 @@ class GpuPresenter final : public Presenter {
   void SetObserver(std::shared_ptr<PresenterObserver> observer) override;
   void SetContentFrameRate(Rational frame_rate) override;
   void RequestRefresh(RefreshDemand demand) override;
-  void SetOverlay(std::shared_ptr<GpuOverlay> overlay);
+  void SetOverlaySource(std::shared_ptr<OverlaySource> source) override;
   void SetWindowLifetime(std::shared_ptr<void> lifetime);
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override;
   [[nodiscard]] PresenterStats Stats() const override;
@@ -213,9 +215,12 @@ class GpuPresenter final : public Presenter {
   absl::StatusOr<TargetSurface> AcquireTarget(SDL_GPUCommandBuffer* commands);
   absl::StatusOr<PixelRect> RecordVideoPass(SDL_GPUCommandBuffer* commands,
                                             const TargetSurface& target,
-                                            const PresentRequest& request);
-  [[nodiscard]] OverlayTarget OverlayTargetOf(
+                                            const PresentRequest& request,
+                                            const OverlayFrame& overlay);
+  [[nodiscard]] OverlayTargetInfo OverlayTargetOf(
       const TargetSurface& target) const;
+  absl::StatusOr<OverlayFrame> BuildOverlayFrame(SDL_GPUCommandBuffer* commands,
+                                                 const TargetSurface& target);
   void DrawVideo(SDL_GPURenderPass* pass, SDL_GPUCommandBuffer* commands,
                  const BoundFrame& frame, const ConversionParams& params,
                  SDL_GPUGraphicsPipeline* pipeline,
@@ -246,7 +251,8 @@ class GpuPresenter final : public Presenter {
   DisplayRateMatchPlan rate_match_;
   PresenterStats stats_;
   std::shared_ptr<PresenterObserver> observer_;
-  std::shared_ptr<GpuOverlay> overlay_;
+  std::shared_ptr<OverlaySource> overlay_source_;
+  std::unique_ptr<GpuOverlayRenderer> overlay_renderer_;
   uint64_t refresh_sequence_ = 0;
 };
 

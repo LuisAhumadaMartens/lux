@@ -3,8 +3,10 @@
 #include <SDL3/SDL_mouse.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -24,10 +26,15 @@
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/caption_frame.h"
 #include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/embedded_font.h"
+#include "lux/desktop_ui/font_face.h"
 #include "lux/desktop_ui/geometry.h"
 #include "lux/desktop_ui/layout.h"
+#include "lux/desktop_ui/overlay_builder.h"
 #include "lux/desktop_ui/strings.h"
+#include "lux/desktop_ui/text_shaper.h"
 #include "penumbra/desktop/desktop_port.h"
+#include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/decoded_frame.h"
@@ -511,6 +518,91 @@ TEST_F(DesktopUiGoldenTest, HiDpiKeepsAdBandGeometryInLogicalUnits) {
   ASSERT_TRUE(standard_layout.ad_countdown.has_value());
   EXPECT_EQ(high_layout.ad_countdown->origin,
             standard_layout.ad_countdown->origin);
+}
+
+std::uint32_t GlyphOf(char letter) {
+  static const std::unique_ptr<TextShaper> shaper =
+      *TextShaper::Create(EmbeddedFontData());
+  return shaper->Shape(std::string(1, letter), TextDirection::kLeftToRight)
+      .glyphs.front()
+      .glyph;
+}
+
+DrawList LetterList(char letter, float size) {
+  DrawList list;
+  list.DrawGlyph(GlyphOf(letter), Point{10.0F, 60.0F}, size,
+                 Rgba{1.0F, 1.0F, 1.0F, 1.0F});
+  return list;
+}
+
+int LargestDifference(const RgbaImage& first, const RgbaImage& second) {
+  int largest = 0;
+  if (first.pixels.size() != second.pixels.size()) {
+    return 255;
+  }
+  for (std::size_t index = 0; index < first.pixels.size(); ++index) {
+    largest =
+        std::max(largest, std::abs(static_cast<int>(first.pixels[index]) -
+                                   static_cast<int>(second.pixels[index])));
+  }
+  return largest;
+}
+
+bool HasInk(const RgbaImage& image) {
+  for (std::size_t index = 0; index + 2 < image.pixels.size(); index += 4) {
+    if (image.pixels[index] > 32) {
+      return true;
+    }
+  }
+  return false;
+}
+
+TEST_F(DesktopUiGoldenTest, ShowsCorrectGlyphsAfterTheAtlasResets) {
+  penumbra::desktop::GpuPresenterOptions options;
+  options.offscreen_logical_size =
+      penumbra::desktop::PixelSize{.width = 160, .height = 80};
+  std::unique_ptr<penumbra::desktop::GpuPresenter> presenter =
+      CreatePresenter(options);
+  std::unique_ptr<penumbra::desktop::GpuPresenter> reference =
+      CreatePresenter(options);
+  if (presenter == nullptr || reference == nullptr) {
+    return;
+  }
+  const std::shared_ptr<const FontFace> face =
+      *FontFace::Create(EmbeddedFontData());
+  const std::int64_t baseline = presenter->Context()->counters.Live();
+  {
+    const std::shared_ptr<UiOverlayBuilder> small =
+        *UiOverlayBuilder::Create(face, 32);
+    const std::shared_ptr<UiOverlayBuilder> large =
+        *UiOverlayBuilder::Create(face, 256);
+    presenter->SetOverlaySource(small);
+    reference->SetOverlaySource(large);
+    const auto render = [](penumbra::desktop::GpuPresenter& target,
+                           UiOverlayBuilder& builder, char letter, float size) {
+      builder.SetDrawList(LetterList(letter, size));
+      EXPECT_TRUE(target.Present(penumbra::desktop::PresentRequest{}).ok());
+      absl::StatusOr<RgbaImage> image = target.ReadbackTarget();
+      EXPECT_TRUE(image.ok());
+      return image.ok() ? *std::move(image) : RgbaImage{};
+    };
+    const RgbaImage first = render(*presenter, *small, 'H', 20.0F);
+    EXPECT_TRUE(HasInk(first));
+    EXPECT_LE(LargestDifference(first, render(*reference, *large, 'H', 20.0F)),
+              2);
+    const RgbaImage reset = render(*presenter, *small, 'W', 28.0F);
+    EXPECT_TRUE(HasInk(reset));
+    EXPECT_GT(LargestDifference(first, reset), 32);
+    EXPECT_LE(LargestDifference(reset, render(*reference, *large, 'W', 28.0F)),
+              2);
+    const RgbaImage partial = render(*presenter, *small, 'H', 20.0F);
+    EXPECT_LE(LargestDifference(first, partial), 2);
+    EXPECT_GT(small->VertexCount(), 0U);
+    presenter->SetOverlaySource(nullptr);
+    reference->SetOverlaySource(nullptr);
+  }
+  EXPECT_EQ(presenter->Context()->counters.Live(), baseline);
+  EXPECT_EQ(reference->Context()->counters.Live(), baseline);
 }
 
 TEST_F(DesktopUiGoldenTest, ReleasesEveryGpuResource) {
