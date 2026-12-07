@@ -264,7 +264,9 @@ TEST(HlsParserTest, FractionalDurationsKeepSegmentsContiguousInMicroseconds) {
   const std::array<std::string_view, 4> durations = {"9.9766", "10.01",
                                                      "9.9433", "10.01"};
   for (int segment = 0; segment < 200; ++segment) {
-    input += "#EXTINF:" + std::string(durations[segment % 4]) + ",\t\n";
+    input += "#EXTINF:" +
+             std::string(durations.at(static_cast<size_t>(segment) % 4)) +
+             ",\t\n";
     input += "#EXT-X-BYTERANGE:1000@" + std::to_string(segment * 1000) + "\n";
     input += "main.ts\n";
   }
