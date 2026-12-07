@@ -1,6 +1,7 @@
 add_executable(umbra_demux_unittests
   byte_queue_test.cc
   caption_extractor_test.cc
+  caption_reorder_test.cc
   ebml_test.cc
   fallback_policy_test.cc
   mkv_block_test.cc

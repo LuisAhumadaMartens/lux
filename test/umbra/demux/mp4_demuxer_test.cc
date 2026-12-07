@@ -782,6 +782,72 @@ TEST(Mp4DemuxerCaptionTest, SeiCaptionsLeaveAsTheirOwnStream) {
   EXPECT_EQ(Bytes(sample_data.begin(), sample_data.end()), sample.Data());
 }
 
+Bytes CaptionedSample(uint8_t display) {
+  Bytes sei_payload = {0xB5, 0x00, 0x31, 'G',  'A',     '9',  '4',
+                       0x03, 0x41, 0xFF, 0xFC, display, 0x80, 0xFF};
+  Bytes sei_nal = {0x06, 0x04, static_cast<uint8_t>(sei_payload.size())};
+  sei_nal.insert(sei_nal.end(), sei_payload.begin(), sei_payload.end());
+  sei_nal.push_back(0x80);
+  const Bytes slice = {0x65, 1, 2, 3, 4};
+  Writer sample;
+  sample.U32(static_cast<uint32_t>(sei_nal.size())).Add(sei_nal);
+  sample.U32(static_cast<uint32_t>(slice.size())).Add(slice);
+  return sample.Data();
+}
+
+size_t BFrameDisplayIndex(size_t decode_index) {
+  if (decode_index == 0) {
+    return 0;
+  }
+  const size_t group = (decode_index - 1) / 3;
+  const size_t slot = (decode_index - 1) % 3;
+  return (group * 3) + (slot == 0 ? 3 : slot);
+}
+
+TEST(Mp4DemuxerCaptionTest, CaptionsOfBFrameStreamsArriveInPresentationOrder) {
+  constexpr size_t kFrames = 13;
+  TrackSpec video = AvcTrack(kVideoId, kFrames, 8);
+  video.use_ctts = true;
+  for (size_t index = 0; index < kFrames; ++index) {
+    const Bytes data =
+        CaptionedSample(static_cast<uint8_t>(BFrameDisplayIndex(index)));
+    video.samples[index].size = static_cast<uint32_t>(data.size());
+    video.samples[index].cts =
+        static_cast<int32_t>((static_cast<int64_t>(BFrameDisplayIndex(index)) -
+                              static_cast<int64_t>(index) + 2) *
+                             1001);
+    video.data_override[index] = data;
+  }
+  ProgressiveSpec spec;
+  spec.tracks = {video};
+  const Parsed parsed(BuildProgressive(spec), 4096);
+  ASSERT_TRUE(parsed.result.status.ok()) << parsed.result.status;
+  ASSERT_EQ(parsed.output.items.size(), kFrames);
+  for (size_t index = 0; index < kFrames; ++index) {
+    const TimedMetadataItem& item = parsed.output.items[index];
+    EXPECT_EQ(item.payload.span()[1], index) << index;
+    EXPECT_EQ(item.time.value, static_cast<int64_t>((index + 2) * 1001));
+  }
+}
+
+TEST(Mp4DemuxerCaptionTest, CaptionsWithoutReorderingKeepDecodeOrder) {
+  constexpr size_t kFrames = 5;
+  TrackSpec video = AvcTrack(kVideoId, kFrames, 8);
+  for (size_t index = 0; index < kFrames; ++index) {
+    const Bytes data = CaptionedSample(static_cast<uint8_t>(index));
+    video.samples[index].size = static_cast<uint32_t>(data.size());
+    video.data_override[index] = data;
+  }
+  ProgressiveSpec spec;
+  spec.tracks = {video};
+  const Parsed parsed(BuildProgressive(spec), 4096);
+  ASSERT_TRUE(parsed.result.status.ok()) << parsed.result.status;
+  ASSERT_EQ(parsed.output.items.size(), kFrames);
+  for (size_t index = 0; index < kFrames; ++index) {
+    EXPECT_EQ(parsed.output.items[index].payload.span()[1], index);
+  }
+}
+
 TEST(Mp4DemuxerCaptionTest, CaptionExtractionCanBeDisabled) {
   Writer sample;
   sample.U32(4).U8(0x65).U8(1).U8(2).U8(3);

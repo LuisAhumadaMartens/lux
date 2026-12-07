@@ -12,7 +12,10 @@ The parser maps MPD type and duration, live metadata, Period ids, starts and
 durations, AdaptationSet ids and media types, Representation ids, bandwidth,
 and RFC 6381 codec lists. A Period without an id is identified by its position,
 and an AdaptationSet without an id by `#` and its position within the Period;
-a Representation must still declare an id. A Period-level `SupplementalProperty` or `EssentialProperty` with the
+a Representation must still declare an id. The media type of an AdaptationSet comes from its own `contentType` or
+`mimeType`, then from a `ContentComponent`, then from the first Representation that declares either, and last from the
+codec family of its `codecs` (`mp4a`, `ec-3`, `opus` and the like are audio; `wvtt` and `stpp` are text). A set that
+declares nothing is video, so the DASH-IF vectors that place `mimeType` on the Representation keep their audio. A Period-level `SupplementalProperty` or `EssentialProperty` with the
 scheme `urn:mpeg:dash:period-continuity:2015` or `urn:mpeg:dash:period-connectivity:2015` lists the ids of the Periods
 that the Period continues or connects to, separated by commas or white space, and the model keeps them as
 `continuous_with` and `connected_with`. The descriptors are not required to name the preceding Period, and ids that match
