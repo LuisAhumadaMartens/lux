@@ -33,6 +33,17 @@ written to a port. The ledger therefore tracks its scheduling estimate, but cann
 free samples already held inside a port. An actual port quota response and HLS/DASH segment-level admission need
 the segment scheduler and quota integration work described by ADR-0034.
 
+## Sample store
+
+[ADR-0049](../adr/0049-report-port-readiness-and-starvation-and-keep-the-forward-buffer-in-umbra.md) gives the
+forward and back buffers a single owner, `umbra::pipeline::SampleStore`, described in
+[presentation flow](presentation-flow.md#sample-store-and-ready-state). The store holds the samples themselves, so
+its byte totals are real and its buffered end does not depend on what a port has accepted. Fetching follows the
+goals above and port grants only drain the store. `EvictBefore` implements the back goal with the keyframe rule of
+this page and never removes unread samples, so memory pressure evicts the back buffer and stops fetching; it does
+not remove media ahead of the playhead. The store is on main with its tests. The state machine still forwards
+grants to the source and keeps the ledger described above until it adopts the store.
+
 ## State and events
 
 The start threshold controls the initial transition to `HAVE_FUTURE_DATA`; the rebuffer threshold controls the
