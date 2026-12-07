@@ -51,8 +51,26 @@ these checks. If the current video is incompatible, automatic selection can
 switch to an eligible compatible candidate; if none is eligible, it retains
 the current video and audio.
 For a muxed-only HLS audio group, the source does not select an unrelated
-audio rendition; playback of the muxed audio remains unsupported. Changing
-video between muxed-only and external-audio groups does not reconcile audio.
+audio rendition. Muxed audio plays instead (see below). Changing video between
+muxed-only and external-audio groups does not reconcile audio.
+
+### Muxed audio in HLS segments
+
+An HLS media playlist, or a variant whose audio group has no `URI`, carries its
+audio in the video segments. When no audio rendition is selected, the source
+accepts the first audio stream that the demuxer announces for the video
+segments and delivers it as pipeline track 2, next to the video on track 1.
+The description lists the audio stream, so the player opens an audio output and
+the audio becomes the media clock master. Without this the stream has no audio
+clock and drains at decode speed, because video alone is not paced yet.
+
+The muxed audio shares the video fetcher, so it follows the video through seeks
+and rendition switches. A seek keeps its stream information when the video
+demuxer keeps its own (transport streams); otherwise the next segment announces
+it again. When the video stream ends, the audio stream ends with it. The audio
+stream is not listed as an audio track, because the manifest declares no audio
+rendition for it, so it cannot be selected or disabled. When an audio rendition
+is selected, the source ignores any audio in the video segments.
 Audio recovery uses the first track with the selected ID and does not add other
 same-ID period tracks as alternatives; lookup itself is not period-scoped. It
 does not switch to a corresponding rendition in another audio group because

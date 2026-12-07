@@ -235,8 +235,8 @@ class RecordingSink : public SampleSink {
   void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                  std::vector<penumbra::EncodedSample> values) override {
     sample_tickets.push_back(ticket);
-    static_cast<void>(track_id);
     for (auto& sample : values) {
+      sample_track_ids.push_back(track_id);
       samples.push_back(std::move(sample));
     }
   }
@@ -261,6 +261,7 @@ class RecordingSink : public SampleSink {
   SourceDescription description;
   std::vector<penumbra::EncodedSample> samples;
   std::vector<penumbra::SeekTicket> sample_tickets;
+  std::vector<uint32_t> sample_track_ids;
   std::vector<uint32_t> ended_tracks;
   std::vector<penumbra::SeekTicket> ended_tickets;
   std::optional<base::ErrorDetail> error;
@@ -1003,9 +1004,11 @@ TEST(AdaptiveSourceTest, HlsLiveSourceExposesFetchedSamplesAndSeekableRange) {
   environment.RunUntilIdle();
 
   ASSERT_TRUE(sink->opened);
-  ASSERT_EQ(sink->description.streams.size(), 1U);
+  ASSERT_EQ(sink->description.streams.size(), 2U);
   EXPECT_EQ(sink->description.streams.front().info.type(),
             penumbra::StreamType::kVideo);
+  EXPECT_EQ(sink->description.streams.back().info.type(),
+            penumbra::StreamType::kAudio);
   EXPECT_EQ(sink->description.duration, penumbra::MediaTime::Infinite());
   ASSERT_TRUE(sink->description.seekable_range.has_value());
   EXPECT_EQ(sink->description.seekable_range->start,
@@ -1103,6 +1106,139 @@ TEST(AdaptiveSourceTest, HlsLiveRefreshLoadsSelectedPlaylistBeforeFetching) {
   ASSERT_GE(requests.size(), 2U);
   EXPECT_EQ(requests[1].url, "https://cdn.example/segment2.ts");
   ASSERT_TRUE(sink->opened);
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
+TEST(AdaptiveSourceTest,
+     HlsVodMasterWaitsForEverySelectedPlaylistBeforeFetching) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.presentation = HlsAudioVideoPresentation(false);
+  config.manifest_url = "https://cdn.example/master.m3u8";
+  auto runner = config.runner;
+  auto transport = std::make_shared<PlaylistTransport>();
+  const std::string playlist =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:0\n"
+      "#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n";
+  ASSERT_TRUE(transport->video->SetScript(BodyScript(playlist)).ok());
+  ASSERT_TRUE(transport->audio->SetScript(BodyScript(playlist)).ok());
+  const auto fixture = ReadFixture("h264_aac.ts");
+  ASSERT_FALSE(fixture.empty());
+  ASSERT_TRUE(
+      transport->media
+          ->SetScript(BodyScript(std::string(fixture.begin(), fixture.end())))
+          .ok());
+  config.transport = transport;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  ASSERT_EQ(transport->video->Requests().size(), 1U);
+  ASSERT_GT(transport->video->Pump(), 0U);
+  environment.RunUntilIdle();
+  ASSERT_EQ(transport->audio->Requests().size(), 1U);
+  EXPECT_TRUE(transport->media->Requests().empty());
+  ASSERT_GT(transport->audio->Pump(), 0U);
+  environment.RunUntilIdle();
+  ASSERT_EQ(transport->media->Requests().size(), 2U);
+  for (const penumbra::HttpRequest& request : transport->media->Requests()) {
+    EXPECT_EQ(request.url, "https://cdn.example/segment.ts");
+  }
+  EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
+TEST(AdaptiveSourceTest,
+     HlsVodMasterBecomesStaticWithADurationAfterItsPlaylistLoads) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  manifest::Presentation presentation;
+  presentation.protocol = manifest::Protocol::kHls;
+  presentation.type = manifest::PresentationType::kDynamic;
+  presentation.duration = penumbra::TimeDelta::Unknown();
+  manifest::LiveInfo live;
+  live.window_start = penumbra::MediaTime::Zero();
+  live.window_end = penumbra::MediaTime::Zero();
+  presentation.live = live;
+  manifest::Track video = *MakeVideoTrack("ts", 1);
+  manifest::IndexLocation location;
+  location.uri = "https://cdn.example/live.m3u8";
+  video.segments =
+      manifest::SegmentIndexProvider::Deferred(std::move(location));
+  manifest::SwitchingSet set;
+  set.id = manifest::SwitchingSetId("video");
+  set.type = penumbra::StreamType::kVideo;
+  set.tracks.push_back(manifest::Freeze(std::move(video)));
+  manifest::Period period;
+  period.id = manifest::PeriodId("period");
+  period.start = penumbra::MediaTime::Zero();
+  period.duration = penumbra::TimeDelta::Unknown();
+  period.switching_sets.push_back(manifest::Freeze(std::move(set)));
+  presentation.periods.push_back(manifest::Freeze(std::move(period)));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  config.manifest_url = "https://cdn.example/master.m3u8";
+
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  const std::string playlist =
+      "#EXTM3U\n"
+      "#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-MEDIA-SEQUENCE:0\n"
+      "#EXTINF:4,\nsegment0.ts\n"
+      "#EXTINF:4,\nsegment1.ts\n"
+      "#EXTINF:4,\nsegment2.ts\n"
+      "#EXTINF:4,\nsegment3.ts\n"
+      "#EXTINF:4,\nsegment4.ts\n"
+      "#EXT-X-ENDLIST\n";
+  penumbra::test::HttpScript playlist_script;
+  playlist_script.request_start = absl::Milliseconds(0);
+  playlist_script.response_start = absl::Milliseconds(1);
+  playlist_script.completion = absl::Milliseconds(2);
+  penumbra::HttpChunk playlist_chunk;
+  playlist_chunk.data = penumbra::SharedBytes::Adopt(
+      std::vector<uint8_t>(playlist.begin(), playlist.end()));
+  playlist_chunk.arrival_time = absl::Milliseconds(2);
+  playlist_script.chunks.push_back(std::move(playlist_chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(playlist_script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  ASSERT_EQ(transport->Requests().size(), 1U);
+  EXPECT_EQ(transport->Requests()[0].url, "https://cdn.example/live.m3u8");
+
+  const std::vector<uint8_t> fixture = ReadFixture("h264_aac.ts");
+  ASSERT_FALSE(fixture.empty());
+  penumbra::test::HttpScript segment_script;
+  segment_script.request_start = absl::Milliseconds(0);
+  segment_script.response_start = absl::Milliseconds(1);
+  segment_script.completion = absl::Milliseconds(2);
+  penumbra::HttpChunk segment_chunk;
+  segment_chunk.data = penumbra::SharedBytes::Adopt(fixture);
+  segment_chunk.arrival_time = absl::Milliseconds(2);
+  segment_script.chunks.push_back(std::move(segment_chunk));
+  ASSERT_TRUE(transport->Pump() > 0U);
+  ASSERT_TRUE(transport->SetScript(std::move(segment_script)).ok());
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+
+  const std::vector<penumbra::HttpRequest> requests = transport->Requests();
+  ASSERT_GE(requests.size(), 2U);
+  EXPECT_EQ(requests[1].url, "https://cdn.example/segment0.ts");
+  EXPECT_FALSE(sink->error.has_value());
+  ASSERT_TRUE(sink->opened);
+  EXPECT_EQ(sink->description.duration,
+            penumbra::MediaTime::FromMicroseconds(20'000'000));
   runner->PostTask([&source] { source->Close(); });
   environment.RunUntilIdle();
 }
@@ -1590,8 +1726,7 @@ TEST(AdaptiveSourceTest, HlsLiveSeekableRangeRequiresValidBounds) {
   }
 }
 
-TEST(AdaptiveSourceTest,
-     HlsMuxedAudioGroupPreservesVideoWithoutUnrelatedAudio) {
+TEST(AdaptiveSourceTest, HlsMuxedAudioGroupPlaysItsAudioWithoutUnrelatedAudio) {
   for (const bool unrelated_audio : {false, true}) {
     SCOPED_TRACE(unrelated_audio);
     base::TestTaskEnvironment environment;
@@ -1652,9 +1787,12 @@ TEST(AdaptiveSourceTest,
     transport->Pump();
     environment.RunUntilIdle();
     ASSERT_TRUE(sink->opened);
-    ASSERT_EQ(sink->description.streams.size(), 1U);
+    ASSERT_EQ(sink->description.streams.size(), 2U);
     EXPECT_EQ(sink->description.streams.front().info.type(),
               penumbra::StreamType::kVideo);
+    EXPECT_EQ(sink->description.streams.back().info.type(),
+              penumbra::StreamType::kAudio);
+    EXPECT_EQ(sink->description.streams.back().info.track_id, 2U);
     EXPECT_TRUE(source->SelectedAudioTrackId().empty());
     ASSERT_EQ(transport->Requests().size(), 1U);
     EXPECT_EQ(transport->Requests().front().url,
@@ -1670,9 +1808,12 @@ TEST(AdaptiveSourceTest,
         EXPECT_FALSE(source->SelectAudioTrack(id.Value()));
       }
       source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+      source->RequestSamples(1, 2, std::numeric_limits<size_t>::max());
     });
     environment.RunUntilIdle();
     EXPECT_FALSE(sink->samples.empty());
+    EXPECT_GT(std::ranges::count(sink->sample_track_ids, 1U), 0);
+    EXPECT_GT(std::ranges::count(sink->sample_track_ids, 2U), 0);
     EXPECT_FALSE(sink->error.has_value());
   }
 }
@@ -2129,9 +2270,21 @@ struct HlsSeekFixture {
     }
   }
 
+  void RequestTrack(penumbra::SeekTicket ticket, uint32_t track_id) {
+    for (int round = 0; round < 8; ++round) {
+      runner->PostTask([this, ticket, track_id] {
+        source->RequestSamples(ticket, track_id,
+                               std::numeric_limits<size_t>::max());
+      });
+      environment.RunUntilIdle();
+      Settle();
+    }
+  }
+
   void SeekTo(penumbra::SeekTicket ticket, std::int64_t seconds) {
     sink->samples.clear();
     sink->sample_tickets.clear();
+    sink->sample_track_ids.clear();
     runner->PostTask([this, ticket, seconds] {
       source->Seek(ticket, penumbra::MediaTime::FromSeconds(seconds));
     });
@@ -2181,12 +2334,44 @@ TEST(AdaptiveSourceTest, HlsTransportStreamSeekKeepsTheOpenedDescription) {
   HlsSeekFixture fixture;
   fixture.Start({0, 0}, {"h264_aac.ts", "h264_aac.ts"});
   const size_t streams = fixture.sink->description.streams.size();
-  ASSERT_EQ(streams, 1U);
+  ASSERT_EQ(streams, 2U);
   fixture.SeekTo(2, 2);
   ASSERT_FALSE(fixture.sink->samples.empty());
   EXPECT_EQ(fixture.sink->description.streams.size(), streams);
   EXPECT_EQ(fixture.sink->description.streams.front().info.type(),
             penumbra::StreamType::kVideo);
+  EXPECT_EQ(fixture.sink->description.streams.back().info.type(),
+            penumbra::StreamType::kAudio);
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsTransportStreamDeliversItsMuxedAudioAndEndsIt) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "h264_aac.ts"});
+  fixture.Request(1);
+  fixture.RequestTrack(1, 2);
+  const auto audio_samples =
+      std::ranges::count(fixture.sink->sample_track_ids, 2U);
+  const auto video_samples =
+      std::ranges::count(fixture.sink->sample_track_ids, 1U);
+  EXPECT_GT(audio_samples, 0);
+  EXPECT_GT(video_samples, 0);
+  EXPECT_GT(std::ranges::count(fixture.sink->ended_tracks, 1U), 0);
+  EXPECT_GT(std::ranges::count(fixture.sink->ended_tracks, 2U), 0);
+  EXPECT_FALSE(fixture.sink->error.has_value());
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsTransportStreamDeliversMuxedAudioAfterASeek) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "h264_aac.ts"});
+  fixture.Request(1);
+  fixture.RequestTrack(1, 2);
+  fixture.SeekTo(2, 2);
+  fixture.RequestTrack(2, 2);
+  EXPECT_GT(std::ranges::count(fixture.sink->sample_track_ids, 2U), 0);
+  EXPECT_GT(std::ranges::count(fixture.sink->ended_tickets, 2U), 0);
+  EXPECT_FALSE(fixture.sink->error.has_value());
   fixture.Close();
 }
 
@@ -3166,7 +3351,7 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
       "<MPD type='static' mediaPresentationDuration='PT2S'>"
       "<BaseURL>https://cdn.example/video.mp4</BaseURL>"
       "<Period id='p' duration='PT2S'>"
-      "<AdaptationSet id='a' mimeType='video/mp4'>"
+      "<AdaptationSet id='a' mimeType='video/mp4' startWithSAP='1'>"
       "<Representation id='video' bandwidth='1000000'>"
       "<SegmentBase indexRange='1213-1276' indexRangeExact='true'>"
       "<Initialization range='0-1212'/></SegmentBase>"
@@ -7012,27 +7197,103 @@ TEST(AdaptiveSourceTest, AccurateSeekKeepsRequestedPosition) {
   EXPECT_EQ(point.decode_time, penumbra::MediaTime::FromMilliseconds(5500));
 }
 
+AdaptiveSourceConfig WithStartWithSap(AdaptiveSourceConfig config,
+                                      std::optional<int32_t> sap) {
+  manifest::Presentation presentation = *config.presentation;
+  manifest::Period period = *presentation.periods.front();
+  manifest::SwitchingSet set = *period.switching_sets.front();
+  manifest::Track track = *set.tracks.front();
+  manifest::DashTrackExtension extension;
+  extension.start_with_sap = sap;
+  track.extension = std::move(extension);
+  set.tracks.front() = manifest::Freeze(std::move(track));
+  period.switching_sets.front() = manifest::Freeze(std::move(set));
+  presentation.periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  return config;
+}
+
+AdaptiveSourceConfig WithHlsIndependentSegments(AdaptiveSourceConfig config,
+                                                bool independent) {
+  manifest::Presentation presentation = *config.presentation;
+  presentation.protocol = manifest::Protocol::kHls;
+  manifest::HlsPresentationExtension hls;
+  hls.independent_segments = independent;
+  presentation.hls = std::move(hls);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  return config;
+}
+
+SeekPoint FastSeekPoint(AdaptiveSourceConfig config, int64_t milliseconds,
+                        FastSeekSnap snap) {
+  auto source = AdaptiveSource::Create(std::move(config));
+  EXPECT_TRUE(source.ok()) << source.status();
+  return (*source)->ResolveSeek(
+      penumbra::MediaTime::FromMilliseconds(milliseconds), SeekMode::kFast,
+      snap);
+}
+
 TEST(AdaptiveSourceTest, FastSeekChoosesContainingSegmentBoundary) {
   base::TestTaskEnvironment environment;
-  auto source = AdaptiveSource::Create(MakeConfig(environment));
-  ASSERT_TRUE(source.ok()) << source.status();
   const SeekPoint point =
-      (*source)->ResolveSeek(penumbra::MediaTime::FromMilliseconds(5500),
-                             SeekMode::kFast, FastSeekSnap::kPrevious);
-  EXPECT_EQ(point.presentation_time,
-            penumbra::MediaTime::FromMilliseconds(5500));
+      FastSeekPoint(WithStartWithSap(MakeConfig(environment), 1), 5500,
+                    FastSeekSnap::kPrevious);
+  EXPECT_EQ(point.presentation_time, penumbra::MediaTime::FromSeconds(4));
   EXPECT_EQ(point.decode_time, penumbra::MediaTime::FromSeconds(4));
 }
 
 TEST(AdaptiveSourceTest, FastSeekNearestChoosesNearestSegmentBoundary) {
   base::TestTaskEnvironment environment;
-  auto source = AdaptiveSource::Create(MakeConfig(environment));
-  ASSERT_TRUE(source.ok()) << source.status();
   const SeekPoint point =
-      (*source)->ResolveSeek(penumbra::MediaTime::FromMilliseconds(6500),
-                             SeekMode::kFast, FastSeekSnap::kNearest);
+      FastSeekPoint(WithStartWithSap(MakeConfig(environment), 2), 6500,
+                    FastSeekSnap::kNearest);
   EXPECT_EQ(point.presentation_time, penumbra::MediaTime::FromSeconds(8));
   EXPECT_EQ(point.decode_time, penumbra::MediaTime::FromSeconds(8));
+}
+
+TEST(AdaptiveSourceTest, FastSeekSnapsToHlsSegmentsDeclaredIndependent) {
+  base::TestTaskEnvironment environment;
+  const SeekPoint previous =
+      FastSeekPoint(WithHlsIndependentSegments(MakeConfig(environment), true),
+                    5500, FastSeekSnap::kPrevious);
+  EXPECT_EQ(previous.presentation_time, penumbra::MediaTime::FromSeconds(4));
+  EXPECT_EQ(previous.decode_time, penumbra::MediaTime::FromSeconds(4));
+  const SeekPoint nearest =
+      FastSeekPoint(WithHlsIndependentSegments(MakeConfig(environment), true),
+                    6500, FastSeekSnap::kNearest);
+  EXPECT_EQ(nearest.presentation_time, penumbra::MediaTime::FromSeconds(8));
+  EXPECT_EQ(nearest.decode_time, penumbra::MediaTime::FromSeconds(8));
+}
+
+TEST(AdaptiveSourceTest, FastSeekIsAccurateWhenSegmentsMayNotStartOnKeyframes) {
+  base::TestTaskEnvironment environment;
+  struct Case {
+    const char* name;
+    AdaptiveSourceConfig config;
+  };
+  const std::vector<Case> cases = {
+      {"dash without startWithSAP", MakeConfig(environment)},
+      {"dash startWithSAP 0", WithStartWithSap(MakeConfig(environment), 0)},
+      {"dash startWithSAP 3 (open GOP)",
+       WithStartWithSap(MakeConfig(environment), 3)},
+      {"hls without EXT-X-INDEPENDENT-SEGMENTS",
+       WithHlsIndependentSegments(MakeConfig(environment), false)},
+  };
+  for (const Case& test_case : cases) {
+    SCOPED_TRACE(test_case.name);
+    const SeekPoint previous =
+        FastSeekPoint(test_case.config, 5500, FastSeekSnap::kPrevious);
+    EXPECT_EQ(previous.presentation_time,
+              penumbra::MediaTime::FromMilliseconds(5500));
+    EXPECT_EQ(previous.decode_time, penumbra::MediaTime::FromSeconds(4));
+    const SeekPoint nearest =
+        FastSeekPoint(test_case.config, 6500, FastSeekSnap::kNearest);
+    EXPECT_EQ(nearest.presentation_time,
+              penumbra::MediaTime::FromMilliseconds(6500));
+    EXPECT_EQ(nearest.decode_time, penumbra::MediaTime::FromSeconds(4));
+  }
 }
 
 TEST(AdaptiveSourceTest, LiveDurationIsReportedAsInfinite) {

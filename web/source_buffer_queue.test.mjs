@@ -161,3 +161,16 @@ test("rejects invalid configuration and external updates", async () => {
   buffer.updating = true;
   await assert.rejects(makeQueue(buffer).append(new Uint8Array()), /outside the queue/);
 });
+
+test("can pass quota failures through without evicting", async () => {
+  const buffer = new FakeSourceBuffer();
+  buffer.ranges = [[0, 50]];
+  buffer.quotaFailures = 1;
+  const queue = new SourceBufferQueue(buffer, {
+    currentTime: () => 40,
+    backBufferSeconds: 5,
+    evictOnQuota: false,
+  });
+  await assert.rejects(queue.append(new Uint8Array([1])), { name: "QuotaExceededError" });
+  assert.deepEqual(buffer.calls.map((call) => call[0]), ["append"]);
+});

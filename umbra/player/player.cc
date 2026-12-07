@@ -293,8 +293,20 @@ void Deliver(const pipeline::MediaEvent& event, const Registry& registry,
 
 class Settings::Impl {
  public:
-  explicit Impl(settings::Platform platform)
+  explicit Impl(settings::Platform platform, bool nearest_fast_seek = false)
       : store_(settings::GetRegistry(), platform) {
+    if (nearest_fast_seek) {
+      const absl::Status status = store_.Set(
+          settings::Layer::kPortDefault, settings::kPlaybackSeekFastModeSnap,
+          settings::PlaybackSeekFastModeSnap::kNearest);
+      if (!status.ok()) {
+        const std::string message = absl::StrCat(
+            "Cannot configure the fast seek default: ", status.ToString(),
+            "\n");
+        static_cast<void>(std::fputs(message.c_str(), stderr));
+        std::abort();
+      }
+    }
     if (platform == settings::Platform::kWeb) {
       const absl::Status status =
           store_.Set(settings::Layer::kPortDefault, settings::kNetworkCmcdMode,
@@ -485,7 +497,9 @@ class Player::Impl {
         load_text_track_(std::move(dependencies.load_text_track)),
         qoe_enabled_(std::move(options.qoe_enabled)),
         statistics_(qoe_enabled_ ? qoe_enabled_() : true),
-        settings_(std::make_unique<Settings::Impl>(CurrentPlatform())),
+        settings_(std::make_unique<Settings::Impl>(
+            CurrentPlatform(),
+            options.fast_seek_snap == FastSeekSnap::kNearest)),
         control_(control),
         machine_(*factory_, std::move(control), MakeConfig(options, settings_)),
         log_level_(ReadLogLevel(settings_)),
@@ -646,7 +660,12 @@ class Player::Impl {
     if (!std::isfinite(seconds)) {
       return false;
     }
+    Trace(TraceCategory::kPlayer, fast ? "player.fast_seek" : "player.seek");
     if (fast) {
+      if (const auto snap = settings_.Get("playback.seek.fast_mode_snap");
+          snap.has_value()) {
+        machine_.SetFastSeekSnap(FastSeekSnapFrom(*snap));
+      }
       static_cast<void>(machine_.FastSeek(FromSeconds(seconds), seconds));
     } else {
       static_cast<void>(machine_.Seek(FromSeconds(seconds), seconds));
@@ -921,6 +940,10 @@ class Player::Impl {
   static pipeline::PlaybackStateMachine::Config MakeConfig(
       const PlayerOptions& options, const Settings& settings) {
     pipeline::PlaybackStateMachine::Config config;
+    if (const auto snap = settings.Get("playback.seek.fast_mode_snap");
+        snap.has_value()) {
+      config.fast_seek_snap = FastSeekSnapFrom(*snap);
+    }
     const auto start_threshold = settings.Get("buffer.start_threshold_ms");
     const auto rebuffer_threshold =
         settings.Get("buffer.rebuffer_threshold_ms");
@@ -946,10 +969,14 @@ class Player::Impl {
         static_cast<int>(std::get<std::int64_t>(*timeupdate_interval));
     config.minimum_audible_rate = options.minimum_audible_rate;
     config.maximum_audible_rate = options.maximum_audible_rate;
-    config.fast_seek_snap = options.fast_seek_snap == FastSeekSnap::kNearest
-                                ? pipeline::FastSeekSnap::kNearest
-                                : pipeline::FastSeekSnap::kPrevious;
     return config;
+  }
+
+  static pipeline::FastSeekSnap FastSeekSnapFrom(const SettingValue& value) {
+    const auto* name = std::get_if<std::string>(&value);
+    return name != nullptr && *name == "nearest"
+               ? pipeline::FastSeekSnap::kNearest
+               : pipeline::FastSeekSnap::kPrevious;
   }
 
   absl::Status ConfigureTlsPostQuantumMode(const SettingValue& value) {
@@ -980,6 +1007,19 @@ class Player::Impl {
     return absl::OkStatus();
   }
 
+  bool ApplyPlaybackSetting(std::string_view key, const SettingValue& value) {
+    if (key == "playback.seek.fast_mode_snap") {
+      machine_.SetFastSeekSnap(FastSeekSnapFrom(value));
+      return true;
+    }
+    if (key == "player.events.timeupdate_interval_ms") {
+      static_cast<void>(machine_.SetTimeUpdateInterval(
+          static_cast<int>(std::get<std::int64_t>(value))));
+      return true;
+    }
+    return false;
+  }
+
   void ApplySetting(std::string_view key, const SettingValue& value) {
     if (key == "observability.log.level" &&
         std::holds_alternative<std::string>(value)) {
@@ -1008,9 +1048,7 @@ class Player::Impl {
       }
       return;
     }
-    if (key == "player.events.timeupdate_interval_ms") {
-      static_cast<void>(machine_.SetTimeUpdateInterval(
-          static_cast<int>(std::get<std::int64_t>(value))));
+    if (ApplyPlaybackSetting(key, value)) {
       return;
     }
     if (key == "buffer.start_threshold_ms" ||

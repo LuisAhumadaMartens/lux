@@ -27,7 +27,8 @@ target_compile_definitions(desktop_ui_golden_test PRIVATE
   LUX_UI_ACTUAL_DIR="${CMAKE_CURRENT_BINARY_DIR}/actual")
 target_link_libraries(desktop_ui_golden_test PRIVATE
   lux::desktop_ui umbra::observability umbra::pipeline umbra::text
-  umbra::ui_test_support lux_test::fake_port GTest::gtest_main ZLIB::ZLIB)
+  umbra::ui_test_support lux_test::fake_port lux_test::player_fixture
+  GTest::gtest_main ZLIB::ZLIB)
 lux_target_options(desktop_ui_golden_test)
 set(_golden_properties LABELS golden)
 if(LUX_SANITIZER STREQUAL "thread")

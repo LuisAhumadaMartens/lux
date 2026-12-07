@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 
 MEDIA_FILES = (
@@ -275,6 +276,87 @@ def plain_manifest_test(executable, fixtures, manifest, media):
     return 0
 
 
+def split_at_moof(data):
+    moof = 0
+    while moof + 8 <= len(data) and data[moof + 4 : moof + 8] != b"moof":
+        size = int.from_bytes(data[moof : moof + 4], "big")
+        if size < 8 or moof + size > len(data):
+            raise ValueError("Invalid fixture MP4 box")
+        moof += size
+    if moof + 8 > len(data):
+        raise ValueError("Fixture has no moof box")
+    return data[:moof], data[moof:]
+
+
+PACED_TOLERANCE_SECONDS = 0.3
+
+
+def check_paced_playback(returncode, stdout, stderr, elapsed, duration):
+    if returncode != 0:
+        return f"Playback exited with {returncode}\n{stderr.decode(errors='replace')}"
+    if elapsed < duration - PACED_TOLERANCE_SECONDS:
+        return (
+            f"Playback took {elapsed:.2f} s for {duration:.2f} s of media; "
+            "it was not paced"
+        )
+    if b"Audio output opened" not in stderr:
+        return "The audio output was never opened"
+    if b"dropped_frames=0" not in stdout:
+        return f"Frames were dropped: {stdout.decode(errors='replace')}"
+    return None
+
+
+def hls_paced_test(executable, fixtures, kind):
+    with tempfile.TemporaryDirectory(prefix="cli-hls-paced-", dir=".") as directory:
+        root = pathlib.Path(directory)
+        if kind == "ts":
+            shutil.copyfile(fixtures / "h264_aac.ts", root / "segment.ts")
+            duration = 2.02
+            playlist = (
+                "#EXTM3U\n#EXT-X-TARGETDURATION:3\n"
+                "#EXTINF:2.02,\nsegment.ts\n#EXT-X-ENDLIST\n"
+            )
+        else:
+            init, media = split_at_moof((fixtures / "fragmented_sidx.mp4").read_bytes())
+            (root / "init.mp4").write_bytes(init)
+            (root / "segment.m4s").write_bytes(media)
+            duration = 2.08
+            playlist = (
+                "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:3\n"
+                '#EXT-X-MAP:URI="init.mp4"\n'
+                "#EXTINF:2.08,\nsegment.m4s\n#EXT-X-ENDLIST\n"
+            )
+        (root / "index.m3u8").write_text(playlist, encoding="utf-8")
+        handler = functools.partial(RangeHandler, directory=directory)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        server.daemon_threads = False
+        server.requests = 0
+        server.request_paths = []
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}/index.m3u8"
+            started = time.monotonic()
+            result = subprocess.run(
+                [executable, "--headless", "--stats", url],
+                capture_output=True,
+                check=False,
+                timeout=60,
+            )
+            elapsed = time.monotonic() - started
+        finally:
+            server.shutdown()
+            server.server_close()
+            server_thread.join()
+        problem = check_paced_playback(
+            result.returncode, result.stdout, result.stderr, elapsed, duration
+        )
+        if problem is not None:
+            sys.stderr.write(problem + "\n")
+            return 1
+        return 0
+
+
 def adaptive_plain_test(executable, fixtures, kind, windowed=False):
     with tempfile.TemporaryDirectory(prefix="cli-adaptive-", dir=".") as directory:
         root = pathlib.Path(directory)
@@ -286,17 +368,9 @@ def adaptive_plain_test(executable, fixtures, kind, windowed=False):
             )
             expected = {"/manifest", "/segment.ts"}
         else:
-            data = (fixtures / "fragmented_sidx.mp4").read_bytes()
-            moof = 0
-            while moof + 8 <= len(data) and data[moof + 4 : moof + 8] != b"moof":
-                size = int.from_bytes(data[moof : moof + 4], "big")
-                if size < 8 or moof + size > len(data):
-                    raise ValueError("Invalid fixture MP4 box")
-                moof += size
-            if moof + 8 > len(data):
-                raise ValueError("Fixture has no moof box")
-            (root / "init.mp4").write_bytes(data[:moof])
-            (root / "segment.m4s").write_bytes(data[moof:])
+            init, media = split_at_moof((fixtures / "fragmented_sidx.mp4").read_bytes())
+            (root / "init.mp4").write_bytes(init)
+            (root / "segment.m4s").write_bytes(media)
             manifest = (
                 "<MPD type='static' mediaPresentationDuration='PT4S'>"
                 "<Period id='p' duration='PT4S'><AdaptationSet id='v' "
@@ -352,6 +426,8 @@ def main():
         return https_test(executable, fixtures)
     if mode == "hls-gap":
         return hls_gap_test(executable, fixtures)
+    if mode in ("hls-paced-ts", "hls-paced-fmp4"):
+        return hls_paced_test(executable, fixtures, mode.split("-")[2])
     if mode == "plain-dash":
         return plain_manifest_test(
             executable, fixtures, "cli_plain_dash.mpd", "fragmented_sidx.mp4"

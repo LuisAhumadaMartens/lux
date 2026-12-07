@@ -236,6 +236,47 @@ TEST(Mp4FragmentTest, SeekPointBeyondTheEndPicksTheLastFragment) {
   EXPECT_EQ(point->byte_offset, file.fragment_offsets[2]);
 }
 
+TEST(Mp4FragmentTest, OnlySidxReferencesThatStartWithAnAccessPointAreVerified) {
+  FragmentedSpec spec = TwoTrackSpec();
+  spec.with_sidx = true;
+  spec.fragments_without_sap = {1};
+  const FragmentedFile file = BuildFragmented(spec);
+  RecordingOutput output;
+  Mp4Demuxer demuxer(output);
+  ASSERT_TRUE(DriveBytes(demuxer, file.bytes, 1 << 20).status.ok());
+  ASSERT_NE(output.seek_map, nullptr);
+  const SeekMap& map = *output.seek_map;
+  const auto at = [](int64_t frames) {
+    return penumbra::MediaTime::FromMicroseconds(Micros(frames, 1001, 30000));
+  };
+
+  EXPECT_EQ(map.VerifiedAccessPointFor(at(5), false),
+            penumbra::MediaTime::Zero());
+  EXPECT_EQ(map.VerifiedAccessPointFor(at(9), false), at(8));
+  EXPECT_EQ(map.VerifiedAccessPointFor(at(5), true), at(8));
+  EXPECT_EQ(map.VerifiedAccessPointFor(at(1), true),
+            penumbra::MediaTime::Zero());
+  const std::optional<SeekPoint> decode = map.SeekPointFor(at(5));
+  ASSERT_TRUE(decode.has_value());
+  EXPECT_EQ(decode->byte_offset, file.fragment_offsets[1]);
+}
+
+TEST(Mp4FragmentTest, AFragmentedFileWithoutAnyAccessPointVerifiesNothing) {
+  FragmentedSpec spec = TwoTrackSpec();
+  spec.with_sidx = true;
+  spec.fragments_without_sap = {0, 1, 2};
+  const FragmentedFile file = BuildFragmented(spec);
+  RecordingOutput output;
+  Mp4Demuxer demuxer(output);
+  ASSERT_TRUE(DriveBytes(demuxer, file.bytes, 1 << 20).status.ok());
+  ASSERT_NE(output.seek_map, nullptr);
+  const penumbra::MediaTime target =
+      penumbra::MediaTime::FromMicroseconds(Micros(5, 1001, 30000));
+  EXPECT_FALSE(output.seek_map->VerifiedAccessPointFor(target, false));
+  EXPECT_FALSE(output.seek_map->VerifiedAccessPointFor(target, true));
+  EXPECT_TRUE(output.seek_map->SeekPointFor(target).has_value());
+}
+
 TEST(Mp4FragmentTest, MediaSegmentsAfterAnInitSegmentUseReset) {
   const FragmentedSpec spec = TwoTrackSpec();
   const FragmentedFile file = BuildFragmented(spec);

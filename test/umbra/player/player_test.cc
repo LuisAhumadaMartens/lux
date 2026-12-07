@@ -815,6 +815,73 @@ TEST_F(PlayerTest, FastSeekUsesTheConfiguredKeyframeSnapPolicy) {
   EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(2));
 }
 
+TEST_F(PlayerTest, FastSeekFollowsLiveChangesToTheSnapSetting) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll();
+  source_->keyframe_interval_ms = 1000;
+  Do([&] { EXPECT_TRUE(player_->FastSeek(1.6)); });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(1));
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("playback.seek.fast_mode_snap",
+                                         std::string("nearest")));
+  });
+  Do([&] { EXPECT_TRUE(player_->FastSeek(1.6)); });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(2));
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("playback.seek.fast_mode_snap",
+                                         std::string("previous")));
+  });
+  Do([&] { EXPECT_TRUE(player_->FastSeek(1.6)); });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(1));
+}
+
+TEST_F(PlayerTest, TheSnapSettingOverridesTheConstructionDefault) {
+  options_.fast_seek_snap = FastSeekSnap::kNearest;
+  Create();
+  ASSERT_NE(player_, nullptr);
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll();
+  source_->keyframe_interval_ms = 1000;
+  Do([&] {
+    const auto value = player_->settings().Get("playback.seek.fast_mode_snap");
+    ASSERT_TRUE(value.has_value());
+    EXPECT_EQ(std::get<std::string>(*value), "nearest");
+    EXPECT_TRUE(player_->FastSeek(1.6));
+  });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(2));
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("playback.seek.fast_mode_snap",
+                                         std::string("previous")));
+    EXPECT_TRUE(player_->FastSeek(1.6));
+  });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(1));
+}
+
+TEST_F(PlayerTest, ASnapSettingChangeAppliesToAFastSeekInTheSameTask) {
+  Create();
+  ASSERT_NE(player_, nullptr);
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  Preroll();
+  source_->keyframe_interval_ms = 1000;
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("playback.seek.fast_mode_snap",
+                                         std::string("nearest")));
+    EXPECT_TRUE(player_->FastSeek(1.6));
+  });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(2));
+  Do([this] {
+    ASSERT_FALSE(player_->settings().Set("playback.seek.fast_mode_snap",
+                                         std::string("previous")));
+    EXPECT_TRUE(player_->FastSeek(1.6));
+  });
+  EXPECT_EQ(Fake()->Seeks().back(), penumbra::MediaTime::FromSeconds(1));
+}
+
 TEST_F(PlayerTest, BufferedFollowsTheDataWrittenToThePort) {
   Create();
   SetSrc("https://example.test/a.mp4");

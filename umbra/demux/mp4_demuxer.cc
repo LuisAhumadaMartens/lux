@@ -502,8 +502,8 @@ void Mp4Demuxer::AnnounceMovie() {
     output_.OnSeekMap(
         std::make_shared<ProgressiveSeekMap>(std::move(seek_tracks), duration));
   } else {
-    output_.OnSeekMap(
-        std::make_shared<IndexedSeekMap>(std::vector<SeekPoint>(), duration));
+    output_.OnSeekMap(std::make_shared<IndexedSeekMap>(
+        std::vector<IndexedSeekPoint>(), duration));
   }
 }
 
@@ -598,9 +598,19 @@ absl::Status Mp4Demuxer::OnSidx(std::span<const uint8_t> payload,
     if (!micros.has_value()) {
       return codec::Corrupt("sidx time is out of range");
     }
-    index_points_[*micros] =
-        SeekPoint{.time = penumbra::MediaTime::FromMicroseconds(*micros),
-                  .byte_offset = offset};
+    IndexedSeekPoint entry{
+        .point = {.time = penumbra::MediaTime::FromMicroseconds(*micros),
+                  .byte_offset = offset},
+        .access_time = std::nullopt};
+    if (reference.starts_with_sap && !reference.hierarchical &&
+        (reference.sap_type == 1 || reference.sap_type == 2)) {
+      const std::optional<int64_t> access =
+          ToMicros(time + reference.sap_delta_time, sidx.timescale);
+      if (access.has_value()) {
+        entry.access_time = penumbra::MediaTime::FromMicroseconds(*access);
+      }
+    }
+    index_points_[*micros] = entry;
     time += reference.duration;
     if (kUnbounded - offset < reference.size) {
       return codec::Corrupt("sidx reference overflows the file offset");
@@ -611,7 +621,7 @@ absl::Status Mp4Demuxer::OnSidx(std::span<const uint8_t> payload,
   if (end_micros.has_value()) {
     index_end_micros_ = std::max(index_end_micros_, *end_micros);
   }
-  std::vector<SeekPoint> points;
+  std::vector<IndexedSeekPoint> points;
   points.reserve(index_points_.size());
   for (const auto& [key, point] : index_points_) {
     points.push_back(point);
