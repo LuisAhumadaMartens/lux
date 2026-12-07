@@ -23,6 +23,7 @@
 #include "absl/status/status.h"
 #include "umbra/base/url_redactor.h"
 #include "umbra/c_api/abi.h"
+#include "umbra/c_api/player_bridge.h"
 #include "umbra/c_api/testing.h"
 #include "umbra/player/events.h"
 #include "umbra/player/media_error.h"
@@ -82,6 +83,8 @@ struct PlayerContext {
   };
 
   std::unique_ptr<umbra::player::Player> player;
+  std::function<void(std::function<void()>, std::chrono::microseconds)>
+      post_task;
   std::vector<umbra::player::Subscription> subscriptions;
   std::mutex event_mutex;
   std::deque<QueuedEntry> events;
@@ -424,6 +427,46 @@ void SetPlayerCreator(PlayerCreator creator) {
 
 }
 
+namespace umbra::c_api::internal {
+
+lux_status AcquirePlayer(lux_handle player, PlayerBridge* bridge) {
+  const auto context = FindPlayer(player);
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
+  bridge->player = context->player.get();
+  bridge->post_task = context->post_task;
+  bridge->notify = [weak = std::weak_ptr<PlayerContext>(context)] {
+    if (const auto locked = weak.lock();
+        locked != nullptr && locked->notify != nullptr) {
+      locked->notify(locked->user_data);
+    }
+  };
+  return LUX_STATUS_OK;
+}
+
+lux_status PumpPlayer(lux_handle player) {
+  const auto context = FindPlayer(player);
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
+  PumpTasks(context);
+  if (!context->dispatching) {
+    context->dispatching = true;
+    context->player->DispatchEvents();
+    context->dispatching = false;
+  }
+  return LUX_STATUS_OK;
+}
+
+}
+
 extern "C" {
 
 uint32_t lux_c_api_version(void) { return LUX_C_API_VERSION; }
@@ -470,6 +513,7 @@ lux_status lux_player_create(const lux_player_config* config,
       locked->tasks.insert(position, {.due = due, .task = std::move(task)});
     }
   };
+  context->post_task = options.post_task;
   options.runs_on_sequence = [owner = context->owner] {
     return owner == std::this_thread::get_id();
   };
@@ -512,6 +556,7 @@ lux_status lux_player_destroy(lux_handle player) {
   if (const lux_status status = CheckOwner(context); status != 0) {
     return status;
   }
+  umbra::c_api::internal::ReleasePlayerUi(player);
   const auto slot_id = static_cast<uint32_t>(player);
   const std::scoped_lock lock(GetApiState().slots_mutex);
   PlayerSlot& slot =
