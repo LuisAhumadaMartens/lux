@@ -134,10 +134,39 @@ state; completion queues `timeupdate` and `seeked` once the port has presentable
 stream drained, after which playback ends. A seek while paused leaves the port paused and still waits for the
 target frame to become ready.
 
-The `playback.seek.default_mode` setting is for UI controls. The HTML `currentTime` setter remains accurate and
-`fastSeek()` remains fast regardless of that UI default. The source contract and fake source cover keyframe
-resolution; production demux-source integration, frame-numbered readback and sample-accurate audio onset require
-the source and desktop presenter work that is not yet present in this tree.
+The `playback.seek.default_mode` setting is for UI controls: the desktop window reads it when a key, pointer or
+touch gesture arrives and issues `fastSeek()` instead of the `currentTime` setter when it is `fast`, so a change
+applies to the next gesture. A click on the seek bar follows the setting. A drag scrubs with fast seeks and always
+ends with an accurate seek. The window also routes `seeking` and `seeked` to the interface, so the playhead moves
+to the position the player resolved and later `timeupdate` events apply. The HTML `currentTime` setter remains
+accurate and `fastSeek()` remains fast regardless of that UI default.
+
+The `playback.seek.fast_mode_snap` setting chooses between the previous and the nearest keyframe. The value of
+`PlayerOptions::fast_seek_snap` is its port default, so an integrator or user value overrides it. `fastSeek()` reads
+the setting when it runs, so a `Set` followed by `fastSeek()` in the same task uses the new policy.
+
+A source reports a keyframe as the presentation position only when it has verified one. The seek map of a source
+keeps the position used to start decoding separate from the verified position:
+
+- A progressive MP4 file snaps to a sync sample of its video track, or of its first track when it has no video. The
+  `nearest` policy compares the microsecond distances to the requested position.
+- A fragmented MP4 file snaps to a `sidx` reference that starts with a stream access point of type 1 or 2, at the
+  access point's time. A reference without one is not verified.
+- A Matroska file snaps to a cue of its video track, or of its first track when it has no video. Cluster timestamps
+  found by scanning, and cues that only name audio in a file with video, are not verified. Decoding still starts
+  early enough for the codec's seek pre-roll, but the pre-roll never moves the position.
+- An adaptive source resolves a fast seek to a segment boundary only when the boundary is known to be a keyframe: an
+  HLS presentation that declares `EXT-X-INDEPENDENT-SEGMENTS`, or a DASH representation whose `startWithSAP` is 1 or
+  2, set on the representation or inherited from its adaptation set. An explicit attribute on the representation
+  is never replaced by the adaptation set's value, even when it is malformed.
+
+A seek that cannot be verified is accurate: the source decodes from the previous keyframe and presents the requested
+position, and the `nearest` policy falls back to the previous boundary for adaptive sources. A verified position is
+clamped to the start of the timeline, so a negative first timestamp such as an AAC priming edit never moves a seek
+before zero, and a position past the duration is not used. The reference player aligns the audio of each track
+separately after a seek: a track trims samples before the target, pads a late start with silence and keeps the
+timestamps of the samples it passes on. Frame-numbered GPU readback across MP4, TS and WebM and the
+200-random-seek per-container run remain conformance evidence to add.
 
 ## Port contract assumptions
 
@@ -296,7 +325,7 @@ the port. Retries, failover and rendition exclusion belong to the sources (#127)
 | `defaultPlaybackStartPosition` via `#t=`, `srcObject`, `<source>` children (the public API of #95 has `src`, the `MediaError` object, `preload` as a stored hint and `canPlayType()`) | sources, #127 |
 | `suspend` after metadata for `preload` `metadata` (the player prefetches instead, which HTML allows) | sources, #127 |
 | Recoverable and transient errors as telemetry | #50 |
-| `fastSeek()`, seek to buffered ranges without a flush, seekable ranges other than `[0, duration]`, live windows | #91 |
+| Seek to buffered ranges without a flush, seekable ranges other than a source's known range | #91 |
 | Clock start on the first audio sample, `preservesPitch`, rate muting outside 0.25 to 4 (port and clock work; the machine only sets the rate) | #90, #92 |
 | Fragment pass-through (`WriteFragment`), text streams, several disjoint `buffered` ranges | sources, #91 |
 | Wiring `on_transition` and the recoverable errors to `LUX_TRACE` and telemetry | #50 |

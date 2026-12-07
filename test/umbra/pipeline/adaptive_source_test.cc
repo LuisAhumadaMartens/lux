@@ -3162,7 +3162,7 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
       "<MPD type='static' mediaPresentationDuration='PT2S'>"
       "<BaseURL>https://cdn.example/video.mp4</BaseURL>"
       "<Period id='p' duration='PT2S'>"
-      "<AdaptationSet id='a' mimeType='video/mp4'>"
+      "<AdaptationSet id='a' mimeType='video/mp4' startWithSAP='1'>"
       "<Representation id='video' bandwidth='1000000'>"
       "<SegmentBase indexRange='1213-1276' indexRangeExact='true'>"
       "<Initialization range='0-1212'/></SegmentBase>"
@@ -6696,27 +6696,103 @@ TEST(AdaptiveSourceTest, AccurateSeekKeepsRequestedPosition) {
   EXPECT_EQ(point.decode_time, penumbra::MediaTime::FromMilliseconds(5500));
 }
 
+AdaptiveSourceConfig WithStartWithSap(AdaptiveSourceConfig config,
+                                      std::optional<int32_t> sap) {
+  manifest::Presentation presentation = *config.presentation;
+  manifest::Period period = *presentation.periods.front();
+  manifest::SwitchingSet set = *period.switching_sets.front();
+  manifest::Track track = *set.tracks.front();
+  manifest::DashTrackExtension extension;
+  extension.start_with_sap = sap;
+  track.extension = std::move(extension);
+  set.tracks.front() = manifest::Freeze(std::move(track));
+  period.switching_sets.front() = manifest::Freeze(std::move(set));
+  presentation.periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  return config;
+}
+
+AdaptiveSourceConfig WithHlsIndependentSegments(AdaptiveSourceConfig config,
+                                                bool independent) {
+  manifest::Presentation presentation = *config.presentation;
+  presentation.protocol = manifest::Protocol::kHls;
+  manifest::HlsPresentationExtension hls;
+  hls.independent_segments = independent;
+  presentation.hls = std::move(hls);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  return config;
+}
+
+SeekPoint FastSeekPoint(AdaptiveSourceConfig config, int64_t milliseconds,
+                        FastSeekSnap snap) {
+  auto source = AdaptiveSource::Create(std::move(config));
+  EXPECT_TRUE(source.ok()) << source.status();
+  return (*source)->ResolveSeek(
+      penumbra::MediaTime::FromMilliseconds(milliseconds), SeekMode::kFast,
+      snap);
+}
+
 TEST(AdaptiveSourceTest, FastSeekChoosesContainingSegmentBoundary) {
   base::TestTaskEnvironment environment;
-  auto source = AdaptiveSource::Create(MakeConfig(environment));
-  ASSERT_TRUE(source.ok()) << source.status();
   const SeekPoint point =
-      (*source)->ResolveSeek(penumbra::MediaTime::FromMilliseconds(5500),
-                             SeekMode::kFast, FastSeekSnap::kPrevious);
-  EXPECT_EQ(point.presentation_time,
-            penumbra::MediaTime::FromMilliseconds(5500));
+      FastSeekPoint(WithStartWithSap(MakeConfig(environment), 1), 5500,
+                    FastSeekSnap::kPrevious);
+  EXPECT_EQ(point.presentation_time, penumbra::MediaTime::FromSeconds(4));
   EXPECT_EQ(point.decode_time, penumbra::MediaTime::FromSeconds(4));
 }
 
 TEST(AdaptiveSourceTest, FastSeekNearestChoosesNearestSegmentBoundary) {
   base::TestTaskEnvironment environment;
-  auto source = AdaptiveSource::Create(MakeConfig(environment));
-  ASSERT_TRUE(source.ok()) << source.status();
   const SeekPoint point =
-      (*source)->ResolveSeek(penumbra::MediaTime::FromMilliseconds(6500),
-                             SeekMode::kFast, FastSeekSnap::kNearest);
+      FastSeekPoint(WithStartWithSap(MakeConfig(environment), 2), 6500,
+                    FastSeekSnap::kNearest);
   EXPECT_EQ(point.presentation_time, penumbra::MediaTime::FromSeconds(8));
   EXPECT_EQ(point.decode_time, penumbra::MediaTime::FromSeconds(8));
+}
+
+TEST(AdaptiveSourceTest, FastSeekSnapsToHlsSegmentsDeclaredIndependent) {
+  base::TestTaskEnvironment environment;
+  const SeekPoint previous =
+      FastSeekPoint(WithHlsIndependentSegments(MakeConfig(environment), true),
+                    5500, FastSeekSnap::kPrevious);
+  EXPECT_EQ(previous.presentation_time, penumbra::MediaTime::FromSeconds(4));
+  EXPECT_EQ(previous.decode_time, penumbra::MediaTime::FromSeconds(4));
+  const SeekPoint nearest =
+      FastSeekPoint(WithHlsIndependentSegments(MakeConfig(environment), true),
+                    6500, FastSeekSnap::kNearest);
+  EXPECT_EQ(nearest.presentation_time, penumbra::MediaTime::FromSeconds(8));
+  EXPECT_EQ(nearest.decode_time, penumbra::MediaTime::FromSeconds(8));
+}
+
+TEST(AdaptiveSourceTest, FastSeekIsAccurateWhenSegmentsMayNotStartOnKeyframes) {
+  base::TestTaskEnvironment environment;
+  struct Case {
+    const char* name;
+    AdaptiveSourceConfig config;
+  };
+  const std::vector<Case> cases = {
+      {"dash without startWithSAP", MakeConfig(environment)},
+      {"dash startWithSAP 0", WithStartWithSap(MakeConfig(environment), 0)},
+      {"dash startWithSAP 3 (open GOP)",
+       WithStartWithSap(MakeConfig(environment), 3)},
+      {"hls without EXT-X-INDEPENDENT-SEGMENTS",
+       WithHlsIndependentSegments(MakeConfig(environment), false)},
+  };
+  for (const Case& test_case : cases) {
+    SCOPED_TRACE(test_case.name);
+    const SeekPoint previous =
+        FastSeekPoint(test_case.config, 5500, FastSeekSnap::kPrevious);
+    EXPECT_EQ(previous.presentation_time,
+              penumbra::MediaTime::FromMilliseconds(5500));
+    EXPECT_EQ(previous.decode_time, penumbra::MediaTime::FromSeconds(4));
+    const SeekPoint nearest =
+        FastSeekPoint(test_case.config, 6500, FastSeekSnap::kNearest);
+    EXPECT_EQ(nearest.presentation_time,
+              penumbra::MediaTime::FromMilliseconds(6500));
+    EXPECT_EQ(nearest.decode_time, penumbra::MediaTime::FromSeconds(4));
+  }
 }
 
 TEST(AdaptiveSourceTest, LiveDurationIsReportedAsInfinite) {

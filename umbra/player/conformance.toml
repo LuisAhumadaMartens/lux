@@ -199,8 +199,14 @@ cpp = ["FastSeek"]
 status = "implemented"
 since = "M1"
 stability = "experimental"
-tests = ["PlayerTest.FastSeekSeeksLikeTheCurrentTimeSetter"]
-note = "Seeks exactly until #91 adds a keyframe index."
+tests = [
+  "PlayerTest.FastSeekSeeksLikeTheCurrentTimeSetter",
+  "PlayerTest.FastSeekUsesTheConfiguredKeyframeSnapPolicy",
+  "PlayerTest.FastSeekFollowsLiveChangesToTheSnapSetting",
+  "PlayerTest.TheSnapSettingOverridesTheConstructionDefault",
+  "PlayerTest.ASnapSettingChangeAppliesToAFastSeekInTheSameTask",
+]
+note = "Selects a verified keyframe using playback.seek.fast_mode_snap, which applies to the next seek. PlayerOptions::fast_seek_snap is its construction default."
 
 [[row]]
 name = "seeking"
@@ -239,7 +245,7 @@ tests = [
   "PlayerTest.BufferedFollowsTheSamplesUmbraHolds",
   "PlayerTest.BufferedStartsAtTheSeekTarget",
 ]
-note = "At most one range until #91."
+note = "At most one contiguous range."
 
 [[row]]
 name = "seekable"
@@ -253,7 +259,7 @@ tests = [
   "WptSeekingSeekToMaxValue.ClampsToTheEndOfTheSeekableRange",
   "WptSeekingSeekToNegativeTime.ClampsToTheStartOfTheSeekableRange",
 ]
-note = "Live DVR windows follow with #91."
+note = "Live sources report their DVR window."
 
 [[row]]
 name = "readyState"

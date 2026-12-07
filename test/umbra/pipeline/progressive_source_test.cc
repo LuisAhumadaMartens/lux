@@ -18,6 +18,8 @@
 #include "fake_data_source.h"
 #include "fake_port.h"
 #include "gtest/gtest.h"
+#include "mkv_builder.h"
+#include "mp4_builder.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
@@ -149,6 +151,226 @@ TEST_F(ProgressiveSourceTest, PlaysTransportStreamToEndOfStream) {
 
 TEST_F(ProgressiveSourceTest, PlaysMp3ToEndOfStream) {
   PlayFixture("packed_mp3.mp3", false);
+}
+
+class ProgressiveSeekResolutionTest : public ProgressiveSourceTest {
+ protected:
+  std::unique_ptr<ProgressiveSource> OpenBytes(std::vector<uint8_t> bytes) {
+    source_data_ = std::make_shared<source::test::FakeDataSource>(
+        std::move(bytes), true, true, runner_);
+    auto created = ProgressiveSource::Create(source_data_, runner_, redactor_);
+    EXPECT_TRUE(created.ok());
+    if (!created.ok()) {
+      return nullptr;
+    }
+    auto source = std::move(*created);
+    sink_ = std::make_shared<RecordingSink>();
+    EXPECT_TRUE(runner_->PostTask(
+        [raw = source.get(), sink = sink_] { raw->Open(sink); }));
+    Run();
+    EXPECT_TRUE(sink_->description.has_value());
+    if (!sink_->description.has_value()) {
+      return nullptr;
+    }
+    for (const penumbra::StreamConfig& stream : sink_->description->streams) {
+      EXPECT_TRUE(
+          runner_->PostTask([raw = source.get(), id = stream.info.track_id] {
+            raw->RequestSamples(1, id, 1000);
+          }));
+      Run();
+    }
+    return source;
+  }
+
+  static SeekPoint Resolve(const ProgressiveSource& source, int64_t millis,
+                           FastSeekSnap snap = FastSeekSnap::kPrevious) {
+    return source.ResolveSeek(penumbra::MediaTime::FromMilliseconds(millis),
+                              SeekMode::kFast, snap);
+  }
+
+  static penumbra::MediaTime Millis(int64_t millis) {
+    return penumbra::MediaTime::FromMilliseconds(millis);
+  }
+
+  static demux::test::MkvTrackSpec Video() {
+    demux::test::MkvTrackSpec track;
+    track.number = 1;
+    track.codec = demux::test::MkvTestCodec::kVp9;
+    track.default_duration_ns = 200000000;
+    return track;
+  }
+
+  static demux::test::MkvTrackSpec Opus() {
+    demux::test::MkvTrackSpec track;
+    track.number = 2;
+    track.codec = demux::test::MkvTestCodec::kOpus;
+    track.codec_delay_ns = 6500000;
+    track.seek_pre_roll_ns = 80000000;
+    return track;
+  }
+
+  static demux::test::MkvFileSpec Webm(
+      std::vector<demux::test::MkvTrackSpec> tracks, bool cues) {
+    demux::test::MkvFileSpec spec;
+    spec.duration = 3000;
+    spec.tracks = std::move(tracks);
+    size_t index = 0;
+    for (size_t cluster = 0; cluster < 3; ++cluster) {
+      demux::test::MkvClusterSpec item;
+      item.timestamp = cluster * 1000;
+      for (int16_t tick = 0; tick < 1000; tick += 200) {
+        demux::test::MkvBlockSpec video;
+        video.track = 1;
+        video.relative_ticks = tick;
+        video.key = tick == 0;
+        video.frames = {demux::test::FrameBytes(1, index, 100 + index)};
+        item.blocks.push_back(video);
+        demux::test::MkvBlockSpec audio;
+        audio.track = 2;
+        audio.relative_ticks = tick;
+        audio.frames = {demux::test::FrameBytes(2, index, 40)};
+        audio.frames[0][0] = 0xF8;
+        item.blocks.push_back(audio);
+        ++index;
+      }
+      spec.clusters.push_back(item);
+    }
+    spec.cues = cues;
+    return spec;
+  }
+
+  std::shared_ptr<RecordingSink> sink_;
+};
+
+TEST_F(ProgressiveSeekResolutionTest,
+       AVideoCueIsTheExactPositionDespitePreRoll) {
+  auto source =
+      OpenBytes(demux::test::BuildMkv(Webm({Video(), Opus()}, true)).bytes);
+  ASSERT_NE(source, nullptr);
+
+  const SeekPoint exact = Resolve(*source, 2000);
+  EXPECT_EQ(exact.presentation_time, Millis(2000));
+  EXPECT_EQ(exact.decode_time, Millis(2000));
+  const SeekPoint inside = Resolve(*source, 2600);
+  EXPECT_EQ(inside.presentation_time, Millis(2000));
+  EXPECT_EQ(inside.decode_time, Millis(2000));
+  const SeekPoint nearest = Resolve(*source, 1600, FastSeekSnap::kNearest);
+  EXPECT_EQ(nearest.presentation_time, Millis(2000));
+  EXPECT_EQ(nearest.decode_time, Millis(2000));
+}
+
+TEST_F(ProgressiveSeekResolutionTest, AWebmWithoutCuesSeeksExactly) {
+  auto source =
+      OpenBytes(demux::test::BuildMkv(Webm({Video(), Opus()}, false)).bytes);
+  ASSERT_NE(source, nullptr);
+
+  for (const FastSeekSnap snap :
+       {FastSeekSnap::kPrevious, FastSeekSnap::kNearest}) {
+    const SeekPoint point = Resolve(*source, 1500, snap);
+    EXPECT_EQ(point.presentation_time, Millis(1500));
+    EXPECT_EQ(point.decode_time, Millis(1500));
+  }
+}
+
+TEST_F(ProgressiveSeekResolutionTest, AWebmWithOnlyAudioCuesSeeksExactly) {
+  auto source =
+      OpenBytes(demux::test::BuildMkv(Webm({Opus(), Video()}, true)).bytes);
+  ASSERT_NE(source, nullptr);
+
+  for (const FastSeekSnap snap :
+       {FastSeekSnap::kPrevious, FastSeekSnap::kNearest}) {
+    const SeekPoint point = Resolve(*source, 1500, snap);
+    EXPECT_EQ(point.presentation_time, Millis(1500));
+    EXPECT_EQ(point.decode_time, Millis(1500));
+  }
+}
+
+TEST_F(ProgressiveSeekResolutionTest, AnAccurateSeekIsNeverSnapped) {
+  auto source =
+      OpenBytes(demux::test::BuildMkv(Webm({Video(), Opus()}, true)).bytes);
+  ASSERT_NE(source, nullptr);
+
+  const SeekPoint point = source->ResolveSeek(Millis(2600), SeekMode::kAccurate,
+                                              FastSeekSnap::kNearest);
+  EXPECT_EQ(point.presentation_time, Millis(2600));
+  EXPECT_EQ(point.decode_time, Millis(2600));
+}
+
+demux::test::TrackSpec FragmentedVideo(size_t count) {
+  demux::test::TrackSpec track;
+  track.id = 1;
+  track.timescale = 1000;
+  track.codec = demux::test::TestCodec::kAvc;
+  for (size_t index = 0; index < count; ++index) {
+    demux::test::SampleSpec sample;
+    sample.size = 200 + static_cast<uint32_t>(index);
+    sample.duration = 500;
+    sample.sync = index % 4 == 0;
+    track.samples.push_back(sample);
+  }
+  return track;
+}
+
+TEST_F(ProgressiveSeekResolutionTest,
+       AFragmentWithoutAnAccessPointIsNotSnappedTo) {
+  demux::test::FragmentedSpec spec;
+  spec.tracks = {FragmentedVideo(12)};
+  spec.with_sidx = true;
+  spec.fragments_without_sap = {1};
+  auto source = OpenBytes(demux::test::BuildFragmented(spec).bytes);
+  ASSERT_NE(source, nullptr);
+
+  const SeekPoint previous = Resolve(*source, 2500);
+  EXPECT_EQ(previous.presentation_time, Millis(0));
+  EXPECT_EQ(previous.decode_time, Millis(0));
+  const SeekPoint verified = Resolve(*source, 4500);
+  EXPECT_EQ(verified.presentation_time, Millis(4000));
+  const SeekPoint nearest = Resolve(*source, 2500, FastSeekSnap::kNearest);
+  EXPECT_EQ(nearest.presentation_time, Millis(4000));
+}
+
+TEST_F(ProgressiveSeekResolutionTest,
+       AFragmentedFileWithNoAccessPointSeeksExactly) {
+  demux::test::FragmentedSpec spec;
+  spec.tracks = {FragmentedVideo(12)};
+  spec.with_sidx = true;
+  spec.fragments_without_sap = {0, 1, 2};
+  auto source = OpenBytes(demux::test::BuildFragmented(spec).bytes);
+  ASSERT_NE(source, nullptr);
+
+  const SeekPoint point = Resolve(*source, 2500, FastSeekSnap::kNearest);
+  EXPECT_EQ(point.presentation_time, Millis(2500));
+  EXPECT_EQ(point.decode_time, Millis(2500));
+}
+
+TEST_F(ProgressiveSeekResolutionTest, APrimingEditNeverMovesASeekBeforeZero) {
+  demux::test::ProgressiveSpec spec;
+  spec.movie_timescale = 44100;
+  demux::test::TrackSpec audio;
+  audio.id = 2;
+  audio.timescale = 44100;
+  audio.codec = demux::test::TestCodec::kAac;
+  for (size_t index = 0; index < 40; ++index) {
+    demux::test::SampleSpec sample;
+    sample.size = 120;
+    sample.duration = 1024;
+    audio.samples.push_back(sample);
+  }
+  audio.edits = {demux::test::MakeEdit(8704, 1024)};
+  spec.tracks = {audio};
+  auto source = OpenBytes(demux::test::BuildProgressive(spec).Flatten());
+  ASSERT_NE(source, nullptr);
+
+  for (const FastSeekSnap snap :
+       {FastSeekSnap::kPrevious, FastSeekSnap::kNearest}) {
+    const SeekPoint start =
+        source->ResolveSeek(penumbra::MediaTime::Zero(), SeekMode::kFast, snap);
+    EXPECT_EQ(start.presentation_time, penumbra::MediaTime::Zero());
+    EXPECT_EQ(start.decode_time, penumbra::MediaTime::Zero());
+    const SeekPoint later = Resolve(*source, 100, snap);
+    EXPECT_GE(later.presentation_time, penumbra::MediaTime::Zero());
+    EXPECT_LE(later.decode_time, later.presentation_time);
+  }
 }
 
 class ProgressivePortFactory final : public penumbra::PlayerFactory {
