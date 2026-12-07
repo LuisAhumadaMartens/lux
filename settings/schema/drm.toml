@@ -1,0 +1,132 @@
+schema_version = 1
+release = "0.1.0"
+
+[[settings]]
+key = "drm.servers.com_widevine_alpha"
+type = "string"
+default = ""
+unit = ""
+platforms = ["android", "google_tv", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Licence server URL for the Widevine key system (`com.widevine.alpha`). An empty value uses a configured request hook or manual session handling."
+
+[[settings]]
+key = "drm.servers.com_microsoft_playready"
+type = "string"
+default = ""
+unit = ""
+platforms = ["android", "google_tv", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Licence server URL for the PlayReady key system (`com.microsoft.playready`). An empty value falls back to the PlayReady Object licence URL header or a configured request hook."
+
+[[settings]]
+key = "drm.servers.com_apple_fps"
+type = "string"
+default = ""
+unit = ""
+platforms = ["ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Licence server URL for the FairPlay Streaming key system (`com.apple.fps`). An empty value uses a configured request hook or manual session handling."
+
+[[settings]]
+key = "drm.servers.org_w3_clearkey"
+type = "string"
+default = ""
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Licence server URL for the ClearKey key system (`org.w3.clearkey`). An empty value uses a configured request hook or manual session handling."
+
+[[settings]]
+key = "drm.robustness.video"
+type = "string"
+default = ""
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Portable video robustness requirement forwarded to the active key system. An empty value uses the key system's default robustness."
+
+[[settings]]
+key = "drm.robustness.audio"
+type = "string"
+default = ""
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Portable audio robustness requirement forwarded to the active key system. An empty value uses the key system's default robustness."
+
+[[settings]]
+key = "drm.hdcp.minimum_version"
+type = "enum"
+default = "none"
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Minimum HDCP output protection version required for encrypted playback. The default `none` imposes no HDCP requirement."
+values = [
+  { value = "none", description = "No HDCP version requirement." },
+  { value = "hdcp_1_0", description = "Require HDCP 1.0 or higher." },
+  { value = "hdcp_1_1", description = "Require HDCP 1.1 or higher." },
+  { value = "hdcp_1_2", description = "Require HDCP 1.2 or higher." },
+  { value = "hdcp_1_3", description = "Require HDCP 1.3 or higher." },
+  { value = "hdcp_1_4", description = "Require HDCP 1.4 or higher." },
+  { value = "hdcp_2_0", description = "Require HDCP 2.0 or higher." },
+  { value = "hdcp_2_1", description = "Require HDCP 2.1 or higher." },
+  { value = "hdcp_2_2", description = "Require HDCP 2.2 or higher." },
+  { value = "hdcp_2_3", description = "Require HDCP 2.3 or higher." },
+]
+
+[[settings]]
+key = "drm.persistent_state"
+type = "enum"
+default = "optional"
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Whether the key system may persist state across sessions. Persistent licences are out of scope before offline playback."
+values = [
+  { value = "optional", description = "The key system may persist state if needed." },
+  { value = "required", description = "Require persistent state support." },
+  { value = "not_allowed", description = "Forbid persistent state." },
+]
+
+[[settings]]
+key = "drm.distinctive_identifier"
+type = "enum"
+default = "optional"
+unit = ""
+platforms = ["linux", "macos", "windows", "android", "google_tv", "ios", "ipados", "tvos", "web"]
+audience = "integrator"
+stability = "experimental"
+apply = "next_load"
+since = "0.1.0"
+description = "Whether the key system may use a distinctive identifier for the device or origin."
+values = [
+  { value = "optional", description = "The key system may use a distinctive identifier if needed." },
+  { value = "required", description = "Require a distinctive identifier." },
+  { value = "not_allowed", description = "Forbid distinctive identifiers." },
+]
