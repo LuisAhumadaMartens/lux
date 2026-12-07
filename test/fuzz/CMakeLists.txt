@@ -309,3 +309,11 @@ if(LUX_FUZZ_CANARIES)
       CORPUS canary/corpus)
   endforeach()
 endif()
+
+if(TARGET penumbra::web_mse)
+  lux_add_fuzz_target(
+    NAME mp4_fragment_muxer_fuzzer
+    SOURCES mp4_fragment_muxer_fuzzer/mp4_fragment_muxer_fuzzer.cc
+    CORPUS mp4_fragment_muxer_fuzzer/corpus
+    LIBRARIES penumbra::web_mse)
+endif()
