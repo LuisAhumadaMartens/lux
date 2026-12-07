@@ -243,13 +243,96 @@ Writer VisualSampleEntry(const StreamInfo& stream, const VideoInfo& video,
   return Box(codec.entry, entry);
 }
 
-Writer AudioSampleEntry(const StreamInfo& stream, const AudioInfo& audio,
-                        const CodecEntry& codec) {
+struct EntryConfig {
+  std::vector<uint8_t> record;
+  int channel_count = 0;
+};
+
+uint32_t LittleEndian(std::span<const uint8_t> bytes) {
+  uint32_t value = 0;
+  for (size_t index = bytes.size(); index > 0; --index) {
+    value = (value << 8) | bytes[index - 1];
+  }
+  return value;
+}
+
+absl::StatusOr<EntryConfig> OpusEntryConfig(std::span<const uint8_t> config) {
+  constexpr std::string_view kHead = "OpusHead";
+  constexpr size_t kFixedHead = 19;
+  constexpr size_t kFixedOps = 11;
+  EntryConfig result;
+  if (config.size() >= kHead.size() &&
+      std::equal(kHead.begin(), kHead.end(), config.begin())) {
+    if (config.size() < kFixedHead || (config[8] >> 4) != 0) {
+      return absl::InvalidArgumentError("the OpusHead record is invalid");
+    }
+    const size_t channels = config[9];
+    const uint32_t family = config[18];
+    const size_t table = family == 0 ? 0 : 2 + channels;
+    if (channels == 0 || config.size() != kFixedHead + table ||
+        (family == 0 && channels > 2)) {
+      return absl::InvalidArgumentError("the OpusHead record is invalid");
+    }
+    Writer ops;
+    ops.U8(0);
+    ops.U8(static_cast<uint32_t>(channels));
+    ops.U16(LittleEndian(config.subspan(10, 2)));
+    ops.U32(LittleEndian(config.subspan(12, 4)));
+    ops.U16(LittleEndian(config.subspan(16, 2)));
+    ops.U8(family);
+    ops.Append(config.subspan(kFixedHead));
+    result.record = ops.Take();
+    result.channel_count = static_cast<int>(channels);
+    return result;
+  }
+  if (config.size() < kFixedOps || config[0] != 0 || config[1] == 0) {
+    return absl::InvalidArgumentError("the Opus configuration is invalid");
+  }
+  result.record.assign(config.begin(), config.end());
+  result.channel_count = config[1];
+  return result;
+}
+
+absl::StatusOr<EntryConfig> FlacEntryConfig(std::span<const uint8_t> config) {
+  constexpr std::string_view kMagic = "fLaC";
+  EntryConfig result;
+  if (config.size() >= kMagic.size() &&
+      std::equal(kMagic.begin(), kMagic.end(), config.begin())) {
+    if (config.size() == kMagic.size()) {
+      return absl::InvalidArgumentError("the FLAC header has no metadata");
+    }
+    Writer dfla;
+    dfla.FullBox(0, 0);
+    dfla.Append(config.subspan(kMagic.size()));
+    result.record = dfla.Take();
+    return result;
+  }
+  result.record.assign(config.begin(), config.end());
+  return result;
+}
+
+absl::StatusOr<EntryConfig> EntryConfigFor(const StreamInfo& stream) {
+  const std::span<const uint8_t> config = stream.codec_config.span();
+  switch (stream.codec) {
+    case CodecId::kOpus:
+      return OpusEntryConfig(config);
+    case CodecId::kFlac:
+      return FlacEntryConfig(config);
+    default:
+      return EntryConfig{.record = {config.begin(), config.end()},
+                         .channel_count = 0};
+  }
+}
+
+Writer AudioSampleEntry(const AudioInfo& audio, const CodecEntry& codec,
+                        const EntryConfig& config) {
   Writer entry;
   entry.Zeros(6);
   entry.U16(1);
   entry.Zeros(8);
-  entry.U16(static_cast<uint32_t>(std::max(audio.channel_count, 1)));
+  entry.U16(static_cast<uint32_t>(std::max(
+      config.channel_count > 0 ? config.channel_count : audio.channel_count,
+      1)));
   entry.U16(16);
   entry.U16(0);
   entry.U16(0);
@@ -257,12 +340,11 @@ Writer AudioSampleEntry(const StreamInfo& stream, const AudioInfo& audio,
                 ? static_cast<uint32_t>(audio.sample_rate) << 16
                 : 0);
   if (codec.wrap_esds) {
-    entry.Append(
-        Box(codec.config_box, EsdsPayload(stream.codec_config.span())));
+    entry.Append(Box(codec.config_box, EsdsPayload(config.record)));
   } else {
-    Writer config;
-    config.Append(stream.codec_config.span());
-    entry.Append(Box(codec.config_box, config));
+    Writer record;
+    record.Append(config.record);
+    entry.Append(Box(codec.config_box, record));
   }
   return Box(codec.entry, entry);
 }
@@ -362,10 +444,12 @@ struct Prepared {
 
 class Mp4FragmentMuxer final : public FragmentMuxer {
  public:
-  Mp4FragmentMuxer(StreamInfo stream, CodecEntry codec, uint32_t timescale,
+  Mp4FragmentMuxer(StreamInfo stream, CodecEntry codec,
+                   EntryConfig entry_config, uint32_t timescale,
                    Rational time_base, TimeDelta decode_bias, std::string mime)
       : stream_(std::move(stream)),
         codec_(codec),
+        entry_config_(std::move(entry_config)),
         timescale_(timescale),
         time_base_(time_base),
         decode_bias_(decode_bias),
@@ -551,8 +635,8 @@ class Mp4FragmentMuxer final : public FragmentMuxer {
     if (const auto* info = std::get_if<VideoInfo>(&stream_.format)) {
       stsd.Append(VisualSampleEntry(stream_, *info, codec_));
     } else {
-      stsd.Append(AudioSampleEntry(stream_, std::get<AudioInfo>(stream_.format),
-                                   codec_));
+      stsd.Append(AudioSampleEntry(std::get<AudioInfo>(stream_.format), codec_,
+                                   entry_config_));
     }
     Writer stts;
     stts.FullBox(0, 0);
@@ -748,6 +832,7 @@ class Mp4FragmentMuxer final : public FragmentMuxer {
 
   StreamInfo stream_;
   CodecEntry codec_;
+  EntryConfig entry_config_;
   uint32_t timescale_;
   Rational time_base_;
   TimeDelta decode_bias_;
@@ -797,9 +882,13 @@ class Mp4FragmentMuxerFactory final : public FragmentMuxerFactory {
     if (!time_base.has_value()) {
       return absl::InternalError("the track timescale is not a rational");
     }
-    return std::make_unique<Mp4FragmentMuxer>(stream, *codec, timescale,
-                                              *time_base, config.decode_bias,
-                                              std::move(mime));
+    absl::StatusOr<EntryConfig> entry_config = EntryConfigFor(stream);
+    if (!entry_config.ok()) {
+      return entry_config.status();
+    }
+    return std::make_unique<Mp4FragmentMuxer>(
+        stream, *codec, *std::move(entry_config), timescale, *time_base,
+        config.decode_bias, std::move(mime));
   }
 };
 
