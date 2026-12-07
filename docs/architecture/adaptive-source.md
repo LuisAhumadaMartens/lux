@@ -216,11 +216,21 @@ update. The fetcher prefetches that track's initialisation data once the
 outgoing stream has queued its last segment ([segment
 fetching](segment-fetching.md)), so a handover with a new initialisation segment
 waits for no request. A dynamic presentation without the next Period has no
-successor. Updating the player's published track list after an automatic period
-transition is not yet implemented. A seek republishes the track list of its
-destination. Streams absent when the source first opens cannot be added to the existing player merely
-by seeking to a later period. Untimed early-available DASH periods at the end of
-a dynamic MPD are omitted until their timing becomes known.
+successor.
+
+The player's track lists follow the active Period. After the source has opened,
+each automatic Period transition, and each seek that reopens a DASH presentation
+at a later position, gives the sink the audio and video tracks of the Period that
+now plays through `SampleSink::OnTracksChanged`. The state machine replaces its
+copy of the lists and wakes the event queue. On the next dispatch the player
+compares the new lists with the published ones, queues `addtrack` and
+`removetrack` events for the differences and one `change` event when the selected
+track differs. An outgoing track whose identifier does not exist in the
+successor Period disappears from the list. The list changes when the source
+enters the Period, which can precede its presentation by the buffered amount.
+Streams absent when the source first opens cannot be added to the existing player
+merely by seeking to a later period. Untimed early-available DASH periods at the
+end of a dynamic MPD are omitted until their timing becomes known.
 When adjacent segments overlap in presentation time, video samples before the
 previous segment end are discarded and audio samples are trimmed at that
 boundary. A discontinuity starts a new overlap range.
