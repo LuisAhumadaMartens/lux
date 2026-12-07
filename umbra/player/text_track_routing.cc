@@ -65,12 +65,51 @@ uint32_t CaptionForeground(uint8_t color) {
   return (alpha << 24) | (red << 16) | (green << 8) | blue;
 }
 
+double Percent(double value) { return std::clamp(value, 0.0, 100.0); }
+
+void PlaceCaptionCue(TextCue& cue, const text::CaptionSnapshot& snapshot) {
+  constexpr double kAnalogueRows = 15.0;
+  constexpr double kAnalogueColumns = 32.0;
+  constexpr double kDigitalRows = 75.0;
+  constexpr double kDigitalColumns = 210.0;
+  constexpr double kFull = 100.0;
+  constexpr std::array<const char*, 3> kLineAlignments = {"start", "center",
+                                                          "end"};
+  constexpr std::array<const char*, 3> kPositionAlignments = {
+      "line-left", "center", "line-right"};
+  constexpr std::array<const char*, 3> kTextAlignments = {"start", "center",
+                                                          "end"};
+  constexpr size_t kAnchorPoints = 9;
+  constexpr size_t kAnchorColumns = 3;
+  cue.snap_to_lines = false;
+  cue.line_auto = false;
+  size_t vertical = 0;
+  size_t horizontal = 0;
+  if (!snapshot.digital) {
+    cue.line = Percent(snapshot.row * kFull / kAnalogueRows);
+    cue.position = Percent(snapshot.column * kFull / kAnalogueColumns);
+  } else {
+    const size_t anchor =
+        std::min<size_t>(snapshot.anchor_point, kAnchorPoints - 1);
+    vertical = anchor / kAnchorColumns;
+    horizontal = anchor % kAnchorColumns;
+    cue.line = Percent(snapshot.relative_positioning
+                           ? snapshot.row
+                           : snapshot.row * kFull / kDigitalRows);
+    cue.position = Percent(snapshot.relative_positioning
+                               ? snapshot.column
+                               : snapshot.column * kFull / kDigitalColumns);
+  }
+  cue.line_alignment = kLineAlignments.at(vertical);
+  cue.position_alignment = kPositionAlignments.at(horizontal);
+  cue.alignment = kTextAlignments.at(horizontal);
+}
+
 TextCue MakeCaptionCue(const text::CaptionSnapshot& snapshot, double end_time) {
   TextCue cue;
   cue.start_time = snapshot.time;
   cue.end_time = end_time;
-  cue.line = snapshot.row;
-  cue.position = snapshot.column;
+  PlaceCaptionCue(cue, snapshot);
   if (!snapshot.text.empty() && snapshot.runs.empty()) {
     StyledTextRun run;
     run.text = snapshot.text;

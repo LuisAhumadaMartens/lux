@@ -818,9 +818,11 @@ class WebVttParser::Impl {
         Number(line.substr(0, line.size() - 1), &number)) {
       cue->line = number;
       cue->snap_to_lines = false;
+      cue->line_auto = false;
     } else if (Number(line, &number)) {
       cue->line = number;
       cue->snap_to_lines = true;
+      cue->line_auto = false;
     }
     if (comma != std::string_view::npos) {
       const std::string_view alignment = value.substr(comma + 1);
