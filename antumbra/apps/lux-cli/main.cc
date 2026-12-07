@@ -21,6 +21,8 @@
 
 #include "lux/cli/args.h"
 #include "playback_loop.h"
+#include "progress_recorder.h"
+#include "umbra/player/events.h"
 #include "umbra/player/observability.h"
 #include "umbra/player/player.h"
 #include "umbra/player/statistics.h"
@@ -236,6 +238,12 @@ int Run(const lux::cli::Options& options) {
     }
   }
 #endif
+  lux::cli::ProgressRecorder progress;
+  auto progress_listener =
+      player->AddEventListener<umbra::player::TimeUpdateEvent>(
+          [&progress](const umbra::player::TimeUpdateEvent& event) {
+            progress.Record(event.state.current_time, event.state.duration);
+          });
   player->set_src(ResolveSource(options.source));
   player->Load();
 #ifdef LUX_CLI_DESKTOP_UI
@@ -253,7 +261,9 @@ int Run(const lux::cli::Options& options) {
     if (stats.dropped_frames.value) {
       std::cout << "dropped_frames=" << *stats.dropped_frames.value << '\n';
     }
+    progress.Print(std::cout);
   }
+  progress_listener.Cancel();
   player.reset();
 #ifdef LUX_CLI_DESKTOP_UI
   desktop_window.reset();
