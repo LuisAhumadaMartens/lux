@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "absl/strings/str_cat.h"
+#include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/encryption_info.h"
 #include "penumbra/interface/media_time.h"
@@ -31,6 +32,8 @@
 
 namespace umbra::manifest {
 namespace {
+
+using ::testing::ElementsAre;
 
 std::string ReadFixture(std::string_view name) {
   std::ifstream file(std::string(LUX_MANIFEST_FIXTURE_DIR) + "/" +
@@ -162,6 +165,69 @@ TEST(DashMpdParserTest, NumbersAdaptationSetsThatDeclareNoId) {
   EXPECT_EQ(sets[2]->tracks.at(0)->id, DashTrackId("#2", "r"));
   EXPECT_NE(sets[0]->tracks.at(0)->id, sets[1]->tracks.at(0)->id);
   EXPECT_NE(sets[1]->tracks.at(0)->id, sets[2]->tracks.at(0)->id);
+}
+
+std::vector<penumbra::StreamType> SetTypesOf(std::string_view sets) {
+  const std::string xml = absl::StrCat(
+      "<MPD type='static' mediaPresentationDuration='PT2S'><Period id='p'>",
+      sets, "</Period></MPD>");
+  const auto parsed = ParseDashMpd(xml);
+  EXPECT_TRUE(parsed.ok()) << parsed.status();
+  std::vector<penumbra::StreamType> types;
+  if (parsed.ok()) {
+    for (const auto& set : parsed->periods.at(0)->switching_sets) {
+      types.push_back(set->type);
+    }
+  }
+  return types;
+}
+
+TEST(DashMpdParserTest, ReadsTheStreamTypeFromRepresentationMimeTypes) {
+  const auto types = SetTypesOf(
+      "<AdaptationSet><Representation id='v' mimeType='video/mp4' "
+      "bandwidth='1'><SegmentTemplate media='v$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet>"
+      "<AdaptationSet><Representation id='a' mimeType='audio/mp4' "
+      "bandwidth='1'><SegmentTemplate media='a$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet>"
+      "<AdaptationSet><Representation id='t' mimeType='application/mp4' "
+      "codecs='stpp' bandwidth='1'><SegmentTemplate media='t$Number$.m4s' "
+      "duration='1'/></Representation></AdaptationSet>");
+  EXPECT_THAT(types, ElementsAre(penumbra::StreamType::kVideo,
+                                 penumbra::StreamType::kAudio,
+                                 penumbra::StreamType::kText));
+}
+
+TEST(DashMpdParserTest, ReadsTheStreamTypeFromContentComponentsAndCodecs) {
+  const auto types = SetTypesOf(
+      "<AdaptationSet><ContentComponent id='1' contentType='audio'/>"
+      "<Representation id='a' bandwidth='1'><SegmentTemplate "
+      "media='a$Number$.m4s' duration='1'/></Representation></AdaptationSet>"
+      "<AdaptationSet codecs='mp4a.40.2'><Representation id='b' "
+      "bandwidth='1'><SegmentTemplate media='b$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet>"
+      "<AdaptationSet><Representation id='c' codecs='ec-3' bandwidth='1'>"
+      "<SegmentTemplate media='c$Number$.m4s' duration='1'/></Representation>"
+      "</AdaptationSet>"
+      "<AdaptationSet><Representation id='d' codecs='avc1.4d401f' "
+      "bandwidth='1'><SegmentTemplate media='d$Number$.m4s' duration='1'/>"
+      "</Representation></AdaptationSet>");
+  EXPECT_THAT(
+      types,
+      ElementsAre(penumbra::StreamType::kAudio, penumbra::StreamType::kAudio,
+                  penumbra::StreamType::kAudio, penumbra::StreamType::kVideo));
+}
+
+TEST(DashMpdParserTest, AnAdaptationSetTypeOutranksItsRepresentations) {
+  const auto types = SetTypesOf(
+      "<AdaptationSet contentType='video' mimeType='audio/mp4'>"
+      "<Representation id='v' bandwidth='1'><SegmentTemplate "
+      "media='v$Number$.m4s' duration='1'/></Representation></AdaptationSet>"
+      "<AdaptationSet mimeType='audio/mp4'><Representation id='a' "
+      "mimeType='video/mp4' bandwidth='1'><SegmentTemplate "
+      "media='a$Number$.m4s' duration='1'/></Representation></AdaptationSet>");
+  EXPECT_THAT(types, ElementsAre(penumbra::StreamType::kVideo,
+                                 penumbra::StreamType::kAudio));
 }
 
 TEST(DashMpdParserTest, ReadsStartWithSapFromTheRepresentationOrItsSet) {

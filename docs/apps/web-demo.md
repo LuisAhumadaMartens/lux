@@ -38,9 +38,13 @@ an ordinary site sees. The threaded build is not part of the Pages artefact.
 
 ## The engine in the Pages artefact
 
-The page loads `engine/lux_web_bindings.mjs` and its `.wasm` file next to itself. The Pages workflow does not
-build WebAssembly yet. Until it does, the published page reports that the playback engine is not part of the
-build, and presets, permalinks and settings still work. To build a complete copy locally:
+The page loads `engine/lux_web_bindings.mjs` and its `.wasm` file next to itself. Every deployment from `main`
+builds the single-threaded `wasm-release` engine in the `engine` job of the Pages workflow, passes it to
+`demo/build.mjs --engine` and publishes it inside the artefact. The job runs only for deployments: pull requests
+build the documentation site without the engine, and the WebAssembly CI job publishes a `demo-preview` artefact
+with the engine instead, so a reviewer can download and serve it. A build without the engine reports that the
+playback engine is not part of it, and presets, permalinks and settings still work. To build a complete copy
+locally:
 
 ```sh
 cmake --workflow --preset wasm-release
@@ -49,6 +53,14 @@ node tools/site/demo/build.mjs --output demo-site --engine build/wasm-release/we
 
 The build script copies the page, the public SDK modules from `web/`, the generated settings and strings, the
 icons and the design tokens. Serve `demo-site` from any static server.
+
+## Servers that hide their range headers
+
+Browsers hide response headers that a cross-origin server does not list in `Access-Control-Expose-Headers`.
+Most public media hosts expose neither `Accept-Ranges` nor `Content-Range`. The web port therefore treats a
+response with a known length and no visible `Accept-Ranges` as seekable, and trusts a `206` response to a range
+request even when `Content-Range` is hidden; see [the web port](../architecture/web-port.md). The progressive
+presets depend on this.
 
 ## Import rule
 
@@ -64,4 +76,4 @@ belongs in the SDK.
 | `tools/site/scripts/demo.test.mjs` | Pages workflow, `pnpm test` | Permalinks, address validation, preset schema, build output, import rule, preset probe |
 | `tools/site/scripts/demo.browser.test.mjs` | Pages workflow, and the WebAssembly CI job with the built engine | The page in headless Chromium on desktop, iPhone and Android phone profiles, with a fake player and, in CI, the real bindings |
 | `tools/site/demo/check-presets.mjs` | Daily `demo-smoke.yml` schedule | Every preset answers a ranged cross-origin request with the expected kind of content |
-| `tools/site/demo/smoke.mjs` | Daily schedule and after a manual Pages deployment | The deployed page opens on all three profiles and, when the engine is present, plays a preset |
+| `tools/site/demo/smoke.mjs` | Daily schedule and after every Pages deployment | The deployed page opens on all three profiles, fails when the engine is missing (`--require-engine`) and plays the open-codec WebM preset |

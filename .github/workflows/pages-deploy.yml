@@ -23,6 +23,7 @@ jobs:
     uses: ./.github/workflows/pages.yml
     with:
       include-cpp-reference: true
+      include-engine: true
       external-links: ${{ inputs.external-links }}
 
   deploy:

@@ -326,9 +326,13 @@ from `[0, 12]` to `[12, 24]`. That response is accepted and the previously publi
 rejected only when the windows still have no overlap after every selected playlist has been refreshed since the
 disagreement began.
 
-Runtime refresh currently accepts a single resolved media index and a single discontinuity period. A refreshed
-playlist that requires combining multiple indexes or discontinuity periods is rejected rather than flattening
-potentially incompatible init segments, keys, or timeline state.
+Runtime refresh installs the playlist's own segment index in the selected track, the same index the VOD resolver
+builds. A playlist with `EXT-X-DISCONTINUITY` tags therefore refreshes as one index whose segments carry their
+discontinuity sequence numbers and initialisation sections, and `AdaptiveSource` rebases the timestamps of each
+discontinuity sequence on delivery. When the window slides past a discontinuity, `EXT-X-DISCONTINUITY-SEQUENCE` keeps the
+numbers of the remaining segments stable. A refresh that moves an overlapping segment to a different discontinuity
+sequence changes its identity and is rejected like any other identity change. A playlist that is not a media playlist,
+or that lists no complete segment, is rejected.
 
 For a dynamic presentation the owner calls `UpdateTrack` with the refreshed track after each manifest refresh. The
 loader waits in `kWaitingForAvailability` while no segment is listed past the frontier and continues on the update. A
