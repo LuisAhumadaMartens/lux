@@ -35,6 +35,7 @@
 #include "lux/desktop_ui/text_shaper.h"
 #include "lux/desktop_ui/text_wrap.h"
 #include "penumbra/desktop/video/overlay_frame.h"
+#include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/port_types.h"
 #include "scenarios.h"
 #include "umbra/observability/log.h"
@@ -2192,7 +2193,7 @@ TEST_F(ComposeTest, TheMenuFadesWithTheChrome) {
 class OverlayBuilderTest : public ::testing::Test {
  protected:
   static std::shared_ptr<UiOverlayBuilder> MakeBuilder(int atlas_size = 256) {
-    std::shared_ptr<const FontFace> face =
+    const std::shared_ptr<const FontFace> face =
         *FontFace::Create(EmbeddedFontData());
     return *UiOverlayBuilder::Create(face, atlas_size);
   }
@@ -2231,7 +2232,8 @@ class OverlayBuilderTest : public ::testing::Test {
 
 TEST_F(OverlayBuilderTest, RequiresAFontAndAPositiveAtlas) {
   EXPECT_FALSE(UiOverlayBuilder::Create(nullptr).ok());
-  std::shared_ptr<const FontFace> face = *FontFace::Create(EmbeddedFontData());
+  const std::shared_ptr<const FontFace> face =
+      *FontFace::Create(EmbeddedFontData());
   EXPECT_FALSE(UiOverlayBuilder::Create(face, 0).ok());
 }
 
