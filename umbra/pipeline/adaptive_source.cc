@@ -342,6 +342,46 @@ std::string TrackBaseUrl(const manifest::Track& track,
   return manifest_url;
 }
 
+std::optional<penumbra::MediaTime> FinitePeriodEnd(
+    const manifest::Period& period) {
+  const penumbra::MediaTime end = period.End();
+  if (!end.is_finite()) {
+    return std::nullopt;
+  }
+  return end;
+}
+
+struct PeriodBounds {
+  std::optional<penumbra::MediaTime> end;
+  bool closed = false;
+  bool has_successor = false;
+};
+
+PeriodBounds TrackPeriodBounds(
+    const manifest::Presentation& presentation,
+    const std::shared_ptr<const manifest::Track>& track,
+    std::optional<penumbra::MediaTime> live_edge) {
+  PeriodBounds bounds;
+  if (presentation.protocol != manifest::Protocol::kDash) {
+    return bounds;
+  }
+  const auto& periods = presentation.periods;
+  for (size_t index = 0; index < periods.size(); ++index) {
+    for (const auto& set : periods[index]->switching_sets) {
+      if (std::ranges::find(set->tracks, track) == set->tracks.end()) {
+        continue;
+      }
+      bounds.end = FinitePeriodEnd(*periods[index]);
+      bounds.has_successor = index + 1 < periods.size();
+      bounds.closed =
+          bounds.has_successor &&
+          (!live_edge.has_value() || periods[index + 1]->start <= *live_edge);
+      return bounds;
+    }
+  }
+  return bounds;
+}
+
 bool SameIndexUrl(const std::string& first_base, const std::string& second_base,
                   const manifest::IndexLocation& location) {
   const auto first = source::ResolveReference(first_base, location.uri);
@@ -470,10 +510,15 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
                        std::string base_url)
       : model_(std::move(model)), base_url_(std::move(base_url)) {}
 
-  void SetActivePeriod(const manifest::Period* period) {
-    active_period_id_ = period == nullptr
-                            ? std::nullopt
-                            : std::optional<manifest::PeriodId>(period->id);
+  void SetActivePeriod(fetch::StreamKind kind, const manifest::Period* period) {
+    active_period_ids_.at(static_cast<size_t>(kind)) =
+        period == nullptr ? std::nullopt
+                          : std::optional<manifest::PeriodId>(period->id);
+  }
+
+  void SetActivePeriods(const manifest::Period* period) {
+    SetActivePeriod(fetch::StreamKind::kVideo, period);
+    SetActivePeriod(fetch::StreamKind::kAudio, period);
   }
 
   void SetPresentation(
@@ -484,13 +529,13 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
   }
 
   std::vector<fetch::RedundantSource> SourcesFor(
-      const manifest::TrackId& id) override {
+      fetch::StreamKind kind, const manifest::TrackId& id) override {
     if (model_->protocol == manifest::Protocol::kDash &&
-        ActivePeriod() == nullptr) {
+        ActivePeriod(kind) == nullptr) {
       return {};
     }
     std::vector<std::shared_ptr<const manifest::Track>> tracks =
-        TracksWithId(id);
+        TracksWithId(kind, id);
     if (tracks.empty()) {
       return {};
     }
@@ -530,13 +575,14 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
   std::optional<fetch::StreamSelection> SelectAlternative(
       fetch::StreamKind kind, const manifest::TrackId& failed) override {
     if (model_->protocol == manifest::Protocol::kDash &&
-        ActivePeriod() == nullptr) {
+        ActivePeriod(kind) == nullptr) {
       return std::nullopt;
     }
     const penumbra::StreamType type = kind == fetch::StreamKind::kVideo
                                           ? penumbra::StreamType::kVideo
                                           : penumbra::StreamType::kAudio;
-    if (const manifest::Period* period = ActivePeriod(); period != nullptr) {
+    if (const manifest::Period* period = ActivePeriod(kind);
+        period != nullptr) {
       return AlternativeForPeriod(*period, type, failed);
     }
     for (const auto& period : model_->periods) {
@@ -565,7 +611,8 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
           return fetch::StreamSelection{
               .track = track,
               .base_url = base_url_,
-              .dynamic = model_->type == manifest::PresentationType::kDynamic};
+              .dynamic = model_->type == manifest::PresentationType::kDynamic,
+              .period_end = FinitePeriodEnd(period)};
         }
       }
     }
@@ -573,9 +620,10 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
   }
 
   [[nodiscard]] std::vector<std::shared_ptr<const manifest::Track>>
-  TracksWithId(const manifest::TrackId& id) const {
+  TracksWithId(fetch::StreamKind kind, const manifest::TrackId& id) const {
     std::vector<std::shared_ptr<const manifest::Track>> tracks;
-    if (const manifest::Period* period = ActivePeriod(); period != nullptr) {
+    if (const manifest::Period* period = ActivePeriod(kind);
+        period != nullptr) {
       for (const auto& set : period->switching_sets) {
         for (const auto& track : set->tracks) {
           if (track->id == id) {
@@ -597,10 +645,10 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
     return tracks;
   }
 
-  [[nodiscard]] const manifest::Period* ActivePeriod() const {
-    return active_period_id_.has_value()
-               ? model_->FindPeriodById(*active_period_id_)
-               : nullptr;
+  [[nodiscard]] const manifest::Period* ActivePeriod(
+      fetch::StreamKind kind) const {
+    const auto& id = active_period_ids_.at(static_cast<size_t>(kind));
+    return id.has_value() ? model_->FindPeriodById(*id) : nullptr;
   }
 
   [[nodiscard]] static bool IsHlsRedundant(
@@ -684,7 +732,8 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
 
   std::shared_ptr<const manifest::Presentation> model_;
   std::string base_url_;
-  std::optional<manifest::PeriodId> active_period_id_;
+  std::array<std::optional<manifest::PeriodId>, fetch::kStreamKindCount>
+      active_period_ids_;
   std::vector<fetch::PathwayClone> clones_;
   std::map<manifest::TrackId, base::TimeTicks> excluded_;
 };
@@ -924,7 +973,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       RememberAudioPreference(audio_track_);
     }
     automatic_video_track_ = video_track_;
-    recovery_provider_->SetActivePeriod(period);
+    recovery_provider_->SetActivePeriods(period);
     if (video_track_ == nullptr && audio_track_ == nullptr) {
       return absl::InvalidArgumentError(
           "initial DASH period has no audio or video");
@@ -1132,11 +1181,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     const auto keep_alive = shared_from_this();
     const auto fetcher = fetcher_;
     const uint64_t epoch = seek_epoch_;
-    const auto updated_video = FindUpdatedTrack(*presentation, video_track_);
+    std::array<bool, fetch::kStreamKindCount> orphaned = {false, false};
+    const auto updated_video = FindUpdatedStreamTrack(
+        *presentation, fetch::StreamKind::kVideo, orphaned);
     if (!updated_video.ok()) {
       return updated_video.status();
     }
-    const auto updated_audio = FindUpdatedTrack(*presentation, audio_track_);
+    const auto updated_audio = FindUpdatedStreamTrack(
+        *presentation, fetch::StreamKind::kAudio, orphaned);
     if (!updated_audio.ok()) {
       return updated_audio.status();
     }
@@ -1154,14 +1206,17 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         updated_automatic_video = *updated;
       }
     }
-    if (const absl::Status status = UpdateSelectedTrack(
-            update, fetch::StreamKind::kVideo, *updated_video, epoch);
-        !status.ok()) {
-      return status;
+    ++applying_update_;
+    absl::Status status =
+        orphaned.at(0) ? absl::OkStatus()
+                       : UpdateSelectedTrack(update, fetch::StreamKind::kVideo,
+                                             *updated_video, epoch);
+    if (status.ok() && !orphaned.at(1)) {
+      status = UpdateSelectedTrack(update, fetch::StreamKind::kAudio,
+                                   *updated_audio, epoch);
     }
-    if (const absl::Status status = UpdateSelectedTrack(
-            update, fetch::StreamKind::kAudio, *updated_audio, epoch);
-        !status.ok()) {
+    --applying_update_;
+    if (!status.ok()) {
       return status;
     }
     video_track_ = *updated_video;
@@ -1181,6 +1236,27 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
     }
     return std::nullopt;
+  }
+
+  absl::StatusOr<std::shared_ptr<const manifest::Track>> FindUpdatedStreamTrack(
+      const manifest::Presentation& presentation, fetch::StreamKind kind,
+      std::array<bool, fetch::kStreamKindCount>& orphaned) {
+    const auto slot = static_cast<size_t>(kind);
+    const std::shared_ptr<const manifest::Track>& current =
+        kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
+    auto updated = FindUpdatedTrack(presentation, current);
+    if (updated.ok() || !awaiting_period_.at(slot) ||
+        updated.status().code() != absl::StatusCode::kNotFound) {
+      return updated;
+    }
+    const PeriodBounds bounds =
+        TrackPeriodBounds(*config_.presentation, current, std::nullopt);
+    if (!bounds.end.has_value()) {
+      return updated;
+    }
+    orphan_period_end_.at(slot) = bounds.end;
+    orphaned.at(slot) = true;
+    return current;
   }
 
   absl::StatusOr<std::shared_ptr<const manifest::Track>> FindUpdatedTrack(
@@ -1215,10 +1291,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (!CachedIndexMatches(kind, current, *updated, update.manifest_url)) {
       resolved_indexes_.at(static_cast<size_t>(kind)).reset();
     }
+    const PeriodBounds bounds = BoundsOf(*update.presentation, updated);
+    awaiting_period_.at(static_cast<size_t>(kind)) = false;
     absl::Status status = fetcher_->UpdateTrack(
         kind, updated,
         update.presentation->type == manifest::PresentationType::kDynamic,
-        TrackBaseUrl(*updated, update.manifest_url));
+        TrackBaseUrl(*updated, update.manifest_url), bounds.end, bounds.closed);
     if (closed_) {
       return absl::CancelledError("adaptive source closed during update");
     }
@@ -1228,7 +1306,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (status.ok() && recovery_ != nullptr) {
       recovery_->OnTrackUpdated(
           kind, updated,
-          update.presentation->type == manifest::PresentationType::kDynamic);
+          update.presentation->type == manifest::PresentationType::kDynamic,
+          bounds.end, bounds.closed);
     }
     return status;
   }
@@ -1243,13 +1322,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         config_.presentation->protocol == manifest::Protocol::kDash) {
       recovery_provider_->SetPresentation(config_.presentation,
                                           config_.manifest_url);
-      recovery_provider_->SetActivePeriod(ActiveDashPeriod());
+      RefreshRecoveryPeriods();
     }
     if (ended_live && sink_ != nullptr &&
         config_.presentation->duration.is_finite()) {
       sink_->OnDurationChanged(penumbra::MediaTime::FromMicroseconds(
           config_.presentation->duration.InMicroseconds()));
     }
+    ResumeAwaitingPeriods();
   }
 
   void StartDashRefresher() {
@@ -1360,7 +1440,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (closed_ || ticket != ticket_) {
       return;
     }
-    fixed_policy_->Set(queue.last_end);
+    fixed_policy_->Set(std::max(active_position_, queue.last_end));
     fetcher_->OnBufferChanged();
   }
 
@@ -1601,6 +1681,15 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return nullptr;
   }
 
+  const manifest::Period* RenditionPeriod(
+      const std::shared_ptr<const manifest::Track>& current) const {
+    if (config_.presentation->protocol != manifest::Protocol::kDash) {
+      return nullptr;
+    }
+    const manifest::Period* owner = OwningPeriod(current);
+    return owner != nullptr ? owner : ActiveDashPeriod();
+  }
+
   absl::Status SelectRendition(fetch::StreamKind kind,
                                const manifest::TrackId& id) {
     if (closed_ || fetcher_ == nullptr) {
@@ -1616,9 +1705,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return absl::InvalidArgumentError("rendition type is not selected");
     }
     std::shared_ptr<const manifest::Track> selected;
-    if (const manifest::Period* period = ActiveDashPeriod();
-        period != nullptr) {
-      selected = FindPeriodRendition(*period, *current, id);
+    if (const manifest::Period* dash_period = RenditionPeriod(current);
+        dash_period != nullptr) {
+      selected = FindPeriodRendition(*dash_period, *current, id);
     } else {
       selected =
           kind == fetch::StreamKind::kAudio
@@ -1808,6 +1897,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     ++performing_seek_depth_;
     PerformSeekImpl(ticket, decode_position, epoch, grants);
     --performing_seek_depth_;
+    if (performing_seek_depth_ == 0 && seek_epoch_ == epoch) {
+      ResumeAwaitingPeriods();
+    }
   }
 
   void PerformSeekImpl(penumbra::SeekTicket ticket,
@@ -1898,6 +1990,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                       const std::array<std::optional<size_t>, 2>& grants,
                       bool keep_stream_info) {
     ticket_ = ticket;
+    awaiting_period_.fill(false);
+    orphan_period_end_.fill(std::nullopt);
     cmcd_startup_complete_ = false;
     ResetQueue(video_queue_);
     ResetQueue(audio_queue_);
@@ -1930,7 +2024,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   void PrepareSeekSelection(const SeekSelection& selection) {
     if (config_.presentation->protocol == manifest::Protocol::kDash &&
         recovery_provider_ != nullptr) {
-      recovery_provider_->SetActivePeriod(selection.period);
+      recovery_provider_->SetActivePeriods(selection.period);
     }
     if (selection.changed && recovery_ != nullptr) {
       if (video_track_ != nullptr) {
@@ -2065,11 +2159,24 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         media.segment.start < queue.segment_end) {
       queue.overlap_cutoff = queue.segment_end;
     }
+    const std::shared_ptr<const manifest::Track>& selected_track =
+        media.kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
+    const std::shared_ptr<const manifest::Track> media_track =
+        selected_track != nullptr && selected_track->id == media.track
+            ? selected_track
+            : FindTrack(media.track);
     queue.segment_end = media.segment.End();
+    queue.clip_end = penumbra::MediaTime::Unknown();
+    if (media_track == selected_track && media_track != nullptr) {
+      const PeriodBounds bounds =
+          TrackPeriodBounds(*config_.presentation, media_track, std::nullopt);
+      if (bounds.has_successor && bounds.end.has_value()) {
+        queue.clip_end = *bounds.end;
+        queue.segment_end = std::min(queue.segment_end, queue.clip_end);
+      }
+    }
     queue.discontinuity_sequence = media.segment.discontinuity_sequence;
     queue.has_segment = true;
-    const std::shared_ptr<const manifest::Track> media_track =
-        FindTrack(media.track);
     if (media_track != nullptr) {
       timelines_.at(static_cast<size_t>(media.kind)) = media_track->timeline;
     }
@@ -2097,9 +2204,118 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     const auto keep_alive = shared_from_this();
+    if ((applying_update_ != 0 || performing_seek_depth_ != 0) &&
+        config_.presentation->protocol == manifest::Protocol::kDash) {
+      awaiting_period_.at(static_cast<size_t>(kind)) = true;
+      return;
+    }
+    if (AdvanceDashPeriod(kind)) {
+      return;
+    }
+    EndStream(kind);
+  }
+
+  void EndStream(fetch::StreamKind kind) {
     Queue& queue = QueueFor(kind);
     queue.ended = true;
     Deliver(PipelineTrack(kind), queue);
+  }
+
+  bool AdvanceDashPeriod(fetch::StreamKind kind) {
+    const auto slot = static_cast<size_t>(kind);
+    awaiting_period_.at(slot) = false;
+    if (config_.presentation->protocol != manifest::Protocol::kDash ||
+        fetcher_ == nullptr) {
+      return false;
+    }
+    const std::shared_ptr<const manifest::Track> current =
+        kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
+    if (current == nullptr) {
+      return false;
+    }
+    const auto& periods = config_.presentation->periods;
+    const std::optional<size_t> first = FirstSuccessorIndex(current, slot);
+    if (!first.has_value()) {
+      return false;
+    }
+    const penumbra::StreamType type = kind == fetch::StreamKind::kVideo
+                                          ? penumbra::StreamType::kVideo
+                                          : penumbra::StreamType::kAudio;
+    for (size_t index = *first; index < periods.size(); ++index) {
+      const std::shared_ptr<const manifest::Track> next =
+          TrackForPeriod(*periods[index], current, type);
+      if (next != nullptr) {
+        orphan_period_end_.at(slot).reset();
+        EnterDashPeriod(kind, *periods[index], next);
+        return true;
+      }
+    }
+    const bool dynamic =
+        config_.presentation->type == manifest::PresentationType::kDynamic;
+    awaiting_period_.at(slot) = dynamic;
+    return dynamic;
+  }
+
+  std::optional<size_t> FirstSuccessorIndex(
+      const std::shared_ptr<const manifest::Track>& current,
+      size_t slot) const {
+    const auto& periods = config_.presentation->periods;
+    if (const std::optional<size_t> owner = OwnerIndex(current);
+        owner.has_value()) {
+      return *owner + 1;
+    }
+    const std::optional<penumbra::MediaTime>& orphan_end =
+        orphan_period_end_.at(slot);
+    if (!orphan_end.has_value()) {
+      return std::nullopt;
+    }
+    size_t first = 0;
+    while (first < periods.size() && periods[first]->start < *orphan_end) {
+      ++first;
+    }
+    return first;
+  }
+
+  void EnterDashPeriod(fetch::StreamKind kind, const manifest::Period& period,
+                       const std::shared_ptr<const manifest::Track>& track) {
+    const uint64_t epoch = seek_epoch_;
+    if (kind == fetch::StreamKind::kVideo) {
+      automatic_video_track_ =
+          manual_video_selection_
+              ? TrackForPeriod(period, automatic_video_track_,
+                               penumbra::StreamType::kVideo)
+              : track;
+      video_track_ = track;
+    } else {
+      audio_track_ = track;
+    }
+    if (kind == fetch::StreamKind::kVideo || video_track_ == nullptr) {
+      active_position_ = std::max(active_position_, period.start);
+    }
+    fixed_policy_->Set(std::max(active_position_, period.start));
+    RefreshRecoveryPeriods();
+    const absl::Status status = Select(kind, track, period.start);
+    if (closed_ || seek_epoch_ != epoch) {
+      return;
+    }
+    if (!status.ok()) {
+      Fail(status);
+    }
+  }
+
+  void ResumeAwaitingPeriods() {
+    for (const fetch::StreamKind kind :
+         {fetch::StreamKind::kVideo, fetch::StreamKind::kAudio}) {
+      if (closed_ || !awaiting_period_.at(static_cast<size_t>(kind)) ||
+          sink_ == nullptr) {
+        continue;
+      }
+      const uint64_t epoch = seek_epoch_;
+      if (!AdvanceDashPeriod(kind) && !closed_ && seek_epoch_ == epoch &&
+          !awaiting_period_.at(static_cast<size_t>(kind))) {
+        EndStream(kind);
+      }
+    }
   }
 
   void OnStreamError(fetch::StreamKind kind, uint64_t generation,
@@ -2241,11 +2457,18 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   static bool TrimOverlap(penumbra::StreamType type, const Queue& queue,
                           penumbra::EncodedSample& sample) {
-    if (!sample.pts.is_known() || !queue.overlap_cutoff.is_finite()) {
+    if (!sample.pts.is_known()) {
       return true;
     }
     const std::optional<penumbra::MediaTime> sample_time =
         penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
+    if (queue.clip_end.is_finite() && sample_time.has_value() &&
+        *sample_time >= queue.clip_end) {
+      return false;
+    }
+    if (!queue.overlap_cutoff.is_finite()) {
+      return true;
+    }
     if (!sample_time.has_value() || *sample_time >= queue.overlap_cutoff) {
       return true;
     }
@@ -2302,11 +2525,73 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     penumbra::MediaTime last_end = penumbra::MediaTime::Zero();
     penumbra::MediaTime segment_end = penumbra::MediaTime::Unknown();
     penumbra::MediaTime overlap_cutoff = penumbra::MediaTime::Unknown();
+    penumbra::MediaTime clip_end = penumbra::MediaTime::Unknown();
     std::int64_t discontinuity_sequence = 0;
     bool has_segment = false;
     bool ended = false;
     bool eos_sent = false;
   };
+
+  std::optional<size_t> OwnerIndex(
+      const std::shared_ptr<const manifest::Track>& track) const {
+    const auto& periods = config_.presentation->periods;
+    for (size_t index = 0; index < periods.size(); ++index) {
+      if (std::ranges::any_of(periods[index]->switching_sets,
+                              [&](const auto& set) {
+                                return std::ranges::find(set->tracks, track) !=
+                                       set->tracks.end();
+                              })) {
+        return index;
+      }
+    }
+    return std::nullopt;
+  }
+
+  const manifest::Period* OwningPeriod(
+      const std::shared_ptr<const manifest::Track>& track) const {
+    if (track == nullptr) {
+      return nullptr;
+    }
+    const std::optional<size_t> index = OwnerIndex(track);
+    return index.has_value() ? config_.presentation->periods.at(*index).get()
+                             : nullptr;
+  }
+
+  void RefreshRecoveryPeriods() {
+    if (recovery_provider_ == nullptr ||
+        config_.presentation->protocol != manifest::Protocol::kDash) {
+      return;
+    }
+    for (const fetch::StreamKind kind :
+         {fetch::StreamKind::kVideo, fetch::StreamKind::kAudio}) {
+      const manifest::Period* period = OwningPeriod(
+          kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_);
+      recovery_provider_->SetActivePeriod(
+          kind, period != nullptr ? period : ActiveDashPeriod());
+    }
+  }
+
+  std::optional<penumbra::MediaTime> LiveEdge(
+      const manifest::Presentation& presentation) const {
+    if (presentation.protocol != manifest::Protocol::kDash ||
+        presentation.type != manifest::PresentationType::kDynamic ||
+        !presentation.live.has_value() ||
+        !presentation.live->availability_start_time.has_value()) {
+      return std::nullopt;
+    }
+    const absl::Time now =
+        config_.wall_clock == nullptr ? absl::Now() : config_.wall_clock();
+    const absl::Duration elapsed =
+        now + utc_offset_ - *presentation.live->availability_start_time;
+    return penumbra::MediaTime::FromMicroseconds(
+        absl::ToInt64Microseconds(elapsed));
+  }
+
+  PeriodBounds BoundsOf(
+      const manifest::Presentation& presentation,
+      const std::shared_ptr<const manifest::Track>& track) const {
+    return TrackPeriodBounds(presentation, track, LiveEdge(presentation));
+  }
 
   const manifest::Period* ActiveDashPeriod() const {
     return config_.presentation->protocol == manifest::Protocol::kDash
@@ -2468,8 +2753,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return selected_set->tracks.front();
   }
 
-  absl::Status Select(fetch::StreamKind kind,
-                      const std::shared_ptr<const manifest::Track>& track) {
+  absl::Status Select(
+      fetch::StreamKind kind,
+      const std::shared_ptr<const manifest::Track>& track,
+      std::optional<penumbra::MediaTime> period_start = std::nullopt) {
     const auto fetcher = fetcher_;
     const auto recovery = recovery_;
     const auto recovery_target = recovery_target_;
@@ -2481,6 +2768,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     selection.base_url = TrackBaseUrl(*track, config_.manifest_url);
     selection.dynamic =
         config_.presentation->type == manifest::PresentationType::kDynamic;
+    const PeriodBounds bounds = BoundsOf(*config_.presentation, track);
+    selection.period_end = bounds.end;
+    selection.period_closed = bounds.closed;
+    selection.period_start = period_start;
     return recovery == nullptr
                ? fetcher->SelectTrack(kind, std::move(selection),
                                       fetch::SwitchMode::kAfterInFlight)
@@ -2931,6 +3222,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     queue.last_end = penumbra::MediaTime::Zero();
     queue.segment_end = penumbra::MediaTime::Unknown();
     queue.overlap_cutoff = penumbra::MediaTime::Unknown();
+    queue.clip_end = penumbra::MediaTime::Unknown();
     queue.has_segment = false;
   }
 
@@ -3004,6 +3296,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::optional<size_t>, 2> pending_grants_;
   bool pending_seek_posted_ = false;
   penumbra::MediaTime active_position_ = penumbra::MediaTime::Zero();
+  std::array<bool, 2> awaiting_period_ = {false, false};
+  std::array<std::optional<penumbra::MediaTime>, 2> orphan_period_end_;
+  int applying_update_ = 0;
   bool cmcd_startup_complete_ = false;
   std::optional<std::int64_t> cmsd_cap_bps_;
   bool opened_ = false;
