@@ -39,6 +39,14 @@
 namespace penumbra::test {
 namespace {
 
+int64_t LatestEnd(const std::vector<MediaTime>& ends) {
+  int64_t latest = 0;
+  for (const MediaTime end : ends) {
+    latest = std::max(latest, end.InMicroseconds());
+  }
+  return latest;
+}
+
 constexpr int64_t kModelAudioMicros = 21'333;
 constexpr int64_t kModelVideoMicros = 33'333;
 constexpr int64_t kModelAudioPrerollMicros = 200'000;
@@ -475,12 +483,12 @@ absl::Status FakePlayer::Advance(absl::Duration elapsed) {
     if (master != nullptr) {
       int64_t limit = snapshot_.media_time.InMicroseconds();
       if (!master->ends.empty()) {
-        limit = master->ends.back().InMicroseconds();
+        limit = LatestEnd(master->ends);
       }
       if (master->input_ended) {
         for (const auto& stream : model_streams_) {
           if (!ModelFinished(stream) && !stream.ends.empty()) {
-            limit = std::max(limit, stream.ends.back().InMicroseconds());
+            limit = std::max(limit, LatestEnd(stream.ends));
           }
         }
       }
@@ -556,7 +564,7 @@ int64_t FakePlayer::ModelBuffered(const ModelStream& stream) const {
   const int64_t now = snapshot_.media_time.is_finite()
                           ? snapshot_.media_time.InMicroseconds()
                           : 0;
-  return std::max<int64_t>(0, stream.ends.back().InMicroseconds() - now);
+  return std::max<int64_t>(0, LatestEnd(stream.ends) - now);
 }
 
 size_t FakePlayer::ModelUnits(const ModelStream& stream) const {

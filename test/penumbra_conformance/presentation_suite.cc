@@ -77,14 +77,17 @@ uint32_t AudioId(const PresentationFixture& fixture) {
 
 }
 
-#define LUX_PRESENTATION_FIXTURE(name)                              \
-  LUX_PORT_REQUIRE(Capability::kPresentationFixture);               \
-  LUX_PORT_REQUIRE_GRANTS();                                        \
-  auto name##_result = Harness().LoadPresentationFixture();         \
-  ASSERT_TRUE(name##_result.ok()) << name##_result.status();        \
-  const PresentationFixture& name = *name##_result;                 \
-  ASSERT_GT(name.video_samples.size(), name.video_preroll_samples); \
-  ASSERT_GT(name.audio_samples.size(), name.audio_preroll_samples)
+#define LUX_PRESENTATION_FIXTURE(name)                               \
+  LUX_PORT_REQUIRE(Capability::kPresentationFixture);                \
+  LUX_PORT_REQUIRE_GRANTS();                                         \
+  auto name##_result = Harness().LoadPresentationFixture();          \
+  ASSERT_TRUE(name##_result.ok()) << name##_result.status();         \
+  const PresentationFixture& name = *name##_result;                  \
+  ASSERT_GT(name.video_samples.size(), name.video_preroll_samples);  \
+  ASSERT_GT(name.audio_samples.size(), name.audio_preroll_samples);  \
+  ASSERT_TRUE(name.steppable_clock || Has(Capability::kAsyncGrants)) \
+      << "a presentation fixture without a steppable clock needs "   \
+         "kAsyncGrants so waits can advance time"
 
 TEST_P(PresentationConformance, ReadyArrivesOnceAfterPrerollAndHoldsTheClock) {
   LUX_PRESENTATION_FIXTURE(fixture);

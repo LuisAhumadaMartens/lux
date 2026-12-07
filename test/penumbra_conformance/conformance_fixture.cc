@@ -534,7 +534,12 @@ void PortConformanceTest::Pass(const PresentationFixture& fixture,
                                absl::Duration duration) {
   constexpr absl::Duration kStep = absl::Milliseconds(10);
   if (!fixture.steppable_clock) {
-    Pump();
+    const auto deadline =
+        std::chrono::steady_clock::now() + absl::ToChronoMilliseconds(duration);
+    do {
+      Pump();
+      std::this_thread::yield();
+    } while (std::chrono::steady_clock::now() < deadline);
     return;
   }
   for (absl::Duration elapsed; elapsed < duration; elapsed += kStep) {
