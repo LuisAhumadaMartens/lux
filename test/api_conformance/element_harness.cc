@@ -14,6 +14,7 @@
 #include "player_fixture.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/player/events.h"
+#include "umbra/player/media_state.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
 
@@ -131,14 +132,18 @@ void ElementHarness::ReachPlaying(int64_t duration_ms) {
 }
 
 void ElementHarness::CompleteSeek() {
-  Grant(test::kVideoTrack);
-  Grant(test::kAudioTrack);
+  DeliverQueued();
   PortState(penumbra::PlayerState::kReady);
 }
 
 void ElementHarness::FinishPlayback() {
-  Grant(test::kVideoTrack);
-  Grant(test::kAudioTrack);
+  Do([this] { player_->set_preload(Preload::kAuto); });
+  for (int round = 0; round < 3; ++round) {
+    Do([this] {
+      static_cast<void>(Fake()->RequestData(test::kVideoTrack, 3));
+      static_cast<void>(Fake()->RequestData(test::kAudioTrack, 3));
+    });
+  }
 }
 
 double ElementHarness::CurrentTime() {
@@ -174,6 +179,7 @@ bool ElementHarness::RunStep(const TraceStep& step, std::string& error) {
   } else if (action == "pause") {
     Do([this] { player_->Pause(); });
   } else if (action == "seek") {
+    source_->Hold();
     Do([this, number] { player_->set_current_time(number); });
   } else if (action == "complete_seek") {
     CompleteSeek();

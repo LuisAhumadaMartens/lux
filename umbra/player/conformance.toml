@@ -242,7 +242,7 @@ status = "implemented"
 since = "M1"
 stability = "experimental"
 tests = [
-  "PlayerTest.BufferedFollowsTheDataWrittenToThePort",
+  "PlayerTest.BufferedFollowsTheSamplesUmbraHolds",
   "PlayerTest.BufferedStartsAtTheSeekTarget",
 ]
 note = "At most one contiguous range."

@@ -1,73 +1,72 @@
 # Buffer goals and sample accounting
 
 [ADR-0034](../adr/0034-buffer-model-and-memory-budgets.md) sets time goals and byte limits for the loader and
-sample queue. `BufferManager` is the scheduler boundary in `umbra::pipeline`: every `NeedsData` grant is checked
-against the forward goal and the per-media-type byte estimate before Umbra asks a source for samples. The port's
-grant remains the maximum write size.
+sample queue, and [ADR-0049](../adr/0049-report-port-readiness-and-starvation-and-keep-the-forward-buffer-in-umbra.md)
+gives the sample queue one owner, `umbra::pipeline::SampleStore` (see
+[presentation flow](presentation-flow.md#sample-store-and-ready-state)). `BufferManager` is the policy boundary in
+`umbra::pipeline`: it decides, from the store's levels, whether Umbra may ask a source for more samples and where
+the back buffer ends. It holds no samples. Port grants only drain the store and never start or stop a request.
 
 ## Configuration
 
 The `buffer.*` schema is in [`settings/schema/buffer.toml`](../../settings/schema/buffer.toml). Its live values map
 to the same-named `BufferManager::Config` fields. `SetBufferConfig` applies a validated replacement immediately;
-the next `NeedsData` decision observes it. A port pressure notification is posted to the control sequence and
-reduces the active byte caps and forward goal while the signal is active. Moderate pressure uses three quarters
-of each value and critical pressure uses one half, with a one-second minimum forward goal. These pressure
-reductions are provisional until they are measured on constrained devices.
+the next fill pass observes it. The constructor of `PlaybackStateMachine` keeps the configured values. Only the
+low-memory profile lowers them, to the profile's limits, as [memory profiles](memory-profiles.md) describe.
 
 The initial defaults are 30 seconds forward, 10 seconds behind, a one-second start threshold and a four-second
 rebuffer threshold. The provisional desktop caps are 128 MiB video and 16 MiB audio. They are configuration
-starting points; constrained ports can supply lower config values.
+starting points; constrained ports can supply lower values through `BufferBudgets`, which can only lower a cap.
 
-## Accounting and eviction
+## When Umbra fetches
 
-The ledger records each accepted sample's media interval and owned byte length by track, then totals audio and
-video independently. It estimates the next grant's bytes from the highest observed per-track byte rate. A grant is
-held when its projected bytes exceed the cap, except while the buffered forward range is below the rebuffer
-threshold; the port still limits the resulting write to its grant. Samples behind the configured back goal are
-evicted first, retaining the last keyframe at or before the cutoff. If that does not reach the active cap, the
-manager removes the furthest samples beyond the rebuffer threshold. Samples at or after the playhead within that
-threshold are protected.
+`CanFetch` answers for one track and one decision:
 
-The current Penumbra sample API has no callback reporting sample release or a method to evict samples already
-written to a port. The ledger therefore tracks its scheduling estimate, but cannot prove allocator residency or
-free samples already held inside a port. An actual port quota response and HLS/DASH segment-level admission need
-the segment scheduler and quota integration work described by ADR-0034.
+- The buffered end of the track's samples in the store is less than the forward goal ahead of the playhead. A track
+  whose buffered end is unknown has nothing ahead.
+- The store's bytes for the track's media type, audio or video, are below the active byte cap.
+- Optionally, a lower limit than the goal. The state machine passes the amount that gives `HAVE_ENOUGH_DATA` while
+  the element is paused, has not been played and has `preload` other than `auto`, so that `preload="metadata"`
+  does not download the whole forward goal.
 
-## Held grants
+When the byte cap is exhausted, the machine first removes the read samples behind the playhead and asks again, so a
+back buffer can never starve the forward buffer. Unread samples are never evicted. If they alone exceed the cap,
+fetching waits until the port drains them.
 
-A port grants one write per stream and asks again only after that write, so a `NeedsData` that the forward goal or
-byte cap holds back must not be dropped: the port would never ask again and the stream would stall at the goal.
-`PlaybackStateMachine` keeps the held grant on the track (`deferred_grant`) and checks it every
-`kRefillIntervalMs` (100 ms) while playback is not paused, ended or failed. The first check that passes the
-forward goal and byte cap issues the source request, with the original maximum, on the same ticket. A paused
-player does not poll; `Play` arms the check again. A seek, a flush, a port recreation and a new load discard held
-grants, because the port issues new ones for the new generation.
+The request size is `PlaybackStateMachine::Config::fetch_batch_samples` (32 by default). The check runs after the
+source opens or seeks, after each batch, after each port grant and port event and on every `timeupdate` tick.
 
-This also covers the end of the stream. A clip whose length equals the forward goal has its final request, the one
-that returns end of stream, held at position zero, and releases it once the playhead moves.
+## Back buffer and pressure
 
-## Sample store
+`BackCutoff(position)` is the playhead minus `buffer.back_goal_ms`. The machine passes it to
+`SampleStore::EvictBefore`, which removes read samples before the last read keyframe at or before the cutoff, so a
+restart point always remains.
 
-[ADR-0049](../adr/0049-report-port-readiness-and-starvation-and-keep-the-forward-buffer-in-umbra.md) gives the
-forward and back buffers a single owner, `umbra::pipeline::SampleStore`, described in
-[presentation flow](presentation-flow.md#sample-store-and-ready-state). The store holds the samples themselves, so
-its byte totals are real and its buffered end does not depend on what a port has accepted. Fetching follows the
-goals above and port grants only drain the store. `EvictBefore` implements the back goal with the keyframe rule of
-this page and never removes unread samples, so memory pressure evicts the back buffer and stops fetching; it does
-not remove media ahead of the playhead. The store is on main with its tests. The state machine still forwards
-grants to the source, holds the ones the goals refuse as described above and keeps the ledger until it adopts the
-store. A recorded grant and the fill loop then replace the refill check.
+A port pressure notification is posted to the control sequence and reduces the active byte caps and the forward
+goal while the signal is active. Moderate pressure uses three quarters of each value and critical pressure uses one
+half, with a one-second minimum forward goal. Under pressure the back cutoff is the playhead itself, so the whole
+back buffer is evicted, and fetching stops once the lowered goal or cap is reached. Media ahead of the playhead is
+not removed, because its source would have to rewind. These pressure reductions are provisional until they are
+measured on constrained devices.
+
+The store holds the samples themselves, so its byte totals are real. Samples that were written to a port share their
+bytes with the store, so the port's own copies are not counted twice. HLS and DASH segment-level admission and an
+actual quota response from a port need the segment scheduler and quota integration work described by ADR-0034.
 
 ## State and events
 
 The start threshold controls the initial transition to `HAVE_FUTURE_DATA`; the rebuffer threshold controls the
-same transition after playback has begun. Existing `readyState` transitions continue to derive `waiting`,
-`canplay` and `canplaythrough` in one place in `PlaybackStateMachine`. The configured forward goal caps further
-source requests independently of the port's needs-data grants.
+same transition after playback has begun. The amount ahead is the store's buffered end minus the position, so both
+thresholds are reachable on every port, whatever the port grants. Both are capped at the forward goal. Existing
+`readyState` transitions continue to derive `waiting`, `canplay` and `canplaythrough` in one place in
+`PlaybackStateMachine`.
 
 ## Tests
 
-`BufferManagerTest` covers accounting, the forward goal, byte caps, the rebuffer exception, pressure reductions,
-back-buffer eviction and live config changes. `MachineTest` covers held grants: one track, every track, the end of
-the stream at the goal, no polling while paused, and a seek discarding them. Pipeline tests use the fake port and fake source, with no wall-clock
-delays.
+`BufferManagerTest` covers the forward goal, the playhead origin, goal limits, byte caps per media type, pressure
+reductions, port budgets, the back cutoff and live config changes. `MachineTest` covers the fill loop and the drain
+loop with the fake port and the fake source: requests stop at the goal with no port grant, at most one request is
+outstanding per track, requests resume when the playhead advances, grants wait for the next batch and carry end of
+stream, a write never exceeds its grant, the rebuffer threshold is reachable with a three-sample grant, writes alone
+do not resume a starved port, clips as long as and longer than the goal end, `buffered` follows the store, the byte
+cap, memory pressure and `preload` limits. Pipeline tests use no wall-clock delays.

@@ -52,6 +52,7 @@
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state_machine.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/player/media_state.h"
 #include "umbra/settings/platform.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
@@ -2747,6 +2748,7 @@ TEST(AdaptiveSourceTest, AutomaticRenditionTracksTheAdvancingPlayhead) {
   runner->PostTask([&] {
     machine = std::make_unique<PlaybackStateMachine>(
         port, control, PlaybackStateMachine::Config{});
+    machine->SetPreload(player::Preload::kAuto);
     machine->Load(
         [&]() -> std::unique_ptr<SampleSource> { return std::move(*created); });
   });
@@ -2803,8 +2805,10 @@ TEST(AdaptiveSourceTest, AutomaticRenditionTracksTheAdvancingPlayhead) {
     }
     if (sequence < 10) {
       runner->PostTask(
-          [&] { ASSERT_TRUE(port.LatestPlayer()->RequestData(1, 50).ok()); });
+          [&] { static_cast<void>(port.LatestPlayer()->RequestData(1, 50)); });
       environment.RunUntilIdle();
+      environment.FastForwardBy(
+          absl::Milliseconds(PlaybackStateMachine::kMaxTimeUpdateIntervalMs));
       runner->PostTask(
           [&] { EXPECT_EQ(machine->SelectedVideoTrackId(), "high"); });
       environment.RunUntilIdle();
@@ -3224,6 +3228,7 @@ TEST(AdaptiveSourceTest, RejectedAudioClosesSourceDuringDemux) {
   runner->PostTask([&] {
     machine = std::make_unique<PlaybackStateMachine>(
         port, control, PlaybackStateMachine::Config{});
+    machine->SetPreload(player::Preload::kAuto);
     machine->Load(
         [&]() -> std::unique_ptr<SampleSource> { return std::move(*created); });
   });
@@ -7852,6 +7857,7 @@ constexpr size_t kSwitchSegments = 4;
 constexpr size_t kSwitchFramesPerSegment = 50;
 constexpr int64_t kSwitchSegmentMs = 2000;
 constexpr int64_t kSwitchLeadMs = 900;
+constexpr int64_t kSwitchTsOriginMs = 1400;
 constexpr int64_t kSwitchFrameUs = 40'000;
 
 struct SwitchRendition {
@@ -8044,8 +8050,11 @@ class ForcedSwitchHarness {
   }
 
  private:
-  static int64_t PositionBefore(size_t segment) {
-    return (static_cast<int64_t>(segment) * kSwitchSegmentMs) - kSwitchLeadMs;
+  int64_t PositionBefore(size_t segment) const {
+    const int64_t origin_ms =
+        container_ == SwitchContainer::kTs ? kSwitchTsOriginMs : 0;
+    return origin_ms + (static_cast<int64_t>(segment) * kSwitchSegmentMs) -
+           kSwitchLeadMs;
   }
 
   void CollectHlsTrackIds(const manifest::Presentation& presentation) {
@@ -8087,6 +8096,8 @@ class ForcedSwitchHarness {
       });
       environment_.RunUntilIdle();
     }
+    environment_.FastForwardBy(
+        absl::Milliseconds(PlaybackStateMachine::kMaxTimeUpdateIntervalMs));
   }
 
   void StartPlayback() {
@@ -8379,6 +8390,8 @@ class AudioSwitchHarness {
       });
       environment_.RunUntilIdle();
     }
+    environment_.FastForwardBy(
+        absl::Milliseconds(PlaybackStateMachine::kMaxTimeUpdateIntervalMs));
   }
 
   std::vector<std::string> Events() {
@@ -8455,8 +8468,8 @@ TEST(AdaptiveSourceTest, AudioLanguageSwitchKeepsVideoOnItsTimeline) {
     }
   }
 
-  ASSERT_NE(languages[0].golden[kAudioFramesPerSegment * 2].size,
-            languages[1].golden[kAudioFramesPerSegment * 2].size);
+  ASSERT_NE(languages[0].golden[kAudioFramesPerSegment].size,
+            languages[1].golden[kAudioFramesPerSegment].size);
 
   AudioSwitchHarness harness(transport);
   ASSERT_TRUE(harness.Start());
@@ -8468,7 +8481,7 @@ TEST(AdaptiveSourceTest, AudioLanguageSwitchKeepsVideoOnItsTimeline) {
   EXPECT_TRUE(harness.SelectAudio("dash/a-es/a-es"));
   EXPECT_EQ(harness.SelectedAudio(), "dash/a-es/a-es");
   EXPECT_EQ(harness.SelectedVideo(), "dash/v/low");
-  for (const int64_t position : {1100, 3100, 5100, 7100}) {
+  for (int64_t position = 500; position <= 7100; position += 500) {
     harness.Grant(position);
     harness.ReleaseAll();
   }
@@ -8481,8 +8494,8 @@ TEST(AdaptiveSourceTest, AudioLanguageSwitchKeepsVideoOnItsTimeline) {
       (std::vector<std::string>{
           "https://cdn.example/low/init.mp4",
           "https://cdn.example/a-en/init.mp4", "https://cdn.example/low/0.m4s",
-          "https://cdn.example/a-en/0.m4s", "https://cdn.example/low/1.m4s",
-          "https://cdn.example/a-en/1.m4s", "https://cdn.example/a-es/init.mp4",
+          "https://cdn.example/a-en/0.m4s", "https://cdn.example/a-es/init.mp4",
+          "https://cdn.example/low/1.m4s", "https://cdn.example/a-es/1.m4s",
           "https://cdn.example/low/2.m4s", "https://cdn.example/a-es/2.m4s",
           "https://cdn.example/low/3.m4s", "https://cdn.example/a-es/3.m4s"}));
 
@@ -8513,7 +8526,7 @@ TEST(AdaptiveSourceTest, AudioLanguageSwitchKeepsVideoOnItsTimeline) {
 
   const std::vector<penumbra::EncodedSample> audio_samples =
       harness.Samples(kAudioPipelineTrackId);
-  const size_t switch_index = 2 * kAudioFramesPerSegment;
+  const size_t switch_index = kAudioFramesPerSegment;
   ASSERT_EQ(audio_samples.size(), kSwitchSegments * kAudioFramesPerSegment);
   for (size_t index = 0; index < audio_samples.size(); ++index) {
     SCOPED_TRACE(index);

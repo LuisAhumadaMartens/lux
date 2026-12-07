@@ -104,6 +104,9 @@ void PlayerFixture::Create() {
   if (player_ != nullptr) {
     Do([this] {
       ASSERT_FALSE(player_->settings()
+                       .Set("buffer.forward_goal_ms", std::int64_t{1000})
+                       .has_value());
+      ASSERT_FALSE(player_->settings()
                        .Set("buffer.start_threshold_ms", std::int64_t{200})
                        .has_value());
       ASSERT_FALSE(player_->settings()
@@ -123,6 +126,7 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
   dependencies.port = {std::shared_ptr<void>(),
                        static_cast<penumbra::Port*>(&port_)};
   dependencies.factory = Borrow(port_);
+  dependencies.fetch_batch_samples = 3;
   dependencies.capabilities = BorrowCapabilities(port_);
   dependencies.resolve_source =
       [this](std::string_view url, TextTrackList*,
@@ -202,10 +206,32 @@ void PlayerFixture::PortState(penumbra::PlayerState state) {
 
 void PlayerFixture::Preroll(size_t batches) {
   for (size_t i = 0; i < batches; ++i) {
-    Grant(kVideoTrack);
-    Grant(kAudioTrack);
+    Do([this] {
+      static_cast<void>(Fake()->RequestData(kVideoTrack, 3));
+      static_cast<void>(Fake()->RequestData(kAudioTrack, 3));
+    });
   }
   PortState(penumbra::PlayerState::kReady);
+}
+
+void PlayerFixture::DeliverQueued() {
+  Do([this] {
+    const std::vector<pipeline::test::SourceControl::Request> pending =
+        std::move(source_->queued);
+    source_->queued.clear();
+    for (const auto& request : pending) {
+      if (request.ticket == Fake()->Ticket()) {
+        source_->Deliver(request);
+      }
+    }
+  });
+}
+
+void PlayerFixture::DeliverBatch(uint32_t track, size_t count) {
+  Do([this, track, count] {
+    source_->Deliver(
+        {.ticket = Fake()->Ticket(), .track_id = track, .max_samples = count});
+  });
 }
 
 void PlayerFixture::Destroy() {
