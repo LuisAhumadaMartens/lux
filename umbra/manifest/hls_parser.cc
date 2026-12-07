@@ -47,6 +47,14 @@ constexpr std::size_t kMaxAttributes = 4096;
 
 constexpr double kMaxMicroseconds = 4.0e18;
 
+std::int64_t AdvanceMicroseconds(std::int64_t cursor, std::int64_t step) {
+  constexpr auto kLimit = static_cast<std::int64_t>(kMaxMicroseconds);
+  if (step > 0 && cursor > kLimit - step) {
+    return kLimit;
+  }
+  return cursor + step;
+}
+
 std::int64_t MicrosecondsFromSeconds(double seconds) {
   const double microseconds = seconds * 1'000'000;
   if (!(microseconds > -kMaxMicroseconds)) {
@@ -1138,8 +1146,7 @@ class HlsParser {
     }
     AdBreak ad;
     ad.id = id;
-    ad.start = penumbra::MediaTime::FromMicroseconds(
-        MicrosecondsFromSeconds(cursor_seconds_));
+    ad.start = penumbra::MediaTime::FromMicroseconds(cursor_us_);
     const auto previous_ad =
         !repeated
             ? ad_breaks_.end()
@@ -1488,10 +1495,10 @@ class HlsParser {
     Segment segment;
     segment.sequence_number = media_sequence_ + hls_.skipped_segments +
                               static_cast<std::int64_t>(segments_.size());
-    segment.start = penumbra::MediaTime::FromMicroseconds(
-        MicrosecondsFromSeconds(cursor_seconds_));
-    segment.duration = penumbra::TimeDelta::FromMicroseconds(
-        MicrosecondsFromSeconds(*pending_duration_));
+    const std::int64_t duration_us =
+        MicrosecondsFromSeconds(*pending_duration_);
+    segment.start = penumbra::MediaTime::FromMicroseconds(cursor_us_);
+    segment.duration = penumbra::TimeDelta::FromMicroseconds(duration_us);
     segment.uri = Resolve(options_.base_uri, *expanded);
     segment.byte_range = pending_range_;
     segment.discontinuity_sequence = current_discontinuity_;
@@ -1504,15 +1511,15 @@ class HlsParser {
     segment.key_index = active_key_index_;
     segment.hls_parts = std::move(pending_parts_);
     pending_parts_.clear();
-    const std::int64_t segment_start_us = segment.start.InMicroseconds();
+    const std::int64_t segment_start_us = cursor_us_;
     segments_.push_back(std::move(segment));
-    cursor_seconds_ += *pending_duration_;
+    cursor_us_ = AdvanceMicroseconds(cursor_us_, duration_us);
     pending_duration_.reset();
     pending_range_.reset();
     pending_gap_ = false;
     if (pending_program_date_time_) {
-      *pending_program_date_time_ += absl::Microseconds(
-          MicrosecondsFromSeconds(cursor_seconds_) - segment_start_us);
+      *pending_program_date_time_ +=
+          absl::Microseconds(cursor_us_ - segment_start_us);
     }
     return absl::OkStatus();
   }
@@ -1640,8 +1647,7 @@ class HlsParser {
     result_.type =
         is_static ? PresentationType::kStatic : PresentationType::kDynamic;
     if (is_static) {
-      result_.duration = penumbra::TimeDelta::FromMicroseconds(
-          MicrosecondsFromSeconds(cursor_seconds_));
+      result_.duration = penumbra::TimeDelta::FromMicroseconds(cursor_us_);
       return;
     }
     live_.window_start =
@@ -2143,7 +2149,7 @@ class HlsParser {
   std::int64_t discontinuity_sequence_ = 0;
   std::int64_t current_discontinuity_ = 0;
   std::int64_t target_duration_ = 0;
-  double cursor_seconds_ = 0;
+  std::int64_t cursor_us_ = 0;
   bool end_list_ = false;
   bool vod_ = false;
   bool iframe_only_ = false;

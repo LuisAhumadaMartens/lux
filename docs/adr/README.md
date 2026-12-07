@@ -55,5 +55,6 @@ Settled decisions. Open questions live in
 | [0047](0047-shape-drm-like-eme-and-ship-playready-on-edge-and-android-tv.md) | Shape DRM like EME and ship PlayReady on Edge and Android TV | Accepted |
 | [0048](0048-map-ad-timelines-explicitly-and-split-current-time-by-ad-model.md) | Map ad timelines explicitly and split `currentTime` by ad model | Accepted |
 | [0049](0049-report-port-readiness-and-starvation-and-keep-the-forward-buffer-in-umbra.md) | Report port readiness and starvation, pace decoding by decoded output and keep the forward buffer in Umbra | Accepted |
+| [0050](0050-import-hardware-frames-in-the-presenter-and-build-the-native-metal-presenter.md) | Import hardware frames in the presenter and build the native Metal presenter | Accepted |
 
 New ADRs start from [0000-template.md](0000-template.md).

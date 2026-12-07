@@ -1199,8 +1199,20 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (audio_track_ != nullptr) {
       audio_track_ = FindManifestTrack(*config_.presentation, audio_track_->id);
     }
+    if (!AreHlsTargetsResolved()) {
+      return absl::OkStatus();
+    }
     ConfigureHlsStartPosition();
     return StartFetcher();
+  }
+
+  bool AreHlsTargetsResolved() const {
+    return std::ranges::all_of(
+        HlsTargets(), [this](const manifest::HlsMediaPlaylistTarget& target) {
+          const std::shared_ptr<const manifest::Track> track =
+              target.video ? video_track_ : audio_track_;
+          return track != nullptr && track->segments.is_resolved();
+        });
   }
 
   absl::Time WallClockNow() const {
