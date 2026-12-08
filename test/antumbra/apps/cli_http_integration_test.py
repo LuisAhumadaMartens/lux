@@ -330,9 +330,21 @@ def check_progress(stats, duration):
     return None
 
 
+def check_forced_drops(stats, total_frames):
+    try:
+        dropped = int(stats.get("dropped_frames", ""))
+    except ValueError:
+        return f"The dropped frame statistic is missing: {stats}"
+    if dropped == 0:
+        return "No frame was dropped although the clip is faster than the display poll"
+    if dropped >= total_frames:
+        return f"Every frame was dropped: {dropped} of {total_frames}"
+    return None
+
+
 def check_paced_playback(
     returncode, stdout, stderr, elapsed, duration, expect_audio=True,
-    expect_progress=False,
+    expect_progress=False, forced_drop_frames=None,
 ):
     if returncode != 0:
         return f"Playback exited with {returncode}\n{stderr.decode(errors='replace')}"
@@ -343,8 +355,13 @@ def check_paced_playback(
         )
     if expect_audio and b"Audio output opened" not in stderr:
         return "The audio output was never opened"
-    if b"dropped_frames=0" not in stdout:
-        return f"Frames were dropped: {stdout.decode(errors='replace')}"
+    if forced_drop_frames is None:
+        if b"dropped_frames=0" not in stdout:
+            return f"Frames were dropped: {stdout.decode(errors='replace')}"
+    else:
+        problem = check_forced_drops(parse_stats(stdout), forced_drop_frames)
+        if problem is not None:
+            return problem
     if expect_progress:
         return check_progress(parse_stats(stdout), duration)
     return None
@@ -356,6 +373,7 @@ PACED_CLIPS = {
     "audio-only": ("abr_audio_en.m4a", 8.021, True),
 }
 PACED_FORWARD_GOAL_MS = 1000
+FAST_CLIP = ("video_120fps.mp4", 2.0, 240)
 
 
 def clip_paced_test(executable, fixtures, kind):
@@ -383,6 +401,31 @@ def clip_paced_test(executable, fixtures, kind):
         duration,
         expect_audio=expect_audio,
         expect_progress=True,
+    )
+    if problem is not None:
+        sys.stderr.write(problem + "\n")
+        return 1
+    return 0
+
+
+def clip_drops_test(executable, fixtures):
+    name, duration, frames = FAST_CLIP
+    started = time.monotonic()
+    result = subprocess.run(
+        [executable, "--headless", "--stats", str(fixtures / name)],
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    elapsed = time.monotonic() - started
+    problem = check_paced_playback(
+        result.returncode,
+        result.stdout,
+        result.stderr,
+        elapsed,
+        duration,
+        expect_audio=False,
+        forced_drop_frames=frames,
     )
     if problem is not None:
         sys.stderr.write(problem + "\n")
@@ -664,6 +707,8 @@ def main():
         return hls_paced_test(executable, fixtures, mode.split("-")[2])
     if mode.startswith("clip-paced-") and mode[len("clip-paced-"):] in PACED_CLIPS:
         return clip_paced_test(executable, fixtures, mode[len("clip-paced-"):])
+    if mode == "clip-drops":
+        return clip_drops_test(executable, fixtures)
     if mode == "dash-split-paced":
         return dash_split_paced_test(executable, fixtures)
     if mode == "plain-dash":

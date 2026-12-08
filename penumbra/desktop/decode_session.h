@@ -31,8 +31,10 @@ inline StreamConfig ConfigOf(const ClipStream& stream) {
 class Session {
  public:
   Session(std::string_view decoder_name, const ClipStream& stream,
-          const DesktopDecoderOptions& options = {}, SeekTicket ticket = 1)
-      : factory_(options), events_(std::make_shared<EventCollector>()) {
+          const DesktopDecoderOptions& options = {}, SeekTicket ticket = 1,
+          std::shared_ptr<const DecoderProbe> probe = nullptr)
+      : factory_(options, std::move(probe)),
+        events_(std::make_shared<EventCollector>()) {
     auto created = factory_.CreateDecoder(
         FindCandidate(factory_, stream.info.type(), decoder_name),
         ConfigOf(stream), ticket, events_);

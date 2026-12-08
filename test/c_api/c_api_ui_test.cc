@@ -427,7 +427,7 @@ TEST_F(CApiUiTest, InvalidIntentsReduceNothing) {
   const double nan = std::numeric_limits<double>::quiet_NaN();
   const double infinity = std::numeric_limits<double>::infinity();
   const std::vector<lux_ui_intent> invalid = {
-      Intent(LUX_UI_INTENT_APP_FOREGROUNDED + 1U),
+      Intent(LUX_UI_INTENT_TOGGLE_CAPTIONS + 1U),
       Intent(LUX_UI_INTENT_NAVIGATE, LUX_UI_DIRECTION_RIGHT + 1),
       Intent(LUX_UI_INTENT_NAVIGATE, -1),
       Intent(LUX_UI_INTENT_MOVE_FOCUS, 9),
@@ -466,7 +466,7 @@ TEST_F(CApiUiTest, InvalidIntentsReduceNothing) {
 TEST_F(CApiUiTest, EveryIntentKindIsAccepted) {
   const lux_ui_handle ui = CreateUi();
   SetSource();
-  for (uint32_t kind = 0; kind <= LUX_UI_INTENT_APP_FOREGROUNDED; ++kind) {
+  for (uint32_t kind = 0; kind <= LUX_UI_INTENT_TOGGLE_CAPTIONS; ++kind) {
     int32_t argument = 0;
     if (kind == LUX_UI_INTENT_ACTIVATE || kind == LUX_UI_INTENT_FOCUS_CONTROL ||
         kind == LUX_UI_INTENT_ACTIVATE_CUSTOM) {
@@ -497,6 +497,22 @@ TEST_F(CApiUiTest, IntentsReachThePlayerBeforeDispatchReturns) {
   const lux_ui_intent pause = Intent(LUX_UI_INTENT_PAUSE);
   ASSERT_EQ(lux_ui_dispatch(ui, &pause), LUX_STATUS_OK);
   EXPECT_TRUE(player_->paused());
+}
+
+TEST_F(CApiUiTest, ToggleCaptionsShowsAndHidesATextTrack) {
+  const lux_ui_handle ui = CreateUi();
+  SetSource();
+  const std::shared_ptr<umbra::player::TextTrack> track = player_->AddTextTrack(
+      umbra::player::TextTrackKind::kSubtitles, "English", "en");
+  const lux_ui_intent toggle = Intent(LUX_UI_INTENT_TOGGLE_CAPTIONS);
+  ASSERT_EQ(lux_ui_dispatch(ui, &toggle), LUX_STATUS_OK);
+  EXPECT_EQ(track->mode(), umbra::player::TextTrackMode::kShowing);
+  ASSERT_EQ(lux_ui_dispatch(ui, &toggle), LUX_STATUS_OK);
+  EXPECT_EQ(track->mode(), umbra::player::TextTrackMode::kDisabled);
+  uint8_t handled = 0;
+  ASSERT_EQ(lux_ui_dispatch_key(ui, "c", 1, &handled), LUX_STATUS_OK);
+  EXPECT_EQ(handled, 1);
+  EXPECT_EQ(track->mode(), umbra::player::TextTrackMode::kShowing);
 }
 
 TEST_F(CApiUiTest, PlayerEventsReachTheSections) {

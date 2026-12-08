@@ -19,6 +19,7 @@
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
 #include "umbra/player/settings_access.h"
+#include "umbra/player/text_track.h"
 #include "umbra/player/time_ranges.h"
 #include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
@@ -52,6 +53,11 @@ ui::AdKeyboardShortcuts ToAdShortcuts(
       return ui::AdKeyboardShortcuts::kAll;
   }
   return ui::AdKeyboardShortcuts::kMediaKeysOnly;
+}
+
+bool IsMenuTrack(const player::TextTrack& track) {
+  return track.kind() == player::TextTrackKind::kSubtitles ||
+         track.kind() == player::TextTrackKind::kCaptions;
 }
 
 }
@@ -139,6 +145,9 @@ PlayerUiAdapter::PlayerUiAdapter(player::Player& player) : player_(player) {
   Forward<player::VideoTrackAddEvent>(ui::PlayerSignal::kTracksChanged);
   Forward<player::VideoTrackRemoveEvent>(ui::PlayerSignal::kTracksChanged);
   Forward<player::VideoTracksChangeEvent>(ui::PlayerSignal::kTracksChanged);
+  Forward<player::TextTrackAddEvent>(ui::PlayerSignal::kTracksChanged);
+  Forward<player::TextTrackRemoveEvent>(ui::PlayerSignal::kTracksChanged);
+  Forward<player::TextTracksChangeEvent>(ui::PlayerSignal::kTracksChanged);
 }
 
 PlayerUiAdapter::~PlayerUiAdapter() {
@@ -202,6 +211,39 @@ bool PlayerUiAdapter::SelectAutomaticQuality() {
   return player_.ClearVideoTrackSelection();
 }
 
+bool PlayerUiAdapter::SelectText(std::string_view id) {
+  const player::TextTrackList& list = player_.text_tracks();
+  std::shared_ptr<player::TextTrack> chosen;
+  for (std::size_t index = 0; index < list.length(); ++index) {
+    std::shared_ptr<player::TextTrack> track = list.item(index);
+    if (track != nullptr && IsMenuTrack(*track) && track->id() == id) {
+      chosen = std::move(track);
+      break;
+    }
+  }
+  if (chosen == nullptr) {
+    return false;
+  }
+  HideText();
+  chosen->set_mode(player::TextTrackMode::kShowing);
+  return true;
+}
+
+void PlayerUiAdapter::HideText() {
+  const player::TextTrackList& list = player_.text_tracks();
+  for (std::size_t index = 0; index < list.length(); ++index) {
+    const std::shared_ptr<player::TextTrack> track = list.item(index);
+    if (track != nullptr && IsMenuTrack(*track) &&
+        track->mode() != player::TextTrackMode::kDisabled) {
+      track->set_mode(player::TextTrackMode::kDisabled);
+    }
+  }
+}
+
+void PlayerUiAdapter::SetRate(double rate) {
+  static_cast<void>(player_.set_playback_rate(rate));
+}
+
 ui::PlayerSample PlayerUiAdapter::Sample() const {
   ui::PlayerSample sample;
   sample.has_source = !player_.src().empty();
@@ -245,6 +287,22 @@ ui::TrackCatalogue PlayerUiAdapter::Tracks() const {
                               .height = track.height,
                               .bitrate_bps = track.bitrate_bps});
   }
+  const player::TextTrackList& list = player_.text_tracks();
+  for (std::size_t index = 0; index < list.length(); ++index) {
+    const std::shared_ptr<player::TextTrack> track = list.item(index);
+    if (track == nullptr || !IsMenuTrack(*track)) {
+      continue;
+    }
+    tracks.text.push_back(
+        {.id = track->id(),
+         .label = track->label(),
+         .language = track->language(),
+         .kind = track->kind() == player::TextTrackKind::kCaptions
+                     ? ui::TextOptionKind::kCaptions
+                     : ui::TextOptionKind::kSubtitles,
+         .showing = track->mode() == player::TextTrackMode::kShowing});
+  }
+  tracks.rate = player_.playback_rate();
   return tracks;
 }
 

@@ -95,6 +95,7 @@ void UiDriver::OnPlayerSignal(PlayerSignal signal) {
   switch (signal) {
     case PlayerSignal::kLoadStart:
       manual_quality_id_.clear();
+      last_text_id_.clear();
       has_sent_ = false;
       Dispatch(EngineEvent{LoadStarted{}});
       SyncMedia(player_.Sample());
@@ -102,6 +103,7 @@ void UiDriver::OnPlayerSignal(PlayerSignal signal) {
       break;
     case PlayerSignal::kEmptied:
       manual_quality_id_.clear();
+      last_text_id_.clear();
       has_sent_ = false;
       Dispatch(EngineEvent{SourceCleared{}});
       RefreshMenu();
@@ -135,8 +137,11 @@ void UiDriver::OnPlayerSignal(PlayerSignal signal) {
     }
     case PlayerSignal::kDurationChange:
     case PlayerSignal::kVolumeChange:
+      SyncMedia(player_.Sample());
+      break;
     case PlayerSignal::kRateChange:
       SyncMedia(player_.Sample());
+      RefreshMenu();
       break;
     case PlayerSignal::kProgress:
       SyncRanges(player_.Sample());
@@ -219,6 +224,8 @@ void UiDriver::Apply(SequencedEffect sequenced) {
     player_.SetMuted(muted->muted);
   } else if (const auto* timer = std::get_if<StartTimer>(&sequenced.effect)) {
     ArmTimer(*timer);
+  } else if (std::holds_alternative<PlayerToggleCaptions>(sequenced.effect)) {
+    ToggleCaptions();
   } else if (std::holds_alternative<MenuChoice>(sequenced.effect)) {
     ApplyMenuChoice(std::move(sequenced));
   } else {
@@ -242,6 +249,15 @@ void UiDriver::ApplyMenuChoice(SequencedEffect sequenced) {
       if (player_.SelectAutomaticQuality()) {
         manual_quality_id_.clear();
       }
+      break;
+    case PlayerMenuAction::kSelectText:
+      static_cast<void>(player_.SelectText(choice.track_id));
+      break;
+    case PlayerMenuAction::kHideText:
+      player_.HideText();
+      break;
+    case PlayerMenuAction::kSetRate:
+      player_.SetRate(choice.rate);
       break;
     case PlayerMenuAction::kNone:
       QueueHostEffect(std::move(sequenced));
@@ -317,9 +333,37 @@ void UiDriver::SyncRanges(const PlayerSample& sample) {
   }
 }
 
+void UiDriver::ToggleCaptions() {
+  const TrackCatalogue tracks = player_.Tracks();
+  if (tracks.text.empty()) {
+    return;
+  }
+  const auto showing = std::ranges::find_if(
+      tracks.text, [](const TextOption& option) { return option.showing; });
+  if (showing != tracks.text.end()) {
+    last_text_id_ = showing->id;
+    player_.HideText();
+  } else {
+    const auto last =
+        std::ranges::find_if(tracks.text, [this](const TextOption& option) {
+          return option.id == last_text_id_;
+        });
+    const TextOption& target =
+        last != tracks.text.end() ? *last : tracks.text.front();
+    static_cast<void>(player_.SelectText(target.id));
+  }
+  RefreshMenu();
+}
+
 void UiDriver::RefreshMenu() {
+  const TrackCatalogue tracks = player_.Tracks();
+  for (const TextOption& option : tracks.text) {
+    if (option.showing) {
+      last_text_id_ = option.id;
+    }
+  }
   std::shared_ptr<const MenuNode> menu =
-      BuildPlayerMenu(player_.Tracks(), manual_quality_id_);
+      BuildPlayerMenu(tracks, manual_quality_id_);
   if (menu_ != nullptr && *menu_ == *menu) {
     return;
   }

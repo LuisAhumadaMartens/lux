@@ -478,6 +478,8 @@ void ReduceMediaIntent(Media& media, const View& view, const Input& input,
   } else if (As<ToggleMute>(input) != nullptr) {
     media.muted = !media.muted;
     fx.Emit(PlayerSetMuted{.muted = media.muted});
+  } else if (As<ToggleCaptions>(input) != nullptr) {
+    fx.Emit(PlayerToggleCaptions{});
   }
 }
 

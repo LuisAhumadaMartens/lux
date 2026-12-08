@@ -40,6 +40,9 @@ class PlayerUiAdapter final : public ui::UiPlayer {
   [[nodiscard]] bool SelectAudio(std::string_view id) override;
   [[nodiscard]] bool SelectQuality(std::string_view id) override;
   [[nodiscard]] bool SelectAutomaticQuality() override;
+  [[nodiscard]] bool SelectText(std::string_view id) override;
+  void HideText() override;
+  void SetRate(double rate) override;
   [[nodiscard]] ui::PlayerSample Sample() const override;
   [[nodiscard]] ui::TrackCatalogue Tracks() const override;
 

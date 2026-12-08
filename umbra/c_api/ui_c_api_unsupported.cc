@@ -9,6 +9,8 @@ namespace umbra::c_api::internal {
 
 void ReleasePlayerUi([[maybe_unused]] lux_handle player) {}
 
+void ReleasePlayerCaptions([[maybe_unused]] lux_handle player) {}
+
 }
 
 extern "C" {
@@ -75,6 +77,26 @@ lux_status lux_ui_poll_effect([[maybe_unused]] lux_ui_handle ui,
 
 lux_status lux_ui_get_time([[maybe_unused]] lux_ui_handle ui,
                            [[maybe_unused]] int64_t* now_us) {
+  return LUX_STATUS_UNSUPPORTED;
+}
+
+lux_status lux_player_take_caption_frame([[maybe_unused]] lux_handle player,
+                                         lux_caption_frame* frame) {
+  if (frame != nullptr && frame->struct_size >= sizeof(lux_caption_frame)) {
+    frame->changed = 0;
+    frame->version = 0;
+    frame->showing = 0;
+    frame->cue_count = 0;
+  }
+  return LUX_STATUS_UNSUPPORTED;
+}
+
+lux_status lux_player_read_caption_frame([[maybe_unused]] lux_handle player,
+                                         [[maybe_unused]] char* json,
+                                         size_t* json_size) {
+  if (json_size != nullptr) {
+    *json_size = 0;
+  }
   return LUX_STATUS_UNSUPPORTED;
 }
 }

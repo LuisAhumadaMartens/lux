@@ -4,6 +4,7 @@ import { runInNewContext } from "node:vm";
 import { setFlagsFromString } from "node:v8";
 
 import { LuxPlayer } from "./lux.mjs";
+import { LuxCaptions } from "./lux_captions.mjs";
 import { LuxUi, LuxUiEffect, LuxUiPresentation, luxUiSectionNames } from "./lux_ui.mjs";
 import { validateSection } from "./lux_ui_schema.mjs";
 
@@ -128,6 +129,46 @@ for (let index = 0; index < 500; index += 1) {
 
 assert.ok(heapInUse() - warmedInUse <= allocatorSlackBytes);
 assert.equal(module.HEAPU8.buffer.byteLength, warmedHeapBytes);
+{
+  const player = LuxPlayer.create(module);
+  const captions = LuxCaptions.create(player);
+  assert.equal(LuxCaptions.create(player), captions);
+  assert.throws(() => captions.read(), { status: 1 });
+  const empty = captions.take();
+  assert.deepEqual({ ...empty }, { changed: true, version: 1, showing: 0, cueCount: 0 });
+  assert.deepEqual(captions.read().cues, []);
+  assert.equal(captions.read().preferences.font_size_scale, null);
+  assert.equal(captions.take().changed, false);
+  player.setSetting("text.font_size_percent", 150);
+  assert.equal(captions.take().changed, true);
+  assert.equal(captions.read().preferences.font_size_scale, 1.5);
+  const track = player.addTextTrack(1, "Captions", "en");
+  track.mode = 2;
+  const showing = captions.take();
+  assert.equal(showing.showing, 1);
+  assert.equal(showing.cueCount, 0);
+  assert.ok(showing.version > empty.version);
+  track.dispose();
+  player.dispose();
+  assert.equal(captions.released, true);
+  assert.throws(() => captions.take(), { status: 2 });
+}
+
+{
+  const player = LuxPlayer.create(module);
+  const heapBefore = heapInUse();
+  const bufferBefore = module.HEAPU8.buffer.byteLength;
+  for (let index = 0; index < 500; index += 1) {
+    const captions = LuxCaptions.create(player);
+    captions.take();
+    captions.read();
+    captions.release();
+  }
+  assert.ok(heapInUse() - heapBefore <= allocatorSlackBytes);
+  assert.equal(module.HEAPU8.buffer.byteLength, bufferBefore);
+  player.dispose();
+}
+
 assert.equal(LuxPlayer.instances.size, baseline);
 
 {

@@ -12,6 +12,9 @@ import type { LuxPlayerElement } from "../../../web/lux_player_element.mjs";
 import { formatMessage, uiString } from "../../../web/ui_format.mjs";
 import { LuxUi, LuxUiEffect, LuxUiIntent, LuxUiSection } from "../../../web/lux_ui.mjs";
 import type { LuxUiEffectDetail, LuxUiFrame, LuxUiModesSection, LuxUiSectionName } from "../../../web/lux_ui.mjs";
+import { LuxCaptions } from "../../../web/lux_captions.mjs";
+import type { LuxCaptionCue, LuxCaptionDocument, LuxCaptionFrame } from "../../../web/lux_captions.mjs";
+import { CaptionLayer } from "../../../web/caption_layer.mjs";
 
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
@@ -107,3 +110,20 @@ void rootLabel;
 const bar: number = ui.section("seek_bar").playhead.anchor_us - ui.now();
 void bar;
 ui.dispose();
+
+const captions: LuxCaptions = LuxCaptions.create(player);
+const captionFrame: LuxCaptionFrame = captions.take();
+const captionVersion: number = captionFrame.version;
+void captionVersion;
+const captionDocument: LuxCaptionDocument = captions.read();
+const firstCue: LuxCaptionCue | undefined = captionDocument.cues[0];
+const verticalAnchor: "start" | "centre" | "end" | undefined = firstCue?.box.vertical.anchor;
+void verticalAnchor;
+const preferredScale: number | null = captionDocument.preferences.font_size_scale;
+void preferredScale;
+const captionLayer = new CaptionLayer(document.createElement("div"), { source: captions });
+captionLayer.setShowing(true);
+captionLayer.setControlsTop(null);
+captionLayer.paint(captionDocument);
+captionLayer.dispose();
+captions.release();

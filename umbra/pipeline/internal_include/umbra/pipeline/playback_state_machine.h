@@ -61,6 +61,8 @@ class PlaybackStateMachine {
     double maximum_audible_rate = 4.0;
     std::function<bool()> allow_playback;
     StateTracker::Observer on_transition;
+    std::function<void(uint64_t)> on_frames_dropped;
+    std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   };
 
   struct BufferedRange {
@@ -211,6 +213,8 @@ class PlaybackStateMachine {
   [[nodiscard]] bool PotentiallyPlaying() const;
   void Reevaluate();
   void RefreshPosition();
+  void AccountDroppedFrames(const penumbra::PlaybackSnapshot& snapshot);
+  void FlushDroppedFrames();
   void UpdateState();
   [[nodiscard]] PlaybackState DeriveState() const;
   absl::Status SyncPortRate();
@@ -226,6 +230,7 @@ class PlaybackStateMachine {
   void StopPort();
   void TearDownPipeline();
   void ResetTracks();
+  void RestartTracks();
 
   void OnSourceOpened(SourceDescription description);
   void OnSourceTracks(const std::vector<umbra::player::AudioTrack>& audio,
@@ -273,7 +278,9 @@ class PlaybackStateMachine {
   std::unique_ptr<penumbra::Player> player_;
   std::shared_ptr<penumbra::CallbackDispatcher> dispatcher_;
   uint64_t port_generation_ = 0;
+  uint64_t port_dropped_frames_ = 0;
   penumbra::SeekTicket ticket_ = 0;
+  penumbra::SeekTicket source_ticket_ = 0;
   SourceDescription description_;
   std::vector<TrackState> tracks_;
   SampleStore store_;
@@ -288,6 +295,7 @@ class PlaybackStateMachine {
   bool playback_ended_ = false;
   bool opened_ = false;
   bool prerolled_ = false;
+  bool rebuffering_ = false;
   bool loaded_data_fired_ = false;
   bool fetch_complete_ = false;
   bool can_autoplay_ = true;

@@ -151,6 +151,7 @@ export enum LuxUiIntent {
   CancelPip = 38,
   AppBackgrounded = 39,
   AppForegrounded = 40,
+  ToggleCaptions = 41,
 }
 
 export interface LuxLoadStartEvent {

@@ -510,9 +510,15 @@ class Player::Impl {
             CurrentPlatform(),
             options.fast_seek_snap == FastSeekSnap::kNearest)),
         control_(control),
-        machine_(
-            *factory_, std::move(control),
-            MakeConfig(options, settings_, dependencies.fetch_batch_samples)),
+        machine_(*factory_, std::move(control),
+                 [&] {
+                   auto config = MakeConfig(options, settings_,
+                                            dependencies.fetch_batch_samples);
+                   config.on_frames_dropped = [this](std::uint64_t count) {
+                     ReportMetric(observability::FramesDropped{count});
+                   };
+                   return config;
+                 }()),
         log_level_(ReadLogLevel(settings_)),
         log_category_mask_(ReadCategoryMask(settings_,
                                             "observability.log.categories",
