@@ -286,6 +286,32 @@ Lateness, as a percentage of the frame interval, beyond which a video frame is d
 \var int32_t penumbra::SyncSettings::audio_offset_ms
 User audio offset against video in milliseconds; a positive value delays audio. 0 by default.
 
+\struct penumbra::TimeRange
+A span of presentation time with a start and an end.
+
+\var MediaTime penumbra::TimeRange::start
+Start of the span.
+
+\var MediaTime penumbra::TimeRange::end
+End of the span.
+
+\fn constexpr bool penumbra::TimeRange::operator==(const TimeRange&, const TimeRange&)
+Compares the start and the end.
+
+\struct penumbra::Timeline
+What a port is told about the extent of the presentation (contract version 18, ADR-0055). A port that plays
+through a media element uses it to make positions seekable before their media is buffered; a port that decodes
+itself ignores it.
+
+\var MediaTime penumbra::Timeline::duration
+Duration of the presentation; unknown when it has none, as for a live stream.
+
+\var std::optional<TimeRange> penumbra::Timeline::seekable
+Range that can be sought to when the duration is unknown; empty when the source gives none.
+
+\fn constexpr bool penumbra::Timeline::operator==(const Timeline&, const Timeline&)
+Compares the duration and the seekable range.
+
 \struct penumbra::PlayerConfig
 Configuration from which a port creates a player.
 
@@ -324,6 +350,10 @@ Lowest rate at which audio is audible. Defaults to 0.25.
 
 \var double penumbra::PlayerConfig::maximum_audible_rate
 Highest rate at which audio is audible. Defaults to 4.0.
+
+\var Timeline penumbra::PlayerConfig::timeline
+Timeline of the presentation when the player is created; an unknown duration and no range by default. Later
+changes arrive through `Player::SetTimeline`.
 
 \var std::shared_ptr<EvidenceRecorder> penumbra::PlayerConfig::evidence
 Recorder for playback evidence, or null, which is the default. A port that records writes what it presents to it
