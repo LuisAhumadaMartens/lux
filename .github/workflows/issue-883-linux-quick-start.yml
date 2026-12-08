@@ -1,0 +1,44 @@
+name: Verify issue 883 Linux quick start
+on:
+  push:
+    branches: [verify/issue-883-linux]
+permissions:
+  contents: read
+jobs:
+  quick-start:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      CC: gcc-15
+      CXX: g++-15
+      CMAKE_BUILD_PARALLEL_LEVEL: '3'
+      VCPKG_MAX_CONCURRENCY: '3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: de709a5172dd327d18a86aade96226971f7eeede
+          path: src
+          persist-credentials: false
+      - name: Install prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-15 g++-15 ninja-build nasm autoconf autoconf-archive automake libtool pkg-config libx11-dev libxext-dev libxrandr-dev libwayland-dev wayland-protocols libxkbcommon-dev libegl1-mesa-dev
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: vcpkg-cache
+          key: vcpkg-v2-linux-gcc-x64-linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-${{ hashFiles('src/vcpkg.json', 'src/cmake/triplets/**') }}
+          restore-keys: vcpkg-v2-linux-gcc-x64-linux-9a5dfef5d1a0438a7d24856a85bd60f309d355e9-
+      - name: Run the README quick start
+        working-directory: src
+        run: |
+          mkdir -p ../vcpkg-cache
+          export VCPKG_DEFAULT_BINARY_CACHE="$(cd ../vcpkg-cache && pwd)"
+          cmake --version
+          "$CXX" --version
+          set -x
+          git clone https://github.com/microsoft/vcpkg.git ../vcpkg
+          ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          export VCPKG_ROOT="$(cd ../vcpkg && pwd)"
+          cmake --preset debug
+          cmake --build --preset debug --target lux-cli
+          build/debug/antumbra/apps/lux-cli/lux-cli --headless test/fixtures/decode/h264_high_bframes.mp4
