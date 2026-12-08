@@ -166,9 +166,9 @@ the decoder holds the old stream's references and parameter sets, so FFmpeg's H.
 stream against the old picture size and reports `first_mb_in_slice overflow`, `mb_type too large` and `concealing ...
 errors in P frame` for every frame-thread context (#994). The source therefore drops the video samples of the first
 segment after one of those events until the first key frame. The first sample it keeps carries the discontinuity flag
-of the samples it dropped; its configuration is stated like every other sample's. A segment that has no key frame at all is dropped, and the
-rule ends at the next segment, so a stream whose key frames are not flagged still plays, with the old behaviour. Audio
-is not affected. A seek into such a segment presents video from its first key frame, up to one group of pictures after
+of the samples it dropped; its configuration is stated like every other sample's. A segment that has no key frame at
+all is dropped, and the rule ends at the next segment, so a stream whose key frames are not flagged still plays, with
+the old behaviour. Audio is not affected. A seek into such a segment presents video from its first key frame, up to one group of pictures after
 the requested position, while the audio starts at the requested position. Fetching the preceding segment to decode from
 the real access point stays open work.
 
@@ -180,6 +180,7 @@ With both in place, Apple's Bip Bop 16:9 master plays from 1,770 s to the end, a
 adaptation enabled, with no decoder error. The FFmpeg decoder tests `DecodesASwitchWhoseEverySampleStatesItsConfiguration`
 and `DecodesASeekIntoALargerRenditionOnADecoderOpenedSmaller` decode every frame of a 160x90 to 320x180 switch
 bit-exactly, including a landing in the larger rendition on a decoder opened for the smaller one.
+
 For DASH, a seek selects tracks from the destination period, preferring the
 selected audio language and role where they are available, and retaining that
 preference across periods without audio. Language alone is preferred if the
