@@ -9,6 +9,11 @@ the initial estimate, 2 seconds for the fast half-life, 5 seconds for the slow h
 sample size. These numeric defaults were not selected by ADR-0033, so #122 should tune them against the simulation
 traces.
 
+[ADR-0056](../adr/0056-measure-the-link-calibrate-the-policy-and-let-one-window-own-forward-depth.md) changes
+what a sample is: `LinkMeter` measures the bytes that every transfer of a source carried while at least one was
+active, so overlapping requests no longer each report a share of the link. [ABR decisions](abr-decisions.md) has
+the model and the status of that change; until the fetcher feeds the meter, the text below describes `main`.
+
 The estimator accepts either a whole-request sample or a sample whose active transfer duration was measured
 separately. The adaptive source currently supplies whole-request samples for video media requests, including
 encoder-paced requests. Such a sample can underestimate available capacity because its transfer time includes
@@ -55,7 +60,8 @@ when a load starts and supplies its values to each decision for that load. `abr.
 caller supplies its current value and viewport height for each decision, so resizing can change the eligible set
 without refreshing the other caps.
 
-`AbrPolicyConfig` is constructed from the `abr.*` settings and policy inputs. The decision returns a stable reason
+`AbrPolicyConfig` and `BandwidthEstimatorConfig` are still built with their defaults: no `abr.*` setting reaches
+them yet. ADR-0056 builds both from the settings snapshot of the load. The decision returns a stable reason
 string for switch diagnostics and the filter exclusions for diagnostics or source errors. The policy has no
 platform or manifest dependency; the caller supplies candidates and capability results from the active presentation
 combination.
