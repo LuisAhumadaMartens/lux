@@ -86,6 +86,19 @@ recovery still searches across periods. Parsed audio renditions do not carry
 pathway IDs, so network failover between alternatives with empty pathway IDs is
 unavailable.
 
+The parser builds one Period for each discontinuity sequence of a media
+playlist, and each Period holds a track whose index covers only that sequence.
+The source plays HLS from one index per track, as it does for a multivariant
+playlist, so `manifest::JoinHlsMediaPeriods` replaces those tracks before the
+source reads the presentation, at creation and on every update. Each Period
+keeps its identifier, start and duration and receives the same track, named
+`hls/media`, whose index holds every segment of the playlist with its
+discontinuity sequence. A presentation that is not a media playlist with
+several Periods is returned unchanged. The track identifier no longer depends
+on the discontinuity sequence of the first segment, so a live window that slides
+past a discontinuity keeps its selection. Without the join the source ended
+after the first sequence.
+
 A multivariant HLS presentation defers the segment index of every variant and
 rendition to its media playlist. Unless the configuration supplies an index
 resolver, the source uses the default HLS resolver
@@ -281,8 +294,11 @@ shift of the discontinuity sequence that it lands in.
 
 `test/umbra/pipeline/adaptive_source_test.cc` covers accurate and fast segment
 lookup, live duration, and a scripted HLS TS segment fetched through the fake
-transport and delivered through `SampleSink`. Four tests join the TS fixture
-with a copy whose timestamps are an hour later (`h264_aac_rebased.ts`) across
+transport and delivered through `SampleSink`. The discontinuity tests parse
+their playlists with `ParseHlsPlaylist`, so the source sees the presentation
+that the parser builds, and one of them checks that every segment is requested.
+Four tests join the TS fixture with a copy whose timestamps are an hour later
+(`h264_aac_rebased.ts`) across
 `EXT-X-DISCONTINUITY` and check that video decode times stay contiguous, that a
 later segment of the same sequence reuses the shift, that sequences after the
 anchor are each rebased, and that a playlist without the tag keeps the
