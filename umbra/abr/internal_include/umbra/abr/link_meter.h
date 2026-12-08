@@ -1,0 +1,65 @@
+#ifndef UMBRA_ABR_LINK_METER_H_
+#define UMBRA_ABR_LINK_METER_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <vector>
+
+#include "absl/time/time.h"
+
+namespace umbra::abr {
+
+struct LinkSample {
+  std::uint64_t bytes = 0;
+  absl::Duration busy_time = absl::ZeroDuration();
+  absl::Duration time_to_first_byte = absl::ZeroDuration();
+};
+
+struct LinkTransferTiming {
+  absl::Duration request_start = absl::ZeroDuration();
+  absl::Duration response_start = absl::ZeroDuration();
+  absl::Duration completion = absl::ZeroDuration();
+  bool cache_hit = false;
+};
+
+class LinkMeter {
+ public:
+  explicit LinkMeter(std::uint64_t min_sample_bytes = 16384);
+
+  void OnBytes(std::uint64_t transfer, std::uint64_t bytes,
+               absl::Duration arrival);
+  [[nodiscard]] std::optional<LinkSample> OnComplete(
+      std::uint64_t transfer, const LinkTransferTiming& timing);
+  void OnAbandoned(std::uint64_t transfer, absl::Duration at);
+  void Reset();
+
+  [[nodiscard]] std::size_t ActiveTransfers() const { return active_.size(); }
+  [[nodiscard]] std::uint64_t PendingBytes() const { return window_bytes_; }
+
+ private:
+  struct Active {
+    absl::Duration busy_from = absl::ZeroDuration();
+    std::uint64_t window_bytes = 0;
+  };
+
+  struct Interval {
+    absl::Duration begin = absl::ZeroDuration();
+    absl::Duration end = absl::ZeroDuration();
+  };
+
+  [[nodiscard]] absl::Duration Clip(absl::Duration at) const;
+  [[nodiscard]] absl::Duration BusyTime(absl::Duration now) const;
+  void CloseWindow(absl::Duration at);
+
+  std::uint64_t min_sample_bytes_;
+  std::optional<absl::Duration> floor_;
+  std::uint64_t window_bytes_ = 0;
+  std::map<std::uint64_t, Active> active_;
+  std::vector<Interval> finished_;
+};
+
+}
+
+#endif

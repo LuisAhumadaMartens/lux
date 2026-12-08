@@ -1335,7 +1335,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return created.status();
     }
     fetcher_ = std::move(*created);
-    fetch_generation_floor_ = fetcher_->Seek(fetch_position);
+    fetch_generation_floor_.fill(fetcher_->Seek(fetch_position));
     recovery_target_ = std::make_unique<AdaptiveRecoveryTarget>(
         fetcher_.get(),
         [this](fetch::StreamKind kind,
@@ -2184,6 +2184,88 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
            config_.presentation->hls->independent_segments;
   }
 
+  [[nodiscard]] uint64_t GenerationFloor(fetch::StreamKind kind) const {
+    return fetch_generation_floor_.at(static_cast<size_t>(kind));
+  }
+
+  [[nodiscard]] bool RestartWindowIsAvailable(
+      const std::shared_ptr<const manifest::Track>& track,
+      const TrackRestart& window) const {
+    const manifest::Presentation& presentation = *config_.presentation;
+    const bool dash = presentation.protocol == manifest::Protocol::kDash;
+    if (dash) {
+      const manifest::Period* owner = OwningPeriod(track);
+      if (owner == nullptr || window.earliest < owner->start) {
+        return false;
+      }
+      if (const std::optional<penumbra::MediaTime> end =
+              FinitePeriodEnd(*owner);
+          end.has_value() && window.latest > *end) {
+        return false;
+      }
+    }
+    if (presentation.type != manifest::PresentationType::kDynamic) {
+      return true;
+    }
+    if (dash) {
+      const auto available = manifest::DashAvailableWindow(
+          presentation, WallClockNow(), utc_offset_);
+      return available.ok() && window.earliest >= available->start &&
+             window.latest <= available->available_end;
+    }
+    return presentation.live.has_value() &&
+           window.earliest >= presentation.live->window_start &&
+           window.latest <= presentation.live->window_end;
+  }
+
+  bool RestartTrack(penumbra::SeekTicket ticket, uint32_t track_id,
+                    const TrackRestart& window) {
+    if (closed_ || sink_ == nullptr || fetcher_ == nullptr || !opened_ ||
+        pending_seek_.has_value() || demux_step_depth_ != 0 ||
+        applying_update_ != 0 || performing_seek_depth_ != 0 || muxed_audio_ ||
+        video_kind_audio_only_ || !ticket_.has_value() || ticket != *ticket_ ||
+        !window.earliest.is_finite() || !window.latest.is_finite() ||
+        window.latest < window.earliest) {
+      return false;
+    }
+    if (track_id != kVideoPipelineTrack && track_id != kAudioPipelineTrack) {
+      return false;
+    }
+    const fetch::StreamKind kind = track_id == kVideoPipelineTrack
+                                       ? fetch::StreamKind::kVideo
+                                       : fetch::StreamKind::kAudio;
+    const std::shared_ptr<const manifest::Track> track =
+        kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
+    if (track == nullptr || !RestartWindowIsAvailable(track, window)) {
+      return false;
+    }
+    const auto keep_alive = shared_from_this();
+    const auto fetcher = fetcher_;
+    const std::optional<uint64_t> floor = fetcher->RestartStream(
+        kind, {.earliest = window.earliest,
+               .latest = window.latest,
+               .alignment =
+                   kind == fetch::StreamKind::kVideo
+                       ? fetch::RestartAlignment::kFirstSegmentAtOrAfterEarliest
+                       : fetch::RestartAlignment::kSegmentContainingEarliest});
+    if (!floor.has_value()) {
+      return false;
+    }
+    const auto slot = static_cast<size_t>(kind);
+    fetch_generation_floor_.at(slot) = *floor;
+    Queue& queue = QueueFor(kind);
+    ResetQueue(queue);
+    queue.last_end = window.earliest;
+    awaiting_period_.at(slot) = false;
+    continuous_handover_.at(slot) = false;
+    orphan_period_end_.at(slot).reset();
+    if (demuxers_.at(slot) != nullptr) {
+      demuxers_.at(slot)->Reset(0);
+    }
+    fetcher->OnBufferChanged();
+    return true;
+  }
+
   void DoSeek(penumbra::SeekTicket ticket,
               penumbra::MediaTime decode_position) {
     if (closed_ || fetcher_ == nullptr) {
@@ -2256,7 +2338,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     const SeekSelection selection = SelectionForSeek(decode_position);
     ResetSeekState(ticket, decode_position, grants, !selection.changed);
     PrepareSeekSelection(selection);
-    fetch_generation_floor_ = fetcher->Seek(decode_position);
+    fetch_generation_floor_.fill(fetcher->Seek(decode_position));
     if (closed_ || seek_epoch_ != epoch) {
       return;
     }
@@ -2495,7 +2577,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   void OnInitSegment(fetch::InitSegmentData init) override {
     if (closed_ || pending_seek_.has_value() ||
-        init.generation < fetch_generation_floor_) {
+        init.generation < GenerationFloor(init.kind)) {
       return;
     }
     const auto keep_alive = shared_from_this();
@@ -2515,7 +2597,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   void OnMediaSegment(fetch::MediaSegmentData media) override {
     if (closed_ || pending_seek_.has_value() ||
-        media.generation < fetch_generation_floor_) {
+        media.generation < GenerationFloor(media.kind)) {
       return;
     }
     const auto keep_alive = shared_from_this();
@@ -2572,7 +2654,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   void OnEndOfStream(fetch::StreamKind kind, uint64_t generation) override {
     if (closed_ || pending_seek_.has_value() ||
-        generation < fetch_generation_floor_ || sink_ == nullptr) {
+        generation < GenerationFloor(kind) || sink_ == nullptr) {
       return;
     }
     const auto keep_alive = shared_from_this();
@@ -2792,8 +2874,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   void OnStreamError(fetch::StreamKind kind, uint64_t generation,
                      absl::Status status) override {
-    static_cast<void>(kind);
-    if (!pending_seek_.has_value() && generation >= fetch_generation_floor_) {
+    if (!pending_seek_.has_value() && generation >= GenerationFloor(kind)) {
       Fail(status);
     }
   }
@@ -4008,7 +4089,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   Queue video_queue_;
   Queue audio_queue_;
   std::optional<penumbra::SeekTicket> ticket_;
-  uint64_t fetch_generation_floor_ = 0;
+  std::array<uint64_t, fetch::kStreamKindCount> fetch_generation_floor_{};
   uint64_t seek_epoch_ = 0;
   size_t performing_seek_depth_ = 0;
   size_t demux_step_depth_ = 0;
@@ -4184,6 +4265,12 @@ void AdaptiveSource::Seek(penumbra::SeekTicket ticket,
   if (impl != nullptr) {
     impl->DoSeek(ticket, decode_position);
   }
+}
+
+bool AdaptiveSource::RestartTrack(penumbra::SeekTicket ticket,
+                                  uint32_t track_id,
+                                  const TrackRestart& window) {
+  return impl_ != nullptr && impl_->RestartTrack(ticket, track_id, window);
 }
 
 void AdaptiveSource::Close() {
