@@ -88,6 +88,18 @@ to the track's time base with `Rescale` and `kNearest`. `dts` equals `pts` becau
 Frames in a laced block follow each other by their duration, accumulated in nanoseconds so that a duration such as
 21.333 ms does not lose precision.
 
+**Timestamp precision.** A block timestamp is an integer number of `TimestampScale` ticks (1 ms unless the file says
+otherwise), so a muxer that rounds the true time of each packet leaves two consecutive blocks up to one tick off their
+exact spacing. FFmpeg's Matroska muxer does this for Opus: the packets at -6.5 ms and 13.5 ms of a 20 ms stream are
+written as the ticks 0 and 21 once the 6.5 ms `CodecDelay` is added, and the demuxer's exact subtraction of the delay
+then puts the second packet at 14.5 ms instead of 13.5 ms. The pre-skip is applied once; the extra 0.5 ms is the
+rounding of the stored timestamps, and `ffprobe` hides it by rounding the delay to 7 ms. For an audio track, the first
+frame of a block whose timestamp is within one `TimestampScale` tick of the end of the previous frame of the same track
+(its `pts` plus its duration) takes that end as its `pts`, so the decoded spans are contiguous. A difference of more
+than one tick is a real gap and is left for the port to fill or report, and so is the first block after `Seek`,
+`Reset` or a cluster that goes backwards. A snapped time is never more than one tick from the time the file states, so durations
+that are slightly short cannot make the audio drift. Video is never snapped.
+
 **Durations.** The first of these that applies is used: `BlockDuration` for a single frame; for Opus, the duration
 from the packet's table-of-contents byte; the track's `DefaultDuration`; a laced block's `BlockDuration` shared
 between its frames. A laced block with no way to know the frame durations fails with `DataLoss`. Any other frame
