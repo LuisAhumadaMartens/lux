@@ -2742,14 +2742,74 @@ TEST_F(MachineTest, CapabilityRecreateCreateFailureUsesCreateFailureDetail) {
             base::ErrorCode::kDecoderInitializationFailed);
 }
 
-TEST_F(MachineTest, PresentingResetsTheRecreationBudget) {
+TEST_F(MachineTest, PresentingAloneDoesNotRefillTheRecreationBudget) {
   config_.max_recreate_attempts = 1;
   ToPlaying();
+  SetMediaTime(600);
   Do([this] { ReportRecreate(Fake()); });
   Preroll(1);
   PortState(PlayerState::kPresenting);
+  SetMediaTime(680);
+  Do([this] { ReportRecreate(Fake()); });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetState(), S::kError);
+  EXPECT_EQ(port_.PlayersCreated(), 2);
+}
+
+TEST_F(MachineTest, AFaultThatRecursAtOnePositionEndsInOneError) {
+  ToPlaying();
+  SetMediaTime(600);
+  Pull();
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    Do([this] { ReportRecreate(Fake()); });
+    ASSERT_FALSE(machine_->GetError().has_value()) << attempt;
+    Preroll(1);
+    PortState(PlayerState::kPresenting);
+    SetMediaTime(600 + 80 * (attempt + 1));
+  }
+  Do([this] { ReportRecreate(Fake()); });
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(port_.PlayersCreated(), 3);
+  const Names events = Pull();
+  EXPECT_EQ(std::ranges::count(events, "error"), 1);
+}
+
+TEST_F(MachineTest, ProgressRefillsTheRecreationBudget) {
+  config_.max_recreate_attempts = 1;
+  ToPlaying();
+  SetMediaTime(600);
+  Do([this] { ReportRecreate(Fake()); });
+  Preroll(1);
+  PortState(PlayerState::kPresenting);
+  SetMediaTime(1600);
   Do([this] { ReportRecreate(Fake()); });
   EXPECT_FALSE(machine_->GetError().has_value());
+  EXPECT_EQ(port_.PlayersCreated(), 3);
+}
+
+TEST_F(MachineTest, AFaultElsewhereAfterASeekBackHasAFreshBudget) {
+  config_.max_recreate_attempts = 1;
+  ToPlaying();
+  SetMediaTime(4000);
+  Do([this] { ReportRecreate(Fake()); });
+  Preroll(1);
+  PortState(PlayerState::kPresenting);
+  SetMediaTime(1500);
+  Do([this] { ReportRecreate(Fake()); });
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(MachineTest, ProgressShortOfTheConfiguredDistanceDoesNotRefill) {
+  config_.max_recreate_attempts = 1;
+  config_.recreate_progress_ms = 2000;
+  ToPlaying();
+  SetMediaTime(600);
+  Do([this] { ReportRecreate(Fake()); });
+  Preroll(1);
+  PortState(PlayerState::kPresenting);
+  SetMediaTime(2500);
+  Do([this] { ReportRecreate(Fake()); });
+  EXPECT_TRUE(machine_->GetError().has_value());
 }
 
 TEST_F(MachineTest, FailedRecreationIsFatal) {
@@ -3236,6 +3296,11 @@ TEST_F(MachineTest, ConfigValidationEnforcesTheSettingRange) {
   EXPECT_FALSE(PlaybackStateMachine::ValidateConfig(config).ok());
   config.preroll_ms = 200;
   config.max_recreate_attempts = -1;
+  EXPECT_FALSE(PlaybackStateMachine::ValidateConfig(config).ok());
+  config.max_recreate_attempts = 2;
+  config.recreate_progress_ms = 0;
+  EXPECT_TRUE(PlaybackStateMachine::ValidateConfig(config).ok());
+  config.recreate_progress_ms = -1;
   EXPECT_FALSE(PlaybackStateMachine::ValidateConfig(config).ok());
 }
 

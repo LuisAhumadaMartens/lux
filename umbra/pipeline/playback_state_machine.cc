@@ -95,6 +95,13 @@ MediaErrorCode MediaErrorFor(const base::ErrorDetail& detail) {
 
 bool SameRate(double a, double b) { return !(a < b) && !(a > b); }
 
+bool MovedBy(penumbra::MediaTime position, penumbra::MediaTime origin,
+             int distance_ms) {
+  const penumbra::TimeDelta distance =
+      penumbra::TimeDelta::FromMilliseconds(distance_ms);
+  return position >= origin + distance || origin >= position + distance;
+}
+
 struct StopHolder {
   std::unique_ptr<penumbra::Player> player;
   std::shared_ptr<penumbra::CallbackDispatcher> dispatcher;
@@ -284,6 +291,10 @@ absl::Status PlaybackStateMachine::ValidateConfig(const Config& config) {
   if (config.max_recreate_attempts < 0) {
     return absl::InvalidArgumentError(
         "max_recreate_attempts must not be negative");
+  }
+  if (config.recreate_progress_ms < 0) {
+    return absl::InvalidArgumentError(
+        "recreate_progress_ms must not be negative");
   }
   if (config.fetch_batch_samples == 0 ||
       config.fetch_batch_samples > kMaxFetchBatchSamples) {
@@ -606,6 +617,7 @@ void PlaybackStateMachine::Load(SourceFactory resolve_source) {
   AbortAndReset();
   can_autoplay_ = true;
   recreate_attempts_ = 0;
+  recreated_at_.reset();
   ++no_source_generation_;
   if (!resolve_source) {
     SetNoSourceForCurrentTask();
@@ -1750,7 +1762,6 @@ void PlaybackStateMachine::OnPortState(const penumbra::StateChanged& change) {
     case penumbra::PlayerState::kPresenting:
       port_state_ = PortState::kPresenting;
       rebuffering_ = false;
-      recreate_attempts_ = 0;
       break;
     case penumbra::PlayerState::kEndOfStream:
       port_state_ = PortState::kEnded;
@@ -1771,6 +1782,12 @@ void PlaybackStateMachine::HandlePortFailure(const penumbra::PortError& error) {
       if (player_ == nullptr || shut_down_ || error_.has_value()) {
         return;
       }
+      RefreshPosition();
+      if (recreated_at_.has_value() &&
+          MovedBy(position_, *recreated_at_, config_.recreate_progress_ms)) {
+        recreate_attempts_ = 0;
+      }
+      recreated_at_ = position_;
       if (++recreate_attempts_ > config_.max_recreate_attempts) {
         const auto fallback =
             error.category == penumbra::PortErrorCategory::kCapability

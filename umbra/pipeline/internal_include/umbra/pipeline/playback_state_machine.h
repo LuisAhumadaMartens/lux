@@ -50,6 +50,7 @@ class PlaybackStateMachine {
   struct Config {
     int preroll_ms = kDefaultPrerollMs;
     int max_recreate_attempts = 2;
+    int recreate_progress_ms = 1000;
     size_t fetch_batch_samples = kDefaultFetchBatchSamples;
     int timeupdate_interval_ms = kMaxTimeUpdateIntervalMs;
     FastSeekSnap fast_seek_snap = FastSeekSnap::kPrevious;
@@ -319,6 +320,7 @@ class PlaybackStateMachine {
   double volume_ = 1.0;
   bool muted_ = false;
   int recreate_attempts_ = 0;
+  std::optional<penumbra::MediaTime> recreated_at_;
   penumbra::MediaTime position_ = penumbra::MediaTime::Zero();
   penumbra::MediaTime duration_ = penumbra::MediaTime::Unknown();
   std::optional<penumbra::MediaTime> default_start_position_;
