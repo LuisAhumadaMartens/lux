@@ -1246,6 +1246,30 @@ TEST_F(UiConfigWatchTest, ACallbackMayCancelItsOwnWatch) {
   EXPECT_EQ(seen_.size(), 1U);
 }
 
+TEST_F(UiConfigWatchTest,
+       ACallbackThatDestroysThePlayerSilencesTheOtherWatches) {
+  Attach();
+  bool second_called = false;
+  player::Subscription second;
+  Do([this, &second, &second_called] {
+    watch_ = WatchUiConfig(*player_, ui::Layout::kDesktop, false,
+                           [this](ui::UiConfig config) {
+                             seen_.push_back(std::move(config));
+                             adapter_.reset();
+                             probe_.reset();
+                             player_.reset();
+                           });
+    second = WatchUiConfig(
+        *player_, ui::Layout::kMobile, false,
+        [&second_called](const ui::UiConfig&) { second_called = true; });
+  });
+  SetUser("ui.controls.auto_hide_ms", "1500");
+  EXPECT_EQ(player_, nullptr);
+  EXPECT_EQ(seen_.size(), 1U);
+  EXPECT_FALSE(second_called);
+  Do([&second] { second.Cancel(); });
+}
+
 TEST_F(UiConfigWatchTest, TwoWatchesBothHearAChange) {
   Watch(ui::Layout::kDesktop, false);
   std::vector<ui::UiConfig> other;

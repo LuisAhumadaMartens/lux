@@ -923,11 +923,15 @@ class Player::Impl {
   }
 
   void NotifySettingsListeners(std::string_view key) {
+    const std::weak_ptr<int> alive = alive_;
     const std::vector<std::shared_ptr<SettingsListener>> snapshot =
         settings_listeners_->listeners;
     for (const std::shared_ptr<SettingsListener>& listener : snapshot) {
       if (listener->active) {
         listener->callback(key);
+        if (alive.expired()) {
+          return;
+        }
       }
     }
   }
