@@ -1,5 +1,6 @@
 add_library(umbra_abr STATIC
   bandwidth_estimator.cc
+  link_meter.cc
   output_caps.cc
   policy.cc
   rendition_filter.cc)
