@@ -5,11 +5,13 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <initializer_list>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -355,15 +357,19 @@ class SyntheticPort final : public Port,
   absl::StatusOr<std::vector<float>> ConvertAudio(
       const StreamConfig& stream, const DecodedAudioBuffer& buffer) override {
     static_cast<void>(stream);
-    return std::vector<float>(static_cast<size_t>(buffer.frame_count) * 2U,
-                              0.25F);
+    const double stretch = stretch_audio ? 1.0 / audio_rate : 1.0;
+    return std::vector<float>(
+        static_cast<size_t>(
+            std::llround(static_cast<double>(buffer.frame_count) * stretch)) *
+            2U,
+        0.25F);
   }
   absl::Status SetAudioVolume(double volume) override {
     static_cast<void>(volume);
     return absl::OkStatus();
   }
   absl::Status SetAudioRate(double rate) override {
-    static_cast<void>(rate);
+    audio_rate = rate;
     return absl::OkStatus();
   }
   absl::Status SetAudioPreservesPitch(bool preserves_pitch) override {
@@ -420,6 +426,8 @@ class SyntheticPort final : public Port,
   std::shared_ptr<AudioSource> audio;
   std::deque<std::shared_ptr<AudioSource>> extra_audio;
   bool stamped_frames = false;
+  bool stretch_audio = false;
+  double audio_rate = 1.0;
   TimeDelta latency = TimeDelta::FromMilliseconds(25);
 
  private:
@@ -2337,6 +2345,261 @@ TEST_F(ReferenceEvidenceTest, ASinkAndThePollNeverRecordTheSameFrameTwice) {
   EXPECT_EQ(outcomes.size(), static_cast<size_t>(fed));
   for (const auto& [frame, count] : outcomes) {
     EXPECT_EQ(count, 1) << frame;
+  }
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
+       TheDevicesReadsAreRecordedAsContiguousAudioSpans) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 4), 4);
+  size_t total = 0;
+  while (const size_t frames = ReadFrames(960)) {
+    total += frames;
+  }
+  ASSERT_EQ(total, 4U * 4800U);
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  ASSERT_GE(spans.size(), 4U * 4800U / 960U);
+  int64_t frames = 0;
+  for (size_t index = 0; index < spans.size(); ++index) {
+    EXPECT_EQ(spans[index].ticket, kTicket) << index;
+    EXPECT_EQ(spans[index].track_id, kAudioTrack) << index;
+    EXPECT_EQ(spans[index].value, 48000) << index;
+    frames += spans[index].count;
+    if (index > 0) {
+      EXPECT_NEAR(static_cast<double>(spans[index - 1].media_time_us +
+                                      spans[index - 1].duration_us),
+                  static_cast<double>(spans[index].media_time_us), 21.0)
+          << index;
+    }
+  }
+  EXPECT_EQ(frames, static_cast<int64_t>(total));
+  EXPECT_EQ(spans.front().media_time_us, 0);
+  Stop();
+}
+
+class StretchedAudioEvidenceTest : public ReferenceEvidenceTest,
+                                   public testing::WithParamInterface<double> {
+};
+
+TEST_P(StretchedAudioEvidenceTest, ASpanLastsAsLongAsTheMediaItCarries) {
+  const double rate = GetParam();
+  streams_ = {AudioConfig()};
+  port_.stretch_audio = true;
+  Create(rate);
+  ASSERT_EQ(FeedAudio(0, 4), 4);
+  size_t total = 0;
+  while (const size_t frames = ReadFrames(960)) {
+    total += frames;
+  }
+  EXPECT_EQ(total, static_cast<size_t>(std::llround(4.0 * 4800.0 / rate)));
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  ASSERT_GE(spans.size(), 2U);
+  int64_t duration_us = 0;
+  for (size_t index = 0; index < spans.size(); ++index) {
+    duration_us += spans[index].duration_us;
+    EXPECT_NEAR(static_cast<double>(spans[index].duration_us),
+                static_cast<double>(spans[index].count) * 1e6 / 48000 * rate,
+                1.0)
+        << index;
+    if (index > 0) {
+      EXPECT_NEAR(static_cast<double>(spans[index - 1].media_time_us +
+                                      spans[index - 1].duration_us),
+                  static_cast<double>(spans[index].media_time_us), 21.0)
+          << index;
+    }
+  }
+  EXPECT_NEAR(static_cast<double>(duration_us), 400'000.0, 50.0);
+  Stop();
+}
+
+INSTANTIATE_TEST_SUITE_P(Rates, StretchedAudioEvidenceTest,
+                         testing::Values(0.5, 2.0));
+
+TEST_F(ReferenceEvidenceTest, ADrainedReadWhilePresentingRecordsAnUnderrun) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 2), 2);
+  ASSERT_EQ(ReadFrames(9000), 9000U);
+  ASSERT_EQ(ReadFrames(1000), 600U);
+  const std::vector<EvidenceRecord> silence =
+      recorder_->Of({EvidenceKind::kAudioSilence});
+  ASSERT_EQ(silence.size(), 1U);
+  EXPECT_EQ(silence[0].detail,
+            static_cast<uint8_t>(AudioSilenceReason::kUnderrun));
+  EXPECT_EQ(silence[0].count, 400);
+  EXPECT_EQ(silence[0].ticket, kTicket);
+  EXPECT_EQ(silence[0].track_id, kAudioTrack);
+  EXPECT_EQ(silence[0].media_time_us, 200'000);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
+       SilenceWhileTheClockIsHeldForStarvationIsNotRecorded) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 2), 2);
+  Advance(100);
+  while (ReadFrames(480) > 0) {
+    Advance(10);
+  }
+  static_cast<void>(MediaTimeNow());
+  static_cast<void>(MediaTimeNow());
+  const size_t recorded = recorder_->Of({EvidenceKind::kAudioSilence}).size();
+  EXPECT_GE(recorded, 1U);
+  EXPECT_EQ(ReadFrames(480), 0U);
+  EXPECT_EQ(ReadFrames(480), 0U);
+  EXPECT_EQ(recorder_->Of({EvidenceKind::kAudioSilence}).size(), recorded);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
+       AGapTheContinuityPlannerFillsIsRecordedAsSilence) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  WriteAudio(0, 1);
+  WriteAudio(300, 1);
+  ASSERT_EQ(ReadFrames(19200), 19200U);
+  const std::vector<EvidenceRecord> records = recorder_->Of(
+      {EvidenceKind::kAudioRendered, EvidenceKind::kAudioSilence});
+  ASSERT_GE(records.size(), 3U);
+  int64_t gap_frames = 0;
+  int64_t gap_start = std::numeric_limits<int64_t>::max();
+  int64_t media_frames = 0;
+  for (const EvidenceRecord& record : records) {
+    if (record.kind == EvidenceKind::kAudioSilence) {
+      EXPECT_EQ(record.detail, static_cast<uint8_t>(AudioSilenceReason::kGap));
+      gap_frames += record.count;
+      gap_start = std::min(gap_start, record.media_time_us);
+    } else {
+      media_frames += record.count;
+    }
+  }
+  EXPECT_EQ(gap_frames, 9600);
+  EXPECT_EQ(gap_start, 100'000);
+  EXPECT_EQ(media_frames, 9600);
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  EXPECT_EQ(spans.front().media_time_us, 0);
+  EXPECT_EQ(spans.back().media_time_us + spans.back().duration_us, 400'000);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
+       ASeekReportsTheAudioItTrimsAndStartsAtThePosition) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 2), 2);
+  ASSERT_EQ(ReadFrames(480), 480U);
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(30050)).ok());
+  });
+  WriteAudio(30000, 2, 2);
+  WriteAudio(30200, 1, 2);
+  ASSERT_EQ(ReadFrames(19200), 12000U);
+  const std::vector<EvidenceRecord> skipped =
+      recorder_->Of({EvidenceKind::kAudioSkipped});
+  ASSERT_EQ(skipped.size(), 1U);
+  EXPECT_EQ(skipped[0].ticket, 2U);
+  EXPECT_EQ(skipped[0].track_id, kAudioTrack);
+  EXPECT_EQ(skipped[0].media_time_us, 30'000'000);
+  EXPECT_EQ(skipped[0].count, 2400);
+  EXPECT_EQ(skipped[0].value, 48000);
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  ASSERT_GE(spans.size(), 2U);
+  EXPECT_EQ(spans.front().ticket, kTicket);
+  EXPECT_EQ(spans.front().count, 480);
+  const auto first_new = std::ranges::find_if(
+      spans, [](const EvidenceRecord& span) { return span.ticket == 2; });
+  ASSERT_NE(first_new, spans.end());
+  EXPECT_EQ(first_new->media_time_us, 30'050'000);
+  for (auto it = spans.begin(); it != first_new; ++it) {
+    EXPECT_EQ(it->ticket, kTicket);
+  }
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, ASeekPastAWholeBufferRecordsItAsSkipped) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  Run([&] { ASSERT_TRUE(player_->Seek(2, MediaTime::FromSeconds(30)).ok()); });
+  WriteAudio(29800, 2, 2);
+  const std::vector<EvidenceRecord> skipped =
+      recorder_->Of({EvidenceKind::kAudioSkipped});
+  ASSERT_EQ(skipped.size(), 2U);
+  EXPECT_EQ(skipped[0].media_time_us, 29'800'000);
+  EXPECT_EQ(skipped[0].count, 4800);
+  EXPECT_EQ(skipped[1].media_time_us, 29'900'000);
+  EXPECT_EQ(skipped[1].count, 4800);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
+       TheOutputLatencyIsRecordedAtStartAndWhenItChanges) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  WriteAudioSeconds(0, 10);
+  Advance(100);
+  EXPECT_TRUE(recorder_->Of({EvidenceKind::kAudioLatency}).empty());
+  for (int step = 0; step < 10; ++step) {
+    ASSERT_EQ(ReadFrames(480), 480U);
+    static_cast<void>(MediaTimeNow());
+    Advance(10);
+  }
+  std::vector<EvidenceRecord> latency =
+      recorder_->Of({EvidenceKind::kAudioLatency});
+  ASSERT_EQ(latency.size(), 1U);
+  EXPECT_EQ(latency[0].duration_us, 25'000);
+  EXPECT_EQ(latency[0].track_id, kAudioTrack);
+  EXPECT_EQ(latency[0].ticket, kTicket);
+  port_.latency = TimeDelta::FromMilliseconds(225);
+  for (int step = 0; step < 10; ++step) {
+    ASSERT_EQ(ReadFrames(480), 480U);
+    static_cast<void>(MediaTimeNow());
+    Advance(10);
+  }
+  latency = recorder_->Of({EvidenceKind::kAudioLatency});
+  ASSERT_EQ(latency.size(), 2U);
+  EXPECT_EQ(latency[1].duration_us, 225'000);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, AReadRacingASeekRecordsTheTicketOfItsAudio) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 4), 4);
+  std::atomic<bool> done{false};
+  std::thread device([&] {
+    std::vector<uint8_t> bytes(size_t{256} * 2 * sizeof(float));
+    while (!done.load()) {
+      static_cast<void>(port_.audio->Read(bytes));
+    }
+  });
+  for (SeekTicket ticket = 2; ticket < 40; ++ticket) {
+    Run([&] {
+      ASSERT_TRUE(player_
+                      ->Seek(ticket, MediaTime::FromSeconds(
+                                         static_cast<int64_t>(ticket * 10)))
+                      .ok());
+    });
+    WriteAudio(static_cast<int64_t>(ticket) * 10'000, 2, ticket);
+  }
+  done = true;
+  device.join();
+  uint64_t previous_ticket = 0;
+  for (const EvidenceRecord& span :
+       recorder_->Of({EvidenceKind::kAudioRendered})) {
+    EXPECT_GE(span.ticket, previous_ticket);
+    previous_ticket = span.ticket;
+    const int64_t expected_us = static_cast<int64_t>(span.ticket) * 10'000'000;
+    if (span.ticket >= 2) {
+      EXPECT_GE(span.media_time_us, expected_us);
+      EXPECT_LE(span.media_time_us, expected_us + 200'000);
+    }
   }
   Stop();
 }
