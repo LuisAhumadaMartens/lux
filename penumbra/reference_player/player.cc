@@ -873,9 +873,15 @@ void PlayerCore::FeedAudioClock(const Track& master,
 
 void PlayerCore::HandleVideoFrame(Track& track, DecodedVideoFrame frame) {
   ++snapshot_.frames.decoded;
-  if (track.discard_before.is_finite() && frame.presentation_time.is_finite() &&
-      frame.presentation_time < track.discard_before) {
-    return;
+  if (track.discard_before.is_finite() && frame.presentation_time.is_finite()) {
+    const bool timed =
+        frame.duration.is_finite() && frame.duration > TimeDelta::Zero();
+    const MediaTime end = timed ? frame.presentation_time + frame.duration
+                                : frame.presentation_time;
+    if (timed ? end <= track.discard_before
+              : frame.presentation_time < track.discard_before) {
+      return;
+    }
   }
   const TimeDelta duration =
       frame.duration.is_finite() && frame.duration > TimeDelta::Zero()

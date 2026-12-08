@@ -75,6 +75,36 @@ def main():
         if seeks[0]["mode"] != "accurate" or seeks[0]["resolved_us"] != 500000:
             raise SystemExit(f"unexpected seek record: {seeks[0]}")
 
+        scenario = root / "seek.json"
+        scenario.write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "steps": [
+                        {"after": {"event": "loadedmetadata"}, "do": "play"},
+                        {
+                            "after": {"position_us": 300000},
+                            "do": "seek",
+                            "target_us": 1003000,
+                            "mode": "accurate",
+                        },
+                    ],
+                }
+            )
+        )
+        onset_expectation = root / "onset.json"
+        onset_expectation.write_text(json.dumps({"schema": 1, "require": ["C0", "C8"]}))
+        mid_frame = root / "mid_frame.jsonl"
+        result = run(
+            executable,
+            ["--headless", "--scenario", str(scenario), "--evidence", str(mid_frame), fixture],
+        )
+        if result.returncode != 0:
+            raise SystemExit(f"mid-frame seek: exit {result.returncode}\n{result.stderr}")
+        verdict = check_log(checker, mid_frame, onset_expectation)
+        if verdict.returncode != 0:
+            raise SystemExit(f"audio onset after a mid-frame seek: {verdict.stdout}{verdict.stderr}")
+
         missing = root / "missing" / "out.jsonl"
         result = run(executable, ["--headless", "--evidence", str(missing), fixture])
         if result.returncode != 2 or "evidence" not in result.stderr:
