@@ -25,9 +25,22 @@
 namespace penumbra::desktop::testing {
 namespace {
 
+class SdlGpuLiveObjects {
+ public:
+  SdlGpuLiveObjects(std::shared_ptr<SdlVideoSession> session,
+                    std::shared_ptr<GpuContext> context)
+      : session_(std::move(session)), context_(std::move(context)) {}
+
+  int64_t operator()() const { return context_->counters.Live(); }
+
+ private:
+  std::shared_ptr<SdlVideoSession> session_;
+  std::shared_ptr<GpuContext> context_;
+};
+
 class SdlGpuOffscreen final : public OffscreenPresenter {
  public:
-  SdlGpuOffscreen(std::unique_ptr<SdlVideoSession> session,
+  SdlGpuOffscreen(std::shared_ptr<SdlVideoSession> session,
                   std::unique_ptr<GpuPresenter> presenter)
       : session_(std::move(session)), presenter_(std::move(presenter)) {}
 
@@ -53,12 +66,11 @@ class SdlGpuOffscreen final : public OffscreenPresenter {
   }
 
   [[nodiscard]] std::function<int64_t()> LiveObjects() const override {
-    std::shared_ptr<GpuContext> context = presenter_->Context();
-    return [context = std::move(context)] { return context->counters.Live(); };
+    return SdlGpuLiveObjects(session_, presenter_->Context());
   }
 
  private:
-  std::unique_ptr<SdlVideoSession> session_;
+  std::shared_ptr<SdlVideoSession> session_;
   std::unique_ptr<GpuPresenter> presenter_;
 };
 
