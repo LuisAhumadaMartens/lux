@@ -160,6 +160,7 @@ def inventory_tool_targets(inventory):
         "ACTIONLINT_VERSION": ("GO", "github.com/rhysd/actionlint", "v"),
     }
     found = {}
+    sources = {}
     unsupported = []
     for item in inventory.get("tools", []):
         name, version = item.get("name"), item.get("version")
@@ -182,8 +183,11 @@ def inventory_tool_targets(inventory):
             "source": item.get("source"),
             "status": "pending",
         })
-        if item.get("source") and item["source"] != entry["source"]:
-            entry["source"] = sorted({entry["source"], item["source"]})
+        sources.setdefault(key, set())
+        if item.get("source"):
+            sources[key].add(item["source"])
+        if len(sources[key]) > 1:
+            entry["source"] = sorted(sources[key])
     emsdk_items = [
         item for item in inventory.get("tools", [])
         if item.get("name") in ("EMSDK", "emsdk", "EMSDK_MANAGER_COMMIT")
