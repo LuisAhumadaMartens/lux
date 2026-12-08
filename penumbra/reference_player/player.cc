@@ -146,7 +146,6 @@ class FrameQueue final : public VideoFrameSource {
 
   std::optional<DecodedVideoFrame> TakeDueFrame(
       MediaTime time) noexcept override {
-    take_calls_.fetch_add(1, std::memory_order_relaxed);
     const size_t tail = tail_.load(std::memory_order_relaxed);
     const size_t head = head_.load(std::memory_order_acquire);
     const size_t count = std::min(head - tail, kCapacity);
@@ -205,10 +204,6 @@ class FrameQueue final : public VideoFrameSource {
   [[nodiscard]] size_t Size() const {
     return head_.load(std::memory_order_relaxed) -
            tail_.load(std::memory_order_acquire);
-  }
-
-  [[nodiscard]] uint64_t TakeCalls() const {
-    return take_calls_.load(std::memory_order_relaxed);
   }
 
   void Clear() {
@@ -312,7 +307,6 @@ class FrameQueue final : public VideoFrameSource {
   Recording recording_;
   std::atomic<uint64_t> dropped_frames_{0};
   std::atomic<uint64_t> expired_frames_{0};
-  std::atomic<uint64_t> take_calls_{0};
   std::atomic<int64_t> taken_until_us_{kNothingTaken};
   std::atomic<SeekTicket> taken_ticket_{0};
 };
@@ -411,7 +405,6 @@ class PlayerCore final : public Player,
   [[nodiscard]] bool RateIsAudible() const;
   [[nodiscard]] bool Grantable(const Track& track) const;
   void TryGrant(Track& track);
-  void FailTrack(absl::Status status);
   void Update();
   void ApplyDecision(PresentationDecision decision, int64_t now_us);
   void SchedulePoll();
@@ -554,14 +547,6 @@ void PlayerCore::TryGrant(Track& track) {
       Deliver({.ticket = ticket_,
                .detail = NeedsData{.track_id = track.stream.info.track_id,
                                    .max_samples = track.grant_max}}));
-}
-
-void PlayerCore::FailTrack(absl::Status status) {
-  static_cast<void>(
-      Deliver({.ticket = ticket_,
-               .detail = PortError{.status = std::move(status),
-                                   .category = PortErrorCategory::kDecode,
-                                   .recovery = RecoveryHint::kFatal}}));
 }
 
 void PlayerCore::FlushStaging(Track& track) const {

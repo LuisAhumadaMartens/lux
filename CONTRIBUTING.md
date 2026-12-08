@@ -516,7 +516,7 @@ Mechanical formatting belongs in its own commit, recorded in
 ### Individual build steps
 
 ```sh
-cmake --preset debug -DLUX_WARNINGS_AS_ERRORS=ON
+cmake --preset debug
 cmake --build --preset debug
 ctest --preset debug
 cmake --install build/debug --prefix "$PWD/out/install"
@@ -524,7 +524,12 @@ cmake --install build/debug --prefix "$PWD/out/install"
 
 `LUX_BUILD_TESTS` defaults to `ON`; `LUX_PORT` accepts `desktop` (the
 default) or `none`, which builds only Umbra and the Penumbra interface. `LUX_WARNINGS_AS_ERRORS` defaults to `ON` when `CI` is set to a
-nonempty value other than `false` or `0`, and otherwise to `OFF`.
+nonempty value other than `false` or `0`, and otherwise to `OFF`; every
+desktop preset turns it `ON`, so a local build fails on the diagnostics the
+Linux jobs fail on. Clang builds also enable
+`-Wmissing-designated-field-initializers`, which Apple Clang does not include
+in `-Wextra`, and `-Wunused-member-function`, Clang's counterpart of GCC's
+`-Wunused-function` for class members.
 `LUX_BUILD_UI` defaults to `OFF`, and every desktop preset turns it `ON`. It adds
 the headless `umbra::ui` module and its tests; see [the UI page](docs/architecture/ui.md).
 Ads will receive their own opt-in option when that module arrives.
