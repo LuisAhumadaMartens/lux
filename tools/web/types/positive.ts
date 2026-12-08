@@ -73,6 +73,16 @@ element.addEventListener("uierror", (event) => { void event.detail.error; });
 element.statsExtras = { "Output path": "mse", "WASM variant": 1 };
 element.cueMarkers = [1, 2, 3];
 element.labels = { speed: "Rate" };
+element.labels = { pictureInPicture: "Picture in picture", rotateHint: "Rotate" };
+const fullscreenMode: "element" | "pseudo" | "native-video" | null = element.fullscreenMode;
+void fullscreenMode;
+void element.requestFullscreen();
+void element.exitFullscreen();
+element.addEventListener("presentationresize", (event) => {
+  const size: number = event.detail.width + event.detail.height;
+  void size;
+  void event.detail.presentation;
+});
 element.addEventListener("timeupdate", (event) => { void event.detail; });
 const defined: typeof LuxPlayerElement = defineLuxPlayer();
 void defined;

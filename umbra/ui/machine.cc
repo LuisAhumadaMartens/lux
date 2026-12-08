@@ -34,11 +34,15 @@ void UiMachine::SetFrameRequestHook(FrameRequestHook hook) {
   frame_hook_ = std::move(hook);
 }
 
-std::vector<SequencedEffect> UiMachine::Dispatch(const Input& input) {
-  const std::uint64_t delivered = delivered_announcement_.load();
+void UiMachine::DropDelivered(std::uint64_t delivered) {
   std::erase_if(state_.announcements, [delivered](const Announcement& item) {
     return item.sequence <= delivered;
   });
+}
+
+std::vector<SequencedEffect> UiMachine::Dispatch(const Input& input) {
+  const std::uint64_t delivered = delivered_announcement_.load();
+  DropDelivered(delivered);
   Step step = Reduce(state_, config_, NowMicros(), input);
   state_ = std::move(step.state);
   assert(CheckInvariants(state_, config_).empty());
@@ -48,6 +52,23 @@ std::vector<SequencedEffect> UiMachine::Dispatch(const Input& input) {
     effects.push_back(SequencedEffect{.sequence = next_effect_++,
                                       .effect = std::move(effect)});
   }
+  Publish(delivered);
+  return effects;
+}
+
+void UiMachine::SetConfig(UiConfig config) {
+  if (config == config_) {
+    return;
+  }
+  const std::uint64_t delivered = delivered_announcement_.load();
+  DropDelivered(delivered);
+  config_ = std::move(config);
+  state_.focus = ReconcileFocus(state_, config_);
+  assert(CheckInvariants(state_, config_).empty());
+  Publish(delivered);
+}
+
+void UiMachine::Publish(std::uint64_t delivered) {
   std::shared_ptr<const ViewModel> latest;
   {
     const base::AutoLock lock(lock_);
@@ -60,7 +81,7 @@ std::vector<SequencedEffect> UiMachine::Dispatch(const Input& input) {
                 });
   ViewModel next = BuildViewModel(state_, config_, baseline);
   if (!VersionsDiffer(next, baseline)) {
-    return effects;
+    return;
   }
   {
     const base::AutoLock lock(lock_);
@@ -69,7 +90,6 @@ std::vector<SequencedEffect> UiMachine::Dispatch(const Input& input) {
   if (!frame_requested_.exchange(true) && frame_hook_) {
     frame_hook_();
   }
-  return effects;
 }
 
 std::shared_ptr<const ViewModel> UiMachine::TakeSnapshot() {

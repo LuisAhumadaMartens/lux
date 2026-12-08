@@ -13,6 +13,7 @@
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -44,7 +45,7 @@ static_assert(!std::is_abstract_v<FakePlayer>);
 static_assert(!std::is_abstract_v<FakeDecoder>);
 static_assert(!std::is_abstract_v<FakeAudioSink>);
 static_assert(!std::is_abstract_v<FakeVideoSink>);
-static_assert(kApiVersion == 16);
+static_assert(kApiVersion == 17);
 StreamConfig Video(uint32_t track = 7) {
   StreamConfig config;
   config.info.track_id = track;
@@ -336,6 +337,138 @@ TEST_F(PortTest, EndOfStreamIsPerTrackAndSeekResetsIt) {
   ASSERT_EQ(events_->events.size(), 15);
   EXPECT_FALSE(std::get<StateChanged>(events_->events[14].detail).track_id);
   EXPECT_EQ(events_->events[14].ticket, 3);
+}
+
+EncodedSample SampleAt(uint32_t track, int64_t milliseconds) {
+  EncodedSample sample = Sample(track);
+  sample.pts = {.value = milliseconds, .time_base = Rational::Of(1, 1000)};
+  sample.key_frame = true;
+  return sample;
+}
+
+std::vector<int64_t> WrittenMs(const FakePlayer& player, uint32_t track) {
+  std::vector<int64_t> starts;
+  for (const EncodedSample& sample : player.Samples()) {
+    if (sample.track_id == track) {
+      starts.push_back(sample.pts.value);
+    }
+  }
+  return starts;
+}
+
+TEST_F(PortTest, APortWithoutATruncationGuardCannotTruncate) {
+  Run([this] {
+    ASSERT_TRUE(port_.GetLimits().ok());
+    EXPECT_FALSE(port_.GetLimits()->truncation_guard.has_value());
+    Create();
+    EXPECT_TRUE(fake_->RequestData(7, 2).ok());
+    const std::vector<EncodedSample> samples{SampleAt(7, 0), SampleAt(7, 2000)};
+    EXPECT_TRUE(player_->WriteSamples(1, 7, samples).ok());
+    EXPECT_EQ(
+        player_->TruncateTrack(1, 7, MediaTime::FromMilliseconds(2000)).code(),
+        absl::StatusCode::kUnimplemented);
+    EXPECT_EQ(WrittenMs(*fake_, 7), (std::vector<int64_t>{0, 2000}));
+    EXPECT_TRUE(fake_->Truncations().empty());
+  });
+}
+
+TEST_F(PortTest, TruncationDiscardsOneTrackFromAPositionAndReopensIt) {
+  Run([this] {
+    port_.SetTruncationGuard(TimeDelta::FromMilliseconds(500));
+    EXPECT_EQ(port_.GetLimits()->truncation_guard,
+              TimeDelta::FromMilliseconds(500));
+    Create();
+    fake_->SetMediaTime(MediaTime::FromMilliseconds(1000));
+    EXPECT_TRUE(fake_->RequestData(7, 4).ok());
+    const std::vector<EncodedSample> video{SampleAt(7, 0), SampleAt(7, 1000),
+                                           SampleAt(7, 2000),
+                                           SampleAt(7, 3000)};
+    EXPECT_TRUE(player_->WriteSamples(1, 7, video).ok());
+    EXPECT_TRUE(fake_->RequestData(8, 2).ok());
+    const std::vector<EncodedSample> audio{SampleAt(8, 0), SampleAt(8, 2500)};
+    EXPECT_TRUE(player_->WriteSamples(1, 8, audio).ok());
+    EXPECT_TRUE(fake_->RequestData(7, 1).ok());
+    EXPECT_TRUE(
+        player_->TruncateTrack(1, 7, MediaTime::FromMilliseconds(2000)).ok());
+    EXPECT_EQ(WrittenMs(*fake_, 7), (std::vector<int64_t>{0, 1000}));
+    EXPECT_EQ(WrittenMs(*fake_, 8), (std::vector<int64_t>{0, 2500}));
+    ASSERT_EQ(fake_->Truncations().size(), 1U);
+    EXPECT_EQ(fake_->Truncations()[0].track_id, 7U);
+    EXPECT_EQ(fake_->Truncations()[0].from, MediaTime::FromMilliseconds(2000));
+    const std::vector<EncodedSample> stale{SampleAt(7, 2000)};
+    EXPECT_EQ(player_->WriteSamples(1, 7, stale).code(),
+              absl::StatusCode::kFailedPrecondition);
+    EXPECT_TRUE(fake_->RequestData(7, 1).ok());
+    EXPECT_TRUE(player_->WriteSamples(1, 7, stale).ok());
+    EXPECT_EQ(WrittenMs(*fake_, 7), (std::vector<int64_t>{0, 1000, 2000}));
+  });
+  for (const PlayerEvent& event : events_->events) {
+    EXPECT_TRUE(std::holds_alternative<NeedsData>(event.detail));
+  }
+}
+
+TEST_F(PortTest, TruncationFollowsWriteOrderForReorderedFrames) {
+  Run([this] {
+    port_.SetTruncationGuard(TimeDelta::Zero());
+    Create();
+    EXPECT_TRUE(fake_->RequestData(7, 5).ok());
+    const std::vector<EncodedSample> video{SampleAt(7, 0), SampleAt(7, 120),
+                                           SampleAt(7, 40), SampleAt(7, 240),
+                                           SampleAt(7, 80)};
+    EXPECT_TRUE(player_->WriteSamples(1, 7, video).ok());
+    EXPECT_TRUE(
+        player_->TruncateTrack(1, 7, MediaTime::FromMilliseconds(200)).ok());
+    EXPECT_EQ(WrittenMs(*fake_, 7), (std::vector<int64_t>{0, 120, 40}));
+  });
+}
+
+TEST_F(PortTest, TruncationInsideTheGuardOrWithBadArgumentsChangesNothing) {
+  Run([this] {
+    port_.SetTruncationGuard(TimeDelta::FromMilliseconds(500));
+    Create();
+    fake_->SetMediaTime(MediaTime::FromMilliseconds(1000));
+    EXPECT_TRUE(fake_->RequestData(7, 2).ok());
+    const std::vector<EncodedSample> video{SampleAt(7, 1000),
+                                           SampleAt(7, 1400)};
+    EXPECT_TRUE(player_->WriteSamples(1, 7, video).ok());
+    EXPECT_EQ(
+        player_->TruncateTrack(1, 7, MediaTime::FromMilliseconds(1400)).code(),
+        absl::StatusCode::kOutOfRange);
+    EXPECT_EQ(
+        player_->TruncateTrack(1, 99, MediaTime::FromMilliseconds(3000)).code(),
+        absl::StatusCode::kInvalidArgument);
+    EXPECT_EQ(player_->TruncateTrack(1, 7, MediaTime::Unknown()).code(),
+              absl::StatusCode::kInvalidArgument);
+    EXPECT_EQ(
+        player_->TruncateTrack(2, 7, MediaTime::FromMilliseconds(3000)).code(),
+        absl::StatusCode::kInvalidArgument);
+    EXPECT_EQ(WrittenMs(*fake_, 7), (std::vector<int64_t>{1000, 1400}));
+    EXPECT_TRUE(fake_->Truncations().empty());
+    EXPECT_TRUE(
+        player_->TruncateTrack(1, 7, MediaTime::FromMilliseconds(1500)).ok());
+    EXPECT_EQ(WrittenMs(*fake_, 7), (std::vector<int64_t>{1000, 1400}));
+    EXPECT_EQ(fake_->Truncations().size(), 1U);
+  });
+}
+
+TEST_F(PortTest, AStaleTruncationIsIgnoredAndAReportedEndCannotBeTakenBack) {
+  Run([this] {
+    port_.SetTruncationGuard(TimeDelta::Zero());
+    Create();
+    EXPECT_TRUE(fake_->RequestData(7, 1).ok());
+    const std::vector<EncodedSample> video{SampleAt(7, 1000)};
+    EXPECT_TRUE(player_->WriteSamples(1, 7, video).ok());
+    EXPECT_TRUE(dispatcher_->AdvanceTicket(2).ok());
+    EXPECT_TRUE(player_->Seek(2, MediaTime::Zero()).ok());
+    EXPECT_TRUE(
+        player_->TruncateTrack(1, 7, MediaTime::FromMilliseconds(500)).ok());
+    EXPECT_TRUE(fake_->Truncations().empty());
+    EXPECT_TRUE(fake_->RequestData(7, 1).ok());
+    EXPECT_TRUE(player_->EndOfStream(2, 7).ok());
+    EXPECT_EQ(
+        player_->TruncateTrack(2, 7, MediaTime::FromMilliseconds(500)).code(),
+        absl::StatusCode::kFailedPrecondition);
+  });
 }
 
 TEST_F(PortTest, FragmentsShareStorageAndConsumeOneSelectedTrackGrant) {

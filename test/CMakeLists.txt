@@ -62,6 +62,10 @@ if(LUX_NODE_EXECUTABLE)
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/lux_player_element.test.mjs"
     LABELS unit)
+  lux_add_test(NAME web_presentation_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/presentation.test.mjs"
+    LABELS unit)
   lux_add_test(NAME web_caption_layer_test
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/caption_layer.test.mjs"

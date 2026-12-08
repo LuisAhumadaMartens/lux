@@ -1274,6 +1274,7 @@ absl::Status PlaybackStateMachine::CreatePort() {
   player_ = *std::move(created);
   dispatcher_ = std::move(dispatcher);
   ticket_ = initial;
+  store_.ResetDeliveredConfigurations();
   port_dropped_frames_ = 0;
   applied_rate_ = 0.0;
   port_state_ = PortState::kNone;

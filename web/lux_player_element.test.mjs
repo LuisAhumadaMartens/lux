@@ -18,8 +18,8 @@ test("the stylesheet holds no literal colours", () => {
   }
 });
 
-test("the stylesheet holds no literal lengths outside the screen-reader clip", () => {
-  const allowed = /^\s+(width|height|margin): -?1px;$/;
+test("the stylesheet holds no literal lengths outside the screen-reader clip and the viewport units", () => {
+  const allowed = /^\s+(width|height|margin): -?1px;$|^\s+(width|height): 100(vw|vh|dvh);$/;
   for (const line of declarations(style)) {
     const stripped = line.replace(/var\([^)]*\)/g, "");
     if (/\d(px|rem|em|vh|vw|pt)\b/.test(stripped)) {
