@@ -53,7 +53,11 @@ and whatever the port records, and it holds no URL. Check it with
 
 The pacing tests `lux_cli_headless_clip_paced_av`, `lux_cli_headless_clip_paced_video-only` and `lux_cli_headless_clip_paced_audio-only` play a clip that is longer than `buffer.forward_goal_ms` (set to its minimum of 1 s) and check that the run exits 0, takes at least the clip's duration minus 0.3 s, drops no frames and ends with `timeupdate` positions that increase to the duration. The headless run of a 60 s clip took 64.5 s on a MacBook, because the dummy audio driver consumes its buffers a few per cent slower than real time; the windowed run with Core Audio took 60.9 s.
 
-Playback errors are written to stderr. Usage errors return 2; playback errors return 11 through 14, matching the four `MediaError` codes. Normal end of stream returns 0.
+`--scenario <path>` applies the steps of a scenario file to the player through its public API, so that seeks, rate changes and track selections are reproducible. The format (schema 1) is described under [Scenario](../architecture/playback-evidence.md#scenario) in the playback evidence design. With a scenario, `lux-cli` starts playback only when a step says `play`. It exits 0 at a `quit` step or when playback ends after the last step ran. It exits 3 when playback ends before the last step ran, or when the player refuses a step (a seek, a rate or a track selection that does not exist). A scenario with an unknown field, condition, action or event, or one that cannot be read, is a usage error (exit 2) reported before the player is created. `--scenario` cannot be combined with `--start`; a `seek` step does the same.
+
+`tools/evidence/make_seek_scenario.py --seed 1 --count 200 --duration-us 10000000` writes a scenario of 200 seeks to pseudo-random positions below the duration, each after the `seeked` event of the previous one. The same seed always gives the same file. `--storm` removes the wait between seeks and `--mode fast` makes them fast seeks. Pick a duration shorter than the clip, so that no seek lands at its end.
+
+Playback errors are written to stderr. Usage errors return 2; a scenario that did not complete returns 3; playback errors return 11 through 14, matching the four `MediaError` codes. Normal end of stream returns 0.
 
 Builds without the desktop UI package retain headless playback and argument inspection; they reject windowed playback.
 

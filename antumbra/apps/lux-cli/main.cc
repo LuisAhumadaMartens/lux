@@ -22,8 +22,11 @@
 #endif
 
 #include "lux/cli/args.h"
+#include "lux/cli/scenario.h"
 #include "playback_loop.h"
 #include "progress_recorder.h"
+#include "scenario_events.h"
+#include "scenario_runner.h"
 #include "umbra/player/events.h"
 #include "umbra/player/observability.h"
 #include "umbra/player/player.h"
@@ -179,8 +182,52 @@ std::vector<std::string> SplitCategories(std::string_view categories) {
 #ifdef LUX_CLI_DESKTOP_UI
 #endif
 
+using PlayerScenarioRunner = lux::cli::ScenarioRunner<umbra::player::Player>;
+
+class ScenarioSession {
+ public:
+  [[nodiscard]] bool Load(const std::optional<std::string>& path) {
+    if (!path.has_value()) {
+      return true;
+    }
+    lux::cli::ScenarioParseResult parsed = lux::cli::ReadScenarioFile(*path);
+    if (!parsed.error.empty()) {
+      std::cerr << parsed.error << '\n';
+      return false;
+    }
+    scenario_ = std::move(parsed.scenario);
+    return true;
+  }
+
+  void Attach(umbra::player::Player& player, TaskQueue& queue) {
+    if (!scenario_.has_value()) {
+      return;
+    }
+    runner_.emplace(
+        *scenario_,
+        [] {
+          return std::chrono::duration_cast<std::chrono::microseconds>(
+              std::chrono::steady_clock::now().time_since_epoch());
+        },
+        [&queue](std::chrono::microseconds delay) { queue.Post([] {}, delay); },
+        std::cerr);
+    listeners_ = lux::cli::SubscribeScenarioEvents(player, *runner_);
+  }
+
+  void Detach() { listeners_.clear(); }
+
+  [[nodiscard]] PlayerScenarioRunner* Runner() {
+    return runner_.has_value() ? &*runner_ : nullptr;
+  }
+
+ private:
+  std::optional<lux::cli::Scenario> scenario_;
+  std::optional<PlayerScenarioRunner> runner_;
+  std::vector<umbra::player::Subscription> listeners_;
+};
+
 int RunPlayback(umbra::player::Player& player, TaskQueue& queue,
-                const lux::cli::Options& options
+                const lux::cli::Options& options, PlayerScenarioRunner* scenario
 #ifdef LUX_CLI_DESKTOP_UI
                 ,
                 lux::desktop_ui::DesktopWindow* desktop_window
@@ -201,6 +248,10 @@ int RunPlayback(umbra::player::Player& player, TaskQueue& queue,
   constexpr bool windowed = false;
   const auto pump_window = [] { return true; };
 #endif
+  if (scenario != nullptr) {
+    return lux::cli::RunScenarioLoop(player, queue, *scenario, windowed,
+                                     pump_window, std::cerr);
+  }
   return lux::cli::RunPlaybackLoop(player, queue, options.start_seconds,
                                    windowed, pump_window, std::cerr);
 }
@@ -218,6 +269,10 @@ int Run(const lux::cli::Options& options) {
     return 2;
   }
   std::unique_ptr<umbra::player::Player> player;
+  ScenarioSession scenario;
+  if (!scenario.Load(options.scenario_path)) {
+    return 2;
+  }
 #ifdef LUX_CLI_DESKTOP_UI
   std::unique_ptr<lux::desktop_ui::DesktopWindow> desktop_window;
 #endif
@@ -293,13 +348,14 @@ int Run(const lux::cli::Options& options) {
           [&progress](const umbra::player::TimeUpdateEvent& event) {
             progress.Record(event.state.current_time, event.state.duration);
           });
+  scenario.Attach(*player, queue);
   player->set_src(ResolveSource(options.source));
   player->Load();
 #ifdef LUX_CLI_DESKTOP_UI
-  const int exit_code =
-      RunPlayback(*player, queue, options, desktop_window.get());
+  const int exit_code = RunPlayback(*player, queue, options, scenario.Runner(),
+                                    desktop_window.get());
 #else
-  const int exit_code = RunPlayback(*player, queue, options);
+  const int exit_code = RunPlayback(*player, queue, options, scenario.Runner());
 #endif
   if (options.stats) {
     const auto stats = player->Statistics();
@@ -313,6 +369,7 @@ int Run(const lux::cli::Options& options) {
     progress.Print(std::cout);
   }
   progress_listener.Cancel();
+  scenario.Detach();
   player.reset();
 #ifdef LUX_CLI_DESKTOP_UI
   desktop_window.reset();

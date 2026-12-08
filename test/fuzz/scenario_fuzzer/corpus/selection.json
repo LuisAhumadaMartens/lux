@@ -1,0 +1,1 @@
+{"schema":1,"steps":[{"do":"play"},{"after":{"ms":10},"do":"select_audio","index":1},{"do":"select_quality","index":"auto"},{"do":"select_quality","index":0},{"do":"seek","target_us":0,"mode":"fast"}]}

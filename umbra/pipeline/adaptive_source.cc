@@ -2894,9 +2894,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     sample.track_id = id;
-    sample.config_change =
-        ConfigurationInEffect(kind, type, demux_track_id, id, announced);
-    continuous_handover_.at(static_cast<size_t>(kind)) = false;
     Queue& queue = QueueFor(id);
     const std::optional<manifest::TimelineMapping> timeline =
         RebasedTimeline(kind, sample.pts, sample.dts, true);
@@ -2910,6 +2907,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         !AcceptVideoSample(queue, sample, trimmed)) {
       return;
     }
+    sample.config_change =
+        ConfigurationInEffect(kind, type, demux_track_id, id, announced);
+    continuous_handover_.at(static_cast<size_t>(kind)) = false;
     if (trimmed) {
       return;
     }

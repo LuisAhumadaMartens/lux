@@ -1186,6 +1186,9 @@ void PlaybackStateMachine::RefreshPosition() {
   }
   if (snapshot->media_time.is_finite()) {
     position_ = std::max(snapshot->media_time, penumbra::MediaTime::Zero());
+    if (duration_.is_finite() && position_ > duration_) {
+      position_ = duration_;
+    }
   }
 }
 

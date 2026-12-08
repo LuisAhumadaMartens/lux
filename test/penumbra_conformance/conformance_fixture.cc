@@ -612,6 +612,77 @@ absl::Status PortConformanceTest::DoFlush(SeekTicket ticket) {
   return status;
 }
 
+absl::Status PortConformanceTest::Truncate(SeekTicket ticket, uint32_t track_id,
+                                           MediaTime from) {
+  absl::Status status;
+  Run([&] { status = player_->TruncateTrack(ticket, track_id, from); });
+  return status;
+}
+
+absl::Status PortConformanceTest::WriteSamples(
+    uint32_t track_id, std::span<const EncodedSample> samples) {
+  absl::Status status;
+  Run([&] { status = player_->WriteSamples(ticket_, track_id, samples); });
+  return status;
+}
+
+std::optional<TimeDelta> PortConformanceTest::TruncationGuard() {
+  absl::StatusOr<PortLimits> limits;
+  Run([&] { limits = harness_->UnderTest().GetLimits(); });
+  if (!limits.ok()) {
+    ADD_FAILURE() << "limits failed: " << limits.status();
+    return std::nullopt;
+  }
+  return limits->truncation_guard;
+}
+
+bool PortConformanceTest::CreatePaused(const PresentationFixture& fixture) {
+  PlayerConfig config;
+  config.streams = {fixture.video, fixture.audio};
+  config.playback_rate = 0;
+  config.allow_preroll = true;
+  const absl::Status status = Create(std::move(config));
+  if (!status.ok()) {
+    ADD_FAILURE() << "create failed: " << status;
+  }
+  return status.ok();
+}
+
+bool PortConformanceTest::PlayToTheEnd(const PresentationFixture& fixture) {
+  const uint32_t video = fixture.video.info.track_id;
+  const uint32_t audio = fixture.audio.info.track_id;
+  if (!EndInput(video) || !EndInput(audio)) {
+    return false;
+  }
+  const absl::Status rate = SetRate(1);
+  if (!rate.ok()) {
+    ADD_FAILURE() << "rate failed: " << rate;
+    return false;
+  }
+  const SeekTicket ticket = ticket_;
+  const bool ended = Elapse(
+      fixture, absl::Seconds(30),
+      [ticket](const std::vector<PlayerEvent>& events) {
+        return std::ranges::any_of(events, [ticket](const PlayerEvent& event) {
+          const auto* state = std::get_if<StateChanged>(&event.detail);
+          return state != nullptr &&
+                 state->state == PlayerState::kEndOfStream &&
+                 !state->track_id.has_value() && event.ticket == ticket;
+        });
+      });
+  if (!ended) {
+    ADD_FAILURE() << "the player never reported the end of the stream";
+    return false;
+  }
+  const std::optional<PlaybackSnapshot> snapshot = Snapshot();
+  if (!snapshot.has_value()) {
+    return false;
+  }
+  EXPECT_GE(snapshot->media_time, fixture.video_end);
+  EXPECT_GE(snapshot->media_time, fixture.audio_end);
+  return true;
+}
+
 void PortConformanceTest::DestroyPlayer() {
   Run([this] {
     if (player_ != nullptr) {

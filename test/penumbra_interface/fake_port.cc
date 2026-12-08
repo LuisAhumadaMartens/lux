@@ -377,9 +377,20 @@ absl::Status FakePlayer::TruncateTrack(SeekTicket ticket, uint32_t track_id,
     std::erase_if(model->ends, [from](MediaTime end) { return end > from; });
     model->input_ended = false;
   }
-  grants_.erase(track_id);
+  if (!faults_.truncation_keeps_grant) {
+    grants_.erase(track_id);
+  }
   ended_[track_id] = false;
   truncations_.push_back({.track_id = track_id, .from = from});
+  if (faults_.truncation_discards_other_track) {
+    DiscardOtherTracks(track_id);
+  }
+  if (faults_.truncation_reports_state) {
+    status = ModelEmit(PlayerState::kStarved, std::nullopt);
+    if (!status.ok()) {
+      return status;
+    }
+  }
   return modelled_ ? ModelUpdate() : absl::OkStatus();
 }
 
@@ -395,6 +406,20 @@ absl::Status FakePlayer::SetTimeline(const Timeline& timeline) {
     return failure;
   }
   return absl::OkStatus();
+}
+
+void FakePlayer::DiscardOtherTracks(uint32_t track_id) {
+  std::erase_if(samples_, [track_id](const EncodedSample& sample) {
+    return sample.track_id != track_id;
+  });
+  std::erase_if(grants_, [track_id](const auto& grant) {
+    return grant.first != track_id;
+  });
+  for (ModelStream& other : model_streams_) {
+    if (other.track_id != track_id) {
+      other.ends.clear();
+    }
+  }
 }
 
 absl::Status FakePlayer::SetPlaybackRate(double rate) {
