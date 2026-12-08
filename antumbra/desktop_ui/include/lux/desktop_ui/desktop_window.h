@@ -7,6 +7,10 @@
 
 #include "umbra/player/player.h"
 
+namespace umbra::base {
+class TickClock;
+}
+
 namespace lux::desktop_ui {
 
 namespace internal {
@@ -35,6 +39,9 @@ class DesktopWindow {
  private:
   friend class internal::DesktopWindowAccess;
   class Impl;
+  [[nodiscard]] static std::unique_ptr<DesktopWindow> CreateWithClock(
+      umbra::player::Player& player, const DesktopWindowOptions& options,
+      const umbra::base::TickClock& clock);
   explicit DesktopWindow(std::unique_ptr<Impl> impl);
   std::unique_ptr<Impl> impl_;
 };

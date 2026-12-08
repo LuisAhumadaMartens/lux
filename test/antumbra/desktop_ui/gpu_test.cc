@@ -19,10 +19,10 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "driver_harness.h"
 #include "fake_port.h"
 #include "golden_expect.h"
 #include "golden_image.h"
-#include "harness.h"
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/caption_frame.h"
 #include "lux/desktop_ui/draw_list.h"
@@ -48,6 +48,7 @@
 #include "umbra/player/player_access.h"
 #include "umbra/player/settings_access.h"
 #include "umbra/player/text_track.h"
+#include "umbra/ui/driver.h"
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/types.h"
@@ -81,7 +82,7 @@ std::uint8_t Channel(double value) {
 class DesktopUiGoldenTest : public UiGpuTest {
  protected:
   static void RunGolden(const std::string& name,
-                        void (*scenario)(umbra::ui::Harness&),
+                        void (*scenario)(testing::DriverHarness&),
                         const RigOptions& options = Options()) {
     std::unique_ptr<Rig> rig = MakeRig(options);
     if (rig == nullptr) {
@@ -412,7 +413,7 @@ TEST_F(DesktopUiGoldenTest, TokenOverrideChangesTheImageWithoutCodeChanges) {
   ASSERT_NE(changed, nullptr);
   testing::Playing(changed->harness);
   const RgbaImage after = changed->Render();
-  changed->ui->Frame(changed->harness.Machine().NowMicros());
+  changed->ui->Frame(changed->harness.NowMicros());
   const ControlLayout* seek =
       changed->ui->GetLayout().Find(umbra::ui::ControlId::kSeekBar);
   ASSERT_NE(seek, nullptr);
@@ -491,7 +492,7 @@ TEST_F(DesktopUiGoldenTest, HiDpiKeepsAdBandGeometryInLogicalUnits) {
   if (sharp == nullptr || plain == nullptr) {
     return;
   }
-  const auto start_ad = [](umbra::ui::Harness& harness) {
+  const auto start_ad = [](testing::DriverHarness& harness) {
     testing::Playing(harness);
     harness.Send(
         umbra::ui::AdBreakStarted{.owner = umbra::ui::AdInputOwner::kUi,
@@ -619,7 +620,7 @@ TEST_F(DesktopUiGoldenTest, ReleasesEveryGpuResource) {
   EXPECT_LT(without_ui, with_ui);
   for (int round = 0; round < 3; ++round) {
     absl::StatusOr<std::unique_ptr<DesktopUi>> ui = DesktopUi::Create(
-        *rig->presenter, rig->harness.Machine(), DesktopUiOptions{});
+        *rig->presenter, rig->harness.Driver(), DesktopUiOptions{});
     ASSERT_TRUE(ui.ok());
     rig->ui = *std::move(ui);
     static_cast<void>(rig->Render());
@@ -663,15 +664,38 @@ SDL_Event Key(SDL_Keycode key, SDL_Keymod modifiers = SDL_KMOD_NONE) {
   return event;
 }
 
-template <typename T>
-std::vector<T> Collect(const std::vector<umbra::ui::SequencedEffect>& effects) {
-  std::vector<T> found;
-  for (const umbra::ui::SequencedEffect& sequenced : effects) {
-    if (const auto* effect = std::get_if<T>(&sequenced.effect)) {
-      found.push_back(*effect);
+struct SeekCall {
+  bool precise = false;
+  std::int64_t position_us = 0;
+};
+
+std::size_t CountCalls(const std::vector<std::string>& calls,
+                       const std::string& name) {
+  return static_cast<std::size_t>(std::ranges::count(calls, name));
+}
+
+std::vector<SeekCall> Seeks(const std::vector<std::string>& calls) {
+  std::vector<SeekCall> seeks;
+  for (const std::string& call : calls) {
+    if (call.starts_with("seek:")) {
+      seeks.push_back(
+          {.precise = true, .position_us = std::stoll(call.substr(5))});
+    } else if (call.starts_with("fast_seek:")) {
+      seeks.push_back(
+          {.precise = false, .position_us = std::stoll(call.substr(10))});
     }
   }
-  return found;
+  return seeks;
+}
+
+std::vector<double> Volumes(const std::vector<std::string>& calls) {
+  std::vector<double> volumes;
+  for (const std::string& call : calls) {
+    if (call.starts_with("volume:")) {
+      volumes.push_back(std::stod(call.substr(7)));
+    }
+  }
+  return volumes;
 }
 
 class DesktopUiInputTest : public UiGpuTest {
@@ -683,7 +707,30 @@ class DesktopUiInputTest : public UiGpuTest {
     }
     testing::Playing(rig_->harness);
     static_cast<void>(rig_->Render());
-    rig_->effects.clear();
+    rig_->harness.Player().calls.clear();
+    DrainHostEffects();
+  }
+
+  std::vector<std::string>& Calls() { return rig_->harness.Player().calls; }
+
+  void DrainHostEffects() {
+    umbra::ui::UiDriver& driver = rig_->harness.Driver();
+    while (const umbra::ui::SequencedEffect* queued = driver.PeekHostEffect()) {
+      host_effects_.push_back(queued->effect);
+      driver.PopHostEffect();
+    }
+  }
+
+  std::vector<umbra::ui::PresentationMode> PresentationRequests() {
+    DrainHostEffects();
+    std::vector<umbra::ui::PresentationMode> modes;
+    for (const umbra::ui::Effect& effect : host_effects_) {
+      if (const auto* request =
+              std::get_if<umbra::ui::RequestPresentation>(&effect)) {
+        modes.push_back(request->mode);
+      }
+    }
+    return modes;
   }
 
   void Send(SDL_Event event) {
@@ -695,6 +742,7 @@ class DesktopUiInputTest : public UiGpuTest {
   }
 
   std::unique_ptr<Rig> rig_;
+  std::vector<umbra::ui::Effect> host_effects_;
 };
 
 TEST_F(DesktopUiInputTest, MouseClickOnPlayPauseSendsPause) {
@@ -709,7 +757,7 @@ TEST_F(DesktopUiInputTest, MouseClickOnPlayPauseSendsPause) {
   Send(MouseMotion(centre.x, centre.y));
   Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, centre.x, centre.y));
   Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP, centre.x, centre.y));
-  EXPECT_EQ(Collect<umbra::ui::PlayerPause>(rig_->effects).size(), 1U);
+  EXPECT_EQ(CountCalls(Calls(), "pause"), 1U);
 }
 
 TEST_F(DesktopUiInputTest, SpaceTogglesPlayback) {
@@ -718,9 +766,9 @@ TEST_F(DesktopUiInputTest, SpaceTogglesPlayback) {
     return;
   }
   Send(Key(SDLK_SPACE));
-  EXPECT_EQ(Collect<umbra::ui::PlayerPause>(rig_->effects).size(), 1U);
+  EXPECT_EQ(CountCalls(Calls(), "pause"), 1U);
   Send(Key(SDLK_K));
-  EXPECT_EQ(Collect<umbra::ui::PlayerPlay>(rig_->effects).size(), 1U);
+  EXPECT_EQ(CountCalls(Calls(), "play"), 1U);
 }
 
 TEST_F(DesktopUiInputTest, EscapeUsesLatestFullscreenStateBeforeNextFrame) {
@@ -728,13 +776,12 @@ TEST_F(DesktopUiInputTest, EscapeUsesLatestFullscreenStateBeforeNextFrame) {
   if (rig_ == nullptr) {
     return;
   }
-  SDL_Event entered{};
-  entered.type = SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
-  rig_->ui->HandleEvent(entered);
+  rig_->harness.Driver().NotifyPresentation(
+      umbra::ui::PresentationMode::kFullscreen);
   rig_->ui->HandleEvent(Key(SDLK_ESCAPE));
-  const auto requests = Collect<umbra::ui::RequestPresentation>(rig_->effects);
+  const auto requests = PresentationRequests();
   ASSERT_EQ(requests.size(), 1U);
-  EXPECT_EQ(requests.front().mode, umbra::ui::PresentationMode::kInline);
+  EXPECT_EQ(requests.front(), umbra::ui::PresentationMode::kInline);
 }
 
 TEST_F(DesktopUiInputTest, EscapeAfterLeavingFullscreenDoesNotRequestExit) {
@@ -742,15 +789,13 @@ TEST_F(DesktopUiInputTest, EscapeAfterLeavingFullscreenDoesNotRequestExit) {
   if (rig_ == nullptr) {
     return;
   }
-  SDL_Event entered{};
-  entered.type = SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
-  rig_->ui->HandleEvent(entered);
+  rig_->harness.Driver().NotifyPresentation(
+      umbra::ui::PresentationMode::kFullscreen);
   static_cast<void>(rig_->Render());
-  SDL_Event left{};
-  left.type = SDL_EVENT_WINDOW_LEAVE_FULLSCREEN;
-  rig_->ui->HandleEvent(left);
+  rig_->harness.Driver().NotifyPresentation(
+      umbra::ui::PresentationMode::kInline);
   rig_->ui->HandleEvent(Key(SDLK_ESCAPE));
-  EXPECT_TRUE(Collect<umbra::ui::RequestPresentation>(rig_->effects).empty());
+  EXPECT_TRUE(PresentationRequests().empty());
 }
 
 TEST_F(DesktopUiInputTest, DraggingTheSeekBarScrubsAndSeeksOnRelease) {
@@ -767,8 +812,7 @@ TEST_F(DesktopUiInputTest, DraggingTheSeekBarScrubsAndSeeksOnRelease) {
   Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, start, y));
   Send(MouseMotion(end, y));
   Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP, end, y));
-  const std::vector<umbra::ui::PlayerSeek> seeks =
-      Collect<umbra::ui::PlayerSeek>(rig_->effects);
+  const std::vector<SeekCall> seeks = Seeks(Calls());
   ASSERT_FALSE(seeks.empty());
   EXPECT_TRUE(seeks.back().precise);
   EXPECT_NEAR(static_cast<double>(seeks.back().position_us), 450'000'000.0,
@@ -781,11 +825,10 @@ TEST_F(DesktopUiInputTest, KeyboardAndPointerAdjustVolume) {
     return;
   }
   Send(Key(SDLK_UP));
-  const std::vector<umbra::ui::PlayerSetVolume> keyed =
-      Collect<umbra::ui::PlayerSetVolume>(rig_->effects);
+  const std::vector<double> keyed = Volumes(Calls());
   ASSERT_EQ(keyed.size(), 1U);
-  EXPECT_NEAR(keyed.front().volume, 0.75, 1e-6);
-  rig_->effects.clear();
+  EXPECT_NEAR(keyed.front(), 0.75, 1e-6);
+  Calls().clear();
   const ControlLayout* volume =
       rig_->ui->GetLayout().Find(umbra::ui::ControlId::kVolume);
   ASSERT_NE(volume, nullptr);
@@ -794,10 +837,9 @@ TEST_F(DesktopUiInputTest, KeyboardAndPointerAdjustVolume) {
                    volume->track.x + (volume->track.width / 4), y));
   Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP,
                    volume->track.x + (volume->track.width / 4), y));
-  const std::vector<umbra::ui::PlayerSetVolume> dragged =
-      Collect<umbra::ui::PlayerSetVolume>(rig_->effects);
+  const std::vector<double> dragged = Volumes(Calls());
   ASSERT_FALSE(dragged.empty());
-  EXPECT_NEAR(dragged.back().volume, 0.25, 0.01);
+  EXPECT_NEAR(dragged.back(), 0.25, 0.01);
 }
 
 TEST_F(DesktopUiInputTest, ArrowKeysSeekOneStep) {
@@ -806,8 +848,7 @@ TEST_F(DesktopUiInputTest, ArrowKeysSeekOneStep) {
     return;
   }
   Send(Key(SDLK_RIGHT));
-  const std::vector<umbra::ui::PlayerSeek> seeks =
-      Collect<umbra::ui::PlayerSeek>(rig_->effects);
+  const std::vector<SeekCall> seeks = Seeks(Calls());
   ASSERT_EQ(seeks.size(), 1U);
   EXPECT_NEAR(static_cast<double>(seeks.front().position_us), 233'000'000.0,
               1'500'000.0);

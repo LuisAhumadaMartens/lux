@@ -27,7 +27,6 @@ add_library(antumbra_desktop_ui STATIC
   menu_layout.cc
   menu_paint.cc
   overlay_builder.cc
-  player_menu.cc
   strings.cc
   style.cc
   text_shaper.cc
@@ -46,6 +45,7 @@ target_link_libraries(antumbra_desktop_ui
     lux::design_tokens
     umbra::player
     umbra::ui
+    umbra::player_ui
     penumbra::desktop_port
     SDL3::SDL3
     absl::status

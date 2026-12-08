@@ -294,14 +294,6 @@ std::vector<Input> InputTranslator::Translate(const SDL_Event& event,
       }
       break;
     }
-    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
-      out.emplace_back(umbra::ui::EngineEvent{umbra::ui::PresentationChanged{
-          .mode = umbra::ui::PresentationMode::kFullscreen}});
-      break;
-    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
-      out.emplace_back(umbra::ui::EngineEvent{umbra::ui::PresentationChanged{
-          .mode = umbra::ui::PresentationMode::kInline}});
-      break;
     default:
       break;
   }

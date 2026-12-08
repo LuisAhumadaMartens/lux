@@ -10,8 +10,8 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "driver_harness.h"
 #include "gpu_test_environment.h"
-#include "harness.h"
 #include "lux/desktop_ui/desktop_ui.h"
 #include "penumbra/desktop/video/color_conversion.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
@@ -19,7 +19,7 @@
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/stream_info.h"
 #include "test_frames.h"
-#include "umbra/ui/effect.h"
+#include "umbra/ui/types.h"
 
 namespace lux::desktop_ui::testing {
 
@@ -60,13 +60,12 @@ struct Rig {
 
   std::unique_ptr<penumbra::desktop::GpuPresenter> presenter;
   penumbra::desktop::testing::TestFrame backdrop;
-  umbra::ui::Harness harness;
+  testing::DriverHarness harness;
   std::unique_ptr<DesktopUi> ui;
-  std::vector<umbra::ui::SequencedEffect> effects;
   std::int64_t baseline_live = 0;
 
   penumbra::desktop::RgbaImage Render() {
-    ui->Frame(harness.Machine().NowMicros());
+    ui->Frame(harness.NowMicros());
     penumbra::desktop::PresentRequest request;
     request.frame = &backdrop.Frame();
     EXPECT_TRUE(presenter->Present(request).ok());
@@ -91,18 +90,12 @@ class UiGpuTest : public penumbra::desktop::testing::GpuTest {
     }
     rig->baseline_live = rig->presenter->Context()->counters.Live();
     absl::StatusOr<std::unique_ptr<DesktopUi>> ui =
-        DesktopUi::Create(*rig->presenter, rig->harness.Machine(), options.ui);
+        DesktopUi::Create(*rig->presenter, rig->harness.Driver(), options.ui);
     EXPECT_TRUE(ui.ok()) << ui.status();
     if (!ui.ok()) {
       return nullptr;
     }
     rig->ui = *std::move(ui);
-    Rig* raw = rig.get();
-    raw->ui->SetEffectSink(
-        [raw](const std::vector<umbra::ui::SequencedEffect>& effects) {
-          raw->effects.insert(raw->effects.end(), effects.begin(),
-                              effects.end());
-        });
     return rig;
   }
 };

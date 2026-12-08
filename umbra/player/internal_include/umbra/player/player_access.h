@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/time/time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/task_runner.h"
@@ -40,6 +41,8 @@ class PlayerAccess {
                            const observability::MetricsEvent& event);
   static std::shared_ptr<penumbra::Port> GetPort(Player& player);
   static bool RunsOnControlSequence(Player& player);
+  static bool PostControlTask(Player& player, std::function<void()> task,
+                              absl::Duration delay);
 };
 
 }
