@@ -130,22 +130,22 @@ TEST_F(HeadlessVideoSinkTest, ALateWakeUpOffersEveryMissedTickToTheSource) {
   ASSERT_EQ(source_->times.size(), 1U);
   clock_ = MediaTime::FromMilliseconds(200);
   control_->Advance(HeadlessVideoSink::kPollInterval);
-  ASSERT_EQ(source_->times.size(), 12U);
-  for (int64_t tick = 1; tick <= 10; ++tick) {
+  ASSERT_EQ(source_->times.size(), 13U);
+  for (int64_t tick = 1; tick <= 11; ++tick) {
     EXPECT_EQ(source_->times[static_cast<size_t>(tick)],
               MediaTime::FromMicroseconds(tick * 16'667));
   }
-  EXPECT_EQ(source_->times[11], MediaTime::FromMilliseconds(200));
+  EXPECT_EQ(source_->times[12], MediaTime::FromMilliseconds(200));
 }
 
 TEST_F(HeadlessVideoSinkTest, AnOnTimeWakeUpOffersOnlyTheCurrentTime) {
   auto sink = MakeSink();
   ASSERT_TRUE(sink->Start(source_).ok());
   control_->Advance(absl::ZeroDuration());
-  clock_ = MediaTime::FromMilliseconds(33);
+  clock_ = MediaTime::FromMilliseconds(16);
   control_->Advance(HeadlessVideoSink::kPollInterval);
   ASSERT_EQ(source_->times.size(), 2U);
-  EXPECT_EQ(source_->times[1], MediaTime::FromMilliseconds(33));
+  EXPECT_EQ(source_->times[1], MediaTime::FromMilliseconds(16));
 }
 
 TEST_F(HeadlessVideoSinkTest, AJumpOfTheClockIsNotReplayedTickByTick) {

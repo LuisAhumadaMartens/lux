@@ -97,7 +97,7 @@ void HeadlessVideoSink::Poll(const std::shared_ptr<State>& state) {
         const int64_t elapsed_us = now_us - *state->last_poll_us;
         const int64_t missed_ticks =
             elapsed_us >= 0 && elapsed_us <= kMaxCatchUpMicros
-                ? (elapsed_us / kTickMicros) - 1
+                ? ((elapsed_us + kTickMicros - 1) / kTickMicros) - 1
                 : 0;
         for (int64_t tick = 1; tick <= missed_ticks; ++tick) {
           static_cast<void>(
