@@ -154,11 +154,16 @@ contract version is unchanged. Updating them during playback needs a new
 `Player` method and a contract bump, which is follow-up work.
 
 The reference player passes the offset to `MediaClock` with every audio update
-and with every latency slew, so the audible position is the consumed position
-minus the sink latency minus the offset. A positive offset delays audio against
-video. The frame queue gives the threshold to its `VideoFrameSelector`. The
-reference player refuses to start with a threshold outside 0 to 1000 percent or
-an offset beyond 10 seconds in either direction.
+and latency slew. The clock subtracts the sink latency and the offset from the
+age of the audio observation. It multiplies that wall-time difference by the
+playback rate and the resample ratio before adding it to the observed media
+position. At 2× speed, a 120 ms output delay is 240 ms of media time. The clock
+uses the same conversion as it slews between latencies. A positive offset delays
+audio against video.
+
+The frame queue gives the threshold to its `VideoFrameSelector`. The reference
+player refuses to start with a threshold outside 0 to 1000 percent or an offset
+beyond 10 seconds in either direction.
 
 ## Verification
 

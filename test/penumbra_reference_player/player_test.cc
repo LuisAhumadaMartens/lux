@@ -990,6 +990,17 @@ TEST_F(ReferenceAudioPlayerTest, MediaTimeFollowsTheAudioActuallyConsumed) {
   Stop();
 }
 
+TEST_F(ReferenceAudioPlayerTest, CompensatesForOutputDelayAtDoubleSpeed) {
+  port_.latency = TimeDelta::FromMilliseconds(120);
+  sync_.audio_offset_ms = 30;
+  Create(2.0);
+  WriteAudio(500, 2);
+  Advance(100);
+  ASSERT_EQ(ReadFrames(480), 480U);
+  EXPECT_EQ(MediaTimeNow(), MediaTime::FromMilliseconds(200));
+  Stop();
+}
+
 TEST_F(ReferenceAudioPlayerTest, HoldsMediaTimeWhileTheSinkIsStarved) {
   Create();
   WriteAudio(0, 2);
