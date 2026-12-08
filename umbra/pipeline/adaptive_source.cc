@@ -1738,7 +1738,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (closed_ || ticket != ticket_) {
       return;
     }
-    fixed_policy_->Set(std::max(active_position_, queue.last_end));
+    fixed_policy_->Set(std::max(active_position_, queue.delivered_end));
     fetcher_->OnBufferChanged();
   }
 
@@ -2963,18 +2963,32 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return true;
   }
 
-  static void UpdateLastEnd(Queue& queue,
-                            const penumbra::EncodedSample& sample) {
+  static std::optional<penumbra::MediaTime> SampleEnd(
+      const penumbra::EncodedSample& sample) {
     if (!sample.pts.is_known()) {
-      return;
+      return std::nullopt;
     }
     const std::optional<penumbra::MediaTime> start =
         penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
     const std::optional<penumbra::TimeDelta> duration =
         penumbra::ToTimeDelta(sample.duration, penumbra::Rounding::kNearest);
-    if (start.has_value() && duration.has_value()) {
-      const penumbra::MediaTime end = *start + *duration;
-      queue.last_end = std::max(queue.last_end, end);
+    if (!start.has_value() || !duration.has_value()) {
+      return std::nullopt;
+    }
+    return *start + *duration;
+  }
+
+  static void UpdateLastEnd(Queue& queue,
+                            const penumbra::EncodedSample& sample) {
+    if (const auto end = SampleEnd(sample); end.has_value()) {
+      queue.last_end = std::max(queue.last_end, *end);
+    }
+  }
+
+  static void UpdateDeliveredEnd(Queue& queue,
+                                 const penumbra::EncodedSample& sample) {
+    if (const auto end = SampleEnd(sample); end.has_value()) {
+      queue.delivered_end = std::max(queue.delivered_end, *end);
     }
   }
 
@@ -2998,6 +3012,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     penumbra::SeekTicket ticket = 0;
     size_t grant = 0;
     penumbra::MediaTime last_end = penumbra::MediaTime::Zero();
+    penumbra::MediaTime delivered_end = penumbra::MediaTime::Zero();
     penumbra::MediaTime segment_end = penumbra::MediaTime::Unknown();
     penumbra::MediaTime overlap_cutoff = penumbra::MediaTime::Unknown();
     penumbra::MediaTime clip_end = penumbra::MediaTime::Unknown();
@@ -3806,6 +3821,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       std::vector<penumbra::EncodedSample> samples;
       samples.reserve(count);
       for (size_t index = 0; index < count; ++index) {
+        UpdateDeliveredEnd(queue, queue.samples.front());
         samples.push_back(std::move(queue.samples.front()));
         queue.samples.pop_front();
       }
@@ -3830,6 +3846,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     queue.ended = false;
     queue.eos_sent = false;
     queue.last_end = penumbra::MediaTime::Zero();
+    queue.delivered_end = penumbra::MediaTime::Zero();
     queue.segment_end = penumbra::MediaTime::Unknown();
     queue.overlap_cutoff = penumbra::MediaTime::Unknown();
     queue.clip_end = penumbra::MediaTime::Unknown();

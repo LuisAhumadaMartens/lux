@@ -87,7 +87,7 @@ before(async () => {
   const root = join(output, "demo");
   buildDemo({
     output: root,
-    engine: withWasm ? resolve(repositoryRoot, "build/wasm-release/web") : null,
+    engine: withWasm ? resolve(repositoryRoot, process.env.LUX_WASM_BINDINGS_DIR ?? "build/wasm-release/web") : null,
   });
   server = createServer(async (request, response) => {
     const path = request.url.split("?")[0];
@@ -459,6 +459,25 @@ test("the real engine shows a subtitle file entered next to the stream", { skip:
   } finally {
     await context.close();
   }
+});
+
+test("with the built engine Big Buck Bunny over DASH plays for a minute without a page error", { skip: !withWasm, timeout: 240000 }, async () => {
+  await withDemo("", { engine: "real" }, async ({ page }) => {
+    assert.equal(await page.locator("html").getAttribute("data-engine"), "ready");
+    await page.evaluate(() => {
+      globalThis.engineFaults = [];
+      document.getElementById("player").addEventListener("error", (event) => {
+        globalThis.engineFaults.push(event.detail?.error?.message ?? "error");
+      });
+    });
+    await page.locator('button[data-preset="big-buck-bunny-dash"]').click();
+    await page.waitForFunction(() => document.getElementById("player").currentTime >= 60, undefined, {
+      timeout: 200000,
+      polling: 1000,
+    });
+    assert.deepEqual(await page.evaluate(() => globalThis.engineFaults), []);
+    assert.equal(await page.locator("lux-player [part=error]").isVisible(), false);
+  });
 });
 
 for (const [name, profile] of phones) {
