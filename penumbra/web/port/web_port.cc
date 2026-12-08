@@ -97,6 +97,10 @@ class LeasedPlayer final : public Player {
   absl::Status Flush(SeekTicket ticket) override {
     return player_->Flush(ticket);
   }
+  absl::Status TruncateTrack(SeekTicket ticket, uint32_t track_id,
+                             MediaTime from) override {
+    return player_->TruncateTrack(ticket, track_id, from);
+  }
   absl::Status SetPlaybackRate(double rate) override {
     return player_->SetPlaybackRate(rate);
   }
@@ -135,7 +139,7 @@ class WebPort final : public Port {
   absl::StatusOr<PortLimits> GetLimits() const override {
     return PortLimits{.api_version = kApiVersion,
                       .max_players = 1,
-                      .truncation_guard = std::nullopt};
+                      .truncation_guard = options_.mse.truncation_guard};
   }
 
   absl::StatusOr<std::unique_ptr<Player>> CreatePlayer(
