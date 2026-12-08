@@ -177,6 +177,9 @@ position: inside the quarter, the cell index is `floor(16 * Y / H) * 8 + floor(1
 decoded once and every stamp read back before the clip is accepted, because the strength of the coding decides
 whether a stamp survives.
 
+The stamped conformance clips, their `evidence/<id>.expect.json` expectations and the read-back (`frame_stamp_tool`
+and `tools/conformance/verify_stamps.py`) are described in the [conformance README](../../test/conformance/README.md#stamped-clips).
+
 ## Wire format
 
 A log is UTF-8 JSON Lines. The first line is the header:
