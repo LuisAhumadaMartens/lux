@@ -108,6 +108,7 @@ struct PresentationFixture {
   std::vector<EncodedSample> audio_samples;
   size_t video_preroll_samples = 0;
   size_t audio_preroll_samples = 0;
+  std::vector<size_t> video_access_points;
   MediaTime video_end = MediaTime::Zero();
   MediaTime audio_end = MediaTime::Zero();
   bool steppable_clock = false;

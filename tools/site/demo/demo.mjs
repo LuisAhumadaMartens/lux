@@ -6,9 +6,15 @@ import {
   parseSourceUrl,
   permalinkFor,
   readSelection,
+  parseSubtitleUrl,
   sourceKind,
   sourceProblemMessages,
+  subtitleLabel,
+  subtitleProblemMessages,
 } from "./state.mjs";
+
+const showingMode = 2;
+const subtitlesKind = 0;
 
 const networkErrorCode = 2;
 
@@ -44,6 +50,7 @@ export async function startDemo({
   const part = (id) => document.getElementById(id);
   const form = part("source-form");
   const input = part("source-input");
+  const subtitleInput = part("subtitle-input");
   const presetList = part("preset-list");
   const message = part("message");
   const engineStatus = part("engine-status");
@@ -56,7 +63,7 @@ export async function startDemo({
   const model = new SettingsModel({ storage, hash: location.hash });
   renderSettingsPanel(model, settingsRoot);
 
-  const selection = { preset: null, src: null };
+  const selection = { preset: null, src: null, sub: null };
   const extras = {};
   let engine = null;
 
@@ -82,10 +89,24 @@ export async function startDemo({
     }
   }
 
-  function chooseSource(href, presetId, announce) {
+  function attachSubtitle(href) {
+    let track = null;
+    try {
+      track = engine.player.addTextTrackFromUrl(href, subtitlesKind, subtitleLabel(href), "");
+      track.mode = showingMode;
+    } catch (error) {
+      setMessage(message, `The subtitles could not be added: ${error?.message ?? error}`, "warning");
+    } finally {
+      track?.dispose();
+    }
+  }
+
+  function chooseSource(href, presetId, announce, subtitle = null) {
     selection.preset = presetId;
     selection.src = presetId === null ? href : null;
+    selection.sub = subtitle;
     input.value = href;
+    subtitleInput.value = subtitle ?? "";
     showPresetState();
     updatePermalink();
     setMessage(message, "", "info");
@@ -97,6 +118,9 @@ export async function startDemo({
     }
     player.setAttribute("src", href);
     part("source-kind").textContent = sourceKind(href);
+    if (subtitle !== null) {
+      attachSubtitle(subtitle);
+    }
     return true;
   }
 
@@ -153,8 +177,15 @@ export async function startDemo({
       input.setAttribute("aria-invalid", "true");
       return;
     }
+    const subtitle = parseSubtitleUrl(subtitleInput.value);
+    if (!subtitle.ok) {
+      setMessage(message, subtitleProblemMessages[subtitle.reason], "error");
+      subtitleInput.setAttribute("aria-invalid", "true");
+      return;
+    }
     input.removeAttribute("aria-invalid");
-    if (chooseSource(parsed.url, null, true)) {
+    subtitleInput.removeAttribute("aria-invalid");
+    if (chooseSource(parsed.url, null, true, subtitle.url)) {
       play();
     }
   });
@@ -232,8 +263,13 @@ export async function startDemo({
     }
   } else if (requested.src !== null) {
     const parsed = parseSourceUrl(requested.src);
+    const subtitle = parseSubtitleUrl(requested.sub);
     if (parsed.ok) {
-      chooseSource(parsed.url, null, false);
+      chooseSource(parsed.url, null, false, subtitle.ok ? subtitle.url : null);
+      if (!subtitle.ok) {
+        subtitleInput.value = requested.sub;
+        setMessage(message, subtitleProblemMessages[subtitle.reason], "error");
+      }
     } else {
       input.value = requested.src;
       setMessage(message, sourceProblemMessages[parsed.reason], "error");

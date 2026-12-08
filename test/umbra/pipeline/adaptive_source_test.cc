@@ -54,6 +54,7 @@
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state_machine.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/pipeline/stream_configuration.h"
 #include "umbra/player/media_state.h"
 #include "umbra/player/tracks.h"
 #include "umbra/settings/platform.h"
@@ -2439,6 +2440,73 @@ TEST(AdaptiveSourceTest, HlsTransportStreamDeliversSamplesAfterASeek) {
   ASSERT_EQ(fixture.sink->samples.size(), 100U);
   EXPECT_EQ(fixture.FirstDtsMs(), 1400);
   EXPECT_TRUE(fixture.sink->samples.front().discontinuity);
+  fixture.Close();
+}
+
+std::vector<penumbra::EncodedSample> VideoSamples(const RecordingSink& sink) {
+  std::vector<penumbra::EncodedSample> video;
+  for (size_t index = 0; index < sink.samples.size(); ++index) {
+    if (sink.sample_track_ids.at(index) == 1) {
+      video.push_back(sink.samples.at(index));
+    }
+  }
+  return video;
+}
+
+TEST(AdaptiveSourceTest, HlsSeekIntoAMidGopSegmentStartsDecodingAtAKeyFrame) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "ts_mid_gop_320x180.ts"});
+  fixture.SeekTo(2, 2);
+  ASSERT_FALSE(fixture.sink->error.has_value());
+  const std::vector<penumbra::EncodedSample> video =
+      VideoSamples(*fixture.sink);
+  ASSERT_EQ(video.size(), 50U);
+  EXPECT_TRUE(video.front().key_frame);
+  EXPECT_TRUE(video.front().discontinuity);
+  EXPECT_EQ(std::ranges::count_if(video,
+                                  [](const penumbra::EncodedSample& sample) {
+                                    return sample.discontinuity;
+                                  }),
+            1);
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsSeekIntoAKeyFrameSegmentDropsNothing) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "h264_aac.ts"});
+  fixture.SeekTo(2, 2);
+  const std::vector<penumbra::EncodedSample> video =
+      VideoSamples(*fixture.sink);
+  ASSERT_EQ(video.size(), 50U);
+  EXPECT_TRUE(video.front().key_frame);
+  EXPECT_TRUE(video.front().discontinuity);
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsDiscontinuityIntoAMidGopSegmentWaitsForAKeyFrame) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 1}, {"h264_aac.ts", "ts_mid_gop_320x180.ts"});
+  fixture.Request(1);
+  ASSERT_FALSE(fixture.sink->error.has_value());
+  const std::vector<penumbra::EncodedSample> video =
+      VideoSamples(*fixture.sink);
+  ASSERT_EQ(video.size(), 100U);
+  EXPECT_TRUE(video.at(50).key_frame);
+  EXPECT_TRUE(video.at(50).discontinuity);
+  EXPECT_NE(video.at(50).config_change, nullptr);
+  const std::optional<penumbra::MediaTime> key_time =
+      penumbra::ToMediaTime(video.at(50).pts, penumbra::Rounding::kNearest);
+  ASSERT_TRUE(key_time.has_value());
+  EXPECT_EQ(key_time->InMicroseconds(), 4400000);
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsPlaysAMidGopSegmentOfTheSameSequenceUntouched) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "ts_mid_gop_320x180.ts"});
+  fixture.Request(1);
+  ASSERT_FALSE(fixture.sink->error.has_value());
+  EXPECT_EQ(VideoSamples(*fixture.sink).size(), 125U);
   fixture.Close();
 }
 
@@ -5456,7 +5524,9 @@ void RunSeekAcrossPeriodsWithInit(bool second_init_differs) {
   });
   environment.RunUntilIdle();
   ASSERT_FALSE(sink->samples.empty());
-  EXPECT_EQ(sink->samples.front().config_change, nullptr);
+  const std::shared_ptr<const penumbra::StreamInfo> opening =
+      sink->samples.front().config_change;
+  ASSERT_NE(opening, nullptr);
 
   const std::array<std::pair<penumbra::SeekTicket, int64_t>, 3> seeks = {
       {{2, 0}, {3, 4}, {4, 0}}};
@@ -5471,23 +5541,26 @@ void RunSeekAcrossPeriodsWithInit(bool second_init_differs) {
     settle();
     ASSERT_FALSE(sink->error.has_value());
     ASSERT_FALSE(sink->samples.empty());
-    const auto& change = sink->samples.front().config_change;
-    if (second_init_differs && seconds == 0) {
-      ASSERT_NE(change, nullptr);
-      EXPECT_EQ(change->track_id, 1U);
-      EXPECT_EQ(change->language, "und");
-    } else {
-      EXPECT_EQ(change, nullptr);
+    for (const penumbra::EncodedSample& sample : sink->samples) {
+      ASSERT_NE(sample.config_change, nullptr);
+    }
+    const auto& stated = sink->samples.front().config_change;
+    EXPECT_EQ(stated->track_id, 1U);
+    const bool first_period = seconds == 0;
+    EXPECT_EQ(SameStreamConfiguration(*stated, *opening),
+              first_period || !second_init_differs);
+    if (second_init_differs && first_period) {
+      EXPECT_EQ(stated->language, "und");
     }
   }
   source->Close();
 }
 
-TEST(AdaptiveSourceTest, SeekDropsAnUnchangedConfigurationAnnouncement) {
+TEST(AdaptiveSourceTest, SamplesAfterASeekStateAnUnchangedConfiguration) {
   RunSeekAcrossPeriodsWithInit(false);
 }
 
-TEST(AdaptiveSourceTest, SeekForwardsAChangedConfigurationAnnouncement) {
+TEST(AdaptiveSourceTest, SamplesAfterASeekStateTheConfigurationSoughtTo) {
   RunSeekAcrossPeriodsWithInit(true);
 }
 
@@ -9655,8 +9728,9 @@ class MultiPeriodHarness {
 
   [[nodiscard]] std::vector<size_t> ConfigChanges() const {
     std::vector<size_t> positions;
-    for (size_t index = 0; index < sink_->samples.size(); ++index) {
-      if (sink_->samples.at(index).config_change != nullptr) {
+    for (size_t index = 1; index < sink_->samples.size(); ++index) {
+      if (sink_->samples.at(index).config_change !=
+          sink_->samples.at(index - 1).config_change) {
         positions.push_back(index);
       }
     }
@@ -9713,10 +9787,15 @@ TEST(AdaptiveSourceTest, MixedCodecPeriodsPlayOnOneContinuousTimeline) {
   EXPECT_EQ(harness.ConfigChanges(),
             (std::vector<size_t>{static_cast<size_t>(kPeriodFrames),
                                  static_cast<size_t>(2 * kPeriodFrames)}));
-  EXPECT_EQ(samples.at(kPeriodFrames).config_change->codec,
-            penumbra::CodecId::kHevc);
-  EXPECT_EQ(samples.at(2 * kPeriodFrames).config_change->codec,
-            penumbra::CodecId::kH264);
+  for (size_t index = 0; index < samples.size(); ++index) {
+    ASSERT_NE(samples.at(index).config_change, nullptr) << index;
+    const bool second_period = index >= static_cast<size_t>(kPeriodFrames) &&
+                               index < static_cast<size_t>(2 * kPeriodFrames);
+    EXPECT_EQ(
+        samples.at(index).config_change->codec,
+        second_period ? penumbra::CodecId::kHevc : penumbra::CodecId::kH264)
+        << index;
+  }
   EXPECT_TRUE(samples.at(kPeriodFrames).key_frame);
   EXPECT_TRUE(samples.at(2 * kPeriodFrames).key_frame);
 }

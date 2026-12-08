@@ -87,7 +87,7 @@ absl::StatusOr<ResolvedSource> SourceResolver::Resolve(
         {{"scheme", scheme}, {"platform", options.platform}}, *redactor_);
   }
   if (CarriesFiles(scheme) && !options.type_hint.has_value() &&
-      parsed->PathExtension() == "srt") {
+      !options.text_resource && parsed->PathExtension() == "srt") {
     return MakeSourceError(
         base::ErrorCode::kSourceTypeUnsupported,
         absl::StatusCode::kUnimplemented,

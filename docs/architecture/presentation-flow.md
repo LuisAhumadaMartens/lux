@@ -120,8 +120,16 @@ These rules bind the reference player, which implements them (see [media clock](
 - Decoded output that does not fit the lock-free frame queue or the audio ring waits in a staging list on the
   control sequence and moves when the sink has made room. Nothing ahead of the clock is dropped.
 - Frames before the seek position are discarded on arrival and do not count towards a level.
-- A sink that never pulls does not stop playback: levels follow the clock, so the output poll expires what the
-  clock has passed.
+- A sink that stops pulling does not stop playback: levels follow the clock, and the output poll expires what the
+  clock has passed once the sink has been silent for two seconds of wall time (or has never pulled). While the
+  sink pulls more often than that, expiry belongs to the sink: it passes over the frames that a newer due frame
+  supersedes, so a control sequence that wakes late does not turn frames into drops.
+- A frame that leaves the queue, whether presented or passed over, wakes the control sequence at once, so the
+  decoder is granted room for more output without waiting for the next output poll. Wake-ups are coalesced.
+- The headless video sink models a display that refreshes 60 times a second. When it wakes late it offers the
+  frame source each missed refresh time in turn before the current time, so a late timer drops frames only when
+  the clip is faster than the modelled display. A gap of more than two seconds of media time, or a clock that moved backwards,
+  is not replayed.
 - `GetCurrentFrame` returns the first frame at or after the position once the player is ready.
 
 ### Other ports

@@ -978,11 +978,31 @@ Sets a user-layer setting from a pointer and byte count.
 \fn lux_status lux_player_text_track_count(lux_handle player, size_t* count)
 Returns the number of text tracks on a player.
 
+The call first runs the player's pending tasks, so a track that a finished
+download has just removed is not counted, and indexed reads that follow the count
+see the same list until the next task runs.
+
 \fn lux_status lux_player_text_track_at(lux_handle player, size_t index, lux_track_handle* track)
 Acquires a generation-checked handle for the text track at an index.
 
 \fn lux_status lux_player_add_text_track(lux_handle player, uint32_t kind, const char* label, size_t label_size, const char* language, size_t language_size, lux_track_handle* track)
 Adds a text track and returns its handle.
+
+\fn lux_status lux_player_add_text_track_from_url(lux_handle player, uint32_t kind, const char* url, size_t url_size, const char* label, size_t label_size, const char* language, size_t language_size, lux_track_handle* track)
+Adds a text track that the player fills from a subtitle URL and returns its handle.
+
+The track exists at once with no cues. The player downloads the URL in the
+background through its HTTP transport, honouring `text.sideload.max_bytes`,
+detects the format from the payload, and decodes SubRip, WebVTT, TTML, and ASS text
+with the `text.srt.fallback_encoding` and `text.charset.auto_detect` settings.
+When the download or the parse fails, the player removes the track from its list
+again, so a caller that needs to know watches the track list. Supply a non-null
+URL with a non-zero byte count, non-null label and language pointers (empty
+strings use a zero count), and a non-null output pointer. A kind beyond
+`LUX_TEXT_TRACK_METADATA` or any other invalid argument returns
+`LUX_STATUS_INVALID_ARGUMENT` without modifying the output.
+`LUX_STATUS_UNSUPPORTED` means the player has no way to load URLs. JavaScript
+exposes it as `LuxPlayer.addTextTrackFromUrl(url, kind, label, language)`.
 
 \fn lux_status lux_text_track_release(lux_track_handle track)
 Releases a text-track handle.

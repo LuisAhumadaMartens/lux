@@ -22,6 +22,7 @@ struct ResolveOptions {
   std::optional<SourceType> type_hint;
   std::string platform = "desktop";
   UserInfoPolicy user_info = UserInfoPolicy::kConvertToCredential;
+  bool text_resource = false;
 };
 
 struct ResolvedSource {

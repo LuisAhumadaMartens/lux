@@ -12,9 +12,11 @@ import { findPreset, presetKinds, validatePresets } from "../demo/presets.mjs";
 import {
   maximumSourceLength,
   parseSourceUrl,
+  parseSubtitleUrl,
   permalinkFor,
   readSelection,
   sourceKind,
+  subtitleLabel,
 } from "../demo/state.mjs";
 
 const demoRoot = resolve(repositoryRoot, "tools/site/demo");
@@ -66,9 +68,39 @@ test("permalinks carry the preset or the source and drop everything else", () =>
 
 test("readSelection round-trips a permalink", () => {
   const href = permalinkFor("https://lux.cat/demo/", { preset: null, src: "https://a.example/a.m3u8?x=1&y=2" });
-  assert.deepEqual(readSelection(new URL(href).search), { preset: null, src: "https://a.example/a.m3u8?x=1&y=2" });
-  assert.deepEqual(readSelection(""), { preset: null, src: null });
-  assert.deepEqual(readSelection("?preset=a"), { preset: "a", src: null });
+  assert.deepEqual(readSelection(new URL(href).search), { preset: null, src: "https://a.example/a.m3u8?x=1&y=2", sub: null });
+  assert.deepEqual(readSelection(""), { preset: null, src: null, sub: null });
+  assert.deepEqual(readSelection("?preset=a"), { preset: "a", src: null, sub: null });
+});
+
+test("a subtitle address travels in the permalink next to a preset or a source", () => {
+  const base = "https://lux.cat/demo/?sub=old#set.abr.enabled=false";
+  const sub = "https://a.example/subs/en.vtt?token=1&x=2";
+  assert.equal(
+    permalinkFor(base, { preset: null, src: "https://a.example/a.mp4", sub }),
+    "https://lux.cat/demo/?src=https%3A%2F%2Fa.example%2Fa.mp4&sub=https%3A%2F%2Fa.example%2Fsubs%2Fen.vtt%3Ftoken%3D1%26x%3D2",
+  );
+  assert.equal(permalinkFor(base, { preset: null, src: null, sub: null }), "https://lux.cat/demo/");
+  const href = permalinkFor(base, { preset: "flower-progressive", src: null, sub });
+  assert.deepEqual(readSelection(new URL(href).search), { preset: "flower-progressive", src: null, sub });
+});
+
+test("subtitle addresses are optional but follow the same rules as stream addresses", () => {
+  assert.deepEqual(parseSubtitleUrl(""), { ok: true, url: null });
+  assert.deepEqual(parseSubtitleUrl("   "), { ok: true, url: null });
+  assert.deepEqual(parseSubtitleUrl(null), { ok: true, url: null });
+  assert.deepEqual(parseSubtitleUrl(" https://a.example/en.srt "), { ok: true, url: "https://a.example/en.srt" });
+  assert.equal(parseSubtitleUrl("ftp://a.example/en.srt").reason, "scheme");
+  assert.equal(parseSubtitleUrl("a.example/en.srt").reason, "invalid");
+  assert.equal(parseSubtitleUrl("https://user:secret@a.example/en.srt").reason, "credentials");
+  assert.equal(parseSubtitleUrl(`https://a.example/${"x".repeat(maximumSourceLength)}`).reason, "too_long");
+});
+
+test("a subtitle track is labelled with its file name", () => {
+  assert.equal(subtitleLabel("https://a.example/subs/English%20(SDH).vtt?x=1"), "English (SDH).vtt");
+  assert.equal(subtitleLabel("https://a.example/subs/%E0%A4%A.vtt"), "%E0%A4%A.vtt");
+  assert.equal(subtitleLabel("https://a.example/"), "Subtitles");
+  assert.equal(subtitleLabel("not a url"), "Subtitles");
 });
 
 test("the shipped presets are valid and each records its source and terms", () => {

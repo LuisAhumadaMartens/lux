@@ -79,6 +79,11 @@ timestamps, key frames, ADTS stripping, discontinuities, and every rejected inpu
 
 ## Open work for #147
 
+- A duration or live seekable range for the media source, and snapshots admitted by generation
+  ([ADR-0055](../adr/0055-make-each-seek-generation-self-describing.md), follow-ups of #1019). Until then the
+  browser ignores a seek into media that is not buffered, the start-of-timeline move stands in for it, and a seek
+  lands on the start of the first segment that arrives instead of on its target. See
+  [seek generations](seek-generations.md).
 - Remuxing MPEG-TS, Matroska video that is not yet carried, and packed audio (the Layer 2 task, #345) beyond the
   codecs listed earlier. The Opus and FLAC records of Matroska are already normalised.
 - Browser conformance on Firefox and WebKit and Chrome on Android, and the iPhone device check.
