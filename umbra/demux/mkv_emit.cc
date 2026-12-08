@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -234,6 +235,7 @@ absl::Status MatroskaDemuxer::EmitFrames(Track& track,
       }
       plan.first = index == 0;
       plan.last = index + 1 == frames.size();
+      SnapToPreviousEnd(track, plan);
       plan.padding_ticks = padding;
       plan.padding_negative = input.discard_padding_ns.value_or(0) < 0;
       plan.key_frame = !track.video || (input.from_group ? !input.has_reference
@@ -248,6 +250,27 @@ absl::Status MatroskaDemuxer::EmitFrames(Track& track,
     }
   }
   return absl::OkStatus();
+}
+
+void MatroskaDemuxer::SnapToPreviousEnd(Track& track, MkvFramePlan& plan) {
+  if (track.video) {
+    return;
+  }
+  const std::optional<int64_t> expected = track.expected_pts;
+  track.expected_pts.reset();
+  if (plan.first && expected.has_value() && !track.discontinuity_pending) {
+    const std::optional<int64_t> tolerance =
+        penumbra::Rescale(1, scale_base_, track.config.stream.time_base,
+                          penumbra::Rounding::kNearest);
+    if (tolerance.has_value() && plan.pts != *expected &&
+        std::abs(plan.pts - *expected) <= *tolerance) {
+      plan.pts = *expected;
+    }
+  }
+  if (plan.duration.has_value() && *plan.duration >= 0 &&
+      plan.pts <= kMaxTimelineTicks - *plan.duration) {
+    track.expected_pts = plan.pts + *plan.duration;
+  }
 }
 
 void MatroskaDemuxer::EmitSample(Track& track,
