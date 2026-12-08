@@ -2856,11 +2856,11 @@ TEST_F(MachineTest, ProgressRefillsTheRecreationBudget) {
 TEST_F(MachineTest, AFaultElsewhereAfterASeekBackHasAFreshBudget) {
   config_.max_recreate_attempts = 1;
   ToPlaying();
-  SetMediaTime(4000);
+  SetMediaTime(2500);
   Do([this] { ReportRecreate(Fake()); });
   Preroll(1);
   PortState(PlayerState::kPresenting);
-  SetMediaTime(1500);
+  SetMediaTime(1000);
   Do([this] { ReportRecreate(Fake()); });
   EXPECT_FALSE(machine_->GetError().has_value());
 }
