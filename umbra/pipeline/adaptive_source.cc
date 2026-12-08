@@ -157,6 +157,25 @@ bool HasMuxedOnlyHlsAudio(const manifest::Presentation& presentation,
   return found;
 }
 
+bool HasMuxedDefaultHlsAudio(const manifest::Presentation& presentation,
+                             const manifest::Track* video) {
+  if (presentation.protocol != manifest::Protocol::kHls ||
+      !presentation.hls.has_value() || video == nullptr) {
+    return false;
+  }
+  const auto* extension =
+      std::get_if<manifest::HlsTrackExtension>(&video->extension);
+  if (extension == nullptr || !extension->audio_group.has_value()) {
+    return false;
+  }
+  return std::ranges::any_of(
+      presentation.hls->renditions, [&](const manifest::HlsRendition& value) {
+        return value.type == manifest::RenditionType::kAudio &&
+               value.group_id == *extension->audio_group && value.is_default &&
+               !value.uri.has_value();
+      });
+}
+
 bool IsHlsAudioSelectionAllowed(
     const manifest::Presentation& presentation, const manifest::Track* video,
     const std::shared_ptr<const manifest::Track>& audio) {
@@ -837,7 +856,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
             PickTrack(*config_.presentation, penumbra::StreamType::kVideo)),
         automatic_video_track_(video_track_),
         audio_track_(
-            HasMuxedOnlyHlsAudio(*config_.presentation, video_track_.get())
+            HasMuxedOnlyHlsAudio(*config_.presentation, video_track_.get()) ||
+                    (!config_.initial_audio_track.has_value() &&
+                     HasMuxedDefaultHlsAudio(*config_.presentation,
+                                             video_track_.get()))
                 ? nullptr
                 : PickTrack(*config_.presentation, penumbra::StreamType::kAudio,
                             config_.initial_audio_track)),
@@ -2292,6 +2314,16 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                .has_value();
   }
 
+  [[nodiscard]] bool IsExhaustedAt(const manifest::Track* track,
+                                   penumbra::MediaTime position) const {
+    if (track == nullptr ||
+        config_.presentation->type != manifest::PresentationType::kStatic) {
+      return false;
+    }
+    const manifest::SegmentIndex* const index = track->segments.Index();
+    return index != nullptr && (index->empty() || position >= index->End());
+  }
+
   void ResetSeekState(penumbra::SeekTicket ticket,
                       penumbra::MediaTime decode_position,
                       const std::array<std::optional<size_t>, 2>& grants,
@@ -2314,8 +2346,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           kind == fetch::StreamKind::kAudio && muxed_audio_
               ? fetch::StreamKind::kVideo
               : kind;
+      const manifest::Track* const track = source == fetch::StreamKind::kVideo
+                                               ? video_track_.get()
+                                               : audio_track_.get();
       if (!keep_stream_info ||
-          !keeps_streams_.at(static_cast<size_t>(source))) {
+          (!keeps_streams_.at(static_cast<size_t>(source)) &&
+           !IsExhaustedAt(track, decode_position))) {
         stream_info_
             .at(static_cast<size_t>(kind == fetch::StreamKind::kVideo
                                         ? penumbra::StreamType::kVideo

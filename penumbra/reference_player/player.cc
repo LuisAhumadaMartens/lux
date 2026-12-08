@@ -355,6 +355,8 @@ class PlayerCore final : public Player,
     size_t channels = 1;
     MediaTime start = MediaTime::Unknown();
     double microseconds_per_frame = 0.0;
+    SeekTicket ticket = 0;
+    bool silence = false;
   };
 
   struct Track {
@@ -397,9 +399,9 @@ class PlayerCore final : public Player,
   static void HandleNeedsData(Track& track, const NeedsData& needs);
   void HandleVideoFrame(Track& track, DecodedVideoFrame frame);
   void HandleAudioBuffer(Track& track, const DecodedAudioBuffer& buffer);
-  static void StageAudio(Track& track, std::span<const float> samples,
-                         const DecodedAudioBuffer& buffer, size_t channels,
-                         double microseconds_per_frame);
+  void StageAudio(Track& track, std::span<const float> samples,
+                  const DecodedAudioBuffer& buffer, size_t channels,
+                  double microseconds_per_frame) const;
   void FlushStaging(Track& track) const;
   void FlushVideoStaging(Track& track) const;
   static void FlushAudioStaging(Track& track);
@@ -417,6 +419,7 @@ class PlayerCore final : public Player,
   void RecordClock(int64_t now_us) const;
   void RecordState(const StateChanged& state, int64_t now_us) const;
   void RefreshAudioClock() const;
+  void RefreshUnderrunRecording() const;
   void ReleaseAudioClock(int64_t now_us, bool resume) const;
   void FeedAudioClock(const Track& master, const AudioReadRecord& record,
                       int64_t now_us) const;
@@ -448,6 +451,7 @@ class PlayerCore final : public Player,
   mutable bool audio_engaged_ = false;
   mutable bool audio_stalled_ = false;
   mutable TimeDelta audio_latency_ = TimeDelta::Unknown();
+  mutable TimeDelta recorded_latency_ = TimeDelta::Unknown();
   bool poll_scheduled_ = false;
   ReferenceAudioConverterProvider* audio_converter_ = nullptr;
 };
@@ -589,9 +593,9 @@ void PlayerCore::FlushAudioStaging(Track& track) {
       return;
     }
     const size_t wanted = std::min(room, frames);
-    const size_t accepted =
-        track.audio->Push({block.samples.data(), wanted * block.channels},
-                          block.start, block.microseconds_per_frame);
+    const size_t accepted = track.audio->Push(
+        {block.samples.data(), wanted * block.channels}, block.start,
+        block.microseconds_per_frame, block.ticket, block.silence);
     if (accepted == 0) {
       return;
     }
@@ -659,6 +663,7 @@ void PlayerCore::Update() {
     FlushStaging(track);
     levels.push_back(LevelFor(track, now, RateIsAudible()));
   }
+  RefreshUnderrunRecording();
   ApplyDecision(controller_->Update(levels), now_us);
   if (clock_running_ || std::ranges::any_of(tracks_, [](const Track& track) {
         return HasStagedOutput(track);
@@ -756,7 +761,17 @@ void PlayerCore::RefreshAudioClock() const {
   if (ring.Starved() && !audio_stalled_) {
     clock_->SetPaused(true, now_us);
     audio_stalled_ = true;
+    RefreshUnderrunRecording();
     RecordClock(now_us);
+  }
+}
+
+void PlayerCore::RefreshUnderrunRecording() const {
+  for (const Track& track : tracks_) {
+    if (track.audio != nullptr) {
+      track.audio->SetRecordsUnderruns(
+          !audio_stalled_ && !(track.ended && track.staged_audio.empty()));
+    }
   }
 }
 
@@ -764,6 +779,7 @@ void PlayerCore::ReleaseAudioClock(int64_t now_us, bool resume) const {
   if (resume && audio_stalled_) {
     clock_->SetPaused(false, now_us);
     audio_stalled_ = false;
+    RefreshUnderrunRecording();
     RecordClock(now_us);
   }
   audio_stalled_ = false;
@@ -779,6 +795,7 @@ void PlayerCore::FeedAudioClock(const Track& master,
   if (audio_stalled_) {
     clock_->SetPaused(false, now_us);
     audio_stalled_ = false;
+    RefreshUnderrunRecording();
     RecordClock(now_us);
   }
   TimeDelta latency = TimeDelta::Unknown();
@@ -797,6 +814,14 @@ void PlayerCore::FeedAudioClock(const Track& master,
   }
   if (latency.is_finite()) {
     audio_latency_ = latency;
+    if (config_.evidence != nullptr &&
+        (!recorded_latency_.is_finite() ||
+         std::abs((latency - recorded_latency_).InMicroseconds()) >
+             kLatencyChangeThresholdMicros)) {
+      recorded_latency_ = latency;
+      config_.evidence->Record(
+          AudioLatencyEvidence(ticket_, master.stream.info.track_id, latency));
+    }
   }
   const bool jumped = clock_->UpdateAudio(
       {.media_time = record.media_time,
@@ -863,7 +888,7 @@ void PlayerCore::HandleAudioBuffer(Track& track,
 
 void PlayerCore::StageAudio(Track& track, std::span<const float> samples,
                             const DecodedAudioBuffer& buffer, size_t channels,
-                            double microseconds_per_frame) {
+                            double microseconds_per_frame) const {
   const size_t frames = samples.size() / channels;
   int64_t duration_us = 0;
   if (buffer.sample_rate > 0 && buffer.frame_count > 0) {
@@ -875,8 +900,10 @@ void PlayerCore::StageAudio(Track& track, std::span<const float> samples,
   const AudioContinuityPlan plan = track.continuity.Plan(
       buffer.presentation_time, duration_us, frames, microseconds_per_frame,
       track.audio->CapacityFrames());
-  const auto stage = [&track, channels, microseconds_per_frame](
-                         std::vector<float> block, MediaTime start) {
+  const SeekTicket ticket = ticket_;
+  const auto stage = [&track, channels, microseconds_per_frame, ticket](
+                         std::vector<float> block, MediaTime start,
+                         bool silence) {
     const size_t block_frames = block.size() / channels;
     if (start.is_finite()) {
       const MediaTime end =
@@ -891,10 +918,18 @@ void PlayerCore::StageAudio(Track& track, std::span<const float> samples,
         {.samples = std::move(block),
          .channels = channels,
          .start = start,
-         .microseconds_per_frame = microseconds_per_frame});
+         .microseconds_per_frame = microseconds_per_frame,
+         .ticket = ticket,
+         .silence = silence});
   };
   if (plan.silence_frames > 0) {
-    stage(std::vector<float>(plan.silence_frames * channels, 0.0F), expected);
+    stage(std::vector<float>(plan.silence_frames * channels, 0.0F), expected,
+          true);
+  }
+  if (plan.skip_frames > 0 && config_.evidence != nullptr) {
+    config_.evidence->Record(AudioSkippedEvidence(
+        ticket_, track.stream.info.track_id, buffer.presentation_time,
+        static_cast<int64_t>(plan.skip_frames), buffer.sample_rate));
   }
   if (plan.skip_frames >= frames) {
     return;
@@ -907,7 +942,7 @@ void PlayerCore::StageAudio(Track& track, std::span<const float> samples,
             static_cast<double>(plan.skip_frames) * microseconds_per_frame)));
   }
   const auto kept = samples.subspan(plan.skip_frames * channels);
-  stage(std::vector<float>(kept.begin(), kept.end()), start);
+  stage(std::vector<float>(kept.begin(), kept.end()), start, false);
 }
 
 absl::Status PlayerCore::Initialise() {
@@ -1014,7 +1049,9 @@ absl::Status PlayerCore::InitialiseTrack(StreamConfig& stream) {
     track.audio = std::make_shared<AudioRing>(
         static_cast<size_t>(std::max(audio.channel_count, 1)),
         static_cast<size_t>(std::max(audio.sample_rate, 1)) * kRingSeconds,
-        audio.sample_rate, true, monotonic_micros_);
+        audio.sample_rate, true, monotonic_micros_,
+        AudioRecording{.recorder = config_.evidence,
+                       .track_id = stream.info.track_id});
     auto sink = port_.CreateAudioSink();
     if (!sink.ok()) {
       return sink.status();
