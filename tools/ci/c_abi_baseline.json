@@ -4,6 +4,7 @@
     "lux_c_api_version": "uint32_t (void)",
     "lux_negotiate_version": "lux_status (lux_version_info *)",
     "lux_player_add_text_track": "lux_status (lux_handle, uint32_t, const char *, size_t, const char *, size_t, lux_track_handle *)",
+    "lux_player_add_text_track_from_url": "lux_status (lux_handle, uint32_t, const char *, size_t, const char *, size_t, const char *, size_t, lux_track_handle *)",
     "lux_player_can_play_type": "lux_status (lux_handle, const char *, size_t, uint32_t *)",
     "lux_player_create": "lux_status (const lux_player_config *, lux_handle *)",
     "lux_player_date_at": "lux_status (lux_handle, double, int64_t *, uint8_t *)",

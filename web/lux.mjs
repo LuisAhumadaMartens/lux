@@ -71,7 +71,7 @@ function describeFault(error) {
   return `LUX-${faultCatalogueCode}: Player invariant failed: ${name}: ${text}`;
 }
 
-function forward(module, name, count, a, b, c, d, e, f, g) {
+function forward(module, name, count, a, b, c, d, e, f, g, h, i) {
   switch (count) {
     case 0: return module[name]();
     case 1: return module[name](a);
@@ -80,7 +80,9 @@ function forward(module, name, count, a, b, c, d, e, f, g) {
     case 4: return module[name](a, b, c, d);
     case 5: return module[name](a, b, c, d, e);
     case 6: return module[name](a, b, c, d, e, f);
-    default: return module[name](a, b, c, d, e, f, g);
+    case 7: return module[name](a, b, c, d, e, f, g);
+    case 8: return module[name](a, b, c, d, e, f, g, h);
+    default: return module[name](a, b, c, d, e, f, g, h, i);
   }
 }
 
@@ -123,10 +125,10 @@ function guardExport(module, name, arity, onFault, faulted) {
         try { return module[name](a, b, c, d, e, f); } catch (error) { throw onFault(error); }
       };
     default:
-      return function (a, b, c, d, e, f, g) {
+      return function (a, b, c, d, e, f, g, h, i) {
         refuse();
         try {
-          return forward(module, name, arguments.length, a, b, c, d, e, f, g);
+          return forward(module, name, arguments.length, a, b, c, d, e, f, g, h, i);
         } catch (error) {
           throw onFault(error);
         }
@@ -679,6 +681,31 @@ export class LuxPlayer extends EventTarget {
       this.module._free(labelBytes.pointer);
       if (languageBytes !== null) {
         this.module._free(languageBytes.pointer);
+      }
+      this.module._free(trackPointer);
+    }
+  }
+
+  addTextTrackFromUrl(url, kind, label, language) {
+    this.ensureLive();
+    const allocations = [];
+    let trackPointer = 0;
+    try {
+      const urlBytes = writeString(this.module, url);
+      allocations.push(urlBytes.pointer);
+      const labelBytes = writeString(this.module, label);
+      allocations.push(labelBytes.pointer);
+      const languageBytes = writeString(this.module, language);
+      allocations.push(languageBytes.pointer);
+      trackPointer = allocate(this.module, 8);
+      check(this.module, this.module._lux_player_add_text_track_from_url(
+        this.handle, kind, urlBytes.pointer, urlBytes.size,
+        labelBytes.pointer, labelBytes.size,
+        languageBytes.pointer, languageBytes.size, trackPointer), "add text track from URL");
+      return new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3], this);
+    } finally {
+      for (const pointer of allocations) {
+        this.module._free(pointer);
       }
       this.module._free(trackPointer);
     }

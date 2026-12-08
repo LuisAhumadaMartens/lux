@@ -1538,7 +1538,9 @@ TextTrackUrlLoader CreateTextTrackUrlLoader(
           redactor = std::move(redactor)](const std::string& url,
                                           size_t max_bytes,
                                           TextPayloadCallback callback) {
-    auto resolved = resolver->Resolve(url);
+    source::ResolveOptions options;
+    options.text_resource = true;
+    auto resolved = resolver->Resolve(url, options);
     if (!resolved.ok()) {
       callback(resolved.status());
       return;
