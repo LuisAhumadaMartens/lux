@@ -245,7 +245,7 @@ not evaluated fails.
 | C8 | After an accurate seek, the first audio span starts within one sample of the target | `seek` | #91 |
 | C9 | For each presented frame, the audio position at that instant, taken from the spans and the latency, is within the thresholds of ADR-0024 | Audio and video | #90, #92, #104 |
 | C10 | `player_state` follows the grammar of the [presentation flow](presentation-flow.md), `seeking` is followed by `seeked`, `ended` comes once, and nothing is presented after it | | #90 |
-| C11 | `waiting` occurs at most as often as allowed | `media_event` | #104 |
+| C11 | `waiting` that interrupts progressing playback occurs at most as often as allowed | `media_event` | #104 |
 | C12 | `current_time_us` never decreases between two seeks | `media_event` | #90 |
 | C13 | While presenting, the media clock advances at the rate of the last `clock` record against monotonic time, within a tolerance | `clock` | #99, #92 |
 | C14 | The stream number of each presented frame is the one that the `rendition` records of its ticket give for its media time (V3) | Stamps, `rendition` | #104 |
@@ -341,7 +341,13 @@ element and clock rules live in `tools/evidence/rules_element.py`.
   `emptied` or `loadstart` event or a `seek` record. A `video_presented` record after `ended`, or after the
   track-less `end_of_stream`, and before the next of those events or records, fails. With `ends` true the log must
   reach `ended`; a log with no `media_event` record reaches it with the track-less `end_of_stream`.
-- **C11** counts `media_event` records named `waiting`. It is not evaluated for a log with no `media_event` record.
+- **C11** counts the `media_event` records named `waiting` that interrupt progressing playback, which is rebuffering.
+  It reads the events in time order and remembers the last of `playing`, `seeking`, `play` and `emptied`. A `waiting`
+  counts only when that event is `playing`. HTML requires a `waiting` after `play` and before the first `playing`
+  when the element has less than `HAVE_FUTURE_DATA`, and after `seeking` and before `seeked` when a seek lowers the
+  ready state, so those are start and seek waits and do not count. A `waiting` after a `playing` that followed a
+  `seeked` counts. The message reports how many start and seek waits were skipped. It is not evaluated for a log
+  with no `media_event` record.
 - **C12** reads `current_time_us` of `media_event` records in time order, and a decrease fails. A `seek` record and
   the events `seeking`, `emptied` and `loadstart` start a new run of positions, because a seek or a new load moves
   `currentTime` and the event can come before or after the record.
@@ -612,4 +618,4 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | `rendition` records | Open (#966) |
 | The browser producer, with C0, C1, C3 and C5 on a stamped clip in Chromium | Done (#967) |
 | Conformance suite for ports that record | Open (#968) |
-| `video_displayed` | Open, with present feedback (#915) |
+| `video_displayed` | Open. Present feedback reaches the observer of the Metal presenter (#915); writing the record is open |

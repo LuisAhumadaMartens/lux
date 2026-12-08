@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -45,6 +46,7 @@
 #include "umbra/player/source_router.h"
 #include "umbra/player/text_track.h"
 #ifdef LUX_C_API_DESKTOP_PLAYBACK
+#include "umbra/settings/store.h"
 #include "umbra/source/file_url.h"
 #endif
 
@@ -265,7 +267,8 @@ class CApiTextCueTest : public ::testing::Test {
           [this](std::string_view, umbra::player::TextTrackList*,
                  const umbra::player::internal::TextTrackRoutingOptions&,
                  const std::vector<std::string>&, bool,
-                 const umbra::pipeline::CmcdOptions&, std::size_t) {
+                 const umbra::pipeline::CmcdOptions&, std::size_t,
+                 const std::optional<umbra::settings::Snapshot>&) {
             return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
                 source_);
           };
@@ -614,7 +617,8 @@ TEST(CApiConsumerTest, PlayWhilePlayingDeliversCompletionWithoutEvent) {
             [source](std::string_view, umbra::player::TextTrackList*,
                      const umbra::player::internal::TextTrackRoutingOptions&,
                      const std::vector<std::string>&, bool,
-                     const umbra::pipeline::CmcdOptions&, std::size_t) {
+                     const umbra::pipeline::CmcdOptions&, std::size_t,
+                     const std::optional<umbra::settings::Snapshot>&) {
               return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
                   source);
             };
@@ -1058,8 +1062,9 @@ TEST(CApiConsumerTest, DrivesFakePortAndReadsSettingsAndErrors) {
             [](std::string_view, umbra::player::TextTrackList*,
                const umbra::player::internal::TextTrackRoutingOptions&,
                const std::vector<std::string>&, bool,
-               const umbra::pipeline::CmcdOptions&,
-               std::size_t) -> std::unique_ptr<umbra::pipeline::SampleSource> {
+               const umbra::pipeline::CmcdOptions&, std::size_t,
+               const std::optional<umbra::settings::Snapshot>&)
+            -> std::unique_ptr<umbra::pipeline::SampleSource> {
           return std::make_unique<FakeSource>();
         };
         auto created = umbra::player::internal::PlayerAccess::Create(
