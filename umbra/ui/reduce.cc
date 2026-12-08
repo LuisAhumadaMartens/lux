@@ -1129,7 +1129,7 @@ std::optional<ControlId> FocusTargetFor(const View& view, const Input& input,
 }
 
 FocusRegion ReduceFocus(const FocusRegion& region, const View& view,
-                        const Input& input) {
+                        const Input* input) {
   const std::vector<ControlView>& controls = *view.controls;
   std::optional<ControlId> target;
   ControlId restore = ControlId::kPlayPause;
@@ -1147,7 +1147,9 @@ FocusRegion ReduceFocus(const FocusRegion& region, const View& view,
       pip != nullptr && pip->focus) {
     target = pip->focus;
   }
-  target = FocusTargetFor(view, input, target, restore);
+  if (input != nullptr) {
+    target = FocusTargetFor(view, *input, target, restore);
+  }
   if (target && !Focusable(controls, *target)) {
     target = NearestFocusable(controls, *target);
   }
@@ -1239,6 +1241,16 @@ UiState InitialState() {
   return state;
 }
 
+FocusRegion ReconcileFocus(const UiState& state, const UiConfig& config) {
+  const std::vector<ControlView> controls = DeriveControls(state, config);
+  const View view{.prev = &state,
+                  .next = &state,
+                  .config = &config,
+                  .controls = &controls,
+                  .now_us = 0};
+  return ReduceFocus(state.focus, view, nullptr);
+}
+
 Step Reduce(const UiState& previous, const UiConfig& config, Micros now_us,
             const Input& input) {
   Step step{.state = previous, .effects = {}};
@@ -1269,7 +1281,7 @@ Step Reduce(const UiState& previous, const UiConfig& config, Micros now_us,
   next.chrome = ReduceChrome(previous.chrome, view, in, fx);
   const std::vector<ControlView> after = DeriveControls(next, config);
   view.controls = &after;
-  next.focus = ReduceFocus(previous.focus, view, in);
+  next.focus = ReduceFocus(previous.focus, view, &in);
   EmitActionEffects(next, in, fx);
   SyncPlayhead(next, now_us);
   SampleValue(next, now_us, fx);

@@ -52,7 +52,7 @@ before(async () => {
       return;
     }
     response.writeHead(200, { "content-type": "text/html" }).end(
-      "<!doctype html><html lang=\"en\"><head><title>player</title><link rel=\"stylesheet\" href=\"/tokens.css\"></head><body></body></html>");
+      "<!doctype html><html lang=\"en\"><head><title>player</title><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><link rel=\"stylesheet\" href=\"/tokens.css\"></head><body></body></html>");
   });
   await new Promise((resolveListen, reject) => {
     server.once("error", reject);
@@ -70,8 +70,11 @@ after(async () => {
   }
 });
 
-async function open(options = {}, { settings = {}, attributes = "src=\"https://media.example/a.m3u8\" controls", state = {}, sections = {} } = {}) {
+async function open(options = {}, { settings = {}, attributes = "src=\"https://media.example/a.m3u8\" controls", state = {}, sections = {}, init = null } = {}) {
   const context = await browser.newContext(options);
+  if (init !== null) {
+    await context.addInitScript(init);
+  }
   const page = await context.newPage();
   await page.goto(`${origin}/`);
   await page.evaluate(async ({ settings: initial, attributes: markup, state: patch, sections: overrides }) => {
@@ -922,5 +925,319 @@ test("replacing the UI factory recreates the UI and detaching stops event handli
     await fixture(page, "(globalThis.seen = 0, element.addEventListener('pause', () => { globalThis.seen += 1; }), element.detachPlayer(), player.emit('pause'), 0)");
     assert.equal(await page.evaluate(() => globalThis.seen), 0);
     assert.equal(await fixture(page, "element.player"), null);
+  });
+});
+
+const iphone = {
+  viewport: { width: 390, height: 844 },
+  deviceScaleFactor: 3,
+  isMobile: true,
+  hasTouch: true,
+  userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+};
+
+const iphoneSafari = () => {
+  Object.defineProperty(Document.prototype, "fullscreenEnabled", { get: () => false, configurable: true });
+  Object.defineProperty(Document.prototype, "webkitFullscreenEnabled", { get: () => false, configurable: true });
+  HTMLVideoElement.prototype.webkitEnterFullscreen = function webkitEnterFullscreen() {};
+};
+
+const noFullscreen = () => {
+  Object.defineProperty(Document.prototype, "fullscreenEnabled", { get: () => false, configurable: true });
+  Object.defineProperty(Document.prototype, "webkitFullscreenEnabled", { get: () => false, configurable: true });
+  delete HTMLVideoElement.prototype.webkitEnterFullscreen;
+};
+
+const orientationLock = () => {
+  window.orientationCalls = [];
+  Object.defineProperty(screen.orientation, "lock", {
+    value: (type) => {
+      window.orientationCalls.push(["lock", type]);
+      return Promise.resolve();
+    },
+    configurable: true,
+  });
+  Object.defineProperty(screen.orientation, "unlock", {
+    value: () => {
+      window.orientationCalls.push(["unlock"]);
+    },
+    configurable: true,
+  });
+};
+
+const presentationEffect = (presentation, sequence) => fixtureEffect(presentation, sequence);
+function fixtureEffect(presentation, sequence) {
+  return `(ui.emitEffect({ kind: 0, sequence: ${sequence}, presentation: ${presentation}, enabled: false, text: '' }), 0)`;
+}
+const reported = (page) => fixture(page, "ui.calls.filter((call) => call[0] === 'presentation').map((call) => call[1])");
+const recordResizes = (page) => fixture(page, "(globalThis.resizes = [], element.addEventListener('presentationresize', (event) => globalThis.resizes.push(event.detail)), 0)");
+const viewportSize = (page) => page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+const frameBox = (page) => fixture(page, "(() => { const box = element.shadowRoot.querySelector('.frame').getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height }; })()");
+
+test("element fullscreen is the automatic mode in a browser that has the API and raises one resize per transition", async () => {
+  await withPlayer({ viewport: { width: 800, height: 600 } }, { settings: defaults, state: playing }, async (page) => {
+    assert.equal(await fixture(page, "element.fullscreenMode"), "element");
+    await recordResizes(page);
+    await page.getByRole("button", { name: "Full screen" }).evaluate((node) => {
+      node.addEventListener("click", () => globalThis.fixture.ui.emitEffect({ kind: 0, sequence: 1, presentation: 1, enabled: false, text: "" }), { once: true });
+    });
+    await page.getByRole("button", { name: "Full screen" }).click();
+    await page.waitForFunction(() => document.fullscreenElement === globalThis.fixture.element);
+    await page.waitForFunction(() => globalThis.resizes.length === 1);
+    const entered = (await page.evaluate(() => globalThis.resizes))[0];
+    assert.equal(entered.presentation, "fullscreen");
+    assert.equal(entered.fullscreenMode, "element");
+    assert.deepEqual([entered.width, entered.height], [800, 600]);
+    const controls = await page.locator("lux-player [part=controls]").boundingBox();
+    assert.ok(controls.y + controls.height <= 600 && controls.y + controls.height > 500, JSON.stringify(controls));
+    assert.equal(await page.locator("lux-player [part=controls]").isVisible(), true);
+    await fixture(page, fixtureEffect(0, 2));
+    await page.waitForFunction(() => document.fullscreenElement === null);
+    await page.waitForFunction(() => globalThis.resizes.length === 2);
+    assert.equal((await page.evaluate(() => globalThis.resizes))[1].presentation, "inline");
+    assert.equal((await page.evaluate(() => globalThis.resizes))[1].width, 640);
+    assert.deepEqual(await reported(page), ["FULLSCREEN", "INLINE"]);
+  });
+});
+
+test("pseudo-fullscreen covers the viewport in the top layer, keeps the controls and restores the page on exit", async () => {
+  const config = { settings: { ...defaults, "ui.fullscreen.mode": "pseudo" }, state: playing };
+  await withPlayer({ viewport: { width: 700, height: 500 } }, config, async (page) => {
+    await page.evaluate(() => {
+      document.documentElement.style.overflow = "scroll";
+    });
+    assert.equal(await fixture(page, "element.fullscreenMode"), "pseudo");
+    assert.equal(await fixture(page, "element.shadowRoot.querySelector('.frame').getAttribute('role')"), "presentation");
+    await recordResizes(page);
+    await fixture(page, fixtureEffect(1, 1));
+    await page.waitForFunction(() => globalThis.resizes.length === 1);
+    assert.deepEqual(await reported(page), ["FULLSCREEN"]);
+    assert.equal(await fixture(page, "element.shadowRoot.querySelector('.frame').open"), true);
+    assert.equal(await fixture(page, "element.shadowRoot.querySelector('.frame').matches(':modal')"), true);
+    assert.equal(await fixture(page, "element.shadowRoot.querySelector('.frame').getAttribute('role')"), "dialog");
+    assert.equal(await page.evaluate(() => document.documentElement.style.overflow), "hidden");
+    assert.deepEqual(await frameBox(page), { x: 0, y: 0, ...(await viewportSize(page)) });
+    const resize = (await page.evaluate(() => globalThis.resizes))[0];
+    assert.deepEqual([resize.presentation, resize.fullscreenMode, resize.width, resize.height], ["fullscreen", "pseudo", 700, 500]);
+    const controls = await page.locator("lux-player [part=controls]").boundingBox();
+    assert.ok(controls.y + controls.height <= 500 && controls.y > 250, JSON.stringify(controls));
+    assert.equal(await page.locator("lux-player [part=controls]").isVisible(), true);
+    assert.equal(await page.evaluate(() => document.fullscreenElement), null);
+    await fixture(page, fixtureEffect(0, 2));
+    await page.waitForFunction(() => globalThis.resizes.length === 2);
+    assert.equal(await fixture(page, "element.shadowRoot.querySelector('.frame').open"), false);
+    assert.equal(await page.evaluate(() => document.documentElement.style.overflow), "scroll");
+    assert.equal((await page.evaluate(() => globalThis.resizes))[1].width, 640);
+    assert.deepEqual(await reported(page), ["FULLSCREEN", "INLINE"]);
+    assert.equal(await fixture(page, "element.shadowRoot.querySelector('.frame').getAttribute('role')"), "presentation");
+  });
+});
+
+test("pseudo-fullscreen ends when the browser closes the dialog on its own", async () => {
+  const config = { settings: { ...defaults, "ui.fullscreen.mode": "pseudo" }, state: playing };
+  await withPlayer({ viewport: { width: 700, height: 500 } }, config, async (page) => {
+    await fixture(page, fixtureEffect(1, 1));
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "FULLSCREEN"));
+    await fixture(page, "(element.shadowRoot.querySelector('.frame').close(), 0)");
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "INLINE"));
+    assert.equal(await fixture(page, "element.shadowRoot.querySelector('.frame').open"), false);
+    assert.equal(await page.evaluate(() => document.documentElement.style.overflow), "");
+  });
+});
+
+test("the playing video keeps its state while the player enters and leaves pseudo-fullscreen", async () => {
+  const config = { settings: { ...defaults, "ui.fullscreen.mode": "pseudo" }, state: playing };
+  await withPlayer({ viewport: { width: 700, height: 500 } }, config, async (page) => {
+    await fixture(page, "(globalThis.removed = 0, element.videoElement.addEventListener('emptied', () => { globalThis.removed += 1; }), element.videoElement.setAttribute('data-keep', 'yes'), 0)");
+    await fixture(page, fixtureEffect(1, 1));
+    await fixture(page, fixtureEffect(0, 2));
+    assert.equal(await fixture(page, "element.videoElement.isConnected && element.videoElement.getAttribute('data-keep')"), "yes");
+    assert.equal(await page.evaluate(() => globalThis.removed), 0);
+  });
+});
+
+test("an iPhone without element fullscreen gets pseudo-fullscreen and a rotate hint in portrait", async () => {
+  await withPlayer(iphone, { settings: defaults, state: playing, init: iphoneSafari }, async (page) => {
+    assert.equal(await fixture(page, "element.fullscreenMode"), "pseudo");
+    assert.equal(await page.getByRole("button", { name: "Full screen" }).isVisible(), true);
+    assert.equal(await page.locator("lux-player [part=rotate-hint]").isHidden(), true);
+    await fixture(page, fixtureEffect(1, 1));
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "FULLSCREEN"));
+    assert.deepEqual(await frameBox(page), { x: 0, y: 0, width: 390, height: 844 });
+    assert.equal(await page.locator("lux-player [part=rotate-hint]").isVisible(), true);
+    assert.match(await page.locator("lux-player [part=rotate-hint]").textContent(), /Rotate your device/);
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector("[part=rotate-hint]").hidden);
+    assert.deepEqual(await frameBox(page), { x: 0, y: 0, width: 844, height: 390 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.waitForFunction(() => !globalThis.fixture.element.shadowRoot.querySelector("[part=rotate-hint]").hidden);
+    await fixture(page, fixtureEffect(0, 2));
+    await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector("[part=rotate-hint]").hidden);
+    assert.equal(await fixture(page, "element.shadowRoot.querySelector('.frame').open"), false);
+  });
+});
+
+test("the rotate hint text can be replaced", async () => {
+  await withPlayer(iphone, { settings: defaults, state: playing, init: iphoneSafari }, async (page) => {
+    await fixture(page, "(element.labels = { rotateHint: 'Turn the phone' }, 0)");
+    await fixture(page, fixtureEffect(1, 1));
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "FULLSCREEN"));
+    assert.equal(await page.locator("lux-player [part=rotate-hint]").textContent(), "Turn the phone");
+  });
+});
+
+test("native video fullscreen is opt in and an ad break falls back to the automatic mode", async () => {
+  const config = { settings: { ...defaults, "ui.fullscreen.mode": "native_video" }, state: playing, init: iphoneSafari };
+  await withPlayer(iphone, config, async (page) => {
+    assert.equal(await fixture(page, "element.fullscreenMode"), "native-video");
+    await fixture(page, "(globalThis.entered = 0, element.videoElement.webkitEnterFullscreen = () => { globalThis.entered += 1; element.videoElement.dispatchEvent(new Event('webkitbeginfullscreen')); }, element.videoElement.webkitExitFullscreen = () => element.videoElement.dispatchEvent(new Event('webkitendfullscreen')), 0)");
+    await fixture(page, fixtureEffect(1, 1));
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "FULLSCREEN"));
+    assert.equal(await page.evaluate(() => globalThis.entered), 1);
+    assert.equal(await fixture(page, "element.fullscreenMode"), "native-video");
+    await fixture(page, fixtureEffect(0, 2));
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "INLINE"));
+    await update(page, { modes: { ad: { active: true, owner: "ui", skip: "not_skippable", phase: "playing", provider_owns_skip: false, show_countdown: true, show_pod_position: true, countdown_seconds: 0, pod_index: 0, pod_size: 0 } } });
+    assert.equal(await fixture(page, "element.fullscreenMode"), "pseudo");
+  });
+});
+
+test("the fullscreen control is hidden where no fullscreen exists", async () => {
+  await withPlayer({}, { settings: defaults, state: playing, init: noFullscreen }, async (page) => {
+    assert.equal(await fixture(page, "element.fullscreenMode"), null);
+    assert.equal(await page.locator("lux-player [part~=fullscreen-button]").count(), 1);
+    assert.equal(await page.locator("lux-player [part~=fullscreen-button]").isHidden(), true);
+    await assert.rejects(page.evaluate(() => globalThis.fixture.element.requestFullscreen()), /Fullscreen is not available/);
+  });
+});
+
+test("the landscape lock is applied in element fullscreen and released on exit", async () => {
+  const config = { settings: { ...defaults, "ui.fullscreen.lock_orientation": "landscape" }, state: playing, init: orientationLock };
+  await withPlayer({ viewport: { width: 800, height: 600 } }, config, async (page) => {
+    await fixture(page, fixtureEffect(1, 1));
+    await page.waitForFunction(() => document.fullscreenElement === globalThis.fixture.element);
+    await page.waitForFunction(() => globalThis.orientationCalls.length === 1);
+    assert.deepEqual(await page.evaluate(() => globalThis.orientationCalls), [["lock", "landscape"]]);
+    await fixture(page, fixtureEffect(0, 2));
+    await page.waitForFunction(() => document.fullscreenElement === null);
+    await page.waitForFunction(() => globalThis.orientationCalls.length === 2);
+    assert.deepEqual(await page.evaluate(() => globalThis.orientationCalls), [["lock", "landscape"], ["unlock"]]);
+  });
+});
+
+test("no orientation lock is requested by default", async () => {
+  await withPlayer({ viewport: { width: 800, height: 600 } }, { settings: defaults, state: playing, init: orientationLock }, async (page) => {
+    await fixture(page, fixtureEffect(1, 1));
+    await page.waitForFunction(() => document.fullscreenElement === globalThis.fixture.element);
+    await fixture(page, fixtureEffect(0, 2));
+    await page.waitForFunction(() => document.fullscreenElement === null);
+    assert.deepEqual(await page.evaluate(() => globalThis.orientationCalls), []);
+  });
+});
+
+const streamVideo = () => {
+  const attach = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 48;
+    canvas.getContext("2d").fillRect(0, 0, 32, 24);
+    return canvas.captureStream(5);
+  };
+  window.streamForVideo = attach;
+};
+
+async function playStream(page) {
+  await fixture(page, "(element.videoElement.muted = true, element.videoElement.srcObject = window.streamForVideo(), element.videoElement.play())");
+  await page.waitForFunction(() => globalThis.fixture.element.videoElement.readyState >= 2);
+}
+
+test("the picture-in-picture button enters and leaves picture-in-picture on the video and suspends nothing it should not", async () => {
+  await withPlayer({}, { settings: defaults, state: playing, init: streamVideo }, async (page) => {
+    await playStream(page);
+    assert.equal(await fixture(page, "element.videoElement.disablePictureInPicture"), false);
+    const button = page.locator("lux-player [part~=pip-button]");
+    assert.equal(await button.isVisible(), true);
+    assert.equal(await button.getAttribute("aria-label"), "Picture in picture");
+    assert.equal(await button.getAttribute("aria-pressed"), "false");
+    await clearCalls(page);
+    await button.click();
+    assert.deepEqual(await intents(page), [["TOGGLE_PIP", {}]]);
+    await fixture(page, fixtureEffect(2, 1));
+    await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.pictureInPictureElement === globalThis.fixture.element.videoElement);
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "PICTURE_IN_PICTURE"));
+    assert.equal(await button.getAttribute("aria-pressed"), "true");
+    await fixture(page, fixtureEffect(0, 2));
+    await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.pictureInPictureElement === null);
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.filter((call) => call[0] === "presentation").at(-1)[1] === "INLINE");
+    assert.equal(await button.getAttribute("aria-pressed"), "false");
+  });
+});
+
+test("picture-in-picture entered from fullscreen is reported once and a fullscreen request leaves it first", async () => {
+  await withPlayer({ viewport: { width: 800, height: 600 } }, { settings: defaults, state: playing, init: streamVideo }, async (page) => {
+    await playStream(page);
+    await fixture(page, fixtureEffect(2, 1));
+    await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.pictureInPictureElement !== null);
+    await fixture(page, fixtureEffect(1, 2));
+    await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.pictureInPictureElement === null);
+    await page.waitForFunction(() => document.fullscreenElement === globalThis.fixture.element);
+    assert.equal((await reported(page)).at(-1), "FULLSCREEN");
+  });
+});
+
+test("the picture-in-picture button is hidden when the setting turns it off or the browser lacks the API", async () => {
+  await withPlayer({}, { settings: { ...defaults, "ui.pip.enabled": false }, state: playing, init: streamVideo }, async (page) => {
+    assert.equal(await page.locator("lux-player [part~=pip-button]").isHidden(), true);
+    assert.equal(await fixture(page, "element.videoElement.disablePictureInPicture"), true);
+  });
+  const unsupported = () => {
+    Object.defineProperty(Document.prototype, "pictureInPictureEnabled", { get: () => false, configurable: true });
+  };
+  await withPlayer({}, { settings: defaults, state: playing, init: unsupported }, async (page) => {
+    assert.equal(await page.locator("lux-player [part~=pip-button]").isHidden(), true);
+  });
+});
+
+test("a picture-in-picture request the browser refuses reports the unchanged mode", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    await fixture(page, "(element.videoElement.requestPictureInPicture = () => Promise.reject(new DOMException('no', 'NotAllowedError')), 0)");
+    await fixture(page, fixtureEffect(2, 1));
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation"));
+    assert.deepEqual(await reported(page), ["INLINE"]);
+  });
+});
+
+test("automatic picture-in-picture sends background intents and registers the media session action", async () => {
+  const init = () => {
+    window.sessionHandlers = new Map();
+    Object.defineProperty(navigator.mediaSession, "setActionHandler", {
+      value: (name, handler) => window.sessionHandlers.set(name, handler),
+      configurable: true,
+    });
+  };
+  await withPlayer({}, { settings: { ...defaults, "ui.pip.auto_enter": true }, state: playing, init }, async (page) => {
+    assert.equal(await page.evaluate(() => typeof window.sessionHandlers.get("enterpictureinpicture")), "function");
+    await clearCalls(page);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.sessionHandlers.get("enterpictureinpicture")();
+    });
+    assert.deepEqual(await intents(page), [["APP_BACKGROUNDED", {}], ["APP_FOREGROUNDED", {}], ["ENTER_PIP", {}]]);
+    await fixture(page, "(element.detachPlayer(), 0)");
+    assert.equal(await page.evaluate(() => window.sessionHandlers.get("enterpictureinpicture")), null);
+  });
+});
+
+test("removing the player from the page while in pseudo-fullscreen restores the page", async () => {
+  const config = { settings: { ...defaults, "ui.fullscreen.mode": "pseudo" }, state: playing };
+  await withPlayer({ viewport: { width: 700, height: 500 } }, config, async (page) => {
+    await fixture(page, fixtureEffect(1, 1));
+    await page.waitForFunction(() => globalThis.fixture.ui.calls.some((call) => call[0] === "presentation" && call[1] === "FULLSCREEN"));
+    await fixture(page, "(element.remove(), 0)");
+    assert.equal(await page.evaluate(() => document.documentElement.style.overflow), "");
+    assert.equal((await reported(page)).at(-1), "INLINE");
   });
 });

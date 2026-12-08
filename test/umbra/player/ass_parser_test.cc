@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <string>
 #include <string_view>
 
 #include "umbra/player/text_track.h"
@@ -124,6 +125,216 @@ TEST(AssParserTest, UsesTheDefaultScriptHeightWhenPlayResIsMissingOrInvalid) {
       "Dialogue: 0:00:00.00,0:00:02.00,A\n");
   ASSERT_EQ(invalid.cues.size(), 1U);
   EXPECT_DOUBLE_EQ(invalid.cues[0].ass_script_height, 288.0);
+}
+
+constexpr std::string_view kMarginScript =
+    "[Script Info]\nPlayResX: 400\nPlayResY: 200\n"
+    "[V4+ Styles]\n"
+    "Format: Name, Fontname, Fontsize, PrimaryColour, Bold, Italic, Underline, "
+    "Alignment, MarginL, MarginR, MarginV\n"
+    "Style: Default,Arial,20,&H00FFFFFF,0,0,0,2,40,20,10\n"
+    "Style: Top,Arial,20,&H00FFFFFF,0,0,0,8,0,0,30\n"
+    "[Events]\n"
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, "
+    "Effect, Text\n";
+
+TEST(AssParserTest, StyleMarginsInsetBottomCentredCues) {
+  const AssResult result = AssParser::Parse(
+      std::string(kMarginScript) +
+      "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,Text\n");
+  ASSERT_EQ(result.cues.size(), 1U);
+  const TextCue& cue = result.cues.front();
+  EXPECT_DOUBLE_EQ(cue.size, 85.0);
+  EXPECT_DOUBLE_EQ(cue.position, 52.5);
+  EXPECT_DOUBLE_EQ(cue.line, 95.0);
+  EXPECT_EQ(cue.line_alignment, "end");
+  EXPECT_EQ(cue.ass_placement, AssCuePlacement::kAligned);
+}
+
+TEST(AssParserTest, MarginsFollowTheHorizontalAndVerticalAlignment) {
+  const AssResult result = AssParser::Parse(
+      std::string(kMarginScript) +
+      "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\an1}Left\n"
+      "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\an3}Right\n"
+      "Dialogue: 0,0:00:00.00,0:00:02.00,Top,,0,0,0,,Top\n"
+      "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\an5}Middle\n");
+  ASSERT_EQ(result.cues.size(), 4U);
+  EXPECT_DOUBLE_EQ(result.cues[0].position, 10.0);
+  EXPECT_DOUBLE_EQ(result.cues[0].size, 85.0);
+  EXPECT_DOUBLE_EQ(result.cues[1].position, 95.0);
+  EXPECT_DOUBLE_EQ(result.cues[2].position, 50.0);
+  EXPECT_DOUBLE_EQ(result.cues[2].size, 100.0);
+  EXPECT_DOUBLE_EQ(result.cues[2].line, 15.0);
+  EXPECT_DOUBLE_EQ(result.cues[3].line, 50.0);
+}
+
+TEST(AssParserTest, NonZeroEventMarginsOverrideTheStyle) {
+  const AssResult result = AssParser::Parse(
+      std::string(kMarginScript) +
+      "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,100,0,40,,Text\n");
+  ASSERT_EQ(result.cues.size(), 1U);
+  EXPECT_DOUBLE_EQ(result.cues[0].size, 70.0);
+  EXPECT_DOUBLE_EQ(result.cues[0].position, 60.0);
+  EXPECT_DOUBLE_EQ(result.cues[0].line, 80.0);
+}
+
+TEST(AssParserTest, MarginsDoNotMoveExplicitlyPositionedCues) {
+  const AssResult result = AssParser::Parse(
+      std::string(kMarginScript) +
+      "Dialogue: "
+      "0,0:00:00.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,80)}Text\n");
+  ASSERT_EQ(result.cues.size(), 1U);
+  EXPECT_DOUBLE_EQ(result.cues[0].size, 100.0);
+  EXPECT_DOUBLE_EQ(result.cues[0].position, 25.0);
+  EXPECT_DOUBLE_EQ(result.cues[0].line, 40.0);
+}
+
+TEST(AssParserTest, MarginsThatLeaveNoWidthKeepTheFullWidth) {
+  const AssResult result = AssParser::Parse(
+      std::string(kMarginScript) +
+      "Dialogue: 0,0:00:00.00,0:00:02.00,Default,,300,100,0,,Text\n");
+  ASSERT_EQ(result.cues.size(), 1U);
+  EXPECT_DOUBLE_EQ(result.cues[0].size, 100.0);
+  EXPECT_DOUBLE_EQ(result.cues[0].position, 50.0);
+}
+
+TEST(AssParserTest, UnknownAndMissingStylesFallBackToTheDefaultStyle) {
+  const AssResult result = AssParser::Parse(
+      "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Alignment\n"
+      "Style: Other,Serif,12,8\n"
+      "Style: DEFAULT,Arial,30,3\n"
+      "[Events]\nFormat: Start,End,Style,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,Missing,A\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,*Default,B\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,other,C\n");
+  ASSERT_EQ(result.cues.size(), 3U);
+  EXPECT_EQ(result.cues[0].runs.front().font_family, "Arial");
+  EXPECT_DOUBLE_EQ(result.cues[0].runs.front().font_size, 30.0);
+  EXPECT_EQ(result.cues[0].alignment, "right");
+  EXPECT_EQ(result.cues[1].runs.front().font_family, "Arial");
+  EXPECT_EQ(result.cues[2].runs.front().font_family, "Serif");
+  EXPECT_EQ(result.cues[2].line_alignment, "start");
+  ASSERT_EQ(result.warnings.size(), 1U);
+  EXPECT_EQ(result.warnings.front().reason,
+            "unknown ASS style; using the default style");
+}
+
+TEST(AssParserTest, EventsWithoutAStyleFieldUseTheDefaultStyle) {
+  const AssResult result = AssParser::Parse(
+      "[V4+ Styles]\nFormat: Name, Fontname, Fontsize\n"
+      "Style: Lead,Serif,24\nStyle: Default,Arial,30\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,A\n");
+  ASSERT_EQ(result.cues.size(), 1U);
+  EXPECT_EQ(result.cues[0].runs.front().font_family, "Arial");
+  const AssResult first = AssParser::Parse(
+      "[V4+ Styles]\nFormat: Name, Fontname, Fontsize\n"
+      "Style: Lead,Serif,24\nStyle: Second,Arial,30\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,A\n");
+  ASSERT_EQ(first.cues.size(), 1U);
+  EXPECT_EQ(first.cues[0].runs.front().font_family, "Serif");
+}
+
+TEST(AssParserTest, SsaStylesUseTheLegacyAlignmentNumbers) {
+  const AssResult result = AssParser::Parse(
+      "[V4 Styles]\nFormat: Name, Fontname, Fontsize, Alignment\n"
+      "Style: Sub,Arial,20,2\nStyle: Top,Arial,20,6\n"
+      "Style: Mid,Arial,20,11\nStyle: Bad,Arial,20,4\n"
+      "[Events]\nFormat: Start,End,Style,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,Sub,A\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,Top,B\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,Mid,C\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,Bad,D\n");
+  ASSERT_EQ(result.cues.size(), 4U);
+  EXPECT_EQ(result.cues[0].line_alignment, "end");
+  EXPECT_EQ(result.cues[0].alignment, "center");
+  EXPECT_EQ(result.cues[1].line_alignment, "start");
+  EXPECT_EQ(result.cues[1].alignment, "center");
+  EXPECT_EQ(result.cues[2].line_alignment, "center");
+  EXPECT_EQ(result.cues[2].alignment, "right");
+  EXPECT_EQ(result.cues[3].line_alignment, "end");
+  EXPECT_EQ(result.cues[3].alignment, "center");
+}
+
+TEST(AssParserTest, LegacyAlignmentOverrideTagMapsToTheNumpadLayout) {
+  const AssResult result = AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\a5}A\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\a9}B\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\a3}C\n");
+  ASSERT_EQ(result.cues.size(), 3U);
+  EXPECT_EQ(result.cues[0].line_alignment, "start");
+  EXPECT_EQ(result.cues[0].alignment, "left");
+  EXPECT_EQ(result.cues[1].line_alignment, "center");
+  EXPECT_EQ(result.cues[1].alignment, "left");
+  EXPECT_EQ(result.cues[2].line_alignment, "end");
+  EXPECT_EQ(result.cues[2].alignment, "right");
+  EXPECT_TRUE(result.warnings.empty());
+}
+
+TEST(AssParserTest, FontNameAndSizeOverridesApplyUntilReset) {
+  const AssResult result = AssParser::Parse(
+      "[V4+ Styles]\nFormat: Name, Fontname, Fontsize\n"
+      "Style: Default,Arial,30\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,"
+      "A{\\fnSerif\\fs48}B{\\fn\\fs}C{\\fs20.5}D\n");
+  ASSERT_EQ(result.cues.size(), 1U);
+  const auto& runs = result.cues[0].runs;
+  ASSERT_EQ(runs.size(), 4U);
+  EXPECT_EQ(runs[0].font_family, "Arial");
+  EXPECT_DOUBLE_EQ(runs[0].font_size, 30.0);
+  EXPECT_EQ(runs[1].font_family, "Serif");
+  EXPECT_DOUBLE_EQ(runs[1].font_size, 48.0);
+  EXPECT_EQ(runs[2].font_family, "Arial");
+  EXPECT_DOUBLE_EQ(runs[2].font_size, 30.0);
+  EXPECT_DOUBLE_EQ(runs[3].font_size, 20.5);
+  EXPECT_TRUE(result.warnings.empty());
+}
+
+TEST(AssParserTest, BoldWeightsFromSixHundredAreBold) {
+  const AssResult result = AssParser::Parse(
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,"
+      "{\\b700}A{\\b400}B{\\b1}C{\\b0}D\n");
+  ASSERT_EQ(result.cues.size(), 1U);
+  const auto& runs = result.cues[0].runs;
+  ASSERT_EQ(runs.size(), 4U);
+  EXPECT_TRUE(runs[0].bold);
+  EXPECT_FALSE(runs[1].bold);
+  EXPECT_TRUE(runs[2].bold);
+  EXPECT_FALSE(runs[3].bold);
+}
+
+TEST(AssParserTest, TagsInsideATransformDoNotChangeTheStyle) {
+  const AssResult result = AssParser::Parse(
+      "[V4+ Styles]\nFormat: Name, Fontname, Fontsize\n"
+      "Style: Default,Arial,30\n"
+      "[Events]\nFormat: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,"
+      "{\\t(0,500,\\fs60\\i1)\\fs40}A\n");
+  ASSERT_EQ(result.cues.size(), 1U);
+  ASSERT_EQ(result.cues[0].runs.size(), 1U);
+  EXPECT_DOUBLE_EQ(result.cues[0].runs[0].font_size, 40.0);
+  EXPECT_FALSE(result.cues[0].runs[0].italic);
+  EXPECT_FALSE(result.warnings.empty());
+}
+
+TEST(AssParserTest, MatroskaEventsApplyMarginsFromTheirFields) {
+  constexpr std::string_view header =
+      "[Script Info]\nPlayResX: 400\nPlayResY: 200\n"
+      "[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Alignment, MarginL, "
+      "MarginR, MarginV\n"
+      "Style: Default,Arial,20,2,10,10,10\n"
+      "[Events]\nFormat: Layer, Style, Name, MarginL, MarginR, MarginV, "
+      "Effect, Text\n";
+  const AssResult result = AssParser::ParseMatroskaEvent(
+      header, "0,Default,,0,0,50,,Text", 1.0, 2.0);
+  ASSERT_EQ(result.cues.size(), 1U);
+  EXPECT_DOUBLE_EQ(result.cues[0].size, 95.0);
+  EXPECT_DOUBLE_EQ(result.cues[0].position, 50.0);
+  EXPECT_DOUBLE_EQ(result.cues[0].line, 75.0);
 }
 
 TEST(AssParserTest, BoundsScriptAndEventInput) {

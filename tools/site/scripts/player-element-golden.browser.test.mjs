@@ -84,7 +84,7 @@ async function snapshotOf(viewModel) {
         ui.clock = sections.seek_bar.playhead.anchor_us;
         return ui;
       };
-      element.player = new FakeMediaPlayer();
+      element.player = new FakeMediaPlayer({ "ui.pip.enabled": false });
     }, viewModel);
     return `${await page.locator("lux-player").ariaSnapshot()}\n`;
   } finally {
