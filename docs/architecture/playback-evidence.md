@@ -255,6 +255,42 @@ its own order is exact (R10, L2). The control sequence writes `player_state` for
 decoded media for it, which is far longer than one `Record` call, so an old frame after that record is a stale
 frame and not an interleaving.
 
+### How the video rules read a log
+
+The video rules live in `tools/evidence/rules_video.py` and share the reader of frames in
+`tools/evidence/video_log.py`. They apply these readings, so that a log means the same to every rule.
+
+- **Track.** The rules read `video.track`, or the only track that has video records. A log with video records of
+  several tracks and no `video.track` leaves the rules not evaluated.
+- **Order.** Records of different threads can interleave, so the rules sort the video records by `t` with a stable
+  sort. C4 reads the lines in file order for its per-kind ticket order, because each kind has one writer thread.
+- **One frame, two records.** A `video_dropped` record with the reason `refused` joins the `video_presented` record
+  of the same ticket and `pts_us` that precedes it. The pair is one frame that was taken and then dropped.
+- **Stamps.** A frame whose record carries `stream` and `frame` has a stamp. A rule that needs stamps is not
+  evaluated when no frame has one. When some frames have one, a frame without it fails C1 and C3 and is skipped by
+  C5, because a frame that cannot be named cannot be shown to appear exactly once.
+- **C1** checks each generation on its own. It fails on a frame that is accounted for twice, a missing frame between
+  two recorded frames, a presented frame whose index is lower than that of an earlier presented frame, and a stream
+  that the expectation does not list when it lists any. The frame index orders frames of all streams of one
+  generation, because a switch of rendition continues the same frame numbers.
+- **C2** counts presented and dropped frames, with a refused frame once. It requires the log to reach
+  `end_of_stream` or `ended`. It is not evaluated for a run with a `seek` record or with `ends` set to false.
+- **C3** takes the first `video_presented` record of the ticket of each `seek` record, including a frame that the
+  presenter then refused, and names the frame from its stamp. An accurate seek wants the frame whose interval holds
+  `target_us`, and the target is limited to the frames of the clip. A fast seek wants the frame at `resolved_us`,
+  which must be a multiple of `key_frame_interval` and at most one group of pictures from `target_us`. A seek that
+  a later seek replaced may present nothing, and the last seek must present a frame.
+- **C4** reports an old ticket after a newer one among the records of one kind, and a `video_presented` or
+  `audio_rendered` record that comes strictly after the first `player_state` record of a newer ticket.
+- **C5** compares `pts_us` with `first_pts_us` plus the frame index times the frame duration, with exact fractions.
+  A difference of half a frame passes.
+- **C6** compares `clock_us` with `pts_us` for every `video_presented` record, including a refused frame. A frame
+  taken before its time fails, and so does one that is later than `allow.lateness_us`, or one frame duration.
+- **C14** looks for the last `rendition` record of the frame's ticket, for the same track, with `pts_us` at or
+  before the frame's, and compares its `index` with `video.streams[n].rendition` for the stream of the stamp. A
+  stream without a rendition in the expectation fails, and a frame with no earlier `rendition` record of its ticket
+  fails.
+
 ### The checker
 
 ```sh
@@ -403,7 +439,7 @@ it, and the browser producer's tests compare their lines with it.
 | The headless sink presents | Open (#958) |
 | `PlayerOptions::evidence_sink`, `media_event`, `seek`, the drain and `lux-cli --evidence` | Open (#960) |
 | Stamped clips | Open (#961) |
-| Checker rules C1 to C6 and C14 | Open (#962) |
+| Checker rules C1 to C6 and C14 | Done |
 | Checker rules C7 to C13 | Open (#963) |
 | `lux-cli --scenario` | Open (#964) |
 | The evidence test harness and play-through tests | Open (#965) |
