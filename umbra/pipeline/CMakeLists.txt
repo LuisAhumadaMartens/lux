@@ -6,6 +6,7 @@ add_library(umbra_pipeline STATIC
   memory_profile.cc
   media_events.cc
   adaptive_source.cc
+  output_conditions_tracker.cc
   progressive_source.cc
   playback_state.cc
   playback_state_machine.cc
@@ -30,6 +31,7 @@ target_link_libraries(umbra_pipeline
     absl::status
     absl::statusor
   PRIVATE
+    umbra::observability
     absl::strings)
 lux_target_options(umbra_pipeline)
 lux_disable_exceptions(umbra_pipeline)

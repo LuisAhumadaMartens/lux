@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/functional/any_invocable.h"
 #include "absl/time/time.h"
 #include "fake_network.h"
 #include "penumbra/interface/callback_dispatcher.h"
@@ -41,6 +42,7 @@ struct FakeFaults {
   bool ready_before_preroll = false;
   bool presenting_without_ready = false;
   bool end_before_last_output = false;
+  bool half_known_display = false;
 };
 
 class FakePlayer;
@@ -50,6 +52,7 @@ struct InstanceBudget {
   size_t created = 0;
   FakePlayer* latest = nullptr;
   std::vector<absl::Status> create_failures;
+  absl::AnyInvocable<void() noexcept> on_player_destroyed;
 };
 
 class FakePlayer final : public Player {
@@ -85,6 +88,9 @@ class FakePlayer final : public Player {
                          std::optional<uint32_t> track_id = std::nullopt);
   void SetMediaTime(MediaTime time) { snapshot_.media_time = time; }
   void SetDroppedFrames(uint64_t count) { snapshot_.frames.dropped = count; }
+  void SetOutputConditions(OutputConditions conditions) {
+    snapshot_.output = conditions;
+  }
   void FailNextSeek(const absl::Status& status) {
     seek_failures_.push_back(status);
   }
@@ -257,6 +263,9 @@ class FakePort final : public Port {
   size_t ActivePlayers() const { return budget_->active; }
   void FailNextCreate(absl::Status status) {
     budget_->create_failures.push_back(std::move(status));
+  }
+  void OnPlayerDestroyed(absl::AnyInvocable<void() noexcept> callback) {
+    budget_->on_player_destroyed = std::move(callback);
   }
   [[nodiscard]] absl::StatusOr<DecodingCapability> QueryDecoding(
       const CapabilityRequest& request) const override;

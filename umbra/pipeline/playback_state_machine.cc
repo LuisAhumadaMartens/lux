@@ -20,6 +20,7 @@
 #include "absl/time/time.h"
 #include "penumbra/interface/callback_dispatcher.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
@@ -29,6 +30,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/status.h"
+#include "umbra/observability/evidence_format.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/memory_profile.h"
@@ -184,6 +186,16 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
       return false;
     }
     return std::exchange(machine->buffer_starved_, false);
+  }
+
+  [[nodiscard]] std::optional<AdaptationLimits> AdaptationLimitsFor(
+      penumbra::SeekTicket ticket) override {
+    PlaybackStateMachine* machine = Live();
+    if (machine == nullptr || machine->shut_down_ ||
+        machine->source_ticket_ != ticket) {
+      return std::nullopt;
+    }
+    return machine->CurrentAdaptationLimits();
   }
 
   void OnOpened(SourceDescription description) override {
@@ -700,6 +712,7 @@ void PlaybackStateMachine::AbortAndReset() {
   const NetworkState previous = network_;
   const penumbra::MediaTime previous_position = position_;
   TearDownPipeline();
+  output_conditions_.Reset();
   error_.reset();
   ready_ = ReadyState::kHaveNothing;
   opened_ = false;
@@ -1148,6 +1161,7 @@ void PlaybackStateMachine::RefreshPosition() {
     return;
   }
   AccountDroppedFrames(*snapshot);
+  output_conditions_.Observe(snapshot->output);
   if (playback_ended_ || seeking_ || error_.has_value()) {
     return;
   }
@@ -1163,6 +1177,20 @@ void PlaybackStateMachine::AccountDroppedFrames(
   if (dropped > previous && config_.on_frames_dropped) {
     config_.on_frames_dropped(dropped - previous);
   }
+}
+
+AdaptationLimits PlaybackStateMachine::CurrentAdaptationLimits() {
+  if (player_ != nullptr) {
+    const auto snapshot = player_->GetSnapshot();
+    if (snapshot.ok()) {
+      output_conditions_.Observe(snapshot->output);
+    }
+  }
+  AdaptationLimits limits = config_.adaptation_limits
+                                ? config_.adaptation_limits()
+                                : AdaptationLimits{};
+  limits.output = output_conditions_.Current();
+  return limits;
 }
 
 void PlaybackStateMachine::FlushDroppedFrames() {
@@ -1322,6 +1350,13 @@ absl::Status PlaybackStateMachine::IssueSeek(penumbra::MediaTime position,
     if (network_ == NetworkState::kIdle) {
       network_ = NetworkState::kLoading;
     }
+  }
+  if (config_.evidence != nullptr) {
+    config_.evidence->Record(observability::SeekEvidence(
+        next,
+        mode == SeekMode::kFast ? penumbra::EvidenceSeekMode::kFast
+                                : penumbra::EvidenceSeekMode::kAccurate,
+        position.InMicroseconds(), point.presentation_time.InMicroseconds()));
   }
   status = player_->Seek(next, point.presentation_time);
   if (!status.ok()) {

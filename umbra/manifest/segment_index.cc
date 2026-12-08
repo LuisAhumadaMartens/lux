@@ -158,7 +158,7 @@ class Remapper {
 }
 
 std::int64_t SegmentIndex::LastSequenceNumber() const {
-  return first_sequence_number_ + static_cast<std::int64_t>(count_) - 1;
+  return first_sequence_number_ + (static_cast<std::int64_t>(count_) - 1);
 }
 
 MediaTime SegmentIndex::Start() const {
