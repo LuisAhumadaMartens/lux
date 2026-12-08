@@ -46,6 +46,15 @@ struct AdaptationLimits {
                                    const AdaptationLimits&) = default;
 };
 
+struct DeliveredMedia {
+  penumbra::StreamType type = penumbra::StreamType::kVideo;
+  std::string rendition_id;
+  int64_t bitrate_bps = 0;
+  uint64_t bytes = 0;
+  penumbra::MediaTime start;
+  penumbra::TimeDelta duration;
+};
+
 struct SourceDescription {
   std::vector<penumbra::StreamConfig> streams;
   std::vector<umbra::player::AudioTrack> audio_tracks;
@@ -92,6 +101,12 @@ class SampleSink {
                          std::vector<penumbra::EncodedSample> samples) = 0;
   virtual void OnEndOfStream(penumbra::SeekTicket ticket,
                              uint32_t track_id) = 0;
+  virtual void OnMediaDelivered(penumbra::SeekTicket ticket, uint32_t track_id,
+                                const DeliveredMedia& media) {
+    static_cast<void>(ticket);
+    static_cast<void>(track_id);
+    static_cast<void>(media);
+  }
   virtual void OnSourceError(base::ErrorDetail detail) = 0;
 };
 

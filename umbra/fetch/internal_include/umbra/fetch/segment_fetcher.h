@@ -32,6 +32,17 @@ struct StreamSuccessor {
   penumbra::MediaTime start;
 };
 
+enum class RestartAlignment : uint8_t {
+  kSegmentContainingEarliest,
+  kFirstSegmentAtOrAfterEarliest,
+};
+
+struct StreamRestart {
+  penumbra::MediaTime earliest;
+  penumbra::MediaTime latest;
+  RestartAlignment alignment = RestartAlignment::kSegmentContainingEarliest;
+};
+
 struct FetcherDependencies {
   std::shared_ptr<penumbra::HttpTransport> transport;
   std::shared_ptr<penumbra::CryptoProvider> crypto;
@@ -61,6 +72,8 @@ class SegmentFetcher {
   void ClearTrack(StreamKind kind);
   void SetSuccessor(StreamKind kind, std::optional<StreamSuccessor> successor);
   uint64_t Seek(penumbra::MediaTime position);
+  [[nodiscard]] std::optional<uint64_t> RestartStream(
+      StreamKind kind, const StreamRestart& restart);
   void OnBufferChanged();
   void Retry(StreamKind kind);
 

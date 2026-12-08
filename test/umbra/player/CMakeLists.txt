@@ -13,6 +13,7 @@ lux_target_options(umbra_player_test_support)
 lux_disable_exceptions(umbra_player_test_support)
 
 add_executable(umbra_player_unittests
+  adaptation_limits_player_test.cc
   can_play_type_test.cc
   ass_parser_test.cc
   events_test.cc
@@ -34,6 +35,7 @@ add_executable(umbra_player_unittests
 target_link_libraries(umbra_player_unittests PRIVATE
   lux_test::player_fixture GTest::gtest_main)
 target_include_directories(umbra_player_unittests PRIVATE
+  "${PROJECT_SOURCE_DIR}/test/umbra/pipeline"
   "${PROJECT_SOURCE_DIR}/test/umbra/source"
   "${PROJECT_SOURCE_DIR}/test/umbra/demux"
   "${PROJECT_SOURCE_DIR}/umbra/text/internal_include")

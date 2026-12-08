@@ -60,6 +60,7 @@
 #include "umbra/player/settings_access.h"
 #include "umbra/player/source_router.h"
 #include "umbra/player/text_track.h"
+#include "umbra/settings/store.h"
 #include "umbra/ui/driver.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/state.h"
@@ -553,8 +554,9 @@ class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
         [this](std::string_view, umbra::player::TextTrackList*,
                const umbra::player::internal::TextTrackRoutingOptions&,
                const std::vector<std::string>&, bool,
-               const umbra::pipeline::CmcdOptions&,
-               std::size_t) -> std::unique_ptr<umbra::pipeline::SampleSource> {
+               const umbra::pipeline::CmcdOptions&, std::size_t,
+               const std::optional<umbra::settings::Snapshot>&)
+        -> std::unique_ptr<umbra::pipeline::SampleSource> {
       return std::make_unique<umbra::pipeline::test::FakeSampleSource>(source_);
     };
     dependencies.load_text_track =

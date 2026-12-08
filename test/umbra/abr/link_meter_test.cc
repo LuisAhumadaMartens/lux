@@ -1,0 +1,208 @@
+#include "umbra/abr/link_meter.h"
+
+#include <cstdint>
+#include <optional>
+
+#include "absl/time/time.h"
+#include "gtest/gtest.h"
+
+namespace umbra::abr {
+namespace {
+
+constexpr std::uint64_t kMinimum = 16384;
+constexpr std::uint64_t kQuarter = 250000;
+
+absl::Duration Ms(std::int64_t milliseconds) {
+  return absl::Milliseconds(milliseconds);
+}
+
+LinkTransferTiming Timing(std::int64_t request_ms, std::int64_t response_ms,
+                          std::int64_t completion_ms) {
+  return {.request_start = Ms(request_ms),
+          .response_start = Ms(response_ms),
+          .completion = Ms(completion_ms),
+          .cache_hit = false};
+}
+
+TEST(LinkMeterTest, ASingleTransferIsMeasuredFromItsResponseToItsLastByte) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 500000, Ms(400));
+  meter.OnBytes(1, 500000, Ms(1000));
+
+  const std::optional<LinkSample> sample =
+      meter.OnComplete(1, Timing(-50, 0, 1000));
+
+  ASSERT_TRUE(sample.has_value());
+  EXPECT_EQ(sample->bytes, 1000000U);
+  EXPECT_EQ(sample->busy_time, Ms(1000));
+  EXPECT_EQ(sample->time_to_first_byte, Ms(50));
+  EXPECT_EQ(meter.PendingBytes(), 0U);
+  EXPECT_EQ(meter.ActiveTransfers(), 0U);
+}
+
+TEST(LinkMeterTest, OverlappingTransfersShareOneBusyInterval) {
+  LinkMeter meter(kMinimum);
+  for (std::int64_t second = 1; second <= 4; ++second) {
+    for (std::uint64_t transfer = 1; transfer <= 4; ++transfer) {
+      meter.OnBytes(transfer, kQuarter, Ms(second * 1000));
+    }
+  }
+
+  const std::optional<LinkSample> first =
+      meter.OnComplete(1, Timing(0, 0, 4000));
+
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(first->bytes, kQuarter * 16);
+  EXPECT_EQ(first->busy_time, Ms(4000));
+  EXPECT_FALSE(meter.OnComplete(2, Timing(0, 0, 4000)).has_value());
+  EXPECT_FALSE(meter.OnComplete(3, Timing(0, 0, 4000)).has_value());
+  EXPECT_FALSE(meter.OnComplete(4, Timing(0, 0, 4000)).has_value());
+}
+
+TEST(LinkMeterTest, IdleTimeBetweenTransfersIsNotBusyTime) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 1000000, Ms(1000));
+  ASSERT_TRUE(meter.OnComplete(1, Timing(0, 0, 1000)).has_value());
+
+  meter.OnBytes(2, 1000000, Ms(6000));
+  const std::optional<LinkSample> second =
+      meter.OnComplete(2, Timing(5000, 5000, 6000));
+
+  ASSERT_TRUE(second.has_value());
+  EXPECT_EQ(second->busy_time, Ms(1000));
+}
+
+TEST(LinkMeterTest, SmallTransfersMergeUntilTheMinimumIsReached) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 8192, Ms(100));
+  EXPECT_FALSE(meter.OnComplete(1, Timing(0, 0, 100)).has_value());
+  EXPECT_EQ(meter.PendingBytes(), 8192U);
+
+  meter.OnBytes(2, 8192, Ms(300));
+  const std::optional<LinkSample> sample =
+      meter.OnComplete(2, Timing(200, 200, 300));
+
+  ASSERT_TRUE(sample.has_value());
+  EXPECT_EQ(sample->bytes, 16384U);
+  EXPECT_EQ(sample->busy_time, Ms(200));
+}
+
+TEST(LinkMeterTest, CacheHitsAddNeitherBytesNorTime) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 4000000, Ms(1));
+  meter.OnBytes(2, 1000000, Ms(1000));
+  EXPECT_FALSE(meter
+                   .OnComplete(1, {.request_start = Ms(0),
+                                   .response_start = Ms(0),
+                                   .completion = Ms(1),
+                                   .cache_hit = true})
+                   .has_value());
+
+  const std::optional<LinkSample> sample =
+      meter.OnComplete(2, Timing(0, 0, 1000));
+
+  ASSERT_TRUE(sample.has_value());
+  EXPECT_EQ(sample->bytes, 1000000U);
+  EXPECT_EQ(sample->busy_time, Ms(1000));
+}
+
+TEST(LinkMeterTest, AnAbandonedTransferKeepsItsBytesAndItsBusyTime) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 600000, Ms(500));
+  meter.OnAbandoned(1, Ms(1000));
+  EXPECT_EQ(meter.ActiveTransfers(), 0U);
+
+  meter.OnBytes(2, 400000, Ms(3000));
+  const std::optional<LinkSample> sample =
+      meter.OnComplete(2, Timing(2000, 2000, 3000));
+
+  ASSERT_TRUE(sample.has_value());
+  EXPECT_EQ(sample->bytes, 1000000U);
+  EXPECT_EQ(sample->busy_time, Ms(1500));
+}
+
+TEST(LinkMeterTest, AResponseStartBeforeTheFirstChunkCountsAsBusy) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 1000000, Ms(600));
+
+  const std::optional<LinkSample> sample =
+      meter.OnComplete(1, Timing(0, 100, 1100));
+
+  ASSERT_TRUE(sample.has_value());
+  EXPECT_EQ(sample->busy_time, Ms(1000));
+}
+
+TEST(LinkMeterTest, TimeBeforeThePreviousSampleIsNotCountedAgain) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 1000000, Ms(1000));
+  meter.OnBytes(2, 500000, Ms(1000));
+  ASSERT_TRUE(meter.OnComplete(1, Timing(0, 0, 2000)).has_value());
+
+  meter.OnBytes(2, 500000, Ms(3000));
+  const std::optional<LinkSample> sample =
+      meter.OnComplete(2, Timing(0, 500, 3000));
+
+  ASSERT_TRUE(sample.has_value());
+  EXPECT_EQ(sample->bytes, 500000U);
+  EXPECT_EQ(sample->busy_time, Ms(1000));
+}
+
+TEST(LinkMeterTest, ActiveTransfersCountAsBusyUntilTheSample) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 500000, Ms(500));
+  meter.OnBytes(2, 500000, Ms(1500));
+
+  const std::optional<LinkSample> sample =
+      meter.OnComplete(2, Timing(1000, 1000, 2000));
+
+  ASSERT_TRUE(sample.has_value());
+  EXPECT_EQ(sample->bytes, 1000000U);
+  EXPECT_EQ(sample->busy_time, Ms(1500));
+  EXPECT_EQ(meter.ActiveTransfers(), 1U);
+}
+
+TEST(LinkMeterTest, AWindowWithoutBusyTimeYieldsNoSample) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 1000000, Ms(1000));
+
+  EXPECT_FALSE(meter.OnComplete(1, Timing(1000, 1000, 1000)).has_value());
+  EXPECT_EQ(meter.PendingBytes(), 1000000U);
+
+  meter.OnBytes(2, 1000000, Ms(2000));
+  const std::optional<LinkSample> sample =
+      meter.OnComplete(2, Timing(1000, 1000, 2000));
+  ASSERT_TRUE(sample.has_value());
+  EXPECT_EQ(sample->bytes, 2000000U);
+  EXPECT_EQ(sample->busy_time, Ms(1000));
+}
+
+TEST(LinkMeterTest, AResponseStartAfterCompletionFallsBackToTheFirstChunk) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 1000000, Ms(200));
+
+  const std::optional<LinkSample> sample =
+      meter.OnComplete(1, Timing(0, 5000, 1200));
+
+  ASSERT_TRUE(sample.has_value());
+  EXPECT_EQ(sample->busy_time, Ms(1000));
+  EXPECT_EQ(sample->time_to_first_byte, Ms(5000));
+}
+
+TEST(LinkMeterTest, ResetForgetsEverything) {
+  LinkMeter meter(kMinimum);
+  meter.OnBytes(1, 8192, Ms(100));
+  meter.OnBytes(2, 8192, Ms(100));
+  meter.Reset();
+
+  EXPECT_EQ(meter.PendingBytes(), 0U);
+  EXPECT_EQ(meter.ActiveTransfers(), 0U);
+  meter.OnBytes(3, 1000000, Ms(50));
+  const std::optional<LinkSample> sample =
+      meter.OnComplete(3, Timing(0, 0, 1000));
+  ASSERT_TRUE(sample.has_value());
+  EXPECT_EQ(sample->bytes, 1000000U);
+  EXPECT_EQ(sample->busy_time, Ms(1000));
+}
+
+}
+}
