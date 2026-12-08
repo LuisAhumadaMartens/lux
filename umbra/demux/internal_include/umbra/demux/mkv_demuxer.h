@@ -73,6 +73,7 @@ class MatroskaDemuxer final : public Demuxer {
     bool video = false;
     bool discontinuity_pending = false;
     bool config_change_pending = false;
+    std::optional<int64_t> expected_pts;
   };
 
   using Advance = absl::StatusOr<std::optional<StepResult>>;
@@ -120,6 +121,7 @@ class MatroskaDemuxer final : public Demuxer {
                           const MkvBlock& block, int64_t first_pts);
   void EmitSample(Track& track, const penumbra::SharedBytes& frame,
                   const MkvFramePlan& plan);
+  void SnapToPreviousEnd(Track& track, MkvFramePlan& plan);
   [[nodiscard]] Track* FindTrack(uint64_t number);
   void ResetSegmentState();
   void ResetState(uint64_t offset);
