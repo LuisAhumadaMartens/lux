@@ -41,6 +41,23 @@ export class FakeMediaPlayer extends EventTarget {
     return this.tracks;
   }
 
+  addTextTrackFromUrl(url, kind, label, language) {
+    this.calls.push(["addTextTrackFromUrl", url, kind, label, language]);
+    const track = {
+      kind,
+      label,
+      language,
+      url,
+      mode: 0,
+      disposed: false,
+      dispose() {
+        this.disposed = true;
+      },
+    };
+    this.tracks.push(track);
+    return track;
+  }
+
   getStatistics() {
     return this.statistics;
   }
