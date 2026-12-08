@@ -19,6 +19,8 @@ struct Step {
 [[nodiscard]] UiState InitialState();
 [[nodiscard]] Step Reduce(const UiState& previous, const UiConfig& config,
                           Micros now_us, const Input& input);
+[[nodiscard]] FocusRegion ReconcileFocus(const UiState& state,
+                                         const UiConfig& config);
 [[nodiscard]] std::vector<std::string> CheckInvariants(const UiState& state,
                                                        const UiConfig& config);
 
