@@ -28,6 +28,7 @@ add_library(penumbra_desktop STATIC
   video/plane_layout.cc
   video/present_feedback.cc
   video/presenter_selection.cc
+  video/refresh_sequencer.cc
   video/surface_path.cc
   video/video_geometry.cc
   video/video_sink.cc
@@ -199,7 +200,7 @@ if(APPLE)
   target_sources(penumbra_desktop_port PRIVATE video/metal_presenter.mm)
   set_source_files_properties(video/metal_presenter.mm PROPERTIES
     COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
-  target_link_libraries(penumbra_desktop_port PRIVATE "-framework Metal" "-framework QuartzCore")
+  target_link_libraries(penumbra_desktop_port PRIVATE "-framework Metal" "-framework QuartzCore" "-framework AppKit")
 endif()
 add_library(penumbra::desktop_port ALIAS penumbra_desktop_port)
 target_include_directories(penumbra_desktop_port PUBLIC

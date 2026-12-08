@@ -103,6 +103,11 @@ class ModelPresenter final : public Presenter {
 
   void RequestRefresh(RefreshDemand demand) override { demand_ = demand; }
 
+  [[nodiscard]] bool CanPresent() const override {
+    return options_.drive != RefreshDrive::kDisplayLink ||
+           open_deadline_.has_value();
+  }
+
   void SetOverlaySource(std::shared_ptr<OverlaySource> source) override {
     overlay_source_ = std::move(source);
   }

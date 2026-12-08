@@ -242,6 +242,7 @@ class QueuedFrames final : public VideoFrameSource {
   }
 
   void Push(DecodedVideoFrame frame) { frames_.push_back(std::move(frame)); }
+  [[nodiscard]] size_t Remaining() const { return frames_.size(); }
 
  private:
   std::vector<DecodedVideoFrame> frames_;
@@ -315,6 +316,30 @@ TEST(DesktopVideoSinkSurfaceTest, RefusedSurfaceRepeatsTheRefreshAndIsADrop) {
             (std::vector<SurfaceEvent>{SurfaceEvent::kReleased}));
   ASSERT_TRUE(sink.RunFrame(MediaTime::FromMilliseconds(40)).ok());
   EXPECT_EQ(presenter->Stats().repeated_refreshes, 2U);
+}
+
+TEST(DesktopVideoSinkSurfaceTest, ADisplayLinkSinkTakesNoFrameOutsideARefresh) {
+  auto presenter = std::make_shared<ModelPresenter>(ModelPresenterOptions{
+      .drive = RefreshDrive::kDisplayLink,
+      .platform_timing = true,
+      .imported_surface_kinds = {SurfaceKind::kTexturePlanes},
+      .cpu_formats = {PixelFormat::kI420}});
+  DesktopVideoSink sink(presenter);
+  auto frames = std::make_shared<QueuedFrames>();
+  ASSERT_TRUE(sink.Start(frames).ok());
+  frames->Push(
+      conformance::MakeUniformI420Frame(MediaTime::FromMilliseconds(0)));
+  EXPECT_EQ(sink.RunFrame(MediaTime::FromMilliseconds(0)).code(),
+            absl::StatusCode::kFailedPrecondition);
+  EXPECT_EQ(sink.PlaybackQuality().dropped_frames, 0U);
+  EXPECT_EQ(frames->Remaining(), 1U);
+  EXPECT_TRUE(presenter
+                  ->RunRefresh([&] {
+                    return sink.RunFrame(MediaTime::FromMilliseconds(0));
+                  })
+                  .ok());
+  EXPECT_EQ(sink.PlaybackQuality().presented_frames, 1U);
+  EXPECT_EQ(frames->Remaining(), 0U);
 }
 
 TEST(PresentFeedbackQueueTest, DeliversInSubmissionOrder) {
