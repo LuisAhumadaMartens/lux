@@ -406,17 +406,18 @@ it, and the browser producer's tests compare their lines with it.
 | | Invariant | Test (`ReferenceEvidenceTest`) |
 |-|-----------|--------------------------------|
 | P1 | `port_attached` is the first record, once, with the initial ticket and `kApiVersion` | `TheFirstRecordAnnouncesThePortWithItsTicket` |
-| P2 | A frame that the sink takes, a frame that the selector passes over and a frame that the poll expires each leave one record with ticket, track, presentation time, duration, clock and stamp, in the order they left the queue | `EveryFrameTheSinkTakesOrLosesLeavesOneRecord`, `ASupersededFrameThatWasNotLateIsStillDropped` |
+| P2 | A frame that the sink takes, a frame that the selector passes over and a frame that the poll expires each leave one record with ticket, track, presentation time, duration, clock and stamp; the sink and the poll write after their own swap, so records of frames that left the queue on different threads may interleave | `EveryFrameTheSinkTakesOrLosesLeavesOneRecord`, `ASupersededFrameThatWasNotLateIsStillDropped` |
 | P3 | A frame whose pixels hold no stamp has an unknown value | `AFrameWithoutAReadableStampHasAnUnknownValue` |
 | P4 | A refused frame has `video_presented` and then `video_dropped` with `refused`, under the ticket it was queued under | `ARefusedFrameHasBothRecords` |
 | P5 | Frames before the seek position, and frames that a seek flushes, leave no record, and control records after a seek carry the new ticket | `ASeekLeavesNoRecordForTheFramesItDiscards` |
 | P6 | A sink and a poll that compete for the same frames leave exactly one record for each, under ThreadSanitizer too | `ASinkAndThePollNeverRecordTheSameFrameTwice` |
 | P7 | Every `StateChanged` event has a `player_state` record written before it, with the same state, track and ticket | `EveryStateEventHasARecordWrittenBeforeIt`, `EndOfStreamIsRecordedForEachTrackAndForThePlayer` |
 | P8 | The clock is recorded at start, stop, rate change, seek reset, audio stall and resume, and resynchronisation jump | `TheClockIsRecordedWhenItStartsStopsAndChangesRate`, `ASeekRecordsTheClockResetUnderTheNewTicket`, `AnAudioStallAndItsEndAreRecordedAsAHeldClock`, `AResynchronisationJumpOfTheClockIsRecorded` |
-| P9 | A player without a recorder builds no record and accepts a refused frame | `AnUnrecordedPlayerAcceptsARefusedFrame` |
+| P9 | A player without a recorder builds no record and accepts a refused frame | `ReferenceAudioPlayerTest.AnUnrecordedPlayerAcceptsARefusedFrame` |
 
-`DesktopVideoSinkContract.AFrameThePresenterRefusesIsHandedBack` and `AFrameThatCannotBePreparedIsHandedBack` cover
-the two refusal paths of the desktop sink.
+`DesktopVideoSinkContract.AFrameThePresenterRefusesIsHandedBack`, `AFrameThatCannotBePreparedIsHandedBack` and
+`AFrameThePresenterDropsWithoutAnErrorIsHandedBack` cover the refusal paths of the desktop sink; a presenter that
+counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 
 ## Status on main
 

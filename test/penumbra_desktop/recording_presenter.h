@@ -18,6 +18,10 @@ class RecordingPresenter final : public Presenter {
     if (request.frame != nullptr && !refusal_.ok()) {
       return refusal_;
     }
+    if (request.frame != nullptr && drop_silently_) {
+      ++stats_.dropped_frames;
+      return absl::OkStatus();
+    }
     if (request.frame != nullptr) {
       ++stats_.presented_frames;
       last_ = *request.frame;
@@ -68,9 +72,11 @@ class RecordingPresenter final : public Presenter {
   }
 
   void RefuseFrames(absl::Status status) { refusal_ = std::move(status); }
+  void DropFramesSilently() { drop_silently_ = true; }
 
  private:
   absl::Status refusal_;
+  bool drop_silently_ = false;
   PresenterStats stats_;
   std::optional<DecodedVideoFrame> last_;
   std::optional<PixelRect> bounds_;

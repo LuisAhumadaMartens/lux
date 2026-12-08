@@ -177,6 +177,16 @@ TEST(DesktopVideoSinkContract, AFrameThatCannotBePreparedIsHandedBack) {
   EXPECT_EQ(fixture.sink.PlaybackQuality().dropped_frames, 1U);
 }
 
+TEST(DesktopVideoSinkContract,
+     AFrameThePresenterDropsWithoutAnErrorIsHandedBack) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  fixture.presenter->DropFramesSilently();
+  EXPECT_TRUE(fixture.sink.RunFrame(MediaTime::FromMilliseconds(15)).ok());
+  EXPECT_EQ(fixture.source->Refused(), 1);
+  EXPECT_EQ(fixture.source->LastRefused(), MediaTime::FromMilliseconds(10));
+}
+
 TEST(DesktopVideoSinkContract, APresentedFrameIsNotHandedBack) {
   Fixture fixture;
   ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());

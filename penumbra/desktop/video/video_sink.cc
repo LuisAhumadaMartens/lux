@@ -1,5 +1,6 @@
 #include "penumbra/desktop/video/video_sink.h"
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -116,8 +117,9 @@ absl::Status DesktopVideoSink::RunFrame(MediaTime media_time) {
       break;
   }
   request.frame = &prepared->frame;
+  const uint64_t dropped_before = presenter_->Stats().dropped_frames;
   const absl::Status presented = presenter_->Present(request);
-  if (!presented.ok()) {
+  if (!presented.ok() || presenter_->Stats().dropped_frames > dropped_before) {
     frames_->OnFrameRefused(*due);
   }
   return presented;
