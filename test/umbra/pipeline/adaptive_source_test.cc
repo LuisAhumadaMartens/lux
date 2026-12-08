@@ -2443,6 +2443,73 @@ TEST(AdaptiveSourceTest, HlsTransportStreamDeliversSamplesAfterASeek) {
   fixture.Close();
 }
 
+std::vector<penumbra::EncodedSample> VideoSamples(const RecordingSink& sink) {
+  std::vector<penumbra::EncodedSample> video;
+  for (size_t index = 0; index < sink.samples.size(); ++index) {
+    if (sink.sample_track_ids.at(index) == 1) {
+      video.push_back(sink.samples.at(index));
+    }
+  }
+  return video;
+}
+
+TEST(AdaptiveSourceTest, HlsSeekIntoAMidGopSegmentStartsDecodingAtAKeyFrame) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "ts_mid_gop_320x180.ts"});
+  fixture.SeekTo(2, 2);
+  ASSERT_FALSE(fixture.sink->error.has_value());
+  const std::vector<penumbra::EncodedSample> video =
+      VideoSamples(*fixture.sink);
+  ASSERT_EQ(video.size(), 50U);
+  EXPECT_TRUE(video.front().key_frame);
+  EXPECT_TRUE(video.front().discontinuity);
+  EXPECT_EQ(std::ranges::count_if(video,
+                                  [](const penumbra::EncodedSample& sample) {
+                                    return sample.discontinuity;
+                                  }),
+            1);
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsSeekIntoAKeyFrameSegmentDropsNothing) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "h264_aac.ts"});
+  fixture.SeekTo(2, 2);
+  const std::vector<penumbra::EncodedSample> video =
+      VideoSamples(*fixture.sink);
+  ASSERT_EQ(video.size(), 50U);
+  EXPECT_TRUE(video.front().key_frame);
+  EXPECT_TRUE(video.front().discontinuity);
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsDiscontinuityIntoAMidGopSegmentWaitsForAKeyFrame) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 1}, {"h264_aac.ts", "ts_mid_gop_320x180.ts"});
+  fixture.Request(1);
+  ASSERT_FALSE(fixture.sink->error.has_value());
+  const std::vector<penumbra::EncodedSample> video =
+      VideoSamples(*fixture.sink);
+  ASSERT_EQ(video.size(), 100U);
+  EXPECT_TRUE(video.at(50).key_frame);
+  EXPECT_TRUE(video.at(50).discontinuity);
+  EXPECT_NE(video.at(50).config_change, nullptr);
+  const std::optional<penumbra::MediaTime> key_time =
+      penumbra::ToMediaTime(video.at(50).pts, penumbra::Rounding::kNearest);
+  ASSERT_TRUE(key_time.has_value());
+  EXPECT_EQ(key_time->InMicroseconds(), 4400000);
+  fixture.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsPlaysAMidGopSegmentOfTheSameSequenceUntouched) {
+  HlsSeekFixture fixture;
+  fixture.Start({0, 0}, {"h264_aac.ts", "ts_mid_gop_320x180.ts"});
+  fixture.Request(1);
+  ASSERT_FALSE(fixture.sink->error.has_value());
+  EXPECT_EQ(VideoSamples(*fixture.sink).size(), 125U);
+  fixture.Close();
+}
+
 TEST(AdaptiveSourceTest, HlsTransportStreamSeekKeepsTheOpenedDescription) {
   HlsSeekFixture fixture;
   fixture.Start({0, 0}, {"h264_aac.ts", "h264_aac.ts"});

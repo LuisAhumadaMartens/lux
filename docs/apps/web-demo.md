@@ -13,11 +13,16 @@ The web demo is a static page that runs the Lux engine in the browser. It is pub
   malformed address, a non-web scheme or an address that carries a user name and password is rejected with an
   explanation. A network failure from the player is reported with the cross-origin requirement, because the
   server must send `Access-Control-Allow-Origin` and an `https` page cannot load `http` media.
+- **Subtitle box.** An optional address of a SubRip, WebVTT, TTML, or ASS file. The page adds it to the player
+  with `addTextTrackFromUrl` after it sets the stream, shows it at once and lists it in the captions menu under
+  its filename. The subtitle server must allow cross-origin requests as well. A file that cannot be fetched or
+  parsed is dropped by the engine, so the captions menu simply does not list it. A subtitle address obeys the same
+  rules as a stream address, and a bad one is explained before anything loads.
 - **Presets.** Public test streams from `tools/site/demo/presets.json`. Each preset records its source page and
   its terms, and both appear next to the preset in the page.
 - **Permalinks.** The address bar always holds the current stream and the settings that differ from their
-  defaults. A preset is stored as `?preset=<id>`, any other stream as `?src=<url>`, and settings as
-  `#set.<key>=<value>`, the format that the settings panel already reads. Opening a permalink selects the stream
+  defaults. A preset is stored as `?preset=<id>`, any other stream as `?src=<url>`, a subtitle file as
+  `&sub=<url>`, and settings as `#set.<key>=<value>`, the format that the settings panel already reads. Opening a permalink selects the stream
   and applies the settings but does not start playback, because browsers refuse unattended playback.
 - **Statistics overlay.** The statistics button of the player shows the engine counters, the engine build, the
   output path that the capability probe selects for a reference H.264 and AAC stream, and whether the page is

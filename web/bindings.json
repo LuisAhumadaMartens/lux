@@ -78,6 +78,7 @@
     ["getStatistics", "(): LuxStatistics"],
     ["getTextTracks", "(): LuxTextTrack[]"],
     ["addTextTrack", "(kind: LuxTextTrackKind, label: string, language: string): LuxTextTrack"],
+    ["addTextTrackFromUrl", "(url: string, kind: LuxTextTrackKind, label: string, language: string): LuxTextTrack"],
     ["getSetting", "<K extends LuxSettingKey>(key: K): LuxSettingValues[K]"],
     ["setSetting", "<K extends LuxSettingKey>(key: K, value: LuxSettingValues[K]): void"]
   ]
