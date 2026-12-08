@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 
-import { buildDemo, demoFiles, engineFiles, repositoryRoot, sdkFiles } from "../demo/build.mjs";
+import { buildDemo, collectSdkFiles, demoFiles, engineFiles, importSpecifiers, repositoryRoot } from "../demo/build.mjs";
 import { checkPreset, checkPresets } from "../demo/check-presets.mjs";
 import { contextOptions, profiles } from "../demo/profiles.mjs";
 import { findPreset, presetKinds, validatePresets } from "../demo/presets.mjs";
@@ -26,19 +26,8 @@ function scratch() {
   return mkdtempSync(join(tmpdir(), "lux-demo-test-"));
 }
 
-function importsOf(source) {
-  const specifiers = [];
-  for (const match of source.matchAll(/(?:^|\n)\s*(?:import|export)\s[^"']*?from\s*["']([^"']+)["']/g)) {
-    specifiers.push(match[1]);
-  }
-  for (const match of source.matchAll(/(?:^|\n)\s*import\s*["']([^"']+)["']/g)) {
-    specifiers.push(match[1]);
-  }
-  for (const match of source.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) {
-    specifiers.push(match[1]);
-  }
-  return specifiers;
-}
+const importsOf = importSpecifiers;
+const sdkFiles = collectSdkFiles();
 
 test("parseSourceUrl accepts http and https addresses and normalises them", () => {
   assert.deepEqual(parseSourceUrl("  https://example.com/a b.m3u8 "), { ok: true, url: "https://example.com/a%20b.m3u8" });
@@ -171,15 +160,121 @@ test("the build copies the demo, the SDK and the tokens, and every relative impo
         assert.ok(existsSync(resolve(target, dirname(file), specifier)), `${file} imports ${specifier}`);
       }
     }
-    for (const sourceFile of readdirSync(join(repositoryRoot, "web")).filter((name) => name.endsWith(".mjs") && !name.endsWith(".test.mjs"))) {
-      if (sdkFiles.includes(sourceFile)) {
-        continue;
-      }
-      const importedBySdk = sdkFiles.some((file) => file.endsWith(".mjs")
-        && importsOf(readFileSync(join(repositoryRoot, "web", file), "utf8")).some((value) => value === `./${sourceFile}`));
-      assert.equal(importedBySdk, false, `${sourceFile} is imported by a copied SDK module but not copied`);
+    for (const file of sdkFiles) {
+      assert.ok(existsSync(join(target, "lux", file)), `lux/${file} is copied`);
     }
   } finally {
+    rmSync(output, { recursive: true, force: true });
+  }
+});
+
+function fixtureRoot(files) {
+  const root = scratch();
+  mkdirSync(join(root, "tools/site/demo"), { recursive: true });
+  writeFileSync(join(root, "tools/site/demo/index.html"), indexHtml);
+  for (const [name, source] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, "web", name)), { recursive: true });
+    writeFileSync(join(root, "web", name), source);
+  }
+  return root;
+}
+
+const fixtureEntries = {
+  "lux.mjs": "export const lux = 1;\n",
+  "fetch_transport.mjs": "export const a = 1;\n",
+  "output_selection.mjs": "export const b = 1;\n",
+  "settings_panel.mjs": "export const c = 1;\n",
+  "wasm-loader.mjs": "export const d = 1;\n",
+};
+
+test("collectSdkFiles follows static imports, re-exports and literal dynamic imports", () => {
+  const root = fixtureRoot({
+    ...fixtureEntries,
+    "lux_player_element.mjs": [
+      'import { one } from "./one.mjs";',
+      'import {',
+      '  two,',
+      '} from "./nested/two.mjs";',
+      'export * from "./reexported.mjs";',
+      'import "./effect.mjs";',
+      'const lazy = () => import("./lazy.mjs");',
+      'import { external } from "lux";',
+      "",
+    ].join("\n"),
+    "one.mjs": 'import { shared } from "./nested/shared.mjs";\n',
+    "nested/two.mjs": 'export { shared } from "./shared.mjs";\nimport "../up.mjs";\n',
+    "nested/shared.mjs": "export const shared = 1;\n",
+    "up.mjs": "export const up = 1;\n",
+    "reexported.mjs": "export const r = 1;\n",
+    "effect.mjs": "export const e = 1;\n",
+    "lazy.mjs": "export const l = 1;\n",
+    "unrelated.mjs": "export const u = 1;\n",
+  });
+  try {
+    assert.deepEqual(collectSdkFiles(root), [
+      "effect.mjs",
+      "fetch_transport.mjs",
+      "lazy.mjs",
+      "lux.mjs",
+      "lux_player_element.mjs",
+      "nested/shared.mjs",
+      "nested/two.mjs",
+      "one.mjs",
+      "output_selection.mjs",
+      "reexported.mjs",
+      "settings_panel.mjs",
+      "up.mjs",
+      "wasm-loader.mjs",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("collectSdkFiles fails when a module imported by the player element is missing", () => {
+  const root = fixtureRoot({
+    ...fixtureEntries,
+    "lux_player_element.mjs": 'import { LuxCaptions } from "./lux_captions.mjs";\n',
+  });
+  try {
+    assert.throws(() => collectSdkFiles(root), /The SDK module lux_captions.mjs does not exist under web\//);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("collectSdkFiles refuses an import that leaves web/", () => {
+  const root = fixtureRoot({
+    ...fixtureEntries,
+    "lux_player_element.mjs": 'import "../outside.mjs";\n',
+  });
+  try {
+    writeFileSync(join(root, "outside.mjs"), "export const o = 1;\n");
+    assert.throws(() => collectSdkFiles(root), /does not exist under web\//);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("the build copies every module a new SDK import reaches", () => {
+  const root = fixtureRoot({
+    ...fixtureEntries,
+    "lux_player_element.mjs": 'import "./fresh.mjs";\n',
+    "fresh.mjs": "export const f = 1;\n",
+  });
+  const output = scratch();
+  try {
+    for (const file of demoFiles.filter((name) => name !== "index.html")) {
+      writeFileSync(join(root, "tools/site/demo", file), file);
+    }
+    mkdirSync(join(root, "antumbra/generated"), { recursive: true });
+    writeFileSync(join(root, "antumbra/generated/design-tokens.css"), "");
+    mkdirSync(join(root, "web/generated/icons"), { recursive: true });
+    buildDemo({ output: join(output, "demo"), root });
+    assert.ok(existsSync(join(output, "demo/lux/fresh.mjs")));
+    assert.ok(!existsSync(join(output, "demo/lux/unrelated.mjs")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
     rmSync(output, { recursive: true, force: true });
   }
 });

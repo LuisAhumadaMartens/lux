@@ -51,8 +51,10 @@ cmake --workflow --preset wasm-release
 node tools/site/demo/build.mjs --output demo-site --engine build/wasm-release/web
 ```
 
-The build script copies the page, the public SDK modules from `web/`, the generated settings and strings, the
-icons and the design tokens. Serve `demo-site` from any static server.
+The build script copies the page, the SDK modules from `web/`, the icons and the design tokens. It finds the SDK
+modules by following the relative imports of the import map targets in `index.html`, so a new module that an SDK
+module imports is copied without a list to update. An import that does not resolve under `web/` fails the build.
+Serve `demo-site` from any static server.
 
 ## Servers that hide their range headers
 
