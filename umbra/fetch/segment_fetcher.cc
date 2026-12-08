@@ -143,6 +143,7 @@ struct Stream {
   absl::Status error;
   bool end_reported = false;
   bool waiting = false;
+  std::optional<StreamRestart> restart;
 };
 
 struct Request {
@@ -505,6 +506,24 @@ std::optional<size_t> LocateNext(const manifest::SegmentIndex& index,
   return low;
 }
 
+MediaTime RestartStart(const manifest::SegmentIndex& index,
+                       const StreamRestart& restart) {
+  const std::optional<size_t> first = LocateNext(index, restart.earliest);
+  if (!first.has_value()) {
+    return restart.earliest;
+  }
+  size_t chosen = *first;
+  if (restart.alignment == RestartAlignment::kFirstSegmentAtOrAfterEarliest &&
+      index.StartOf(chosen) < restart.earliest && chosen + 1 < index.size()) {
+    ++chosen;
+  }
+  if (const std::optional<size_t> last = LocateNext(index, restart.latest);
+      last.has_value() && chosen > *last) {
+    chosen = *last;
+  }
+  return index.StartOf(chosen);
+}
+
 uint64_t EstimateBytes(const manifest::Track& track,
                        const manifest::Segment& segment) {
   if (segment.byte_range.has_value() && segment.byte_range->length > 0) {
@@ -610,6 +629,8 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
   void ClearTrack(StreamKind kind);
   void SetSuccessor(StreamKind kind, std::optional<StreamSuccessor> successor);
   uint64_t Seek(MediaTime position);
+  std::optional<uint64_t> RestartStream(StreamKind kind,
+                                        const StreamRestart& restart);
   void OnBufferChanged();
   void Retry(StreamKind kind);
   [[nodiscard]] LoaderState State(StreamKind kind) const;
@@ -790,6 +811,7 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
     RecomputeFrontier(stream);
   }
   stream.generation = ++generation_;
+  stream.restart.reset();
   stream.selection = std::move(selection);
   stream.media_base_url = stream.selection.base_url;
   stream.provider = stream.selection.track->segments;
@@ -908,6 +930,33 @@ uint64_t SegmentFetcher::Impl::Seek(MediaTime position) {
   }
   Schedule();
   return generation_;
+}
+
+std::optional<uint64_t> SegmentFetcher::Impl::RestartStream(
+    StreamKind kind, const StreamRestart& restart) {
+  assert(sequence_.CalledOnValidSequence());
+  Stream& stream = StreamOf(kind);
+  if (!stream.selected || !stream.error.ok() || !restart.earliest.is_finite() ||
+      !restart.latest.is_finite() || restart.latest < restart.earliest) {
+    return std::nullopt;
+  }
+  CancelAll(stream);
+  stream.generation = ++generation_;
+  stream.frontier = restart.earliest;
+  stream.delivered_until = restart.earliest;
+  stream.last_init_key.reset();
+  stream.prefetched_init_key.clear();
+  stream.end_reported = false;
+  stream.waiting = false;
+  stream.restart.reset();
+  if (const manifest::SegmentIndex* index = stream.provider.Index();
+      index != nullptr) {
+    stream.frontier = RestartStart(*index, restart);
+    stream.delivered_until = stream.frontier;
+  } else {
+    stream.restart = restart;
+  }
+  return stream.generation;
 }
 
 void SegmentFetcher::Impl::OnBufferChanged() {
@@ -1172,6 +1221,11 @@ bool SegmentFetcher::Impl::PlanIndexFetch(StreamKind kind, Stream& stream) {
 bool SegmentFetcher::Impl::PlanMedia(StreamKind kind, Stream& stream,
                                      const manifest::SegmentIndex& index) {
   stream.waiting = false;
+  if (stream.restart.has_value()) {
+    stream.frontier = RestartStart(index, *stream.restart);
+    stream.delivered_until = stream.frontier;
+    stream.restart.reset();
+  }
   bool changed = false;
   const LoadWindow window = deps_.policy->WindowFor(kind);
   for (;;) {
@@ -1954,6 +2008,11 @@ void SegmentFetcher::SetSuccessor(StreamKind kind,
 
 uint64_t SegmentFetcher::Seek(penumbra::MediaTime position) {
   return impl_->Seek(position);
+}
+
+std::optional<uint64_t> SegmentFetcher::RestartStream(
+    StreamKind kind, const StreamRestart& restart) {
+  return impl_->RestartStream(kind, restart);
 }
 
 void SegmentFetcher::OnBufferChanged() { impl_->OnBufferChanged(); }

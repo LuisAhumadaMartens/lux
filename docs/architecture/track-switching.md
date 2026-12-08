@@ -260,11 +260,11 @@ Everything runs on the control sequence. The store and the planner hold no refer
 |------|-------|
 | `SampleStore`: replacement, splice, configuration in effect, rewind floor, `read_end` | Done, with `SampleStoreSpliceTest` |
 | `PlanTrackRestart`, `CommitPoint`, `RecallFloor` | Done, with `TrackSwitchPlanTest` |
-| `SampleSource::RestartTrack` and the fake source | Done, with `RestartContractTest`. The adaptive source still refuses |
+| `SampleSource::RestartTrack` and the fake source | Done, with `RestartContractTest` |
 | Contract version 17: `Player::TruncateTrack`, `PortLimits::truncation_guard`, fake port | Done, with `PortTest`. No production port sets the guard |
 | Stall rule in the state machine | Done (#975) |
 | State machine: manual selections restart and splice; delivered configurations reset on recreation | Open (#978) |
-| Adaptive source and segment fetcher: restart one stream kind | Open (#976) |
+| Adaptive source and segment fetcher: restart one stream kind | Done (#976), with `AdaptiveSourceRestartTest` and `RestartStreamTest`. The limits are in the [adaptive source](adaptive-source.md#limits) |
 | Conformance cases for truncation | Open (#977) |
 | MSE port truncation | Open (#979) |
 | Evidence tests for switch latency and continuity | Open (#980) |
