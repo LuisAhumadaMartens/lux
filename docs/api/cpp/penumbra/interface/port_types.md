@@ -396,6 +396,10 @@ Contract version of the port, which must equal kApiVersion.
 \var size_t penumbra::PortLimits::max_players
 Maximum number of concurrent players, at least 1.
 
+\var std::optional<TimeDelta> penumbra::PortLimits::truncation_guard
+Shortest distance ahead of the media time from which a player of the port can discard one track's samples.
+Unset when the port cannot give samples back, which is the default.
+
 \struct penumbra::FrameCounters
 Video frame counters of a player, reset with each generation.
 
