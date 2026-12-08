@@ -42,6 +42,9 @@ struct FakeFaults {
   bool ready_before_preroll = false;
   bool presenting_without_ready = false;
   bool end_before_last_output = false;
+  bool truncation_keeps_grant = false;
+  bool truncation_reports_state = false;
+  bool truncation_discards_other_track = false;
   bool half_known_display = false;
 };
 
@@ -141,6 +144,7 @@ class FakePlayer final : public Player {
   absl::Status ModelEmit(PlayerState state,
                          std::optional<uint32_t> track_id = std::nullopt);
   absl::Status ModelUpdate();
+  void DiscardOtherTracks(uint32_t track_id);
   PlayerConfig config_;
   SeekTicket ticket_;
   std::shared_ptr<PlayerCallbacks> callbacks_;

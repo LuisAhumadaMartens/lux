@@ -75,6 +75,9 @@ set(_broken_port_expectations
   "broken_ready_before_preroll|PresentationConformance|ReadyArrivesOnceAfterPrerollAndHoldsTheClock"
   "broken_presenting_without_ready|PresentationConformance|PresentingNeverPrecedesReady"
   "broken_end_before_last_output|PresentationConformance|EndOfStreamFollowsTheLastOutput"
+  "broken_truncation_keeps_grant|TruncationConformance|TruncationReplacesATracksMediaFromAnAccessPoint"
+  "broken_truncation_reports_state|TruncationConformance|TruncationReportsNoStateAndLeavesTheOtherTrack"
+  "broken_truncation_discards_other_track|TruncationConformance|TruncationReportsNoStateAndLeavesTheOtherTrack"
   "broken_half_known_display|OutputConformance|OutputConditionsAreWellFormedAndStartWithoutOverload")
 foreach(_expectation IN LISTS _broken_port_expectations)
   string(REPLACE "|" ";" _fields "${_expectation}")
