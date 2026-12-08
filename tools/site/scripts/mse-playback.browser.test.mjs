@@ -576,3 +576,65 @@ async function playFixture(path, fixture) {
     await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
   }
 }
+
+test("the engine is told the element's size and the height of the decoded video", { skip }, async () => {
+  const { server, origin } = await createFixtureServer();
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: 1 });
+    const failures = [];
+    page.on("pageerror", (error) => failures.push(error.message));
+    await page.goto(`${origin}/`);
+    await page.evaluate(async () => {
+      const { LuxPlayer } = await import("/lux.mjs");
+      const { default: createModule } = await import("/lux_web_bindings.mjs");
+      const module = await createModule();
+      const reports = [];
+      const exported = module._lux_web_mse_element;
+      module._lux_web_mse_element = (...args) => {
+        reports.push({ displayWidth: args[11], displayHeight: args[12], videoHeight: args[13] });
+        return exported(...args);
+      };
+      const video = document.createElement("video");
+      video.muted = true;
+      video.style.cssText = "display:block;width:200px;height:100px";
+      document.body.append(video);
+      const player = LuxPlayer.create(module, { video });
+      window.probe = { player, video, reports };
+      const loaded = new Promise((resolve) => video.addEventListener("loadedmetadata", resolve, { once: true }));
+      player.src = new URL("/clip.webm", location.href).href;
+      player.load();
+      await loaded;
+    });
+    const lastReport = () => page.evaluate(() => window.probe.reports[window.probe.reports.length - 1] ?? null);
+    await page.waitForFunction(() => {
+      const last = window.probe.reports[window.probe.reports.length - 1];
+      return last !== undefined && last.displayWidth === 200 && last.displayHeight === 100 && last.videoHeight === 90;
+    }, undefined, { timeout: 20000 });
+    await page.evaluate(() => {
+      window.probe.video.style.width = "300px";
+      window.probe.video.style.height = "150px";
+    });
+    await page.waitForFunction(() => {
+      const last = window.probe.reports[window.probe.reports.length - 1];
+      return last.displayWidth === 300 && last.displayHeight === 150;
+    }, undefined, { timeout: 20000 });
+    assert.equal((await lastReport()).videoHeight, 90);
+    await page.evaluate(() => {
+      window.probe.video.style.display = "none";
+    });
+    await page.waitForFunction(() => {
+      const last = window.probe.reports[window.probe.reports.length - 1];
+      return last.displayWidth === 0 && last.displayHeight === 0;
+    }, undefined, { timeout: 20000 });
+    assert.deepEqual(failures, []);
+    await page.evaluate(() => window.probe.player.dispose());
+  } finally {
+    if (browser !== undefined) {
+      await browser.close();
+    }
+    server.closeAllConnections();
+    await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  }
+});

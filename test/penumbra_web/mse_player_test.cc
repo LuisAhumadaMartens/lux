@@ -272,6 +272,36 @@ class MsePlayerTest : public ::testing::Test {
     return player_->GetSnapshot()->media_time;
   }
 
+  void DeliverElement(int32_t video_height, bool advancing = true) {
+    ElementSnapshot snapshot;
+    snapshot.epoch = ticket_;
+    snapshot.observed_at = clock_;
+    snapshot.current_time = Ms(1000);
+    snapshot.ready_state = ElementReadyState::kHaveFutureData;
+    snapshot.advancing = advancing;
+    snapshot.total_video_frames = delivered_total_;
+    snapshot.dropped_video_frames = delivered_dropped_;
+    snapshot.video_height = video_height;
+    source_.Deliver(snapshot);
+  }
+
+  void Steps(int32_t video_height, int count, uint64_t frames,
+             uint64_t dropped) {
+    for (int step = 0; step < count; ++step) {
+      clock_ += absl::Seconds(1);
+      delivered_total_ += frames;
+      delivered_dropped_ += dropped;
+      DeliverElement(video_height);
+    }
+  }
+
+  [[nodiscard]] int32_t Overload() const {
+    return player_->GetSnapshot()->output.overload_height;
+  }
+
+  uint64_t delivered_total_ = 0;
+  uint64_t delivered_dropped_ = 0;
+
   absl::Duration clock_ = absl::Seconds(100);
   FakeMediaSource source_{&clock_};
   std::shared_ptr<FakeFragmentMuxerFactory> muxers_ =
@@ -735,6 +765,239 @@ TEST_F(MsePlayerTest, FrameCountersRestartWithEachGeneration) {
   EXPECT_EQ(frames.decoded, 29U);
   EXPECT_EQ(frames.dropped, 1U);
   EXPECT_EQ(frames.corrupted, 0U);
+}
+
+TEST_F(MsePlayerTest, OutputStartsUnknownAndFollowsTheElementDisplayBox) {
+  Create();
+  StartPresenting();
+  EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
+
+  source_.display_width = 1280;
+  source_.display_height = 720;
+  source_.Notify();
+  OutputConditions output = player_->GetSnapshot()->output;
+  EXPECT_EQ(output.display_width, 1280);
+  EXPECT_EQ(output.display_height, 720);
+  EXPECT_EQ(output.overload_height, 0);
+
+  source_.display_width = 640;
+  source_.display_height = 360;
+  source_.Notify();
+  output = player_->GetSnapshot()->output;
+  EXPECT_EQ(output.display_width, 640);
+  EXPECT_EQ(output.display_height, 360);
+
+  source_.display_width = 0;
+  source_.display_height = 0;
+  source_.Notify();
+  EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
+}
+
+TEST_F(MsePlayerTest, AHalfKnownDisplayBoxIsReportedAsUnknown) {
+  Create();
+  StartPresenting();
+  source_.display_width = 640;
+  source_.display_height = 0;
+  source_.Notify();
+  EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
+  source_.display_width = 0;
+  source_.display_height = -3;
+  source_.Notify();
+  EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
+}
+
+TEST_F(MsePlayerTest,
+       TheDisplayBoxSurvivesSeeksAndSnapshotsOfAnOlderGeneration) {
+  Create();
+  StartPresenting();
+  source_.display_width = 800;
+  source_.display_height = 450;
+  source_.Notify();
+
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(2000)).ok());
+  EXPECT_EQ(player_->GetSnapshot()->output.display_width, 800);
+
+  ElementSnapshot stale = source_.Snapshot();
+  stale.epoch = ticket_ - 1;
+  stale.display_width = 400;
+  stale.display_height = 225;
+  source_.Deliver(stale);
+  EXPECT_EQ(player_->GetSnapshot()->output.display_width, 400);
+  EXPECT_EQ(player_->GetSnapshot()->output.display_height, 225);
+}
+
+TEST_F(MsePlayerTest, TwentyPercentDroppedOverAWindowSetsTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 7, 30, 6);
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, FivePercentDroppedDoesNotSetTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 20, 60, 3);
+  EXPECT_EQ(Overload(), 0);
+}
+
+TEST_F(MsePlayerTest, AWindowMustCompleteBeforeTheTriggerCanFire) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 5, 30, 30);
+  EXPECT_EQ(Overload(), 0);
+  Steps(1080, 1, 30, 30);
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, ASecondFiringAtAHigherHeightLeavesTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 7, 30, 6);
+  ASSERT_EQ(Overload(), 1080);
+  DeliverElement(2160);
+  Steps(2160, 7, 30, 6);
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, AFiringAtALowerHeightLowersTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 7, 30, 6);
+  ASSERT_EQ(Overload(), 1080);
+  DeliverElement(720);
+  Steps(720, 7, 30, 6);
+  EXPECT_EQ(Overload(), 720);
+}
+
+TEST_F(MsePlayerTest, ARepeatedFiringAtTheSameHeightKeepsTheValue) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 20, 30, 6);
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, AChangeOfVideoHeightRestartsTheWindow) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  Steps(720, 5, 30, 0);
+  EXPECT_EQ(Overload(), 0);
+  Steps(720, 3, 30, 0);
+  EXPECT_EQ(Overload(), 0);
+}
+
+TEST_F(MsePlayerTest, SeekRestartsTheDropWindowAndKeepsTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(2000)).ok());
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  EXPECT_EQ(Overload(), 0);
+  Steps(1080, 3, 30, 30);
+  EXPECT_EQ(Overload(), 1080);
+
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(3000)).ok());
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, FlushRestartsTheDropWindowAndKeepsTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  ++ticket_;
+  ASSERT_TRUE(player_->Flush(ticket_).ok());
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  EXPECT_EQ(Overload(), 0);
+  Steps(1080, 3, 30, 30);
+  EXPECT_EQ(Overload(), 1080);
+
+  ++ticket_;
+  ASSERT_TRUE(player_->Flush(ticket_).ok());
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest,
+       ARateChangeRestartsTheDropWindowAndKeepsTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  ASSERT_TRUE(player_->SetPlaybackRate(2.0).ok());
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  EXPECT_EQ(Overload(), 0);
+  Steps(1080, 3, 30, 30);
+  ASSERT_EQ(Overload(), 1080);
+  ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, DropsWhileThePlayheadIsNotAdvancingAreNotCounted) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 2, 30, 0);
+  for (int step = 0; step < 10; ++step) {
+    clock_ += absl::Seconds(1);
+    delivered_total_ += 30;
+    delivered_dropped_ += 30;
+    DeliverElement(1080, false);
+  }
+  clock_ += absl::Seconds(1);
+  DeliverElement(1080);
+  Steps(1080, 10, 30, 0);
+  EXPECT_EQ(Overload(), 0);
+}
+
+TEST_F(MsePlayerTest, AResumeFromPauseDoesNotCountTheFramesOfThePause) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 2, 30, 0);
+  ASSERT_TRUE(player_->SetPlaybackRate(0.0).ok());
+  delivered_total_ += 300;
+  delivered_dropped_ += 300;
+  DeliverElement(1080, false);
+  ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+  DeliverElement(1080);
+  Steps(1080, 10, 30, 0);
+  EXPECT_EQ(Overload(), 0);
+}
+
+TEST_F(MsePlayerTest, AnUnknownVideoHeightIsNeverAttributed) {
+  Create();
+  StartPresenting();
+  DeliverElement(0);
+  Steps(0, 20, 30, 30);
+  EXPECT_EQ(Overload(), 0);
+}
+
+TEST_F(MsePlayerTest, TheDropThresholdsComeFromTheDecoderSettings) {
+  PlayerConfig config;
+  config.decoder.dropped_frames_max_percent = 30;
+  config.decoder.dropped_frames_window_ms = 2000;
+  ASSERT_TRUE(TryCreate({VideoStream(), AudioStream()}, config).ok());
+  runner_->RunPending();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 5, 30, 6);
+  EXPECT_EQ(Overload(), 0);
+  Steps(1080, 5, 30, 12);
+  EXPECT_EQ(Overload(), 1080);
 }
 
 TEST_F(MsePlayerTest, SeekStartsANewGenerationFromEmptyBuffers) {
