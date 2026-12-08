@@ -22,6 +22,9 @@ RefreshPresentation(
     const std::shared_ptr<const Presentation>& previous, Presentation next,
     const std::function<void(std::string_view)>& warning_sink = {});
 
+[[nodiscard]] std::shared_ptr<const Presentation> JoinHlsMediaPeriods(
+    const std::shared_ptr<const Presentation>& presentation);
+
 }
 
 #endif

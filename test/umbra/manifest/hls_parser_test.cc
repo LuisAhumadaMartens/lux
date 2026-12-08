@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -516,6 +517,57 @@ TEST(HlsParserTest, AlignsPeriodsByDiscontinuitySequenceAcrossSegmentCounts) {
                 ->At(0)
                 .sequence_number,
             3);
+}
+
+TEST(HlsParserTest, JoinsMediaPeriodsIntoOneTrackWithTheWholeIndex) {
+  const auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:5\n"
+      "#EXT-X-DISCONTINUITY-SEQUENCE:3\n"
+      "#EXTINF:4,a\na0.ts\n#EXTINF:4,b\na1.ts\n"
+      "#EXT-X-DISCONTINUITY\n#EXTINF:4,c\nb0.ts\n"
+      "#EXT-X-DISCONTINUITY\n#EXTINF:2,d\nc0.ts\n#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->periods.size(), 3U);
+  const auto joined =
+      JoinHlsMediaPeriods(std::make_shared<const Presentation>(*parsed));
+  ASSERT_EQ(joined->periods.size(), 3U);
+  for (std::size_t period = 0; period < joined->periods.size(); ++period) {
+    EXPECT_EQ(joined->periods[period]->id, parsed->periods[period]->id);
+    EXPECT_EQ(joined->periods[period]->start, parsed->periods[period]->start);
+    ASSERT_EQ(joined->periods[period]->switching_sets.size(), 1U);
+    ASSERT_EQ(joined->periods[period]->switching_sets[0]->tracks.size(), 1U);
+    const Track& track = *joined->periods[period]->switching_sets[0]->tracks[0];
+    EXPECT_EQ(track.id, TrackId("hls/media"));
+    const SegmentIndex* index = track.segments.Index();
+    ASSERT_NE(index, nullptr);
+    ASSERT_EQ(index->size(), 4U);
+    EXPECT_EQ(index->FirstSequenceNumber(), 5);
+    EXPECT_EQ(index->At(0).uri, "a0.ts");
+    EXPECT_EQ(index->At(1).discontinuity_sequence, 3);
+    EXPECT_EQ(index->At(2).uri, "b0.ts");
+    EXPECT_EQ(index->At(2).discontinuity_sequence, 4);
+    EXPECT_EQ(index->At(3).uri, "c0.ts");
+    EXPECT_EQ(index->At(3).discontinuity_sequence, 5);
+    EXPECT_EQ(index->End(), penumbra::MediaTime::FromSeconds(14));
+  }
+  const auto again = JoinHlsMediaPeriods(joined);
+  EXPECT_EQ(again, joined);
+}
+
+TEST(HlsParserTest, LeavesPresentationsWithoutSeveralMediaPeriodsUnjoined) {
+  const auto single = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,a\na.ts\n"
+      "#EXT-X-ENDLIST\n");
+  ASSERT_TRUE(single.ok()) << single.status();
+  const auto shared_single = std::make_shared<const Presentation>(*single);
+  EXPECT_EQ(JoinHlsMediaPeriods(shared_single), shared_single);
+
+  const auto master = ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nv.m3u8\n");
+  ASSERT_TRUE(master.ok()) << master.status();
+  const auto shared_master = std::make_shared<const Presentation>(*master);
+  EXPECT_EQ(JoinHlsMediaPeriods(shared_master), shared_master);
+  EXPECT_EQ(JoinHlsMediaPeriods(nullptr), nullptr);
 }
 
 TEST(HlsParserTest, AppliesQueryAndImportedVariablesAndRejectsUndefinedNames) {
