@@ -98,6 +98,37 @@ TEST(AudioContinuityTest, AResetStartPadsTheFirstBufferWithSilence) {
   EXPECT_EQ(continuity.ExpectedStart(), MediaTime::FromMilliseconds(30'270));
 }
 
+TEST(AudioContinuityTest, AResetStartTrimsAFrameStraddlingItToTheStart) {
+  AudioContinuity continuity;
+  continuity.Reset(MediaTime::FromMicroseconds(7'000'000));
+  const AudioContinuityPlan plan =
+      continuity.Plan(MediaTime::FromMicroseconds(6'997'333), kBufferUs,
+                      kFrames, kUsPerFrame, kMaxSilence);
+  EXPECT_EQ(plan.skip_frames, 128U);
+  EXPECT_EQ(plan.silence_frames, 0U);
+  EXPECT_EQ(continuity.ExpectedStart(), MediaTime::FromMicroseconds(7'017'333));
+}
+
+TEST(AudioContinuityTest, AResetStartPadsAFrameStartingAfterItBySamples) {
+  AudioContinuity continuity;
+  continuity.Reset(MediaTime::FromMicroseconds(7'000'000));
+  const AudioContinuityPlan plan =
+      continuity.Plan(MediaTime::FromMicroseconds(7'003'000), kBufferUs,
+                      kFrames, kUsPerFrame, kMaxSilence);
+  EXPECT_EQ(plan.silence_frames, 144U);
+  EXPECT_EQ(plan.skip_frames, 0U);
+}
+
+TEST(AudioContinuityTest, AResetStartIsExactOnlyForTheFirstBuffer) {
+  AudioContinuity continuity;
+  continuity.Reset(MediaTime::FromMilliseconds(1'000));
+  ASSERT_EQ(PlanAt(continuity, 1'000).skip_frames, 0U);
+  const AudioContinuityPlan early =
+      continuity.Plan(MediaTime::FromMicroseconds(1'020'000 - 3'000), kBufferUs,
+                      kFrames, kUsPerFrame, kMaxSilence);
+  EXPECT_EQ(early.skip_frames, 0U);
+}
+
 TEST(AudioContinuityTest, ALargeJumpIsADiscontinuityNotASilenceGap) {
   AudioContinuity continuity;
   ASSERT_EQ(PlanAt(continuity, 0).silence_frames, 0U);

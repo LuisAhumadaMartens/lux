@@ -1234,6 +1234,30 @@ TEST_F(ReferenceAudioPlayerTest, ASeekTrimsAudioBeforeThePosition) {
   EXPECT_TRUE(AllEqual(left, kFadeFrames, left.size(), 0.25F));
   Stop();
 }
+TEST_F(ReferenceAudioPlayerTest, ASeekTrimsAFrameStraddlingThePositionToIt) {
+  Create();
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(30003)).ok());
+  });
+  WriteAudio(30000, 2, 2);
+  WriteAudio(30200, 1, 2);
+  const std::vector<float> left = ReadLeftChannel(19200);
+  ASSERT_EQ(left.size(), 14256U);
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, ASeekPadsAFrameStartingJustAfterThePosition) {
+  Create();
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(30000)).ok());
+  });
+  WriteAudio(30003, 2, 2);
+  WriteAudio(30203, 1, 2);
+  const std::vector<float> left = ReadLeftChannel(19200);
+  ASSERT_EQ(left.size(), 14400U + 144U);
+  Stop();
+}
+
 TEST_F(ReferenceAudioPlayerTest, ASeekDropsAudioEntirelyBeforeThePosition) {
   Create();
   Run([&] { ASSERT_TRUE(player_->Seek(2, MediaTime::FromSeconds(30)).ok()); });
@@ -1881,6 +1905,62 @@ TEST_F(ReferencePresentationTest, SeekReturnsToPrerollingWithoutOldEvents) {
   for (size_t index = seen; index < events_->events.size(); ++index) {
     EXPECT_EQ(events_->events[index].ticket, 2U);
   }
+  Run([&] {
+    auto frame = player_->GetCurrentFrame(kVideoTrack);
+    ASSERT_TRUE(frame.ok()) << frame.status();
+    ASSERT_TRUE(frame->has_value());
+    EXPECT_EQ((*frame)->presentation_time, MediaTime::FromSeconds(20));
+  });
+  Stop();
+}
+
+TEST_F(ReferencePresentationTest, AnAccurateSeekKeepsTheFrameHoldingTheTarget) {
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 2), 2);
+  ASSERT_TRUE(TryWriteVideo(0));
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(20015)).ok());
+  });
+  ASSERT_EQ(FeedAudio(20000, 2, 2), 2);
+  ASSERT_TRUE(TryWriteVideo(599, 2));
+  ASSERT_TRUE(TryWriteVideo(600, 2));
+  ASSERT_TRUE(TryWriteVideo(601, 2));
+  Run([&] {
+    auto frame = player_->GetCurrentFrame(kVideoTrack);
+    ASSERT_TRUE(frame.ok()) << frame.status();
+    ASSERT_TRUE(frame->has_value());
+    EXPECT_EQ((*frame)->presentation_time, MediaTime::FromSeconds(20));
+  });
+  Stop();
+}
+
+TEST_F(ReferencePresentationTest, AnAccurateSeekOnAFrameStartKeepsThatFrame) {
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 2), 2);
+  ASSERT_TRUE(TryWriteVideo(0));
+  Run([&] { ASSERT_TRUE(player_->Seek(2, MediaTime::FromSeconds(20)).ok()); });
+  ASSERT_EQ(FeedAudio(20000, 2, 2), 2);
+  ASSERT_TRUE(TryWriteVideo(599, 2));
+  ASSERT_TRUE(TryWriteVideo(600, 2));
+  Run([&] {
+    auto frame = player_->GetCurrentFrame(kVideoTrack);
+    ASSERT_TRUE(frame.ok()) << frame.status();
+    ASSERT_TRUE(frame->has_value());
+    EXPECT_EQ((*frame)->presentation_time, MediaTime::FromSeconds(20));
+  });
+  Stop();
+}
+
+TEST_F(ReferencePresentationTest, AnAccurateSeekInsideTheLastFrameKeepsIt) {
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 2), 2);
+  ASSERT_TRUE(TryWriteVideo(0));
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(20030)).ok());
+  });
+  ASSERT_EQ(FeedAudio(20000, 2, 2), 2);
+  ASSERT_TRUE(TryWriteVideo(599, 2));
+  ASSERT_TRUE(TryWriteVideo(600, 2));
   Run([&] {
     auto frame = player_->GetCurrentFrame(kVideoTrack);
     ASSERT_TRUE(frame.ok()) << frame.status();

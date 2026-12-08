@@ -94,6 +94,12 @@ retaining data or publishing an event. Reject future tickets with `kInvalidArgum
 the port generation unchanged. Flush clears pending data, decoded queues, grants and EOS state but preserves
 the media position; Seek also resets the clock to the requested finite position. Counters reset with a generation.
 
+After a Seek the port presents the frame whose interval `[pts, pts + duration)` contains the position, so it discards
+only decoded frames that end at or before it (a frame with no duration is discarded when it starts before the
+position). Audio starts at the position to within one sample: the frame that straddles the position is trimmed to it
+and a first frame that starts after it is preceded by silence. The reference player applies the same exact alignment
+to the first audio buffer of a generation, and only to that buffer: later buffers keep the 10 ms jitter tolerance.
+
 `NeedsData{track_id,max_samples}` grants **one** write or EOS for that stream and ticket. The maximum is positive;
 there may be only one outstanding grant per stream. An accepted write of 1..max samples consumes the whole grant,
 even if smaller than the maximum. Invalid writes do not consume it. Reject unsolicited writes with
