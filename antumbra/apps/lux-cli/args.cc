@@ -201,6 +201,7 @@ enum class OptionKind {
   kTrace,
   kCaBundle,
   kEvidence,
+  kScenario,
   kSource,
   kUnknown,
 };
@@ -231,6 +232,9 @@ OptionKind Classify(std::string_view argument) {
   if (argument == "--evidence") {
     return OptionKind::kEvidence;
   }
+  if (argument == "--scenario") {
+    return OptionKind::kScenario;
+  }
   if (argument.starts_with('-')) {
     return OptionKind::kUnknown;
   }
@@ -240,7 +244,8 @@ OptionKind Classify(std::string_view argument) {
 bool RequiresValue(OptionKind kind) {
   return kind == OptionKind::kSet || kind == OptionKind::kStart ||
          kind == OptionKind::kLogLevel || kind == OptionKind::kTrace ||
-         kind == OptionKind::kCaBundle || kind == OptionKind::kEvidence;
+         kind == OptionKind::kCaBundle || kind == OptionKind::kEvidence ||
+         kind == OptionKind::kScenario;
 }
 
 std::optional<std::string> NextValue(const std::vector<std::string>& args,
@@ -313,6 +318,13 @@ bool ApplyOption(OptionKind kind, std::string value, Options* options,
       }
       options->evidence_path = std::move(value);
       break;
+    case OptionKind::kScenario:
+      if (value.empty()) {
+        *error = "--scenario requires a non-empty path";
+        return false;
+      }
+      options->scenario_path = std::move(value);
+      break;
     case OptionKind::kSource:
     case OptionKind::kUnknown:
       break;
@@ -363,6 +375,10 @@ ParseResult ParseArguments(const std::vector<std::string>& args) {
       !result.options.list_settings && !has_source) {
     result.error = "a URL or path is required";
   }
+  if (result.error.empty() && result.options.scenario_path.has_value() &&
+      result.options.start_seconds.has_value()) {
+    result.error = "--start cannot be combined with --scenario";
+  }
   return result;
 }
 
@@ -376,6 +392,7 @@ std::string HelpText() {
          "  --log-level <level>   verbose, debug, info, warning or error\n"
          "  --trace <categories>  Enable trace categories\n"
          "  --evidence <path>     Write the playback evidence log to a file\n"
+         "  --scenario <path>     Apply the steps of a scenario file\n"
          "  --stats               Print playback statistics\n"
          "  --version             Print version\n"
          "  --help                Print this help\n"
