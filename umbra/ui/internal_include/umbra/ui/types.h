@@ -90,6 +90,7 @@ struct UiConfig {
   bool ads_show_pod_position = true;
   AdKeyboardShortcuts ads_keyboard_shortcuts =
       AdKeyboardShortcuts::kMediaKeysOnly;
+  friend bool operator==(const UiConfig&, const UiConfig&) = default;
 };
 
 }
