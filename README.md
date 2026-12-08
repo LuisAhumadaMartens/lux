@@ -23,7 +23,7 @@ see [ADR-0041](docs/adr/0041-releases-and-package-publication.md).
 
 ## What works today
 
-Checked on `main` (commit 0edc5e0, 7 December 2026; the 60 s rows and the video-only and audio-only row were re-run with the presentation controller of #900 applied) on macOS arm64 with the `debug` preset. `lux-cli` was
+Checked on `main` (commit 18b60b9, 7 December 2026) on macOS arm64 with the `debug` preset. `lux-cli` was
 built from a clean worktree following the quick start below and run on generated 10 s and 60 s H.264 and AAC
 clips, with `--stats` printing the dropped-frame count. The HLS rows use streams that `ffmpeg` segmented from a
 10 s H.264 and AAC clip, served from a loopback HTTP server:
@@ -42,9 +42,14 @@ clips, with `--stats` printing the dropped-frame count. The HLS rows use streams
 | HLS multivariant playlist (two TS renditions), loopback HTTP | `lux-cli --headless --stats http://127.0.0.1:…/master.m3u8` | Exits 0 after 10.9 s, 0 dropped frames, dummy audio output opened. |
 | HLS TS media and multivariant playlists, windowed | `lux-cli --stats http://127.0.0.1:…/index.m3u8` | Exit 0 after 10.6 s and 10.5 s, 0 dropped frames, Core Audio output opened. |
 | HLS TS media playlist with `--start 8` | `lux-cli --headless --start 8 http://127.0.0.1:…/index.m3u8` | Exits 0 after 3.9 s, the remaining part of the stream. |
+| Conformance vector: Apple Bip Bop advanced fMP4 HLS (600 s, remote), `--start 592` | `lux-cli --headless --stats --start 592 https://devstreaming-cdn.apple.com/…/img_bipbop_adv_example_fmp4/master.m3u8` | Exits 0 after 14.3 s, `timeupdate` positions increase to 600.0 s, 32 dropped frames, dummy audio output opened. |
+| Conformance vector: Apple Bip Bop 16:9 HLS (1,800 s, remote), `--start 1792` | `lux-cli --headless --stats --start 1792 https://devstreaming-cdn.apple.com/…/bipbop_16x9_variant.m3u8` | Does not finish: the alternate audio rendition restarts at its first segment, so the clock never reaches the end ([#990](https://github.com/LuisAhumadaMartens/lux/issues/990)). Played from the start, the H.264 decoder reports slice errors after about 40 s on one run. |
+| Conformance vectors: DASH-IF livesim2 `testpic_2s` VOD (3,600 s), DASH-IF `MultiRatePatched` (594 s), Akamai Big Buck Bunny 30 fps (634.6 s) and the DASH-IF audio-only `SegmentBase` vector (653.8 s), remote, `--start` 8 to 10 s before the end | `lux-cli --headless --stats --start 3590 https://livesim.dashif.org/vod/testpic_2s/Manifest.mpd` | Each exits 0 after 9 to 12 s, `timeupdate` positions increase to the duration, 0 dropped frames, dummy audio output opened. |
+| Conformance vector: DASH-IF multi-period (two periods, 594 s), `--start 586` | `lux-cli --headless --stats --start 586 https://dash.akamaized.net/dash264/TestCases/5a/nomor/1.mpd` | Exits 0 after 9.2 s, positions increase to 594.0 s, 0 dropped frames. Crossing the period boundary in real time was not run to the end. |
 
 Headless mode uses null video output and dummy audio output. Exit status, elapsed time, dropped frames and,
-where noted, the audio output opening were observed. Whether every decoded frame is presented, and seek
+where noted, the audio output opening were observed. The remote conformance vectors were played near their end
+with `--start`, so those rows exercise one seek at startup, not a full run. Whether every decoded frame is presented, and seek
 accuracy beyond `--start`, were not measured; the decoder, pipeline and A/V synchronisation tests check those
 separately. No screenshot is included because a screen capture on the verifying machine returned a black image.
 Captions were not exercised: `lux-cli` does not select tracks.
@@ -54,8 +59,8 @@ Captions were not exercised: `lux-cli` does not select tracks.
 | Containers | Partial | MP4 and fragmented MP4, MPEG-TS and Matroska/WebM demuxers, plus an FFmpeg fallback demuxer, with fixture and fuzz tests. |
 | Video and audio codecs | Partial | Desktop software decode paths cover H.264, HEVC, VP8, VP9, AV1 (dav1d), AAC, Opus, Vorbis, MP3, AC-3, E-AC-3 and FLAC. Hardware decode and HDR are planned. |
 | Progressive playback | Partial | MP4, WebM and MPEG-TS files play in real time in the runs above. Seek accuracy beyond `--start` and unit tests, and A/V synchronisation over long runs, remain open ([M1](https://github.com/LuisAhumadaMartens/lux/milestone/2)). |
-| HLS | Partial | Media and multivariant playlists with MPEG-TS or fMP4 segments play in real time with audio in the runs above. The engine can switch fMP4 and MPEG-TS video variants in tests. Conformance-vector playback and broader rendition coverage remain open. |
-| DASH | Partial | A `SegmentTemplate` stream plays in real time in the run above. `SegmentBase` and multi-period support have focused tests. Live and adaptive playback still need wider verification. |
+| HLS | Partial | Media and multivariant playlists with MPEG-TS or fMP4 segments play in real time with audio in the runs above. The engine can switch fMP4 and MPEG-TS video variants in tests. The Apple fMP4 vector plays to its end after a seek; the Bip Bop 16:9 vector with an alternate audio rendition does not ([#990](https://github.com/LuisAhumadaMartens/lux/issues/990)). Live playlists and a full real-time run of a vector remain open. |
+| DASH | Partial | A `SegmentTemplate` stream plays in real time in the run above, and four remote DASH-IF and Akamai vectors (`SegmentTemplate`, `SegmentBase`, multi-period, one-hour VOD) play to their end after a seek. Live playback and a full real-time run of a vector remain open. |
 | Adaptive bitrate | Partial | Bandwidth estimation and selection logic exist with simulation tests; end-to-end switching on the conformance set is not shown. |
 | Text tracks | Partial | WebVTT, SubRip, TTML/IMSC, an ASS/SSA subset and CEA-608/708 parse or decode with unit and golden tests. Desktop caption rendering is partial and `lux-cli` does not select tracks. |
 | Ads | Partial | VAST 4 parsing, ad scheduling, media-file selection and beacons are built and tested. They are not wired into `lux-cli`. IMA, DAI and SGAI playback integration is planned. |
