@@ -329,7 +329,10 @@ class Core final : public MediaSourceClient,
     RelieveQuota(*track);
     Evict(*track);
     FinishInput();
-    EvaluateEnd();
+    CloseGap();
+    if (!EvaluateEnd()) {
+      EvaluatePresentation();
+    }
     GrantEligible();
   }
 
