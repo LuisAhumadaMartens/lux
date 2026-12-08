@@ -3,6 +3,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <future>
 #include <limits>
@@ -25,6 +26,7 @@
 #include "gtest/gtest.h"
 #include "http_test_server.h"
 #include "penumbra/desktop/av_sync_capture.h"
+#include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/interface.h"
 #include "penumbra/interface/media_time.h"
@@ -35,6 +37,7 @@
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/stream_provider.h"
 #include "penumbra/interface/task_runner.h"
+#include "penumbra/reference_player/audio_converter_provider.h"
 
 namespace penumbra::desktop {
 namespace {
@@ -652,6 +655,38 @@ TEST(DesktopPortTest, CapturePresentationClockUsesPlaybackRate) {
             MediaTime::FromSeconds(2));
   EXPECT_EQ(AvSyncCapture(2.0).PlaybackMediaTime(elapsed),
             MediaTime::FromSeconds(8));
+}
+
+TEST(DesktopPortTest, PausingTheAudioRateKeepsTheStretchRateForNewConverters) {
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok()) << port.status();
+  auto* const provider =
+      dynamic_cast<ReferenceAudioConverterProvider*>(port->get());
+  ASSERT_NE(provider, nullptr);
+  ASSERT_TRUE(provider->ConfigureAudioRateRange(0.25, 4.0).ok());
+  ASSERT_TRUE(provider->SetAudioRate(0.5).ok());
+  ASSERT_TRUE(provider->SetAudioRate(0.0).ok());
+
+  constexpr int32_t kFrames = 4800;
+  const std::vector<float> samples(static_cast<size_t>(kFrames) * 2U, 0.25F);
+  DecodedAudioBuffer buffer;
+  buffer.presentation_time = MediaTime::Zero();
+  buffer.frame_count = kFrames;
+  buffer.sample_rate = 48000;
+  buffer.channel_count = 2;
+  buffer.format = SampleFormat::kF32;
+  buffer.planes[0] = reinterpret_cast<const uint8_t*>(samples.data());
+  StreamConfig stream;
+  stream.info.track_id = 1;
+  stream.info.codec = CodecId::kAac;
+  stream.info.format = AudioInfo{.sample_rate = 48000,
+                                 .channel_count = 2,
+                                 .channel_mask = 0,
+                                 .sample_format = SampleFormat::kF32};
+
+  const auto converted = provider->ConvertAudio(stream, buffer);
+  ASSERT_TRUE(converted.ok()) << converted.status();
+  EXPECT_EQ(converted->size(), static_cast<size_t>(kFrames) * 2U * 2U);
 }
 
 TEST(DesktopPortTest, ExposesFileAndHttpByteStreamProviders) {

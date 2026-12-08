@@ -4,15 +4,20 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <initializer_list>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <random>
 #include <span>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -24,6 +29,7 @@
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/fallback_demuxer.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/interface.h"
@@ -36,6 +42,7 @@
 #include "penumbra/interface/stream_provider.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra/reference_player/audio_converter_provider.h"
+#include "penumbra/reference_player/frame_stamp.h"
 #include "penumbra/reference_player/player.h"
 #include "penumbra_conformance/control_runner_adapter.h"
 #include "umbra/base/task_runner.h"
@@ -97,16 +104,18 @@ class TestAudioSink final : public AudioSink {
 };
 
 constexpr int32_t kAudioFramesPerSample = 4800;
+constexpr uint32_t kStampStream = 3;
 
 class SyntheticDecoder final : public Decoder {
  public:
   SyntheticDecoder(StreamConfig stream, SeekTicket ticket,
                    std::shared_ptr<DecoderCallbacks> callbacks,
-                   std::shared_ptr<ControlTaskRunner> control)
+                   std::shared_ptr<ControlTaskRunner> control, bool stamped)
       : stream_(std::move(stream)),
         ticket_(ticket),
         callbacks_(std::move(callbacks)),
-        control_(std::move(control)) {
+        control_(std::move(control)),
+        stamped_(stamped) {
     Request();
   }
 
@@ -151,18 +160,8 @@ class SyntheticDecoder final : public Decoder {
       if (sample.track_id != stream_.info.track_id || !time.has_value()) {
         return absl::InvalidArgumentError("invalid synthetic sample");
       }
-      auto storage = std::make_shared<std::array<uint8_t, 6>>(
-          std::array<uint8_t, 6>{16, 128, 128, 128, 128, 128});
-      DecodedVideoFrame frame;
-      frame.presentation_time = *time;
-      frame.duration = TimeDelta::FromMilliseconds(33);
-      frame.width = 2;
-      frame.height = 2;
-      frame.format = PixelFormat::kI420;
-      frame.planes = {{{.data = storage->data(), .stride = 2},
-                       {.data = &storage->at(4), .stride = 1},
-                       {.data = &storage->at(5), .stride = 1}}};
-      frame.storage = std::move(storage);
+      DecodedVideoFrame frame =
+          stamped_ ? StampedFrame(sample, *time) : PlainFrame(*time);
       auto status = callbacks_->OnDecoded(
           {.ticket = ticket_, .detail = std::move(frame)});
       if (!status.ok()) {
@@ -201,6 +200,54 @@ class SyntheticDecoder final : public Decoder {
   }
 
  private:
+  static DecodedVideoFrame PlainFrame(MediaTime time) {
+    auto storage = std::make_shared<std::array<uint8_t, 6>>(
+        std::array<uint8_t, 6>{16, 128, 128, 128, 128, 128});
+    DecodedVideoFrame frame;
+    frame.presentation_time = time;
+    frame.duration = TimeDelta::FromMilliseconds(33);
+    frame.width = 2;
+    frame.height = 2;
+    frame.format = PixelFormat::kI420;
+    frame.planes = {{{.data = storage->data(), .stride = 2},
+                     {.data = &storage->at(4), .stride = 1},
+                     {.data = &storage->at(5), .stride = 1}}};
+    frame.storage = std::move(storage);
+    return frame;
+  }
+
+  static DecodedVideoFrame StampedFrame(const EncodedSample& sample,
+                                        MediaTime time) {
+    constexpr size_t kSide = 64;
+    constexpr size_t kChroma = kSide / 2;
+    constexpr size_t kLuma = kSide * kSide;
+    constexpr size_t kChromaPlane = kChroma * kChroma;
+    auto storage = std::make_shared<std::vector<uint8_t>>(
+        kLuma + (2 * kChromaPlane), uint8_t{128});
+    const std::span<uint8_t> bytes(*storage);
+    const auto index = static_cast<uint32_t>(sample.pts.value / 3000);
+    const std::optional<uint32_t> word =
+        PackFrameStamp({.stream = kStampStream, .frame = index});
+    EXPECT_TRUE(word.has_value());
+    EXPECT_TRUE(DrawFrameStamp(
+        *word, bytes.first(kLuma), static_cast<int32_t>(kSide),
+        static_cast<int32_t>(kSide), static_cast<int32_t>(kSide)));
+    DecodedVideoFrame frame;
+    frame.presentation_time = time;
+    frame.duration = TimeDelta::FromMilliseconds(33);
+    frame.width = static_cast<int32_t>(kSide);
+    frame.height = static_cast<int32_t>(kSide);
+    frame.format = PixelFormat::kI420;
+    frame.planes = {{{.data = bytes.first(kLuma).data(),
+                      .stride = static_cast<int32_t>(kSide)},
+                     {.data = bytes.subspan(kLuma, kChromaPlane).data(),
+                      .stride = static_cast<int32_t>(kChroma)},
+                     {.data = bytes.subspan(kLuma + kChromaPlane).data(),
+                      .stride = static_cast<int32_t>(kChroma)}}};
+    frame.storage = std::move(storage);
+    return frame;
+  }
+
   void Request() {
     granted_ = true;
     const auto callbacks = callbacks_;
@@ -221,6 +268,7 @@ class SyntheticDecoder final : public Decoder {
   std::shared_ptr<ControlTaskRunner> control_;
   bool granted_ = false;
   bool stopped_ = false;
+  bool stamped_;
 };
 
 class SyntheticPort final : public Port,
@@ -287,8 +335,9 @@ class SyntheticPort final : public Port,
       const DecoderCandidate& candidate, StreamConfig config, SeekTicket ticket,
       std::shared_ptr<DecoderCallbacks> callbacks) override {
     static_cast<void>(candidate);
-    return std::unique_ptr<Decoder>(new SyntheticDecoder(
-        std::move(config), ticket, std::move(callbacks), control_));
+    return std::unique_ptr<Decoder>(
+        new SyntheticDecoder(std::move(config), ticket, std::move(callbacks),
+                             control_, stamped_frames));
   }
   absl::StatusOr<std::unique_ptr<VideoSink>> CreateVideoSink(
       OutputMode mode) override {
@@ -370,6 +419,7 @@ class SyntheticPort final : public Port,
   std::shared_ptr<VideoFrameSource> frames;
   std::shared_ptr<AudioSource> audio;
   std::deque<std::shared_ptr<AudioSource>> extra_audio;
+  bool stamped_frames = false;
   TimeDelta latency = TimeDelta::FromMilliseconds(25);
 
  private:
@@ -377,13 +427,59 @@ class SyntheticPort final : public Port,
   std::shared_ptr<ControlTaskRunner> control_;
 };
 
+class CollectingRecorder final : public EvidenceRecorder {
+ public:
+  void Record(const EvidenceRecord& record) noexcept override {
+    const std::scoped_lock lock(mutex_);
+    records_.push_back(record);
+  }
+
+  [[nodiscard]] int64_t NowNs() const noexcept override { return 0; }
+
+  void MarkStateEvent() {
+    const std::scoped_lock lock(mutex_);
+    state_event_marks_.push_back(records_.size());
+  }
+
+  [[nodiscard]] std::vector<EvidenceRecord> Records() const {
+    const std::scoped_lock lock(mutex_);
+    return records_;
+  }
+
+  [[nodiscard]] std::vector<EvidenceRecord> Of(
+      std::initializer_list<EvidenceKind> kinds) const {
+    std::vector<EvidenceRecord> result;
+    for (const EvidenceRecord& record : Records()) {
+      if (std::ranges::find(kinds, record.kind) != kinds.end()) {
+        result.push_back(record);
+      }
+    }
+    return result;
+  }
+
+  [[nodiscard]] std::vector<size_t> StateEventMarks() const {
+    const std::scoped_lock lock(mutex_);
+    return state_event_marks_;
+  }
+
+ private:
+  mutable std::mutex mutex_;
+  std::vector<EvidenceRecord> records_;
+  std::vector<size_t> state_event_marks_;
+};
+
 class Events final : public PlayerCallbacks {
  public:
   absl::Status OnEvent(PlayerEvent event) override {
+    if (marks != nullptr &&
+        std::holds_alternative<StateChanged>(event.detail)) {
+      marks->MarkStateEvent();
+    }
     events.push_back(std::move(event));
     return absl::OkStatus();
   }
   std::vector<PlayerEvent> events;
+  CollectingRecorder* marks = nullptr;
 };
 
 StreamConfig VideoConfig() {
@@ -639,9 +735,10 @@ class ReferenceAudioPlayerTest : public testing::Test {
     config.streams = streams_;
     config.sync = sync_;
     config.allow_preroll = allow_preroll_;
+    config.evidence = evidence_;
     Run([&] {
       auto result = CreateReferencePlayer(config, events_, port_, control_,
-                                          [this] { return now_us_; });
+                                          [this] { return now_us_.load(); });
       ASSERT_TRUE(result.ok()) << result.status();
       player_ = std::move(*result);
       ASSERT_TRUE(player_->SetPlaybackRate(rate).ok());
@@ -853,7 +950,8 @@ class ReferenceAudioPlayerTest : public testing::Test {
   SyntheticPort port_;
   std::shared_ptr<Events> events_;
   std::unique_ptr<Player> player_;
-  int64_t now_us_ = 0;
+  std::atomic<int64_t> now_us_{0};
+  std::shared_ptr<EvidenceRecorder> evidence_;
   bool allow_preroll_ = false;
   std::vector<StreamConfig> streams_ = {AudioConfig()};
   SyncSettings sync_;
@@ -1231,7 +1329,7 @@ TEST_F(ReferenceAudioPlayerTest, RejectsOutOfRangeSyncSettings) {
     config.sync = sync;
     Run([&] {
       auto result = CreateReferencePlayer(config, events_, port_, control_,
-                                          [this] { return now_us_; });
+                                          [this] { return now_us_.load(); });
       EXPECT_EQ(result.status().code(), absl::StatusCode::kInvalidArgument);
     });
   }
@@ -1853,5 +1951,406 @@ TEST_P(MonotonicCurrentTimeTest, NeverDecreasesDuringPlayback) {
 
 INSTANTIATE_TEST_SUITE_P(Seeds, MonotonicCurrentTimeTest,
                          testing::Range<uint32_t>(1, 33));
+
+class ReferenceEvidenceTest : public ReferenceAudioPlayerTest {
+ protected:
+  ReferenceEvidenceTest() : recorder_(std::make_shared<CollectingRecorder>()) {
+    evidence_ = recorder_;
+    events_->marks = recorder_.get();
+    port_.stamped_frames = true;
+    streams_ = {VideoConfig()};
+  }
+
+  void RunClock(int64_t milliseconds) {
+    for (int64_t elapsed = 0; elapsed < milliseconds; elapsed += 10) {
+      Advance(10);
+      environment_.FastForwardBy(absl::Milliseconds(10));
+    }
+  }
+
+  void UseAudioAndVideo() {
+    streams_ = {AudioConfig(), VideoConfig()};
+    allow_preroll_ = true;
+  }
+
+  [[nodiscard]] static uint32_t FrameOf(const EvidenceRecord& record) {
+    const std::optional<FrameStamp> stamp = UnpackFrameStamp(record.value);
+    EXPECT_TRUE(stamp.has_value());
+    EXPECT_EQ(stamp.value_or(FrameStamp{}).stream, kStampStream);
+    return stamp.value_or(FrameStamp{}).frame;
+  }
+
+  [[nodiscard]] std::vector<StateChanged> StateEvents() const {
+    std::vector<StateChanged> result;
+    for (const auto& event : events_->events) {
+      if (const auto* changed = std::get_if<StateChanged>(&event.detail)) {
+        result.push_back(*changed);
+      }
+    }
+    return result;
+  }
+
+  void ExpectEveryStateEventHasARecordBeforeIt() {
+    const std::vector<EvidenceRecord> records = recorder_->Records();
+    const std::vector<size_t> marks = recorder_->StateEventMarks();
+    const std::vector<StateChanged> events = StateEvents();
+    std::vector<size_t> positions;
+    for (size_t index = 0; index < records.size(); ++index) {
+      if (records[index].kind == EvidenceKind::kPlayerState) {
+        positions.push_back(index);
+      }
+    }
+    ASSERT_EQ(events.size(), marks.size());
+    ASSERT_EQ(positions.size(), events.size());
+    for (size_t index = 0; index < events.size(); ++index) {
+      const EvidenceRecord& record = records[positions[index]];
+      EXPECT_LT(positions[index], marks[index]) << index;
+      EXPECT_EQ(record.detail, static_cast<uint8_t>(events[index].state))
+          << index;
+      EXPECT_EQ(record.ticket, kTicket) << index;
+      EXPECT_EQ(record.count, events[index].track_id.has_value() ? 1 : 0)
+          << index;
+      EXPECT_EQ(record.track_id, events[index].track_id.value_or(0)) << index;
+      EXPECT_NE(record.clock_time_us, kEvidenceUnknown) << index;
+    }
+  }
+
+  std::shared_ptr<CollectingRecorder> recorder_;
+};
+
+TEST_F(ReferenceEvidenceTest, TheFirstRecordAnnouncesThePortWithItsTicket) {
+  Create();
+  const std::vector<EvidenceRecord> records = recorder_->Records();
+  ASSERT_FALSE(records.empty());
+  EXPECT_EQ(records.front().kind, EvidenceKind::kPortAttached);
+  EXPECT_EQ(records.front().ticket, kTicket);
+  EXPECT_EQ(records.front().value, kApiVersion);
+  EXPECT_EQ(recorder_->Of({EvidenceKind::kPortAttached}).size(), 1U);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, EveryFrameTheSinkTakesOrLosesLeavesOneRecord) {
+  Create();
+  ASSERT_EQ(FeedVideo(0, 4), 4);
+  Advance(10);
+  ASSERT_TRUE(port_.frames->TakeDueFrame(MediaTimeNow()).has_value());
+  Advance(60);
+  const auto second = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(second.has_value());
+  EXPECT_EQ(second->presentation_time, MediaTime::FromMicroseconds(66'667));
+  RunClock(150);
+  const std::vector<EvidenceRecord> video = recorder_->Of(
+      {EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped});
+  ASSERT_EQ(video.size(), 4U);
+  const std::array<EvidenceKind, 4> kinds = {
+      EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped,
+      EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped};
+  const std::array<int64_t, 4> times = {0, 33'333, 66'667, 100'000};
+  for (size_t index = 0; index < video.size(); ++index) {
+    EXPECT_EQ(video[index].kind, kinds.at(index)) << index;
+    EXPECT_EQ(video[index].ticket, kTicket) << index;
+    EXPECT_EQ(video[index].track_id, kVideoTrack) << index;
+    EXPECT_EQ(video[index].media_time_us, times.at(index)) << index;
+    EXPECT_EQ(video[index].duration_us, 33'000) << index;
+    EXPECT_EQ(FrameOf(video[index]), static_cast<uint32_t>(index)) << index;
+  }
+  EXPECT_EQ(video[0].clock_time_us, 10'000);
+  EXPECT_EQ(video[1].clock_time_us, 70'000);
+  EXPECT_EQ(video[2].clock_time_us, 70'000);
+  EXPECT_GT(video[3].clock_time_us, 133'000);
+  EXPECT_LE(video[3].clock_time_us, 150'000);
+  EXPECT_EQ(video[1].detail, static_cast<uint8_t>(VideoDropReason::kLate));
+  EXPECT_EQ(video[3].detail, static_cast<uint8_t>(VideoDropReason::kLate));
+  EXPECT_EQ(DroppedFrames(), 2U);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, ASupersededFrameThatWasNotLateIsStillDropped) {
+  sync_.frame_drop_lateness_percent = 1000;
+  Create();
+  ASSERT_EQ(FeedVideo(0, 3), 3);
+  Advance(80);
+  const auto taken = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(taken.has_value());
+  EXPECT_EQ(taken->presentation_time, MediaTime::FromMicroseconds(66'667));
+  const std::vector<EvidenceRecord> video = recorder_->Of(
+      {EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped});
+  ASSERT_EQ(video.size(), 3U);
+  EXPECT_EQ(video[0].kind, EvidenceKind::kVideoDropped);
+  EXPECT_EQ(FrameOf(video[0]), 0U);
+  EXPECT_EQ(video[1].kind, EvidenceKind::kVideoDropped);
+  EXPECT_EQ(FrameOf(video[1]), 1U);
+  EXPECT_EQ(video[2].kind, EvidenceKind::kVideoPresented);
+  EXPECT_EQ(FrameOf(video[2]), 2U);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, AFrameWithoutAReadableStampHasAnUnknownValue) {
+  port_.stamped_frames = false;
+  Create();
+  ASSERT_EQ(FeedVideo(0, 1), 1);
+  Advance(10);
+  ASSERT_TRUE(port_.frames->TakeDueFrame(MediaTimeNow()).has_value());
+  const std::vector<EvidenceRecord> video =
+      recorder_->Of({EvidenceKind::kVideoPresented});
+  ASSERT_EQ(video.size(), 1U);
+  EXPECT_EQ(video[0].value, kEvidenceUnknown);
+  EXPECT_EQ(video[0].media_time_us, 0);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, ARefusedFrameHasBothRecords) {
+  Create();
+  ASSERT_EQ(FeedVideo(0, 2), 2);
+  Advance(10);
+  const auto taken = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(taken.has_value());
+  port_.frames->OnFrameRefused(*taken);
+  const std::vector<EvidenceRecord> video = recorder_->Of(
+      {EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped});
+  ASSERT_EQ(video.size(), 2U);
+  EXPECT_EQ(video[0].kind, EvidenceKind::kVideoPresented);
+  EXPECT_EQ(video[1].kind, EvidenceKind::kVideoDropped);
+  EXPECT_EQ(video[1].detail, static_cast<uint8_t>(VideoDropReason::kRefused));
+  EXPECT_EQ(video[1].ticket, video[0].ticket);
+  EXPECT_EQ(video[1].track_id, video[0].track_id);
+  EXPECT_EQ(video[1].media_time_us, video[0].media_time_us);
+  EXPECT_EQ(video[1].duration_us, video[0].duration_us);
+  EXPECT_EQ(video[1].value, video[0].value);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, ASeekLeavesNoRecordForTheFramesItDiscards) {
+  Create();
+  ASSERT_EQ(FeedVideo(0, 4), 4);
+  Advance(10);
+  const auto taken = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(taken.has_value());
+  const size_t before_seek = recorder_->Records().size();
+  Run([&] { ASSERT_TRUE(player_->Seek(2, MediaTime::FromSeconds(10)).ok()); });
+  port_.frames->OnFrameRefused(*taken);
+  ASSERT_TRUE(TryWriteVideo(290, 2));
+  ASSERT_TRUE(TryWriteVideo(300, 2));
+  const auto later = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(later.has_value());
+  EXPECT_EQ(later->presentation_time, MediaTime::FromSeconds(10));
+  RunClock(200);
+  const std::vector<EvidenceRecord> records = recorder_->Records();
+  std::vector<EvidenceRecord> video;
+  for (size_t index = before_seek; index < records.size(); ++index) {
+    const EvidenceRecord& record = records[index];
+    if (record.kind == EvidenceKind::kVideoPresented ||
+        record.kind == EvidenceKind::kVideoDropped) {
+      video.push_back(record);
+    } else {
+      EXPECT_EQ(record.ticket, 2U) << index;
+    }
+  }
+  ASSERT_EQ(video.size(), 2U);
+  EXPECT_EQ(video[0].kind, EvidenceKind::kVideoDropped);
+  EXPECT_EQ(video[0].detail, static_cast<uint8_t>(VideoDropReason::kRefused));
+  EXPECT_EQ(video[0].ticket, kTicket);
+  EXPECT_EQ(FrameOf(video[0]), 0U);
+  EXPECT_EQ(video[1].kind, EvidenceKind::kVideoPresented);
+  EXPECT_EQ(video[1].ticket, 2U);
+  EXPECT_EQ(FrameOf(video[1]), 300U);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, EveryStateEventHasARecordWrittenBeforeIt) {
+  UseAudioAndVideo();
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 2), 2);
+  ASSERT_TRUE(TryWriteVideo(0));
+  Advance(100);
+  while (ReadFrames(480) > 0) {
+    Advance(10);
+  }
+  static_cast<void>(MediaTimeNow());
+  environment_.FastForwardBy(absl::Milliseconds(20));
+  ASSERT_EQ(FeedAudio(200, 3), 3);
+  ASSERT_TRUE(TryWriteVideo(8));
+  EXPECT_EQ(CountEvents(PlayerState::kStarved), 1U);
+  ExpectEveryStateEventHasARecordBeforeIt();
+  const std::vector<EvidenceRecord> states =
+      recorder_->Of({EvidenceKind::kPlayerState});
+  ASSERT_GE(states.size(), 5U);
+  EXPECT_EQ(states[0].detail, static_cast<uint8_t>(PlayerState::kReady));
+  EXPECT_EQ(states[1].detail, static_cast<uint8_t>(PlayerState::kPresenting));
+  EXPECT_EQ(states[2].detail, static_cast<uint8_t>(PlayerState::kStarved));
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
+       EndOfStreamIsRecordedForEachTrackAndForThePlayer) {
+  UseAudioAndVideo();
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 4), 4);
+  ASSERT_TRUE(TryWriteVideo(0));
+  ASSERT_TRUE(TryWriteVideo(1));
+  ASSERT_TRUE(TryEnd(kAudioTrack));
+  ASSERT_TRUE(TryEnd(kVideoTrack));
+  for (int step = 0; step < 60; ++step) {
+    static_cast<void>(ReadFrames(480));
+    static_cast<void>(port_.frames->TakeDueFrame(MediaTimeNow()));
+    Advance(10);
+    environment_.FastForwardBy(absl::Milliseconds(10));
+  }
+  EXPECT_EQ(CountEvents(PlayerState::kEndOfStream), 3U);
+  ExpectEveryStateEventHasARecordBeforeIt();
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
+       TheClockIsRecordedWhenItStartsStopsAndChangesRate) {
+  UseAudioAndVideo();
+  Create(0.0);
+  ASSERT_EQ(FeedAudio(0, 2), 2);
+  ASSERT_TRUE(TryWriteVideo(0));
+  std::vector<EvidenceRecord> clock = recorder_->Of({EvidenceKind::kClock});
+  ASSERT_EQ(clock.size(), 1U);
+  EXPECT_EQ(clock[0].value, 0);
+  EXPECT_EQ(clock[0].clock_time_us, 0);
+  Run([&] { ASSERT_TRUE(player_->SetPlaybackRate(1).ok()); });
+  clock = recorder_->Of({EvidenceKind::kClock});
+  ASSERT_GE(clock.size(), 2U);
+  EXPECT_EQ(clock.back().value, 1'000'000);
+  const size_t after_start = clock.size();
+  Run([&] { ASSERT_TRUE(player_->SetPlaybackRate(2).ok()); });
+  clock = recorder_->Of({EvidenceKind::kClock});
+  ASSERT_EQ(clock.size(), after_start + 1);
+  EXPECT_EQ(clock.back().value, 2'000'000);
+  Run([&] { ASSERT_TRUE(player_->SetPlaybackRate(0).ok()); });
+  clock = recorder_->Of({EvidenceKind::kClock});
+  ASSERT_GT(clock.size(), after_start + 1);
+  EXPECT_EQ(clock.back().value, 0);
+  for (const EvidenceRecord& record : clock) {
+    EXPECT_EQ(record.ticket, kTicket);
+    EXPECT_NE(record.clock_time_us, kEvidenceUnknown);
+  }
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, ASeekRecordsTheClockResetUnderTheNewTicket) {
+  UseAudioAndVideo();
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 2), 2);
+  ASSERT_TRUE(TryWriteVideo(0));
+  Advance(30);
+  const size_t before = recorder_->Of({EvidenceKind::kClock}).size();
+  Run([&] { ASSERT_TRUE(player_->Seek(2, MediaTime::FromSeconds(20)).ok()); });
+  const std::vector<EvidenceRecord> clock =
+      recorder_->Of({EvidenceKind::kClock});
+  ASSERT_GT(clock.size(), before);
+  const EvidenceRecord& reset = clock[before];
+  EXPECT_EQ(reset.ticket, 2U);
+  EXPECT_EQ(reset.value, 0);
+  EXPECT_EQ(reset.clock_time_us, 20'000'000);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, AnAudioStallAndItsEndAreRecordedAsAHeldClock) {
+  UseAudioAndVideo();
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 2), 2);
+  ASSERT_TRUE(TryWriteVideo(0));
+  Advance(100);
+  while (ReadFrames(480) > 0) {
+    Advance(10);
+  }
+  static_cast<void>(MediaTimeNow());
+  environment_.FastForwardBy(absl::Milliseconds(20));
+  std::vector<EvidenceRecord> clock = recorder_->Of({EvidenceKind::kClock});
+  ASSERT_FALSE(clock.empty());
+  EXPECT_EQ(clock.back().value, 0);
+  const size_t held = clock.size();
+  ASSERT_EQ(FeedAudio(200, 3), 3);
+  ASSERT_TRUE(TryWriteVideo(8));
+  ASSERT_EQ(ReadFrames(960), 960U);
+  static_cast<void>(MediaTimeNow());
+  clock = recorder_->Of({EvidenceKind::kClock});
+  ASSERT_GT(clock.size(), held);
+  EXPECT_EQ(clock.back().value, 1'000'000);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, AResynchronisationJumpOfTheClockIsRecorded) {
+  UseAudioAndVideo();
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 4), 4);
+  ASSERT_TRUE(TryWriteVideo(0));
+  const size_t before = recorder_->Of({EvidenceKind::kClock}).size();
+  Advance(500);
+  static_cast<void>(MediaTimeNow());
+  EXPECT_EQ(recorder_->Of({EvidenceKind::kClock}).size(), before);
+  ASSERT_EQ(ReadFrames(480), 480U);
+  static_cast<void>(MediaTimeNow());
+  const std::vector<EvidenceRecord> clock =
+      recorder_->Of({EvidenceKind::kClock});
+  ASSERT_EQ(clock.size(), before + 1);
+  EXPECT_EQ(clock.back().ticket, kTicket);
+  EXPECT_EQ(clock.back().value, 1'000'000);
+  EXPECT_NE(clock.back().clock_time_us, kEvidenceUnknown);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, ASinkAndThePollNeverRecordTheSameFrameTwice) {
+  constexpr int kRounds = 40;
+  constexpr int kFramesPerRound = 8;
+  Create();
+  std::map<uint32_t, int> outcomes;
+  uint32_t fed = 0;
+  for (int round = 0; round < kRounds; ++round) {
+    const SeekTicket ticket = static_cast<SeekTicket>(round) + 2;
+    const int64_t position_s = 10 * (static_cast<int64_t>(round) + 1);
+    Run([&] {
+      ASSERT_TRUE(
+          player_->Seek(ticket, MediaTime::FromSeconds(position_s)).ok());
+    });
+    const int64_t first_frame = position_s * 30;
+    int written = 0;
+    for (int attempt = 0; attempt < 4 && written < kFramesPerRound; ++attempt) {
+      written +=
+          FeedVideo(first_frame + written, kFramesPerRound - written, ticket);
+    }
+    ASSERT_EQ(written, kFramesPerRound);
+    fed += static_cast<uint32_t>(written);
+    std::atomic<int64_t> sink_us{position_s * 1'000'000};
+    std::atomic<bool> stop{false};
+    std::thread sink([&] {
+      while (!stop.load()) {
+        static_cast<void>(port_.frames->TakeDueFrame(
+            MediaTime::FromMicroseconds(sink_us.load())));
+      }
+    });
+    for (int step = 0; step < 60; ++step) {
+      sink_us += 10'000;
+      RunClock(10);
+    }
+    stop.store(true);
+    sink.join();
+  }
+  for (const EvidenceRecord& record : recorder_->Of(
+           {EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped})) {
+    ++outcomes[FrameOf(record)];
+  }
+  EXPECT_EQ(outcomes.size(), static_cast<size_t>(fed));
+  for (const auto& [frame, count] : outcomes) {
+    EXPECT_EQ(count, 1) << frame;
+  }
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest, AnUnrecordedPlayerAcceptsARefusedFrame) {
+  streams_ = {VideoConfig()};
+  Create();
+  ASSERT_EQ(FeedVideo(0, 2), 2);
+  Advance(10);
+  const auto taken = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(taken.has_value());
+  port_.frames->OnFrameRefused(*taken);
+  EXPECT_EQ(DroppedFrames(), 0U);
+  Stop();
+}
 
 }

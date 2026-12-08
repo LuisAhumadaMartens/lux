@@ -1,5 +1,6 @@
 #include "penumbra/desktop/video/metal_presenter.h"
 
+#import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -24,6 +25,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "penumbra/desktop/video/color_conversion.h"
+#include "penumbra/desktop/video/core_video_surface.h"
 #include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/plane_layout.h"
 #include "penumbra/desktop/video/presentation_timing.h"
@@ -39,6 +41,7 @@ namespace {
 constexpr MTLPixelFormat kOffscreenFormat = MTLPixelFormatRGBA8Unorm;
 constexpr size_t kRgbaBytesPerPixel = 4;
 constexpr size_t kMaxPlaneSets = 3;
+constexpr int kMaxFramesInFlight = 3;
 constexpr NSUInteger kFragmentTextureCount = 3;
 constexpr NSUInteger kFragmentUniformSlot = 0;
 
@@ -143,6 +146,63 @@ struct Completion {
 struct FramePlan {
   std::optional<PlaneLayout> layout;
   const MetalTextureSurface* surface = nullptr;
+  const CoreVideoSurface* core_video = nullptr;
+  std::optional<DecodedVideoFrame> mapped_frame;
+  std::shared_ptr<const void> mapping;
+};
+
+absl::Status CoreVideoError(absl::string_view what, CVReturn result) {
+  return absl::UnavailableError(
+      absl::StrCat(what, " failed with CVReturn ", static_cast<int64_t>(result)));
+}
+
+absl::StatusOr<FramePlan> PlanCoreVideo(const CoreVideoSurface& surface,
+                                        const DecodedVideoFrame& frame) {
+  FramePlan plan;
+  if (surface.HasIoSurface()) {
+    plan.core_video = &surface;
+    return plan;
+  }
+  const SurfaceLayout layout = surface.Layout();
+  absl::StatusOr<SurfaceMapping> mapping = surface.Map();
+  if (!mapping.ok()) {
+    return mapping.status();
+  }
+  plan.layout = DescribePlanes(layout.format, layout.size.width, layout.size.height);
+  if (!plan.layout.has_value()) {
+    return absl::InvalidArgumentError("Unsupported Core Video surface layout");
+  }
+  DecodedVideoFrame mapped = frame;
+  mapped.format = mapping->format;
+  mapped.width = mapping->size.width;
+  mapped.height = mapping->size.height;
+  mapped.planes = mapping->planes;
+  mapped.storage = nullptr;
+  if (!HasUsablePlanes(mapped, *plan.layout)) {
+    return absl::InvalidArgumentError("Core Video mapping has a missing or narrow plane");
+  }
+  plan.mapped_frame = std::move(mapped);
+  plan.mapping = std::move(mapping->keep_alive);
+  return plan;
+}
+
+struct CoreVideoTextureHandle {
+  explicit CoreVideoTextureHandle(CVMetalTextureRef handle) : ref(handle) {}
+  ~CoreVideoTextureHandle() { CFRelease(ref); }
+  CoreVideoTextureHandle(const CoreVideoTextureHandle&) = delete;
+  CoreVideoTextureHandle& operator=(const CoreVideoTextureHandle&) = delete;
+
+  CVMetalTextureRef ref;
+};
+
+struct ImportedTexture {
+  ImportedTexture(CVMetalTextureRef texture_handle, id<MTLTexture> texture_object,
+                  std::shared_ptr<MetalResourceCounters> counters)
+      : handle(texture_handle),
+        texture(texture_object, std::move(counters), &MetalResourceCounters::textures) {}
+
+  CoreVideoTextureHandle handle;
+  TextureRef texture;
 };
 
 }
@@ -179,6 +239,8 @@ class MetalPresenter::Impl {
   [[nodiscard]] float PixelDensity() const { return pixel_density_; }
   [[nodiscard]] PixelRect VideoRect() const;
   [[nodiscard]] std::string DeviceName() const;
+  [[nodiscard]] std::vector<MetalBoundPlane> BoundPlanes() const;
+  void WaitIdle();
 
  private:
   explicit Impl(const MetalPresenterOptions& options);
@@ -190,6 +252,13 @@ class MetalPresenter::Impl {
   absl::StatusOr<std::shared_ptr<SamplerRef>> MakeSampler(MTLSamplerMinMagFilter filter);
   absl::StatusOr<std::shared_ptr<TextureRef>> MakePlaneTexture(const PlaneSpec& spec);
   absl::StatusOr<std::shared_ptr<TextureRef>> MakeRenderTarget(PixelSize size);
+  absl::Status CreateTextureCache();
+  void FlushTextureCache();
+  absl::StatusOr<std::shared_ptr<TextureRef>> ImportPlane(CVPixelBufferRef buffer,
+                                                          const PlaneSpec& spec, size_t plane);
+  absl::StatusOr<BoundFrame> ImportCoreVideo(const CoreVideoSurface& surface,
+                                             const ColorSpace& color,
+                                             const std::shared_ptr<const void>& storage);
   absl::StatusOr<FramePlan> PlanFrame(const DecodedVideoFrame& frame) const;
   absl::StatusOr<OverlayFrame> BuildOverlay();
   absl::StatusOr<PlaneSet*> AcquirePlaneSet(PixelFormat format, PixelSize size,
@@ -201,8 +270,8 @@ class MetalPresenter::Impl {
   void DrawVideo(id<MTLRenderCommandEncoder> encoder, const BoundFrame& frame,
                  const ConversionParams& params, const PixelRect& video_rect);
   void Commit(id<MTLCommandBuffer> commands);
-  void WaitIdle();
   bool WaitForCompletion(int seen);
+  void WaitForRoom();
   void CountDrop(const PresentRequest& request);
   void RecordPresented(const PresentRequest& request, int64_t acquire_ticks, int64_t submit_ticks,
                        const PixelRect& video_rect);
@@ -221,6 +290,7 @@ class MetalPresenter::Impl {
   std::shared_ptr<TextureRef> target_;
   PixelSize target_pixels_;
   float pixel_density_ = 1.0F;
+  CVMetalTextureCacheRef texture_cache_ = nullptr;
   std::vector<PlaneSet> pool_;
   PixelFormat pool_format_ = PixelFormat::kUnknown;
   PixelSize pool_size_;
@@ -253,6 +323,11 @@ MetalPresenter::Impl::~Impl() {
   @autoreleasepool {
     WaitIdle();
     current_.reset();
+    FlushTextureCache();
+    if (texture_cache_ != nullptr) {
+      CFRelease(texture_cache_);
+      texture_cache_ = nullptr;
+    }
     pool_.clear();
     target_.reset();
     luma_sampler_.reset();
@@ -289,6 +364,9 @@ absl::Status MetalPresenter::Impl::Initialize() {
     return status;
   }
   if (absl::Status status = CreateSamplers(); !status.ok()) {
+    return status;
+  }
+  if (absl::Status status = CreateTextureCache(); !status.ok()) {
     return status;
   }
   if (absl::Status status =
@@ -398,7 +476,8 @@ PresenterCapabilities MetalPresenter::Impl::Capabilities() const {
   capabilities.backend = "metal";
   capabilities.offscreen = true;
   capabilities.refresh_drive = RefreshDrive::kBlockingPresent;
-  capabilities.imported_surface_kinds = {SurfaceKind::kTexturePlanes};
+  capabilities.imported_surface_kinds = {SurfaceKind::kTexturePlanes,
+                                         SurfaceKind::kCoreVideoPixelBuffer};
   capabilities.present_timing = PresentTimingSupport::kNone;
   capabilities.present_timing_fallback_reason =
       "The offscreen Metal presenter has no display link, so it has no display timing source";
@@ -467,6 +546,7 @@ absl::Status MetalPresenter::Impl::ResizeOffscreen(PixelSize logical_size, float
     }
     WaitIdle();
     target_ = *std::move(target);
+    FlushTextureCache();
   }
   target_pixels_ = pixels;
   pixel_density_ = pixel_density;
@@ -476,6 +556,11 @@ absl::Status MetalPresenter::Impl::ResizeOffscreen(PixelSize logical_size, float
 void MetalPresenter::Impl::WaitIdle() {
   std::unique_lock<std::mutex> lock(gate_->mutex);
   gate_->changed.wait(lock, [this] { return gate_->in_flight == 0; });
+}
+
+void MetalPresenter::Impl::WaitForRoom() {
+  std::unique_lock<std::mutex> lock(gate_->mutex);
+  gate_->changed.wait(lock, [this] { return gate_->in_flight < kMaxFramesInFlight; });
 }
 
 bool MetalPresenter::Impl::WaitForCompletion(int seen) {
@@ -493,7 +578,12 @@ absl::StatusOr<FramePlan> MetalPresenter::Impl::PlanFrame(const DecodedVideoFram
     if (frame.storage == nullptr) {
       return absl::InvalidArgumentError("Opaque frame has no surface storage");
     }
-    const auto* surface = dynamic_cast<const MetalTextureSurface*>(SurfaceOf(frame));
+    const GpuSurfaceHandle* const handle = SurfaceOf(frame);
+    if (const auto* core_video = dynamic_cast<const CoreVideoSurface*>(handle);
+        core_video != nullptr) {
+      return PlanCoreVideo(*core_video, frame);
+    }
+    const auto* surface = dynamic_cast<const MetalTextureSurface*>(handle);
     if (surface == nullptr) {
       return absl::UnimplementedError("Surface kind has no import path");
     }
@@ -511,6 +601,67 @@ absl::StatusOr<FramePlan> MetalPresenter::Impl::PlanFrame(const DecodedVideoFram
     return absl::InvalidArgumentError("Frame plane is missing or too narrow");
   }
   return plan;
+}
+
+absl::Status MetalPresenter::Impl::CreateTextureCache() {
+  const CVReturn result =
+      CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, device_, nil, &texture_cache_);
+  if (result != kCVReturnSuccess) {
+    texture_cache_ = nullptr;
+    return CoreVideoError("CVMetalTextureCacheCreate", result);
+  }
+  return absl::OkStatus();
+}
+
+void MetalPresenter::Impl::FlushTextureCache() {
+  if (texture_cache_ != nullptr) {
+    CVMetalTextureCacheFlush(texture_cache_, 0);
+  }
+}
+
+absl::StatusOr<std::shared_ptr<TextureRef>> MetalPresenter::Impl::ImportPlane(
+    CVPixelBufferRef buffer, const PlaneSpec& spec, size_t plane) {
+  CVMetalTextureRef imported = nullptr;
+  const CVReturn result = CVMetalTextureCacheCreateTextureFromImage(
+      kCFAllocatorDefault, texture_cache_, buffer, nil, PlanePixelFormatOf(spec.format),
+      CVPixelBufferGetWidthOfPlane(buffer, plane), CVPixelBufferGetHeightOfPlane(buffer, plane),
+      plane, &imported);
+  if (result != kCVReturnSuccess || imported == nullptr) {
+    return CoreVideoError("CVMetalTextureCacheCreateTextureFromImage", result);
+  }
+  id<MTLTexture> const texture = CVMetalTextureGetTexture(imported);
+  if (texture == nil) {
+    CFRelease(imported);
+    return absl::UnavailableError("The imported Core Video plane has no Metal texture");
+  }
+  const auto owner = std::make_shared<ImportedTexture>(imported, texture, counters_);
+  return std::shared_ptr<TextureRef>(owner, &owner->texture);
+}
+
+absl::StatusOr<BoundFrame> MetalPresenter::Impl::ImportCoreVideo(
+    const CoreVideoSurface& surface, const ColorSpace& color,
+    const std::shared_ptr<const void>& storage) {
+  const SurfaceLayout layout = surface.Layout();
+  const std::optional<PlaneLayout> planes =
+      DescribePlanes(layout.format, layout.size.width, layout.size.height);
+  if (!planes.has_value()) {
+    return absl::InvalidArgumentError("Unsupported Core Video surface layout");
+  }
+  auto* const buffer = static_cast<CVPixelBufferRef>(surface.PixelBuffer());
+  BoundFrame bound;
+  bound.format = layout.format;
+  bound.size = layout.size;
+  bound.color = color;
+  for (size_t index = 0; index < planes->plane_count; ++index) {
+    absl::StatusOr<std::shared_ptr<TextureRef>> texture =
+        ImportPlane(buffer, planes->planes.at(index), index);
+    if (!texture.ok()) {
+      return texture.status();
+    }
+    bound.textures.at(index) = *std::move(texture);
+  }
+  bound.keep_alive = storage;
+  return bound;
 }
 
 absl::StatusOr<OverlayFrame> MetalPresenter::Impl::BuildOverlay() {
@@ -594,14 +745,24 @@ absl::Status MetalPresenter::Impl::BindFrame(const DecodedVideoFrame& frame,
     current_ = std::move(bound);
     return absl::OkStatus();
   }
-  const PixelSize size{.width = frame.width, .height = frame.height};
+  if (plan.core_video != nullptr) {
+    absl::StatusOr<BoundFrame> imported =
+        ImportCoreVideo(*plan.core_video, frame.color, frame.storage);
+    if (!imported.ok()) {
+      return imported.status();
+    }
+    current_ = *std::move(imported);
+    return absl::OkStatus();
+  }
+  const DecodedVideoFrame& source = plan.mapped_frame.has_value() ? *plan.mapped_frame : frame;
+  const PixelSize size{.width = source.width, .height = source.height};
   current_.reset();
-  absl::StatusOr<PlaneSet*> set = AcquirePlaneSet(frame.format, size, *plan.layout);
+  absl::StatusOr<PlaneSet*> set = AcquirePlaneSet(source.format, size, *plan.layout);
   if (!set.ok()) {
     return set.status();
   }
-  UploadPlanes(frame, *plan.layout, **set);
-  bound.format = frame.format;
+  UploadPlanes(source, *plan.layout, **set);
+  bound.format = source.format;
   bound.size = size;
   bound.textures = (*set)->textures;
   current_ = std::move(bound);
@@ -749,6 +910,7 @@ absl::Status MetalPresenter::Impl::Present(const PresentRequest& request) {
       CountDrop(request);
       return overlay.status();
     }
+    WaitForRoom();
     if (request.frame != nullptr) {
       if (absl::Status status = BindFrame(*request.frame, plan); !status.ok()) {
         CountDrop(request);
@@ -839,6 +1001,23 @@ absl::StatusOr<std::shared_ptr<const GpuSurfaceHandle>> MetalPresenter::Impl::Cr
   }
 }
 
+std::vector<MetalBoundPlane> MetalPresenter::Impl::BoundPlanes() const {
+  std::vector<MetalBoundPlane> planes;
+  if (!current_.has_value()) {
+    return planes;
+  }
+  const size_t count = current_->format == PixelFormat::kI420 ? 3 : 2;
+  for (size_t index = 0; index < count; ++index) {
+    id<MTLTexture> const texture = current_->textures.at(index)->Get();
+    planes.push_back(
+        MetalBoundPlane{.io_surface = static_cast<const void*>(texture.iosurface),
+                        .io_surface_plane = static_cast<uint32_t>(texture.iosurfacePlane),
+                        .width = static_cast<int32_t>(texture.width),
+                        .height = static_cast<int32_t>(texture.height)});
+  }
+  return planes;
+}
+
 PixelRect MetalPresenter::Impl::VideoRect() const {
   if (!current_.has_value()) {
     return PixelRect{.x = 0, .y = 0, .width = 0, .height = 0};
@@ -909,5 +1088,9 @@ float MetalPresenter::PixelDensity() const { return impl_->PixelDensity(); }
 PixelRect MetalPresenter::VideoRect() const { return impl_->VideoRect(); }
 
 std::string MetalPresenter::DeviceName() const { return impl_->DeviceName(); }
+
+std::vector<MetalBoundPlane> MetalPresenter::BoundPlanes() const { return impl_->BoundPlanes(); }
+
+void MetalPresenter::WaitIdle() { impl_->WaitIdle(); }
 
 }

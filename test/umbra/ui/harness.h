@@ -28,6 +28,7 @@ class Harness {
   }
   [[nodiscard]] const UiState& State() const { return machine_.State(); }
   [[nodiscard]] UiMachine& Machine() { return machine_; }
+  [[nodiscard]] Micros NowMicros() const { return machine_.NowMicros(); }
   [[nodiscard]] base::FakeTickClock& clock() { return clock_; }
   [[nodiscard]] const std::vector<SequencedEffect>& Effects() const {
     return effects_;
