@@ -18,7 +18,7 @@ def attached(time=1, ticket=1):
 
 
 def presented(time, ticket, frame, stream=0, track=1, clock=None, pts=None,
-              stamped=True):
+              stamped=True, counted=None):
     fields = {
         "ticket": ticket, "track": track,
         "pts_us": frame * FRAME_US if pts is None else pts,
@@ -28,6 +28,8 @@ def presented(time, ticket, frame, stream=0, track=1, clock=None, pts=None,
     if stamped:
         fields["stream"] = stream
         fields["frame"] = frame
+    if counted is not None:
+        fields["presented_frames"] = counted
     return line("video_presented", time, **fields)
 
 

@@ -69,7 +69,9 @@ One `MediaSourceController` serves one engine player.
   reports its identifier, the outcome (done, quota exceeded, failed) and the buffered ranges. The MSE player owns the
   eviction policy, so a `QuotaExceededError` goes back to it unchanged.
 - **Reset.** A seek or flush aborts an updating buffer, disposes the queue, creates a new one, and queues a removal of
-  the whole buffer. It then sets the element time. Completions of the old epoch are dropped.
+  the whole buffer. It sets the element time when every removal has settled, and not before, because a browser that
+  seeks into media that is still buffered completes the seek against it and then loses that media to the removal.
+  Completions of the old epoch are dropped, and so is the element time of a reset that a newer one replaced.
 - **Snapshots.** `loadedmetadata`, `playing`, `pause`, `waiting`, `seeking`, `seeked`, `ratechange`, `timeupdate`,
   `progress` and `ended`, and a 100 ms timer while the element advances, produce an element snapshot: the epoch, the
   `performance.now()` clock, the current time, the ready state, whether it is advancing, seeking or ended, and the
@@ -115,5 +117,6 @@ posts.
   element objects, including quota failures, stale completions after a seek, `ManagedMediaSource` and the alternate
   source.
 - `node tools/site/scripts/mse-playback.browser.test.mjs` plays a VP9 and Opus WebM file and an AV1 MP4 file through
-  the WebAssembly engine and a real `<video>` in headless Chromium, seeks, and waits for the end. It reads
-  `build/wasm-release/web`, or `LUX_WASM_BINDINGS_DIR`.
+  the WebAssembly engine and a real `<video>` in headless Chromium, seeks, and waits for the end. A stamped clip is
+  also recorded with the [browser evidence producer](playback-evidence.md#the-browser-producer) through two seeks and
+  judged by the evidence checker. It reads `build/wasm-release/web`, or `LUX_WASM_BINDINGS_DIR`.
