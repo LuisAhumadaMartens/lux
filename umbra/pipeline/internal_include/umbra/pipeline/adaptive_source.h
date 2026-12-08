@@ -67,6 +67,9 @@ class AdaptiveSource final : public SampleSource {
   [[nodiscard]] bool SelectAudioTrack(std::string_view id) override;
   [[nodiscard]] bool SelectVideoTrack(std::string_view id) override;
   [[nodiscard]] bool ClearVideoTrackSelection() override;
+  [[nodiscard]] bool RestartTrack(penumbra::SeekTicket ticket,
+                                  uint32_t track_id,
+                                  const TrackRestart& window) override;
   [[nodiscard]] std::string SelectedAudioTrackId() const override;
   [[nodiscard]] std::string SelectedVideoTrackId() const override;
   [[nodiscard]] std::optional<absl::Time> DateAt(

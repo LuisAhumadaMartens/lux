@@ -259,6 +259,20 @@ TEST_F(ProgressiveSeekResolutionTest,
   EXPECT_EQ(nearest.decode_time, Millis(2000));
 }
 
+TEST_F(ProgressiveSeekResolutionTest, ARestartOfOneTrackIsRefused) {
+  auto source =
+      OpenBytes(demux::test::BuildMkv(Webm({Video(), Opus()}, true)).bytes);
+  ASSERT_NE(source, nullptr);
+  const size_t samples = sink_->samples;
+  EXPECT_FALSE(source->RestartTrack(
+      1, 1, {.earliest = Millis(1000), .latest = Millis(2000)}));
+  EXPECT_FALSE(source->RestartTrack(
+      1, 2, {.earliest = Millis(1000), .latest = Millis(2000)}));
+  Run();
+  EXPECT_EQ(sink_->samples, samples);
+  EXPECT_FALSE(sink_->error.has_value());
+}
+
 TEST_F(ProgressiveSeekResolutionTest, AWebmWithoutCuesSeeksExactly) {
   auto source =
       OpenBytes(demux::test::BuildMkv(Webm({Video(), Opus()}, false)).bytes);

@@ -255,6 +255,15 @@ are not used, and no CMSD data is ever sent upstream.
   start a later segment while an earlier one still waits, and dropping it would leave a hole in the delivered
   media. Their data is delivered first, tagged with the old track, then the new track's init segment and media
   follow, so the sink always sees a consistent order and no segment of the presentation is missing.
+- `RestartStream(kind, restart)` repositions one stream kind without a seek, for `SampleSource::RestartTrack`. It
+  cancels the stream's requests, discards its queue, gives the stream a new generation and returns it. The other
+  stream, the init cache and the recovery state are untouched. The restart carries `earliest` and `latest` and an
+  alignment: the segment that contains `earliest`, or the first segment that begins at or after it and not after the
+  segment that contains `latest`. With a deferred index the restart waits in the stream until the index resolves.
+  A selection of another track drops it. The call refuses with no effect for a stream that is not selected or has
+  failed, and for a window that is reversed or not finite. It does not schedule: the caller prepares its own state for
+  the new generation and then calls `OnBufferChanged`, because scheduling can deliver a cached initialisation
+  segment at once.
 - `ClearTrack` cancels and deselects.
 
 Segments are delivered strictly in order per stream, even when concurrent requests finish out of order.
@@ -382,7 +391,7 @@ there for the active-transfer computation.
 `test/umbra/fetch/` runs the fetcher on `TestTaskEnvironment` (the fake clock and a deterministic sequence) and the
 scripted `FakeHttpTransport`. The tests compare the request log with golden sequences for VOD, seeks and switches,
 and cover the concurrency caps (the maximum observed in flight), the init cache, cancel on seek, byte ranges, error
-mapping, goals and budgets, deferred indexes and live waiting. Integration tests against the in-tree HTTP server join
+mapping, goals and budgets, deferred indexes, live waiting and restarting one stream (`RestartStreamTest`). Integration tests against the in-tree HTTP server join
 once the libcurl transport (#75) is in the tree.
 
 ## References
