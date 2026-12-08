@@ -779,14 +779,25 @@ absl::Status SegmentFetcher::Impl::SelectTrack(StreamKind kind,
     CancelAll(stream);
     stream.frontier = stream.delivered_until;
   } else {
-    for (auto it = stream.queue.begin(); it != stream.queue.end();) {
-      if (it->kind == ItemKind::kIndex || it->state == ItemState::kQueued) {
-        CancelItem(*it);
-        it = stream.queue.erase(it);
-      } else {
-        ++it;
+    size_t committed = 0;
+    for (size_t i = 0; i < stream.queue.size(); ++i) {
+      const Item& queued = stream.queue.at(i);
+      if (queued.kind != ItemKind::kIndex &&
+          queued.state != ItemState::kQueued) {
+        committed = i + 1;
       }
     }
+    std::deque<Item> kept;
+    for (size_t i = 0; i < stream.queue.size(); ++i) {
+      Item& queued = stream.queue.at(i);
+      if (queued.kind == ItemKind::kIndex ||
+          (queued.state == ItemState::kQueued && i >= committed)) {
+        CancelItem(queued);
+      } else {
+        kept.push_back(std::move(queued));
+      }
+    }
+    stream.queue = std::move(kept);
     RecomputeFrontier(stream);
   }
   stream.generation = ++generation_;

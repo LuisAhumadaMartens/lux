@@ -250,8 +250,11 @@ are not used, and no CMSD data is ever sent upstream.
   appended after it.
 - `SelectTrack(kind, selection, mode)` with `kCancelInFlight` is the emergency down-switch: all requests of the
   stream are cancelled and loading restarts at the last delivered time on the new track. With `kAfterInFlight` the
-  stream keeps requests that already started and drops the queued ones. Their data is delivered first, tagged with
-  the old track, then the new track's init segment and media follow, so the sink always sees a consistent order.
+  stream keeps requests that already started and drops the queued ones that no started request follows. A queued
+  segment that sits before a started one stays queued on the old track, because the request classes and caps can
+  start a later segment while an earlier one still waits, and dropping it would leave a hole in the delivered
+  media. Their data is delivered first, tagged with the old track, then the new track's init segment and media
+  follow, so the sink always sees a consistent order and no segment of the presentation is missing.
 - `ClearTrack` cancels and deselects.
 
 Segments are delivered strictly in order per stream, even when concurrent requests finish out of order.
