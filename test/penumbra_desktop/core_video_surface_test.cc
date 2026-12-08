@@ -17,6 +17,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "core_video_buffers.h"
 #include "gpu_test_environment.h"
 #include "penumbra/desktop/video/color_conversion.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
@@ -31,141 +32,16 @@
 namespace penumbra::desktop {
 namespace {
 
+using testing::BufferFor;
+using testing::BufferOptions;
+using testing::CreateBuffer;
 using testing::MakeColourBarFrame;
+using testing::OwnedBuffer;
 using testing::TestFrame;
 
-constexpr int32_t kWidth = 64;
-constexpr int32_t kHeight = 48;
+constexpr int32_t kWidth = testing::kDefaultBufferWidth;
+constexpr int32_t kHeight = testing::kDefaultBufferHeight;
 constexpr size_t kPaddedRowAlignment = 256;
-
-struct BufferOptions {
-  PixelFormat format = PixelFormat::kNv12;
-  bool full_range = false;
-  int32_t width = kWidth;
-  int32_t height = kHeight;
-  bool io_surface = true;
-  size_t row_alignment = 0;
-};
-
-OSType CoreVideoFormat(PixelFormat format, bool full_range) {
-  if (format == PixelFormat::kP010) {
-    return full_range ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
-                      : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
-  }
-  return full_range ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-                    : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
-}
-
-class OwnedBuffer {
- public:
-  OwnedBuffer() = default;
-  explicit OwnedBuffer(CVPixelBufferRef buffer) : buffer_(buffer) {}
-  OwnedBuffer(const OwnedBuffer&) = delete;
-  OwnedBuffer& operator=(const OwnedBuffer&) = delete;
-  OwnedBuffer(OwnedBuffer&& other) noexcept
-      : buffer_(std::exchange(other.buffer_, nullptr)) {}
-  OwnedBuffer& operator=(OwnedBuffer&& other) noexcept {
-    if (this != &other) {
-      Reset();
-      buffer_ = std::exchange(other.buffer_, nullptr);
-    }
-    return *this;
-  }
-  ~OwnedBuffer() { Reset(); }
-
-  [[nodiscard]] CVPixelBufferRef Get() const { return buffer_; }
-
- private:
-  void Reset() {
-    if (buffer_ != nullptr) {
-      CVPixelBufferRelease(buffer_);
-      buffer_ = nullptr;
-    }
-  }
-
-  CVPixelBufferRef buffer_ = nullptr;
-};
-
-template <typename T>
-class CfOwner {
- public:
-  explicit CfOwner(T value) : value_(value) {}
-  CfOwner(const CfOwner&) = delete;
-  CfOwner& operator=(const CfOwner&) = delete;
-  ~CfOwner() {
-    if (value_ != nullptr) {
-      CFRelease(value_);
-    }
-  }
-  [[nodiscard]] T Get() const { return value_; }
-
- private:
-  T value_;
-};
-
-CfOwner<CFNumberRef> Number(size_t value) {
-  const auto number = static_cast<int64_t>(value);
-  return CfOwner<CFNumberRef>(
-      CFNumberCreate(nullptr, kCFNumberSInt64Type, &number));
-}
-
-OwnedBuffer CreateBuffer(const BufferOptions& options) {
-  const CfOwner<CFMutableDictionaryRef> attributes(
-      CFDictionaryCreateMutable(nullptr, 0, &kCFTypeDictionaryKeyCallBacks,
-                                &kCFTypeDictionaryValueCallBacks));
-  const CfOwner<CFDictionaryRef> empty(CFDictionaryCreate(
-      nullptr, nullptr, nullptr, 0, &kCFTypeDictionaryKeyCallBacks,
-      &kCFTypeDictionaryValueCallBacks));
-  if (options.io_surface) {
-    CFDictionarySetValue(attributes.Get(), kCVPixelBufferIOSurfacePropertiesKey,
-                         empty.Get());
-  }
-  const CfOwner<CFNumberRef> alignment = Number(options.row_alignment);
-  if (options.row_alignment != 0) {
-    CFDictionarySetValue(attributes.Get(),
-                         kCVPixelBufferBytesPerRowAlignmentKey,
-                         alignment.Get());
-  }
-  CVPixelBufferRef buffer = nullptr;
-  const CVReturn created =
-      CVPixelBufferCreate(nullptr, static_cast<size_t>(options.width),
-                          static_cast<size_t>(options.height),
-                          CoreVideoFormat(options.format, options.full_range),
-                          attributes.Get(), &buffer);
-  EXPECT_EQ(created, kCVReturnSuccess);
-  return OwnedBuffer(created == kCVReturnSuccess ? buffer : nullptr);
-}
-
-void Fill(const OwnedBuffer& buffer, const TestFrame& frame) {
-  ASSERT_EQ(CVPixelBufferLockBaseAddress(buffer.Get(), 0), kCVReturnSuccess);
-  for (size_t plane = 0; plane < frame.Layout().plane_count; ++plane) {
-    const PlaneSpec& spec = frame.Layout().planes.at(plane);
-    const VideoPlane& source_plane = frame.Frame().planes.at(plane);
-    const size_t destination_stride =
-        CVPixelBufferGetBytesPerRowOfPlane(buffer.Get(), plane);
-    const auto source_stride = static_cast<size_t>(source_plane.stride);
-    const auto rows = static_cast<size_t>(spec.height);
-    const std::span<uint8_t> destination(
-        static_cast<uint8_t*>(
-            CVPixelBufferGetBaseAddressOfPlane(buffer.Get(), plane)),
-        destination_stride * rows);
-    const std::span<const uint8_t> source(source_plane.data,
-                                          source_stride * rows);
-    for (size_t row = 0; row < rows; ++row) {
-      std::memcpy(destination.subspan(row * destination_stride).data(),
-                  source.subspan(row * source_stride).data(), spec.RowBytes());
-    }
-  }
-  ASSERT_EQ(CVPixelBufferUnlockBaseAddress(buffer.Get(), 0), kCVReturnSuccess);
-}
-
-OwnedBuffer BufferFor(const TestFrame& frame, const BufferOptions& options) {
-  OwnedBuffer buffer = CreateBuffer(options);
-  if (buffer.Get() != nullptr) {
-    Fill(buffer, frame);
-  }
-  return buffer;
-}
 
 bool LocksAreBalanced(const OwnedBuffer& buffer) {
   const bool unlock_without_lock_fails =

@@ -129,7 +129,8 @@ TEST(MetalPresenterTest, DescribesItself) {
   EXPECT_TRUE(capabilities.offscreen);
   EXPECT_EQ(capabilities.refresh_drive, RefreshDrive::kBlockingPresent);
   EXPECT_EQ(capabilities.imported_surface_kinds,
-            (std::vector<SurfaceKind>{SurfaceKind::kTexturePlanes}));
+            (std::vector<SurfaceKind>{SurfaceKind::kTexturePlanes,
+                                      SurfaceKind::kCoreVideoPixelBuffer}));
   EXPECT_EQ(capabilities.present_timing, PresentTimingSupport::kNone);
   EXPECT_FALSE(capabilities.present_timing_fallback_reason.empty());
   EXPECT_EQ(capabilities.cpu_formats,

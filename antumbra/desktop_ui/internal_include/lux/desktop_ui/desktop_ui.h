@@ -2,12 +2,9 @@
 #define LUX_DESKTOP_UI_DESKTOP_UI_H_
 
 #include <SDL3/SDL_events.h>
-#include <SDL3/SDL_video.h>
 
 #include <cstdint>
-#include <functional>
 #include <memory>
-#include <optional>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -24,8 +21,8 @@
 #include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "umbra/player/text_track.h"
-#include "umbra/ui/effect.h"
-#include "umbra/ui/machine.h"
+#include "umbra/ui/driver.h"
+#include "umbra/ui/view_model.h"
 
 namespace lux::desktop_ui {
 
@@ -33,28 +30,22 @@ struct DesktopUiOptions {
   design_tokens::Context context;
   design_tokens::Overrides overrides;
   Locale locale = Locale::kEnglish;
-  SDL_Window* window = nullptr;
 };
 
 class DesktopUi {
  public:
-  using EffectSink =
-      std::function<void(const std::vector<umbra::ui::SequencedEffect>&)>;
-
   static absl::StatusOr<std::unique_ptr<DesktopUi>> Create(
-      penumbra::desktop::GpuPresenter& presenter, umbra::ui::UiMachine& machine,
+      penumbra::desktop::GpuPresenter& presenter, umbra::ui::UiDriver& driver,
       const DesktopUiOptions& options);
 
   ~DesktopUi();
   DesktopUi(const DesktopUi&) = delete;
   DesktopUi& operator=(const DesktopUi&) = delete;
 
-  void SetEffectSink(EffectSink sink) { sink_ = std::move(sink); }
   bool HandleEvent(const SDL_Event& event);
   bool Frame(std::int64_t now_us);
-  bool Frame() { return Frame(machine_.NowMicros()); }
+  bool Frame() { return Frame(driver_.NowMicros()); }
 
-  [[nodiscard]] std::optional<std::int64_t> NextTimerDeadlineUs() const;
   [[nodiscard]] const Layout& GetLayout() const { return layout_; }
   [[nodiscard]] const DrawList& GetDrawList() const { return draw_list_; }
   [[nodiscard]] const design_tokens::Tokens& Tokens() const { return tokens_; }
@@ -66,11 +57,6 @@ class DesktopUi {
   void SetCaptionLayout(const CaptionLayoutOptions& options);
 
  private:
-  struct PendingTimer {
-    std::int64_t due_us = 0;
-    umbra::ui::TimerFired timer;
-  };
-
   struct PresentationGeometry {
     penumbra::desktop::PixelSize target;
     penumbra::desktop::PixelRect video;
@@ -81,15 +67,13 @@ class DesktopUi {
   };
 
   DesktopUi(penumbra::desktop::GpuPresenter& presenter,
-            umbra::ui::UiMachine& machine, const DesktopUiOptions& options);
+            umbra::ui::UiDriver& driver, const DesktopUiOptions& options);
 
-  void Dispatch(const std::vector<umbra::ui::Input>& inputs);
-  void Apply(const std::vector<umbra::ui::SequencedEffect>& effects);
   [[nodiscard]] PresentationGeometry Geometry() const;
   bool ComposeFrame(const PresentationGeometry& geometry);
 
   penumbra::desktop::GpuPresenter& presenter_;
-  umbra::ui::UiMachine& machine_;
+  umbra::ui::UiDriver& driver_;
   DesktopUiOptions options_;
   design_tokens::Tokens tokens_;
   StringCatalogue catalogue_;
@@ -107,8 +91,6 @@ class DesktopUi {
   std::int64_t caption_media_time_us_ = 0;
   penumbra::CaptionPreferences caption_preferences_;
   CaptionLayoutOptions caption_layout_;
-  std::vector<PendingTimer> timers_;
-  EffectSink sink_;
   bool animating_ = false;
 };
 

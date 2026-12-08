@@ -29,7 +29,6 @@
 #include "lux/desktop_ui/input_translator.h"
 #include "lux/desktop_ui/layout.h"
 #include "lux/desktop_ui/overlay_builder.h"
-#include "lux/desktop_ui/player_menu.h"
 #include "lux/desktop_ui/strings.h"
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
@@ -41,7 +40,6 @@
 #include "umbra/observability/log.h"
 #include "umbra/player/ass_parser.h"
 #include "umbra/player/text_track.h"
-#include "umbra/player/tracks.h"
 #include "umbra/player/webvtt_parser.h"
 #include "umbra/settings/platform.h"
 #include "umbra/settings/settings_keys.h"
@@ -50,7 +48,9 @@
 #include "umbra/ui/effect.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/keyboard_map.h"
+#include "umbra/ui/player_menu.h"
 #include "umbra/ui/types.h"
+#include "umbra/ui/ui_player.h"
 #include "umbra/ui/view_model.h"
 
 namespace lux::desktop_ui {
@@ -638,7 +638,8 @@ TEST_F(LayoutTest, ErrorTextWrapsToStayInsideThePanelAtNarrowViewports) {
                                        Locale::kPseudoMirrored};
   for (const Locale locale : locales) {
     for (const float width : {320.0F, 200.0F, 120.0F}) {
-      for (auto* scenario : {&testing::Failed, &testing::FailedOther}) {
+      for (auto* scenario : {&testing::Failed<umbra::ui::Harness>,
+                             &testing::FailedOther<umbra::ui::Harness>}) {
         SCOPED_TRACE(::testing::Message()
                      << "locale " << static_cast<int>(locale) << " width "
                      << width);
@@ -1773,142 +1774,28 @@ TEST_F(ComposeTest, TheFocusedControlGetsARingInTheFocusToken) {
   EXPECT_EQ(rings, 1);
 }
 
-std::vector<umbra::player::AudioTrack> TwoLanguages() {
-  return {
-      umbra::player::AudioTrack{.id = "a-en",
-                                .kind = umbra::player::AudioTrackKind::kMain,
-                                .label = "English",
-                                .language = "en",
-                                .enabled = true},
-      umbra::player::AudioTrack{
-          .id = "a-es",
-          .kind = umbra::player::AudioTrackKind::kAlternative,
-          .label = "",
-          .language = "es",
-          .enabled = false}};
-}
-
-std::vector<umbra::player::VideoTrack> ThreeQualities() {
-  const auto track = [](std::string id, std::int32_t height,
-                        std::int64_t bitrate, bool selected) {
-    return umbra::player::VideoTrack{
-        .id = std::move(id),
-        .kind = umbra::player::VideoTrackKind::kMain,
-        .label = "",
-        .language = "",
-        .selected = selected,
-        .height = height,
-        .bitrate_bps = bitrate,
-        .codec = "avc1"};
-  };
-  return {track("v0", 360, 800'000, false), track("v1", 720, 2'500'000, true),
-          track("v2", 720, 4'000'000, false)};
+umbra::ui::TrackCatalogue MenuTracks() {
+  umbra::ui::TrackCatalogue tracks;
+  tracks.audio = {
+      {.id = "a-en", .label = "English", .language = "en", .selected = true},
+      {.id = "a-es", .label = "", .language = "es", .selected = false}};
+  tracks.quality = {
+      {.id = "v0", .label = "", .height = 360, .bitrate_bps = 800'000},
+      {.id = "v1", .label = "", .height = 720, .bitrate_bps = 2'500'000},
+      {.id = "v2", .label = "", .height = 720, .bitrate_bps = 4'000'000}};
+  return tracks;
 }
 
 void MenuOpen(umbra::ui::Harness& harness) {
   testing::Playing(harness);
-  harness.Send(umbra::ui::SetMenu{
-      .root = BuildPlayerMenu(TwoLanguages(), ThreeQualities(), "")});
+  harness.Send(
+      umbra::ui::SetMenu{.root = umbra::ui::BuildPlayerMenu(MenuTracks(), "")});
   harness.Send(umbra::ui::Activate{.id = umbra::ui::ControlId::kSettings});
 }
 
 void MenuInQuality(umbra::ui::Harness& harness) {
   MenuOpen(harness);
   harness.Send(umbra::ui::MenuPick{.index = 1});
-}
-
-TEST(PlayerMenuTest, ListsAudioAndQualityOnlyWhenThereIsAChoice) {
-  const auto empty = BuildPlayerMenu({}, {}, "");
-  EXPECT_TRUE(empty->children.empty());
-  const auto single_audio =
-      BuildPlayerMenu({TwoLanguages().front()}, {ThreeQualities().front()}, "");
-  EXPECT_TRUE(single_audio->children.empty());
-  const auto both = BuildPlayerMenu(TwoLanguages(), ThreeQualities(), "");
-  ASSERT_EQ(both->children.size(), 2U);
-  EXPECT_EQ(both->children[0].label_key, "menu.audio");
-  EXPECT_EQ(both->children[1].label_key, "menu.quality");
-  const auto audio_only = BuildPlayerMenu(TwoLanguages(), {}, "");
-  ASSERT_EQ(audio_only->children.size(), 1U);
-  EXPECT_EQ(audio_only->children[0].id, "audio");
-}
-
-TEST(PlayerMenuTest, AudioItemsCarryTheTrackNameAndTheEnabledState) {
-  const auto menu = BuildPlayerMenu(TwoLanguages(), {}, "");
-  const auto& items = menu->children[0].children;
-  ASSERT_EQ(items.size(), 2U);
-  EXPECT_EQ(items[0].id, "audio:a-en");
-  EXPECT_TRUE(items[0].selected);
-  EXPECT_EQ(items[0].kind, umbra::ui::MenuItemKind::kChoice);
-  ASSERT_EQ(items[0].label_args.size(), 1U);
-  EXPECT_EQ(std::get<std::string>(items[0].label_args[0].value), "English");
-  EXPECT_FALSE(items[1].selected);
-  EXPECT_EQ(std::get<std::string>(items[1].label_args[0].value), "es");
-}
-
-TEST(PlayerMenuTest, AutoIsSelectedUntilAQualityIsChosenManually) {
-  const auto automatic = BuildPlayerMenu({}, ThreeQualities(), "");
-  const auto& items = automatic->children[0].children;
-  ASSERT_EQ(items.size(), 4U);
-  EXPECT_EQ(items[0].id, "quality:auto");
-  EXPECT_TRUE(items[0].selected);
-  for (std::size_t index = 1; index < items.size(); ++index) {
-    EXPECT_FALSE(items[index].selected);
-  }
-  const auto manual = BuildPlayerMenu({}, ThreeQualities(), "v2");
-  const auto& chosen = manual->children[0].children;
-  EXPECT_FALSE(chosen[0].selected);
-  EXPECT_TRUE(chosen[3].selected);
-  const auto stale = BuildPlayerMenu({}, ThreeQualities(), "gone");
-  EXPECT_TRUE(stale->children[0].children[0].selected);
-}
-
-TEST(PlayerMenuTest, QualityLabelsShowHeightAndSeparateEqualHeightsByBitrate) {
-  const auto menu = BuildPlayerMenu({}, ThreeQualities(), "");
-  const auto& items = menu->children[0].children;
-  EXPECT_EQ(std::get<std::string>(items[1].label_args[0].value), "360p");
-  EXPECT_EQ(std::get<std::string>(items[2].label_args[0].value),
-            "720p (2.5 Mbps)");
-  EXPECT_EQ(std::get<std::string>(items[3].label_args[0].value),
-            "720p (4.0 Mbps)");
-  EXPECT_EQ(QualityLabel(umbra::player::VideoTrack{
-                .id = "x",
-                .kind = umbra::player::VideoTrackKind::kMain,
-                .label = "",
-                .language = "",
-                .selected = false,
-                .height = 0,
-                .bitrate_bps = 640'000,
-                .codec = ""}),
-            "640 kbps");
-  EXPECT_EQ(QualityLabel(umbra::player::VideoTrack{
-                .id = "named",
-                .kind = umbra::player::VideoTrackKind::kMain,
-                .label = "Source",
-                .language = "",
-                .selected = false,
-                .height = 0,
-                .bitrate_bps = 0,
-                .codec = ""}),
-            "Source");
-}
-
-TEST(PlayerMenuTest, ChoicesParseBackToTheirActionAndTrack) {
-  EXPECT_EQ(ParsePlayerMenuChoice("audio:a-es"),
-            (PlayerMenuChoice{.action = PlayerMenuAction::kSelectAudio,
-                              .track_id = "a-es"}));
-  EXPECT_EQ(ParsePlayerMenuChoice("quality:track:v1"),
-            (PlayerMenuChoice{.action = PlayerMenuAction::kSelectQuality,
-                              .track_id = "v1"}));
-  EXPECT_EQ(ParsePlayerMenuChoice("quality:auto"),
-            (PlayerMenuChoice{.action = PlayerMenuAction::kAutoQuality,
-                              .track_id = ""}));
-  EXPECT_EQ(ParsePlayerMenuChoice("quality:track:auto"),
-            (PlayerMenuChoice{.action = PlayerMenuAction::kSelectQuality,
-                              .track_id = "auto"}));
-  for (const char* unknown : {"", "audio:", "quality:track:", "captions"}) {
-    EXPECT_EQ(ParsePlayerMenuChoice(unknown).action, PlayerMenuAction::kNone)
-        << unknown;
-  }
 }
 
 TEST_F(LayoutTest, NoMenuPanelIsPlacedWhileTheMenuIsClosed) {
