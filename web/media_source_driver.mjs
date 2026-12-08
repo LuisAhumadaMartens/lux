@@ -198,6 +198,7 @@ export class MediaSourceController {
     this.#epoch = epoch;
     this.#endRequested = false;
     this.#pending = [];
+    const removals = [];
     for (const [trackId, track] of this.#tracks) {
       const buffer = track.queue.sourceBuffer;
       if (buffer.updating) {
@@ -206,17 +207,24 @@ export class MediaSourceController {
       track.queue.dispose();
       const queue = this.#createQueue(buffer);
       track.queue = queue;
-      queue.remove(0, infinitePosition).then(
-        () => {
-          if (queue === track.queue && !this.#closed) {
-            this.#sink.buffered(trackId, rangesOf(buffer));
-          }
-        },
-        () => {},
+      removals.push(
+        queue.remove(0, infinitePosition).then(
+          () => {
+            if (queue === track.queue && !this.#closed) {
+              this.#sink.buffered(trackId, rangesOf(buffer));
+            }
+          },
+          () => {},
+        ),
       );
     }
     if (position !== null && position !== undefined) {
-      this.#element.currentTime = position;
+      Promise.all(removals).then(() => {
+        if (!this.#closed && this.#epoch === epoch) {
+          this.#element.currentTime = position;
+          this.#scheduleSnapshot();
+        }
+      });
     }
     this.#scheduleSnapshot();
   }

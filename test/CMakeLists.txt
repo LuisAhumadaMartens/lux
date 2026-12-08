@@ -34,6 +34,14 @@ if(LUX_NODE_EXECUTABLE)
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/lux_ui.test.mjs"
     LABELS unit)
+  lux_add_test(NAME web_frame_stamp_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/frame_stamp.test.mjs"
+    LABELS unit)
+  lux_add_test(NAME web_evidence_test
+    COMMAND "${LUX_NODE_EXECUTABLE}" --test
+      "${PROJECT_SOURCE_DIR}/web/evidence.test.mjs"
+    LABELS unit)
   lux_add_test(NAME web_source_buffer_queue_test
     COMMAND "${LUX_NODE_EXECUTABLE}" --test
       "${PROJECT_SOURCE_DIR}/web/source_buffer_queue.test.mjs"
