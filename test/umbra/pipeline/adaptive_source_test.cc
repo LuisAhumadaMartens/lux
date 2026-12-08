@@ -47,6 +47,7 @@
 #include "umbra/manifest/hls_parser.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/pipeline/cmcd_options.h"
@@ -2104,45 +2105,39 @@ TEST(AdaptiveSourceTest, MapsPositionsToHlsDatesAndFollowsPresentationUpdates) {
   environment.RunUntilIdle();
 }
 
+std::string DiscontinuousPlaylist(const std::vector<std::int64_t>& sequences) {
+  std::string playlist = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n";
+  if (!sequences.empty() && sequences.front() != 0) {
+    playlist +=
+        "#EXT-X-DISCONTINUITY-SEQUENCE:" + std::to_string(sequences.front()) +
+        "\n";
+  }
+  for (size_t position = 0; position < sequences.size(); ++position) {
+    if (position > 0 && sequences[position] != sequences[position - 1]) {
+      playlist += "#EXT-X-DISCONTINUITY\n";
+    }
+    playlist += "#EXTINF:2,\npart" + std::to_string(position) + ".ts\n";
+  }
+  playlist += "#EXT-X-ENDLIST\n";
+  return playlist;
+}
+
 std::shared_ptr<const manifest::Presentation> MakeDiscontinuousHlsPresentation(
     const std::vector<std::int64_t>& sequences) {
-  manifest::ExplicitSegmentIndexParameters parameters;
-  parameters.first_sequence_number = 0;
-  for (size_t position = 0; position < sequences.size(); ++position) {
-    manifest::Segment segment;
-    segment.sequence_number = static_cast<std::int64_t>(position);
-    segment.start = penumbra::MediaTime::FromSeconds(
-        static_cast<std::int64_t>(position) * 2);
-    segment.duration = penumbra::TimeDelta::FromSeconds(2);
-    segment.uri = "https://cdn.example/part" + std::to_string(position) + ".ts";
-    segment.discontinuity_sequence = sequences[position];
-    parameters.segments.push_back(std::move(segment));
+  manifest::HlsParserOptions options;
+  options.base_uri = "https://cdn.example/index.m3u8";
+  auto parsed =
+      manifest::ParseHlsPlaylist(DiscontinuousPlaylist(sequences), options);
+  EXPECT_TRUE(parsed.ok()) << parsed.status();
+  if (!parsed.ok()) {
+    return nullptr;
   }
-  auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
-  EXPECT_TRUE(index.ok());
-  manifest::Track track = *MakeVideoTrack("ts", 1);
-  track.segments = manifest::SegmentIndexProvider::Resolved(*index);
-  manifest::SwitchingSet set;
-  set.id = manifest::SwitchingSetId("video");
-  set.type = penumbra::StreamType::kVideo;
-  set.tracks.push_back(manifest::Freeze(std::move(track)));
-  manifest::Presentation presentation;
-  presentation.protocol = manifest::Protocol::kHls;
-  presentation.type = manifest::PresentationType::kStatic;
-  presentation.duration = penumbra::TimeDelta::FromSeconds(
-      static_cast<int64_t>(sequences.size()) * 2);
-  manifest::Period period;
-  period.id = manifest::PeriodId("period");
-  period.start = penumbra::MediaTime::Zero();
-  period.duration = presentation.duration;
-  period.switching_sets.push_back(manifest::Freeze(std::move(set)));
-  presentation.periods.push_back(manifest::Freeze(std::move(period)));
-  return std::make_shared<const manifest::Presentation>(
-      std::move(presentation));
+  return std::make_shared<const manifest::Presentation>(*std::move(parsed));
 }
 
 struct DiscontinuityPlayback {
   std::vector<std::int64_t> video_dts_ms;
+  std::vector<std::string> requested;
 };
 
 DiscontinuityPlayback PlayDiscontinuousHls(
@@ -2181,6 +2176,7 @@ DiscontinuityPlayback PlayDiscontinuousHls(
     });
     environment.RunUntilIdle();
   }
+  result.requested = transport->urls;
   for (const penumbra::EncodedSample& sample : sink->samples) {
     const penumbra::Timestamp& stamp =
         sample.dts.is_known() ? sample.dts : sample.pts;
@@ -2205,6 +2201,18 @@ TEST(AdaptiveSourceTest, HlsPlaysAcrossATimestampBaseDiscontinuity) {
   EXPECT_EQ(played.video_dts_ms[49], 3360);
   EXPECT_EQ(played.video_dts_ms[50], 3400);
   EXPECT_EQ(played.video_dts_ms.back(), 5360);
+}
+
+TEST(AdaptiveSourceTest, HlsRequestsEverySegmentAcrossADiscontinuity) {
+  const DiscontinuityPlayback played = PlayDiscontinuousHls(
+      {0, 1, 1, 2}, {"h264_aac.ts", "h264_aac_rebased.ts",
+                     "h264_aac_rebased.ts", "h264_aac.ts"});
+  EXPECT_EQ(
+      played.requested,
+      (std::vector<std::string>{
+          "https://cdn.example/part0.ts", "https://cdn.example/part1.ts",
+          "https://cdn.example/part2.ts", "https://cdn.example/part3.ts"}));
+  EXPECT_EQ(played.video_dts_ms.size(), 200U);
 }
 
 TEST(AdaptiveSourceTest, HlsWithoutDiscontinuityKeepsContainerTimestamps) {
@@ -2240,7 +2248,7 @@ TEST(AdaptiveSourceTest, HlsRebasesEverySequenceAfterTheAnchor) {
 std::shared_ptr<const manifest::Presentation>
 MakeDiscontinuousHlsAudioVideoPresentation() {
   const std::shared_ptr<const manifest::Presentation> video_presentation =
-      MakeDiscontinuousHlsPresentation({0, 1});
+      manifest::JoinHlsMediaPeriods(MakeDiscontinuousHlsPresentation({0, 1}));
   manifest::ExplicitSegmentIndexParameters parameters;
   parameters.first_sequence_number = 0;
   for (int position = 0; position < 2; ++position) {
@@ -3052,6 +3060,97 @@ TEST(AdaptiveSourceTest, RequestBeforeSamplesKeepsFetchWindowAtStartPosition) {
     EXPECT_FALSE(sink->error.has_value());
     source->Close();
   }
+}
+
+TEST(AdaptiveSourceTest, FetchWindowFollowsDeliveredSamplesNotDemuxedOnes) {
+  constexpr int64_t kSegmentCount = 15;
+  constexpr int64_t kSegmentSeconds = 4;
+  constexpr int64_t kGoalSeconds = 8;
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  manifest::Presentation presentation = *config.presentation;
+  presentation.protocol = manifest::Protocol::kHls;
+  presentation.duration =
+      penumbra::TimeDelta::FromSeconds(kSegmentCount * kSegmentSeconds);
+  manifest::Period period = *presentation.periods.front();
+  period.duration = presentation.duration;
+  manifest::SwitchingSet set = *period.switching_sets.front();
+  set.tracks.front() = MakeVideoTrack("ts", kSegmentCount);
+  period.switching_sets.front() = manifest::Freeze(std::move(set));
+  presentation.periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  config.buffer.forward_goal_ms = kGoalSeconds * 1000;
+
+  auto transport = std::make_shared<SegmentBodyTransport>();
+  for (int64_t segment = 0; segment < kSegmentCount; ++segment) {
+    umbra::demux::test::SyntheticSpec spec;
+    spec.frames = 100;
+    spec.audio = false;
+    spec.start =
+        static_cast<uint64_t>(segment * kSegmentSeconds) * uint64_t{90000};
+    transport->bodies["https://cdn.example/segment" + std::to_string(segment) +
+                      ".ts"] =
+        umbra::demux::test::Flatten(
+            umbra::demux::test::BuildSynthetic(spec).packets);
+  }
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+
+  penumbra::MediaTime delivered_end = penumbra::MediaTime::Zero();
+  size_t counted = 0;
+  const auto highest_requested_start = [&transport] {
+    int64_t highest = 0;
+    for (const std::string& url : transport->urls) {
+      const std::string prefix = "https://cdn.example/segment";
+      if (url.starts_with(prefix)) {
+        highest = std::max<int64_t>(
+            highest, std::stoll(url.substr(prefix.size())) * kSegmentSeconds);
+      }
+    }
+    return highest;
+  };
+  bool bounded = true;
+  int rounds = 0;
+  for (; rounds < 800 && !sink->ended; ++rounds) {
+    const size_t grant = rounds < 40 ? 2 : 25;
+    runner->PostTask([&source, grant] { source->RequestSamples(1, 1, grant); });
+    environment.RunUntilIdle();
+    transport->Pump();
+    environment.RunUntilIdle();
+    for (; counted < sink->samples.size(); ++counted) {
+      const penumbra::EncodedSample& sample = sink->samples[counted];
+      const auto start =
+          penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
+      const auto duration =
+          penumbra::ToTimeDelta(sample.duration, penumbra::Rounding::kNearest);
+      ASSERT_TRUE(start.has_value());
+      delivered_end =
+          std::max(delivered_end,
+                   *start + duration.value_or(penumbra::TimeDelta::Zero()));
+    }
+    bounded = bounded &&
+              highest_requested_start() * 1'000'000 <
+                  delivered_end.InMicroseconds() + (kGoalSeconds * 1'000'000);
+    if (rounds == 39) {
+      EXPECT_LT(highest_requested_start(), 3 * kSegmentSeconds);
+    }
+  }
+  EXPECT_TRUE(bounded);
+  EXPECT_TRUE(sink->ended);
+  EXPECT_EQ(highest_requested_start(), (kSegmentCount - 1) * kSegmentSeconds);
+  EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
 }
 
 TEST(AdaptiveSourceTest, DashWithoutBaseUrlResolvesAgainstManifest) {
