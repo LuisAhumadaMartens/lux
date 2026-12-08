@@ -1,0 +1,237 @@
+# The WebCodecs path
+
+[ADR-0057](../adr/0057-play-the-webcodecs-path-through-the-reference-player.md) decides how the web port plays a stream
+that Media Source Extensions cannot carry: the reference player runs in WebAssembly, the browser decodes through
+WebCodecs, a canvas shows the frames and an `AudioWorklet` plays the audio. This page is the model: the pieces, who
+owns what, the state of each piece, the protocols across the WebAssembly boundary and the invariants that tests hold
+them to. Lux code has no comments, so the rules live here.
+
+## Pieces
+
+```text
+                    ┌──────────── penumbra::web::WebPort ────────────┐
+Umbra ──CreatePlayer▶│ SelectOutputPath ─┬─ MSE: CreateMsePlayer       │
+                    │                   └─ WebCodecs: CreateReferencePlayer
+                    └──────────────────────────┬─────────────────────┘
+                                               │ ComponentFactory, ReferenceAudioConverterProvider
+          ┌────────────────────────────────────┼─────────────────────────────────────┐
+          ▼                                    ▼                                     ▼
+   DecoderChain ─▶ WebCodecsDecoder      FrameQueue ─▶ CanvasVideoSink         AudioRing ─▶ WebAudioSink
+                      │ CodecDriver                       │ CanvasDriver                     │ AudioOutputDriver
+──────────────────────┼───────────────── WebAssembly boundary ──┼──────────────────────────────────┼──────────────
+                      ▼                                         ▼                                  ▼
+            VideoDecoder / AudioDecoder              <canvas>, WebGL2, rAF            AudioContext, AudioWorklet
+                      └──────── frames by name in the FrameOutput registry ┘
+```
+
+| Piece | Where | Responsibility |
+|-------|-------|----------------|
+| `SelectOutputPath` | `penumbra/web/webcodecs/output_path.cc` | Chooses MSE or WebCodecs for one player configuration. Pure, so it is tested on the host. |
+| `FrameOutput` | `penumbra/web/webcodecs/internal_include/penumbra/web/webcodecs/frame_output.h` | The per-element factory for the drivers below, the synchronous codec answers and the registry of open frames. |
+| `CodecDriver` | same header | One `VideoDecoder` or `AudioDecoder`. |
+| `CanvasDriver` | same header | The canvas, its WebGL2 (or 2D) context, and the frame loop. |
+| `AudioOutputDriver` | same header | One `AudioContext` with the Lux worklet processor. |
+| `WebCodecsDecoder` | `penumbra/web/webcodecs/` | The `penumbra::Decoder` over a `CodecDriver`. |
+| `CanvasVideoSink` | `penumbra/web/webcodecs/` | The `penumbra::VideoSink` over a `CanvasDriver`. |
+| `WebAudioSink` | `penumbra/web/webcodecs/` | The `penumbra::AudioSink` over an `AudioOutputDriver`. |
+| `VideoFrameHandle` | `frame_output.h` | The storage of a `kOpaque` frame. Closes the frame when the last reference goes. |
+| Portable audio converter | `penumbra/reference_player/` | Interleave, mix down, time stretch, resample for rate and apply gain, without FFmpeg. |
+| JavaScript controllers | `web/webcodecs_decoder.mjs`, `web/canvas_presenter.mjs`, `web/audio_output.mjs`, `web/audio_output.worklet.mjs` | The browser side of each driver, tested in Node with fakes. |
+
+## Choosing the path
+
+`CreatePlayer` describes each audio and video stream of the configuration as a `StreamPathSupport`: its type, whether
+it is encrypted, whether it is HDR (transfer 16 or 18, or a Dolby Vision configuration), and whether MSE and WebCodecs
+can play it. `SelectOutputPath` returns the path, the reason and whether the preference was unavailable:
+
+| Reason | When |
+|--------|------|
+| `kEncrypted` | A stream is encrypted. Only MSE (with EME) can play it. |
+| `kHighDynamicRange` | A video stream is HDR. A canvas cannot match the element's tone mapping. |
+| `kDeviceRequiresMse` | The page has `ManagedMediaSource` and no `MediaSource` (iPhone). |
+| `kPreferred` | The preferred path plays every stream. |
+| `kOnlyPathThatPlays` | The preferred path does not play every stream, and the other one does. The preference is reported unavailable when it was explicit. |
+
+A hard rule (the first three) admits only MSE: if MSE cannot play every stream, there is no path. With no path, the
+result is `kUnimplemented` naming the first stream that no path plays, and the load fails with
+`MEDIA_ERR_SRC_NOT_SUPPORTED`. Text streams take no part. `auto` prefers MSE.
+
+`QueryDecoding` answers for one stream: supported through MSE with `kPunchOut` when MSE supports it, otherwise
+supported through WebCodecs with `kTexture` when the `FrameOutput` says so, otherwise unsupported. When the answers for
+the renditions of one switching set mix `kPunchOut` and `kTexture`, the rendition filter keeps the `kPunchOut` ones.
+`CanChangeType` answers for the path of the current player: the MSE rules for MSE, and WebCodecs support of the new
+codec for WebCodecs.
+
+## Frames
+
+### Lifetime
+
+```text
+VideoDecoder output ──▶ registry.add(frame) = id ──▶ DecodedVideoFrame{kOpaque, storage = VideoFrameHandle(id)}
+   ──▶ staged ──▶ FrameQueue ──▶ taken by the sink ──▶ drawn ──▶ last reference gone ──▶ registry.close(id)
+```
+
+- A frame is named by an identifier that is unique within its `FrameOutput`. The registry holds the `VideoFrame`.
+- `VideoFrameHandle` holds a shared reference to the `FrameOutput`, so the registry outlives every frame it named,
+  including frames that outlive the decoder after a fallback or a seek.
+- Destroying the last `VideoFrameHandle` closes the frame. Nothing else closes a frame that C++ has seen.
+- The JavaScript controller closes, itself, every output it does not hand to C++: outputs of an old configuration,
+  outputs after `reset()` and outputs that arrive after the driver was closed.
+- The sink keeps the frame on screen until the next one is drawn, so a lost WebGL context can be restored with it.
+
+### The bound on open frames
+
+For one video track, the open frames never exceed:
+
+```text
+decoder in flight (4) + staged and queued (max_units, 6 on the web) + current frame (1) + frame on screen (1) = 12
+```
+
+That holds only if the reference player releases a frame the moment it leaves its queue. Today a consumed slot of
+`FrameQueue` and the scratch list that `TakeDueFrame` selects from keep their copies until they are overwritten. The
+reference player follow-up makes release on consumption an invariant for every port and lets a port set its stream
+flow limits through `ReferencePlayerOptions`. `FrameOutput::OpenFrames` reports the count, and a browser test reads
+it after every phase of a play-seek-play run.
+
+### Timestamps
+
+A chunk's timestamp is the sample's presentation time in whole microseconds, and its duration likewise. The decoder
+keeps a map from that timestamp to the sample's exact `MediaTime` and duration until the frame comes out, because
+outputs come back in presentation order and `MediaTime` can be finer than a microsecond. An output with no entry in
+the map (the browser changed its timestamp) keeps the microsecond value.
+
+## The decoder
+
+### States of a `CodecDriver`
+
+| State | Entered by | Leaves on |
+|-------|-----------|-----------|
+| unconfigured | creation, `Reset` | `Configure` |
+| probing | `Configure` | the `isConfigSupported` answer: configured, or a `kNotSupported` fault |
+| configured | a supported probe | `Flush` (flushing), `Reset`, a fault, `Close` |
+| flushing | `Flush` | `OnFlushed` (configured), `Reset`, a fault |
+| failed | a fault | `Reset`, `Close` |
+| closed | `Close` | none |
+
+`Configure` returns a configuration number. Every callback carries the number it belongs to, and the controller
+drops (and closes) outputs whose number is not current. `Decode` is accepted in probing and configured states; the
+controller holds chunks while it probes. A key frame must follow `Configure` and `Reset`, as WebCodecs requires.
+
+### `WebCodecsDecoder` over the driver
+
+| `penumbra::Decoder` call | Driver call | Event back to the reference player |
+|--------------------------|-------------|-----------------------------------|
+| creation | `Configure` with the codec string, `description` from the stream's codec configuration and `hardwareAcceleration` from the candidate | `NeedsData` once the probe succeeds |
+| `WriteSamples` | `Decode` for each sample | none |
+| driver `OnDequeue` | none | `NeedsData` for `4 − decodeQueueSize` samples, when positive and no grant is outstanding |
+| driver output | none | `DecodedVideoFrame` or `DecodedAudioBuffer` |
+| `EndOfStream` | `Flush` | `StateChanged{kEndOfStream, track}` after `OnFlushed` |
+| `Flush` (a seek) | `Reset`, then `Configure` with the same configuration | `NeedsData` once configured |
+| `Stop` | `Close` | none |
+| driver fault `kDecode` on a sample | none | `PortError{kDataLoss, kDecode, kTransient}`; decoding continues from the next key frame |
+| driver fault before the first output | none | `PortError{kDecode, kRecreate}`; the decoder chain moves to its next candidate |
+| driver fault `kNotSupported` | none | `PortError{kCapability, kFatal}` once no candidate is left |
+| driver fault `kReclaimed` (the browser reclaimed an idle codec, as Chromium does in background tabs) or `kInternal` | none | `PortError{kDecode, kRecreate}`; the chain recreates the candidate and replays its retained samples from the last key frame |
+
+Audio outputs are copied out of `AudioData` as 32-bit float planes into module memory by the controller and closed at
+once. The decoder hands them on as `DecodedAudioBuffer` with `SampleFormat::kF32Planar`.
+
+The candidate list follows `decode.prefer_hardware` as ADR-0057 sets out. Candidates are named `webcodecs`,
+`webcodecs-hardware` and `webcodecs-software`, of kind `kPlatformSoftware`, `kHardware` and `kPlatformSoftware`,
+with GPU-surface output for video.
+
+## The frame loop
+
+The `CanvasDriver` calls `OnTick` for every animation frame while it is started, with the callback's timestamp and
+the median of the last eight intervals. The port answers each tick on the control sequence:
+
+1. Read the reference player's snapshot: its media time `t` and rate `r`.
+2. Ask the sink to run a frame at `t + interval × r`.
+3. The sink takes the due frame from the queue. With one, it asks the driver to draw it scaled to fit the canvas,
+   honouring the stream's sample aspect ratio. With none, it draws nothing.
+
+| Canvas event | Effect |
+|--------------|--------|
+| page hidden | no ticks; the reference player expires late frames itself, and audio continues |
+| `webglcontextlost` | ticks continue; draws fail softly and count as refused frames |
+| `webglcontextrestored` | the driver rebuilds its resources and redraws the frame on screen |
+| WebGL2 unavailable | a 2D context draws the same frames |
+| size or device pixel ratio change | the backing store follows the element's box in device pixels before the next draw |
+
+The canvas sits in the same box as the `<video>` element of `<lux-player>`. The element shows the canvas and hides the
+video while a WebCodecs player exists, so fullscreen and the caption layer, which work on the element's box, need no
+change.
+
+## Audio
+
+### The demand protocol
+
+```text
+worklet                                   main thread (control sequence)
+queue < low watermark ──demand{frames wanted, frames queued, context time, latencies}──▶
+                                          WebAudioSink reads the AudioRing (records the read time)
+              ◀──samples{interleaved f32, transferred}──                     AudioOutputDriver.Write
+```
+
+- The worklet keeps at most one demand outstanding. Its low watermark is 100 ms and it asks for enough to reach
+  200 ms. Both are constants of the worklet until measurement on devices (#143) says otherwise.
+- A demand that finds the ring empty answers with fewer frames, or none. The worklet plays silence for what it lacks
+  and counts it as an underrun, which reaches the reference player as a short read.
+- `Discard` (a seek or flush) empties the worklet's queue and starts a new demand epoch. Samples written for an old
+  epoch are dropped by the worklet.
+
+### Latency and the clock
+
+For each read the sink computes the output latency of the samples it just read:
+
+```text
+queued_now   = demand.frames_queued − (context_time_now − demand.context_time) × sample_rate
+latency      = max(queued_now, 0) / sample_rate + base_latency + output_latency
+```
+
+`output_latency` is the context's `outputLatency` where the browser reports it, and zero otherwise. The reference
+player feeds the latency to its clock with the read time the ring recorded, as on the desktop, and slews changes
+larger than its threshold.
+
+### States of an `AudioOutputDriver`
+
+| State | Meaning | Reached by |
+|-------|---------|------------|
+| closed | No context | creation, `Close` |
+| suspended | The context exists and does not run | `Open` |
+| running | The worklet plays and sends demands | `Resume` that the browser allows |
+| not allowed | The browser refused to start the context | `Resume` without user activation |
+
+`Resume` is called when the port's rate first becomes positive, inside the call that carries the user's gesture.
+`navigator.userActivation.hasBeenActive` decides synchronously where it exists; elsewhere the state follows the
+`resume()` promise. Not allowed reaches Umbra as `PortError{PermissionDenied, kPlatform, kTransient}`, and the next
+`Resume` tries again. The context is never suspended once running: a paused player reads silence from the ring.
+
+## Threads and re-entry
+
+- Every driver call and every sink callback runs on the control sequence. In the single-threaded build that is the
+  engine's thread.
+- A controller never calls back into the module during a call the module made. It defers to a microtask.
+- Each driver holds its C++ sink through a registration that `Close` and the driver's destructor revoke, as the MSE
+  controllers do with their core pointer. A callback after revocation is dropped.
+
+## Invariants and their tests
+
+| Invariant | Test |
+|-----------|------|
+| `SelectOutputPath` applies the hard rules before the preference and never mixes paths | `OutputPathTest` (this design) |
+| A frame is closed exactly once, by its last reference | `WebCodecsDecoderTest` with the fake `FrameOutput`; `web/webcodecs_decoder.test.mjs` |
+| Open frames of a track stay within the bound | `ReferencePlayerTest` with a counting fake decoder; the browser frame-count test |
+| Outputs of an old configuration never reach C++ | `web/webcodecs_decoder.test.mjs` |
+| A seek discards every queued chunk and output, and the next output follows a key frame | `WebCodecsDecoderTest` |
+| The clock follows the audio heard, within the D-02 threshold | the evidence play-through test on the WebCodecs path |
+| A tick draws at most one frame and never a frame that is not due | `CanvasVideoSinkTest` |
+| A context loss and restore resumes drawing without a reload | `web/canvas_presenter.test.mjs`; the browser context-loss test |
+| A play without user activation is rejected with `NotAllowedError` and a later one with activation plays | `WebAudioSinkTest`; `web/audio_output.test.mjs` |
+| Audio and video take the same path | `OutputPathTest`; `WebPortTest` |
+
+## Not on this path
+
+- Encrypted media, HDR, native Picture-in-Picture, AirPlay and the IMA SDK, as ADR-0036 says.
+- Muted autoplay without a user gesture, until the audio sink can run its clock without a started context.
+- The `SharedArrayBuffer` audio ring and the engine in a worker (#143).

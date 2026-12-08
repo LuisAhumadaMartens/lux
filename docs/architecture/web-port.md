@@ -4,6 +4,12 @@ The web port is the Penumbra port of the browser build. It plays through Media S
 WebAssembly, the [MSE player](web-mse-player.md) remuxes the samples to fragmented MP4, and the page's `<video>`
 element decodes and presents them. The port declares punch-out video and has no decoders and no audio or video sinks.
 
+A stream that MSE cannot play is to take the [WebCodecs path](web-webcodecs-path.md) instead
+([ADR-0057](../adr/0057-play-the-webcodecs-path-through-the-reference-player.md)): the port builds the reference player
+with WebCodecs decoders, a canvas sink and an `AudioWorklet` sink, and `SelectOutputPath`
+(`penumbra/web/webcodecs/output_path.cc`) chooses between the two players for each configuration. Until that path is
+wired into `CreatePlayer`, everything below describes the only player the port builds.
+
 ## Layout
 
 | Piece | Where | Responsibility |

@@ -62,5 +62,6 @@ Settled decisions. Open questions live in
 | [0054](0054-publish-output-conditions-in-the-port-snapshot-and-let-the-source-pull-its-adaptation-limits.md) | Publish output conditions in the port snapshot and let the source pull its adaptation limits | Accepted |
 | [0055](0055-make-each-seek-generation-self-describing.md) | Make each seek generation self-describing: a configuration on every sample, a timeline for element ports and a recreate budget refilled by progress | Accepted |
 | [0056](0056-measure-the-link-calibrate-the-policy-and-let-one-window-own-forward-depth.md) | Measure the link, calibrate the policy, and let one window own forward depth | Accepted |
+| [0057](0057-play-the-webcodecs-path-through-the-reference-player.md) | Play the WebCodecs path through the reference player, with browser-backed decoders and sinks | Accepted |
 
 New ADRs start from [0000-template.md](0000-template.md).
