@@ -1,5 +1,6 @@
 #include "umbra/abr/policy.h"
 
+#include <array>
 #include <cstdint>
 
 #include "absl/time/time.h"
@@ -143,6 +144,165 @@ TEST(AbrPolicyTest, HealthyBufferUsesBufferRule) {
   const auto decision = CreateAbrPolicy()->Decide(snapshot);
   EXPECT_EQ(decision.rendition_id, 2U);
   EXPECT_EQ(decision.reason, AbrReason::kBuffer);
+}
+
+AbrSnapshot LadderSnapshot() {
+  AbrSnapshot snapshot;
+  snapshot.bandwidth_estimate_bps = 1;
+  snapshot.buffer_ms = 20000;
+  snapshot.segment_duration_ms = 4000;
+  snapshot.current_rendition_id = 1;
+  const std::array<std::int64_t, 5> bitrates = {200000, 700000, 1500000,
+                                                4000000, 12000000};
+  std::uint64_t id = 1;
+  for (const std::int64_t bitrate : bitrates) {
+    snapshot.candidates.push_back({.id = id,
+                                   .bitrate_bps = bitrate,
+                                   .height = 0,
+                                   .frame_rate_numerator = 30,
+                                   .frame_rate_denominator = 1,
+                                   .score = 0.0,
+                                   .filter_id = ""});
+    ++id;
+  }
+  return snapshot;
+}
+
+AbrPolicyConfig BufferOnlyConfig() {
+  AbrPolicyConfig config;
+  config.switch_buffer_ms = 0;
+  config.minimum_switch_interval_ms = 0;
+  config.emergency_down_switch = false;
+  return config;
+}
+
+TEST(AbrPolicyTest, CalibratedBufferRuleChoosesTheLowestRungAtTheLowThreshold) {
+  AbrSnapshot snapshot = LadderSnapshot();
+  snapshot.current_rendition_id = 3;
+  snapshot.buffer_ms = 10000;
+  const AbrDecision decision =
+      CreateAbrPolicy(BufferOnlyConfig())->Decide(snapshot);
+  EXPECT_EQ(decision.rendition_id, 1U);
+}
+
+TEST(AbrPolicyTest, CalibratedBufferRuleChoosesTheHighestRungAtTheTarget) {
+  AbrSnapshot snapshot = LadderSnapshot();
+  snapshot.buffer_ms = 30000;
+  const AbrDecision decision =
+      CreateAbrPolicy(BufferOnlyConfig())->Decide(snapshot);
+  EXPECT_EQ(decision.rendition_id, 5U);
+  EXPECT_EQ(decision.reason, AbrReason::kBuffer);
+}
+
+TEST(AbrPolicyTest, CalibratedBufferRuleStaysAtTheHighestRungAboveTheTarget) {
+  AbrSnapshot snapshot = LadderSnapshot();
+  snapshot.buffer_ms = 60000;
+  EXPECT_EQ(CreateAbrPolicy(BufferOnlyConfig())->Decide(snapshot).rendition_id,
+            5U);
+}
+
+TEST(AbrPolicyTest, CalibratedBufferRuleRisesMonotonicallyWithTheBuffer) {
+  const auto policy = CreateAbrPolicy(BufferOnlyConfig());
+  std::uint64_t previous = 0;
+  std::uint64_t distinct = 0;
+  for (std::int64_t buffer_ms = 10000; buffer_ms <= 30000; buffer_ms += 250) {
+    AbrSnapshot snapshot = LadderSnapshot();
+    snapshot.buffer_ms = buffer_ms;
+    const std::uint64_t chosen = policy->Decide(snapshot).rendition_id;
+    EXPECT_GE(chosen, previous) << "buffer " << buffer_ms;
+    if (chosen != previous) {
+      ++distinct;
+    }
+    previous = chosen;
+  }
+  EXPECT_EQ(distinct, 5U);
+}
+
+TEST(AbrPolicyTest, ThroughputChoiceIsAFloorForEveryHealthyBufferLevel) {
+  const auto policy = CreateAbrPolicy(BufferOnlyConfig());
+  for (std::int64_t buffer_ms = 10000; buffer_ms <= 60000; buffer_ms += 500) {
+    AbrSnapshot snapshot = LadderSnapshot();
+    snapshot.bandwidth_estimate_bps = 20000000;
+    snapshot.buffer_ms = buffer_ms;
+    EXPECT_EQ(policy->Decide(snapshot).rendition_id, 5U)
+        << "buffer " << buffer_ms;
+    snapshot.bandwidth_estimate_bps = 2000000;
+    EXPECT_GE(policy->Decide(snapshot).rendition_id, 3U)
+        << "buffer " << buffer_ms;
+  }
+}
+
+TEST(AbrPolicyTest,
+     ThroughputFloorKeepsTheCurrentRungWhenTheBufferRuleIsLower) {
+  AbrSnapshot snapshot = LadderSnapshot();
+  snapshot.current_rendition_id = 5;
+  snapshot.bandwidth_estimate_bps = 20000000;
+  snapshot.buffer_ms = 12000;
+  const AbrDecision decision =
+      CreateAbrPolicy(BufferOnlyConfig())->Decide(snapshot);
+  EXPECT_EQ(decision.rendition_id, 5U);
+  EXPECT_EQ(decision.reason, AbrReason::kStable);
+}
+
+TEST(AbrPolicyTest, BufferRuleCanRaiseTheChoiceAboveTheThroughputChoice) {
+  AbrSnapshot snapshot = LadderSnapshot();
+  snapshot.bandwidth_estimate_bps = 300000;
+  snapshot.buffer_ms = 30000;
+  const AbrDecision decision =
+      CreateAbrPolicy(BufferOnlyConfig())->Decide(snapshot);
+  EXPECT_EQ(decision.rendition_id, 5U);
+  EXPECT_EQ(decision.reason, AbrReason::kBuffer);
+}
+
+TEST(AbrPolicyTest, TargetAtTheLowThresholdTreatsAHealthyBufferAsFull) {
+  AbrPolicyConfig config = BufferOnlyConfig();
+  config.target_buffer_ms = config.low_buffer_ms;
+  AbrSnapshot snapshot = LadderSnapshot();
+  snapshot.bandwidth_estimate_bps = 1000000;
+  snapshot.buffer_ms = 9999;
+  EXPECT_EQ(CreateAbrPolicy(config)->Decide(snapshot).rendition_id, 2U);
+  snapshot.buffer_ms = 10000;
+  EXPECT_EQ(CreateAbrPolicy(config)->Decide(snapshot).rendition_id, 5U);
+}
+
+TEST(AbrPolicyTest, UnknownBufferUsesTheThroughputRule) {
+  AbrSnapshot snapshot = LadderSnapshot();
+  snapshot.bandwidth_estimate_bps = 2000000;
+  snapshot.buffer_ms = -1;
+  snapshot.current_rendition_id = 5;
+  const AbrDecision decision = CreateAbrPolicy()->Decide(snapshot);
+  EXPECT_EQ(decision.rendition_id, 3U);
+  EXPECT_EQ(decision.reason, AbrReason::kThroughput);
+  EXPECT_FALSE(decision.abandon_in_flight_segment);
+}
+
+TEST(AbrPolicyTest, UnknownBufferNeverTriggersTheEmergencyRule) {
+  AbrSnapshot snapshot = LadderSnapshot();
+  snapshot.current_rendition_id = 5;
+  snapshot.bandwidth_estimate_bps = 100000;
+  snapshot.buffer_ms = -1;
+  const AbrDecision decision = CreateAbrPolicy()->Decide(snapshot);
+  EXPECT_NE(decision.reason, AbrReason::kEmergencyDownSwitch);
+  EXPECT_FALSE(decision.abandon_in_flight_segment);
+  EXPECT_EQ(decision.rendition_id, 1U);
+}
+
+TEST(AbrPolicyTest, UnknownBufferIsNotBlockedByTheUpSwitchGate) {
+  AbrSnapshot snapshot = LadderSnapshot();
+  snapshot.bandwidth_estimate_bps = 20000000;
+  snapshot.buffer_ms = -1;
+  const AbrDecision decision = CreateAbrPolicy()->Decide(snapshot);
+  EXPECT_EQ(decision.rendition_id, 5U);
+  EXPECT_EQ(decision.reason, AbrReason::kThroughput);
+}
+
+TEST(AbrPolicyTest, KnownEmptyBufferStillBlocksUpSwitches) {
+  AbrSnapshot snapshot = LadderSnapshot();
+  snapshot.bandwidth_estimate_bps = 20000000;
+  snapshot.buffer_ms = 0;
+  const AbrDecision decision = CreateAbrPolicy()->Decide(snapshot);
+  EXPECT_EQ(decision.rendition_id, 1U);
+  EXPECT_EQ(decision.reason, AbrReason::kHysteresis);
 }
 
 TEST(AbrPolicyTest, SelectsAudioBitratesFromTheProvidedGroup) {

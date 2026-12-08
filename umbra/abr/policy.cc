@@ -107,26 +107,37 @@ const Rendition* ThroughputChoice(const std::vector<Rendition>& eligible,
 
 const Rendition* BolaChoice(const std::vector<Rendition>& eligible,
                             std::int64_t buffer_ms,
-                            std::int64_t target_buffer_ms) {
-  const std::int64_t minimum = eligible.front().bitrate_bps;
-  if (minimum <= 0 || eligible.size() < 2 || target_buffer_ms <= 0) {
-    return &eligible.front();
+                            const AbrPolicyConfig& config) {
+  const Rendition& lowest = eligible.front();
+  const Rendition& highest = eligible.back();
+  if (eligible.size() < 2 || lowest.bitrate_bps <= 0 ||
+      config.low_buffer_ms <= 0) {
+    return &lowest;
   }
-  const double normalised_buffer = std::clamp(
-      static_cast<double>(buffer_ms) / static_cast<double>(target_buffer_ms),
-      0.0, 1.0);
-  const Rendition* choice = &eligible.front();
-  double best_utility = -std::numeric_limits<double>::infinity();
+  if (config.target_buffer_ms <= config.low_buffer_ms) {
+    return buffer_ms >= config.target_buffer_ms ? &highest : &lowest;
+  }
+  const auto base = static_cast<double>(lowest.bitrate_bps);
+  const double top_utility =
+      std::log(static_cast<double>(highest.bitrate_bps) / base) + 1.0;
+  if (top_utility <= 1.0) {
+    return &lowest;
+  }
+  const auto minimum_buffer = static_cast<double>(config.low_buffer_ms);
+  const double gamma =
+      (top_utility - 1.0) /
+      ((static_cast<double>(config.target_buffer_ms) / minimum_buffer) - 1.0);
+  const double scale = minimum_buffer / gamma;
+  const auto level = static_cast<double>(buffer_ms);
+  const Rendition* choice = &lowest;
+  double best_objective = -std::numeric_limits<double>::infinity();
   for (const Rendition& candidate : eligible) {
-    const double utility = std::log(static_cast<double>(candidate.bitrate_bps) /
-                                    static_cast<double>(minimum));
-    const double size = static_cast<double>(candidate.bitrate_bps) /
-                        static_cast<double>(minimum);
-    const double objective = (utility * normalised_buffer) -
-                             ((1.0 - normalised_buffer) * (size - 1.0));
-    if (objective > best_utility ||
-        (objective == best_utility && candidate.score > choice->score)) {
-      best_utility = objective;
+    const auto bitrate = static_cast<double>(candidate.bitrate_bps);
+    const double utility = std::log(bitrate / base) + 1.0;
+    const double objective = ((scale * (utility + gamma)) - level) / bitrate;
+    if (objective > best_objective ||
+        (objective == best_objective && candidate.score > choice->score)) {
+      best_objective = objective;
       choice = &candidate;
     }
   }
@@ -193,21 +204,28 @@ AbrDecision SteadyDecision(const AbrSnapshot& snapshot,
                            const Rendition* current,
                            const std::vector<Rendition>& eligible,
                            const std::vector<ExcludedRendition>& excluded) {
-  const bool insufficient_buffer = snapshot.buffer_ms < config.low_buffer_ms;
+  const bool buffer_known = snapshot.buffer_ms >= 0;
+  const bool insufficient_buffer =
+      buffer_known && snapshot.buffer_ms < config.low_buffer_ms;
+  const bool buffer_based = buffer_known && !insufficient_buffer;
   const auto throughput_budget = static_cast<std::int64_t>(
       static_cast<long double>(snapshot.bandwidth_estimate_bps) *
       config.throughput_safety_factor);
-  const Rendition* proposed =
-      insufficient_buffer
-          ? ThroughputChoice(eligible, throughput_budget)
-          : BolaChoice(eligible, snapshot.buffer_ms, config.target_buffer_ms);
+  const Rendition* proposed = ThroughputChoice(eligible, throughput_budget);
+  if (buffer_based) {
+    const Rendition* calibrated =
+        BolaChoice(eligible, snapshot.buffer_ms, config);
+    if (calibrated->bitrate_bps > proposed->bitrate_bps) {
+      proposed = calibrated;
+    }
+  }
   const bool inside_switch_interval =
       proposed->id != current->id && snapshot.last_switch_ms >= 0 &&
       snapshot.now_ms >= snapshot.last_switch_ms &&
       snapshot.now_ms - snapshot.last_switch_ms <
           config.minimum_switch_interval_ms;
   const bool up_switch_needs_buffer =
-      proposed->bitrate_bps > current->bitrate_bps &&
+      proposed->bitrate_bps > current->bitrate_bps && buffer_known &&
       snapshot.buffer_ms < config.switch_buffer_ms;
   if (inside_switch_interval || up_switch_needs_buffer) {
     return MakeDecision(current->id, AbrReason::kHysteresis, false, excluded);
@@ -219,9 +237,8 @@ AbrDecision SteadyDecision(const AbrSnapshot& snapshot,
                         false, excluded);
   }
   return MakeDecision(
-      proposed->id,
-      insufficient_buffer ? AbrReason::kThroughput : AbrReason::kBuffer, false,
-      excluded);
+      proposed->id, buffer_based ? AbrReason::kBuffer : AbrReason::kThroughput,
+      false, excluded);
 }
 
 class HybridAbrPolicy final : public AbrPolicy {
