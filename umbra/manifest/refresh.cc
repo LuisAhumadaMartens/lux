@@ -350,4 +350,72 @@ absl::StatusOr<std::shared_ptr<const Presentation>> RefreshPresentation(
   return BuildPresentation(std::move(next));
 }
 
+namespace {
+
+const Track* HlsMediaPeriodTrack(const Period* period) {
+  if (period == nullptr || period->switching_sets.size() != 1 ||
+      period->switching_sets[0] == nullptr ||
+      period->switching_sets[0]->id != HlsVideoSwitchingSetId() ||
+      period->switching_sets[0]->tracks.size() != 1 ||
+      period->switching_sets[0]->tracks[0] == nullptr) {
+    return nullptr;
+  }
+  const Track* track = period->switching_sets[0]->tracks[0].get();
+  const SegmentIndex* index = track->segments.Index();
+  if (index == nullptr || index->empty() ||
+      track->id != TrackId(absl::StrCat("hls/media/",
+                                        index->At(0).discontinuity_sequence))) {
+    return nullptr;
+  }
+  return track;
+}
+
+}
+
+std::shared_ptr<const Presentation> JoinHlsMediaPeriods(
+    const std::shared_ptr<const Presentation>& presentation) {
+  if (presentation == nullptr || presentation->protocol != Protocol::kHls ||
+      presentation->periods.size() < 2) {
+    return presentation;
+  }
+  const Track* first_track = nullptr;
+  ExplicitSegmentIndexParameters parameters;
+  for (const auto& period : presentation->periods) {
+    const Track* track = HlsMediaPeriodTrack(period.get());
+    if (track == nullptr) {
+      return presentation;
+    }
+    const SegmentIndex& index = *track->segments.Index();
+    if (first_track == nullptr) {
+      first_track = track;
+      parameters.first_sequence_number = index.FirstSequenceNumber();
+      parameters.init_sections = index.InitSections();
+      parameters.key_references = index.KeyReferences();
+    }
+    for (std::size_t i = 0; i < index.size(); ++i) {
+      parameters.segments.push_back(index.At(i));
+    }
+  }
+  if (first_track == nullptr) {
+    return presentation;
+  }
+  const auto joined = ExplicitSegmentIndex::Create(std::move(parameters));
+  if (!joined.ok()) {
+    return presentation;
+  }
+  Track track = *first_track;
+  track.id = TrackId("hls/media");
+  track.segments = SegmentIndexProvider::Resolved(*joined);
+  const std::shared_ptr<const Track> shared_track = Freeze(std::move(track));
+  Presentation result = *presentation;
+  for (auto& period : result.periods) {
+    Period copy = *period;
+    SwitchingSet set = *copy.switching_sets[0];
+    set.tracks = {shared_track};
+    copy.switching_sets[0] = Freeze(std::move(set));
+    period = Freeze(std::move(copy));
+  }
+  return std::make_shared<const Presentation>(std::move(result));
+}
+
 }
