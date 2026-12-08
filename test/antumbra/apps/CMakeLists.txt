@@ -19,6 +19,22 @@ lux_target_options(lux_cli_playback_loop_test)
 gtest_discover_tests(lux_cli_playback_loop_test
   TEST_PREFIX "lux_cli_playback_loop_test.")
 
+add_executable(lux_cli_scenario_test lux_cli_scenario_test.cc)
+target_link_libraries(lux_cli_scenario_test PRIVATE
+  GTest::gtest_main lux_cli_scenario)
+lux_target_options(lux_cli_scenario_test)
+gtest_discover_tests(lux_cli_scenario_test
+  TEST_PREFIX "lux_cli_scenario_test.")
+
+add_executable(lux_cli_scenario_runner_test lux_cli_scenario_runner_test.cc)
+target_include_directories(lux_cli_scenario_runner_test PRIVATE
+  "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli")
+target_link_libraries(lux_cli_scenario_runner_test PRIVATE
+  GTest::gtest_main lux::player lux_cli_scenario)
+lux_target_options(lux_cli_scenario_runner_test)
+gtest_discover_tests(lux_cli_scenario_runner_test
+  TEST_PREFIX "lux_cli_scenario_runner_test.")
+
 add_executable(lux_cli_progress_recorder_test
   lux_cli_progress_recorder_test.cc)
 target_include_directories(lux_cli_progress_recorder_test PRIVATE
@@ -35,7 +51,7 @@ if(LUX_BUILD_UI)
   target_include_directories(lux_cli_no_ui PRIVATE
     "${PROJECT_SOURCE_DIR}/antumbra/apps/lux-cli/include"
     "${PROJECT_BINARY_DIR}/antumbra/apps/lux-cli")
-  target_link_libraries(lux_cli_no_ui PRIVATE lux::player)
+  target_link_libraries(lux_cli_no_ui PRIVATE lux::player lux_cli_scenario)
   lux_target_options(lux_cli_no_ui)
   set(_no_ui_cli lux_cli_no_ui)
 else()
@@ -202,6 +218,15 @@ add_test(NAME lux_cli_observability
     "$<TARGET_FILE:lux-cli>"
     "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures/progressive_faststart.mp4")
 set_tests_properties(lux_cli_observability PROPERTIES
+  LABELS "cli_integration")
+
+add_test(NAME lux_cli_headless_scenario
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli_scenario_test.py"
+    "$<TARGET_FILE:lux-cli>"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures/progressive_faststart.mp4"
+    "${PROJECT_SOURCE_DIR}/tools/evidence/make_seek_scenario.py")
+set_tests_properties(lux_cli_headless_scenario PROPERTIES
   LABELS "cli_integration")
 
 add_test(NAME lux_cli_unsupported_scheme_exit

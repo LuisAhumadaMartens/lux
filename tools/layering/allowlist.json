@@ -129,9 +129,9 @@
       {
         "name": "lux-cli",
         "targets": ["lux-cli"],
-        "rule": "The CLI links the public Lux player and desktop UI targets directly.",
+        "rule": "The CLI links the public Lux player and desktop UI targets and its own scenario library directly.",
         "direct_only": true,
-        "allow": ["lux-player-target", "lux-desktop-ui-target"]
+        "allow": ["lux-player-target", "lux-desktop-ui-target", "lux-cli-scenario-target"]
       }
     ],
     "ports": {
@@ -181,6 +181,12 @@
         "names": ["lux::desktop_ui"],
         "traverse": false,
         "rationale": "The CLI depends on the public desktop UI target, which encapsulates UI, Umbra and desktop-port implementation dependencies."
+      },
+      {
+        "id": "lux-cli-scenario-target",
+        "names": ["lux_cli_scenario"],
+        "traverse": false,
+        "rationale": "The scenario parser is a static library of the CLI itself, split out so that unit tests and the fuzzer link it without the player; it links only Abseil strings."
       }
     ]
   }

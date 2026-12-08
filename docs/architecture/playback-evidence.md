@@ -427,6 +427,14 @@ seeks or rate changes is reproducible. `lux-cli --scenario <path>` and the brows
   scenario did not reach its last step fails. A reader of logs ignores what it does not know; a runner must not,
   because a skipped step would let a test pass.
 - The scenario needs no entry in the log: seeks, rate changes and rendition changes are records already.
+- A step's condition counts from the moment the previous step ran. For the first step it counts from the call
+  that loads the source, so `loadedmetadata` can be a first condition. An event that arrives while an earlier
+  step is still waiting is not counted for a later one.
+- `select_audio` and `select_quality` take a position in the lists that `audioTracks` and `videoTracks` return
+  when the step runs. A position that does not exist, or a call that the player refuses, fails the run at that step,
+  as does a seek or a rate the player refuses.
+- `quit` must be the last step, because no step after it could run.
+- A run without `quit` ends when playback ends. If steps are left, the run fails and names the first one.
 - A `ms` condition makes the instant of a step depend on the machine. Rules never compare against that instant:
   they read the `seek` and `clock` records that the step caused.
 
@@ -599,7 +607,7 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | Stamped clips | Open (#961) |
 | Checker rules C1 to C6 and C14 | Done |
 | Checker rules C7 to C13 | Done (#963) |
-| `lux-cli --scenario` | Open (#964) |
+| `lux-cli --scenario` and `tools/evidence/make_seek_scenario.py` | Done (#964) |
 | The evidence test harness and play-through tests | Open (#965) |
 | `rendition` records | Open (#966) |
 | The browser producer, with C0, C1, C3 and C5 on a stamped clip in Chromium | Done (#967) |
