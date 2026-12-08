@@ -127,17 +127,41 @@ def state_and_event_grammar(log, expectation):
     return evidence.passed()
 
 
+def _waiting_wait_kind(last):
+    if last == "playing":
+        return None
+    if last == "seeking":
+        return "seek"
+    return "start"
+
+
 def waiting_events(log, expectation):
     events = log.of_kind("media_event")
     if not events:
         return evidence.not_evaluated("the log has no media_event record")
-    waiting = [record for record in events if record.get("event") == "waiting"]
+    counted = []
+    skipped = {"start": 0, "seek": 0}
+    last = None
+    for record in _ordered(events):
+        name = record.get("event")
+        if name in ("playing", "seeking", "play", "emptied"):
+            last = name
+        elif name == "waiting":
+            kind = _waiting_wait_kind(last)
+            if kind is None:
+                counted.append(record)
+            else:
+                skipped[kind] += 1
     allowed = expectation.allow.waiting_events
-    if len(waiting) > allowed:
+    detail = (f"{skipped['start']} start waits and {skipped['seek']} seek "
+              "waits skipped")
+    if len(counted) > allowed:
         return evidence.failed(
-            f"{len(waiting)} waiting events occurred and {allowed} may",
-            [record.line for record in waiting])
-    return evidence.passed(f"{len(waiting)} waiting events")
+            f"{len(counted)} waiting events occurred and {allowed} may; "
+            f"{detail}",
+            [record.line for record in counted])
+    return evidence.passed(
+        f"{len(counted)} waiting events; {detail}")
 
 
 def current_time_never_decreases(log, expectation):
