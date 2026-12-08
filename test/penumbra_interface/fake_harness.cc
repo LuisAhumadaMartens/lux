@@ -32,6 +32,8 @@ using conformance::Capability;
 using conformance::PortCase;
 using conformance::PortHarness;
 
+constexpr TimeDelta kModelledTruncationGuard = TimeDelta::FromMilliseconds(100);
+
 class FakeHarness final : public PortHarness {
  public:
   FakeHarness(std::shared_ptr<ControlTaskRunner> control, FakeFaults faults,
@@ -41,7 +43,11 @@ class FakeHarness final : public PortHarness {
         elementary_samples_before_streams_(
             faults.elementary_samples_before_streams),
         elementary_duplicate_error_(faults.elementary_duplicate_error),
-        elementary_ignore_pause_(faults.elementary_ignore_pause) {}
+        elementary_ignore_pause_(faults.elementary_ignore_pause) {
+    if (modelled) {
+      port_.SetTruncationGuard(kModelledTruncationGuard);
+    }
+  }
 
   Port& UnderTest() override { return port_; }
 
@@ -94,6 +100,10 @@ class FakeHarness final : public PortHarness {
     for (int64_t index = 0; index < 30; ++index) {
       fixture.audio_samples.push_back(
           conformance::MakeSample(conformance::kAudioTrack, index));
+    }
+    for (const size_t index : {0, 5, 10, 15}) {
+      fixture.video_samples[index].key_frame = true;
+      fixture.video_access_points.push_back(index);
     }
     fixture.video_preroll_samples = 2;
     fixture.audio_preroll_samples = 10;
@@ -316,6 +326,12 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.presenting_without_ready = true}, true));
   cases.push_back(MakeCase("broken_end_before_last_output",
                            {.end_before_last_output = true}, true));
+  cases.push_back(MakeCase("broken_truncation_keeps_grant",
+                           {.truncation_keeps_grant = true}, true));
+  cases.push_back(MakeCase("broken_truncation_reports_state",
+                           {.truncation_reports_state = true}, true));
+  cases.push_back(MakeCase("broken_truncation_discards_other_track",
+                           {.truncation_discards_other_track = true}, true));
   return cases;
 }
 

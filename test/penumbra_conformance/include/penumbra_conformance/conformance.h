@@ -8,6 +8,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -88,6 +89,12 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   bool EndInput(uint32_t track_id);
   std::optional<PlaybackSnapshot> Snapshot();
   absl::Status SetRate(double rate);
+  absl::Status Truncate(SeekTicket ticket, uint32_t track_id, MediaTime from);
+  absl::Status WriteSamples(uint32_t track_id,
+                            std::span<const EncodedSample> samples);
+  std::optional<TimeDelta> TruncationGuard();
+  bool CreatePaused(const PresentationFixture& fixture);
+  bool PlayToTheEnd(const PresentationFixture& fixture);
   void Pass(const PresentationFixture& fixture, absl::Duration duration);
   bool Elapse(const PresentationFixture& fixture, absl::Duration limit,
               const std::function<bool(const std::vector<PlayerEvent>&)>& done);
@@ -146,7 +153,8 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   X(TransportConformance, __VA_ARGS__)         \
   X(StreamProviderConformance, __VA_ARGS__)    \
   X(FallbackDemuxerConformance, __VA_ARGS__)   \
-  X(PresentationConformance, __VA_ARGS__)
+  X(PresentationConformance, __VA_ARGS__)      \
+  X(TruncationConformance, __VA_ARGS__)
 
 #define LUX_PORT_CONFORMANCE_DECLARE(suite, ...) \
   class suite : public PortConformanceTest {};
