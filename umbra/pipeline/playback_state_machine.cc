@@ -20,6 +20,7 @@
 #include "absl/time/time.h"
 #include "penumbra/interface/callback_dispatcher.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
@@ -29,6 +30,7 @@
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/status.h"
+#include "umbra/observability/evidence_format.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/memory_profile.h"
@@ -1322,6 +1324,13 @@ absl::Status PlaybackStateMachine::IssueSeek(penumbra::MediaTime position,
     if (network_ == NetworkState::kIdle) {
       network_ = NetworkState::kLoading;
     }
+  }
+  if (config_.evidence != nullptr) {
+    config_.evidence->Record(observability::SeekEvidence(
+        next,
+        mode == SeekMode::kFast ? penumbra::EvidenceSeekMode::kFast
+                                : penumbra::EvidenceSeekMode::kAccurate,
+        position.InMicroseconds(), point.presentation_time.InMicroseconds()));
   }
   status = player_->Seek(next, point.presentation_time);
   if (!status.ok()) {
