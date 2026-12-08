@@ -98,8 +98,8 @@ class AdaptationLimitsPlayerTest : public PlayerFixture {
         all.end()};
   }
 
-  void ExpectOnly(const std::vector<std::string>& renditions,
-                  const std::string& id) {
+  static void ExpectOnly(const std::vector<std::string>& renditions,
+                         const std::string& id) {
     ASSERT_FALSE(renditions.empty());
     for (const std::string& rendition : renditions) {
       EXPECT_EQ(rendition, id);

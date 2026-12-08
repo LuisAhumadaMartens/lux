@@ -2,6 +2,7 @@
 #define TEST_UMBRA_PIPELINE_LADDER_FIXTURE_H_
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <fstream>
@@ -37,14 +38,14 @@ struct LadderStep {
   std::int64_t bandwidth_bps;
 };
 
-inline constexpr LadderStep kLadder[] = {
-    {.id = "p360", .width = 640, .height = 360, .bandwidth_bps = 800'000},
-    {.id = "p720", .width = 1280, .height = 720, .bandwidth_bps = 2'500'000},
-    {.id = "p1080", .width = 1920, .height = 1080, .bandwidth_bps = 5'000'000},
-    {.id = "p2160",
-     .width = 3840,
-     .height = 2160,
-     .bandwidth_bps = 12'000'000}};
+inline constexpr std::array<LadderStep, 4> kLadder = {
+    {{.id = "p360", .width = 640, .height = 360, .bandwidth_bps = 800'000},
+     {.id = "p720", .width = 1280, .height = 720, .bandwidth_bps = 2'500'000},
+     {.id = "p1080", .width = 1920, .height = 1080, .bandwidth_bps = 5'000'000},
+     {.id = "p2160",
+      .width = 3840,
+      .height = 2160,
+      .bandwidth_bps = 12'000'000}}};
 
 inline std::vector<uint8_t> ReadLadderSegmentFixture() {
   std::ifstream input(

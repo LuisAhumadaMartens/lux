@@ -1,9 +1,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
-#include <functional>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -14,22 +11,15 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
-#include "fake_network.h"
 #include "gtest/gtest.h"
 #include "ladder_fixture.h"
 #include "penumbra/interface/encoded_sample.h"
-#include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
-#include "penumbra/interface/shared_bytes.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/fetch/backoff.h"
-#include "umbra/manifest/ids.h"
-#include "umbra/manifest/presentation.h"
-#include "umbra/manifest/segment.h"
-#include "umbra/manifest/segment_index.h"
 #include "umbra/pipeline/adaptive_source.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/settings/platform.h"
@@ -145,8 +135,8 @@ class LadderHarness {
     }
   }
 
-  LimitsSink& sink() { return *sink_; }
-  AdaptiveSource& source() { return *source_; }
+  LimitsSink& Sink() { return *sink_; }
+  AdaptiveSource& Source() { return *source_; }
   [[nodiscard]] std::vector<std::string> Renditions() const {
     return LadderRenditions(transport_->Urls());
   }
@@ -203,13 +193,13 @@ TEST(AdaptationLimitsTest, WithoutLimitsTheTopRenditionIsChosen) {
   harness.Start();
   harness.Steps(6);
   ExpectSettledOn(harness, "p2160");
-  EXPECT_EQ(harness.source().SelectedVideoTrackId(), "p2160");
-  EXPECT_GT(harness.sink().pulls, 0);
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+  EXPECT_GT(harness.Sink().pulls, 0);
 }
 
 TEST(AdaptationLimitsTest, ASinkWithoutAnAnswerMeansDefaultLimits) {
   LadderHarness harness;
-  harness.sink().limits = std::nullopt;
+  harness.Sink().limits = std::nullopt;
   harness.Start();
   harness.Steps(6);
   ExpectSettledOn(harness, "p2160");
@@ -217,7 +207,7 @@ TEST(AdaptationLimitsTest, ASinkWithoutAnAnswerMeansDefaultLimits) {
 
 TEST(AdaptationLimitsTest, ADisplayOf1280By720NeverSelectsAbove720) {
   LadderHarness harness;
-  harness.sink().limits = Limits(1280, 720);
+  harness.Sink().limits = Limits(1280, 720);
   harness.Start();
   harness.Steps(8);
   ExpectSettledOn(harness, "p720");
@@ -227,7 +217,7 @@ TEST(AdaptationLimitsTest, ADisplayOf1280By720NeverSelectsAbove720) {
 
 TEST(AdaptationLimitsTest, APhoneInPortraitNeverSelectsAbove720) {
   LadderHarness harness;
-  harness.sink().limits = Limits(1179, 2556);
+  harness.Sink().limits = Limits(1179, 2556);
   harness.Start();
   harness.Steps(8);
   ExpectSettledOn(harness, "p720");
@@ -237,7 +227,7 @@ TEST(AdaptationLimitsTest, APhoneInPortraitNeverSelectsAbove720) {
 
 TEST(AdaptationLimitsTest, ADisplayJustAbove720PlaysTheNextRendition) {
   LadderHarness harness;
-  harness.sink().limits = Limits(1300, 900);
+  harness.Sink().limits = Limits(1300, 900);
   harness.Start();
   harness.Steps(8);
   ExpectSettledOn(harness, "p1080");
@@ -246,7 +236,7 @@ TEST(AdaptationLimitsTest, ADisplayJustAbove720PlaysTheNextRendition) {
 
 TEST(AdaptationLimitsTest, AnOverloadOf1080NeverSelects1080OrAbove) {
   LadderHarness harness;
-  harness.sink().limits = Limits(0, 0, 1080);
+  harness.Sink().limits = Limits(0, 0, 1080);
   harness.Start();
   harness.Steps(8);
   ExpectSettledOn(harness, "p720");
@@ -256,7 +246,7 @@ TEST(AdaptationLimitsTest, AnOverloadOf1080NeverSelects1080OrAbove) {
 
 TEST(AdaptationLimitsTest, AnOverloadOf2160CapsAt1080) {
   LadderHarness harness;
-  harness.sink().limits = Limits(0, 0, 2160);
+  harness.Sink().limits = Limits(0, 0, 2160);
   harness.Start();
   harness.Steps(8);
   ExpectSettledOn(harness, "p1080");
@@ -267,18 +257,18 @@ TEST(AdaptationLimitsTest, AnOverloadAtTheLowestHeightKeepsTheLowest) {
   LadderHarness harness;
   harness.Start();
   harness.Steps(3);
-  ASSERT_EQ(harness.source().SelectedVideoTrackId(), "p2160");
-  harness.sink().limits = Limits(0, 0, 360);
+  ASSERT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+  harness.Sink().limits = Limits(0, 0, 360);
   harness.Steps(4);
   const std::vector<std::string> renditions = harness.Renditions();
   EXPECT_EQ(After(renditions, renditions.size() - 2),
             (std::vector<std::string>{"p360", "p360"}));
-  EXPECT_EQ(harness.source().SelectedVideoTrackId(), "p360");
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p360");
 }
 
 TEST(AdaptationLimitsTest, AnOverloadStillAppliesWithTheDisplayCapOff) {
   LadderHarness harness;
-  harness.sink().limits = Limits(0, 0, 1080, false);
+  harness.Sink().limits = Limits(0, 0, 1080, false);
   harness.Start();
   harness.Steps(8);
   ExpectSettledOn(harness, "p720");
@@ -286,19 +276,19 @@ TEST(AdaptationLimitsTest, AnOverloadStillAppliesWithTheDisplayCapOff) {
 
 TEST(AdaptationLimitsTest, ManualSelectionIsKeptThroughTenTransfers) {
   LadderHarness harness(std::nullopt, 60'000);
-  harness.sink().limits = Limits(0, 0, 0, true, false);
+  harness.Sink().limits = Limits(0, 0, 0, true, false);
   harness.Start();
   harness.Steps(10);
   const std::vector<std::string> renditions = harness.Renditions();
   ASSERT_GE(renditions.size(), 10U);
   EXPECT_EQ(std::ranges::count(renditions, "p360"),
             static_cast<std::ptrdiff_t>(renditions.size()));
-  EXPECT_EQ(harness.source().SelectedVideoTrackId(), "p360");
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p360");
 }
 
 TEST(AdaptationLimitsTest, WithTheDisplayCapOffTheDisplayIsIgnored) {
   LadderHarness harness;
-  harness.sink().limits = Limits(1280, 720, 0, false);
+  harness.Sink().limits = Limits(1280, 720, 0, false);
   harness.Start();
   harness.Steps(6);
   ExpectSettledOn(harness, "p2160");
@@ -308,17 +298,17 @@ TEST(AdaptationLimitsTest, ALimitThatChangesAppliesToTheNextRequest) {
   LadderHarness harness(std::nullopt, 60'000);
   harness.Start();
   harness.Steps(3);
-  ASSERT_EQ(harness.source().SelectedVideoTrackId(), "p2160");
+  ASSERT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
   const std::size_t before = harness.Renditions().size();
-  harness.sink().limits = Limits(1280, 720);
+  harness.Sink().limits = Limits(1280, 720);
   harness.Steps(4);
   const std::vector<std::string> later = After(harness.Renditions(), before);
   ASSERT_GE(later.size(), 3U);
   EXPECT_EQ(later.back(), "p720");
   EXPECT_EQ(later[later.size() - 2], "p720");
-  EXPECT_EQ(harness.source().SelectedVideoTrackId(), "p720");
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p720");
   const std::size_t lowered = harness.Renditions().size();
-  harness.sink().limits = Limits(3840, 2160);
+  harness.Sink().limits = Limits(3840, 2160);
   harness.Steps(4);
   EXPECT_EQ(harness.Renditions().back(), "p2160");
   EXPECT_GT(harness.Renditions().size(), lowered);
@@ -355,7 +345,7 @@ TEST(AdaptationLimitsTest, TheLoadSettingsCapTheBitrate) {
 
 TEST(AdaptationLimitsTest, TheLoadCapAndTheDisplayCapTheLowerWins) {
   LadderHarness harness(SnapshotWith(720, 0));
-  harness.sink().limits = Limits(1920, 1080);
+  harness.Sink().limits = Limits(1920, 1080);
   harness.Start();
   harness.Steps(6);
   ExpectSettledOn(harness, "p720");

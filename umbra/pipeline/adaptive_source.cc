@@ -1861,6 +1861,26 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return state;
   }
 
+  [[nodiscard]] std::int64_t VideoBufferMilliseconds(
+      const penumbra::MediaTime& position) const {
+    const penumbra::MediaTime buffered_end = video_queue_.last_end;
+    if (buffered_end.is_finite() && buffered_end > position) {
+      return (buffered_end - position).InMicroseconds() / 1000;
+    }
+    return 0;
+  }
+
+  void ApplyFilterPolicy(abr::AbrSnapshot& snapshot,
+                         const AdaptationLimits& limits,
+                         const std::vector<abr::RenditionShape>& shapes) const {
+    if (config_.settings.has_value()) {
+      snapshot.filter_policy =
+          abr::ReadFilterPolicy(*config_.settings, true, 0);
+    }
+    abr::ApplyOutputCaps(limits.output, limits.cap_to_display, shapes,
+                         snapshot.filter_policy);
+  }
+
   void ApplyAutomaticRendition() {
     if (closed_ || pending_seek_.has_value() || !ticket_.has_value() ||
         fetcher_ == nullptr || sink_ == nullptr || video_track_ == nullptr ||
@@ -1872,9 +1892,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (active_set == nullptr || active_set->tracks.size() < 2) {
       return;
     }
-    const std::optional<AdaptationLimits> pulled =
-        sink_->AdaptationLimitsFor(*ticket_);
-    const AdaptationLimits limits = pulled.value_or(AdaptationLimits{});
+    const AdaptationLimits limits =
+        sink_->AdaptationLimitsFor(*ticket_).value_or(AdaptationLimits{});
     if (!limits.automatic) {
       return;
     }
@@ -1885,10 +1904,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (!position.has_value() || !position->is_finite()) {
       return;
     }
-    const penumbra::MediaTime buffered_end = video_queue_.last_end;
-    if (buffered_end.is_finite() && buffered_end > *position) {
-      snapshot.buffer_ms = (buffered_end - *position).InMicroseconds() / 1000;
-    }
+    snapshot.buffer_ms = VideoBufferMilliseconds(*position);
     snapshot.now_ms = absl::ToInt64Milliseconds(
         (config_.clock == nullptr ? base::GetDefaultTickClock()
                                   : *config_.clock)
@@ -1929,12 +1945,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     snapshot.current_rendition_id = current_id;
-    if (config_.settings.has_value()) {
-      snapshot.filter_policy =
-          abr::ReadFilterPolicy(*config_.settings, true, 0);
-    }
-    abr::ApplyOutputCaps(limits.output, limits.cap_to_display, shapes,
-                         snapshot.filter_policy);
+    ApplyFilterPolicy(snapshot, limits, shapes);
     ApplyCmsdCap(snapshot);
     const abr::AbrDecision decision = abr_policy_->Decide(snapshot);
     const std::size_t selected_index =
