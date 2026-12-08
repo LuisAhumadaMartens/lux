@@ -341,7 +341,9 @@ class CheckToolTest(unittest.TestCase):
         self.assertEqual(errors, "")
         lines = output.splitlines()
         self.assertEqual(lines[0], "C0 passed (required): the log is complete")
-        self.assertTrue(lines[1].startswith("C1 not_evaluated (optional): "))
+        self.assertEqual(
+            lines[1], "C1 passed (optional): every frame once and in order")
+        self.assertTrue(lines[7].startswith("C7 not_evaluated (optional): "))
         self.assertEqual(lines[-1], "evidence: passed")
         self.assertEqual(len(lines), 16)
 
@@ -361,7 +363,7 @@ class CheckToolTest(unittest.TestCase):
         log = self.write("log.jsonl", log_text(ATTACHED, PRESENTED))
         status, output, _ = self.run_tool(log, EXPECTATION)
         self.assertEqual(status, check.EXIT_FAILED)
-        self.assertIn("C1 not_evaluated (required)", output)
+        self.assertIn("C7 not_evaluated (required)", output)
 
     def test_a_truncated_log_is_a_failed_check_not_a_usage_error(self):
         log = self.write("log.jsonl", log_text(ATTACHED) + '{"t":2,"kind":"vid')
@@ -398,7 +400,9 @@ class CheckToolTest(unittest.TestCase):
             sys.stderr = stderr
 
     def test_rule_modules_are_found_by_name(self):
-        self.assertEqual(set(check.load_checks()), {"C0"})
+        self.assertEqual(
+            set(check.load_checks()),
+            {"C0", "C1", "C2", "C3", "C4", "C5", "C6", "C14"})
 
     def test_a_rule_module_cannot_check_an_unknown_rule(self):
         self.write("rules_zz_unknown_for_test.py", "CHECKS = {'C99': None}\n")

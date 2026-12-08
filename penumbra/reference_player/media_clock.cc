@@ -242,14 +242,14 @@ void MediaClock::SetAudioActive(bool active, int64_t monotonic_us) {
   WriteState(state);
 }
 
-void MediaClock::UpdateAudio(const AudioClockUpdate& update,
+bool MediaClock::UpdateAudio(const AudioClockUpdate& update,
                              int64_t monotonic_us) {
   if (!update.media_time.is_finite()) {
-    return;
+    return false;
   }
   State state = ReadState();
   if (update.observed_at_us < state.audio_observed_us) {
-    return;
+    return false;
   }
   const int64_t latency = update.output_latency.is_finite()
                               ? update.output_latency.InMicroseconds()
@@ -281,12 +281,14 @@ void MediaClock::UpdateAudio(const AudioClockUpdate& update,
     state.slew_start_us = 0;
     state.slew_duration_us = 0;
   }
+  bool jumped = false;
   if (state.holding_for_audio && difference < 0) {
     state.anchor_media_us = current;
     state.anchor_monotonic_us = monotonic_us;
   } else if (!state.paused && state.playback_rate > 0.0 && !slewing &&
              (difference > kResyncThresholdUs ||
               difference < -kResyncThresholdUs)) {
+    jumped = true;
     if (difference > 0) {
       state.anchor_media_us = raw;
       state.holding_for_audio = false;
@@ -313,6 +315,7 @@ void MediaClock::UpdateAudio(const AudioClockUpdate& update,
   state.audio_active = true;
   state.last_media_us = std::max(state.last_media_us, current);
   WriteState(state);
+  return jumped;
 }
 
 void MediaClock::SlewAudioLatency(TimeDelta latency, TimeDelta audio_offset,
