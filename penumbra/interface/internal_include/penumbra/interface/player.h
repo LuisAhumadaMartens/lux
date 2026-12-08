@@ -51,6 +51,13 @@ class Player {
   virtual absl::Status EndOfStream(SeekTicket ticket, uint32_t track_id) = 0;
   virtual absl::Status Seek(SeekTicket ticket, MediaTime position) = 0;
   virtual absl::Status Flush(SeekTicket ticket) = 0;
+  virtual absl::Status TruncateTrack(SeekTicket ticket, uint32_t track_id,
+                                     MediaTime from) {
+    static_cast<void>(ticket);
+    static_cast<void>(track_id);
+    static_cast<void>(from);
+    return absl::UnimplementedError("the port cannot truncate a track");
+  }
   virtual absl::Status SetPlaybackRate(double rate) = 0;
   virtual absl::Status SetPreservesPitch(bool preserves_pitch) = 0;
   virtual absl::Status SetVolume(double volume) = 0;

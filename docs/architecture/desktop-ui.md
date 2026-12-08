@@ -205,8 +205,9 @@ right phase for a player that was already loading or playing when the window was
 - **Host effects.** After each input and each frame the window drains `PeekHostEffect` and `PopHostEffect`.
   `RequestPresentation` calls `SDL_SetWindowFullscreen`. Every other host effect, and a request for picture in picture,
   is logged once per kind at debug level until something handles it.
-- **Seek mode.** Before each seek gesture the window reads `playback.seek.default_mode` and calls
-  `UiDriver::SetDefaultSeekMode`, so the setting stays live until #930 replaces this with a settings subscription.
+- **Live settings.** The window installs `WatchUiConfig` when it is created and passes each new `UiConfig` to
+  `UiDriver::SetConfig`, so a change to a `ui.*` or `ads.ui.*` key or to `playback.seek.default_mode` reaches the
+  running window ([live configuration](ui-projection.md#live-configuration)).
 - **Tests.** The golden rig drives a `UiDriver` over a fake `UiPlayer` and a fake clock. The window tests use the
   player fixture's mock clock and control runner, so timers are delivered by the runner and a test advances time with
   the task environment.

@@ -124,6 +124,15 @@ struct Registry {
   std::vector<std::shared_ptr<Listener>> listeners;
 };
 
+struct SettingsListener {
+  std::function<void(std::string_view)> callback;
+  bool active = true;
+};
+
+struct SettingsListeners {
+  std::vector<std::shared_ptr<SettingsListener>> listeners;
+};
+
 ElementState ToElementState(const pipeline::MediaElementState& state) {
   return {.network_state = state.network,
           .ready_state = state.ready,
@@ -542,12 +551,14 @@ class Player::Impl {
         return;
       }
       if (control_ == nullptr) {
+        NotifySettingsListeners(key);
         return;
       }
       static_cast<void>(control_->PostTask(
           [this, alive, owned_key = std::string(key), value] {
             if (!alive.expired()) {
               ApplySetting(owned_key, value);
+              NotifySettingsListeners(owned_key);
             }
           },
           absl::ZeroDuration()));
@@ -896,6 +907,35 @@ class Player::Impl {
     });
   }
 
+  Subscription AddSettingsListener(
+      std::function<void(std::string_view)> callback) {
+    auto listener = std::make_shared<SettingsListener>();
+    listener->callback = std::move(callback);
+    settings_listeners_->listeners.push_back(listener);
+    return Subscription([registry = std::weak_ptr<SettingsListeners>(
+                             settings_listeners_),
+                         listener = std::move(listener)] {
+      listener->active = false;
+      if (const std::shared_ptr<SettingsListeners> locked = registry.lock()) {
+        std::erase(locked->listeners, listener);
+      }
+    });
+  }
+
+  void NotifySettingsListeners(std::string_view key) {
+    const std::weak_ptr<int> alive = alive_;
+    const std::vector<std::shared_ptr<SettingsListener>> snapshot =
+        settings_listeners_->listeners;
+    for (const std::shared_ptr<SettingsListener>& listener : snapshot) {
+      if (listener->active) {
+        listener->callback(key);
+        if (alive.expired()) {
+          return;
+        }
+      }
+    }
+  }
+
   pipeline::PlaybackStateMachine& Machine() { return machine_; }
   const pipeline::PlaybackStateMachine& Machine() const { return machine_; }
   bool preserves_pitch() const { return machine_.PreservesPitch(); }
@@ -1213,6 +1253,8 @@ class Player::Impl {
   std::string src_;
   bool src_set_ = false;
   std::shared_ptr<Registry> registry_ = std::make_shared<Registry>();
+  std::shared_ptr<SettingsListeners> settings_listeners_ =
+      std::make_shared<SettingsListeners>();
   TextTrackList tracks_;
   Subscription text_track_events_;
   std::vector<AudioTrack> audio_tracks_;
@@ -1250,6 +1292,11 @@ std::shared_ptr<penumbra::Port> PlayerAccess::GetPort(Player& player) {
 
 bool PlayerAccess::RunsOnControlSequence(Player& player) {
   return player.impl_->RunsOnControlSequence();
+}
+
+Subscription PlayerAccess::AddSettingsListener(
+    Player& player, std::function<void(std::string_view)> listener) {
+  return player.impl_->AddSettingsListener(std::move(listener));
 }
 
 bool PlayerAccess::PostControlTask(Player& player, std::function<void()> task,

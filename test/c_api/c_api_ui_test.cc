@@ -13,6 +13,10 @@
 #include "fake_port.h"
 #include "fake_sample_source.h"
 #include "gtest/gtest.h"
+#include "penumbra/interface/media_time.h"
+#include "penumbra/interface/port_types.h"
+#include "penumbra/interface/rational.h"
+#include "penumbra/interface/stream_info.h"
 #include "umbra/c_api/abi.h"
 #include "umbra/c_api/c_api.h"
 #include "umbra/c_api/testing.h"
@@ -40,6 +44,21 @@ uint64_t Version(const lux_ui_frame& frame, uint32_t section) {
   const std::span<const uint64_t, LUX_UI_SECTION_COUNT> versions(
       frame.section_versions);
   return versions[section];
+}
+
+penumbra::StreamConfig VideoStreamConfig() {
+  penumbra::StreamConfig stream;
+  stream.info.track_id = 7;
+  stream.info.codec = penumbra::CodecId::kH264;
+  stream.info.codec_string = "avc1.64001f";
+  stream.info.time_base = penumbra::Rational::Of(1, 1000);
+  penumbra::VideoInfo video;
+  video.coded_width = 640;
+  video.coded_height = 360;
+  video.display_width = 640;
+  video.display_height = 360;
+  stream.info.format = video;
+  return stream;
 }
 
 lux_ui_intent Intent(uint32_t kind, int32_t argument = 0, double value = 0) {
@@ -152,6 +171,33 @@ class CApiUiTest : public ::testing::Test {
                                          &size, &polled.available);
     }
     return polled;
+  }
+
+  void SettlePlayback(lux_ui_handle ui) {
+    lux_event discarded{};
+    discarded.struct_size = sizeof(discarded);
+    uint8_t available = 0;
+    ASSERT_EQ(lux_player_poll_event(player_handle_, &discarded, &available),
+              LUX_STATUS_OK);
+    penumbra::test::FakePlayer* port_player = ports_.back()->LatestPlayer();
+    ASSERT_NE(port_player, nullptr);
+    ASSERT_TRUE(port_player->RequestData(7, 3).ok());
+    const auto pending = source_->queued;
+    source_->queued.clear();
+    for (const auto& request : pending) {
+      if (request.ticket == port_player->Ticket()) {
+        source_->Deliver(request);
+      }
+    }
+    ASSERT_TRUE(port_player->EmitState(penumbra::PlayerState::kReady).ok());
+    Take(ui);
+  }
+
+  [[nodiscard]] double CurrentTime() const {
+    double seconds = -1;
+    EXPECT_EQ(lux_player_get_current_time(player_handle_, &seconds),
+              LUX_STATUS_OK);
+    return seconds;
   }
 
   std::vector<std::shared_ptr<penumbra::test::FakePort>> ports_;
@@ -511,6 +557,88 @@ TEST_F(CApiUiTest, KeysUseTheSharedMap) {
   EXPECT_EQ(lux_ui_dispatch_key(ui, "m", 1, nullptr),
             LUX_STATUS_INVALID_ARGUMENT);
   EXPECT_TRUE(player_->muted());
+}
+
+TEST_F(CApiUiTest, SettingsChangedThroughTheApiReachTheRunningUi) {
+  const lux_ui_handle ui = CreateUi();
+  const umbra::ui::UiDriver* driver = umbra::c_api::testing::FindUiDriver(ui);
+  ASSERT_NE(driver, nullptr);
+  Take(ui);
+  EXPECT_TRUE(Has(Read(ui, LUX_UI_SECTION_CONTROLS), R"("name":"mute")"));
+  EXPECT_EQ(driver->Config().auto_hide_ms, 3000);
+  const std::string_view delay_key = "ui.controls.auto_hide_ms";
+  ASSERT_EQ(lux_settings_set(player_handle_, delay_key.data(), delay_key.size(),
+                             "1200", 4),
+            LUX_STATUS_OK);
+  const lux_ui_intent activity = Intent(LUX_UI_INTENT_POINTER_ACTIVITY);
+  ASSERT_EQ(lux_ui_dispatch(ui, &activity), LUX_STATUS_OK);
+  EXPECT_EQ(driver->Config().auto_hide_ms, 1200);
+  const std::string_view hidden_key = "ui.controls.hidden";
+  ASSERT_EQ(lux_settings_set(player_handle_, hidden_key.data(),
+                             hidden_key.size(), "mute", 4),
+            LUX_STATUS_OK);
+  const lux_ui_frame changed = Take(ui);
+  EXPECT_NE(changed.changed_sections & Bit(LUX_UI_SECTION_CONTROLS), 0U);
+  EXPECT_FALSE(Has(Read(ui, LUX_UI_SECTION_CONTROLS), R"("name":"mute")"));
+  EXPECT_TRUE(Has(Read(ui, LUX_UI_SECTION_CONTROLS), R"("name":"volume")"));
+  ASSERT_EQ(lux_settings_set(player_handle_, hidden_key.data(),
+                             hidden_key.size(), "", 0),
+            LUX_STATUS_OK);
+  Take(ui);
+  EXPECT_TRUE(Has(Read(ui, LUX_UI_SECTION_CONTROLS), R"("name":"mute")"));
+}
+
+TEST_F(CApiUiTest, ASettingChangeKeepsTheLayoutAndDirectionGivenAtCreation) {
+  lux_ui_config config{};
+  config.struct_size = sizeof(config);
+  config.layout = LUX_UI_LAYOUT_TV;
+  config.right_to_left = 1;
+  lux_ui_handle ui = 0;
+  ASSERT_EQ(lux_ui_create(player_handle_, &config, &ui), LUX_STATUS_OK);
+  const umbra::ui::UiDriver* driver = umbra::c_api::testing::FindUiDriver(ui);
+  ASSERT_NE(driver, nullptr);
+  const std::string_view key = "ui.controls.seek_step_ms";
+  ASSERT_EQ(
+      lux_settings_set(player_handle_, key.data(), key.size(), "10000", 5),
+      LUX_STATUS_OK);
+  const lux_ui_intent activity = Intent(LUX_UI_INTENT_POINTER_ACTIVITY);
+  ASSERT_EQ(lux_ui_dispatch(ui, &activity), LUX_STATUS_OK);
+  EXPECT_EQ(driver->Config().seek_step_ms, 10'000);
+  EXPECT_EQ(driver->Config().layout, umbra::ui::Layout::kTv);
+  EXPECT_TRUE(driver->Config().rtl);
+}
+
+TEST_F(CApiUiTest, TheDefaultSeekModeSettingChoosesTheNextSeek) {
+  const lux_ui_handle ui = CreateUi();
+  source_->description.streams = {VideoStreamConfig()};
+  source_->description.duration = penumbra::MediaTime::FromSeconds(60);
+  source_->keyframe_interval_ms = 4000;
+  SetSource();
+  source_->CompleteOpen();
+  SettlePlayback(ui);
+  const lux_ui_intent forward = Intent(LUX_UI_INTENT_SEEK_STEPS, 1);
+  ASSERT_EQ(lux_ui_dispatch(ui, &forward), LUX_STATUS_OK);
+  SettlePlayback(ui);
+  EXPECT_DOUBLE_EQ(CurrentTime(), 5.0);
+  const std::string_view key = "playback.seek.default_mode";
+  ASSERT_EQ(lux_settings_set(player_handle_, key.data(), key.size(), "fast", 4),
+            LUX_STATUS_OK);
+  ASSERT_EQ(lux_ui_dispatch(ui, &forward), LUX_STATUS_OK);
+  SettlePlayback(ui);
+  EXPECT_DOUBLE_EQ(CurrentTime(), 8.0);
+}
+
+TEST_F(CApiUiTest, ADestroyedUiStopsListeningToSettings) {
+  const lux_ui_handle ui = CreateUi();
+  ASSERT_EQ(lux_ui_destroy(ui), LUX_STATUS_OK);
+  const std::string_view key = "ui.controls.auto_hide_ms";
+  EXPECT_EQ(lux_settings_set(player_handle_, key.data(), key.size(), "900", 3),
+            LUX_STATUS_OK);
+  lux_event event{};
+  event.struct_size = sizeof(event);
+  uint8_t available = 0;
+  EXPECT_EQ(lux_player_poll_event(player_handle_, &event, &available),
+            LUX_STATUS_OK);
 }
 
 TEST_F(CApiUiTest, PresentationIsRequestedThenConfirmed) {

@@ -36,6 +36,18 @@ struct SourceControl {
   std::vector<Request> queued;
   std::vector<Request> requests;
   std::vector<penumbra::MediaTime> seeks;
+  struct Restart {
+    penumbra::SeekTicket ticket = 0;
+    uint32_t track_id = 0;
+    TrackRestart window;
+    penumbra::MediaTime start;
+  };
+  std::vector<Restart> restarts;
+  bool restartable = false;
+  bool mark_access_points = false;
+  std::map<uint32_t, bool> announce;
+  std::map<uint32_t, std::shared_ptr<const penumbra::StreamInfo>>
+      pending_configuration;
   std::vector<std::string> audio_selections;
   std::vector<std::string> video_selections;
   size_t video_selection_clears = 0;
@@ -64,6 +76,9 @@ class FakeSampleSource final : public SampleSource {
   [[nodiscard]] bool SelectAudioTrack(std::string_view id) override;
   [[nodiscard]] bool SelectVideoTrack(std::string_view id) override;
   [[nodiscard]] bool ClearVideoTrackSelection() override;
+  [[nodiscard]] bool RestartTrack(penumbra::SeekTicket ticket,
+                                  uint32_t track_id,
+                                  const TrackRestart& window) override;
   [[nodiscard]] std::string SelectedAudioTrackId() const override;
   [[nodiscard]] std::string SelectedVideoTrackId() const override;
   [[nodiscard]] std::optional<absl::Time> DateAt(

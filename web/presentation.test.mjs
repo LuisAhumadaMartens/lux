@@ -1,0 +1,469 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { FullscreenMode, PresentationController, resolveFullscreenMode } from "./presentation.mjs";
+
+const capable = { element: true, pseudo: true, nativeVideo: true };
+
+test("auto picks element fullscreen where the browser has it", () => {
+  assert.equal(resolveFullscreenMode({ ...capable }), FullscreenMode.ELEMENT);
+  assert.equal(resolveFullscreenMode({ preference: "auto", element: true, pseudo: false, nativeVideo: false }), FullscreenMode.ELEMENT);
+});
+
+test("auto picks pseudo-fullscreen where only native video fullscreen exists, as on iPhone", () => {
+  assert.equal(resolveFullscreenMode({ element: false, pseudo: true, nativeVideo: true }), FullscreenMode.PSEUDO);
+});
+
+test("auto offers nothing when no fullscreen exists", () => {
+  assert.equal(resolveFullscreenMode({ element: false, pseudo: true, nativeVideo: false }), null);
+  assert.equal(resolveFullscreenMode({ element: false, pseudo: false, nativeVideo: true }), null);
+});
+
+test("a preference wins where it is supported and falls back to auto where it is not", () => {
+  assert.equal(resolveFullscreenMode({ ...capable, preference: "pseudo" }), FullscreenMode.PSEUDO);
+  assert.equal(resolveFullscreenMode({ ...capable, preference: "native_video" }), FullscreenMode.NATIVE_VIDEO);
+  assert.equal(resolveFullscreenMode({ ...capable, preference: "element" }), FullscreenMode.ELEMENT);
+  assert.equal(resolveFullscreenMode({ element: true, pseudo: false, nativeVideo: false, preference: "pseudo" }), FullscreenMode.ELEMENT);
+  assert.equal(resolveFullscreenMode({ element: false, pseudo: true, nativeVideo: true, preference: "element" }), FullscreenMode.PSEUDO);
+  assert.equal(resolveFullscreenMode({ ...capable, preference: "unknown" }), FullscreenMode.ELEMENT);
+});
+
+test("native video fullscreen is never chosen during an ad break", () => {
+  assert.equal(resolveFullscreenMode({ ...capable, preference: "native_video", adActive: true }), FullscreenMode.ELEMENT);
+  assert.equal(resolveFullscreenMode({ element: false, pseudo: true, nativeVideo: true, preference: "native_video", adActive: true }), FullscreenMode.PSEUDO);
+});
+
+class Style {
+  overflow = "";
+  overscrollBehavior = "";
+}
+
+class Frame extends EventTarget {
+  open = false;
+  attributes = new Map();
+
+  setAttribute(name, value) {
+    this.attributes.set(name, value);
+  }
+
+  removeAttribute(name) {
+    this.attributes.delete(name);
+  }
+
+  showModal() {
+    if (this.open) {
+      throw new DOMException("open", "InvalidStateError");
+    }
+    this.open = true;
+  }
+
+  close() {
+    if (!this.open) {
+      return;
+    }
+    this.open = false;
+    queueMicrotask(() => this.dispatchEvent(new Event("close")));
+  }
+}
+
+class Video extends EventTarget {
+  disablePictureInPicture = true;
+  videoWidth = 1920;
+  videoHeight = 1080;
+  autoPictureInPicture = false;
+  entered = 0;
+
+  requestPictureInPicture() {
+    this.entered += 1;
+    this.owner.pictureInPictureElement = this;
+    this.dispatchEvent(new Event("enterpictureinpicture"));
+    return Promise.resolve({});
+  }
+
+  webkitEnterFullscreen() {
+    this.dispatchEvent(new Event("webkitbeginfullscreen"));
+  }
+
+  webkitExitFullscreen() {
+    this.dispatchEvent(new Event("webkitendfullscreen"));
+  }
+}
+
+function setup({ prefixed = false, settings = {}, doc = {}, orientation = {}, portrait = false, session = true, ad = false, visible = true } = {}) {
+  const host = new EventTarget();
+  host.getBoundingClientRect = () => ({ width: 640, height: 360 });
+  const frame = new Frame();
+  frame.getBoundingClientRect = () => ({ width: 1024, height: 768 });
+  const video = new Video();
+  const style = new Style();
+  const document = Object.assign(new EventTarget(), {
+    documentElement: { style },
+    onfullscreenchange: null,
+    fullscreenEnabled: true,
+    fullscreenElement: null,
+    pictureInPictureEnabled: true,
+    pictureInPictureElement: null,
+    visibilityState: "visible",
+    exitFullscreen() {
+      this.fullscreenElement = null;
+      this.dispatchEvent(new Event("fullscreenchange"));
+      return Promise.resolve();
+    },
+    exitPictureInPicture() {
+      this.pictureInPictureElement = null;
+      video.dispatchEvent(new Event("leavepictureinpicture"));
+      return Promise.resolve();
+    },
+  }, doc);
+  if (prefixed) {
+    delete document.onfullscreenchange;
+  }
+  video.owner = document;
+  host.getRootNode = () => document;
+  video.getRootNode = () => document;
+  host.addEventListener("fullscreenchange", (event) => document.dispatchEvent(new Event(event.type)));
+  const locks = [];
+  const handlers = new Map();
+  const queries = [];
+  const frames = [];
+  const win = {
+    screen: {
+      orientation: {
+        lock: (type) => {
+          locks.push(["lock", type]);
+          return orientation.reject ? Promise.reject(new Error("denied")) : Promise.resolve();
+        },
+        unlock: () => locks.push(["unlock"]),
+      },
+    },
+    navigator: session ? { mediaSession: { setActionHandler: (name, handler) => handlers.set(name, handler) } } : {},
+    matchMedia: () => {
+      const query = new EventTarget();
+      query.matches = portrait;
+      queries.push(query);
+      return query;
+    },
+    requestAnimationFrame: (callback) => frames.push(callback),
+  };
+  if (orientation.absent) {
+    delete win.screen.orientation.lock;
+  }
+  const reports = [];
+  const events = [];
+  const intents = [];
+  const hints = [];
+  const controller = new PresentationController({
+    host,
+    frame,
+    video,
+    setting: (key) => settings[key],
+    adActive: () => ad,
+    videoVisible: () => visible,
+    requestElement: async () => {
+      document.fullscreenElement = host;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    },
+    report: (presentation) => reports.push(presentation),
+    emit: (type, detail) => events.push([type, detail]),
+    intent: (kind) => intents.push(kind),
+    hint: (visibleNow) => hints.push(visibleNow),
+    document,
+    window: win,
+  });
+  const flush = () => {
+    while (frames.length > 0) {
+      frames.shift()();
+    }
+  };
+  return { controller, host, frame, video, style, document, win, locks, handlers, queries, reports, events, intents, hints, flush };
+}
+
+test("element fullscreen is reported, resized once and left through the document", async () => {
+  const t = setup({});
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.flush();
+  assert.deepEqual(t.reports, ["fullscreen"]);
+  assert.equal(t.controller.fullscreen, true);
+  assert.equal(t.controller.fullscreenMode, "element");
+  assert.deepEqual(t.events, [["presentationresize", { presentation: "fullscreen", fullscreenMode: "element", width: 640, height: 360 }]]);
+  await t.controller.exitFullscreen();
+  t.flush();
+  assert.deepEqual(t.reports, ["fullscreen", "inline"]);
+  assert.equal(t.events.length, 2);
+  assert.deepEqual(t.events[1], ["presentationresize", { presentation: "inline", fullscreenMode: null, width: 640, height: 360 }]);
+});
+
+test("the prefixed API is used where the standard one is missing", async () => {
+  const t = setup({ prefixed: true, doc: { fullscreenEnabled: undefined, webkitFullscreenEnabled: true } });
+  t.controller.attach();
+  assert.equal(t.controller.fullscreenMode, "element");
+  await t.controller.enterFullscreen();
+  t.document.webkitFullscreenElement = t.document.fullscreenElement;
+  t.document.fullscreenElement = undefined;
+  t.document.dispatchEvent(new Event("webkitfullscreenchange"));
+  assert.equal(t.controller.fullscreen, true);
+  assert.equal(t.reports.at(-1), "fullscreen");
+});
+
+test("pseudo-fullscreen locks scrolling, opens the frame as a dialog and restores everything on exit", async () => {
+  const t = setup({ settings: { "ui.fullscreen.mode": "pseudo" } });
+  t.style.overflow = "scroll";
+  t.style.overscrollBehavior = "contain";
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.flush();
+  assert.equal(t.frame.open, true);
+  assert.equal(t.frame.attributes.get("data-fullscreen"), "pseudo");
+  assert.equal(t.frame.attributes.get("role"), "dialog");
+  assert.equal(t.frame.attributes.get("aria-modal"), "true");
+  assert.equal(t.style.overflow, "hidden");
+  assert.equal(t.style.overscrollBehavior, "none");
+  assert.equal(t.controller.fullscreenMode, "pseudo");
+  assert.deepEqual(t.reports, ["fullscreen"]);
+  assert.deepEqual(t.events, [["presentationresize", { presentation: "fullscreen", fullscreenMode: "pseudo", width: 1024, height: 768 }]]);
+  await t.controller.exitFullscreen();
+  await Promise.resolve();
+  t.flush();
+  assert.equal(t.frame.open, false);
+  assert.equal(t.frame.attributes.has("data-fullscreen"), false);
+  assert.equal(t.frame.attributes.get("role"), "presentation");
+  assert.equal(t.style.overflow, "scroll");
+  assert.equal(t.style.overscrollBehavior, "contain");
+  assert.deepEqual(t.reports, ["fullscreen", "inline"]);
+  assert.deepEqual(t.events[1], ["presentationresize", { presentation: "inline", fullscreenMode: null, width: 640, height: 360 }]);
+  assert.equal(t.controller.fullscreen, false);
+});
+
+test("the browser closing the dialog with Escape reports the page as inline", async () => {
+  const t = setup({ settings: { "ui.fullscreen.mode": "pseudo" } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.frame.close();
+  await Promise.resolve();
+  t.flush();
+  assert.equal(t.style.overflow, "");
+  assert.deepEqual(t.reports, ["fullscreen", "inline"]);
+});
+
+test("a dialog that cannot open restores the page and rejects", async () => {
+  const t = setup({ settings: { "ui.fullscreen.mode": "pseudo" } });
+  t.frame.showModal = () => {
+    throw new DOMException("detached", "InvalidStateError");
+  };
+  t.style.overflow = "auto";
+  t.controller.attach();
+  await assert.rejects(t.controller.enterFullscreen(), { name: "InvalidStateError" });
+  assert.equal(t.style.overflow, "auto");
+  assert.equal(t.controller.fullscreen, false);
+});
+
+test("a request with no available mode rejects", async () => {
+  const t = setup({ doc: { fullscreenEnabled: false } });
+  t.frame.showModal = undefined;
+  t.controller.attach();
+  assert.equal(t.controller.fullscreenMode, null);
+  await assert.rejects(t.controller.enterFullscreen(), { name: "NotSupportedError" });
+});
+
+test("native video fullscreen follows the begin and end events of the video", async () => {
+  const t = setup({ settings: { "ui.fullscreen.mode": "native_video" } });
+  t.controller.attach();
+  assert.equal(t.controller.fullscreenMode, "native-video");
+  await t.controller.enterFullscreen();
+  t.flush();
+  assert.equal(t.controller.fullscreen, true);
+  assert.deepEqual(t.reports, ["fullscreen"]);
+  await t.controller.exitFullscreen();
+  t.flush();
+  assert.deepEqual(t.reports, ["fullscreen", "inline"]);
+  assert.deepEqual(t.events.map(([, detail]) => detail.presentation), ["fullscreen", "inline"]);
+});
+
+test("native video fullscreen is skipped during an ad break", () => {
+  const t = setup({ settings: { "ui.fullscreen.mode": "native_video" }, ad: true });
+  assert.equal(t.controller.fullscreenMode, "element");
+});
+
+test("the landscape lock is requested on entry and released on exit", async () => {
+  const t = setup({ settings: { "ui.fullscreen.lock_orientation": "landscape" } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  await Promise.resolve();
+  assert.deepEqual(t.locks, [["lock", "landscape"]]);
+  await t.controller.exitFullscreen();
+  assert.deepEqual(t.locks, [["lock", "landscape"], ["unlock"]]);
+});
+
+test("no lock is requested unless the setting asks for one or the platform has none", async () => {
+  const none = setup({});
+  none.controller.attach();
+  await none.controller.enterFullscreen();
+  assert.deepEqual(none.locks, []);
+  const absent = setup({ settings: { "ui.fullscreen.lock_orientation": "landscape" }, orientation: { absent: true } });
+  absent.controller.attach();
+  await absent.controller.enterFullscreen();
+  assert.deepEqual(absent.locks, []);
+});
+
+test("a refused lock leaves the orientation alone and the rotate hint shows in portrait", async () => {
+  const t = setup({
+    settings: { "ui.fullscreen.mode": "pseudo", "ui.fullscreen.lock_orientation": "landscape" },
+    orientation: { reject: true },
+    portrait: true,
+  });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(t.hints.at(-1), true);
+  await t.controller.exitFullscreen();
+  assert.equal(t.hints.at(-1), false);
+  assert.deepEqual(t.locks, [["lock", "landscape"]]);
+});
+
+test("the rotate hint follows the orientation and stays away from a portrait video or a held lock", async () => {
+  const t = setup({ settings: { "ui.fullscreen.mode": "pseudo" }, portrait: true });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  assert.equal(t.hints.at(-1), true);
+  t.queries[0].matches = false;
+  t.queries[0].dispatchEvent(new Event("change"));
+  assert.equal(t.hints.at(-1), false);
+  t.queries[0].matches = true;
+  t.video.videoWidth = 720;
+  t.video.videoHeight = 1280;
+  t.queries[0].dispatchEvent(new Event("change"));
+  assert.equal(t.hints.at(-1), false);
+  const locked = setup({ settings: { "ui.fullscreen.mode": "pseudo", "ui.fullscreen.lock_orientation": "landscape" }, portrait: true });
+  locked.controller.attach();
+  await locked.controller.enterFullscreen();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(locked.hints.at(-1), false);
+});
+
+test("only the latest transition raises a resize event", async () => {
+  const t = setup({});
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  await t.controller.exitFullscreen();
+  t.flush();
+  assert.deepEqual(t.events.map(([, detail]) => detail.presentation), ["inline"]);
+});
+
+test("release leaves pseudo-fullscreen and drops the scroll lock", async () => {
+  const t = setup({ settings: { "ui.fullscreen.mode": "pseudo", "ui.pip.auto_enter": true } });
+  t.controller.attach();
+  await t.controller.enterFullscreen();
+  t.controller.release();
+  assert.equal(t.frame.open, false);
+  assert.equal(t.style.overflow, "");
+  assert.equal(t.reports.at(-1), "inline");
+  assert.equal(t.handlers.get("enterpictureinpicture"), null);
+});
+
+test("picture-in-picture is available only when the setting, the browser and the video allow it", () => {
+  const allowed = setup({ settings: { "ui.pip.enabled": true } });
+  assert.equal(allowed.controller.pictureInPictureAvailable, true);
+  assert.equal(allowed.video.disablePictureInPicture, false);
+  const off = setup({ settings: { "ui.pip.enabled": false } });
+  assert.equal(off.controller.pictureInPictureAvailable, false);
+  assert.equal(off.video.disablePictureInPicture, true);
+  const unsupported = setup({ doc: { pictureInPictureEnabled: false } });
+  assert.equal(unsupported.controller.pictureInPictureAvailable, false);
+  const hidden = setup({ visible: false });
+  assert.equal(hidden.controller.pictureInPictureAvailable, false);
+});
+
+test("entering and leaving picture-in-picture is reported from the video events", async () => {
+  const t = setup({});
+  t.controller.attach();
+  await t.controller.enterPictureInPicture();
+  assert.equal(t.controller.pictureInPicture, true);
+  assert.equal(t.controller.presentation, "picture_in_picture");
+  assert.deepEqual(t.reports, ["picture_in_picture"]);
+  await t.controller.enterPictureInPicture();
+  assert.equal(t.video.entered, 1);
+  await t.controller.exitPictureInPicture();
+  assert.equal(t.controller.pictureInPicture, false);
+  assert.deepEqual(t.reports, ["picture_in_picture", "inline"]);
+  await t.controller.exitPictureInPicture();
+  assert.equal(t.reports.length, 2);
+});
+
+test("a request while picture-in-picture is unavailable rejects", async () => {
+  const t = setup({ settings: { "ui.pip.enabled": false } });
+  t.controller.attach();
+  await assert.rejects(t.controller.enterPictureInPicture(), { name: "NotSupportedError" });
+});
+
+test("fullscreen entry leaves picture-in-picture first and fullscreen changes during it are not reported", async () => {
+  const t = setup({});
+  t.controller.attach();
+  await t.controller.enterPictureInPicture();
+  t.document.fullscreenElement = t.host;
+  t.document.dispatchEvent(new Event("fullscreenchange"));
+  assert.deepEqual(t.reports, ["picture_in_picture"]);
+  t.document.fullscreenElement = null;
+  await t.controller.enterFullscreen();
+  assert.equal(t.document.pictureInPictureElement, null);
+  assert.equal(t.controller.fullscreen, true);
+  assert.equal(t.reports.at(-1), "fullscreen");
+});
+
+test("automatic entry registers the media session action and sends background intents", () => {
+  const t = setup({ settings: { "ui.pip.auto_enter": true } });
+  t.controller.attach();
+  assert.equal(t.video.autoPictureInPicture, true);
+  t.handlers.get("enterpictureinpicture")();
+  assert.deepEqual(t.intents, ["ENTER_PIP"]);
+  t.document.visibilityState = "hidden";
+  t.document.dispatchEvent(new Event("visibilitychange"));
+  t.document.visibilityState = "visible";
+  t.document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(t.intents, ["ENTER_PIP", "APP_BACKGROUNDED", "APP_FOREGROUNDED"]);
+  t.controller.detach();
+  assert.equal(t.handlers.get("enterpictureinpicture"), null);
+});
+
+test("without the setting no intent is sent when the tab goes to the background", () => {
+  const t = setup({ settings: { "ui.pip.auto_enter": false } });
+  t.controller.attach();
+  assert.equal(t.video.autoPictureInPicture, false);
+  assert.equal(t.handlers.get("enterpictureinpicture") ?? null, null);
+  t.document.visibilityState = "hidden";
+  t.document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual(t.intents, []);
+});
+
+test("a browser without a media session or with an unknown action still attaches", () => {
+  const none = setup({ settings: { "ui.pip.auto_enter": true }, session: false });
+  none.controller.attach();
+  none.controller.refresh();
+  none.controller.detach();
+  const throwing = setup({ settings: { "ui.pip.auto_enter": true } });
+  throwing.win.navigator.mediaSession.setActionHandler = () => {
+    throw new TypeError("unsupported action");
+  };
+  throwing.controller.attach();
+  throwing.controller.detach();
+});
+
+test("detaching removes every listener", async () => {
+  const t = setup({});
+  t.controller.attach();
+  t.controller.detach();
+  t.document.fullscreenElement = t.host;
+  t.document.dispatchEvent(new Event("fullscreenchange"));
+  t.video.dispatchEvent(new Event("enterpictureinpicture"));
+  assert.deepEqual(t.reports, []);
+});
+
+test("sync reports the current mode, forced or only when it changed", async () => {
+  const t = setup({});
+  t.controller.attach();
+  t.controller.sync(false);
+  assert.deepEqual(t.reports, []);
+  t.controller.sync(true);
+  assert.deepEqual(t.reports, ["inline"]);
+});

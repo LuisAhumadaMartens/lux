@@ -334,6 +334,49 @@ absl::Status FakePlayer::Flush(SeekTicket ticket) {
   return AdvanceTicket(ticket);
 }
 
+absl::Status FakePlayer::TruncateTrack(SeekTicket ticket, uint32_t track_id,
+                                       MediaTime from) {
+  auto status = CheckRunning();
+  if (!status.ok()) {
+    return status;
+  }
+  if (ticket < ticket_) {
+    return absl::OkStatus();
+  }
+  if (ticket != ticket_ || FindStream(track_id) == nullptr ||
+      !from.is_finite()) {
+    return absl::InvalidArgumentError("unknown track, ticket or position");
+  }
+  if (!truncation_guard_.has_value()) {
+    return absl::UnimplementedError("the port cannot truncate a track");
+  }
+  if (snapshot_.media_time.is_finite() &&
+      from < snapshot_.media_time + *truncation_guard_) {
+    return absl::OutOfRangeError("truncation inside the guard");
+  }
+  ModelStream* model = modelled_ ? ModelFind(track_id) : nullptr;
+  if (model != nullptr ? model->reported : ended_[track_id]) {
+    return absl::FailedPreconditionError("track has reported its end");
+  }
+  bool cut = false;
+  std::erase_if(samples_, [&](const EncodedSample& sample) {
+    if (sample.track_id != track_id) {
+      return false;
+    }
+    const auto start = ToMediaTime(sample.pts, Rounding::kNearest);
+    cut = cut || (start.has_value() && start->is_finite() && *start >= from);
+    return cut;
+  });
+  if (model != nullptr) {
+    std::erase_if(model->ends, [from](MediaTime end) { return end > from; });
+    model->input_ended = false;
+  }
+  grants_.erase(track_id);
+  ended_[track_id] = false;
+  truncations_.push_back({.track_id = track_id, .from = from});
+  return modelled_ ? ModelUpdate() : absl::OkStatus();
+}
+
 absl::Status FakePlayer::SetPlaybackRate(double rate) {
   auto status = CheckRunning();
   if (!status.ok()) {
@@ -1004,7 +1047,9 @@ FakePort::FakePort(std::shared_ptr<ControlTaskRunner> runner, FakeFaults faults,
 
 absl::StatusOr<PortLimits> FakePort::GetLimits() const {
   PortCallScope const scope;
-  return PortLimits{};
+  return PortLimits{.api_version = kApiVersion,
+                    .max_players = 1,
+                    .truncation_guard = truncation_guard_};
 }
 
 BufferBudgets FakePort::GetBufferBudgets() const {
@@ -1038,8 +1083,10 @@ absl::StatusOr<std::unique_ptr<Player>> FakePort::CreatePlayer(
   if (budget_->active >= 1) {
     return absl::ResourceExhaustedError("fake player instance limit reached");
   }
-  return std::make_unique<FakePlayer>(std::move(config), std::move(callbacks),
-                                      budget_, faults_, modelled_);
+  auto player = std::make_unique<FakePlayer>(
+      std::move(config), std::move(callbacks), budget_, faults_, modelled_);
+  player->SetTruncationGuard(truncation_guard_);
+  return player;
 }
 
 absl::StatusOr<DecodingCapability> FakePort::QueryDecoding(

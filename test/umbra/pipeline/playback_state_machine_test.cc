@@ -1817,6 +1817,49 @@ TEST_F(MachineTest, ARecreatedPlayerResumesFromTheStore) {
   EXPECT_FALSE(machine_->GetError().has_value());
 }
 
+TEST_F(MachineTest, ARecreatedPlayerIsToldTheConfigurationInEffect) {
+  Create();
+  Load();
+  penumbra::StreamInfo switched = VideoStream().info;
+  std::get<penumbra::VideoInfo>(switched.format).coded_width = 1280;
+  source_->pending_configuration[kVideoTrack] =
+      std::make_shared<const penumbra::StreamInfo>(switched);
+  source_->Hold();
+  Open();
+  for (size_t i = 0; i < 3; ++i) {
+    DeliverQueued();
+  }
+  Feed(3);
+  PortState(PlayerState::kReady);
+  Pull();
+  ASSERT_FALSE(Fake()->Samples().empty());
+  size_t announced = 0;
+  for (const penumbra::EncodedSample& sample : Fake()->Samples()) {
+    announced += sample.config_change != nullptr ? 1 : 0;
+  }
+  EXPECT_EQ(announced, 1U);
+  SetMediaTime(400);
+  Do([this] { ReportRecreate(Fake()); });
+  ASSERT_EQ(port_.PlayersCreated(), 2);
+  EXPECT_TRUE(source_->seeks.empty());
+  Grant(kVideoTrack, 3);
+  Grant(kAudioTrack, 3);
+  std::vector<int32_t> widths;
+  for (const penumbra::EncodedSample& sample : Fake()->Samples()) {
+    if (sample.track_id == kAudioTrack) {
+      EXPECT_EQ(sample.config_change, nullptr);
+      continue;
+    }
+    widths.push_back(
+        sample.config_change == nullptr
+            ? 0
+            : std::get<penumbra::VideoInfo>(sample.config_change->format)
+                  .coded_width);
+  }
+  EXPECT_EQ(widths, (std::vector<int32_t>{1280, 0}));
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
 TEST_F(MachineTest, ARecreatedPlayerOutsideTheStoreSeeksTheSource) {
   ToBuffered();
   SetMediaTime(2000);

@@ -33,11 +33,15 @@ class UiMachine {
   void SetDefaultSeekMode(DefaultSeekMode mode) {
     config_.default_seek_mode = mode;
   }
+  void SetConfig(UiConfig config);
   [[nodiscard]] Micros NowMicros() const;
   [[nodiscard]] const UiState& State() const { return state_; }
   [[nodiscard]] const UiConfig& Config() const { return config_; }
 
  private:
+  void DropDelivered(std::uint64_t delivered);
+  void Publish(std::uint64_t delivered);
+
   const base::TickClock& clock_;
   UiConfig config_;
   UiState state_;
