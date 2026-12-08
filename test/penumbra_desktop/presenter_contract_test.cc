@@ -614,8 +614,12 @@ class ModelHarness final : public conformance::PresenterHarness {
     if (drive_ == RefreshDrive::kBlockingPresent) {
       return presenter_.Present(request);
     }
+    const std::optional<int64_t> late_deadline =
+        presenter_.LastSequence() == 1 ? std::optional{presenter_.LastTicks()}
+                                       : std::nullopt;
     return presenter_.RunRefresh(
-        [this, &request] { return presenter_.Present(request); });
+        [this, &request] { return presenter_.Present(request); },
+        late_deadline);
   }
 
   void SettleFeedback() override {

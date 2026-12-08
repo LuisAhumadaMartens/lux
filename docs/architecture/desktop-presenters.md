@@ -164,6 +164,11 @@ All times in `PresentRecord`, `RefreshDeadline` and `PresentFeedback` are on the
 `HostTimeBridge` converts a host time, sampled once against the tick clock, because both count from the same
 monotonic source on macOS.
 
+Each display-link update carries the platform's submission deadline for its drawable. A deadline can be
+earlier than the previous update's deadline or already in the past when the callback runs. `PresentRecord`
+keeps the deadline from that update. Use `refresh_sequence` to order submitted refreshes.
+[Apple's display-link deadline documentation](https://developer.apple.com/documentation/quartzcore/cametaldisplaylink/update/targettimestamp)
+
 ## The overlay
 
 Captions and controls reach a presenter as an `OverlayFrame` from an `OverlaySource`:
