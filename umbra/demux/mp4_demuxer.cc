@@ -814,6 +814,28 @@ void Mp4Demuxer::Reset(uint64_t offset) {
   sample_phase_ = progressive_;
 }
 
+penumbra::Timestamp Mp4Demuxer::ContainerTimestamp(
+    uint32_t track_id, penumbra::Timestamp stamped) const {
+  if (!stamped.is_known()) {
+    return stamped;
+  }
+  for (const Track& track : tracks_) {
+    if (movie_.tracks[track.def_index].track_id != track_id) {
+      continue;
+    }
+    const int64_t shift = track.timing.shift;
+    const bool fits =
+        shift >= 0
+            ? stamped.value >= std::numeric_limits<int64_t>::min() + 1 + shift
+            : stamped.value <= std::numeric_limits<int64_t>::max() + shift;
+    if (fits) {
+      stamped.value -= shift;
+    }
+    return stamped;
+  }
+  return stamped;
+}
+
 absl::StatusOr<uint64_t> Mp4Demuxer::Seek(const SeekPoint& point) {
   if (!moov_seen_) {
     return absl::FailedPreconditionError("seek before the movie is parsed");

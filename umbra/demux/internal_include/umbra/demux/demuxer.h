@@ -177,6 +177,12 @@ class Demuxer {
   [[nodiscard]] virtual absl::StatusOr<uint64_t> Seek(
       const SeekPoint& point) = 0;
   virtual void Reset(uint64_t offset) = 0;
+
+  [[nodiscard]] virtual penumbra::Timestamp ContainerTimestamp(
+      uint32_t track_id, penumbra::Timestamp stamped) const {
+    static_cast<void>(track_id);
+    return stamped;
+  }
 };
 
 }

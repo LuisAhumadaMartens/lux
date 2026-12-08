@@ -52,6 +52,8 @@ class Mp4Demuxer final : public Demuxer {
   [[nodiscard]] absl::StatusOr<StepResult> Step() override;
   [[nodiscard]] absl::StatusOr<uint64_t> Seek(const SeekPoint& point) override;
   void Reset(uint64_t offset) override;
+  [[nodiscard]] penumbra::Timestamp ContainerTimestamp(
+      uint32_t track_id, penumbra::Timestamp stamped) const override;
 
   [[nodiscard]] const Mp4DemuxerStats& Stats() const { return stats_; }
 

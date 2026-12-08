@@ -293,6 +293,23 @@ again after a seek, use it unchanged. Timed metadata and text samples use the
 shift but never establish it. DASH presentations are not rebased, because
 their period timeline mapping already does this.
 
+The skew is measured on the timestamp that the container states, not on the
+one the demuxer delivers. The MP4 demuxer shifts every sample of a track by the
+track's edit list: an initial empty edit delays the track, and a start offset
+such as AAC priming moves it earlier (see [demuxers](demuxers.md#timestamps)).
+Those shifts are the packager's statement about how the tracks of a segment sit
+against each other, so they must survive the rebase. Measured on the delivered
+timestamp, a video track with a 21.354 ms empty edit that arrives first would
+record that delay as skew, and the shift would remove it from every track: the
+video would then play 21 ms early against its audio, and the same ladder
+packaged as MPEG-TS and as fMP4 would present a frame at different times. The
+source therefore asks the demuxer for the container timestamp of the sample
+(`Demuxer::ContainerTimestamp`, the delivered one by default) before it measures
+the skew or places the first sample after a discontinuity. A media
+playlist of type `VOD` keeps the container timestamps of its anchor sequence,
+but a multivariant playlist is dynamic until its media playlists are known, so
+the rule matters for VOD streams reached through one.
+
 The skew and the shifts are shared by the video and audio fetches. Whichever
 kind first reaches a sequence establishes its shift, and the other kind applies
 the same one, so a packed-audio rendition, whose ID3 timestamps share the
@@ -321,6 +338,10 @@ lookup, live duration, and a scripted HLS TS segment fetched through the fake
 transport and delivered through `SampleSink`. The discontinuity tests parse
 their playlists with `ParseHlsPlaylist`, so the source sees the presentation
 that the parser builds, and one of them checks that every segment is requested.
+Two tests serve an fMP4 segment whose video track starts with an empty edit and
+whose audio track has none, once from a media playlist and once through a
+multivariant playlist, and check that the first video sample keeps its 21 ms delay
+and the first audio sample does not.
 Four tests join the TS fixture with a copy whose timestamps are an hour later
 (`h264_aac_rebased.ts`) across
 `EXT-X-DISCONTINUITY` and check that video decode times stay contiguous, that a
