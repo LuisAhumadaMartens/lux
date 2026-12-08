@@ -228,7 +228,10 @@ stream-read timestamps. Cross-origin responses without `Timing-Allow-Origin` sti
   change.
 - Statistics count delivered media, not played media.
 
-**Follow-ups** are listed in `docs/architecture/abr-decisions.md` and filed under #1036.
+**Follow-ups**
+- #1040 link samples and one media request per stream; #1041 startup decision and a per-player estimator;
+  #1042 policy calibration; #1043 forward window and buffer level; #1044 delivery reports into the statistics;
+  #1045 web timing from Resource Timing; #1046 simulator and browser checks.
 
 ## Pros and cons of the options
 

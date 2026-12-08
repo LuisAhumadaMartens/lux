@@ -105,10 +105,13 @@ turns the reports into metrics:
 |---|---|---|
 | `LinkMeter` with tests | On `main` with this design | #1036 |
 | `SampleSink::OnMediaDelivered`, `DeliveredMedia`, `DeliveryAccounting` with tests | On `main` with this design | #1036 |
-| The fetcher feeds the meter; the source estimates from link samples; one media request per stream | Not started | Follow-up |
-| The estimator is per player and configured from settings; startup decision | Not started | Follow-up |
-| Calibrated BOLA, the throughput floor and an unknown buffer level | Not started | Follow-up |
-| Fetch window at the playhead plus the forward goal; buffer level as defined | Not started | Follow-up |
-| The source reports deliveries; the state machine accounts them into the player's statistics | Not started | Follow-up |
-| Web transport timing from Resource Timing | Not started | Follow-up |
-| ABR simulator scenarios and a browser check of the demo presets | Not started | Follow-up |
+| The fetcher feeds the meter; the source estimates from link samples; one media request per stream | Not started | #1040 |
+| The estimator is per player and configured from settings; startup decision | Not started | #1041 |
+| Calibrated BOLA, the throughput floor and an unknown buffer level | Not started | #1042 |
+| Fetch window at the playhead plus the forward goal; buffer level as defined | Not started | #1043 |
+| The source reports deliveries; the state machine accounts them into the player's statistics | Not started | #1044 |
+| Web transport timing from Resource Timing | Not started | #1045 |
+| ABR simulator scenarios and a browser check of the demo presets | Not started | #1046 |
+
+Two defects found by the same browser runs are tracked separately: an automatic switch that leaves a hole of one or
+two segments (#1047), and a web playhead that freezes at a hole without `waiting` (#1048).
