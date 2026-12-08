@@ -2885,8 +2885,17 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     sample.track_id = id;
+    Queue& queue = QueueFor(id);
+    const std::optional<manifest::TimelineMapping> timeline =
+        RebasedTimeline(kind, sample.pts, sample.dts, true);
+    bool trimmed = false;
+    if (timeline.has_value()) {
+      MapTimestamp(sample.pts, *timeline);
+      MapTimestamp(sample.dts, *timeline);
+      trimmed = !TrimOverlap(type, queue, sample);
+    }
     if (type == penumbra::StreamType::kVideo &&
-        !AcceptVideoSample(QueueFor(id), sample)) {
+        !AcceptVideoSample(queue, sample, trimmed)) {
       return;
     }
     if (sample.config_change != nullptr) {
@@ -2909,24 +2918,18 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
     }
     continuous_handover_.at(static_cast<size_t>(kind)) = false;
-    Queue& queue = QueueFor(id);
-    const std::optional<manifest::TimelineMapping> timeline =
-        RebasedTimeline(kind, sample.pts, sample.dts, true);
-    if (timeline.has_value()) {
-      MapTimestamp(sample.pts, *timeline);
-      MapTimestamp(sample.dts, *timeline);
-      if (!TrimOverlap(type, queue, sample)) {
-        return;
-      }
+    if (trimmed) {
+      return;
     }
     UpdateLastEnd(queue, sample);
     queue.samples.push_back(std::move(sample));
     Deliver(id, queue);
   }
 
-  static bool AcceptVideoSample(Queue& queue, penumbra::EncodedSample& sample) {
+  static bool AcceptVideoSample(Queue& queue, penumbra::EncodedSample& sample,
+                                bool trimmed) {
     if (queue.awaiting_key) {
-      if (!sample.key_frame) {
+      if (trimmed || !sample.key_frame) {
         queue.dropped_discontinuity |= sample.discontinuity;
         if (sample.config_change != nullptr) {
           queue.dropped_config = std::move(sample.config_change);

@@ -2493,6 +2493,10 @@ TEST(AdaptiveSourceTest, HlsDiscontinuityIntoAMidGopSegmentWaitsForAKeyFrame) {
   EXPECT_TRUE(video.at(50).key_frame);
   EXPECT_TRUE(video.at(50).discontinuity);
   EXPECT_NE(video.at(50).config_change, nullptr);
+  const std::optional<penumbra::MediaTime> key_time =
+      penumbra::ToMediaTime(video.at(50).pts, penumbra::Rounding::kNearest);
+  ASSERT_TRUE(key_time.has_value());
+  EXPECT_EQ(key_time->InMicroseconds(), 4400000);
   fixture.Close();
 }
 
