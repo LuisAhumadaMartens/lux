@@ -412,7 +412,7 @@ class CheckToolTest(unittest.TestCase):
     def test_rule_modules_are_found_by_name(self):
         self.assertEqual(
             set(check.load_checks()),
-            {"C0", "C1", "C2", "C3", "C4", "C5", "C6", "C14"})
+            set(evidence.RULE_IDS))
 
     def test_a_rule_module_cannot_check_an_unknown_rule(self):
         self.write("rules_zz_unknown_for_test.py", "CHECKS = {'C99': None}\n")
