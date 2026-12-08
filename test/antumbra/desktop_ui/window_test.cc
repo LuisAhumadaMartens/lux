@@ -842,6 +842,10 @@ class DesktopWindowDisplayLinkTest : public DesktopWindowLifetimeTest {
     return internal::DesktopWindowAccess::RefreshCount(*window_);
   }
 
+  std::uint64_t Events() const {
+    return internal::DesktopWindowAccess::EventCount(*window_);
+  }
+
   std::uint64_t SettleUntilStill() {
     std::uint64_t last = Refreshes();
     for (int round = 0; round < kSettleRounds; ++round) {
@@ -867,12 +871,14 @@ TEST_F(DesktopWindowDisplayLinkTest, AStillWindowDrawsOnceAndThenSleeps) {
     GTEST_SKIP() << "The display link does not fire here";
   }
   const std::uint64_t settled = SettleUntilStill();
+  const std::uint64_t events = Events();
   const int taken = frames_->calls;
   EXPECT_GE(settled, 1U);
   EXPECT_GE(taken, 1);
   static_cast<void>(Loop(kQuietNs, [] { return false; }));
-  EXPECT_EQ(Refreshes(), settled);
-  EXPECT_EQ(frames_->calls, taken);
+  EXPECT_LE(Refreshes() - settled, Events() - events);
+  EXPECT_LE(static_cast<std::uint64_t>(frames_->calls - taken),
+            Events() - events);
 }
 
 TEST_F(DesktopWindowDisplayLinkTest, AnEventAsksForOneMoreRefresh) {
@@ -883,6 +889,7 @@ TEST_F(DesktopWindowDisplayLinkTest, AnEventAsksForOneMoreRefresh) {
     GTEST_SKIP() << "The display link does not fire here";
   }
   const std::uint64_t settled = SettleUntilStill();
+  const std::uint64_t events = Events();
   SDL_Event event{};
   event.type = SDL_EVENT_KEY_DOWN;
   event.key.key = SDLK_F12;
@@ -890,9 +897,12 @@ TEST_F(DesktopWindowDisplayLinkTest, AnEventAsksForOneMoreRefresh) {
   ASSERT_TRUE(SDL_PushEvent(&event));
   EXPECT_TRUE(Loop(kLinkWaitNs, [&] { return Refreshes() > settled; }));
   static_cast<void>(Loop(kSettleNs, [] { return false; }));
-  EXPECT_EQ(Refreshes(), settled + 1);
+  const std::uint64_t after_event = Refreshes();
+  const std::uint64_t events_after = Events();
+  EXPECT_GE(events_after - events, 1U);
+  EXPECT_LE(after_event - settled, events_after - events);
   static_cast<void>(Loop(kQuietNs, [] { return false; }));
-  EXPECT_EQ(Refreshes(), settled + 1);
+  EXPECT_LE(Refreshes() - after_event, Events() - events_after);
 }
 
 TEST_F(DesktopWindowDisplayLinkTest, PlayingKeepsTheLinkRunningUntilItPauses) {

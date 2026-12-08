@@ -247,6 +247,7 @@ class DesktopWindow::Impl final
   }
 
   [[nodiscard]] std::uint64_t RefreshCount() const { return refresh_count_; }
+  [[nodiscard]] std::uint64_t EventCount() const { return event_count_; }
 
   [[nodiscard]] umbra::ui::UiDriver& Driver() { return *driver_; }
 
@@ -519,6 +520,11 @@ bool DesktopWindow::RenderFrame() { return impl_->RenderFrame(); }
 std::uint64_t internal::DesktopWindowAccess::RefreshCount(
     const DesktopWindow& window) {
   return window.impl_->RefreshCount();
+}
+
+std::uint64_t internal::DesktopWindowAccess::EventCount(
+    const DesktopWindow& window) {
+  return window.impl_->EventCount();
 }
 
 const DesktopUi* internal::DesktopWindowAccess::Ui(

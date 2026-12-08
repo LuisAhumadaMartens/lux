@@ -26,6 +26,7 @@ class DesktopWindowAccess {
   [[nodiscard]] static const DrawList* DrawCommands(
       const DesktopWindow& window);
   [[nodiscard]] static std::uint64_t RefreshCount(const DesktopWindow& window);
+  [[nodiscard]] static std::uint64_t EventCount(const DesktopWindow& window);
   [[nodiscard]] static const DesktopUi* Ui(const DesktopWindow& window);
   [[nodiscard]] static umbra::ui::UiDriver& Driver(DesktopWindow& window);
   [[nodiscard]] static std::unique_ptr<DesktopWindow> Create(
