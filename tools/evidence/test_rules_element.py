@@ -255,13 +255,61 @@ class WaitingEventsTest(unittest.TestCase):
         self.assertEqual(outcome.lines, (4,))
 
     def test_the_allowance_is_inclusive(self):
-        lines = [event(2, "waiting"), event(3, "waiting")]
+        lines = [event(2, "playing"), event(3, "waiting"),
+                 event(4, "waiting")]
         self.assertEqual(
             self.check(lines, allow={"waiting_events": 2}).status,
             evidence.PASSED)
         self.assertEqual(
             self.check(lines, allow={"waiting_events": 1}).status,
             evidence.FAILED)
+
+    def test_play_before_canplay_passes_with_none_allowed(self):
+        lines = [event(2, "play"), event(3, "waiting"),
+                 event(4, "loadeddata"), event(5, "canplay"),
+                 event(6, "playing")]
+        outcome = self.check(lines)
+        self.assertEqual(outcome.status, evidence.PASSED)
+        self.assertIn("1 start waits and 0 seek waits skipped",
+                      outcome.message)
+
+    def test_a_seek_while_playing_passes_with_none_allowed(self):
+        lines = [event(2, "playing"), event(3, "seeking"),
+                 event(4, "waiting"), event(5, "seeked"),
+                 event(6, "playing")]
+        outcome = self.check(lines)
+        self.assertEqual(outcome.status, evidence.PASSED)
+        self.assertIn("0 start waits and 1 seek waits skipped",
+                      outcome.message)
+
+    def test_a_waiting_after_playing_with_no_seek_fails(self):
+        lines = [event(2, "play"), event(3, "playing"), event(4, "waiting")]
+        outcome = self.check(lines)
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertEqual(outcome.lines, (5,))
+
+    def test_a_waiting_after_seeked_and_playing_fails(self):
+        lines = [event(2, "playing"), event(3, "seeking"),
+                 event(4, "waiting"), event(5, "seeked"),
+                 event(6, "playing"), event(7, "waiting")]
+        outcome = self.check(lines)
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertEqual(outcome.lines, (8,))
+        self.assertIn("1 waiting events occurred and 0 may", outcome.message)
+        self.assertIn("1 seek waits skipped", outcome.message)
+
+    def test_a_waiting_after_a_new_load_is_a_start_wait(self):
+        lines = [event(2, "playing"), event(3, "emptied"),
+                 event(4, "waiting")]
+        self.assertEqual(self.check(lines).status, evidence.PASSED)
+
+    def test_a_pause_does_not_make_a_wait_count(self):
+        lines = [event(2, "playing"), event(3, "pause"), event(4, "waiting")]
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
+    def test_events_are_read_in_time_order(self):
+        lines = [event(4, "waiting"), event(2, "play")]
+        self.assertEqual(self.check(lines).status, evidence.PASSED)
 
     def test_other_events_are_not_counted(self):
         lines = [event(2, "stalled"), event(3, "seeking"), event(4, "seeked")]
