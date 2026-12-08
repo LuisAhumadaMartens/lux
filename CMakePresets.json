@@ -29,6 +29,7 @@
       "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
       "cacheVariables": {
         "LUX_BUILD_TESTS": true,
+        "LUX_WARNINGS_AS_ERRORS": true,
         "LUX_PORT": "desktop",
         "LUX_BUILD_UI": true,
         "LUX_BUILD_ADS": true,

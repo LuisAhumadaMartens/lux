@@ -11,5 +11,5 @@
     - button "Full screen"
   - menu "Settings":
     - menuitem "Quality ›"
-    - menuitemcheckbox "menu.captions"
+    - menuitemcheckbox "Captions"
   - status: Playing

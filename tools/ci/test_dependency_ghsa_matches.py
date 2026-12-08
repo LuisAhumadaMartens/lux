@@ -164,6 +164,19 @@ class DependencyGhsaMatchesTest(unittest.TestCase):
         self.assertEqual(unsupported[0]["status"], "unsupported-ecosystem")
         self.assertEqual(unsupported[0]["name"], "Emscripten SDK/toolchain")
 
+    def test_a_tool_pinned_in_three_workflows_lists_each_source_once(self):
+        inventory = {"tools": [
+            {"name": "PNPM_VERSION", "version": "12.16.1", "source": "ci.yml"},
+            {"name": "PNPM_VERSION", "version": "12.16.1", "source": "pages.yml"},
+            {"name": "PNPM_VERSION", "version": "12.16.1", "source": "pages.yml"},
+            {"name": "PNPM_VERSION", "version": "12.16.1", "source": "release.yml"},
+        ]}
+
+        targets, _ = ghsa.inventory_tool_targets(inventory)
+
+        self.assertEqual(len(targets), 1)
+        self.assertEqual(targets[0]["source"], ["ci.yml", "pages.yml", "release.yml"])
+
     def test_ghsa_query_aliases_exact_supported_package_coordinates(self):
         query = ghsa.graphql_query([
             {"ecosystem": "ACTIONS", "name": "actions/checkout", "version": "7.0.1"},

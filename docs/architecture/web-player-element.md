@@ -40,7 +40,8 @@ running. The element never creates or disposes a player.
 | `lang` | Selects the interface language from the shared UI string catalogue. Right-to-left locales mirror the menu. Changing the direction creates a new UI, because the machine reads it at creation. |
 | `cueMarkers` | Times in seconds drawn as markers on the seek bar. |
 | `statsExtras` | Extra rows for the statistics overlay, such as the output path and WASM variant. |
-| `labels` | Overrides the labels for the three controls that the machine does not own yet (captions, speed and statistics). |
+| `labels` | Overrides the labels for the controls that the machine does not own yet (captions, speed, statistics and picture-in-picture) and the rotate hint. |
+| `fullscreenMode`, `requestFullscreen()`, `exitFullscreen()` | The fullscreen mode in use or about to be used, and the calls that enter and leave it. See Fullscreen and picture-in-picture below. |
 | `videoElement`, `canvasElement` | The media surfaces for an output path to attach to. |
 | `uiFactory` | The function that creates the UI from the player and `{ layout, rtl }`. It defaults to `LuxUi.create`. Tests replace it with a fake that serves recorded sections. |
 | `ui` | The current UI object, or `null`. |
@@ -48,7 +49,7 @@ running. The element never creates or disposes a player.
 The player events listed in `FORWARDED_EVENTS` are re-dispatched from the element as `CustomEvent`s with the same
 `detail`. Two further events come from the renderer: `uierror` carries `{ error }` when the UI cannot be created or a
 call into it fails, and the element keeps working without controls; `uieffect` carries each host effect that the
-machine queued, after the element has handled the ones it owns.
+machine queued, after the element has handled the ones it owns. `presentationresize` follows each fullscreen transition.
 
 ## The layout
 
@@ -116,12 +117,75 @@ When the setting is off, native control keys still work: Space and Enter on a bu
 as `SEEK_STEPS` and on the volume slider as `VOLUME_STEPS`. On the `tv` layout the arrow keys and Enter still send
 `NAVIGATE` and `ACTIVATE_FOCUSED`, so a remote works whatever the setting says.
 
-## Fullscreen
+## Fullscreen and picture-in-picture
 
-The machine's `REQUEST_PRESENTATION` effect reaches the element inside the user's gesture. Fullscreen calls
-`requestFullscreen()` on the element and leaving it calls `document.exitFullscreen()`. The element reports every
-`fullscreenchange`, including Escape, with `notifyPresentation`, and a request the browser refuses reports the mode
-that is still in force. Picture-in-picture, iOS video fullscreen and a built-in picture-in-picture control are #155.
+`web/presentation.mjs` (`PresentationController`) carries out the machine's `REQUEST_PRESENTATION` effect, which
+reaches the element inside the user's gesture, and reports what the browser did with `notifyPresentation`. ADR-0040
+chooses the modes. The element owns no mode logic of its own.
+
+### Fullscreen modes
+
+`ui.fullscreen.mode` selects the mode and the browser's capabilities decide whether it is possible. A preference that
+the browser cannot honour falls back to `auto`.
+
+| Mode (`fullscreenMode`) | Used when | How |
+|-------------------------|-----------|-----|
+| `element` | `auto` and `document.fullscreenEnabled` (or the `webkit` prefix) is true; `element` | `requestFullscreen()` on the `<lux-player>` element, so the controls, captions and ad container stay in the fullscreen subtree |
+| `pseudo` | `auto` where there is no element fullscreen but `<video>` has `webkitEnterFullscreen`, which is iPhone Safari; `pseudo` | The player frame, a `<dialog>` that wraps the player root, opens with `showModal()` and so enters the top layer. The video element is not moved, so playback is not interrupted |
+| `native-video` | `native_video`, never during an ad break | `webkitEnterFullscreen()` on the video. The page's own controls and captions are not visible in this mode |
+| `null` | No mode is possible, as on a TV browser with no fullscreen | The fullscreen control is hidden and `requestFullscreen()` rejects with `NotSupportedError` |
+
+`fullscreenMode` reports the active mode while the player is fullscreen, and otherwise the mode the next request
+would use. `requestFullscreen(options)` and `exitFullscreen()` apply the same selection. A `fullscreenchange` event
+bubbles from the element in every mode, including `pseudo` and `native-video`.
+
+Pseudo-fullscreen fixes the frame to the viewport with `100dvh` (and `100vh` as the fallback) and pads it with
+`env(safe-area-inset-*)`. The host page needs `viewport-fit=cover` in its viewport meta tag for the insets to be
+non-zero, and the demo sets it. It also locks scrolling on the document element, restores the previous `overflow`
+and `overscroll-behavior` on exit, and exits when the browser closes the dialog, for instance with Escape. When the
+player is removed from the page while it is open, the lock is released and the machine hears `INLINE`.
+
+`ui.fullscreen.lock_orientation` set to `landscape` calls `screen.orientation.lock("landscape")` after entering
+element or pseudo-fullscreen and `unlock()` on exit, where the API exists. Where it is absent or refused, as in
+Safari, and the player is in pseudo-fullscreen in portrait with a landscape video, the `rotate-hint` part shows the
+`rotateHint` label until the device turns. Chrome for Android lets only fullscreen pages lock the orientation.
+
+After every fullscreen transition the element raises one `presentationresize` event on the element, two animation
+frames after the change so the layout is final. Its `detail` has `presentation`, `fullscreenMode`, `width` and
+`height`, measured on the fullscreen surface (the frame in pseudo-fullscreen, the element otherwise). The ad
+container of M5 subscribes to it to call `adsManager.resize`. A newer transition supersedes a pending event.
+
+### Picture-in-picture
+
+The picture-in-picture button, `pip-button`, is custom chrome that sends `TOGGLE_PIP`. It is shown when
+`ui.pip.enabled` is on, `document.pictureInPictureEnabled` is true and the `<video>` element is the output, which is
+the MSE path. The WebCodecs canvas path needs Document Picture-in-Picture and is not wired. The video element's
+`disablePictureInPicture` follows the same test, so the browser's own button is available only when the setting is on.
+
+`RequestPresentation{picture_in_picture}` calls `requestPictureInPicture()`. The `enterpictureinpicture` and
+`leavepictureinpicture` events report `PICTURE_IN_PICTURE` and `INLINE`, so the machine also learns of entries and exits
+that the browser makes itself. A request for `INLINE` or `FULLSCREEN` leaves picture-in-picture first. While in
+picture-in-picture the element ignores `fullscreenchange`, because browsers can leave fullscreen as they enter it and
+the machine restores the earlier mode itself. A refused request reports the mode still in force.
+
+The machine hides the controls and the caption overlay while it is suspended in picture-in-picture, and holds a
+request made during an ad break until the break ends. Mirroring captions to native text tracks, the
+`SET_CAPTION_MIRRORING` effect, is #354: the element forwards the effect as `uieffect` and does nothing more, so
+captions are not visible in the picture-in-picture window until then.
+
+With `ui.pip.auto_enter` on, the element sets `autoPictureInPicture` on the video (Safari), registers the Media
+Session `enterpictureinpicture` action, which sends `ENTER_PIP` (Chromium), and sends `APP_BACKGROUNDED` and
+`APP_FOREGROUNDED` on `visibilitychange`, which lets the machine hold and drop an automatic request. Browsers that
+accept a request only from a gesture reject the one the machine makes on `visibilitychange`, and the element then
+reports the unchanged mode.
+
+| Browser | Automatic entry |
+|---------|-----------------|
+| Chromium | Media Session `enterpictureinpicture` action (a recent Chrome calls it when the tab is hidden while playing) |
+| Safari | `autoPictureInPicture` on the video element |
+| Firefox | None, because its picture-in-picture is a browser feature with no page API |
+
+The matrix records what the code relies on. A real-device check belongs to the checklist in #22.
 
 ## Custom chrome
 
@@ -156,12 +220,17 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
   colour or length, that every `var(--lux-…)` it uses is a generated token, that the icons are the shared icons, that
   every setting it reads is in the schema, that the element creates no timer and that it reads playback state only for
   the statistics overlay and its public getters.
+- `web/presentation.test.mjs` (CTest `web_presentation_test`) drives `PresentationController` against a fake document,
+  frame and video: mode selection, scroll lock and restore, the orientation lock, the rotate hint, picture-in-picture
+  and automatic entry, and the one resize event per transition.
 - `web/ui_format.test.mjs` (CTest `web_ui_format_test`) covers the formatter, locale resolution and every catalogue
   message in every locale.
 - `tools/site/scripts/player-element.browser.test.mjs` drives the element in headless Chromium against a fake player
   and a fake UI (`tools/site/scripts/fake-ui.mjs`) that serves sections and records the intents and keys it receives:
   attribute reflection, layout choice, controls, the seek bar and its drags, the frame loop with no section reads,
-  keys with the setting on and off, focus in both directions, the settings menu, announcements, the modes, fullscreen,
+  keys with the setting on and off, focus in both directions, the settings menu, announcements, the modes, fullscreen
+  in all three modes, an iPhone profile with the rotate hint, the orientation lock, picture-in-picture and its
+  automatic entry,
   token restyling, `::part()` styling, slots, localisation and detaching. `LUX_BROWSER` selects Firefox or WebKit
   locally.
 - `tools/site/scripts/player-element-golden.browser.test.mjs` feeds the `view_model` of every file in
@@ -183,5 +252,6 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
 - Playback of the conformance streams in each browser and an axe-core scan: the dependency is not in the licence
   policy yet.
 - Visual snapshots and a style linter for the stylesheet beyond the token test.
-- Picture-in-picture and iOS video fullscreen (#155).
+- Caption mirroring to native text tracks during picture-in-picture (#354), Document Picture-in-Picture for the
+  WebCodecs path, and real-device checks of pseudo-fullscreen and automatic picture-in-picture.
 - Cue markers from loaded caption tracks.

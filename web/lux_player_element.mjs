@@ -1,6 +1,7 @@
 import { CaptionLayer } from "./caption_layer.mjs";
 import { LuxCaptions } from "./lux_captions.mjs";
 import { LuxUi, LuxUiEffect, luxUiSectionNames } from "./lux_ui.mjs";
+import { PresentationController } from "./presentation.mjs";
 import { formatClock, resolveUiLocale, uiDirection, uiString } from "./ui_format.mjs";
 
 export const FORWARDED_EVENTS = Object.freeze([
@@ -22,11 +23,17 @@ export const DEFAULT_LABELS = Object.freeze({
   bitrate: "Bitrate (kbit/s)",
   switches: "Rendition switches",
   player: "Media player",
+  pictureInPicture: "Picture in picture",
+  rotateHint: "Rotate your device to landscape for the full picture",
 });
 
 const SETTING_DEFAULTS = Object.freeze({
   "ui.keyboard_shortcuts.enabled": true,
   "ui.spatial_navigation": "auto",
+  "ui.fullscreen.mode": "auto",
+  "ui.fullscreen.lock_orientation": "none",
+  "ui.pip.enabled": true,
+  "ui.pip.auto_enter": false,
 });
 
 const ICON_FILES = Object.freeze({
@@ -55,6 +62,13 @@ const ICON_FILES = Object.freeze({
 const CHROME_ICONS = Object.freeze({
   captions: "icon.captions",
   stats: "icon.settings",
+  pictureInPicture: "icon.pip",
+});
+
+const PRESENTATION_NAMES = Object.freeze({
+  inline: "INLINE",
+  fullscreen: "FULLSCREEN",
+  picture_in_picture: "PICTURE_IN_PICTURE",
 });
 
 export function iconUrl(name) {
@@ -93,6 +107,52 @@ const STYLE = `
 }
 :host([hidden]) {
   display: none;
+}
+.frame {
+  display: block;
+  position: static;
+  inset: auto;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  overflow: visible;
+}
+.frame[data-fullscreen="pseudo"] {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--lux-color-surface-base);
+  overflow: hidden;
+}
+.frame::backdrop {
+  background: var(--lux-color-surface-base);
+}
+.frame[data-fullscreen="pseudo"] .root {
+  aspect-ratio: auto;
+  height: 100%;
+}
+.rotate-hint {
+  position: absolute;
+  left: 50%;
+  top: var(--lux-spacing-large);
+  transform: translateX(-50%);
+  max-width: calc(100% - var(--lux-spacing-large) * 2);
+  padding: var(--lux-spacing-small) var(--lux-spacing-medium);
+  border-radius: var(--lux-radius-medium);
+  background: var(--lux-color-surface-scrim);
+  text-align: center;
+  z-index: var(--lux-layer-controls);
+  pointer-events: none;
 }
 .root {
   position: relative;
@@ -499,13 +559,13 @@ export class LuxPlayerElement extends HTMLElement {
   #playheadFrame = null;
   #pointer = null;
   #lastActivity = Number.NEGATIVE_INFINITY;
-  #presentation = "inline";
+  #frame = null;
+  #presentationController = null;
   #menuKey = "";
   #menuHighlight = -1;
   #menuWasOpen = false;
   #frameListener = (event) => this.#applyFrame(event.detail);
   #effectListener = (event) => this.#onEffect(event.detail);
-  #fullscreenListener = () => this.#onFullscreenChange();
   #tick = () => {
     this.#playheadFrame = null;
     this.#paintSeek();
@@ -519,6 +579,7 @@ export class LuxPlayerElement extends HTMLElement {
 
   connectedCallback() {
     this.#connected = true;
+    this.#presentationController.refresh();
     this.#applyLanguage();
     this.#syncPlayheadLoop();
     this.#render();
@@ -526,6 +587,7 @@ export class LuxPlayerElement extends HTMLElement {
 
   disconnectedCallback() {
     this.#connected = false;
+    this.#presentationController.release();
     this.#syncPlayheadLoop();
     this.#syncCaptions();
   }
@@ -585,6 +647,18 @@ export class LuxPlayerElement extends HTMLElement {
 
   get captionLayer() {
     return this.#captionLayer;
+  }
+
+  get fullscreenMode() {
+    return this.#presentationController.fullscreenMode;
+  }
+
+  requestFullscreen(options) {
+    return this.#presentationController.enterFullscreen(options);
+  }
+
+  exitFullscreen() {
+    return this.#presentationController.exitFullscreen();
   }
 
   get ui() {
@@ -856,10 +930,9 @@ export class LuxPlayerElement extends HTMLElement {
     this.#uiRtl = rtl;
     this.#sections = {};
     this.#announced = 0;
-    this.#presentation = "inline";
     ui.addEventListener("frame", this.#frameListener);
     ui.addEventListener("effect", this.#effectListener);
-    document.addEventListener("fullscreenchange", this.#fullscreenListener);
+    this.#presentationController.attach();
     this.#root.setAttribute("data-layout", layout);
     this.#createCaptionLayer();
     this.#applyFrame(ui.takeFrame());
@@ -919,7 +992,7 @@ export class LuxPlayerElement extends HTMLElement {
     this.#disposeCaptionLayer();
     ui.removeEventListener("frame", this.#frameListener);
     ui.removeEventListener("effect", this.#effectListener);
-    document.removeEventListener("fullscreenchange", this.#fullscreenListener);
+    this.#presentationController.detach();
     if (this.#playheadFrame !== null) {
       globalThis.cancelAnimationFrame?.(this.#playheadFrame);
       this.#playheadFrame = null;
@@ -1010,7 +1083,10 @@ export class LuxPlayerElement extends HTMLElement {
     const statsButton = element("button", {
       part: "button stats-button", type: "button", "data-chrome": "stats", "aria-pressed": "false",
     }, [iconNode()]);
-    const custom = element("div", { class: "custom" }, [captionsButton, speedButton, statsButton]);
+    const pipButton = element("button", {
+      part: "button pip-button", type: "button", "data-chrome": "pip", "aria-pressed": "false", hidden: "",
+    }, [iconNode()]);
+    const custom = element("div", { class: "custom" }, [captionsButton, speedButton, statsButton, pipButton]);
 
     const buffered = element("div", { class: "buffers" });
     const played = element("div", { part: "seekbar-played", class: "played" });
@@ -1032,14 +1108,17 @@ export class LuxPlayerElement extends HTMLElement {
     const politeLive = element("div", { class: "sr-only", role: "status", "aria-live": "polite" });
     const assertiveLive = element("div", { class: "sr-only", "aria-live": "assertive", "aria-atomic": "true" });
 
+    const rotateHint = element("div", { part: "rotate-hint", class: "rotate-hint", role: "status", hidden: "" });
     const root = element("div", { part: "root", class: "root", tabindex: "0", role: "group", "data-controls": "visible" }, [
-      surface, captions, overlay, spinnerIcon, error, adBand, stats, controls, menu, chromeMenu, politeLive, assertiveLive,
+      surface, captions, overlay, spinnerIcon, error, adBand, stats, rotateHint, controls, menu, chromeMenu, politeLive, assertiveLive,
     ]);
-    shadow.append(sheet, root);
+    const frame = element("dialog", { part: "frame", class: "frame", role: "presentation" }, [root]);
+    shadow.append(sheet, frame);
     this.#root = root;
+    this.#frame = frame;
     this.#parts = {
       video, canvas, poster, captions, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, stats, statsButton, captionsButton,
-      speedButton, buffered, played, markers, seek, seekbar, track, controls, menu, menuList, chromeMenu, politeLive,
+      speedButton, pipButton, rotateHint, buffered, played, markers, seek, seekbar, track, controls, menu, menuList, chromeMenu, politeLive,
       assertiveLive, bar, progress, leading, trailing, time, custom,
     };
 
@@ -1054,7 +1133,24 @@ export class LuxPlayerElement extends HTMLElement {
     seekbar.addEventListener("pointerup", (event) => this.#onSeekPointerUp(event));
     seekbar.addEventListener("pointercancel", () => this.#onSeekPointerCancel());
     seek.addEventListener("input", () => this.#send("SEEK_TO_FRACTION", { value: clamp(Number(seek.value), 0, 1) }));
+    this.#presentationController = new PresentationController({
+      host: this,
+      frame,
+      video,
+      setting: (key) => this.#setting(key),
+      adActive: () => this.#sections.modes?.ad.active === true,
+      videoVisible: () => !video.hidden,
+      requestElement: (options) => this.#requestNativeFullscreen(options),
+      report: (presentation) => this.#reportPresentation(presentation),
+      emit: (type, detail) => this.dispatchEvent(new CustomEvent(type, { detail })),
+      intent: (kind) => this.#send(kind),
+      hint: (visible) => {
+        rotateHint.hidden = !visible;
+        rotateHint.textContent = visible ? this.#labels.rotateHint : "";
+      },
+    });
     captionsButton.addEventListener("click", () => this.#toggleChromeMenu("captions"));
+    pipButton.addEventListener("click", () => this.#send("TOGGLE_PIP"));
     speedButton.addEventListener("click", () => this.#toggleChromeMenu("speed"));
     statsButton.addEventListener("click", () => {
       this.#statsOn = !this.#statsOn;
@@ -1208,7 +1304,7 @@ export class LuxPlayerElement extends HTMLElement {
   #updateControl(entry, item) {
     const node = entry.node;
     const label = this.#text(item.label_key);
-    node.hidden = !item.visible;
+    node.hidden = !item.visible || (item.name === "fullscreen" && this.#presentationController.fullscreenMode === null);
     node.setAttribute("data-control-id", String(item.control_id));
     const labelled = entry.input ?? node;
     labelled.setAttribute("data-control-id", String(item.control_id));
@@ -1490,35 +1586,36 @@ export class LuxPlayerElement extends HTMLElement {
   }
 
   #requestPresentation(mode) {
-    const fullscreen = document.fullscreenElement === this;
-    if (mode === 1) {
-      const request = this.requestFullscreen?.();
-      if (request === undefined) {
-        this.#reportPresentation(fullscreen ? "fullscreen" : "inline");
-      } else {
-        request.catch(() => this.#reportPresentation(document.fullscreenElement === this ? "fullscreen" : "inline"));
-      }
-    } else if (mode === 0 && fullscreen) {
-      document.exitFullscreen?.().catch(() => this.#reportPresentation("fullscreen"));
+    const controller = this.#presentationController;
+    let request;
+    if (mode === 2) {
+      request = controller.enterPictureInPicture();
+    } else if (mode === 1) {
+      request = this.requestFullscreen();
     } else {
-      this.#reportPresentation(fullscreen ? "fullscreen" : "inline");
+      request = controller.exitPictureInPicture().then(() => this.exitFullscreen());
     }
+    request.then(
+      () => controller.sync(false),
+      () => controller.sync(true),
+    );
   }
 
-  #onFullscreenChange() {
-    const current = document.fullscreenElement === this ? "fullscreen" : "inline";
-    if (current !== this.#presentation || this.#presentation === "fullscreen") {
-      this.#reportPresentation(current);
+  #requestNativeFullscreen(options) {
+    const request = super.requestFullscreen ?? super.webkitRequestFullscreen;
+    if (request === undefined) {
+      return Promise.reject(new DOMException("Fullscreen is not available", "NotSupportedError"));
     }
+    return Promise.resolve(request.call(this, options));
   }
 
-  #reportPresentation(mode) {
-    this.#presentation = mode;
+  #reportPresentation(presentation) {
     try {
-      this.#ui?.notifyPresentation(mode === "fullscreen" ? "FULLSCREEN" : "INLINE");
+      this.#ui?.notifyPresentation(PRESENTATION_NAMES[presentation]);
     } catch (error) {
       this.#reportUiError(error);
     }
+    this.#renderChrome();
   }
 
   #onPointerMove(event) {
@@ -1801,6 +1898,12 @@ export class LuxPlayerElement extends HTMLElement {
     parts.speedButton.setAttribute("aria-label", this.#labels.speed);
     parts.speedButton.textContent = `${player?.playbackRate ?? 1}×`;
     parts.speedButton.disabled = player === null;
+    const presentation = this.#presentationController;
+    presentation.refresh();
+    parts.pipButton.hidden = player === null || !presentation.pictureInPictureAvailable;
+    parts.pipButton.setAttribute("aria-label", this.#labels.pictureInPicture);
+    parts.pipButton.setAttribute("aria-pressed", String(presentation.pictureInPicture));
+    setIcon(parts.pipButton.firstChild, CHROME_ICONS.pictureInPicture);
     parts.statsButton.setAttribute("aria-label", this.#labels.stats);
     parts.statsButton.setAttribute("aria-pressed", String(this.#statsOn));
     setIcon(parts.statsButton.firstChild, CHROME_ICONS.stats);

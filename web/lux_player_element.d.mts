@@ -36,6 +36,17 @@ export interface LuxPlayerLabels {
   bitrate: string;
   switches: string;
   player: string;
+  pictureInPicture: string;
+  rotateHint: string;
+}
+
+export type LuxFullscreenMode = "element" | "pseudo" | "native-video";
+
+export interface LuxPresentationResizeDetail {
+  readonly presentation: "inline" | "fullscreen" | "picture_in_picture";
+  readonly fullscreenMode: LuxFullscreenMode | null;
+  readonly width: number;
+  readonly height: number;
 }
 
 export declare const FORWARDED_EVENTS: readonly (keyof LuxPlayerEventMap)[];
@@ -58,6 +69,7 @@ export declare class LuxPlayerElement extends HTMLElement {
   readonly ui: LuxPlayerUiLike | null;
   readonly videoElement: HTMLVideoElement;
   readonly canvasElement: HTMLCanvasElement;
+  readonly fullscreenMode: LuxFullscreenMode | null;
   src: string;
   poster: string;
   controls: boolean;
@@ -76,7 +88,10 @@ export declare class LuxPlayerElement extends HTMLElement {
   attachPlayer(player: LuxPlayerLike | null): void;
   detachPlayer(): void;
   showControls(): void;
+  requestFullscreen(options?: FullscreenOptions): Promise<void>;
+  exitFullscreen(): Promise<void>;
   addEventListener(type: "uieffect", listener: (event: CustomEvent<LuxUiEffectDetail>) => void, options?: boolean | AddEventListenerOptions): void;
+  addEventListener(type: "presentationresize", listener: (event: CustomEvent<LuxPresentationResizeDetail>) => void, options?: boolean | AddEventListenerOptions): void;
   addEventListener(type: "uierror", listener: (event: CustomEvent<{ readonly error: unknown }>) => void, options?: boolean | AddEventListenerOptions): void;
   addEventListener<K extends keyof LuxPlayerEventMap>(type: K, listener: (event: CustomEvent) => void, options?: boolean | AddEventListenerOptions): void;
   addEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void;

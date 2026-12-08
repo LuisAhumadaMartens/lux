@@ -166,14 +166,6 @@ class MachineTest : public ::testing::Test {
     });
   }
 
-  void SetForwardGoal(std::int64_t goal_ms) {
-    Do([this, goal_ms] {
-      auto buffer = machine_->GetBufferConfig();
-      buffer.forward_goal_ms = goal_ms;
-      ASSERT_TRUE(machine_->SetBufferConfig(buffer).ok());
-    });
-  }
-
   void Load(int64_t duration_ms = 3000) {
     source_ = std::make_shared<test::SourceControl>();
     source_->description.streams = {VideoStream(), AudioStream()};

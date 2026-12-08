@@ -2,14 +2,18 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <span>
 #include <thread>
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
 
 namespace penumbra {
@@ -45,6 +49,25 @@ std::vector<float> ReadFrames(AudioRing& ring, size_t frames,
   return samples;
 }
 
+class RingRecorder final : public EvidenceRecorder {
+ public:
+  void Record(const EvidenceRecord& record) noexcept override {
+    const std::scoped_lock lock(mutex_);
+    records_.push_back(record);
+  }
+
+  [[nodiscard]] int64_t NowNs() const noexcept override { return 0; }
+
+  [[nodiscard]] std::vector<EvidenceRecord> Records() const {
+    const std::scoped_lock lock(mutex_);
+    return records_;
+  }
+
+ private:
+  mutable std::mutex mutex_;
+  std::vector<EvidenceRecord> records_;
+};
+
 class AudioRingTest : public testing::Test {
  protected:
   AudioRing MakeRing(size_t capacity_frames = 48000, bool paused = false) {
@@ -52,7 +75,21 @@ class AudioRingTest : public testing::Test {
             [this] { return clock_.Now(); }};
   }
 
+  AudioRing MakeRecordingRing(size_t capacity_frames = 48000,
+                              bool paused = false) {
+    return {kChannels,
+            capacity_frames,
+            kRate,
+            paused,
+            [this] { return clock_.Now(); },
+            AudioRecording{.recorder = recorder_, .track_id = kTrack}};
+  }
+
+  static constexpr uint32_t kTrack = 8;
+  static constexpr double kPerFrame = 1e6 / kRate;
+
   FakeClock clock_;
+  std::shared_ptr<RingRecorder> recorder_ = std::make_shared<RingRecorder>();
 };
 
 TEST_F(AudioRingTest, ReturnsPushedSamplesInOrder) {
@@ -301,6 +338,204 @@ TEST_F(AudioRingTest, DeliversEveryFrameToAConcurrentReaderInOrder) {
   }
   reader.join();
   EXPECT_FALSE(failed.load());
+}
+
+TEST_F(AudioRingTest, ReadsAreRecordedAsContiguousSpansOfTheirSegments) {
+  AudioRing ring = MakeRecordingRing();
+  ring.Push(Ramp(480), MediaTime::Zero(), kPerFrame, 1);
+  ring.Push(Ramp(480), MediaTime::FromMilliseconds(10), kPerFrame, 1);
+  ring.Push(Ramp(480), MediaTime::FromSeconds(1), kPerFrame, 2);
+  for (int read = 0; read < 4; ++read) {
+    ReadFrames(ring, 300);
+  }
+  const std::vector<EvidenceRecord> records = recorder_->Records();
+  struct Expected {
+    uint64_t ticket;
+    int64_t pts_us;
+    int64_t duration_us;
+    int64_t frames;
+  };
+  const std::vector<Expected> expected = {
+      {1, 0, 6250, 300},     {1, 6250, 3750, 180}, {1, 10000, 2500, 120},
+      {1, 12500, 6250, 300}, {1, 18750, 1250, 60}, {2, 1'000'000, 5000, 240}};
+  ASSERT_EQ(records.size(), expected.size());
+  for (size_t index = 0; index < expected.size(); ++index) {
+    const EvidenceRecord& record = records[index];
+    EXPECT_EQ(record.kind, EvidenceKind::kAudioRendered) << index;
+    EXPECT_EQ(record.track_id, kTrack) << index;
+    EXPECT_EQ(record.value, kRate) << index;
+    EXPECT_EQ(record.ticket, expected[index].ticket) << index;
+    EXPECT_EQ(record.media_time_us, expected[index].pts_us) << index;
+    EXPECT_EQ(record.duration_us, expected[index].duration_us) << index;
+    EXPECT_EQ(record.count, expected[index].frames) << index;
+  }
+}
+
+TEST_F(AudioRingTest, ASpanLastsAsLongAsTheMediaItCarries) {
+  for (const double stretch : {0.5, 2.0}) {
+    recorder_ = std::make_shared<RingRecorder>();
+    AudioRing ring = MakeRecordingRing();
+    ring.Push(Ramp(960), MediaTime::Zero(), kPerFrame * stretch, 1);
+    ReadFrames(ring, 480);
+    ReadFrames(ring, 480);
+    const std::vector<EvidenceRecord> records = recorder_->Records();
+    ASSERT_EQ(records.size(), 2U) << stretch;
+    EXPECT_EQ(records[0].duration_us, std::llround(480 * kPerFrame * stretch));
+    EXPECT_EQ(records[0].media_time_us + records[0].duration_us,
+              records[1].media_time_us)
+        << stretch;
+  }
+}
+
+TEST_F(AudioRingTest, AReadThatDrainsThePlayingRingRecordsAnUnderrun) {
+  AudioRing ring = MakeRecordingRing();
+  ring.Push(Ramp(100), MediaTime::FromSeconds(2), kPerFrame, 3);
+  ReadFrames(ring, 160);
+  std::vector<EvidenceRecord> records = recorder_->Records();
+  ASSERT_EQ(records.size(), 2U);
+  EXPECT_EQ(records[0].kind, EvidenceKind::kAudioRendered);
+  EXPECT_EQ(records[0].count, 100);
+  EXPECT_EQ(records[1].kind, EvidenceKind::kAudioSilence);
+  EXPECT_EQ(records[1].detail,
+            static_cast<uint8_t>(AudioSilenceReason::kUnderrun));
+  EXPECT_EQ(records[1].count, 60);
+  EXPECT_EQ(records[1].ticket, 3U);
+  EXPECT_EQ(records[1].track_id, kTrack);
+  EXPECT_EQ(records[1].value, kRate);
+  EXPECT_EQ(records[1].media_time_us, 2'002'083);
+  ReadFrames(ring, 160);
+  records = recorder_->Records();
+  ASSERT_EQ(records.size(), 3U);
+  EXPECT_EQ(records[2].kind, EvidenceKind::kAudioSilence);
+  EXPECT_EQ(records[2].count, 160);
+  EXPECT_EQ(records[2].media_time_us, 2'002'083);
+}
+
+TEST_F(AudioRingTest, ARingThatHoldsNoAudioRecordsNothingWhilePaused) {
+  AudioRing ring = MakeRecordingRing(48000, true);
+  ReadFrames(ring, 160);
+  EXPECT_TRUE(recorder_->Records().empty());
+}
+
+TEST_F(AudioRingTest, TheFadeOutOfAPauseIsRenderedAudioWithoutSilence) {
+  AudioRing ring = MakeRecordingRing();
+  ring.Push(Ramp(2000), MediaTime::Zero(), kPerFrame, 1);
+  ReadFrames(ring, 100);
+  ring.SetPaused(true);
+  ReadFrames(ring, 1000);
+  ReadFrames(ring, 1000);
+  const std::vector<EvidenceRecord> records = recorder_->Records();
+  ASSERT_EQ(records.size(), 2U);
+  for (const EvidenceRecord& record : records) {
+    EXPECT_EQ(record.kind, EvidenceKind::kAudioRendered);
+  }
+  EXPECT_EQ(records[0].media_time_us + records[0].duration_us,
+            records[1].media_time_us);
+}
+
+TEST_F(AudioRingTest, UnderrunsAreNotRecordedWhileTheirRecordingIsOff) {
+  AudioRing ring = MakeRecordingRing();
+  ring.Push(Ramp(100), MediaTime::Zero(), kPerFrame, 1);
+  ring.SetRecordsUnderruns(false);
+  ReadFrames(ring, 160);
+  ReadFrames(ring, 160);
+  ASSERT_EQ(recorder_->Records().size(), 1U);
+  ring.SetRecordsUnderruns(true);
+  ReadFrames(ring, 160);
+  EXPECT_EQ(recorder_->Records().size(), 2U);
+}
+
+TEST_F(AudioRingTest, SilenceTheContinuityPlannerInsertedIsRecordedAsAGap) {
+  AudioRing ring = MakeRecordingRing();
+  ring.Push(Ramp(480), MediaTime::Zero(), kPerFrame, 1);
+  ring.Push(Ramp(960), MediaTime::FromMilliseconds(10), kPerFrame, 1, true);
+  ring.Push(Ramp(480), MediaTime::FromMilliseconds(30), kPerFrame, 1);
+  ReadFrames(ring, 1920);
+  const std::vector<EvidenceRecord> records = recorder_->Records();
+  ASSERT_EQ(records.size(), 3U);
+  EXPECT_EQ(records[0].kind, EvidenceKind::kAudioRendered);
+  EXPECT_EQ(records[1].kind, EvidenceKind::kAudioSilence);
+  EXPECT_EQ(records[1].detail, static_cast<uint8_t>(AudioSilenceReason::kGap));
+  EXPECT_EQ(records[1].count, 960);
+  EXPECT_EQ(records[1].media_time_us, 10'000);
+  EXPECT_EQ(records[2].kind, EvidenceKind::kAudioRendered);
+  EXPECT_EQ(records[2].media_time_us, 30'000);
+  EXPECT_EQ(records[0].media_time_us + records[0].duration_us,
+            records[1].media_time_us);
+}
+
+TEST_F(AudioRingTest, UntimedAudioIsRecordedWithAnUnknownTime) {
+  AudioRing ring = MakeRecordingRing();
+  ring.Push(Ramp(100), MediaTime::Unknown(), kPerFrame, 1);
+  ReadFrames(ring, 100);
+  const std::vector<EvidenceRecord> records = recorder_->Records();
+  ASSERT_EQ(records.size(), 1U);
+  EXPECT_EQ(records[0].media_time_us, kEvidenceUnknown);
+  EXPECT_EQ(records[0].count, 100);
+}
+
+TEST_F(AudioRingTest, ClearedAudioLeavesNoRecordAndTheNextTicketStartsClean) {
+  AudioRing ring = MakeRecordingRing();
+  ring.Push(Ramp(480), MediaTime::Zero(), kPerFrame, 1);
+  ReadFrames(ring, 100);
+  ring.Clear();
+  ring.Push(Ramp(480), MediaTime::FromSeconds(30), kPerFrame, 2);
+  ReadFrames(ring, 480);
+  const std::vector<EvidenceRecord> records = recorder_->Records();
+  ASSERT_EQ(records.size(), 2U);
+  EXPECT_EQ(records[0].ticket, 1U);
+  EXPECT_EQ(records[0].count, 100);
+  EXPECT_EQ(records[1].ticket, 2U);
+  EXPECT_EQ(records[1].media_time_us, 30'000'000);
+  EXPECT_EQ(records[1].count, 480);
+}
+
+TEST_F(AudioRingTest,
+       AReaderRacingClearsAndPushesRecordsEveryGenerationInOrder) {
+  constexpr uint64_t kGenerations = 200;
+  AudioRing ring = MakeRecordingRing(4096);
+  std::atomic<bool> done{false};
+  std::thread reader([&] {
+    std::vector<uint8_t> bytes(64 * kChannels * sizeof(float));
+    while (!done.load()) {
+      if (ring.Read(bytes) == 0) {
+        std::this_thread::yield();
+      }
+    }
+  });
+  for (uint64_t ticket = 1; ticket <= kGenerations; ++ticket) {
+    int64_t pushed = 0;
+    for (int chunk = 0; chunk < 20; ++chunk) {
+      const std::vector<float> samples = Ramp(37);
+      size_t accepted = 0;
+      while (accepted == 0) {
+        accepted = ring.Push(samples, MediaTime::FromMicroseconds(pushed), 1.0,
+                             ticket);
+        if (accepted == 0) {
+          std::this_thread::yield();
+        }
+      }
+      pushed += static_cast<int64_t>(accepted);
+    }
+    ring.Clear();
+  }
+  done = true;
+  reader.join();
+  uint64_t last_ticket = 0;
+  int64_t next_us = 0;
+  for (const EvidenceRecord& record : recorder_->Records()) {
+    if (record.kind != EvidenceKind::kAudioRendered) {
+      continue;
+    }
+    ASSERT_GE(record.ticket, last_ticket);
+    ASSERT_GT(record.count, 0);
+    if (record.ticket == last_ticket) {
+      ASSERT_EQ(record.media_time_us, next_us);
+    }
+    last_ticket = record.ticket;
+    next_us = record.media_time_us + record.duration_us;
+  }
+  EXPECT_GT(last_ticket, 0U);
 }
 
 }
