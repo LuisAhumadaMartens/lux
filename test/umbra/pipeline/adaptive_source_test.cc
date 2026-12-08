@@ -28,6 +28,7 @@
 #include "fake_network.h"
 #include "fake_port.h"
 #include "gtest/gtest.h"
+#include "mp4_builder.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
@@ -2243,6 +2244,119 @@ TEST(AdaptiveSourceTest, HlsRebasesEverySequenceAfterTheAnchor) {
   EXPECT_TRUE(std::ranges::is_sorted(played.video_dts_ms));
   EXPECT_EQ(played.video_dts_ms[50], 3400);
   EXPECT_EQ(played.video_dts_ms[100], 5400);
+}
+
+struct Fmp4Playback {
+  std::vector<penumbra::EncodedSample> video;
+  std::vector<penumbra::EncodedSample> audio;
+};
+
+Fmp4Playback PlayHlsFmp4WithEditedVideo(manifest::PresentationType type) {
+  demux::test::TrackSpec video;
+  video.id = 1;
+  video.timescale = 30000;
+  video.codec = demux::test::TestCodec::kAvc;
+  video.edits = {demux::test::MakeEdit(21, -1), demux::test::MakeEdit(0, 0)};
+  demux::test::TrackSpec audio;
+  audio.id = 2;
+  audio.timescale = 44100;
+  audio.codec = demux::test::TestCodec::kAac;
+  for (size_t index = 0; index < 8; ++index) {
+    video.samples.push_back(demux::test::MakeSample(
+        200 + static_cast<uint32_t>(index), 1001, 0, index % 4 == 0));
+    audio.samples.push_back(demux::test::MakeSample(
+        80 + static_cast<uint32_t>(index), 1024, 0, true));
+  }
+  demux::test::FragmentedSpec spec;
+  spec.tracks = {video, audio};
+  spec.fragments = 1;
+  spec.samples_per_fragment = 8;
+  const demux::test::FragmentedFile file = demux::test::BuildFragmented(spec);
+  const auto split = static_cast<std::ptrdiff_t>(file.init_size);
+
+  const bool master = type == manifest::PresentationType::kDynamic;
+  const std::string media_prefix =
+      master ? "https://cdn.example/v0/" : "https://cdn.example/";
+  const std::string media_playlist =
+      "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n"
+      "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.mp4\"\n"
+      "#EXTINF:2,\npart0.m4s\n#EXT-X-ENDLIST\n";
+  manifest::HlsParserOptions options;
+  options.base_uri = "https://cdn.example/index.m3u8";
+  auto parsed = manifest::ParseHlsPlaylist(
+      master ? "#EXTM3U\n#EXT-X-VERSION:7\n"
+               "#EXT-X-STREAM-INF:BANDWIDTH=600000,RESOLUTION=320x180,"
+               "CODECS=\"avc1.64000d,mp4a.40.2\"\nv0/index.m3u8\n"
+             : media_playlist,
+      options);
+  EXPECT_TRUE(parsed.ok()) << parsed.status();
+  Fmp4Playback result;
+  if (!parsed.ok()) {
+    return result;
+  }
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(*std::move(parsed));
+  auto transport = std::make_shared<SegmentBodyTransport>();
+  transport->bodies[media_prefix + "index.m3u8"] = {media_playlist.begin(),
+                                                    media_playlist.end()};
+  transport->bodies[media_prefix + "init.mp4"] = {file.bytes.begin(),
+                                                  file.bytes.begin() + split};
+  transport->bodies[media_prefix + "part0.m4s"] = {file.bytes.begin() + split,
+                                                   file.bytes.end()};
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  EXPECT_TRUE(created.ok()) << created.status();
+  if (!created.ok()) {
+    return result;
+  }
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  for (int round = 0; round < 8; ++round) {
+    transport->Pump();
+    environment.RunUntilIdle();
+    for (const uint32_t track : {1U, 2U}) {
+      runner->PostTask([&source, track] {
+        source->RequestSamples(1, track, std::numeric_limits<size_t>::max());
+      });
+      environment.RunUntilIdle();
+    }
+  }
+  EXPECT_TRUE(sink->opened);
+  for (const penumbra::EncodedSample& sample : sink->samples) {
+    (sample.track_id == 1 ? result.video : result.audio).push_back(sample);
+  }
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+  return result;
+}
+
+void ExpectEditedVideoKeepsItsDelay(manifest::PresentationType type) {
+  const Fmp4Playback played = PlayHlsFmp4WithEditedVideo(type);
+  ASSERT_EQ(played.video.size(), 8U);
+  ASSERT_EQ(played.audio.size(), 8U);
+  const auto video = penumbra::ToMediaTime(played.video.front().dts,
+                                           penumbra::Rounding::kNearest);
+  const auto audio = penumbra::ToMediaTime(played.audio.front().dts,
+                                           penumbra::Rounding::kNearest);
+  ASSERT_TRUE(video.has_value());
+  ASSERT_TRUE(audio.has_value());
+  EXPECT_EQ(audio->InMicroseconds(), 0);
+  EXPECT_EQ(video->InMicroseconds(), 21'000);
+  EXPECT_EQ(played.video.front().pts.value, 630);
+}
+
+TEST(AdaptiveSourceTest, HlsFmp4KeepsTheInitialEmptyEditOfItsOwnTrack) {
+  ExpectEditedVideoKeepsItsDelay(manifest::PresentationType::kStatic);
+}
+
+TEST(AdaptiveSourceTest,
+     HlsFmp4OfAMultivariantPlaylistKeepsTheInitialEmptyEditOfItsOwnTrack) {
+  ExpectEditedVideoKeepsItsDelay(manifest::PresentationType::kDynamic);
 }
 
 std::shared_ptr<const manifest::Presentation>

@@ -202,6 +202,12 @@ The demuxer normalises timestamps at the source, with integer arithmetic in the 
   `pts = -1024` and `trim_start = 1024` on its first sample, and `pts + trim_start` is zero.
 - **Composition offsets.** `ctts` and `trun` offsets are carried exactly. Version 1 values are signed, so a `pts`
   may precede its `dts`; version 0 values above 2^31 are read as signed too, as other demuxers do.
+- **Container timestamps.** `Demuxer::ContainerTimestamp(track_id, stamped)` removes the edit-list shift of
+  one track from a timestamp that the demuxer delivered, so a caller can read the time the container states
+  (the `tfdt` plus the composition offset, for a fragment). The default returns the timestamp unchanged, and the
+  MP4 demuxer subtracts the track's shift (`delay - media_time`). The adaptive source uses it to measure the
+  offset of an HLS segment from its playlist time without absorbing the delay that a track's empty edit
+  gives it ([adaptive source](adaptive-source.md)).
 - **Disabling.** `demux.mp4.edit_lists.enabled` (boolean, default `true`, applied at the next load) is the
   escape hatch of the [settings schema](settings.md). `Mp4DemuxerOptions::edit_lists_enabled` carries it; with it
   off, nothing is shifted or trimmed. The settings store is wired to the option where the demuxer is created, with

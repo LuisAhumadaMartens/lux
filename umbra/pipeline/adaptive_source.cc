@@ -2999,8 +2999,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     sample.track_id = id;
     Queue& queue = QueueFor(id);
-    const std::optional<manifest::TimelineMapping> timeline =
-        RebasedTimeline(kind, sample.pts, sample.dts, true);
+    const std::optional<manifest::TimelineMapping> timeline = RebasedTimeline(
+        kind, ContainerTimestamp(kind, demux_track_id, sample.pts),
+        ContainerTimestamp(kind, demux_track_id, sample.dts), true);
     bool trimmed = false;
     if (timeline.has_value()) {
       MapTimestamp(sample.pts, *timeline);
@@ -3661,6 +3662,16 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     rebase.pending = true;
     rebase.sequence = segment.discontinuity_sequence;
+  }
+
+  penumbra::Timestamp ContainerTimestamp(
+      fetch::StreamKind kind, uint32_t demux_track_id,
+      const penumbra::Timestamp& stamped) const {
+    const demux::Demuxer* demuxer =
+        demuxers_.at(static_cast<size_t>(kind)).get();
+    return demuxer == nullptr
+               ? stamped
+               : demuxer->ContainerTimestamp(demux_track_id, stamped);
   }
 
   std::optional<manifest::TimelineMapping> RebasedTimeline(

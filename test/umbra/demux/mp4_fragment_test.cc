@@ -118,6 +118,67 @@ TEST(Mp4FragmentTest, DeliversFragmentedSamplesWithExactTiming) {
   EXPECT_FALSE(output.seek_map->IsSeekable());
 }
 
+TEST(Mp4FragmentTest, AnInitialEmptyEditDelaysOnlyItsOwnTrack) {
+  FragmentedSpec spec = TwoTrackSpec();
+  spec.tracks[0].edits = {MakeEdit(21, -1), MakeEdit(0, 0)};
+  const FragmentedFile file = BuildFragmented(spec);
+  RecordingOutput output;
+  Mp4Demuxer demuxer(output);
+  const DriveResult result = DriveBytes(demuxer, file.bytes, 1000);
+  ASSERT_TRUE(result.status.ok()) << result.status;
+  const auto video = output.SamplesOf(kVideoId);
+  const auto audio = output.SamplesOf(kAudioId);
+  ASSERT_EQ(video.size(), 12U);
+  ASSERT_EQ(audio.size(), 12U);
+  EXPECT_EQ(video[0].dts.value, 630);
+  EXPECT_EQ(video[0].pts.value, 630);
+  EXPECT_EQ(video[1].dts.value, 630 + 1001);
+  EXPECT_EQ(audio[0].dts.value, 0);
+  EXPECT_EQ(audio[0].pts.value, 0);
+  EXPECT_FALSE(audio[0].trim_start.is_known());
+}
+
+TEST(Mp4FragmentTest, ContainerTimestampUndoesTheEditListShiftOfOneTrack) {
+  FragmentedSpec spec = TwoTrackSpec();
+  spec.tracks[0].edits = {MakeEdit(21, -1), MakeEdit(0, 0)};
+  spec.tracks[1].edits = {MakeEdit(2048, 1024)};
+  const FragmentedFile file = BuildFragmented(spec);
+  RecordingOutput output;
+  Mp4Demuxer demuxer(output);
+  ASSERT_TRUE(DriveBytes(demuxer, file.bytes, 1000).status.ok());
+  const auto video = output.SamplesOf(kVideoId);
+  const auto audio = output.SamplesOf(kAudioId);
+  ASSERT_FALSE(video.empty());
+  ASSERT_FALSE(audio.empty());
+  EXPECT_EQ(video[0].dts.value, 630);
+  EXPECT_EQ(audio[0].dts.value, -1024);
+  const penumbra::Timestamp video_start =
+      demuxer.ContainerTimestamp(kVideoId, video[0].dts);
+  EXPECT_EQ(video_start.value, 0);
+  EXPECT_EQ(video_start.time_base, video[0].dts.time_base);
+  EXPECT_EQ(demuxer.ContainerTimestamp(kAudioId, audio[0].dts).value, 0);
+  EXPECT_EQ(demuxer.ContainerTimestamp(kVideoId, video[1].pts).value,
+            video[1].pts.value - 630);
+}
+
+TEST(Mp4FragmentTest, ContainerTimestampLeavesUnknownInputsAlone) {
+  FragmentedSpec spec = TwoTrackSpec();
+  spec.tracks[0].edits = {MakeEdit(21, -1), MakeEdit(0, 0)};
+  const FragmentedFile file = BuildFragmented(spec);
+  RecordingOutput output;
+  Mp4Demuxer demuxer(output);
+  ASSERT_TRUE(DriveBytes(demuxer, file.bytes, 1000).status.ok());
+  penumbra::Timestamp stamp;
+  stamp.value = 500;
+  stamp.time_base = output.SamplesOf(kVideoId)[0].dts.time_base;
+  EXPECT_EQ(demuxer.ContainerTimestamp(99, stamp), stamp);
+  EXPECT_FALSE(
+      demuxer.ContainerTimestamp(kVideoId, penumbra::Timestamp{}).is_known());
+  penumbra::Timestamp extreme = stamp;
+  extreme.value = penumbra::Timestamp::kUnknown + 1;
+  EXPECT_EQ(demuxer.ContainerTimestamp(kVideoId, extreme), extreme);
+}
+
 TEST(Mp4FragmentTest, ResumesAtAnyByteBoundary) {
   const FragmentedSpec spec = TwoTrackSpec();
   const FragmentedFile file = BuildFragmented(spec);
