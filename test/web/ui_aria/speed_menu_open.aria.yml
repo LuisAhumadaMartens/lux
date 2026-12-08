@@ -1,0 +1,20 @@
+- group "Media player":
+  - group "Media player":
+    - slider "Seek": "0"
+    - button "Pause"
+    - button "Mute"
+    - slider "Volume": "1"
+    - text: 0:00 / 10:00
+    - button "Speed": 1×
+    - button "Statistics"
+    - button "Settings" [expanded]
+    - button "Full screen"
+  - button "Speed": ‹ Speed
+  - menu "Speed":
+    - menuitemradio "0.5×"
+    - menuitemradio "0.75×"
+    - menuitemradio "Normal"
+    - menuitemradio "1.25×" [checked]
+    - menuitemradio "1.5×"
+    - menuitemradio "2×"
+  - status: Playing
