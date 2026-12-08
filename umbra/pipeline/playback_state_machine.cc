@@ -292,9 +292,8 @@ absl::Status PlaybackStateMachine::ValidateConfig(const Config& config) {
     return absl::InvalidArgumentError(
         "max_recreate_attempts must not be negative");
   }
-  if (config.recreate_progress_ms < 0) {
-    return absl::InvalidArgumentError(
-        "recreate_progress_ms must not be negative");
+  if (config.recreate_progress_ms <= 0) {
+    return absl::InvalidArgumentError("recreate_progress_ms must be positive");
   }
   if (config.fetch_batch_samples == 0 ||
       config.fetch_batch_samples > kMaxFetchBatchSamples) {

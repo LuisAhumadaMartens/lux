@@ -2765,7 +2765,7 @@ TEST_F(MachineTest, AFaultThatRecursAtOnePositionEndsInOneError) {
     ASSERT_FALSE(machine_->GetError().has_value()) << attempt;
     Preroll(1);
     PortState(PlayerState::kPresenting);
-    SetMediaTime(600 + 80 * (attempt + 1));
+    SetMediaTime(600 + (80 * (attempt + 1)));
   }
   Do([this] { ReportRecreate(Fake()); });
   ASSERT_TRUE(machine_->GetError().has_value());
@@ -3298,9 +3298,9 @@ TEST_F(MachineTest, ConfigValidationEnforcesTheSettingRange) {
   config.max_recreate_attempts = -1;
   EXPECT_FALSE(PlaybackStateMachine::ValidateConfig(config).ok());
   config.max_recreate_attempts = 2;
-  config.recreate_progress_ms = 0;
+  config.recreate_progress_ms = 1;
   EXPECT_TRUE(PlaybackStateMachine::ValidateConfig(config).ok());
-  config.recreate_progress_ms = -1;
+  config.recreate_progress_ms = 0;
   EXPECT_FALSE(PlaybackStateMachine::ValidateConfig(config).ok());
 }
 

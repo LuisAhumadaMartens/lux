@@ -2857,10 +2857,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (pending_seek_.has_value() || dash_at_end_) {
       return;
     }
-    const auto& announcements = demux_announced_.at(static_cast<size_t>(kind));
-    const auto announcement = announcements.find(demux_track_id);
     const std::shared_ptr<const penumbra::StreamInfo> announced =
-        announcement == announcements.end() ? nullptr : announcement->second;
+        Announced(kind, demux_track_id);
     const auto& track_map = demux_tracks_.at(static_cast<size_t>(kind));
     const auto found = track_map.find(sample.track_id);
     penumbra::StreamType type = penumbra::StreamType::kText;
@@ -2889,6 +2887,35 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     sample.track_id = id;
+    sample.config_change =
+        ConfigurationInEffect(kind, type, demux_track_id, id, announced);
+    continuous_handover_.at(static_cast<size_t>(kind)) = false;
+    Queue& queue = QueueFor(id);
+    const std::optional<manifest::TimelineMapping> timeline =
+        RebasedTimeline(kind, sample.pts, sample.dts, true);
+    if (timeline.has_value()) {
+      MapTimestamp(sample.pts, *timeline);
+      MapTimestamp(sample.dts, *timeline);
+      if (!TrimOverlap(type, queue, sample)) {
+        return;
+      }
+    }
+    UpdateLastEnd(queue, sample);
+    queue.samples.push_back(std::move(sample));
+    Deliver(id, queue);
+  }
+
+  [[nodiscard]] std::shared_ptr<const penumbra::StreamInfo> Announced(
+      fetch::StreamKind kind, uint32_t demux_track_id) const {
+    const auto& announcements = demux_announced_.at(static_cast<size_t>(kind));
+    const auto announcement = announcements.find(demux_track_id);
+    return announcement == announcements.end() ? nullptr : announcement->second;
+  }
+
+  std::shared_ptr<const penumbra::StreamInfo> ConfigurationInEffect(
+      fetch::StreamKind kind, penumbra::StreamType type,
+      uint32_t demux_track_id, uint32_t id,
+      const std::shared_ptr<const penumbra::StreamInfo>& announced) {
     std::shared_ptr<const penumbra::StreamInfo>& effective =
         effective_config_.at(static_cast<size_t>(type));
     std::shared_ptr<const penumbra::StreamInfo>& applied =
@@ -2917,21 +2944,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         effective = std::make_shared<const penumbra::StreamInfo>(*delivered);
       }
     }
-    sample.config_change = effective;
-    continuous_handover_.at(static_cast<size_t>(kind)) = false;
-    Queue& queue = QueueFor(id);
-    const std::optional<manifest::TimelineMapping> timeline =
-        RebasedTimeline(kind, sample.pts, sample.dts, true);
-    if (timeline.has_value()) {
-      MapTimestamp(sample.pts, *timeline);
-      MapTimestamp(sample.dts, *timeline);
-      if (!TrimOverlap(type, queue, sample)) {
-        return;
-      }
-    }
-    UpdateLastEnd(queue, sample);
-    queue.samples.push_back(std::move(sample));
-    Deliver(id, queue);
+    return effective;
   }
 
   void OnDemuxTimedMetadata(fetch::StreamKind kind,
