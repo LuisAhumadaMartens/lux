@@ -221,10 +221,11 @@ assert.equal(LuxPlayer.instances.size, baseline);
       ui.dispatch("SCRUB_MOVE", scrub);
     }
   };
+  const guarded = ui.module;
   const viaModule = () => {
     for (let index = 0; index < scrubs; index += 1) {
-      module._lux_ui_dispatch(ui.handle, ui.intentPointer);
-      module._lux_ui_poll_effect(ui.handle, ui.effectPointer, ui.textPointer, ui.sizePointer, ui.flagPointer);
+      guarded._lux_ui_dispatch(ui.handle, ui.intentPointer);
+      guarded._lux_ui_poll_effect(ui.handle, ui.effectPointer, ui.textPointer, ui.sizePointer, ui.flagPointer);
     }
   };
   const scrub = { value: 0.5 };

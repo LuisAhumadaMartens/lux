@@ -97,8 +97,9 @@ by hand from the section documents in [UI projection](ui-projection.md#section-d
 | `tools/site/scripts/ui-binding.browser.test.mjs` | Fullscreen from the effect listener inside a click and a key press, and scheduled frames in a browser |
 
 A call that passes a 64-bit handle to WebAssembly allocates a small amount in V8 each time, whatever the binding
-does. The real-module test therefore compares `dispatch` with the same two module calls made directly, and requires
-the difference to stay small: 8 KiB over 1,000 calls.
+does. The real-module test therefore compares `dispatch` with the same two calls made directly on the player's guarded
+module (the one `LuxUi` uses, so the fault guard costs both sides equally), and requires the difference to stay small:
+8 KiB over 1,000 calls.
 
 A `wasm-debug` module is different. Emscripten wraps every export in a function that takes rest arguments and checks
 them, and V8 only avoids allocating that array when it inlines the wrapper. It does inside the test's small direct
