@@ -67,6 +67,8 @@ class FakePlayer final : public Player {
   absl::Status EndOfStream(SeekTicket ticket, uint32_t track_id) override;
   absl::Status Seek(SeekTicket ticket, MediaTime position) override;
   absl::Status Flush(SeekTicket ticket) override;
+  absl::Status TruncateTrack(SeekTicket ticket, uint32_t track_id,
+                             MediaTime from) override;
   absl::Status SetPlaybackRate(double rate) override;
   absl::Status SetPreservesPitch(bool preserves_pitch) override;
   absl::Status SetVolume(double volume) override;
@@ -87,6 +89,14 @@ class FakePlayer final : public Player {
     seek_failures_.push_back(status);
   }
   void FailNextStops(size_t count) { stop_failures_ = count; }
+  struct Truncation {
+    uint32_t track_id = 0;
+    MediaTime from;
+  };
+  void SetTruncationGuard(std::optional<TimeDelta> guard) {
+    truncation_guard_ = guard;
+  }
+  const std::vector<Truncation>& Truncations() const { return truncations_; }
   SeekTicket Ticket() const { return ticket_; }
   bool IsStopped() const { return stopped_; }
   bool PreservesPitch() const { return preserves_pitch_; }
@@ -146,6 +156,8 @@ class FakePlayer final : public Player {
   size_t stop_failures_ = 0;
   size_t stop_calls_ = 0;
   size_t flush_calls_ = 0;
+  std::optional<TimeDelta> truncation_guard_;
+  std::vector<Truncation> truncations_;
   bool stopped_ = false;
   bool aggregate_ended_ = false;
   bool modelled_ = false;
@@ -235,6 +247,9 @@ class FakePort final : public Port {
   [[nodiscard]] absl::StatusOr<PortLimits> GetLimits() const override;
   [[nodiscard]] BufferBudgets GetBufferBudgets() const override;
   void SetBufferBudgets(BufferBudgets budgets) { buffer_budgets_ = budgets; }
+  void SetTruncationGuard(std::optional<TimeDelta> guard) {
+    truncation_guard_ = guard;
+  }
   absl::StatusOr<std::unique_ptr<Player>> CreatePlayer(
       PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks) override;
   FakePlayer* LatestPlayer() const { return budget_->latest; }
@@ -298,6 +313,7 @@ class FakePort final : public Port {
   CaptionPreferences caption_preferences_;
   AudioPreferences audio_preferences_;
   BufferBudgets buffer_budgets_;
+  std::optional<TimeDelta> truncation_guard_;
   mutable std::mutex hooks_mutex_;
   size_t memory_callbacks_ = 0;
   size_t caption_callbacks_ = 0;
