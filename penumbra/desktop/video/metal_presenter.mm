@@ -725,6 +725,7 @@ class MetalPresenter::Impl {
   int64_t interval_sum_ns_ = 0;
   int interval_samples_ = 0;
   bool rate_match_effective_ = false;
+  bool screen_variable_ = false;
 };
 
 MetalPresenter::Impl::Impl(const MetalPresenterOptions& options) : options_(options) {}
@@ -906,6 +907,7 @@ PresenterCapabilities MetalPresenter::Impl::Capabilities() const {
   }
   capabilities.rate_match = rate_match_;
   capabilities.rate_match_effective = rate_match_effective_;
+  capabilities.variable_refresh = link_ != nil && screen_variable_;
   capabilities.cpu_formats = {PixelFormat::kI420, PixelFormat::kNv12, PixelFormat::kP010};
   return capabilities;
 }
@@ -923,6 +925,7 @@ void MetalPresenter::Impl::RefreshRateMatchPlan() {
   if (refresh_rate_.is_known()) {
     screen.rates.push_back(refresh_rate_.hertz);
   }
+  screen_variable_ = screen.variable;
   const bool can_follow = link_ != nil && screen.variable;
   rate_match_ = PlanDisplayRateMatch(options_.display_rate_match, content_frame_rate_,
                                      refresh_rate_.hertz, screen.rates, can_follow, false);

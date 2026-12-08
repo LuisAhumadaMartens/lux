@@ -103,6 +103,7 @@ struct PresenterCapabilities {
   std::string present_timing_fallback_reason;
   DisplayRateMatchPlan rate_match;
   bool rate_match_effective = false;
+  bool variable_refresh = false;
   std::vector<PixelFormat> cpu_formats;
 };
 

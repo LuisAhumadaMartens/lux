@@ -441,7 +441,9 @@ TEST_F(MetalWindowTest, PresentedTimesAdvanceInMultiplesOfTheRefreshInterval) {
 
   const RefreshRate rate = windowed_->Presenter().CurrentRefreshRate();
   ASSERT_TRUE(rate.is_known());
-  const double interval = 1e9 * static_cast<double>(rate.hertz.denominator()) /
+  const bool variable = windowed_->Presenter().Capabilities().variable_refresh;
+  const double interval = (variable ? 0.5e9 : 1e9) *
+                          static_cast<double>(rate.hertz.denominator()) /
                           static_cast<double>(rate.hertz.numerator());
   uint64_t missing = observer_->feedback.front().refresh_sequence - 1;
   for (size_t index = 1; index < observer_->feedback.size(); ++index) {

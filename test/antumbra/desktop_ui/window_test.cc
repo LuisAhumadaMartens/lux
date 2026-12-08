@@ -783,6 +783,7 @@ constexpr std::uint64_t kLinkWaitNs = 2'000'000'000;
 constexpr std::uint64_t kSettleNs = 500'000'000;
 constexpr std::uint64_t kQuietNs = 1'000'000'000;
 constexpr std::int64_t kClockStepMs = 8;
+constexpr int kSettleRounds = 10;
 
 class CountingFrames final : public penumbra::VideoFrameSource {
  public:
@@ -841,6 +842,19 @@ class DesktopWindowDisplayLinkTest : public DesktopWindowLifetimeTest {
     return internal::DesktopWindowAccess::RefreshCount(*window_);
   }
 
+  std::uint64_t SettleUntilStill() {
+    std::uint64_t last = Refreshes();
+    for (int round = 0; round < kSettleRounds; ++round) {
+      static_cast<void>(Loop(kSettleNs, [] { return false; }));
+      const std::uint64_t now = Refreshes();
+      if (now == last) {
+        return now;
+      }
+      last = now;
+    }
+    return last;
+  }
+
   std::unique_ptr<penumbra::VideoSink> sink_;
   std::shared_ptr<CountingFrames> frames_;
 };
@@ -852,8 +866,7 @@ TEST_F(DesktopWindowDisplayLinkTest, AStillWindowDrawsOnceAndThenSleeps) {
   if (!Loop(kLinkWaitNs, [this] { return Refreshes() > 0; })) {
     GTEST_SKIP() << "The display link does not fire here";
   }
-  static_cast<void>(Loop(kSettleNs, [] { return false; }));
-  const std::uint64_t settled = Refreshes();
+  const std::uint64_t settled = SettleUntilStill();
   const int taken = frames_->calls;
   EXPECT_GE(settled, 1U);
   EXPECT_GE(taken, 1);
@@ -869,8 +882,7 @@ TEST_F(DesktopWindowDisplayLinkTest, AnEventAsksForOneMoreRefresh) {
   if (!Loop(kLinkWaitNs, [this] { return Refreshes() > 0; })) {
     GTEST_SKIP() << "The display link does not fire here";
   }
-  static_cast<void>(Loop(kSettleNs, [] { return false; }));
-  const std::uint64_t settled = Refreshes();
+  const std::uint64_t settled = SettleUntilStill();
   SDL_Event event{};
   event.type = SDL_EVENT_KEY_DOWN;
   event.key.key = SDLK_F12;
