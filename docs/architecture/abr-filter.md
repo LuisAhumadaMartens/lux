@@ -45,6 +45,13 @@ current viewport height on each decision. Resizing therefore recalculates the
 eligible indices without replacing the load snapshot. The filter itself only
 receives values and does not access the settings store.
 
+The viewport height and the decode-drop cap come from
+[adaptation limits](adaptation-limits.md): the port reports its display box and
+the height at which its dropped-frame trigger fired, the source pulls both with
+the live preferences at each decision, and `ApplyOutputCaps` writes
+`cap_to_viewport`, `viewport_height_pixels` and `decode_drop_max_height` before
+the filter runs.
+
 The presentation model supplies frame rate, bit depth and video range. The
 capability query includes frame rate and range; codec profile and bit depth
 travel in the codec string as defined by ADR-0029.

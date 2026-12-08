@@ -8,6 +8,37 @@ export function parseSourceUrl(text) {
   if (trimmed === "") {
     return { ok: false, reason: "empty" };
   }
+  return parseAddress(trimmed);
+}
+
+export function parseSubtitleUrl(text) {
+  const trimmed = typeof text === "string" ? text.trim() : "";
+  if (trimmed === "") {
+    return { ok: true, url: null };
+  }
+  return parseAddress(trimmed);
+}
+
+export function subtitleLabel(href) {
+  let path;
+  try {
+    path = new URL(href).pathname;
+  } catch {
+    return "Subtitles";
+  }
+  const name = decodeURIComponentOrSelf(path.slice(path.lastIndexOf("/") + 1));
+  return name === "" ? "Subtitles" : name;
+}
+
+function decodeURIComponentOrSelf(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+function parseAddress(trimmed) {
   if (trimmed.length > maximumSourceLength) {
     return { ok: false, reason: "too_long" };
   }
@@ -54,6 +85,7 @@ export function readSelection(search) {
   return {
     preset: parameters.get("preset"),
     src: parameters.get("src"),
+    sub: parameters.get("sub"),
   };
 }
 
@@ -66,6 +98,9 @@ export function permalinkFor(href, selection) {
   } else if (selection?.src) {
     url.searchParams.set("src", selection.src);
   }
+  if (selection?.sub) {
+    url.searchParams.set("sub", selection.sub);
+  }
   return url.href;
 }
 
@@ -75,6 +110,13 @@ export const sourceProblemMessages = Object.freeze({
   invalid: "That is not a complete web address. Start it with https://.",
   scheme: "Only http and https addresses can be played in a browser.",
   credentials: "Addresses with a user name or password are not accepted. Use a signed URL instead.",
+});
+
+export const subtitleProblemMessages = Object.freeze({
+  too_long: "The subtitle address is longer than 2048 characters.",
+  invalid: "The subtitle address is not a complete web address. Start it with https://.",
+  scheme: "Only http and https subtitle addresses can be loaded in a browser.",
+  credentials: "Subtitle addresses with a user name or password are not accepted. Use a signed URL instead.",
 });
 
 export const networkFailureMessage =
