@@ -297,6 +297,59 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
   stream without a rendition in the expectation fails, and a frame with no earlier `rendition` record of its ticket
   fails.
 
+### How the audio and element rules read a log
+
+The audio rules live in `tools/evidence/rules_audio.py` and share the reader in `tools/evidence/audio_log.py`. The
+element and clock rules live in `tools/evidence/rules_element.py`.
+
+- **Audio track.** The rules read `audio.track`, or the only track that has audio records. Audio records of several
+  tracks and no `audio.track` leave C7 to C9 not evaluated, and so does a log with no `audio_rendered` record.
+- **Order.** The rules sort records by `t` with a stable sort. A generation is the ticket, and a span is joined only
+  to the span before it in its own generation.
+- **Timed spans.** A span with no `pts_us`, `duration_us` or `sample_rate` cannot be placed. It breaks the chain of
+  C7 and the next span has no predecessor. C8 fails on an untimed first span.
+- **C7** compares the end of a span, `pts_us` plus `duration_us`, with the start of the next span of the same
+  ticket. The duration is media time, so the comparison holds at playback rates other than 1, where the frames of a
+  span and its duration differ. A difference of more than one sample, `1 / sample_rate`, is a jump. A jump is
+  explained when an `audio_silence` record of the ticket lies between the two spans in time, or when an
+  `audio_skipped` record of the ticket has a `pts_us` between the end of the first span and the start of the second,
+  one sample either side. An explained jump is not a failure, but its frames count: all silent frames against
+  `allow.silent_frames`, and the skipped frames against `allow.skipped_audio_frames`. A skip of a ticket that a
+  `seek` record started, before the first span of that ticket, belongs to the seek and is not counted.
+- **C8** takes the first span of the ticket of each accurate seek and compares its `pts_us` with `target_us`. A fast
+  seek is not checked. A seek that a later seek replaced may render no audio, and the last seek must render some.
+- **C9** places each presented frame on the audio timeline. The span that covers the frame's `t` is the last span of
+  the frame's ticket that started at or before `t` and has not yet played for its wall duration, `frames` over
+  `sample_rate`. The position handed to the device at `t` is the span's `pts_us` plus the time since the span
+  started, at the span's own rate, which is `duration_us` over that wall duration. The position heard is that
+  position minus the last `audio_latency` record at or before `t`, in media time at the same rate. The offset is the
+  heard position minus the frame's `pts_us`, divided by the rate, so it is wall-clock time as ADR-0024 defines it: a
+  positive offset means audio leads, a negative one means audio is late. A frame that no span covers, that has no
+  latency record before it or that has no `pts_us` is not measured. The rule fails when any measured frame is
+  outside `allow.av_offset_us`, bounds included, and names every such frame. Its message reports the number of
+  frames measured and the median, the 95th percentile (nearest rank), the minimum and the maximum offset in
+  microseconds. It is not evaluated without audio, video or any latency record.
+- **C10** reads `player_state` records of each ticket with the port machine of the presentation flow page. A
+  generation starts prerolling. `ready` follows prerolling or presenting, `presenting` follows `ready`, and
+  `starved` follows `presenting` and returns to prerolling. A track-level `end_of_stream` is allowed in any phase,
+  once for each track, and leaves the phase alone, because the other track can still starve. The track-less
+  `end_of_stream` ends the generation: nothing follows it. For the element, `seeked` needs a `seeking` before it, a
+  `seeking` that no later `seeking` replaced needs a `seeked`, and `ended` does not repeat until a `seeking`,
+  `emptied` or `loadstart` event or a `seek` record. A `video_presented` record after `ended`, or after the
+  track-less `end_of_stream`, and before the next of those events or records, fails. With `ends` true the log must
+  reach `ended`; a log with no `media_event` record reaches it with the track-less `end_of_stream`.
+- **C11** counts `media_event` records named `waiting`. It is not evaluated for a log with no `media_event` record.
+- **C12** reads `current_time_us` of `media_event` records in time order, and a decrease fails. A `seek` record and
+  the events `seeking`, `emptied` and `loadstart` start a new run of positions, because a seek or a new load moves
+  `currentTime` and the event can come before or after the record.
+- **C13** takes the `clock` records of each ticket, in time order. A record with a positive `rate_millionths` opens a
+  stretch of presenting and the next `clock` record, a held clock or the end of the ticket's records closes it. The
+  stretch is every `clock`, `video_presented` and `player_state` record in it that carries `clock_us`. The slope of a
+  least-squares line of `clock_us` against `t` is the rate of the clock, and it must lie within
+  `allow.clock_rate_ppm` of the rate of the opening record. The records of different threads read the clock a few
+  microseconds apart, so a stretch with fewer than two readings or less than one second between the first and last is
+  not measured, and the rule is not evaluated when no stretch is. A held clock is never measured.
+
 ### The checker
 
 ```sh
@@ -538,7 +591,7 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | `PlayerOptions::evidence_sink`, `media_event`, `seek`, the drain and `lux-cli --evidence` | Open (#960) |
 | Stamped clips | Open (#961) |
 | Checker rules C1 to C6 and C14 | Done |
-| Checker rules C7 to C13 | Open (#963) |
+| Checker rules C7 to C13 | Done (#963) |
 | `lux-cli --scenario` | Open (#964) |
 | The evidence test harness and play-through tests | Open (#965) |
 | `rendition` records | Open (#966) |
