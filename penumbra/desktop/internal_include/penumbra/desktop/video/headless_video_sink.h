@@ -1,6 +1,7 @@
 #ifndef PENUMBRA_DESKTOP_VIDEO_HEADLESS_VIDEO_SINK_H_
 #define PENUMBRA_DESKTOP_VIDEO_HEADLESS_VIDEO_SINK_H_
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -37,8 +38,12 @@ class HeadlessVideoSink final : public VideoSink {
     std::shared_ptr<VideoFrameSource> frames;
     std::shared_ptr<ControlTaskRunner> control;
     ClockSource clock;
+    std::optional<int64_t> last_poll_us;
     bool running = false;
   };
+
+  static constexpr int64_t kTickMicros = 16'667;
+  static constexpr int64_t kMaxCatchUpMicros = 2'000'000;
 
   static void Schedule(const std::shared_ptr<State>& state,
                        absl::Duration delay);

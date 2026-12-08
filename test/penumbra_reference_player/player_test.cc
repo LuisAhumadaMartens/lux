@@ -1504,6 +1504,32 @@ TEST_F(ReferenceVideoPlayerTest,
 }
 
 TEST_F(ReferenceVideoPlayerTest,
+       ConsumingAFrameRefillsTheDecoderWithoutWaitingForTheNextPoll) {
+  Create();
+  const int fed = FeedVideo(0, 100);
+  EXPECT_GE(fed, 8);
+  const size_t grants = CountGrants();
+  Advance(500);
+  static_cast<void>(port_.frames->TakeDueFrame(MediaTimeNow()));
+  environment_.RunUntilIdle();
+  EXPECT_GT(CountGrants(), grants);
+  Stop();
+}
+
+TEST_F(ReferenceVideoPlayerTest,
+       ALateSinkPollDoesNotExpireTheFramesItWillTake) {
+  Create();
+  ASSERT_GE(FeedVideo(0, 20), 8);
+  ASSERT_TRUE(port_.frames->TakeDueFrame(MediaTimeNow()).has_value());
+  RunClock(150);
+  EXPECT_EQ(DroppedFrames(), 0U);
+  const auto frame = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_GE(DroppedFrames(), 1U);
+  Stop();
+}
+
+TEST_F(ReferenceVideoPlayerTest,
        ReportsEndOfStreamOnlyAfterTheSinkTakesTheLastFrame) {
   Create();
   const VideoRun run = PlayFrames(0, 30, 800);
@@ -1542,7 +1568,7 @@ TEST_F(ReferenceVideoPlayerTest,
   for (int step = 0; step < 100 && !TryEnd(kVideoTrack); ++step) {
     RunClock(10);
   }
-  RunClock(1500);
+  RunClock(2500);
   EXPECT_EQ(DecodedFrames(), 40U);
   EXPECT_EQ(CountEvents(PlayerState::kEndOfStream), 2U);
   EXPECT_GE(DroppedFrames(), 38U);
@@ -2048,7 +2074,7 @@ TEST_F(ReferenceEvidenceTest, EveryFrameTheSinkTakesOrLosesLeavesOneRecord) {
   const auto second = port_.frames->TakeDueFrame(MediaTimeNow());
   ASSERT_TRUE(second.has_value());
   EXPECT_EQ(second->presentation_time, MediaTime::FromMicroseconds(66'667));
-  RunClock(150);
+  RunClock(2150);
   const std::vector<EvidenceRecord> video = recorder_->Of(
       {EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped});
   ASSERT_EQ(video.size(), 4U);
@@ -2067,8 +2093,8 @@ TEST_F(ReferenceEvidenceTest, EveryFrameTheSinkTakesOrLosesLeavesOneRecord) {
   EXPECT_EQ(video[0].clock_time_us, 10'000);
   EXPECT_EQ(video[1].clock_time_us, 70'000);
   EXPECT_EQ(video[2].clock_time_us, 70'000);
-  EXPECT_GT(video[3].clock_time_us, 133'000);
-  EXPECT_LE(video[3].clock_time_us, 150'000);
+  EXPECT_GT(video[3].clock_time_us, 2'070'000);
+  EXPECT_LE(video[3].clock_time_us, 2'100'000);
   EXPECT_EQ(video[1].detail, static_cast<uint8_t>(VideoDropReason::kLate));
   EXPECT_EQ(video[3].detail, static_cast<uint8_t>(VideoDropReason::kLate));
   EXPECT_EQ(DroppedFrames(), 2U);
@@ -2339,6 +2365,8 @@ TEST_F(ReferenceEvidenceTest, ASinkAndThePollNeverRecordTheSameFrameTwice) {
     }
     stop.store(true);
     sink.join();
+    static_cast<void>(port_.frames->TakeDueFrame(
+        MediaTime::FromMicroseconds(sink_us.load() + 10'000'000)));
   }
   for (const EvidenceRecord& record : recorder_->Of(
            {EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped})) {
