@@ -16,6 +16,7 @@
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/shared_bytes.h"
+#include "penumbra/interface/stream_info.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/tracks.h"
@@ -49,6 +50,14 @@ void SourceControl::Deliver(const Request& request) {
     sink->OnEndOfStream(request.ticket, request.track_id);
     return;
   }
+  const auto stream = std::ranges::find_if(
+      description.streams, [&request](const penumbra::StreamConfig& config) {
+        return config.info.track_id == request.track_id;
+      });
+  const bool sparse_access_points =
+      mark_access_points && keyframe_interval_ms > 0 &&
+      stream != description.streams.end() &&
+      stream->info.type() == penumbra::StreamType::kVideo;
   std::vector<penumbra::EncodedSample> samples;
   while (samples.size() < request.max_samples && cursor < total_ms) {
     penumbra::EncodedSample sample;
@@ -58,7 +67,13 @@ void SourceControl::Deliver(const Request& request) {
                   .time_base = penumbra::Rational::Of(1, 1000)};
     sample.duration = {.value = sample_ms,
                        .time_base = penumbra::Rational::Of(1, 1000)};
-    sample.key_frame = true;
+    sample.key_frame =
+        !sparse_access_points || cursor % keyframe_interval_ms == 0;
+    if (std::exchange(announce[request.track_id], false) &&
+        stream != description.streams.end()) {
+      sample.config_change =
+          std::make_shared<const penumbra::StreamInfo>(stream->info);
+    }
     samples.push_back(std::move(sample));
     cursor += sample_ms;
   }
@@ -121,6 +136,49 @@ void FakeSampleSource::Seek(penumbra::SeekTicket ticket,
   for (auto& [track, cursor] : control_->cursor_ms) {
     cursor = decode_position.InMicroseconds() / 1000;
   }
+}
+
+bool FakeSampleSource::RestartTrack(penumbra::SeekTicket ticket,
+                                    uint32_t track_id,
+                                    const TrackRestart& window) {
+  const auto cursor = control_->cursor_ms.find(track_id);
+  if (!control_->restartable || cursor == control_->cursor_ms.end() ||
+      !window.earliest.is_finite() || !window.latest.is_finite() ||
+      window.latest < window.earliest) {
+    return false;
+  }
+  const auto stream =
+      std::ranges::find_if(control_->description.streams,
+                           [track_id](const penumbra::StreamConfig& config) {
+                             return config.info.track_id == track_id;
+                           });
+  const bool every_sample_is_an_access_point =
+      !control_->mark_access_points || control_->keyframe_interval_ms <= 0 ||
+      stream == control_->description.streams.end() ||
+      stream->info.type() != penumbra::StreamType::kVideo;
+  const int64_t step_ms = every_sample_is_an_access_point
+                              ? control_->sample_ms
+                              : control_->keyframe_interval_ms;
+  const int64_t earliest_ms = window.earliest.InMicroseconds() / 1000;
+  const int64_t latest_ms = window.latest.InMicroseconds() / 1000;
+  const int64_t containing_ms = (earliest_ms / step_ms) * step_ms;
+  int64_t start_ms = containing_ms;
+  if (!every_sample_is_an_access_point && containing_ms < earliest_ms) {
+    start_ms =
+        std::min(containing_ms + step_ms, (latest_ms / step_ms) * step_ms);
+  }
+  cursor->second = start_ms;
+  control_->announce[track_id] = true;
+  std::erase_if(control_->queued,
+                [track_id](const SourceControl::Request& request) {
+                  return request.track_id == track_id;
+                });
+  control_->restarts.push_back(
+      {.ticket = ticket,
+       .track_id = track_id,
+       .window = window,
+       .start = penumbra::MediaTime::FromMilliseconds(start_ms)});
+  return true;
 }
 
 bool FakeSampleSource::SelectAudioTrack(std::string_view id) {

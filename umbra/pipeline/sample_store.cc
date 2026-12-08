@@ -3,16 +3,19 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/pipeline/stream_configuration.h"
 
 namespace umbra::pipeline {
 namespace {
@@ -52,6 +55,9 @@ void SampleStore::SetTracks(
     Track track;
     track.track_id = stream.info.track_id;
     track.type = stream.info.type();
+    track.initial = std::make_shared<const penumbra::StreamInfo>(stream.info);
+    track.announced = track.initial;
+    track.delivered = track.initial;
     tracks_.push_back(std::move(track));
   }
 }
@@ -61,9 +67,65 @@ void SampleStore::Clear() {
     track.entries.clear();
     track.cursor = 0;
     track.buffered_end = penumbra::MediaTime::Unknown();
+    track.read_end = penumbra::MediaTime::Unknown();
+    track.rewind_floor = penumbra::MediaTime::Unknown();
     track.bytes = 0;
     track.ended = false;
+    track.replacing = false;
+    track.replacement_announced = false;
   }
+}
+
+void SampleStore::ResetDeliveredConfigurations() {
+  for (Track& track : tracks_) {
+    track.delivered = track.initial;
+  }
+}
+
+void SampleStore::Store(Track& track, penumbra::EncodedSample sample) {
+  if (sample.config_change != nullptr) {
+    track.announced = sample.config_change;
+  }
+  Entry entry;
+  entry.start = StartTime(sample);
+  entry.end = EndTime(sample, entry.start);
+  entry.configuration = track.announced;
+  track.bytes += sample.data.size();
+  if (entry.end.is_finite() &&
+      (!track.buffered_end.is_finite() || entry.end > track.buffered_end)) {
+    track.buffered_end = entry.end;
+  }
+  entry.sample = std::move(sample);
+  track.entries.push_back(std::move(entry));
+}
+
+void SampleStore::Recompute(Track& track) {
+  track.buffered_end = penumbra::MediaTime::Unknown();
+  track.read_end = penumbra::MediaTime::Unknown();
+  for (std::size_t index = 0; index < track.entries.size(); ++index) {
+    const penumbra::MediaTime end = track.entries[index].end;
+    if (!end.is_finite()) {
+      continue;
+    }
+    if (!track.buffered_end.is_finite() || end > track.buffered_end) {
+      track.buffered_end = end;
+    }
+    if (index < track.cursor &&
+        (!track.read_end.is_finite() || end > track.read_end)) {
+      track.read_end = end;
+    }
+  }
+}
+
+std::size_t SampleStore::FirstAtOrAfter(const Track& track,
+                                        penumbra::MediaTime time) {
+  for (std::size_t index = 0; index < track.entries.size(); ++index) {
+    const penumbra::MediaTime start = track.entries[index].start;
+    if (start.is_finite() && start >= time) {
+      return index;
+    }
+  }
+  return track.entries.size();
 }
 
 SampleStore::Track* SampleStore::Find(std::uint32_t track_id) {
@@ -86,6 +148,9 @@ absl::Status SampleStore::Append(std::uint32_t track_id,
   if (track == nullptr) {
     return absl::InvalidArgumentError("unknown track");
   }
+  if (track->replacing) {
+    return absl::FailedPreconditionError("track is being replaced");
+  }
   if (track->ended) {
     return absl::FailedPreconditionError("track has ended");
   }
@@ -96,24 +161,104 @@ absl::Status SampleStore::Append(std::uint32_t track_id,
     return absl::InvalidArgumentError("sample belongs to another track");
   }
   for (penumbra::EncodedSample& sample : samples) {
-    Entry entry;
-    entry.start = StartTime(sample);
-    entry.end = EndTime(sample, entry.start);
-    track->bytes += sample.data.size();
-    if (entry.end.is_finite() &&
-        (!track->buffered_end.is_finite() || entry.end > track->buffered_end)) {
-      track->buffered_end = entry.end;
-    }
-    entry.sample = std::move(sample);
-    track->entries.push_back(std::move(entry));
+    Store(*track, std::move(sample));
   }
   return absl::OkStatus();
+}
+
+absl::Status SampleStore::BeginReplacement(std::uint32_t track_id) {
+  Track* track = Find(track_id);
+  if (track == nullptr) {
+    return absl::InvalidArgumentError("unknown track");
+  }
+  track->replacing = true;
+  track->replacement_announced = false;
+  return absl::OkStatus();
+}
+
+bool SampleStore::Replacing(std::uint32_t track_id) const {
+  const Track* track = Find(track_id);
+  return track != nullptr && track->replacing;
+}
+
+absl::StatusOr<SampleStore::Splice> SampleStore::AppendReplacement(
+    std::uint32_t track_id, std::vector<penumbra::EncodedSample> samples,
+    std::optional<penumbra::MediaTime> recall_from) {
+  Track* track = Find(track_id);
+  if (track == nullptr) {
+    return absl::InvalidArgumentError("unknown track");
+  }
+  if (!track->replacing) {
+    return absl::FailedPreconditionError("track is not being replaced");
+  }
+  if (recall_from.has_value() && !recall_from->is_finite()) {
+    return absl::InvalidArgumentError("recall position is not finite");
+  }
+  if (std::ranges::any_of(samples,
+                          [track_id](const penumbra::EncodedSample& sample) {
+                            return sample.track_id != track_id;
+                          })) {
+    return absl::InvalidArgumentError("sample belongs to another track");
+  }
+  const std::size_t limit =
+      recall_from.has_value()
+          ? std::min(track->cursor, FirstAtOrAfter(*track, *recall_from))
+          : track->cursor;
+  for (std::size_t index = 0; index < samples.size(); ++index) {
+    const penumbra::EncodedSample& candidate = samples[index];
+    if (candidate.config_change != nullptr) {
+      track->announced = candidate.config_change;
+      track->replacement_announced = true;
+    }
+    const penumbra::MediaTime start = StartTime(candidate);
+    if (!candidate.key_frame || !start.is_finite()) {
+      continue;
+    }
+    const std::size_t cut = FirstAtOrAfter(*track, start);
+    if (cut < limit) {
+      continue;
+    }
+    if (!track->replacement_announced) {
+      return absl::InvalidArgumentError("replacement carries no configuration");
+    }
+    const bool recalled = cut < track->cursor;
+    while (track->entries.size() > cut) {
+      track->bytes -= track->entries.back().sample.data.size();
+      track->entries.pop_back();
+    }
+    track->cursor = std::min(track->cursor, cut);
+    if (recalled) {
+      track->delivered = nullptr;
+    }
+    Recompute(*track);
+    track->ended = false;
+    track->replacing = false;
+    track->replacement_announced = false;
+    track->rewind_floor = start;
+    for (std::size_t rest = index; rest < samples.size(); ++rest) {
+      Store(*track, std::move(samples[rest]));
+    }
+    return Splice{
+        .joined = true, .recalled = recalled, .at = start, .dropped = index};
+  }
+  return Splice{.joined = false,
+                .recalled = false,
+                .at = penumbra::MediaTime::Unknown(),
+                .dropped = samples.size()};
 }
 
 absl::Status SampleStore::MarkEnded(std::uint32_t track_id) {
   Track* track = Find(track_id);
   if (track == nullptr) {
     return absl::InvalidArgumentError("unknown track");
+  }
+  if (track->replacing) {
+    if (!track->ended) {
+      return absl::AbortedError("replacement ended before it joined");
+    }
+    track->replacing = false;
+    track->replacement_announced = false;
+    return absl::OkStatus();
   }
   track->ended = true;
   return absl::OkStatus();
@@ -130,7 +275,19 @@ std::vector<penumbra::EncodedSample> SampleStore::Read(
       std::min(max_samples, track->entries.size() - track->cursor);
   samples.reserve(count);
   for (std::size_t index = 0; index < count; ++index) {
-    samples.push_back(track->entries[track->cursor + index].sample);
+    const Entry& entry = track->entries[track->cursor + index];
+    penumbra::EncodedSample sample = entry.sample;
+    const bool reconfigure =
+        track->delivered == nullptr ||
+        (entry.configuration != track->delivered &&
+         !SameStreamConfiguration(*entry.configuration, *track->delivered));
+    sample.config_change = reconfigure ? entry.configuration : nullptr;
+    track->delivered = entry.configuration;
+    if (entry.end.is_finite() &&
+        (!track->read_end.is_finite() || entry.end > track->read_end)) {
+      track->read_end = entry.end;
+    }
+    samples.push_back(std::move(sample));
   }
   track->cursor += count;
   return samples;
@@ -164,10 +321,12 @@ std::optional<SampleStore::TrackLevel> SampleStore::Level(
   }
   return TrackLevel{.buffered_start = StartOf(*track),
                     .buffered_end = track->buffered_end,
+                    .read_end = track->read_end,
                     .retained_samples = track->entries.size(),
                     .unread_samples = track->entries.size() - track->cursor,
                     .bytes = track->bytes,
-                    .ended = track->ended};
+                    .ended = track->ended,
+                    .replacing = track->replacing};
 }
 
 penumbra::TimeDelta SampleStore::Ahead(penumbra::MediaTime position) const {
@@ -247,6 +406,9 @@ std::uint64_t SampleStore::EvictBefore(penumbra::MediaTime cutoff) {
       track.entries.pop_front();
     }
     track.cursor -= keep_from;
+    if (keep_from > 0) {
+      Recompute(track);
+    }
   }
   return evicted;
 }
@@ -265,11 +427,16 @@ std::optional<std::size_t> SampleStore::RestartIndex(
       restart = index;
     }
   }
+  if (restart.has_value() && track.rewind_floor.is_finite() &&
+      track.entries[*restart].start < track.rewind_floor) {
+    return std::nullopt;
+  }
   return restart;
 }
 
 bool SampleStore::Rewind(penumbra::MediaTime position) {
-  if (tracks_.empty() || !position.is_finite()) {
+  if (tracks_.empty() || !position.is_finite() ||
+      std::ranges::any_of(tracks_, &Track::replacing)) {
     return false;
   }
   std::vector<std::size_t> cursors;
@@ -283,6 +450,7 @@ bool SampleStore::Rewind(penumbra::MediaTime position) {
   }
   for (std::size_t index = 0; index < tracks_.size(); ++index) {
     tracks_[index].cursor = cursors[index];
+    Recompute(tracks_[index]);
   }
   return true;
 }

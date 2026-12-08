@@ -32,6 +32,11 @@ struct SeekableRange {
   penumbra::MediaTime end;
 };
 
+struct TrackRestart {
+  penumbra::MediaTime earliest;
+  penumbra::MediaTime latest;
+};
+
 struct SourceDescription {
   std::vector<penumbra::StreamConfig> streams;
   std::vector<umbra::player::AudioTrack> audio_tracks;
@@ -96,6 +101,14 @@ class SampleSource {
     return false;
   }
   [[nodiscard]] virtual bool ClearVideoTrackSelection() { return false; }
+  [[nodiscard]] virtual bool RestartTrack(penumbra::SeekTicket ticket,
+                                          uint32_t track_id,
+                                          const TrackRestart& window) {
+    static_cast<void>(ticket);
+    static_cast<void>(track_id);
+    static_cast<void>(window);
+    return false;
+  }
   [[nodiscard]] virtual std::string SelectedAudioTrackId() const { return {}; }
   [[nodiscard]] virtual std::string SelectedVideoTrackId() const { return {}; }
   [[nodiscard]] virtual std::optional<absl::Time> DateAt(
