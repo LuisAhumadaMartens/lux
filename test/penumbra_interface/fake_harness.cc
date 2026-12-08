@@ -316,6 +316,8 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.presenting_without_ready = true}, true));
   cases.push_back(MakeCase("broken_end_before_last_output",
                            {.end_before_last_output = true}, true));
+  cases.push_back(
+      MakeCase("broken_half_known_display", {.half_known_display = true}));
   return cases;
 }
 

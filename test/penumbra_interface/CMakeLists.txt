@@ -74,7 +74,8 @@ set(_broken_port_expectations
   "broken_elementary_ignores_pause|StreamProviderConformance|ElementaryStreamPauseAndResumePreserveDelivery"
   "broken_ready_before_preroll|PresentationConformance|ReadyArrivesOnceAfterPrerollAndHoldsTheClock"
   "broken_presenting_without_ready|PresentationConformance|PresentingNeverPrecedesReady"
-  "broken_end_before_last_output|PresentationConformance|EndOfStreamFollowsTheLastOutput")
+  "broken_end_before_last_output|PresentationConformance|EndOfStreamFollowsTheLastOutput"
+  "broken_half_known_display|OutputConformance|OutputConditionsAreWellFormedAndStartWithoutOverload")
 foreach(_expectation IN LISTS _broken_port_expectations)
   string(REPLACE "|" ";" _fields "${_expectation}")
   list(GET _fields 0 _port)
