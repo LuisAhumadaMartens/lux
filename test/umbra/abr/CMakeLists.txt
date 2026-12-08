@@ -1,5 +1,6 @@
 add_executable(umbra_abr_unittests
   bandwidth_estimator_test.cc
+  output_caps_test.cc
   path_validation_test.cc
   simulation_test.cc
   simulator.cc

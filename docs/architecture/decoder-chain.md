@@ -112,9 +112,11 @@ reference player calls `RecordFrameDue` for every frame due (including dropped o
 never count. The window restarts on `Flush` and can be restarted by the owner on resume, rate change and rendition
 change. `UpdateDropThresholds` applies the live settings.
 
-In M1 the event is recorded and nothing acts on it. In M2 Umbra answers it by capping the resolution through ABR
-and, at the lowest rung, calling `SwitchToNextCandidate()` and flushing under a new ticket (in place), or by
-recreating the port player with the slow decoder in `blocklist_extra_decoders`.
+In M1 the event is recorded and nothing acts on it. In M2 the port publishes it as
+`OutputConditions::overload_height`, the smallest coded height that was being decoded when the trigger fired
+([port contract](port-contract.md#output-conditions)), and Umbra caps the rendition height below that value through
+[adaptation limits](adaptation-limits.md). At the lowest rung Umbra calls `SwitchToNextCandidate()` and flushes
+under a new ticket (in place), or recreates the port player with the slow decoder in `blocklist_extra_decoders`.
 
 `DecoderChain::GetStats` returns the decoder name, kind and output, and counters for decoded, corrupted,
 decode-late and present-late dropped frames, fallbacks, recreations, drop triggers and retained samples. The public

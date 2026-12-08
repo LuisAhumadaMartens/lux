@@ -3281,6 +3281,166 @@ TEST_F(MachineTest, QueueNotifiesWhenFirstEventArrives) {
   EXPECT_EQ(notifications, 2);
 }
 
+TEST_F(MachineTest, AdaptationLimitsCarryThePortOutputConditions) {
+  ToBuffered();
+  const auto sink = source_->sink;
+  const auto ticket = source_->seek_ticket;
+  Do([&] {
+    const auto limits = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(limits.has_value());
+    EXPECT_EQ(*limits, AdaptationLimits{});
+    Fake()->SetOutputConditions(
+        {.display_width = 1280, .display_height = 720, .overload_height = 0});
+    const auto sized = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(sized.has_value());
+    EXPECT_TRUE(sized->automatic);
+    EXPECT_TRUE(sized->cap_to_display);
+    EXPECT_EQ(sized->output,
+              (penumbra::OutputConditions{.display_width = 1280,
+                                          .display_height = 720,
+                                          .overload_height = 0}));
+    EXPECT_FALSE(sink->AdaptationLimitsFor(ticket + 1).has_value());
+  });
+}
+
+TEST_F(MachineTest, AdaptationLimitsKeepTheLastKnownDisplay) {
+  ToBuffered();
+  const auto sink = source_->sink;
+  const auto ticket = source_->seek_ticket;
+  Do([&] {
+    Fake()->SetOutputConditions(
+        {.display_width = 1920, .display_height = 1080, .overload_height = 0});
+    ASSERT_TRUE(sink->AdaptationLimitsFor(ticket).has_value());
+    Fake()->SetOutputConditions({});
+    const auto hidden = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(hidden.has_value());
+    EXPECT_EQ(hidden->output.display_width, 1920);
+    EXPECT_EQ(hidden->output.display_height, 1080);
+    Fake()->SetOutputConditions(
+        {.display_width = 640, .display_height = 360, .overload_height = 0});
+    const auto resized = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(resized.has_value());
+    EXPECT_EQ(resized->output.display_width, 640);
+    EXPECT_EQ(resized->output.display_height, 360);
+  });
+}
+
+TEST_F(MachineTest, AnOverloadSurvivesARecreatedPlayer) {
+  ToBuffered();
+  const auto sink = source_->sink;
+  const auto ticket = source_->seek_ticket;
+  SetMediaTime(400);
+  Do([&] {
+    Fake()->SetOutputConditions({.display_width = 1280,
+                                 .display_height = 720,
+                                 .overload_height = 1080});
+  });
+  Do([this] { ReportRecreate(Fake()); });
+  ASSERT_EQ(port_.PlayersCreated(), 2);
+  Do([&] {
+    const auto limits = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(limits.has_value());
+    EXPECT_EQ(limits->output,
+              (penumbra::OutputConditions{.display_width = 1280,
+                                          .display_height = 720,
+                                          .overload_height = 1080}));
+    Fake()->SetOutputConditions({.display_width = 1280,
+                                 .display_height = 720,
+                                 .overload_height = 2160});
+    const auto higher = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(higher.has_value());
+    EXPECT_EQ(higher->output.overload_height, 1080);
+    Fake()->SetOutputConditions(
+        {.display_width = 1280, .display_height = 720, .overload_height = 720});
+    const auto lower = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(lower.has_value());
+    EXPECT_EQ(lower->output.overload_height, 720);
+  });
+}
+
+TEST_F(MachineTest, AnOverloadSeenOnlyByTheTimeUpdateSurvivesARecreation) {
+  ToPlaying();
+  const auto sink = source_->sink;
+  const auto ticket = source_->seek_ticket;
+  Do([&] {
+    Fake()->SetOutputConditions(
+        {.display_width = 0, .display_height = 0, .overload_height = 1080});
+  });
+  Pause();
+  Do([this] { ReportRecreate(Fake()); });
+  ASSERT_EQ(port_.PlayersCreated(), 2);
+  Do([&] {
+    const auto limits = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(limits.has_value());
+    EXPECT_EQ(limits->output.overload_height, 1080);
+  });
+}
+
+TEST_F(MachineTest, ANewLoadForgetsTheOutputConditions) {
+  ToBuffered();
+  const auto first_sink = source_->sink;
+  const auto first_ticket = source_->seek_ticket;
+  Do([&] {
+    Fake()->SetOutputConditions({.display_width = 1280,
+                                 .display_height = 720,
+                                 .overload_height = 1080});
+    ASSERT_TRUE(first_sink->AdaptationLimitsFor(first_ticket).has_value());
+  });
+  Load();
+  Open();
+  const auto sink = source_->sink;
+  const auto ticket = Fake()->Ticket();
+  Do([&] {
+    EXPECT_FALSE(first_sink->AdaptationLimitsFor(first_ticket).has_value());
+    const auto limits = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(limits.has_value());
+    EXPECT_EQ(limits->output, penumbra::OutputConditions{});
+  });
+}
+
+TEST_F(MachineTest, AdaptationLimitsTakeThePreferencesFromTheHook) {
+  bool automatic = false;
+  bool cap_to_display = false;
+  config_.adaptation_limits = [&] {
+    return AdaptationLimits{
+        .automatic = automatic,
+        .cap_to_display = cap_to_display,
+        .output = {
+            .display_width = 1, .display_height = 1, .overload_height = 1}};
+  };
+  ToBuffered();
+  const auto sink = source_->sink;
+  const auto ticket = source_->seek_ticket;
+  Do([&] {
+    Fake()->SetOutputConditions(
+        {.display_width = 1280, .display_height = 720, .overload_height = 0});
+    const auto limits = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(limits.has_value());
+    EXPECT_FALSE(limits->automatic);
+    EXPECT_FALSE(limits->cap_to_display);
+    EXPECT_EQ(limits->output,
+              (penumbra::OutputConditions{.display_width = 1280,
+                                          .display_height = 720,
+                                          .overload_height = 0}));
+    automatic = true;
+    cap_to_display = true;
+    const auto changed = sink->AdaptationLimitsFor(ticket);
+    ASSERT_TRUE(changed.has_value());
+    EXPECT_TRUE(changed->automatic);
+    EXPECT_TRUE(changed->cap_to_display);
+  });
+}
+
+TEST_F(MachineTest, AdaptationLimitsAreWithheldAfterShutdown) {
+  ToBuffered();
+  const auto sink = source_->sink;
+  const auto ticket = source_->seek_ticket;
+  Do([this] { machine_->Shutdown(); });
+  Do([&] { EXPECT_FALSE(sink->AdaptationLimitsFor(ticket).has_value()); });
+  Destroy();
+  Do([&] { EXPECT_FALSE(sink->AdaptationLimitsFor(ticket).has_value()); });
+}
+
 TEST_F(MachineTest, ConfigValidationEnforcesTheSettingRange) {
   PlaybackStateMachine::Config config;
   EXPECT_TRUE(PlaybackStateMachine::ValidateConfig(config).ok());

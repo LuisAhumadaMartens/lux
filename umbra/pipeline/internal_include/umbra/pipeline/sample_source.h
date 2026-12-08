@@ -37,6 +37,15 @@ struct TrackRestart {
   penumbra::MediaTime latest;
 };
 
+struct AdaptationLimits {
+  bool automatic = true;
+  bool cap_to_display = true;
+  penumbra::OutputConditions output;
+
+  friend constexpr bool operator==(const AdaptationLimits&,
+                                   const AdaptationLimits&) = default;
+};
+
 struct SourceDescription {
   std::vector<penumbra::StreamConfig> streams;
   std::vector<umbra::player::AudioTrack> audio_tracks;
@@ -61,6 +70,11 @@ class SampleSink {
   [[nodiscard]] virtual bool TakeBufferStarvation(penumbra::SeekTicket ticket) {
     static_cast<void>(ticket);
     return false;
+  }
+  [[nodiscard]] virtual std::optional<AdaptationLimits> AdaptationLimitsFor(
+      penumbra::SeekTicket ticket) {
+    static_cast<void>(ticket);
+    return std::nullopt;
   }
   virtual void OnOpened(SourceDescription description) = 0;
   virtual void OnOpenFailed(base::ErrorDetail detail) = 0;
