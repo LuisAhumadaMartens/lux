@@ -3,6 +3,7 @@
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_platform.h>
 #include <SDL3/SDL_properties.h>
+#include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 #include <gtest/gtest.h>
 
@@ -46,6 +47,8 @@ constexpr std::int32_t kClipHeight = 360;
 constexpr std::int32_t kWindowWidth = 320;
 constexpr std::int32_t kWindowHeight = 180;
 constexpr std::int64_t kSmokeFrames = 45;
+constexpr std::uint64_t kLinkTimeoutNs = 2'000'000'000;
+constexpr std::int32_t kPumpMilliseconds = 4;
 
 #ifdef __APPLE__
 constexpr bool kNativeAvailable = true;
@@ -74,6 +77,34 @@ class StubObserver final : public penumbra::desktop::DesktopWindowObserver {
 
  private:
   penumbra::desktop::WindowPresenter* presenter_ = nullptr;
+};
+
+class LinkDriver final : public penumbra::desktop::PresenterObserver {
+ public:
+  LinkDriver(penumbra::Port* port, SDL_Window* window)
+      : port_(port), window_(window) {}
+
+  void OnRefreshRateChanged(
+      const penumbra::desktop::RefreshRate& rate) override {
+    static_cast<void>(rate);
+  }
+  void OnPresented(const penumbra::desktop::PresentRecord& record) override {
+    static_cast<void>(record);
+  }
+  void OnRefreshDue(
+      const penumbra::desktop::RefreshDeadline& deadline) override {
+    static_cast<void>(deadline);
+    status = penumbra::desktop::PresentDesktopWindowFrame(
+        *port_, window_, penumbra::MediaTime::Zero());
+    ran = true;
+  }
+
+  absl::Status status;
+  bool ran = false;
+
+ private:
+  penumbra::Port* port_;
+  SDL_Window* window_;
 };
 
 class ClipFrames final : public penumbra::VideoFrameSource {
@@ -107,6 +138,9 @@ class PresenterWindowTest : public ::testing::Test {
   }
 
   void TearDown() override {
+    if (observer_.Attached() != nullptr && driver_ != nullptr) {
+      observer_.Attached()->SetObserver(nullptr);
+    }
     sink_.reset();
     if (control_ != nullptr && lifetime_ != nullptr) {
       control_->DetachWindow(lifetime_->window->get());
@@ -189,8 +223,30 @@ class PresenterWindowTest : public ::testing::Test {
   }
 
   absl::Status PresentNext() {
-    return penumbra::desktop::PresentDesktopWindowFrame(
-        *port_, Window(), penumbra::MediaTime::Zero());
+    penumbra::desktop::WindowPresenter* const presenter = observer_.Attached();
+    if (presenter == nullptr ||
+        presenter->Capabilities().refresh_drive !=
+            penumbra::desktop::RefreshDrive::kDisplayLink) {
+      return penumbra::desktop::PresentDesktopWindowFrame(
+          *port_, Window(), penumbra::MediaTime::Zero());
+    }
+    if (driver_ == nullptr) {
+      SDL_SetWindowAlwaysOnTop(Window(), true);
+      SDL_RaiseWindow(Window());
+      driver_ = std::make_shared<LinkDriver>(port_.get(), Window());
+      presenter->SetObserver(driver_);
+    }
+    driver_->ran = false;
+    presenter->RequestRefresh(penumbra::desktop::RefreshDemand::kSingle);
+    const std::uint64_t deadline = SDL_GetTicksNS() + kLinkTimeoutNs;
+    SDL_Event event;
+    while (!driver_->ran && SDL_GetTicksNS() < deadline) {
+      static_cast<void>(SDL_WaitEventTimeout(&event, kPumpMilliseconds));
+    }
+    if (!driver_->ran) {
+      return absl::DeadlineExceededError("The display link did not fire");
+    }
+    return driver_->status;
   }
 
   std::shared_ptr<WindowLifetime> lifetime_;
@@ -198,6 +254,7 @@ class PresenterWindowTest : public ::testing::Test {
   penumbra::desktop::DesktopWindowControl* control_ = nullptr;
   StubObserver observer_;
   std::unique_ptr<penumbra::VideoSink> sink_;
+  std::shared_ptr<LinkDriver> driver_;
   std::unique_ptr<penumbra::desktop::testing::TestFrame> clip_;
   std::shared_ptr<ClipFrames> frames_;
 };

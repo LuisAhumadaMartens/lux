@@ -42,8 +42,14 @@ elseif(LUX_SANITIZER STREQUAL "address" AND
 endif()
 gtest_discover_tests(desktop_ui_golden_test
   TEST_PREFIX "desktop_ui_golden_test."
+  TEST_FILTER "-*Window*"
   DISCOVERY_TIMEOUT 60
   PROPERTIES ${_golden_properties})
+gtest_discover_tests(desktop_ui_golden_test
+  TEST_PREFIX "desktop_ui_golden_test."
+  TEST_FILTER "*Window*"
+  DISCOVERY_TIMEOUT 60
+  PROPERTIES ${_golden_properties} RESOURCE_LOCK lux_display_link_window)
 
 add_test(NAME desktop_ui_literal_lint
   COMMAND "${Python3_EXECUTABLE}" "${PROJECT_SOURCE_DIR}/tools/ui/check_literals.py")

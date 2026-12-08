@@ -618,4 +618,4 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | `rendition` records | Open (#966) |
 | The browser producer, with C0, C1, C3 and C5 on a stamped clip in Chromium | Done (#967) |
 | Conformance suite for ports that record | Open (#968) |
-| `video_displayed` | Open, with present feedback (#915) |
+| `video_displayed` | Open. Present feedback reaches the observer of the Metal presenter (#915); writing the record is open |

@@ -29,6 +29,7 @@ size_t FramesFor(int64_t microseconds, double microseconds_per_frame,
 void AudioContinuity::Reset(MediaTime expected_start) noexcept {
   expected_ =
       expected_start.is_finite() ? expected_start : MediaTime::Unknown();
+  exact_start_ = expected_.is_finite();
 }
 
 AudioContinuityPlan AudioContinuity::Plan(MediaTime start,
@@ -47,6 +48,8 @@ AudioContinuityPlan AudioContinuity::Plan(MediaTime start,
     expected_ = end;
     return plan;
   }
+  const int64_t tolerance = exact_start_ ? 0 : kToleranceMicroseconds;
+  exact_start_ = false;
   const TimeDelta gap = start - expected_;
   const int64_t gap_us = gap.InMicroseconds();
   const int64_t magnitude =
@@ -57,7 +60,7 @@ AudioContinuityPlan AudioContinuity::Plan(MediaTime start,
     expected_ = end;
     return plan;
   }
-  if (magnitude > kToleranceMicroseconds) {
+  if (magnitude > tolerance) {
     if (gap_us > 0) {
       plan.silence_frames =
           FramesFor(gap_us, microseconds_per_frame, max_silence_frames);
