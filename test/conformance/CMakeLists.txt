@@ -6,6 +6,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
   "${CMAKE_CURRENT_SOURCE_DIR}/manifest.yaml"
   "${_assets}"
   "${_conformance_tools}/manifest.py"
+  "${_conformance_tools}/verify_stamps.py"
   "${_conformance_tools}/yaml_subset.py"
   "${PROJECT_SOURCE_DIR}/settings/meta-schema.toml"
   "${PROJECT_SOURCE_DIR}/errors/catalogue.toml")
@@ -81,6 +82,56 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
         SKIP_RETURN_CODE 77
         TIMEOUT 40)
   endif()
+endif()
+
+if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
+    AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
+    if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
+      continue()
+    endif()
+    if("progressive" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
+      set(_transports file)
+    else()
+      set(_transports http)
+    endif()
+    foreach(_transport IN LISTS _transports)
+      lux_add_test(NAME "conformance.desktop_playback.${_id}.${_transport}"
+        COMMAND "${Python3_EXECUTABLE}"
+          "${CMAKE_CURRENT_SOURCE_DIR}/desktop_playback.py"
+          "${_assets}" "$<TARGET_FILE:lux-cli>"
+          --asset-id "${_id}"
+          --transport "${_transport}"
+        LABELS conformance
+        PROPERTIES
+          FIXTURES_REQUIRED "conformance.asset.${_id}"
+          TIMEOUT 300)
+    endforeach()
+  endforeach()
+endif()
+
+if(LUX_CONFORMANCE_ASSETS AND TARGET frame_stamp_tool)
+  foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
+    if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
+      continue()
+    endif()
+    lux_add_test(NAME "conformance.stamps.${_id}"
+      COMMAND "${Python3_EXECUTABLE}" "${_conformance_tools}/verify_stamps.py"
+        --tool "$<TARGET_FILE:frame_stamp_tool>" --ids "${_id}"
+      LABELS conformance
+      PROPERTIES
+        FIXTURES_REQUIRED "conformance.asset.${_id}"
+        SKIP_RETURN_CODE 77
+        TIMEOUT 300)
+    lux_add_test(NAME "conformance.stamps.${_id}.scaled"
+      COMMAND "${Python3_EXECUTABLE}" "${_conformance_tools}/verify_stamps.py"
+        --tool "$<TARGET_FILE:frame_stamp_tool>" --ids "${_id}" --scale 320x180
+      LABELS conformance
+      PROPERTIES
+        FIXTURES_REQUIRED "conformance.asset.${_id}"
+        SKIP_RETURN_CODE 77
+        TIMEOUT 300)
+  endforeach()
 endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET ffmpeg_decoder_conformance_test)

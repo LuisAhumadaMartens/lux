@@ -165,6 +165,7 @@ committed. CI installs the Ubuntu `ffmpeg` package for this.
 | [`tone.sh`](generators/tone.sh) | `tone-1khz-2khz-aac-m4a` | 10 s of 48 kHz stereo at -20 dBFS, 1 kHz on the left and 2 kHz on the right, in AAC-LC. |
 | [`av_sync.sh`](generators/av_sync.sh) | `av-sync-flash-beep-h264-aac-mp4` | The frame counter with a full white frame on every 30th frame, and a one-frame (1600-sample) 1 kHz beep that starts at the same instant, for 10 s. |
 | [`hls_fixtures.sh`](generators/hls_fixtures.sh) | `hls-aes128-generated`, `hls-discontinuity-generated`, `hls-timestamp-rebase-generated`, `hls-packed-audio-generated`, `hls-gap-generated`, `hls-byte-range-generated`, `hls-live-simulator-generated` | Short H.264/AAC HLS playlists with AES-128 encryption, discontinuities, a discontinuity between two encodes whose timestamps are an hour apart, packed AAC audio, a gap marker, single-file byte ranges and a bounded sliding-window simulator state. The playlist, key and media segments are generated into the local cache and are never committed. |
+| [`stamped.sh`](generators/stamped.sh) | the eight `stamped-*` entries | Clips whose pictures carry a machine-readable frame stamp. See [Stamped clips](#stamped-clips). |
 
 `testsrc` draws its counter with built-in segments, so no font is involved.
 
@@ -175,6 +176,58 @@ The scheduled **Ad response drift** workflow compares the live IAB and IMA
 sample responses with pinned digests and uploads a report when a response
 changes structurally or cannot be reached. Rotating response URLs and opaque
 identifiers are removed from the structural digest.
+
+## Stamped clips
+
+A stamped clip names the picture of every frame in the picture itself, so that a presentation log can be checked
+against what was meant to be shown. The stamp is the 8 by 8 grid in the top-left quarter that the
+[playback evidence design](../../docs/architecture/playback-evidence.md#frame-stamp) defines: a 32-bit word of
+`10`, a 6-bit stream number and a 24-bit frame index in presentation order, followed by its complement. The rest
+of the picture is FFmpeg's moving `testsrc2`, so inter prediction is exercised. The audio is a continuous tone, 1 kHz
+on the left and 2 kHz on the right, whose first sample belongs to the first frame.
+[`stamped.sh`](generators/stamped.sh) draws the stamp with FFmpeg's `geq` filter on an 8 by 8 picture that it scales
+to the grid with nearest-neighbour sampling and overlays, and it decides the clip from the output file name.
+
+Every clip lasts 10 s at 640 by 360 with 48 kHz stereo audio and has closed GOPs.
+
+| Entry | Content |
+|-------|---------|
+| `stamped-h264-aac-mp4` | H.264 High 3.0 and AAC in MP4, 30 fps, a key frame every 30 frames, no B-frames. |
+| `stamped-h264-aac-ts` | The same in an MPEG transport stream. The video starts at 1920 ticks (21 333 µs), one AAC frame after zero, because the muxer cannot start the audio before zero. |
+| `stamped-vp9-opus-webm` | VP9 and Opus in WebM, 30 fps, a key frame every 30 frames. |
+| `stamped-h264-aac-60fps-mp4` | H.264 High 3.1 and AAC in MP4, 60 fps, a key frame every 60 frames. |
+| `stamped-h264-aac-bframes-mp4` | H.264 High 3.0 with up to three consecutive B-frames, so that decode order differs from presentation order. |
+| `stamped-ladder-hls-ts`, `stamped-ladder-hls-fmp4`, `stamped-ladder-dash` | A ladder of three renditions for switch tests, as an HLS multivariant playlist with transport stream segments, one with fragmented MP4 segments, and a DASH presentation with a segment timeline. Rendition 0 is 320 by 180 at 400 kb/s, rendition 1 is 480 by 270 at 900 kb/s and rendition 2 is 640 by 360 at 1800 kb/s. Each frame carries its rendition number as the stream number. A key frame every 30 frames and two-second segments keep the segments of all renditions aligned. The audio is muxed into every HLS variant and is a separate adaptation set in the DASH presentation. |
+
+Each entry has an expectation for [`tools/evidence/check.py`](../../tools/evidence/check.py) in
+[`evidence/<id>.expect.json`](evidence/): the frame rate, the frame count, the key frame interval and, for every
+stream, the presentation time of frame 0 (`first_pts_us`) and, for a ladder, the `rendition` index. The `require`
+list holds only `C0`; a test that plays the clip adds the rules it needs. The `first_pts_us` values are the start
+times that the files carry: 0 for MP4, WebM and DASH, 21 333 µs for transport stream and 21 354 µs for the
+fragmented MP4 HLS segments.
+
+### Reading the stamps back
+
+A clip is accepted only if every stamp reads back. `frame_stamp_tool WIDTH HEIGHT` (built from
+[`test/penumbra_reference_player/frame_stamp_tool.cc`](../penumbra_reference_player/frame_stamp_tool.cc)) reads 8-bit
+luma frames from standard input and prints `<position> <stream> <frame>` for each frame whose stamp reads. It prints
+nothing for a frame without a stamp and exits with 1 after the last frame; an unusable argument or a truncated frame
+is exit 2 or 3. [`tools/conformance/verify_stamps.py`](../../tools/conformance/verify_stamps.py) decodes every video
+track of a stamped entry with FFmpeg, passes the luma plane to the tool and checks that frame `n` of the track at
+position `s` reads stream `s`, frame `n`, in presentation order and without a missing or extra frame. With
+`--scale 320x180` it scales each picture down before reading it, as a small window or a browser does.
+
+```sh
+cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON
+cmake --build --preset debug --target frame_stamp_tool lux-cli
+ctest --preset debug -R '^conformance\.(stamps|desktop_playback)\.stamped-'
+```
+
+The tests `conformance.stamps.<id>` and `conformance.stamps.<id>.scaled` verify the read-back, and
+`conformance.desktop_playback.<id>.<transport>` plays the clip with `lux-cli --headless` (a file for the
+progressive clips, loopback HTTP for the ladders). Reading a DASH presentation needs an FFmpeg built with the `dash`
+demuxer (`libxml2`). Some distributions, among them Homebrew's, omit it. Without it, no DASH entry can be generated or
+verified, the existing ones included, and the read-back of the DASH ladder skips with exit 77.
 
 ## CTest labels
 
