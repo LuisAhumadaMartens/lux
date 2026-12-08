@@ -1,8 +1,10 @@
+#include <cstdint>
 #include <memory>
 #include <utility>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "core_video_buffers.h"
 #include "gpu_test_environment.h"
 #include "gtest/gtest.h"
 #include "penumbra/desktop/video/metal_presenter.h"
@@ -15,10 +17,15 @@
 namespace penumbra::desktop::conformance {
 namespace {
 
+enum class FrameSource : uint8_t {
+  kCpu,
+  kCoreVideo,
+};
+
 class MetalHarness final : public PresenterHarness {
  public:
-  explicit MetalHarness(std::unique_ptr<MetalPresenter> presenter)
-      : presenter_(std::move(presenter)) {}
+  MetalHarness(std::unique_ptr<MetalPresenter> presenter, FrameSource source)
+      : presenter_(std::move(presenter)), source_(source) {}
 
   Presenter& GetPresenter() override { return *presenter_; }
 
@@ -29,14 +36,23 @@ class MetalHarness final : public PresenterHarness {
   void SettleFeedback() override {}
 
   DecodedVideoFrame MakeCpuFrame(MediaTime presentation_time) override {
-    return MakeUniformI420Frame(presentation_time);
+    if (source_ == FrameSource::kCpu) {
+      return MakeUniformI420Frame(presentation_time);
+    }
+    DecodedVideoFrame frame = penumbra::desktop::testing::MakeCoreVideoFrame(
+        penumbra::desktop::testing::MakeUniformFrame(PixelFormat::kNv12, 16, 16,
+                                                     128),
+        true);
+    frame.presentation_time = presentation_time;
+    return frame;
   }
 
  private:
   std::unique_ptr<MetalPresenter> presenter_;
+  FrameSource source_;
 };
 
-std::unique_ptr<PresenterHarness> MakeMetalHarness() {
+std::unique_ptr<PresenterHarness> MakeMetalHarness(FrameSource source) {
   MetalPresenterOptions options;
   options.offscreen_logical_size = PixelSize{.width = 64, .height = 64};
   absl::StatusOr<std::unique_ptr<MetalPresenter>> presenter =
@@ -47,13 +63,19 @@ std::unique_ptr<PresenterHarness> MakeMetalHarness() {
     }
     return nullptr;
   }
-  return std::make_unique<MetalHarness>(*std::move(presenter));
+  return std::make_unique<MetalHarness>(*std::move(presenter), source);
 }
 
-INSTANTIATE_TEST_SUITE_P(Metal, PresenterConformanceTest,
-                         ::testing::Values(PresenterCase{
-                             .name = "Offscreen", .make = MakeMetalHarness}),
-                         PresenterCaseName);
+INSTANTIATE_TEST_SUITE_P(
+    Metal, PresenterConformanceTest,
+    ::testing::Values(
+        PresenterCase{
+            .name = "Offscreen",
+            .make = [] { return MakeMetalHarness(FrameSource::kCpu); }},
+        PresenterCase{
+            .name = "OffscreenImportedSurfaces",
+            .make = [] { return MakeMetalHarness(FrameSource::kCoreVideo); }}),
+    PresenterCaseName);
 
 }
 }
