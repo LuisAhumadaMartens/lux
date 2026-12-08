@@ -612,15 +612,21 @@ class RoutedSource final : public pipeline::SampleSource {
       bool autoselect;
     };
 
-    void SelectInitialAudioTrack(const std::vector<AudioCandidate>& audio_sets,
-                                 bool prefer_hls_default) {
+    void SelectInitialAudioTrack(
+        const std::vector<AudioCandidate>& audio_sets, bool prefer_hls_default,
+        const std::optional<std::string>& muxed_default_language) {
       if (audio_sets.empty()) {
         return;
       }
+      const std::size_t offset = muxed_default_language.has_value() ? 1 : 0;
       std::vector<std::string> languages;
       std::vector<std::uint8_t> descriptions;
-      languages.reserve(audio_sets.size());
-      descriptions.reserve(audio_sets.size());
+      languages.reserve(audio_sets.size() + offset);
+      descriptions.reserve(audio_sets.size() + offset);
+      if (muxed_default_language.has_value()) {
+        languages.push_back(*muxed_default_language);
+        descriptions.push_back(0);
+      }
       for (const auto& candidate : audio_sets) {
         languages.push_back(candidate.set->language);
         descriptions.push_back(
@@ -632,6 +638,15 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       auto index = FindPreferredAudioTrack(preferred_languages_, languages,
                                            descriptions, prefer_descriptions_);
+      if (index.has_value() && *index < offset) {
+        return;
+      }
+      if (index.has_value()) {
+        *index -= offset;
+      }
+      if (!index.has_value() && muxed_default_language.has_value()) {
+        return;
+      }
       if (!index.has_value()) {
         auto preferred = audio_sets.end();
         if (prefer_hls_default) {
@@ -721,6 +736,22 @@ class RoutedSource final : public pipeline::SampleSource {
       return found;
     }
 
+    static std::optional<std::string> MuxedDefaultLanguage(
+        const manifest::Presentation& presentation,
+        const std::optional<std::string>& active_group) {
+      if (!active_group.has_value() || !presentation.hls.has_value()) {
+        return std::nullopt;
+      }
+      for (const auto& rendition : presentation.hls->renditions) {
+        if (rendition.type == manifest::RenditionType::kAudio &&
+            rendition.group_id == *active_group && rendition.is_default &&
+            !rendition.uri.has_value()) {
+          return rendition.language.value_or("");
+        }
+      }
+      return std::nullopt;
+    }
+
     absl::Status ConfigureInitialAudio(
         const manifest::Presentation& presentation) {
       const auto* video = InitialVideoTrack(presentation);
@@ -736,7 +767,8 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       SelectInitialAudioTrack(
           *candidates,
-          active_group.has_value() || HasSingleAudioGroup(presentation));
+          active_group.has_value() || HasSingleAudioGroup(presentation),
+          MuxedDefaultLanguage(presentation, active_group));
       return absl::OkStatus();
     }
 

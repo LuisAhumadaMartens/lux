@@ -1824,8 +1824,10 @@ TEST(AdaptiveSourceTest, HlsLiveSeekableRangeRequiresValidBounds) {
 }
 
 TEST(AdaptiveSourceTest, HlsMuxedAudioGroupPlaysItsAudioWithoutUnrelatedAudio) {
-  for (const bool unrelated_audio : {false, true}) {
-    SCOPED_TRACE(unrelated_audio);
+  for (const int mode : {0, 1, 2}) {
+    const bool unrelated_audio = mode == 1;
+    const bool alternate_audio = mode == 2;
+    SCOPED_TRACE(mode);
     base::TestTaskEnvironment environment;
     AdaptiveSourceConfig config = MakeConfig(environment);
     const std::string playlist =
@@ -1836,6 +1838,11 @@ TEST(AdaptiveSourceTest, HlsMuxedAudioGroupPlaysItsAudioWithoutUnrelatedAudio) {
              ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"Spanish\","
                "LANGUAGE=\"es\",DEFAULT=YES,"
                "URI=\"https://cdn.example/other.m3u8\"\n"
+             : "") +
+        (alternate_audio
+             ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"muxed\",NAME=\"Commentary\","
+               "LANGUAGE=\"en\",DEFAULT=NO,"
+               "URI=\"https://cdn.example/commentary.m3u8\"\n"
              : "") +
         "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
         "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"muxed\"\n"
@@ -4184,6 +4191,149 @@ TEST(AdaptiveSourceTest, HlsPackedAudioRenditionStaysAlignedWithTsVideo) {
     EXPECT_LE(offset, 40'000);
     EXPECT_GE(offset, -60'000);
   }
+  EXPECT_FALSE(playback.sink->error.has_value());
+  playback.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsPackedAudioRenditionSeeksToItsPlaylistTime) {
+  constexpr std::string_view master =
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"en\",LANGUAGE=\"en\","
+      "DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=160x90,"
+      "CODECS=\"avc1.42c00a,mp4a.40.2\",AUDIO=\"aud\"\nvideo.m3u8\n";
+  constexpr std::string_view video_playlist =
+      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXTINF:4,\nv0.ts\n#EXTINF:4,\nv1.ts\n#EXTINF:4,\nv2.ts\n"
+      "#EXT-X-ENDLIST\n";
+  constexpr std::string_view audio_playlist =
+      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXTINF:4,\na0.aac\n#EXTINF:4,\na1.aac\n#EXTINF:4,\na2.aac\n"
+      "#EXT-X-ENDLIST\n";
+  constexpr uint64_t kVideoStart = 900000;
+  constexpr uint64_t kSegmentTicks = uint64_t{4} * 90000;
+  PackedAudioPlayback playback;
+  for (uint64_t segment = 0; segment < 3; ++segment) {
+    umbra::demux::test::SyntheticSpec spec;
+    spec.frames = 100;
+    spec.audio = false;
+    spec.start = kVideoStart + (segment * kSegmentTicks);
+    playback.transport
+        ->bodies["https://cdn.example/v" + std::to_string(segment) + ".ts"] =
+        umbra::demux::test::Flatten(
+            umbra::demux::test::BuildSynthetic(spec).packets);
+    playback.transport
+        ->bodies["https://cdn.example/a" + std::to_string(segment) + ".aac"] =
+        PackedAdtsSegment(spec.start, 2);
+  }
+  playback.transport->bodies["https://cdn.example/video.m3u8"] =
+      std::vector<uint8_t>(video_playlist.begin(), video_playlist.end());
+  playback.transport->bodies["https://cdn.example/audio.m3u8"] =
+      std::vector<uint8_t>(audio_playlist.begin(), audio_playlist.end());
+  playback.Start("https://cdn.example/master.m3u8", std::string(master));
+  ASSERT_TRUE(playback.sink->opened);
+  ASSERT_FALSE(playback.sink->error.has_value());
+
+  playback.sink->samples.clear();
+  playback.transport->urls.clear();
+  playback.runner->PostTask([&playback] {
+    playback.source->Seek(1, penumbra::MediaTime::FromSeconds(8));
+  });
+  playback.environment.RunUntilIdle();
+  playback.Settle();
+  playback.Request(1);
+  playback.Request(2);
+
+  const auto requested = [&playback](const std::string& url) {
+    return std::find(playback.transport->urls.begin(),
+                     playback.transport->urls.end(),
+                     url) != playback.transport->urls.end();
+  };
+  EXPECT_TRUE(requested("https://cdn.example/a2.aac"));
+  EXPECT_FALSE(requested("https://cdn.example/a0.aac"));
+  EXPECT_FALSE(requested("https://cdn.example/a1.aac"));
+  std::vector<int64_t> video_us;
+  std::vector<int64_t> audio_us;
+  for (const penumbra::EncodedSample& sample : playback.sink->samples) {
+    const penumbra::Timestamp& stamp =
+        sample.dts.is_known() ? sample.dts : sample.pts;
+    const auto time =
+        penumbra::ToMediaTime(stamp, penumbra::Rounding::kNearest);
+    ASSERT_TRUE(time.has_value());
+    if (sample.track_id == 1) {
+      video_us.push_back(time->InMicroseconds());
+    } else if (sample.track_id == 2) {
+      audio_us.push_back(time->InMicroseconds());
+    }
+  }
+  ASSERT_FALSE(video_us.empty());
+  ASSERT_FALSE(audio_us.empty());
+  EXPECT_EQ(video_us.front(), 8'000'000);
+  EXPECT_EQ(audio_us.front(), 8'000'000);
+  EXPECT_FALSE(playback.sink->error.has_value());
+  playback.Close();
+}
+
+TEST(AdaptiveSourceTest, HlsSeekBeyondTheEndOfTheAudioRenditionEndsAudio) {
+  constexpr std::string_view master =
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"en\",LANGUAGE=\"en\","
+      "DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=160x90,"
+      "CODECS=\"avc1.42c00a,mp4a.40.2\",AUDIO=\"aud\"\nvideo.m3u8\n";
+  constexpr std::string_view video_playlist =
+      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXTINF:4,\nv0.ts\n#EXTINF:4,\nv1.ts\n#EXTINF:4,\nv2.ts\n"
+      "#EXT-X-ENDLIST\n";
+  constexpr std::string_view audio_playlist =
+      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
+      "#EXTINF:4,\na0.aac\n#EXTINF:3,\na1.aac\n#EXT-X-ENDLIST\n";
+  constexpr uint64_t kVideoStart = 900000;
+  constexpr uint64_t kSegmentTicks = uint64_t{4} * 90000;
+  PackedAudioPlayback playback;
+  for (uint64_t segment = 0; segment < 3; ++segment) {
+    umbra::demux::test::SyntheticSpec spec;
+    spec.frames = 100;
+    spec.audio = false;
+    spec.start = kVideoStart + (segment * kSegmentTicks);
+    playback.transport
+        ->bodies["https://cdn.example/v" + std::to_string(segment) + ".ts"] =
+        umbra::demux::test::Flatten(
+            umbra::demux::test::BuildSynthetic(spec).packets);
+    playback.transport
+        ->bodies["https://cdn.example/a" + std::to_string(segment) + ".aac"] =
+        PackedAdtsSegment(spec.start, 2);
+  }
+  playback.transport->bodies["https://cdn.example/video.m3u8"] =
+      std::vector<uint8_t>(video_playlist.begin(), video_playlist.end());
+  playback.transport->bodies["https://cdn.example/audio.m3u8"] =
+      std::vector<uint8_t>(audio_playlist.begin(), audio_playlist.end());
+  playback.Start("https://cdn.example/master.m3u8", std::string(master));
+  ASSERT_TRUE(playback.sink->opened);
+  ASSERT_FALSE(playback.sink->error.has_value());
+
+  playback.sink->samples.clear();
+  playback.sink->ended_tracks.clear();
+  playback.transport->urls.clear();
+  playback.runner->PostTask([&playback] {
+    playback.source->Seek(1, penumbra::MediaTime::FromSeconds(9));
+  });
+  playback.environment.RunUntilIdle();
+  playback.Settle();
+  playback.Request(1);
+  playback.Request(2);
+
+  EXPECT_EQ(std::ranges::count(playback.sink->ended_tracks, 1U), 1);
+  EXPECT_EQ(std::ranges::count(playback.sink->ended_tracks, 2U), 1);
+  EXPECT_EQ(std::ranges::count(playback.sink->sample_track_ids, 1U), 100);
+  EXPECT_EQ(std::ranges::count(playback.sink->sample_track_ids, 2U), 0);
+  EXPECT_FALSE(std::ranges::any_of(
+      playback.transport->urls,
+      [](const std::string& url) { return url.ends_with(".aac"); }));
   EXPECT_FALSE(playback.sink->error.has_value());
   playback.Close();
 }
