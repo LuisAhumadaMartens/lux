@@ -107,6 +107,18 @@ export const uiStrings = {
     "en-XA": "[Áúdíó ~~~]",
     "ru": "Звук"
   },
+  "menu.captions": {
+    "ar-XB": "[Captions]",
+    "en": "Captions",
+    "en-XA": "[Çáptíóñs ~~~]",
+    "ru": "Субтитры"
+  },
+  "menu.captions.off": {
+    "ar-XB": "[Off]",
+    "en": "Off",
+    "en-XA": "[Óff ~~~]",
+    "ru": "Выкл."
+  },
   "menu.literal": {
     "ar-XB": "[{text}]",
     "en": "{text}",
@@ -124,6 +136,18 @@ export const uiStrings = {
     "en": "Auto",
     "en-XA": "[Áútó ~~~]",
     "ru": "Авто"
+  },
+  "menu.speed": {
+    "ar-XB": "[Speed]",
+    "en": "Speed",
+    "en-XA": "[Spééd ~~~]",
+    "ru": "Скорость"
+  },
+  "menu.speed.normal": {
+    "ar-XB": "[Normal]",
+    "en": "Normal",
+    "en-XA": "[Ñórmál ~~~]",
+    "ru": "Обычная"
   },
   "time.live": {
     "ar-XB": "[LIVE]",

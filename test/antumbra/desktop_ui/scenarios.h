@@ -5,61 +5,71 @@
 #include <string>
 #include <utility>
 
-#include "harness.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/types.h"
 
 namespace lux::desktop_ui::testing {
 
-inline void Start(umbra::ui::Harness& harness) {
+template <typename Harness>
+inline void Start(Harness& harness) {
   harness.Prepare(true);
   harness.Send(
       umbra::ui::SeekableChanged{.start_us = 0, .end_us = 600'000'000});
   harness.Send(umbra::ui::BufferedChanged{
       .ranges = {umbra::ui::TimeRange{.start_us = 0, .end_us = 330'000'000}}});
   harness.Send(umbra::ui::VolumeChanged{.volume = 0.7, .muted = false});
-  harness.Send(umbra::ui::TimeUpdate{
-      .position_us = 228'000'000, .anchor_us = harness.Machine().NowMicros()});
+  harness.Send(umbra::ui::TimeUpdate{.position_us = 228'000'000,
+                                     .anchor_us = harness.NowMicros()});
 }
 
-inline void Playing(umbra::ui::Harness& harness) { Start(harness); }
+template <typename Harness>
+inline void Playing(Harness& harness) {
+  Start(harness);
+}
 
-inline void Paused(umbra::ui::Harness& harness) {
+template <typename Harness>
+inline void Paused(Harness& harness) {
   Start(harness);
   harness.Send(umbra::ui::TogglePlay{});
   harness.Send(umbra::ui::PlaybackPaused{});
 }
 
-inline void Buffering(umbra::ui::Harness& harness) {
+template <typename Harness>
+inline void Buffering(Harness& harness) {
   Start(harness);
   harness.Send(umbra::ui::Waiting{});
   harness.AdvanceMillis(600);
 }
 
-inline void Failed(umbra::ui::Harness& harness) {
+template <typename Harness>
+inline void Failed(Harness& harness) {
   Start(harness);
   harness.Send(umbra::ui::PlaybackFailed{
       .code = umbra::base::ErrorCode::kNetworkTimeout});
 }
 
-inline void FailedOther(umbra::ui::Harness& harness) {
+template <typename Harness>
+inline void FailedOther(Harness& harness) {
   Start(harness);
   harness.Send(umbra::ui::PlaybackFailed{
       .code = umbra::base::ErrorCode::kManifestInvalid});
 }
 
-inline void ControlsHidden(umbra::ui::Harness& harness) {
+template <typename Harness>
+inline void ControlsHidden(Harness& harness) {
   Start(harness);
   harness.AdvanceMillis(3500);
 }
 
-inline void Focused(umbra::ui::Harness& harness) {
+template <typename Harness>
+inline void Focused(Harness& harness) {
   Paused(harness);
   harness.Send(umbra::ui::FocusChrome{});
 }
 
-inline void FocusedVolume(umbra::ui::Harness& harness) {
+template <typename Harness>
+inline void FocusedVolume(Harness& harness) {
   Paused(harness);
   harness.Send(umbra::ui::FocusControl{.id = umbra::ui::ControlId::kVolume});
 }
@@ -105,13 +115,15 @@ inline std::shared_ptr<const umbra::ui::MenuNode> PlayerMenuTree() {
   return std::make_shared<const umbra::ui::MenuNode>(std::move(root));
 }
 
-inline void MenuOpened(umbra::ui::Harness& harness) {
+template <typename Harness>
+inline void MenuOpened(Harness& harness) {
   Playing(harness);
   harness.Send(umbra::ui::SetMenu{.root = PlayerMenuTree()});
   harness.Send(umbra::ui::Activate{.id = umbra::ui::ControlId::kSettings});
 }
 
-inline void MenuQuality(umbra::ui::Harness& harness) {
+template <typename Harness>
+inline void MenuQuality(Harness& harness) {
   MenuOpened(harness);
   harness.Send(umbra::ui::MenuPick{.index = 1});
   harness.Send(

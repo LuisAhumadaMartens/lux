@@ -832,6 +832,10 @@ Reports that the app or tab went to the background. The UI then enters picture-i
 Reports that the app or tab returned to the foreground, which drops a held picture-in-picture request that was
 automatic. It uses no operand.
 
+\def LUX_UI_INTENT_TOGGLE_CAPTIONS
+Asks to hide the showing subtitle or caption track, or to show the one shown last, or the first when none was. It does
+nothing when the player has no such track. It uses no operand.
+
 \fn uint32_t lux_c_api_version(void)
 Returns the ABI version implemented by the library.
 
