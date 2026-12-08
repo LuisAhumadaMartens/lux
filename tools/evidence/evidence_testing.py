@@ -45,8 +45,16 @@ def dropped(time, ticket, frame, reason="late", stream=0, track=1, pts=None,
     return line("video_dropped", time, **fields)
 
 
-def state(time, ticket, name="presenting"):
-    return line("player_state", time, ticket=ticket, state=name, clock_us=0)
+def state(time, ticket, name="presenting", clock=0, track=None):
+    fields = {"ticket": ticket, "state": name, "clock_us": clock}
+    if track is not None:
+        fields["track"] = track
+    return line("player_state", time, **fields)
+
+
+def clock_record(time, ticket, clock, rate=1_000_000):
+    return line("clock", time, ticket=ticket, clock_us=clock,
+                rate_millionths=rate)
 
 
 def event(time, name, current=0):
@@ -63,10 +71,28 @@ def rendition(time, ticket, index, pts=0, track=1):
                 index=index, bitrate=800000)
 
 
-def audio(time, ticket, pts=0, frames=480, track=2):
+def audio(time, ticket, pts=0, frames=480, track=2, duration=None,
+          sample_rate=48000):
+    if duration is None:
+        duration = frames * 1_000_000 // sample_rate
     return line("audio_rendered", time, ticket=ticket, track=track,
-                pts_us=pts, duration_us=frames * 1_000_000 // 48000,
-                frames=frames, sample_rate=48000)
+                pts_us=pts, duration_us=duration, frames=frames,
+                sample_rate=sample_rate)
+
+
+def silence(time, ticket, pts=0, frames=480, reason="underrun", track=2):
+    return line("audio_silence", time, ticket=ticket, track=track,
+                pts_us=pts, frames=frames, sample_rate=48000, reason=reason)
+
+
+def skipped(time, ticket, pts=0, frames=96, track=2):
+    return line("audio_skipped", time, ticket=ticket, track=track,
+                pts_us=pts, frames=frames, sample_rate=48000)
+
+
+def latency(time, ticket, microseconds, track=2):
+    return line("audio_latency", time, ticket=ticket, track=track,
+                latency_us=microseconds)
 
 
 def log_text(*lines):
