@@ -18,8 +18,8 @@
 #include "lux/desktop_ui/overlay_builder.h"
 #include "lux/desktop_ui/strings.h"
 #include "lux/desktop_ui/text_shaper.h"
-#include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "umbra/player/text_track.h"
 #include "umbra/ui/driver.h"
 #include "umbra/ui/view_model.h"
@@ -35,8 +35,8 @@ struct DesktopUiOptions {
 class DesktopUi {
  public:
   static absl::StatusOr<std::unique_ptr<DesktopUi>> Create(
-      penumbra::desktop::GpuPresenter& presenter, umbra::ui::UiDriver& driver,
-      const DesktopUiOptions& options);
+      penumbra::desktop::WindowPresenter& presenter,
+      umbra::ui::UiDriver& driver, const DesktopUiOptions& options);
 
   ~DesktopUi();
   DesktopUi(const DesktopUi&) = delete;
@@ -66,13 +66,13 @@ class DesktopUi {
                            const PresentationGeometry&) = default;
   };
 
-  DesktopUi(penumbra::desktop::GpuPresenter& presenter,
+  DesktopUi(penumbra::desktop::WindowPresenter& presenter,
             umbra::ui::UiDriver& driver, const DesktopUiOptions& options);
 
   [[nodiscard]] PresentationGeometry Geometry() const;
   bool ComposeFrame(const PresentationGeometry& geometry);
 
-  penumbra::desktop::GpuPresenter& presenter_;
+  penumbra::desktop::WindowPresenter& presenter_;
   umbra::ui::UiDriver& driver_;
   DesktopUiOptions options_;
   design_tokens::Tokens tokens_;

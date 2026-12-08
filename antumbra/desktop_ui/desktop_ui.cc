@@ -20,8 +20,8 @@
 #include "lux/desktop_ui/overlay_builder.h"
 #include "lux/desktop_ui/style.h"
 #include "lux/desktop_ui/text_shaper.h"
-#include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/port_types.h"
 #include "umbra/player/text_track.h"
 #include "umbra/ui/driver.h"
@@ -32,7 +32,7 @@
 namespace lux::desktop_ui {
 
 absl::StatusOr<std::unique_ptr<DesktopUi>> DesktopUi::Create(
-    penumbra::desktop::GpuPresenter& presenter, umbra::ui::UiDriver& driver,
+    penumbra::desktop::WindowPresenter& presenter, umbra::ui::UiDriver& driver,
     const DesktopUiOptions& options) {
   std::unique_ptr<DesktopUi> ui(new DesktopUi(presenter, driver, options));
   absl::StatusOr<std::unique_ptr<FontFace>> face =
@@ -63,7 +63,7 @@ absl::StatusOr<std::unique_ptr<DesktopUi>> DesktopUi::Create(
   return ui;
 }
 
-DesktopUi::DesktopUi(penumbra::desktop::GpuPresenter& presenter,
+DesktopUi::DesktopUi(penumbra::desktop::WindowPresenter& presenter,
                      umbra::ui::UiDriver& driver,
                      const DesktopUiOptions& options)
     : presenter_(presenter),
