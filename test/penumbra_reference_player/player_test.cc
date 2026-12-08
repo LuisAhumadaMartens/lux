@@ -277,7 +277,9 @@ class SyntheticPort final : public Port,
   explicit SyntheticPort(std::shared_ptr<ControlTaskRunner> control)
       : control_(std::move(control)) {}
   absl::StatusOr<PortLimits> GetLimits() const override {
-    return PortLimits{.api_version = kApiVersion, .max_players = 1};
+    return PortLimits{.api_version = kApiVersion,
+                      .max_players = 1,
+                      .truncation_guard = std::nullopt};
   }
   [[nodiscard]] BufferBudgets GetBufferBudgets() const override { return {}; }
   [[nodiscard]] absl::StatusOr<CaptionPreferences> GetCaptionPreferences()

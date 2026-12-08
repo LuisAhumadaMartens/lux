@@ -791,7 +791,9 @@ class DesktopPort final : public Port,
 
   absl::StatusOr<PortLimits> GetLimits() const override {
     const PortCallScope scope;
-    return PortLimits{.api_version = kApiVersion, .max_players = 1};
+    return PortLimits{.api_version = kApiVersion,
+                      .max_players = 1,
+                      .truncation_guard = std::nullopt};
   }
 
   absl::StatusOr<std::unique_ptr<Player>> CreatePlayer(
