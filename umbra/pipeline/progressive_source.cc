@@ -153,6 +153,12 @@ class ProgressiveSource::Impl final
                                          std::move(sample));
             return;
           }
+          if (sample.config_change != nullptr) {
+            configurations_[track_id] = sample.config_change;
+          } else if (const auto stated = configurations_.find(track_id);
+                     stated != configurations_.end()) {
+            sample.config_change = stated->second;
+          }
           samples_[track_id].push_back(std::move(sample));
           Deliver(track_id);
         },
@@ -180,6 +186,8 @@ class ProgressiveSource::Impl final
         continue;
       }
       track_ids_.push_back(stream.track_id);
+      configurations_[stream.track_id] =
+          std::make_shared<const penumbra::StreamInfo>(stream);
       stream_configs_.push_back(
           {.info = std::move(stream),
            .encryption_scheme = std::nullopt,
@@ -439,6 +447,8 @@ class ProgressiveSource::Impl final
   std::vector<uint32_t> track_ids_;
   std::set<uint32_t> eos_sent_;
   std::map<uint32_t, std::deque<penumbra::EncodedSample>> samples_;
+  std::map<uint32_t, std::shared_ptr<const penumbra::StreamInfo>>
+      configurations_;
   std::map<uint32_t, size_t> grants_;
   penumbra::SeekTicket ticket_ = 0;
   bool opened_ = false;
