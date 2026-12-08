@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/text_track.h"
+#include "umbra/settings/store.h"
 
 namespace umbra::base {
 class UrlRedactor;
@@ -41,7 +43,7 @@ using SourceResolverCallback =
     std::function<std::unique_ptr<pipeline::SampleSource>(
         std::string_view, TextTrackList*, TextTrackRoutingOptions,
         const std::vector<std::string>&, bool, const pipeline::CmcdOptions&,
-        std::size_t)>;
+        std::size_t, const std::optional<settings::Snapshot>&)>;
 
 SourceResolverCallback CreateSourceResolver(
     std::shared_ptr<const source::SourceResolver> resolver,

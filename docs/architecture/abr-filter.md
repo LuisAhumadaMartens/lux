@@ -50,7 +50,9 @@ The viewport height and the decode-drop cap come from
 the height at which its dropped-frame trigger fired, the source pulls both with
 the live preferences at each decision, and `ApplyOutputCaps` writes
 `cap_to_viewport`, `viewport_height_pixels` and `decode_drop_max_height` before
-the filter runs.
+the filter runs. `AdaptiveSource` does this at every automatic decision, with the
+settings snapshot that `SourceRouter` takes for the load supplying `abr.max_height`
+and `abr.max_bitrate_bps`.
 
 The presentation model supplies frame rate, bit depth and video range. The
 capability query includes frame rate and range; codec profile and bit depth
