@@ -31,7 +31,7 @@ gtest_discover_tests(lux_c_api_consumer
   PROPERTIES LABELS integration DISCOVERY_TIMEOUT 60)
 if(TARGET umbra::player_ui)
   target_sources(lux_c_api_consumer PRIVATE
-    c_api_ui_consumer.c c_api_ui_test.cc)
+    c_api_caption_test.cc c_api_ui_consumer.c c_api_ui_test.cc)
   target_link_libraries(lux_c_api_consumer PRIVATE umbra::ui)
 endif()
 

@@ -422,6 +422,28 @@ The UI clock at the take, in microseconds.
 \var lux_ui_frame::section_versions
 The version of each section in the pinned snapshot, indexed by the `LUX_UI_SECTION_*` values.
 
+\struct lux_caption_frame
+The result of taking a caption frame: the version of the pinned caption document and what it holds.
+
+\typedef lux_caption_frame
+The caption frame structure.
+
+\var lux_caption_frame::struct_size
+The caller-supplied size, at least the offset of `cue_count` plus its size.
+
+\var lux_caption_frame::changed
+1 when the version differs from the previous take, otherwise 0. The first take reports 1.
+
+\var lux_caption_frame::version
+The version of the pinned document. It starts at 1 and increases whenever the showing cues, their content or the
+resolved caption preferences change.
+
+\var lux_caption_frame::showing
+The number of text tracks of kind captions or subtitles whose mode is showing.
+
+\var lux_caption_frame::cue_count
+The number of text cues in the pinned document.
+
 \struct lux_ui_effect
 One host effect: a request from the UI that only the host platform or the app can perform.
 
@@ -810,6 +832,10 @@ Reports that the app or tab went to the background. The UI then enters picture-i
 Reports that the app or tab returned to the foreground, which drops a held picture-in-picture request that was
 automatic. It uses no operand.
 
+\def LUX_UI_INTENT_TOGGLE_CAPTIONS
+Asks to hide the showing subtitle or caption track, or to show the one shown last, or the first when none was. It does
+nothing when the player has no such track. It uses no operand.
+
 \fn uint32_t lux_c_api_version(void)
 Returns the ABI version implemented by the library.
 
@@ -1100,3 +1126,24 @@ beside its own frame clock, and keeps the difference to extrapolate the playhead
 Returns `LUX_STATUS_INVALID_ARGUMENT` when `now_us` is null. Returns `LUX_STATUS_INVALID_HANDLE` for an unknown or
 released UI handle, `LUX_STATUS_WRONG_THREAD` off the player's owner thread, and `LUX_STATUS_UNSUPPORTED` in a build
 without the UI module.
+
+\fn lux_status lux_player_take_caption_frame(lux_handle player, lux_caption_frame* frame)
+Reads the showing caption cues and the resolved caption preferences, pins the result and reports its version.
+
+The pinned document stays the same until the next take. Reading the cues is cheap while no text track is showing, and
+a renderer that knows none is showing does not call. The call first runs the player's due tasks and dispatches its
+events, like the UI functions. It needs no UI handle.
+
+Returns `LUX_STATUS_INVALID_ARGUMENT` when `frame` is null or `struct_size` is too small. Returns
+`LUX_STATUS_INVALID_HANDLE` for an unknown player, `LUX_STATUS_WRONG_THREAD` off the player's owner thread, and
+`LUX_STATUS_UNSUPPORTED` in a build without the UI module, in which case the outputs are zeroed.
+
+\fn lux_status lux_player_read_caption_frame(lux_handle player, char* json, size_t* json_size)
+Copies the pinned caption document as one JSON object without a terminator.
+
+The caller passes the capacity in `*json_size`, with a null buffer only when the capacity is 0. When the capacity is
+too small the call writes the needed size and returns `LUX_STATUS_BUFFER_TOO_SMALL`.
+
+Returns `LUX_STATUS_INVALID_ARGUMENT` before the first take, or when `json_size` is null, or when `json` is null with a
+non-zero capacity. Returns `LUX_STATUS_INVALID_HANDLE` for an unknown player, `LUX_STATUS_WRONG_THREAD` off the
+player's owner thread, and `LUX_STATUS_UNSUPPORTED` in a build without the UI module.

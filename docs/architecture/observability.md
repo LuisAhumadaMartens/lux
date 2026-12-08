@@ -107,6 +107,13 @@ statistics model read through `Player::Statistics`. Each player owns a separate 
 that player consume the same model without recomputing values. The player's `qoe.enabled` setting controls only
 that player's model.
 
+The playback state machine is the producer of `FramesDropped`. Each time it reads the port snapshot, which happens at
+every `timeupdate` tick, before a seek, before a port is stopped and before a source load, it reports the growth of
+`PlaybackSnapshot::frames.dropped` since the previous reading. The port counter restarts with each seek generation, so
+the machine reads it first and starts counting from zero again; the statistics model keeps the running total and a seek
+never lowers it. The reference player counts frames passed over by the frame selector and frames expired by its output
+poll. Frames a platform presenter refuses after the player handed them over are not yet part of the count.
+
 CTA-2066 Average Playback Bitrate is total `bitsPlayed` divided by total session media time and is expressed
 in kbit/s. Average Playback Stalled Count is the mean count over all playback sessions. Average Stalled Time
 Percentage is total stall duration divided by total watched time. Average Initial Startup Time is expressed in
@@ -117,6 +124,16 @@ and initialisation segments. Startup failures count only failures before the fir
 a startup or buffering stall. Rendition switches count only updates that change bitrate. Dropped frames are
 renderer-reported frame drops, and live latency is the latest live-edge-to-playhead distance. These Lux-
 specific metrics do not claim CTA-2066 status.
+
+## Playback evidence
+
+The presentation log of [ADR-0052](../adr/0052-record-what-a-player-presents-in-one-log-and-check-it-with-one-tool.md)
+lives in this library but is not part of the logging and tracing facade. `EvidenceLog` (`evidence_log.h`) is the
+bounded recorder that a port writes to, and `evidence_format.h` writes its records as JSON Lines. It differs from
+the trace ring on purpose: records have a fixed layout, a full log refuses new records instead of overwriting old
+ones, and every refusal is reported in the log itself. It is not compiled out, has no categories and no settings,
+and exists only for a player that was created with a recorder. [Playback evidence](playback-evidence.md) holds the
+model.
 
 ## Benchmarks
 

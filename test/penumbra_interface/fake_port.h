@@ -75,12 +75,14 @@ class FakePlayer final : public Player {
   [[nodiscard]] absl::StatusOr<std::optional<DecodedVideoFrame>>
   GetCurrentFrame(uint32_t track_id) const override;
   absl::Status Stop() override;
+  [[nodiscard]] const PlayerConfig& Config() const { return config_; }
   absl::Status RequestData(uint32_t track_id, size_t max_samples);
   absl::Status ReportError(PortError error);
   absl::Status Advance(absl::Duration elapsed);
   absl::Status EmitState(PlayerState state,
                          std::optional<uint32_t> track_id = std::nullopt);
   void SetMediaTime(MediaTime time) { snapshot_.media_time = time; }
+  void SetDroppedFrames(uint64_t count) { snapshot_.frames.dropped = count; }
   void FailNextSeek(const absl::Status& status) {
     seek_failures_.push_back(status);
   }

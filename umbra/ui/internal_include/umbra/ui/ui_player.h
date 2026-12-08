@@ -67,9 +67,22 @@ struct QualityOption {
   friend bool operator==(const QualityOption&, const QualityOption&) = default;
 };
 
+enum class TextOptionKind : std::uint8_t { kSubtitles, kCaptions };
+
+struct TextOption {
+  std::string id;
+  std::string label;
+  std::string language;
+  TextOptionKind kind = TextOptionKind::kSubtitles;
+  bool showing = false;
+  friend bool operator==(const TextOption&, const TextOption&) = default;
+};
+
 struct TrackCatalogue {
   std::vector<AudioOption> audio;
   std::vector<QualityOption> quality;
+  std::vector<TextOption> text;
+  double rate = 1;
   friend bool operator==(const TrackCatalogue&,
                          const TrackCatalogue&) = default;
 };
@@ -98,6 +111,9 @@ class UiPlayer {
   [[nodiscard]] virtual bool SelectAudio(std::string_view id) = 0;
   [[nodiscard]] virtual bool SelectQuality(std::string_view id) = 0;
   [[nodiscard]] virtual bool SelectAutomaticQuality() = 0;
+  [[nodiscard]] virtual bool SelectText(std::string_view id) = 0;
+  virtual void HideText() = 0;
+  virtual void SetRate(double rate) = 0;
   [[nodiscard]] virtual PlayerSample Sample() const = 0;
   [[nodiscard]] virtual TrackCatalogue Tracks() const = 0;
 };

@@ -33,6 +33,7 @@ struct AvPacketDeleter {
 
 struct FfmpegDecoderOptions {
   int32_t video_threads = 0;
+  HardwareFrameWrapper hardware_frame_wrapper;
 };
 
 class FfmpegDecoder final : public WorkerDecoder {
@@ -70,6 +71,7 @@ class FfmpegDecoder final : public WorkerDecoder {
   absl::Status ReceiveFrames();
   absl::Status Output(AvFramePtr frame);
   [[nodiscard]] int64_t ToStreamTicks(Timestamp timestamp) const;
+  absl::Status OpenHardware(const AVCodec& codec);
 
   std::unique_ptr<AVCodecContext, AvCodecContextDeleter> context_;
   std::unique_ptr<AVPacket, AvPacketDeleter> packet_;
@@ -79,6 +81,7 @@ class FfmpegDecoder final : public WorkerDecoder {
   Rational frame_rate_;
   std::vector<uint8_t> extradata_;
   StreamInfo info_;
+  HardwareFrameWrapper hardware_frame_wrapper_;
   bool config_pending_ = false;
   MediaTime next_audio_time_ = MediaTime::Unknown();
 };

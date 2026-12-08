@@ -69,6 +69,7 @@ struct TextCue {
   bool right_to_left = false;
   std::string ruby_annotation;
   AssCuePlacement ass_placement = AssCuePlacement::kNotAss;
+  double ass_script_height = 0.0;
 };
 
 struct BitmapCue {

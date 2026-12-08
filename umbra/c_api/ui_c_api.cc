@@ -32,7 +32,7 @@
 namespace {
 
 static_assert(std::variant_size_v<umbra::ui::Intent> ==
-              LUX_UI_INTENT_APP_FOREGROUNDED + 1);
+              LUX_UI_INTENT_TOGGLE_CAPTIONS + 1);
 static_assert(umbra::ui::kSections.size() == LUX_UI_SECTION_COUNT);
 
 struct UiContext {
@@ -295,6 +295,8 @@ std::optional<umbra::ui::Intent> ToIntent(const lux_ui_intent& intent) {
       return ui::AppBackgrounded{};
     case LUX_UI_INTENT_APP_FOREGROUNDED:
       return ui::AppForegrounded{};
+    case LUX_UI_INTENT_TOGGLE_CAPTIONS:
+      return ui::ToggleCaptions{};
     default:
       return std::nullopt;
   }
