@@ -34,7 +34,13 @@
 namespace penumbra::web {
 namespace {
 
-enum class Presentation : uint8_t { kPending, kReady, kPresenting, kEnded };
+enum class Presentation : uint8_t {
+  kPending,
+  kReady,
+  kPresenting,
+  kStarved,
+  kEnded
+};
 
 struct Segment {
   SharedBytes bytes;
@@ -329,9 +335,9 @@ class Core final : public MediaSourceClient,
     RelieveQuota(*track);
     Evict(*track);
     FinishInput();
-    CloseGap();
+    const bool nudged = CloseGap();
     if (!EvaluateEnd()) {
-      EvaluatePresentation();
+      EvaluatePresentation(nudged);
     }
     GrantEligible();
   }
@@ -360,9 +366,9 @@ class Core final : public MediaSourceClient,
         return;
       }
     }
-    CloseGap();
+    const bool nudged = CloseGap();
     if (!EvaluateEnd()) {
-      EvaluatePresentation();
+      EvaluatePresentation(nudged);
     }
     for (Track& track : tracks_) {
       Evict(track);
@@ -685,10 +691,10 @@ class Core final : public MediaSourceClient,
     });
   }
 
-  void CloseGap() {
+  bool CloseGap() {
     if (!snapshot_.has_value() || snapshot_->advancing || snapshot_->ended ||
         presentation_ == Presentation::kEnded) {
-      return;
+      return false;
     }
     const MediaTime position = snapshot_->current_time;
     const bool leading_gap =
@@ -703,20 +709,20 @@ class Core final : public MediaSourceClient,
         if (track.input_closed) {
           continue;
         }
-        return;
+        return false;
       }
       if (Contains(*ahead, position)) {
         continue;
       }
       if (!leading_gap && ahead->start - position > options_.gap_tolerance) {
-        return;
+        return false;
       }
       if (!target.is_finite() || ahead->start > target) {
         target = ahead->start;
       }
     }
     if (!target.is_finite() || nudged_to_ == target) {
-      return;
+      return false;
     }
     for (const Track& track : tracks_) {
       const bool covered = std::ranges::any_of(
@@ -726,11 +732,12 @@ class Core final : public MediaSourceClient,
       if (!covered &&
           !(track.input_closed &&
             (track.buffered.empty() || track.buffered.back().end <= target))) {
-        return;
+        return false;
       }
     }
     nudged_to_ = target;
     driver_->SetCurrentTime(target);
+    return true;
   }
 
   void FinishInput() {
@@ -769,20 +776,29 @@ class Core final : public MediaSourceClient,
     return true;
   }
 
-  void EvaluatePresentation() {
+  void EvaluatePresentation(bool nudged) {
     if (!snapshot_.has_value()) {
       return;
     }
     const bool element_advancing = snapshot_->advancing;
+    const bool seeking = snapshot_->seeking;
+    const bool element_ended = snapshot_->ended;
+    const ElementReadyState ready_state = snapshot_->ready_state;
     const bool advancing = element_advancing && rate_ > 0.0;
     if (presentation_ == Presentation::kPending) {
       const bool filled = std::ranges::all_of(tracks_, [](const Track& track) {
         return track.appended || track.input_closed;
       });
-      if (!filled || snapshot_->seeking ||
-          snapshot_->ready_state < ElementReadyState::kHaveCurrentData) {
+      if (!filled || seeking ||
+          ready_state < ElementReadyState::kHaveCurrentData) {
         return;
       }
+      presentation_ = Presentation::kReady;
+      Emit(
+          StateChanged{.state = PlayerState::kReady, .track_id = std::nullopt});
+    }
+    if (presentation_ == Presentation::kStarved && !seeking &&
+        ready_state >= ElementReadyState::kHaveFutureData) {
       presentation_ = Presentation::kReady;
       Emit(
           StateChanged{.state = PlayerState::kReady, .track_id = std::nullopt});
@@ -792,10 +808,13 @@ class Core final : public MediaSourceClient,
       Emit(StateChanged{.state = PlayerState::kPresenting,
                         .track_id = std::nullopt});
     } else if (presentation_ == Presentation::kPresenting &&
-               !element_advancing) {
-      presentation_ = Presentation::kReady;
-      Emit(
-          StateChanged{.state = PlayerState::kReady, .track_id = std::nullopt});
+               !element_advancing && !nudged) {
+      const bool ran_dry = rate_ > 0.0 && !seeking && !element_ended &&
+                           ready_state < ElementReadyState::kHaveFutureData;
+      presentation_ = ran_dry ? Presentation::kStarved : Presentation::kReady;
+      Emit(StateChanged{
+          .state = ran_dry ? PlayerState::kStarved : PlayerState::kReady,
+          .track_id = std::nullopt});
     }
   }
 
