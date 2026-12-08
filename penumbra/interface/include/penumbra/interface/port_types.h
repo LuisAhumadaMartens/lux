@@ -100,6 +100,21 @@ struct SyncSettings {
   int32_t audio_offset_ms = 0;
 };
 
+struct TimeRange {
+  MediaTime start;
+  MediaTime end;
+
+  friend constexpr bool operator==(const TimeRange&,
+                                   const TimeRange&) = default;
+};
+
+struct Timeline {
+  MediaTime duration = MediaTime::Unknown();
+  std::optional<TimeRange> seekable;
+
+  friend constexpr bool operator==(const Timeline&, const Timeline&) = default;
+};
+
 struct PlayerConfig {
   int api_version = kApiVersion;
   SeekTicket initial_ticket = 1;
@@ -113,6 +128,7 @@ struct PlayerConfig {
   double playback_rate = 1.0;
   double minimum_audible_rate = 0.25;
   double maximum_audible_rate = 4.0;
+  Timeline timeline;
   std::shared_ptr<EvidenceRecorder> evidence;
 };
 
