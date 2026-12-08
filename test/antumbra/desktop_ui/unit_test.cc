@@ -1169,6 +1169,23 @@ TEST_F(ComposeTest, AvoidsOverlapsForAlignmentOnlyAssCues) {
   }
 }
 
+TEST_F(ComposeTest, InsetsAssCuesByTheirMargins) {
+  const auto bare = umbra::player::AssParser::Parse(
+      "[Script Info]\nPlayResX: 480\nPlayResY: 270\n"
+      "[V4+ Styles]\nFormat: Name, Fontsize, Alignment, MarginL, MarginR, "
+      "MarginV\nStyle: Default,20,7,0,0,0\nStyle: Inset,20,7,60,0,30\n"
+      "[Events]\nFormat: Start,End,Style,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,Default,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,Inset,Text\n");
+  ASSERT_EQ(bare.cues.size(), 2U);
+  const auto plain = CaptionBoxes(Captions({bare.cues[0]}, 1000000));
+  const auto inset = CaptionBoxes(Captions({bare.cues[1]}, 1000000));
+  ASSERT_EQ(plain.size(), 1U);
+  ASSERT_EQ(inset.size(), 1U);
+  EXPECT_NEAR(inset[0].x - plain[0].x, 60.0F, 0.01F);
+  EXPECT_NEAR(inset[0].y - plain[0].y, 30.0F, 0.01F);
+}
+
 TEST_F(ComposeTest, IsADeterministicFunctionOfItsInputs) {
   const DrawList first = Run(testing::Playing, 1.0F, 1234);
   const DrawList second = Run(testing::Playing, 1.0F, 1234);
