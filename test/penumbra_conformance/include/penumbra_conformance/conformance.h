@@ -42,10 +42,12 @@ class RecordingReceiver final : public PlayerCallbacks {
   [[nodiscard]] size_t OutsideCallbackScope() const;
   [[nodiscard]] size_t OffControlSequence() const;
   bool ConsumeGrant(uint32_t track_id, SeekTicket ticket, size_t* max_samples);
+  void SetObserver(std::function<void(const PlayerEvent&)> observer);
 
  private:
   std::shared_ptr<ControlTaskRunner> control_;
   mutable std::mutex mutex_;
+  std::function<void(const PlayerEvent&)> observer_;
   std::vector<PlayerEvent> events_;
   std::vector<bool> consumed_;
   size_t outside_scope_ = 0;
@@ -154,7 +156,8 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   X(StreamProviderConformance, __VA_ARGS__)    \
   X(FallbackDemuxerConformance, __VA_ARGS__)   \
   X(PresentationConformance, __VA_ARGS__)      \
-  X(TruncationConformance, __VA_ARGS__)
+  X(TruncationConformance, __VA_ARGS__)        \
+  X(EvidenceConformance, __VA_ARGS__)
 
 #define LUX_PORT_CONFORMANCE_DECLARE(suite, ...) \
   class suite : public PortConformanceTest {};

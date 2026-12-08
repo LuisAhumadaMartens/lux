@@ -54,6 +54,7 @@ enum class Capability {
   kElementaryStreamStep,
   kElementaryStreamErrorFixture,
   kPresentationFixture,
+  kEvidence,
 };
 
 struct HttpFixture {

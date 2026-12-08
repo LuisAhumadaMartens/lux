@@ -22,10 +22,12 @@ add_library(penumbra_conformance_kit OBJECT
   stream_provider_suite.cc
   fallback_demuxer_suite.cc
   presentation_suite.cc
-  truncation_suite.cc)
+  truncation_suite.cc
+  evidence_suite.cc)
 add_library(penumbra::conformance_kit ALIAS penumbra_conformance_kit)
 target_link_libraries(penumbra_conformance_kit PUBLIC
-  penumbra::conformance_support penumbra::interface umbra::base_test_support umbra::source GTest::gtest)
+  penumbra::conformance_support penumbra::interface umbra::base_test_support
+  umbra::observability umbra::source GTest::gtest)
 lux_target_options(penumbra_conformance_kit)
 
 add_library(penumbra_conformance_main OBJECT conformance_main.cc)

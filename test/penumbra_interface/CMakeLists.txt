@@ -48,7 +48,17 @@ add_test(NAME penumbra_conformance_report
     --output "${CMAKE_CURRENT_BINARY_DIR}/fake_port_conformance_report.json"
     --port fake --port fake_modelled
     --skipped fake:PresentationConformance
-    --ran fake_modelled:PresentationConformance)
+    --skipped fake:EvidenceConformance:ThePortIsAttachedFirstWithTheInitialTicket
+    --skipped fake:EvidenceConformance:EveryFrameEndsAsPresentedOrDroppedOnceInOrder
+    --skipped fake:EvidenceConformance:AudioSpansAreContiguousBetweenSilenceAndSkips
+    --skipped fake:EvidenceConformance:SilenceIsNotRecordedWhileTheClockIsHeld
+    --skipped fake:EvidenceConformance:TheClockRecordFollowsStartRateChangeAndHold
+    --skipped fake:EvidenceConformance:EveryStateEventHasARecordWrittenBeforeIt
+    --skipped fake:EvidenceConformance:AfterASeekNoControlRecordCarriesTheOldTicket
+    --skipped fake:EvidenceConformance:ARecreatedPlayerContinuesTheTicketSequence
+    --ran fake:EvidenceConformance:NothingIsRecordedWithoutARecorder
+    --ran fake_modelled:PresentationConformance
+    --ran fake_modelled:EvidenceConformance)
 
 add_executable(penumbra_broken_port_conformance_test
   fake_harness.cc broken_port_conformance_test.cc)
@@ -90,6 +100,30 @@ foreach(_expectation IN LISTS _broken_port_expectations)
       "--gtest_filter=Conformance/${_suite}.${_case}/${_port}")
   set_tests_properties("${_name}" PROPERTIES WILL_FAIL TRUE)
 endforeach()
+
+function(lux_check_broken_evidence port test diagnostic)
+  add_test(NAME "penumbra_broken_port.${port}.EvidenceConformance.${test}"
+    COMMAND "${Python3_EXECUTABLE}"
+      "${PROJECT_SOURCE_DIR}/test/penumbra_conformance/check_failure.py"
+      --executable "$<TARGET_FILE:penumbra_broken_port_conformance_test>"
+      --case "Conformance/EvidenceConformance.${test}/${port}"
+      --diagnostic "${diagnostic}")
+endfunction()
+
+lux_check_broken_evidence(broken_evidence_no_attach
+  ThePortIsAttachedFirstWithTheInitialTicket "creating the player wrote no record")
+lux_check_broken_evidence(broken_evidence_frame_twice
+  EveryFrameEndsAsPresentedOrDroppedOnceInOrder "times and must end once")
+lux_check_broken_evidence(broken_evidence_audio_gap
+  AudioSpansAreContiguousBetweenSilenceAndSkips "no silence or skip lies between them")
+lux_check_broken_evidence(broken_evidence_silence_while_held
+  SilenceIsNotRecordedWhileTheClockIsHeld "audio was recorded while the clock was held")
+lux_check_broken_evidence(broken_evidence_clock_unrecorded
+  TheClockRecordFollowsStartRateChangeAndHold "starting the clock wrote no clock record")
+lux_check_broken_evidence(broken_evidence_state_unrecorded
+  EveryStateEventHasARecordWrittenBeforeIt "was delivered with no record before it")
+lux_check_broken_evidence(broken_evidence_stale_ticket
+  AfterASeekNoControlRecordCarriesTheOldTicket "after the seek is stale")
 
 file(GLOB _internal_headers CONFIGURE_DEPENDS
   "${PROJECT_SOURCE_DIR}/penumbra/interface/internal_include/penumbra/interface/*.h")

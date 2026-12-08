@@ -279,6 +279,7 @@ PortCase MakeCase(std::string name, FakeFaults faults, bool modelled = false) {
       .capability_query_budget = absl::Milliseconds(1)};
   if (modelled) {
     port_case.capabilities.insert(Capability::kPresentationFixture);
+    port_case.capabilities.insert(Capability::kEvidence);
   } else {
     port_case.capabilities.insert(Capability::kClockAdvance);
   }
@@ -334,6 +335,20 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.truncation_discards_other_track = true}, true));
   cases.push_back(
       MakeCase("broken_half_known_display", {.half_known_display = true}));
+  cases.push_back(MakeCase("broken_evidence_no_attach",
+                           {.evidence_no_attach = true}, true));
+  cases.push_back(MakeCase("broken_evidence_frame_twice",
+                           {.evidence_frame_twice = true}, true));
+  cases.push_back(MakeCase("broken_evidence_audio_gap",
+                           {.evidence_audio_gap = true}, true));
+  cases.push_back(MakeCase("broken_evidence_silence_while_held",
+                           {.evidence_silence_while_held = true}, true));
+  cases.push_back(MakeCase("broken_evidence_clock_unrecorded",
+                           {.evidence_clock_unrecorded = true}, true));
+  cases.push_back(MakeCase("broken_evidence_state_unrecorded",
+                           {.evidence_state_unrecorded = true}, true));
+  cases.push_back(MakeCase("broken_evidence_stale_ticket",
+                           {.evidence_stale_ticket = true}, true));
   return cases;
 }
 

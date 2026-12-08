@@ -48,11 +48,12 @@ def main():
             return 1
     for expectation, result in [(e, "skipped") for e in args.skipped] + [
             (e, "passed") for e in args.ran]:
-        name, _, suite = expectation.partition(":")
-        suite_tests = [t for t in ports[name]["tests"] if t["suite"] == suite]
+        name, suite, *case = expectation.split(":", 2)
+        suite_tests = [t for t in ports[name]["tests"]
+                       if t["suite"] == suite and (not case or t["test"] == case[0])]
         wrong = [t["test"] for t in suite_tests if t["result"] != result]
         if not suite_tests or wrong:
-            print(f"{name} must report every {suite} case as {result}: "
+            print(f"{expectation} must report {result}: "
                   f"{wrong or 'no cases found'}", file=sys.stderr)
             return 1
     for path in (str(output.parent), ""):

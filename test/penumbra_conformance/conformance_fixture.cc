@@ -88,6 +88,8 @@ std::string CapabilityName(Capability capability) {
       return "elementary-stream-error-fixture";
     case Capability::kPresentationFixture:
       return "presentation-fixture";
+    case Capability::kEvidence:
+      return "evidence";
   }
   return "unknown";
 }
@@ -241,12 +243,26 @@ RecordingReceiver::RecordingReceiver(std::shared_ptr<ControlTaskRunner> control)
 absl::Status RecordingReceiver::OnEvent(PlayerEvent event) {
   const bool in_scope = CallbackScope::IsActive();
   const bool on_control = control_->RunsTasksInCurrentSequence();
+  std::function<void(const PlayerEvent&)> observer;
+  {
+    std::scoped_lock const lock(mutex_);
+    outside_scope_ += in_scope ? 0 : 1;
+    off_control_ += on_control ? 0 : 1;
+    observer = observer_;
+  }
+  if (observer) {
+    observer(event);
+  }
   std::scoped_lock const lock(mutex_);
-  outside_scope_ += in_scope ? 0 : 1;
-  off_control_ += on_control ? 0 : 1;
   events_.push_back(std::move(event));
   consumed_.push_back(false);
   return absl::OkStatus();
+}
+
+void RecordingReceiver::SetObserver(
+    std::function<void(const PlayerEvent&)> observer) {
+  std::scoped_lock const lock(mutex_);
+  observer_ = std::move(observer);
 }
 
 std::vector<PlayerEvent> RecordingReceiver::Events() const {

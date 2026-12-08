@@ -410,7 +410,8 @@ const std::vector<conformance::PortCase>& Cases() {
                         conformance::Capability::kByteStreamRangeFixture,
                         conformance::Capability::kByteStreamHttpRangeFixture,
                         conformance::Capability::kByteStreamErrorFixture,
-                        conformance::Capability::kPresentationFixture},
+                        conformance::Capability::kPresentationFixture,
+                        conformance::Capability::kEvidence},
        .capability_query_budget = absl::Milliseconds(1)}};
   return cases;
 }
