@@ -13,6 +13,12 @@ def run(command, cwd=ROOT):
     return subprocess.run(command, check=False, cwd=cwd).returncode
 
 
+def clip_seconds(rate):
+    if rate is None:
+        return 8
+    return int(round(12 * max(1.0, float(rate))))
+
+
 def main():
     if shutil.which("ffmpeg") is None:
         print("SKIP: ffmpeg is unavailable for A/V capture generation")
@@ -35,7 +41,8 @@ def main():
             "--container", "mp4",
             "--fps", "25",
             "--sample-rate", "48000",
-            "--duration", "12" if rate is not None else "8",
+            "--duration", str(clip_seconds(rate)),
+            *(["--beep-ms", "100"] if rate is not None else []),
         ])
         if result != 0:
             return result
