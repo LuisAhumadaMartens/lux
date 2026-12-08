@@ -272,6 +272,7 @@ void FakeMediaSource::Remove(uint64_t operation, uint32_t track_id,
   if (!(start < end)) {
     violations_.emplace_back("removal range is empty");
   }
+  end_requested_ = false;
   Record({.name = "remove",
           .track_id = track_id,
           .operation = operation,

@@ -168,6 +168,41 @@ TEST_P(FlowControlConformance, EndOfStreamIsPerTrackAndEventuallyAggregate) {
   EXPECT_GT(aggregate_ends[0], *audio_end);
 }
 
+TEST_P(FlowControlConformance, TimelineChangesNeverDisturbDelivery) {
+  LUX_PORT_REQUIRE_GRANTS();
+  ASSERT_TRUE(Create().ok());
+  const Timeline finite{.duration = MediaTime::FromSeconds(60),
+                        .seekable = std::nullopt};
+  const Timeline live{.duration = MediaTime::Unknown(),
+                      .seekable = TimeRange{.start = MediaTime::FromSeconds(10),
+                                            .end = MediaTime::FromSeconds(70)}};
+  Run([&] { EXPECT_TRUE(CurrentPlayer().SetTimeline(finite).ok()); });
+  ASSERT_TRUE(Grant(kVideoTrack));
+  Run([&] {
+    EXPECT_TRUE(CurrentPlayer().SetTimeline(live).ok());
+    EXPECT_TRUE(CurrentPlayer().EndOfStream(Ticket(), kVideoTrack).ok());
+    EXPECT_TRUE(CurrentPlayer().SetTimeline(finite).ok());
+  });
+  ASSERT_TRUE(Grant(kAudioTrack));
+  Run([this] {
+    EXPECT_TRUE(CurrentPlayer().EndOfStream(Ticket(), kAudioTrack).ok());
+  });
+  EXPECT_TRUE(WaitForEvents([](const std::vector<PlayerEvent>& events) {
+    return std::ranges::any_of(events, [](const PlayerEvent& event) {
+      const auto* state = std::get_if<StateChanged>(&event.detail);
+      return state != nullptr && state->state == PlayerState::kEndOfStream &&
+             !state->track_id.has_value();
+    });
+  }));
+  Run([&] {
+    EXPECT_TRUE(CurrentPlayer().SetTimeline(live).ok());
+    EXPECT_TRUE(CurrentPlayer().SetTimeline(Timeline{}).ok());
+  });
+  for (const auto& event : Receiver().Events()) {
+    EXPECT_FALSE(std::holds_alternative<PortError>(event.detail));
+  }
+}
+
 TEST_P(FlowControlConformance, FragmentPlayersTakeOneGrantPerFragment) {
   LUX_PORT_REQUIRE(Capability::kFragmentInput);
   LUX_PORT_REQUIRE_GRANTS();

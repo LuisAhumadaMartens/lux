@@ -26,8 +26,16 @@ class FakeSourceBuffer extends EventTarget {
     };
   }
 
+  reopen() {
+    if (this.parent?.readyState === "ended") {
+      this.parent.readyState = "open";
+      this.parent.dispatchEvent(new Event("sourceopen"));
+    }
+  }
+
   appendBuffer(bytes) {
     this.calls.push(["append", bytes]);
+    this.reopen();
     if (this.quotaFailures > 0) {
       this.quotaFailures--;
       throw new DOMException("full", "QuotaExceededError");
@@ -37,6 +45,7 @@ class FakeSourceBuffer extends EventTarget {
 
   remove(start, end) {
     this.calls.push(["remove", start, end]);
+    this.reopen();
     this.updating = true;
   }
 
@@ -77,6 +86,7 @@ class FakeMediaSource extends EventTarget {
     }
     const buffer = new FakeSourceBuffer();
     buffer.type = type;
+    buffer.parent = this;
     this.buffers.push(buffer);
     return buffer;
   }
@@ -430,6 +440,74 @@ test("end of stream with idle buffers ends immediately and reports failures", as
   assert.equal(failing.events.some(([name]) => name === "error"), false);
   await tick();
   assert.deepEqual(failing.events.find(([name]) => name === "error").slice(1, 2), [ElementErrorKind.decode]);
+});
+
+test("a removal to the end of the buffer is followed by the replacement", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  const video = source.buffers[0];
+  environment.controller.append(1, 1, new Uint8Array([1]));
+  environment.controller.remove(2, 1, 3, Number.POSITIVE_INFINITY);
+  const replacement = new Uint8Array([2]);
+  environment.controller.append(3, 1, replacement);
+  await tick();
+  video.ranges = [[0, 5]];
+  video.finish();
+  await tick();
+  assert.deepEqual(video.calls[1], ["remove", 3, Number.POSITIVE_INFINITY]);
+  assert.equal(video.calls.length, 2);
+  video.ranges = [[0, 3]];
+  video.finish();
+  await tick();
+  assert.deepEqual(video.calls[2], ["append", replacement]);
+  video.ranges = [[0, 4]];
+  video.finish();
+  await tick();
+  const operations = environment.events.filter(([name]) => name === "operation");
+  assert.deepEqual(operations.map((entry) => [entry[1], entry[3], entry[4]]), [
+    [1, OperationOutcome.done, [[0, 5]]],
+    [2, OperationOutcome.done, [[0, 3]]],
+    [3, OperationOutcome.done, [[0, 4]]],
+  ]);
+});
+
+test("a removal reopens an ended media source and the end can be requested again", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  const video = source.buffers[0];
+  environment.controller.endOfStream();
+  assert.equal(source.endCalls, 1);
+  assert.equal(source.readyState, "ended");
+  environment.controller.remove(1, 1, 3, Number.POSITIVE_INFINITY);
+  await tick();
+  assert.equal(source.readyState, "open");
+  video.ranges = [[0, 3]];
+  video.finish();
+  await tick();
+  assert.equal(source.endCalls, 1);
+  assert.equal(source.readyState, "open");
+  environment.controller.append(2, 1, new Uint8Array([1]));
+  await tick();
+  video.finish();
+  await tick();
+  environment.controller.endOfStream();
+  assert.equal(source.endCalls, 2);
+  assert.equal(source.readyState, "ended");
+  assert.equal(environment.events.some(([name]) => name === "error"), false);
+});
+
+test("an end requested for a source that already ended is not kept for a reopening", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  const video = source.buffers[0];
+  environment.controller.endOfStream();
+  environment.controller.endOfStream();
+  assert.equal(source.endCalls, 1);
+  environment.controller.remove(1, 1, 3, Number.POSITIVE_INFINITY);
+  video.finish();
+  await tick();
+  assert.equal(source.endCalls, 1);
+  assert.equal(source.readyState, "open");
 });
 
 test("changeType is queued behind appends", async () => {

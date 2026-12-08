@@ -242,6 +242,8 @@ class PlaybackStateMachine {
   void OnSourceFailed(base::ErrorDetail detail);
   void OnSourceDuration(penumbra::MediaTime duration);
   void OnSourceSeekableRange(std::optional<SeekableRange> range);
+  [[nodiscard]] penumbra::Timeline CurrentTimeline() const;
+  void PushTimeline();
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
   bool ServeGrant(TrackState& track);

@@ -34,14 +34,22 @@
 namespace penumbra::web {
 namespace {
 
-enum class Presentation : uint8_t { kPending, kReady, kPresenting, kEnded };
+enum class Presentation : uint8_t {
+  kPending,
+  kReady,
+  kPresenting,
+  kStarved,
+  kEnded
+};
 
 struct Segment {
   SharedBytes bytes;
   MediaTime start = MediaTime::Unknown();
   MediaTime end = MediaTime::Unknown();
   std::vector<MediaTime> random_access_points;
+  std::optional<MediaTime> trim_from;
   bool media = false;
+  bool discarded = false;
 };
 
 struct Operation {
@@ -192,6 +200,32 @@ class Core final : public MediaSourceClient,
     return absl::OkStatus();
   }
 
+  absl::Status TruncateTrack(SeekTicket ticket, uint32_t track_id,
+                             MediaTime from) {
+    if (stopped_) {
+      return absl::FailedPreconditionError("player is stopped");
+    }
+    if (ticket < ticket_) {
+      return absl::OkStatus();
+    }
+    Track* track = Find(track_id);
+    if (ticket > ticket_ || track == nullptr || !from.is_finite()) {
+      return absl::InvalidArgumentError("unknown track, ticket or position");
+    }
+    if (from < EstimatedTime() + options_.truncation_guard) {
+      return absl::OutOfRangeError("truncation inside the guard");
+    }
+    if (presentation_ == Presentation::kEnded) {
+      return absl::FailedPreconditionError("track has reported its end");
+    }
+    if (failed_) {
+      return absl::OkStatus();
+    }
+    Truncate(*track, from);
+    ScheduleService();
+    return absl::OkStatus();
+  }
+
   absl::Status Seek(SeekTicket ticket, MediaTime position) {
     if (stopped_) {
       return absl::FailedPreconditionError("player is stopped");
@@ -329,9 +363,9 @@ class Core final : public MediaSourceClient,
     RelieveQuota(*track);
     Evict(*track);
     FinishInput();
-    CloseGap();
+    const bool nudged = CloseGap();
     if (!EvaluateEnd()) {
-      EvaluatePresentation();
+      EvaluatePresentation(nudged);
     }
     GrantEligible();
   }
@@ -360,9 +394,9 @@ class Core final : public MediaSourceClient,
         return;
       }
     }
-    CloseGap();
+    const bool nudged = CloseGap();
     if (!EvaluateEnd()) {
-      EvaluatePresentation();
+      EvaluatePresentation(nudged);
     }
     for (Track& track : tracks_) {
       Evict(track);
@@ -533,9 +567,56 @@ class Core final : public MediaSourceClient,
     }
     const uint64_t id = next_operation_++;
     SharedBytes bytes = segment.bytes;
+    const std::optional<MediaTime> trim_from = segment.trim_from;
     track.operations.push_back(
         {.id = id, .append = true, .segment = std::move(segment)});
     driver_->Append(id, track.id, std::move(bytes));
+    if (trim_from.has_value()) {
+      Remove(track, *trim_from, MediaTime::Infinite());
+    }
+  }
+
+  void Truncate(Track& track, MediaTime from) {
+    const auto lies_at_or_after = [from](const Segment& segment) {
+      return segment.media && segment.start >= from;
+    };
+    const auto cut = [from](Segment& segment) {
+      if (!segment.media || segment.end <= from) {
+        return;
+      }
+      segment.end = from;
+      segment.trim_from = from;
+      std::erase_if(segment.random_access_points,
+                    [from](MediaTime point) { return point >= from; });
+    };
+    for (Operation& operation : track.operations) {
+      if (!operation.append) {
+        continue;
+      }
+      if (lies_at_or_after(operation.segment)) {
+        operation.segment.discarded = true;
+      } else {
+        cut(operation.segment);
+      }
+    }
+    auto first = std::ranges::find_if(track.held, lies_at_or_after);
+    while (first != track.held.begin() && !std::prev(first)->media) {
+      --first;
+    }
+    track.held.erase(first, track.held.end());
+    std::ranges::for_each(track.held, cut);
+    std::erase_if(track.random_access_points,
+                  [from](MediaTime point) { return point >= from; });
+    if (track.settled_end.is_finite() && track.settled_end > from) {
+      track.settled_end = from;
+    }
+    track.granted = false;
+    track.input_closed = false;
+    track.needs_initialization = true;
+    end_signalled_ = false;
+    if (track.appended || !track.operations.empty()) {
+      Remove(track, from, MediaTime::Infinite());
+    }
   }
 
   void Resubmit(Track& track) {
@@ -548,6 +629,13 @@ class Core final : public MediaSourceClient,
   }
 
   void SettleAppend(Track& track, Segment segment, OperationOutcome outcome) {
+    if (segment.discarded) {
+      if (outcome == OperationOutcome::kFailed) {
+        Fail(absl::DataLossError("the source buffer rejected an append"),
+             PortErrorCategory::kDecode, RecoveryHint::kRecreate);
+      }
+      return;
+    }
     switch (outcome) {
       case OperationOutcome::kDone:
         if (!segment.media) {
@@ -685,10 +773,10 @@ class Core final : public MediaSourceClient,
     });
   }
 
-  void CloseGap() {
+  bool CloseGap() {
     if (!snapshot_.has_value() || snapshot_->advancing || snapshot_->ended ||
         presentation_ == Presentation::kEnded) {
-      return;
+      return false;
     }
     const MediaTime position = snapshot_->current_time;
     const bool leading_gap =
@@ -703,20 +791,20 @@ class Core final : public MediaSourceClient,
         if (track.input_closed) {
           continue;
         }
-        return;
+        return false;
       }
       if (Contains(*ahead, position)) {
         continue;
       }
       if (!leading_gap && ahead->start - position > options_.gap_tolerance) {
-        return;
+        return false;
       }
       if (!target.is_finite() || ahead->start > target) {
         target = ahead->start;
       }
     }
     if (!target.is_finite() || nudged_to_ == target) {
-      return;
+      return false;
     }
     for (const Track& track : tracks_) {
       const bool covered = std::ranges::any_of(
@@ -726,11 +814,12 @@ class Core final : public MediaSourceClient,
       if (!covered &&
           !(track.input_closed &&
             (track.buffered.empty() || track.buffered.back().end <= target))) {
-        return;
+        return false;
       }
     }
     nudged_to_ = target;
     driver_->SetCurrentTime(target);
+    return true;
   }
 
   void FinishInput() {
@@ -769,20 +858,29 @@ class Core final : public MediaSourceClient,
     return true;
   }
 
-  void EvaluatePresentation() {
+  void EvaluatePresentation(bool nudged) {
     if (!snapshot_.has_value()) {
       return;
     }
     const bool element_advancing = snapshot_->advancing;
+    const bool seeking = snapshot_->seeking;
+    const bool element_ended = snapshot_->ended;
+    const ElementReadyState ready_state = snapshot_->ready_state;
     const bool advancing = element_advancing && rate_ > 0.0;
     if (presentation_ == Presentation::kPending) {
       const bool filled = std::ranges::all_of(tracks_, [](const Track& track) {
         return track.appended || track.input_closed;
       });
-      if (!filled || snapshot_->seeking ||
-          snapshot_->ready_state < ElementReadyState::kHaveCurrentData) {
+      if (!filled || seeking ||
+          ready_state < ElementReadyState::kHaveCurrentData) {
         return;
       }
+      presentation_ = Presentation::kReady;
+      Emit(
+          StateChanged{.state = PlayerState::kReady, .track_id = std::nullopt});
+    }
+    if (presentation_ == Presentation::kStarved && !seeking &&
+        ready_state >= ElementReadyState::kHaveFutureData) {
       presentation_ = Presentation::kReady;
       Emit(
           StateChanged{.state = PlayerState::kReady, .track_id = std::nullopt});
@@ -792,17 +890,21 @@ class Core final : public MediaSourceClient,
       Emit(StateChanged{.state = PlayerState::kPresenting,
                         .track_id = std::nullopt});
     } else if (presentation_ == Presentation::kPresenting &&
-               !element_advancing) {
-      presentation_ = Presentation::kReady;
-      Emit(
-          StateChanged{.state = PlayerState::kReady, .track_id = std::nullopt});
+               !element_advancing && !nudged) {
+      const bool ran_dry = rate_ > 0.0 && !seeking && !element_ended &&
+                           ready_state < ElementReadyState::kHaveFutureData;
+      presentation_ = ran_dry ? Presentation::kStarved : Presentation::kReady;
+      Emit(StateChanged{
+          .state = ran_dry ? PlayerState::kStarved : PlayerState::kReady,
+          .track_id = std::nullopt});
     }
   }
 
   [[nodiscard]] static size_t UnsettledSegments(const Track& track) {
     const auto media =
         std::ranges::count_if(track.operations, [](const Operation& operation) {
-          return operation.append && operation.segment.media;
+          return operation.append && operation.segment.media &&
+                 !operation.segment.discarded;
         });
     return static_cast<size_t>(media) + track.held.size();
   }
@@ -981,6 +1083,11 @@ class MsePlayer final : public Player {
     const PortCallScope scope;
     return core_->Flush(ticket);
   }
+  absl::Status TruncateTrack(SeekTicket ticket, uint32_t track_id,
+                             MediaTime from) override {
+    const PortCallScope scope;
+    return core_->TruncateTrack(ticket, track_id, from);
+  }
   absl::Status SetPlaybackRate(double rate) override {
     const PortCallScope scope;
     return core_->SetPlaybackRate(rate);
@@ -1046,7 +1153,9 @@ absl::Status ValidateConfig(const PlayerConfig& config,
       !options.eviction_step.is_finite() ||
       options.eviction_step <= TimeDelta::Zero() ||
       !options.gap_tolerance.is_finite() ||
-      options.gap_tolerance < TimeDelta::Zero()) {
+      options.gap_tolerance < TimeDelta::Zero() ||
+      !options.truncation_guard.is_finite() ||
+      options.truncation_guard < TimeDelta::Zero()) {
     return absl::InvalidArgumentError("invalid player options");
   }
   return absl::OkStatus();
