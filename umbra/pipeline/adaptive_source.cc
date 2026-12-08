@@ -2492,7 +2492,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         queue.segment_end = std::min(queue.segment_end, queue.clip_end);
       }
     }
+    queue.awaiting_key =
+        !queue.has_segment || !queue.segment_track.has_value() ||
+        *queue.segment_track != media.track ||
+        queue.discontinuity_sequence != media.segment.discontinuity_sequence;
     queue.discontinuity_sequence = media.segment.discontinuity_sequence;
+    queue.segment_track = media.track;
     queue.has_segment = true;
     if (media_track != nullptr) {
       timelines_.at(static_cast<size_t>(media.kind)) = media_track->timeline;
@@ -2842,6 +2847,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     sample.track_id = id;
+    if (type == penumbra::StreamType::kVideo &&
+        !AcceptVideoSample(QueueFor(id), sample)) {
+      return;
+    }
     if (sample.config_change != nullptr) {
       auto updated =
           std::make_shared<penumbra::StreamInfo>(*sample.config_change);
@@ -2875,6 +2884,30 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     UpdateLastEnd(queue, sample);
     queue.samples.push_back(std::move(sample));
     Deliver(id, queue);
+  }
+
+  static bool AcceptVideoSample(Queue& queue, penumbra::EncodedSample& sample) {
+    if (queue.awaiting_key) {
+      if (!sample.key_frame) {
+        queue.dropped_discontinuity |= sample.discontinuity;
+        if (sample.config_change != nullptr) {
+          queue.dropped_config = std::move(sample.config_change);
+        }
+        return false;
+      }
+      queue.awaiting_key = false;
+    }
+    if (queue.dropped_discontinuity) {
+      sample.discontinuity = true;
+      queue.dropped_discontinuity = false;
+    }
+    if (queue.dropped_config != nullptr) {
+      if (sample.config_change == nullptr) {
+        sample.config_change = std::move(queue.dropped_config);
+      }
+      queue.dropped_config.reset();
+    }
+    return true;
   }
 
   void OnDemuxTimedMetadata(fetch::StreamKind kind,
@@ -2966,7 +2999,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     penumbra::MediaTime overlap_cutoff = penumbra::MediaTime::Unknown();
     penumbra::MediaTime clip_end = penumbra::MediaTime::Unknown();
     std::int64_t discontinuity_sequence = 0;
+    std::optional<manifest::TrackId> segment_track;
     bool has_segment = false;
+    bool awaiting_key = false;
+    bool dropped_discontinuity = false;
+    std::shared_ptr<const penumbra::StreamInfo> dropped_config;
     bool ended = false;
     bool eos_sent = false;
   };
@@ -3798,6 +3835,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     queue.overlap_cutoff = penumbra::MediaTime::Unknown();
     queue.clip_end = penumbra::MediaTime::Unknown();
     queue.has_segment = false;
+    queue.segment_track.reset();
+    queue.awaiting_key = false;
+    queue.dropped_discontinuity = false;
+    queue.dropped_config.reset();
   }
 
   void Fail(const absl::Status& status) {

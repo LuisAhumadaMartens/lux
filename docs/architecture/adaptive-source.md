@@ -132,6 +132,20 @@ Seeking uses each selected track's segment index. Accurate mode keeps the
 requested decode position so the playback state machine can discard frames
 until the target. Fast mode starts decoding at the preceding segment boundary,
 or at the nearest boundary when requested.
+
+A segment is not always an access point. Without `EXT-X-INDEPENDENT-SEGMENTS`, a segment may start in the middle of a
+group of pictures. Apple's Bip Bop 16:9 vector has segments whose first access unit is a P frame, because its key
+frames fall a few frames into the segment. Decoding from that sample is harmless when the decoder already holds the
+references, and wrong when it does not. After a seek, after a switch to another rendition and after a discontinuity,
+the decoder holds the old stream's references and parameter sets, so FFmpeg's H.264 decoder reads slices of the new
+stream against the old picture size and reports `first_mb_in_slice overflow`, `mb_type too large` and `concealing ...
+errors in P frame` for every frame-thread context (#994). The source therefore drops the video samples of the first
+segment after one of those events until the first key frame. The first sample it keeps carries the discontinuity flag
+and the configuration change of the samples it dropped. A segment that has no key frame at all is dropped, and the
+rule ends at the next segment, so a stream whose key frames are not flagged still plays, with the old behaviour. Audio
+is not affected. A seek into such a segment presents video from its first key frame, up to one group of pictures after
+the requested position, while the audio starts at the requested position. Fetching the preceding segment to decode from
+the real access point stays open work.
 For DASH, a seek selects tracks from the destination period, preferring the
 selected audio language and role where they are available, and retaining that
 preference across periods without audio. Language alone is preferred if the
