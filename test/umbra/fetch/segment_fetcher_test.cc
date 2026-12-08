@@ -1314,6 +1314,311 @@ TEST(SegmentFetcherTest, SeekCancelsInFlightRequests) {
   EXPECT_EQ(fixture.State(StreamKind::kVideo), LoaderState::kIdle);
 }
 
+std::optional<uint64_t> RestartStream(Fixture& fixture, StreamKind kind,
+                                      int64_t earliest, int64_t latest,
+                                      RestartAlignment alignment) {
+  std::optional<uint64_t> generation;
+  fixture.Run([&] {
+    generation =
+        fixture.fetcher->RestartStream(kind, {.earliest = Seconds(earliest),
+                                              .latest = Seconds(latest),
+                                              .alignment = alignment});
+  });
+  return generation;
+}
+
+std::vector<int64_t> MediaSequencesAfterRestart(Fixture& fixture,
+                                                StreamKind kind,
+                                                uint64_t generation) {
+  std::vector<int64_t> sequences;
+  for (const Event& event : fixture.sink->events) {
+    if (event.kind == Event::Kind::kMedia && event.stream == kind &&
+        event.generation == generation) {
+      sequences.push_back(event.sequence);
+    }
+  }
+  return sequences;
+}
+
+class RestartStreamTest : public ::testing::Test {
+ protected:
+  void SelectVideo(size_t count = 10) {
+    fixture.Create();
+    fixture.policy->Set(Seconds(8), Seconds(8));
+    fixture.Select(StreamKind::kVideo,
+                   MakeTrack("v1", StreamKind::kVideo,
+                             MakeIndex(IndexOptions().Count(count))));
+    fixture.Settle();
+    fixture.sink->events.clear();
+  }
+
+  void Resume() {
+    fixture.policy->Set(Seconds(80), Seconds(80));
+    fixture.Run([&] { fixture.fetcher->OnBufferChanged(); });
+    fixture.Settle();
+  }
+
+  Fixture fixture;
+};
+
+TEST_F(RestartStreamTest, TheSegmentContainingTheEarliestTimeIsFetchedFirst) {
+  SelectVideo();
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 22, 30,
+                    RestartAlignment::kSegmentContainingEarliest);
+  ASSERT_TRUE(generation.has_value());
+  Resume();
+  const std::vector<int64_t> sequences =
+      MediaSequencesAfterRestart(fixture, StreamKind::kVideo, *generation);
+  ASSERT_FALSE(sequences.empty());
+  EXPECT_EQ(sequences.front(), 5);
+  EXPECT_EQ(sequences.back(), 9);
+}
+
+TEST_F(RestartStreamTest,
+       TheFirstSegmentAtOrAfterTheEarliestTimeIsFetchedFirst) {
+  SelectVideo();
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 22, 40,
+                    RestartAlignment::kFirstSegmentAtOrAfterEarliest);
+  ASSERT_TRUE(generation.has_value());
+  Resume();
+  EXPECT_EQ(MediaSequencesAfterRestart(fixture, StreamKind::kVideo, *generation)
+                .front(),
+            6);
+}
+
+TEST_F(RestartStreamTest, ASegmentStartingAtTheEarliestTimeIsUsed) {
+  SelectVideo();
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 24, 40,
+                    RestartAlignment::kFirstSegmentAtOrAfterEarliest);
+  ASSERT_TRUE(generation.has_value());
+  Resume();
+  EXPECT_EQ(MediaSequencesAfterRestart(fixture, StreamKind::kVideo, *generation)
+                .front(),
+            6);
+}
+
+TEST_F(RestartStreamTest, NeverStartsPastTheSegmentContainingTheLatestTime) {
+  SelectVideo();
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 22, 23,
+                    RestartAlignment::kFirstSegmentAtOrAfterEarliest);
+  ASSERT_TRUE(generation.has_value());
+  Resume();
+  EXPECT_EQ(MediaSequencesAfterRestart(fixture, StreamKind::kVideo, *generation)
+                .front(),
+            5);
+}
+
+TEST_F(RestartStreamTest,
+       TheLastSegmentIsUsedWhenNoneStartsAfterTheEarliestTime) {
+  SelectVideo();
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 38, 39,
+                    RestartAlignment::kFirstSegmentAtOrAfterEarliest);
+  ASSERT_TRUE(generation.has_value());
+  Resume();
+  EXPECT_EQ(
+      MediaSequencesAfterRestart(fixture, StreamKind::kVideo, *generation),
+      (std::vector<int64_t>{9}));
+}
+
+TEST_F(RestartStreamTest, AnEarliestTimeBeyondTheIndexEndsTheStream) {
+  SelectVideo();
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 60, 70,
+                    RestartAlignment::kSegmentContainingEarliest);
+  ASSERT_TRUE(generation.has_value());
+  Resume();
+  EXPECT_TRUE(
+      MediaSequencesAfterRestart(fixture, StreamKind::kVideo, *generation)
+          .empty());
+  ASSERT_FALSE(fixture.sink->events.empty());
+  EXPECT_EQ(fixture.sink->events.back().kind, Event::Kind::kEnd);
+  EXPECT_EQ(fixture.sink->events.back().generation, *generation);
+}
+
+TEST_F(RestartStreamTest,
+       InFlightRequestsAreCancelledAndNothingStartsUntilScheduled) {
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  ASSERT_GT(fixture.InFlight(), 0U);
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 20, 30,
+                    RestartAlignment::kSegmentContainingEarliest);
+  ASSERT_TRUE(generation.has_value());
+  EXPECT_EQ(fixture.InFlight(), 0U);
+  EXPECT_EQ(fixture.State(StreamKind::kVideo), LoaderState::kIdle);
+  fixture.policy->Set(Seconds(80), Seconds(80));
+  fixture.Run([&] { fixture.fetcher->OnBufferChanged(); });
+  EXPECT_GT(fixture.InFlight(), 0U);
+}
+
+TEST_F(RestartStreamTest, NothingFromTheEarlierPositionIsDelivered) {
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  fixture.transport->Pump(2);
+  fixture.sink->events.clear();
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 28, 36,
+                    RestartAlignment::kSegmentContainingEarliest);
+  ASSERT_TRUE(generation.has_value());
+  Resume();
+  for (const Event& event : fixture.sink->events) {
+    EXPECT_EQ(event.generation, *generation);
+    if (event.kind == Event::Kind::kMedia) {
+      EXPECT_GE(event.sequence, 7);
+    }
+  }
+}
+
+TEST_F(RestartStreamTest,
+       TheInitialisationSegmentIsDeliveredAgainFromTheCache) {
+  SelectVideo();
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 20, 30,
+                    RestartAlignment::kSegmentContainingEarliest);
+  ASSERT_TRUE(generation.has_value());
+  Resume();
+  ASSERT_FALSE(fixture.sink->events.empty());
+  EXPECT_EQ(fixture.sink->events.front().kind, Event::Kind::kInit);
+  EXPECT_TRUE(fixture.sink->events.front().from_cache);
+  EXPECT_EQ(fixture.sink->events.front().generation, *generation);
+  size_t init_requests = 0;
+  for (const std::string& line : fixture.Log()) {
+    if (line.starts_with("init ")) {
+      ++init_requests;
+    }
+  }
+  EXPECT_EQ(init_requests, 1U);
+}
+
+TEST_F(RestartStreamTest, TheOtherStreamKeepsItsRequestsAndItsGeneration) {
+  fixture.Create();
+  fixture.policy->Set(Seconds(0), Seconds(0));
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  fixture.Select(
+      StreamKind::kAudio,
+      MakeTrack(
+          "a1", StreamKind::kAudio,
+          MakeIndex(IndexOptions().Base("https://cdn.test/a1").Count(10))));
+  fixture.Settle();
+  fixture.policy->Set(Seconds(8), Seconds(8));
+  fixture.Run([&] { fixture.fetcher->OnBufferChanged(); });
+  fixture.sink->events.clear();
+  const size_t video_in_flight = fixture.InFlight();
+  const auto generation =
+      RestartStream(fixture, StreamKind::kAudio, 24, 32,
+                    RestartAlignment::kSegmentContainingEarliest);
+  ASSERT_TRUE(generation.has_value());
+  EXPECT_LE(fixture.InFlight(), video_in_flight);
+  Resume();
+  const std::vector<int64_t> video =
+      MediaSequencesAfterRestart(fixture, StreamKind::kVideo, 0);
+  EXPECT_TRUE(video.empty());
+  for (const Event& event : fixture.sink->events) {
+    if (event.stream == StreamKind::kAudio) {
+      EXPECT_EQ(event.generation, *generation);
+    } else {
+      EXPECT_LT(event.generation, *generation);
+    }
+  }
+  const std::vector<int64_t> audio =
+      MediaSequencesAfterRestart(fixture, StreamKind::kAudio, *generation);
+  ASSERT_FALSE(audio.empty());
+  EXPECT_EQ(audio.front(), 6);
+}
+
+TEST_F(RestartStreamTest, ADeferredIndexIsResolvedBeforeTheStartIsChosen) {
+  fixture.resolver->index = MakeIndex(IndexOptions().Count(10).NoInit());
+  fixture.Create();
+  fixture.policy->Set(Seconds(0), Seconds(0));
+  fixture.Select(StreamKind::kVideo,
+                 MakeDeferredTrack("v1", "https://cdn.test/v1/media.m3u8"));
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 22, 40,
+                    RestartAlignment::kFirstSegmentAtOrAfterEarliest);
+  ASSERT_TRUE(generation.has_value());
+  Resume();
+  EXPECT_EQ(fixture.sink->Count(Event::Kind::kIndex), 1U);
+  EXPECT_EQ(MediaSequencesAfterRestart(fixture, StreamKind::kVideo, *generation)
+                .front(),
+            6);
+}
+
+TEST_F(RestartStreamTest,
+       ASelectionDropsTheAlignmentOfARestartThatWaitsForItsIndex) {
+  fixture.resolver->index = MakeIndex(IndexOptions().Count(10).NoInit());
+  fixture.Create();
+  fixture.policy->Set(Seconds(0), Seconds(0));
+  fixture.Select(StreamKind::kVideo,
+                 MakeDeferredTrack("v1", "https://cdn.test/v1/media.m3u8"));
+  ASSERT_TRUE(RestartStream(fixture, StreamKind::kVideo, 22, 40,
+                            RestartAlignment::kFirstSegmentAtOrAfterEarliest)
+                  .has_value());
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack(
+          "v2", StreamKind::kVideo,
+          MakeIndex(IndexOptions().Base("https://cdn.test/v2").Count(10))),
+      SwitchMode::kCancelInFlight);
+  Resume();
+  const std::vector<int64_t> sequences =
+      fixture.sink->MediaSequences(StreamKind::kVideo);
+  ASSERT_FALSE(sequences.empty());
+  EXPECT_EQ(sequences.front(), 5);
+}
+
+TEST_F(RestartStreamTest, RefusesWhatItCannotRestartAndChangesNothing) {
+  fixture.Create();
+  EXPECT_FALSE(RestartStream(fixture, StreamKind::kVideo, 0, 4,
+                             RestartAlignment::kSegmentContainingEarliest)
+                   .has_value());
+  SelectVideo();
+  EXPECT_FALSE(RestartStream(fixture, StreamKind::kAudio, 0, 4,
+                             RestartAlignment::kSegmentContainingEarliest)
+                   .has_value());
+  EXPECT_FALSE(RestartStream(fixture, StreamKind::kVideo, 8, 4,
+                             RestartAlignment::kSegmentContainingEarliest)
+                   .has_value());
+  std::optional<uint64_t> unknown;
+  fixture.Run([&] {
+    unknown = fixture.fetcher->RestartStream(
+        StreamKind::kVideo,
+        {.earliest = penumbra::MediaTime::Unknown(),
+         .latest = Seconds(4),
+         .alignment = RestartAlignment::kSegmentContainingEarliest});
+  });
+  EXPECT_FALSE(unknown.has_value());
+  Resume();
+  EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo),
+            (std::vector<int64_t>{2, 3, 4, 5, 6, 7, 8, 9}));
+}
+
+TEST_F(RestartStreamTest, AFailedStreamRefusesARestart) {
+  penumbra::test::HttpScript failing = BodyScript();
+  failing.status = 404;
+  ASSERT_TRUE(fixture.transport->SetScript(failing).ok());
+  fixture.Create();
+  fixture.policy->Set(Seconds(80), Seconds(80));
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo,
+                           MakeIndex(IndexOptions().NoInit().Count(3))));
+  fixture.Settle();
+  ASSERT_EQ(fixture.State(StreamKind::kVideo), LoaderState::kError);
+  EXPECT_FALSE(RestartStream(fixture, StreamKind::kVideo, 4, 8,
+                             RestartAlignment::kSegmentContainingEarliest)
+                   .has_value());
+}
+
 TEST(SegmentFetcherTest, ConcurrencyLimitsAreNeverExceeded) {
   Fixture fixture;
   FetchConfig config;
