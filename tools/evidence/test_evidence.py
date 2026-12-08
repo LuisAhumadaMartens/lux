@@ -238,6 +238,16 @@ class IntegrityRuleTest(unittest.TestCase):
         self.assertEqual(
             self.check(text, expectation(require=["C12"])).status, evidence.PASSED)
 
+    def test_a_browser_log_needs_no_port_attached_record(self):
+        text = "\n".join([
+            '{"schema":1,"kind":"header","producer":"web"}', PRESENTED, ""])
+        self.assertEqual(
+            self.check(text, expectation(require=["C1"])).status, evidence.PASSED)
+        text = "\n".join([
+            '{"schema":1,"kind":"header","producer":"other"}', PRESENTED, ""])
+        self.assertEqual(
+            self.check(text, expectation(require=["C1"])).status, evidence.FAILED)
+
     def test_every_rule_about_port_records_is_marked(self):
         element_only = {info.identifier for info in evidence.RULES if not info.port}
         self.assertEqual(element_only, {"C0", "C11", "C12"})

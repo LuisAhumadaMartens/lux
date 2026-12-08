@@ -83,10 +83,23 @@ def _coverage_problems(ticket, stamped):
     for before, after in zip(present, present[1:]):
         if after > before + 1:
             first, last = before + 1, after - 1
+            allowed = _unobserved_frames(seen[before][0], seen[after][0])
+            if last - first + 1 <= allowed:
+                continue
             lines = seen[before][0].lines + seen[after][0].lines
             problems.append((f"ticket {ticket}: {_describe_run(first, last)}",
                              lines))
     return problems
+
+
+def _unobserved_frames(before, after):
+    if before.presented is None or after.presented is None:
+        return 0
+    counted_before = before.presented.get("presented_frames")
+    counted_after = after.presented.get("presented_frames")
+    if counted_before is None or counted_after is None:
+        return 0
+    return max(counted_after - counted_before - 1, 0)
 
 
 def every_frame_once(log, expectation):
@@ -156,7 +169,23 @@ def _first_presented(frames, ticket):
     return None
 
 
-def _check_seek(video, seek, first):
+def _unobserved_before(frames, first):
+    counted = first.presented.get("presented_frames")
+    if counted is None:
+        return 0
+    previous = None
+    for frame in frames:
+        if frame is first:
+            break
+        if (frame.presented is not None
+                and frame.presented.get("presented_frames") is not None):
+            previous = frame
+    if previous is None:
+        return 0
+    return max(counted - previous.presented.get("presented_frames") - 1, 0)
+
+
+def _check_seek(video, seek, first, frames):
     mode = seek.get("mode")
     target = seek.get("target_us")
     resolved = seek.get("resolved_us")
@@ -169,7 +198,8 @@ def _check_seek(video, seek, first):
         if target is None:
             return (f"the seek of ticket {ticket} has no target_us", lines)
         wanted = _expected_index(video, first.stream, target)
-        if first.index != wanted:
+        late = first.index - wanted
+        if late < 0 or late > _unobserved_before(frames, first):
             return (f"after the accurate seek of ticket {ticket} to {target} "
                     f"us the first frame is {first.index} and the frame at "
                     f"the target is {wanted}", lines)
@@ -218,7 +248,7 @@ def first_frame_after_seek(log, expectation):
                     f"the last seek, of ticket {seek.ticket}, presented no "
                     f"frame", (seek.line,)))
             continue
-        problem = _check_seek(video, seek, first)
+        problem = _check_seek(video, seek, first, frames)
         if problem is not None:
             problems.append(problem)
     if problems:

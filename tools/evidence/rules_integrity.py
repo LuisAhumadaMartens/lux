@@ -1,5 +1,7 @@
 import evidence
 
+BROWSER_PRODUCER = "web"
+
 
 def complete(log, expectation):
     lost = log.of_kind("lost")
@@ -8,7 +10,9 @@ def complete(log, expectation):
         return evidence.failed(
             f"the log refused {refused} records",
             [record.line for record in lost])
-    if expectation.needs_port() and not log.of_kind("port_attached"):
+    browser = log.header.get("producer") == BROWSER_PRODUCER
+    if (expectation.needs_port() and not browser
+            and not log.of_kind("port_attached")):
         return evidence.failed(
             "a required rule needs port records and the port wrote none")
     return evidence.passed()
