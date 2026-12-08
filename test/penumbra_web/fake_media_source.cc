@@ -172,6 +172,9 @@ class FakeMediaSource::Driver final : public MediaSourceDriver {
   void Open(OpenRequest request, MediaSourceClient* client) override {
     source_->Open(std::move(request), client);
   }
+  void SetTimeline(const Timeline& timeline) override {
+    source_->SetTimeline(timeline);
+  }
   void Append(uint64_t operation, uint32_t track_id,
               SharedBytes bytes) override {
     source_->Append(operation, track_id, std::move(bytes));
@@ -236,6 +239,15 @@ void FakeMediaSource::Open(OpenRequest request, MediaSourceClient* client) {
   }
   request_ = std::move(request);
   Record({.name = "open", .text = {}});
+}
+
+void FakeMediaSource::SetTimeline(const Timeline& timeline) {
+  Record({.name = "timeline", .text = {}});
+  if (pending_.empty()) {
+    timeline_ = timeline;
+    return;
+  }
+  pending_timeline_ = timeline;
 }
 
 void FakeMediaSource::CheckOperation(uint64_t operation, uint32_t track_id) {
@@ -384,6 +396,10 @@ size_t FakeMediaSource::Settle(size_t count) {
     }
     result.buffered = Merge(segments);
     client_->OnOperation(std::move(result));
+  }
+  if (pending_.empty() && pending_timeline_.has_value()) {
+    timeline_ = *pending_timeline_;
+    pending_timeline_.reset();
   }
   return settled;
 }

@@ -91,6 +91,10 @@ function clampRate(rate) {
   return Math.min(maximumRate, Math.max(minimumRate, rate));
 }
 
+function bufferedEnd(buffer) {
+  return rangesOf(buffer).at(-1)?.[1] ?? 0;
+}
+
 export class MediaSourceController {
   #api;
   #element;
@@ -103,14 +107,19 @@ export class MediaSourceController {
   #alternateSources = [];
   #tracks = new Map();
   #epoch = 0;
+  #reset = null;
+  #pendingSeek = null;
   #timestampOffset = 0;
   #timer = null;
   #closed = false;
   #opened = false;
+  #buffersReady = false;
   #pending = [];
   #listeners = [];
   #rate = 0;
   #endRequested = false;
+  #timeline = null;
+  #liveRangeSet = false;
 
   constructor({ element, sink, api = globalThis, options = {}, now }) {
     if (!element || typeof element.addEventListener !== "function") {
@@ -185,51 +194,41 @@ export class MediaSourceController {
   }
 
   changeType(trackId, mimeType) {
-    const track = this.#tracks.get(trackId);
-    if (!track) {
-      return;
-    }
-    track.queue.changeType(mimeType).catch((error) => {
-      this.#fail(ElementErrorKind.notSupported, `changeType failed: ${error?.message}`);
+    this.#whenReady(trackId, (track) => {
+      const epoch = this.#epoch;
+      track.queue.changeType(mimeType).then(
+        () => this.#settle(),
+        (error) => {
+          if (this.#acceptsOperation(epoch)) {
+            this.#fail(ElementErrorKind.notSupported, `changeType failed: ${error?.message}`);
+          }
+        },
+      );
     });
   }
 
   reset(epoch, position) {
-    this.#epoch = epoch;
+    const reset = { epoch, position };
+    this.#reset = reset;
+    this.#pendingSeek = null;
     this.#endRequested = false;
     this.#pending = [];
-    const removals = [];
-    for (const [trackId, track] of this.#tracks) {
-      const buffer = track.queue.sourceBuffer;
-      if (buffer.updating) {
-        this.#abortBuffer(buffer);
-      }
-      track.queue.dispose();
-      const queue = this.#createQueue(buffer);
-      track.queue = queue;
-      removals.push(
-        queue.remove(0, infinitePosition).then(
-          () => {
-            if (queue === track.queue && !this.#closed) {
-              this.#sink.buffered(trackId, rangesOf(buffer));
-            }
-          },
-          () => {},
-        ),
-      );
+    if (position == null) {
+      this.#epoch = epoch;
+      this.#scheduleSnapshot();
     }
-    if (position !== null && position !== undefined) {
-      Promise.all(removals).then(() => {
-        if (!this.#closed && this.#epoch === epoch) {
-          this.#element.currentTime = position;
-          this.#scheduleSnapshot();
-        }
-      });
+    if (this.#buffersReady) {
+      this.#finishReset(reset);
     }
-    this.#scheduleSnapshot();
+  }
+
+  setTimeline(duration, start = null, end = null) {
+    this.#timeline = { duration, start, end, applied: false, trimmed: false };
+    this.#settle();
   }
 
   setCurrentTime(position) {
+    this.#pendingSeek = null;
     this.#element.currentTime = position;
     this.#scheduleSnapshot();
   }
@@ -267,7 +266,7 @@ export class MediaSourceController {
 
   endOfStream() {
     this.#endRequested = true;
-    this.#settleThenEnd();
+    this.#settle();
   }
 
   close() {
@@ -328,7 +327,11 @@ export class MediaSourceController {
   }
 
   #onSourceOpen(buffers) {
-    if (this.#closed || this.#tracks.size > 0) {
+    if (this.#closed) {
+      return;
+    }
+    if (this.#buffersReady) {
+      this.#settle();
       return;
     }
     try {
@@ -340,7 +343,9 @@ export class MediaSourceController {
         this.#tracks.set(trackId, track);
         if (this.#managed) {
           this.#listen(buffer, "bufferedchange", () => {
-            this.#sink.buffered(trackId, rangesOf(buffer));
+            if (this.#reset === null) {
+              this.#sink.buffered(trackId, rangesOf(buffer));
+            }
           });
         }
       }
@@ -348,13 +353,16 @@ export class MediaSourceController {
       this.#fail(ElementErrorKind.notSupported, `addSourceBuffer failed: ${error?.message}`);
       return;
     }
+    this.#buffersReady = true;
+    this.#settleTimeline();
     if (this.#managed) {
       this.#sink.streaming(this.#mediaSource.streaming !== false);
     }
-    const pending = this.#pending;
-    this.#pending = [];
-    for (const { trackId, operation, start } of pending) {
-      this.#run(trackId, operation, start);
+    if (this.#reset === null) {
+      this.#runPending();
+      this.#settle();
+    } else {
+      this.#finishReset(this.#reset);
     }
     this.#startTimer();
     this.#emitSnapshot();
@@ -369,12 +377,27 @@ export class MediaSourceController {
   }
 
   #run(trackId, operation, start) {
-    const track = this.#tracks.get(trackId);
-    if (!track) {
-      this.#pending.push({ trackId, operation, start });
-      return;
+    this.#whenReady(trackId, (track) => {
+      this.#execute(trackId, track, operation, start);
+    });
+  }
+
+  #whenReady(trackId, action) {
+    if (this.#closed) return;
+    if (!this.#buffersReady || this.#reset !== null) {
+      this.#pending.push(() => this.#whenReady(trackId, action));
+    } else {
+      const track = this.#tracks.get(trackId);
+      if (track) action(track);
     }
-    this.#execute(trackId, track, operation, start);
+  }
+
+  #runPending() {
+    const pending = this.#pending;
+    this.#pending = [];
+    for (const run of pending) {
+      run();
+    }
   }
 
   #execute(trackId, track, operation, start) {
@@ -392,22 +415,143 @@ export class MediaSourceController {
   }
 
   #complete(epoch, queue, trackId, operation, outcome) {
-    if (this.#closed) {
-      return;
-    }
-    if (epoch !== this.#epoch) {
+    if (!this.#acceptsOperation(epoch)) {
       return;
     }
     this.#sink.operation(operation, trackId, outcome, rangesOf(queue.sourceBuffer));
+    this.#settle();
+  }
+
+  #acceptsOperation(epoch) {
+    return !this.#closed && this.#reset === null && this.#epoch === epoch;
+  }
+
+  #isCurrentReset(reset) {
+    return !this.#closed && this.#reset === reset;
+  }
+
+  async #emptyTrack(track, reset) {
+    const buffer = track.queue.sourceBuffer;
+    const drained = track.queue.dispose({ drainUpdate: true });
+    if (buffer.updating) {
+      this.#abortBuffer(buffer);
+    }
+    await drained;
+    if (!this.#isCurrentReset(reset)) return;
+    track.queue = this.#createQueue(buffer);
+    if (!Number.isNaN(this.#mediaSource.duration)) {
+      await track.queue.remove(0, infinitePosition);
+    }
+  }
+
+  async #finishReset(reset) {
+    try {
+      await Promise.all([...this.#tracks.values()].map((track) => this.#emptyTrack(track, reset)));
+      if (!this.#isCurrentReset(reset)) return;
+      this.#settleTimeline();
+      if (reset.position != null) {
+        this.#element.currentTime = reset.position;
+        this.#pendingSeek = reset.position;
+      }
+    } catch (error) {
+      if (this.#isCurrentReset(reset)) {
+        this.#fail(ElementErrorKind.decode, `Media Source reset failed: ${error?.message}`);
+      }
+      return;
+    }
+    this.#epoch = reset.epoch;
+    this.#reset = null;
+    for (const [trackId, track] of this.#tracks) {
+      this.#sink.buffered(trackId, rangesOf(track.queue.sourceBuffer));
+    }
+    this.#emitSnapshot();
+    this.#runPending();
+    this.#settle();
+  }
+
+  #buffersIdle() {
+    return [...this.#tracks.values()].every(({ queue }) => queue.idle);
+  }
+
+  #settle() {
+    if (this.#closed || !this.#buffersReady || this.#reset !== null) return;
+    this.#settleTimeline();
+    this.#retrySeek();
     this.#settleThenEnd();
+  }
+
+  #retrySeek() {
+    const target = this.#pendingSeek;
+    const element = this.#element;
+    if (target === null || element.seeking) return;
+    const ranges = element.seekable;
+    for (let index = 0; index < ranges?.length; index++) {
+      if (ranges.start(index) <= target && target <= ranges.end(index)) {
+        this.setCurrentTime(target);
+        return;
+      }
+    }
+  }
+
+  #settleTimeline() {
+    const timeline = this.#timeline;
+    if (this.#closed || !timeline || timeline.applied || !this.#buffersReady ||
+        this.#mediaSource.readyState !== "open" || !this.#buffersIdle()) {
+      return;
+    }
+    const source = this.#mediaSource;
+    const { duration, start, end } = timeline;
+    const finite = Number.isFinite(duration);
+    const exceeding = finite ? [...this.#tracks].filter(([, { queue }]) =>
+      bufferedEnd(queue.sourceBuffer) > duration) : [];
+    if (exceeding.length > 0 && !timeline.trimmed) {
+      timeline.trimmed = true;
+      const epoch = this.#epoch;
+      Promise.all(exceeding.map(async ([trackId, { queue }]) => {
+        await queue.remove(duration, infinitePosition);
+        if (this.#acceptsOperation(epoch)) {
+          this.#sink.buffered(trackId, rangesOf(queue.sourceBuffer));
+        }
+      })).then(
+        () => this.#settle(),
+        (error) => {
+          if (this.#acceptsOperation(epoch) && this.#timeline === timeline) {
+            timeline.applied = true;
+            this.#fail(ElementErrorKind.decode, `Duration removal failed: ${error?.message}`);
+          }
+          this.#settle();
+        },
+      );
+      return;
+    }
+    timeline.applied = true;
+    try {
+      const live = !finite && start !== null && end !== null;
+      if (!live && this.#liveRangeSet) {
+        source.clearLiveSeekableRange();
+        this.#liveRangeSet = false;
+      }
+      if (finite) {
+        const bound = Math.max(duration, ...exceeding.map(([, { queue }]) =>
+          bufferedEnd(queue.sourceBuffer)));
+        if (source.duration !== bound) source.duration = bound;
+      } else if (live) {
+        if (source.duration !== infinitePosition) source.duration = infinitePosition;
+        if (typeof source.setLiveSeekableRange === "function") {
+          source.setLiveSeekableRange(start, end);
+          this.#liveRangeSet = true;
+        }
+      }
+    } catch (error) {
+      this.#fail(ElementErrorKind.decode, `Timeline update failed: ${error?.message}`);
+    }
   }
 
   #settleThenEnd() {
     if (!this.#endRequested || this.#closed || this.#mediaSource === null) {
       return;
     }
-    const buffers = [...this.#tracks.values()].map((track) => track.queue.sourceBuffer);
-    if (buffers.some((buffer) => buffer.updating)) {
+    if (!this.#buffersIdle()) {
       return;
     }
     if (this.#mediaSource.readyState === "ended") {
@@ -420,6 +564,10 @@ export class MediaSourceController {
     this.#endRequested = false;
     try {
       this.#mediaSource.endOfStream();
+      if (this.#timeline !== null) {
+        this.#timeline.applied = false;
+        this.#timeline.trimmed = false;
+      }
     } catch (error) {
       this.#fail(ElementErrorKind.decode, `endOfStream failed: ${error?.message}`);
     }
@@ -464,6 +612,10 @@ export class MediaSourceController {
     const readyState = Math.min(4, Math.max(0, element.readyState | 0));
     const seeking = element.seeking === true;
     const ended = element.ended === true;
+    if (this.#pendingSeek !== null &&
+        Math.abs(element.currentTime - this.#pendingSeek) < 0.000001) {
+      this.#pendingSeek = null;
+    }
     const advancing = !element.paused && !seeking && !ended
       && element.playbackRate > 0 && readyState >= 3;
     this.#sink.element({

@@ -15,6 +15,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/port_types.h"
 #include "penumbra/web/mse/fragment_muxer.h"
 #include "penumbra/web/mse/media_source_driver.h"
 
@@ -81,6 +82,7 @@ class FakeMediaSource {
   [[nodiscard]] std::vector<FakeCommand> TakeCommands();
   [[nodiscard]] size_t PendingOperations() const { return pending_.size(); }
   [[nodiscard]] const OpenRequest& Request() const { return request_; }
+  [[nodiscard]] const Timeline& AppliedTimeline() const { return timeline_; }
   [[nodiscard]] bool Closed() const { return closed_; }
   [[nodiscard]] const std::vector<std::string>& Violations() const {
     return violations_;
@@ -109,6 +111,7 @@ class FakeMediaSource {
 
   void Record(FakeCommand command);
   void Open(OpenRequest request, MediaSourceClient* client);
+  void SetTimeline(const Timeline& timeline);
   void Append(uint64_t operation, uint32_t track_id, SharedBytes bytes);
   void Remove(uint64_t operation, uint32_t track_id, MediaTime start,
               MediaTime end);
@@ -131,6 +134,8 @@ class FakeMediaSource {
   absl::Duration* clock_;
   MediaSourceClient* client_ = nullptr;
   OpenRequest request_;
+  Timeline timeline_;
+  std::optional<Timeline> pending_timeline_;
   bool opened_ = false;
   bool closed_ = false;
   bool end_requested_ = false;

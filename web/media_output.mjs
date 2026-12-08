@@ -125,6 +125,8 @@ export function createMediaOutputs(module, api = globalThis) {
     changeType: (core, trackId, mimeType) =>
       controller(core).changeType(trackId, mimeType),
     reset: (core, epoch, position) => controller(core).reset(epoch, position),
+    setTimeline: (core, duration, start, end) =>
+      controller(core).setTimeline(duration, start, end),
     setCurrentTime: (core, position) => controller(core).setCurrentTime(position),
     setPlaybackRate: (core, rate) => controller(core).setPlaybackRate(rate),
     setPreservesPitch: (core, preserves) => controller(core).setPreservesPitch(preserves),

@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -52,6 +53,14 @@ EM_JS(void, AddMediaSourceBuffer,
 EM_JS(void, OpenMediaSource,
       (uintptr_t core, double epoch, double timestamp_offset),
       { Module.LuxMediaOutputs.open(core, epoch, timestamp_offset); });
+
+EM_JS(void, SetMediaSourceTimeline,
+      (uintptr_t core, double duration, int has_range, double start,
+       double end),
+      {
+        Module.LuxMediaOutputs.setTimeline(
+            core, duration, has_range ? start : null, has_range ? end : null);
+      });
 
 EM_JS(void, AppendMediaSource,
       (uintptr_t core, double operation, uint32_t track_id, const uint8_t* data,
@@ -105,6 +114,11 @@ std::optional<MediaTime> FromSeconds(double seconds) {
   return MediaTime::FromMicroseconds(std::llround(seconds * 1.0e6));
 }
 
+double ToSeconds(MediaTime time) {
+  return time.is_finite() ? static_cast<double>(time.InMicroseconds()) / 1.0e6
+                          : std::numeric_limits<double>::quiet_NaN();
+}
+
 class Driver final : public MediaSourceDriver {
  public:
   Driver(int output, bool supports_change_type)
@@ -138,6 +152,14 @@ class Driver final : public MediaSourceDriver {
     OpenMediaSource(
         Core(), static_cast<double>(request.epoch),
         static_cast<double>(request.timestamp_offset.InMicroseconds()) / 1.0e6);
+  }
+
+  void SetTimeline(const Timeline& timeline) override {
+    const auto& range = timeline.seekable;
+    SetMediaSourceTimeline(Core(), ToSeconds(timeline.duration),
+                           range.has_value() ? 1 : 0,
+                           range.has_value() ? ToSeconds(range->start) : 0.0,
+                           range.has_value() ? ToSeconds(range->end) : 0.0);
   }
 
   void Append(uint64_t operation, uint32_t track_id,

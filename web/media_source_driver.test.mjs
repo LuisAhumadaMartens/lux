@@ -36,6 +36,9 @@ class FakeSourceBuffer extends EventTarget {
   appendBuffer(bytes) {
     this.calls.push(["append", bytes]);
     this.reopen();
+    if (this.parent && Number.isNaN(this.parent.durationValue)) {
+      this.parent.durationValue = Infinity;
+    }
     if (this.quotaFailures > 0) {
       this.quotaFailures--;
       throw new DOMException("full", "QuotaExceededError");
@@ -79,6 +82,29 @@ class FakeMediaSource extends EventTarget {
   endCalls = 0;
   endFailure = null;
   addFailure = null;
+  durationValue = NaN;
+  durationWrites = [];
+  liveRange = null;
+  liveRangeCalls = [];
+
+  set duration(value) {
+    this.durationValue = value;
+    this.durationWrites.push(value);
+  }
+
+  get duration() {
+    return this.durationValue;
+  }
+
+  setLiveSeekableRange(start, end) {
+    this.liveRangeCalls.push(["set", start, end]);
+    this.liveRange = [start, end];
+  }
+
+  clearLiveSeekableRange() {
+    this.liveRangeCalls.push(["clear"]);
+    this.liveRange = null;
+  }
 
   addSourceBuffer(type) {
     if (this.addFailure) {
@@ -373,6 +399,7 @@ test("reset aborts in-flight work, empties the buffers and ignores stale results
 test("reset moves the playhead only after every buffer is emptied", async () => {
   const environment = makeEnvironment();
   const source = opened(environment);
+  source.durationValue = 100;
   const [video, audio] = source.buffers;
   environment.element.currentTime = 12;
   environment.controller.reset(2, 5);
@@ -389,6 +416,7 @@ test("reset moves the playhead only after every buffer is emptied", async () => 
 test("reset does not move the playhead when a newer reset has replaced it", async () => {
   const environment = makeEnvironment();
   const source = opened(environment);
+  source.durationValue = 100;
   const [video, audio] = source.buffers;
   environment.element.currentTime = 12;
   environment.controller.reset(2, 5);
@@ -751,6 +779,10 @@ test("commands never call back into the player before they return", async () => 
   environment.controller.reset(2, 1);
   assert.deepEqual(environment.events, []);
   await tick();
+  const [video, audio] = environment.sources[0].buffers;
+  video.finish();
+  audio.finish();
+  await tick();
   assert.equal(environment.events.filter(([name]) => name === "element").length, 3);
 });
 
@@ -760,4 +792,177 @@ test("a deferred error is dropped when the controller closes first", async () =>
   environment.controller.close();
   await tick();
   assert.deepEqual(environment.events, []);
+});
+
+const elementEvents = (environment) =>
+  environment.events.filter(([name]) => name === "element").map(([, snapshot]) => snapshot);
+
+const settleAll = async (source) => {
+  for (const buffer of source.buffers) {
+    if (buffer.updating) buffer.finish();
+  }
+  await tick();
+};
+
+test("a finite duration is set before the first append", async () => {
+  const environment = makeEnvironment();
+  environment.controller.open(specs);
+  environment.controller.setTimeline(120, null, null);
+  environment.controller.append(1, 1, new Uint8Array([1]));
+  const source = environment.sources[0];
+  source.open();
+  await tick();
+  assert.deepEqual(source.durationWrites, [120]);
+  assert.equal(source.buffers[0].calls.length, 1);
+});
+
+test("a duration change waits for the buffers to go idle", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  environment.controller.append(1, 1, new Uint8Array([1]));
+  await tick();
+  environment.controller.setTimeline(90, null, null);
+  await tick();
+  assert.deepEqual(source.durationWrites, []);
+  source.buffers[0].ranges = [[0, 2]];
+  source.buffers[0].finish();
+  await tick();
+  assert.deepEqual(source.durationWrites, [90]);
+});
+
+test("a shorter duration removes the media beyond it first", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  const video = source.buffers[0];
+  video.ranges = [[0, 100]];
+  environment.controller.setTimeline(60, null, null);
+  await tick();
+  assert.deepEqual(video.calls.at(-1), ["remove", 60, Infinity]);
+  assert.deepEqual(source.durationWrites, []);
+  video.ranges = [[0, 60]];
+  video.finish();
+  await tick();
+  assert.deepEqual(source.durationWrites, [60]);
+});
+
+test("a live range uses an infinite duration and a finite duration clears it", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  environment.controller.setTimeline(Infinity, 10, 40);
+  await tick();
+  assert.deepEqual(source.durationWrites, [Infinity]);
+  assert.deepEqual(source.liveRangeCalls, [["set", 10, 40]]);
+  environment.controller.setTimeline(Infinity, 20, 50);
+  await tick();
+  assert.deepEqual(source.liveRangeCalls, [["set", 10, 40], ["set", 20, 50]]);
+  environment.controller.setTimeline(300, null, null);
+  await tick();
+  assert.deepEqual(source.liveRangeCalls.at(-1), ["clear"]);
+  assert.equal(source.durationWrites.at(-1), 300);
+});
+
+test("a timeline with neither a duration nor a range changes nothing", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  environment.controller.setTimeline(NaN, null, null);
+  await tick();
+  assert.deepEqual(source.durationWrites, []);
+  assert.deepEqual(source.liveRangeCalls, []);
+});
+
+test("reset assigns the position after the removals and stamps the new epoch only then", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const [video, audio] = source.buffers;
+  await tick();
+  environment.events.length = 0;
+  environment.element.currentTime = 69;
+  environment.controller.reset(2, 5);
+  await tick();
+  environment.element.dispatchEvent(new Event("timeupdate"));
+  assert.equal(environment.element.currentTime, 69);
+  assert.deepEqual(elementEvents(environment).filter((snapshot) => snapshot.epoch === 2), []);
+  video.finish();
+  audio.finish();
+  await tick();
+  assert.equal(environment.element.currentTime, 5);
+  const stamped = elementEvents(environment).filter((snapshot) => snapshot.epoch === 2);
+  assert.ok(stamped.length >= 1);
+  assert.equal(stamped[0].currentTime, 5);
+});
+
+test("a reset without a position adopts the epoch at once", async () => {
+  const environment = makeEnvironment();
+  opened(environment);
+  environment.events.length = 0;
+  environment.element.currentTime = 12;
+  environment.controller.reset(2, null);
+  await tick();
+  const snapshot = elementEvents(environment).at(-1);
+  assert.equal(snapshot.epoch, 2);
+  assert.equal(snapshot.currentTime, 12);
+});
+
+test("a seek the element could not take is assigned again once the target is seekable", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const [video, audio] = source.buffers;
+  const element = environment.element;
+  let seekable = [];
+  let position = 69;
+  Object.defineProperty(element, "seekable", {
+    get: () => ({
+      length: seekable.length,
+      start: (index) => seekable[index][0],
+      end: (index) => seekable[index][1],
+    }),
+  });
+  Object.defineProperty(element, "currentTime", {
+    get: () => position,
+    set: (value) => {
+      if (seekable.length > 0) position = value;
+    },
+  });
+  environment.controller.reset(2, 5);
+  await tick();
+  video.finish();
+  audio.finish();
+  await tick();
+  assert.equal(position, 69);
+  seekable = [[0, 100]];
+  environment.controller.append(3, 1, new Uint8Array([1]));
+  await tick();
+  video.ranges = [[0, 2]];
+  video.finish();
+  await tick();
+  assert.equal(position, 5);
+});
+
+test("appends issued during a reset run after it", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const [video, audio] = source.buffers;
+  environment.controller.reset(2, 5);
+  environment.controller.append(7, 1, new Uint8Array([9]));
+  await tick();
+  assert.equal(video.calls.filter(([name]) => name === "append").length, 0);
+  await settleAll(source);
+  await settleAll(source);
+  assert.equal(video.calls.filter(([name]) => name === "append").length, 1);
+  assert.equal(audio.calls.filter(([name]) => name === "append").length, 0);
+});
+
+test("a reset before the media source has a duration needs no removal", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  environment.events.length = 0;
+  environment.element.currentTime = 12;
+  environment.controller.reset(2, 5);
+  await tick();
+  assert.equal(source.buffers[0].calls.filter(([name]) => name === "remove").length, 0);
+  assert.equal(environment.element.currentTime, 5);
+  assert.equal(elementEvents(environment).at(-1).epoch, 2);
 });

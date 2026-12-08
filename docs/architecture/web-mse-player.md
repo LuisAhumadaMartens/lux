@@ -12,7 +12,7 @@ driver, which wraps `MediaSource`, `ManagedMediaSource`, `SourceBuffer` and the 
 | Piece | Responsibility |
 |-------|----------------|
 | `CreateMsePlayer` | Validates the `PlayerConfig` (no text streams, no encrypted streams, every codec accepted by the driver) and returns a `Player`. |
-| `MediaSourceDriver` | The browser seam: open one buffer per track, append, remove, change type, seek, rate, volume, end of stream. Results come back through `MediaSourceClient`, tagged with the seek epoch. |
+| `MediaSourceDriver` | The browser seam for source buffers, the presentation timeline, seeking and playback controls. Results come back through `MediaSourceClient` with the seek epoch. |
 | `FragmentMuxer` | Turns the samples of one grant into an initialisation segment and media segments for one track. |
 | `CreateMp4FragmentMuxerFactory` | The fragmented MP4 muxer used for every codec that MSE accepts in `video/mp4` or `audio/mp4`. |
 
@@ -24,13 +24,19 @@ or a transport stream that starts at a negative value) never needs a negative de
 reported by the element equals the Umbra media time. `MuxedSegment::start`, `end` and `random_access_points` are
 presentation times in that element timeline.
 
+The player forwards the opening timeline before the first append and forwards later changes to the driver.
+The driver applies a finite duration or a live seekable range when the source is open and the buffer queues are
+idle. A live range uses an infinite duration. A finite duration clears the live range, and a shorter duration
+requires removing any buffered media beyond the new end first. With neither a duration nor a range, the browser
+derives the seekable range from buffered media.
+
 ## Start of the timeline
 
 The player moves the element's playhead across a small hole in the buffered data, up to `gap_tolerance` (500 ms).
 A stream whose timestamps begin well after zero, such as Apple's HLS examples that start at 10 s, would leave the
-element waiting at zero with nothing buffered there. While the playhead still sits where the generation began and
-no track buffers it, the player therefore moves it to the start of the data once every track covers that point, whatever
-the distance. A hole after playback has begun is left to the engine.
+element waiting at zero with nothing buffered there. At startup, while no track covers the playhead, the player
+moves it to the start of the data once every track covers that point, whatever the distance. After a seek or during
+playback, only the small-gap rule applies.
 
 ## Starvation and holes
 
@@ -48,6 +54,11 @@ the hole is filled or the user seeks past it. The port does not time the stall; 
 which Chromium reports within about three seconds of the playhead reaching the end of a track's data.
 
 ## Readiness
+
+On seek, the driver clears the source buffers and assigns the requested position before stamping its snapshots with
+the new epoch. Until a snapshot from that epoch is within `gap_tolerance` of the requested position or reaches
+a position the player set itself, the player reports the requested position and uses snapshots only for frame
+counters. A flush keeps the element's position and accepts snapshots from its new epoch immediately.
 
 The player reports `kReady` once every track has settled a media append (or has no more input), the element is not
 seeking and the element holds at least the current frame. Browsers do not agree on the order in which the element
@@ -136,11 +147,6 @@ timestamps, key frames, ADTS stripping, discontinuities, and every rejected inpu
 
 ## Open work for #147
 
-- A duration or live seekable range for the media source, and snapshots admitted by generation
-  ([ADR-0055](../adr/0055-make-each-seek-generation-self-describing.md), follow-ups of #1019). Until then the
-  browser ignores a seek into media that is not buffered, the start-of-timeline move stands in for it, and a seek
-  lands on the start of the first segment that arrives instead of on its target. See
-  [seek generations](seek-generations.md).
 - Remuxing MPEG-TS, Matroska video that is not yet carried, and packed audio (the Layer 2 task, #345) beyond the
   codecs listed earlier. The Opus and FLAC records of Matroska are already normalised.
 - Browser conformance on Firefox and WebKit and Chrome on Android, and the iPhone device check.
