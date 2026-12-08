@@ -332,6 +332,8 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.truncation_reports_state = true}, true));
   cases.push_back(MakeCase("broken_truncation_discards_other_track",
                            {.truncation_discards_other_track = true}, true));
+  cases.push_back(
+      MakeCase("broken_half_known_display", {.half_known_display = true}));
   return cases;
 }
 

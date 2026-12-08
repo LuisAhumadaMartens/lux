@@ -117,6 +117,9 @@ FakePlayer::FakePlayer(PlayerConfig config,
   ++budget_->active;
   ++budget_->created;
   budget_->latest = this;
+  if (faults_.half_known_display) {
+    snapshot_.output.display_width = 1280;
+  }
   if (modelled_) {
     rate_ = config_.playback_rate;
     snapshot_.media_time = MediaTime::Zero();

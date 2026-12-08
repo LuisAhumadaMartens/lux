@@ -107,12 +107,13 @@ bool DesktopUi::HandleEvent(const SDL_Event& event) {
   const bool fullscreen =
       std::holds_alternative<umbra::ui::presentation::Fullscreen>(
           driver_.State().presentation);
-  const std::vector<umbra::ui::Input> inputs =
+  std::vector<umbra::ui::Input> inputs =
       translator_.Translate(event, layout_, chrome_visible, fullscreen);
-  for (const umbra::ui::Input& input : inputs) {
-    driver_.Dispatch(input);
+  const bool handled = !inputs.empty();
+  for (umbra::ui::Input& input : inputs) {
+    driver_.Dispatch(std::move(input));
   }
-  return !inputs.empty();
+  return handled;
 }
 
 bool DesktopUi::Frame(std::int64_t now_us) {

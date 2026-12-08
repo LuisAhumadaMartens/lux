@@ -42,7 +42,11 @@
           <input id="source-input" name="src" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/stream.m3u8">
           <button type="submit">Play</button>
         </div>
-        <p class="hint">Detected type: <span id="source-kind">none yet</span>. The server must allow cross-origin requests.</p>
+        <label for="subtitle-input">Address of a subtitle file (optional: SubRip, WebVTT, TTML or ASS)</label>
+        <div class="row">
+          <input id="subtitle-input" name="sub" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://example.com/subtitles.vtt">
+        </div>
+        <p class="hint">Detected type: <span id="source-kind">none yet</span>. The servers must allow cross-origin requests. A subtitle file that cannot be read or parsed leaves the captions menu without it.</p>
       </form>
       <h3>Presets</h3>
       <ul id="preset-list" class="presets"></ul>

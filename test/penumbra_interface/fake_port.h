@@ -45,6 +45,7 @@ struct FakeFaults {
   bool truncation_keeps_grant = false;
   bool truncation_reports_state = false;
   bool truncation_discards_other_track = false;
+  bool half_known_display = false;
 };
 
 class FakePlayer;
@@ -90,6 +91,9 @@ class FakePlayer final : public Player {
                          std::optional<uint32_t> track_id = std::nullopt);
   void SetMediaTime(MediaTime time) { snapshot_.media_time = time; }
   void SetDroppedFrames(uint64_t count) { snapshot_.frames.dropped = count; }
+  void SetOutputConditions(OutputConditions conditions) {
+    snapshot_.output = conditions;
+  }
   void FailNextSeek(const absl::Status& status) {
     seek_failures_.push_back(status);
   }

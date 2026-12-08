@@ -29,6 +29,8 @@ const types = new Map([
   [".wasm", "application/wasm"],
 ]);
 const fakePlayer = fileURLToPath(new URL("./fake-media-player.mjs", import.meta.url));
+const clipFile = fileURLToPath(new URL("../../../test/umbra/demux/fixtures/webm_vp9_opus.webm", import.meta.url));
+const captionBody = "WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nSideloaded from the demo page\n";
 
 const fakeMain = `
 import { startDemo } from "./demo.mjs";
@@ -89,6 +91,26 @@ before(async () => {
   });
   server = createServer(async (request, response) => {
     const path = request.url.split("?")[0];
+    if (path === "/media/clip.webm") {
+      const body = await readFile(clipFile);
+      const range = /^bytes=(\d+)-(\d*)$/.exec(request.headers.range ?? "");
+      if (range) {
+        const first = Number(range[1]);
+        const last = Math.min(range[2] === "" ? body.length - 1 : Number(range[2]), body.length - 1);
+        response.writeHead(206, {
+          "content-type": "video/webm",
+          "accept-ranges": "bytes",
+          "content-range": `bytes ${first}-${last}/${body.length}`,
+        }).end(body.subarray(first, last + 1));
+      } else {
+        response.writeHead(200, { "content-type": "video/webm", "accept-ranges": "bytes" }).end(body);
+      }
+      return;
+    }
+    if (path === "/media/captions.vtt") {
+      response.writeHead(200, { "content-type": "text/vtt" }).end(captionBody);
+      return;
+    }
     if (path === "/fake.mjs") {
       response.writeHead(200, { "content-type": "text/javascript" }).end(await readFile(fakePlayer));
       return;
@@ -212,6 +234,88 @@ function readSelectionFrom(href) {
   return { preset: parameters.get("preset"), src: parameters.get("src") };
 }
 
+const subtitleCalls = (page) => calls(page).then((recorded) => recorded.filter(([name]) => name === "addTextTrackFromUrl"));
+const trackState = (page) => page.evaluate(() => globalThis.fixture.player.tracks.map((track) => ({ mode: track.mode, disposed: track.disposed })));
+
+test("a subtitle address is sideloaded as a showing track after the stream and kept in the permalink", async () => {
+  await withDemo("", {}, async ({ page }) => {
+    await page.locator("#source-input").fill("https://media.example/a.mp4");
+    await page.locator("#subtitle-input").fill(" https://media.example/subs/English%20SDH.vtt ");
+    await page.locator("button[type=submit]").click();
+    const recorded = await calls(page);
+    assert.deepEqual(recorded.map(([name]) => name), ["src", "addTextTrackFromUrl", "play"]);
+    assert.deepEqual(recorded[1], ["addTextTrackFromUrl", "https://media.example/subs/English%20SDH.vtt", 0, "English SDH.vtt", ""]);
+    assert.deepEqual(await trackState(page), [{ mode: 2, disposed: true }]);
+    const url = new URL(await location(page));
+    assert.equal(url.searchParams.get("src"), "https://media.example/a.mp4");
+    assert.equal(url.searchParams.get("sub"), "https://media.example/subs/English%20SDH.vtt");
+    assert.equal(await page.locator("#permalink").inputValue(), url.href);
+  });
+});
+
+test("playing without a subtitle address adds no track and drops the old subtitle from the permalink", async () => {
+  await withDemo("", {}, async ({ page }) => {
+    await page.locator("#source-input").fill("https://media.example/a.mp4");
+    await page.locator("#subtitle-input").fill("https://media.example/en.srt");
+    await page.locator("button[type=submit]").click();
+    assert.equal((await subtitleCalls(page)).length, 1);
+    await page.locator("#subtitle-input").fill("");
+    await page.locator("button[type=submit]").click();
+    assert.equal((await subtitleCalls(page)).length, 1);
+    assert.equal(new URL(await location(page)).searchParams.has("sub"), false);
+  });
+});
+
+test("choosing a preset clears the subtitle address", async () => {
+  await withDemo("", {}, async ({ page }) => {
+    await page.locator("#source-input").fill("https://media.example/a.mp4");
+    await page.locator("#subtitle-input").fill("https://media.example/en.srt");
+    await page.locator("button[type=submit]").click();
+    await page.locator('button[data-preset="flower-progressive"]').click();
+    assert.equal(await page.locator("#subtitle-input").inputValue(), "");
+    assert.equal((await subtitleCalls(page)).length, 1);
+    assert.equal(new URL(await location(page)).search, "?preset=flower-progressive");
+  });
+});
+
+test("a bad subtitle address is explained and nothing is loaded", async () => {
+  await withDemo("", {}, async ({ page }) => {
+    await page.locator("#source-input").fill("https://media.example/a.mp4");
+    await page.locator("#subtitle-input").fill("ftp://media.example/en.srt");
+    await page.locator("button[type=submit]").click();
+    assert.match(await page.locator("#message").innerText(), /Only http and https subtitle addresses/);
+    assert.equal(await page.locator("#subtitle-input").getAttribute("aria-invalid"), "true");
+    assert.equal(await page.locator("#source-input").getAttribute("aria-invalid"), null);
+    assert.deepEqual(await calls(page), []);
+  });
+});
+
+test("a permalink with a subtitle address reproduces the subtitle without playing", async () => {
+  await withDemo("?src=https%3A%2F%2Fmedia.example%2Fa.mp4&sub=https%3A%2F%2Fmedia.example%2Fen.vtt", {}, async ({ page }) => {
+    assert.deepEqual((await calls(page)).map(([name]) => name), ["src", "addTextTrackFromUrl"]);
+    assert.equal(await page.locator("#subtitle-input").inputValue(), "https://media.example/en.vtt");
+    assert.equal(new URL(await page.locator("#permalink").inputValue()).searchParams.get("sub"), "https://media.example/en.vtt");
+  });
+  await withDemo("?src=https%3A%2F%2Fmedia.example%2Fa.mp4&sub=javascript%3Aalert(1)", {}, async ({ page }) => {
+    assert.deepEqual((await calls(page)).map(([name]) => name), ["src"]);
+    assert.equal(await page.locator("#subtitle-input").inputValue(), "javascript:alert(1)");
+    assert.match(await page.locator("#message").innerText(), /Only http and https subtitle addresses/);
+  });
+});
+
+test("a failure to add the subtitle track is shown and does not stop the stream", async () => {
+  await withDemo("", {}, async ({ page }) => {
+    await page.evaluate(() => {
+      globalThis.fixture.player.addTextTrackFromUrl = () => { throw new Error("no subtitle loader"); };
+    });
+    await page.locator("#source-input").fill("https://media.example/a.mp4");
+    await page.locator("#subtitle-input").fill("https://media.example/en.vtt");
+    await page.locator("button[type=submit]").click();
+    assert.match(await page.locator("#message").innerText(), /subtitles could not be added: no subtitle loader/);
+    assert.deepEqual((await calls(page)).map(([name]) => name), ["src", "play"]);
+  });
+});
+
 test("a permalink reproduces the stream and the settings", async () => {
   await withDemo("?src=https%3A%2F%2Fmedia.example%2Fa.mpd#set.abr.enabled=false&set.buffer.forward_goal_ms=45000", {}, async ({ page }) => {
     assert.deepEqual((await calls(page)).filter(([name]) => name === "src"), [["src", "https://media.example/a.mpd"]]);
@@ -329,6 +433,32 @@ test("with the built engine the page plays through the real bindings", { skip: !
     assert.equal(await page.locator("html").getAttribute("data-engine"), "ready");
     assert.match(await page.locator("#engine-status").innerText(), /single-threaded/);
   });
+});
+
+test("the real engine shows a subtitle file entered next to the stream", { skip: !withWasm }, async () => {
+  mode = "real";
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  try {
+    await page.goto(`${origin}/demo/`);
+    await page.waitForSelector("html[data-engine=ready]");
+    await page.locator("#source-input").fill(`${origin}/media/clip.webm`);
+    await page.locator("#subtitle-input").fill(`${origin}/media/captions.vtt`);
+    await page.locator("button[type=submit]").click();
+    await page.waitForFunction(() => {
+      const root = document.getElementById("player").shadowRoot;
+      return (root.querySelector(".captions")?.textContent ?? "").includes("Sideloaded from the demo page");
+    }, null, { timeout: 20000 });
+    const labels = await page.evaluate(() => document.getElementById("player").player.getTextTracks().map((track) => track.label));
+    assert.deepEqual(labels, ["captions.vtt"]);
+    const url = new URL(page.url());
+    assert.equal(url.searchParams.get("sub"), `${origin}/media/captions.vtt`);
+    assert.deepEqual(errors, []);
+  } finally {
+    await context.close();
+  }
 });
 
 test("with the built engine Big Buck Bunny over DASH plays for a minute without a page error", { skip: !withWasm, timeout: 240000 }, async () => {
