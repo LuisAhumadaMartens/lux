@@ -1,0 +1,7 @@
+{"schema": 1, "steps": [
+  {"after": {"event": "playing"}, "do": "seek", "target_us": 5000000, "mode": "accurate"},
+  {"after": {"event": "seeked"}, "do": "rate", "rate": 2.0},
+  {"after": {"ms": 500}, "do": "pause"},
+  {"do": "play"},
+  {"after": {"position_us": 8000000}, "do": "quit"}
+]}

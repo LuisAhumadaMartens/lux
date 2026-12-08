@@ -19,6 +19,15 @@ lux_add_fuzz_target(
   DICT codec_config_fuzzer/codec_config_fuzzer.dict
   LIBRARIES umbra::codec)
 
+if(TARGET lux_cli_scenario)
+  lux_add_fuzz_target(
+    NAME scenario_fuzzer
+    SOURCES scenario_fuzzer/scenario_fuzzer.cc
+    CORPUS scenario_fuzzer/corpus
+    DICT scenario_fuzzer/scenario_fuzzer.dict
+    LIBRARIES lux_cli_scenario)
+endif()
+
 if(TARGET penumbra::desktop_http_range)
   lux_add_fuzz_target(
     NAME http_content_range_fuzzer
