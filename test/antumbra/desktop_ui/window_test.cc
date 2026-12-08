@@ -31,8 +31,8 @@
 #include "lux/desktop_ui/layout.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
-#include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/sdl_session.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/media_time.h"
@@ -230,8 +230,8 @@ TEST_F(DesktopWindowLifetimeTest, SinkReleaseNotifiesAndDetachRetainsWindow) {
   ASSERT_NE(control, nullptr);
   class Observer final : public penumbra::desktop::DesktopWindowObserver {
    public:
-    void PresenterAttached(
-        [[maybe_unused]] penumbra::desktop::GpuPresenter& presenter) override {
+    void PresenterAttached([[maybe_unused]] penumbra::desktop::WindowPresenter&
+                               presenter) override {
       ++attachments;
     }
     void PresenterReleased() noexcept override { ++releases; }

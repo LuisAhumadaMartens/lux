@@ -174,7 +174,9 @@ add_library(penumbra_desktop_port STATIC
   desktop_port.cc
   video/gpu_overlay_renderer.cc
   video/gpu_presenter.cc
-  video/sdl_session.cc)
+  video/presenter_factory.cc
+  video/sdl_session.cc
+  video/window_presenter.cc)
 if(NOT APPLE)
   target_sources(penumbra_desktop_port PRIVATE video/hardware_decode.cc)
 endif()
@@ -197,7 +199,7 @@ if(APPLE)
   target_sources(penumbra_desktop_port PRIVATE video/metal_presenter.mm)
   set_source_files_properties(video/metal_presenter.mm PROPERTIES
     COMPILE_OPTIONS "-fobjc-arc;-fvisibility=hidden")
-  target_link_libraries(penumbra_desktop_port PRIVATE "-framework Metal")
+  target_link_libraries(penumbra_desktop_port PRIVATE "-framework Metal" "-framework QuartzCore")
 endif()
 add_library(penumbra::desktop_port ALIAS penumbra_desktop_port)
 target_include_directories(penumbra_desktop_port PUBLIC
