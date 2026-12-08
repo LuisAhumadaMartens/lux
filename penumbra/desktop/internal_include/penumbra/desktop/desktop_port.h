@@ -11,6 +11,7 @@
 #include "absl/status/statusor.h"
 #include "penumbra/desktop/desktop_window_control.h"
 #include "penumbra/desktop/video/presentation_timing.h"
+#include "penumbra/desktop/video/presenter_selection.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/player.h"
@@ -26,6 +27,7 @@ struct DesktopPortOptions {
   bool headless = false;
   std::shared_ptr<AvSyncCapture> av_sync_capture;
   DisplayRateMatch display_rate_match = DisplayRateMatch::kSeamless;
+  PresenterPreference presenter_preference = PresenterPreference::kAuto;
   std::string audio_output_device;
   int32_t video_threads = 0;
   bool av1_apply_film_grain = true;

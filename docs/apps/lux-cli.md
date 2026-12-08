@@ -15,7 +15,7 @@ lux-cli --list-settings
 Use `--` before a source whose path starts with `-`, for example `lux-cli -- -movie.mkv`.
 Arguments after `--` are treated as the source, not options.
 
-Windowed playback is the default on desktop builds with the UI package enabled. `--headless` selects null video output and dummy audio output. Use `--help` to list all options. `--set key=value` can be repeated; each value is validated against the generated settings schema and applied to the player's integrator layer. Settings wired into the current playback configuration include `player.events.timeupdate_interval_ms`, `buffer.start_threshold_ms`, `buffer.rebuffer_threshold_ms`, `buffer.video_max_bytes` and `buffer.audio_max_bytes`. The CLI does not yet select caption tracks automatically.
+Windowed playback is the default on desktop builds with the UI package enabled. On macOS the window is drawn by the native Metal presenter, and on other platforms by the SDL_GPU presenter ([desktop presenters](../architecture/desktop-presenters.md#choosing-a-presenter)). `--headless` selects null video output and dummy audio output. Use `--help` to list all options. `--set key=value` can be repeated; each value is validated against the generated settings schema and applied to the player's integrator layer. Settings wired into the current playback configuration include `player.events.timeupdate_interval_ms`, `buffer.start_threshold_ms`, `buffer.rebuffer_threshold_ms`, `buffer.video_max_bytes` and `buffer.audio_max_bytes`. The CLI does not yet select caption tracks automatically.
 
 The generated frame-numbered H.264 clip can exercise windowed CLI playback on a machine with a working
 desktop GPU and display. Configure with `-DLUX_CONFORMANCE_ASSETS=ON`, then run

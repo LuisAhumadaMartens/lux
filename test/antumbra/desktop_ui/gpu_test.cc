@@ -33,8 +33,8 @@
 #include "lux/desktop_ui/overlay_builder.h"
 #include "lux/desktop_ui/strings.h"
 #include "lux/desktop_ui/text_shaper.h"
+#include "offscreen_presenter.h"
 #include "penumbra/desktop/desktop_port.h"
-#include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/decoded_frame.h"
@@ -103,7 +103,7 @@ umbra::player::TextCue CaptionCue(std::string text) {
   return cue;
 }
 
-TEST_F(DesktopUiGoldenTest, CaptionPreferencesApplyOnTheNextFrame) {
+TEST_P(DesktopUiGoldenTest, CaptionPreferencesApplyOnTheNextFrame) {
   std::unique_ptr<Rig> rig = MakeRig(Options());
   if (rig == nullptr) {
     return;
@@ -123,7 +123,7 @@ TEST_F(DesktopUiGoldenTest, CaptionPreferencesApplyOnTheNextFrame) {
   EXPECT_EQ(rig->ui->GetDrawList(), visible);
 }
 
-TEST_F(DesktopUiGoldenTest, PositionedCaptionsFollowThePresentedVideoRect) {
+TEST_P(DesktopUiGoldenTest, PositionedCaptionsFollowThePresentedVideoRect) {
   std::unique_ptr<Rig> rig = MakeRig(Options());
   if (rig == nullptr) {
     return;
@@ -173,8 +173,9 @@ TEST_F(DesktopUiGoldenTest, PositionedCaptionsFollowThePresentedVideoRect) {
                                                120, 300, color);
   penumbra::desktop::PresentRequest request;
   request.frame = &narrow.Frame();
-  ASSERT_TRUE(rig->presenter->Present(request).ok());
-  const penumbra::desktop::PixelRect video = rig->presenter->VideoRect();
+  ASSERT_TRUE(rig->presenter->Get().Present(request).ok());
+  const penumbra::desktop::PixelRect video =
+      rig->presenter->Window().VideoRect();
   EXPECT_EQ(video.width, 120);
   EXPECT_EQ(video.height, testing::kLogicalHeight);
   EXPECT_EQ(video.x, (testing::kLogicalWidth - 120) / 2);
@@ -190,14 +191,14 @@ TEST_F(DesktopUiGoldenTest, PositionedCaptionsFollowThePresentedVideoRect) {
   request.frame = &wide.Frame();
   RefreshCaptionFrame(*player, preferences_port, *rig->ui, 0.5, cached);
   rig->ui->Frame(0);
-  ASSERT_TRUE(rig->presenter->Present(request).ok());
+  ASSERT_TRUE(rig->presenter->Get().Present(request).ok());
   const auto letterboxed = boxes();
   ASSERT_EQ(letterboxed.size(), 2U);
   EXPECT_NEAR(letterboxed[1].x, 0.0F, 0.5F);
   EXPECT_NEAR(letterboxed[1].y, (testing::kLogicalHeight - 120) / 2.0F, 0.5F);
 }
 
-TEST_F(DesktopUiGoldenTest, CaptionFramePollsPlatformAndPlayerSettings) {
+TEST_P(DesktopUiGoldenTest, CaptionFramePollsPlatformAndPlayerSettings) {
   std::unique_ptr<Rig> rig = MakeRig(Options());
   if (rig == nullptr) {
     return;
@@ -268,7 +269,7 @@ TEST_F(DesktopUiGoldenTest, CaptionFramePollsPlatformAndPlayerSettings) {
   EXPECT_EQ(glyph(), nullptr);
 }
 
-TEST_F(DesktopUiGoldenTest, CaptionLayoutSettingsReachTheCompositor) {
+TEST_P(DesktopUiGoldenTest, CaptionLayoutSettingsReachTheCompositor) {
   std::unique_ptr<Rig> rig = MakeRig(Options());
   if (rig == nullptr) {
     return;
@@ -344,59 +345,59 @@ TEST(DesktopUiGoldenComparisonTest, OnePixelLayoutRegressionExceedsTolerance) {
   EXPECT_GT(comparison.mean_difference, kMeanLimit);
 }
 
-TEST_F(DesktopUiGoldenTest, PlayingWithControls) {
+TEST_P(DesktopUiGoldenTest, PlayingWithControls) {
   RunGolden("playing", testing::Playing);
 }
 
-TEST_F(DesktopUiGoldenTest, Paused) { RunGolden("paused", testing::Paused); }
+TEST_P(DesktopUiGoldenTest, Paused) { RunGolden("paused", testing::Paused); }
 
-TEST_F(DesktopUiGoldenTest, Buffering) {
+TEST_P(DesktopUiGoldenTest, Buffering) {
   RunGolden("buffering", testing::Buffering);
 }
 
-TEST_F(DesktopUiGoldenTest, Error) { RunGolden("error", testing::Failed); }
+TEST_P(DesktopUiGoldenTest, Error) { RunGolden("error", testing::Failed); }
 
-TEST_F(DesktopUiGoldenTest, ControlsHidden) {
+TEST_P(DesktopUiGoldenTest, ControlsHidden) {
   RunGolden("hidden", testing::ControlsHidden);
 }
 
-TEST_F(DesktopUiGoldenTest, FocusRing) { RunGolden("focus", testing::Focused); }
+TEST_P(DesktopUiGoldenTest, FocusRing) { RunGolden("focus", testing::Focused); }
 
-TEST_F(DesktopUiGoldenTest, SettingsMenu) {
+TEST_P(DesktopUiGoldenTest, SettingsMenu) {
   RunGolden("menu", testing::MenuOpened);
 }
 
-TEST_F(DesktopUiGoldenTest, SettingsSubmenuScrollsToTheHighlightedRow) {
+TEST_P(DesktopUiGoldenTest, SettingsSubmenuScrollsToTheHighlightedRow) {
   RunGolden("menu_quality", testing::MenuQuality);
 }
 
-TEST_F(DesktopUiGoldenTest, MirroredSettingsMenu) {
+TEST_P(DesktopUiGoldenTest, MirroredSettingsMenu) {
   RigOptions options;
   options.ui.locale = Locale::kPseudoMirrored;
   options.config.rtl = true;
   RunGolden("menu_mirrored", testing::MenuOpened, options);
 }
 
-TEST_F(DesktopUiGoldenTest, HighContrast) {
+TEST_P(DesktopUiGoldenTest, HighContrast) {
   RigOptions options;
   options.ui.context.contrast = design_tokens::Contrast::kHigh;
   RunGolden("high_contrast", testing::Focused, options);
 }
 
-TEST_F(DesktopUiGoldenTest, PseudoAccentedError) {
+TEST_P(DesktopUiGoldenTest, PseudoAccentedError) {
   RigOptions options;
   options.ui.locale = Locale::kPseudoAccented;
   RunGolden("error_accented", testing::Failed, options);
 }
 
-TEST_F(DesktopUiGoldenTest, PseudoMirroredError) {
+TEST_P(DesktopUiGoldenTest, PseudoMirroredError) {
   RigOptions options;
   options.ui.locale = Locale::kPseudoMirrored;
   options.config.rtl = true;
   RunGolden("error_mirrored", testing::Failed, options);
 }
 
-TEST_F(DesktopUiGoldenTest, TokenOverrideChangesTheImageWithoutCodeChanges) {
+TEST_P(DesktopUiGoldenTest, TokenOverrideChangesTheImageWithoutCodeChanges) {
   std::unique_ptr<Rig> base = MakeRig(Options());
   if (base == nullptr) {
     return;
@@ -426,7 +427,7 @@ TEST_F(DesktopUiGoldenTest, TokenOverrideChangesTheImageWithoutCodeChanges) {
   EXPECT_NEAR(pixel.at(2), Channel(0.0), 2);
 }
 
-TEST_F(DesktopUiGoldenTest, ReducedMotionKeepsTheSpinnerStill) {
+TEST_P(DesktopUiGoldenTest, ReducedMotionKeepsTheSpinnerStill) {
   RigOptions options;
   options.ui.context.motion = design_tokens::Motion::kReduced;
   std::unique_ptr<Rig> rig = MakeRig(options);
@@ -440,7 +441,7 @@ TEST_F(DesktopUiGoldenTest, ReducedMotionKeepsTheSpinnerStill) {
   EXPECT_EQ(first.pixels, second.pixels);
 }
 
-TEST_F(DesktopUiGoldenTest, FullMotionAnimatesTheSpinner) {
+TEST_P(DesktopUiGoldenTest, FullMotionAnimatesTheSpinner) {
   std::unique_ptr<Rig> rig = MakeRig(Options());
   if (rig == nullptr) {
     return;
@@ -452,7 +453,7 @@ TEST_F(DesktopUiGoldenTest, FullMotionAnimatesTheSpinner) {
   EXPECT_NE(first.pixels, second.pixels);
 }
 
-TEST_F(DesktopUiGoldenTest, HiDpiScalesTheLayoutNotTheLogicalSize) {
+TEST_P(DesktopUiGoldenTest, HiDpiScalesTheLayoutNotTheLogicalSize) {
   RigOptions options;
   options.density = 2.0F;
   std::unique_ptr<Rig> sharp = MakeRig(options);
@@ -484,7 +485,7 @@ TEST_F(DesktopUiGoldenTest, HiDpiScalesTheLayoutNotTheLogicalSize) {
   }
 }
 
-TEST_F(DesktopUiGoldenTest, HiDpiKeepsAdBandGeometryInLogicalUnits) {
+TEST_P(DesktopUiGoldenTest, HiDpiKeepsAdBandGeometryInLogicalUnits) {
   RigOptions options;
   options.density = 2.0F;
   std::unique_ptr<Rig> sharp = MakeRig(options);
@@ -559,35 +560,37 @@ bool HasInk(const RgbaImage& image) {
   return false;
 }
 
-TEST_F(DesktopUiGoldenTest, ShowsCorrectGlyphsAfterTheAtlasResets) {
-  penumbra::desktop::GpuPresenterOptions options;
-  options.offscreen_logical_size =
+TEST_P(DesktopUiGoldenTest, ShowsCorrectGlyphsAfterTheAtlasResets) {
+  penumbra::desktop::testing::OffscreenOptions options;
+  options.logical_size =
       penumbra::desktop::PixelSize{.width = 160, .height = 80};
-  std::unique_ptr<penumbra::desktop::GpuPresenter> presenter =
+  std::unique_ptr<penumbra::desktop::testing::OffscreenPresenter> presenter =
       CreatePresenter(options);
-  std::unique_ptr<penumbra::desktop::GpuPresenter> reference =
+  std::unique_ptr<penumbra::desktop::testing::OffscreenPresenter> reference =
       CreatePresenter(options);
   if (presenter == nullptr || reference == nullptr) {
     return;
   }
   const std::shared_ptr<const FontFace> face =
       *FontFace::Create(EmbeddedFontData());
-  const std::int64_t baseline = presenter->Context()->counters.Live();
+  const std::int64_t baseline = presenter->LiveObjects()();
   {
     const std::shared_ptr<UiOverlayBuilder> small =
         *UiOverlayBuilder::Create(face, 32);
     const std::shared_ptr<UiOverlayBuilder> large =
         *UiOverlayBuilder::Create(face, 256);
-    presenter->SetOverlaySource(small);
-    reference->SetOverlaySource(large);
-    const auto render = [](penumbra::desktop::GpuPresenter& target,
-                           UiOverlayBuilder& builder, char letter, float size) {
-      builder.SetDrawList(LetterList(letter, size));
-      EXPECT_TRUE(target.Present(penumbra::desktop::PresentRequest{}).ok());
-      absl::StatusOr<RgbaImage> image = target.ReadbackTarget();
-      EXPECT_TRUE(image.ok());
-      return image.ok() ? *std::move(image) : RgbaImage{};
-    };
+    presenter->Get().SetOverlaySource(small);
+    reference->Get().SetOverlaySource(large);
+    const auto render =
+        [](penumbra::desktop::testing::OffscreenPresenter& target,
+           UiOverlayBuilder& builder, char letter, float size) {
+          builder.SetDrawList(LetterList(letter, size));
+          EXPECT_TRUE(
+              target.Get().Present(penumbra::desktop::PresentRequest{}).ok());
+          absl::StatusOr<RgbaImage> image = target.ReadbackTarget();
+          EXPECT_TRUE(image.ok());
+          return image.ok() ? *std::move(image) : RgbaImage{};
+        };
     const RgbaImage first = render(*presenter, *small, 'H', 20.0F);
     EXPECT_TRUE(HasInk(first));
     EXPECT_LE(LargestDifference(first, render(*reference, *large, 'H', 20.0F)),
@@ -600,33 +603,33 @@ TEST_F(DesktopUiGoldenTest, ShowsCorrectGlyphsAfterTheAtlasResets) {
     const RgbaImage partial = render(*presenter, *small, 'H', 20.0F);
     EXPECT_LE(LargestDifference(first, partial), 2);
     EXPECT_GT(small->VertexCount(), 0U);
-    presenter->SetOverlaySource(nullptr);
-    reference->SetOverlaySource(nullptr);
+    presenter->Get().SetOverlaySource(nullptr);
+    reference->Get().SetOverlaySource(nullptr);
   }
-  EXPECT_EQ(presenter->Context()->counters.Live(), baseline);
-  EXPECT_EQ(reference->Context()->counters.Live(), baseline);
+  EXPECT_EQ(presenter->LiveObjects()(), baseline);
+  EXPECT_EQ(reference->LiveObjects()(), baseline);
 }
 
-TEST_F(DesktopUiGoldenTest, ReleasesEveryGpuResource) {
+TEST_P(DesktopUiGoldenTest, ReleasesEveryGpuResource) {
   std::unique_ptr<Rig> rig = MakeRig(Options());
   if (rig == nullptr) {
     return;
   }
   testing::Failed(rig->harness);
   static_cast<void>(rig->Render());
-  const std::int64_t with_ui = rig->presenter->Context()->counters.Live();
+  const std::int64_t with_ui = rig->presenter->LiveObjects()();
   rig->ui.reset();
-  const std::int64_t without_ui = rig->presenter->Context()->counters.Live();
+  const std::int64_t without_ui = rig->presenter->LiveObjects()();
   EXPECT_LT(without_ui, with_ui);
   for (int round = 0; round < 3; ++round) {
     absl::StatusOr<std::unique_ptr<DesktopUi>> ui = DesktopUi::Create(
-        *rig->presenter, rig->harness.Driver(), DesktopUiOptions{});
+        rig->presenter->Window(), rig->harness.Driver(), DesktopUiOptions{});
     ASSERT_TRUE(ui.ok());
     rig->ui = *std::move(ui);
     static_cast<void>(rig->Render());
-    EXPECT_EQ(rig->presenter->Context()->counters.Live(), with_ui);
+    EXPECT_EQ(rig->presenter->LiveObjects()(), with_ui);
     rig->ui.reset();
-    EXPECT_EQ(rig->presenter->Context()->counters.Live(), without_ui);
+    EXPECT_EQ(rig->presenter->LiveObjects()(), without_ui);
   }
 }
 
@@ -745,7 +748,7 @@ class DesktopUiInputTest : public UiGpuTest {
   std::vector<umbra::ui::Effect> host_effects_;
 };
 
-TEST_F(DesktopUiInputTest, MouseClickOnPlayPauseSendsPause) {
+TEST_P(DesktopUiInputTest, MouseClickOnPlayPauseSendsPause) {
   SetUpRig();
   if (rig_ == nullptr) {
     return;
@@ -760,7 +763,7 @@ TEST_F(DesktopUiInputTest, MouseClickOnPlayPauseSendsPause) {
   EXPECT_EQ(CountCalls(Calls(), "pause"), 1U);
 }
 
-TEST_F(DesktopUiInputTest, SpaceTogglesPlayback) {
+TEST_P(DesktopUiInputTest, SpaceTogglesPlayback) {
   SetUpRig();
   if (rig_ == nullptr) {
     return;
@@ -771,7 +774,7 @@ TEST_F(DesktopUiInputTest, SpaceTogglesPlayback) {
   EXPECT_EQ(CountCalls(Calls(), "play"), 1U);
 }
 
-TEST_F(DesktopUiInputTest, EscapeUsesLatestFullscreenStateBeforeNextFrame) {
+TEST_P(DesktopUiInputTest, EscapeUsesLatestFullscreenStateBeforeNextFrame) {
   SetUpRig();
   if (rig_ == nullptr) {
     return;
@@ -784,7 +787,7 @@ TEST_F(DesktopUiInputTest, EscapeUsesLatestFullscreenStateBeforeNextFrame) {
   EXPECT_EQ(requests.front(), umbra::ui::PresentationMode::kInline);
 }
 
-TEST_F(DesktopUiInputTest, EscapeAfterLeavingFullscreenDoesNotRequestExit) {
+TEST_P(DesktopUiInputTest, EscapeAfterLeavingFullscreenDoesNotRequestExit) {
   SetUpRig();
   if (rig_ == nullptr) {
     return;
@@ -798,7 +801,7 @@ TEST_F(DesktopUiInputTest, EscapeAfterLeavingFullscreenDoesNotRequestExit) {
   EXPECT_TRUE(PresentationRequests().empty());
 }
 
-TEST_F(DesktopUiInputTest, DraggingTheSeekBarScrubsAndSeeksOnRelease) {
+TEST_P(DesktopUiInputTest, DraggingTheSeekBarScrubsAndSeeksOnRelease) {
   SetUpRig();
   if (rig_ == nullptr) {
     return;
@@ -819,7 +822,7 @@ TEST_F(DesktopUiInputTest, DraggingTheSeekBarScrubsAndSeeksOnRelease) {
               2'000'000.0);
 }
 
-TEST_F(DesktopUiInputTest, KeyboardAndPointerAdjustVolume) {
+TEST_P(DesktopUiInputTest, KeyboardAndPointerAdjustVolume) {
   SetUpRig();
   if (rig_ == nullptr) {
     return;
@@ -842,7 +845,7 @@ TEST_F(DesktopUiInputTest, KeyboardAndPointerAdjustVolume) {
   EXPECT_NEAR(dragged.back(), 0.25, 0.01);
 }
 
-TEST_F(DesktopUiInputTest, ArrowKeysSeekOneStep) {
+TEST_P(DesktopUiInputTest, ArrowKeysSeekOneStep) {
   SetUpRig();
   if (rig_ == nullptr) {
     return;
@@ -853,6 +856,22 @@ TEST_F(DesktopUiInputTest, ArrowKeysSeekOneStep) {
   EXPECT_NEAR(static_cast<double>(seeks.front().position_us), 233'000'000.0,
               1'500'000.0);
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    Presenters, DesktopUiGoldenTest,
+    ::testing::ValuesIn(penumbra::desktop::testing::AvailableBackends()),
+    [](const ::testing::TestParamInfo<
+        penumbra::desktop::testing::PresenterBackend>& info) {
+      return penumbra::desktop::testing::BackendName(info.param);
+    });
+
+INSTANTIATE_TEST_SUITE_P(
+    Presenters, DesktopUiInputTest,
+    ::testing::ValuesIn(penumbra::desktop::testing::AvailableBackends()),
+    [](const ::testing::TestParamInfo<
+        penumbra::desktop::testing::PresenterBackend>& info) {
+      return penumbra::desktop::testing::BackendName(info.param);
+    });
 
 }
 }
