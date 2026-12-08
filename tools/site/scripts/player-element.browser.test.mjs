@@ -800,6 +800,20 @@ test("the spinner and the error panel come from the modes section", async () => 
   });
 });
 
+test("an engine fault shows the error panel and survives a stale modes section", async () => {
+  await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
+    const panel = page.locator("lux-player [part=error]");
+    assert.equal(await panel.isVisible(), false);
+    await fixture(page, `(player.faulted = true, player.dispatchEvent(new CustomEvent("error", {
+      detail: { type: "error", sequence: 0n, currentTime: NaN, duration: NaN, error: { code: 3, luxCode: 8003 } }
+    })), 0)`);
+    assert.match(await panel.innerText(), /Playback stopped\. Error 8003\./);
+    await update(page, { modes: { phase: "playing", spinner: true, error: null } });
+    assert.match(await panel.innerText(), /Playback stopped\. Error 8003\./);
+    assert.equal(await page.locator("lux-player [part=spinner]").isVisible(), false);
+  });
+});
+
 test("chrome visibility, picture-in-picture suspension and the ad band come from the modes section", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
     const controls = page.locator("lux-player [part=controls]");

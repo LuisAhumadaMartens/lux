@@ -37,6 +37,7 @@
     ["get readyState", "(): number"],
     ["get networkState", "(): number"],
     ["get error", "(): LuxMediaError | null"],
+    ["get faulted", "(): boolean"],
     ["dispose", "(): void"],
     ["load", "(): void"],
     ["play", "(): Promise<void>"],
