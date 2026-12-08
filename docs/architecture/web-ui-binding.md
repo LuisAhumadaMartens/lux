@@ -92,10 +92,19 @@ by hand from the section documents in [UI projection](ui-projection.md#section-d
 | Suite | What it holds |
 | --- | --- |
 | `web_ui_test` (`web/lux_ui.test.mjs`) | The class against a fake module: creation, argument checks, intent bytes, effect order and text growth, keys, frames and their scheduling, section caching, the clock, both disposal orders, 200 create and dispose cycles, every golden fixture against the section schemas, and negative schema cases |
-| `web_bindings_wasm_test` (`web/bindings.wasm.test.mjs`) | The real `wasm-release` module under Node: the first frame with six changed sections that all match their schema, effects and presentation, 1,000 scrub moves with no growth of the WASM heap and no JavaScript allocation beyond the engine's own 64-bit handle conversion, 500 create and dispose cycles, and disposing the player first |
+| `web_bindings_wasm_test` (`web/bindings.wasm.test.mjs`) | The real wasm module under Node (`wasm-release` for the budget, `wasm-debug` with the scoping below): the first frame with six changed sections that all match their schema, effects and presentation, 1,000 scrub moves with no growth of the WASM heap and no JavaScript allocation beyond the engine's own 64-bit handle conversion, 500 create and dispose cycles, and disposing the player first |
 | `web_type_declarations_test` | A consumer of `LuxUi` that must compile and two misuses that must not |
 | `tools/site/scripts/ui-binding.browser.test.mjs` | Fullscreen from the effect listener inside a click and a key press, and scheduled frames in a browser |
 
 A call that passes a 64-bit handle to WebAssembly allocates a small amount in V8 each time, whatever the binding
 does. The real-module test therefore compares `dispatch` with the same two module calls made directly, and requires
-the difference to stay small.
+the difference to stay small: 8 KiB over 1,000 calls.
+
+A `wasm-debug` module is different. Emscripten wraps every export in a function that takes rest arguments and checks
+them, and V8 only avoids allocating that array when it inlines the wrapper. It does inside the test's small direct
+loop and does not inside `dispatch`, so the wrapper's own cost, about 125 bytes per module call, would count against
+the binding. The test recognises wrapped exports because a plain WebAssembly export has a numeric `name` and the
+wrapper does not. For those modules only, it turns off V8 inlining for the whole run, so both loops pay the wrapper
+equally, and it adds 16 bytes per call to the budget for the one boxed number that crossing a function boundary
+costs once nothing is inlined. A binding that allocates an object per call still fails on `wasm-debug`.
+The release and threaded builds keep the 8 KiB budget with inlining on.
