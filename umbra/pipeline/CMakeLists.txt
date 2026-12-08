@@ -30,6 +30,7 @@ target_link_libraries(umbra_pipeline
     absl::status
     absl::statusor
   PRIVATE
+    umbra::observability
     absl::strings)
 lux_target_options(umbra_pipeline)
 lux_disable_exceptions(umbra_pipeline)

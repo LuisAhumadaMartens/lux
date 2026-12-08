@@ -41,6 +41,7 @@ struct PlayerOptions {
   std::function<bool()> qoe_enabled;
   LogSink log_sink;
   TraceSink trace_sink;
+  std::function<void(std::string_view line)> evidence_sink;
   bool headless = false;
   int preroll_ms = 500;
   FastSeekSnap fast_seek_snap = FastSeekSnap::kPrevious;
