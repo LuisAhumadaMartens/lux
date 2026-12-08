@@ -76,8 +76,11 @@ set_tests_properties(penumbra_desktop_conformance_report PROPERTIES TIMEOUT 300)
 add_executable(penumbra_desktop_audio_test
   audio_renderer_test.cc
   audio_sink_test.cc)
+target_include_directories(penumbra_desktop_audio_test PRIVATE
+  "${PROJECT_SOURCE_DIR}/penumbra/reference_player/internal_include")
 target_link_libraries(penumbra_desktop_audio_test PRIVATE
-  penumbra::desktop penumbra::desktop_port GTest::gtest_main)
+  penumbra::desktop penumbra::desktop_port penumbra::reference_player
+  GTest::gtest_main)
 lux_target_options(penumbra_desktop_audio_test)
 gtest_discover_tests(penumbra_desktop_audio_test
   TEST_PREFIX "penumbra_desktop_audio_test.")
@@ -85,8 +88,11 @@ gtest_discover_tests(penumbra_desktop_audio_test
 if(LUX_SANITIZER STREQUAL "none")
   add_executable(penumbra_desktop_audio_allocation_test
     audio_allocation_test.cc)
+  target_include_directories(penumbra_desktop_audio_allocation_test PRIVATE
+    "${PROJECT_SOURCE_DIR}/penumbra/reference_player/internal_include")
   target_link_libraries(penumbra_desktop_audio_allocation_test PRIVATE
-    penumbra::desktop penumbra::desktop_port GTest::gtest_main)
+    penumbra::desktop penumbra::desktop_port penumbra::reference_player
+    GTest::gtest_main)
   lux_target_options(penumbra_desktop_audio_allocation_test)
   gtest_discover_tests(penumbra_desktop_audio_allocation_test
     TEST_PREFIX "penumbra_desktop_audio_allocation_test.")
