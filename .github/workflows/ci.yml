@@ -1178,15 +1178,15 @@ jobs:
           if [ "$RUNNER_OS" = "Linux" ]; then
             xvfb-run -a ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
           elif [ "$MATRIX_ID" = "macos-asan" ]; then
-            ctest --preset "${{ matrix.preset }}" -E '^desktop_ui_golden_test[.]DesktopWindowLifetimeTest[.]' --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
+            ctest --preset "${{ matrix.preset }}" -E '^desktop_ui_golden_test[.]DesktopWindow(Lifetime|Seek)Test[.]' --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
           else
             ctest --preset "${{ matrix.preset }}" --output-junit "$RUNNER_TEMP/reports/junit/sanitizer.xml"
           fi
-      - name: Test macOS sanitizer window lifetime
+      - name: Test macOS sanitizer window tests
         if: matrix.id == 'macos-asan'
         env:
           ASAN_OPTIONS: ${{ matrix.asan_options }}:intercept_strndup=0
-        run: ctest --preset "${{ matrix.preset }}" -R '^desktop_ui_golden_test[.]DesktopWindowLifetimeTest[.]' --output-junit "$RUNNER_TEMP/reports/junit/sanitizer-window.xml"
+        run: ctest --preset "${{ matrix.preset }}" -R '^desktop_ui_golden_test[.]DesktopWindow(Lifetime|Seek)Test[.]' --output-junit "$RUNNER_TEMP/reports/junit/sanitizer-window.xml"
       - name: Configure sanitizer canaries
         run: cmake --preset "${{ matrix.preset }}" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DLUX_SANITIZER_CANARIES=ON
       - name: Build sanitizer canaries

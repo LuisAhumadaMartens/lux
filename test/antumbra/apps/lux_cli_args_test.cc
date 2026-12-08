@@ -65,6 +65,20 @@ TEST(ArgumentsTest, ParsesCaBundlePath) {
             "--ca-bundle requires a non-empty path");
 }
 
+TEST(ArgumentsTest, ParsesEvidencePath) {
+  const auto result =
+      ParseArguments({"--evidence", "out.jsonl", "--headless", "movie.mkv"});
+  ASSERT_TRUE(result.error.empty());
+  ASSERT_TRUE(result.options.evidence_path.has_value());
+  EXPECT_EQ(*result.options.evidence_path, "out.jsonl");
+  EXPECT_FALSE(ParseArguments({"movie.mkv"}).options.evidence_path.has_value());
+  EXPECT_EQ(ParseArguments({"--evidence"}).error,
+            "--evidence requires a value");
+  EXPECT_EQ(ParseArguments({"--evidence", "", "movie.mkv"}).error,
+            "--evidence requires a non-empty path");
+  EXPECT_NE(HelpText().find("--evidence <path>"), std::string::npos);
+}
+
 TEST(ArgumentsTest, RejectsInvalidStartTime) {
   const ParseResult result = ParseArguments({"--start", "-1", "movie.mkv"});
   EXPECT_EQ(result.error, "--start requires a non-negative time in seconds");

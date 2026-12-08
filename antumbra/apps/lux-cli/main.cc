@@ -3,11 +3,13 @@
 #include <condition_variable>
 #include <cstddef>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -73,6 +75,48 @@ class TaskQueue {
   std::mutex mutex_;
   std::condition_variable condition_;
   std::multimap<Clock::time_point, std::function<void()>> tasks_;
+};
+
+class EvidenceOutput {
+ public:
+  [[nodiscard]] bool Open(const std::optional<std::string>& path) {
+    if (!path.has_value()) {
+      return true;
+    }
+    path_ = *path;
+    file_.open(path_, std::ios::out | std::ios::trunc | std::ios::binary);
+    return Check();
+  }
+
+  [[nodiscard]] std::function<void(std::string_view)> Sink() {
+    if (!file_.is_open()) {
+      return nullptr;
+    }
+    return [this](std::string_view line) { file_ << line << '\n'; };
+  }
+
+  [[nodiscard]] int Finish(int exit_code) {
+    if (!file_.is_open()) {
+      return exit_code;
+    }
+    file_.flush();
+    if (Check()) {
+      return exit_code;
+    }
+    return exit_code == 0 ? 1 : exit_code;
+  }
+
+ private:
+  [[nodiscard]] bool Check() const {
+    if (file_) {
+      return true;
+    }
+    std::cerr << "cannot write the evidence log: " << path_ << '\n';
+    return false;
+  }
+
+  std::ofstream file_;
+  std::string path_;
 };
 
 std::string FileUrl(const std::string& path) {
@@ -169,6 +213,10 @@ int Run(const lux::cli::Options& options) {
   }
 #endif
   TaskQueue queue;
+  EvidenceOutput evidence;
+  if (!evidence.Open(options.evidence_path)) {
+    return 2;
+  }
   std::unique_ptr<umbra::player::Player> player;
 #ifdef LUX_CLI_DESKTOP_UI
   std::unique_ptr<lux::desktop_ui::DesktopWindow> desktop_window;
@@ -190,6 +238,7 @@ int Run(const lux::cli::Options& options) {
     return queue.RunsOnCurrentSequence();
   };
   player_options.on_events_available = [&queue] { queue.Post([] {}, {}); };
+  player_options.evidence_sink = evidence.Sink();
   player = umbra::player::Player::Create(std::move(player_options));
   if (!player) {
     std::cerr << "could not create player\n";
@@ -268,7 +317,7 @@ int Run(const lux::cli::Options& options) {
 #ifdef LUX_CLI_DESKTOP_UI
   desktop_window.reset();
 #endif
-  return exit_code;
+  return evidence.Finish(exit_code);
 }
 
 }

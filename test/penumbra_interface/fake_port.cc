@@ -125,6 +125,9 @@ FakePlayer::FakePlayer(PlayerConfig config,
 }
 
 FakePlayer::~FakePlayer() {
+  if (budget_->on_player_destroyed) {
+    budget_->on_player_destroyed();
+  }
   --budget_->active;
   if (budget_->latest == this) {
     budget_->latest = nullptr;

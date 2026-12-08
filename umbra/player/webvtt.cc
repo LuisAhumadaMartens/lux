@@ -18,6 +18,15 @@
 namespace umbra::player {
 namespace {
 
+uint64_t StableHash(std::string_view text) {
+  uint64_t hash = 14695981039346656037ULL;
+  for (const char c : text) {
+    hash ^= static_cast<unsigned char>(c);
+    hash *= 1099511628211ULL;
+  }
+  return hash;
+}
+
 constexpr size_t kMaximumCueTextBytes = size_t{1024} * size_t{1024};
 constexpr size_t kMaximumLineBytes = size_t{1024} * size_t{1024};
 constexpr size_t kMaximumCueCount = 100000;
@@ -851,8 +860,8 @@ class WebVttParser::Impl {
           {line_number - block.size(), "invalid cue timestamp"});
       return;
     }
-    cue.id = std::hash<std::string>{}(id + std::to_string(cue.start_time) +
-                                      std::to_string(cue_count));
+    cue.id = StableHash(id + std::to_string(cue.start_time) +
+                        std::to_string(cue_count));
     ParseCueSettings(settings, &cue);
     const std::string text = JoinBlock(timing_index + 1, '\n');
     if (text.size() > options.max_cue_text_bytes ||

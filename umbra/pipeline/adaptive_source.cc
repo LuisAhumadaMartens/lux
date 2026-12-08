@@ -62,6 +62,7 @@
 #include "umbra/manifest/hls_refresh.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
+#include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
 #include "umbra/pipeline/buffer_manager.h"
@@ -1166,7 +1167,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (fetcher_ != nullptr) {
       return UpdatePresentation(std::move(presentation));
     }
-    config_.presentation = std::move(presentation);
+    config_.presentation = manifest::JoinHlsMediaPeriods(presentation);
     if (video_track_ != nullptr) {
       video_track_ = FindManifestTrack(*config_.presentation, video_track_->id);
       automatic_video_track_ = video_track_;
@@ -1411,6 +1412,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
   absl::Status SubmitPresentationUpdate(PresentationUpdate update) {
+    update.presentation = manifest::JoinHlsMediaPeriods(update.presentation);
     const auto& presentation = update.presentation;
     if (closed_ || fetcher_ == nullptr || presentation == nullptr) {
       return absl::FailedPreconditionError(
@@ -3958,6 +3960,7 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
     return absl::InvalidArgumentError(
         "adaptive source dependencies are missing");
   }
+  config.presentation = manifest::JoinHlsMediaPeriods(config.presentation);
   std::optional<CmcdOptions> cmcd = config.cmcd;
   if (!cmcd.has_value() && config.settings.has_value()) {
     cmcd = CmcdOptions{
