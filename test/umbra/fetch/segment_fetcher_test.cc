@@ -35,7 +35,6 @@
 namespace umbra::fetch::test {
 namespace {
 
-using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::SizeIs;
 
