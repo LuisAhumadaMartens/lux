@@ -1,5 +1,6 @@
 add_library(umbra_pipeline STATIC
   buffer_manager.cc
+  delivery_accounting.cc
   dash_index_resolver.cc
   event_queue.cc
   hls_index_resolver.cc
@@ -30,8 +31,8 @@ target_link_libraries(umbra_pipeline
     umbra::abr
     absl::status
     absl::statusor
-  PRIVATE
     umbra::observability
+  PRIVATE
     absl::strings)
 lux_target_options(umbra_pipeline)
 lux_disable_exceptions(umbra_pipeline)
