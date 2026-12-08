@@ -24,12 +24,15 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/task_runner.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
+#include "umbra/observability/evidence_format.h"
+#include "umbra/observability/evidence_log.h"
 #include "umbra/observability/metrics.h"
 #include "umbra/observability/statistics_model.h"
 #include "umbra/pipeline/buffer_manager.h"
@@ -132,6 +135,122 @@ struct SettingsListener {
 struct SettingsListeners {
   std::vector<std::shared_ptr<SettingsListener>> listeners;
 };
+
+constexpr absl::Duration kEvidenceDrainInterval = absl::Milliseconds(100);
+
+class EvidenceStream {
+ public:
+  explicit EvidenceStream(std::function<void(std::string_view)> sink)
+      : sink_(std::move(sink)),
+        log_(std::make_shared<observability::EvidenceLog>()) {}
+  EvidenceStream(const EvidenceStream&) = delete;
+  EvidenceStream& operator=(const EvidenceStream&) = delete;
+  ~EvidenceStream() { Drain(); }
+
+  [[nodiscard]] const std::shared_ptr<observability::EvidenceLog>& Log() const {
+    return log_;
+  }
+
+  void Drain() {
+    if (!header_written_) {
+      header_written_ = true;
+      sink_(observability::FormatEvidenceHeader(
+          {.producer = "umbra", .metadata = {}}));
+    }
+    records_.clear();
+    log_->Drain(records_);
+    for (const penumbra::EvidenceRecord& record : records_) {
+      sink_(observability::FormatEvidenceRecord(record));
+    }
+  }
+
+ private:
+  std::function<void(std::string_view)> sink_;
+  std::shared_ptr<observability::EvidenceLog> log_;
+  std::vector<penumbra::EvidenceRecord> records_;
+  bool header_written_ = false;
+};
+
+EventType ToEventType(pipeline::MediaEventType type) {
+  using pipeline::MediaEventType;
+  switch (type) {
+    case MediaEventType::kLoadStart:
+      return EventType::kLoadStart;
+    case MediaEventType::kProgress:
+      return EventType::kProgress;
+    case MediaEventType::kSuspend:
+      return EventType::kSuspend;
+    case MediaEventType::kAbort:
+      return EventType::kAbort;
+    case MediaEventType::kEmptied:
+      return EventType::kEmptied;
+    case MediaEventType::kLoadedMetadata:
+      return EventType::kLoadedMetadata;
+    case MediaEventType::kLoadedData:
+      return EventType::kLoadedData;
+    case MediaEventType::kCanPlay:
+      return EventType::kCanPlay;
+    case MediaEventType::kCanPlayThrough:
+      return EventType::kCanPlayThrough;
+    case MediaEventType::kPlaying:
+      return EventType::kPlaying;
+    case MediaEventType::kWaiting:
+      return EventType::kWaiting;
+    case MediaEventType::kSeeking:
+      return EventType::kSeeking;
+    case MediaEventType::kSeeked:
+      return EventType::kSeeked;
+    case MediaEventType::kEnded:
+      return EventType::kEnded;
+    case MediaEventType::kDurationChange:
+      return EventType::kDurationChange;
+    case MediaEventType::kTimeUpdate:
+      return EventType::kTimeUpdate;
+    case MediaEventType::kPlay:
+      return EventType::kPlay;
+    case MediaEventType::kPause:
+      return EventType::kPause;
+    case MediaEventType::kRateChange:
+      return EventType::kRateChange;
+    case MediaEventType::kVolumeChange:
+      return EventType::kVolumeChange;
+    case MediaEventType::kStalled:
+      return EventType::kStalled;
+    case MediaEventType::kResize:
+      return EventType::kResize;
+    case MediaEventType::kError:
+      return EventType::kError;
+    case MediaEventType::kWarning:
+      return EventType::kWarning;
+    case MediaEventType::kAudioTrackAdd:
+      return EventType::kAudioTrackAdd;
+    case MediaEventType::kAudioTrackRemove:
+      return EventType::kAudioTrackRemove;
+    case MediaEventType::kAudioTracksChange:
+      return EventType::kAudioTracksChange;
+    case MediaEventType::kVideoTrackAdd:
+      return EventType::kVideoTrackAdd;
+    case MediaEventType::kVideoTrackRemove:
+      return EventType::kVideoTrackRemove;
+    case MediaEventType::kVideoTracksChange:
+      return EventType::kVideoTracksChange;
+    case MediaEventType::kTextTrackAdd:
+      return EventType::kTextTrackAdd;
+    case MediaEventType::kTextTrackRemove:
+      return EventType::kTextTrackRemove;
+    case MediaEventType::kTextTracksChange:
+      return EventType::kTextTracksChange;
+  }
+  return EventType::kError;
+}
+
+std::unique_ptr<EvidenceStream> MakeEvidenceStream(
+    std::function<void(std::string_view)> sink) {
+  if (!sink) {
+    return nullptr;
+  }
+  return std::make_unique<EvidenceStream>(std::move(sink));
+}
 
 ElementState ToElementState(const pipeline::MediaElementState& state) {
   return {.network_state = state.network,
@@ -510,10 +629,14 @@ class Player::Impl {
             CurrentPlatform(),
             options.fast_seek_snap == FastSeekSnap::kNearest)),
         control_(control),
+        evidence_(MakeEvidenceStream(std::move(options.evidence_sink))),
         machine_(*factory_, std::move(control),
                  [&] {
                    auto config = MakeConfig(options, settings_,
                                             dependencies.fetch_batch_samples);
+                   if (evidence_ != nullptr) {
+                     config.evidence = evidence_->Log();
+                   }
                    config.on_frames_dropped = [this](std::uint64_t count) {
                      ReportMetric(observability::FramesDropped{count});
                    };
@@ -531,6 +654,7 @@ class Player::Impl {
     if (options.on_events_available) {
       machine_.Events().SetNotifyHook(std::move(options.on_events_available));
     }
+    ScheduleEvidenceDrain(absl::ZeroDuration());
     settings_.SetChangeHandler([this, alive = std::weak_ptr<int>(alive_)](
                                    std::string_view key,
                                    const SettingValue& value) {
@@ -887,7 +1011,13 @@ class Player::Impl {
           completion->callback(std::move(completion->result));
         }
       } else if (queue.DropCount() == drop_count) {
-        Deliver(std::get<pipeline::MediaEvent>(entry), *registry, alive);
+        const auto& event = std::get<pipeline::MediaEvent>(entry);
+        if (evidence_ != nullptr) {
+          evidence_->Log()->Record(observability::MediaEventEvidence(
+              ToEventType(event.type),
+              event.state.current_time.InMicroseconds()));
+        }
+        Deliver(event, *registry, alive);
       }
     }
   }
@@ -1141,6 +1271,21 @@ class Player::Impl {
   }
 
  private:
+  void ScheduleEvidenceDrain(absl::Duration delay) {
+    if (evidence_ == nullptr || control_ == nullptr) {
+      return;
+    }
+    static_cast<void>(control_->PostTask(
+        [this, alive = std::weak_ptr<int>(alive_)] {
+          if (alive.expired()) {
+            return;
+          }
+          evidence_->Drain();
+          ScheduleEvidenceDrain(kEvidenceDrainInterval);
+        },
+        delay));
+  }
+
   void QueueTrackEvent(pipeline::MediaEventType type,
                        std::string_view track_id = {}) {
     machine_.Events().Push(
@@ -1243,6 +1388,7 @@ class Player::Impl {
   observability::StatisticsModel statistics_;
   Settings settings_;
   std::shared_ptr<penumbra::ControlTaskRunner> control_;
+  std::unique_ptr<EvidenceStream> evidence_;
   pipeline::PlaybackStateMachine machine_;
   std::atomic<LogLevel> log_level_;
   std::atomic<std::uint32_t> log_category_mask_;
