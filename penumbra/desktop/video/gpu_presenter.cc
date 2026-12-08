@@ -32,6 +32,7 @@
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/shader_blobs.h"
+#include "penumbra/desktop/video/surface_path.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/rational.h"
@@ -405,15 +406,15 @@ PresenterCapabilities GpuPresenter::Capabilities() const {
   capabilities.backend = DriverName();
   capabilities.offscreen = options_.window == nullptr;
   capabilities.refresh_drive = RefreshDrive::kBlockingPresent;
-  capabilities.imported_surface_kinds = {SurfaceKind::kTexturePlanes};
+  const PresenterCapabilities surfaces = SdlGpuSurfaceCapabilities();
+  capabilities.imported_surface_kinds = surfaces.imported_surface_kinds;
   capabilities.present_timing = platform_timing_.available
                                     ? PresentTimingSupport::kPlatform
                                     : PresentTimingSupport::kNone;
   capabilities.present_timing_fallback_reason =
       platform_timing_.fallback_reason;
   capabilities.rate_match = rate_match_;
-  capabilities.cpu_formats = {PixelFormat::kI420, PixelFormat::kNv12,
-                              PixelFormat::kP010};
+  capabilities.cpu_formats = surfaces.cpu_formats;
   return capabilities;
 }
 

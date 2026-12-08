@@ -17,9 +17,13 @@ pinned vcpkg port (FFmpeg 9.0.2 with its patches) at `port-version` 5 and change
 - The portfile adds `--disable-gpl --disable-version3 --disable-nonfree --disable-programs --disable-network
   --disable-protocols --disable-everything` to the port's own `--disable-autodetect --enable-shared --disable-static`
   and then enables the components of `cmake/ports/ffmpeg/components.txt`. On macOS it no longer enables the AppKit,
-  AVFoundation, Core Image, AudioToolbox and VideoToolbox frameworks, so there are no hwaccels or platform decoders.
+  AVFoundation, Core Image and AudioToolbox frameworks, so there are no platform decoders. The one hardware exception
+  is VideoToolbox: a macOS build with patent-encumbered decoders adds `--enable-videotoolbox
+  --enable-hwaccel=h264_videotoolbox --enable-hwaccel=hevc_videotoolbox` (see
+  [VideoToolbox hardware decoding](#videotoolbox-hardware-decoding)). Linux builds have no hwaccel.
 - The portfile stops with an error on Windows, on a static build, and when a gpl, version3, nonfree, protocol,
-  encoder, muxer, hwaccel or external library option reaches the configure command.
+  encoder, muxer, external library or any hwaccel option other than those two VideoToolbox hwaccels reaches the
+  configure command.
 
 `components.txt` is the single list of what the build contains:
 
@@ -41,7 +45,9 @@ Parsers are limited to the decoders' codecs.
 
 `ffmpeg_components_test` reads `components.txt` and asserts against the built libraries that the decoders, parsers,
 demuxers and bitstream filters are exactly those listed, that no encoder, muxer, protocol or native AV1 decoder
-exists, and that `avcodec_configuration()` carries the baseline flags and none of the forbidden ones.
+exists, and that `avcodec_configuration()` carries the baseline flags and none of the forbidden ones. On macOS with
+patent-encumbered decoders it also asserts the two VideoToolbox hwaccel flags and that `avcodec_get_hw_config` offers
+exactly H.264 and HEVC through a VideoToolbox device; everywhere else it asserts that no hwaccel exists.
 `ffmpeg_license_test` keeps asserting the LGPL licence strings, the absence of `--enable-gpl` and `--enable-nonfree`,
 and shared linkage.
 
@@ -75,6 +81,39 @@ no candidates. `CreateDecoder` fails with `kNotFound` for an unknown candidate, 
 candidate does not decode, a missing callback or a thread count outside 0 to 64, and `kFailedPrecondition` for an
 encrypted stream. `CreateVideoSink` and `CreateAudioSink` return `kUnimplemented` until the SDL renderer and audio
 output exist.
+
+### VideoToolbox hardware decoding
+
+On macOS the factory adds a hardware candidate for H.264 and HEVC, named `videotoolbox.h264` and `videotoolbox.hevc`,
+with `kind = kHardware`, `output = kGpuSurface`, `secure = false`, its one codec and no size limit. It sits before every
+software candidate. The factory lists it only when all of these hold:
+
+- the port gave `DesktopDecoderOptions::videotoolbox_frame_wrapper`, which it does only when
+  `AllowsHardwareCandidate(decode.prefer_hardware, CoreVideoPathFor(presenter capabilities))` is true
+  ([desktop presenters](desktop-presenters.md#one-path-per-frame));
+- `DecoderProbe::IsHardwareDecodeSupported` answers true, which `VideoToolboxProbe` does when FFmpeg offers a
+  VideoToolbox device configuration for the codec and `VTIsHardwareDecodeSupported` is true for it.
+
+`FfmpegDecoder` opens the software decoder `h264` or `hevc` with a VideoToolbox `hw_device_ctx` and a `get_format`
+callback that accepts only `AV_PIX_FMT_VIDEOTOOLBOX`. A stream that VideoToolbox cannot decode therefore fails at the
+first frame instead of silently decoding in software, and the decoder chain moves on to the next candidate before any
+output (ADR-0029). Each output frame becomes a `DecodedVideoFrame` with `PixelFormat::kOpaque` whose storage is a
+`CoreVideoSurface` that retains the frame's `CVPixelBuffer`, so the frame outlives the decoder. FFmpeg returns
+bi-planar 4:2:0 buffers in 8 or 10 bits (NV12 or P010). Frame threading is off, because hardware decoding does not
+use it, and a configuration change that carries new codec data is refused with `kUnimplemented`, so the chain creates a
+new decoder instance.
+
+Until the Metal presenter imports Core Video surfaces (#913, #914), the SDL_GPU presenter takes these frames on the
+`mapped` path, so the candidate is offered for `decode.prefer_hardware = always` and not for `auto`.
+
+`DesktopCapabilityProvider` answers `smooth` and `power_efficient` as true for H.264 (Baseline, Main and High) and HEVC
+(Main and Main 10) when `DecodeLimits::hardware_decode_offered` is set and the probe says the codec is supported in
+hardware; it keeps answering from the software budgets otherwise, and `supported` never depends on hardware.
+
+`penumbra_desktop_videotoolbox_test` decodes the H.264 and HEVC clips with the hardware candidate and compares each
+frame with the software decode. On Apple silicon the output is bit-exact; the test allows a difference of one level and
+a mean of 0.1 for other Apple hardware, which ADR-0021 asks to be calibrated per path. The tests skip where VideoToolbox
+has no hardware decoder for the codec.
 
 `penumbra::reference_player` stays uninstalled. `penumbra_desktop`, the installed target, does not link the decoders or
 the reference player. The desktop player factory that does will have to install the reference player in the same change.

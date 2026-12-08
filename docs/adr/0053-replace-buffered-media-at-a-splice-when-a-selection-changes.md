@@ -32,12 +32,13 @@ Three further gaps sit on the same path, and each one would defeat a fix made in
 2. **A port with a deep buffer cannot give media back.** The contract has `Seek` and `Flush`, which reset every
    track and the presentation state. There is no way to tell the MSE port to drop one track's media from a position
    onwards.
-3. **The ready-state rule stalls on a short buffer.** The state machine compares `SampleStore::Ahead` with the
-   rebuffer threshold on every evaluation. After the first start, a buffer that dips below four seconds lowers
-   `readyState` to `HAVE_CURRENT_DATA`, fires `waiting` and sets the rate to zero, although the port still holds
-   media. `buffer.rebuffer_threshold_ms` is documented as the amount "required before playback resumes after a
-   stall", not as a level below which playback stops. A replaced run starts short, so every switch would stall; a
-   connection whose throughput is close to the bitrate stalls and resumes around the threshold for the same reason.
+3. **The ready-state rule stalls on a short buffer.** When this decision was taken, the state machine compared
+   `SampleStore::Ahead` with the rebuffer threshold on every evaluation. After the first start, a buffer that dipped
+   below four seconds lowered `readyState` to `HAVE_CURRENT_DATA`, fired `waiting` and set the rate to zero,
+   although the port still held media. `buffer.rebuffer_threshold_ms` is documented as the amount "required before playback resumes after a
+   stall", not as a level below which playback stops. A replaced run starts short, so every switch would have
+   stalled; a connection whose throughput is close to the bitrate stalled and resumed around the threshold for the
+   same reason.
 
 Settled elsewhere and not reopened here:
 
@@ -202,12 +203,13 @@ the lead. On a port that truncates, the port's queue is replaced by the guard.
 - Text tracks, whose cues do not pass through the sample store.
 
 **Follow-ups**
-- Apply the stall rule in the state machine.
+- Apply the stall rule in the state machine (#975, which landed while this record was in review).
 - Wire manual selections to `RestartTrack` and the splice in the state machine, and reset the delivered
-  configurations when a player is recreated.
-- `RestartTrack` in the adaptive source and the segment fetcher, for HLS and DASH.
-- Truncation cases in the conformance kit, and `TruncateTrack` in the MSE port with a browser test.
-- Evidence tests for the latency and continuity of a manual switch, on the playback evidence of ADR-0052 (#945).
+  configurations when a player is recreated (#978).
+- `RestartTrack` in the adaptive source and the segment fetcher, for HLS and DASH (#976).
+- Truncation cases in the conformance kit (#977), and `TruncateTrack` in the MSE port with a browser test (#979).
+- Evidence tests for the latency and continuity of a manual switch (#980), on the playback evidence of
+  [ADR-0052](0052-record-what-a-player-presents-in-one-log-and-check-it-with-one-tool.md).
 
 ## Pros and cons of the options
 

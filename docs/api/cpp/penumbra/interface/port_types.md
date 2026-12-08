@@ -325,6 +325,10 @@ Lowest rate at which audio is audible. Defaults to 0.25.
 \var double penumbra::PlayerConfig::maximum_audible_rate
 Highest rate at which audio is audible. Defaults to 4.0.
 
+\var std::shared_ptr<EvidenceRecorder> penumbra::PlayerConfig::evidence
+Recorder for playback evidence, or null, which is the default. A port that records writes what it presents to it
+for the lifetime of the player; a port that does not record ignores it.
+
 \struct penumbra::MediaFragment
 Original fMP4 or CMAF fragment passed through to a player in fragment mode.
 

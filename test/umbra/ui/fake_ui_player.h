@@ -50,6 +50,24 @@ class FakeUiPlayer final : public UiPlayer {
     calls.emplace_back("quality:auto");
     return accept_selection;
   }
+  [[nodiscard]] bool SelectText(std::string_view id) override {
+    calls.push_back("text:" + std::string(id));
+    for (TextOption& option : tracks.text) {
+      option.showing = option.id == id;
+    }
+    return accept_selection;
+  }
+  void HideText() override {
+    calls.emplace_back("text:off");
+    for (TextOption& option : tracks.text) {
+      option.showing = false;
+    }
+  }
+  void SetRate(double rate) override {
+    calls.push_back("rate:" + std::to_string(rate));
+    sample.rate = rate;
+    tracks.rate = rate;
+  }
   [[nodiscard]] PlayerSample Sample() const override { return sample; }
   [[nodiscard]] TrackCatalogue Tracks() const override { return tracks; }
 

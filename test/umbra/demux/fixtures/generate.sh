@@ -73,3 +73,8 @@ abr_audio_flags=(-movflags +empty_moov+default_base_moof -frag_duration 2000000)
   -c:v libx265 -preset veryfast -crf 28 \
   -x265-params log-level=none:frame-threads=1:keyint=50:min-keyint=50:bframes=0:scenecut=0 \
   -tag:v hvc1 "${bitexact[@]}" "${abr_flags[@]}" "$out/abr_hevc_160x90.mp4"
+
+"$ffmpeg" "${quiet[@]}" \
+  -f lavfi -i "testsrc=size=160x90:rate=120:duration=2,format=yuv420p" \
+  -c:v libx264 -preset veryfast -threads 1 -profile:v baseline -g 120 -bf 0 \
+  "${bitexact[@]}" -movflags +faststart "$out/video_120fps.mp4"

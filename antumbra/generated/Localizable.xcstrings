@@ -541,6 +541,66 @@
         }
       }
     },
+    "menu.captions": {
+      "comment": "Settings menu entry that opens the list of subtitle and caption tracks.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Captions"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Субтитры"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Çáptíóñs ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Captions]"
+          }
+        }
+      }
+    },
+    "menu.captions.off": {
+      "comment": "Captions menu choice that hides every subtitle and caption track.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Выкл."
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Óff ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Off]"
+          }
+        }
+      }
+    },
     "menu.literal": {
       "comment": "Menu entry whose text comes from the media, such as an audio track name or a quality level. The text is shown as given.",
       "extractionState": "manual",
@@ -627,6 +687,66 @@
           "stringUnit": {
             "state": "translated",
             "value": "[Auto]"
+          }
+        }
+      }
+    },
+    "menu.speed": {
+      "comment": "Settings menu entry that opens the list of playback speeds.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Speed"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Скорость"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Spééd ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Speed]"
+          }
+        }
+      }
+    },
+    "menu.speed.normal": {
+      "comment": "Speed menu choice for playing at the normal rate, shown instead of a multiplier.",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Normal"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Обычная"
+          }
+        },
+        "en-XA": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Ñórmál ~~~]"
+          }
+        },
+        "ar-XB": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "[Normal]"
           }
         }
       }

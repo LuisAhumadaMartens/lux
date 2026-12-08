@@ -1,6 +1,7 @@
 #include "penumbra/desktop/desktop_component_factory.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -40,9 +41,19 @@ std::string CandidateName(const DecoderEntry& entry) {
   return absl::StrCat(kFfmpegDecoderPrefix, entry.decoder_name);
 }
 
+bool IsVideoToolboxCodec(CodecId codec) {
+  return codec == CodecId::kH264 || codec == CodecId::kHevc;
+}
+
+std::string VideoToolboxCandidateName(const DecoderEntry& entry) {
+  return absl::StrCat(kVideoToolboxDecoderPrefix, entry.decoder_name);
+}
+
 const DecoderEntry* EntryForCandidate(const DecoderCandidate& candidate) {
   for (const DecoderEntry& entry : SoftwareDecoderTable()) {
-    if (CandidateName(entry) == candidate.name) {
+    if (CandidateName(entry) == candidate.name ||
+        (IsVideoToolboxCodec(entry.codec) &&
+         VideoToolboxCandidateName(entry) == candidate.name)) {
       return &entry;
     }
   }
@@ -53,7 +64,7 @@ const DecoderEntry* EntryForCandidate(const DecoderCandidate& candidate) {
 
 DesktopComponentFactory::DesktopComponentFactory(
     DesktopDecoderOptions options, std::shared_ptr<const DecoderProbe> probe)
-    : options_(options),
+    : options_(std::move(options)),
       probe_(probe != nullptr ? std::move(probe)
                               : std::make_shared<SoftwareDecoderProbe>()) {}
 
@@ -88,6 +99,26 @@ DesktopComponentFactory::GetDecoderCandidates(StreamType type) const {
       candidates.push_back(std::move(candidate));
     }
   }
+  if (type == StreamType::kVideo &&
+      options_.videotoolbox_frame_wrapper != nullptr) {
+    size_t position = 0;
+    for (const DecoderEntry& entry : SoftwareDecoderTable()) {
+      if (!IsVideoToolboxCodec(entry.codec) ||
+          !probe_->IsHardwareDecodeSupported(entry.codec)) {
+        continue;
+      }
+      candidates.insert(
+          candidates.begin() + static_cast<std::ptrdiff_t>(position++),
+          DecoderCandidate{.name = VideoToolboxCandidateName(entry),
+                           .kind = DecoderKind::kHardware,
+                           .output = DecoderOutput::kGpuSurface,
+                           .secure = false,
+                           .codecs = {entry.codec},
+                           .max_width = 0,
+                           .max_height = 0,
+                           .quirks = {}});
+    }
+  }
   return candidates;
 }
 
@@ -115,6 +146,11 @@ absl::StatusOr<std::unique_ptr<Decoder>> DesktopComponentFactory::CreateDecoder(
     return absl::FailedPreconditionError(
         "a software decoder cannot decrypt a protected stream");
   }
+  const bool hardware = candidate.name.starts_with(kVideoToolboxDecoderPrefix);
+  if (hardware && options_.videotoolbox_frame_wrapper == nullptr) {
+    return absl::FailedPreconditionError(
+        "this presenter does not take hardware surfaces");
+  }
   if (entry->codec == CodecId::kAv1) {
     return Dav1dDecoder::Create(
         config, ticket, std::move(callbacks),
@@ -129,8 +165,11 @@ absl::StatusOr<std::unique_ptr<Decoder>> DesktopComponentFactory::CreateDecoder(
     return absl::UnimplementedError(absl::StrCat(
         "LUX-4001: FFmpeg was built without the ", name, " decoder"));
   }
-  return FfmpegDecoder::Create(*codec, config, ticket, std::move(callbacks),
-                               {.video_threads = options_.video_threads});
+  return FfmpegDecoder::Create(
+      *codec, config, ticket, std::move(callbacks),
+      {.video_threads = options_.video_threads,
+       .hardware_frame_wrapper = hardware ? options_.videotoolbox_frame_wrapper
+                                          : HardwareFrameWrapper()});
 }
 
 absl::StatusOr<std::unique_ptr<VideoSink>>

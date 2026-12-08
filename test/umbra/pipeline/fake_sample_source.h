@@ -31,6 +31,7 @@ struct SourceControl {
   bool opened = false;
   bool closed = false;
   bool held = false;
+  penumbra::SeekTicket seek_ticket = 1;
   std::shared_ptr<SampleSink> sink;
   std::vector<Request> queued;
   std::vector<Request> requests;
@@ -45,6 +46,8 @@ struct SourceControl {
   bool restartable = false;
   bool mark_access_points = false;
   std::map<uint32_t, bool> announce;
+  std::map<uint32_t, std::shared_ptr<const penumbra::StreamInfo>>
+      pending_configuration;
   std::vector<std::string> audio_selections;
   std::vector<std::string> video_selections;
   size_t video_selection_clears = 0;

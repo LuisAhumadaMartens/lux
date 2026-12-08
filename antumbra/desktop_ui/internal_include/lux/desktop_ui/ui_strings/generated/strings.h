@@ -14,7 +14,7 @@ struct Message {
   std::string_view pseudo_mirrored;
 };
 
-inline constexpr std::array<Message, 26> kMessages{{
+inline constexpr std::array<Message, 30> kMessages{{
     {.key = "ad.countdown",
      .english = "{seconds, plural, one {Skip in # second} other {Skip in # seconds}}",
      .russian = "{seconds, plural, one {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434\u0443} few {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434\u044b} many {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434} other {\u041f\u0440\u043e\u043f\u0443\u0441\u0442\u0438\u0442\u044c \u0447\u0435\u0440\u0435\u0437 # \u0441\u0435\u043a\u0443\u043d\u0434\u044b}}",
@@ -105,6 +105,16 @@ inline constexpr std::array<Message, 26> kMessages{{
      .russian = "\u0417\u0432\u0443\u043a",
      .pseudo_accented = "[\u00c1\u00fad\u00ed\u00f3 ~~~]",
      .pseudo_mirrored = "[Audio]"},
+    {.key = "menu.captions",
+     .english = "Captions",
+     .russian = "\u0421\u0443\u0431\u0442\u0438\u0442\u0440\u044b",
+     .pseudo_accented = "[\u00c7\u00e1pt\u00ed\u00f3\u00f1s ~~~]",
+     .pseudo_mirrored = "[Captions]"},
+    {.key = "menu.captions.off",
+     .english = "Off",
+     .russian = "\u0412\u044b\u043a\u043b.",
+     .pseudo_accented = "[\u00d3ff ~~~]",
+     .pseudo_mirrored = "[Off]"},
     {.key = "menu.literal",
      .english = "{text}",
      .russian = "{text}",
@@ -120,6 +130,16 @@ inline constexpr std::array<Message, 26> kMessages{{
      .russian = "\u0410\u0432\u0442\u043e",
      .pseudo_accented = "[\u00c1\u00fat\u00f3 ~~~]",
      .pseudo_mirrored = "[Auto]"},
+    {.key = "menu.speed",
+     .english = "Speed",
+     .russian = "\u0421\u043a\u043e\u0440\u043e\u0441\u0442\u044c",
+     .pseudo_accented = "[Sp\u00e9\u00e9d ~~~]",
+     .pseudo_mirrored = "[Speed]"},
+    {.key = "menu.speed.normal",
+     .english = "Normal",
+     .russian = "\u041e\u0431\u044b\u0447\u043d\u0430\u044f",
+     .pseudo_accented = "[\u00d1\u00f3rm\u00e1l ~~~]",
+     .pseudo_mirrored = "[Normal]"},
     {.key = "time.live",
      .english = "LIVE",
      .russian = "\u0412 \u042d\u0424\u0418\u0420\u0415",

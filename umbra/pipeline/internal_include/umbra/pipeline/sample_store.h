@@ -66,6 +66,7 @@ class SampleStore {
   [[nodiscard]] std::uint64_t Bytes(penumbra::StreamType type) const;
 
   [[nodiscard]] std::uint64_t EvictBefore(penumbra::MediaTime cutoff);
+  [[nodiscard]] bool Covers(penumbra::MediaTime position) const;
   [[nodiscard]] bool Rewind(penumbra::MediaTime position);
 
  private:

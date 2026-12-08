@@ -196,8 +196,8 @@ run that has ended and is fully read still ends the track.
 
 ### Stall rule
 
-The ready state follows this table, which replaces the conditions for `HAVE_CURRENT_DATA` and `HAVE_FUTURE_DATA` in
-the [presentation flow](presentation-flow.md#ready-state).
+The ready state follows this table, which the [presentation flow](presentation-flow.md#ready-state) states for the
+state machine (#975). A replaced run starts short, so without it every splice would fire `waiting`.
 
 | Value | Condition |
 |-------|-----------|
@@ -207,7 +207,7 @@ the [presentation flow](presentation-flow.md#ready-state).
 | `HAVE_ENOUGH_DATA` | At `HAVE_FUTURE_DATA` and `Ahead(position)` is at least the larger amount. Falls back to `HAVE_FUTURE_DATA` below it |
 
 The entry threshold is `buffer.start_threshold_ms` after a load and after a seek, and `buffer.rebuffer_threshold_ms`
-from a `kStarved` until playback has resumed.
+from a `kStarved` until the port presents again.
 
 ## Invariants
 
@@ -239,8 +239,9 @@ from a `kStarved` until playback has resumed.
 | T9 | `BytesAndTheBufferedEndFollowTheSplice`, `ReadEndFollowsTheCursor`, `AppendsAreRoutedByTheReplacementState` |
 | T12 | `PortTest`: `APortWithoutATruncationGuardCannotTruncate`, `TruncationDiscardsOneTrackFromAPositionAndReopensIt`, `TruncationFollowsWriteOrderForReorderedFrames`, `TruncationInsideTheGuardOrWithBadArgumentsChangesNothing`, `AStaleTruncationIsIgnoredAndAReportedEndCannotBeTakenBack` |
 
-The window rules have `TrackSwitchPlanTest`, and the source contract has `RestartContractTest`. T10 and T11 belong to
-the state machine and gain their tests with the work listed below.
+The window rules have `TrackSwitchPlanTest`, and the source contract has `RestartContractTest`. T10 is invariant U8 of
+the [presentation flow](presentation-flow.md#sample-store-and-ready-state) and has its `MachineTest` cases there. T11 belongs to the
+state machine and gains its tests with the work listed below.
 
 ## Ownership
 
@@ -261,11 +262,12 @@ Everything runs on the control sequence. The store and the planner hold no refer
 | `PlanTrackRestart`, `CommitPoint`, `RecallFloor` | Done, with `TrackSwitchPlanTest` |
 | `SampleSource::RestartTrack` and the fake source | Done, with `RestartContractTest`. The adaptive source still refuses |
 | Contract version 17: `Player::TruncateTrack`, `PortLimits::truncation_guard`, fake port | Done, with `PortTest`. No production port sets the guard |
-| Stall rule in the state machine | Open |
-| State machine: manual selections restart and splice; delivered configurations reset on recreation | Open |
-| Adaptive source and segment fetcher: restart one stream kind | Open |
-| Conformance cases for truncation; MSE port truncation | Open |
-| Evidence tests for switch latency and continuity | Open |
+| Stall rule in the state machine | Done (#975) |
+| State machine: manual selections restart and splice; delivered configurations reset on recreation | Open (#978) |
+| Adaptive source and segment fetcher: restart one stream kind | Open (#976) |
+| Conformance cases for truncation | Open (#977) |
+| MSE port truncation | Open (#979) |
+| Evidence tests for switch latency and continuity | Open (#980) |
 
 Until the state machine is wired, a selection behaves as before: it applies to the next fetch. The one change that
 is already visible is in `Read`, which now announces the configuration in effect after a rewind and removes an

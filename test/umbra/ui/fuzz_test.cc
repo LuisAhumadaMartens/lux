@@ -58,7 +58,7 @@ Direction RandomDirection(Rng& rng) {
 }
 
 Intent RandomIntent(Rng& rng) {
-  switch (rng.Below(41)) {
+  switch (rng.Below(42)) {
     case 0:
       return TogglePlay{};
     case 1:
@@ -139,6 +139,8 @@ Intent RandomIntent(Rng& rng) {
       return AppForegrounded{};
     case 39:
       return MenuPick{.index = static_cast<std::uint32_t>(rng.Below(5))};
+    case 40:
+      return ToggleCaptions{};
     default:
       return PassBack{};
   }

@@ -1,4 +1,6 @@
 import type { LuxPlayer, LuxPlayerEventMap, LuxTimeRange } from "./lux.d.ts";
+import type { CaptionLayer } from "./caption_layer.d.mts";
+import type { LuxCaptionSource } from "./lux_captions.d.mts";
 import type { LuxUi, LuxUiCreateOptions, LuxUiEffectDetail } from "./lux_ui.d.mts";
 
 export interface LuxPlayerLike extends EventTarget {
@@ -43,12 +45,16 @@ export declare function iconUrl(token: string): string;
 
 export type LuxPlayerUiFactory = (player: LuxPlayer, options: Required<Pick<LuxUiCreateOptions, "layout" | "rtl">>) => LuxPlayerUiLike;
 
+export type LuxPlayerCaptionsFactory = (player: LuxPlayer) => LuxCaptionSource | null;
+
 export type LuxPlayerUiLike = Pick<LuxUi, "dispatch" | "dispatchKey" | "notifyPresentation" | "takeFrame" | "section" | "now" | "dispose" | "addEventListener" | "removeEventListener">;
 
 export declare class LuxPlayerElement extends HTMLElement {
   static readonly observedAttributes: readonly string[];
   player: LuxPlayerLike | null;
   uiFactory: LuxPlayerUiFactory;
+  captionsFactory: LuxPlayerCaptionsFactory;
+  readonly captionLayer: CaptionLayer | null;
   readonly ui: LuxPlayerUiLike | null;
   readonly videoElement: HTMLVideoElement;
   readonly canvasElement: HTMLCanvasElement;

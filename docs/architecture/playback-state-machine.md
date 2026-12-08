@@ -129,7 +129,19 @@ presentation time so decoded video before the target is not presented and audio 
 the closer keyframe. Targets are clamped to zero and the known duration before resolution.
 
 A seek advances the port ticket and resets per-track grants. A newer seek invalidates callbacks and samples from
-older tickets and replaces the in-flight target. The `seeking` event is queued only when entering the seeking
+older tickets and replaces the in-flight target.
+
+The machine resolves the seek point with the source and then asks the sample store whether it can serve it: the
+resolved presentation time must lie inside the retained range of every track (`SampleStore::Covers`) and every track
+must retain a keyframe at or before the decode position (`SampleStore::Rewind`). When it can, only the port ticket
+advances. The source keeps its position, its ticket and any request in flight, and the store keeps its samples, so
+a seek backwards inside the back buffer or forwards inside the buffered data issues no `SampleSource::Seek` and no
+request for media the store holds. A batch that was requested before the seek and arrives after it is appended
+because the source ticket did not change. Otherwise the store is cleared, the source is seeked, and one new ticket
+serves both the port and the source. Fast seeks use the same rule after their snap policy. A player recreated after a
+port error takes the same route, so it restarts from the store at the last position. `readyState` after either kind
+of seek is `HAVE_METADATA` until the port reports `kReady`, and then follows the amount buffered ahead, so `canplay`
+follows `seeked` without a fetch when the store holds enough. The `seeking` event is queued only when entering the seeking
 state; completion queues `timeupdate` and `seeked` once the port has presentable data, or once it reports that every
 stream drained, after which playback ends. A seek while paused leaves the port paused and still waits for the
 target frame to become ready.
@@ -187,7 +199,9 @@ The Penumbra `Player` has no play or pause call. Contract version 16
 - The machine does not infer an underflow from a `kReady` event. `kReady` while presenting is only a report that
   the clock is held, which the machine's own rate 0 and a pause both cause.
 - Buffering holds the port at rate 0, so the machine, not the port, decides when to resume: playback restarts when
-  `readyState` is back at `HAVE_FUTURE_DATA`, which needs the preroll amount of data after a stall.
+  the port is ready again and `Ahead` reaches `buffer.rebuffer_threshold_ms`, which is at least the preroll amount.
+  The machine never stalls playback on its own: `Ahead` falling below a threshold while the port presents leaves
+  `readyState` at `HAVE_FUTURE_DATA`.
 
 Two loops move media, and neither drives the other ([presentation flow](presentation-flow.md#sample-store-and-ready-state)).
 The machine owns a `SampleStore` between the source and the port.
@@ -225,18 +239,20 @@ and the position.
 |-------|-----------|
 | `HAVE_NOTHING` | No metadata |
 | `HAVE_METADATA` | The port has not reported `kReady` for this generation. Every seek, flush and recreation starts here |
-| `HAVE_CURRENT_DATA` | The port is ready, and `SampleStore::Ahead(position)` is below the threshold, or the port reported `kStarved` and has not reported `kReady` since |
-| `HAVE_FUTURE_DATA` | `Ahead` is at least the threshold: the larger of `playback.preroll_ms` and `buffer.start_threshold_ms` before playback first starts, or `buffer.rebuffer_threshold_ms` afterwards |
+| `HAVE_CURRENT_DATA` | The port is ready, and `SampleStore::Ahead(position)` has not reached the threshold since the last seek or load, or the port reported `kStarved` and has not reported `kReady` since |
+| `HAVE_FUTURE_DATA` | `Ahead` has reached the threshold: the larger of `playback.preroll_ms` and `buffer.start_threshold_ms` after a load or a seek, or `buffer.rebuffer_threshold_ms` from a `kStarved` until the port presents again |
 | `HAVE_ENOUGH_DATA` | `Ahead` is at least twice `playback.preroll_ms`, or the threshold if that is larger. A track whose source has ended counts as unlimited |
+
+The thresholds gate the way up only. `readyState` stays at `HAVE_FUTURE_DATA` or above, whatever `Ahead` becomes,
+until `kStarved`, a seek or a new source. `HAVE_ENOUGH_DATA` falls back to `HAVE_FUTURE_DATA` when `Ahead` drops
+below its amount and never further, so the `canplaythrough` event is the only one that repeats while the buffer
+moves around the threshold.
 
 Both amounts are capped at the forward goal, so a threshold above the goal cannot make `HAVE_FUTURE_DATA`
 unreachable.
 
-The table describes the machine on main, which compares the amount ahead with the threshold on every evaluation and
-therefore stalls with media in hand when the buffer is short.
-[ADR-0053](../adr/0053-replace-buffered-media-at-a-splice-when-a-selection-changes.md) replaces that with the
-[stall rule](track-switching.md#stall-rule): the thresholds gate the way up, and only `kStarved`, a seek or a new
-source lead down.
+[ADR-0053](../adr/0053-replace-buffered-media-at-a-splice-when-a-selection-changes.md) decided this rule, and
+[track switching](track-switching.md#stall-rule) depends on it.
 
 `playback.preroll_ms` is an integer from 0 to 10000. The machine's default is 500 ms until #2 and the settings schema
 (#7) fix the default. `PlaybackStateMachine::ValidateConfig` rejects values outside the range. The doubled amount for
@@ -317,9 +333,8 @@ the port. Retries, failover and rendition exclusion belong to the sources (#127)
 ## Deliberate differences from the HTML algorithms
 
 - `load()` resets `readyState` to `HAVE_NOTHING` without firing the ready state change events, as browsers do.
-- Every seek drops `readyState` to `HAVE_METADATA` until the flushed port is ready again, and clears the sample
-  store and seeks the source, so seeking inside buffered data refetches it and fires `canplay` after `seeked`.
-  Rewinding the store instead is a follow-up (#904)
+- Every seek drops `readyState` to `HAVE_METADATA` until the flushed port is ready again, even when the sample store
+  serves it without a fetch (see [seeking](#seeking)), so `canplay` fires after `seeked`.
 - Event attribute values are captured when an event is queued, not when a task would run.
 - `playbackRate` accepts finite non-negative values only: reverse playback is out (ADR-0024, port contract).
   The public error mapping is #95.
@@ -331,7 +346,7 @@ the port. Retries, failover and rendition exclusion belong to the sources (#127)
 | `defaultPlaybackStartPosition` via `#t=`, `srcObject`, `<source>` children (the public API of #95 has `src`, the `MediaError` object, `preload` as a stored hint and `canPlayType()`) | sources, #127 |
 | `suspend` after metadata for `preload` `metadata` (the player prefetches instead, which HTML allows) | sources, #127 |
 | Recoverable and transient errors as telemetry | #50 |
-| Seek to buffered ranges without a flush, seekable ranges other than a source's known range | #91 |
+| Seekable ranges other than a source's known range | #91 |
 | Clock start on the first audio sample, `preservesPitch`, rate muting outside 0.25 to 4 (port and clock work; the machine only sets the rate) | #90, #92 |
 | Fragment pass-through (`WriteFragment`), text streams, several disjoint `buffered` ranges | sources, #91 |
 | Wiring `on_transition` and the recoverable errors to `LUX_TRACE` and telemetry | #50 |

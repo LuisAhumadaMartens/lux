@@ -3,12 +3,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/interface.h"
 
 namespace penumbra {
@@ -111,6 +113,7 @@ struct PlayerConfig {
   double playback_rate = 1.0;
   double minimum_audible_rate = 0.25;
   double maximum_audible_rate = 4.0;
+  std::shared_ptr<EvidenceRecorder> evidence;
 };
 
 struct MediaFragment {
