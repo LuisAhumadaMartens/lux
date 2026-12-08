@@ -200,6 +200,7 @@ enum class OptionKind {
   kLogLevel,
   kTrace,
   kCaBundle,
+  kEvidence,
   kSource,
   kUnknown,
 };
@@ -227,6 +228,9 @@ OptionKind Classify(std::string_view argument) {
   if (argument == "--ca-bundle") {
     return OptionKind::kCaBundle;
   }
+  if (argument == "--evidence") {
+    return OptionKind::kEvidence;
+  }
   if (argument.starts_with('-')) {
     return OptionKind::kUnknown;
   }
@@ -236,7 +240,7 @@ OptionKind Classify(std::string_view argument) {
 bool RequiresValue(OptionKind kind) {
   return kind == OptionKind::kSet || kind == OptionKind::kStart ||
          kind == OptionKind::kLogLevel || kind == OptionKind::kTrace ||
-         kind == OptionKind::kCaBundle;
+         kind == OptionKind::kCaBundle || kind == OptionKind::kEvidence;
 }
 
 std::optional<std::string> NextValue(const std::vector<std::string>& args,
@@ -302,6 +306,13 @@ bool ApplyOption(OptionKind kind, std::string value, Options* options,
       }
       options->ca_bundle_path = std::move(value);
       break;
+    case OptionKind::kEvidence:
+      if (value.empty()) {
+        *error = "--evidence requires a non-empty path";
+        return false;
+      }
+      options->evidence_path = std::move(value);
+      break;
     case OptionKind::kSource:
     case OptionKind::kUnknown:
       break;
@@ -364,6 +375,7 @@ std::string HelpText() {
          "  --ca-bundle <path>    Use a PEM CA bundle for HTTPS\n"
          "  --log-level <level>   verbose, debug, info, warning or error\n"
          "  --trace <categories>  Enable trace categories\n"
+         "  --evidence <path>     Write the playback evidence log to a file\n"
          "  --stats               Print playback statistics\n"
          "  --version             Print version\n"
          "  --help                Print this help\n"

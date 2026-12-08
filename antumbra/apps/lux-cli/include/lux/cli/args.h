@@ -16,6 +16,7 @@ struct Options {
   std::optional<std::string> ca_bundle_path;
   std::optional<std::string> log_level;
   std::optional<std::string> trace_categories;
+  std::optional<std::string> evidence_path;
   bool headless = false;
   bool list_settings = false;
   bool stats = false;

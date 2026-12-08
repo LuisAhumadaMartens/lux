@@ -128,6 +128,22 @@ class CountingRecorder final : public penumbra::EvidenceRecorder {
   int records_ = 0;
 };
 
+class CollectingRecorder final : public penumbra::EvidenceRecorder {
+ public:
+  void Record(const penumbra::EvidenceRecord& record) noexcept override {
+    records_.push_back(record);
+  }
+
+  [[nodiscard]] int64_t NowNs() const noexcept override { return 0; }
+
+  [[nodiscard]] const std::vector<penumbra::EvidenceRecord>& Records() const {
+    return records_;
+  }
+
+ private:
+  std::vector<penumbra::EvidenceRecord> records_;
+};
+
 void ReportRecreate(penumbra::test::FakePlayer* player);
 
 class MachineTest : public ::testing::Test {
@@ -2605,7 +2621,49 @@ TEST_F(MachineTest, TheRecorderIsHandedToEveryPortPlayer) {
   Do([this] { ReportRecreate(Fake()); });
   ASSERT_EQ(port_.PlayersCreated(), 2);
   EXPECT_EQ(port_.LatestPlayer()->Config().evidence, recorder);
-  EXPECT_EQ(recorder->Records(), 0);
+  EXPECT_EQ(recorder->Records(), 1);
+}
+
+TEST_F(MachineTest, EverySeekIsRecordedWithItsTicketModeTargetAndResolution) {
+  const auto recorder = std::make_shared<CollectingRecorder>();
+  config_.evidence = recorder;
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 1000;
+  Open();
+  Preroll();
+  ASSERT_TRUE(recorder->Records().empty());
+  Seek(2000);
+  ASSERT_EQ(recorder->Records().size(), 1U);
+  const penumbra::EvidenceRecord accurate = recorder->Records()[0];
+  EXPECT_EQ(accurate.kind, penumbra::EvidenceKind::kSeek);
+  EXPECT_EQ(accurate.detail,
+            static_cast<uint8_t>(penumbra::EvidenceSeekMode::kAccurate));
+  EXPECT_EQ(accurate.ticket, Fake()->Ticket());
+  EXPECT_EQ(accurate.media_time_us, 2'000'000);
+  EXPECT_EQ(accurate.value, 2'000'000);
+  FastSeek(2600);
+  ASSERT_EQ(recorder->Records().size(), 2U);
+  const penumbra::EvidenceRecord fast = recorder->Records()[1];
+  EXPECT_EQ(fast.detail,
+            static_cast<uint8_t>(penumbra::EvidenceSeekMode::kFast));
+  EXPECT_EQ(fast.ticket, accurate.ticket + 1);
+  EXPECT_EQ(fast.ticket, Fake()->Ticket());
+  EXPECT_EQ(fast.media_time_us, 2'600'000);
+  EXPECT_EQ(fast.value, 2'000'000);
+}
+
+TEST_F(MachineTest, ARecreatedPortPlayerSeekIsRecordedWithANewTicket) {
+  const auto recorder = std::make_shared<CollectingRecorder>();
+  config_.evidence = recorder;
+  ToPlaying();
+  SetMediaTime(600);
+  ASSERT_TRUE(recorder->Records().empty());
+  Do([this] { ReportRecreate(Fake()); });
+  ASSERT_EQ(recorder->Records().size(), 1U);
+  EXPECT_EQ(recorder->Records()[0].kind, penumbra::EvidenceKind::kSeek);
+  EXPECT_EQ(recorder->Records()[0].ticket, Fake()->Ticket());
+  EXPECT_EQ(recorder->Records()[0].media_time_us, 600'000);
 }
 
 TEST_F(MachineTest, RecreateHintRebuildsThePlayerAndResumes) {

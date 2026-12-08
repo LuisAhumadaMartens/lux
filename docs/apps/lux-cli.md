@@ -41,6 +41,14 @@ The window uses the Antumbra desktop controls. `Space`, `k` and `MediaPlayPause`
 `--log-level` sets this player's runtime log threshold. `--trace` takes a comma-separated list of categories, such as `player,buffer`, and writes matching trace records to stderr as they occur.
 When supplied, these flags override `--set` assignments for their corresponding observability settings, regardless of argument order. Without a flag, the corresponding `--set` value or schema default applies.
 
+`--evidence <path>` writes the playback evidence log to a file, one JSON line per line, with the header first
+(see [playback evidence](../architecture/playback-evidence.md)). The file is created before the player, so a path that
+cannot be written is a usage error (exit 2) and playback never starts. The player drains its log every 100 ms and once
+more when it is destroyed, and the tool flushes the file before it exits, also when playback fails. A run that cannot
+write the file ends with exit 1 unless playback already failed. The log has Umbra's `media_event` and `seek` records
+and whatever the port records, and it holds no URL. Check it with
+`python3 tools/evidence/check.py --log out.jsonl --expect clip.expect.json`.
+
 `--stats` prints the dropped-frame count and, from the `timeupdate` events the player dispatched, `timeupdate_events`, `timeupdate_monotonic` (`false` if a position ever went backwards), `timeupdate_last_seconds` and `duration_seconds`. The pacing tests use them to check that playback ran in real time and that the positions reach the end of the clip.
 
 The pacing tests `lux_cli_headless_clip_paced_av`, `lux_cli_headless_clip_paced_video-only` and `lux_cli_headless_clip_paced_audio-only` play a clip that is longer than `buffer.forward_goal_ms` (set to its minimum of 1 s) and check that the run exits 0, takes at least the clip's duration minus 0.3 s, drops no frames and ends with `timeupdate` positions that increase to the duration. The headless run of a 60 s clip took 64.5 s on a MacBook, because the dummy audio driver consumes its buffers a few per cent slower than real time; the windowed run with Core Audio took 60.9 s.
