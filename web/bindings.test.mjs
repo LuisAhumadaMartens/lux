@@ -230,6 +230,20 @@ function createModule() {
       this.HEAPU64[output >>> 3] = id;
       return 0;
     },
+    _lux_player_add_text_track_from_url(handle, kind, url, urlSize, label, labelSize, language, languageSize, output) {
+      const source = this.UTF8ToString(url, urlSize);
+      if (source === "") return 1;
+      const id = this.nextTrack++;
+      this.tracks.set(id, {
+        kind,
+        mode: 0,
+        url: source,
+        label: this.UTF8ToString(label, labelSize),
+        language: this.UTF8ToString(language, languageSize)
+      });
+      this.HEAPU64[output >>> 3] = id;
+      return 0;
+    },
     _lux_text_track_release(track) { return this.tracks.delete(track) ? 0 : 2; },
     _lux_text_track_get_kind(track, output) {
       this.HEAPU32[output >>> 2] = this.tracks.get(track)?.kind ?? 0;
@@ -487,6 +501,32 @@ test("dates map the C ABI milliseconds to Date and report absence as an invalid 
   assert.equal(module.allocations.size, baseline);
 });
 
+test("a text track added from a URL keeps its kind, label, language and source", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const baseline = new Set(module.allocations);
+  const track = player.addTextTrackFromUrl("https://example.test/caf\u00e9.vtt", 1, "Deutsch", "de");
+  assert.equal(track.kind, 1);
+  assert.equal(track.label, "Deutsch");
+  assert.equal(track.language, "de");
+  assert.equal(module.tracks.get(track.handle).url, "https://example.test/caf\u00e9.vtt");
+  assert.equal(player.getTextTracks().length, 1);
+  track.dispose();
+  assert.deepEqual(module.allocations, baseline);
+  player.dispose();
+});
+
+test("adding a text track from a URL surfaces the status and releases scratch memory", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const baseline = new Set(module.allocations);
+  assert.throws(() => player.addTextTrackFromUrl("", 0, "label", "en"), { status: 1 });
+  module._lux_player_add_text_track_from_url = () => 8;
+  assert.throws(() => player.addTextTrackFromUrl("https://example.test/a.vtt", 0, "label", "en"), { status: 8 });
+  assert.deepEqual(module.allocations, baseline);
+  player.dispose();
+});
+
 test("date lookup failures surface the status and release scratch memory", () => {
   const module = createModule();
   const player = LuxPlayer.create(module);
@@ -508,6 +548,7 @@ test("binding calls release scratch allocations after allocation failures", () =
     ["getError", (player) => player.getError(), 2],
     ["getTextTracks", (player) => player.getTextTracks(), 2],
     ["addTextTrack", (player) => player.addTextTrack(0, "label", "en"), 3],
+    ["addTextTrackFromUrl", (player) => player.addTextTrackFromUrl("https://example.test/a.vtt", 0, "label", "en"), 4],
     ["readTimeRanges", (player) => player.readTimeRanges(0), 3],
     ["getStartDate", (player) => player.getStartDate(), 2],
     ["dateAt", (player) => player.dateAt(1), 2],

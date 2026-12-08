@@ -555,6 +555,31 @@ export class LuxPlayer extends EventTarget {
     }
   }
 
+  addTextTrackFromUrl(url, kind, label, language) {
+    this.ensureLive();
+    const allocations = [];
+    let trackPointer = 0;
+    try {
+      const urlBytes = writeString(this.module, url);
+      allocations.push(urlBytes.pointer);
+      const labelBytes = writeString(this.module, label);
+      allocations.push(labelBytes.pointer);
+      const languageBytes = writeString(this.module, language);
+      allocations.push(languageBytes.pointer);
+      trackPointer = allocate(this.module, 8);
+      check(this.module, this.module._lux_player_add_text_track_from_url(
+        this.handle, kind, urlBytes.pointer, urlBytes.size,
+        labelBytes.pointer, labelBytes.size,
+        languageBytes.pointer, languageBytes.size, trackPointer), "add text track from URL");
+      return new LuxTextTrack(this.module, this.module.HEAPU64[trackPointer >>> 3], this);
+    } finally {
+      for (const pointer of allocations) {
+        this.module._free(pointer);
+      }
+      this.module._free(trackPointer);
+    }
+  }
+
   call(name, operation, ...args) {
     this.ensureLive();
     check(this.module, this.module[name](this.handle, ...args), operation);

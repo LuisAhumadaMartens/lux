@@ -1012,6 +1012,33 @@ TEST_F(SourceRouterTest, LoadsWrongExtensionTextUrlByPayloadSignature) {
   EXPECT_EQ(track->cues().front().runs.front().text, "A subtitle");
 }
 
+TEST_F(SourceRouterTest, LoadsSubRipTextUrlWithTheSrtExtension) {
+  const std::string text = "1\n00:00:01,000 --> 00:00:02,000\nA subtitle\n";
+  provider_ = std::make_shared<source::test::FakeStreamProvider>(
+      std::vector<uint8_t>(text.begin(), text.end()), true, true, 4096);
+  provider_->SetSchemes({"https"});
+  auto registry = std::make_shared<source::SchemeRegistry>();
+  ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+  auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
+  auto load = CreateTextTrackUrlLoader(resolver, runner_, redactor_);
+  auto track = std::make_shared<TextTrack>(TextTrackKind::kSubtitles, "English",
+                                           "en", 4096);
+  bool loaded = false;
+  ASSERT_TRUE(runner_->PostTask([&] {
+    load("https://example.test/subs/en.srt", 4096,
+         [track, &loaded](absl::StatusOr<std::string> result) {
+           loaded = result.ok() &&
+                    LoadTextTrackPayload(*track, *result, "windows-1252", true);
+         });
+  }));
+  environment_.RunUntilIdle();
+  provider_->StepAll();
+  environment_.RunUntilIdle();
+  ASSERT_TRUE(loaded);
+  ASSERT_EQ(track->cues().size(), 1U);
+  EXPECT_EQ(track->cues().front().runs.front().text, "A subtitle");
+}
+
 TEST_F(SourceRouterTest, DiscoversHlsSubtitleRenditionMetadata) {
   std::ifstream input(std::string(LUX_ROUTER_FIXTURE_DIR) +
                       "/apple_multivariant.m3u8");

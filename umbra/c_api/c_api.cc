@@ -1461,8 +1461,8 @@ lux_status lux_player_text_track_count(lux_handle player, size_t* count) {
   if (const lux_status status = CheckOwner(context); status != 0) {
     return status;
   }
-  *count = context->player->text_tracks().length();
   PumpTasks(context);
+  *count = context->player->text_tracks().length();
   return LUX_STATUS_OK;
 }
 
@@ -1504,6 +1504,32 @@ lux_status lux_player_add_text_track(lux_handle player, uint32_t kind,
   auto value = context->player->AddTextTrack(
       static_cast<umbra::player::TextTrackKind>(kind),
       std::string(label, label_size), std::string(language, language_size));
+  if (value == nullptr) {
+    return LUX_STATUS_UNSUPPORTED;
+  }
+  *track = StoreTrack(context, std::move(value));
+  return LUX_STATUS_OK;
+}
+
+lux_status lux_player_add_text_track_from_url(
+    lux_handle player, uint32_t kind, const char* url, size_t url_size,
+    const char* label, size_t label_size, const char* language,
+    size_t language_size, lux_track_handle* track) {
+  const auto context = FindPlayer(player);
+  if (context == nullptr) {
+    return LUX_STATUS_INVALID_HANDLE;
+  }
+  if (kind > LUX_TEXT_TRACK_METADATA || track == nullptr || url == nullptr ||
+      url_size == 0 || label == nullptr || language == nullptr) {
+    return LUX_STATUS_INVALID_ARGUMENT;
+  }
+  if (const lux_status status = CheckOwner(context); status != 0) {
+    return status;
+  }
+  auto value = context->player->AddTextTrackFromUrl(
+      std::string(url, url_size), std::string(label, label_size),
+      std::string(language, language_size),
+      static_cast<umbra::player::TextTrackKind>(kind));
   if (value == nullptr) {
     return LUX_STATUS_UNSUPPORTED;
   }
