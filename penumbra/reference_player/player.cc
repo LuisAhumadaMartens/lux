@@ -30,6 +30,8 @@
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/encryption_info.h"
+#include "penumbra/interface/evidence.h"
+#include "penumbra/interface/evidence_records.h"
 #include "penumbra/interface/interface.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
@@ -42,6 +44,7 @@
 #include "penumbra/reference_player/audio_converter_provider.h"
 #include "penumbra/reference_player/audio_ring.h"
 #include "penumbra/reference_player/decoder_chain.h"
+#include "penumbra/reference_player/frame_stamp.h"
 #include "penumbra/reference_player/media_clock.h"
 #include "penumbra/reference_player/presentation_controller.h"
 #include "penumbra/reference_player/video_frame_selector.h"
@@ -79,19 +82,34 @@ class FrameQueue final : public VideoFrameSource {
  public:
   static constexpr size_t kCapacity = 16;
 
-  explicit FrameQueue(int32_t lateness_percent)
+  struct Recording {
+    std::shared_ptr<EvidenceRecorder> recorder;
+    std::shared_ptr<MediaClock> clock;
+    std::function<int64_t()> monotonic_micros;
+    uint32_t track_id = 0;
+  };
+
+  FrameQueue(int32_t lateness_percent, Recording recording)
       : slots_(kCapacity),
         selection_frames_(kCapacity),
+        selection_tickets_(kCapacity),
         selector_(lateness_percent),
-        lateness_percent_(std::max(lateness_percent, 0)) {}
+        lateness_percent_(std::max(lateness_percent, 0)),
+        recording_(std::move(recording)) {
+    if (recording_.clock == nullptr || !recording_.monotonic_micros) {
+      recording_.recorder.reset();
+    }
+  }
 
-  [[nodiscard]] bool Push(DecodedVideoFrame frame) {
+  [[nodiscard]] bool Push(DecodedVideoFrame frame, SeekTicket ticket) {
     const size_t head = head_.load(std::memory_order_relaxed);
     const size_t tail = tail_.load(std::memory_order_acquire);
     if (head - tail == kCapacity) {
       return false;
     }
-    slots_[head % kCapacity] = std::move(frame);
+    Slot& slot = slots_[head % kCapacity];
+    slot.frame = std::move(frame);
+    slot.ticket = ticket;
     head_.store(head + 1, std::memory_order_release);
     return true;
   }
@@ -103,13 +121,21 @@ class FrameQueue final : public VideoFrameSource {
     size_t expired = 0;
     size_t tail = tail_.load(std::memory_order_relaxed);
     const size_t head = head_.load(std::memory_order_acquire);
-    while (tail < head && IsLate(slots_[tail % kCapacity], time)) {
+    while (tail < head && IsLate(slots_[tail % kCapacity].frame, time)) {
+      std::optional<Slot> expiring;
+      if (recording_.recorder != nullptr) {
+        expiring = slots_[tail % kCapacity];
+      }
       size_t expected = tail;
       if (!tail_.compare_exchange_strong(expected, tail + 1,
                                          std::memory_order_acq_rel,
                                          std::memory_order_relaxed)) {
         tail = expected;
         continue;
+      }
+      if (expiring.has_value()) {
+        RecordDropped(expiring->frame, expiring->ticket,
+                      VideoDropReason::kLate);
       }
       ++tail;
       ++expired;
@@ -128,32 +154,46 @@ class FrameQueue final : public VideoFrameSource {
       return std::nullopt;
     }
     for (size_t index = 0; index < count; ++index) {
-      selection_frames_[index] = slots_[(tail + index) % kCapacity];
+      const Slot& slot = slots_[(tail + index) % kCapacity];
+      selection_frames_[index] = slot.frame;
+      selection_tickets_[index] = slot.ticket;
     }
     const VideoFrameSelection selection =
         selector_.Select({selection_frames_.data(), count}, time);
     if (!selection.frame_index.has_value()) {
       if (selection.dropped_frames > 0) {
         size_t expected_tail = tail;
-        static_cast<void>(tail_.compare_exchange_strong(
-            expected_tail, tail + selection.dropped_frames,
-            std::memory_order_release, std::memory_order_relaxed));
+        if (tail_.compare_exchange_strong(
+                expected_tail, tail + selection.dropped_frames,
+                std::memory_order_acq_rel, std::memory_order_relaxed)) {
+          dropped_frames_.fetch_add(selection.dropped_frames,
+                                    std::memory_order_relaxed);
+          RecordPassedOver(selection.dropped_frames);
+        }
       }
-      dropped_frames_.store(selector_.DroppedFrames(),
-                            std::memory_order_relaxed);
       return std::nullopt;
     }
     const size_t selected = *selection.frame_index;
-    DecodedVideoFrame frame = std::move(selection_frames_[selected]);
     size_t expected_tail = tail;
     if (!tail_.compare_exchange_strong(expected_tail, tail + selected + 1,
-                                       std::memory_order_release,
+                                       std::memory_order_acq_rel,
                                        std::memory_order_relaxed)) {
       return std::nullopt;
     }
-    dropped_frames_.store(selector_.DroppedFrames(), std::memory_order_relaxed);
+    DecodedVideoFrame frame = std::move(selection_frames_[selected]);
+    const SeekTicket ticket = selection_tickets_[selected];
+    dropped_frames_.fetch_add(selection.dropped_frames,
+                              std::memory_order_relaxed);
+    taken_ticket_.store(ticket, std::memory_order_relaxed);
     RecordTaken(frame);
+    RecordPassedOver(selected);
+    RecordPresented(frame, ticket);
     return frame;
+  }
+
+  void OnFrameRefused(const DecodedVideoFrame& frame) noexcept override {
+    RecordDropped(frame, taken_ticket_.load(std::memory_order_relaxed),
+                  VideoDropReason::kRefused);
   }
 
   [[nodiscard]] MediaTime TakenUntil() const {
@@ -178,7 +218,6 @@ class FrameQueue final : public VideoFrameSource {
            !tail_.compare_exchange_weak(tail, head, std::memory_order_release,
                                         std::memory_order_relaxed)) {
     }
-    selector_.Reset();
     dropped_frames_.store(0, std::memory_order_relaxed);
     expired_frames_.store(0, std::memory_order_relaxed);
     taken_until_us_.store(kNothingTaken, std::memory_order_relaxed);
@@ -191,6 +230,45 @@ class FrameQueue final : public VideoFrameSource {
 
  private:
   static constexpr int64_t kNothingTaken = std::numeric_limits<int64_t>::min();
+
+  struct Slot {
+    DecodedVideoFrame frame;
+    SeekTicket ticket = 0;
+  };
+
+  [[nodiscard]] MediaTime ClockNow() const noexcept {
+    return recording_.clock->Now(recording_.monotonic_micros());
+  }
+
+  void RecordPresented(const DecodedVideoFrame& frame,
+                       SeekTicket ticket) noexcept {
+    if (recording_.recorder == nullptr) {
+      return;
+    }
+    recording_.recorder->Record(VideoPresentedEvidence(
+        ticket, recording_.track_id, frame.presentation_time, frame.duration,
+        ClockNow(), ReadFrameStamp(frame)));
+  }
+
+  void RecordDropped(const DecodedVideoFrame& frame, SeekTicket ticket,
+                     VideoDropReason reason) noexcept {
+    if (recording_.recorder == nullptr) {
+      return;
+    }
+    recording_.recorder->Record(VideoDroppedEvidence(
+        ticket, recording_.track_id, reason, frame.presentation_time,
+        frame.duration, ClockNow(), ReadFrameStamp(frame)));
+  }
+
+  void RecordPassedOver(size_t count) noexcept {
+    if (recording_.recorder == nullptr) {
+      return;
+    }
+    for (size_t index = 0; index < count; ++index) {
+      RecordDropped(selection_frames_[index], selection_tickets_[index],
+                    VideoDropReason::kLate);
+    }
+  }
 
   void RecordTaken(const DecodedVideoFrame& frame) {
     if (!frame.presentation_time.is_finite()) {
@@ -224,16 +302,19 @@ class FrameQueue final : public VideoFrameSource {
            static_cast<long double>(duration_us) * lateness_percent_ / 100.0L;
   }
 
-  std::vector<DecodedVideoFrame> slots_;
+  std::vector<Slot> slots_;
   std::vector<DecodedVideoFrame> selection_frames_;
+  std::vector<SeekTicket> selection_tickets_;
   std::atomic<size_t> head_{0};
   std::atomic<size_t> tail_{0};
   VideoFrameSelector selector_;
   int32_t lateness_percent_;
+  Recording recording_;
   std::atomic<uint64_t> dropped_frames_{0};
   std::atomic<uint64_t> expired_frames_{0};
   std::atomic<uint64_t> take_calls_{0};
   std::atomic<int64_t> taken_until_us_{kNothingTaken};
+  std::atomic<SeekTicket> taken_ticket_{0};
 };
 
 class PlayerCore final : public Player,
@@ -319,8 +400,8 @@ class PlayerCore final : public Player,
   static void StageAudio(Track& track, std::span<const float> samples,
                          const DecodedAudioBuffer& buffer, size_t channels,
                          double microseconds_per_frame);
-  static void FlushStaging(Track& track);
-  static void FlushVideoStaging(Track& track);
+  void FlushStaging(Track& track) const;
+  void FlushVideoStaging(Track& track) const;
   static void FlushAudioStaging(Track& track);
   [[nodiscard]] static bool HasStagedOutput(const Track& track);
   [[nodiscard]] static StreamOutputLevel LevelFor(const Track& track,
@@ -333,6 +414,8 @@ class PlayerCore final : public Player,
   void ApplyDecision(PresentationDecision decision, int64_t now_us);
   void SchedulePoll();
   void PollOutput();
+  void RecordClock(int64_t now_us) const;
+  void RecordState(const StateChanged& state, int64_t now_us) const;
   void RefreshAudioClock() const;
   void ReleaseAudioClock(int64_t now_us, bool resume) const;
   void FeedAudioClock(const Track& master, const AudioReadRecord& record,
@@ -360,7 +443,7 @@ class PlayerCore final : public Player,
   std::vector<uint32_t> grantable_;
   bool clock_running_ = false;
   PlaybackSnapshot snapshot_;
-  mutable MediaClock clock_;
+  std::shared_ptr<MediaClock> clock_ = std::make_shared<MediaClock>();
   mutable uint64_t audio_record_sequence_ = 0;
   mutable bool audio_engaged_ = false;
   mutable bool audio_stalled_ = false;
@@ -477,7 +560,7 @@ void PlayerCore::FailTrack(absl::Status status) {
                                    .recovery = RecoveryHint::kFatal}}));
 }
 
-void PlayerCore::FlushStaging(Track& track) {
+void PlayerCore::FlushStaging(Track& track) const {
   if (track.frames != nullptr) {
     FlushVideoStaging(track);
   } else if (track.audio != nullptr) {
@@ -485,10 +568,10 @@ void PlayerCore::FlushStaging(Track& track) {
   }
 }
 
-void PlayerCore::FlushVideoStaging(Track& track) {
+void PlayerCore::FlushVideoStaging(Track& track) const {
   while (!track.staged_frames.empty() &&
          track.frames->Size() < FrameQueue::kCapacity) {
-    if (!track.frames->Push(std::move(track.staged_frames.front()))) {
+    if (!track.frames->Push(std::move(track.staged_frames.front()), ticket_)) {
       return;
     }
     track.staged_frames.pop_front();
@@ -564,7 +647,7 @@ void PlayerCore::Update() {
   }
   RefreshAudioClock();
   const int64_t now_us = monotonic_micros_();
-  const MediaTime now = clock_.Now(now_us);
+  const MediaTime now = clock_->Now(now_us);
   std::vector<StreamOutputLevel> levels;
   for (auto& track : tracks_) {
     if (track.decoder == nullptr) {
@@ -586,6 +669,7 @@ void PlayerCore::Update() {
 
 void PlayerCore::ApplyDecision(PresentationDecision decision, int64_t now_us) {
   for (const StateChanged& state : decision.events) {
+    RecordState(state, now_us);
     static_cast<void>(Deliver({.ticket = ticket_, .detail = state}));
   }
   grantable_ = std::move(decision.grantable);
@@ -594,17 +678,35 @@ void PlayerCore::ApplyDecision(PresentationDecision decision, int64_t now_us) {
     if (!clock_running_) {
       audio_stalled_ = false;
     }
-    clock_.SetPaused(!clock_running_, now_us);
+    clock_->SetPaused(!clock_running_, now_us);
     for (const Track& track : tracks_) {
       if (track.audio != nullptr) {
         track.audio->SetPaused(!clock_running_);
       }
     }
+    RecordClock(now_us);
     RefreshAudioClock();
   }
   for (auto& track : tracks_) {
     TryGrant(track);
   }
+}
+
+void PlayerCore::RecordClock(int64_t now_us) const {
+  if (config_.evidence == nullptr) {
+    return;
+  }
+  const bool held = !clock_running_ || audio_stalled_;
+  config_.evidence->Record(
+      ClockEvidence(ticket_, clock_->Now(now_us), held ? 0.0 : clock_->Rate()));
+}
+
+void PlayerCore::RecordState(const StateChanged& state, int64_t now_us) const {
+  if (config_.evidence == nullptr) {
+    return;
+  }
+  config_.evidence->Record(PlayerStateEvidence(
+      ticket_, state.state, state.track_id, clock_->Now(now_us)));
 }
 
 void PlayerCore::SchedulePoll() {
@@ -652,18 +754,21 @@ void PlayerCore::RefreshAudioClock() const {
     return;
   }
   if (ring.Starved() && !audio_stalled_) {
-    clock_.SetPaused(true, now_us);
+    clock_->SetPaused(true, now_us);
     audio_stalled_ = true;
+    RecordClock(now_us);
   }
 }
 
 void PlayerCore::ReleaseAudioClock(int64_t now_us, bool resume) const {
   if (resume && audio_stalled_) {
-    clock_.SetPaused(false, now_us);
+    clock_->SetPaused(false, now_us);
+    audio_stalled_ = false;
+    RecordClock(now_us);
   }
   audio_stalled_ = false;
   if (audio_engaged_) {
-    clock_.SetAudioActive(false, now_us);
+    clock_->SetAudioActive(false, now_us);
     audio_engaged_ = false;
   }
 }
@@ -672,8 +777,9 @@ void PlayerCore::FeedAudioClock(const Track& master,
                                 const AudioReadRecord& record,
                                 int64_t now_us) const {
   if (audio_stalled_) {
-    clock_.SetPaused(false, now_us);
+    clock_->SetPaused(false, now_us);
     audio_stalled_ = false;
+    RecordClock(now_us);
   }
   TimeDelta latency = TimeDelta::Unknown();
   if (master.audio_sink != nullptr) {
@@ -685,20 +791,24 @@ void PlayerCore::FeedAudioClock(const Track& master,
   if (audio_engaged_ && latency.is_finite() && audio_latency_.is_finite() &&
       std::abs((latency - audio_latency_).InMicroseconds()) >
           kLatencyChangeThresholdMicros) {
-    clock_.SlewAudioLatency(
+    clock_->SlewAudioLatency(
         latency, TimeDelta::FromMilliseconds(config_.sync.audio_offset_ms),
         now_us, TimeDelta::FromMicroseconds(kAudioClockSlewMicros));
   }
   if (latency.is_finite()) {
     audio_latency_ = latency;
   }
-  clock_.UpdateAudio({.media_time = record.media_time,
-                      .output_latency = latency,
-                      .audio_offset = TimeDelta::FromMilliseconds(
-                          config_.sync.audio_offset_ms),
-                      .observed_at_us = record.observed_at_us},
-                     now_us);
+  const bool jumped = clock_->UpdateAudio(
+      {.media_time = record.media_time,
+       .output_latency = latency,
+       .audio_offset =
+           TimeDelta::FromMilliseconds(config_.sync.audio_offset_ms),
+       .observed_at_us = record.observed_at_us},
+      now_us);
   audio_engaged_ = true;
+  if (jumped) {
+    RecordClock(now_us);
+  }
 }
 
 void PlayerCore::HandleVideoFrame(Track& track, DecodedVideoFrame frame) {
@@ -839,6 +949,9 @@ absl::Status PlayerCore::Initialise() {
   if (!status.ok()) {
     return status;
   }
+  if (config_.evidence != nullptr) {
+    config_.evidence->Record(PortAttachedEvidence(ticket_));
+  }
   Update();
   return absl::OkStatus();
 }
@@ -881,8 +994,12 @@ absl::Status PlayerCore::InitialiseTrack(StreamConfig& stream) {
   Track track;
   track.stream = stream;
   if (stream.info.type() == StreamType::kVideo) {
-    track.frames =
-        std::make_shared<FrameQueue>(config_.sync.frame_drop_lateness_percent);
+    track.frames = std::make_shared<FrameQueue>(
+        config_.sync.frame_drop_lateness_percent,
+        FrameQueue::Recording{.recorder = config_.evidence,
+                              .clock = clock_,
+                              .monotonic_micros = monotonic_micros_,
+                              .track_id = stream.info.track_id});
     auto sink = port_.CreateVideoSink(stream.output_mode);
     if (!sink.ok()) {
       return sink.status();
@@ -1081,9 +1198,10 @@ absl::Status PlayerCore::EndOfStream(SeekTicket ticket, uint32_t track_id) {
   track->ended = true;
   if (track->decoder == nullptr) {
     track->eos_notified = true;
-    return Deliver({.ticket = ticket_,
-                    .detail = StateChanged{.state = PlayerState::kEndOfStream,
-                                           .track_id = track_id}});
+    const StateChanged ended{.state = PlayerState::kEndOfStream,
+                             .track_id = track_id};
+    RecordState(ended, monotonic_micros_());
+    return Deliver({.ticket = ticket_, .detail = ended});
   }
   Update();
   return absl::OkStatus();
@@ -1132,9 +1250,10 @@ void PlayerCore::ResetGeneration(SeekTicket ticket, bool reset_clock,
   }
   const int64_t now_us = monotonic_micros_();
   if (reset_clock) {
-    clock_.Reset(position, now_us);
+    clock_->Reset(position, now_us);
   }
-  clock_.SetPaused(true, now_us);
+  clock_->SetPaused(true, now_us);
+  RecordClock(now_us);
   Update();
 }
 
@@ -1160,7 +1279,7 @@ absl::Status PlayerCore::Flush(SeekTicket ticket) {
   if (ticket == 0 || ticket <= ticket_) {
     return absl::InvalidArgumentError("invalid flush ticket");
   }
-  const MediaTime position = clock_.Now(monotonic_micros_());
+  const MediaTime position = clock_->Now(monotonic_micros_());
   ResetGeneration(ticket, true, position, false);
   return absl::OkStatus();
 }
@@ -1181,7 +1300,9 @@ absl::Status PlayerCore::SetPlaybackRate(double rate) {
       return status;
     }
   }
-  clock_.SetRate(rate, monotonic_micros_());
+  const int64_t now_us = monotonic_micros_();
+  clock_->SetRate(rate, now_us);
+  RecordClock(now_us);
   if (controller_.has_value()) {
     status = controller_->SetRate(rate);
     if (!status.ok()) {
@@ -1254,7 +1375,7 @@ absl::StatusOr<PlaybackSnapshot> PlayerCore::GetSnapshot() const {
   }
   PlaybackSnapshot result = snapshot_;
   RefreshAudioClock();
-  result.media_time = clock_.Now(monotonic_micros_());
+  result.media_time = clock_->Now(monotonic_micros_());
   bool found_audio_sink = false;
   for (const auto& track : tracks_) {
     if (track.frames != nullptr) {

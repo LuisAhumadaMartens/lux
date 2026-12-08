@@ -350,7 +350,7 @@ site, and the site holds what the record needs.
 | `port_attached` | `CreateReferencePlayer` | Control | The initial ticket |
 | `video_presented` | The frame queue, when the sink wins a due frame | Sink | The frame, and with each queued frame its ticket. The queue is given the track, the clock and the recorder when it is built |
 | `video_dropped`, `late` | The frame queue: frames that the selector passes over for a later one, and frames that the output poll expires | Sink, control | The same |
-| `video_dropped`, `refused` | The frame queue, when the sink hands back a frame that its presenter refused | Sink | The frame that the sink took |
+| `video_dropped`, `refused` | The frame queue, when the sink hands back a frame that its presenter refused, with `VideoFrameSource::OnFrameRefused` | Sink | The frame that the sink took, and the ticket it was queued under |
 | `video_displayed` | A presenter that reports present feedback | Presenter | The display instant, placed on the log's clock with `NowNs` |
 | `audio_rendered`, `audio_silence` | The audio ring, in the read that the device makes | Audio device | Each segment of the ring carries its ticket and whether it is silence that filled a gap. The ring is given the track and the sample rate when it is built |
 | `audio_skipped` | Where decoded audio is trimmed or skipped before it is staged | Control | The buffer and the ticket |
@@ -358,6 +358,18 @@ site, and the site holds what the record needs.
 | `clock` | Where the player starts, stops, resets or re-rates the clock, and where an audio update reports that the clock jumped | Control | The clock and the ticket |
 | `player_state` | Where a presentation decision is applied, before the event is posted | Control | The state, the track and the clock |
 
+- **The frame queue records only what it won.** The sink and the output poll both advance the tail of the queue with
+  a compare-and-swap, and a consumer writes its records after its swap succeeded, so a frame that both consumers
+  reached ends as one record. Each queued frame carries its ticket, so a frame that the sink took before a seek keeps
+  that ticket in every record about it, a refusal included. The queue reads the clock and the stamp only when a
+  recorder is present. A frame that the selector passes over, because a later frame is due, is dropped as `late`
+  even when it was within the lateness threshold, so presented and dropped frames cover every frame that left the
+  queue. The `frames.dropped` statistic still counts only the frames that were late.
+- **The clock records its changes.** `clock` is written where the player starts or stops the clock, where it changes
+  the rate, where a seek resets it, where an audio stall holds it and where it resumes, and where
+  `MediaClock::UpdateAudio` reports that it jumped. `rate_millionths` is zero while the clock is held, whatever the
+  rate that was asked for. A jump where the clock waits for audio to catch up is recorded with the rate of the clock,
+  because the clock gives no sign when the wait ends.
 - **The device thread reads no shared state.** The ticket of a span comes from the segment that the read
   consumed, not from a variable that a seek changes, so a read that raced with a seek still carries the ticket of
   the audio it gave out.
@@ -389,6 +401,24 @@ A producer that is not Umbra writes the lines itself and is held to the same byt
 `EvidenceGoldenTest.TheWriterProducesTheGoldenLogByteForByte` fixes Umbra's writer to it, the checker's tests read
 it, and the browser producer's tests compare their lines with it.
 
+### Reference player tests
+
+| | Invariant | Test (`ReferenceEvidenceTest`) |
+|-|-----------|--------------------------------|
+| P1 | `port_attached` is the first record, once, with the initial ticket and `kApiVersion` | `TheFirstRecordAnnouncesThePortWithItsTicket` |
+| P2 | A frame that the sink takes, a frame that the selector passes over and a frame that the poll expires each leave one record with ticket, track, presentation time, duration, clock and stamp; the sink and the poll write after their own swap, so records of frames that left the queue on different threads may interleave | `EveryFrameTheSinkTakesOrLosesLeavesOneRecord`, `ASupersededFrameThatWasNotLateIsStillDropped` |
+| P3 | A frame whose pixels hold no stamp has an unknown value | `AFrameWithoutAReadableStampHasAnUnknownValue` |
+| P4 | A refused frame has `video_presented` and then `video_dropped` with `refused`, under the ticket it was queued under | `ARefusedFrameHasBothRecords` |
+| P5 | Frames before the seek position, and frames that a seek flushes, leave no record, and control records after a seek carry the new ticket | `ASeekLeavesNoRecordForTheFramesItDiscards` |
+| P6 | A sink and a poll that compete for the same frames leave exactly one record for each, under ThreadSanitizer too | `ASinkAndThePollNeverRecordTheSameFrameTwice` |
+| P7 | Every `StateChanged` event has a `player_state` record written before it, with the same state, track and ticket | `EveryStateEventHasARecordWrittenBeforeIt`, `EndOfStreamIsRecordedForEachTrackAndForThePlayer` |
+| P8 | The clock is recorded at start, stop, rate change, seek reset, audio stall and resume, and resynchronisation jump | `TheClockIsRecordedWhenItStartsStopsAndChangesRate`, `ASeekRecordsTheClockResetUnderTheNewTicket`, `AnAudioStallAndItsEndAreRecordedAsAHeldClock`, `AResynchronisationJumpOfTheClockIsRecorded` |
+| P9 | A player without a recorder builds no record and accepts a refused frame | `ReferenceAudioPlayerTest.AnUnrecordedPlayerAcceptsARefusedFrame` |
+
+`DesktopVideoSinkContract.AFrameThePresenterRefusesIsHandedBack`, `AFrameThatCannotBePreparedIsHandedBack` and
+`AFrameThePresenterDropsWithoutAnErrorIsHandedBack` cover the refusal paths of the desktop sink; a presenter that
+counts a drop and returns OK (no swapchain texture) is treated as a refusal.
+
 ## Status on main
 
 | Part | State |
@@ -398,7 +428,7 @@ it, and the browser producer's tests compare their lines with it.
 | Frame stamp word and pixel codec, with their tests | Done |
 | The state machine hands the recorder to the port | Done |
 | The checker's reader, expectation, rule table and C0; the golden log | Done |
-| The reference player records video, states and the clock | Open (#956) |
+| The reference player records video, states and the clock | Done |
 | The reference player records audio | Open (#957) |
 | The headless sink presents | Open (#958) |
 | `PlayerOptions::evidence_sink`, `media_event`, `seek`, the drain and `lux-cli --evidence` | Open (#960) |
