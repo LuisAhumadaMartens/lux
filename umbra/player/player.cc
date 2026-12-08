@@ -630,18 +630,26 @@ class Player::Impl {
             options.fast_seek_snap == FastSeekSnap::kNearest)),
         control_(control),
         evidence_(MakeEvidenceStream(std::move(options.evidence_sink))),
-        machine_(*factory_, std::move(control),
-                 [&] {
-                   auto config = MakeConfig(options, settings_,
-                                            dependencies.fetch_batch_samples);
-                   if (evidence_ != nullptr) {
-                     config.evidence = evidence_->Log();
-                   }
-                   config.on_frames_dropped = [this](std::uint64_t count) {
-                     ReportMetric(observability::FramesDropped{count});
-                   };
-                   return config;
-                 }()),
+        machine_(
+            *factory_, std::move(control),
+            [&] {
+              auto config = MakeConfig(options, settings_,
+                                       dependencies.fetch_batch_samples);
+              if (evidence_ != nullptr) {
+                config.evidence = evidence_->Log();
+              }
+              config.on_frames_dropped = [this](std::uint64_t count) {
+                ReportMetric(observability::FramesDropped{count});
+              };
+              config.adaptation_limits = [this] {
+                const settings::Store& store = settings_.impl_->Store();
+                return pipeline::AdaptationLimits{
+                    .automatic = store.Get(settings::kAbrEnabled),
+                    .cap_to_display = store.Get(settings::kAbrCapToViewport),
+                    .output = penumbra::OutputConditions{}};
+              };
+              return config;
+            }()),
         log_level_(ReadLogLevel(settings_)),
         log_category_mask_(ReadCategoryMask(settings_,
                                             "observability.log.categories",
@@ -768,7 +776,7 @@ class Player::Impl {
         .content_id = snapshot.Get(settings::kNetworkCmcdContentId)};
     return resolve_source_(src_, &tracks_, TextTrackOptions(),
                            preferred_languages, prefer_descriptions, cmcd,
-                           max_mpd_bytes);
+                           max_mpd_bytes, snapshot);
   }
 
   CanPlayTypeResult CanPlayType(std::string_view type) const {

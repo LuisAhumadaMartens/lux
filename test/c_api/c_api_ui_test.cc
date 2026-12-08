@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -27,6 +28,7 @@
 #include "umbra/player/player_access.h"
 #include "umbra/player/source_router.h"
 #include "umbra/player/text_track.h"
+#include "umbra/settings/store.h"
 #include "umbra/ui/driver.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/types.h"
@@ -85,7 +87,8 @@ class CApiUiTest : public ::testing::Test {
           [this](std::string_view, umbra::player::TextTrackList*,
                  const umbra::player::internal::TextTrackRoutingOptions&,
                  const std::vector<std::string>&, bool,
-                 const umbra::pipeline::CmcdOptions&, std::size_t) {
+                 const umbra::pipeline::CmcdOptions&, std::size_t,
+                 const std::optional<umbra::settings::Snapshot>&) {
             return std::make_unique<umbra::pipeline::test::FakeSampleSource>(
                 source_);
           };

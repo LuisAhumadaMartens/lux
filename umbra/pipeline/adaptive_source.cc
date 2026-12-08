@@ -36,6 +36,7 @@
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "umbra/abr/bandwidth_estimator.h"
+#include "umbra/abr/output_caps.h"
 #include "umbra/abr/policy.h"
 #include "umbra/abr/rendition_filter.h"
 #include "umbra/base/error_catalogue.h"
@@ -1871,6 +1872,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (active_set == nullptr || active_set->tracks.size() < 2) {
       return;
     }
+    const std::optional<AdaptationLimits> pulled =
+        sink_->AdaptationLimitsFor(*ticket_);
+    const AdaptationLimits limits = pulled.value_or(AdaptationLimits{});
+    if (!limits.automatic) {
+      return;
+    }
     abr::AbrSnapshot snapshot;
     snapshot.bandwidth_estimate_bps =
         bandwidth_estimator_->GetEstimate().bandwidth_bps;
@@ -1892,6 +1899,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     snapshot.force_frame_rate_change = true;
     std::uint64_t current_id = 0;
     std::vector<std::shared_ptr<const manifest::Track>> candidates;
+    std::vector<abr::RenditionShape> shapes;
     for (const auto& candidate : active_set->tracks) {
       if (!IsAutomaticVideoCandidate(*config_.presentation, candidate,
                                      audio_track_)) {
@@ -1901,6 +1909,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       const auto* format =
           std::get_if<manifest::VideoTrackFormat>(&candidate->format);
       const std::int32_t height = format == nullptr ? 0 : format->height;
+      shapes.push_back(
+          {.width = format == nullptr ? 0 : format->width, .height = height});
       snapshot.candidates.push_back(
           {.id = id,
            .bitrate_bps = candidate->bandwidth_bps.value_or(0),
@@ -1923,6 +1933,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       snapshot.filter_policy =
           abr::ReadFilterPolicy(*config_.settings, true, 0);
     }
+    abr::ApplyOutputCaps(limits.output, limits.cap_to_display, shapes,
+                         snapshot.filter_policy);
     ApplyCmsdCap(snapshot);
     const abr::AbrDecision decision = abr_policy_->Decide(snapshot);
     const std::size_t selected_index =
