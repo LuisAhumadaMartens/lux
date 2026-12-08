@@ -335,6 +335,72 @@ TEST(MatroskaDemuxerTest, NegativeDiscardPaddingTrimsTheStart) {
   EXPECT_EQ(audio[0].trim_start.value, 240);
 }
 
+std::vector<penumbra::EncodedSample> OpusAt(const std::vector<int16_t>& ticks) {
+  MkvFileSpec spec;
+  spec.tracks = {OpusTrack()};
+  MkvClusterSpec cluster;
+  size_t index = 0;
+  for (const int16_t tick : ticks) {
+    cluster.blocks.push_back(AudioBlock(index++, tick));
+  }
+  spec.clusters = {cluster};
+  Session session;
+  EXPECT_TRUE(Feed(session, BuildMkv(spec).bytes, kWholeFile).ok());
+  return session.output.SamplesOf(kAudio);
+}
+
+TEST(MatroskaDemuxerTest, OpusBlocksRoundedToTheTimestampScaleAreContiguous) {
+  const auto audio = OpusAt({0, 21, 41, 61});
+  ASSERT_EQ(audio.size(), 4U);
+  EXPECT_EQ(audio[0].pts.value, -312);
+  EXPECT_EQ(audio[0].trim_start.value, 312);
+  EXPECT_EQ(audio[0].pts.value + audio[0].trim_start.value, 0);
+  EXPECT_EQ(audio[1].pts.value, 648);
+  EXPECT_EQ(audio[2].pts.value, 1608);
+  EXPECT_EQ(audio[3].pts.value, 2568);
+  for (size_t index = 1; index < audio.size(); ++index) {
+    EXPECT_EQ(audio[index].pts.value,
+              audio[index - 1].pts.value + audio[index - 1].duration.value);
+    EXPECT_FALSE(audio[index].trim_start.is_known());
+  }
+}
+
+TEST(MatroskaDemuxerTest, OpusBlocksOneTickEarlyAreContiguous) {
+  const auto audio = OpusAt({0, 19, 39});
+  ASSERT_EQ(audio.size(), 3U);
+  EXPECT_EQ(audio[1].pts.value, 648);
+  EXPECT_EQ(audio[2].pts.value, 1608);
+}
+
+TEST(MatroskaDemuxerTest, OpusBlocksMoreThanOneTickApartKeepTheirGap) {
+  const auto audio = OpusAt({0, 25, 45, 63});
+  ASSERT_EQ(audio.size(), 4U);
+  EXPECT_EQ(audio[1].pts.value, 888);
+  EXPECT_EQ(audio[2].pts.value, 1848);
+  EXPECT_EQ(audio[3].pts.value, 2712);
+}
+
+TEST(MatroskaDemuxerTest, OpusBlocksAfterAResetAreNotSnapped) {
+  MkvFileSpec spec;
+  spec.tracks = {OpusTrack()};
+  MkvClusterSpec cluster;
+  cluster.blocks = {AudioBlock(0, 0), AudioBlock(1, 21)};
+  spec.clusters = {cluster};
+  const BuiltMkv built = BuildMkv(spec);
+  Session session;
+  ASSERT_TRUE(Feed(session, built.bytes, kWholeFile).ok());
+  const Bytes clusters(built.bytes.begin() + static_cast<std::ptrdiff_t>(
+                                                 built.first_cluster_offset),
+                       built.bytes.end());
+  session.demuxer.Reset(0);
+  ASSERT_TRUE(Feed(session, clusters, kWholeFile).ok());
+  const auto audio = session.output.SamplesOf(kAudio);
+  ASSERT_EQ(audio.size(), 4U);
+  EXPECT_TRUE(audio[2].discontinuity);
+  EXPECT_EQ(audio[2].pts.value, -312);
+  EXPECT_EQ(audio[3].pts.value, 648);
+}
+
 class LacingTest : public ::testing::TestWithParam<MkvLacing> {};
 
 TEST_P(LacingTest, SplitsOneBlockIntoFrames) {

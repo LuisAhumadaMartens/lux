@@ -1,0 +1,8 @@
+add_library(penumbra_web_webcodecs STATIC frame_output.cc output_path.cc)
+add_library(penumbra::web_webcodecs ALIAS penumbra_web_webcodecs)
+target_include_directories(penumbra_web_webcodecs PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")
+target_link_libraries(penumbra_web_webcodecs
+  PUBLIC penumbra::interface absl::status absl::statusor
+  PRIVATE absl::strings)
+lux_target_options(penumbra_web_webcodecs)
