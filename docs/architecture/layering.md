@@ -8,7 +8,7 @@ fails CTest locally and in CI instead of waiting for review.
 | Test | What it inspects | Fails when |
 |------|------------------|------------|
 | `layering_include_test` | `#include`, `#include_next` and `#import` directives in `umbra/`, `penumbra/interface/` and every port under `penumbra/` | Umbra or the interface includes a header outside its allowlist, uses a computed include, or a port includes another port |
-| `layering_target_graph_test` | The configured CMake link graph, after generator expressions are evaluated | An `umbra::*` target or `penumbra::interface` reaches a target or library outside its allowlist, directly or transitively; a port reaches another port; or `lux-cli` directly links anything outside the public player and desktop UI targets |
+| `layering_target_graph_test` | The configured CMake link graph, after generator expressions are evaluated | An `umbra::*` target or `penumbra::interface` reaches a target or library outside its allowlist, directly or transitively; a port reaches another port; or `lux-cli` directly links anything outside the public player and desktop UI targets and its scenario library |
 | `layering_checker_unit_test` | Synthetic link graphs passed directly to the checker | A raw system-link item is missed, a third-party framework is treated as a system framework, or a target with a system-like name bypasses traversal |
 
 All three are labelled `layering`. Fixture tests named `layering_include_test.<case>` and
@@ -30,7 +30,7 @@ a `links` section, each with:
 
 Link entries also set `traverse`. Umbra targets and `penumbra::interface` are traversed, so a port reached through
 them is still caught. Abseil and `Threads::Threads` are not: they encapsulate their own platform dependencies.
-The `lux-cli` scope is `direct_only`: it checks direct links against `lux::player` and `lux::desktop_ui`.
+The `lux-cli` scope is `direct_only`: it checks direct links against `lux::player`, `lux::desktop_ui` and the CLI's own `lux_cli_scenario` library.
 The public targets' own links are not checked by this scope.
 System-link exceptions do not apply to it.
 The `links.system_links` rule recognises raw operating-system link items, including explicitly named Apple
