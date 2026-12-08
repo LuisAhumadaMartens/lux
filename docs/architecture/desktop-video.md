@@ -85,10 +85,12 @@ then reports an exact cadence already in use, a requested exact multiple, or why
 
 SDL_GPU does not expose the `CAMetalLayer` or `MTLDrawable` it owns, so macOS cannot attach
 `CAMetalDisplayLink` or a presented handler to that swapchain. It likewise does not bind `wp_presentation` for its
-Wayland surface or expose X11 Present completion events. Consequently this implementation keeps
+Wayland surface or expose X11 Present completion events. Consequently the SDL_GPU presenter keeps
 `present_timing` at `kNone`, reports a platform-specific reason and leaves the cadence estimator on audio master.
-The native hooks and verification alongside SDL_GPU remain #379 follow-up work; this avoids presenting estimated
-timestamps as actual display times. The frame selection itself and the clock are #90's.
+On macOS 14 and later a window uses the native Metal presenter, which owns its layer and reports `kPlatform` timing
+from `CAMetalDisplayLink` ([the display link](desktop-presenters.md#the-display-link-in-a-window)). The native hooks
+for Wayland and X11 remain #379 follow-up work; this avoids presenting estimated timestamps as actual display times.
+The frame selection itself and the clock are #90's.
 
 ## Shaders
 

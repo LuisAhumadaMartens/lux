@@ -21,7 +21,8 @@ gtest_discover_tests(penumbra_desktop_headless_sink_test
 
 add_executable(penumbra_desktop_presenter_test
   presenter_conformance.cc
-  presenter_contract_test.cc)
+  presenter_contract_test.cc
+  refresh_sequencer_test.cc)
 target_link_libraries(penumbra_desktop_presenter_test PRIVATE
   penumbra::desktop absl::status absl::statusor Threads::Threads
   GTest::gtest_main)
@@ -107,7 +108,8 @@ if(APPLE)
   target_sources(penumbra_desktop_golden_test PRIVATE
     metal_core_video_test.cc
     metal_presenter_conformance_test.cc
-    metal_presenter_test.cc)
+    metal_presenter_test.cc
+    metal_window_test.cc)
 endif()
 target_link_libraries(penumbra_desktop_golden_test PRIVATE
   penumbra::desktop penumbra::desktop_port GTest::gtest_main)

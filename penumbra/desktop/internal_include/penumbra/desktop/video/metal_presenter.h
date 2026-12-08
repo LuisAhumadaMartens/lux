@@ -13,6 +13,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "penumbra/desktop/video/overlay_frame.h"
+#include "penumbra/desktop/video/present_feedback.h"
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
@@ -65,6 +66,7 @@ class MetalPresenter final : public WindowPresenter {
   void SetObserver(std::shared_ptr<PresenterObserver> observer) override;
   void SetContentFrameRate(Rational frame_rate) override;
   void RequestRefresh(RefreshDemand demand) override;
+  [[nodiscard]] bool CanPresent() const override;
   void SetOverlaySource(std::shared_ptr<OverlaySource> source) override;
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override;
   [[nodiscard]] PresenterStats Stats() const override;
@@ -83,6 +85,7 @@ class MetalPresenter final : public WindowPresenter {
   [[nodiscard]] std::shared_ptr<MetalResourceCounters> Counters() const;
   [[nodiscard]] std::string DeviceName() const;
   [[nodiscard]] std::vector<MetalBoundPlane> BoundPlanes() const;
+  [[nodiscard]] PresentFeedbackCounters FeedbackCounters() const;
   void WaitIdle();
 
  private:

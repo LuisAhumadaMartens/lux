@@ -1,19 +1,23 @@
 #include "penumbra/desktop/video/metal_presenter.h"
 
+#import <AppKit/AppKit.h>
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <QuartzCore/CAMetalDisplayLink.h>
 #import <QuartzCore/CAMetalLayer.h>
 
 #include <SDL3/SDL_error.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_metal.h>
+#include <SDL3/SDL_properties.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -34,13 +38,30 @@
 #include "penumbra/desktop/video/core_video_surface.h"
 #include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/plane_layout.h"
+#include "penumbra/desktop/video/present_feedback.h"
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/refresh_sequencer.h"
 #include "penumbra/desktop/video/shader_blobs.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/rational.h"
+
+API_AVAILABLE(macos(14.0))
+@interface LuxMetalLinkDelegate : NSObject <CAMetalDisplayLinkDelegate>
+@property(nonatomic, copy) void (^handler)(CAMetalDisplayLinkUpdate* update);
+@end
+
+@implementation LuxMetalLinkDelegate
+- (void)metalDisplayLink:(CAMetalDisplayLink*)link needsUpdate:(CAMetalDisplayLinkUpdate*)update {
+  static_cast<void>(link);
+  void (^current)(CAMetalDisplayLinkUpdate*) = self.handler;
+  if (current != nil) {
+    current(update);
+  }
+}
+@end
 
 namespace penumbra::desktop {
 namespace {
@@ -74,6 +95,80 @@ absl::Status MetalError(absl::string_view what, NSError* error) {
 }
 
 int64_t NowTicks() { return static_cast<int64_t>(SDL_GetTicksNS()); }
+
+constexpr double kNanosecondsPerSecond = 1e9;
+constexpr int kRateMatchSamples = 8;
+constexpr double kRateMatchTolerance = 0.03;
+constexpr int64_t kContinuousGapNs = 250'000'000;
+constexpr std::array<double, 10> kCandidateHertz = {48.0, 50.0, 60.0, 72.0,  75.0,
+                                                    80.0, 90.0, 96.0, 100.0, 120.0};
+
+int64_t SecondsToNanoseconds(CFTimeInterval seconds) {
+  return static_cast<int64_t>(seconds * kNanosecondsPerSecond);
+}
+
+HostTimeBridge SampleHostTimeBridge() {
+  const int64_t host_ns = SecondsToNanoseconds(CACurrentMediaTime());
+  return HostTimeBridge{.host_ns_at_sample = host_ns, .ticks_ns_at_sample = NowTicks()};
+}
+
+struct ScreenRates {
+  std::vector<Rational> rates;
+  bool variable = false;
+};
+
+Rational RationalOfHertz(double hertz) {
+  constexpr int64_t kScale = 1000;
+  return Rational::Create(static_cast<int64_t>(std::llround(hertz * kScale)), kScale)
+      .value_or(Rational());
+}
+
+ScreenRates DescribeScreenRates(SDL_Window* window) {
+  ScreenRates described;
+  if (window == nullptr) {
+    return described;
+  }
+  const auto* const handle = SDL_GetPointerProperty(SDL_GetWindowProperties(window),
+                                                    SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+  const auto native = (__bridge NSWindow*)handle;
+  NSScreen* const screen = native.screen;
+  if (screen == nil) {
+    return described;
+  }
+  const double fastest = 1.0 / screen.minimumRefreshInterval;
+  const double slowest = 1.0 / screen.maximumRefreshInterval;
+  if (!(fastest > slowest) || !std::isfinite(fastest) || !std::isfinite(slowest)) {
+    return described;
+  }
+  described.variable = true;
+  for (const double candidate : kCandidateHertz) {
+    if (candidate >= slowest && candidate <= fastest) {
+      described.rates.push_back(RationalOfHertz(candidate));
+    }
+  }
+  return described;
+}
+
+class MetalLinkSwitch final : public DisplayLinkSwitch {
+ public:
+  explicit MetalLinkSwitch(id link) : link_(link) {}
+
+  void SetPaused(bool paused) override {
+    if (@available(macOS 14.0, *)) {
+      static_cast<CAMetalDisplayLink*>(link_).paused = paused ? YES : NO;
+    }
+  }
+
+ private:
+  id link_;
+};
+
+struct FeedbackTicket {
+  std::mutex mutex;
+  std::shared_ptr<PresentFeedbackQueue> queue;
+  HostTimeBridge bridge;
+  uint64_t sequence = 0;
+};
 
 MTLPixelFormat PlanePixelFormatOf(PlaneTexelFormat format) {
   switch (format) {
@@ -513,6 +608,8 @@ class MetalPresenter::Impl {
     content_frame_rate_ = frame_rate;
     RefreshRateMatchPlan();
   }
+  void RequestRefresh(RefreshDemand demand);
+  [[nodiscard]] bool CanPresent() const { return link_ == nil || sequencer_->IsOpen(); }
   void SetOverlaySource(std::shared_ptr<OverlaySource> source);
   void SetWindowLifetime(std::shared_ptr<void> lifetime) { window_lifetime_ = std::move(lifetime); }
   bool HandleEvent(const SDL_Event& event);
@@ -531,6 +628,7 @@ class MetalPresenter::Impl {
   [[nodiscard]] PixelRect VideoRect() const;
   [[nodiscard]] std::string DeviceName() const;
   [[nodiscard]] std::vector<MetalBoundPlane> BoundPlanes() const;
+  [[nodiscard]] PresentFeedbackCounters FeedbackCounters() const { return feedback_->Counters(); }
   void WaitIdle();
 
  private:
@@ -540,8 +638,15 @@ class MetalPresenter::Impl {
   absl::StatusOr<std::shared_ptr<LibraryRef>> CompileLibrary(const ShaderBinaries& binaries);
   absl::Status CreatePipeline();
   absl::Status CreateWindowTarget();
+  void CreateDisplayLink();
+  void DestroyDisplayLink();
+  void OnLinkUpdate(CAMetalDisplayLinkUpdate* update) API_AVAILABLE(macos(14.0));
+  void DeliverFeedback();
+  void NoteLinkInterval(int64_t target_ns);
+  void ApplyRateMatch();
   void RefreshWindowState();
   absl::Status SyncDrawableSize();
+  absl::StatusOr<bool> SyncPresentTarget();
   absl::Status CreateSamplers();
   absl::StatusOr<std::shared_ptr<SamplerRef>> MakeSampler(MTLSamplerMinMagFilter filter);
   absl::StatusOr<std::shared_ptr<TextureRef>> MakePlaneTexture(const PlaneSpec& spec);
@@ -571,6 +676,7 @@ class MetalPresenter::Impl {
   void CountDrop(const PresentRequest& request);
   void RecordPresented(const PresentRequest& request, int64_t acquire_ticks, int64_t submit_ticks,
                        const PixelRect& video_rect);
+  void WatchPresented(id<CAMetalDrawable> drawable);
   void RefreshRateMatchPlan();
 
   MetalPresenterOptions options_;
@@ -605,6 +711,20 @@ class MetalPresenter::Impl {
   std::shared_ptr<PresenterObserver> observer_;
   std::shared_ptr<OverlaySource> overlay_source_;
   uint64_t refresh_sequence_ = 0;
+  id link_ = nil;
+  id link_delegate_ = nil;
+  std::string link_fallback_reason_;
+  std::unique_ptr<MetalLinkSwitch> link_switch_;
+  std::unique_ptr<RefreshSequencer> sequencer_;
+  std::shared_ptr<PresentFeedbackQueue> feedback_ = std::make_shared<PresentFeedbackQueue>();
+  HostTimeBridge bridge_;
+  id<CAMetalDrawable> open_drawable_ = nil;
+  std::optional<RefreshDeadline> open_deadline_;
+  std::optional<double> requested_hertz_;
+  int64_t last_link_target_ns_ = 0;
+  int64_t interval_sum_ns_ = 0;
+  int interval_samples_ = 0;
+  bool rate_match_effective_ = false;
 };
 
 MetalPresenter::Impl::Impl(const MetalPresenterOptions& options) : options_(options) {}
@@ -622,6 +742,7 @@ absl::StatusOr<std::unique_ptr<MetalPresenter::Impl>> MetalPresenter::Impl::Crea
 
 MetalPresenter::Impl::~Impl() {
   @autoreleasepool {
+    DestroyDisplayLink();
     WaitIdle();
     current_.reset();
     FlushTextureCache();
@@ -769,15 +890,22 @@ PresenterCapabilities MetalPresenter::Impl::Capabilities() const {
   PresenterCapabilities capabilities;
   capabilities.backend = "metal";
   capabilities.offscreen = options_.window == nullptr;
-  capabilities.refresh_drive = RefreshDrive::kBlockingPresent;
   capabilities.imported_surface_kinds = {SurfaceKind::kTexturePlanes,
                                          SurfaceKind::kCoreVideoPixelBuffer};
-  capabilities.present_timing = PresentTimingSupport::kNone;
-  capabilities.present_timing_fallback_reason =
-      options_.window == nullptr
-          ? "The offscreen Metal presenter has no display link, so it has no display timing source"
-          : "The Metal presenter is paced by blocking presents until the display link drives it";
+  if (link_ != nil) {
+    capabilities.refresh_drive = RefreshDrive::kDisplayLink;
+    capabilities.present_timing = PresentTimingSupport::kPlatform;
+  } else {
+    capabilities.refresh_drive = RefreshDrive::kBlockingPresent;
+    capabilities.present_timing = PresentTimingSupport::kNone;
+    capabilities.present_timing_fallback_reason =
+        options_.window == nullptr
+            ? "The offscreen Metal presenter has no display link, so it has no display timing "
+              "source"
+            : link_fallback_reason_;
+  }
   capabilities.rate_match = rate_match_;
+  capabilities.rate_match_effective = rate_match_effective_;
   capabilities.cpu_formats = {PixelFormat::kI420, PixelFormat::kNv12, PixelFormat::kP010};
   return capabilities;
 }
@@ -791,12 +919,65 @@ std::string MetalPresenter::Impl::DeviceName() const {
 }
 
 void MetalPresenter::Impl::RefreshRateMatchPlan() {
-  std::vector<Rational> rates;
+  ScreenRates screen = DescribeScreenRates(options_.window);
   if (refresh_rate_.is_known()) {
-    rates.push_back(refresh_rate_.hertz);
+    screen.rates.push_back(refresh_rate_.hertz);
   }
+  const bool can_follow = link_ != nil && screen.variable;
   rate_match_ = PlanDisplayRateMatch(options_.display_rate_match, content_frame_rate_,
-                                     refresh_rate_.hertz, rates, false, false);
+                                     refresh_rate_.hertz, screen.rates, can_follow, false);
+  if (link_ != nil && !can_follow && rate_match_.status == DisplayRateMatchStatus::kUnsupported) {
+    rate_match_.reason = "The display has no variable refresh rate, so the link cannot follow the "
+                         "content rate";
+  }
+  ApplyRateMatch();
+}
+
+void MetalPresenter::Impl::ApplyRateMatch() {
+  if (link_ == nil) {
+    return;
+  }
+  std::optional<double> hertz;
+  if (rate_match_.requested_rate.has_value() && rate_match_.requested_rate->is_positive()) {
+    hertz = static_cast<double>(rate_match_.requested_rate->numerator()) /
+            static_cast<double>(rate_match_.requested_rate->denominator());
+  }
+  if (hertz == requested_hertz_) {
+    return;
+  }
+  requested_hertz_ = hertz;
+  last_link_target_ns_ = 0;
+  interval_sum_ns_ = 0;
+  interval_samples_ = 0;
+  rate_match_effective_ = false;
+  if (@available(macOS 14.0, *)) {
+    const auto link = static_cast<CAMetalDisplayLink*>(link_);
+    link.preferredFrameRateRange =
+        hertz.has_value()
+            ? CAFrameRateRangeMake(static_cast<float>(*hertz), static_cast<float>(*hertz),
+                                   static_cast<float>(*hertz))
+            : CAFrameRateRangeDefault;
+  }
+}
+
+void MetalPresenter::Impl::NoteLinkInterval(int64_t target_ns) {
+  if (last_link_target_ns_ != 0) {
+    const int64_t gap = target_ns - last_link_target_ns_;
+    if (gap > 0 && gap < kContinuousGapNs) {
+      interval_sum_ns_ += gap;
+      ++interval_samples_;
+    } else {
+      interval_sum_ns_ = 0;
+      interval_samples_ = 0;
+    }
+  }
+  last_link_target_ns_ = target_ns;
+  if (!requested_hertz_.has_value() || interval_samples_ < kRateMatchSamples) {
+    return;
+  }
+  const double expected = kNanosecondsPerSecond / *requested_hertz_;
+  const double measured = static_cast<double>(interval_sum_ns_) / interval_samples_;
+  rate_match_effective_ = std::abs(measured - expected) <= expected * kRateMatchTolerance;
 }
 
 absl::StatusOr<std::shared_ptr<TextureRef>> MetalPresenter::Impl::MakePlaneTexture(
@@ -871,8 +1052,84 @@ absl::Status MetalPresenter::Impl::CreateWindowTarget() {
   layer.colorspace = colour_space;
   CGColorSpaceRelease(colour_space);
   layer_ = layer;
+  CreateDisplayLink();
   RefreshWindowState();
   return absl::OkStatus();
+}
+
+void MetalPresenter::Impl::CreateDisplayLink() {
+  if (@available(macOS 14.0, *)) {
+    bridge_ = SampleHostTimeBridge();
+    LuxMetalLinkDelegate* const delegate = [[LuxMetalLinkDelegate alloc] init];
+    Impl* const self = this;
+    delegate.handler = ^(CAMetalDisplayLinkUpdate* update) {
+      self->OnLinkUpdate(update);
+    };
+    CAMetalDisplayLink* const link = [[CAMetalDisplayLink alloc] initWithMetalLayer:layer_];
+    link.delegate = delegate;
+    link.preferredFrameLatency = 2.0F;
+    link_ = link;
+    link_delegate_ = delegate;
+    link_switch_ = std::make_unique<MetalLinkSwitch>(link_);
+    sequencer_ = std::make_unique<RefreshSequencer>(*link_switch_);
+    [link addToRunLoop:[NSRunLoop currentRunLoop] forMode:NSRunLoopCommonModes];
+    return;
+  }
+  link_fallback_reason_ =
+      "CAMetalDisplayLink needs macOS 14, so the Metal presenter is paced by blocking presents";
+}
+
+void MetalPresenter::Impl::DestroyDisplayLink() {
+  if (link_ == nil) {
+    return;
+  }
+  if (@available(macOS 14.0, *)) {
+    static_cast<LuxMetalLinkDelegate*>(link_delegate_).handler = nil;
+    [static_cast<CAMetalDisplayLink*>(link_) invalidate];
+  }
+  sequencer_.reset();
+  link_switch_.reset();
+  link_delegate_ = nil;
+  link_ = nil;
+}
+
+void MetalPresenter::Impl::RequestRefresh(RefreshDemand demand) {
+  if (sequencer_ != nullptr) {
+    sequencer_->Request(demand);
+  }
+}
+
+void MetalPresenter::Impl::DeliverFeedback() {
+  const std::vector<PresentFeedback> ready = feedback_->TakeReady();
+  if (observer_ == nullptr) {
+    return;
+  }
+  const std::shared_ptr<PresenterObserver> observer = observer_;
+  for (const PresentFeedback& feedback : ready) {
+    observer->OnPresentFeedback(feedback);
+  }
+}
+
+void MetalPresenter::Impl::OnLinkUpdate(CAMetalDisplayLinkUpdate* update) {
+  @autoreleasepool {
+    if (sequencer_ == nullptr || !sequencer_->Open()) {
+      return;
+    }
+    const int64_t target_ns = SecondsToNanoseconds(update.targetPresentationTimestamp);
+    NoteLinkInterval(target_ns);
+    DeliverFeedback();
+    open_drawable_ = update.drawable;
+    open_deadline_ = RefreshDeadline{
+        .deadline_ticks_ns = bridge_.ToTicks(SecondsToNanoseconds(update.targetTimestamp)),
+        .target_present_ticks_ns = bridge_.ToTicks(target_ns)};
+    const std::shared_ptr<PresenterObserver> observer = observer_;
+    if (observer != nullptr) {
+      observer->OnRefreshDue(*open_deadline_);
+    }
+    open_drawable_ = nil;
+    open_deadline_.reset();
+    sequencer_->Close();
+  }
 }
 
 absl::Status MetalPresenter::Impl::SyncDrawableSize() {
@@ -1258,8 +1515,32 @@ void MetalPresenter::Impl::CountDrop(const PresentRequest& request) {
   }
 }
 
+void MetalPresenter::Impl::WatchPresented(id<CAMetalDrawable> drawable) {
+  auto ticket = std::make_shared<FeedbackTicket>();
+  {
+    const std::scoped_lock lock(ticket->mutex);
+    ticket->queue = feedback_;
+    ticket->bridge = bridge_;
+    ticket->sequence = refresh_sequence_ + 1;
+  }
+  static_cast<void>(feedback_->Submitted(ticket->sequence));
+  [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+    const CFTimeInterval presented = shown.presentedTime;
+    const std::scoped_lock lock(ticket->mutex);
+    if (presented > 0.0) {
+      ticket->queue->Presented(ticket->sequence,
+                               ticket->bridge.ToTicks(SecondsToNanoseconds(presented)));
+    } else {
+      ticket->queue->Discarded(ticket->sequence);
+    }
+  }];
+}
+
 void MetalPresenter::Impl::RecordPresented(const PresentRequest& request, int64_t acquire_ticks,
                                            int64_t submit_ticks, const PixelRect& video_rect) {
+  if (sequencer_ != nullptr) {
+    sequencer_->Submit();
+  }
   const bool new_frame = request.frame != nullptr;
   ++refresh_sequence_;
   ++stats_.submitted_refreshes;
@@ -1282,22 +1563,43 @@ void MetalPresenter::Impl::RecordPresented(const PresentRequest& request, int64_
   record.submit_ticks_ns = submit_ticks;
   record.target_pixels = target_pixels_;
   record.video_rect = video_rect;
+  if (open_deadline_.has_value()) {
+    record.deadline_ticks_ns = open_deadline_->deadline_ticks_ns;
+  }
   observer_->OnPresented(record);
+}
+
+absl::StatusOr<bool> MetalPresenter::Impl::SyncPresentTarget() {
+  if (options_.window == nullptr) {
+    return true;
+  }
+  if (absl::Status status = SyncDrawableSize(); !status.ok()) {
+    return status;
+  }
+  if (open_drawable_ != nil) {
+    target_pixels_ = PixelSize{.width = static_cast<int32_t>(open_drawable_.texture.width),
+                               .height = static_cast<int32_t>(open_drawable_.texture.height)};
+  }
+  return target_pixels_.width > 0 && target_pixels_.height > 0;
 }
 
 absl::Status MetalPresenter::Impl::Present(const PresentRequest& request) {
   @autoreleasepool {
+    if (!CanPresent()) {
+      CountDrop(request);
+      return absl::FailedPreconditionError(
+          "No refresh is due: a display-link presenter presents from OnRefreshDue");
+    }
     sample_aspect_ratio_ = request.sample_aspect_ratio;
     bounds_ = request.bounds;
-    if (options_.window != nullptr) {
-      if (absl::Status status = SyncDrawableSize(); !status.ok()) {
-        CountDrop(request);
-        return status;
-      }
-      if (target_pixels_.width <= 0 || target_pixels_.height <= 0) {
-        CountDrop(request);
-        return absl::OkStatus();
-      }
+    const absl::StatusOr<bool> usable = SyncPresentTarget();
+    if (!usable.ok()) {
+      CountDrop(request);
+      return usable.status();
+    }
+    if (!*usable) {
+      CountDrop(request);
+      return absl::OkStatus();
     }
     FramePlan plan;
     if (request.frame != nullptr) {
@@ -1327,7 +1629,7 @@ absl::Status MetalPresenter::Impl::Present(const PresentRequest& request) {
     id<CAMetalDrawable> drawable = nil;
     id<MTLTexture> target = target_ == nullptr ? nil : target_->Get();
     if (options_.window != nullptr) {
-      drawable = [layer_ nextDrawable];
+      drawable = open_drawable_ != nil ? open_drawable_ : [layer_ nextDrawable];
       if (drawable == nil) {
         CountDrop(request);
         return absl::OkStatus();
@@ -1342,6 +1644,9 @@ absl::Status MetalPresenter::Impl::Present(const PresentRequest& request) {
     const int64_t acquire_ticks = NowTicks();
     const PixelRect video_rect = EncodeVideoPass(commands, target, request, *overlay);
     if (drawable != nil) {
+      if (open_drawable_ != nil) {
+        WatchPresented(drawable);
+      }
       [commands presentDrawable:drawable];
     }
     Commit(commands);
@@ -1474,7 +1779,9 @@ void MetalPresenter::SetContentFrameRate(Rational frame_rate) {
   impl_->SetContentFrameRate(frame_rate);
 }
 
-void MetalPresenter::RequestRefresh(RefreshDemand demand) { static_cast<void>(demand); }
+void MetalPresenter::RequestRefresh(RefreshDemand demand) { impl_->RequestRefresh(demand); }
+
+bool MetalPresenter::CanPresent() const { return impl_->CanPresent(); }
 
 bool MetalPresenter::HandleEvent(const SDL_Event& event) { return impl_->HandleEvent(event); }
 
@@ -1518,6 +1825,10 @@ std::string MetalPresenter::DeviceName() const { return impl_->DeviceName(); }
 std::vector<MetalBoundPlane> MetalPresenter::BoundPlanes() const { return impl_->BoundPlanes(); }
 
 void MetalPresenter::WaitIdle() { impl_->WaitIdle(); }
+
+PresentFeedbackCounters MetalPresenter::FeedbackCounters() const {
+  return impl_->FeedbackCounters();
+}
 
 absl::Status CheckMetalAvailable() {
   @autoreleasepool {
