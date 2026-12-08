@@ -298,7 +298,10 @@ TEST(MetalPresenterTest, ShowsTheLastOfABurstAndBoundsWhatIsInFlight) {
   const TestFrame white = MakeSolidFrame(PixelFormat::kNv12, 1280, 720, 235);
   const TestFrame black = MakeSolidFrame(PixelFormat::kNv12, 1280, 720, 16);
   const std::shared_ptr<MetalResourceCounters> counters = presenter->Counters();
-  ASSERT_TRUE(presenter->Present(PresentRequest{.frame = &white.Frame()}).ok());
+  ASSERT_TRUE(presenter
+                  ->Present(PresentRequest{.frame = &white.Frame(),
+                                           .bounds = std::nullopt})
+                  .ok());
   const int64_t steady = counters->Live();
   int64_t most = steady;
   for (int index = 0; index < 120; ++index) {

@@ -10,7 +10,9 @@ function(lux_target_options target)
         target_compile_options(${target} PRIVATE -Wno-counter-extension)
       endif()
       if(CMAKE_CXX_COMPILER_ID MATCHES "Clang$")
-        target_compile_options(${target} PRIVATE -Wthread-safety)
+        target_compile_options(${target} PRIVATE
+          -Wthread-safety -Wmissing-designated-field-initializers
+          -Wunused-member-function)
       endif()
     endif()
     if(LUX_WARNINGS_AS_ERRORS)
