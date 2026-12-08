@@ -29,7 +29,7 @@ def command(args):
         else ["-deadline", "realtime", "-cpu-used", "8"]
     )
     frame_period = event_frames / (float(rate.split("/")[0]) / float(rate.split("/")[1]))
-    beep = f"if(lt(mod(t\\,{frame_period:.12g})\\,0.01)\\,0.5*sin(2*PI*1000*t)\\,0)"
+    beep = f"if(lt(mod(t\\,{frame_period:.12g})\\,{args.beep_ms / 1000:.12g})\\,0.5*sin(2*PI*1000*t)\\,0)"
     video = (
         f"testsrc=size=640x360:rate={rate}:duration={args.duration},"
         f"format=yuv420p,drawbox=x=0:y=0:w=iw:h=ih:color=white:t=fill:"
@@ -63,11 +63,14 @@ def main(argv=None):
     parser.add_argument("--fps", choices=RATES, required=True)
     parser.add_argument("--sample-rate", choices=(44100, 48000), type=int, required=True)
     parser.add_argument("--duration", type=int, default=600)
+    parser.add_argument("--beep-ms", type=int, default=10)
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--vorbis-encoder", choices=("libvorbis", "vorbis"))
     args = parser.parse_args(argv)
     if args.duration < 1:
         parser.error("duration must be positive")
+    if not 1 <= args.beep_ms <= 500:
+        parser.error("beep length must be between 1 and 500 ms")
     if args.vorbis_encoder is not None and args.container != "webm":
         parser.error("--vorbis-encoder requires --container webm")
     args.output.parent.mkdir(parents=True, exist_ok=True)

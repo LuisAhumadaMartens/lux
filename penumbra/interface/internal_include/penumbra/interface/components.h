@@ -39,6 +39,9 @@ class VideoFrameSource {
   virtual ~VideoFrameSource() = default;
   virtual std::optional<DecodedVideoFrame> TakeDueFrame(
       MediaTime time) noexcept = 0;
+  virtual void OnFrameRefused(const DecodedVideoFrame& frame) noexcept {
+    static_cast<void>(frame);
+  }
 };
 
 class VideoSink {

@@ -1,13 +1,10 @@
 #include "lux/desktop_ui/desktop_ui.h"
 
 #include <SDL3/SDL_events.h>
-#include <SDL3/SDL_video.h>
 
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -27,19 +24,17 @@
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/port_types.h"
 #include "umbra/player/text_track.h"
-#include "umbra/ui/effect.h"
+#include "umbra/ui/driver.h"
 #include "umbra/ui/input.h"
-#include "umbra/ui/machine.h"
 #include "umbra/ui/state.h"
-#include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
 namespace lux::desktop_ui {
 
 absl::StatusOr<std::unique_ptr<DesktopUi>> DesktopUi::Create(
-    penumbra::desktop::GpuPresenter& presenter, umbra::ui::UiMachine& machine,
+    penumbra::desktop::GpuPresenter& presenter, umbra::ui::UiDriver& driver,
     const DesktopUiOptions& options) {
-  std::unique_ptr<DesktopUi> ui(new DesktopUi(presenter, machine, options));
+  std::unique_ptr<DesktopUi> ui(new DesktopUi(presenter, driver, options));
   absl::StatusOr<std::unique_ptr<FontFace>> face =
       FontFace::Create(EmbeddedFontData());
   if (!face.ok()) {
@@ -69,10 +64,10 @@ absl::StatusOr<std::unique_ptr<DesktopUi>> DesktopUi::Create(
 }
 
 DesktopUi::DesktopUi(penumbra::desktop::GpuPresenter& presenter,
-                     umbra::ui::UiMachine& machine,
+                     umbra::ui::UiDriver& driver,
                      const DesktopUiOptions& options)
     : presenter_(presenter),
-      machine_(machine),
+      driver_(driver),
       options_(options),
       tokens_(design_tokens::Resolve(options.context, options.overrides)),
       catalogue_(options.locale) {}
@@ -106,77 +101,22 @@ void DesktopUi::SetCaptionLayout(const CaptionLayoutOptions& options) {
   caption_layout_ = options;
 }
 
-void DesktopUi::Apply(const std::vector<umbra::ui::SequencedEffect>& effects) {
-  std::vector<umbra::ui::SequencedEffect> forwarded;
-  for (const umbra::ui::SequencedEffect& sequenced : effects) {
-    if (const auto* timer =
-            std::get_if<umbra::ui::StartTimer>(&sequenced.effect)) {
-      timers_.push_back(PendingTimer{
-          .due_us = machine_.NowMicros() + timer->delay_us,
-          .timer = umbra::ui::TimerFired{.kind = timer->kind,
-                                         .generation = timer->generation}});
-      continue;
-    }
-    if (const auto* presentation =
-            std::get_if<umbra::ui::RequestPresentation>(&sequenced.effect)) {
-      if (options_.window != nullptr) {
-        SDL_SetWindowFullscreen(
-            options_.window,
-            presentation->mode == umbra::ui::PresentationMode::kFullscreen);
-      }
-    }
-    forwarded.push_back(sequenced);
-  }
-  if (!forwarded.empty() && sink_) {
-    sink_(forwarded);
-  }
-}
-
-void DesktopUi::Dispatch(const std::vector<umbra::ui::Input>& inputs) {
-  for (const umbra::ui::Input& input : inputs) {
-    Apply(machine_.Dispatch(input));
-  }
-}
-
 bool DesktopUi::HandleEvent(const SDL_Event& event) {
   const bool chrome_visible =
       snapshot_ != nullptr && snapshot_->modes.chrome_visible;
   const bool fullscreen =
       std::holds_alternative<umbra::ui::presentation::Fullscreen>(
-          machine_.State().presentation);
+          driver_.State().presentation);
   const std::vector<umbra::ui::Input> inputs =
       translator_.Translate(event, layout_, chrome_visible, fullscreen);
-  Dispatch(inputs);
+  for (const umbra::ui::Input& input : inputs) {
+    driver_.Dispatch(input);
+  }
   return !inputs.empty();
 }
 
-std::optional<std::int64_t> DesktopUi::NextTimerDeadlineUs() const {
-  std::optional<std::int64_t> earliest;
-  for (const PendingTimer& pending : timers_) {
-    if (!earliest.has_value() || pending.due_us < *earliest) {
-      earliest = pending.due_us;
-    }
-  }
-  return earliest;
-}
-
 bool DesktopUi::Frame(std::int64_t now_us) {
-  for (;;) {
-    std::optional<std::size_t> due;
-    for (std::size_t index = 0; index < timers_.size(); ++index) {
-      if (timers_.at(index).due_us <= machine_.NowMicros()) {
-        due = index;
-        break;
-      }
-    }
-    if (!due.has_value()) {
-      break;
-    }
-    const umbra::ui::TimerFired fired = timers_.at(*due).timer;
-    timers_.erase(timers_.begin() + static_cast<std::ptrdiff_t>(*due));
-    Dispatch({umbra::ui::Input{fired}});
-  }
-  std::shared_ptr<const umbra::ui::ViewModel> taken = machine_.TakeSnapshot();
+  std::shared_ptr<const umbra::ui::ViewModel> taken = driver_.TakeSnapshot();
   if (taken != nullptr) {
     snapshot_ = std::move(taken);
   }

@@ -60,6 +60,30 @@ class AvSyncTest(unittest.TestCase):
                     self.assertEqual(invocation[invocation.index("-strict") + 1],
                                      "experimental")
 
+    def test_beep_length_defaults_to_ten_milliseconds(self):
+        for extra, expected in (([], "0.01"), (["--beep-ms", "100"], "0.1")):
+            with self.subTest(extra=extra), mock.patch.object(
+                    generate_clip.subprocess, "run",
+                    return_value=subprocess.CompletedProcess([], 0)) as run:
+                result = generate_clip.main([
+                    "capture.mp4", "--container", "mp4", "--fps", "25",
+                    "--sample-rate", "48000", *extra,
+                ])
+                self.assertEqual(result, 0)
+                invocation = run.call_args.args[0]
+                audio = invocation[invocation.index("-i", invocation.index("-i") + 1) + 1]
+                self.assertIn(f"\\,{expected})", audio)
+
+    def test_beep_length_out_of_range_is_rejected(self):
+        for value in ("0", "501"):
+            with self.subTest(value=value), mock.patch("sys.stderr"), \
+                    self.assertRaises(SystemExit) as error:
+                generate_clip.main([
+                    "capture.mp4", "--container", "mp4", "--fps", "25",
+                    "--sample-rate", "48000", "--beep-ms", value,
+                ])
+            self.assertEqual(error.exception.code, 2)
+
     def test_vorbis_encoder_rejects_non_webm_container(self):
         with mock.patch("sys.stderr"), self.assertRaises(SystemExit) as error:
             generate_clip.main([

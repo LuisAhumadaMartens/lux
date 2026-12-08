@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "fake_port.h"
 #include "fake_sample_source.h"
 #include "gpu_test_environment.h"
@@ -41,6 +42,9 @@
 #include "penumbra/interface/stream_info.h"
 #include "player_fixture.h"
 #include "test_frames.h"
+#include "umbra/base/error_catalogue.h"
+#include "umbra/base/test_support/fake_tick_clock.h"
+#include "umbra/base/time_ticks.h"
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/observability.h"
@@ -49,9 +53,11 @@
 #include "umbra/player/settings_access.h"
 #include "umbra/player/source_router.h"
 #include "umbra/player/text_track.h"
+#include "umbra/ui/driver.h"
 #include "umbra/ui/input.h"
-#include "umbra/ui/machine.h"
+#include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
+#include "umbra/ui/view_model.h"
 
 namespace lux::desktop_ui {
 namespace {
@@ -66,8 +72,10 @@ class DesktopWindowLifetimeTest : public ::testing::Test {
     ASSERT_TRUE(port.ok()) << port.status();
     umbra::player::PlayerOptions options;
     options.post_task = [this](std::function<void()> task,
-                               std::chrono::microseconds) {
-      tasks_.push_back(std::move(task));
+                               std::chrono::microseconds delay) {
+      tasks_.push_back(
+          {.due = clock_.NowTicks() + absl::Microseconds(delay.count()),
+           .run = std::move(task)});
     };
     options.trace_sink = [this](const umbra::player::TraceRecord& record) {
       traces_.push_back(record.name);
@@ -77,7 +85,7 @@ class DesktopWindowLifetimeTest : public ::testing::Test {
         std::move(options), std::move(*port));
     ASSERT_NE(player_, nullptr);
     port_ = umbra::player::internal::PlayerAccess::GetPort(*player_);
-    window_ = DesktopWindow::Create(*player_);
+    window_ = internal::DesktopWindowAccess::Create(*player_, {}, clock_);
     if (window_ == nullptr) {
       if (penumbra::desktop::testing::GpuRequired()) {
         FAIL() << "Desktop window unavailable";
@@ -98,12 +106,16 @@ class DesktopWindowLifetimeTest : public ::testing::Test {
   }
 
   void RunPendingTasks() {
-    while (!tasks_.empty()) {
-      std::vector<std::function<void()>> batch;
-      batch.swap(tasks_);
-      for (auto& task : batch) {
-        task();
+    for (;;) {
+      const auto due = std::ranges::find_if(tasks_, [this](const Task& task) {
+        return task.due <= clock_.NowTicks();
+      });
+      if (due == tasks_.end()) {
+        return;
       }
+      const std::function<void()> run = std::move(due->run);
+      tasks_.erase(due);
+      run();
     }
   }
 
@@ -117,7 +129,13 @@ class DesktopWindowLifetimeTest : public ::testing::Test {
     static_cast<void>(window_->RenderFrame());
   }
 
-  std::vector<std::function<void()>> tasks_;
+  struct Task {
+    umbra::base::TimeTicks due;
+    std::function<void()> run;
+  };
+
+  umbra::base::FakeTickClock clock_;
+  std::vector<Task> tasks_;
   std::vector<std::string> traces_;
   std::unique_ptr<umbra::player::Player> player_;
   std::shared_ptr<penumbra::Port> port_;
@@ -393,13 +411,12 @@ TEST_F(DesktopWindowLifetimeTest,
                                        std::vector<std::string>{"player"}));
   RunPendingTasks();
   static_cast<void>(window_->RenderFrame());
-  umbra::ui::UiMachine& machine =
-      internal::DesktopWindowAccess::Machine(*window_);
-  static_cast<void>(machine.Dispatch(umbra::ui::Input{
-      umbra::ui::DurationChanged{.duration_us = 600'000'000, .live = false}}));
-  static_cast<void>(machine.Dispatch(umbra::ui::Input{umbra::ui::CanPlay{}}));
-  static_cast<void>(
-      machine.Dispatch(umbra::ui::Input{umbra::ui::PlaybackStarted{}}));
+  umbra::ui::UiDriver& driver = internal::DesktopWindowAccess::Driver(*window_);
+  driver.Dispatch(umbra::ui::Input{umbra::ui::LoadStarted{}});
+  driver.Dispatch(umbra::ui::Input{
+      umbra::ui::DurationChanged{.duration_us = 600'000'000, .live = false}});
+  driver.Dispatch(umbra::ui::Input{umbra::ui::CanPlay{}});
+  driver.Dispatch(umbra::ui::Input{umbra::ui::PlaybackStarted{}});
 
   PressRight();
   EXPECT_EQ(std::count(traces_.begin(), traces_.end(), "player.seek"), 1);
@@ -464,7 +481,10 @@ class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
                        .Set("buffer.rebuffer_threshold_ms", std::int64_t{200})
                        .has_value());
     });
-    Do([this] { window_ = DesktopWindow::Create(*player_); });
+    Do([this] {
+      window_ =
+          internal::DesktopWindowAccess::Create(*player_, {}, env_.clock());
+    });
     if (window_ == nullptr) {
       if (penumbra::desktop::testing::GpuRequired()) {
         FAIL() << "Desktop window unavailable";
@@ -556,6 +576,10 @@ class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
     });
   }
 
+  umbra::ui::UiDriver& Driver() {
+    return internal::DesktopWindowAccess::Driver(*window_);
+  }
+
   const ControlLayout& SeekBar() {
     static const ControlLayout missing;
     const DesktopUi* ui = internal::DesktopWindowAccess::Ui(*window_);
@@ -606,9 +630,7 @@ class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
   }
 
   std::int64_t PlayheadMicros() {
-    return internal::DesktopWindowAccess::Machine(*window_)
-        .TakeSnapshot()
-        ->seek_bar.playhead.position_us;
+    return Driver().TakeSnapshot()->seek_bar.playhead.position_us;
   }
 
   penumbra::MediaTime LastSeek() {
@@ -660,13 +682,88 @@ TEST_F(DesktopWindowSeekTest, ThePlayheadLandsOnThePositionTheSeekResolvedTo) {
   const std::int64_t resolved = LastSeek().InMicroseconds();
   EXPECT_EQ(resolved % 1'000'000, 0);
   EXPECT_NE(PlayheadMicros(), resolved);
-  EXPECT_TRUE(
-      internal::DesktopWindowAccess::Machine(*window_).State().media.seeking);
+  EXPECT_TRUE(Driver().State().media.seeking);
   FinishSeek();
   Frame();
   EXPECT_EQ(PlayheadMicros(), resolved);
-  EXPECT_FALSE(
-      internal::DesktopWindowAccess::Machine(*window_).State().media.seeking);
+  EXPECT_FALSE(Driver().State().media.seeking);
+}
+
+TEST_F(DesktopWindowSeekTest, APlayerErrorShowsTheErrorPanel) {
+  SetSrc("https://example.test/a.mp4", 600000);
+  Do([this] {
+    source_->FailOpen(umbra::player::test::DetailFor(
+        umbra::base::ErrorCode::kNetworkTimeout));
+  });
+  Dispatch();
+  Frame();
+  const auto snapshot = Driver().TakeSnapshot();
+  ASSERT_TRUE(snapshot->modes.error.has_value());
+  EXPECT_EQ(snapshot->modes.error->code,
+            umbra::base::ErrorCode::kNetworkTimeout);
+  EXPECT_EQ(snapshot->modes.phase, umbra::ui::PlaybackPhase::kError);
+}
+
+TEST_F(DesktopWindowSeekTest, TheSpinnerAppearsAfterItsDelayFromTheRunner) {
+  SetSrc("https://example.test/a.mp4", 600000);
+  Dispatch();
+  Frame();
+  EXPECT_FALSE(Driver().TakeSnapshot()->modes.spinner);
+  env_.FastForwardBy(absl::Milliseconds(100));
+  Frame();
+  EXPECT_FALSE(Driver().TakeSnapshot()->modes.spinner);
+  env_.FastForwardBy(absl::Milliseconds(600));
+  Frame();
+  EXPECT_TRUE(Driver().TakeSnapshot()->modes.spinner);
+}
+
+TEST_F(DesktopWindowSeekTest,
+       TheControlsHideAfterTheAutoHideDelayFromTheRunner) {
+  Prepare();
+  StartPlayback();
+  Dispatch();
+  Frame();
+  ASSERT_EQ(Driver().TakeSnapshot()->modes.phase,
+            umbra::ui::PlaybackPhase::kPlaying);
+  EXPECT_TRUE(Driver().TakeSnapshot()->modes.chrome_visible);
+  env_.FastForwardBy(absl::Milliseconds(2000));
+  Frame();
+  EXPECT_TRUE(Driver().TakeSnapshot()->modes.chrome_visible);
+  env_.FastForwardBy(absl::Milliseconds(1500));
+  Frame();
+  EXPECT_FALSE(Driver().TakeSnapshot()->modes.chrome_visible);
+}
+
+TEST_F(DesktopWindowSeekTest, WindowFullscreenEventsReachTheDriver) {
+  Prepare();
+  EXPECT_TRUE(std::holds_alternative<umbra::ui::presentation::Inline>(
+      Driver().State().presentation));
+  SDL_Event entered{};
+  entered.type = SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+  Send(entered);
+  EXPECT_TRUE(std::holds_alternative<umbra::ui::presentation::Fullscreen>(
+      Driver().State().presentation));
+  SDL_Event left{};
+  left.type = SDL_EVENT_WINDOW_LEAVE_FULLSCREEN;
+  Send(left);
+  EXPECT_TRUE(std::holds_alternative<umbra::ui::presentation::Inline>(
+      Driver().State().presentation));
+}
+
+TEST_F(DesktopWindowSeekTest, ChoosingAnAudioTrackFromTheMenuSwitchesIt) {
+  Prepare();
+  Do([this] {
+    Driver().Dispatch(
+        umbra::ui::Activate{.id = umbra::ui::ControlId::kSettings});
+    Driver().Dispatch(umbra::ui::MenuPick{.index = 0});
+    Driver().Dispatch(umbra::ui::MenuPick{.index = 1});
+  });
+  Do([this] {
+    const auto tracks = player_->audio_tracks();
+    ASSERT_EQ(tracks.size(), 2U);
+    EXPECT_FALSE(tracks.at(0).enabled);
+    EXPECT_TRUE(tracks.at(1).enabled);
+  });
 }
 
 }
