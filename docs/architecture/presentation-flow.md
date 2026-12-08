@@ -160,8 +160,9 @@ every `Seek`, `Flush` and recreation of the player, and is not consulted when sa
   both generations change together.
 - A seek that `Rewind` can serve, and a recreated player, advance only the port ticket. The source keeps its
   position and its outstanding request, and the store keeps its samples. `SampleSink::PlaybackPosition`,
-  `PlaybackRate` and `TakeBufferStarvation` answer for the source generation, so a source that asks with its own
-  ticket keeps getting answers after such a seek.
+  `PlaybackRate`, `TakeBufferStarvation` and `AdaptationLimitsFor` ([adaptation limits](adaptation-limits.md))
+  answer for the source generation, so a source that asks with its own ticket keeps getting answers after such a
+  seek.
 - A seek is served by the store only when `Covers` holds for its presentation time, so a position beyond the end of
   an ended track, or at the buffered end of a track that is still loading, goes to the source.
 

@@ -18,12 +18,14 @@
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
+#include "umbra/abr/adaptation_limits.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/sequence_checker.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/event_queue.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/memory_profile.h"
+#include "umbra/pipeline/output_conditions_tracker.h"
 #include "umbra/pipeline/playback_state.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/pipeline/sample_store.h"
@@ -62,6 +64,7 @@ class PlaybackStateMachine {
     std::function<bool()> allow_playback;
     StateTracker::Observer on_transition;
     std::function<void(uint64_t)> on_frames_dropped;
+    std::function<abr::AdaptationLimits()> adaptation_limits;
     std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   };
 
@@ -215,6 +218,7 @@ class PlaybackStateMachine {
   void RefreshPosition();
   void AccountDroppedFrames(const penumbra::PlaybackSnapshot& snapshot);
   void FlushDroppedFrames();
+  [[nodiscard]] abr::AdaptationLimits CurrentAdaptationLimits();
   void UpdateState();
   [[nodiscard]] PlaybackState DeriveState() const;
   absl::Status SyncPortRate();
@@ -279,6 +283,7 @@ class PlaybackStateMachine {
   std::shared_ptr<penumbra::CallbackDispatcher> dispatcher_;
   uint64_t port_generation_ = 0;
   uint64_t port_dropped_frames_ = 0;
+  OutputConditionsTracker output_conditions_;
   penumbra::SeekTicket ticket_ = 0;
   penumbra::SeekTicket source_ticket_ = 0;
   SourceDescription description_;

@@ -1,4 +1,5 @@
 add_library(umbra_abr STATIC
+  adaptation_limits.cc
   bandwidth_estimator.cc
   policy.cc
   rendition_filter.cc)

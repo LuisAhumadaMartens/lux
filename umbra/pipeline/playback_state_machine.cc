@@ -26,6 +26,7 @@
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
+#include "umbra/abr/adaptation_limits.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/status.h"
@@ -184,6 +185,16 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
       return false;
     }
     return std::exchange(machine->buffer_starved_, false);
+  }
+
+  [[nodiscard]] std::optional<abr::AdaptationLimits> AdaptationLimitsFor(
+      penumbra::SeekTicket ticket) override {
+    PlaybackStateMachine* machine = Live();
+    if (machine == nullptr || machine->shut_down_ ||
+        machine->source_ticket_ != ticket) {
+      return std::nullopt;
+    }
+    return machine->CurrentAdaptationLimits();
   }
 
   void OnOpened(SourceDescription description) override {
@@ -700,6 +711,7 @@ void PlaybackStateMachine::AbortAndReset() {
   const NetworkState previous = network_;
   const penumbra::MediaTime previous_position = position_;
   TearDownPipeline();
+  output_conditions_.Reset();
   error_.reset();
   ready_ = ReadyState::kHaveNothing;
   opened_ = false;
@@ -1148,6 +1160,7 @@ void PlaybackStateMachine::RefreshPosition() {
     return;
   }
   AccountDroppedFrames(*snapshot);
+  output_conditions_.Observe(snapshot->output);
   if (playback_ended_ || seeking_ || error_.has_value()) {
     return;
   }
@@ -1163,6 +1176,20 @@ void PlaybackStateMachine::AccountDroppedFrames(
   if (dropped > previous && config_.on_frames_dropped) {
     config_.on_frames_dropped(dropped - previous);
   }
+}
+
+abr::AdaptationLimits PlaybackStateMachine::CurrentAdaptationLimits() {
+  if (player_ != nullptr) {
+    const auto snapshot = player_->GetSnapshot();
+    if (snapshot.ok()) {
+      output_conditions_.Observe(snapshot->output);
+    }
+  }
+  abr::AdaptationLimits limits = config_.adaptation_limits
+                                     ? config_.adaptation_limits()
+                                     : abr::AdaptationLimits{};
+  limits.output = output_conditions_.Current();
+  return limits;
 }
 
 void PlaybackStateMachine::FlushDroppedFrames() {

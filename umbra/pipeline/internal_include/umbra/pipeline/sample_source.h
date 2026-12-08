@@ -13,6 +13,7 @@
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
+#include "umbra/abr/adaptation_limits.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/player/tracks.h"
 
@@ -56,6 +57,11 @@ class SampleSink {
   [[nodiscard]] virtual bool TakeBufferStarvation(penumbra::SeekTicket ticket) {
     static_cast<void>(ticket);
     return false;
+  }
+  [[nodiscard]] virtual std::optional<abr::AdaptationLimits>
+  AdaptationLimitsFor(penumbra::SeekTicket ticket) {
+    static_cast<void>(ticket);
+    return std::nullopt;
   }
   virtual void OnOpened(SourceDescription description) = 0;
   virtual void OnOpenFailed(base::ErrorDetail detail) = 0;

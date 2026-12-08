@@ -152,10 +152,20 @@ struct FrameCounters {
   uint64_t corrupted = 0;
 };
 
+struct OutputConditions {
+  int32_t display_width = 0;
+  int32_t display_height = 0;
+  int32_t overload_height = 0;
+
+  friend constexpr bool operator==(const OutputConditions&,
+                                   const OutputConditions&) = default;
+};
+
 struct PlaybackSnapshot {
   MediaTime media_time = MediaTime::Unknown();
   TimeDelta audio_output_latency = TimeDelta::Unknown();
   FrameCounters frames;
+  OutputConditions output;
 };
 
 }

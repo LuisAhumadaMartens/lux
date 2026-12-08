@@ -412,8 +412,24 @@ Frames dropped instead of presented.
 \var uint64_t penumbra::FrameCounters::corrupted
 Frames decoded with errors.
 
+\struct penumbra::OutputConditions
+What a player's video output can show and decode, published as levels for adaptation (ADR-0054).
+
+\var int32_t penumbra::OutputConditions::display_width
+Width in device pixels of the box that the video is fitted into; zero when unknown, together with the height.
+
+\var int32_t penumbra::OutputConditions::display_height
+Height in device pixels of the box that the video is fitted into; zero when unknown, together with the width.
+
+\var int32_t penumbra::OutputConditions::overload_height
+Smallest coded height that was being decoded when the dropped-frame trigger fired; zero until it fires, and it
+never rises afterwards.
+
+\fn constexpr bool penumbra::OutputConditions::operator==(const OutputConditions&, const OutputConditions&)
+Compares the three values.
+
 \struct penumbra::PlaybackSnapshot
-Media clock, audio latency and frame counters of a player at one moment.
+Media clock, audio latency, frame counters and output conditions of a player at one moment.
 
 \var MediaTime penumbra::PlaybackSnapshot::media_time
 Current media time; unknown when not available.
@@ -423,3 +439,6 @@ Latency of the local or remote audio output; unknown when not available.
 
 \var FrameCounters penumbra::PlaybackSnapshot::frames
 Video frame counters.
+
+\var OutputConditions penumbra::PlaybackSnapshot::output
+Display size and decode overload of the video output, kept across Seek and Flush.

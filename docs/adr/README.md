@@ -58,5 +58,6 @@ Settled decisions. Open questions live in
 | [0050](0050-import-hardware-frames-in-the-presenter-and-build-the-native-metal-presenter.md) | Import hardware frames in the presenter and build the native Metal presenter | Accepted |
 | [0051](0051-drive-the-headless-ui-from-one-shared-driver-and-project-it-over-the-c-abi.md) | Drive the headless UI from one shared driver and project it to renderers as versioned sections over the C ABI | Accepted |
 | [0052](0052-record-what-a-player-presents-in-one-log-and-check-it-with-one-tool.md) | Record what a player presents in one log, identify frames by a stamp and check every port with one tool | Accepted |
+| [0054](0054-publish-output-conditions-in-the-port-snapshot-and-let-the-source-pull-its-adaptation-limits.md) | Publish output conditions in the port snapshot and let the source pull its adaptation limits | Accepted |
 
 New ADRs start from [0000-template.md](0000-template.md).

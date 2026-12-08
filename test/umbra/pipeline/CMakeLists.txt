@@ -13,6 +13,7 @@ add_executable(umbra_pipeline_unittests
   adaptive_source_test.cc
   memory_profile_test.cc
   event_queue_test.cc
+  output_conditions_tracker_test.cc
   playback_state_machine_test.cc
   playback_state_test.cc
   progressive_source_test.cc
