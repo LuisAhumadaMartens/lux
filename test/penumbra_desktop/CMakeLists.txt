@@ -154,7 +154,12 @@ elseif(LUX_SANITIZER STREQUAL "address" AND
 endif()
 gtest_discover_tests(penumbra_desktop_golden_test
   TEST_PREFIX "penumbra_desktop_golden_test."
+  TEST_FILTER "-*Window*"
   PROPERTIES ${_golden_properties})
+gtest_discover_tests(penumbra_desktop_golden_test
+  TEST_PREFIX "penumbra_desktop_golden_test."
+  TEST_FILTER "*Window*"
+  PROPERTIES ${_golden_properties} RESOURCE_LOCK lux_display_link_window)
 
 if(APPLE)
   add_executable(penumbra_desktop_core_video_test core_video_surface_test.cc)

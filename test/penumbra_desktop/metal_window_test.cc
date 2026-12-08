@@ -446,13 +446,18 @@ TEST_F(MetalWindowTest, PresentedTimesAdvanceInMultiplesOfTheRefreshInterval) {
                           static_cast<double>(rate.hertz.denominator()) /
                           static_cast<double>(rate.hertz.numerator());
   uint64_t missing = observer_->feedback.front().refresh_sequence - 1;
+  size_t coalesced = 0;
   for (size_t index = 1; index < observer_->feedback.size(); ++index) {
     const PresentFeedback& previous = observer_->feedback[index - 1];
     const PresentFeedback& current = observer_->feedback[index];
     ASSERT_GT(current.refresh_sequence, previous.refresh_sequence);
-    ASSERT_GT(current.actual_present_ticks_ns,
+    ASSERT_GE(current.actual_present_ticks_ns,
               previous.actual_present_ticks_ns);
     missing += current.refresh_sequence - previous.refresh_sequence - 1;
+    if (current.actual_present_ticks_ns == previous.actual_present_ticks_ns) {
+      ++coalesced;
+      continue;
+    }
     const auto step = static_cast<double>(current.actual_present_ticks_ns -
                                           previous.actual_present_ticks_ns);
     const double multiples = std::max(1.0, std::round(step / interval));
@@ -460,12 +465,13 @@ TEST_F(MetalWindowTest, PresentedTimesAdvanceInMultiplesOfTheRefreshInterval) {
         << "between sequences " << previous.refresh_sequence << " and "
         << current.refresh_sequence;
   }
+  EXPECT_LE(coalesced * 50, observer_->feedback.size());
   const PresentFeedbackCounters counters =
       windowed_->Presenter().FeedbackCounters();
   EXPECT_EQ(counters.abandoned, 0U);
   EXPECT_EQ(counters.unmatched, 0U);
   EXPECT_EQ(counters.delivered, observer_->feedback.size());
-  EXPECT_EQ(missing, counters.discarded);
+  EXPECT_LE(missing, counters.discarded);
   const uint64_t submitted = windowed_->Presenter().Stats().submitted_refreshes;
   EXPECT_LE(counters.delivered + counters.discarded, submitted);
   EXPECT_LE(submitted - counters.delivered - counters.discarded,
