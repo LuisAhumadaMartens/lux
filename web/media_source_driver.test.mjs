@@ -338,14 +338,16 @@ test("reset aborts in-flight work, empties the buffers and ignores stale results
   environment.controller.reset(2, 30);
   await tick();
   assert.equal(video.aborts, 1);
-  assert.equal(environment.element.currentTime, 30);
+  assert.notEqual(environment.element.currentTime, 30);
   assert.equal(environment.events.some(([name]) => name === "operation"), false);
   assert.deepEqual(video.calls.at(-1), ["remove", 0, Infinity]);
   video.finish();
+  source.buffers[1].finish();
   await tick();
+  assert.equal(environment.element.currentTime, 30);
   assert.deepEqual(
     environment.events.filter(([name]) => name === "buffered"),
-    [["buffered", 1, []]],
+    [["buffered", 1, []], ["buffered", 2, []]],
   );
   const snapshot = environment.events.filter(([name]) => name === "element").at(-1)[1];
   assert.equal(snapshot.epoch, 2);
@@ -356,6 +358,39 @@ test("reset aborts in-flight work, empties the buffers and ignores stale results
   await tick();
   const operation = environment.events.find(([name]) => name === "operation");
   assert.deepEqual(operation, ["operation", 5, 1, OperationOutcome.done, [[30, 32]]]);
+});
+
+test("reset moves the playhead only after every buffer is emptied", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  const [video, audio] = source.buffers;
+  environment.element.currentTime = 12;
+  environment.controller.reset(2, 5);
+  await tick();
+  assert.equal(environment.element.currentTime, 12);
+  video.finish();
+  await tick();
+  assert.equal(environment.element.currentTime, 12);
+  audio.finish();
+  await tick();
+  assert.equal(environment.element.currentTime, 5);
+});
+
+test("reset does not move the playhead when a newer reset has replaced it", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  const [video, audio] = source.buffers;
+  environment.element.currentTime = 12;
+  environment.controller.reset(2, 5);
+  environment.controller.reset(3, 8);
+  await tick();
+  video.finish();
+  audio.finish();
+  await tick();
+  video.finish();
+  audio.finish();
+  await tick();
+  assert.equal(environment.element.currentTime, 8);
 });
 
 test("reset without a position keeps the playhead", async () => {

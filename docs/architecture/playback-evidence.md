@@ -231,7 +231,7 @@ not evaluated fails.
 
 | | Rule | Needs | Serves |
 |-|------|-------|--------|
-| C0 | The log has a header with a known schema, no `lost` record, and `port_attached` when port records are required | | Every run |
+| C0 | The log has a header with a known schema, no `lost` record, and `port_attached` when port records are required. A log whose producer is `web` writes no `port_attached` and is not held to it | | Every run |
 | C1 | In a generation, the stamps of presented frames increase, and presented and dropped frames together cover every frame from the first to the last exactly once. A refused frame counts once, as dropped | Stamps | #104, #99 |
 | C2 | The frame count from the first generation to `ended` equals the expectation, less the allowed drops | Stamps or `pts_us` | #99 |
 | C3 | After an accurate seek, the first presented frame of the new ticket is the frame whose interval contains `target_us`. After a fast seek it is the frame at `resolved_us`, which is a key frame at most one group of pictures from `target_us`. A seek that a later seek replaced before any frame may present none; the last seek of a run must present one | Stamps, `seek` | #91 |
@@ -272,14 +272,20 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
 - **C1** checks each generation on its own. It fails on a frame that is accounted for twice, a missing frame between
   two recorded frames, a presented frame whose index is lower than that of an earlier presented frame, and a stream
   that the expectation does not list when it lists any. The frame index orders frames of all streams of one
-  generation, because a switch of rendition continues the same frame numbers.
+  generation, because a switch of rendition continues the same frame numbers. A gap between two presented frames
+  that both carry `presented_frames` is not missing as far as the counter grew between them, less one: the platform
+  composited those frames and the producer's callback did not see them. A dropped frame, or a record without the
+  counter, gets no such allowance.
 - **C2** counts presented and dropped frames, with a refused frame once. It requires the log to reach
   `end_of_stream` or `ended`. It is not evaluated for a run with a `seek` record or with `ends` set to false.
 - **C3** takes the first `video_presented` record of the ticket of each `seek` record, including a frame that the
   presenter then refused, and names the frame from its stamp. An accurate seek wants the frame whose interval holds
   `target_us`, and the target is limited to the frames of the clip. A fast seek wants the frame at `resolved_us`,
   which must be a multiple of `key_frame_interval` and at most one group of pictures from `target_us`. A seek that
-  a later seek replaced may present nothing, and the last seek must present a frame.
+  a later seek replaced may present nothing, and the last seek must present a frame. After an accurate seek, the
+  first frame may follow the one at the target by as many frames as `presented_frames` grew between the last
+  presented record before it and the frame itself, less one: a browser can composite a frame that its callback never
+  reports. The allowance never admits a frame before the target, and a fast seek has none.
 - **C4** reports an old ticket after a newer one among the records of one kind, and a `video_presented` or
   `audio_rendered` record that comes strictly after the first `player_state` record of a newer ticket.
 - **C5** compares `pts_us` with `first_pts_us` plus the frame index times the frame duration, with exact fractions.
@@ -389,7 +395,7 @@ site, and the site holds what the record needs.
 | `video_dropped`, `refused` | The frame queue, when the sink hands back a frame that its presenter refused, with `VideoFrameSource::OnFrameRefused` | Sink | The frame that the sink took, and the ticket it was queued under |
 | `video_displayed` | A presenter that reports present feedback | Presenter | The display instant, placed on the log's clock with `NowNs` |
 | `audio_rendered`, `audio_silence` | The audio ring, in the read that the device makes | Audio device | Each segment of the ring carries its ticket and whether it is silence that filled a gap. The ring is given the track and the sample rate when it is built |
-| `audio_skipped` | Where decoded audio is trimmed or skipped before it is staged | Control | The buffer and the ticket |
+| `audio_skipped` | Where decoded audio is trimmed or skipped before it is staged (`StageAudio`) | Control | The buffer and the ticket |
 | `audio_latency` | Where the player feeds the latency of the route to the clock, when the value changes | Control | The latency |
 | `clock` | Where the player starts, stops, resets or re-rates the clock, and where an audio update reports that the clock jumped | Control | The clock and the ticket |
 | `player_state` | Where a presentation decision is applied, before the event is posted | Control | The state, the track and the clock |
@@ -409,6 +415,23 @@ site, and the site holds what the record needs.
 - **The device thread reads no shared state.** The ticket of a span comes from the segment that the read
   consumed, not from a variable that a seek changes, so a read that raced with a seek still carries the ticket of
   the audio it gave out.
+- **The ring records one part for each segment a read crosses.** A read is written as an `audio_rendered` record for
+  each run of frames that came from one segment, so a read that crosses from one ticket into the next, or from media
+  into silence that the continuity planner inserted, gives one record for each part. Parts of one ticket are not
+  merged, so a jump between two segments stays visible to the checker. The media duration of a part is its frames
+  times the segment's media time per frame, which makes spans contiguous at playback rates other than 1. A segment
+  of untimed audio gives a span with an unknown time.
+- **Underruns are recorded only when they are due.** A read that the ring could not fill while it is not paused gives
+  one `audio_silence` record with `underrun` for the missing frames, placed where the audio was due. The player
+  turns underrun recording off while it holds the clock for starvation, and once a track has ended and its staged
+  audio is in the ring, so the silence after the last frame of a clip is not an underrun. A paused ring records no
+  silence, and the frames of its fade-out are rendered audio.
+- **Trimming is recorded where it is decided.** `StageAudio` writes `audio_skipped` for the frames that the continuity
+  planner removes from a decoded buffer (before the seek position, or overlapping what was already staged), with the
+  buffer's own first time and the ticket of the generation.
+- **The route latency is recorded when it is learned and when it moves.** `audio_latency` is written by the first
+  value that reaches the clock and again whenever the value differs from the last recorded one by more than one
+  millisecond, the threshold at which the clock slews its own offset.
 - **A headless port presents.** Its sink takes due frames on a timer at 60 Hz against the media clock, as a display
   would. A sink that never takes a frame leaves every frame to the output poll, which expires it as `late`: such a
   run shows nothing about frame selection, and its log would report every frame as dropped.
@@ -437,6 +460,44 @@ A producer that is not Umbra writes the lines itself and is held to the same byt
 `EvidenceGoldenTest.TheWriterProducesTheGoldenLogByteForByte` fixes Umbra's writer to it, the checker's tests read
 it, and the browser producer's tests compare their lines with it.
 
+### The browser producer
+
+`web/evidence.mjs` is a module for tests and for the demo's diagnostics. It is not part of the published player
+bundle, and nothing imports it. `createEvidenceRecorder(video)` adds the listeners and one
+`requestVideoFrameCallback` and returns `lines()` and `stop()`. A recorder is created for one element and one run:
+without a recorder the element carries no listener and no callback, and `stop()` removes all of them.
+
+| Record | Written | Fields |
+|--------|---------|--------|
+| Header | The first call of `lines()` | `producer` is `web` |
+| `video_presented` | Each `requestVideoFrameCallback`, which the recorder renews at once | `t` from `expectedDisplayTime` on the page's monotonic clock in nanoseconds, `ticket`, `pts_us` from `mediaTime`, `stream` and `frame` when the stamp reads, `presented_frames` from the callback |
+| `media_event` | `loadstart`, `durationchange`, `loadedmetadata`, `loadeddata`, `canplay`, `canplaythrough`, `play`, `playing`, `pause`, `waiting`, `seeking`, `seeked`, `ended`, `emptied`, `stalled`, `suspend`, `ratechange`, `timeupdate` and `error` | `event`, `current_time_us` |
+| `seek` | `seeking`, before the `media_event` of the same event | `ticket` (the new one), `mode` of `accurate`, `target_us` from `currentTime` |
+| `lost` | The next `lines()` after the bound was reached | `count` |
+
+- **Ticket.** The recorder starts at ticket 1 and adds one at every `seeking` event. A frame carries the ticket that
+  was current when its callback ran.
+- **Bound.** `lines()` returns what was written since the last call. The recorder keeps 4096 lines between calls,
+  refuses the rest and reports the number in one `lost` line, so C0 fails for a run that read too late.
+- **No port records.** A browser cannot observe the port, so the recorder writes no `port_attached`,
+  `player_state`, `clock` or audio record. Rules that need them are not evaluated, and C0 does not ask for
+  `port_attached` of a log whose producer is `web`. `seek` is always `accurate`, because the element does not tell
+  an accurate seek from `fastSeek`, and it has no `resolved_us`.
+- **Stamp.** The recorder draws the top-left quarter of the element to a 128 by 128 canvas and reads it with
+  `readQuarterStamp` of `web/frame_stamp.mjs`, which applies the reading of [Frame stamp](#frame-stamp) to a quarter
+  that is already cut out. `readFrameStamp` in the same module reads a full luma plane exactly as the C++ reader
+  does. A frame below 64 by 64 has no stamp.
+- **Frames the callback misses.** A browser calls the callback at most once for each rendering step, so a frame that
+  was composited between two steps is never reported. `presented_frames` counts every frame that was composited,
+  and C1 and C3 use its growth to tell a missed callback from a missing frame.
+
+`web/evidence.test.mjs` compares the lines with the golden log byte for byte and covers the ticket, the bound, the
+listeners and the canvas reader. `web/frame_stamp.test.mjs` and
+`FrameStampTest.ReadsEveryFrameThatTheBrowserReaderIsCheckedAgainst` read the same frames, exported by
+`test/fixtures/web/stamped/generate.sh` from a stamped clip: full size, half size and without a stamp.
+`tools/site/scripts/mse-playback.browser.test.mjs` plays the stamped clip through the WebAssembly engine in Chromium,
+seeks backwards and forwards, and runs the checker with C0, C1, C3 and C5 required.
+
 ### Reference player tests
 
 | | Invariant | Test (`ReferenceEvidenceTest`) |
@@ -450,6 +511,13 @@ it, and the browser producer's tests compare their lines with it.
 | P7 | Every `StateChanged` event has a `player_state` record written before it, with the same state, track and ticket | `EveryStateEventHasARecordWrittenBeforeIt`, `EndOfStreamIsRecordedForEachTrackAndForThePlayer` |
 | P8 | The clock is recorded at start, stop, rate change, seek reset, audio stall and resume, and resynchronisation jump | `TheClockIsRecordedWhenItStartsStopsAndChangesRate`, `ASeekRecordsTheClockResetUnderTheNewTicket`, `AnAudioStallAndItsEndAreRecordedAsAHeldClock`, `AResynchronisationJumpOfTheClockIsRecorded` |
 | P9 | A player without a recorder builds no record and accepts a refused frame | `ReferenceAudioPlayerTest.AnUnrecordedPlayerAcceptsARefusedFrame` |
+| P10 | Device-sized reads give `audio_rendered` spans that are contiguous within one sample, with the track, ticket, frames and sample rate of the read; at a playback rate of 0.5 and of 2 the span lasts as long as the media it carries | `TheDevicesReadsAreRecordedAsContiguousAudioSpans`, `StretchedAudioEvidenceTest.ASpanLastsAsLongAsTheMediaItCarries`, `AudioRingTest.ReadsAreRecordedAsContiguousSpansOfTheirSegments`, `AudioRingTest.ASpanLastsAsLongAsTheMediaItCarries` |
+| P11 | A read that drains a playing ring gives the media part and then `underrun` silence for the rest; a paused ring and a held clock give none | `ADrainedReadWhilePresentingRecordsAnUnderrun`, `SilenceWhileTheClockIsHeldForStarvationIsNotRecorded`, `AudioRingTest.AReadThatDrainsThePlayingRingRecordsAnUnderrun`, `AudioRingTest.ARingThatHoldsNoAudioRecordsNothingWhilePaused`, `AudioRingTest.TheFadeOutOfAPauseIsRenderedAudioWithoutSilence`, `AudioRingTest.UnderrunsAreNotRecordedWhileTheirRecordingIsOff` |
+| P12 | Silence that the continuity planner inserts is `gap` silence with the frames of the gap, between contiguous spans | `AGapTheContinuityPlannerFillsIsRecordedAsSilence`, `AudioRingTest.SilenceTheContinuityPlannerInsertedIsRecordedAsAGap` |
+| P13 | After a seek, spans before it keep the old ticket, `audio_skipped` reports the trimmed frames, and the first span of the new ticket starts at the position | `ASeekReportsTheAudioItTrimsAndStartsAtThePosition`, `ASeekPastAWholeBufferRecordsItAsSkipped`, `AudioRingTest.ClearedAudioLeavesNoRecordAndTheNextTicketStartsClean` |
+| P14 | `audio_latency` is written once at start and again when the route's latency changes | `TheOutputLatencyIsRecordedAtStartAndWhenItChanges` |
+| P15 | A device thread that reads while the control sequence seeks records each span under the ticket of its own audio, with no lock or allocation on the read path, under ThreadSanitizer too | `AReadRacingASeekRecordsTheTicketOfItsAudio`, `AudioRingTest.AReaderRacingClearsAndPushesRecordsEveryGenerationInOrder`, `AudioRendererAllocationTest.ARecordingRingReadsWithoutAllocating` |
+| P16 | The renderer's zero-filled remainder is described by the ring, not by the renderer | `AudioRendererTest.ARecordedRingGivesSpansForWhatTheDeviceActuallyRead` |
 
 `DesktopVideoSinkContract.AFrameThePresenterRefusesIsHandedBack`, `AFrameThatCannotBePreparedIsHandedBack` and
 `AFrameThePresenterDropsWithoutAnErrorIsHandedBack` cover the refusal paths of the desktop sink; a presenter that
@@ -465,7 +533,7 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | The state machine hands the recorder to the port | Done |
 | The checker's reader, expectation, rule table and C0; the golden log | Done |
 | The reference player records video, states and the clock | Done |
-| The reference player records audio | Open (#957) |
+| The reference player records audio | Done |
 | The headless sink presents | Open (#958) |
 | `PlayerOptions::evidence_sink`, `media_event`, `seek`, the drain and `lux-cli --evidence` | Open (#960) |
 | Stamped clips | Open (#961) |
@@ -474,6 +542,6 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | `lux-cli --scenario` | Open (#964) |
 | The evidence test harness and play-through tests | Open (#965) |
 | `rendition` records | Open (#966) |
-| The browser producer | Open (#967) |
+| The browser producer, with C0, C1, C3 and C5 on a stamped clip in Chromium | Done (#967) |
 | Conformance suite for ports that record | Open (#968) |
 | `video_displayed` | Open, with present feedback (#915) |

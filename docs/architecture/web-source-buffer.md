@@ -14,6 +14,8 @@ goal, select a lower rendition or coordinate eviction across audio and video buf
 
 Disposal rejects active and queued work without aborting or detaching the browser buffer. The owner is responsible
 for tearing down the media source. The [web port](web-port.md) creates one queue for each source buffer and
-rebuilds it on every seek.
+rebuilds it on every seek. A seek empties every buffer first and moves the element's playhead only when all the
+removals have settled: a browser that seeks into media that is still buffered completes the seek against it, and the
+removal then pulls the media away from a decoder that is already running.
 
 Run `node --test web/source_buffer_queue.test.mjs` for deterministic queue and quota fault-injection tests.

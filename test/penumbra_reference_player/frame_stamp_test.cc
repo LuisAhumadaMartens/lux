@@ -3,8 +3,13 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <ios>
+#include <iterator>
 #include <optional>
 #include <span>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include "gtest/gtest.h"
@@ -313,6 +318,63 @@ TEST(FrameStampTest, AFrameWithoutReadablePixelsHasNoStamp) {
   frame.height = 0;
   EXPECT_FALSE(ReadFrameStamp(frame).has_value());
   EXPECT_FALSE(ReadFrameStamp(DecodedVideoFrame()).has_value());
+}
+
+struct ExportedFrame {
+  std::string file;
+  int32_t width = 0;
+  int32_t height = 0;
+  std::optional<uint32_t> word;
+};
+
+std::vector<ExportedFrame> ExportedFrames() {
+  const std::string directory = LUX_STAMPED_FIXTURE_DIR;
+  std::ifstream manifest(directory + "/manifest.txt");
+  std::vector<ExportedFrame> frames;
+  std::string line;
+  while (std::getline(manifest, line)) {
+    std::istringstream fields(line);
+    std::string size;
+    std::string word;
+    ExportedFrame frame;
+    fields >> frame.file >> size >> word;
+    const size_t cross = size.find('x');
+    frame.width = std::stoi(size.substr(0, cross));
+    frame.height = std::stoi(size.substr(cross + 1));
+    if (word != "none") {
+      frame.word = static_cast<uint32_t>(std::stoul(word, nullptr, 16));
+    }
+    frames.push_back(frame);
+  }
+  return frames;
+}
+
+TEST(FrameStampTest, ReadsEveryFrameThatTheBrowserReaderIsCheckedAgainst) {
+  const std::vector<ExportedFrame> frames = ExportedFrames();
+  ASSERT_GE(frames.size(), 7U);
+  const std::string directory = LUX_STAMPED_FIXTURE_DIR;
+  bool half_size = false;
+  bool unstamped = false;
+  for (const ExportedFrame& frame : frames) {
+    std::ifstream file(directory + "/" + frame.file, std::ios::binary);
+    const std::vector<uint8_t> luma((std::istreambuf_iterator<char>(file)),
+                                    std::istreambuf_iterator<char>());
+    ASSERT_EQ(luma.size(), static_cast<size_t>(frame.width) *
+                               static_cast<size_t>(frame.height))
+        << frame.file;
+    const FrameStampLuma view = {.bytes = luma,
+                                 .width = frame.width,
+                                 .height = frame.height,
+                                 .stride = frame.width,
+                                 .bytes_per_sample = 1,
+                                 .shift = 0};
+    EXPECT_EQ(ReadFrameStamp(view), frame.word) << frame.file;
+    half_size = half_size ||
+                (frame.file.starts_with("half_") && frame.word.has_value());
+    unstamped = unstamped || !frame.word.has_value();
+  }
+  EXPECT_TRUE(half_size);
+  EXPECT_TRUE(unstamped);
 }
 
 }

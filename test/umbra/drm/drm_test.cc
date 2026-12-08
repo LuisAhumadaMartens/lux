@@ -112,20 +112,8 @@ class FakeBackend final : public Backend {
     update_done_(std::move(result));
   }
 
-  void ReplayUpdateCompletionCopies() {
-    for (CompletionCallback const& done : update_done_copies_) {
-      done(OperationResult::Success());
-    }
-  }
-
   void FinishClose(OperationResult result = OperationResult::Success()) const {
     close_done_(std::move(result));
-  }
-
-  void ReplayCloseCompletionCopies() {
-    for (CompletionCallback const& done : close_done_copies_) {
-      done(OperationResult::Success());
-    }
   }
 
   int create_calls = 0;
