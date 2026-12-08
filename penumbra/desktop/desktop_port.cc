@@ -1065,10 +1065,10 @@ class DesktopPort final : public Port,
   }
 
   absl::Status SetAudioRate(double rate) override {
-    audio_rate_ = rate;
     if (rate == 0) {
       return absl::OkStatus();
     }
+    audio_rate_ = rate;
     for (auto& [track_id, converter] : audio_converters_) {
       static_cast<void>(track_id);
       auto status = converter->SetTimeStretchRatio(rate);
