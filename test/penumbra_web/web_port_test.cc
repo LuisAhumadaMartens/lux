@@ -208,6 +208,7 @@ TEST_F(WebPortTest, ReportsOneMediaElement) {
   ASSERT_TRUE(limits.ok());
   EXPECT_EQ(limits->api_version, kApiVersion);
   EXPECT_EQ(limits->max_players, 1U);
+  EXPECT_EQ(limits->truncation_guard, TimeDelta::FromSeconds(1));
 }
 
 TEST_F(WebPortTest, NeedsAClockToBeCreated) {
@@ -350,6 +351,9 @@ TEST_F(WebPortTest, ForwardsPlayerOperations) {
   EXPECT_FALSE(player.GetCurrentFrame(1).ok());
   EXPECT_TRUE(player.Seek(4, MediaTime::FromSeconds(2)).ok());
   EXPECT_TRUE(player.Flush(5).ok());
+  EXPECT_TRUE(player.TruncateTrack(5, 1, MediaTime::FromSeconds(9)).ok());
+  EXPECT_EQ(player.TruncateTrack(5, 99, MediaTime::FromSeconds(9)).code(),
+            absl::StatusCode::kInvalidArgument);
   EXPECT_FALSE(player.WriteFragment(5, 1, {}).ok());
   EXPECT_EQ(player.WriteSamples(5, 99, {}).code(),
             absl::StatusCode::kInvalidArgument);

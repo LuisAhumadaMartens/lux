@@ -25,6 +25,7 @@ struct MsePlayerOptions {
   size_t video_samples_per_grant = 30;
   size_t audio_samples_per_grant = 48;
   size_t max_unsettled_segments = 2;
+  TimeDelta truncation_guard = TimeDelta::FromSeconds(1);
 };
 
 struct MsePlayerDependencies {
