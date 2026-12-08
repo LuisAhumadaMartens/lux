@@ -156,5 +156,33 @@ TEST(SettingsTest, ParsesFiniteFloatingPointAssignments) {
   }
 }
 
+TEST(ArgumentsTest, ParsesTheScenarioPath) {
+  const ParseResult result =
+      ParseArguments({"--headless", "--scenario", "seek.json", "movie.mp4"});
+  ASSERT_TRUE(result.error.empty());
+  ASSERT_TRUE(result.options.scenario_path.has_value());
+  EXPECT_EQ(*result.options.scenario_path, "seek.json");
+  EXPECT_FALSE(ParseArguments({"movie.mp4"}).options.scenario_path.has_value());
+  EXPECT_EQ(ParseArguments({"--scenario"}).error,
+            "--scenario requires a value");
+  EXPECT_EQ(ParseArguments({"--scenario", "", "movie.mp4"}).error,
+            "--scenario requires a non-empty path");
+  EXPECT_EQ(ParseArguments({"--scenario", "--headless", "movie.mp4"}).error,
+            "--scenario requires a value");
+}
+
+TEST(ArgumentsTest, RefusesAStartPositionWithAScenario) {
+  EXPECT_EQ(
+      ParseArguments({"--start", "1", "--scenario", "a.json", "m.mp4"}).error,
+      "--start cannot be combined with --scenario");
+  EXPECT_EQ(
+      ParseArguments({"--scenario", "a.json", "--start", "1", "m.mp4"}).error,
+      "--start cannot be combined with --scenario");
+}
+
+TEST(ArgumentsTest, HelpListsTheScenarioOption) {
+  EXPECT_NE(HelpText().find("--scenario <path>"), std::string::npos);
+}
+
 }
 }
