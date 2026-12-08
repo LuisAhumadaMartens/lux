@@ -155,6 +155,12 @@ Seeks requested from demux callbacks are deferred until the current callback
 unwinds; a newer seek supersedes a pending one, and sample requests for the
 pending ticket are retained. The default fetch window does not move before the
 initial or seek decode position when a sample request arrives before samples.
+The window ends one forward goal after the end of the last sample delivered to the pipeline, not after the last
+sample demuxed. Each grant moves the end of the window only by what the pipeline has taken, and the pipeline asks
+only while its store holds less than a forward goal ahead of the playhead, so the loader and the store together
+stay within about two forward goals of the playhead. A window that followed the demuxed end would advance by a goal
+at every grant, and a fast network would then download the whole presentation, which exhausted the 512 MiB of a
+WebAssembly module on a 10-minute stream.
 Presentation updates superseded by a synchronous seek are retried against the
 selected tracks after that seek. Pending updates are coalesced to the newest
 snapshot rather than being treated as fatal refresh failures. Each queued
