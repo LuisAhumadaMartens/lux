@@ -235,3 +235,20 @@ larger than its threshold.
 - Encrypted media, HDR, native Picture-in-Picture, AirPlay and the IMA SDK, as ADR-0036 says.
 - Muted autoplay without a user gesture, until the audio sink can run its clock without a started context.
 - The `SharedArrayBuffer` audio ring and the engine in a worker (#143).
+
+## Work items
+
+| Issue | Piece | Depends on |
+|-------|-------|------------|
+| #1065 | Reference player releases frames on leaving the queue; `ReferencePlayerOptions` | nothing |
+| #1066 | Portable audio converter | nothing |
+| #1067 | `WebCodecsDecoder` and the web decoder candidates | this design |
+| #1068 | JavaScript codec controllers, frame registry and Emscripten bridge | this design |
+| #1069 | `CanvasVideoSink` and the frame loop | this design |
+| #1070 | `WebAudioSink` | this design |
+| #1071 | `AudioContext` output and the pulling worklet | this design |
+| #1072 | Canvas presenter (WebGL2, 2D fallback, context loss) | #1068 |
+| #1073 | Web port wiring and the `<lux-player>` canvas | #1065, #1066, #1067, #1069, #1070 |
+| #1074 | Browser tests and a demo preset | #1073, #1068, #1072, #1071 |
+| #1075 | One output mode per switching set in the rendition filter | #1013 |
+| #1076 | Muted autoplay | #1070, #1073 |
