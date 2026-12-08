@@ -25,8 +25,8 @@
 #include "lux/desktop_ui/structure.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
-#include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/sdl_session.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
@@ -154,7 +154,8 @@ class DesktopWindow::Impl final
     return true;
   }
 
-  void PresenterAttached(penumbra::desktop::GpuPresenter& presenter) override {
+  void PresenterAttached(
+      penumbra::desktop::WindowPresenter& presenter) override {
     ++ui_generation_;
     ui_.reset();
     presenter_ = &presenter;
@@ -317,7 +318,7 @@ class DesktopWindow::Impl final
   std::shared_ptr<penumbra::Port> port_;
   penumbra::CaptionPreferences platform_preferences_;
   penumbra::desktop::DesktopWindowControl* control_ = nullptr;
-  penumbra::desktop::GpuPresenter* presenter_ = nullptr;
+  penumbra::desktop::WindowPresenter* presenter_ = nullptr;
   umbra::player_ui::PlayerUiAdapter adapter_;
   std::unique_ptr<umbra::ui::UiDriver> driver_;
   umbra::player::Subscription config_watch_;

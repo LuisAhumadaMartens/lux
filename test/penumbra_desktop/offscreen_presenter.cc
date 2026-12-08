@@ -15,6 +15,7 @@
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/sdl_session.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/decoded_frame.h"
 
 #ifdef __APPLE__
@@ -31,6 +32,7 @@ class SdlGpuOffscreen final : public OffscreenPresenter {
       : session_(std::move(session)), presenter_(std::move(presenter)) {}
 
   Presenter& Get() override { return *presenter_; }
+  WindowPresenter& Window() override { return *presenter_; }
 
   absl::Status ResizeOffscreen(PixelSize logical_size,
                                float pixel_density) override {
@@ -72,6 +74,7 @@ std::unique_ptr<OffscreenPresenter> CreateSdlGpu(
   }
   GpuPresenterOptions gpu_options;
   gpu_options.offscreen_logical_size = options.logical_size;
+  gpu_options.offscreen_pixel_density = options.pixel_density;
   gpu_options.scaling_filter = options.scaling_filter;
   absl::StatusOr<std::unique_ptr<GpuPresenter>> presenter =
       GpuPresenter::Create(gpu_options);
@@ -93,6 +96,7 @@ class MetalOffscreen final : public OffscreenPresenter {
       : presenter_(std::move(presenter)) {}
 
   Presenter& Get() override { return *presenter_; }
+  WindowPresenter& Window() override { return *presenter_; }
 
   absl::Status ResizeOffscreen(PixelSize logical_size,
                                float pixel_density) override {
@@ -125,6 +129,7 @@ std::unique_ptr<OffscreenPresenter> CreateMetal(
     const OffscreenOptions& options) {
   MetalPresenterOptions metal_options;
   metal_options.offscreen_logical_size = options.logical_size;
+  metal_options.offscreen_pixel_density = options.pixel_density;
   metal_options.scaling_filter = options.scaling_filter;
   absl::StatusOr<std::unique_ptr<MetalPresenter>> presenter =
       MetalPresenter::Create(metal_options);
