@@ -238,6 +238,16 @@ class IntegrityRuleTest(unittest.TestCase):
         self.assertEqual(
             self.check(text, expectation(require=["C12"])).status, evidence.PASSED)
 
+    def test_a_browser_log_needs_no_port_attached_record(self):
+        text = "\n".join([
+            '{"schema":1,"kind":"header","producer":"web"}', PRESENTED, ""])
+        self.assertEqual(
+            self.check(text, expectation(require=["C1"])).status, evidence.PASSED)
+        text = "\n".join([
+            '{"schema":1,"kind":"header","producer":"other"}', PRESENTED, ""])
+        self.assertEqual(
+            self.check(text, expectation(require=["C1"])).status, evidence.FAILED)
+
     def test_every_rule_about_port_records_is_marked(self):
         element_only = {info.identifier for info in evidence.RULES if not info.port}
         self.assertEqual(element_only, {"C0", "C11", "C12"})
@@ -402,7 +412,7 @@ class CheckToolTest(unittest.TestCase):
     def test_rule_modules_are_found_by_name(self):
         self.assertEqual(
             set(check.load_checks()),
-            {"C0", "C1", "C2", "C3", "C4", "C5", "C6", "C14"})
+            set(evidence.RULE_IDS))
 
     def test_a_rule_module_cannot_check_an_unknown_rule(self):
         self.write("rules_zz_unknown_for_test.py", "CHECKS = {'C99': None}\n")

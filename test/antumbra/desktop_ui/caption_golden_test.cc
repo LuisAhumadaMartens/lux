@@ -14,6 +14,7 @@
 #include "golden_expect.h"
 #include "golden_image.h"
 #include "lux/desktop_ui/desktop_ui.h"
+#include "offscreen_presenter.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
@@ -204,19 +205,19 @@ class CaptionGoldenTest : public UiGpuTest {
   }
 };
 
-TEST_F(CaptionGoldenTest, WebVttSidecar) {
+TEST_P(CaptionGoldenTest, WebVttSidecar) {
   PayloadGolden("caption_webvtt_sidecar", "sidecar.vtt");
 }
 
-TEST_F(CaptionGoldenTest, WebVttHlsSegmentWithTimestampMap) {
+TEST_P(CaptionGoldenTest, WebVttHlsSegmentWithTimestampMap) {
   PayloadGolden("caption_hls_webvtt", "hls.vtt", 10.0);
 }
 
-TEST_F(CaptionGoldenTest, WebVttPlacement) {
+TEST_P(CaptionGoldenTest, WebVttPlacement) {
   PayloadGolden("caption_webvtt_placement", "placement.vtt");
 }
 
-TEST_F(CaptionGoldenTest, WebVttInMp4Sample) {
+TEST_P(CaptionGoldenTest, WebVttInMp4Sample) {
   auto track = NewTrack(TextTrackKind::kSubtitles);
   penumbra::StreamInfo stream;
   stream.codec_string = "wvtt";
@@ -227,15 +228,15 @@ TEST_F(CaptionGoldenTest, WebVttInMp4Sample) {
   Golden("caption_mp4_webvtt", ActiveAt(*track, 2.5), 2.5);
 }
 
-TEST_F(CaptionGoldenTest, SubRipSidecar) {
+TEST_P(CaptionGoldenTest, SubRipSidecar) {
   PayloadGolden("caption_subrip", "sidecar.srt");
 }
 
-TEST_F(CaptionGoldenTest, ImscTextSidecar) {
+TEST_P(CaptionGoldenTest, ImscTextSidecar) {
   PayloadGolden("caption_imsc_text", "imsc_text.ttml");
 }
 
-TEST_F(CaptionGoldenTest, ImscTextInMp4Sample) {
+TEST_P(CaptionGoldenTest, ImscTextInMp4Sample) {
   auto track = NewTrack(TextTrackKind::kSubtitles);
   penumbra::StreamInfo stream;
   stream.codec_string = "stpp";
@@ -245,17 +246,17 @@ TEST_F(CaptionGoldenTest, ImscTextInMp4Sample) {
   Golden("caption_imsc_text_mp4", ActiveAt(*track, 10.5), 10.5);
 }
 
-TEST_F(CaptionGoldenTest, AssSubset) {
+TEST_P(CaptionGoldenTest, AssSubset) {
   PayloadGolden("caption_ass_subset", "subset.ass");
 }
 
-TEST_F(CaptionGoldenTest, Cea608PopOn) {
+TEST_P(CaptionGoldenTest, Cea608PopOn) {
   CeaGolden("caption_cea608_pop_on", {Cc608(Join({{0x14, 0x20, 0x14, 0x20},
                                                   Ascii("POP-ON CAPTION"),
                                                   {0x14, 0x2F, 0x14, 0x2F}}))});
 }
 
-TEST_F(CaptionGoldenTest, Cea608PositionedRows) {
+TEST_P(CaptionGoldenTest, Cea608PositionedRows) {
   CeaGolden("caption_cea608_positioned",
             {Cc608(Join({{0x14, 0x20},
                          {0x12, 0x54},
@@ -265,19 +266,19 @@ TEST_F(CaptionGoldenTest, Cea608PositionedRows) {
                          {0x14, 0x2F, 0x14, 0x2F}}))});
 }
 
-TEST_F(CaptionGoldenTest, Cea608RollUp) {
+TEST_P(CaptionGoldenTest, Cea608RollUp) {
   CeaGolden(
       "caption_cea608_roll_up",
       {Cc608(Join({{0x14, 0x25, 0x14, 0x25}, Ascii("ROLL-UP CAPTION")}))});
 }
 
-TEST_F(CaptionGoldenTest, Cea608PaintOn) {
+TEST_P(CaptionGoldenTest, Cea608PaintOn) {
   CeaGolden("caption_cea608_paint_on",
             {Cc608(Join({{0x14, 0x29, 0x14, 0x29, 0x14, 0x60},
                          Ascii("PAINT-ON CAPTION")}))});
 }
 
-TEST_F(CaptionGoldenTest, Cea708Window) {
+TEST_P(CaptionGoldenTest, Cea708Window) {
   constexpr std::uint8_t kServiceOne = 0x20;
   constexpr std::size_t kDefineWindowBytes = 7;
   const std::vector<std::uint8_t> text = Ascii("708 WINDOW CAPTION");
@@ -295,26 +296,26 @@ TEST_F(CaptionGoldenTest, Cea708Window) {
   CeaGolden("caption_cea708_window", {Cc708(std::move(packet))});
 }
 
-TEST_F(CaptionGoldenTest, RightToLeftCue) {
+TEST_P(CaptionGoldenTest, RightToLeftCue) {
   TextCue cue = PlainCue("abc");
   cue.right_to_left = true;
   Golden("caption_right_to_left", {std::move(cue)}, kPresentationOffsetSeconds);
 }
 
-TEST_F(CaptionGoldenTest, TextColourPreference) {
+TEST_P(CaptionGoldenTest, TextColourPreference) {
   penumbra::CaptionPreferences preferences;
   preferences.text_color =
       penumbra::CaptionColor{.red = 255, .green = 208, .blue = 96};
   StyleGolden("caption_style_text_colour", preferences);
 }
 
-TEST_F(CaptionGoldenTest, TextOpacityPreference) {
+TEST_P(CaptionGoldenTest, TextOpacityPreference) {
   penumbra::CaptionPreferences preferences;
   preferences.text_opacity = 0.4;
   StyleGolden("caption_style_text_opacity", preferences);
 }
 
-TEST_F(CaptionGoldenTest, BackgroundColourPreference) {
+TEST_P(CaptionGoldenTest, BackgroundColourPreference) {
   penumbra::CaptionPreferences preferences;
   preferences.background_color =
       penumbra::CaptionColor{.red = 0, .green = 64, .blue = 160};
@@ -322,34 +323,36 @@ TEST_F(CaptionGoldenTest, BackgroundColourPreference) {
   StyleGolden("caption_style_background_colour", preferences);
 }
 
-TEST_F(CaptionGoldenTest, BackgroundOpacityPreference) {
+TEST_P(CaptionGoldenTest, BackgroundOpacityPreference) {
   penumbra::CaptionPreferences preferences;
   preferences.background_opacity = 0.0;
   StyleGolden("caption_style_background_opacity", preferences);
 }
 
-TEST_F(CaptionGoldenTest, FontSizeScalePreference) {
+TEST_P(CaptionGoldenTest, FontSizeScalePreference) {
   penumbra::CaptionPreferences preferences;
   preferences.font_size_scale = 1.5;
   StyleGolden("caption_style_font_size", preferences);
 }
 
-TEST_F(CaptionGoldenTest, PositionOffsetPreference) {
+TEST_P(CaptionGoldenTest, PositionOffsetPreference) {
   penumbra::CaptionPreferences preferences;
   preferences.position_offset_percent = -20;
   StyleGolden("caption_style_position_offset", preferences);
 }
 
-TEST_F(CaptionGoldenTest, DisabledCaptionsPaintNothing) {
+TEST_P(CaptionGoldenTest, DisabledCaptionsPaintNothing) {
   penumbra::CaptionPreferences preferences;
   preferences.enabled = false;
   StyleGolden("caption_style_disabled", preferences);
 }
 
-TEST_F(CaptionGoldenTest, OnePixelLayoutShiftFailsWithDiffArtefacts) {
+TEST_P(CaptionGoldenTest, OnePixelLayoutShiftFailsWithDiffArtefacts) {
   constexpr double kViewportWidth = testing::kLogicalWidth;
   constexpr double kOnePixelPercent = 100.0 / kViewportWidth;
-  const std::string artefact = "regression_caption_webvtt_sidecar";
+  const std::string artefact =
+      "regression_caption_webvtt_sidecar_" +
+      penumbra::desktop::testing::BackendName(GetParam());
   std::filesystem::remove(testing::ActualPath(artefact));
   std::filesystem::remove(testing::DiffPath(artefact));
   auto track = NewTrack(TextTrackKind::kSubtitles);
@@ -382,6 +385,14 @@ TEST_F(CaptionGoldenTest, OnePixelLayoutShiftFailsWithDiffArtefacts) {
   std::filesystem::remove(regression.actual_path);
   std::filesystem::remove(regression.diff_path);
 }
+
+INSTANTIATE_TEST_SUITE_P(
+    Presenters, CaptionGoldenTest,
+    ::testing::ValuesIn(penumbra::desktop::testing::AvailableBackends()),
+    [](const ::testing::TestParamInfo<
+        penumbra::desktop::testing::PresenterBackend>& info) {
+      return penumbra::desktop::testing::BackendName(info.param);
+    });
 
 }
 }

@@ -34,6 +34,7 @@
 #include "penumbra/desktop/video/shader_blobs.h"
 #include "penumbra/desktop/video/surface_path.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/rational.h"
 
@@ -63,28 +64,6 @@ SDL_GPUTextureFormat TextureFormatOf(PlaneTexelFormat format) {
       return SDL_GPU_TEXTUREFORMAT_R16G16_UNORM;
   }
   return SDL_GPU_TEXTUREFORMAT_INVALID;
-}
-
-RefreshRate ReadRefreshRate(SDL_Window* window) {
-  RefreshRate rate;
-  if (window == nullptr) {
-    return rate;
-  }
-  const SDL_DisplayID display = SDL_GetDisplayForWindow(window);
-  if (display == 0) {
-    return rate;
-  }
-  const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(display);
-  if (mode == nullptr || mode->refresh_rate_numerator <= 0 ||
-      mode->refresh_rate_denominator <= 0) {
-    return rate;
-  }
-  const std::optional<Rational> hertz = Rational::Create(
-      mode->refresh_rate_numerator, mode->refresh_rate_denominator);
-  if (hertz.has_value()) {
-    rate.hertz = *hertz;
-  }
-  return rate;
 }
 
 int64_t NowTicks() { return static_cast<int64_t>(SDL_GetTicksNS()); }
@@ -403,7 +382,7 @@ PresenterStats GpuPresenter::Stats() const { return stats_; }
 
 PresenterCapabilities GpuPresenter::Capabilities() const {
   PresenterCapabilities capabilities;
-  capabilities.backend = DriverName();
+  capabilities.backend = absl::StrCat("sdl_gpu:", DriverName());
   capabilities.offscreen = options_.window == nullptr;
   capabilities.refresh_drive = RefreshDrive::kBlockingPresent;
   const PresenterCapabilities surfaces = SdlGpuSurfaceCapabilities();
@@ -429,7 +408,7 @@ void GpuPresenter::RefreshDisplayState() {
     if (density > 0.0F) {
       pixel_density_ = density;
     }
-    const RefreshRate rate = ReadRefreshRate(options_.window);
+    const RefreshRate rate = ReadWindowRefreshRate(options_.window);
     if (rate.hertz != refresh_rate_.hertz) {
       refresh_rate_ = rate;
       if (observer_ != nullptr) {
@@ -457,17 +436,11 @@ void GpuPresenter::RefreshRateMatchPlan() {
 }
 
 bool GpuPresenter::HandleEvent(const SDL_Event& event) {
-  switch (event.type) {
-    case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
-    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
-    case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-    case SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED:
-    case SDL_EVENT_DISPLAY_CONTENT_SCALE_CHANGED:
-      RefreshDisplayState();
-      return true;
-    default:
-      return false;
+  if (!IsDisplayStateEvent(event)) {
+    return false;
   }
+  RefreshDisplayState();
+  return true;
 }
 
 absl::StatusOr<GpuPresenter::TexturePtr> GpuPresenter::CreatePlaneTexture(

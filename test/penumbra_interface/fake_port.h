@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/functional/any_invocable.h"
 #include "absl/time/time.h"
 #include "fake_network.h"
 #include "penumbra/interface/callback_dispatcher.h"
@@ -50,6 +51,7 @@ struct InstanceBudget {
   size_t created = 0;
   FakePlayer* latest = nullptr;
   std::vector<absl::Status> create_failures;
+  absl::AnyInvocable<void() noexcept> on_player_destroyed;
 };
 
 class FakePlayer final : public Player {
@@ -257,6 +259,9 @@ class FakePort final : public Port {
   size_t ActivePlayers() const { return budget_->active; }
   void FailNextCreate(absl::Status status) {
     budget_->create_failures.push_back(std::move(status));
+  }
+  void OnPlayerDestroyed(absl::AnyInvocable<void() noexcept> callback) {
+    budget_->on_player_destroyed = std::move(callback);
   }
   [[nodiscard]] absl::StatusOr<DecodingCapability> QueryDecoding(
       const CapabilityRequest& request) const override;

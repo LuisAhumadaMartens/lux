@@ -15,7 +15,7 @@ lux-cli --list-settings
 Use `--` before a source whose path starts with `-`, for example `lux-cli -- -movie.mkv`.
 Arguments after `--` are treated as the source, not options.
 
-Windowed playback is the default on desktop builds with the UI package enabled. `--headless` selects null video output and dummy audio output. Use `--help` to list all options. `--set key=value` can be repeated; each value is validated against the generated settings schema and applied to the player's integrator layer. Settings wired into the current playback configuration include `player.events.timeupdate_interval_ms`, `buffer.start_threshold_ms`, `buffer.rebuffer_threshold_ms`, `buffer.video_max_bytes` and `buffer.audio_max_bytes`. The CLI does not yet select caption tracks automatically.
+Windowed playback is the default on desktop builds with the UI package enabled. On macOS the window is drawn by the native Metal presenter, and on other platforms by the SDL_GPU presenter ([desktop presenters](../architecture/desktop-presenters.md#choosing-a-presenter)). `--headless` selects null video output and dummy audio output. Use `--help` to list all options. `--set key=value` can be repeated; each value is validated against the generated settings schema and applied to the player's integrator layer. Settings wired into the current playback configuration include `player.events.timeupdate_interval_ms`, `buffer.start_threshold_ms`, `buffer.rebuffer_threshold_ms`, `buffer.video_max_bytes` and `buffer.audio_max_bytes`. The CLI does not yet select caption tracks automatically.
 
 The generated frame-numbered H.264 clip can exercise windowed CLI playback on a machine with a working
 desktop GPU and display. Configure with `-DLUX_CONFORMANCE_ASSETS=ON`, then run
@@ -40,6 +40,14 @@ The window uses the Antumbra desktop controls. `Space`, `k` and `MediaPlayPause`
 
 `--log-level` sets this player's runtime log threshold. `--trace` takes a comma-separated list of categories, such as `player,buffer`, and writes matching trace records to stderr as they occur.
 When supplied, these flags override `--set` assignments for their corresponding observability settings, regardless of argument order. Without a flag, the corresponding `--set` value or schema default applies.
+
+`--evidence <path>` writes the playback evidence log to a file, one JSON line per line, with the header first
+(see [playback evidence](../architecture/playback-evidence.md)). The file is created before the player, so a path that
+cannot be written is a usage error (exit 2) and playback never starts. The player drains its log every 100 ms and once
+more when it is destroyed, and the tool flushes the file before it exits, also when playback fails. A run that cannot
+write the file ends with exit 1 unless playback already failed. The log has Umbra's `media_event` and `seek` records
+and whatever the port records, and it holds no URL. Check it with
+`python3 tools/evidence/check.py --log out.jsonl --expect clip.expect.json`.
 
 `--stats` prints the dropped-frame count and, from the `timeupdate` events the player dispatched, `timeupdate_events`, `timeupdate_monotonic` (`false` if a position ever went backwards), `timeupdate_last_seconds` and `duration_seconds`. The pacing tests use them to check that playback ran in real time and that the positions reach the end of the clip.
 

@@ -538,6 +538,7 @@ export class LuxPlayerElement extends HTMLElement {
   static observedAttributes = ["src", "autoplay", "muted", "controls", "poster", "lang"];
 
   #player = null;
+  #fault = null;
   #listeners = [];
   #ui = null;
   #uiFactory = defaultUiFactory;
@@ -799,7 +800,7 @@ export class LuxPlayerElement extends HTMLElement {
     for (const type of FORWARDED_EVENTS) {
       const listener = (event) => {
         this.dispatchEvent(new CustomEvent(type, { detail: event.detail }));
-        this.#onPlayerEvent(type);
+        this.#onPlayerEvent(type, event);
       };
       player.addEventListener(type, listener);
       this.#listeners.push([type, listener]);
@@ -824,6 +825,7 @@ export class LuxPlayerElement extends HTMLElement {
     this.#disposeUi();
     this.#listeners = [];
     this.#player = null;
+    this.#fault = null;
     this.#chromeMenu = null;
     this.#render();
   }
@@ -1169,7 +1171,12 @@ export class LuxPlayerElement extends HTMLElement {
     this.#renderChrome();
   }
 
-  #onPlayerEvent(type) {
+  #onPlayerEvent(type, event) {
+    if (type === "error" && this.#player?.faulted === true) {
+      this.#fault = event.detail.error;
+      this.#render();
+      return;
+    }
     if (type === "timeupdate" || type === "progress") {
       if (this.#statsOn) {
         this.#renderStats();
@@ -1225,10 +1232,10 @@ export class LuxPlayerElement extends HTMLElement {
   #renderModes() {
     const parts = this.#parts;
     const modes = this.#sections.modes;
-    if (modes === undefined) {
+    if (modes === undefined || this.#fault !== null) {
       parts.spinner.hidden = true;
-      parts.error.hidden = true;
       parts.adBand.hidden = true;
+      this.#renderFailure(this.#fault === null ? null : { code: this.#fault.luxCode });
       this.#updatePoster();
       return;
     }
@@ -1245,7 +1252,13 @@ export class LuxPlayerElement extends HTMLElement {
     }
     parts.spinner.hidden = !modes.spinner;
     parts.spinner.setAttribute("aria-busy", String(modes.spinner));
-    const failure = modes.error;
+    this.#renderFailure(modes.error);
+    this.#renderAdBand(modes.ad);
+    this.#updatePoster();
+  }
+
+  #renderFailure(failure) {
+    const parts = this.#parts;
     parts.error.hidden = failure === null;
     if (failure !== null) {
       parts.errorTitle.textContent = this.#text("error.title");
@@ -1253,8 +1266,6 @@ export class LuxPlayerElement extends HTMLElement {
         category: errorCategory(failure.code), code: failure.code,
       });
     }
-    this.#renderAdBand(modes.ad);
-    this.#updatePoster();
   }
 
   #renderAdBand(ad) {

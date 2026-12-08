@@ -69,6 +69,18 @@ Optional per-player sink for structured log records. Runtime severity and catego
 Optional per-player sink for trace records. Enabled categories come from this player's
 `observability.trace.categories` setting. The default is an empty sink.
 
+\var umbra::player::PlayerOptions::evidence_sink
+Optional sink for the playback evidence log. When it is set, the player keeps a bounded log of what happened and
+calls the sink with one line of JSON per call, without the trailing newline: first the header line, then one line
+per record, in the order the records were written. The lines are the format that `tools/evidence/check.py` reads.
+
+The sink is called only on the player's sequence: from a task that the player repeats every 100 milliseconds for as
+long as it exists, whatever its playback state, and once more when the player is destroyed, after the port player
+has stopped, so that no record written by a port thread is lost. The sink is never called after the destructor
+returns. Umbra writes a `media_event` record for each element event it delivers and a `seek` record for each seek
+it sends to the port; the port writes its own records to the same log. The log holds no URL and no text from the
+media. When the sink is empty, no log exists and the port receives no recorder. The default is an empty sink.
+
 \var umbra::player::PlayerOptions::headless
 Creates the build's default port without a visible window or audio device where supported. Defaults to false.
 With the desktop port and `headless = false`, create a `lux::desktop_ui::DesktopWindow` before loading video.

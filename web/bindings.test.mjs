@@ -698,6 +698,110 @@ test("poll failures reject pending plays and later completions remain drainable"
   player.dispose();
 });
 
+class FakeCppException extends Error {
+  constructor() {
+    super("std::bad_alloc");
+    this.name = "bad_alloc";
+  }
+}
+
+test("an exception that escapes the pump becomes an error event and stops the pump", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const rejected = assert.rejects(player.play(), (error) => {
+    assert.equal(error.name, "NotSupportedError");
+    assert.match(error.message, /^LUX-8003: Player invariant failed: bad_alloc: std::bad_alloc$/);
+    return true;
+  });
+  const events = [];
+  player.addEventListener("error", (event) => events.push(event.detail));
+  player.addEventListener("timeupdate", () => events.push("late"));
+  let polls = 0;
+  module._lux_player_poll_entry_with_detail = () => {
+    polls += 1;
+    throw new FakeCppException();
+  };
+  module.notify(module.notifyToken);
+  await rejected;
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(polls, 1);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, "error");
+  assert.equal(events[0].error.name, "MediaError");
+  assert.equal(events[0].error.code, 3);
+  assert.equal(events[0].error.luxCode, 8003);
+  assert.equal(events[0].error.message, "LUX-8003: Player invariant failed: bad_alloc: std::bad_alloc");
+  assert.ok(events[0].error.cause instanceof FakeCppException);
+  assert.equal(player.faulted, true);
+  assert.equal(player.getError(), events[0].error);
+  assert.equal(player.error, events[0].error);
+  assert.equal(player.pumpTimer, null);
+  module.pendingEvent = true;
+  module.notify(module.notifyToken);
+  player.scheduleDrain();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(polls, 1);
+  assert.equal(events.length, 1);
+  player.dispose();
+  assert.equal(module.handles.size, 0);
+});
+
+test("an exception from a direct call faults the player and later calls never reach the module", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const events = [];
+  player.addEventListener("error", (event) => events.push(event.detail.error));
+  module._lux_player_set_current_time = () => {
+    throw new WebAssembly.RuntimeError("memory access out of bounds");
+  };
+  assert.throws(() => { player.currentTime = 3; }, (error) => {
+    assert.equal(error.code, 3);
+    assert.match(error.message, /^LUX-8003: Player invariant failed: RuntimeError: memory access out of bounds$/);
+    return true;
+  });
+  let reads = 0;
+  module._lux_player_get_current_time = () => {
+    reads += 1;
+    return 0;
+  };
+  assert.throws(() => player.currentTime, { code: 3 });
+  assert.throws(() => player.pause(), { code: 3 });
+  assert.equal(reads, 0);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(events.length, 1);
+  assert.equal(events[0], player.error);
+  player.dispose();
+  player.dispose();
+  assert.equal(module.handles.size, 0);
+  assert.equal(module.allocations.size, 0);
+});
+
+test("a second exception while the player is faulted reports one error event", async () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  const events = [];
+  player.addEventListener("error", (event) => events.push(event.detail.error));
+  module._lux_player_set_volume = () => { throw new FakeCppException(); };
+  module._lux_player_set_muted = () => { throw new Error("second"); };
+  assert.throws(() => { player.volume = 0.5; }, { code: 3 });
+  assert.throws(() => { player.muted = true; }, { code: 3 });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(events.length, 1);
+  assert.match(events[0].message, /bad_alloc/);
+  player.dispose();
+});
+
+test("destroying a faulted player tolerates a module that can no longer run", () => {
+  const module = createModule();
+  const player = LuxPlayer.create(module);
+  module._lux_player_set_loop = () => { throw new FakeCppException(); };
+  assert.throws(() => { player.loop = true; }, { code: 3 });
+  module._lux_player_destroy = () => { throw new WebAssembly.RuntimeError("unreachable"); };
+  player.dispose();
+  assert.equal(player.disposed, true);
+  assert.equal(module.callbacks.size, 0);
+});
+
 test("not-supported play retains its own diagnostic across load", async () => {
   const module = createModule();
   const player = LuxPlayer.create(module);

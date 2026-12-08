@@ -11,6 +11,12 @@ import { validateSection } from "./lux_ui_schema.mjs";
 const { default: createModule } = await import(pathToFileURL(process.argv[2]));
 const module = await createModule();
 const baseline = LuxPlayer.instances.size;
+const wrappedExports = !/^\d+$/.test(module._lux_ui_dispatch.name);
+if (wrappedExports) {
+  setFlagsFromString("--no-turbo-inlining");
+  setFlagsFromString("--no-maglev-inlining");
+}
+const boxedDoubleBytesPerCall = 16;
 
 {
   const player = LuxPlayer.create(module);
@@ -215,10 +221,11 @@ assert.equal(LuxPlayer.instances.size, baseline);
       ui.dispatch("SCRUB_MOVE", scrub);
     }
   };
+  const guarded = ui.module;
   const viaModule = () => {
     for (let index = 0; index < scrubs; index += 1) {
-      module._lux_ui_dispatch(ui.handle, ui.intentPointer);
-      module._lux_ui_poll_effect(ui.handle, ui.effectPointer, ui.textPointer, ui.sizePointer, ui.flagPointer);
+      guarded._lux_ui_dispatch(ui.handle, ui.intentPointer);
+      guarded._lux_ui_poll_effect(ui.handle, ui.effectPointer, ui.textPointer, ui.sizePointer, ui.flagPointer);
     }
   };
   const scrub = { value: 0.5 };
@@ -229,7 +236,8 @@ assert.equal(LuxPlayer.instances.size, baseline);
   const direct = allocatedBytes(viaModule);
   const bound = allocatedBytes(viaBinding);
   assert.ok(direct > 0, "the engine boundary allocates for 64-bit handles");
-  assert.ok(bound - direct < 8 * 1024, `${bound} bytes with the binding against ${direct} bytes for the same module calls`);
+  const budget = 8 * 1024 + (wrappedExports ? boxedDoubleBytesPerCall * scrubs : 0);
+  assert.ok(bound - direct < budget, `${bound} bytes with the binding against ${direct} bytes for the same module calls`);
   assert.ok(heapInUse() - heapBefore <= allocatorSlackBytes);
   assert.equal(module.HEAPU8.buffer.byteLength, bufferBefore);
   ui.dispatch("SCRUB_END");
