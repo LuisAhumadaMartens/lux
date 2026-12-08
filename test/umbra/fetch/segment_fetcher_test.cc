@@ -25,6 +25,7 @@
 #include "umbra/base/status.h"
 #include "umbra/fetch/fetch_failure.h"
 #include "umbra/fetch/fetch_types.h"
+#include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/manifest/hls_parser.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/refresh.h"
@@ -1641,6 +1642,85 @@ TEST(SegmentFetcherTest, ConcurrencyLimitsAreNeverExceeded) {
   EXPECT_GE(maximum, 1U);
   EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo), SizeIs(10));
   EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kAudio), SizeIs(10));
+}
+
+void ExpectASwitchWithQueuedSegmentsBetweenRequestsLeavesNoGap(
+    const std::shared_ptr<const manifest::Track>& first,
+    const std::shared_ptr<const manifest::Track>& second,
+    const std::string& base_url) {
+  Fixture fixture;
+  FetchConfig config;
+  config.max_media_requests = 2;
+  config.max_prefetch_requests = 2;
+  fixture.Create(config);
+  fixture.policy->Set(Seconds(12), Seconds(28));
+  const auto select = [&](const std::shared_ptr<const manifest::Track>& track) {
+    fixture.Run([&] {
+      StreamSelection selection;
+      selection.track = track;
+      selection.base_url = base_url;
+      EXPECT_TRUE(fixture.fetcher
+                      ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                    SwitchMode::kAfterInFlight)
+                      .ok());
+    });
+  };
+  select(first);
+  select(second);
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1, 2, 3, 4, 5, 6));
+  std::vector<std::string> tracks;
+  for (const Event& event : fixture.sink->events) {
+    if (event.kind == Event::Kind::kMedia) {
+      tracks.push_back(event.track);
+    }
+  }
+  EXPECT_THAT(tracks, ElementsAre(first->id.Value(), first->id.Value(),
+                                  first->id.Value(), first->id.Value(),
+                                  first->id.Value(), second->id.Value(),
+                                  second->id.Value()));
+  std::vector<std::string> media_urls;
+  for (const penumbra::HttpRequest& request : fixture.transport->Requests()) {
+    if (request.url.ends_with(".m4s")) {
+      media_urls.push_back(request.url);
+    }
+  }
+  std::ranges::sort(media_urls);
+  EXPECT_EQ(std::ranges::adjacent_find(media_urls), media_urls.end());
+}
+
+TEST(SegmentFetcherTest, ASwitchAfterInFlightLeavesNoGapBetweenRenditions) {
+  ExpectASwitchWithQueuedSegmentsBetweenRequestsLeavesNoGap(
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))),
+      MakeTrack(
+          "v2", StreamKind::kVideo,
+          MakeIndex(IndexOptions().Base("https://cdn.test/v2").Count(10))),
+      "");
+}
+
+TEST(SegmentFetcherTest, ADashSwitchAfterInFlightLeavesNoGapBetweenRenditions) {
+  const auto presentation = manifest::ParseDashMpd(
+      "<?xml version='1.0'?>"
+      "<MPD xmlns='urn:mpeg:dash:schema:mpd:2011' type='static' "
+      "mediaPresentationDuration='PT40S' minBufferTime='PT2S' "
+      "profiles='urn:mpeg:dash:profile:isoff-live:2011'>"
+      "<Period><AdaptationSet mimeType='video/mp4' segmentAlignment='true'>"
+      "<SegmentTemplate timescale='1' duration='4' startNumber='0' "
+      "initialization='$RepresentationID$/init.mp4' "
+      "media='$RepresentationID$/seg$Number$.m4s'/>"
+      "<Representation id='v1' bandwidth='2000000' width='1280' height='720' "
+      "codecs='avc1.64001f'/>"
+      "<Representation id='v2' bandwidth='500000' width='640' height='360' "
+      "codecs='avc1.64001f'/>"
+      "</AdaptationSet></Period></MPD>",
+      "https://cdn.test/");
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  const auto& tracks =
+      presentation->periods.at(0)->switching_sets.at(0)->tracks;
+  ASSERT_EQ(tracks.size(), 2U);
+  ExpectASwitchWithQueuedSegmentsBetweenRequestsLeavesNoGap(
+      tracks.at(0), tracks.at(1), "https://cdn.test/");
 }
 
 TEST(SegmentFetcherTest, PerHostLimitHoldsRequestsBack) {
