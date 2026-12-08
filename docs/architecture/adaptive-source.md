@@ -30,12 +30,17 @@ report an infinite duration.
 
 The source can select another track from the active switching set. The fetcher
 finishes requests already in flight, then fetches the new initialisation
-segment before its media segment. Decoder configuration changes are carried on
-the first affected sample. A demuxer announces its configuration again whenever
-it re-reads an initialisation segment, for example after a seek. The source
-compares each announcement with the configuration it last delivered for that
-stream type and drops it when codec, codec string, decoder configuration, framing,
-time base, language and video or audio format are all identical, so a port is
+segment before its media segment. Every sample the source delivers states the
+configuration in effect for it in `config_change`, so no sample depends on an
+earlier one that a seek, an overlap trim or a stale ticket discarded (see
+[seek generations](seek-generations.md)). A demuxer announces its configuration
+again whenever it re-reads an initialisation segment, for example after a seek.
+The source records each announcement before it decides whether to keep the
+sample, and compares it with the configuration in effect for that stream type.
+When codec, codec string, decoder configuration, framing, time base, language
+and video or audio format are all identical, the configuration in effect stays
+as it is and the samples keep stating it. The sample store tells the port a
+configuration only on the first sample that needs another one, so a port is
 asked to reconfigure only when something changed.
 
 HLS audio recovery retains the selected track identity, including for
@@ -234,11 +239,10 @@ is fetched in full before the stream advances. When a sliding refresh removes
 the period of a stream that has already finished, the stream continues with the
 first later period of the new presentation.
 
-Decoder reconfiguration across periods relies on the first sample after a new
-initialisation segment carrying its configuration, as for a rendition switch.
-The source announces a configuration only when it differs from the last one it
-delivered for the stream, so a boundary between identical configurations causes
-no reconfiguration. The parser reads the `urn:mpeg:dash:period-continuity:2015`
+Decoder reconfiguration across periods relies on the samples after a new
+initialisation segment stating their configuration, as for a rendition switch.
+The configuration in effect changes only when an announcement differs from it,
+so a boundary between identical configurations causes no reconfiguration. The parser reads the `urn:mpeg:dash:period-continuity:2015`
 and `urn:mpeg:dash:period-connectivity:2015` descriptors of a Period into
 `Period::continuous_with` and `Period::connected_with`, and continuity implies
 connectivity. When a stream hands over to a Period that signals continuity with

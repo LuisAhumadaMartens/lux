@@ -2853,15 +2853,24 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
   void OnDemuxSample(fetch::StreamKind kind, penumbra::EncodedSample sample) {
-    if (closed_ || pending_seek_.has_value() || dash_at_end_) {
+    if (closed_) {
       return;
     }
     const uint32_t demux_track_id = sample.track_id;
+    if (sample.config_change != nullptr) {
+      demux_announced_.at(static_cast<size_t>(kind))[demux_track_id] =
+          sample.config_change;
+    }
+    if (pending_seek_.has_value() || dash_at_end_) {
+      return;
+    }
+    const std::shared_ptr<const penumbra::StreamInfo> announced =
+        Announced(kind, demux_track_id);
     const auto& track_map = demux_tracks_.at(static_cast<size_t>(kind));
     const auto found = track_map.find(sample.track_id);
     penumbra::StreamType type = penumbra::StreamType::kText;
-    if (sample.config_change != nullptr) {
-      type = sample.config_change->type();
+    if (announced != nullptr) {
+      type = announced->type();
     } else if (found != track_map.end()) {
       type = found->second;
     }
@@ -2898,25 +2907,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         !AcceptVideoSample(queue, sample, trimmed)) {
       return;
     }
-    if (sample.config_change != nullptr) {
-      auto updated =
-          std::make_shared<penumbra::StreamInfo>(*sample.config_change);
-      demux_tracks_.at(static_cast<size_t>(kind))[demux_track_id] = type;
-      updated->track_id = id;
-      std::optional<penumbra::StreamInfo>& delivered =
-          delivered_config_.at(static_cast<size_t>(type));
-      const bool continuous =
-          continuous_handover_.at(static_cast<size_t>(kind));
-      if (delivered.has_value() &&
-          (SameStreamConfiguration(*delivered, *updated) ||
-           (continuous &&
-            ContinuousStreamConfiguration(*delivered, *updated)))) {
-        sample.config_change = nullptr;
-      } else {
-        delivered = *updated;
-        sample.config_change = std::move(updated);
-      }
-    }
+    sample.config_change =
+        ConfigurationInEffect(kind, type, demux_track_id, id, announced);
     continuous_handover_.at(static_cast<size_t>(kind)) = false;
     if (trimmed) {
       return;
@@ -2926,14 +2918,53 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     Deliver(id, queue);
   }
 
+  [[nodiscard]] std::shared_ptr<const penumbra::StreamInfo> Announced(
+      fetch::StreamKind kind, uint32_t demux_track_id) const {
+    const auto& announcements = demux_announced_.at(static_cast<size_t>(kind));
+    const auto announcement = announcements.find(demux_track_id);
+    return announcement == announcements.end() ? nullptr : announcement->second;
+  }
+
+  std::shared_ptr<const penumbra::StreamInfo> ConfigurationInEffect(
+      fetch::StreamKind kind, penumbra::StreamType type,
+      uint32_t demux_track_id, uint32_t id,
+      const std::shared_ptr<const penumbra::StreamInfo>& announced) {
+    std::shared_ptr<const penumbra::StreamInfo>& effective =
+        effective_config_.at(static_cast<size_t>(type));
+    std::shared_ptr<const penumbra::StreamInfo>& applied =
+        applied_announcement_.at(static_cast<size_t>(type));
+    if (announced != nullptr && applied != announced) {
+      applied = announced;
+      auto updated = std::make_shared<penumbra::StreamInfo>(*announced);
+      demux_tracks_.at(static_cast<size_t>(kind))[demux_track_id] = type;
+      updated->track_id = id;
+      std::optional<penumbra::StreamInfo>& delivered =
+          delivered_config_.at(static_cast<size_t>(type));
+      const bool continuous =
+          continuous_handover_.at(static_cast<size_t>(kind));
+      if (!delivered.has_value() ||
+          !(SameStreamConfiguration(*delivered, *updated) ||
+            (continuous &&
+             ContinuousStreamConfiguration(*delivered, *updated)))) {
+        delivered = *updated;
+        effective = std::move(updated);
+      }
+    }
+    if (effective == nullptr) {
+      const std::optional<penumbra::StreamInfo>& delivered =
+          delivered_config_.at(static_cast<size_t>(type));
+      if (delivered.has_value()) {
+        effective = std::make_shared<const penumbra::StreamInfo>(*delivered);
+      }
+    }
+    return effective;
+  }
+
   static bool AcceptVideoSample(Queue& queue, penumbra::EncodedSample& sample,
                                 bool trimmed) {
     if (queue.awaiting_key) {
       if (trimmed || !sample.key_frame) {
         queue.dropped_discontinuity |= sample.discontinuity;
-        if (sample.config_change != nullptr) {
-          queue.dropped_config = std::move(sample.config_change);
-        }
         return false;
       }
       queue.awaiting_key = false;
@@ -2941,12 +2972,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (queue.dropped_discontinuity) {
       sample.discontinuity = true;
       queue.dropped_discontinuity = false;
-    }
-    if (queue.dropped_config != nullptr) {
-      if (sample.config_change == nullptr) {
-        sample.config_change = std::move(queue.dropped_config);
-      }
-      queue.dropped_config.reset();
     }
     return true;
   }
@@ -3059,7 +3084,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     bool has_segment = false;
     bool awaiting_key = false;
     bool dropped_discontinuity = false;
-    std::shared_ptr<const penumbra::StreamInfo> dropped_config;
     bool ended = false;
     bool eos_sent = false;
   };
@@ -3896,7 +3920,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     queue.segment_track.reset();
     queue.awaiting_key = false;
     queue.dropped_discontinuity = false;
-    queue.dropped_config.reset();
   }
 
   void Fail(const absl::Status& status) {
@@ -3941,6 +3964,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<bool, fetch::kStreamKindCount> keeps_streams_{};
   std::array<std::optional<penumbra::StreamInfo>, 3> stream_info_;
   std::array<std::optional<penumbra::StreamInfo>, 3> delivered_config_;
+  std::array<std::shared_ptr<const penumbra::StreamInfo>, 3> effective_config_;
+  std::array<std::shared_ptr<const penumbra::StreamInfo>, 3>
+      applied_announcement_;
+  std::array<std::map<uint32_t, std::shared_ptr<const penumbra::StreamInfo>>,
+             fetch::kStreamKindCount>
+      demux_announced_;
   std::array<std::map<uint32_t, penumbra::StreamType>, fetch::kStreamKindCount>
       demux_tracks_;
   std::array<std::map<uint32_t, penumbra::StreamInfo>, fetch::kStreamKindCount>

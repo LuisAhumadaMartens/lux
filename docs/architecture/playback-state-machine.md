@@ -320,8 +320,11 @@ the port. Retries, failover and rendition exclusion belong to the sources (#127)
 - A port error with `kRecreate`, or a failed port `Seek` or an unsupported in-band configuration change, enters the
   ladder at step 4: the machine stops and releases the player, creates a new one with a larger ticket, and seeks to
   the last position. `readyState` drops, so `waiting` fires if the element was playing. After
-  `Config::max_recreate_attempts` (default 2) recreations without an intervening `kPresenting`, or if the new player
-  cannot be created, the error is fatal.
+  `Config::max_recreate_attempts` (default 2) recreations the error is fatal, as it is when the new player cannot
+  be created. The count returns to zero only when the playhead is `Config::recreate_progress_ms` (default 1000) or
+  more away from the position of the last recreation, and on `Load`. Reaching `kPresenting` does not refill it, so a
+  fault that recurs at one position ends in one `error` instead of a loop
+  ([seek generations](seek-generations.md)).
 - A fatal port error, source failure, or player creation failure sets `error`, closes the source, stops the player
   and fires `error`. A status that carries an `ErrorDetail` payload keeps it. Otherwise the machine builds a detail
   from the port error category: `kDecode` gives `kMediaCorrupt`, `kCapability` gives `kCodecUnsupported`, other

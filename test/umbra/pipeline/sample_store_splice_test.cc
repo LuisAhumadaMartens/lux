@@ -575,6 +575,50 @@ TEST_F(SampleStoreSpliceTest,
             (std::vector<std::int32_t>{kHighWidth, 0, 0, 0}));
 }
 
+TEST_F(SampleStoreSpliceTest, AStatementOnEverySampleIsAnnouncedOnce) {
+  const auto low = Announce(VideoConfiguration(kLowWidth));
+  const auto high = Announce(VideoConfiguration(kHighWidth));
+  std::vector<penumbra::EncodedSample> first = Gop(0);
+  for (penumbra::EncodedSample& sample : first) {
+    sample.config_change = low;
+  }
+  std::vector<penumbra::EncodedSample> second = Gop(1000);
+  for (penumbra::EncodedSample& sample : second) {
+    sample.config_change = high;
+  }
+  ASSERT_TRUE(store_.Append(kVideo, std::move(first)).ok());
+  ASSERT_TRUE(store_.Append(kVideo, std::move(second)).ok());
+  EXPECT_EQ(AnnouncedWidths(store_.Read(kVideo, 8)),
+            (std::vector<std::int32_t>{0, 0, 0, 0, kHighWidth, 0, 0, 0}));
+}
+
+TEST_F(SampleStoreSpliceTest, ALostSampleCannotMislabelTheOnesThatFollow) {
+  const auto high = Announce(VideoConfiguration(kHighWidth));
+  AppendVideoSeconds(1);
+  ASSERT_EQ(store_.Read(kVideo, 4).size(), 4U);
+  store_.Clear();
+  std::vector<penumbra::EncodedSample> run = Gop(5000);
+  for (penumbra::EncodedSample& sample : run) {
+    sample.config_change = high;
+  }
+  run.erase(run.begin());
+  run.front().key_frame = true;
+  ASSERT_TRUE(store_.Append(kVideo, std::move(run)).ok());
+  EXPECT_EQ(AnnouncedWidths(store_.Read(kVideo, 4)),
+            (std::vector<std::int32_t>{kHighWidth, 0, 0}));
+}
+
+TEST_F(SampleStoreSpliceTest,
+       ARepeatedStatementWithAnEqualValueChangesNothing) {
+  std::vector<penumbra::EncodedSample> first = Gop(0);
+  for (penumbra::EncodedSample& sample : first) {
+    sample.config_change = Announce(VideoConfiguration(kLowWidth));
+  }
+  ASSERT_TRUE(store_.Append(kVideo, std::move(first)).ok());
+  EXPECT_EQ(AnnouncedWidths(store_.Read(kVideo, 4)),
+            (std::vector<std::int32_t>{0, 0, 0, 0}));
+}
+
 TEST_F(SampleStoreSpliceTest, ReadEndFollowsTheCursor) {
   AppendVideoSeconds(3);
   AppendAudioSeconds(3);
