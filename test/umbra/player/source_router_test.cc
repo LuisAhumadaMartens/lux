@@ -111,7 +111,7 @@ class SourceRouterTest : public ::testing::Test {
         redactor_);
     const std::unique_ptr<pipeline::SampleSource> routed =
         create(url, nullptr, DefaultTextOptions(), {}, false, {},
-               manifest::kDefaultDashMpdMaxBytes);
+               manifest::kDefaultDashMpdMaxBytes, {});
     ASSERT_NE(routed, nullptr);
     auto sink = std::make_shared<RecordingSink>();
     ASSERT_TRUE(runner_->PostTask(
@@ -140,9 +140,9 @@ class SourceRouterTest : public ::testing::Test {
         std::make_shared<source::SourceResolver>(registry, redactor_);
     auto create =
         CreateSourceResolver(resolver, runner_, transport_, redactor_);
-    auto routed =
-        create("fake://example.test/master.m3u8", nullptr, DefaultTextOptions(),
-               languages, descriptions, {}, manifest::kDefaultDashMpdMaxBytes);
+    auto routed = create("fake://example.test/master.m3u8", nullptr,
+                         DefaultTextOptions(), languages, descriptions, {},
+                         manifest::kDefaultDashMpdMaxBytes, {});
     ASSERT_NE(routed, nullptr);
     auto sink = std::make_shared<RecordingSink>();
     ASSERT_TRUE(runner_->PostTask([&] { routed->Open(sink); }));
@@ -189,7 +189,7 @@ class SourceRouterTest : public ::testing::Test {
         CreateSourceResolver(resolver, runner_, transport_, redactor_);
     ManifestLoad load;
     load.source = create(url, nullptr, DefaultTextOptions(), {}, false, options,
-                         manifest::kDefaultDashMpdMaxBytes);
+                         manifest::kDefaultDashMpdMaxBytes, {});
     EXPECT_NE(load.source, nullptr);
     load.sink = std::make_shared<RecordingSink>();
     EXPECT_TRUE(runner_->PostTask([source = load.source.get(),
@@ -287,7 +287,7 @@ TEST_F(SourceRouterTest, ForwardsTimelineDateQueriesForDatedHls) {
     auto routed = create(hls ? "fake://example.test/playlist.m3u8"
                              : "fake://example.test/video.ts",
                          nullptr, DefaultTextOptions(), {}, false, {},
-                         manifest::kDefaultDashMpdMaxBytes);
+                         manifest::kDefaultDashMpdMaxBytes, {});
     ASSERT_NE(routed, nullptr);
     auto sink = std::make_shared<RecordingSink>();
     ASSERT_TRUE(runner_->PostTask([&] { routed->Open(sink); }));
@@ -377,8 +377,9 @@ TEST_F(SourceRouterTest, DashManifestRespectsConfiguredSizeLimit) {
         std::make_shared<source::SourceResolver>(registry, redactor_);
     auto create =
         CreateSourceResolver(resolver, runner_, transport_, redactor_);
-    auto routed = create("fake://example.test/manifest.mpd", nullptr,
-                         DefaultTextOptions(), {}, false, {}, test_case.limit);
+    auto routed =
+        create("fake://example.test/manifest.mpd", nullptr,
+               DefaultTextOptions(), {}, false, {}, test_case.limit, {});
     ASSERT_NE(routed, nullptr);
     auto sink = std::make_shared<RecordingSink>();
     ASSERT_TRUE(runner_->PostTask([&] { routed->Open(sink); }));
@@ -690,7 +691,7 @@ TEST_F(SourceRouterTest, ResolvesDashRequestsAgainstRedirectedManifestUrl) {
     auto create =
         CreateSourceResolver(resolver, runner_, transport_, redactor_);
     auto routed = create(std::string(origin_url), nullptr, DefaultTextOptions(),
-                         {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+                         {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
     ASSERT_NE(routed, nullptr);
     auto sink = std::make_shared<RecordingSink>();
     ASSERT_TRUE(runner_->PostTask(
@@ -765,7 +766,7 @@ TEST_F(SourceRouterTest, PrefersDescriptionInDefaultOrPreferredLanguage) {
     auto routed = create("fake://example.test/manifest.mpd", nullptr,
                          DefaultTextOptions(), test_case.preferences,
                          test_case.prefer_descriptions, {},
-                         manifest::kDefaultDashMpdMaxBytes);
+                         manifest::kDefaultDashMpdMaxBytes, {});
     ASSERT_NE(routed, nullptr);
     auto sink = std::make_shared<RecordingSink>();
     ASSERT_TRUE(runner_->PostTask(
@@ -808,7 +809,7 @@ TEST_F(SourceRouterTest, AdaptiveRequestsUseCmcdOptionsFromRouting) {
         CreateSourceResolver(resolver, runner_, transport_, redactor_);
     auto routed = create("fake://example.test/playlist.m3u8", nullptr,
                          DefaultTextOptions(), {}, false, options,
-                         manifest::kDefaultDashMpdMaxBytes);
+                         manifest::kDefaultDashMpdMaxBytes, {});
     ASSERT_NE(routed, nullptr);
     options.enabled = mode == 0;
     auto sink = std::make_shared<RecordingSink>();
@@ -919,7 +920,7 @@ TEST_F(SourceRouterTest,
   auto routed = create("https://example.test/manifest.mpd?token=abc", nullptr,
                        DefaultTextOptions(), {}, false,
                        {.enabled = true, .query = true, .content_id = {}},
-                       manifest::kDefaultDashMpdMaxBytes);
+                       manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -1106,7 +1107,7 @@ TEST_F(SourceRouterTest, AddsHlsTextRenditionsToPlayerTrackList) {
   TextTrackList tracks;
   auto routed =
       create("fake://example.test/master.m3u8", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -1146,7 +1147,7 @@ TEST_F(SourceRouterTest, DiscoversSiblingSubtitleFilesWhenEnabled) {
   options.max_payload_bytes = 1024;
   options.auto_discover_siblings = true;
   auto routed = create("file:///media/movie.mkv", &tracks, options, {}, false,
-                       {}, manifest::kDefaultDashMpdMaxBytes);
+                       {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -1187,7 +1188,7 @@ TEST_F(SourceRouterTest, DoesNotDiscoverSiblingFilesWhenDisabled) {
   options.max_payload_bytes = 1024;
   options.auto_discover_siblings = false;
   auto routed = create("file:///media/movie.mkv", &tracks, options, {}, false,
-                       {}, manifest::kDefaultDashMpdMaxBytes);
+                       {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -1242,7 +1243,7 @@ TEST_F(SourceRouterTest, RoutesMatroskaSubtitleSamplesIntoTextCues) {
       loader);
   TextTrackList tracks;
   auto routed = create("file:///media/movie.mkv", &tracks, DefaultTextOptions(),
-                       {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+                       {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -1294,7 +1295,7 @@ TEST_F(SourceRouterTest, ExposesInBandCeaCaptionsAsCaptionTracks) {
   TextTrackList tracks;
   auto routed =
       create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -1387,7 +1388,7 @@ TEST_F(SourceRouterTest, ReordersCaptionMetadataIntoPresentationOrder) {
   TextTrackList tracks;
   auto routed =
       create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -1436,7 +1437,7 @@ TEST_F(SourceRouterTest, CueListenerCanCloseSourceDuringCaptionUpdate) {
   TextTrackList tracks;
   auto routed =
       create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   bool closed = false;
   Subscription cue_subscription;
@@ -1494,7 +1495,7 @@ TEST_F(SourceRouterTest, TrackListenerCanSeekWhenCaptionTrackIsAdded) {
   TextTrackList tracks;
   auto routed =
       create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   bool sought = false;
   auto subscription = tracks.AddChangeListener([&] {
@@ -1565,7 +1566,7 @@ TEST_F(SourceRouterTest, CueListenerCanSeekDuringCaptionUpdate) {
   TextTrackList tracks;
   auto routed =
       create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   bool sought = false;
   Subscription cue_subscription;
@@ -1635,7 +1636,7 @@ TEST_F(SourceRouterTest, LoadsHlsTextRenditionCues) {
   TextTrackList tracks;
   auto routed =
       create("fake://example.test/master.m3u8", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -1681,7 +1682,7 @@ TEST_F(SourceRouterTest, LoadsDashTextAdaptationSetCues) {
   TextTrackList tracks;
   auto routed =
       create("fake://example.test/manifest.mpd", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -1767,7 +1768,7 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
   TextTrackList tracks;
   auto routed =
       create("fake://example.test/manifest.mpd", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes);
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
