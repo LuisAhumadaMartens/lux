@@ -1221,6 +1221,14 @@ TEST_F(MachineTest, SourcePlaybackPositionFollowsThePortClockAndPause) {
   });
 }
 
+TEST_F(MachineTest, ThePositionNeverPassesTheDurationWhenAPortClockOvershoots) {
+  ToPlaying();
+  SetMediaTime(3500);
+  MediaTime current_time;
+  Do([this, &current_time] { current_time = machine_->CurrentTime(); });
+  EXPECT_EQ(current_time, MediaTime::FromMilliseconds(3000));
+}
+
 TEST_F(MachineTest, SourcePlaybackPositionInvalidatesSeeksAndOldSources) {
   ToReady();
   const auto old_sink = source_->sink;
