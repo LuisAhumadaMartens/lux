@@ -12,6 +12,7 @@
 #include "absl/status/statusor.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/decoded_frame.h"
 
 namespace penumbra::desktop::testing {
@@ -27,6 +28,7 @@ std::vector<PresenterBackend> AvailableBackends();
 
 struct OffscreenOptions {
   PixelSize logical_size{.width = 640, .height = 360};
+  float pixel_density = 1.0F;
   ScalingFilter scaling_filter = ScalingFilter::kLinear;
 };
 
@@ -34,6 +36,7 @@ class OffscreenPresenter {
  public:
   virtual ~OffscreenPresenter() = default;
   virtual Presenter& Get() = 0;
+  virtual WindowPresenter& Window() = 0;
   virtual absl::Status ResizeOffscreen(PixelSize logical_size,
                                        float pixel_density) = 0;
   virtual absl::StatusOr<RgbaImage> ReadbackTarget() = 0;

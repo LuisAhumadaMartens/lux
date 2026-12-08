@@ -3,8 +3,13 @@
 #import <CoreVideo/CoreVideo.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
 
+#include <SDL3/SDL_error.h>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_metal.h>
 #include <SDL3/SDL_timer.h>
+#include <SDL3/SDL_video.h>
 
 #include <algorithm>
 #include <array>
@@ -13,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -32,6 +38,7 @@
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/shader_blobs.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/rational.h"
 
@@ -39,11 +46,27 @@ namespace penumbra::desktop {
 namespace {
 
 constexpr MTLPixelFormat kOffscreenFormat = MTLPixelFormatRGBA8Unorm;
+constexpr MTLPixelFormat kWindowFormat = MTLPixelFormatBGRA8Unorm;
+constexpr NSUInteger kWindowDrawableCount = 3;
+constexpr size_t kMinimumVertexBytes = 65536;
+constexpr size_t kOverlayVertexFloats = 19;
+constexpr size_t kOverlayAttributeCount = 5;
+constexpr NSUInteger kOverlayVertexSlot = 1;
+constexpr NSUInteger kOverlayUniformSlot = 0;
+constexpr NSUInteger kOverlayAtlasCount = 2;
+constexpr size_t kGlyphSlot = 0;
+constexpr size_t kIconSlot = 1;
+
+static_assert(sizeof(OverlayVertex) == kOverlayVertexFloats * sizeof(float));
 constexpr size_t kRgbaBytesPerPixel = 4;
 constexpr size_t kMaxPlaneSets = 3;
 constexpr int kMaxFramesInFlight = 3;
 constexpr NSUInteger kFragmentTextureCount = 3;
 constexpr NSUInteger kFragmentUniformSlot = 0;
+
+absl::Status SdlError(absl::string_view what) {
+  return absl::UnavailableError(absl::StrCat(what, ": ", SDL_GetError()));
+}
 
 absl::Status MetalError(absl::string_view what, NSError* error) {
   const char* reason = error == nil ? "unknown error" : error.localizedDescription.UTF8String;
@@ -205,6 +228,274 @@ struct ImportedTexture {
   TextureRef texture;
 };
 
+absl::StatusOr<std::shared_ptr<LibraryRef>> CompileMsl(
+    id<MTLDevice> device, const ShaderBinaries& binaries,
+    const std::shared_ptr<MetalResourceCounters>& counters) {
+  if (binaries.msl.empty()) {
+    return absl::UnavailableError("The shader has no Metal source");
+  }
+  NSString* const source = [[NSString alloc] initWithBytes:binaries.msl.data()
+                                                    length:binaries.msl.size()
+                                                  encoding:NSUTF8StringEncoding];
+  if (source == nil) {
+    return absl::InternalError("The Metal shader source is not UTF-8");
+  }
+  NSError* error = nil;
+  id<MTLLibrary> const library = [device newLibraryWithSource:source
+                                                      options:[[MTLCompileOptions alloc] init]
+                                                        error:&error];
+  if (library == nil) {
+    return MetalError("newLibraryWithSource", error);
+  }
+  return std::make_shared<LibraryRef>(library, counters, &MetalResourceCounters::libraries);
+}
+
+NSString* EntryPointName() {
+  return [[NSString alloc] initWithBytes:kMslEntryPoint.data()
+                                  length:kMslEntryPoint.size()
+                                encoding:NSUTF8StringEncoding];
+}
+
+bool CoversWholeAtlas(const OverlayAtlasUpdate& update) {
+  return update.region.x == 0 && update.region.y == 0 &&
+         update.region.width == update.atlas_size.width &&
+         update.region.height == update.atlas_size.height;
+}
+
+size_t OverlaySlotOf(OverlayAtlas atlas) {
+  return atlas == OverlayAtlas::kGlyphs ? kGlyphSlot : kIconSlot;
+}
+
+class MetalOverlay {
+ public:
+  static absl::StatusOr<std::unique_ptr<MetalOverlay>> Create(
+      id<MTLDevice> device, MTLPixelFormat target_format,
+      std::shared_ptr<MetalResourceCounters> counters, std::function<void()> wait_idle) {
+    std::unique_ptr<MetalOverlay> overlay(
+        new MetalOverlay(device, std::move(counters), std::move(wait_idle)));
+    if (absl::Status status = overlay->CreatePipeline(target_format); !status.ok()) {
+      return status;
+    }
+    return overlay;
+  }
+
+  ~MetalOverlay() = default;
+  MetalOverlay(const MetalOverlay&) = delete;
+  MetalOverlay& operator=(const MetalOverlay&) = delete;
+
+  absl::Status Prepare(const OverlayFrame& frame) {
+    current_slot_ = (current_slot_ + 1) % kVertexRingSize;
+    if (absl::Status status = UpdateAtlases(frame); !status.ok()) {
+      return status;
+    }
+    if (!frame.batches.empty() &&
+        (atlases_.at(kGlyphSlot).texture == nullptr || atlases_.at(kIconSlot).texture == nullptr)) {
+      return absl::FailedPreconditionError("The overlay never supplied both atlases it draws from");
+    }
+    return UploadVertices(frame);
+  }
+
+  void Draw(id<MTLRenderCommandEncoder> encoder, const OverlayFrame& frame, PixelSize target) {
+    if (frame.batches.empty() || target.width <= 0 || target.height <= 0) {
+      return;
+    }
+    [encoder setRenderPipelineState:pipeline_->Get()];
+    const MTLViewport viewport = {.originX = 0.0,
+                                  .originY = 0.0,
+                                  .width = static_cast<double>(target.width),
+                                  .height = static_cast<double>(target.height),
+                                  .znear = 0.0,
+                                  .zfar = 1.0};
+    [encoder setViewport:viewport];
+    [encoder setVertexBuffer:vertex_ring_.at(current_slot_).buffer->Get()
+                      offset:0
+                     atIndex:kOverlayVertexSlot];
+    const std::array<float, 4> uniform = {static_cast<float>(target.width),
+                                          static_cast<float>(target.height), 0.0F, 0.0F};
+    [encoder setVertexBytes:uniform.data() length:sizeof(uniform) atIndex:kOverlayUniformSlot];
+    for (NSUInteger index = 0; index < kOverlayAtlasCount; ++index) {
+      [encoder setFragmentTexture:atlases_.at(index).texture->Get() atIndex:index];
+      [encoder setFragmentSamplerState:sampler_->Get() atIndex:index];
+    }
+    for (const OverlayBatch& batch : frame.batches) {
+      const int32_t left = std::max(batch.scissor.x, 0);
+      const int32_t top = std::max(batch.scissor.y, 0);
+      const int32_t right = std::min(batch.scissor.x + batch.scissor.width, target.width);
+      const int32_t bottom = std::min(batch.scissor.y + batch.scissor.height, target.height);
+      if (right <= left || bottom <= top || batch.vertex_count == 0) {
+        continue;
+      }
+      const MTLScissorRect scissor = {.x = static_cast<NSUInteger>(left),
+                                      .y = static_cast<NSUInteger>(top),
+                                      .width = static_cast<NSUInteger>(right - left),
+                                      .height = static_cast<NSUInteger>(bottom - top)};
+      [encoder setScissorRect:scissor];
+      [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                  vertexStart:batch.first_vertex
+                  vertexCount:batch.vertex_count];
+    }
+  }
+
+ private:
+  static constexpr size_t kVertexRingSize = 3;
+
+  struct AtlasTexture {
+    std::shared_ptr<TextureRef> texture;
+    PixelSize size;
+  };
+
+  struct VertexSlot {
+    std::shared_ptr<BufferRef> buffer;
+    size_t capacity = 0;
+  };
+
+  MetalOverlay(id<MTLDevice> device, std::shared_ptr<MetalResourceCounters> counters,
+               std::function<void()> wait_idle)
+      : device_(device), counters_(std::move(counters)), wait_idle_(std::move(wait_idle)) {}
+
+  absl::Status CreatePipeline(MTLPixelFormat target_format) {
+    absl::StatusOr<std::shared_ptr<LibraryRef>> vertex =
+        CompileMsl(device_, UiVertexShader(), counters_);
+    if (!vertex.ok()) {
+      return vertex.status();
+    }
+    absl::StatusOr<std::shared_ptr<LibraryRef>> fragment =
+        CompileMsl(device_, UiFragmentShader(), counters_);
+    if (!fragment.ok()) {
+      return fragment.status();
+    }
+    vertex_library_ = *std::move(vertex);
+    fragment_library_ = *std::move(fragment);
+    NSString* const entry = EntryPointName();
+    id<MTLFunction> const vertex_function = [vertex_library_->Get() newFunctionWithName:entry];
+    id<MTLFunction> const fragment_function = [fragment_library_->Get() newFunctionWithName:entry];
+    if (vertex_function == nil || fragment_function == nil) {
+      return absl::InternalError("The Metal overlay shader has no entry point");
+    }
+    MTLVertexDescriptor* const layout = [MTLVertexDescriptor vertexDescriptor];
+    constexpr std::array<MTLVertexFormat, kOverlayAttributeCount> kFormats = {
+        MTLVertexFormatFloat4, MTLVertexFormatFloat4, MTLVertexFormatFloat4, MTLVertexFormatFloat4,
+        MTLVertexFormatFloat3};
+    constexpr std::array<NSUInteger, kOverlayAttributeCount> kOffsets = {0, 4, 8, 12, 16};
+    for (NSUInteger index = 0; index < kOverlayAttributeCount; ++index) {
+      layout.attributes[index].format = kFormats.at(index);
+      layout.attributes[index].offset = kOffsets.at(index) * sizeof(float);
+      layout.attributes[index].bufferIndex = kOverlayVertexSlot;
+    }
+    layout.layouts[kOverlayVertexSlot].stride = sizeof(OverlayVertex);
+    layout.layouts[kOverlayVertexSlot].stepFunction = MTLVertexStepFunctionPerVertex;
+    MTLRenderPipelineDescriptor* const descriptor = [[MTLRenderPipelineDescriptor alloc] init];
+    descriptor.vertexFunction = vertex_function;
+    descriptor.fragmentFunction = fragment_function;
+    descriptor.vertexDescriptor = layout;
+    MTLRenderPipelineColorAttachmentDescriptor* const color = descriptor.colorAttachments[0];
+    color.pixelFormat = target_format;
+    color.blendingEnabled = YES;
+    color.sourceRGBBlendFactor = MTLBlendFactorOne;
+    color.destinationRGBBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    color.rgbBlendOperation = MTLBlendOperationAdd;
+    color.sourceAlphaBlendFactor = MTLBlendFactorOne;
+    color.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
+    color.alphaBlendOperation = MTLBlendOperationAdd;
+    NSError* error = nil;
+    id<MTLRenderPipelineState> const state =
+        [device_ newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    if (state == nil) {
+      return MetalError("newRenderPipelineStateWithDescriptor (overlay)", error);
+    }
+    pipeline_ = std::make_shared<PipelineRef>(state, counters_, &MetalResourceCounters::pipelines);
+    MTLSamplerDescriptor* const sampler = [[MTLSamplerDescriptor alloc] init];
+    sampler.minFilter = MTLSamplerMinMagFilterLinear;
+    sampler.magFilter = MTLSamplerMinMagFilterLinear;
+    sampler.mipFilter = MTLSamplerMipFilterNotMipmapped;
+    sampler.sAddressMode = MTLSamplerAddressModeClampToEdge;
+    sampler.tAddressMode = MTLSamplerAddressModeClampToEdge;
+    id<MTLSamplerState> const sampler_state = [device_ newSamplerStateWithDescriptor:sampler];
+    if (sampler_state == nil) {
+      return absl::UnavailableError("newSamplerStateWithDescriptor failed (overlay)");
+    }
+    sampler_ =
+        std::make_shared<SamplerRef>(sampler_state, counters_, &MetalResourceCounters::samplers);
+    return absl::OkStatus();
+  }
+
+  absl::StatusOr<std::shared_ptr<TextureRef>> CreateAtlasTexture(PixelSize size) {
+    MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor
+        texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
+                                     width:static_cast<NSUInteger>(size.width)
+                                    height:static_cast<NSUInteger>(size.height)
+                                 mipmapped:NO];
+    descriptor.usage = MTLTextureUsageShaderRead;
+    descriptor.storageMode = MTLStorageModeShared;
+    id<MTLTexture> const texture = [device_ newTextureWithDescriptor:descriptor];
+    if (texture == nil) {
+      return absl::UnavailableError("newTextureWithDescriptor failed (overlay atlas)");
+    }
+    return std::make_shared<TextureRef>(texture, counters_, &MetalResourceCounters::textures);
+  }
+
+  absl::Status UpdateAtlases(const OverlayFrame& frame) {
+    bool idle = false;
+    for (const OverlayAtlasUpdate& update : frame.atlas_updates) {
+      AtlasTexture& atlas = atlases_.at(OverlaySlotOf(update.atlas));
+      if (atlas.texture == nullptr || atlas.size != update.atlas_size) {
+        if (!CoversWholeAtlas(update)) {
+          return absl::FailedPreconditionError(
+              "An overlay atlas needs a whole-atlas update before a partial one");
+        }
+        absl::StatusOr<std::shared_ptr<TextureRef>> texture = CreateAtlasTexture(update.atlas_size);
+        if (!texture.ok()) {
+          return texture.status();
+        }
+        atlas.texture = *std::move(texture);
+        atlas.size = update.atlas_size;
+      } else if (!idle) {
+        wait_idle_();
+        idle = true;
+      }
+      const MTLRegion region = MTLRegionMake2D(static_cast<NSUInteger>(update.region.x),
+                                               static_cast<NSUInteger>(update.region.y),
+                                               static_cast<NSUInteger>(update.region.width),
+                                               static_cast<NSUInteger>(update.region.height));
+      [atlas.texture->Get() replaceRegion:region
+                              mipmapLevel:0
+                                withBytes:update.coverage.data()
+                              bytesPerRow:static_cast<NSUInteger>(update.region.width)];
+    }
+    return absl::OkStatus();
+  }
+
+  absl::Status UploadVertices(const OverlayFrame& frame) {
+    if (frame.vertices.empty()) {
+      return absl::OkStatus();
+    }
+    const size_t bytes = frame.vertices.size_bytes();
+    VertexSlot& slot = vertex_ring_.at(current_slot_);
+    if (slot.buffer == nullptr || slot.capacity < bytes) {
+      const size_t capacity = std::max({bytes, slot.capacity * 2, kMinimumVertexBytes});
+      id<MTLBuffer> const buffer = [device_ newBufferWithLength:capacity
+                                                        options:MTLResourceStorageModeShared];
+      if (buffer == nil) {
+        return absl::UnavailableError("newBufferWithLength failed (overlay vertices)");
+      }
+      slot.buffer = std::make_shared<BufferRef>(buffer, counters_, &MetalResourceCounters::buffers);
+      slot.capacity = capacity;
+    }
+    std::memcpy(slot.buffer->Get().contents, frame.vertices.data(), bytes);
+    return absl::OkStatus();
+  }
+
+  id<MTLDevice> device_;
+  std::shared_ptr<MetalResourceCounters> counters_;
+  std::function<void()> wait_idle_;
+  std::shared_ptr<LibraryRef> vertex_library_;
+  std::shared_ptr<LibraryRef> fragment_library_;
+  std::shared_ptr<PipelineRef> pipeline_;
+  std::shared_ptr<SamplerRef> sampler_;
+  std::array<AtlasTexture, kOverlayAtlasCount> atlases_;
+  std::array<VertexSlot, kVertexRingSize> vertex_ring_;
+  size_t current_slot_ = 0;
+};
 }
 
 class MetalPresenter::Impl {
@@ -222,9 +513,9 @@ class MetalPresenter::Impl {
     content_frame_rate_ = frame_rate;
     RefreshRateMatchPlan();
   }
-  void SetOverlaySource(std::shared_ptr<OverlaySource> source) {
-    overlay_source_ = std::move(source);
-  }
+  void SetOverlaySource(std::shared_ptr<OverlaySource> source);
+  void SetWindowLifetime(std::shared_ptr<void> lifetime) { window_lifetime_ = std::move(lifetime); }
+  bool HandleEvent(const SDL_Event& event);
   [[nodiscard]] RefreshRate CurrentRefreshRate() const { return refresh_rate_; }
   [[nodiscard]] PresenterStats Stats() const { return stats_; }
   [[nodiscard]] PresenterCapabilities Capabilities() const;
@@ -248,6 +539,9 @@ class MetalPresenter::Impl {
   absl::Status Initialize();
   absl::StatusOr<std::shared_ptr<LibraryRef>> CompileLibrary(const ShaderBinaries& binaries);
   absl::Status CreatePipeline();
+  absl::Status CreateWindowTarget();
+  void RefreshWindowState();
+  absl::Status SyncDrawableSize();
   absl::Status CreateSamplers();
   absl::StatusOr<std::shared_ptr<SamplerRef>> MakeSampler(MTLSamplerMinMagFilter filter);
   absl::StatusOr<std::shared_ptr<TextureRef>> MakePlaneTexture(const PlaneSpec& spec);
@@ -261,12 +555,14 @@ class MetalPresenter::Impl {
                                              const std::shared_ptr<const void>& storage);
   absl::StatusOr<FramePlan> PlanFrame(const DecodedVideoFrame& frame) const;
   absl::StatusOr<OverlayFrame> BuildOverlay();
+  absl::Status PrepareOverlay(const OverlayFrame& frame);
   absl::StatusOr<PlaneSet*> AcquirePlaneSet(PixelFormat format, PixelSize size,
                                             const PlaneLayout& layout);
   absl::Status BindFrame(const DecodedVideoFrame& frame, const FramePlan& plan);
   static void UploadPlanes(const DecodedVideoFrame& frame, const PlaneLayout& layout,
                            const PlaneSet& set);
-  PixelRect EncodeVideoPass(id<MTLCommandBuffer> commands, const PresentRequest& request);
+  PixelRect EncodeVideoPass(id<MTLCommandBuffer> commands, id<MTLTexture> target,
+                            const PresentRequest& request, const OverlayFrame& overlay);
   void DrawVideo(id<MTLRenderCommandEncoder> encoder, const BoundFrame& frame,
                  const ConversionParams& params, const PixelRect& video_rect);
   void Commit(id<MTLCommandBuffer> commands);
@@ -278,6 +574,11 @@ class MetalPresenter::Impl {
   void RefreshRateMatchPlan();
 
   MetalPresenterOptions options_;
+  std::shared_ptr<void> window_lifetime_;
+  SDL_MetalView metal_view_ = nullptr;
+  CAMetalLayer* layer_ = nil;
+  MTLPixelFormat target_format_ = kOffscreenFormat;
+  std::unique_ptr<MetalOverlay> overlay_;
   std::shared_ptr<MetalResourceCounters> counters_ = std::make_shared<MetalResourceCounters>();
   std::shared_ptr<FlightGate> gate_ = std::make_shared<FlightGate>();
   id<MTLDevice> device_ = nil;
@@ -330,6 +631,12 @@ MetalPresenter::Impl::~Impl() {
     }
     pool_.clear();
     target_.reset();
+    overlay_.reset();
+    layer_ = nil;
+    if (metal_view_ != nullptr) {
+      SDL_Metal_DestroyView(metal_view_);
+      metal_view_ = nullptr;
+    }
     luma_sampler_.reset();
     chroma_sampler_.reset();
     pipeline_.reset();
@@ -349,6 +656,7 @@ absl::Status MetalPresenter::Impl::Initialize() {
   if (queue_ == nil) {
     return absl::UnavailableError("The Metal device has no command queue");
   }
+  target_format_ = options_.window == nullptr ? kOffscreenFormat : kWindowFormat;
   absl::StatusOr<std::shared_ptr<LibraryRef>> vertex =
       CompileLibrary(FullscreenTriangleVertexShader());
   if (!vertex.ok()) {
@@ -369,9 +677,13 @@ absl::Status MetalPresenter::Impl::Initialize() {
   if (absl::Status status = CreateTextureCache(); !status.ok()) {
     return status;
   }
-  if (absl::Status status =
-          ResizeOffscreen(options_.offscreen_logical_size, options_.offscreen_pixel_density);
-      !status.ok()) {
+  if (options_.window != nullptr) {
+    if (absl::Status status = CreateWindowTarget(); !status.ok()) {
+      return status;
+    }
+  } else if (absl::Status status =
+                 ResizeOffscreen(options_.offscreen_logical_size, options_.offscreen_pixel_density);
+             !status.ok()) {
     return status;
   }
   RefreshRateMatchPlan();
@@ -380,29 +692,11 @@ absl::Status MetalPresenter::Impl::Initialize() {
 
 absl::StatusOr<std::shared_ptr<LibraryRef>> MetalPresenter::Impl::CompileLibrary(
     const ShaderBinaries& binaries) {
-  if (binaries.msl.empty()) {
-    return absl::UnavailableError("The shader has no Metal source");
-  }
-  NSString* const source = [[NSString alloc] initWithBytes:binaries.msl.data()
-                                                    length:binaries.msl.size()
-                                                  encoding:NSUTF8StringEncoding];
-  if (source == nil) {
-    return absl::InternalError("The Metal shader source is not UTF-8");
-  }
-  NSError* error = nil;
-  id<MTLLibrary> const library = [device_ newLibraryWithSource:source
-                                                       options:[[MTLCompileOptions alloc] init]
-                                                         error:&error];
-  if (library == nil) {
-    return MetalError("newLibraryWithSource", error);
-  }
-  return std::make_shared<LibraryRef>(library, counters_, &MetalResourceCounters::libraries);
+  return CompileMsl(device_, binaries, counters_);
 }
 
 absl::Status MetalPresenter::Impl::CreatePipeline() {
-  NSString* const entry = [[NSString alloc] initWithBytes:kMslEntryPoint.data()
-                                                   length:kMslEntryPoint.size()
-                                                 encoding:NSUTF8StringEncoding];
+  NSString* const entry = EntryPointName();
   id<MTLFunction> const vertex = [vertex_library_->Get() newFunctionWithName:entry];
   id<MTLFunction> const fragment = [fragment_library_->Get() newFunctionWithName:entry];
   if (vertex == nil || fragment == nil) {
@@ -411,7 +705,7 @@ absl::Status MetalPresenter::Impl::CreatePipeline() {
   MTLRenderPipelineDescriptor* const descriptor = [[MTLRenderPipelineDescriptor alloc] init];
   descriptor.vertexFunction = vertex;
   descriptor.fragmentFunction = fragment;
-  descriptor.colorAttachments[0].pixelFormat = kOffscreenFormat;
+  descriptor.colorAttachments[0].pixelFormat = target_format_;
   NSError* error = nil;
   id<MTLRenderPipelineState> const state = [device_ newRenderPipelineStateWithDescriptor:descriptor
                                                                                    error:&error];
@@ -474,13 +768,15 @@ absl::Status MetalPresenter::Impl::SetScalingFilter(ScalingFilter filter) {
 PresenterCapabilities MetalPresenter::Impl::Capabilities() const {
   PresenterCapabilities capabilities;
   capabilities.backend = "metal";
-  capabilities.offscreen = true;
+  capabilities.offscreen = options_.window == nullptr;
   capabilities.refresh_drive = RefreshDrive::kBlockingPresent;
   capabilities.imported_surface_kinds = {SurfaceKind::kTexturePlanes,
                                          SurfaceKind::kCoreVideoPixelBuffer};
   capabilities.present_timing = PresentTimingSupport::kNone;
   capabilities.present_timing_fallback_reason =
-      "The offscreen Metal presenter has no display link, so it has no display timing source";
+      options_.window == nullptr
+          ? "The offscreen Metal presenter has no display link, so it has no display timing source"
+          : "The Metal presenter is paced by blocking presents until the display link drives it";
   capabilities.rate_match = rate_match_;
   capabilities.cpu_formats = {PixelFormat::kI420, PixelFormat::kNv12, PixelFormat::kP010};
   return capabilities;
@@ -535,6 +831,9 @@ absl::StatusOr<std::shared_ptr<TextureRef>> MetalPresenter::Impl::MakeRenderTarg
 }
 
 absl::Status MetalPresenter::Impl::ResizeOffscreen(PixelSize logical_size, float pixel_density) {
+  if (options_.window != nullptr) {
+    return absl::FailedPreconditionError("A window target cannot be resized offscreen");
+  }
   const PixelSize pixels = ScaleToPixels(logical_size, pixel_density);
   if (pixels.width <= 0 || pixels.height <= 0) {
     return absl::InvalidArgumentError("Offscreen size must be positive");
@@ -551,6 +850,95 @@ absl::Status MetalPresenter::Impl::ResizeOffscreen(PixelSize logical_size, float
   target_pixels_ = pixels;
   pixel_density_ = pixel_density;
   return absl::OkStatus();
+}
+
+absl::Status MetalPresenter::Impl::CreateWindowTarget() {
+  metal_view_ = SDL_Metal_CreateView(options_.window);
+  if (metal_view_ == nullptr) {
+    return SdlError("SDL_Metal_CreateView");
+  }
+  auto* const layer = (__bridge CAMetalLayer*)SDL_Metal_GetLayer(metal_view_);
+  if (![layer isKindOfClass:[CAMetalLayer class]]) {
+    return absl::UnavailableError("The SDL Metal view has no CAMetalLayer");
+  }
+  layer.device = device_;
+  layer.pixelFormat = target_format_;
+  layer.framebufferOnly = YES;
+  layer.displaySyncEnabled = YES;
+  layer.maximumDrawableCount = kWindowDrawableCount;
+  layer.opaque = YES;
+  CGColorSpaceRef colour_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  layer.colorspace = colour_space;
+  CGColorSpaceRelease(colour_space);
+  layer_ = layer;
+  RefreshWindowState();
+  return absl::OkStatus();
+}
+
+absl::Status MetalPresenter::Impl::SyncDrawableSize() {
+  int width = 0;
+  int height = 0;
+  if (!SDL_GetWindowSizeInPixels(options_.window, &width, &height)) {
+    return SdlError("SDL_GetWindowSizeInPixels");
+  }
+  const float density = SDL_GetWindowPixelDensity(options_.window);
+  if (density > 0.0F) {
+    pixel_density_ = density;
+  }
+  if (layer_.contentsScale != pixel_density_) {
+    layer_.contentsScale = pixel_density_;
+  }
+  const CGSize drawable = layer_.drawableSize;
+  if (width > 0 && height > 0 && (drawable.width != width || drawable.height != height)) {
+    layer_.drawableSize = CGSizeMake(width, height);
+  }
+  target_pixels_ = PixelSize{.width = width, .height = height};
+  return absl::OkStatus();
+}
+
+void MetalPresenter::Impl::RefreshWindowState() {
+  static_cast<void>(SyncDrawableSize());
+  const RefreshRate rate = ReadWindowRefreshRate(options_.window);
+  if (rate.hertz != refresh_rate_.hertz) {
+    refresh_rate_ = rate;
+    if (observer_ != nullptr) {
+      observer_->OnRefreshRateChanged(refresh_rate_);
+    }
+  }
+  RefreshRateMatchPlan();
+}
+
+bool MetalPresenter::Impl::HandleEvent(const SDL_Event& event) {
+  if (!IsDisplayStateEvent(event)) {
+    return false;
+  }
+  if (options_.window != nullptr) {
+    @autoreleasepool {
+      RefreshWindowState();
+    }
+  }
+  return true;
+}
+
+void MetalPresenter::Impl::SetOverlaySource(std::shared_ptr<OverlaySource> source) {
+  WaitIdle();
+  overlay_.reset();
+  overlay_source_ = std::move(source);
+}
+
+absl::Status MetalPresenter::Impl::PrepareOverlay(const OverlayFrame& frame) {
+  if (frame.vertices.empty() && frame.atlas_updates.empty()) {
+    return absl::OkStatus();
+  }
+  if (overlay_ == nullptr) {
+    absl::StatusOr<std::unique_ptr<MetalOverlay>> created =
+        MetalOverlay::Create(device_, target_format_, counters_, [this] { WaitIdle(); });
+    if (!created.ok()) {
+      return created.status();
+    }
+    overlay_ = *std::move(created);
+  }
+  return overlay_->Prepare(frame);
 }
 
 void MetalPresenter::Impl::WaitIdle() {
@@ -805,9 +1193,11 @@ void MetalPresenter::Impl::DrawVideo(id<MTLRenderCommandEncoder> encoder, const 
 }
 
 PixelRect MetalPresenter::Impl::EncodeVideoPass(id<MTLCommandBuffer> commands,
-                                                const PresentRequest& request) {
+                                                id<MTLTexture> target,
+                                                const PresentRequest& request,
+                                                const OverlayFrame& overlay) {
   MTLRenderPassDescriptor* const pass = [MTLRenderPassDescriptor renderPassDescriptor];
-  pass.colorAttachments[0].texture = target_->Get();
+  pass.colorAttachments[0].texture = target;
   pass.colorAttachments[0].loadAction = MTLLoadActionClear;
   pass.colorAttachments[0].storeAction = MTLStoreActionStore;
   pass.colorAttachments[0].clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 1.0);
@@ -821,6 +1211,9 @@ PixelRect MetalPresenter::Impl::EncodeVideoPass(id<MTLCommandBuffer> commands,
     if (params.has_value() && video_rect.width > 0 && video_rect.height > 0) {
       DrawVideo(encoder, *current_, *params, video_rect);
     }
+  }
+  if (overlay_ != nullptr) {
+    overlay_->Draw(encoder, overlay, target_pixels_);
   }
   [encoder endEncoding];
   return video_rect;
@@ -896,6 +1289,16 @@ absl::Status MetalPresenter::Impl::Present(const PresentRequest& request) {
   @autoreleasepool {
     sample_aspect_ratio_ = request.sample_aspect_ratio;
     bounds_ = request.bounds;
+    if (options_.window != nullptr) {
+      if (absl::Status status = SyncDrawableSize(); !status.ok()) {
+        CountDrop(request);
+        return status;
+      }
+      if (target_pixels_.width <= 0 || target_pixels_.height <= 0) {
+        CountDrop(request);
+        return absl::OkStatus();
+      }
+    }
     FramePlan plan;
     if (request.frame != nullptr) {
       absl::StatusOr<FramePlan> planned = PlanFrame(*request.frame);
@@ -905,11 +1308,6 @@ absl::Status MetalPresenter::Impl::Present(const PresentRequest& request) {
       }
       plan = *planned;
     }
-    const absl::StatusOr<OverlayFrame> overlay = BuildOverlay();
-    if (!overlay.ok()) {
-      CountDrop(request);
-      return overlay.status();
-    }
     WaitForRoom();
     if (request.frame != nullptr) {
       if (absl::Status status = BindFrame(*request.frame, plan); !status.ok()) {
@@ -917,13 +1315,35 @@ absl::Status MetalPresenter::Impl::Present(const PresentRequest& request) {
         return status;
       }
     }
+    const absl::StatusOr<OverlayFrame> overlay = BuildOverlay();
+    if (!overlay.ok()) {
+      CountDrop(request);
+      return overlay.status();
+    }
+    if (absl::Status status = PrepareOverlay(*overlay); !status.ok()) {
+      CountDrop(request);
+      return status;
+    }
+    id<CAMetalDrawable> drawable = nil;
+    id<MTLTexture> target = target_ == nullptr ? nil : target_->Get();
+    if (options_.window != nullptr) {
+      drawable = [layer_ nextDrawable];
+      if (drawable == nil) {
+        CountDrop(request);
+        return absl::OkStatus();
+      }
+      target = drawable.texture;
+    }
     id<MTLCommandBuffer> const commands = [queue_ commandBuffer];
     if (commands == nil) {
       CountDrop(request);
       return absl::UnavailableError("The Metal queue returned no command buffer");
     }
     const int64_t acquire_ticks = NowTicks();
-    const PixelRect video_rect = EncodeVideoPass(commands, request);
+    const PixelRect video_rect = EncodeVideoPass(commands, target, request, *overlay);
+    if (drawable != nil) {
+      [commands presentDrawable:drawable];
+    }
     Commit(commands);
     RecordPresented(request, acquire_ticks, NowTicks(), video_rect);
     return absl::OkStatus();
@@ -1056,6 +1476,12 @@ void MetalPresenter::SetContentFrameRate(Rational frame_rate) {
 
 void MetalPresenter::RequestRefresh(RefreshDemand demand) { static_cast<void>(demand); }
 
+bool MetalPresenter::HandleEvent(const SDL_Event& event) { return impl_->HandleEvent(event); }
+
+void MetalPresenter::SetWindowLifetime(std::shared_ptr<void> lifetime) {
+  impl_->SetWindowLifetime(std::move(lifetime));
+}
+
 void MetalPresenter::SetOverlaySource(std::shared_ptr<OverlaySource> source) {
   impl_->SetOverlaySource(std::move(source));
 }
@@ -1092,5 +1518,15 @@ std::string MetalPresenter::DeviceName() const { return impl_->DeviceName(); }
 std::vector<MetalBoundPlane> MetalPresenter::BoundPlanes() const { return impl_->BoundPlanes(); }
 
 void MetalPresenter::WaitIdle() { impl_->WaitIdle(); }
+
+absl::Status CheckMetalAvailable() {
+  @autoreleasepool {
+    id<MTLDevice> const device = MTLCreateSystemDefaultDevice();
+    if (device == nil) {
+      return absl::UnavailableError("No Metal device is available");
+    }
+    return absl::OkStatus();
+  }
+}
 
 }
