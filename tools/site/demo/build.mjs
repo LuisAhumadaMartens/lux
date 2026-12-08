@@ -1,5 +1,5 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -17,25 +17,60 @@ export const demoFiles = Object.freeze([
   "demo.css",
 ]);
 
-export const sdkFiles = Object.freeze([
-  "lux.mjs",
-  "lux_ui.mjs",
-  "media_output.mjs",
-  "media_source_driver.mjs",
-  "source_buffer_queue.mjs",
-  "fetch_transport.mjs",
-  "output_selection.mjs",
-  "lux_player_element.mjs",
-  "caption_layer.mjs",
-  "lux_captions.mjs",
-  "presentation.mjs",
-  "settings_panel.mjs",
-  "ui_format.mjs",
-  "wasm-loader.mjs",
-  "generated/settings.mjs",
-  "generated/settings_panel.mjs",
-  "generated/ui_strings.mjs",
-]);
+export function importSpecifiers(source) {
+  const specifiers = [];
+  for (const match of source.matchAll(/(?:^|\n)\s*(?:import|export)\s[^"']*?from\s*["']([^"']+)["']/g)) {
+    specifiers.push(match[1]);
+  }
+  for (const match of source.matchAll(/(?:^|\n)\s*import\s*["']([^"']+)["']/g)) {
+    specifiers.push(match[1]);
+  }
+  for (const match of source.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) {
+    specifiers.push(match[1]);
+  }
+  return specifiers;
+}
+
+export function importMapOf(root = repositoryRoot) {
+  const html = readFileSync(join(root, "tools/site/demo/index.html"), "utf8");
+  const found = /<script type="importmap">([\s\S]*?)<\/script>/.exec(html);
+  if (found === null) {
+    throw new Error("tools/site/demo/index.html has no import map");
+  }
+  return JSON.parse(found[1]).imports;
+}
+
+export function collectSdkFiles(root = repositoryRoot) {
+  const webRoot = join(root, "web");
+  const queue = [];
+  for (const [name, target] of Object.entries(importMapOf(root))) {
+    if (!target.startsWith("./lux/")) {
+      throw new Error(`The import map entry ${name} does not point into ./lux/`);
+    }
+    queue.push(target.slice("./lux/".length));
+  }
+  const files = new Set();
+  while (queue.length > 0) {
+    const file = queue.shift();
+    if (files.has(file)) {
+      continue;
+    }
+    const path = resolve(webRoot, file);
+    if (relative(webRoot, path).startsWith("..") || !existsSync(path) || !statSync(path).isFile()) {
+      throw new Error(`The SDK module ${file} does not exist under web/`);
+    }
+    files.add(file);
+    if (!file.endsWith(".mjs")) {
+      continue;
+    }
+    for (const specifier of importSpecifiers(readFileSync(path, "utf8"))) {
+      if (specifier.startsWith(".")) {
+        queue.push(relative(webRoot, resolve(dirname(path), specifier)));
+      }
+    }
+  }
+  return [...files].sort();
+}
 
 export const engineFiles = Object.freeze(["lux_web_bindings.mjs", "lux_web_bindings.wasm"]);
 
@@ -50,7 +85,7 @@ export function buildDemo({ output, engine = null, root = repositoryRoot }) {
   }
   cpSync(join(root, "antumbra/generated/design-tokens.css"), join(destination, "design-tokens.css"));
   const sdk = join(destination, "lux");
-  for (const file of sdkFiles) {
+  for (const file of collectSdkFiles(root)) {
     mkdirSync(join(sdk, file, ".."), { recursive: true });
     cpSync(join(root, "web", file), join(sdk, file));
   }
