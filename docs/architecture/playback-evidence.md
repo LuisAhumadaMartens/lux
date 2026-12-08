@@ -177,6 +177,9 @@ position: inside the quarter, the cell index is `floor(16 * Y / H) * 8 + floor(1
 decoded once and every stamp read back before the clip is accepted, because the strength of the coding decides
 whether a stamp survives.
 
+The stamped conformance clips, their `evidence/<id>.expect.json` expectations and the read-back (`frame_stamp_tool`
+and `tools/conformance/verify_stamps.py`) are described in the [conformance README](../../test/conformance/README.md#stamped-clips).
+
 ## Wire format
 
 A log is UTF-8 JSON Lines. The first line is the header:
@@ -504,7 +507,11 @@ site, and the site holds what the record needs.
 | `rendition` | The adaptive source, where it delivers a demultiplexed sample: it knows the segment and so the rendition | A progressive source writes none |
 
 Umbra creates the `EvidenceLog` when the embedder gave a sink, hands it to the state machine, which hands it to the
-port and to the source, and owns the drain (V4).
+port and to the source, and owns the drain (V4). The first task of the drain writes the header line, so the header is
+the first call of the sink. The sink is called only from the drain's tasks and from the destructor of the player,
+both on the player's sequence, and never after the destructor returns. The log is declared before the state
+machine, so that it outlives the port player that writes to it; the last drain follows the destruction of the state
+machine.
 
 ### Other producers
 
@@ -588,7 +595,7 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | The reference player records video, states and the clock | Done |
 | The reference player records audio | Done |
 | The headless sink presents | Open (#958) |
-| `PlayerOptions::evidence_sink`, `media_event`, `seek`, the drain and `lux-cli --evidence` | Open (#960) |
+| `PlayerOptions::evidence_sink`, `media_event`, `seek`, the drain and `lux-cli --evidence` | Done (#960) |
 | Stamped clips | Open (#961) |
 | Checker rules C1 to C6 and C14 | Done |
 | Checker rules C7 to C13 | Done (#963) |

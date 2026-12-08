@@ -216,3 +216,12 @@ add_test(NAME cli_http_integration_unittests
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_cli_http_integration.py")
 set_tests_properties(cli_http_integration_unittests PROPERTIES
   LABELS "cli_integration")
+
+add_test(NAME lux_cli_headless_evidence
+  COMMAND "${Python3_EXECUTABLE}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/cli_evidence_test.py"
+    "$<TARGET_FILE:lux-cli>"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures/progressive_faststart.mp4"
+    "${PROJECT_SOURCE_DIR}/tools/evidence/check.py")
+set_tests_properties(lux_cli_headless_evidence PROPERTIES
+  LABELS "cli_integration")

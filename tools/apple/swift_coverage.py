@@ -50,7 +50,7 @@ PLAYER_BINDINGS = {
     "error": ("LuxPlayer.mediaError", "Bound as a Swift error value."),
     "text_tracks": (None, "Excluded because the Swift wrapper does not expose text-track handles."),
     "AddTextTrack": (None, "Excluded because the Swift wrapper does not expose text-track handles."),
-    "AddTextTrackFromUrl": (None, "Excluded because the C ABI has no entry point that loads a text track from a URL."),
+    "AddTextTrackFromUrl": (None, "Excluded because the Swift wrapper does not expose text-track handles."),
     "audio_tracks": (None, "Excluded because the C ABI has no audio track list entry point."),
     "video_tracks": (None, "Excluded because the C ABI has no video track list entry point."),
     "SelectAudioTrack": (None, "Excluded because the C ABI has no audio track selection entry point."),

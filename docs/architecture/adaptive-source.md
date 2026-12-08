@@ -86,6 +86,19 @@ recovery still searches across periods. Parsed audio renditions do not carry
 pathway IDs, so network failover between alternatives with empty pathway IDs is
 unavailable.
 
+The parser builds one Period for each discontinuity sequence of a media
+playlist, and each Period holds a track whose index covers only that sequence.
+The source plays HLS from one index per track, as it does for a multivariant
+playlist, so `manifest::JoinHlsMediaPeriods` replaces those tracks before the
+source reads the presentation, at creation and on every update. Each Period
+keeps its identifier, start and duration and receives the same track, named
+`hls/media`, whose index holds every segment of the playlist with its
+discontinuity sequence. A presentation that is not a media playlist with
+several Periods is returned unchanged. The track identifier no longer depends
+on the discontinuity sequence of the first segment, so a live window that slides
+past a discontinuity keeps its selection. Without the join the source ended
+after the first sequence.
+
 A multivariant HLS presentation defers the segment index of every variant and
 rendition to its media playlist. Unless the configuration supplies an index
 resolver, the source uses the default HLS resolver
@@ -155,6 +168,12 @@ Seeks requested from demux callbacks are deferred until the current callback
 unwinds; a newer seek supersedes a pending one, and sample requests for the
 pending ticket are retained. The default fetch window does not move before the
 initial or seek decode position when a sample request arrives before samples.
+The window ends one forward goal after the end of the last sample delivered to the pipeline, not after the last
+sample demuxed. Each grant moves the end of the window only by what the pipeline has taken, and the pipeline asks
+only while its store holds less than a forward goal ahead of the playhead, so the loader and the store together
+stay within about two forward goals of the playhead. A window that followed the demuxed end would advance by a goal
+at every grant, and a fast network would then download the whole presentation, which exhausted the 512 MiB of a
+WebAssembly module on a 10-minute stream.
 Presentation updates superseded by a synchronous seek are retried against the
 selected tracks after that seek. Pending updates are coalesced to the newest
 snapshot rather than being treated as fatal refresh failures. Each queued
@@ -281,8 +300,11 @@ shift of the discontinuity sequence that it lands in.
 
 `test/umbra/pipeline/adaptive_source_test.cc` covers accurate and fast segment
 lookup, live duration, and a scripted HLS TS segment fetched through the fake
-transport and delivered through `SampleSink`. Four tests join the TS fixture
-with a copy whose timestamps are an hour later (`h264_aac_rebased.ts`) across
+transport and delivered through `SampleSink`. The discontinuity tests parse
+their playlists with `ParseHlsPlaylist`, so the source sees the presentation
+that the parser builds, and one of them checks that every segment is requested.
+Four tests join the TS fixture with a copy whose timestamps are an hour later
+(`h264_aac_rebased.ts`) across
 `EXT-X-DISCONTINUITY` and check that video decode times stay contiguous, that a
 later segment of the same sequence reuses the shift, that sequences after the
 anchor are each rebased, and that a playlist without the tag keeps the

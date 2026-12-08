@@ -118,6 +118,15 @@ async function createFixtureServer() {
       opaque: fixture.opaque === true,
     });
   }
+  files.set("/captions.vtt", {
+    body: Buffer.from("WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nHello from a sideloaded file\n"),
+    type: "text/vtt",
+  });
+  files.set("/captions.srt", {
+    body: Buffer.from("1\n00:00:00,000 --> 00:00:30,000\nGuten Tag\n"),
+    type: "application/x-subrip",
+  });
+  files.set("/broken.vtt", { body: Buffer.from("this is not a subtitle file"), type: "text/vtt" });
   files.set("/", { body: Buffer.from("<!doctype html><title>mse</title>"), type: "text/html" });
   const requests = [];
   const server = createServer((request, response) => {
@@ -265,6 +274,81 @@ test("a stamped clip played through the engine leaves a log that the checker pas
       await browser.close();
     }
     await rm(directory, { recursive: true, force: true });
+    server.closeAllConnections();
+    await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  }
+});
+
+test("subtitle files added by URL fill their tracks and unreadable ones disappear", { skip }, async () => {
+  const { server, origin } = await createFixtureServer();
+  let browser;
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      args: ["--autoplay-policy=no-user-gesture-required"],
+    });
+    const page = await browser.newPage();
+    const failures = [];
+    page.on("pageerror", (error) => failures.push(error.message));
+    await page.goto(`${origin}/`);
+    const result = await page.evaluate(async () => {
+      const { LuxPlayer } = await import("/lux.mjs");
+      const { default: createModule } = await import("/lux_web_bindings.mjs");
+      const module = await createModule();
+      const video = document.createElement("video");
+      video.muted = true;
+      document.body.append(video);
+      const player = LuxPlayer.create(module, { video });
+      const until = (predicate, label, timeout = 20000) => new Promise((resolve, reject) => {
+        const started = performance.now();
+        const poll = () => {
+          if (predicate()) resolve();
+          else if (performance.now() - started > timeout) reject(new Error(`timed out waiting for ${label}`));
+          else setTimeout(poll, 20);
+        };
+        poll();
+      });
+      player.src = new URL("/clip.webm", location.href).href;
+      player.load();
+      const vtt = player.addTextTrackFromUrl(new URL("/captions.vtt", location.href).href, 0, "English", "en");
+      const srt = player.addTextTrackFromUrl(new URL("/captions.srt", location.href).href, 1, "Deutsch", "de");
+      const broken = player.addTextTrackFromUrl(new URL("/broken.vtt", location.href).href, 0, "Broken", "");
+      const missing = player.addTextTrackFromUrl(new URL("/missing.srt", location.href).href, 0, "Missing", "");
+      const immediate = player.getTextTracks().map((track) => [track.kind, track.label, track.language]);
+      for (const track of [vtt, srt, broken, missing]) {
+        track.mode = 2;
+      }
+      await player.play();
+      await until(() => player.getTextTracks().length === 2, "the unreadable tracks to go");
+      await until(() => video.currentTime > 0.3, "playback");
+      await until(() => vtt.activeCues.length === 1 && srt.activeCues.length === 1, "the cues");
+      const state = {
+        immediate,
+        remaining: player.getTextTracks().map((track) => [track.kind, track.label, track.language]),
+        vtt: vtt.activeCues.map((cue) => cue.text),
+        srt: srt.activeCues.map((cue) => cue.text),
+        invalid: (() => {
+          try {
+            player.addTextTrackFromUrl("", 0, "", "");
+            return null;
+          } catch (error) {
+            return error.status ?? error.message;
+          }
+        })(),
+      };
+      player.dispose();
+      return state;
+    });
+    assert.deepEqual(failures, []);
+    assert.deepEqual(result.immediate, [[0, "English", "en"], [1, "Deutsch", "de"], [0, "Broken", ""], [0, "Missing", ""]]);
+    assert.deepEqual(result.remaining, [[0, "English", "en"], [1, "Deutsch", "de"]]);
+    assert.deepEqual(result.vtt, ["Hello from a sideloaded file"]);
+    assert.deepEqual(result.srt, ["Guten Tag"]);
+    assert.equal(result.invalid, 1);
+  } finally {
+    if (browser !== undefined) {
+      await browser.close();
+    }
     server.closeAllConnections();
     await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
   }

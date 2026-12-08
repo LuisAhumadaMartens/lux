@@ -120,3 +120,22 @@ posts.
   the WebAssembly engine and a real `<video>` in headless Chromium, seeks, and waits for the end. A stamped clip is
   also recorded with the [browser evidence producer](playback-evidence.md#the-browser-producer) through two seeks and
   judged by the evidence checker. It reads `build/wasm-release/web`, or `LUX_WASM_BINDINGS_DIR`.
+
+## Faults in the module
+
+A C++ exception that reaches JavaScript through a call into the module, a trap, or an exception thrown by a JavaScript
+callback that the module invoked, leaves the engine without the cleanup its frames would have run, so the player
+cannot be used again. `LuxPlayer` wraps every `_lux_*` export of its module and handles such an exception once:
+
+- the pump stops, and no later call enters the module (calls throw the fault);
+- pending `play()` promises reject with a `NotSupportedError` whose `cause` is the fault;
+- one `error` event follows, as a microtask, with a `MediaError` (code 3) whose message is
+  `LUX-8003: Player invariant failed: <name>: <message>` and whose `luxCode` is 8003, and `error` and `getError()`
+  return it from then on;
+- the UI and caption handles are released, and `<lux-player>` shows its error panel with the code;
+- `dispose()` tries to destroy the engine player and ignores a failure, so the handle and the callbacks are released
+  as far as possible.
+
+`faulted` reports the state. The usual cause is an allocation failure: the module's heap is capped at 512 MiB
+(`-sMAXIMUM_MEMORY`), and the engine bounds its loader by the forward goal as the [adaptive source](adaptive-source.md)
+describes.

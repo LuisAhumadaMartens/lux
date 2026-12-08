@@ -114,4 +114,24 @@ TEST_P(OutputConformance, SnapshotStartsWithZeroCounters) {
   EXPECT_EQ(snapshot->frames.corrupted, 0U);
 }
 
+TEST_P(OutputConformance,
+       OutputConditionsAreWellFormedAndStartWithoutOverload) {
+  ASSERT_TRUE(Create().ok());
+  absl::StatusOr<PlaybackSnapshot> first;
+  Run([&] { first = CurrentPlayer().GetSnapshot(); });
+  ASSERT_TRUE(first.ok()) << first.status();
+  EXPECT_GE(first->output.display_width, 0);
+  EXPECT_GE(first->output.display_height, 0);
+  EXPECT_EQ(first->output.display_width == 0,
+            first->output.display_height == 0);
+  EXPECT_EQ(first->output.overload_height, 0);
+  ASSERT_TRUE(DoFlush(2).ok());
+  absl::StatusOr<PlaybackSnapshot> second;
+  Run([&] { second = CurrentPlayer().GetSnapshot(); });
+  ASSERT_TRUE(second.ok()) << second.status();
+  EXPECT_EQ(second->output.display_width == 0,
+            second->output.display_height == 0);
+  EXPECT_EQ(second->output.overload_height, 0);
+}
+
 }

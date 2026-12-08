@@ -189,6 +189,10 @@ lux_status lux_player_add_text_track(lux_handle player, uint32_t kind,
                                      const char* label, size_t label_size,
                                      const char* language, size_t language_size,
                                      lux_track_handle* track);
+lux_status lux_player_add_text_track_from_url(
+    lux_handle player, uint32_t kind, const char* url, size_t url_size,
+    const char* label, size_t label_size, const char* language,
+    size_t language_size, lux_track_handle* track);
 lux_status lux_text_track_release(lux_track_handle track);
 lux_status lux_text_track_get_kind(lux_track_handle track, uint32_t* kind);
 lux_status lux_text_track_get_mode(lux_track_handle track, uint32_t* mode);

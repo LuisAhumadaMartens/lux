@@ -124,6 +124,7 @@ export interface LuxModule {
   readonly _lux_player_text_track_count: (handle: bigint, count: number) => number;
   readonly _lux_player_text_track_at: (handle: bigint, index: number, track: number) => number;
   readonly _lux_player_add_text_track: (handle: bigint, kind: number, label: number, labelSize: number, language: number, languageSize: number, track: number) => number;
+  readonly _lux_player_add_text_track_from_url: (handle: bigint, kind: number, url: number, urlSize: number, label: number, labelSize: number, language: number, languageSize: number, track: number) => number;
   readonly _lux_text_track_release: (track: bigint) => number;
   readonly _lux_text_track_get_kind: (track: bigint, kind: number) => number;
   readonly _lux_text_track_get_mode: (track: bigint, mode: number) => number;
@@ -167,6 +168,7 @@ export class LuxMediaError extends Error {
   readonly code: 1 | 2 | 3 | 4;
   readonly name: "MediaError";
   readonly detail?: LuxErrorDetail;
+  readonly luxCode?: number;
 }
 
 export class LuxTextTrack {
@@ -246,6 +248,7 @@ export class LuxPlayer extends EventTarget {
   get readyState(): number;
   get networkState(): number;
   get error(): LuxMediaError | null;
+  get faulted(): boolean;
   dispose(): void;
   load(): void;
   play(): Promise<void>;
@@ -286,6 +289,7 @@ export class LuxPlayer extends EventTarget {
   getStatistics(): LuxStatistics;
   getTextTracks(): LuxTextTrack[];
   addTextTrack(kind: LuxTextTrackKind, label: string, language: string): LuxTextTrack;
+  addTextTrackFromUrl(url: string, kind: LuxTextTrackKind, label: string, language: string): LuxTextTrack;
   getSetting<K extends LuxSettingKey>(key: K): LuxSettingValues[K];
   setSetting<K extends LuxSettingKey>(key: K, value: LuxSettingValues[K]): void;
 }
