@@ -1,5 +1,6 @@
 #include "penumbra/desktop/video/headless_video_sink.h"
 
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -91,6 +92,20 @@ void HeadlessVideoSink::Poll(const std::shared_ptr<State>& state) {
     }
     const std::optional<MediaTime> time = state->clock();
     if (time.has_value() && time->is_finite()) {
+      const int64_t now_us = time->InMicroseconds();
+      if (state->last_poll_us.has_value()) {
+        const int64_t elapsed_us = now_us - *state->last_poll_us;
+        const int64_t missed_ticks =
+            elapsed_us >= 0 && elapsed_us <= kMaxCatchUpMicros
+                ? ((elapsed_us + kTickMicros - 1) / kTickMicros) - 1
+                : 0;
+        for (int64_t tick = 1; tick <= missed_ticks; ++tick) {
+          static_cast<void>(
+              state->frames->TakeDueFrame(MediaTime::FromMicroseconds(
+                  *state->last_poll_us + (tick * kTickMicros))));
+        }
+      }
+      state->last_poll_us = now_us;
       static_cast<void>(state->frames->TakeDueFrame(*time));
     }
   }
