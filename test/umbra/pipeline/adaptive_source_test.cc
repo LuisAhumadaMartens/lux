@@ -3061,6 +3061,97 @@ TEST(AdaptiveSourceTest, RequestBeforeSamplesKeepsFetchWindowAtStartPosition) {
   }
 }
 
+TEST(AdaptiveSourceTest, FetchWindowFollowsDeliveredSamplesNotDemuxedOnes) {
+  constexpr int64_t kSegmentCount = 15;
+  constexpr int64_t kSegmentSeconds = 4;
+  constexpr int64_t kGoalSeconds = 8;
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  manifest::Presentation presentation = *config.presentation;
+  presentation.protocol = manifest::Protocol::kHls;
+  presentation.duration =
+      penumbra::TimeDelta::FromSeconds(kSegmentCount * kSegmentSeconds);
+  manifest::Period period = *presentation.periods.front();
+  period.duration = presentation.duration;
+  manifest::SwitchingSet set = *period.switching_sets.front();
+  set.tracks.front() = MakeVideoTrack("ts", kSegmentCount);
+  period.switching_sets.front() = manifest::Freeze(std::move(set));
+  presentation.periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  config.buffer.forward_goal_ms = kGoalSeconds * 1000;
+
+  auto transport = std::make_shared<SegmentBodyTransport>();
+  for (int64_t segment = 0; segment < kSegmentCount; ++segment) {
+    umbra::demux::test::SyntheticSpec spec;
+    spec.frames = 100;
+    spec.audio = false;
+    spec.start =
+        static_cast<uint64_t>(segment * kSegmentSeconds) * uint64_t{90000};
+    transport->bodies["https://cdn.example/segment" + std::to_string(segment) +
+                      ".ts"] =
+        umbra::demux::test::Flatten(
+            umbra::demux::test::BuildSynthetic(spec).packets);
+  }
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+
+  penumbra::MediaTime delivered_end = penumbra::MediaTime::Zero();
+  size_t counted = 0;
+  const auto highest_requested_start = [&transport] {
+    int64_t highest = 0;
+    for (const std::string& url : transport->urls) {
+      const std::string prefix = "https://cdn.example/segment";
+      if (url.starts_with(prefix)) {
+        highest = std::max<int64_t>(
+            highest, std::stoll(url.substr(prefix.size())) * kSegmentSeconds);
+      }
+    }
+    return highest;
+  };
+  bool bounded = true;
+  int rounds = 0;
+  for (; rounds < 800 && !sink->ended; ++rounds) {
+    const size_t grant = rounds < 40 ? 2 : 25;
+    runner->PostTask([&source, grant] { source->RequestSamples(1, 1, grant); });
+    environment.RunUntilIdle();
+    transport->Pump();
+    environment.RunUntilIdle();
+    for (; counted < sink->samples.size(); ++counted) {
+      const penumbra::EncodedSample& sample = sink->samples[counted];
+      const auto start =
+          penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
+      const auto duration =
+          penumbra::ToTimeDelta(sample.duration, penumbra::Rounding::kNearest);
+      ASSERT_TRUE(start.has_value());
+      delivered_end =
+          std::max(delivered_end,
+                   *start + duration.value_or(penumbra::TimeDelta::Zero()));
+    }
+    bounded = bounded &&
+              highest_requested_start() * 1'000'000 <
+                  delivered_end.InMicroseconds() + (kGoalSeconds * 1'000'000);
+    if (rounds == 39) {
+      EXPECT_LT(highest_requested_start(), 3 * kSegmentSeconds);
+    }
+  }
+  EXPECT_TRUE(bounded);
+  EXPECT_TRUE(sink->ended);
+  EXPECT_EQ(highest_requested_start(), (kSegmentCount - 1) * kSegmentSeconds);
+  EXPECT_FALSE(sink->error.has_value());
+  runner->PostTask([&source] { source->Close(); });
+  environment.RunUntilIdle();
+}
+
 TEST(AdaptiveSourceTest, DashWithoutBaseUrlResolvesAgainstManifest) {
   constexpr auto kMpd =
       "<MPD type='static' mediaPresentationDuration='PT4S'>"
