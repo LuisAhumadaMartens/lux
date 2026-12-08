@@ -9507,7 +9507,7 @@ void ExpectRestartedVideo(const std::vector<penumbra::EncodedSample>& samples,
     EXPECT_EQ(sample.data.size(), expected.size);
     EXPECT_EQ(sample.key_frame, expected.key);
     EXPECT_EQ(sample.track_id, 1U);
-    EXPECT_EQ(sample.config_change != nullptr, index == 0);
+    EXPECT_EQ(sample.config_change, samples.front().config_change);
   }
   ASSERT_NE(samples.front().config_change, nullptr);
   const auto* video =
@@ -9539,7 +9539,7 @@ void ExpectVideoRestart(manifest::Protocol protocol,
   fixture.Request(1, kSwitchFramesPerSegment);
   ASSERT_TRUE(fixture.ReleaseUntil(
       [&] { return fixture.sink->samples.size() == kSwitchFramesPerSegment; }));
-  EXPECT_TRUE(fixture.sink->samples.back().config_change == nullptr);
+  EXPECT_NE(fixture.sink->samples.back().config_change, nullptr);
   ASSERT_FALSE(fixture.transport->NextUrl().empty());
   const std::string in_flight = fixture.transport->NextUrl();
   fixture.sink->samples.clear();
@@ -9711,7 +9711,7 @@ struct AudioRestartFixture {
                     .value = static_cast<int64_t>(frame) * kAudioFrameTicks,
                     .time_base = penumbra::Rational::Of(1, 48000)}));
       EXPECT_EQ(sample.data.size(), language.golden.at(frame).size);
-      EXPECT_EQ(sample.config_change != nullptr, index == 0);
+      EXPECT_EQ(sample.config_change, samples.front().config_change);
     }
     EXPECT_EQ(samples.front().track_id, kAudioPipelineTrackId);
     ASSERT_NE(samples.front().config_change, nullptr);
@@ -9793,7 +9793,7 @@ TEST(AdaptiveSourceRestartTest,
         (penumbra::Timestamp{.value = expected.pts,
                              .time_base = penumbra::Rational::Of(1, 12800)}));
     EXPECT_EQ(samples.at(index).data.size(), expected.size);
-    EXPECT_EQ(samples.at(index).config_change, nullptr);
+    EXPECT_NE(samples.at(index).config_change, nullptr);
   }
   EXPECT_EQ(audio.fixture.sink->ended_tracks.size(), 2U);
 }
@@ -9842,7 +9842,7 @@ TEST(AdaptiveSourceRestartTest, ASeekSupersedesARestart) {
   ASSERT_FALSE(samples.empty());
   EXPECT_EQ(samples.front().pts.value / kAudioFrameTicks,
             static_cast<int64_t>(kAudioFramesPerSegment));
-  EXPECT_EQ(samples.front().config_change, nullptr);
+  EXPECT_NE(samples.front().config_change, nullptr);
   for (const penumbra::SeekTicket ticket : audio.fixture.sink->sample_tickets) {
     EXPECT_EQ(ticket, 2U);
   }
@@ -9897,7 +9897,7 @@ TEST(AdaptiveSourceRestartTest, ARefusedRestartChangesNothing) {
   for (size_t index = 0; index < samples.size(); ++index) {
     EXPECT_EQ(samples.at(index).data.size(),
               renditions[0].golden.at(kSwitchFramesPerSegment + index).size);
-    EXPECT_EQ(samples.at(index).config_change, nullptr);
+    EXPECT_NE(samples.at(index).config_change, nullptr);
   }
   EXPECT_EQ(
       fixture.DeliveredMatching(".m4s"),
