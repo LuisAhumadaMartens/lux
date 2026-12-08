@@ -21,6 +21,7 @@
 #include "fake_sample_source.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
@@ -111,6 +112,21 @@ class GatedRunner final : public penumbra::ControlTaskRunner {
 PlaybackStateMachine::SourceFactory NoSource() {
   return []() -> std::unique_ptr<SampleSource> { return nullptr; };
 }
+
+class CountingRecorder final : public penumbra::EvidenceRecorder {
+ public:
+  void Record(const penumbra::EvidenceRecord& record) noexcept override {
+    static_cast<void>(record);
+    ++records_;
+  }
+
+  [[nodiscard]] int64_t NowNs() const noexcept override { return 0; }
+
+  [[nodiscard]] int Records() const { return records_; }
+
+ private:
+  int records_ = 0;
+};
 
 void ReportRecreate(penumbra::test::FakePlayer* player);
 
@@ -304,6 +320,7 @@ class MachineTest : public ::testing::Test {
   }
 
   void SetMediaTime(int64_t ms) {
+    media_ms_ = ms;
     Fake()->SetMediaTime(MediaTime::FromMilliseconds(ms));
   }
 
@@ -379,7 +396,40 @@ class MachineTest : public ::testing::Test {
     SetMediaTime(1200);
     Grant(kVideoTrack);
     Grant(kAudioTrack);
+    PortState(PlayerState::kStarved);
+  }
+
+  static Names WithoutTimeUpdates(Names names) {
+    std::erase(names, "timeupdate");
+    std::erase(names, "progress");
+    std::erase(names, "suspend");
+    return names;
+  }
+
+  void Tick() { PortState(PlayerState::kPresenting); }
+
+  std::int64_t Ahead() {
+    const auto range = machine_->GetBufferedRange();
+    return range.has_value()
+               ? (range->end - MediaTime::FromMilliseconds(media_ms_))
+                         .InMicroseconds() /
+                     1000
+               : 0;
+  }
+
+  void ToPlayingWithALongBuffer() {
+    config_.buffer.forward_goal_ms = 8000;
+    config_.buffer.start_threshold_ms = 200;
+    config_.buffer.rebuffer_threshold_ms = 4000;
+    Create();
+    PreloadAuto();
+    Load(20000);
+    Open();
     PortState(PlayerState::kReady);
+    StartPlayback();
+    PortState(PlayerState::kPresenting);
+    Pull();
+    ASSERT_EQ(machine_->GetReadyState(), ReadyState::kHaveEnoughData);
   }
 
   void ToBuffering() {
@@ -453,6 +503,7 @@ class MachineTest : public ::testing::Test {
   std::set<std::pair<S, S>> edges_;
   std::vector<MediaEvent> pulled_;
   std::vector<PlayResultCode> play_results_;
+  std::int64_t media_ms_ = 0;
   bool allow_playback_ = true;
 };
 
@@ -1783,6 +1834,8 @@ TEST_F(MachineTest, StalledSourceBuffersAndRecoversAutomatically) {
   EXPECT_FALSE(machine_->IsPaused());
   EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0}));
   Do([this] { source_->Release(); });
+  EXPECT_TRUE(Pull().empty());
+  PortState(PlayerState::kReady);
   EXPECT_EQ(Pull(), (Names{"canplay", "playing", "canplaythrough"}));
   EXPECT_EQ(machine_->GetState(), S::kPlaying);
   EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0, 0.0, 1.0}));
@@ -1795,6 +1848,7 @@ TEST_F(MachineTest, PausingWhileBufferingSettlesInPaused) {
   EXPECT_EQ(Pull(), (Names{"timeupdate", "pause"}));
   EXPECT_EQ(machine_->GetState(), S::kBuffering);
   Do([this] { source_->Release(); });
+  PortState(PlayerState::kReady);
   EXPECT_EQ(machine_->GetState(), S::kPaused);
   EXPECT_EQ(Fake()->Rates().back(), 0.0);
 }
@@ -2046,6 +2100,123 @@ TEST_F(MachineTest, TheRebufferThresholdIsReachableWithASmallPortGrant) {
   EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveEnoughData);
   EXPECT_EQ(machine_->GetState(), S::kPlaying);
   EXPECT_EQ(Fake()->Rates().back(), 1.0);
+}
+
+TEST_F(MachineTest,
+       FallingBelowTheRebufferThresholdWhilePresentingDoesNotStall) {
+  ToPlayingWithALongBuffer();
+  const std::size_t rates = Fake()->Rates().size();
+  source_->Hold();
+  SetMediaTime(5000);
+  Tick();
+  EXPECT_LT(Ahead(), config_.buffer.rebuffer_threshold_ms);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveEnoughData);
+  SetMediaTime(8100);
+  Tick();
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+  EXPECT_EQ(Fake()->Rates().size(), rates);
+  EXPECT_EQ(Fake()->Rates().back(), 1.0);
+  const Names names = Pull();
+  EXPECT_EQ(std::ranges::count(names, "waiting"), 0);
+  EXPECT_EQ(std::ranges::count(names, "canplay"), 0);
+}
+
+TEST_F(MachineTest,
+       CrossingTheRebufferThresholdBackAndForthOnlyFiresCanPlayThrough) {
+  ToPlayingWithALongBuffer();
+  source_->Hold();
+  const std::int64_t end_ms =
+      machine_->GetBufferedRange()->end.InMicroseconds() / 1000;
+  for (int round = 0; round < 3; ++round) {
+    SetMediaTime(end_ms - 50);
+    Tick();
+    ASSERT_EQ(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+    EXPECT_EQ(WithoutTimeUpdates(Pull()), Names{});
+    SetMediaTime(end_ms - 5000);
+    Tick();
+    ASSERT_EQ(machine_->GetReadyState(), ReadyState::kHaveEnoughData);
+    EXPECT_EQ(WithoutTimeUpdates(Pull()), (Names{"canplaythrough"}));
+  }
+  EXPECT_EQ(Fake()->Rates(), (std::vector<double>{0.0, 1.0}));
+}
+
+TEST_F(MachineTest, StarvationNeedsTheRebufferThresholdAndAReadyPortToResume) {
+  ToPlayingWithALongBuffer();
+  source_->Hold();
+  SetMediaTime(8100);
+  PortState(PlayerState::kStarved);
+  EXPECT_EQ(Pull(), (Names{"timeupdate", "waiting"}));
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  EXPECT_EQ(Fake()->Rates().back(), 0.0);
+  for (int round = 0; round < 8; ++round) {
+    DeliverQueued();
+    Feed(1);
+  }
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  PortState(PlayerState::kReady);
+  EXPECT_GE(Ahead(), config_.buffer.start_threshold_ms);
+  EXPECT_LT(Ahead(), config_.buffer.rebuffer_threshold_ms);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveCurrentData);
+  EXPECT_EQ(Fake()->Rates().back(), 0.0);
+  for (int round = 0; round < 12; ++round) {
+    DeliverQueued();
+  }
+  EXPECT_GE(Ahead(), config_.buffer.rebuffer_threshold_ms);
+  EXPECT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  EXPECT_EQ(Fake()->Rates().back(), 1.0);
+  EXPECT_EQ(Pull(), (Names{"canplay", "playing", "canplaythrough"}));
+}
+
+TEST_F(MachineTest, AfterResumingFromStarvationTheBufferMayShrinkAgain) {
+  ToPlayingWithALongBuffer();
+  source_->Hold();
+  SetMediaTime(8100);
+  PortState(PlayerState::kStarved);
+  for (int round = 0; round < 20; ++round) {
+    DeliverQueued();
+    Feed(1);
+  }
+  PortState(PlayerState::kReady);
+  PortState(PlayerState::kPresenting);
+  Pull();
+  ASSERT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  SetMediaTime((machine_->GetBufferedRange()->end.InMicroseconds() / 1000) -
+               50);
+  Tick();
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+  EXPECT_EQ(Fake()->Rates().back(), 1.0);
+}
+
+TEST_F(MachineTest, ASeekResumesAtTheStartThresholdAfterPlaybackStarted) {
+  ToPlayingWithALongBuffer();
+  source_->Hold();
+  Seek(15000);
+  SetMediaTime(15000);
+  Pull();
+  DeliverQueued();
+  PortState(PlayerState::kReady);
+  EXPECT_LT(Ahead(), config_.buffer.rebuffer_threshold_ms);
+  EXPECT_GE(Ahead(), config_.buffer.start_threshold_ms);
+  EXPECT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+}
+
+TEST_F(MachineTest, ASeekDuringStarvationResumesAtTheStartThreshold) {
+  ToPlayingWithALongBuffer();
+  source_->Hold();
+  SetMediaTime(8100);
+  PortState(PlayerState::kStarved);
+  Pull();
+  Seek(15000);
+  SetMediaTime(15000);
+  Pull();
+  DeliverQueued();
+  PortState(PlayerState::kReady);
+  EXPECT_LT(Ahead(), config_.buffer.rebuffer_threshold_ms);
+  EXPECT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
 }
 
 TEST_F(MachineTest, WritesAloneDoNotResumeAStarvedPlayer) {
@@ -2380,6 +2551,26 @@ void ReportRecreate(penumbra::test::FakePlayer* player) {
                          .category = penumbra::PortErrorCategory::kPlatform,
                          .recovery = penumbra::RecoveryHint::kRecreate})
           .ok());
+}
+
+TEST_F(MachineTest, APortPlayerGetsNoRecorderUnlessOneIsConfigured) {
+  Create();
+  Load();
+  Open();
+  ASSERT_NE(port_.LatestPlayer(), nullptr);
+  EXPECT_EQ(port_.LatestPlayer()->Config().evidence, nullptr);
+}
+
+TEST_F(MachineTest, TheRecorderIsHandedToEveryPortPlayer) {
+  const auto recorder = std::make_shared<CountingRecorder>();
+  config_.evidence = recorder;
+  ToPlaying();
+  ASSERT_NE(port_.LatestPlayer(), nullptr);
+  EXPECT_EQ(port_.LatestPlayer()->Config().evidence, recorder);
+  Do([this] { ReportRecreate(Fake()); });
+  ASSERT_EQ(port_.PlayersCreated(), 2);
+  EXPECT_EQ(port_.LatestPlayer()->Config().evidence, recorder);
+  EXPECT_EQ(recorder->Records(), 0);
 }
 
 TEST_F(MachineTest, RecreateHintRebuildsThePlayerAndResumes) {
@@ -2739,10 +2930,12 @@ TEST_F(MachineTest, EveryLegalTransitionIsExercised) {
 
   Reach(S::kBuffering);
   Do([this] { source_->Release(); });
+  PortState(PlayerState::kReady);
 
   Reach(S::kBuffering);
   Pause();
   Do([this] { source_->Release(); });
+  PortState(PlayerState::kReady);
 
   Reach(S::kBuffering);
   PortState(PlayerState::kEndOfStream);
@@ -2933,6 +3126,52 @@ TEST_F(MachineTest, ShrinkingDurationBelowThePositionSeeksToTheEnd) {
   Do([this] { source_->sink->OnDurationChanged(MediaTime::FromSeconds(1)); });
   EXPECT_EQ(Pull(), (Names{"durationchange", "seeking"}));
   EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromSeconds(1));
+}
+
+TEST_F(MachineTest, DroppedFramesAreReportedAsTheyAccumulate) {
+  std::vector<uint64_t> reported;
+  config_.on_frames_dropped = [&reported](uint64_t count) {
+    reported.push_back(count);
+  };
+  ToPlaying();
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_TRUE(reported.empty());
+  Fake()->SetDroppedFrames(3);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(reported, (std::vector<uint64_t>{3}));
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(reported, (std::vector<uint64_t>{3}));
+  Fake()->SetDroppedFrames(5);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(reported, (std::vector<uint64_t>{3, 2}));
+}
+
+TEST_F(MachineTest, DroppedFramesAreNotLostOrRepeatedAcrossASeek) {
+  std::vector<uint64_t> reported;
+  config_.on_frames_dropped = [&reported](uint64_t count) {
+    reported.push_back(count);
+  };
+  ToPlaying();
+  Fake()->SetDroppedFrames(4);
+  Seek(1000);
+  EXPECT_EQ(reported, (std::vector<uint64_t>{4}));
+  Preroll(1);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(reported, (std::vector<uint64_t>{4}));
+  Fake()->SetDroppedFrames(2);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(reported, (std::vector<uint64_t>{4, 2}));
+}
+
+TEST_F(MachineTest, DroppedFramesAreReportedBeforeALoadReplacesThePort) {
+  std::vector<uint64_t> reported;
+  config_.on_frames_dropped = [&reported](uint64_t count) {
+    reported.push_back(count);
+  };
+  ToPlaying();
+  Fake()->SetDroppedFrames(6);
+  Load();
+  EXPECT_EQ(reported, (std::vector<uint64_t>{6}));
 }
 
 TEST_F(MachineTest, QueueNotifiesWhenFirstEventArrives) {

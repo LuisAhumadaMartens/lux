@@ -265,6 +265,7 @@ export class LuxPlayer extends EventTarget {
     this.mediaOutput = null;
     this.pumpTimer = null;
     this.ui = null;
+    this.captions = null;
     LuxPlayer.instances.set(token, new WeakRef(this));
   }
 
@@ -293,6 +294,7 @@ export class LuxPlayer extends EventTarget {
     this.cancelPendingPlay("AbortError", "Player was disposed before playback began");
     this.disposed = true;
     this.ui?.release();
+    this.captions?.release();
     if (this.pumpTimer !== null) {
       clearInterval(this.pumpTimer);
       this.pumpTimer = null;

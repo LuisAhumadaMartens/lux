@@ -149,6 +149,9 @@ Whether the source left the line to the renderer. An automatic cue sits on the l
 \var umbra::player::TextCue::ass_placement
 ASS/SSA placement mode. Defaults to `kNotAss`; the parser sets it for ASS/SSA cues.
 
+\var umbra::player::TextCue::ass_script_height
+Height of the ASS/SSA script layout in script units (`PlayResY`), the unit of every run `font_size` in an ASS/SSA cue. Zero for other cue sources, whose run sizes are in renderer pixels. A renderer scales run sizes by the height of the video rectangle divided by this value.
+
 \var umbra::player::TextCue::fade_in_seconds
 Fade-in duration in seconds when supplied by the source format.
 

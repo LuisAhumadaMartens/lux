@@ -21,6 +21,7 @@ struct PlayerSetVolume {
 struct PlayerSetMuted {
   bool muted = false;
 };
+struct PlayerToggleCaptions {};
 struct RequestPresentation {
   PresentationMode mode = PresentationMode::kInline;
 };
@@ -43,9 +44,9 @@ struct SetCaptionMirroring {
 
 using Effect =
     std::variant<PlayerPlay, PlayerPause, PlayerSeek, PlayerSetVolume,
-                 PlayerSetMuted, RequestPresentation, StartTimer, BackToApp,
-                 CustomAction, MenuChoice, SkipAdRequested,
-                 SetCaptionMirroring>;
+                 PlayerSetMuted, PlayerToggleCaptions, RequestPresentation,
+                 StartTimer, BackToApp, CustomAction, MenuChoice,
+                 SkipAdRequested, SetCaptionMirroring>;
 
 struct SequencedEffect {
   std::uint64_t sequence = 0;

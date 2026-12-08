@@ -23,6 +23,7 @@
 #include "umbra/player/player.h"
 #include "umbra/player/settings.h"
 #include "umbra/player/settings_access.h"
+#include "umbra/player/text_track.h"
 #include "umbra/player/time_ranges.h"
 #include "umbra/player/tracks.h"
 #include "umbra/ui/driver.h"
@@ -107,6 +108,12 @@ class EventProbe {
                                           PlayerSignal::kTracksChanged);
     Listen<player::VideoTracksChangeEvent>(player, "video change",
                                            PlayerSignal::kTracksChanged);
+    Listen<player::TextTrackAddEvent>(player, "text addtrack",
+                                      PlayerSignal::kTracksChanged);
+    Listen<player::TextTrackRemoveEvent>(player, "text removetrack",
+                                         PlayerSignal::kTracksChanged);
+    Listen<player::TextTracksChangeEvent>(player, "text change",
+                                          PlayerSignal::kTracksChanged);
   }
 
   std::vector<Entry> Take() {
@@ -395,6 +402,45 @@ TEST_F(PlayerUiAdapterSignalTest, ARemovedVideoTrackReachesTheObserver) {
   source_->description.video_tracks.pop_back();
   Open();
   ExpectForwarded("video removetrack", PlayerSignal::kTracksChanged);
+}
+
+TEST_F(PlayerUiAdapterSignalTest, AnAddedTextTrackReachesTheObserver) {
+  Observe();
+  ToMetadata();
+  Settle();
+  Do([this] {
+    static_cast<void>(player_->AddTextTrack(player::TextTrackKind::kSubtitles,
+                                            "English", "en"));
+  });
+  ExpectForwarded("text addtrack", PlayerSignal::kTracksChanged);
+}
+
+TEST_F(PlayerUiAdapterSignalTest, ARemovedTextTrackReachesTheObserver) {
+  Observe();
+  ToMetadata();
+  Do([this] {
+    static_cast<void>(player_->AddTextTrack(player::TextTrackKind::kSubtitles,
+                                            "English", "en"));
+  });
+  Settle();
+  Do([this] {
+    const std::shared_ptr<player::TextTrack> track =
+        player_->text_tracks().item(0);
+    ASSERT_NE(track, nullptr);
+    EXPECT_TRUE(player_->text_tracks().Remove(track->id()));
+  });
+  ExpectForwarded("text removetrack", PlayerSignal::kTracksChanged);
+}
+
+TEST_F(PlayerUiAdapterSignalTest, ATextTracksChangeReachesTheObserver) {
+  Observe();
+  ToMetadata();
+  Settle();
+  Do([this] {
+    static_cast<void>(player_->AddTextTrack(player::TextTrackKind::kCaptions,
+                                            "English", "en"));
+  });
+  ExpectForwarded("text change", PlayerSignal::kTracksChanged);
 }
 
 TEST_F(PlayerUiAdapterSignalTest, AnAudioSelectionReachesTheObserver) {
@@ -738,6 +784,129 @@ TEST_F(PlayerUiAdapterTest, TracksFollowTheEnabledAudioTrack) {
   ASSERT_EQ(tracks.audio.size(), 2U);
   EXPECT_FALSE(tracks.audio[0].selected);
   EXPECT_TRUE(tracks.audio[1].selected);
+}
+
+TEST_F(PlayerUiAdapterTest, TracksListSubtitleAndCaptionTracksOnly) {
+  Attach();
+  ToTracks();
+  Do([this] {
+    static_cast<void>(player_->AddTextTrack(player::TextTrackKind::kSubtitles,
+                                            "English", "en"));
+    static_cast<void>(
+        player_->AddTextTrack(player::TextTrackKind::kCaptions, "", "es"));
+    static_cast<void>(player_->AddTextTrack(player::TextTrackKind::kChapters,
+                                            "Chapters", "en"));
+    static_cast<void>(
+        player_->AddTextTrack(player::TextTrackKind::kMetadata, "Timed", "en"));
+    static_cast<void>(player_->AddTextTrack(
+        player::TextTrackKind::kDescriptions, "Described", "en"));
+  });
+  const ui::TrackCatalogue tracks = adapter_->Tracks();
+  ASSERT_EQ(tracks.text.size(), 2U);
+  EXPECT_EQ(tracks.text[0].label, "English");
+  EXPECT_EQ(tracks.text[0].language, "en");
+  EXPECT_EQ(tracks.text[0].kind, ui::TextOptionKind::kSubtitles);
+  EXPECT_FALSE(tracks.text[0].showing);
+  EXPECT_EQ(tracks.text[1].label, "");
+  EXPECT_EQ(tracks.text[1].language, "es");
+  EXPECT_EQ(tracks.text[1].kind, ui::TextOptionKind::kCaptions);
+  EXPECT_NE(tracks.text[0].id, tracks.text[1].id);
+}
+
+TEST_F(PlayerUiAdapterTest, SelectTextShowsTheChosenTrackAndDisablesTheOthers) {
+  Attach();
+  ToTracks();
+  std::string first;
+  std::string second;
+  Do([&] {
+    first =
+        player_
+            ->AddTextTrack(player::TextTrackKind::kSubtitles, "English", "en")
+            ->id();
+    second =
+        player_->AddTextTrack(player::TextTrackKind::kCaptions, "Spanish", "es")
+            ->id();
+    player_->text_tracks().item(0)->set_mode(player::TextTrackMode::kShowing);
+  });
+  bool selected = false;
+  Do([&] { selected = adapter_->SelectText(second); });
+  EXPECT_TRUE(selected);
+  ui::TrackCatalogue tracks = adapter_->Tracks();
+  ASSERT_EQ(tracks.text.size(), 2U);
+  EXPECT_FALSE(tracks.text[0].showing);
+  EXPECT_TRUE(tracks.text[1].showing);
+  Do([this] {
+    EXPECT_EQ(player_->text_tracks().item(0)->mode(),
+              player::TextTrackMode::kDisabled);
+    EXPECT_EQ(player_->text_tracks().item(1)->mode(),
+              player::TextTrackMode::kShowing);
+  });
+  Do([&] { selected = adapter_->SelectText(first); });
+  EXPECT_TRUE(selected);
+  tracks = adapter_->Tracks();
+  EXPECT_TRUE(tracks.text[0].showing);
+  EXPECT_FALSE(tracks.text[1].showing);
+}
+
+TEST_F(PlayerUiAdapterTest, SelectTextRefusesAnUnknownOrUnlistedTrack) {
+  Attach();
+  ToTracks();
+  std::string chapters;
+  Do([&] {
+    chapters =
+        player_
+            ->AddTextTrack(player::TextTrackKind::kChapters, "Chapters", "en")
+            ->id();
+    player_->text_tracks().item(0)->set_mode(player::TextTrackMode::kHidden);
+  });
+  bool unknown = true;
+  bool unlisted = true;
+  Do([&] {
+    unknown = adapter_->SelectText("missing");
+    unlisted = adapter_->SelectText(chapters);
+  });
+  EXPECT_FALSE(unknown);
+  EXPECT_FALSE(unlisted);
+  Do([this] {
+    EXPECT_EQ(player_->text_tracks().item(0)->mode(),
+              player::TextTrackMode::kHidden);
+  });
+}
+
+TEST_F(PlayerUiAdapterTest, HideTextDisablesEverySubtitleAndCaptionTrack) {
+  Attach();
+  ToTracks();
+  Do([this] {
+    static_cast<void>(player_->AddTextTrack(player::TextTrackKind::kSubtitles,
+                                            "English", "en"));
+    static_cast<void>(player_->AddTextTrack(player::TextTrackKind::kCaptions,
+                                            "Spanish", "es"));
+    static_cast<void>(
+        player_->AddTextTrack(player::TextTrackKind::kMetadata, "Timed", "en"));
+    player_->text_tracks().item(0)->set_mode(player::TextTrackMode::kShowing);
+    player_->text_tracks().item(1)->set_mode(player::TextTrackMode::kHidden);
+    player_->text_tracks().item(2)->set_mode(player::TextTrackMode::kHidden);
+  });
+  Do([this] { adapter_->HideText(); });
+  Do([this] {
+    EXPECT_EQ(player_->text_tracks().item(0)->mode(),
+              player::TextTrackMode::kDisabled);
+    EXPECT_EQ(player_->text_tracks().item(1)->mode(),
+              player::TextTrackMode::kDisabled);
+    EXPECT_EQ(player_->text_tracks().item(2)->mode(),
+              player::TextTrackMode::kHidden);
+  });
+  for (const ui::TextOption& option : adapter_->Tracks().text) {
+    EXPECT_FALSE(option.showing);
+  }
+}
+
+TEST_F(PlayerUiAdapterTest, SetRateChangesThePlaybackRateAndTheCatalogue) {
+  Attach();
+  Do([this] { adapter_->SetRate(1.5); });
+  Do([this] { EXPECT_EQ(player_->playback_rate(), 1.5); });
+  EXPECT_EQ(adapter_->Tracks().rate, 1.5);
+  EXPECT_EQ(Sample().rate, 1.5);
 }
 
 TEST_F(PlayerUiAdapterTest, PlayStartsPlayback) {
@@ -1158,7 +1327,7 @@ TEST_F(PlayerUiDriverTest, TheMenuListsTheTracksOfTheRealPlayer) {
   Dispatch();
   const auto snapshot = driver_->TakeSnapshot();
   ASSERT_NE(snapshot->menu.root, nullptr);
-  ASSERT_EQ(snapshot->menu.root->children.size(), 2U);
+  ASSERT_EQ(snapshot->menu.root->children.size(), 3U);
   const ui::MenuNode& audio = snapshot->menu.root->children[0];
   const ui::MenuNode& quality = snapshot->menu.root->children[1];
   EXPECT_EQ(audio.id, "audio");
@@ -1173,6 +1342,49 @@ TEST_F(PlayerUiDriverTest, TheMenuListsTheTracksOfTheRealPlayer) {
   EXPECT_TRUE(quality.children[0].selected);
   EXPECT_EQ(quality.children[1].id, "quality:track:video-low");
   EXPECT_EQ(quality.children[2].id, "quality:track:video-high");
+}
+
+TEST_F(PlayerUiDriverTest, ATextTrackAddsTheCaptionsMenuAndTheCKeyTogglesIt) {
+  Drive();
+  ToPrerolled();
+  Dispatch();
+  Do([this] {
+    static_cast<void>(player_->AddTextTrack(player::TextTrackKind::kSubtitles,
+                                            "English", "en"));
+  });
+  Dispatch();
+  auto snapshot = driver_->TakeSnapshot();
+  ASSERT_EQ(snapshot->menu.root->children.size(), 4U);
+  EXPECT_EQ(snapshot->menu.root->children[2].id, "captions");
+  EXPECT_TRUE(snapshot->menu.root->children[2].children[0].selected);
+  Do([this] { EXPECT_TRUE(driver_->DispatchKey("c")); });
+  Do([this] {
+    EXPECT_EQ(player_->text_tracks().item(0)->mode(),
+              player::TextTrackMode::kShowing);
+  });
+  Dispatch();
+  snapshot = driver_->TakeSnapshot();
+  EXPECT_TRUE(snapshot->menu.root->children[2].children[1].selected);
+  EXPECT_FALSE(snapshot->menu.root->children[2].children[0].selected);
+  Do([this] { EXPECT_TRUE(driver_->DispatchKey("c")); });
+  Do([this] {
+    EXPECT_EQ(player_->text_tracks().item(0)->mode(),
+              player::TextTrackMode::kDisabled);
+  });
+}
+
+TEST_F(PlayerUiDriverTest, ASpeedChoiceChangesTheRateOfTheRealPlayer) {
+  Drive();
+  ToPrerolled();
+  Dispatch();
+  PickMenuItem(2, 4);
+  Do([this] { EXPECT_EQ(player_->playback_rate(), 1.5); });
+  Dispatch();
+  const auto snapshot = driver_->TakeSnapshot();
+  const ui::MenuNode& speed = snapshot->menu.root->children[2];
+  EXPECT_EQ(speed.id, "speed");
+  EXPECT_TRUE(speed.children[4].selected);
+  EXPECT_FALSE(speed.children[2].selected);
 }
 
 TEST_F(PlayerUiDriverTest, TogglePlayStartsTheRealPlayer) {
@@ -1276,7 +1488,7 @@ TEST_F(PlayerUiDriverTest, ADriverAttachedMidPlaybackReproducesThePlayer) {
   EXPECT_EQ(snapshot->modes.phase, ui::PlaybackPhase::kPlaying);
   EXPECT_EQ(snapshot->seek_bar.duration_us, 3'000'000);
   ASSERT_NE(snapshot->menu.root, nullptr);
-  EXPECT_EQ(snapshot->menu.root->children.size(), 2U);
+  EXPECT_EQ(snapshot->menu.root->children.size(), 3U);
 }
 
 TEST_F(PlayerUiDriverTest, AFailedLoadShowsTheErrorPanel) {

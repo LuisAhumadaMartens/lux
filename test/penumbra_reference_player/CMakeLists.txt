@@ -4,6 +4,7 @@ add_executable(penumbra_reference_player_test
   decoder_chain_test.cc
   decoder_selection_test.cc
   drop_attribution_test.cc
+  frame_stamp_test.cc
   media_clock_test.cc
   player_test.cc
   presentation_controller_test.cc

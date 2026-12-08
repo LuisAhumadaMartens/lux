@@ -133,6 +133,7 @@ typedef int32_t lux_status;
 #define LUX_UI_INTENT_CANCEL_PIP 38
 #define LUX_UI_INTENT_APP_BACKGROUNDED 39
 #define LUX_UI_INTENT_APP_FOREGROUNDED 40
+#define LUX_UI_INTENT_TOGGLE_CAPTIONS 41
 
 typedef struct lux_event {
   uint32_t struct_size;

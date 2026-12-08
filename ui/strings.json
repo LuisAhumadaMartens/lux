@@ -176,6 +176,24 @@
       }
     },
     {
+      "key": "menu.captions",
+      "description": "Settings menu entry that opens the list of subtitle and caption tracks.",
+      "arguments": {},
+      "locales": {
+        "en": "Captions",
+        "ru": "Субтитры"
+      }
+    },
+    {
+      "key": "menu.captions.off",
+      "description": "Captions menu choice that hides every subtitle and caption track.",
+      "arguments": {},
+      "locales": {
+        "en": "Off",
+        "ru": "Выкл."
+      }
+    },
+    {
       "key": "menu.literal",
       "description": "Menu entry whose text comes from the media, such as an audio track name or a quality level. The text is shown as given.",
       "arguments": {
@@ -202,6 +220,24 @@
       "locales": {
         "en": "Auto",
         "ru": "Авто"
+      }
+    },
+    {
+      "key": "menu.speed",
+      "description": "Settings menu entry that opens the list of playback speeds.",
+      "arguments": {},
+      "locales": {
+        "en": "Speed",
+        "ru": "Скорость"
+      }
+    },
+    {
+      "key": "menu.speed.normal",
+      "description": "Speed menu choice for playing at the normal rate, shown instead of a multiplier.",
+      "arguments": {},
+      "locales": {
+        "en": "Normal",
+        "ru": "Обычная"
       }
     },
     {

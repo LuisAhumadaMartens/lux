@@ -185,13 +185,20 @@ arrives. When the store is at the end of a track, the grant carries `EndOfStream
 |-------|-----------|
 | `HAVE_NOTHING` | No metadata |
 | `HAVE_METADATA` | The port has not reported `kReady` for this generation |
-| `HAVE_CURRENT_DATA` | The port is ready and `Ahead(position)` is below the threshold, or the port reported `kStarved` and has not reported `kReady` since |
-| `HAVE_FUTURE_DATA` | The port is ready or presenting and `Ahead(position)` is at least the threshold |
+| `HAVE_CURRENT_DATA` | The port is ready and `Ahead(position)` has not yet reached the threshold since the last seek or load, or the port reported `kStarved` and has not reported `kReady` since |
+| `HAVE_FUTURE_DATA` | The port is ready or presenting and `Ahead(position)` has reached the threshold |
 | `HAVE_ENOUGH_DATA` | As above with the larger amount of the [playback state machine](playback-state-machine.md#readystate) |
 
-The threshold is `buffer.start_threshold_ms` before playback first starts and `buffer.rebuffer_threshold_ms`
-afterwards, as [buffering](buffering.md) describes. The amount ahead no longer depends on what the port has
-accepted, so both thresholds are reachable on every port.
+The thresholds gate the way up. Once `readyState` has reached `HAVE_FUTURE_DATA` it stays there, whatever
+`Ahead(position)` becomes, until the port reports `kStarved`, a seek begins or a new source loads.
+`HAVE_ENOUGH_DATA` falls back to `HAVE_FUTURE_DATA` when `Ahead(position)` drops below its amount and never
+further. A buffer that shrinks while the port still presents therefore fires no `waiting` and keeps the port rate;
+only the port, which knows that it has run out of output, can stall playback.
+
+The threshold is `buffer.start_threshold_ms` after a load and after a seek, and `buffer.rebuffer_threshold_ms`
+from a `kStarved` until the port reports `kPresenting` again, as [buffering](buffering.md) describes. A seek during
+a stall returns to the start threshold. The amount ahead no longer depends on what the port has accepted, so both
+thresholds are reachable on every port.
 
 ### Invariants
 
@@ -203,6 +210,7 @@ accepted, so both thresholds are reachable on every port.
 | U4 | Unread samples are never evicted, and a rewind either moves every track or none |
 | U5 | `readyState` is at least `HAVE_FUTURE_DATA` only after `kReady` in the generation and not between `kStarved` and the next `kReady` |
 | U6 | A positive rate is applied only at `HAVE_FUTURE_DATA` or above |
+| U8 | While the port presents, `Ahead(position)` falling below a threshold neither lowers `readyState` below `HAVE_FUTURE_DATA` nor fires `waiting`; only `kStarved` does |
 | U7 | A sample enters the store only with the current source generation, whatever the port ticket is |
 
 `SampleStoreTest` covers the store's part of U2 and U4: read order, retention, the end of a track, eviction that
@@ -216,6 +224,7 @@ state machine's part:
 | U3 | `AWriteNeverExceedsItsGrant`, `SmallerBatchesAreStoredAndServedAsGrantsArrive` |
 | U5 | `WritesAloneDoNotResumeAStarvedPlayer`, `StarvedPortBuffersUntilThePortIsReadyAgain`, `StarvationWhilePausedSettlesInPausedOnceReady`, `StarvedIsIgnoredUnlessThePortWasPresenting`, `SeekWhileStarvedAbandonsTheStall` |
 | U6 | `APositiveRateWaitsForFutureData`, `TheRebufferThresholdIsReachableWithASmallPortGrant` |
+| U8 | `FallingBelowTheRebufferThresholdWhilePresentingDoesNotStall`, `CrossingTheRebufferThresholdBackAndForthOnlyFiresCanPlayThrough`, `StarvationNeedsTheRebufferThresholdAndAReadyPortToResume`, `AfterResumingFromStarvationTheBufferMayShrinkAgain`, `ASeekResumesAtTheStartThresholdAfterPlaybackStarted`, `ASeekDuringStarvationResumesAtTheStartThreshold` |
 
 U4 and U7 have their state-machine tests with the buffered seek (#904):
 
