@@ -32,6 +32,7 @@ namespace {
 using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
+using ::testing::Not;
 
 constexpr uint32_t kVideo = 1;
 constexpr uint32_t kAudio = 2;
@@ -87,6 +88,8 @@ std::string Describe(const PlayerEvent& event) {
       name = "ready";
     } else if (state->state == PlayerState::kPresenting) {
       name = "presenting";
+    } else if (state->state == PlayerState::kStarved) {
+      name = "starved";
     }
     if (state->track_id.has_value()) {
       absl::StrAppend(&name, ":", *state->track_id);
@@ -106,8 +109,12 @@ std::string Describe(const FakeCommand& command) {
                     command.media ? ":media" : ":init");
   } else if (command.name == "remove") {
     absl::StrAppend(&text, ":", command.track_id, ":",
-                    command.start.InMicroseconds() / 1000, "-",
-                    command.end.InMicroseconds() / 1000);
+                    command.start.InMicroseconds() / 1000, "-");
+    if (command.end.is_infinite()) {
+      absl::StrAppend(&text, "end");
+    } else {
+      absl::StrAppend(&text, command.end.InMicroseconds() / 1000);
+    }
   } else if (command.name == "reset" || command.name == "current_time") {
     if (command.start.is_finite()) {
       absl::StrAppend(&text, ":", command.start.InMicroseconds() / 1000);
@@ -231,6 +238,26 @@ class MsePlayerTest : public ::testing::Test {
     }
     recorder_->events.clear();
     return described;
+  }
+
+  std::vector<std::string> States() {
+    std::vector<std::string> states;
+    for (std::string& event : Events()) {
+      if (!event.starts_with("needs:")) {
+        states.push_back(std::move(event));
+      }
+    }
+    return states;
+  }
+
+  std::vector<std::string> Moves() {
+    std::vector<std::string> moves;
+    for (std::string& command : Commands()) {
+      if (command.starts_with("current_time")) {
+        moves.push_back(std::move(command));
+      }
+    }
+    return moves;
   }
 
   std::vector<std::string> Commands() {
@@ -506,7 +533,7 @@ TEST_F(MsePlayerTest,
   EXPECT_THAT(Commands(), Contains("current_time:10000"));
 }
 
-TEST_F(MsePlayerTest, PresentingFollowsTheElementAndUnderflowReportsReady) {
+TEST_F(MsePlayerTest, PresentingFollowsTheElementAndUnderflowReportsStarved) {
   Create();
   Fill(kVideo, 0, 2000);
   Fill(kAudio, 0, 2000);
@@ -522,18 +549,128 @@ TEST_F(MsePlayerTest, PresentingFollowsTheElementAndUnderflowReportsReady) {
 
   source_.Play(absl::Seconds(2));
   source_.Notify();
-  EXPECT_THAT(Events(), ElementsAre("ready"));
+  EXPECT_THAT(States(), ElementsAre("starved"));
   EXPECT_EQ(Now(), Ms(2000));
+  source_.Notify();
+  EXPECT_THAT(States(), IsEmpty());
 
   Fill(kVideo, 2000, 2000);
   Fill(kAudio, 2000, 2000);
-  static_cast<void>(Events());
+  EXPECT_THAT(States(), IsEmpty());
   source_.Notify();
-  EXPECT_THAT(Events(), ElementsAre("presenting"));
+  EXPECT_THAT(States(), ElementsAre("ready", "presenting"));
+  EXPECT_THAT(Moves(), IsEmpty());
 
   ASSERT_TRUE(player_->SetPlaybackRate(0.0).ok());
   source_.Notify();
   EXPECT_THAT(Events(), ElementsAre("ready"));
+}
+
+TEST_F(MsePlayerTest, RecoveryAfterStarvationReportsReadyThenPresenting) {
+  Create();
+  StartPresenting();
+  source_.Play(absl::Seconds(4));
+  source_.Notify();
+  ASSERT_THAT(States(), ElementsAre("starved"));
+
+  ASSERT_TRUE(Write(kVideo, 4000, 2000).ok());
+  ASSERT_TRUE(Write(kAudio, 4000, 2000).ok());
+  ASSERT_EQ(source_.Settle(2), 2U);
+  runner_->RunPending();
+  source_.Notify();
+  EXPECT_THAT(States(), ElementsAre("ready", "presenting"));
+}
+
+TEST_F(MsePlayerTest, AHoleBeyondToleranceInOneTrackStarvesAndWaitsForData) {
+  options_.gap_tolerance = TimeDelta::FromMilliseconds(500);
+  Create();
+  Fill(kVideo, 0, 2000);
+  Fill(kAudio, 0, 12000);
+  source_.Notify();
+  ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+  source_.Notify();
+  static_cast<void>(Events());
+  static_cast<void>(Commands());
+  Fill(kVideo, 8000, 4000);
+
+  source_.Play(absl::Seconds(2));
+  source_.Notify();
+  EXPECT_THAT(States(), ElementsAre("starved"));
+  EXPECT_THAT(Moves(), IsEmpty());
+  EXPECT_EQ(Now(), Ms(2000));
+
+  for (int round = 0; round < 3; ++round) {
+    source_.Play(absl::Seconds(1));
+    source_.Notify();
+  }
+  EXPECT_THAT(States(), IsEmpty());
+  EXPECT_THAT(Moves(), IsEmpty());
+  EXPECT_EQ(Now(), Ms(2000));
+
+  Fill(kVideo, 2000, 6000);
+  EXPECT_THAT(States(), IsEmpty());
+  source_.Notify();
+  EXPECT_THAT(States(), ElementsAre("ready", "presenting"));
+  EXPECT_THAT(Moves(), IsEmpty());
+}
+
+TEST_F(MsePlayerTest, AHoleWithinToleranceIsCrossedWithoutStarving) {
+  options_.gap_tolerance = TimeDelta::FromMilliseconds(500);
+  Create();
+  Fill(kVideo, 0, 2000);
+  Fill(kAudio, 0, 12000);
+  source_.Notify();
+  ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+  source_.Notify();
+  Fill(kVideo, 2300, 6000);
+  static_cast<void>(Events());
+  static_cast<void>(Commands());
+
+  source_.Play(absl::Seconds(2));
+  source_.Notify();
+  EXPECT_THAT(Moves(), ElementsAre("current_time:2300"));
+  EXPECT_THAT(States(), Not(Contains("starved")));
+  source_.Notify();
+  EXPECT_THAT(States(), Not(Contains("starved")));
+  EXPECT_EQ(Now(), Ms(2300));
+}
+
+TEST_F(MsePlayerTest, ASeekingElementIsNotStarved) {
+  Create();
+  StartPresenting();
+  ElementSnapshot snapshot = source_.Snapshot();
+  snapshot.epoch = ticket_;
+  snapshot.advancing = false;
+  snapshot.seeking = true;
+  snapshot.ready_state = ElementReadyState::kHaveMetadata;
+  source_.Deliver(snapshot);
+  EXPECT_THAT(States(), ElementsAre("ready"));
+}
+
+TEST_F(MsePlayerTest, AnElementPausedWithDataIsReadyNotStarved) {
+  Create();
+  StartPresenting();
+  ElementSnapshot snapshot = source_.Snapshot();
+  snapshot.epoch = ticket_;
+  snapshot.advancing = false;
+  snapshot.ready_state = ElementReadyState::kHaveEnoughData;
+  source_.Deliver(snapshot);
+  EXPECT_THAT(States(), ElementsAre("ready"));
+}
+
+TEST_F(MsePlayerTest, AStarvedPlayerThatIsPausedBecomesReadyOnRecovery) {
+  Create();
+  StartPresenting();
+  source_.Play(absl::Seconds(4));
+  source_.Notify();
+  ASSERT_THAT(States(), ElementsAre("starved"));
+  ASSERT_TRUE(player_->SetPlaybackRate(0.0).ok());
+  Fill(kVideo, 4000, 2000);
+  Fill(kAudio, 4000, 2000);
+  source_.Notify();
+  const std::vector<std::string> events = States();
+  EXPECT_THAT(events, Contains("ready"));
+  EXPECT_THAT(events, Not(Contains("presenting")));
 }
 
 TEST_F(MsePlayerTest, ReadyAndPresentingArriveTogetherWhenAlreadyPlaying) {
@@ -1154,6 +1291,334 @@ TEST_F(MsePlayerTest, CallbackDeliveryFailureStopsFurtherGrants) {
   source_.Notify();
   runner_->RunPending();
   EXPECT_THAT(Events(), IsEmpty());
+}
+
+class MsePlayerTruncationTest : public MsePlayerTest {
+ protected:
+  void StartFourSeconds() {
+    Create();
+    for (int64_t start = 0; start < 4000; start += 1000) {
+      Fill(kVideo, start, 1000);
+      Fill(kAudio, start, 1000);
+    }
+    source_.Notify();
+    ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+    source_.Notify();
+    source_.Play(absl::Seconds(1));
+    source_.Notify();
+    static_cast<void>(Events());
+    static_cast<void>(Commands());
+  }
+
+  absl::Status WriteReplacement(uint32_t track, int64_t start_ms,
+                                int64_t duration_ms, StreamConfig stream) {
+    std::vector<EncodedSample> samples = Samples(track, start_ms, duration_ms);
+    samples.front().config_change =
+        std::make_shared<const StreamInfo>(std::move(stream.info));
+    return player_->WriteSamples(ticket_, track, samples);
+  }
+};
+
+TEST_F(MsePlayerTruncationTest, TheGuardIsTheLimitTheWebPortDeclares) {
+  EXPECT_EQ(MsePlayerOptions{}.truncation_guard, TimeDelta::FromSeconds(1));
+  options_.truncation_guard = TimeDelta::FromMilliseconds(-1);
+  EXPECT_EQ(TryCreate({VideoStream()}).code(),
+            absl::StatusCode::kInvalidArgument);
+  options_.truncation_guard = TimeDelta::Infinite();
+  EXPECT_EQ(TryCreate({VideoStream()}).code(),
+            absl::StatusCode::kInvalidArgument);
+}
+
+TEST_F(MsePlayerTruncationTest, RejectionsChangeNothing) {
+  StartFourSeconds();
+  ASSERT_EQ(Now(), Ms(1000));
+
+  EXPECT_EQ(player_->TruncateTrack(ticket_ + 1, kVideo, Ms(3000)).code(),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(player_->TruncateTrack(ticket_, 9, Ms(3000)).code(),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(
+      player_->TruncateTrack(ticket_, kVideo, MediaTime::Unknown()).code(),
+      absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(
+      player_->TruncateTrack(ticket_, kVideo, MediaTime::Infinite()).code(),
+      absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(player_->TruncateTrack(ticket_, kVideo, Ms(1999)).code(),
+            absl::StatusCode::kOutOfRange);
+  EXPECT_EQ(player_->TruncateTrack(ticket_, kVideo, Ms(0)).code(),
+            absl::StatusCode::kOutOfRange);
+  EXPECT_TRUE(player_->TruncateTrack(ticket_ - 1, kVideo, Ms(0)).ok());
+
+  runner_->RunPending();
+  EXPECT_THAT(Commands(), IsEmpty());
+  EXPECT_THAT(Events(), IsEmpty());
+  EXPECT_TRUE(Write(kVideo, 4000, 1000).ok());
+}
+
+TEST_F(MsePlayerTruncationTest,
+       ATruncatedTrackCannotRestartAfterItsEndWasReported) {
+  Create({VideoStream()});
+  Fill(kVideo, 0, 1000);
+  ASSERT_TRUE(player_->EndOfStream(ticket_, kVideo).ok());
+  runner_->RunPending();
+  ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+  source_.Play(absl::Seconds(2));
+  source_.Notify();
+  ASSERT_THAT(Events(), Contains("eos"));
+  EXPECT_EQ(player_->TruncateTrack(ticket_, kVideo, Ms(5000)).code(),
+            absl::StatusCode::kFailedPrecondition);
+}
+
+TEST_F(MsePlayerTruncationTest, AStoppedPlayerCannotTruncate) {
+  StartFourSeconds();
+  ASSERT_TRUE(player_->Stop().ok());
+  EXPECT_EQ(player_->TruncateTrack(ticket_, kVideo, Ms(3000)).code(),
+            absl::StatusCode::kFailedPrecondition);
+}
+
+TEST_F(MsePlayerTruncationTest, RemovesTheTrackFromThePositionAndAsksForData) {
+  StartFourSeconds();
+  const MediaTime before = Now();
+
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(2000)).ok());
+  EXPECT_THAT(Commands(), ElementsAre("remove:1:2000-end"));
+  EXPECT_EQ(Write(kVideo, 4000, 1000).code(),
+            absl::StatusCode::kFailedPrecondition);
+  EXPECT_THAT(Events(), IsEmpty());
+
+  runner_->RunPending();
+  EXPECT_THAT(Events(), ElementsAre("needs:1:30"));
+  source_.Settle();
+  EXPECT_THAT(source_.Buffered(kVideo),
+              ElementsAre(BufferedRange{.start = Ms(0), .end = Ms(2000)}));
+  EXPECT_THAT(source_.Buffered(kAudio),
+              ElementsAre(BufferedRange{.start = Ms(0), .end = Ms(4000)}));
+  EXPECT_EQ(Now(), before);
+  EXPECT_THAT(Events(), IsEmpty());
+  EXPECT_THAT(Commands(), IsEmpty());
+}
+
+TEST_F(MsePlayerTruncationTest, TheOtherTrackKeepsItsGrantAndItsMedia) {
+  StartFourSeconds();
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(2000)).ok());
+  runner_->RunPending();
+  static_cast<void>(Commands());
+
+  EXPECT_TRUE(Write(kAudio, 4000, 1000).ok());
+  EXPECT_THAT(Commands(), ElementsAre("append:2:media"));
+}
+
+TEST_F(MsePlayerTruncationTest, TheReplacementStartsANewFragment) {
+  StartFourSeconds();
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(2000)).ok());
+  runner_->RunPending();
+  source_.Settle();
+  static_cast<void>(Commands());
+  const size_t created = muxers_->MutableState().created.size();
+
+  ASSERT_TRUE(WriteReplacement(kVideo, 2000, 1000, VideoStream()).ok());
+  EXPECT_THAT(Commands(), ElementsAre("append:1:init", "append:1:media"));
+  EXPECT_EQ(muxers_->MutableState().created.size(), created + 1);
+  source_.Settle();
+  EXPECT_THAT(source_.Buffered(kVideo),
+              ElementsAre(BufferedRange{.start = Ms(0), .end = Ms(3000)}));
+}
+
+TEST_F(MsePlayerTruncationTest,
+       AReplacementWithoutAConfigurationStillGetsAnInitialisationSegment) {
+  StartFourSeconds();
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(2000)).ok());
+  runner_->RunPending();
+  static_cast<void>(Commands());
+
+  ASSERT_TRUE(Write(kVideo, 2000, 1000).ok());
+  EXPECT_THAT(Commands(), ElementsAre("append:1:init", "append:1:media"));
+}
+
+TEST_F(MsePlayerTruncationTest, AReplacementOfAnotherTypeChangesTheBufferType) {
+  StartFourSeconds();
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(2000)).ok());
+  runner_->RunPending();
+  static_cast<void>(Commands());
+
+  ASSERT_TRUE(
+      WriteReplacement(kVideo, 2000, 1000, VideoStream(kVideo, "avc1.4d401e"))
+          .ok());
+  EXPECT_THAT(Commands(),
+              ElementsAre("change_type:video/mp4; codecs=\"avc1.4d401e\"",
+                          "append:1:init", "append:1:media"));
+}
+
+TEST_F(MsePlayerTruncationTest,
+       AppendsInFlightBehindTheCutAreDiscardedAndDoNotHoldTheGrant) {
+  options_.max_unsettled_segments = 2;
+  StartFourSeconds();
+  ASSERT_TRUE(Write(kVideo, 4000, 1000).ok());
+  runner_->RunPending();
+  ASSERT_TRUE(Write(kVideo, 5000, 1000).ok());
+  runner_->RunPending();
+  ASSERT_THAT(Events(), ElementsAre("needs:1:30"));
+  static_cast<void>(Commands());
+
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(3000)).ok());
+  EXPECT_THAT(Commands(), ElementsAre("remove:1:3000-end"));
+  runner_->RunPending();
+  EXPECT_THAT(Events(), ElementsAre("needs:1:30"));
+
+  source_.Settle();
+  EXPECT_THAT(source_.Buffered(kVideo),
+              ElementsAre(BufferedRange{.start = Ms(0), .end = Ms(3000)}));
+  EXPECT_THAT(Events(), IsEmpty());
+
+  ASSERT_TRUE(WriteReplacement(kVideo, 3000, 1000, VideoStream()).ok());
+  source_.Settle();
+  EXPECT_THAT(source_.Buffered(kVideo),
+              ElementsAre(BufferedRange{.start = Ms(0), .end = Ms(4000)}));
+}
+
+TEST_F(MsePlayerTruncationTest, AFailedDiscardedAppendIsStillAnError) {
+  StartFourSeconds();
+  ASSERT_TRUE(Write(kVideo, 4000, 1000).ok());
+  runner_->RunPending();
+  static_cast<void>(Events());
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(3000)).ok());
+  source_.fail_next_append = true;
+  source_.Settle(1);
+  EXPECT_THAT(Events(), ElementsAre("error:DATA_LOSS:0:1"));
+}
+
+TEST_F(MsePlayerTruncationTest, TheSettledEndNeverStaysBeyondTheCut) {
+  StartFourSeconds();
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(2000)).ok());
+  source_.Settle();
+  runner_->RunPending();
+  static_cast<void>(Events());
+
+  source_.EvictByUserAgent(kVideo, Ms(10000), Ms(11000));
+  EXPECT_THAT(Events(), IsEmpty());
+}
+
+TEST_F(MsePlayerTruncationTest,
+       AnAppendThatStraddlesTheCutKeepsItsHeadAndLosesItsTail) {
+  StartFourSeconds();
+  ASSERT_TRUE(Write(kVideo, 4000, 2000).ok());
+  static_cast<void>(Commands());
+
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(5000)).ok());
+  EXPECT_THAT(Commands(), ElementsAre("remove:1:5000-end"));
+  source_.Settle();
+  EXPECT_THAT(source_.Buffered(kVideo),
+              ElementsAre(BufferedRange{.start = Ms(0), .end = Ms(6000)}));
+  EXPECT_THAT(Events(), ElementsAre("needs:1:30"));
+}
+
+TEST_F(MsePlayerTruncationTest,
+       HeldSegmentsAfterTheCutAreDroppedAndThoseAcrossItAreTrimmed) {
+  options_.back_buffer_goal = TimeDelta::FromSeconds(30);
+  options_.max_unsettled_segments = 3;
+  source_.quota_bytes[kVideo] = 2500;
+  Create({VideoStream()});
+  Fill(kVideo, 0, 2000, 1000);
+  Fill(kVideo, 2000, 2000, 1000);
+  ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+  source_.Notify();
+  source_.Play(absl::Seconds(3));
+  source_.Notify();
+  ASSERT_TRUE(Write(kVideo, 4000, 2000, 1, 1000).ok());
+  runner_->RunPending();
+  ASSERT_TRUE(Write(kVideo, 6000, 2000, 1, 1000).ok());
+  runner_->RunPending();
+  source_.Settle();
+  static_cast<void>(Events());
+  static_cast<void>(Commands());
+
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(5000)).ok());
+  EXPECT_THAT(Commands(), ElementsAre("remove:1:5000-end"));
+  source_.Settle();
+  EXPECT_THAT(Commands(), ElementsAre("append:1:media", "remove:1:5000-end"));
+  source_.Settle();
+  EXPECT_THAT(source_.Buffered(kVideo),
+              ElementsAre(BufferedRange{.start = Ms(2000), .end = Ms(6000)}));
+  EXPECT_THAT(Events(), Contains("needs:1:30"));
+}
+
+TEST_F(MsePlayerTruncationTest,
+       ATrackThatWroteItsEndIsWithdrawnAndEndsAgainLater) {
+  Create({VideoStream()});
+  Fill(kVideo, 0, 1000);
+  Fill(kVideo, 1000, 1000);
+  ASSERT_TRUE(player_->EndOfStream(ticket_, kVideo).ok());
+  runner_->RunPending();
+  ASSERT_THAT(Commands(), Contains("end_of_stream"));
+  static_cast<void>(Events());
+
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(1000)).ok());
+  EXPECT_THAT(Commands(), ElementsAre("remove:1:1000-end"));
+  runner_->RunPending();
+  EXPECT_THAT(Events(), ElementsAre("needs:1:30"));
+  source_.Settle();
+  runner_->RunPending();
+  EXPECT_THAT(Commands(), IsEmpty());
+  EXPECT_THAT(Events(), IsEmpty());
+
+  ASSERT_TRUE(WriteReplacement(kVideo, 1000, 1000, VideoStream()).ok());
+  runner_->RunPending();
+  ASSERT_TRUE(player_->EndOfStream(ticket_, kVideo).ok());
+  source_.Settle();
+  runner_->RunPending();
+  EXPECT_THAT(Commands(), Contains("end_of_stream"));
+}
+
+TEST_F(MsePlayerTruncationTest,
+       NothingIsRemovedFromABufferThatNeverReceivedMedia) {
+  Create();
+  static_cast<void>(Events());
+  static_cast<void>(Commands());
+
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(2000)).ok());
+  EXPECT_THAT(Commands(), IsEmpty());
+  EXPECT_EQ(Write(kVideo, 0, 1000).code(),
+            absl::StatusCode::kFailedPrecondition);
+  runner_->RunPending();
+  EXPECT_THAT(Events(), ElementsAre("needs:1:30"));
+  EXPECT_TRUE(Write(kVideo, 0, 1000).ok());
+}
+
+TEST_F(MsePlayerTruncationTest, ReportsNoStateAndLeavesTheElementAlone) {
+  StartFourSeconds();
+  ASSERT_TRUE(player_->TruncateTrack(ticket_, kAudio, Ms(2000)).ok());
+  runner_->RunPending();
+  source_.Settle();
+  source_.Notify();
+
+  const auto events = Events();
+  EXPECT_THAT(events, ElementsAre("needs:2:48"));
+  const std::vector<std::string> commands = Commands();
+  EXPECT_THAT(commands, ElementsAre("remove:2:2000-end"));
+  EXPECT_EQ(Now(), Ms(1000));
+}
+
+TEST_F(MsePlayerTruncationTest, AStaleTruncationAfterASeekHasNoEffect) {
+  StartFourSeconds();
+  const SeekTicket old_ticket = ticket_;
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(0)).ok());
+  runner_->RunPending();
+  static_cast<void>(Commands());
+  static_cast<void>(Events());
+
+  EXPECT_TRUE(player_->TruncateTrack(old_ticket, kVideo, Ms(3000)).ok());
+  EXPECT_THAT(Commands(), IsEmpty());
+  runner_->RunPending();
+  EXPECT_THAT(Events(), IsEmpty());
+}
+
+TEST_F(MsePlayerTruncationTest, TheGuardFollowsTheOption) {
+  options_.truncation_guard = TimeDelta::FromMilliseconds(250);
+  StartFourSeconds();
+  EXPECT_EQ(player_->TruncateTrack(ticket_, kVideo, Ms(1249)).code(),
+            absl::StatusCode::kOutOfRange);
+  EXPECT_TRUE(player_->TruncateTrack(ticket_, kVideo, Ms(1250)).ok());
 }
 
 }

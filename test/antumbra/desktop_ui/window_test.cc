@@ -3,6 +3,9 @@
 #include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_mouse.h>
 #include <SDL3/SDL_platform.h>
+#include <SDL3/SDL_stdinc.h>
+#include <SDL3/SDL_timer.h>
+#include <SDL3/SDL_video.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -13,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -31,6 +35,8 @@
 #include "lux/desktop_ui/layout.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
+#include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/presenter_selection.h"
 #include "penumbra/desktop/video/sdl_session.h"
 #include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/components.h"
@@ -48,11 +54,13 @@
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/observability.h"
+#include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
 #include "umbra/player/settings_access.h"
 #include "umbra/player/source_router.h"
 #include "umbra/player/text_track.h"
+#include "umbra/settings/store.h"
 #include "umbra/ui/driver.h"
 #include "umbra/ui/input.h"
 #include "umbra/ui/state.h"
@@ -68,7 +76,9 @@ class DesktopWindowLifetimeTest : public ::testing::Test {
     if (std::string_view(SDL_GetPlatform()) == "Linux") {
       SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     }
-    auto port = penumbra::desktop::CreatePort();
+    penumbra::desktop::DesktopPortOptions port_options;
+    port_options.presenter_preference = preference_;
+    auto port = penumbra::desktop::CreatePort(std::move(port_options));
     ASSERT_TRUE(port.ok()) << port.status();
     umbra::player::PlayerOptions options;
     options.post_task = [this](std::function<void()> task,
@@ -134,6 +144,8 @@ class DesktopWindowLifetimeTest : public ::testing::Test {
     std::function<void()> run;
   };
 
+  penumbra::desktop::PresenterPreference preference_ =
+      penumbra::desktop::PresenterPreference::kSdlGpu;
   umbra::base::FakeTickClock clock_;
   std::vector<Task> tasks_;
   std::vector<std::string> traces_;
@@ -542,8 +554,9 @@ class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
         [this](std::string_view, umbra::player::TextTrackList*,
                const umbra::player::internal::TextTrackRoutingOptions&,
                const std::vector<std::string>&, bool,
-               const umbra::pipeline::CmcdOptions&,
-               std::size_t) -> std::unique_ptr<umbra::pipeline::SampleSource> {
+               const umbra::pipeline::CmcdOptions&, std::size_t,
+               const std::optional<umbra::settings::Snapshot>&)
+        -> std::unique_ptr<umbra::pipeline::SampleSource> {
       return std::make_unique<umbra::pipeline::test::FakeSampleSource>(source_);
     };
     dependencies.load_text_track =
@@ -765,6 +778,157 @@ TEST_F(DesktopWindowSeekTest, ChoosingAnAudioTrackFromTheMenuSwitchesIt) {
     EXPECT_TRUE(tracks.at(1).enabled);
   });
 }
+
+#ifdef __APPLE__
+
+constexpr std::uint64_t kLinkWaitNs = 2'000'000'000;
+constexpr std::uint64_t kSettleNs = 500'000'000;
+constexpr std::uint64_t kQuietNs = 1'000'000'000;
+constexpr std::int64_t kClockStepMs = 8;
+constexpr int kSettleRounds = 10;
+
+class CountingFrames final : public penumbra::VideoFrameSource {
+ public:
+  std::optional<penumbra::DecodedVideoFrame> TakeDueFrame(
+      penumbra::MediaTime time) noexcept override {
+    static_cast<void>(time);
+    ++calls;
+    return std::nullopt;
+  }
+  int calls = 0;
+};
+
+class DesktopWindowDisplayLinkTest : public DesktopWindowLifetimeTest {
+ protected:
+  DesktopWindowDisplayLinkTest() {
+    preference_ = penumbra::desktop::PresenterPreference::kAuto;
+  }
+
+  bool StartLinkDriven() {
+    sink_ = CreateSink();
+    if (sink_ == nullptr) {
+      return false;
+    }
+    auto* control = penumbra::desktop::GetDesktopWindowControl(*port_);
+    const auto statistics = control->GetPresenterStatistics();
+    if (!statistics.has_value() ||
+        statistics->capabilities.refresh_drive !=
+            penumbra::desktop::RefreshDrive::kDisplayLink) {
+      return false;
+    }
+    int count = 0;
+    SDL_Window** const windows = SDL_GetWindows(&count);
+    if (windows != nullptr) {
+      for (SDL_Window* const window : std::span<SDL_Window* const>(
+               windows, static_cast<std::size_t>(count))) {
+        SDL_SetWindowAlwaysOnTop(window, true);
+        SDL_RaiseWindow(window);
+      }
+      SDL_free(static_cast<void*>(windows));
+    }
+    frames_ = std::make_shared<CountingFrames>();
+    return sink_->Start(frames_).ok();
+  }
+
+  bool Loop(std::uint64_t duration_ns, const std::function<bool()>& done) {
+    const std::uint64_t deadline = SDL_GetTicksNS() + duration_ns;
+    while (SDL_GetTicksNS() < deadline && !done()) {
+      EXPECT_TRUE(window_->PumpEvents());
+      clock_.Advance(absl::Milliseconds(kClockStepMs));
+      static_cast<void>(window_->RenderFrame());
+    }
+    return done();
+  }
+
+  std::uint64_t Refreshes() const {
+    return internal::DesktopWindowAccess::RefreshCount(*window_);
+  }
+
+  std::uint64_t Events() const {
+    return internal::DesktopWindowAccess::EventCount(*window_);
+  }
+
+  std::uint64_t SettleUntilStill() {
+    std::uint64_t last = Refreshes();
+    for (int round = 0; round < kSettleRounds; ++round) {
+      static_cast<void>(Loop(kSettleNs, [] { return false; }));
+      const std::uint64_t now = Refreshes();
+      if (now == last) {
+        return now;
+      }
+      last = now;
+    }
+    return last;
+  }
+
+  std::unique_ptr<penumbra::VideoSink> sink_;
+  std::shared_ptr<CountingFrames> frames_;
+};
+
+TEST_F(DesktopWindowDisplayLinkTest, AStillWindowDrawsOnceAndThenSleeps) {
+  if (!StartLinkDriven()) {
+    GTEST_SKIP() << "No display-link presenter";
+  }
+  if (!Loop(kLinkWaitNs, [this] { return Refreshes() > 0; })) {
+    GTEST_SKIP() << "The display link does not fire here";
+  }
+  const std::uint64_t settled = SettleUntilStill();
+  const std::uint64_t events = Events();
+  const int taken = frames_->calls;
+  EXPECT_GE(settled, 1U);
+  EXPECT_GE(taken, 1);
+  static_cast<void>(Loop(kQuietNs, [] { return false; }));
+  EXPECT_LE(Refreshes() - settled, Events() - events);
+  EXPECT_LE(static_cast<std::uint64_t>(frames_->calls - taken),
+            Events() - events);
+}
+
+TEST_F(DesktopWindowDisplayLinkTest, AnEventAsksForOneMoreRefresh) {
+  if (!StartLinkDriven()) {
+    GTEST_SKIP() << "No display-link presenter";
+  }
+  if (!Loop(kLinkWaitNs, [this] { return Refreshes() > 0; })) {
+    GTEST_SKIP() << "The display link does not fire here";
+  }
+  const std::uint64_t settled = SettleUntilStill();
+  const std::uint64_t events = Events();
+  SDL_Event event{};
+  event.type = SDL_EVENT_KEY_DOWN;
+  event.key.key = SDLK_F12;
+  event.key.down = true;
+  ASSERT_TRUE(SDL_PushEvent(&event));
+  EXPECT_TRUE(Loop(kLinkWaitNs, [&] { return Refreshes() > settled; }));
+  static_cast<void>(Loop(kSettleNs, [] { return false; }));
+  const std::uint64_t after_event = Refreshes();
+  const std::uint64_t events_after = Events();
+  EXPECT_GE(events_after - events, 1U);
+  EXPECT_LE(after_event - settled, events_after - events);
+  static_cast<void>(Loop(kQuietNs, [] { return false; }));
+  EXPECT_LE(Refreshes() - after_event, Events() - events_after);
+}
+
+TEST_F(DesktopWindowDisplayLinkTest, PlayingKeepsTheLinkRunningUntilItPauses) {
+  if (!StartLinkDriven()) {
+    GTEST_SKIP() << "No display-link presenter";
+  }
+  if (!Loop(kLinkWaitNs, [this] { return Refreshes() > 0; })) {
+    GTEST_SKIP() << "The display link does not fire here";
+  }
+  static_cast<void>(Loop(kSettleNs, [] { return false; }));
+  player_->Play([](const umbra::player::PlayResult&) {});
+  if (player_->paused()) {
+    GTEST_SKIP() << "The player did not start without a source";
+  }
+  const std::uint64_t before = Refreshes();
+  EXPECT_TRUE(Loop(kLinkWaitNs, [&] { return Refreshes() >= before + 20; }));
+  player_->Pause();
+  static_cast<void>(Loop(kSettleNs, [] { return false; }));
+  const std::uint64_t paused = Refreshes();
+  static_cast<void>(Loop(kQuietNs, [] { return false; }));
+  EXPECT_EQ(Refreshes(), paused);
+}
+
+#endif
 
 }
 }

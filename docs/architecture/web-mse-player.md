@@ -32,6 +32,21 @@ element waiting at zero with nothing buffered there. While the playhead still si
 no track buffers it, the player therefore moves it to the start of the data once every track covers that point, whatever
 the distance. A hole after playback has begun is left to the engine.
 
+## Starvation and holes
+
+While the clock runs (a positive rate), the port reports `kStarved` when the element stops advancing because its ready
+state fell below `HAVE_FUTURE_DATA`, and the element is neither seeking nor ended. That covers the buffer running dry
+at the end of the appended media and a hole in the buffered ranges of any one track: the element raises `waiting` and
+stops, even while another track still has data at the playhead. Umbra lowers the player's ready state to
+`HAVE_CURRENT_DATA` and raises `waiting`, as ADR-0049 requires. When the element advances again the port reports
+`kReady` and then `kPresenting`. An element that stops with enough data, because it was paused, is reported as `kReady`
+as before.
+
+The gap-jump rule is `gap_tolerance` (500 ms). A hole of up to that size ahead of the playhead is crossed by moving the
+playhead past it, and that move is not reported as starvation. A larger hole is never skipped: the player waits until
+the hole is filled or the user seeks past it. The port does not time the stall; it relies on the browser's ready state,
+which Chromium reports within about three seconds of the playhead reaching the end of a track's data.
+
 ## Readiness
 
 The player reports `kReady` once every track has settled a media append (or has no more input), the element is not
@@ -40,6 +55,48 @@ raises `canplay` and the source buffers settle their appends: WebKit can report 
 audio segment is still being appended, and a paused element raises no further events. The player therefore
 re-evaluates readiness, the start-of-timeline move and the end of the stream after every settled operation, using
 the latest element snapshot, as well as after every snapshot.
+
+## Truncating a track
+
+The `SourceBuffer` holds the forward buffer of a web player, so a manual choice of audio language or quality would
+play the old selection for as long as the browser has buffered. The player therefore implements `TruncateTrack` of
+[contract version 17](port-contract.md#player-and-capabilities) and the web port declares
+`PortLimits::truncation_guard` from `MsePlayerOptions::truncation_guard` (one second by default; it must be finite and
+not negative). The model is in [track switching](track-switching.md#port-truncation-contract-version-17).
+
+`TruncateTrack(ticket, track, from)` follows the rows of the contract table:
+
+| Case | Result |
+|------|--------|
+| Stale ticket | OK, no effect |
+| Future ticket, unknown track, non-finite `from` | `kInvalidArgument` |
+| `from` before the media time plus the guard | `kOutOfRange` |
+| The end of the presentation was reported | `kFailedPrecondition` |
+| Otherwise | The steps below, then OK. The call reports no state and leaves the other track, the element time, the rate and the volume alone |
+
+The steps for the track, all on the control sequence:
+
+1. Appends that were handed to the driver and have not settled, and that start at or after `from`, are marked
+   discarded. Their results are ignored (a failure is still an error), they stop counting as unsettled segments, and the
+   removal below deletes whatever they appended. One that straddles `from` is cut at `from` in the player's bookkeeping
+   (settled end and random access points).
+2. Segments held back by a quota failure are handled alike: those at or after `from` are dropped together with the
+   initialisation segment that introduced them, and one that straddles `from` is kept with a trim mark. When it is
+   appended after the quota is relieved, a second removal from `from` follows it.
+3. The settled end and the random access points of the track are limited to `from`, so a `bufferedchange` after the
+   removal cannot look like eviction by the user agent.
+4. When the buffer holds or is about to hold media, `Remove(from, +infinity)` is queued behind the operations already
+   queued for that buffer. A buffer that never received media is left alone, because `SourceBuffer.remove` throws
+   before the first initialisation segment arrives.
+5. The track's grant and its written end of stream are withdrawn and the end of stream signalled to the driver is
+   forgotten. The next service task emits `NeedsData` again.
+6. The next write starts a new fragment: whether or not it carries `config_change`, an initialisation segment is
+   appended first, a new muxer is created for a configuration change, and `ChangeType` is called when the MIME type
+   differs.
+
+Removing a range reopens a `MediaSource` that had ended, as appending does, so the end of stream is signalled again
+when the replacement has been written. `web/media_source_driver.mjs` drops an end request that arrives while the source
+is already ended, so a reopening by a removal cannot end the source a second time.
 
 ## Fragmented MP4 muxer
 
@@ -70,7 +127,7 @@ the latest element snapshot, as well as after every snapshot.
 
 ## Tests
 
-`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (41 cases) drives the player against a fake driver:
+`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (41 cases) and `MsePlayerTruncationTest` (19 cases) drive the player against a fake driver:
 initialisation order, grants, ready and presenting transitions, extrapolated media time, seek generations,
 flush generations, gap closing, end of stream, back-buffer eviction at random access points, quota failures with ordered
 retry, streaming pause, user-agent eviction and error mapping. `Mp4FragmentMuxerTest` (13 cases) muxes samples and

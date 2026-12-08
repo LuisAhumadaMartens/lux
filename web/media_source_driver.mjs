@@ -410,6 +410,10 @@ export class MediaSourceController {
     if (buffers.some((buffer) => buffer.updating)) {
       return;
     }
+    if (this.#mediaSource.readyState === "ended") {
+      this.#endRequested = false;
+      return;
+    }
     if (this.#mediaSource.readyState !== "open") {
       return;
     }

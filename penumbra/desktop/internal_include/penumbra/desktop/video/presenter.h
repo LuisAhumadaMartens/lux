@@ -102,6 +102,8 @@ struct PresenterCapabilities {
   PresentTimingSupport present_timing = PresentTimingSupport::kNone;
   std::string present_timing_fallback_reason;
   DisplayRateMatchPlan rate_match;
+  bool rate_match_effective = false;
+  bool variable_refresh = false;
   std::vector<PixelFormat> cpu_formats;
 };
 
@@ -168,6 +170,7 @@ class Presenter {
   virtual void SetObserver(std::shared_ptr<PresenterObserver> observer) = 0;
   virtual void SetContentFrameRate(Rational frame_rate) = 0;
   virtual void RequestRefresh(RefreshDemand demand) = 0;
+  [[nodiscard]] virtual bool CanPresent() const { return true; }
   virtual void SetOverlaySource(std::shared_ptr<OverlaySource> source) = 0;
   [[nodiscard]] virtual RefreshRate CurrentRefreshRate() const = 0;
   [[nodiscard]] virtual PresenterStats Stats() const = 0;

@@ -35,7 +35,11 @@ The player must remain alive while the window is used. Either may be destroyed f
 detaches it, and an existing video sink retains its underlying SDL window until its GPU resources are released.
 
 \fn bool lux::desktop_ui::DesktopWindow::PumpEvents()
-Pumps platform events and returns false when the host should stop running.
+Pumps platform events and returns false when the host should stop running. It waits for at most eight milliseconds for an
+event. On a platform whose presenter is driven by the display, the refreshes of the window run inside that wait.
 
 \fn bool lux::desktop_ui::DesktopWindow::RenderFrame()
-Renders a UI frame when the presenter and UI are ready. Returns whether the frame was rendered.
+Builds the UI frame when the presenter and UI are ready. With a presenter that blocks in its present call, the frame is
+also presented. With a presenter driven by the display, the call sets how many refreshes the window needs and the
+presenter presents them from the next display updates; a paused player with an unchanged UI asks for none. Returns
+whether the UI is still animating, and false when the presenter or UI is not ready.

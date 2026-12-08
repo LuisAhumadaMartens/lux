@@ -101,6 +101,8 @@ posts.
 
 ## Limits
 
+- The port declares a truncation guard (one second) and its player accepts `TruncateTrack`, so a manual track choice
+  replaces buffered media instead of waiting behind it ([MSE player](web-mse-player.md#truncating-a-track)).
 - One engine player for each `<video>` element, and one video and one audio track.
 - No encrypted media (it needs the media key path), no text tracks (the UI renders them) and no live seekable range
   yet.
@@ -126,6 +128,9 @@ posts.
   the WebAssembly engine and a real `<video>` in headless Chromium, seeks, and waits for the end. A stamped clip is
   also recorded with the [browser evidence producer](playback-evidence.md#the-browser-producer) through two seeks and
   judged by the evidence checker. It reads `build/wasm-release/web`, or `LUX_WASM_BINDINGS_DIR`.
+  A fixture with a six-second hole in the video of an HLS stream (`test/fixtures/web/hls_hole`, regenerated with its
+  `generate.sh`) checks that the player raises `waiting` in front of the hole, holds its position, and resumes after a
+  seek past it. The [MSE player](web-mse-player.md#starvation-and-holes) describes the rule.
 
 ## Faults in the module
 
