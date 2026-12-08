@@ -118,17 +118,32 @@ The first segment of a presentation is chosen before a port player exists and is
 
 ## What is on `main`
 
-The contract field, the tracker, the hook, the pull and the three functions are in place and tested. No port
-reports conditions yet, the player does not set the hook, and `AdaptiveSource` does not ask, so selection behaves as
-before. The remaining work is one issue each, listed in #997: the source and the player's hook, the web port, the
-desktop port, the per-rendition capability answers, the statistics, the evidence tests, and the forward-buffer
-replacement for an overload.
+The contract field, the tracker, the hook, the pull and the three functions are in place and tested. The
+source and the player now use them:
+
+- `AdaptiveSource` asks the sink at each automatic decision, keeps the selected rendition when `automatic` is false, and
+  calls `ApplyOutputCaps` with the shapes (width and height) of its candidates before the CMSD cap and the policy.
+  Without an answer it decides with the default limits.
+- `SourceRouter` hands the settings snapshot of the load to `AdaptiveSourceConfig::settings`, so `abr.max_height`,
+  `abr.max_bitrate_bps` and `abr.rendition_exclusion_ms` take effect. The player takes that snapshot when it resolves
+  the source, in the same step as the CMCD options and the manifest size limit.
+- `umbra::player::Player` sets `PlaybackStateMachine::Config::adaptation_limits` to a function that reads `abr.enabled`
+  and `abr.cap_to_viewport` from its settings store at the time of the call, so changing either while a stream plays
+  applies at the next decision.
+
+No port reports conditions yet, so a display or an overload cap appears only once a port does. The remaining work is one issue each, listed in #997: the web port, the desktop port, the per-rendition capability answers, the
+statistics, the evidence tests, and the forward-buffer replacement for an overload.
 
 ## Tests
 
 - `umbra_abr_unittests`: `FittedHeightTest`, `OverloadCapTest` and `ApplyOutputCapsTest` (20 cases), the
   last through the real `FilterRenditions`.
 - `umbra_pipeline_unittests`: `OutputConditionsTrackerTest` (8 cases) and seven `MachineTest` cases that script the
-  fake port's snapshot and ask through the fake source's sink.
+  fake port's snapshot and ask through the fake source's sink; `AdaptationLimitsTest` runs `AdaptiveSource` on a ladder
+  of 360, 720, 1080 and 2160 with a sink that answers `AdaptationLimitsFor`, and checks the requested renditions
+  against the display, the overload, `automatic`, `cap_to_display` and the load settings.
+- `umbra_player_unittests`: `AdaptationLimitsPlayerTest` drives a `Player` with the fake port and the same ladder, and
+  checks the requests against `FakePlayer::SetOutputConditions`, `abr.max_height`, `abr.cap_to_viewport` and
+  `abr.enabled`.
 - The port conformance kit: `OutputConformance.OutputConditionsAreWellFormedAndStartWithoutOverload`, which the
   broken port `broken_half_known_display` fails.

@@ -117,6 +117,13 @@ playlist is fetched again each time its track is selected, and the presentation
 type of a multivariant playlist is not updated from the media playlists it
 loads.
 
+Each automatic decision first asks the sink for the adaptation limits of the current ticket (see
+[adaptation limits](adaptation-limits.md)). The source keeps the selected rendition when automatic selection is off,
+and otherwise builds the filter policy from the settings snapshot of the load (`abr.max_height`,
+`abr.max_bitrate_bps`), adds the display and overload caps for the shapes of its candidates, and then applies the CMSD
+cap and the policy. A limit that changes between two decisions applies to the next request; media already buffered
+plays out. The first segment of a presentation is chosen before any limit exists and is not capped by the display.
+
 When a presentation refresh replaces the automatic video rendition while a
 manual quality is selected, the source retains the refreshed rendition for
 returning to automatic selection. If that rendition disappears or leaves the

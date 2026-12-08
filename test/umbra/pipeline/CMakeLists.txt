@@ -7,6 +7,7 @@ lux_target_options(umbra_pipeline_test_support)
 lux_disable_exceptions(umbra_pipeline_test_support)
 
 add_executable(umbra_pipeline_unittests
+  adaptation_limits_test.cc
   buffer_manager_test.cc
   dash_index_resolver_test.cc
   delivery_accounting_test.cc

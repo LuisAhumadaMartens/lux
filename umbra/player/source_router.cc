@@ -46,6 +46,7 @@
 #include "umbra/player/language_preferences.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
+#include "umbra/settings/store.h"
 #include "umbra/source/buffered_reader.h"
 #include "umbra/source/byte_stream_data_source.h"
 #include "umbra/source/cmcd.h"
@@ -124,13 +125,14 @@ class RoutedSource final : public pipeline::SampleSource {
                std::shared_ptr<const base::UrlRedactor> redactor,
                std::vector<std::string> preferred_languages,
                bool prefer_descriptions, pipeline::CmcdOptions cmcd,
-               std::size_t max_mpd_bytes)
+               std::size_t max_mpd_bytes,
+               std::optional<settings::Snapshot> load_settings)
       : impl_(std::make_shared<Impl>(
             std::move(resolved), text_tracks, std::move(text_options),
             std::move(text_track_loader), std::move(runner),
             std::move(transport), std::move(redactor),
             std::move(preferred_languages), prefer_descriptions,
-            std::move(cmcd), max_mpd_bytes)) {}
+            std::move(cmcd), max_mpd_bytes, std::move(load_settings))) {}
 
   ~RoutedSource() override { Close(); }
   RoutedSource(const RoutedSource&) = delete;
@@ -186,7 +188,8 @@ class RoutedSource final : public pipeline::SampleSource {
          std::shared_ptr<penumbra::HttpTransport> transport,
          std::shared_ptr<const base::UrlRedactor> redactor,
          std::vector<std::string> preferred_languages, bool prefer_descriptions,
-         pipeline::CmcdOptions cmcd, std::size_t max_mpd_bytes)
+         pipeline::CmcdOptions cmcd, std::size_t max_mpd_bytes,
+         std::optional<settings::Snapshot> load_settings)
         : resolved_(std::move(resolved)),
           text_tracks_(text_tracks),
           text_options_(std::move(text_options)),
@@ -199,7 +202,8 @@ class RoutedSource final : public pipeline::SampleSource {
           cmcd_(std::move(cmcd)),
           cmcd_session_id_(cmcd_.enabled ? source::NewCmcdSessionId()
                                          : std::string()),
-          max_mpd_bytes_(max_mpd_bytes) {}
+          max_mpd_bytes_(max_mpd_bytes),
+          load_settings_(std::move(load_settings)) {}
 
     void Open(std::shared_ptr<pipeline::SampleSink> sink) {
       sink_ = std::move(sink);
@@ -825,6 +829,7 @@ class RoutedSource final : public pipeline::SampleSource {
       config.cmcd = cmcd_;
       config.cmcd_session_id = cmcd_session_id_;
       config.max_mpd_bytes = max_mpd_bytes_;
+      config.settings = load_settings_;
       config.text_observer = shared_from_this();
       auto created = pipeline::AdaptiveSource::Create(std::move(config));
       if (!created.ok()) {
@@ -1374,6 +1379,7 @@ class RoutedSource final : public pipeline::SampleSource {
     std::string cmcd_session_id_;
     std::string injected_cmcd_;
     std::size_t max_mpd_bytes_;
+    std::optional<settings::Snapshot> load_settings_;
     std::optional<manifest::TrackId> initial_audio_track_;
     std::shared_ptr<pipeline::SampleSink> sink_;
     std::shared_ptr<source::OpenRequest> open_request_;
@@ -1517,7 +1523,8 @@ SourceResolverCallback CreateSourceResolver(
              TextTrackRoutingOptions text_options,
              const std::vector<std::string>& preferred_languages,
              bool prefer_descriptions, const pipeline::CmcdOptions& cmcd,
-             std::size_t max_mpd_bytes)
+             std::size_t max_mpd_bytes,
+             const std::optional<settings::Snapshot>& load_settings)
              -> std::unique_ptr<pipeline::SampleSource> {
     auto result = resolver->Resolve(url);
     if (!result.ok()) {
@@ -1526,7 +1533,7 @@ SourceResolverCallback CreateSourceResolver(
     return std::make_unique<RoutedSource>(
         std::move(*result), text_tracks, std::move(text_options),
         text_track_loader, runner, transport, redactor, preferred_languages,
-        prefer_descriptions, cmcd, max_mpd_bytes);
+        prefer_descriptions, cmcd, max_mpd_bytes, load_settings);
   };
 }
 
