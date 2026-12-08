@@ -60,5 +60,6 @@ Settled decisions. Open questions live in
 | [0052](0052-record-what-a-player-presents-in-one-log-and-check-it-with-one-tool.md) | Record what a player presents in one log, identify frames by a stamp and check every port with one tool | Accepted |
 | [0053](0053-replace-buffered-media-at-a-splice-when-a-selection-changes.md) | Replace buffered media at a splice when a selection changes, and stall only when the port starves | Accepted |
 | [0054](0054-publish-output-conditions-in-the-port-snapshot-and-let-the-source-pull-its-adaptation-limits.md) | Publish output conditions in the port snapshot and let the source pull its adaptation limits | Accepted |
+| [0056](0056-measure-the-link-calibrate-the-policy-and-let-one-window-own-forward-depth.md) | Measure the link, calibrate the policy, and let one window own forward depth | Accepted |
 
 New ADRs start from [0000-template.md](0000-template.md).
