@@ -13,7 +13,6 @@
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
-#include "umbra/abr/adaptation_limits.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/player/tracks.h"
 
@@ -31,6 +30,20 @@ struct SeekPoint {
 struct SeekableRange {
   penumbra::MediaTime start;
   penumbra::MediaTime end;
+};
+
+struct TrackRestart {
+  penumbra::MediaTime earliest;
+  penumbra::MediaTime latest;
+};
+
+struct AdaptationLimits {
+  bool automatic = true;
+  bool cap_to_display = true;
+  penumbra::OutputConditions output;
+
+  friend constexpr bool operator==(const AdaptationLimits&,
+                                   const AdaptationLimits&) = default;
 };
 
 struct SourceDescription {
@@ -58,8 +71,8 @@ class SampleSink {
     static_cast<void>(ticket);
     return false;
   }
-  [[nodiscard]] virtual std::optional<abr::AdaptationLimits>
-  AdaptationLimitsFor(penumbra::SeekTicket ticket) {
+  [[nodiscard]] virtual std::optional<AdaptationLimits> AdaptationLimitsFor(
+      penumbra::SeekTicket ticket) {
     static_cast<void>(ticket);
     return std::nullopt;
   }
@@ -102,6 +115,14 @@ class SampleSource {
     return false;
   }
   [[nodiscard]] virtual bool ClearVideoTrackSelection() { return false; }
+  [[nodiscard]] virtual bool RestartTrack(penumbra::SeekTicket ticket,
+                                          uint32_t track_id,
+                                          const TrackRestart& window) {
+    static_cast<void>(ticket);
+    static_cast<void>(track_id);
+    static_cast<void>(window);
+    return false;
+  }
   [[nodiscard]] virtual std::string SelectedAudioTrackId() const { return {}; }
   [[nodiscard]] virtual std::string SelectedVideoTrackId() const { return {}; }
   [[nodiscard]] virtual std::optional<absl::Time> DateAt(

@@ -389,7 +389,7 @@ site, and the site holds what the record needs.
 | `video_dropped`, `refused` | The frame queue, when the sink hands back a frame that its presenter refused, with `VideoFrameSource::OnFrameRefused` | Sink | The frame that the sink took, and the ticket it was queued under |
 | `video_displayed` | A presenter that reports present feedback | Presenter | The display instant, placed on the log's clock with `NowNs` |
 | `audio_rendered`, `audio_silence` | The audio ring, in the read that the device makes | Audio device | Each segment of the ring carries its ticket and whether it is silence that filled a gap. The ring is given the track and the sample rate when it is built |
-| `audio_skipped` | Where decoded audio is trimmed or skipped before it is staged | Control | The buffer and the ticket |
+| `audio_skipped` | Where decoded audio is trimmed or skipped before it is staged (`StageAudio`) | Control | The buffer and the ticket |
 | `audio_latency` | Where the player feeds the latency of the route to the clock, when the value changes | Control | The latency |
 | `clock` | Where the player starts, stops, resets or re-rates the clock, and where an audio update reports that the clock jumped | Control | The clock and the ticket |
 | `player_state` | Where a presentation decision is applied, before the event is posted | Control | The state, the track and the clock |
@@ -409,6 +409,23 @@ site, and the site holds what the record needs.
 - **The device thread reads no shared state.** The ticket of a span comes from the segment that the read
   consumed, not from a variable that a seek changes, so a read that raced with a seek still carries the ticket of
   the audio it gave out.
+- **The ring records one part for each segment a read crosses.** A read is written as an `audio_rendered` record for
+  each run of frames that came from one segment, so a read that crosses from one ticket into the next, or from media
+  into silence that the continuity planner inserted, gives one record for each part. Parts of one ticket are not
+  merged, so a jump between two segments stays visible to the checker. The media duration of a part is its frames
+  times the segment's media time per frame, which makes spans contiguous at playback rates other than 1. A segment
+  of untimed audio gives a span with an unknown time.
+- **Underruns are recorded only when they are due.** A read that the ring could not fill while it is not paused gives
+  one `audio_silence` record with `underrun` for the missing frames, placed where the audio was due. The player
+  turns underrun recording off while it holds the clock for starvation, and once a track has ended and its staged
+  audio is in the ring, so the silence after the last frame of a clip is not an underrun. A paused ring records no
+  silence, and the frames of its fade-out are rendered audio.
+- **Trimming is recorded where it is decided.** `StageAudio` writes `audio_skipped` for the frames that the continuity
+  planner removes from a decoded buffer (before the seek position, or overlapping what was already staged), with the
+  buffer's own first time and the ticket of the generation.
+- **The route latency is recorded when it is learned and when it moves.** `audio_latency` is written by the first
+  value that reaches the clock and again whenever the value differs from the last recorded one by more than one
+  millisecond, the threshold at which the clock slews its own offset.
 - **A headless port presents.** Its sink takes due frames on a timer at 60 Hz against the media clock, as a display
   would. A sink that never takes a frame leaves every frame to the output poll, which expires it as `late`: such a
   run shows nothing about frame selection, and its log would report every frame as dropped.
@@ -450,6 +467,13 @@ it, and the browser producer's tests compare their lines with it.
 | P7 | Every `StateChanged` event has a `player_state` record written before it, with the same state, track and ticket | `EveryStateEventHasARecordWrittenBeforeIt`, `EndOfStreamIsRecordedForEachTrackAndForThePlayer` |
 | P8 | The clock is recorded at start, stop, rate change, seek reset, audio stall and resume, and resynchronisation jump | `TheClockIsRecordedWhenItStartsStopsAndChangesRate`, `ASeekRecordsTheClockResetUnderTheNewTicket`, `AnAudioStallAndItsEndAreRecordedAsAHeldClock`, `AResynchronisationJumpOfTheClockIsRecorded` |
 | P9 | A player without a recorder builds no record and accepts a refused frame | `ReferenceAudioPlayerTest.AnUnrecordedPlayerAcceptsARefusedFrame` |
+| P10 | Device-sized reads give `audio_rendered` spans that are contiguous within one sample, with the track, ticket, frames and sample rate of the read; at a playback rate of 0.5 and of 2 the span lasts as long as the media it carries | `TheDevicesReadsAreRecordedAsContiguousAudioSpans`, `StretchedAudioEvidenceTest.ASpanLastsAsLongAsTheMediaItCarries`, `AudioRingTest.ReadsAreRecordedAsContiguousSpansOfTheirSegments`, `AudioRingTest.ASpanLastsAsLongAsTheMediaItCarries` |
+| P11 | A read that drains a playing ring gives the media part and then `underrun` silence for the rest; a paused ring and a held clock give none | `ADrainedReadWhilePresentingRecordsAnUnderrun`, `SilenceWhileTheClockIsHeldForStarvationIsNotRecorded`, `AudioRingTest.AReadThatDrainsThePlayingRingRecordsAnUnderrun`, `AudioRingTest.ARingThatHoldsNoAudioRecordsNothingWhilePaused`, `AudioRingTest.TheFadeOutOfAPauseIsRenderedAudioWithoutSilence`, `AudioRingTest.UnderrunsAreNotRecordedWhileTheirRecordingIsOff` |
+| P12 | Silence that the continuity planner inserts is `gap` silence with the frames of the gap, between contiguous spans | `AGapTheContinuityPlannerFillsIsRecordedAsSilence`, `AudioRingTest.SilenceTheContinuityPlannerInsertedIsRecordedAsAGap` |
+| P13 | After a seek, spans before it keep the old ticket, `audio_skipped` reports the trimmed frames, and the first span of the new ticket starts at the position | `ASeekReportsTheAudioItTrimsAndStartsAtThePosition`, `ASeekPastAWholeBufferRecordsItAsSkipped`, `AudioRingTest.ClearedAudioLeavesNoRecordAndTheNextTicketStartsClean` |
+| P14 | `audio_latency` is written once at start and again when the route's latency changes | `TheOutputLatencyIsRecordedAtStartAndWhenItChanges` |
+| P15 | A device thread that reads while the control sequence seeks records each span under the ticket of its own audio, with no lock or allocation on the read path, under ThreadSanitizer too | `AReadRacingASeekRecordsTheTicketOfItsAudio`, `AudioRingTest.AReaderRacingClearsAndPushesRecordsEveryGenerationInOrder`, `AudioRendererAllocationTest.ARecordingRingReadsWithoutAllocating` |
+| P16 | The renderer's zero-filled remainder is described by the ring, not by the renderer | `AudioRendererTest.ARecordedRingGivesSpansForWhatTheDeviceActuallyRead` |
 
 `DesktopVideoSinkContract.AFrameThePresenterRefusesIsHandedBack`, `AFrameThatCannotBePreparedIsHandedBack` and
 `AFrameThePresenterDropsWithoutAnErrorIsHandedBack` cover the refusal paths of the desktop sink; a presenter that
@@ -465,7 +489,7 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | The state machine hands the recorder to the port | Done |
 | The checker's reader, expectation, rule table and C0; the golden log | Done |
 | The reference player records video, states and the clock | Done |
-| The reference player records audio | Open (#957) |
+| The reference player records audio | Done |
 | The headless sink presents | Open (#958) |
 | `PlayerOptions::evidence_sink`, `media_event`, `seek`, the drain and `lux-cli --evidence` | Open (#960) |
 | Stamped clips | Open (#961) |

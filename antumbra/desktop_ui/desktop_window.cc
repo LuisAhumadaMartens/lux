@@ -11,7 +11,6 @@
 #include <iterator>
 #include <limits>
 #include <memory>
-#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -126,6 +125,11 @@ class DesktopWindow::Impl final
     };
     driver_ = std::make_unique<umbra::ui::UiDriver>(clock, adapter_,
                                                     std::move(options));
+    config_watch_ = umbra::player_ui::WatchUiConfig(
+        player, umbra::ui::Layout::kDesktop, false,
+        [driver = driver_.get()](umbra::ui::UiConfig updated) {
+          driver->SetConfig(std::move(updated));
+        });
   }
 
   Impl(const Impl&) = delete;
@@ -254,9 +258,6 @@ class DesktopWindow::Impl final
       return !alive.expired();
     }
     if (ui_ != nullptr) {
-      if (IsSeekGesture(event)) {
-        RefreshSeekMode();
-      }
       static_cast<void>(ui_->HandleEvent(event));
       if (alive.expired()) {
         return false;
@@ -269,25 +270,7 @@ class DesktopWindow::Impl final
     return true;
   }
 
-  static bool IsSeekGesture(const SDL_Event& event) {
-    return event.type == SDL_EVENT_KEY_DOWN ||
-           event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-           event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
-           event.type == SDL_EVENT_FINGER_DOWN ||
-           event.type == SDL_EVENT_FINGER_UP;
-  }
-
-  void RefreshSeekMode() {
-    const auto mode = player_.settings().Get("playback.seek.default_mode");
-    const auto* name =
-        mode.has_value() ? std::get_if<std::string>(&*mode) : nullptr;
-    driver_->SetDefaultSeekMode(name != nullptr && *name == "fast"
-                                    ? umbra::ui::DefaultSeekMode::kFast
-                                    : umbra::ui::DefaultSeekMode::kAccurate);
-  }
-
   void InitialiseUi() {
-    RefreshSeekMode();
     absl::StatusOr<std::unique_ptr<DesktopUi>> created =
         DesktopUi::Create(*presenter_, *driver_, DesktopUiOptions{});
     if (!created.ok()) {
@@ -337,6 +320,7 @@ class DesktopWindow::Impl final
   penumbra::desktop::GpuPresenter* presenter_ = nullptr;
   umbra::player_ui::PlayerUiAdapter adapter_;
   std::unique_ptr<umbra::ui::UiDriver> driver_;
+  umbra::player::Subscription config_watch_;
   std::unique_ptr<DesktopUi> ui_;
   std::uint64_t ui_generation_ = 0;
   std::bitset<std::variant_size_v<umbra::ui::Effect>> unhandled_logged_;

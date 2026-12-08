@@ -48,7 +48,7 @@ receives values and does not access the settings store.
 The viewport height and the decode-drop cap come from
 [adaptation limits](adaptation-limits.md): the port reports its display box and
 the height at which its dropped-frame trigger fired, the source pulls both with
-the live preferences at each decision, and `ApplyAdaptationLimits` writes
+the live preferences at each decision, and `ApplyOutputCaps` writes
 `cap_to_viewport`, `viewport_height_pixels` and `decode_drop_max_height` before
 the filter runs.
 

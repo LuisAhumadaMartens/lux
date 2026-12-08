@@ -99,7 +99,7 @@ These are levels, not events. A level can be read late or twice and still be rig
 ordering against state changes, and costs nothing when nobody reads it.
 
 The field is an additive value whose default (unknown, no overload) keeps the behaviour of every existing port, so
-`penumbra::kApiVersion` stays at 16 under the rule in the port contract.
+`penumbra::kApiVersion` does not change, under the rule in the port contract.
 
 ### Why the overload carries a height
 
@@ -142,7 +142,7 @@ Seeks and recreated port players change nothing. The state machine feeds the tra
 ### The source pulls its limits
 
 `SampleSink` gains `AdaptationLimitsFor(ticket)`, next to the three values the source already pulls. It returns
-`umbra::abr::AdaptationLimits`:
+`umbra::pipeline::AdaptationLimits`:
 
 | Field | Source |
 |-------|--------|
@@ -163,8 +163,9 @@ invalidate.
 
 ### From limits to the filter
 
-`ApplyAdaptationLimits(limits, renditions, policy)` writes the three output-dependent fields of `FilterPolicy` from
-the limits and the shapes of the candidate renditions. The filter is unchanged.
+`abr::ApplyOutputCaps(output, cap_to_display, renditions, policy)` writes the three output-dependent fields of
+`FilterPolicy` from the limits and the shapes of the candidate renditions. The filter is unchanged, and the ABR
+library receives values and does not depend on the pipeline.
 
 - **Viewport height.** `FittedHeight` fits the shape of the tallest candidate into the display box and rounds up:
   `min(display_height, ceil(display_width × content_height / content_width))`. A 1179 by 2556 phone screen in

@@ -10,7 +10,9 @@ add_library(umbra_pipeline STATIC
   progressive_source.cc
   playback_state.cc
   playback_state_machine.cc
-  sample_store.cc)
+  sample_store.cc
+  stream_configuration.cc
+  track_switch.cc)
 add_library(umbra::pipeline ALIAS umbra_pipeline)
 set_target_properties(umbra_pipeline PROPERTIES EXPORT_NAME "umbra::pipeline")
 target_include_directories(umbra_pipeline PUBLIC

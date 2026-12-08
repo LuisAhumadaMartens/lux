@@ -16,7 +16,7 @@ settings store ──hook──▶ PlaybackStateMachine
                               │  SampleSink::AdaptationLimitsFor(ticket)
                               ▼
                     source, at each decision               (umbra::pipeline)
-                              │  ApplyAdaptationLimits(limits, shapes, policy)
+                              │  ApplyOutputCaps(output, cap_to_display, shapes, policy)
                               ▼
                     FilterRenditions                       (umbra::abr)
 ```
@@ -32,8 +32,8 @@ and the source asks when it is about to decide.
 | `OutputConditionsTracker` | `umbra/pipeline/output_conditions_tracker.h` | The same two facts for one presentation, across seeks and recreated port players. |
 | `PlaybackStateMachine::Config::adaptation_limits` | `umbra/pipeline/playback_state_machine.h` | A hook that returns the live preferences. The machine overwrites `output` in what it returns. |
 | `SampleSink::AdaptationLimitsFor` | `umbra/pipeline/sample_source.h` | The pull. No value for a stale ticket, after shutdown or without a machine. |
-| `abr::AdaptationLimits` | `umbra/abr/adaptation_limits.h` | `automatic`, `cap_to_display` and `output`. |
-| `abr::FittedHeight`, `abr::OverloadCap`, `abr::ApplyAdaptationLimits` | `umbra/abr/adaptation_limits.h` | From limits and rendition shapes to the three output-dependent fields of `FilterPolicy`. |
+| `pipeline::AdaptationLimits` | `umbra/pipeline/sample_source.h` | `automatic`, `cap_to_display` and `output`. |
+| `abr::FittedHeight`, `abr::OverloadCap`, `abr::ApplyOutputCaps` | `umbra/abr/output_caps.h` | From the output conditions and rendition shapes to the three output-dependent fields of `FilterPolicy`. |
 
 ## The tracker
 
@@ -63,7 +63,8 @@ recreated.
 
 ## From limits to the filter
 
-`ApplyAdaptationLimits` takes the shapes (width and height) of the candidate renditions.
+`ApplyOutputCaps` takes the output conditions, the `cap_to_display` preference and the shapes (width and height) of
+the candidate renditions. The ABR library sees values only and does not depend on the pipeline.
 
 **Display.** The viewport height that the filter compares with is the height of the video as drawn, not of the box:
 
@@ -106,7 +107,7 @@ At each automatic decision a source that selects renditions:
 1. calls `sink->AdaptationLimitsFor(ticket)`; without a value it decides as if the limits were the defaults;
 2. keeps the selected rendition when `automatic` is false;
 3. builds its `FilterPolicy` from the load snapshot (`abr.max_height`, `abr.max_bitrate_bps`) and its own state
-   (CMSD, a manual selection), then calls `ApplyAdaptationLimits` with the shapes of its candidates;
+   (CMSD, a manual selection), then calls `ApplyOutputCaps` with `output`, `cap_to_display` and the shapes of its candidates;
 4. runs the policy.
 
 A limit changes the next segment the source requests. Media already buffered plays out, with one planned
@@ -125,7 +126,7 @@ replacement for an overload.
 
 ## Tests
 
-- `umbra_abr_unittests`: `FittedHeightTest`, `OverloadCapTest` and `ApplyAdaptationLimitsTest` (20 cases), the
+- `umbra_abr_unittests`: `FittedHeightTest`, `OverloadCapTest` and `ApplyOutputCapsTest` (20 cases), the
   last through the real `FilterRenditions`.
 - `umbra_pipeline_unittests`: `OutputConditionsTrackerTest` (8 cases) and seven `MachineTest` cases that script the
   fake port's snapshot and ask through the fake source's sink.

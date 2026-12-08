@@ -1,4 +1,4 @@
-#include "umbra/abr/adaptation_limits.h"
+#include "umbra/abr/output_caps.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -27,9 +27,14 @@ penumbra::OutputConditions Display(std::int32_t width, std::int32_t height) {
       .display_width = width, .display_height = height, .overload_height = 0};
 }
 
-std::vector<std::int32_t> EligibleHeights(const AdaptationLimits& limits) {
+struct Limits {
+  bool cap_to_display = true;
+  penumbra::OutputConditions output;
+};
+
+std::vector<std::int32_t> EligibleHeights(const Limits& limits) {
   FilterPolicy policy;
-  ApplyAdaptationLimits(limits, Ladder(), policy);
+  ApplyOutputCaps(limits.output, limits.cap_to_display, Ladder(), policy);
   std::vector<RenditionDescriptor> descriptors;
   std::vector<RenditionCapability> capabilities;
   for (const RenditionShape& shape : Ladder()) {
@@ -113,13 +118,13 @@ TEST(OverloadCapTest, RenditionsWithoutAHeightAreIgnored) {
   EXPECT_EQ(OverloadCap(720, mixed), 720);
 }
 
-TEST(ApplyAdaptationLimitsTest, DefaultLimitsLeaveEveryRenditionEligible) {
+TEST(ApplyOutputCapsTest, DefaultLimitsLeaveEveryRenditionEligible) {
   EXPECT_EQ(EligibleHeights({}),
             (std::vector<std::int32_t>{360, 720, 1080, 2160}));
 }
 
-TEST(ApplyAdaptationLimitsTest, TheDisplayCapsAtTheSmallestSufficientHeight) {
-  AdaptationLimits limits;
+TEST(ApplyOutputCapsTest, TheDisplayCapsAtTheSmallestSufficientHeight) {
+  Limits limits;
   limits.output = Display(1280, 900);
   EXPECT_EQ(EligibleHeights(limits), (std::vector<std::int32_t>{360, 720}));
   limits.output = Display(1300, 900);
@@ -130,34 +135,34 @@ TEST(ApplyAdaptationLimitsTest, TheDisplayCapsAtTheSmallestSufficientHeight) {
             (std::vector<std::int32_t>{360, 720, 1080, 2160}));
 }
 
-TEST(ApplyAdaptationLimitsTest, APortraitPhoneIsCappedByItsWidth) {
-  AdaptationLimits limits;
+TEST(ApplyOutputCapsTest, APortraitPhoneIsCappedByItsWidth) {
+  Limits limits;
   limits.output = Display(1179, 2556);
   EXPECT_EQ(EligibleHeights(limits), (std::vector<std::int32_t>{360, 720}));
 }
 
-TEST(ApplyAdaptationLimitsTest, TurningTheDisplayCapOffIgnoresTheDisplay) {
-  AdaptationLimits limits;
+TEST(ApplyOutputCapsTest, TurningTheDisplayCapOffIgnoresTheDisplay) {
+  Limits limits;
   limits.cap_to_display = false;
   limits.output = Display(640, 360);
   FilterPolicy policy;
-  ApplyAdaptationLimits(limits, Ladder(), policy);
+  ApplyOutputCaps(limits.output, limits.cap_to_display, Ladder(), policy);
   EXPECT_FALSE(policy.cap_to_viewport);
   EXPECT_EQ(policy.viewport_height_pixels, 0);
   EXPECT_EQ(EligibleHeights(limits),
             (std::vector<std::int32_t>{360, 720, 1080, 2160}));
 }
 
-TEST(ApplyAdaptationLimitsTest, AnOverloadExcludesItsHeightAndAbove) {
-  AdaptationLimits limits;
+TEST(ApplyOutputCapsTest, AnOverloadExcludesItsHeightAndAbove) {
+  Limits limits;
   limits.output.overload_height = 1080;
   EXPECT_EQ(EligibleHeights(limits), (std::vector<std::int32_t>{360, 720}));
   limits.output.overload_height = 360;
   EXPECT_EQ(EligibleHeights(limits), (std::vector<std::int32_t>{360}));
 }
 
-TEST(ApplyAdaptationLimitsTest, TheOverloadAppliesWithTheDisplayCapOff) {
-  AdaptationLimits limits;
+TEST(ApplyOutputCapsTest, TheOverloadAppliesWithTheDisplayCapOff) {
+  Limits limits;
   limits.cap_to_display = false;
   limits.output = Display(640, 360);
   limits.output.overload_height = 2160;
@@ -165,8 +170,8 @@ TEST(ApplyAdaptationLimitsTest, TheOverloadAppliesWithTheDisplayCapOff) {
             (std::vector<std::int32_t>{360, 720, 1080}));
 }
 
-TEST(ApplyAdaptationLimitsTest, TheLowerOfTheTwoCapsWins) {
-  AdaptationLimits limits;
+TEST(ApplyOutputCapsTest, TheLowerOfTheTwoCapsWins) {
+  Limits limits;
   limits.output = Display(1920, 1080);
   limits.output.overload_height = 1080;
   EXPECT_EQ(EligibleHeights(limits), (std::vector<std::int32_t>{360, 720}));
@@ -175,15 +180,15 @@ TEST(ApplyAdaptationLimitsTest, TheLowerOfTheTwoCapsWins) {
   EXPECT_EQ(EligibleHeights(limits), (std::vector<std::int32_t>{360}));
 }
 
-TEST(ApplyAdaptationLimitsTest, OtherPolicyFieldsAreLeftAlone) {
+TEST(ApplyOutputCapsTest, OtherPolicyFieldsAreLeftAlone) {
   FilterPolicy policy;
   policy.max_height = 1080;
   policy.max_bitrate_bps = 5000000;
   policy.cmsd_max_bitrate_bps = 3000000;
   policy.manual_selection = "720";
-  AdaptationLimits limits;
+  Limits limits;
   limits.output = Display(1280, 720);
-  ApplyAdaptationLimits(limits, Ladder(), policy);
+  ApplyOutputCaps(limits.output, limits.cap_to_display, Ladder(), policy);
   EXPECT_EQ(policy.max_height, 1080);
   EXPECT_EQ(policy.max_bitrate_bps, 5000000);
   EXPECT_EQ(policy.cmsd_max_bitrate_bps, 3000000);
@@ -192,13 +197,13 @@ TEST(ApplyAdaptationLimitsTest, OtherPolicyFieldsAreLeftAlone) {
   EXPECT_EQ(policy.decode_drop_max_height, 0);
 }
 
-TEST(ApplyAdaptationLimitsTest, ApplyingAgainReplacesTheEarlierCaps) {
+TEST(ApplyOutputCapsTest, ApplyingAgainReplacesTheEarlierCaps) {
   FilterPolicy policy;
-  AdaptationLimits limits;
+  Limits limits;
   limits.output = Display(1280, 720);
   limits.output.overload_height = 1080;
-  ApplyAdaptationLimits(limits, Ladder(), policy);
-  ApplyAdaptationLimits({}, Ladder(), policy);
+  ApplyOutputCaps(limits.output, limits.cap_to_display, Ladder(), policy);
+  ApplyOutputCaps({}, true, Ladder(), policy);
   EXPECT_TRUE(policy.cap_to_viewport);
   EXPECT_EQ(policy.viewport_height_pixels, 0);
   EXPECT_EQ(policy.decode_drop_max_height, 0);

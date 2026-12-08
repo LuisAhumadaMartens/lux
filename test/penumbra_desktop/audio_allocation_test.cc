@@ -13,6 +13,9 @@
 #include "absl/status/statusor.h"
 #include "audio_test_support.h"
 #include "penumbra/desktop/audio/audio_renderer.h"
+#include "penumbra/interface/evidence.h"
+#include "penumbra/interface/media_time.h"
+#include "penumbra/reference_player/audio_ring.h"
 
 namespace {
 
@@ -56,6 +59,22 @@ void operator delete[](void* pointer, std::size_t /*size*/) noexcept {
 namespace penumbra::desktop {
 namespace {
 
+class CountingRecorder final : public EvidenceRecorder {
+ public:
+  void Record(const EvidenceRecord& /*record*/) noexcept override {
+    records_.fetch_add(1, std::memory_order_relaxed);
+  }
+
+  [[nodiscard]] int64_t NowNs() const noexcept override { return 0; }
+
+  [[nodiscard]] int64_t Records() const {
+    return records_.load(std::memory_order_relaxed);
+  }
+
+ private:
+  std::atomic<int64_t> records_{0};
+};
+
 using testing::ManualClock;
 using testing::ScriptedSource;
 
@@ -97,6 +116,35 @@ TEST(AudioRendererAllocationTest, RenderingDoesNotAllocateOrBlock) {
   }
   audio.join();
   EXPECT_EQ(TrackedAllocations().load(), 0);
+}
+
+TEST(AudioRendererAllocationTest, ARecordingRingReadsWithoutAllocating) {
+  auto recorder = std::make_shared<CountingRecorder>();
+  auto ring = std::make_shared<penumbra::AudioRing>(
+      2, 48000, kRate, false, [] { return int64_t{0}; },
+      penumbra::AudioRecording{.recorder = recorder, .track_id = 1});
+  std::vector<uint8_t> bytes(kMediumFrames * 2 * sizeof(float));
+  const std::vector<float> samples(kMediumFrames * 2, 0.25F);
+  TrackedAllocations().store(0);
+  std::thread device([&] {
+    Tracking() = true;
+    for (int round = 0; round < 2000; ++round) {
+      static_cast<void>(ring->Read(bytes));
+    }
+    Tracking() = false;
+  });
+  int64_t media_us = 0;
+  for (uint64_t ticket = 1; ticket <= 50; ++ticket) {
+    for (int chunk = 0; chunk < 8; ++chunk) {
+      ring->Push(samples, MediaTime::FromMicroseconds(media_us), 20.0, ticket,
+                 chunk == 3);
+      media_us += 20480;
+    }
+    ring->Clear();
+  }
+  device.join();
+  EXPECT_EQ(TrackedAllocations().load(), 0);
+  EXPECT_GT(recorder->Records(), 0);
 }
 
 }

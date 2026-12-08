@@ -1,4 +1,4 @@
-#include "umbra/abr/adaptation_limits.h"
+#include "umbra/abr/output_caps.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -60,16 +60,15 @@ std::int32_t OverloadCap(std::int32_t overload_height,
   return lowest == std::numeric_limits<std::int32_t>::max() ? 0 : lowest;
 }
 
-void ApplyAdaptationLimits(const AdaptationLimits& limits,
-                           std::span<const RenditionShape> renditions,
-                           FilterPolicy& policy) {
-  policy.cap_to_viewport = limits.cap_to_display;
+void ApplyOutputCaps(const penumbra::OutputConditions& output,
+                     bool cap_to_display,
+                     std::span<const RenditionShape> renditions,
+                     FilterPolicy& policy) {
+  policy.cap_to_viewport = cap_to_display;
   policy.viewport_height_pixels =
-      limits.cap_to_display
-          ? FittedHeight(limits.output, TallestShape(renditions))
-          : 0;
+      cap_to_display ? FittedHeight(output, TallestShape(renditions)) : 0;
   policy.decode_drop_max_height =
-      OverloadCap(limits.output.overload_height, renditions);
+      OverloadCap(output.overload_height, renditions);
 }
 
 }

@@ -4,10 +4,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <memory>
 #include <optional>
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
@@ -20,10 +22,19 @@ class SampleStore {
   struct TrackLevel {
     penumbra::MediaTime buffered_start = penumbra::MediaTime::Unknown();
     penumbra::MediaTime buffered_end = penumbra::MediaTime::Unknown();
+    penumbra::MediaTime read_end = penumbra::MediaTime::Unknown();
     std::size_t retained_samples = 0;
     std::size_t unread_samples = 0;
     std::uint64_t bytes = 0;
     bool ended = false;
+    bool replacing = false;
+  };
+
+  struct Splice {
+    bool joined = false;
+    bool recalled = false;
+    penumbra::MediaTime at = penumbra::MediaTime::Unknown();
+    std::size_t dropped = 0;
   };
 
   struct Range {
@@ -39,6 +50,13 @@ class SampleStore {
   absl::Status MarkEnded(std::uint32_t track_id);
   [[nodiscard]] std::vector<penumbra::EncodedSample> Read(
       std::uint32_t track_id, std::size_t max_samples);
+
+  absl::Status BeginReplacement(std::uint32_t track_id);
+  [[nodiscard]] bool Replacing(std::uint32_t track_id) const;
+  [[nodiscard]] absl::StatusOr<Splice> AppendReplacement(
+      std::uint32_t track_id, std::vector<penumbra::EncodedSample> samples,
+      std::optional<penumbra::MediaTime> recall_from);
+  void ResetDeliveredConfigurations();
 
   [[nodiscard]] bool HasUnread(std::uint32_t track_id) const;
   [[nodiscard]] bool AtEnd(std::uint32_t track_id) const;
@@ -56,6 +74,7 @@ class SampleStore {
     penumbra::EncodedSample sample;
     penumbra::MediaTime start = penumbra::MediaTime::Unknown();
     penumbra::MediaTime end = penumbra::MediaTime::Unknown();
+    std::shared_ptr<const penumbra::StreamInfo> configuration;
   };
 
   struct Track {
@@ -64,8 +83,15 @@ class SampleStore {
     std::deque<Entry> entries;
     std::size_t cursor = 0;
     penumbra::MediaTime buffered_end = penumbra::MediaTime::Unknown();
+    penumbra::MediaTime read_end = penumbra::MediaTime::Unknown();
+    penumbra::MediaTime rewind_floor = penumbra::MediaTime::Unknown();
     std::uint64_t bytes = 0;
     bool ended = false;
+    bool replacing = false;
+    bool replacement_announced = false;
+    std::shared_ptr<const penumbra::StreamInfo> initial;
+    std::shared_ptr<const penumbra::StreamInfo> announced;
+    std::shared_ptr<const penumbra::StreamInfo> delivered;
   };
 
   [[nodiscard]] Track* Find(std::uint32_t track_id);
@@ -73,6 +99,10 @@ class SampleStore {
   [[nodiscard]] static penumbra::MediaTime StartOf(const Track& track);
   [[nodiscard]] static std::optional<std::size_t> RestartIndex(
       const Track& track, penumbra::MediaTime position);
+  [[nodiscard]] static std::size_t FirstAtOrAfter(const Track& track,
+                                                  penumbra::MediaTime time);
+  static void Store(Track& track, penumbra::EncodedSample sample);
+  static void Recompute(Track& track);
 
   std::vector<Track> tracks_;
 };

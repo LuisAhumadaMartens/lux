@@ -532,6 +532,32 @@ TEST_F(SourceRouterTest, HlsMuxedAudioGroupDoesNotSelectUnrelatedAudio) {
   }
 }
 
+TEST_F(SourceRouterTest, HlsDefaultRenditionWithoutUriKeepsTheMuxedAudio) {
+  const std::string playlist =
+      "#EXTM3U\n#EXT-X-VERSION:7\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Audio 1\","
+      "LANGUAGE=\"eng\",AUTOSELECT=YES,DEFAULT=YES\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Audio 2\","
+      "LANGUAGE=\"eng\",AUTOSELECT=NO,DEFAULT=NO,"
+      "URI=\"https://media.test/alternate.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Spanish\","
+      "LANGUAGE=\"es\",AUTOSELECT=YES,DEFAULT=NO,"
+      "URI=\"https://media.test/spanish.m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+      "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"aud\"\n"
+      "https://media.test/video.m3u8\n";
+  const auto spanish_id =
+      manifest::HlsRenditionTrackId({.type = manifest::RenditionType::kAudio,
+                                     .group_id = "aud",
+                                     .name = "Spanish",
+                                     .language = "es",
+                                     .characteristics = ""});
+  VerifyHlsAudioSelection(playlist, {}, false, "", false);
+  VerifyHlsAudioSelection(playlist, {"fr"}, false, "", false);
+  VerifyHlsAudioSelection(playlist, {"eng"}, false, "", false);
+  VerifyHlsAudioSelection(playlist, {"es"}, false, spanish_id.Value(), false);
+}
+
 TEST_F(SourceRouterTest, HlsUnconstrainedSharedSetKeepsFirstTrackMetadata) {
   const std::string playlist =
       "#EXTM3U\n#EXT-X-VERSION:7\n"

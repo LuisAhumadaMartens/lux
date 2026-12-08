@@ -28,7 +28,6 @@
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
-#include "umbra/abr/adaptation_limits.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/status.h"
@@ -164,14 +163,6 @@ class MachineTest : public ::testing::Test {
     Do([this] {
       machine_ =
           std::make_unique<PlaybackStateMachine>(port_, control_, config_);
-    });
-  }
-
-  void SetForwardGoal(std::int64_t goal_ms) {
-    Do([this, goal_ms] {
-      auto buffer = machine_->GetBufferConfig();
-      buffer.forward_goal_ms = goal_ms;
-      ASSERT_TRUE(machine_->SetBufferConfig(buffer).ok());
     });
   }
 
@@ -1818,6 +1809,49 @@ TEST_F(MachineTest, ARecreatedPlayerResumesFromTheStore) {
   EXPECT_FALSE(machine_->GetError().has_value());
 }
 
+TEST_F(MachineTest, ARecreatedPlayerIsToldTheConfigurationInEffect) {
+  Create();
+  Load();
+  penumbra::StreamInfo switched = VideoStream().info;
+  std::get<penumbra::VideoInfo>(switched.format).coded_width = 1280;
+  source_->pending_configuration[kVideoTrack] =
+      std::make_shared<const penumbra::StreamInfo>(switched);
+  source_->Hold();
+  Open();
+  for (size_t i = 0; i < 3; ++i) {
+    DeliverQueued();
+  }
+  Feed(3);
+  PortState(PlayerState::kReady);
+  Pull();
+  ASSERT_FALSE(Fake()->Samples().empty());
+  size_t announced = 0;
+  for (const penumbra::EncodedSample& sample : Fake()->Samples()) {
+    announced += sample.config_change != nullptr ? 1 : 0;
+  }
+  EXPECT_EQ(announced, 1U);
+  SetMediaTime(400);
+  Do([this] { ReportRecreate(Fake()); });
+  ASSERT_EQ(port_.PlayersCreated(), 2);
+  EXPECT_TRUE(source_->seeks.empty());
+  Grant(kVideoTrack, 3);
+  Grant(kAudioTrack, 3);
+  std::vector<int32_t> widths;
+  for (const penumbra::EncodedSample& sample : Fake()->Samples()) {
+    if (sample.track_id == kAudioTrack) {
+      EXPECT_EQ(sample.config_change, nullptr);
+      continue;
+    }
+    widths.push_back(
+        sample.config_change == nullptr
+            ? 0
+            : std::get<penumbra::VideoInfo>(sample.config_change->format)
+                  .coded_width);
+  }
+  EXPECT_EQ(widths, (std::vector<int32_t>{1280, 0}));
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
 TEST_F(MachineTest, ARecreatedPlayerOutsideTheStoreSeeksTheSource) {
   ToBuffered();
   SetMediaTime(2000);
@@ -3196,7 +3230,7 @@ TEST_F(MachineTest, AdaptationLimitsCarryThePortOutputConditions) {
   Do([&] {
     const auto limits = sink->AdaptationLimitsFor(ticket);
     ASSERT_TRUE(limits.has_value());
-    EXPECT_EQ(*limits, abr::AdaptationLimits{});
+    EXPECT_EQ(*limits, AdaptationLimits{});
     Fake()->SetOutputConditions(
         {.display_width = 1280, .display_height = 720, .overload_height = 0});
     const auto sized = sink->AdaptationLimitsFor(ticket);
@@ -3310,7 +3344,7 @@ TEST_F(MachineTest, AdaptationLimitsTakeThePreferencesFromTheHook) {
   bool automatic = false;
   bool cap_to_display = false;
   config_.adaptation_limits = [&] {
-    return abr::AdaptationLimits{
+    return AdaptationLimits{
         .automatic = automatic,
         .cap_to_display = cap_to_display,
         .output = {

@@ -25,6 +25,14 @@ constexpr std::size_t kHardScriptLimit = 16ULL * 1024ULL * 1024ULL;
 constexpr std::size_t kHardEventLimit = 100000;
 constexpr std::size_t kHardEventTextLimit = 1024ULL * 1024ULL;
 
+constexpr int kBoldWeight = 600;
+
+struct Margins {
+  int left = 0;
+  int right = 0;
+  int vertical = 0;
+};
+
 struct Style {
   std::string font;
   double size = 36.0;
@@ -34,6 +42,7 @@ struct Style {
   bool italic = false;
   bool underline = false;
   int alignment = 2;
+  Margins margins;
 };
 
 std::string_view Trim(std::string_view value) {
@@ -192,9 +201,51 @@ std::vector<std::string_view> SplitEventFields(std::string_view value,
   return fields;
 }
 
+int NumpadAlignment(int legacy) {
+  if (legacy >= 1 && legacy <= 3) {
+    return legacy;
+  }
+  if (legacy >= 5 && legacy <= 7) {
+    return legacy + 2;
+  }
+  if (legacy >= 9 && legacy <= 11) {
+    return legacy - 5;
+  }
+  return 0;
+}
+
+void ApplyMargin(std::string_view value, int* margin) {
+  int parsed = 0;
+  if (Integer(value, &parsed)) {
+    *margin = std::max(parsed, 0);
+  }
+}
+
+bool StyleFlag(std::string_view value) {
+  int parsed = 0;
+  return Integer(value, &parsed) && parsed != 0;
+}
+
+bool ApplyStyleMargin(std::string_view name, std::string_view value,
+                      Margins* margins) {
+  if (name == "marginl") {
+    ApplyMargin(value, &margins->left);
+  } else if (name == "marginr") {
+    ApplyMargin(value, &margins->right);
+  } else if (name == "marginv") {
+    ApplyMargin(value, &margins->vertical);
+  } else {
+    return false;
+  }
+  return true;
+}
+
 void ApplyStyle(const std::map<std::string, std::string>& fields,
-                Style* style) {
+                bool legacy_alignment, Style* style) {
   for (const auto& [name, value] : fields) {
+    if (ApplyStyleMargin(name, value, &style->margins)) {
+      continue;
+    }
     if (name == "fontname") {
       style->font = value;
     } else if (name == "fontsize") {
@@ -202,19 +253,21 @@ void ApplyStyle(const std::map<std::string, std::string>& fields,
     } else if (name == "primarycolour" || name == "primarycolor") {
       style->has_color = AssColor(value, &style->color);
     } else if (name == "bold") {
-      int parsed = 0;
-      style->bold = Integer(value, &parsed) && parsed != 0;
+      style->bold = StyleFlag(value);
     } else if (name == "italic") {
-      int parsed = 0;
-      style->italic = Integer(value, &parsed) && parsed != 0;
+      style->italic = StyleFlag(value);
     } else if (name == "underline") {
-      int parsed = 0;
-      style->underline = Integer(value, &parsed) && parsed != 0;
+      style->underline = StyleFlag(value);
     } else if (name == "alignment") {
-      Integer(value, &style->alignment);
+      int parsed = 0;
+      if (Integer(value, &parsed)) {
+        style->alignment = legacy_alignment ? NumpadAlignment(parsed) : parsed;
+      }
     }
   }
-  style->alignment = std::clamp(style->alignment, 1, 9);
+  if (style->alignment < 1 || style->alignment > 9) {
+    style->alignment = 2;
+  }
   if (!std::isfinite(style->size) || style->size <= 0.0) {
     style->size = 36.0;
   }
@@ -266,6 +319,36 @@ void SetAlignment(int alignment, TextCue* cue) {
   cue->snap_to_lines = false;
 }
 
+void ApplyMargins(const Margins& margins, int play_res_x, int play_res_y,
+                  TextCue* cue) {
+  if (play_res_x <= 0 || play_res_y <= 0) {
+    return;
+  }
+  const double width = play_res_x;
+  const double height = play_res_y;
+  const double left = std::clamp(static_cast<double>(margins.left), 0.0, width);
+  const double right =
+      std::clamp(static_cast<double>(margins.right), 0.0, width);
+  const double available = width - left - right;
+  if (available > 0.0) {
+    cue->size = (available * 100.0) / width;
+    if (cue->alignment == "left") {
+      cue->position = (left * 100.0) / width;
+    } else if (cue->alignment == "right") {
+      cue->position = ((width - right) * 100.0) / width;
+    } else {
+      cue->position = ((left + (available / 2.0)) * 100.0) / width;
+    }
+  }
+  const double vertical =
+      std::clamp(static_cast<double>(margins.vertical), 0.0, height);
+  if (cue->line_alignment == "end") {
+    cue->line = 100.0 - ((vertical * 100.0) / height);
+  } else if (cue->line_alignment == "start") {
+    cue->line = (vertical * 100.0) / height;
+  }
+}
+
 bool ApplyToggle(std::string_view tag, Style* style, bool* unsupported) {
   if (tag.empty() ||
       (tag.front() != 'b' && tag.front() != 'i' && tag.front() != 'u')) {
@@ -277,7 +360,7 @@ bool ApplyToggle(std::string_view tag, Style* style, bool* unsupported) {
     return true;
   }
   if (tag.front() == 'b') {
-    style->bold = enabled != 0;
+    style->bold = enabled == 1 || enabled >= kBoldWeight;
   } else if (tag.front() == 'i') {
     style->italic = enabled != 0;
   } else {
@@ -303,11 +386,18 @@ bool ApplyColor(std::string_view tag, Style* style, bool* unsupported) {
 
 bool ApplyAlignment(std::string_view tag, Style* style, TextCue* cue,
                     bool* unsupported) {
-  if (!tag.starts_with("an") || tag.size() <= 2) {
+  const bool legacy =
+      tag.size() > 1 && tag.front() == 'a' && tag[1] >= '0' && tag[1] <= '9';
+  if ((!tag.starts_with("an") || tag.size() <= 2) && !legacy) {
     return false;
   }
   int alignment = 0;
-  if (Integer(tag.substr(2), &alignment) && alignment >= 1 && alignment <= 9) {
+  const bool valid = legacy ? Integer(tag.substr(1), &alignment)
+                            : Integer(tag.substr(2), &alignment);
+  if (legacy) {
+    alignment = NumpadAlignment(alignment);
+  }
+  if (valid && alignment >= 1 && alignment <= 9) {
     style->alignment = alignment;
     SetAlignment(alignment, cue);
   } else {
@@ -355,6 +445,29 @@ bool ApplyFade(std::string_view tag, TextCue* cue, bool* unsupported) {
   return true;
 }
 
+bool ApplyFont(std::string_view tag, const Style& base, Style* style,
+               bool* unsupported) {
+  if (tag.starts_with("fn")) {
+    style->font = tag.size() > 2 ? std::string(Trim(tag.substr(2))) : base.font;
+    return true;
+  }
+  const bool size =
+      tag.starts_with("fs") &&
+      (tag.size() == 2 || (tag[2] >= '0' && tag[2] <= '9') || tag[2] == '.');
+  if (!size) {
+    return false;
+  }
+  double parsed = 0.0;
+  if (tag.size() == 2) {
+    style->size = base.size;
+  } else if (Number(tag.substr(2), &parsed) && parsed > 0.0) {
+    style->size = parsed;
+  } else {
+    *unsupported = true;
+  }
+  return true;
+}
+
 void ApplyOverride(std::string_view tag, const Style& base_style, Style* style,
                    TextCue* cue, int play_res_x, int play_res_y,
                    bool* unsupported) {
@@ -365,7 +478,8 @@ void ApplyOverride(std::string_view tag, const Style& base_style, Style* style,
       ApplyColor(tag, style, unsupported) ||
       ApplyAlignment(tag, style, cue, unsupported) ||
       ApplyPosition(tag, cue, play_res_x, play_res_y, unsupported) ||
-      ApplyFade(tag, cue, unsupported)) {
+      ApplyFade(tag, cue, unsupported) ||
+      ApplyFont(tag, base_style, style, unsupported)) {
     return;
   }
   if (tag == "r") {
@@ -384,6 +498,7 @@ void ParseOverrideBlock(std::string_view block, const Style& base,
                         Style* current, TextCue* cue, int play_res_x,
                         int play_res_y, bool* unsupported) {
   std::size_t tag_start = 0;
+  int depth = 0;
   while (tag_start < block.size()) {
     const std::size_t slash = block.find('\\', tag_start);
     if (slash == std::string_view::npos) {
@@ -393,8 +508,13 @@ void ParseOverrideBlock(std::string_view block, const Style& base,
     if (next == std::string_view::npos) {
       next = block.size();
     }
-    ApplyOverride(block.substr(slash + 1, next - slash - 1), base, current, cue,
-                  play_res_x, play_res_y, unsupported);
+    const std::string_view tag = block.substr(slash + 1, next - slash - 1);
+    if (depth == 0) {
+      ApplyOverride(tag, base, current, cue, play_res_x, play_res_y,
+                    unsupported);
+    }
+    depth = std::max(0, depth + static_cast<int>(std::ranges::count(tag, '(')) -
+                            static_cast<int>(std::ranges::count(tag, ')')));
     tag_start = next;
   }
 }
@@ -481,6 +601,8 @@ std::string TimestampText(double seconds) {
 struct ParseState {
   std::map<std::string, Style> styles;
   Style default_style;
+  bool has_style = false;
+  bool legacy_alignment = false;
   std::vector<std::string> style_format;
   std::vector<std::string> event_format;
   bool in_styles = false;
@@ -488,14 +610,40 @@ struct ParseState {
   std::size_t event_count = 0;
 };
 
+std::string StyleKey(std::string_view name) {
+  name = Trim(name);
+  if (name.starts_with('*')) {
+    name.remove_prefix(1);
+  }
+  return Lower(name);
+}
+
 void ParseStyleLine(std::string_view line, ParseState* state) {
   const std::vector<std::string_view> values = Split(Trim(line.substr(6)), ',');
   const auto fields = Fields(state->style_format, values);
   Style style;
-  ApplyStyle(fields, &style);
+  ApplyStyle(fields, state->legacy_alignment, &style);
   const auto name = fields.find("name");
-  if (name != fields.end() && !name->second.empty()) {
-    state->styles[name->second] = style;
+  if (name == fields.end() || name->second.empty()) {
+    return;
+  }
+  const std::string key = StyleKey(name->second);
+  state->styles[key] = style;
+  if (!state->has_style) {
+    state->default_style = style;
+    state->has_style = true;
+  }
+  if (key == "default") {
+    state->default_style = style;
+  }
+}
+
+void ApplyEventMargin(const std::map<std::string, std::string>& fields,
+                      const std::string& name, int* margin) {
+  const auto found = fields.find(name);
+  int parsed = 0;
+  if (found != fields.end() && Integer(found->second, &parsed) && parsed > 0) {
+    *margin = parsed;
   }
 }
 
@@ -531,13 +679,20 @@ void ParseDialogueLine(std::string_view line, std::size_t line_number,
     return;
   }
   Style style = state->default_style;
+  bool unknown_style = false;
   const auto style_name = fields.find("style");
-  if (style_name != fields.end()) {
-    const auto found = state->styles.find(style_name->second);
+  if (style_name != fields.end() && !style_name->second.empty()) {
+    const auto found = state->styles.find(StyleKey(style_name->second));
     if (found != state->styles.end()) {
       style = found->second;
+    } else {
+      unknown_style = true;
     }
   }
+  Margins margins = style.margins;
+  ApplyEventMargin(fields, "marginl", &margins.left);
+  ApplyEventMargin(fields, "marginr", &margins.right);
+  ApplyEventMargin(fields, "marginv", &margins.vertical);
   TextCue cue;
   cue.ass_placement = AssCuePlacement::kAligned;
   cue.id = result->cues.size() + 1;
@@ -547,9 +702,16 @@ void ParseDialogueLine(std::string_view line, std::size_t line_number,
   bool unsupported = false;
   cue.runs = ParseText(text->second, style, &cue, result->play_res_x,
                        result->play_res_y, &unsupported);
+  if (cue.ass_placement == AssCuePlacement::kAligned) {
+    ApplyMargins(margins, result->play_res_x, result->play_res_y, &cue);
+  }
   const double duration = cue.end_time - cue.start_time;
   cue.fade_in_seconds = std::min(cue.fade_in_seconds, duration);
   cue.fade_out_seconds = std::min(cue.fade_out_seconds, duration);
+  if (unknown_style) {
+    AddWarning(result, line_number,
+               "unknown ASS style; using the default style");
+  }
   if (unsupported) {
     AddWarning(result, line_number,
                "out-of-subset override tags degraded to styled text");
@@ -563,6 +725,7 @@ void ParseScriptLine(std::string_view line, std::size_t line_number,
   if (!line.empty() && line.front() == '[' && line.back() == ']') {
     const std::string section = Lower(line);
     state->in_styles = section == "[v4+ styles]" || section == "[v4 styles]";
+    state->legacy_alignment = section == "[v4 styles]";
     state->in_events = section == "[events]";
     return;
   }

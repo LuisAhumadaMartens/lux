@@ -150,6 +150,12 @@ control sequence only.
 | `Rewind` | Moves every read cursor to the last keyframe at or before a position, if every track retains one and the position is inside its buffered data. Otherwise nothing changes |
 | `Clear` | Drops every sample and end mark for a new generation |
 
+[ADR-0053](../adr/0053-replace-buffered-media-at-a-splice-when-a-selection-changes.md) adds the replacement of one
+track's run and the configuration in effect for each sample: `BeginReplacement`, `AppendReplacement`,
+`ResetDeliveredConfigurations` and the `read_end` level are described in [track switching](track-switching.md#store-the-splice).
+`Read` sets `config_change` on the first sample that needs a configuration other than the one the port holds, also
+after a rewind.
+
 ### Generations
 
 The store belongs to a **source generation**: the ticket of the last `SampleSource::Seek`, or of the open. A batch
@@ -201,6 +207,9 @@ from a `kStarved` until the port reports `kPresenting` again, as [buffering](buf
 a stall returns to the start threshold. The amount ahead no longer depends on what the port has accepted, so both
 thresholds are reachable on every port.
 
+[ADR-0053](../adr/0053-replace-buffered-media-at-a-splice-when-a-selection-changes.md) decided this rule, which
+[track switching](track-switching.md#stall-rule) depends on: a replaced run starts short and must not stall.
+
 ### Invariants
 
 | | Invariant |
@@ -250,6 +259,7 @@ U4 and U7 have their state-machine tests with the buffered seek (#904):
 | State machine: fill loop, drain loop and the ready-state rule on the store | Done (#901). Port grants only drain the store, `readyState` follows `SampleStore::Ahead`, and the refill timer, the ledger and the underflow inference are gone |
 | Conformance cases for the presentation states | Done (#903). `PresentationConformance` runs on the modelled fake port and on the desktop port |
 | Seeks inside the store and recreation without a refetch, with the source generation split from the port ticket | Done (#904) |
+| Replacement of one track's run at a splice, and the configuration in effect for each sample | Store, planner and contract version 17 done (ADR-0053); the state machine wiring, the adaptive source and the MSE port are open ([track switching](track-switching.md#status-on-main)) |
 
 ## Conformance cases
 

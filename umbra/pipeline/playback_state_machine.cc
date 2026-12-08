@@ -26,7 +26,6 @@
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
-#include "umbra/abr/adaptation_limits.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/status.h"
@@ -187,7 +186,7 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
     return std::exchange(machine->buffer_starved_, false);
   }
 
-  [[nodiscard]] std::optional<abr::AdaptationLimits> AdaptationLimitsFor(
+  [[nodiscard]] std::optional<AdaptationLimits> AdaptationLimitsFor(
       penumbra::SeekTicket ticket) override {
     PlaybackStateMachine* machine = Live();
     if (machine == nullptr || machine->shut_down_ ||
@@ -1178,16 +1177,16 @@ void PlaybackStateMachine::AccountDroppedFrames(
   }
 }
 
-abr::AdaptationLimits PlaybackStateMachine::CurrentAdaptationLimits() {
+AdaptationLimits PlaybackStateMachine::CurrentAdaptationLimits() {
   if (player_ != nullptr) {
     const auto snapshot = player_->GetSnapshot();
     if (snapshot.ok()) {
       output_conditions_.Observe(snapshot->output);
     }
   }
-  abr::AdaptationLimits limits = config_.adaptation_limits
-                                     ? config_.adaptation_limits()
-                                     : abr::AdaptationLimits{};
+  AdaptationLimits limits = config_.adaptation_limits
+                                ? config_.adaptation_limits()
+                                : AdaptationLimits{};
   limits.output = output_conditions_.Current();
   return limits;
 }
@@ -1301,6 +1300,7 @@ absl::Status PlaybackStateMachine::CreatePort() {
   player_ = *std::move(created);
   dispatcher_ = std::move(dispatcher);
   ticket_ = initial;
+  store_.ResetDeliveredConfigurations();
   port_dropped_frames_ = 0;
   applied_rate_ = 0.0;
   port_state_ = PortState::kNone;

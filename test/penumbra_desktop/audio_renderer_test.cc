@@ -20,7 +20,10 @@
 #include "absl/status/statusor.h"
 #include "audio_test_support.h"
 #include "penumbra/interface/components.h"
+#include "penumbra/interface/evidence.h"
+#include "penumbra/interface/media_time.h"
 #include "penumbra/interface/stream_info.h"
+#include "penumbra/reference_player/audio_ring.h"
 
 namespace penumbra::desktop {
 namespace {
@@ -32,6 +35,33 @@ constexpr int32_t kRate = 48000;
 constexpr size_t kRampFrames = 240;
 constexpr size_t kLastFrame = 999;
 constexpr size_t kFlushFrames = 480;
+
+class CollectingRecorder final : public EvidenceRecorder {
+ public:
+  static constexpr size_t kCapacity = 64;
+
+  void Record(const EvidenceRecord& record) noexcept override {
+    const size_t index = count_.load(std::memory_order_relaxed);
+    if (index < kCapacity) {
+      const std::span<EvidenceRecord> slots(records_);
+      slots[index] = record;
+      count_.store(index + 1, std::memory_order_release);
+    }
+  }
+
+  [[nodiscard]] int64_t NowNs() const noexcept override { return 0; }
+
+  [[nodiscard]] std::vector<EvidenceRecord> Records() const {
+    const size_t count = count_.load(std::memory_order_acquire);
+    const std::span<const EvidenceRecord> taken =
+        std::span<const EvidenceRecord>(records_).first(count);
+    return {taken.begin(), taken.end()};
+  }
+
+ private:
+  std::array<EvidenceRecord, kCapacity> records_{};
+  std::atomic<size_t> count_{0};
+};
 
 class AudioRendererTest : public ::testing::Test {
  protected:
@@ -323,6 +353,52 @@ TEST_F(DeviceModelTest, PositionNeverExceedsDeliveredFrames) {
   const int64_t delivered = renderer_->MediaFramesDelivered();
   EXPECT_LE(renderer_->EstimatePlayedFrames(5'000'000'000, 0), delivered);
   EXPECT_EQ(renderer_->EstimatePlayedFrames(kPeriodNanoseconds, 1'000'000), 0);
+}
+
+TEST_F(AudioRendererTest, ARecordedRingGivesSpansForWhatTheDeviceActuallyRead) {
+  auto recorder = std::make_shared<CollectingRecorder>();
+  auto ring = std::make_shared<penumbra::AudioRing>(
+      2, 48000, kRate, false, [] { return int64_t{0}; },
+      penumbra::AudioRecording{.recorder = recorder, .track_id = 5});
+  const std::vector<float> samples(size_t{1000} * 2, 0.5F);
+  ring->Push(samples, MediaTime::FromSeconds(3), 1e6 / kRate, 4);
+  ring->Push(
+      samples,
+      MediaTime::FromMilliseconds(3000) + TimeDelta::FromMicroseconds(20833),
+      1e6 / kRate, 4);
+  AudioRendererConfig config;
+  config.sample_rate = kRate;
+  config.channel_count = 2;
+  absl::StatusOr<std::unique_ptr<AudioRenderer>> renderer =
+      AudioRenderer::Create(config, ring, &clock_);
+  ASSERT_TRUE(renderer.ok()) << renderer.status();
+  std::vector<float> output(size_t{1200} * 2, -1.0F);
+  (*renderer)->Render(output);
+  std::vector<float> rest(size_t{1200} * 2, -1.0F);
+  (*renderer)->Render(rest);
+  int64_t media_frames = 0;
+  int64_t underrun_frames = 0;
+  int64_t previous_end_us = penumbra::kEvidenceUnknown;
+  for (const EvidenceRecord& record : recorder->Records()) {
+    EXPECT_EQ(record.ticket, 4U);
+    EXPECT_EQ(record.track_id, 5U);
+    EXPECT_EQ(record.value, kRate);
+    if (record.kind == EvidenceKind::kAudioRendered) {
+      media_frames += record.count;
+      if (previous_end_us != penumbra::kEvidenceUnknown) {
+        EXPECT_NEAR(static_cast<double>(previous_end_us),
+                    static_cast<double>(record.media_time_us), 21.0);
+      }
+      previous_end_us = record.media_time_us + record.duration_us;
+    } else {
+      ASSERT_EQ(record.kind, EvidenceKind::kAudioSilence);
+      EXPECT_EQ(record.detail,
+                static_cast<uint8_t>(AudioSilenceReason::kUnderrun));
+      underrun_frames += record.count;
+    }
+  }
+  EXPECT_EQ(media_frames, 2000);
+  EXPECT_EQ(underrun_frames, 400);
 }
 
 }

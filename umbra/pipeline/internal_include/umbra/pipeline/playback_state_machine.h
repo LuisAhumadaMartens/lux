@@ -18,7 +18,6 @@
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
-#include "umbra/abr/adaptation_limits.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/sequence_checker.h"
 #include "umbra/pipeline/buffer_manager.h"
@@ -64,7 +63,7 @@ class PlaybackStateMachine {
     std::function<bool()> allow_playback;
     StateTracker::Observer on_transition;
     std::function<void(uint64_t)> on_frames_dropped;
-    std::function<abr::AdaptationLimits()> adaptation_limits;
+    std::function<AdaptationLimits()> adaptation_limits;
     std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   };
 
@@ -218,7 +217,7 @@ class PlaybackStateMachine {
   void RefreshPosition();
   void AccountDroppedFrames(const penumbra::PlaybackSnapshot& snapshot);
   void FlushDroppedFrames();
-  [[nodiscard]] abr::AdaptationLimits CurrentAdaptationLimits();
+  [[nodiscard]] AdaptationLimits CurrentAdaptationLimits();
   void UpdateState();
   [[nodiscard]] PlaybackState DeriveState() const;
   absl::Status SyncPortRate();

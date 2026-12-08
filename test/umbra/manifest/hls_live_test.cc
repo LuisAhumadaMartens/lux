@@ -269,6 +269,7 @@ TEST(HlsMediaPlaylistRefresherTest, ParsesRedirectedPlaylistAndSchedulesNext) {
        .targets = {VideoTarget(presentation)},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .clock = &environment.clock(),
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
@@ -314,6 +315,7 @@ TEST(HlsMediaPlaylistRefresherTest, RejectsChangedOverlappingSegmentUri) {
        .targets = {target},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .clock = &environment.clock(),
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
@@ -369,6 +371,7 @@ TEST(HlsMediaPlaylistRefresherTest, HandlesMaximumLastSequenceWithoutOverflow) {
        .targets = {VideoTarget(previous)},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .clock = &environment.clock(),
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
@@ -432,6 +435,7 @@ TEST(HlsMediaPlaylistRefresherTest,
        .targets = {VideoTarget(previous), AudioTarget(previous)},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .clock = &environment.clock(),
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
@@ -464,6 +468,7 @@ TEST(HlsMediaPlaylistRefresherTest, FetchesEachSelectedRenditionPlaylist) {
        .targets = {VideoTarget(presentation), AudioTarget(presentation)},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .clock = &environment.clock(),
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
@@ -497,6 +502,7 @@ TEST(HlsMediaPlaylistRefresherTest, AlignsTwoHundredSlidingRefreshes) {
        .targets = {VideoTarget(presentation)},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .clock = &environment.clock(),
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
@@ -558,6 +564,7 @@ struct RefresherRun {
          .targets = {VideoTarget(presentation)},
          .transport = transport,
          .runner = runner,
+         .cmcd = std::nullopt,
          .clock = &environment.clock(),
          .on_update = [this](HlsMediaPlaylistRefreshUpdate update) {
            updates.push_back(std::move(update));
@@ -672,6 +679,7 @@ TEST(HlsMediaPlaylistRefresherTest,
        .targets = {VideoTarget(presentation), AudioTarget(presentation)},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .clock = &environment.clock(),
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
@@ -704,6 +712,7 @@ TEST(HlsMediaPlaylistRefresherTest, HonorsDisabledStalePlaylistFailover) {
        .transport = transport,
        .runner = runner,
        .stale_playlist_failover = false,
+       .cmcd = std::nullopt,
        .clock = &environment.clock(),
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
@@ -742,6 +751,7 @@ TEST(HlsMediaPlaylistRefresherTest, EndListStopsFurtherRequests) {
        .targets = {VideoTarget(presentation)},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
        }});
@@ -779,6 +789,7 @@ TEST(HlsMediaPlaylistRefresherTest, EndListClosesTheOpenEndedMasterPeriod) {
        .targets = {VideoTarget(presentation)},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
        }});
@@ -813,6 +824,7 @@ TEST(HlsMediaPlaylistRefresherTest, StopCancelsInFlightPlaylistRequest) {
        .targets = {VideoTarget(presentation)},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));
        }});
@@ -1009,6 +1021,7 @@ TEST(HlsMediaPlaylistRefresherTest, UsesImportedMultivariantVariables) {
        .targets = {VideoTarget(presentation)},
        .transport = transport,
        .runner = runner,
+       .cmcd = std::nullopt,
        .clock = &environment.clock(),
        .on_update = [&updates](HlsMediaPlaylistRefreshUpdate update) {
          updates.push_back(std::move(update));

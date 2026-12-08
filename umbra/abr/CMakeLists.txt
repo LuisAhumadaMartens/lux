@@ -1,6 +1,6 @@
 add_library(umbra_abr STATIC
-  adaptation_limits.cc
   bandwidth_estimator.cc
+  output_caps.cc
   policy.cc
   rendition_filter.cc)
 add_library(umbra::abr ALIAS umbra_abr)
