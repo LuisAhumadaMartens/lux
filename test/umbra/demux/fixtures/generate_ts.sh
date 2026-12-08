@@ -58,3 +58,12 @@ for rendition in baseline_160x90 high_320x180; do
   python3 "$script_dir/make_golden.py" "$abr_ts_tmp/abr_ts_$rendition.ts"
   mv "$abr_ts_tmp/abr_ts_$rendition.ts.packets" "$out/"
 done
+
+"$ffmpeg" "${quiet[@]}" \
+  -f lavfi -i "testsrc=size=320x180:rate=25:duration=4,format=yuv420p" \
+  "${abr_ts_x264[@]}" -profile:v high "${bitexact[@]}" \
+  -f mpegts "$abr_ts_tmp/mid_gop_source.ts"
+
+"$ffmpeg" "${quiet[@]}" -i "$abr_ts_tmp/mid_gop_source.ts" \
+  -c copy -ss 1 -copyinkf -output_ts_offset 2 "${bitexact[@]}" \
+  -f mpegts "$out/ts_mid_gop_320x180.ts"

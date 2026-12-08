@@ -298,6 +298,20 @@ TEST(SourceResolverTest, SubRipFileUsedAsPrimaryMediaIsRejected) {
   }
 }
 
+TEST(SourceResolverTest, SubRipFileResolvesWhenItIsLoadedAsATextResource) {
+  const auto resolver = MakeResolver(DesktopRegistry());
+  ResolveOptions options;
+  options.text_resource = true;
+  for (const char* url : {"https://host.test/subs/en.srt",
+                          "http://host.test/x.SRT?v=1", "file:///tmp/en.srt"}) {
+    const auto resolved = resolver.Resolve(url, options);
+    ASSERT_TRUE(resolved.ok()) << url << ": " << resolved.status();
+    EXPECT_EQ(resolved->kind, ProviderKind::kByteStream);
+    EXPECT_FALSE(resolved->explicit_type.has_value());
+  }
+  EXPECT_FALSE(resolver.Resolve("https://host.test/subs/en.srt").ok());
+}
+
 TEST(SourceResolverTest, SrtSchemeIsSecureReliableTransportNotSubRip) {
   auto registry = DesktopRegistry();
   ASSERT_TRUE(registry

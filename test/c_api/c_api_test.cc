@@ -252,6 +252,15 @@ class CApiTextCueTest : public ::testing::Test {
       umbra::player::internal::PlayerDependencies dependencies;
       dependencies.factory = lux::test::BorrowFactory(*port_);
       dependencies.capabilities = lux::test::BorrowCapabilities(*port_);
+      if (install_text_loader_) {
+        dependencies.load_text_track =
+            [this](std::string url, size_t max_bytes,
+                   umbra::player::internal::TextPayloadCallback done) {
+              loaded_urls_.push_back(std::move(url));
+              loaded_max_bytes_ = max_bytes;
+              text_done_ = std::move(done);
+            };
+      }
       dependencies.resolve_source =
           [this](std::string_view, umbra::player::TextTrackList*,
                  const umbra::player::internal::TextTrackRoutingOptions&,
@@ -284,6 +293,10 @@ class CApiTextCueTest : public ::testing::Test {
     umbra::c_api::testing::SetPlayerCreator({});
   }
 
+  bool install_text_loader_ = true;
+  std::vector<std::string> loaded_urls_;
+  size_t loaded_max_bytes_ = 0;
+  umbra::player::internal::TextPayloadCallback text_done_;
   std::shared_ptr<penumbra::test::FakePort> port_;
   umbra::player::Player* player_ = nullptr;
   std::shared_ptr<umbra::player::TextTrack> text_track_;
@@ -847,6 +860,112 @@ TEST_F(CApiTextCueTest, DateEntryPointsRejectInvalidArgumentsAndThreads) {
   EXPECT_EQ(date_status, LUX_STATUS_WRONG_THREAD);
   EXPECT_EQ(milliseconds, 55);
   EXPECT_EQ(available, 9);
+}
+
+TEST_F(CApiTextCueTest, AddsATextTrackFromAUrlAndFillsItWhenTheDownloadEnds) {
+  const std::string url = "https://example.test/subtitles.srt";
+  lux_track_handle added = 0;
+  ASSERT_EQ(lux_player_add_text_track_from_url(handle_, LUX_TEXT_TRACK_CAPTIONS,
+                                               url.data(), url.size(),
+                                               "Deutsch", 7, "de", 2, &added),
+            LUX_STATUS_OK);
+  ASSERT_NE(added, 0U);
+  EXPECT_EQ(loaded_urls_, std::vector<std::string>{url});
+  EXPECT_GT(loaded_max_bytes_, 0U);
+  uint32_t kind = 99;
+  ASSERT_EQ(lux_text_track_get_kind(added, &kind), LUX_STATUS_OK);
+  EXPECT_EQ(kind, static_cast<uint32_t>(LUX_TEXT_TRACK_CAPTIONS));
+  size_t count = 0;
+  ASSERT_EQ(lux_player_text_track_count(handle_, &count), LUX_STATUS_OK);
+  EXPECT_EQ(count, 2U);
+  const auto loaded = player_->text_tracks().item(1);
+  ASSERT_NE(loaded, nullptr);
+  EXPECT_EQ(loaded->label(), "Deutsch");
+  EXPECT_EQ(loaded->language(), "de");
+  EXPECT_TRUE(loaded->cues().empty());
+  ASSERT_TRUE(static_cast<bool>(text_done_));
+  text_done_(std::string("1\n00:00:01,000 --> 00:00:02,000\nHallo\n"));
+  ASSERT_EQ(lux_player_pause(handle_), LUX_STATUS_OK);
+  ASSERT_EQ(loaded->cues().size(), 1U);
+  EXPECT_EQ(loaded->cues().front().runs.front().text, "Hallo");
+  EXPECT_EQ(lux_text_track_release(added), LUX_STATUS_OK);
+}
+
+TEST_F(CApiTextCueTest, ARejectedDownloadRemovesTheUrlTrack) {
+  const std::string url = "https://example.test/missing.srt";
+  lux_track_handle added = 0;
+  ASSERT_EQ(lux_player_add_text_track_from_url(
+                handle_, LUX_TEXT_TRACK_SUBTITLES, url.data(), url.size(), "",
+                0, "", 0, &added),
+            LUX_STATUS_OK);
+  size_t count = 0;
+  ASSERT_EQ(lux_player_text_track_count(handle_, &count), LUX_STATUS_OK);
+  EXPECT_EQ(count, 2U);
+  text_done_(absl::NotFoundError("missing"));
+  ASSERT_EQ(lux_player_text_track_count(handle_, &count), LUX_STATUS_OK);
+  EXPECT_EQ(count, 1U);
+  lux_track_handle remaining = 0;
+  ASSERT_EQ(lux_player_text_track_at(handle_, 0, &remaining), LUX_STATUS_OK);
+  EXPECT_EQ(lux_text_track_release(remaining), LUX_STATUS_OK);
+  EXPECT_EQ(lux_player_text_track_at(handle_, 1, &remaining),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_text_track_release(added), LUX_STATUS_OK);
+}
+
+TEST_F(CApiTextCueTest, AddingAUrlTrackRejectsInvalidArguments) {
+  const std::string url = "https://example.test/subtitles.vtt";
+  lux_track_handle added = 77;
+  EXPECT_EQ(lux_player_add_text_track_from_url(0, LUX_TEXT_TRACK_SUBTITLES,
+                                               url.data(), url.size(), "", 0,
+                                               "", 0, &added),
+            LUX_STATUS_INVALID_HANDLE);
+  EXPECT_EQ(lux_player_add_text_track_from_url(
+                handle_, LUX_TEXT_TRACK_METADATA + 1, url.data(), url.size(),
+                "", 0, "", 0, &added),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(
+      lux_player_add_text_track_from_url(handle_, LUX_TEXT_TRACK_SUBTITLES,
+                                         nullptr, 0, "", 0, "", 0, &added),
+      LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(
+      lux_player_add_text_track_from_url(handle_, LUX_TEXT_TRACK_SUBTITLES,
+                                         url.data(), 0, "", 0, "", 0, &added),
+      LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_player_add_text_track_from_url(
+                handle_, LUX_TEXT_TRACK_SUBTITLES, url.data(), url.size(),
+                nullptr, 0, "", 0, &added),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_player_add_text_track_from_url(
+                handle_, LUX_TEXT_TRACK_SUBTITLES, url.data(), url.size(), "",
+                0, nullptr, 0, &added),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(lux_player_add_text_track_from_url(
+                handle_, LUX_TEXT_TRACK_SUBTITLES, url.data(), url.size(), "",
+                0, "", 0, nullptr),
+            LUX_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(added, 77U);
+  size_t count = 0;
+  ASSERT_EQ(lux_player_text_track_count(handle_, &count), LUX_STATUS_OK);
+  EXPECT_EQ(count, 1U);
+  EXPECT_TRUE(loaded_urls_.empty());
+}
+
+class CApiTextCueWithoutLoaderTest : public CApiTextCueTest {
+ protected:
+  CApiTextCueWithoutLoaderTest() { install_text_loader_ = false; }
+};
+
+TEST_F(CApiTextCueWithoutLoaderTest, UrlTracksAreUnsupportedWithoutALoader) {
+  const std::string url = "https://example.test/subtitles.vtt";
+  lux_track_handle added = 77;
+  EXPECT_EQ(lux_player_add_text_track_from_url(
+                handle_, LUX_TEXT_TRACK_SUBTITLES, url.data(), url.size(), "",
+                0, "", 0, &added),
+            LUX_STATUS_UNSUPPORTED);
+  EXPECT_EQ(added, 77U);
+  size_t count = 0;
+  ASSERT_EQ(lux_player_text_track_count(handle_, &count), LUX_STATUS_OK);
+  EXPECT_EQ(count, 1U);
 }
 
 TEST_F(CApiTextCueTest, RejectsInvalidOutputsHandlesAndWrongThreads) {

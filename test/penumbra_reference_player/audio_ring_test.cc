@@ -519,6 +519,13 @@ TEST_F(AudioRingTest,
     }
     ring.Clear();
   }
+  const std::vector<float> tail = Ramp(37);
+  while (ring.Push(tail, MediaTime::Zero(), 1.0, kGenerations + 1) == 0) {
+    std::this_thread::yield();
+  }
+  while (ring.BufferedFrames() > 0) {
+    std::this_thread::yield();
+  }
   done = true;
   reader.join();
   uint64_t last_ticket = 0;
