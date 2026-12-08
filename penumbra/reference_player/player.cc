@@ -58,6 +58,7 @@ constexpr int32_t kMaxLatenessPercent = 1000;
 constexpr int32_t kMaxAudioOffsetMs = 10'000;
 constexpr int64_t kPollIntervalMilliseconds = 10;
 constexpr int64_t kRingSeconds = 6;
+constexpr int64_t kSinkSilenceMicros = 2'000'000;
 constexpr int64_t kUnknownFrameDurationMicros = 100'000;
 
 int64_t MonotonicMicros() {
@@ -87,6 +88,7 @@ class FrameQueue final : public VideoFrameSource {
     std::shared_ptr<MediaClock> clock;
     std::function<int64_t()> monotonic_micros;
     uint32_t track_id = 0;
+    std::function<void()> consumed;
   };
 
   FrameQueue(int32_t lateness_percent, Recording recording)
@@ -114,8 +116,8 @@ class FrameQueue final : public VideoFrameSource {
     return true;
   }
 
-  size_t ExpireLate(MediaTime time) {
-    if (!time.is_finite()) {
+  size_t ExpireLate(MediaTime time, int64_t monotonic_us) {
+    if (!time.is_finite() || SinkIsPolling(monotonic_us)) {
       return 0;
     }
     size_t expired = 0;
@@ -146,6 +148,10 @@ class FrameQueue final : public VideoFrameSource {
 
   std::optional<DecodedVideoFrame> TakeDueFrame(
       MediaTime time) noexcept override {
+    if (recording_.monotonic_micros) {
+      polled_us_.store(recording_.monotonic_micros(),
+                       std::memory_order_relaxed);
+    }
     const size_t tail = tail_.load(std::memory_order_relaxed);
     const size_t head = head_.load(std::memory_order_acquire);
     const size_t count = std::min(head - tail, kCapacity);
@@ -168,6 +174,7 @@ class FrameQueue final : public VideoFrameSource {
           dropped_frames_.fetch_add(selection.dropped_frames,
                                     std::memory_order_relaxed);
           RecordPassedOver(selection.dropped_frames);
+          NotifyConsumed();
         }
       }
       return std::nullopt;
@@ -187,6 +194,7 @@ class FrameQueue final : public VideoFrameSource {
     RecordTaken(frame);
     RecordPassedOver(selected);
     RecordPresented(frame, ticket);
+    NotifyConsumed();
     return frame;
   }
 
@@ -216,6 +224,7 @@ class FrameQueue final : public VideoFrameSource {
     dropped_frames_.store(0, std::memory_order_relaxed);
     expired_frames_.store(0, std::memory_order_relaxed);
     taken_until_us_.store(kNothingTaken, std::memory_order_relaxed);
+    polled_us_.store(kNothingTaken, std::memory_order_relaxed);
   }
 
   [[nodiscard]] uint64_t DroppedFrames() const {
@@ -230,6 +239,22 @@ class FrameQueue final : public VideoFrameSource {
     DecodedVideoFrame frame;
     SeekTicket ticket = 0;
   };
+
+  void NotifyConsumed() const noexcept {
+    if (recording_.consumed) {
+      try {
+        recording_.consumed();
+      } catch (...) {
+        return;
+      }
+    }
+  }
+
+  [[nodiscard]] bool SinkIsPolling(int64_t monotonic_us) const {
+    const int64_t polled = polled_us_.load(std::memory_order_relaxed);
+    return polled != kNothingTaken &&
+           monotonic_us - polled <= kSinkSilenceMicros;
+  }
 
   [[nodiscard]] MediaTime ClockNow() const noexcept {
     return recording_.clock->Now(recording_.monotonic_micros());
@@ -308,6 +333,7 @@ class FrameQueue final : public VideoFrameSource {
   std::atomic<uint64_t> dropped_frames_{0};
   std::atomic<uint64_t> expired_frames_{0};
   std::atomic<int64_t> taken_until_us_{kNothingTaken};
+  std::atomic<int64_t> polled_us_{kNothingTaken};
   std::atomic<SeekTicket> taken_ticket_{0};
 };
 
@@ -406,6 +432,8 @@ class PlayerCore final : public Player,
   [[nodiscard]] bool Grantable(const Track& track) const;
   void TryGrant(Track& track);
   void Update();
+  void OnOutputConsumed();
+  std::function<void()> ConsumptionNotifier();
   void ApplyDecision(PresentationDecision decision, int64_t now_us);
   void SchedulePoll();
   void PollOutput();
@@ -643,7 +671,7 @@ void PlayerCore::Update() {
       continue;
     }
     if (track.frames != nullptr) {
-      track.frames->ExpireLate(now);
+      track.frames->ExpireLate(now, now_us);
     }
     FlushStaging(track);
     levels.push_back(LevelFor(track, now, RateIsAudible()));
@@ -712,6 +740,28 @@ void PlayerCore::SchedulePoll() {
       },
       absl::Milliseconds(kPollIntervalMilliseconds)));
 }
+
+std::function<void()> PlayerCore::ConsumptionNotifier() {
+  auto pending = std::make_shared<std::atomic<bool>>(false);
+  return [control = control_, weak = weak_from_this(), pending] {
+    if (pending->exchange(true, std::memory_order_acq_rel)) {
+      return;
+    }
+    const absl::Status posted = control->PostTask(
+        [weak, pending] {
+          pending->store(false, std::memory_order_release);
+          if (auto player = weak.lock()) {
+            player->OnOutputConsumed();
+          }
+        },
+        absl::ZeroDuration());
+    if (!posted.ok()) {
+      pending->store(false, std::memory_order_release);
+    }
+  };
+}
+
+void PlayerCore::OnOutputConsumed() { Update(); }
 
 void PlayerCore::PollOutput() {
   poll_scheduled_ = false;
@@ -1019,7 +1069,8 @@ absl::Status PlayerCore::InitialiseTrack(StreamConfig& stream) {
         FrameQueue::Recording{.recorder = config_.evidence,
                               .clock = clock_,
                               .monotonic_micros = monotonic_micros_,
-                              .track_id = stream.info.track_id});
+                              .track_id = stream.info.track_id,
+                              .consumed = ConsumptionNotifier()});
     auto sink = port_.CreateVideoSink(stream.output_mode);
     if (!sink.ok()) {
       return sink.status();

@@ -74,6 +74,10 @@ event and without leaving the `ended` state: the position stays at the end, `pau
 still seeks to the start. Clearing `loop` again while the element is still at the end makes the attribute true again.
 The state carried by an event holds the attribute as it was when the event was queued.
 
+The position that the machine reads from the port clock never exceeds a finite duration. A control sequence that wakes
+late can read a clock that has already run past the end, and `timeupdate` must not report that overshoot before the
+end of playback sets the position to the duration.
+
 ## Transition table
 
 Any state except `idle` can move to `idle`: `Load()` resets the element first, as the HTML load algorithm does.
