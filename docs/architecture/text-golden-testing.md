@@ -15,7 +15,7 @@ image. The sources are in `test/antumbra/desktop_ui/captions/`:
 - WebVTT sidecar, an HLS WebVTT segment with `X-TIMESTAMP-MAP`, a `wvtt` MP4
   sample, and a placement sidecar with a top line, a percentage line with a
   narrow size that wraps, and a two-line bottom cue;
-- SubRip, ASS subset and IMSC text sidecars, and an IMSC text `stpp` MP4
+- SubRip, ASS subset (a 240 by 150 script drawn at 480 by 300, so the golden covers script-resolution font scaling) and IMSC text sidecars, and an IMSC text `stpp` MP4
   sample;
 - CEA-608 pop-on, roll-up and paint-on, and a CEA-708 window, decoded from
   `cc_data` bytes by `CeaDecoder` and `CaptionCueTimeline`, including a 608

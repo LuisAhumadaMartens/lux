@@ -30,7 +30,7 @@ are described in [UI projection](ui-projection.md)
 - `Reduce(previous, config, now, input)` is a pure function. It returns the next `UiState` and a list of `Effect`
   values. `UiMachine` reads the injected `TickClock`, sequences the effects and publishes the snapshot.
 - Effects are values: `PlayerPlay`, `PlayerPause`, `PlayerSeek{position, precise}`, `PlayerSetVolume`,
-  `PlayerSetMuted`, `RequestPresentation`, `StartTimer`, `BackToApp`, `CustomAction`, `MenuChoice`,
+  `PlayerSetMuted`, `PlayerToggleCaptions`, `RequestPresentation`, `StartTimer`, `BackToApp`, `CustomAction`, `MenuChoice`,
   `SkipAdRequested` and `SetCaptionMirroring{enabled}`. A thin driver applies them to the player (ADR-0023) and to the embedder's runner.
 - The machine reads no system clock and uses no randomness.
 
@@ -266,12 +266,13 @@ Renderers normalise physical input into intents. The keyboard map is data in `ke
 | `ArrowLeft`, `ArrowRight` | `Navigate` | Desktop: seek one step. TV: wake the chrome and move focus |
 | `ArrowUp`, `ArrowDown` | `Navigate` | Desktop: volume by `ui.controls.volume_step`. TV: as above |
 | `m` | `ToggleMute` | |
+| `c` | `ToggleCaptions` | Sends `PlayerToggleCaptions`; the driver hides the showing caption track or shows the last one shown |
 | `f` | `ToggleFullscreen` | Sends `RequestPresentation`; the engine confirms with `PresentationChanged` |
 | `Enter` | `ActivateFocused` | Activates the focus target or the highlighted menu item |
 | `Escape` | `Back` | Closes the menu (one level at a time), then hides the chrome, then `BackToApp` |
 | `Tab`, `Shift+Tab` | `FocusTraverse` | Shows the chrome and moves focus through the controls |
 
-The `c` shortcut (captions) waits for the caption menu (#140). Touch toggles the chrome with `ToggleControls`, and
+Touch toggles the chrome with `ToggleControls`, and
 double-tap seeking waits for its setting (#53). Pointer activity is `PointerActivity`, and `PointerEntered` and
 `PointerLeft` pin the chrome while the pointer is over the controls.
 

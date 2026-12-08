@@ -55,8 +55,10 @@ actual quota response from a port need the segment scheduler and quota integrati
 
 ## State and events
 
-The start threshold controls the initial transition to `HAVE_FUTURE_DATA`; the rebuffer threshold controls the
-same transition after playback has begun. The amount ahead is the store's buffered end minus the position, so both
+The start threshold controls the transition to `HAVE_FUTURE_DATA` after a load and after a seek; the rebuffer
+threshold controls the same transition after the port reported `kStarved`, until it presents again. Neither lowers
+`readyState`: while the port presents, a buffer that shrinks below a threshold keeps `HAVE_FUTURE_DATA`, and only
+`kStarved`, a seek or a new source ends it. The amount ahead is the store's buffered end minus the position, so both
 thresholds are reachable on every port, whatever the port grants. Both are capped at the forward goal. Existing
 `readyState` transitions continue to derive `waiting`, `canplay` and `canplaythrough` in one place in
 `PlaybackStateMachine`.

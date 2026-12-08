@@ -67,6 +67,7 @@ class UiDriver final : private UiPlayer::Observer {
   void SyncMedia(const PlayerSample& sample);
   void SyncRanges(const PlayerSample& sample);
   void RefreshMenu();
+  void ToggleCaptions();
 
   UiPlayer& player_;
   UiMachine machine_;
@@ -80,6 +81,7 @@ class UiDriver final : private UiPlayer::Observer {
   bool has_sent_ = false;
   std::shared_ptr<const MenuNode> menu_;
   std::string manual_quality_id_;
+  std::string last_text_id_;
   std::shared_ptr<int> alive_ = std::make_shared<int>(0);
 };
 

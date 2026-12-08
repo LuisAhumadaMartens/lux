@@ -948,6 +948,70 @@ TEST_F(ComposeTest, WebVttCaptionsStayOnTheWindowViewport) {
             Captions(webvtt.cues, 1000000));
 }
 
+float FirstGlyphSize(const DrawList& list) {
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      return glyph->font_size;
+    }
+  }
+  return 0.0F;
+}
+
+constexpr std::string_view kStyledAss =
+    "[Script Info]\nPlayResX: 640\nPlayResY: 360\n"
+    "[V4+ Styles]\nFormat: Name, Fontsize\nStyle: Main,20\n"
+    "[Events]\nFormat: Start,End,Style,Text\n"
+    "Dialogue: 0:00:00.00,0:00:02.00,Main,{\\an7}Scaled\n";
+
+TEST_F(ComposeTest, ScalesAssFontSizeFromScriptUnitsToTheVideoRectangle) {
+  const auto parsed = umbra::player::AssParser::Parse(kStyledAss);
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  const float same = FirstGlyphSize(RunCaptions(
+      parsed.cues, 1000000, Size{480, 270}, {}, Rect{0, 0, 480, 360}));
+  EXPECT_FLOAT_EQ(same, 20.0F);
+  const float doubled = FirstGlyphSize(RunCaptions(
+      parsed.cues, 1000000, Size{480, 270}, {}, Rect{0, 0, 480, 720}));
+  EXPECT_FLOAT_EQ(doubled, 40.0F);
+  const float letterboxed = FirstGlyphSize(RunCaptions(
+      parsed.cues, 1000000, Size{480, 270}, {}, Rect{0, 70, 480, 180}));
+  EXPECT_FLOAT_EQ(letterboxed, 10.0F);
+}
+
+TEST_F(ComposeTest, ScalesAssFontSizeFromTheWindowBeforeTheFirstFrame) {
+  const auto parsed = umbra::player::AssParser::Parse(kStyledAss);
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  EXPECT_FLOAT_EQ(FirstGlyphSize(Captions(parsed.cues, 1000000)), 15.0F);
+}
+
+TEST_F(ComposeTest, AppliesTheCaptionSizePreferenceOnTopOfAssScaling) {
+  const auto parsed = umbra::player::AssParser::Parse(kStyledAss);
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  penumbra::CaptionPreferences preferences;
+  preferences.font_size_scale = 2.0;
+  EXPECT_FLOAT_EQ(
+      FirstGlyphSize(RunCaptions(parsed.cues, 1000000, Size{480, 270},
+                                 preferences, Rect{0, 0, 480, 720})),
+      80.0F);
+}
+
+TEST_F(ComposeTest, LeavesNonAssRunSizesInRendererPixels) {
+  auto cue = CaptionCue("Plain");
+  cue.runs[0].font_size = 20.0;
+  EXPECT_FLOAT_EQ(FirstGlyphSize(RunCaptions({cue}, 500000, Size{480, 270}, {},
+                                             Rect{0, 0, 480, 720})),
+                  20.0F);
+}
+
+TEST_F(ComposeTest, IgnoresAnAssCueWithoutAScriptHeight) {
+  auto parsed = umbra::player::AssParser::Parse(kStyledAss);
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  parsed.cues[0].ass_script_height = 0.0;
+  EXPECT_FLOAT_EQ(
+      FirstGlyphSize(RunCaptions(parsed.cues, 1000000, Size{480, 270}, {},
+                                 Rect{0, 0, 480, 720})),
+      20.0F);
+}
+
 TEST_F(ComposeTest, ClipsAssGlyphsThatOverflowTheVideoRectangle) {
   const auto parsed = umbra::player::AssParser::Parse(
       "[Events]\nFormat: Start,End,Text\n"

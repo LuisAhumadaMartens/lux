@@ -31,6 +31,7 @@ struct SourceControl {
   bool opened = false;
   bool closed = false;
   bool held = false;
+  penumbra::SeekTicket seek_ticket = 1;
   std::shared_ptr<SampleSink> sink;
   std::vector<Request> queued;
   std::vector<Request> requests;

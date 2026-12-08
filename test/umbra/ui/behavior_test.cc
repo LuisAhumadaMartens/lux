@@ -700,6 +700,9 @@ TEST(AdMode, KeyboardShortcutSettingAppliesToEveryValue) {
     harness.Send(KeyboardInput{.intent = *KeyToIntent("f")});
     EXPECT_EQ(Count<RequestPresentation>(harness), allows_all_shortcuts);
     harness.ClearEffects();
+    harness.Send(KeyboardInput{.intent = *KeyToIntent("c")});
+    EXPECT_EQ(Count<PlayerToggleCaptions>(harness), allows_all_shortcuts);
+    harness.ClearEffects();
     harness.Send(KeyboardInput{.intent = *KeyToIntent("ArrowRight")});
     EXPECT_TRUE(harness.Effects().empty());
     harness.ClearEffects();
@@ -904,6 +907,7 @@ TEST(Keyboard, TheMapIsDataSharedByRenderers) {
   EXPECT_TRUE(std::holds_alternative<TogglePlay>(*KeyToIntent("k")));
   EXPECT_TRUE(std::holds_alternative<ToggleMute>(*KeyToIntent("m")));
   EXPECT_TRUE(std::holds_alternative<ToggleFullscreen>(*KeyToIntent("f")));
+  EXPECT_TRUE(std::holds_alternative<ToggleCaptions>(*KeyToIntent("c")));
   EXPECT_FALSE(KeyToIntent("x").has_value());
   std::set<std::string_view> keys;
   for (const KeyBinding& binding : kKeyboardMap) {
@@ -928,6 +932,28 @@ TEST(Keyboard, DesktopArrowsSeekAndChangeTheVolume) {
   EXPECT_EQ(LastOf<PlayerSetVolume>(harness)->volume, 1.0);
   harness.Send(*KeyToIntent("Space"));
   EXPECT_EQ(Count<PlayerPause>(harness), 1U);
+}
+
+TEST(Keyboard, ToggleCaptionsAsksThePlayerWithoutChangingTheMedia) {
+  Harness harness;
+  harness.Prepare(true);
+  harness.ClearEffects();
+  const bool paused = harness.State().media.paused;
+  harness.Send(ToggleCaptions{});
+  EXPECT_EQ(Count<PlayerToggleCaptions>(harness), 1U);
+  EXPECT_EQ(harness.State().media.paused, paused);
+  harness.Send(*KeyToIntent("c"));
+  EXPECT_EQ(Count<PlayerToggleCaptions>(harness), 2U);
+}
+
+TEST(Keyboard, ToggleCaptionsIsIgnoredWhileInPictureInPicture) {
+  Harness harness;
+  harness.Prepare(true);
+  harness.Send(
+      PresentationChanged{.mode = PresentationMode::kPictureInPicture});
+  harness.ClearEffects();
+  harness.Send(ToggleCaptions{});
+  EXPECT_EQ(Count<PlayerToggleCaptions>(harness), 0U);
 }
 
 TEST(Keyboard, UnmutingByVolumeUnmutes) {

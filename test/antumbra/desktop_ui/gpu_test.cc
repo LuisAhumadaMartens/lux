@@ -138,9 +138,10 @@ TEST_F(DesktopUiGoldenTest, PositionedCaptionsFollowThePresentedVideoRect) {
   ASSERT_NE(player, nullptr);
   const auto parsed = umbra::player::AssParser::Parse(
       "[Script Info]\nPlayResX: 100\nPlayResY: 100\n"
-      "[Events]\nFormat: Start,End,Text\n"
-      "Dialogue: 0:00:00.00,0:00:10.00,{\\an5\\pos(50,50)}A\n"
-      "Dialogue: 0:00:00.00,0:00:10.00,{\\an7\\pos(0,0)}B\n");
+      "[V4+ Styles]\nFormat: Name, Fontsize\nStyle: Default,4\n"
+      "[Events]\nFormat: Start,End,Style,Text\n"
+      "Dialogue: 0:00:00.00,0:00:10.00,Default,{\\an5\\pos(50,50)}A\n"
+      "Dialogue: 0:00:00.00,0:00:10.00,Default,{\\an7\\pos(0,0)}B\n");
   ASSERT_EQ(parsed.cues.size(), 2U);
   auto track = player->AddTextTrack(umbra::player::TextTrackKind::kSubtitles,
                                     "ass", "en");

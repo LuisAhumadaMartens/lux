@@ -23,6 +23,7 @@ add_library(penumbra_desktop STATIC
   audio/audio_renderer.cc
   stderr_log_sink.cc
   video/color_conversion.cc
+  video/headless_video_sink.cc
   video/overlay_frame.cc
   video/plane_layout.cc
   video/present_feedback.cc

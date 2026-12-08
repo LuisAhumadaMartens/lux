@@ -355,6 +355,9 @@ jobs:
       - name: Test the player element in headless Chromium
         working-directory: src/tools/site
         run: node scripts/player-element.browser.test.mjs
+      - name: Test the caption layer in headless Chromium
+        working-directory: src/tools/site
+        run: node scripts/caption-layer.browser.test.mjs
       - name: Test the player element against the golden UI scenarios in headless Chromium
         working-directory: src/tools/site
         run: node scripts/player-element-golden.browser.test.mjs

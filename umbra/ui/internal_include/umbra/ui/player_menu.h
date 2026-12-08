@@ -15,12 +15,16 @@ enum class PlayerMenuAction : std::uint8_t {
   kNone,
   kSelectAudio,
   kSelectQuality,
-  kAutomaticQuality
+  kAutomaticQuality,
+  kSelectText,
+  kHideText,
+  kSetRate
 };
 
 struct PlayerMenuChoice {
   PlayerMenuAction action = PlayerMenuAction::kNone;
   std::string track_id;
+  double rate = 0;
   friend bool operator==(const PlayerMenuChoice&,
                          const PlayerMenuChoice&) = default;
 };

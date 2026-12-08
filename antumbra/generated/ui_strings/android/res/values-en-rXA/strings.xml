@@ -18,9 +18,13 @@
   <string name="error_message" formatted="false">[{category, select, network {Ñétwórk érrór {code}.} decode {Déçódér érrór {code}.} other {Pláýbáçk stóppéd. Érrór {code}.}} ~~~]</string>
   <string name="error_title" formatted="false">[Pláýbáçk érrór ~~~]</string>
   <string name="menu_audio" formatted="false">[Áúdíó ~~~]</string>
+  <string name="menu_captions" formatted="false">[Çáptíóñs ~~~]</string>
+  <string name="menu_captions_off" formatted="false">[Óff ~~~]</string>
   <string name="menu_literal" formatted="false">[{text} ~~~]</string>
   <string name="menu_quality" formatted="false">[Qúálítý ~~~]</string>
   <string name="menu_quality_auto" formatted="false">[Áútó ~~~]</string>
+  <string name="menu_speed" formatted="false">[Spééd ~~~]</string>
+  <string name="menu_speed_normal" formatted="false">[Ñórmál ~~~]</string>
   <string name="time_live" formatted="false">[LÍVÉ ~~~]</string>
   <string name="value_live" formatted="false">[Lívé, {behind_s, plural, one {# séçóñd} other {# séçóñds}} béhíñd ~~~]</string>
   <string name="value_muted" formatted="false">[Mútéd ~~~]</string>

@@ -116,7 +116,7 @@ SeekPoint FakeSampleSource::ResolveSeek(penumbra::MediaTime position,
 
 void FakeSampleSource::Seek(penumbra::SeekTicket ticket,
                             penumbra::MediaTime decode_position) {
-  static_cast<void>(ticket);
+  control_->seek_ticket = ticket;
   control_->seeks.push_back(decode_position);
   for (auto& [track, cursor] : control_->cursor_ms) {
     cursor = decode_position.InMicroseconds() / 1000;
