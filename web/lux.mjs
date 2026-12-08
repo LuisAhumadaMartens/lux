@@ -71,7 +71,7 @@ function describeFault(error) {
   return `LUX-${faultCatalogueCode}: Player invariant failed: ${name}: ${text}`;
 }
 
-function forward(module, name, count, a, b, c, d, e, f, g) {
+function forward(module, name, count, a, b, c, d, e, f, g, h, i) {
   switch (count) {
     case 0: return module[name]();
     case 1: return module[name](a);
@@ -80,7 +80,9 @@ function forward(module, name, count, a, b, c, d, e, f, g) {
     case 4: return module[name](a, b, c, d);
     case 5: return module[name](a, b, c, d, e);
     case 6: return module[name](a, b, c, d, e, f);
-    default: return module[name](a, b, c, d, e, f, g);
+    case 7: return module[name](a, b, c, d, e, f, g);
+    case 8: return module[name](a, b, c, d, e, f, g, h);
+    default: return module[name](a, b, c, d, e, f, g, h, i);
   }
 }
 
@@ -123,10 +125,10 @@ function guardExport(module, name, arity, onFault, faulted) {
         try { return module[name](a, b, c, d, e, f); } catch (error) { throw onFault(error); }
       };
     default:
-      return function (a, b, c, d, e, f, g) {
+      return function (a, b, c, d, e, f, g, h, i) {
         refuse();
         try {
-          return forward(module, name, arguments.length, a, b, c, d, e, f, g);
+          return forward(module, name, arguments.length, a, b, c, d, e, f, g, h, i);
         } catch (error) {
           throw onFault(error);
         }
