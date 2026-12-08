@@ -97,6 +97,14 @@ MediaErrorCode MediaErrorFor(const base::ErrorDetail& detail) {
 
 bool SameRate(double a, double b) { return !(a < b) && !(a > b); }
 
+bool SameSeekableRange(const std::optional<SeekableRange>& a,
+                       const std::optional<SeekableRange>& b) {
+  if (a.has_value() != b.has_value()) {
+    return false;
+  }
+  return !a.has_value() || (a->start == b->start && a->end == b->end);
+}
+
 bool MovedBy(penumbra::MediaTime position, penumbra::MediaTime origin,
              int distance_ms) {
   const penumbra::TimeDelta distance =
@@ -1298,6 +1306,7 @@ absl::Status PlaybackStateMachine::CreatePort() {
   config.maximum_audible_rate = config_.maximum_audible_rate;
   config.decoder = decoder_settings_;
   config.sync = sync_settings_;
+  config.timeline = CurrentTimeline();
   config.evidence = config_.evidence;
   ++port_generation_;
   auto receiver =
@@ -1497,12 +1506,12 @@ void PlaybackStateMachine::OnSourceOpened(SourceDescription description) {
   description_.video_tracks = std::move(description.video_tracks);
   description_.duration = description.duration;
   description_.seekable_range = description.seekable_range;
+  duration_ = description.duration;
   const absl::Status status = CreatePort();
   if (!status.ok()) {
     FailFatal(DetailForCreateFailure(status));
     return;
   }
-  duration_ = description.duration;
   source_ticket_ = ticket_;
   store_.SetTracks(description_.streams);
   for (const auto& stream : description_.streams) {
@@ -1550,6 +1559,7 @@ void PlaybackStateMachine::OnSourceDuration(penumbra::MediaTime duration) {
     return;
   }
   duration_ = duration;
+  PushTimeline();
   Fire(MediaEventType::kDurationChange);
   if (duration_.is_finite() && position_ > duration_) {
     RunSeek(duration_);
@@ -1562,7 +1572,34 @@ void PlaybackStateMachine::OnSourceSeekableRange(
   if (!opened_) {
     return;
   }
+  const bool changed = !SameSeekableRange(description_.seekable_range, range);
   description_.seekable_range = range;
+  if (changed) {
+    PushTimeline();
+  }
+}
+
+penumbra::Timeline PlaybackStateMachine::CurrentTimeline() const {
+  penumbra::Timeline timeline;
+  timeline.duration = duration_;
+  if (description_.seekable_range.has_value()) {
+    timeline.seekable =
+        penumbra::TimeRange{.start = description_.seekable_range->start,
+                            .end = description_.seekable_range->end};
+  }
+  return timeline;
+}
+
+void PlaybackStateMachine::PushTimeline() {
+  if (player_ == nullptr) {
+    return;
+  }
+  const absl::Status status = player_->SetTimeline(CurrentTimeline());
+  if (!status.ok()) {
+    HandlePortFailure({.status = status,
+                       .category = penumbra::PortErrorCategory::kPlatform,
+                       .recovery = penumbra::RecoveryHint::kTransient});
+  }
 }
 
 void PlaybackStateMachine::OnSourceSamples(

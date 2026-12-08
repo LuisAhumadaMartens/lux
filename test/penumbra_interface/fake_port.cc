@@ -383,6 +383,20 @@ absl::Status FakePlayer::TruncateTrack(SeekTicket ticket, uint32_t track_id,
   return modelled_ ? ModelUpdate() : absl::OkStatus();
 }
 
+absl::Status FakePlayer::SetTimeline(const Timeline& timeline) {
+  auto status = CheckRunning();
+  if (!status.ok()) {
+    return status;
+  }
+  timelines_.push_back(timeline);
+  if (!timeline_failures_.empty()) {
+    auto failure = timeline_failures_.front();
+    timeline_failures_.erase(timeline_failures_.begin());
+    return failure;
+  }
+  return absl::OkStatus();
+}
+
 absl::Status FakePlayer::SetPlaybackRate(double rate) {
   auto status = CheckRunning();
   if (!status.ok()) {

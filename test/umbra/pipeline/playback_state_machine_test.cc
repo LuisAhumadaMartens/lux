@@ -1389,6 +1389,77 @@ TEST_F(MachineTest, SeekableRangeChangesBeforeOpenAreIgnored) {
   Do([this] { EXPECT_FALSE(machine_->GetSeekableRange().has_value()); });
 }
 
+TEST_F(MachineTest, AStaticPresentationCreatesThePlayerWithItsDuration) {
+  ToReady();
+  EXPECT_EQ(Fake()->Config().timeline,
+            (penumbra::Timeline{.duration = MediaTime::FromSeconds(3),
+                                .seekable = std::nullopt}));
+  EXPECT_TRUE(Fake()->Timelines().empty());
+}
+
+TEST_F(MachineTest, ALivePresentationCreatesThePlayerWithItsSeekableRange) {
+  Create();
+  Load();
+  source_->description.duration = MediaTime::Unknown();
+  source_->description.seekable_range = SeekableRange{
+      .start = MediaTime::FromSeconds(5), .end = MediaTime::FromSeconds(8)};
+  Open();
+  EXPECT_EQ(Fake()->Config().timeline,
+            (penumbra::Timeline{.duration = MediaTime::Unknown(),
+                                .seekable = penumbra::TimeRange{
+                                    .start = MediaTime::FromSeconds(5),
+                                    .end = MediaTime::FromSeconds(8)}}));
+}
+
+TEST_F(MachineTest, TimelineChangesReachThePlayerOnceAndInOrder) {
+  ToReady();
+  const SeekableRange range{.start = MediaTime::FromSeconds(5),
+                            .end = MediaTime::FromSeconds(8)};
+  Do([this] { source_->sink->OnDurationChanged(MediaTime::FromSeconds(3)); });
+  EXPECT_TRUE(Fake()->Timelines().empty());
+  Do([this] { source_->sink->OnDurationChanged(MediaTime::FromSeconds(9)); });
+  Do([this] { source_->sink->OnDurationChanged(MediaTime::FromSeconds(9)); });
+  Do([this, range] { source_->sink->OnSeekableRangeChanged(range); });
+  Do([this, range] { source_->sink->OnSeekableRangeChanged(range); });
+  Do([this] { source_->sink->OnSeekableRangeChanged(std::nullopt); });
+  Do([this] { source_->sink->OnSeekableRangeChanged(std::nullopt); });
+  const penumbra::TimeRange port_range{.start = MediaTime::FromSeconds(5),
+                                       .end = MediaTime::FromSeconds(8)};
+  EXPECT_EQ(Fake()->Timelines(),
+            (std::vector<penumbra::Timeline>{
+                {.duration = MediaTime::FromSeconds(9), .seekable = {}},
+                {.duration = MediaTime::FromSeconds(9), .seekable = port_range},
+                {.duration = MediaTime::FromSeconds(9), .seekable = {}}}));
+}
+
+TEST_F(MachineTest, ARecreatedPlayerCarriesTheLatestTimeline) {
+  ToPlaying();
+  Do([this] { source_->sink->OnDurationChanged(MediaTime::FromSeconds(9)); });
+  Do([this] {
+    source_->sink->OnSeekableRangeChanged(SeekableRange{
+        .start = MediaTime::FromSeconds(1), .end = MediaTime::FromSeconds(2)});
+  });
+  Do([this] { ReportRecreate(Fake()); });
+  EXPECT_EQ(port_.PlayersCreated(), 2);
+  EXPECT_EQ(Fake()->Config().timeline,
+            (penumbra::Timeline{.duration = MediaTime::FromSeconds(9),
+                                .seekable = penumbra::TimeRange{
+                                    .start = MediaTime::FromSeconds(1),
+                                    .end = MediaTime::FromSeconds(2)}}));
+  EXPECT_TRUE(Fake()->Timelines().empty());
+}
+
+TEST_F(MachineTest, AFailedTimelineUpdateLeavesPlaybackRunning) {
+  ToPlaying();
+  Fake()->FailNextTimeline(absl::UnavailableError("media source closed"));
+  Do([this] { source_->sink->OnDurationChanged(MediaTime::FromSeconds(9)); });
+  EXPECT_EQ(Fake()->Timelines().size(), 1U);
+  EXPECT_FALSE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetState(), S::kPlaying);
+  EXPECT_EQ(port_.PlayersCreated(), 1);
+  EXPECT_EQ(machine_->GetDuration(), MediaTime::FromSeconds(9));
+}
+
 TEST_F(MachineTest, SeekRejectsNonFinitePositions) {
   ToReady();
   Do([this] {
