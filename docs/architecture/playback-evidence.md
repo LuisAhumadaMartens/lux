@@ -255,6 +255,42 @@ its own order is exact (R10, L2). The control sequence writes `player_state` for
 decoded media for it, which is far longer than one `Record` call, so an old frame after that record is a stale
 frame and not an interleaving.
 
+### How the video rules read a log
+
+The video rules live in `tools/evidence/rules_video.py` and share the reader of frames in
+`tools/evidence/video_log.py`. They apply these readings, so that a log means the same to every rule.
+
+- **Track.** The rules read `video.track`, or the only track that has video records. A log with video records of
+  several tracks and no `video.track` leaves the rules not evaluated.
+- **Order.** Records of different threads can interleave, so the rules sort the video records by `t` with a stable
+  sort. C4 reads the lines in file order for its per-kind ticket order, because each kind has one writer thread.
+- **One frame, two records.** A `video_dropped` record with the reason `refused` joins the `video_presented` record
+  of the same ticket and `pts_us` that precedes it. The pair is one frame that was taken and then dropped.
+- **Stamps.** A frame whose record carries `stream` and `frame` has a stamp. A rule that needs stamps is not
+  evaluated when no frame has one. When some frames have one, a frame without it fails C1 and C3 and is skipped by
+  C5, because a frame that cannot be named cannot be shown to appear exactly once.
+- **C1** checks each generation on its own. It fails on a frame that is accounted for twice, a missing frame between
+  two recorded frames, a presented frame whose index is lower than that of an earlier presented frame, and a stream
+  that the expectation does not list when it lists any. The frame index orders frames of all streams of one
+  generation, because a switch of rendition continues the same frame numbers.
+- **C2** counts presented and dropped frames, with a refused frame once. It requires the log to reach
+  `end_of_stream` or `ended`. It is not evaluated for a run with a `seek` record or with `ends` set to false.
+- **C3** takes the first `video_presented` record of the ticket of each `seek` record, including a frame that the
+  presenter then refused, and names the frame from its stamp. An accurate seek wants the frame whose interval holds
+  `target_us`, and the target is limited to the frames of the clip. A fast seek wants the frame at `resolved_us`,
+  which must be a multiple of `key_frame_interval` and at most one group of pictures from `target_us`. A seek that
+  a later seek replaced may present nothing, and the last seek must present a frame.
+- **C4** reports an old ticket after a newer one among the records of one kind, and a `video_presented` or
+  `audio_rendered` record that comes strictly after the first `player_state` record of a newer ticket.
+- **C5** compares `pts_us` with `first_pts_us` plus the frame index times the frame duration, with exact fractions.
+  A difference of half a frame passes.
+- **C6** compares `clock_us` with `pts_us` for every `video_presented` record, including a refused frame. A frame
+  taken before its time fails, and so does one that is later than `allow.lateness_us`, or one frame duration.
+- **C14** looks for the last `rendition` record of the frame's ticket, for the same track, with `pts_us` at or
+  before the frame's, and compares its `index` with `video.streams[n].rendition` for the stream of the stamp. A
+  stream without a rendition in the expectation fails, and a frame with no earlier `rendition` record of its ticket
+  fails.
+
 ### The checker
 
 ```sh
@@ -350,7 +386,7 @@ site, and the site holds what the record needs.
 | `port_attached` | `CreateReferencePlayer` | Control | The initial ticket |
 | `video_presented` | The frame queue, when the sink wins a due frame | Sink | The frame, and with each queued frame its ticket. The queue is given the track, the clock and the recorder when it is built |
 | `video_dropped`, `late` | The frame queue: frames that the selector passes over for a later one, and frames that the output poll expires | Sink, control | The same |
-| `video_dropped`, `refused` | The frame queue, when the sink hands back a frame that its presenter refused | Sink | The frame that the sink took |
+| `video_dropped`, `refused` | The frame queue, when the sink hands back a frame that its presenter refused, with `VideoFrameSource::OnFrameRefused` | Sink | The frame that the sink took, and the ticket it was queued under |
 | `video_displayed` | A presenter that reports present feedback | Presenter | The display instant, placed on the log's clock with `NowNs` |
 | `audio_rendered`, `audio_silence` | The audio ring, in the read that the device makes | Audio device | Each segment of the ring carries its ticket and whether it is silence that filled a gap. The ring is given the track and the sample rate when it is built |
 | `audio_skipped` | Where decoded audio is trimmed or skipped before it is staged | Control | The buffer and the ticket |
@@ -358,6 +394,18 @@ site, and the site holds what the record needs.
 | `clock` | Where the player starts, stops, resets or re-rates the clock, and where an audio update reports that the clock jumped | Control | The clock and the ticket |
 | `player_state` | Where a presentation decision is applied, before the event is posted | Control | The state, the track and the clock |
 
+- **The frame queue records only what it won.** The sink and the output poll both advance the tail of the queue with
+  a compare-and-swap, and a consumer writes its records after its swap succeeded, so a frame that both consumers
+  reached ends as one record. Each queued frame carries its ticket, so a frame that the sink took before a seek keeps
+  that ticket in every record about it, a refusal included. The queue reads the clock and the stamp only when a
+  recorder is present. A frame that the selector passes over, because a later frame is due, is dropped as `late`
+  even when it was within the lateness threshold, so presented and dropped frames cover every frame that left the
+  queue. The `frames.dropped` statistic still counts only the frames that were late.
+- **The clock records its changes.** `clock` is written where the player starts or stops the clock, where it changes
+  the rate, where a seek resets it, where an audio stall holds it and where it resumes, and where
+  `MediaClock::UpdateAudio` reports that it jumped. `rate_millionths` is zero while the clock is held, whatever the
+  rate that was asked for. A jump where the clock waits for audio to catch up is recorded with the rate of the clock,
+  because the clock gives no sign when the wait ends.
 - **The device thread reads no shared state.** The ticket of a span comes from the segment that the read
   consumed, not from a variable that a seek changes, so a read that raced with a seek still carries the ticket of
   the audio it gave out.
@@ -389,6 +437,24 @@ A producer that is not Umbra writes the lines itself and is held to the same byt
 `EvidenceGoldenTest.TheWriterProducesTheGoldenLogByteForByte` fixes Umbra's writer to it, the checker's tests read
 it, and the browser producer's tests compare their lines with it.
 
+### Reference player tests
+
+| | Invariant | Test (`ReferenceEvidenceTest`) |
+|-|-----------|--------------------------------|
+| P1 | `port_attached` is the first record, once, with the initial ticket and `kApiVersion` | `TheFirstRecordAnnouncesThePortWithItsTicket` |
+| P2 | A frame that the sink takes, a frame that the selector passes over and a frame that the poll expires each leave one record with ticket, track, presentation time, duration, clock and stamp; the sink and the poll write after their own swap, so records of frames that left the queue on different threads may interleave | `EveryFrameTheSinkTakesOrLosesLeavesOneRecord`, `ASupersededFrameThatWasNotLateIsStillDropped` |
+| P3 | A frame whose pixels hold no stamp has an unknown value | `AFrameWithoutAReadableStampHasAnUnknownValue` |
+| P4 | A refused frame has `video_presented` and then `video_dropped` with `refused`, under the ticket it was queued under | `ARefusedFrameHasBothRecords` |
+| P5 | Frames before the seek position, and frames that a seek flushes, leave no record, and control records after a seek carry the new ticket | `ASeekLeavesNoRecordForTheFramesItDiscards` |
+| P6 | A sink and a poll that compete for the same frames leave exactly one record for each, under ThreadSanitizer too | `ASinkAndThePollNeverRecordTheSameFrameTwice` |
+| P7 | Every `StateChanged` event has a `player_state` record written before it, with the same state, track and ticket | `EveryStateEventHasARecordWrittenBeforeIt`, `EndOfStreamIsRecordedForEachTrackAndForThePlayer` |
+| P8 | The clock is recorded at start, stop, rate change, seek reset, audio stall and resume, and resynchronisation jump | `TheClockIsRecordedWhenItStartsStopsAndChangesRate`, `ASeekRecordsTheClockResetUnderTheNewTicket`, `AnAudioStallAndItsEndAreRecordedAsAHeldClock`, `AResynchronisationJumpOfTheClockIsRecorded` |
+| P9 | A player without a recorder builds no record and accepts a refused frame | `ReferenceAudioPlayerTest.AnUnrecordedPlayerAcceptsARefusedFrame` |
+
+`DesktopVideoSinkContract.AFrameThePresenterRefusesIsHandedBack`, `AFrameThatCannotBePreparedIsHandedBack` and
+`AFrameThePresenterDropsWithoutAnErrorIsHandedBack` cover the refusal paths of the desktop sink; a presenter that
+counts a drop and returns OK (no swapchain texture) is treated as a refusal.
+
 ## Status on main
 
 | Part | State |
@@ -398,12 +464,12 @@ it, and the browser producer's tests compare their lines with it.
 | Frame stamp word and pixel codec, with their tests | Done |
 | The state machine hands the recorder to the port | Done |
 | The checker's reader, expectation, rule table and C0; the golden log | Done |
-| The reference player records video, states and the clock | Open (#956) |
+| The reference player records video, states and the clock | Done |
 | The reference player records audio | Open (#957) |
 | The headless sink presents | Open (#958) |
 | `PlayerOptions::evidence_sink`, `media_event`, `seek`, the drain and `lux-cli --evidence` | Open (#960) |
 | Stamped clips | Open (#961) |
-| Checker rules C1 to C6 and C14 | Open (#962) |
+| Checker rules C1 to C6 and C14 | Done |
 | Checker rules C7 to C13 | Open (#963) |
 | `lux-cli --scenario` | Open (#964) |
 | The evidence test harness and play-through tests | Open (#965) |

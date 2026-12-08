@@ -146,14 +146,21 @@ fails rather than passing without evidence. It does not measure ten-minute
 playback.
 
 The CTest `av_sync_capture_integration` exercises the capture runner at 1.0x.
-The same integration script accepts a final rate argument for 0.5x and 2.0x
-checks using a 12-second MP4. The runner accepts
+The same integration script accepts a final rate argument. CTest registers it
+at 1.5x and 2.0x as `av_sync_capture_integration_rate_1.5` and
+`av_sync_capture_integration_rate_2.0`. A rated run generates a clip whose
+length is twelve seconds multiplied by the larger of one and the rate, so that
+about twelve wall-clock seconds of playback remain, and a 100 ms beep. The
+default beep lasts 10 ms (`generate_clip.py --beep-ms`). The time-stretcher
+works on whole decoder buffers and can drop or repeat a 10 ms transient, so at
+2.0x a beep of that length can vanish and the analyser rejects the capture for
+having fewer beeps than flashes. A 100 ms beep survives. The runner accepts
 `--rate <rate>` (default 1.0) before the clip and capture paths and records the
 rate and the capture-clock time of the first presented frame in metadata. The
 explicit-rate integration checks require startup and steady-state markers and
-enforce the measured tolerances. The default CTest retains the legacy eight-second
-capture and `--enforce` behaviour. The checks skip with a diagnostic when FFmpeg
-or an SDL GPU backend is unavailable.
+enforce the measured tolerances. The default CTest retains the legacy
+eight-second capture and `--enforce` behaviour. The checks skip with a
+diagnostic when FFmpeg or an SDL GPU backend is unavailable.
 The CI workflows pass `--require-gpu` so GPU availability is a hard requirement
 there; their existing capture runs use the default rate.
 
@@ -168,22 +175,28 @@ TMPDIR="$PWD/build" python3 test/av_sync/capture_integration.py \
 
 The reference player holds decoding until its audio ring and frame queue have
 room, reports `kReady` when output is presentable and reports end of playback
-only after the sinks have taken the last frame and audio. On the observed main
-baseline, before that change, an eight-second 1.0x capture produced only one
-startup marker and the old analyser accepted it without measuring steady state.
-Captures of the twelve-second clip now contain every flash and beep.
-At 1.0x the strict check passes with offsets under 10 ms. At 0.5x the offsets
-reach about 90 ms because the audio converter's own delay is not compensated,
-and at 2.0x the last beep is missing.
+only after the sinks have taken the last frame and audio. Umbra creates the
+port with its rate at zero, because a paused port has no stretch ratio, and
+raises it once playback is ready. The desktop port keeps the playback rate
+given to the player until a non-zero rate replaces it, so converters created
+during preroll stretch at the requested rate. Before that fix the first second
+of a 0.5x capture played unstretched and the clock and audio then disagreed by
+up to 90 ms for the rest of the run.
 
-The existing registered 1.0x CTest and pull request smoke capture retain legacy
-enforcement and can pass without steady-state evidence. Real-playback acceptance
-at 0.5x and 2.0x remains open; strict rate-specific integration checks are not
-registered as default CTests until playback can produce valid captures.
+At 1.0x, 1.5x and 2.0x the strict check passes with steady-state offsets under
+about 15 ms. At 0.5x the flashes and beeps keep the correct 2 s spacing and the
+offsets are stable from run to run, but the audio lags the video by about 13 ms
+at the median and up to 35 ms for single beeps, which exceeds the 20 ms target.
+The desktop audio converter stretches each decoder buffer on its own, so the
+window of its overlap search covers most of a 1024-frame buffer and the onset of
+a transient moves within the buffer. A streaming stretcher that carries state
+across buffers is the remaining work for 0.5x, and the strict 0.5x check is not
+registered as a CTest until it passes.
 
 The capture presenter takes frames at the player's media time, which the runner
 publishes from the main loop with `AvSyncCapture::SetPlayerMediaTime`. A port
 without a published time falls back to a fixed-rate monotonic clock that starts
-at the first frame. The capture proves startup and steady-state alignment at 1.0x.
-It cannot prove #92 clock-sync acceptance across buffering, pause, seek, or rate
-changes until those captures pass.
+at the first frame. The capture proves startup and steady-state alignment of
+twelve-second clips at 1.0x, 1.5x and 2.0x. It cannot prove #92 clock-sync
+acceptance at 0.5x, across a ten-minute clip, or across buffering, pause, seek
+or rate changes until those captures pass.

@@ -3,9 +3,11 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_video.h>
 
+#include <bitset>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -16,11 +18,11 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "lux/desktop_ui/caption_frame.h"
 #include "lux/desktop_ui/compose.h"
 #include "lux/desktop_ui/desktop_ui.h"
 #include "lux/desktop_ui/desktop_window_access.h"
-#include "lux/desktop_ui/player_menu.h"
 #include "lux/desktop_ui/structure.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
@@ -31,17 +33,16 @@
 #include "penumbra/interface/port_types.h"
 #include "umbra/base/tick_clock.h"
 #include "umbra/observability/log.h"
-#include "umbra/player/events.h"
+#include "umbra/player/player.h"
 #include "umbra/player/port_access.h"
 #include "umbra/player/settings_access.h"
 #include "umbra/player/text_track.h"
-#include "umbra/player/time_ranges.h"
+#include "umbra/player_ui/player_ui_adapter.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
 #include "umbra/text/caption_preferences.h"
+#include "umbra/ui/driver.h"
 #include "umbra/ui/effect.h"
-#include "umbra/ui/input.h"
-#include "umbra/ui/machine.h"
 #include "umbra/ui/types.h"
 
 namespace lux::desktop_ui {
@@ -60,10 +61,6 @@ std::int64_t ToMicros(double seconds) {
     return kMin;
   }
   return static_cast<std::int64_t>(std::llround(seconds * 1'000'000.0));
-}
-
-void DispatchUi(umbra::ui::UiMachine& machine, umbra::ui::EngineEvent event) {
-  static_cast<void>(machine.Dispatch(umbra::ui::Input{std::move(event)}));
 }
 
 struct WindowLifetime {
@@ -112,13 +109,29 @@ void RefreshCaptionFrame(umbra::player::Player& player, penumbra::Port& port,
 class DesktopWindow::Impl final
     : public penumbra::desktop::DesktopWindowObserver {
  public:
-  Impl(umbra::player::Player& player,
+  Impl(umbra::player::Player& player, const umbra::base::TickClock& clock,
        std::unique_ptr<penumbra::desktop::SdlVideoSession> session,
        std::unique_ptr<penumbra::desktop::SdlWindow> window)
       : player_(player),
         window_(std::make_shared<WindowLifetime>(WindowLifetime{
             .session = std::move(session), .window = std::move(window)})),
-        machine_(umbra::base::GetDefaultTickClock(), {}) {}
+        adapter_(player) {
+    umbra::ui::UiDriver::Options options;
+    options.config = umbra::player_ui::UiConfigFromSettings(
+        player, umbra::ui::Layout::kDesktop, false);
+    options.post_delayed_task = [this](std::function<void()> task,
+                                       umbra::ui::Micros delay_us) {
+      static_cast<void>(umbra::player::internal::PostControlTask(
+          player_, std::move(task), absl::Microseconds(delay_us)));
+    };
+    driver_ = std::make_unique<umbra::ui::UiDriver>(clock, adapter_,
+                                                    std::move(options));
+    config_watch_ = umbra::player_ui::WatchUiConfig(
+        player, umbra::ui::Layout::kDesktop, false,
+        [driver = driver_.get()](umbra::ui::UiConfig updated) {
+          driver->SetConfig(std::move(updated));
+        });
+  }
 
   Impl(const Impl&) = delete;
   Impl& operator=(const Impl&) = delete;
@@ -196,7 +209,7 @@ class DesktopWindow::Impl final
     if (alive.expired()) {
       return false;
     }
-    RunEffects();
+    DrainHostEffects();
     if (alive.expired()) {
       return false;
     }
@@ -212,7 +225,7 @@ class DesktopWindow::Impl final
     return animated;
   }
 
-  [[nodiscard]] umbra::ui::UiMachine& Machine() { return machine_; }
+  [[nodiscard]] umbra::ui::UiDriver& Driver() { return *driver_; }
 
   [[nodiscard]] const DesktopUi* Ui() const { return ui_.get(); }
 
@@ -233,15 +246,24 @@ class DesktopWindow::Impl final
         return false;
       }
     }
-    if (ui_ != nullptr) {
-      if (IsSeekGesture(event)) {
-        RefreshSeekMode();
+    if (event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
+        event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+      driver_->NotifyPresentation(event.type ==
+                                          SDL_EVENT_WINDOW_ENTER_FULLSCREEN
+                                      ? umbra::ui::PresentationMode::kFullscreen
+                                      : umbra::ui::PresentationMode::kInline);
+      if (alive.expired()) {
+        return false;
       }
+      DrainHostEffects();
+      return !alive.expired();
+    }
+    if (ui_ != nullptr) {
       static_cast<void>(ui_->HandleEvent(event));
       if (alive.expired()) {
         return false;
       }
-      RunEffects();
+      DrainHostEffects();
       if (alive.expired()) {
         return false;
       }
@@ -249,224 +271,45 @@ class DesktopWindow::Impl final
     return true;
   }
 
-  static bool IsSeekGesture(const SDL_Event& event) {
-    return event.type == SDL_EVENT_KEY_DOWN ||
-           event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-           event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
-           event.type == SDL_EVENT_FINGER_DOWN ||
-           event.type == SDL_EVENT_FINGER_UP;
-  }
-
-  void RefreshSeekMode() {
-    const auto mode = player_.settings().Get("playback.seek.default_mode");
-    const auto* name =
-        mode.has_value() ? std::get_if<std::string>(&*mode) : nullptr;
-    machine_.SetDefaultSeekMode(name != nullptr && *name == "fast"
-                                    ? umbra::ui::DefaultSeekMode::kFast
-                                    : umbra::ui::DefaultSeekMode::kAccurate);
-  }
-
   void InitialiseUi() {
-    RefreshSeekMode();
-    DispatchUi(machine_, umbra::ui::LoadStarted{});
-    UpdateState();
-    DesktopUiOptions options;
-    options.window = window_->window->get();
     absl::StatusOr<std::unique_ptr<DesktopUi>> created =
-        DesktopUi::Create(*presenter_, machine_, options);
+        DesktopUi::Create(*presenter_, *driver_, DesktopUiOptions{});
     if (!created.ok()) {
       return;
     }
     ui_ = std::move(*created);
-    ui_->SetEffectSink([this](const auto& effects) {
-      pending_effects_.insert(pending_effects_.end(), effects.begin(),
-                              effects.end());
-    });
-    AddListeners();
-    RefreshMenu();
   }
 
-  void RefreshMenu() {
-    std::shared_ptr<const umbra::ui::MenuNode> menu = BuildPlayerMenu(
-        player_.audio_tracks(), player_.video_tracks(), manual_quality_id_);
-    if (menu_ != nullptr && *menu_ == *menu) {
-      return;
-    }
-    menu_ = menu;
-    static_cast<void>(
-        machine_.Dispatch(umbra::ui::Input{umbra::ui::CatalogChange{
-            umbra::ui::SetMenu{.root = std::move(menu)}}}));
-  }
-
-  void ApplyMenuChoice(const std::string& item_id) {
-    const PlayerMenuChoice choice = ParsePlayerMenuChoice(item_id);
-    switch (choice.action) {
-      case PlayerMenuAction::kSelectAudio:
-        static_cast<void>(player_.SelectAudioTrack(choice.track_id));
-        break;
-      case PlayerMenuAction::kSelectQuality:
-        if (player_.SelectVideoTrack(choice.track_id)) {
-          manual_quality_id_ = choice.track_id;
-        }
-        break;
-      case PlayerMenuAction::kAutoQuality:
-        if (player_.ClearVideoTrackSelection()) {
-          manual_quality_id_.clear();
-        }
-        break;
-      case PlayerMenuAction::kNone:
-        break;
-    }
-    RefreshMenu();
-  }
-
-  void RunEffects() {
+  void DrainHostEffects() {
     const std::weak_ptr<int> alive = alive_;
     const auto generation = ui_generation_;
-    auto effects = std::move(pending_effects_);
-    pending_effects_.clear();
-    for (const auto& sequenced : effects) {
+    while (const umbra::ui::SequencedEffect* queued =
+               driver_->PeekHostEffect()) {
+      const umbra::ui::Effect effect = queued->effect;
+      driver_->PopHostEffect();
+      ApplyHostEffect(effect);
       if (alive.expired() || ui_generation_ != generation) {
-        break;
-      }
-      if (std::holds_alternative<umbra::ui::PlayerPlay>(sequenced.effect)) {
-        player_.Play([](const auto&) {});
-      } else if (std::holds_alternative<umbra::ui::PlayerPause>(
-                     sequenced.effect)) {
-        player_.Pause();
-      } else if (const auto* seek =
-                     std::get_if<umbra::ui::PlayerSeek>(&sequenced.effect)) {
-        const double seconds =
-            static_cast<double>(seek->position_us) / 1'000'000.0;
-        static_cast<void>(seek->precise ? player_.set_current_time(seconds)
-                                        : player_.FastSeek(seconds));
-      } else if (const auto* volume = std::get_if<umbra::ui::PlayerSetVolume>(
-                     &sequenced.effect)) {
-        static_cast<void>(player_.set_volume(volume->volume));
-      } else if (const auto* muted = std::get_if<umbra::ui::PlayerSetMuted>(
-                     &sequenced.effect)) {
-        player_.set_muted(muted->muted);
-      } else if (const auto* choice =
-                     std::get_if<umbra::ui::MenuChoice>(&sequenced.effect)) {
-        ApplyMenuChoice(choice->item_id);
+        return;
       }
     }
   }
 
-  void UpdateState() {
-    const double duration = player_.duration();
-    DispatchUi(machine_,
-               umbra::ui::DurationChanged{.duration_us = ToMicros(duration),
-                                          .live = std::isinf(duration)});
-    const umbra::player::TimeRanges seekable = player_.seekable();
-    if (seekable.length() > 0U) {
-      DispatchUi(machine_,
-                 umbra::ui::SeekableChanged{
-                     .start_us = ToMicros(seekable.start(0)),
-                     .end_us = ToMicros(seekable.end(seekable.length() - 1U))});
+  void ApplyHostEffect(const umbra::ui::Effect& effect) {
+    if (const auto* presentation =
+            std::get_if<umbra::ui::RequestPresentation>(&effect)) {
+      if (presentation->mode !=
+          umbra::ui::PresentationMode::kPictureInPicture) {
+        SDL_SetWindowFullscreen(
+            window_->window->get(),
+            presentation->mode == umbra::ui::PresentationMode::kFullscreen);
+        return;
+      }
     }
-    const umbra::player::TimeRanges buffered = player_.buffered();
-    std::vector<umbra::ui::TimeRange> ranges;
-    ranges.reserve(buffered.length());
-    for (std::size_t index = 0; index < buffered.length(); ++index) {
-      ranges.push_back({.start_us = ToMicros(buffered.start(index)),
-                        .end_us = ToMicros(buffered.end(index))});
+    if (!unhandled_logged_.test(effect.index())) {
+      unhandled_logged_.set(effect.index());
+      LUX_LOG(kRender, kDebug)
+          << "Desktop window has no handler for host effect " << effect.index();
     }
-    DispatchUi(machine_, umbra::ui::BufferedChanged{std::move(ranges)});
-    DispatchUi(machine_, umbra::ui::VolumeChanged{.volume = player_.volume(),
-                                                  .muted = player_.muted()});
-  }
-
-  void AddListeners() {
-    if (!subscriptions_.empty()) {
-      return;
-    }
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::CanPlayEvent>(
-            [this](const auto&) {
-              DispatchUi(machine_, umbra::ui::CanPlay{});
-            }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::PlayingEvent>(
-            [this](const auto&) {
-              DispatchUi(machine_, umbra::ui::PlaybackStarted{});
-            }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::PauseEvent>(
-            [this](const auto&) {
-              DispatchUi(machine_, umbra::ui::PlaybackPaused{});
-            }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::WaitingEvent>(
-            [this](const auto&) {
-              DispatchUi(machine_, umbra::ui::Waiting{});
-            }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::SeekingEvent>(
-            [this](const auto&) {
-              DispatchUi(machine_, umbra::ui::Seeking{});
-            }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::SeekedEvent>(
-            [this](const auto& event) {
-              UpdateState();
-              DispatchUi(machine_,
-                         umbra::ui::Seeked{.position_us = ToMicros(
-                                               event.state.current_time)});
-            }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::TimeUpdateEvent>(
-            [this](const auto& event) {
-              UpdateState();
-              DispatchUi(machine_,
-                         umbra::ui::TimeUpdate{
-                             .position_us = ToMicros(event.state.current_time),
-                             .anchor_us = machine_.NowMicros()});
-            }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::DurationChangeEvent>(
-            [this](const auto& event) {
-              DispatchUi(machine_,
-                         umbra::ui::DurationChanged{
-                             .duration_us = ToMicros(event.state.duration),
-                             .live = std::isinf(event.state.duration)});
-            }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::EndedEvent>(
-            [this](const auto&) {
-              DispatchUi(machine_, umbra::ui::PlaybackEnded{});
-            }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::AudioTrackAddEvent>(
-            [this](const auto&) { RefreshMenu(); }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::AudioTrackRemoveEvent>(
-            [this](const auto&) { RefreshMenu(); }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::AudioTracksChangeEvent>(
-            [this](const auto&) { RefreshMenu(); }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::VideoTrackAddEvent>(
-            [this](const auto&) { RefreshMenu(); }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::VideoTrackRemoveEvent>(
-            [this](const auto&) { RefreshMenu(); }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::VideoTracksChangeEvent>(
-            [this](const auto&) { RefreshMenu(); }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::LoadStartEvent>(
-            [this](const auto&) {
-              manual_quality_id_.clear();
-              RefreshMenu();
-            }));
-    subscriptions_.push_back(
-        player_.AddEventListener<umbra::player::VolumeChangeEvent>(
-            [this](const auto&) {
-              DispatchUi(machine_,
-                         umbra::ui::VolumeChanged{.volume = player_.volume(),
-                                                  .muted = player_.muted()});
-            }));
   }
 
   umbra::player::Player& player_;
@@ -476,17 +319,22 @@ class DesktopWindow::Impl final
   penumbra::CaptionPreferences platform_preferences_;
   penumbra::desktop::DesktopWindowControl* control_ = nullptr;
   penumbra::desktop::GpuPresenter* presenter_ = nullptr;
-  umbra::ui::UiMachine machine_;
-  std::shared_ptr<const umbra::ui::MenuNode> menu_;
-  std::string manual_quality_id_;
+  umbra::player_ui::PlayerUiAdapter adapter_;
+  std::unique_ptr<umbra::ui::UiDriver> driver_;
+  umbra::player::Subscription config_watch_;
   std::unique_ptr<DesktopUi> ui_;
   std::uint64_t ui_generation_ = 0;
-  std::vector<umbra::ui::SequencedEffect> pending_effects_;
-  std::vector<umbra::player::Subscription> subscriptions_;
+  std::bitset<std::variant_size_v<umbra::ui::Effect>> unhandled_logged_;
 };
 
 std::unique_ptr<DesktopWindow> DesktopWindow::Create(
     umbra::player::Player& player, const DesktopWindowOptions& options) {
+  return CreateWithClock(player, options, umbra::base::GetDefaultTickClock());
+}
+
+std::unique_ptr<DesktopWindow> DesktopWindow::CreateWithClock(
+    umbra::player::Player& player, const DesktopWindowOptions& options,
+    const umbra::base::TickClock& clock) {
   if (options.width <= 0 || options.height <= 0) {
     return nullptr;
   }
@@ -504,8 +352,8 @@ std::unique_ptr<DesktopWindow> DesktopWindow::Create(
   if (options.fullscreen && !SDL_SetWindowFullscreen((*window)->get(), true)) {
     return nullptr;
   }
-  auto impl =
-      std::make_unique<Impl>(player, std::move(*session), std::move(*window));
+  auto impl = std::make_unique<Impl>(player, clock, std::move(*session),
+                                     std::move(*window));
   const std::shared_ptr<penumbra::Port> port =
       umbra::player::internal::GetPort(player);
   auto* control = port == nullptr
@@ -531,9 +379,15 @@ const DesktopUi* internal::DesktopWindowAccess::Ui(
   return window.impl_->Ui();
 }
 
-umbra::ui::UiMachine& internal::DesktopWindowAccess::Machine(
+umbra::ui::UiDriver& internal::DesktopWindowAccess::Driver(
     DesktopWindow& window) {
-  return window.impl_->Machine();
+  return window.impl_->Driver();
+}
+
+std::unique_ptr<DesktopWindow> internal::DesktopWindowAccess::Create(
+    umbra::player::Player& player, const DesktopWindowOptions& options,
+    const umbra::base::TickClock& clock) {
+  return DesktopWindow::CreateWithClock(player, options, clock);
 }
 
 const DrawList* internal::DesktopWindowAccess::DrawCommands(

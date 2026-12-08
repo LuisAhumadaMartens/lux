@@ -28,13 +28,26 @@ class DueAtTenMilliseconds final : public VideoFrameSource {
     }
     DecodedVideoFrame frame;
     frame.presentation_time = MediaTime::FromMilliseconds(10);
+    frame.format = format_;
     return frame;
   }
 
+  void OnFrameRefused(const DecodedVideoFrame& frame) noexcept override {
+    refused_.fetch_add(1);
+    last_refused_ = frame.presentation_time;
+  }
+
+  void ReturnFramesWithoutSurfaces() { format_ = PixelFormat::kOpaque; }
+
   [[nodiscard]] int Calls() const { return calls_.load(); }
+  [[nodiscard]] int Refused() const { return refused_.load(); }
+  [[nodiscard]] MediaTime LastRefused() const { return last_refused_; }
 
  private:
   std::atomic<int> calls_{0};
+  std::atomic<int> refused_{0};
+  PixelFormat format_ = PixelFormat::kI420;
+  MediaTime last_refused_ = MediaTime::Unknown();
 };
 
 struct Fixture {
@@ -141,6 +154,44 @@ TEST(DesktopVideoSinkContract, FramesArePulledAndPresentedOnlyWhenDue) {
   EXPECT_EQ(fixture.sink.RunFrame(MediaTime::FromMilliseconds(15)).code(),
             absl::StatusCode::kFailedPrecondition);
   EXPECT_EQ(fixture.source->Calls(), 2);
+}
+
+TEST(DesktopVideoSinkContract, AFrameThePresenterRefusesIsHandedBack) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  fixture.presenter->RefuseFrames(absl::InternalError("device lost"));
+  EXPECT_EQ(fixture.sink.RunFrame(MediaTime::FromMilliseconds(15)).code(),
+            absl::StatusCode::kInternal);
+  EXPECT_EQ(fixture.source->Refused(), 1);
+  EXPECT_EQ(fixture.source->LastRefused(), MediaTime::FromMilliseconds(10));
+}
+
+TEST(DesktopVideoSinkContract, AFrameThatCannotBePreparedIsHandedBack) {
+  Fixture fixture;
+  fixture.source->ReturnFramesWithoutSurfaces();
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  EXPECT_EQ(fixture.sink.RunFrame(MediaTime::FromMilliseconds(15)).code(),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(fixture.source->Refused(), 1);
+  EXPECT_EQ(fixture.source->LastRefused(), MediaTime::FromMilliseconds(10));
+  EXPECT_EQ(fixture.sink.PlaybackQuality().dropped_frames, 1U);
+}
+
+TEST(DesktopVideoSinkContract,
+     AFrameThePresenterDropsWithoutAnErrorIsHandedBack) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  fixture.presenter->DropFramesSilently();
+  EXPECT_TRUE(fixture.sink.RunFrame(MediaTime::FromMilliseconds(15)).ok());
+  EXPECT_EQ(fixture.source->Refused(), 1);
+  EXPECT_EQ(fixture.source->LastRefused(), MediaTime::FromMilliseconds(10));
+}
+
+TEST(DesktopVideoSinkContract, APresentedFrameIsNotHandedBack) {
+  Fixture fixture;
+  ASSERT_TRUE(fixture.sink.Start(fixture.source).ok());
+  ASSERT_TRUE(fixture.sink.RunFrame(MediaTime::FromMilliseconds(15)).ok());
+  EXPECT_EQ(fixture.source->Refused(), 0);
 }
 
 }

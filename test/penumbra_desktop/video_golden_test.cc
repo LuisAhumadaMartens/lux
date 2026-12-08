@@ -29,6 +29,10 @@
 #include "penumbra/interface/stream_info.h"
 #include "test_frames.h"
 
+#ifdef __APPLE__
+#include "core_video_buffers.h"
+#endif
+
 namespace penumbra::desktop {
 namespace {
 
@@ -715,6 +719,93 @@ TEST_P(VideoGoldenTest, ChangingFrameSizeAndFormatReplacesPlaneTextures) {
 INSTANTIATE_TEST_SUITE_P(Backends, VideoGoldenTest,
                          ::testing::ValuesIn(AvailableBackends()),
                          BackendCaseName);
+
+#ifdef __APPLE__
+
+RgbaImage RenderImported(OffscreenPresenter& presenter, const TestFrame& frame,
+                         bool full_range) {
+  const DecodedVideoFrame imported =
+      testing::MakeCoreVideoFrame(frame, full_range);
+  EXPECT_NE(imported.storage, nullptr);
+  PresentRequest request;
+  request.frame = &imported;
+  EXPECT_TRUE(presenter.Get().Present(request).ok());
+  absl::StatusOr<RgbaImage> image = presenter.ReadbackTarget();
+  EXPECT_TRUE(image.ok());
+  return image.ok() ? *std::move(image) : RgbaImage{};
+}
+
+class CoreVideoColourBarTest : public ::testing::TestWithParam<BarCase> {};
+
+TEST_P(CoreVideoColourBarTest, ImportedBuffersRenderReferenceRgb) {
+  const BarCase& test = GetParam();
+  auto presenter =
+      CreateSized(PresenterBackend::kMetal, testing::Size(128, 32));
+  if (presenter == nullptr) {
+    GTEST_SKIP() << "The presenter is unavailable";
+  }
+  ColorSpace color;
+  color.matrix = test.matrix_code;
+  color.full_range = test.full_range;
+  const TestFrame frame =
+      MakeColourBarFrame(test.format, 128, 32, color, test.standard);
+  const RgbaImage image = RenderImported(*presenter, frame, test.full_range);
+  ASSERT_EQ(image.size, (testing::Size(128, 32)));
+  for (size_t bar = 0; bar < testing::ColourBars().size(); ++bar) {
+    const testing::Rgb& expected = testing::ColourBars().at(bar);
+    const Pixel actual =
+        PixelAt(image, (static_cast<int32_t>(bar) * 16) + 8, 16);
+    EXPECT_NEAR(actual.red, expected.red * 255.0, kColourBarTolerance) << bar;
+    EXPECT_NEAR(actual.green, expected.green * 255.0, kColourBarTolerance)
+        << bar;
+    EXPECT_NEAR(actual.blue, expected.blue * 255.0, kColourBarTolerance) << bar;
+  }
+  const RgbaImage cpu = Render(*presenter, frame);
+  ExpectWithin(image, cpu, 0, 0.0);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Bt601AndBt709LimitedAndFull, CoreVideoColourBarTest,
+    ::testing::Values(
+        BarCase{PixelFormat::kNv12, MatrixStandard::kBt601, 6, false},
+        BarCase{PixelFormat::kNv12, MatrixStandard::kBt601, 6, true},
+        BarCase{PixelFormat::kNv12, MatrixStandard::kBt709, 1, false},
+        BarCase{PixelFormat::kNv12, MatrixStandard::kBt709, 1, true},
+        BarCase{PixelFormat::kP010, MatrixStandard::kBt601, 6, false},
+        BarCase{PixelFormat::kP010, MatrixStandard::kBt601, 6, true},
+        BarCase{PixelFormat::kP010, MatrixStandard::kBt709, 1, false},
+        BarCase{PixelFormat::kP010, MatrixStandard::kBt709, 1, true}));
+
+class CoreVideoGoldenFrameTest : public ::testing::TestWithParam<GoldenCase> {};
+
+TEST_P(CoreVideoGoldenFrameTest, ImportedBuffersMatchTheCpuReferenceFrame) {
+  const GoldenCase& test = GetParam();
+  auto presenter = CreateSized(PresenterBackend::kMetal, testing::Size(64, 48));
+  if (presenter == nullptr) {
+    GTEST_SKIP() << "The presenter is unavailable";
+  }
+  ColorSpace color;
+  color.matrix = test.matrix_code;
+  color.full_range = test.full_range;
+  color.chroma_siting = test.siting;
+  const TestFrame frame = MakeDetailFrame(test.format, color);
+  const RgbaImage actual = RenderImported(*presenter, frame, test.full_range);
+  ExpectWithin(actual, ReferenceRender(frame), kGoldenMaxTolerance,
+               kGoldenMeanTolerance);
+  ExpectWithin(actual, Render(*presenter, frame), 0, 0.0);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    FormatsRangesAndSiting, CoreVideoGoldenFrameTest,
+    ::testing::Values(
+        GoldenCase{PixelFormat::kNv12, 1, false, ChromaSiting::kUnspecified},
+        GoldenCase{PixelFormat::kNv12, 6, true, ChromaSiting::kCenter},
+        GoldenCase{PixelFormat::kNv12, 1, true, ChromaSiting::kLeft},
+        GoldenCase{PixelFormat::kP010, 1, false, ChromaSiting::kLeft},
+        GoldenCase{PixelFormat::kP010, 6, false, ChromaSiting::kCenter},
+        GoldenCase{PixelFormat::kP010, 9, true, ChromaSiting::kTopLeft}));
+
+#endif
 
 }
 }

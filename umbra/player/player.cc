@@ -950,6 +950,10 @@ class Player::Impl {
   bool RunsOnControlSequence() const {
     return control_ != nullptr && control_->RunsTasksInCurrentSequence();
   }
+  bool PostControlTask(std::function<void()> task, absl::Duration delay) {
+    return control_ != nullptr &&
+           control_->PostTask(std::move(task), delay).ok();
+  }
 
   void Log(TraceCategory category, LogLevel level, std::string message) const {
     if (!log_sink_ ||
@@ -1291,12 +1295,22 @@ Subscription PlayerAccess::AddSettingsListener(
   return player.impl_->AddSettingsListener(std::move(listener));
 }
 
+bool PlayerAccess::PostControlTask(Player& player, std::function<void()> task,
+                                   absl::Duration delay) {
+  return player.impl_->PostControlTask(std::move(task), delay);
+}
+
 std::shared_ptr<penumbra::Port> GetPort(Player& player) {
   return PlayerAccess::GetPort(player);
 }
 
 bool RunsOnControlSequence(Player& player) {
   return PlayerAccess::RunsOnControlSequence(player);
+}
+
+bool PostControlTask(Player& player, std::function<void()> task,
+                     absl::Duration delay) {
+  return PlayerAccess::PostControlTask(player, std::move(task), delay);
 }
 
 }

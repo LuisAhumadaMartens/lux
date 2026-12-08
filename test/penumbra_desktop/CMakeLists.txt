@@ -36,7 +36,8 @@ add_executable(penumbra_desktop_port_test
   desktop_port_test.cc
   http_test_server.cc)
 target_include_directories(penumbra_desktop_port_test PRIVATE
-  "${PROJECT_SOURCE_DIR}")
+  "${PROJECT_SOURCE_DIR}"
+  "${PROJECT_SOURCE_DIR}/penumbra/reference_player/internal_include")
 target_link_libraries(penumbra_desktop_port_test PRIVATE
   penumbra::desktop_port OpenSSL::SSL OpenSSL::Crypto Threads::Threads
   GTest::gtest_main)
@@ -98,11 +99,16 @@ add_executable(penumbra_desktop_golden_test
   video_golden_test.cc)
 if(APPLE)
   target_sources(penumbra_desktop_golden_test PRIVATE
+    metal_core_video_test.cc
     metal_presenter_conformance_test.cc
     metal_presenter_test.cc)
 endif()
 target_link_libraries(penumbra_desktop_golden_test PRIVATE
   penumbra::desktop penumbra::desktop_port GTest::gtest_main)
+if(APPLE)
+  target_link_libraries(penumbra_desktop_golden_test PRIVATE
+    "-framework CoreFoundation" "-framework CoreVideo")
+endif()
 lux_target_options(penumbra_desktop_golden_test)
 add_executable(penumbra_desktop_file_test file_byte_stream_provider_test.cc)
 target_link_libraries(penumbra_desktop_file_test PRIVATE
@@ -151,6 +157,11 @@ if(APPLE)
   gtest_discover_tests(penumbra_desktop_core_video_test
     TEST_PREFIX "penumbra_desktop_core_video_test."
     PROPERTIES ${_golden_properties})
+  add_executable(metal_import_benchmark metal_import_benchmark.cc)
+  target_link_libraries(metal_import_benchmark PRIVATE
+    penumbra::desktop penumbra::desktop_port benchmark::benchmark GTest::gtest
+    "-framework CoreFoundation" "-framework CoreVideo")
+  lux_target_options(metal_import_benchmark)
 
   add_executable(penumbra_desktop_videotoolbox_test
     videotoolbox_decoder_test.cc)

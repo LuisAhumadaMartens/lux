@@ -24,7 +24,7 @@ class MediaClock {
   void SetResampleRatio(double ratio, int64_t monotonic_us);
   void SetPaused(bool paused, int64_t monotonic_us);
   void SetAudioActive(bool active, int64_t monotonic_us);
-  void UpdateAudio(const AudioClockUpdate& update, int64_t monotonic_us);
+  bool UpdateAudio(const AudioClockUpdate& update, int64_t monotonic_us);
   void SlewAudioLatency(TimeDelta latency, TimeDelta audio_offset,
                         int64_t monotonic_us, TimeDelta duration);
   [[nodiscard]] MediaTime Now(int64_t monotonic_us) const;

@@ -114,8 +114,7 @@ automatic, a new load or an emptied source clears it. A choice the player refuse
 A `PlayerSeek` is precise or fast as the machine decided. A step, a click on the seek bar and the end of a scrub
 that did not move follow `UiConfig::default_seek_mode`, which `UiConfigFromSettings` reads from
 `playback.seek.default_mode`; the end of a drag is always precise. `UiDriver::SetDefaultSeekMode` changes the mode of
-a running machine. The desktop window calls it before a seek gesture, as it does on its own machine today, so the
-setting stays live there. Through the C ABI the mode follows the setting, as described under
+a running machine. The desktop window and the C ABI follow the setting through the watch described under
 [Live configuration](#live-configuration).
 
 ## Live configuration
@@ -141,7 +140,7 @@ callback queued before the cancellation does not run.
 
 `lux_ui_create` installs a watch that calls `UiDriver::SetConfig`, and `lux_ui_destroy` removes it. A change made with
 `lux_settings_set` therefore takes effect at the next call that pumps the player, which every `lux_ui_*` function does.
-The desktop window installs the same watch when it moves to the driver (#928).
+The desktop window installs the same watch when it is created.
 
 ## Invariants
 
@@ -465,7 +464,6 @@ Animation, layout and the platform's accessibility objects stay with the rendere
   [Web binding for the UI projection](web-ui-binding.md), and `<lux-player>` renders its sections
   ([the element](web-player-element.md)). The caption layer that paints the [caption frames](#caption-frames) is
   described in [Web caption layer](web-caption-layer.md).
-- The desktop window still runs its own driver until #928.
 - Captions and speed in the web element's own menus (#929 still has to remove them) and custom controls through the ABI (#931).
 - Ad events reach the driver through `UiDriver::Dispatch` from C++ only; the `AdManager` feeds them in M5 (#164).
 - `UiDriver` reports no resample ratio from `Player`, so the playhead rate is the playback rate.

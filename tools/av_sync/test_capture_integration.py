@@ -48,16 +48,19 @@ class CaptureIntegrationTest(unittest.TestCase):
         result, commands = self.invoke()
         self.assertEqual(result, 0)
         self.assertEqual(commands[0][commands[0].index("--duration") + 1], "8")
+        self.assertNotIn("--beep-ms", commands[0])
         self.assertNotIn("--rate", commands[1])
         self.assertIn("--enforce", commands[2])
         self.assertNotIn("--require-steady-state", commands[2])
 
     def test_explicit_rates_require_complete_enforced_capture(self):
-        for rate in ("0.5", "2.0"):
+        for rate, duration in (("0.5", "12"), ("1.5", "18"), ("2.0", "24")):
             with self.subTest(rate=rate):
                 result, commands = self.invoke(rate)
                 self.assertEqual(result, 0)
-                self.assertEqual(commands[0][commands[0].index("--duration") + 1], "12")
+                self.assertEqual(commands[0][commands[0].index("--duration") + 1],
+                                 duration)
+                self.assertEqual(commands[0][commands[0].index("--beep-ms") + 1], "100")
                 self.assertEqual(commands[1][1:3], ["--rate", rate])
                 self.assertIn("--enforce", commands[2])
                 self.assertIn("--require-steady-state", commands[2])

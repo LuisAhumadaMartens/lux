@@ -6,13 +6,15 @@ video plane, on the same SDL_GPU device as video ([desktop video output](desktop
 in Lux, so these rules live here.
 
 The code is in `antumbra/desktop_ui/` (target `lux::desktop_ui`, namespace `lux::desktop_ui`). It links
-`umbra::ui`, the design tokens and the desktop port, so Umbra stays free of platform headers. It is built when
+`umbra::ui`, `umbra::player_ui`, the design tokens and the desktop port, so Umbra stays free of platform headers. It is built when
 `LUX_PORT` is `desktop` and `LUX_BUILD_UI` is on.
 
 ## Frame flow
 
 ```text
- SDL event ─► InputTranslator ─► UiMachine::Dispatch ─► effects ─► EffectSink (player, window)
+ SDL event ─► InputTranslator ─► UiDriver::Dispatch ─► player effects ─► PlayerUiAdapter ─► Player
+                                        │ ├─ timers ─► player control runner ─► TimerFired
+                                        │ └─ host effects ─► DesktopWindow (fullscreen)
                                         │
                                         ▼ TakeSnapshot() at frame start
  ViewModel ─► ComputeLayout ─► Compose ─► DrawList ─► UiOverlayBuilder ─► OverlayFrame ─► presenter overlay pass
@@ -20,7 +22,7 @@ The code is in `antumbra/desktop_ui/` (target `lux::desktop_ui`, namespace `lux:
    playhead, hover, fade, time ───┘
 ```
 
-- `DesktopUi::Frame(now_us)` fires due timers, takes the latest snapshot, computes the layout in logical pixels,
+- `DesktopUi::Frame(now_us)` takes the latest snapshot from the driver, computes the layout in logical pixels,
   composes the draw list and hands it to the overlay builder. It returns whether anything still animates, so a frame loop
   can sleep when the video is paused and nothing moves.
 - `Compose` is a pure function of the ViewModel, the layout, the tokens, the frame time, the pointer's hover and
@@ -115,22 +117,23 @@ at once and the spinner stays still.
 ## Settings menu
 
 The settings button appears when the UI machine has a menu tree with at least one entry, and it opens a panel above the
-control band. `DesktopWindow` builds the tree from the player's tracks (`BuildPlayerMenu` in `player_menu.cc`) and sends
-`SetMenu` whenever an audio or video track is added, removed or changed and when a source starts loading:
+control band. `UiDriver` builds the tree from the player's tracks (`BuildPlayerMenu` in `umbra/ui/player_menu.h`, shared with every
+renderer) and sends `SetMenu` whenever an audio or video track is added, removed or changed and when a source starts
+loading:
 
 - **Audio** lists `Player::audio_tracks()` and appears when there are at least two. The track label, or its language
   and then its id when the label is empty, is the text, and the enabled track is marked.
 - **Quality** lists `Player::video_tracks()` and appears when there are at least two. It starts with **Auto**, then one
   choice per representation labelled by height (`720p`). Representations of equal height add their bitrate
-  (`720p (2.5 Mbps)`). The window remembers a manual choice, so **Auto** is marked until a representation is chosen and
+  (`720p (2.5 Mbps)`). The driver remembers a manual choice, so **Auto** is marked until a representation is chosen and
   again after **Auto** is chosen.
 
 Track names come from the stream and cannot be localised, so those rows use the `menu.literal` message with the name
 as its `text` argument. The `menu.audio`, `menu.quality` and `menu.quality.auto` messages are localised.
 
-A `MenuChoice` effect ends in `Player::SelectAudioTrack`, `Player::SelectVideoTrack` (which disables ABR for the video
+A `MenuChoice` effect ends in the driver, which calls `PlayerUiAdapter`, which calls `Player::SelectAudioTrack`, `Player::SelectVideoTrack` (which disables ABR for the video
 type) or `Player::ClearVideoTrackSelection` (which resumes it). The ids are `audio:<id>`, `quality:track:<id>` and
-`quality:auto`, parsed by `ParsePlayerMenuChoice`.
+`quality:auto`, parsed by `ParsePlayerMenuChoice` in `umbra/ui/player_menu.h`.
 
 `PlaceMenu` (`menu_layout.cc`) places the panel in logical pixels from the tokens alone:
 
@@ -182,12 +185,32 @@ needs no conversion.
 | Left button on a settings row, released over the same row | `MenuPick`, or `MenuBack` for the back row |
 | Left button on the video or the scrim outside an open settings panel | `OpenMenu`, which closes it, and no `TogglePlay` |
 | Key down | The shared keyboard map (`KeyToIntent`) from the SDL keycode; keys with Ctrl, Alt or Cmd are left to the app |
-| Window fullscreen events | `PresentationChanged` |
 
-`DesktopUi` also keeps the machine's timers: it stores each `StartTimer` effect and fires it from `Frame` when due,
-and `NextTimerDeadlineUs` tells a frame loop when to wake. A `RequestPresentation` effect calls
-`SDL_SetWindowFullscreen` when the options name a window. All other effects go to the `EffectSink`, which is how the
-player is driven until #928 moves the window onto the shared driver of [UI projection](ui-projection.md).
+`DesktopUi` sends each input to `UiDriver::Dispatch` and reads snapshots with `UiDriver::TakeSnapshot`. It keeps no
+timers and applies no effects.
+
+## Window and driver
+
+`DesktopWindow` owns a `PlayerUiAdapter` and a `UiDriver` as [UI projection](ui-projection.md) describes, created with
+the window and kept when the presenter is released and attached again, so the UI state survives a sink being
+recreated. `UiConfigFromSettings` fills the configuration with the desktop layout. The driver's clock is the default
+tick clock and its `post_delayed_task` is the player's control runner, so a timer fires on the control sequence like
+every other player task. Because the driver is attached to whatever state the player is in, the window shows the
+right phase for a player that was already loading or playing when the window was created, and it reacts to `seeking`,
+`seeked`, `error`, `ratechange` and a rejected `play()`.
+
+- **Fullscreen events.** The window handles `SDL_EVENT_WINDOW_ENTER_FULLSCREEN` and `SDL_EVENT_WINDOW_LEAVE_FULLSCREEN`
+  itself and calls `UiDriver::NotifyPresentation`, so the machine follows the window even while no presenter is
+  attached.
+- **Host effects.** After each input and each frame the window drains `PeekHostEffect` and `PopHostEffect`.
+  `RequestPresentation` calls `SDL_SetWindowFullscreen`. Every other host effect, and a request for picture in picture,
+  is logged once per kind at debug level until something handles it.
+- **Live settings.** The window installs `WatchUiConfig` when it is created and passes each new `UiConfig` to
+  `UiDriver::SetConfig`, so a change to a `ui.*` or `ads.ui.*` key or to `playback.seek.default_mode` reaches the
+  running window ([live configuration](ui-projection.md#live-configuration)).
+- **Tests.** The golden rig drives a `UiDriver` over a fake `UiPlayer` and a fake clock. The window tests use the
+  player fixture's mock clock and control runner, so timers are delivered by the runner and a test advances time with
+  the task environment.
 
 ## Accessibility
 
@@ -280,4 +303,4 @@ modes are not drawn yet; those cues lay out horizontally.
   composition order after the UI.
 - Reading the operating system's contrast and motion preferences, a variable font for the weight tokens, and a
   tooltip layer for the control labels.
-- The frame loop that owns the window thread (#90) and the effect driver of ui.md.
+- The frame loop that owns the window thread (#90).

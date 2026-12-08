@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "absl/time/time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/task_runner.h"
@@ -42,6 +43,8 @@ class PlayerAccess {
   static bool RunsOnControlSequence(Player& player);
   [[nodiscard]] static Subscription AddSettingsListener(
       Player& player, std::function<void(std::string_view)> listener);
+  static bool PostControlTask(Player& player, std::function<void()> task,
+                              absl::Duration delay);
 };
 
 }
