@@ -232,6 +232,12 @@ and the position.
 Both amounts are capped at the forward goal, so a threshold above the goal cannot make `HAVE_FUTURE_DATA`
 unreachable.
 
+The table describes the machine on main, which compares the amount ahead with the threshold on every evaluation and
+therefore stalls with media in hand when the buffer is short.
+[ADR-0053](../adr/0053-replace-buffered-media-at-a-splice-when-a-selection-changes.md) replaces that with the
+[stall rule](track-switching.md#stall-rule): the thresholds gate the way up, and only `kStarved`, a seek or a new
+source lead down.
+
 `playback.preroll_ms` is an integer from 0 to 10000. The machine's default is 500 ms until #2 and the settings schema
 (#7) fix the default. `PlaybackStateMachine::ValidateConfig` rejects values outside the range. The doubled amount for
 `HAVE_ENOUGH_DATA` is a placeholder until ABR (#11) can say when playback can run through.
