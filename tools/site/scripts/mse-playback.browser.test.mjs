@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 
@@ -42,6 +44,14 @@ const fixtures = {
     width: 160,
     height: 96,
   },
+  "/stamped.mp4": {
+    label: "stamped AV1 in progressive MP4",
+    file: "test/fixtures/web/stamped/stamped_av1.mp4",
+    type: "video/mp4",
+    duration: 2,
+    width: 192,
+    height: 128,
+  },
   "/opaque.mp4": {
     label: "AV1 in progressive MP4 from a server that hides its range headers",
     file: "test/fixtures/decode/av1_main.mp4",
@@ -53,7 +63,14 @@ const fixtures = {
   },
 };
 
-const sources = ["lux", "media_output", "media_source_driver", "source_buffer_queue"];
+const sources = [
+  "evidence",
+  "frame_stamp",
+  "lux",
+  "media_output",
+  "media_source_driver",
+  "source_buffer_queue",
+];
 
 async function readText(path) {
   return readFile(resolve(repositoryRoot, path));
@@ -158,6 +175,100 @@ for (const [path, fixture] of Object.entries(fixtures)) {
     });
   }
 }
+
+test("a stamped clip played through the engine leaves a log that the checker passes", { skip }, async () => {
+  const { server, origin } = await createFixtureServer();
+  let browser;
+  const directory = await mkdtemp(join(tmpdir(), "lux-evidence-"));
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      args: ["--autoplay-policy=no-user-gesture-required"],
+    });
+    const page = await browser.newPage();
+    const failures = [];
+    page.on("pageerror", (error) => failures.push(error.message));
+    await page.goto(`${origin}/`);
+    const lines = await page.evaluate(async () => {
+      const { LuxPlayer } = await import("/lux.mjs");
+      const { createEvidenceRecorder } = await import("/evidence.mjs");
+      const { default: createModule } = await import("/lux_web_bindings.mjs");
+      const module = await createModule();
+      const video = document.createElement("video");
+      video.muted = true;
+      document.body.append(video);
+      const player = LuxPlayer.create(module, { video });
+      const recorder = createEvidenceRecorder(video);
+      const seen = new Set();
+      for (const name of ["loadedmetadata", "seeked", "ended"]) {
+        video.addEventListener(name, () => seen.add(name));
+      }
+      const until = (predicate, label, timeout = 20000) => new Promise((resolve, reject) => {
+        const started = performance.now();
+        const poll = () => {
+          if (predicate()) resolve();
+          else if (performance.now() - started > timeout) reject(new Error(`timed out waiting for ${label}`));
+          else setTimeout(poll, 20);
+        };
+        poll();
+      });
+      player.src = new URL("/stamped.mp4", location.href).href;
+      player.load();
+      await until(() => seen.has("loadedmetadata"), "metadata");
+      await player.play();
+      await until(() => video.currentTime > 0.5, "playback");
+      player.currentTime = 0.21;
+      await until(() => seen.has("seeked"), "seek back");
+      await until(() => video.currentTime > 0.4, "playback after the seek back");
+      seen.delete("seeked");
+      player.currentTime = 1.03;
+      await until(() => seen.has("seeked"), "seek forward");
+      await until(() => seen.has("ended"), "end");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      const lines = recorder.lines();
+      recorder.stop();
+      player.dispose();
+      return lines;
+    });
+    assert.deepEqual(failures, []);
+    const log = join(directory, "run.jsonl");
+    const expectation = join(directory, "clip.expect.json");
+    await writeFile(log, `${lines.join("\n")}\n`);
+    await writeFile(expectation, JSON.stringify({
+      schema: 1,
+      require: ["C0", "C1", "C3", "C5"],
+      ends: true,
+      video: {
+        frame_rate: [25, 1],
+        frames: 50,
+        key_frame_interval: 25,
+        streams: { 3: { first_pts_us: 0, rendition: 0 } },
+      },
+    }));
+    const checked = spawnSync("python3", [
+      join(repositoryRoot, "tools/evidence/check.py"),
+      "--log", log,
+      "--expect", expectation,
+    ], { encoding: "utf8" });
+    assert.equal(checked.status, 0, `${checked.stdout}${checked.stderr}`);
+    assert.match(checked.stdout, /C3 passed/);
+    const records = lines.slice(1).map((line) => JSON.parse(line));
+    assert.equal(JSON.parse(lines[0]).producer, "web");
+    const seeks = records.filter((record) => record.kind === "seek");
+    assert.deepEqual(seeks.map((record) => record.ticket), [2, 3]);
+    const frames = records.filter((record) => record.kind === "video_presented" && record.stream === 3);
+    assert.ok(frames.length > 30);
+    assert.ok(frames.at(-1).frame >= 45);
+    assert.ok(frames.every((record) => record.presented_frames > 0));
+  } finally {
+    if (browser !== undefined) {
+      await browser.close();
+    }
+    await rm(directory, { recursive: true, force: true });
+    server.closeAllConnections();
+    await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  }
+});
 
 async function rejectFixture(path) {
   const { server, origin } = await createFixtureServer();

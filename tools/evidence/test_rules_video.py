@@ -63,6 +63,30 @@ class EveryFrameOnceTest(unittest.TestCase):
         self.assertIn("frame 2 is missing", outcome.message)
         self.assertEqual(outcome.lines, (4, 5))
 
+    def test_frames_that_the_platform_counted_are_not_missing(self):
+        lines = [presented(1000, 1, 0, counted=10),
+                 presented(1010, 1, 3, counted=13),
+                 presented(1020, 1, 4, counted=14)]
+        self.assertEqual(self.check(lines).status, evidence.PASSED)
+
+    def test_a_gap_larger_than_the_platform_counted_still_fails(self):
+        lines = [presented(1000, 1, 0, counted=10),
+                 presented(1010, 1, 4, counted=13)]
+        outcome = self.check(lines)
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("frames 1 to 3 are missing", outcome.message)
+
+    def test_a_gap_without_counts_on_both_sides_still_fails(self):
+        for lines in (
+                [presented(1000, 1, 0), presented(1010, 1, 3, counted=13)],
+                [presented(1000, 1, 0, counted=10), presented(1010, 1, 3)]):
+            self.assertEqual(self.check(lines).status, evidence.FAILED)
+
+    def test_a_frame_that_was_dropped_is_not_covered_by_the_count(self):
+        lines = [presented(1000, 1, 0, counted=10), dropped(1005, 1, 1),
+                 presented(1010, 1, 3, counted=12)]
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
     def test_a_run_of_missing_frames_is_one_problem(self):
         lines = [presented(1000, 1, 0), presented(1010, 1, 4)]
         outcome = self.check(lines)
@@ -267,6 +291,40 @@ class FirstFrameAfterSeekTest(unittest.TestCase):
     def test_the_frame_after_the_target_fails(self):
         lines = self.after(2, 151, 5_000_000)
         outcome = self.check(lines, video={"frames": 300})
+        self.assertEqual(outcome.status, evidence.FAILED)
+
+    def counted_after(self, frame, counted, before=10):
+        return [presented(1500, 1, 40, counted=before), seek(2000, 2, 5_000_000),
+                presented(2100, 2, frame, counted=counted)]
+
+    def test_a_later_frame_that_the_platform_counted_passes(self):
+        lines = self.counted_after(151, 12)
+        self.assertEqual(self.check(lines, video={"frames": 300}).status,
+                         evidence.PASSED)
+
+    def test_a_frame_later_than_the_platform_counted_fails(self):
+        lines = self.counted_after(152, 12)
+        outcome = self.check(lines, video={"frames": 300})
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("the first frame is 152", outcome.message)
+
+    def test_a_later_frame_without_counts_fails(self):
+        lines = [presented(1500, 1, 40), seek(2000, 2, 5_000_000),
+                 presented(2100, 2, 151, counted=12)]
+        outcome = self.check(lines, video={"frames": 300})
+        self.assertEqual(outcome.status, evidence.FAILED)
+
+    def test_a_count_never_excuses_a_frame_before_the_target(self):
+        lines = self.counted_after(149, 14)
+        outcome = self.check(lines, video={"frames": 300})
+        self.assertEqual(outcome.status, evidence.FAILED)
+
+    def test_a_count_does_not_excuse_a_later_frame_of_a_fast_seek(self):
+        lines = [presented(1500, 1, 40, counted=10),
+                 seek(2000, 2, 5_000_000, "fast", 5_000_000),
+                 presented(2100, 2, 180, counted=20)]
+        outcome = self.check(
+            lines, video={"frames": 300, "key_frame_interval": 30})
         self.assertEqual(outcome.status, evidence.FAILED)
 
     def test_the_stream_offset_moves_the_frame_boundaries(self):

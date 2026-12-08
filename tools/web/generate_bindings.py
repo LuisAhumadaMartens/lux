@@ -176,6 +176,7 @@ export class LuxMediaError extends Error {
   readonly code: 1 | 2 | 3 | 4;
   readonly name: "MediaError";
   readonly detail?: LuxErrorDetail;
+  readonly luxCode?: number;
 }
 
 export class LuxTextTrack {

@@ -29,6 +29,7 @@
 namespace penumbra::web::test {
 namespace {
 
+using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
 
@@ -470,6 +471,41 @@ TEST_F(MsePlayerTest, ReadyNeedsDataAtThePlayheadOnEveryTrack) {
   EXPECT_THAT(Events(), IsEmpty());
 }
 
+TEST_F(MsePlayerTest,
+       ReadyFollowsTheLastSettledAppendWhenTheElementReportedFirst) {
+  Create();
+  ASSERT_TRUE(Write(kVideo, 0, 4000).ok());
+  ASSERT_TRUE(Write(kAudio, 0, 4000).ok());
+  ASSERT_EQ(source_.Settle(3), 3U);
+  runner_->RunPending();
+  static_cast<void>(Events());
+
+  ElementSnapshot snapshot = source_.Snapshot();
+  snapshot.epoch = ticket_;
+  snapshot.ready_state = ElementReadyState::kHaveFutureData;
+  source_.Deliver(snapshot);
+  EXPECT_THAT(Events(), IsEmpty());
+
+  source_.Settle();
+  runner_->RunPending();
+  EXPECT_THAT(Events(), Contains("ready"));
+}
+
+TEST_F(MsePlayerTest,
+       LateStartMovesThePlayheadWhenTheLastAppendSettlesAfterTheSnapshot) {
+  options_.gap_tolerance = TimeDelta::FromMilliseconds(500);
+  Create();
+  ASSERT_TRUE(Write(kVideo, 10000, 2000).ok());
+  ASSERT_TRUE(Write(kAudio, 9980, 2000).ok());
+  ASSERT_EQ(source_.Settle(3), 3U);
+  source_.Notify();
+  static_cast<void>(Commands());
+  static_cast<void>(Events());
+
+  source_.Settle();
+  EXPECT_THAT(Commands(), Contains("current_time:10000"));
+}
+
 TEST_F(MsePlayerTest, PresentingFollowsTheElementAndUnderflowReportsReady) {
   Create();
   Fill(kVideo, 0, 2000);
@@ -608,9 +644,9 @@ TEST_F(MsePlayerTest, SeekStartsANewGenerationFromEmptyBuffers) {
   source_.Deliver(early);
   EXPECT_THAT(Events(), IsEmpty());
   source_.Settle();
-  static_cast<void>(Events());
+  EXPECT_THAT(Events(), ElementsAre("ready"));
   source_.Notify();
-  EXPECT_THAT(Events(), ElementsAre("ready", "presenting"));
+  EXPECT_THAT(Events(), ElementsAre("presenting"));
   EXPECT_EQ(Now(), Ms(9000));
 }
 
@@ -703,11 +739,8 @@ TEST_F(MsePlayerTest, LeadingGapWithinToleranceMovesThePlayhead) {
   EXPECT_THAT(Commands(), ElementsAre("append:1:init", "append:1:media"));
 
   Fill(kAudio, 40, 2000);
-  static_cast<void>(Commands());
+  EXPECT_THAT(Commands(), Contains("current_time:80"));
   static_cast<void>(Events());
-  source_.Notify();
-  EXPECT_THAT(Commands(), ElementsAre("current_time:80"));
-  EXPECT_THAT(Events(), IsEmpty());
 
   source_.Notify();
   EXPECT_THAT(Commands(), IsEmpty());
@@ -736,11 +769,8 @@ TEST_F(MsePlayerTest, StreamStartingLongAfterZeroMovesThePlayheadOnceBuffered) {
   EXPECT_THAT(Commands(), ElementsAre("append:1:init", "append:1:media"));
 
   Fill(kAudio, 9980, 2000);
-  static_cast<void>(Commands());
+  EXPECT_THAT(Commands(), Contains("current_time:10000"));
   static_cast<void>(Events());
-  source_.Notify();
-  EXPECT_THAT(Commands(), ElementsAre("current_time:10000"));
-  EXPECT_THAT(Events(), IsEmpty());
 
   source_.Notify();
   EXPECT_THAT(Commands(), IsEmpty());
@@ -819,7 +849,7 @@ TEST_F(MsePlayerTest, SeekAfterTheEndReopensTheStream) {
   ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
   source_.Play(absl::Seconds(2));
   source_.Notify();
-  ASSERT_THAT(Events(), ::testing::Contains("eos"));
+  ASSERT_THAT(Events(), Contains("eos"));
   static_cast<void>(Commands());
 
   ++ticket_;

@@ -9,6 +9,8 @@ const eventNames = [
 ];
 
 const pumpIntervalMs = 8;
+const faultCatalogueCode = 8003;
+const faultMediaErrorCode = 3;
 
 const livePlayers = new FinalizationRegistry(({ handle, token }) => {
   LuxPlayer.instances.delete(token);
@@ -61,6 +63,86 @@ export function setRequestHook(module, hook) {
     throw new TypeError("request hook must be a function or null");
   }
   module.LuxRequestHook = hook;
+}
+
+function describeFault(error) {
+  const name = typeof error?.name === "string" && error.name !== "" ? error.name : "Error";
+  const text = typeof error?.message === "string" && error.message !== "" ? error.message : String(error);
+  return `LUX-${faultCatalogueCode}: Player invariant failed: ${name}: ${text}`;
+}
+
+function forward(module, name, count, a, b, c, d, e, f, g) {
+  switch (count) {
+    case 0: return module[name]();
+    case 1: return module[name](a);
+    case 2: return module[name](a, b);
+    case 3: return module[name](a, b, c);
+    case 4: return module[name](a, b, c, d);
+    case 5: return module[name](a, b, c, d, e);
+    case 6: return module[name](a, b, c, d, e, f);
+    default: return module[name](a, b, c, d, e, f, g);
+  }
+}
+
+function guardExport(module, name, arity, onFault, faulted) {
+  const refuse = () => {
+    const existing = faulted();
+    if (existing !== null) {
+      throw existing;
+    }
+  };
+  switch (arity) {
+    case 1:
+      return function (a) {
+        refuse();
+        try { return module[name](a); } catch (error) { throw onFault(error); }
+      };
+    case 2:
+      return function (a, b) {
+        refuse();
+        try { return module[name](a, b); } catch (error) { throw onFault(error); }
+      };
+    case 3:
+      return function (a, b, c) {
+        refuse();
+        try { return module[name](a, b, c); } catch (error) { throw onFault(error); }
+      };
+    case 4:
+      return function (a, b, c, d) {
+        refuse();
+        try { return module[name](a, b, c, d); } catch (error) { throw onFault(error); }
+      };
+    case 5:
+      return function (a, b, c, d, e) {
+        refuse();
+        try { return module[name](a, b, c, d, e); } catch (error) { throw onFault(error); }
+      };
+    case 6:
+      return function (a, b, c, d, e, f) {
+        refuse();
+        try { return module[name](a, b, c, d, e, f); } catch (error) { throw onFault(error); }
+      };
+    default:
+      return function (a, b, c, d, e, f, g) {
+        refuse();
+        try {
+          return forward(module, name, arguments.length, a, b, c, d, e, f, g);
+        } catch (error) {
+          throw onFault(error);
+        }
+      };
+  }
+}
+
+function guardModule(module, onFault, faulted) {
+  const guarded = Object.create(module);
+  for (const name of Object.keys(module)) {
+    const original = module[name];
+    if (name.startsWith("_lux_") && typeof original === "function") {
+      guarded[name] = guardExport(module, name, original.length, onFault, faulted);
+    }
+  }
+  return guarded;
 }
 
 function check(module, status, operation) {
@@ -251,7 +333,6 @@ export class LuxPlayer extends EventTarget {
 
   constructor(module, handle, notifyPointer, token) {
     super();
-    this.module = module;
     this.handle = handle;
     this.notifyPointer = notifyPointer;
     this.token = token;
@@ -266,17 +347,54 @@ export class LuxPlayer extends EventTarget {
     this.pumpTimer = null;
     this.ui = null;
     this.captions = null;
+    this.fault = null;
+    this.rawModule = module;
+    this.module = guardModule(module, (error) => this.reportFault(error), () => this.fault);
     LuxPlayer.instances.set(token, new WeakRef(this));
   }
 
+  get faulted() {
+    return this.fault !== null;
+  }
+
+  reportFault(error) {
+    if (this.fault !== null) {
+      return this.fault;
+    }
+    const fault = new LuxMediaError(faultMediaErrorCode, describeFault(error));
+    fault.cause = error;
+    fault.luxCode = faultCatalogueCode;
+    this.fault = fault;
+    if (this.pumpTimer !== null) {
+      clearInterval(this.pumpTimer);
+      this.pumpTimer = null;
+    }
+    this.deferredEvent = null;
+    const rejection = new DOMException(fault.message, "NotSupportedError");
+    rejection.cause = fault;
+    for (const pending of this.pendingPlays.values()) {
+      pending.failed = true;
+      pending.reject(rejection);
+    }
+    this.pendingPlays.clear();
+    this.ui?.release();
+    this.captions?.release();
+    queueMicrotask(() => {
+      this.dispatchEvent(new CustomEvent("error", {
+        detail: { type: "error", sequence: 0n, currentTime: Number.NaN, duration: Number.NaN, error: fault }
+      }));
+    });
+    return fault;
+  }
+
   ensurePump() {
-    if (this.pumpTimer !== null || this.disposed) {
+    if (this.pumpTimer !== null || this.disposed || this.fault !== null) {
       return;
     }
     const reference = new WeakRef(this);
     const timer = setInterval(() => {
       const player = reference.deref();
-      if (player === undefined || player.disposed) {
+      if (player === undefined || player.disposed || player.fault !== null) {
         clearInterval(timer);
         return;
       }
@@ -290,7 +408,15 @@ export class LuxPlayer extends EventTarget {
     if (this.disposed) {
       return;
     }
-    check(this.module, this.module._lux_player_destroy(this.handle), "player destruction");
+    if (this.fault === null) {
+      check(this.module, this.module._lux_player_destroy(this.handle), "player destruction");
+    } else {
+      try {
+        this.rawModule._lux_player_destroy(this.handle);
+      } catch {
+        this.rawModule = null;
+      }
+    }
     this.cancelPendingPlay("AbortError", "Player was disposed before playback began");
     this.disposed = true;
     this.ui?.release();
@@ -435,6 +561,9 @@ export class LuxPlayer extends EventTarget {
   }
 
   getError() {
+    if (this.fault !== null && !this.disposed) {
+      return this.fault;
+    }
     this.ensureLive();
     const info = allocate(this.module, 12);
     let sizePointer = 0;
@@ -641,6 +770,9 @@ export class LuxPlayer extends EventTarget {
     if (this.disposed) {
       throw new LuxBindingError(2, "disposed player access");
     }
+    if (this.fault !== null) {
+      throw this.fault;
+    }
   }
 
   cancelPendingPlay(name, message) {
@@ -652,14 +784,21 @@ export class LuxPlayer extends EventTarget {
   }
 
   scheduleDrain() {
-    if (this.disposed || this.drainPending) {
+    if (this.disposed || this.fault !== null || this.drainPending) {
       return;
     }
     this.drainPending = true;
     queueMicrotask(() => {
       this.drainPending = false;
-      if (!this.disposed) {
+      if (this.disposed || this.fault !== null) {
+        return;
+      }
+      try {
         this.drainEvents();
+      } catch (error) {
+        if (this.fault === null) {
+          throw error;
+        }
       }
     });
   }
@@ -675,7 +814,7 @@ export class LuxPlayer extends EventTarget {
   }
 
   drainEvents() {
-    if (this.draining || this.yielding) {
+    if (this.draining || this.yielding || this.fault !== null) {
       return;
     }
     this.draining = true;

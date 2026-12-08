@@ -32,6 +32,15 @@ element waiting at zero with nothing buffered there. While the playhead still si
 no track buffers it, the player therefore moves it to the start of the data once every track covers that point, whatever
 the distance. A hole after playback has begun is left to the engine.
 
+## Readiness
+
+The player reports `kReady` once every track has settled a media append (or has no more input), the element is not
+seeking and the element holds at least the current frame. Browsers do not agree on the order in which the element
+raises `canplay` and the source buffers settle their appends: WebKit can report `HAVE_FUTURE_DATA` while the first
+audio segment is still being appended, and a paused element raises no further events. The player therefore
+re-evaluates readiness, the start-of-timeline move and the end of the stream after every settled operation, using
+the latest element snapshot, as well as after every snapshot.
+
 ## Fragmented MP4 muxer
 
 `Mp4FragmentMuxer` writes one `ftyp` and `moov` for the track and one `moof` and `mdat` per run of samples.
@@ -61,7 +70,7 @@ the distance. A hole after playback has begun is left to the engine.
 
 ## Tests
 
-`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (39 cases) drives the player against a fake driver:
+`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (41 cases) drives the player against a fake driver:
 initialisation order, grants, ready and presenting transitions, extrapolated media time, seek generations,
 flush generations, gap closing, end of stream, back-buffer eviction at random access points, quota failures with ordered
 retry, streaming pause, user-agent eviction and error mapping. `Mp4FragmentMuxerTest` (13 cases) muxes samples and

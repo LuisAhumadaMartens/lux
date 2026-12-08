@@ -1,6 +1,9 @@
 #ifndef PENUMBRA_DESKTOP_VIDEO_METAL_PRESENTER_H_
 #define PENUMBRA_DESKTOP_VIDEO_METAL_PRESENTER_H_
 
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_video.h>
+
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -13,6 +16,7 @@
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/rational.h"
 
@@ -40,13 +44,14 @@ struct MetalBoundPlane {
 };
 
 struct MetalPresenterOptions {
+  SDL_Window* window = nullptr;
   PixelSize offscreen_logical_size{.width = 640, .height = 360};
   float offscreen_pixel_density = 1.0F;
   ScalingFilter scaling_filter = ScalingFilter::kLinear;
   DisplayRateMatch display_rate_match = DisplayRateMatch::kSeamless;
 };
 
-class MetalPresenter final : public Presenter {
+class MetalPresenter final : public WindowPresenter {
  public:
   static absl::StatusOr<std::unique_ptr<MetalPresenter>> Create(
       const MetalPresenterOptions& options);
@@ -64,6 +69,11 @@ class MetalPresenter final : public Presenter {
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override;
   [[nodiscard]] PresenterStats Stats() const override;
   [[nodiscard]] PresenterCapabilities Capabilities() const override;
+  bool HandleEvent(const SDL_Event& event) override;
+  void SetWindowLifetime(std::shared_ptr<void> lifetime) override;
+  [[nodiscard]] PixelSize TargetPixels() const override;
+  [[nodiscard]] float PixelDensity() const override;
+  [[nodiscard]] PixelRect VideoRect() const override;
 
   absl::Status ResizeOffscreen(PixelSize logical_size, float pixel_density);
   absl::StatusOr<RgbaImage> ReadbackTarget();
@@ -71,9 +81,6 @@ class MetalPresenter final : public Presenter {
       const DecodedVideoFrame& frame);
 
   [[nodiscard]] std::shared_ptr<MetalResourceCounters> Counters() const;
-  [[nodiscard]] PixelSize TargetPixels() const;
-  [[nodiscard]] float PixelDensity() const;
-  [[nodiscard]] PixelRect VideoRect() const;
   [[nodiscard]] std::string DeviceName() const;
   [[nodiscard]] std::vector<MetalBoundPlane> BoundPlanes() const;
   void WaitIdle();
@@ -85,6 +92,8 @@ class MetalPresenter final : public Presenter {
 
   std::unique_ptr<Impl> impl_;
 };
+
+[[nodiscard]] absl::Status CheckMetalAvailable();
 
 }
 

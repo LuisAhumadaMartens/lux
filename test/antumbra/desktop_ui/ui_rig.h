@@ -13,9 +13,10 @@
 #include "driver_harness.h"
 #include "gpu_test_environment.h"
 #include "lux/desktop_ui/desktop_ui.h"
+#include "offscreen_presenter.h"
 #include "penumbra/desktop/video/color_conversion.h"
-#include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/sdl_session.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/stream_info.h"
 #include "test_frames.h"
@@ -58,7 +59,7 @@ struct Rig {
                const umbra::ui::UiConfig& config)
       : backdrop(std::move(backdrop_frame)), harness(config) {}
 
-  std::unique_ptr<penumbra::desktop::GpuPresenter> presenter;
+  std::unique_ptr<penumbra::desktop::testing::OffscreenPresenter> presenter;
   penumbra::desktop::testing::TestFrame backdrop;
   testing::DriverHarness harness;
   std::unique_ptr<DesktopUi> ui;
@@ -68,7 +69,7 @@ struct Rig {
     ui->Frame(harness.NowMicros());
     penumbra::desktop::PresentRequest request;
     request.frame = &backdrop.Frame();
-    EXPECT_TRUE(presenter->Present(request).ok());
+    EXPECT_TRUE(presenter->Get().Present(request).ok());
     absl::StatusOr<penumbra::desktop::RgbaImage> image =
         presenter->ReadbackTarget();
     EXPECT_TRUE(image.ok());
@@ -76,21 +77,47 @@ struct Rig {
   }
 };
 
-class UiGpuTest : public penumbra::desktop::testing::GpuTest {
+class UiGpuTest : public ::testing::TestWithParam<
+                      penumbra::desktop::testing::PresenterBackend> {
  protected:
+  void SetUp() override {
+    absl::StatusOr<std::unique_ptr<penumbra::desktop::SdlVideoSession>>
+        session = penumbra::desktop::SdlVideoSession::Create(
+            penumbra::desktop::SessionMode::kHeadless);
+    if (!session.ok()) {
+      if (penumbra::desktop::testing::GpuRequired()) {
+        FAIL() << "A video session is required: " << session.status();
+      }
+      GTEST_SKIP() << "No video session: " << session.status();
+    }
+    session_ = *std::move(session);
+  }
+
+  static std::unique_ptr<penumbra::desktop::testing::OffscreenPresenter>
+  CreatePresenter(penumbra::desktop::testing::OffscreenOptions options) {
+    auto presenter = penumbra::desktop::testing::CreateOffscreenPresenter(
+        GetParam(), options);
+    if (presenter == nullptr) {
+      Unavailable();
+    }
+    return presenter;
+  }
+
+  static void Unavailable() { GTEST_SKIP() << "No presenter for the backend"; }
+
   static std::unique_ptr<Rig> MakeRig(const RigOptions& options) {
-    penumbra::desktop::GpuPresenterOptions presenter_options;
-    presenter_options.offscreen_logical_size = penumbra::desktop::PixelSize{
+    penumbra::desktop::testing::OffscreenOptions presenter_options;
+    presenter_options.logical_size = penumbra::desktop::PixelSize{
         .width = kLogicalWidth, .height = kLogicalHeight};
-    presenter_options.offscreen_pixel_density = options.density;
+    presenter_options.pixel_density = options.density;
     auto rig = std::make_unique<Rig>(MakeBackdrop(), options.config);
     rig->presenter = CreatePresenter(presenter_options);
     if (rig->presenter == nullptr) {
       return nullptr;
     }
-    rig->baseline_live = rig->presenter->Context()->counters.Live();
-    absl::StatusOr<std::unique_ptr<DesktopUi>> ui =
-        DesktopUi::Create(*rig->presenter, rig->harness.Driver(), options.ui);
+    rig->baseline_live = rig->presenter->LiveObjects()();
+    absl::StatusOr<std::unique_ptr<DesktopUi>> ui = DesktopUi::Create(
+        rig->presenter->Window(), rig->harness.Driver(), options.ui);
     EXPECT_TRUE(ui.ok()) << ui.status();
     if (!ui.ok()) {
       return nullptr;
@@ -98,6 +125,8 @@ class UiGpuTest : public penumbra::desktop::testing::GpuTest {
     rig->ui = *std::move(ui);
     return rig;
   }
+
+  std::unique_ptr<penumbra::desktop::SdlVideoSession> session_;
 };
 
 }

@@ -231,7 +231,7 @@ not evaluated fails.
 
 | | Rule | Needs | Serves |
 |-|------|-------|--------|
-| C0 | The log has a header with a known schema, no `lost` record, and `port_attached` when port records are required | | Every run |
+| C0 | The log has a header with a known schema, no `lost` record, and `port_attached` when port records are required. A log whose producer is `web` writes no `port_attached` and is not held to it | | Every run |
 | C1 | In a generation, the stamps of presented frames increase, and presented and dropped frames together cover every frame from the first to the last exactly once. A refused frame counts once, as dropped | Stamps | #104, #99 |
 | C2 | The frame count from the first generation to `ended` equals the expectation, less the allowed drops | Stamps or `pts_us` | #99 |
 | C3 | After an accurate seek, the first presented frame of the new ticket is the frame whose interval contains `target_us`. After a fast seek it is the frame at `resolved_us`, which is a key frame at most one group of pictures from `target_us`. A seek that a later seek replaced before any frame may present none; the last seek of a run must present one | Stamps, `seek` | #91 |
@@ -272,14 +272,20 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
 - **C1** checks each generation on its own. It fails on a frame that is accounted for twice, a missing frame between
   two recorded frames, a presented frame whose index is lower than that of an earlier presented frame, and a stream
   that the expectation does not list when it lists any. The frame index orders frames of all streams of one
-  generation, because a switch of rendition continues the same frame numbers.
+  generation, because a switch of rendition continues the same frame numbers. A gap between two presented frames
+  that both carry `presented_frames` is not missing as far as the counter grew between them, less one: the platform
+  composited those frames and the producer's callback did not see them. A dropped frame, or a record without the
+  counter, gets no such allowance.
 - **C2** counts presented and dropped frames, with a refused frame once. It requires the log to reach
   `end_of_stream` or `ended`. It is not evaluated for a run with a `seek` record or with `ends` set to false.
 - **C3** takes the first `video_presented` record of the ticket of each `seek` record, including a frame that the
   presenter then refused, and names the frame from its stamp. An accurate seek wants the frame whose interval holds
   `target_us`, and the target is limited to the frames of the clip. A fast seek wants the frame at `resolved_us`,
   which must be a multiple of `key_frame_interval` and at most one group of pictures from `target_us`. A seek that
-  a later seek replaced may present nothing, and the last seek must present a frame.
+  a later seek replaced may present nothing, and the last seek must present a frame. After an accurate seek, the
+  first frame may follow the one at the target by as many frames as `presented_frames` grew between the last
+  presented record before it and the frame itself, less one: a browser can composite a frame that its callback never
+  reports. The allowance never admits a frame before the target, and a fast seek has none.
 - **C4** reports an old ticket after a newer one among the records of one kind, and a `video_presented` or
   `audio_rendered` record that comes strictly after the first `player_state` record of a newer ticket.
 - **C5** compares `pts_us` with `first_pts_us` plus the frame index times the frame duration, with exact fractions.
@@ -290,6 +296,59 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
   before the frame's, and compares its `index` with `video.streams[n].rendition` for the stream of the stamp. A
   stream without a rendition in the expectation fails, and a frame with no earlier `rendition` record of its ticket
   fails.
+
+### How the audio and element rules read a log
+
+The audio rules live in `tools/evidence/rules_audio.py` and share the reader in `tools/evidence/audio_log.py`. The
+element and clock rules live in `tools/evidence/rules_element.py`.
+
+- **Audio track.** The rules read `audio.track`, or the only track that has audio records. Audio records of several
+  tracks and no `audio.track` leave C7 to C9 not evaluated, and so does a log with no `audio_rendered` record.
+- **Order.** The rules sort records by `t` with a stable sort. A generation is the ticket, and a span is joined only
+  to the span before it in its own generation.
+- **Timed spans.** A span with no `pts_us`, `duration_us` or `sample_rate` cannot be placed. It breaks the chain of
+  C7 and the next span has no predecessor. C8 fails on an untimed first span.
+- **C7** compares the end of a span, `pts_us` plus `duration_us`, with the start of the next span of the same
+  ticket. The duration is media time, so the comparison holds at playback rates other than 1, where the frames of a
+  span and its duration differ. A difference of more than one sample, `1 / sample_rate`, is a jump. A jump is
+  explained when an `audio_silence` record of the ticket lies between the two spans in time, or when an
+  `audio_skipped` record of the ticket has a `pts_us` between the end of the first span and the start of the second,
+  one sample either side. An explained jump is not a failure, but its frames count: all silent frames against
+  `allow.silent_frames`, and the skipped frames against `allow.skipped_audio_frames`. A skip of a ticket that a
+  `seek` record started, before the first span of that ticket, belongs to the seek and is not counted.
+- **C8** takes the first span of the ticket of each accurate seek and compares its `pts_us` with `target_us`. A fast
+  seek is not checked. A seek that a later seek replaced may render no audio, and the last seek must render some.
+- **C9** places each presented frame on the audio timeline. The span that covers the frame's `t` is the last span of
+  the frame's ticket that started at or before `t` and has not yet played for its wall duration, `frames` over
+  `sample_rate`. The position handed to the device at `t` is the span's `pts_us` plus the time since the span
+  started, at the span's own rate, which is `duration_us` over that wall duration. The position heard is that
+  position minus the last `audio_latency` record at or before `t`, in media time at the same rate. The offset is the
+  heard position minus the frame's `pts_us`, divided by the rate, so it is wall-clock time as ADR-0024 defines it: a
+  positive offset means audio leads, a negative one means audio is late. A frame that no span covers, that has no
+  latency record before it or that has no `pts_us` is not measured. The rule fails when any measured frame is
+  outside `allow.av_offset_us`, bounds included, and names every such frame. Its message reports the number of
+  frames measured and the median, the 95th percentile (nearest rank), the minimum and the maximum offset in
+  microseconds. It is not evaluated without audio, video or any latency record.
+- **C10** reads `player_state` records of each ticket with the port machine of the presentation flow page. A
+  generation starts prerolling. `ready` follows prerolling or presenting, `presenting` follows `ready`, and
+  `starved` follows `presenting` and returns to prerolling. A track-level `end_of_stream` is allowed in any phase,
+  once for each track, and leaves the phase alone, because the other track can still starve. The track-less
+  `end_of_stream` ends the generation: nothing follows it. For the element, `seeked` needs a `seeking` before it, a
+  `seeking` that no later `seeking` replaced needs a `seeked`, and `ended` does not repeat until a `seeking`,
+  `emptied` or `loadstart` event or a `seek` record. A `video_presented` record after `ended`, or after the
+  track-less `end_of_stream`, and before the next of those events or records, fails. With `ends` true the log must
+  reach `ended`; a log with no `media_event` record reaches it with the track-less `end_of_stream`.
+- **C11** counts `media_event` records named `waiting`. It is not evaluated for a log with no `media_event` record.
+- **C12** reads `current_time_us` of `media_event` records in time order, and a decrease fails. A `seek` record and
+  the events `seeking`, `emptied` and `loadstart` start a new run of positions, because a seek or a new load moves
+  `currentTime` and the event can come before or after the record.
+- **C13** takes the `clock` records of each ticket, in time order. A record with a positive `rate_millionths` opens a
+  stretch of presenting and the next `clock` record, a held clock or the end of the ticket's records closes it. The
+  stretch is every `clock`, `video_presented` and `player_state` record in it that carries `clock_us`. The slope of a
+  least-squares line of `clock_us` against `t` is the rate of the clock, and it must lie within
+  `allow.clock_rate_ppm` of the rate of the opening record. The records of different threads read the clock a few
+  microseconds apart, so a stretch with fewer than two readings or less than one second between the first and last is
+  not measured, and the rule is not evaluated when no stretch is. A held clock is never measured.
 
 ### The checker
 
@@ -454,6 +513,44 @@ A producer that is not Umbra writes the lines itself and is held to the same byt
 `EvidenceGoldenTest.TheWriterProducesTheGoldenLogByteForByte` fixes Umbra's writer to it, the checker's tests read
 it, and the browser producer's tests compare their lines with it.
 
+### The browser producer
+
+`web/evidence.mjs` is a module for tests and for the demo's diagnostics. It is not part of the published player
+bundle, and nothing imports it. `createEvidenceRecorder(video)` adds the listeners and one
+`requestVideoFrameCallback` and returns `lines()` and `stop()`. A recorder is created for one element and one run:
+without a recorder the element carries no listener and no callback, and `stop()` removes all of them.
+
+| Record | Written | Fields |
+|--------|---------|--------|
+| Header | The first call of `lines()` | `producer` is `web` |
+| `video_presented` | Each `requestVideoFrameCallback`, which the recorder renews at once | `t` from `expectedDisplayTime` on the page's monotonic clock in nanoseconds, `ticket`, `pts_us` from `mediaTime`, `stream` and `frame` when the stamp reads, `presented_frames` from the callback |
+| `media_event` | `loadstart`, `durationchange`, `loadedmetadata`, `loadeddata`, `canplay`, `canplaythrough`, `play`, `playing`, `pause`, `waiting`, `seeking`, `seeked`, `ended`, `emptied`, `stalled`, `suspend`, `ratechange`, `timeupdate` and `error` | `event`, `current_time_us` |
+| `seek` | `seeking`, before the `media_event` of the same event | `ticket` (the new one), `mode` of `accurate`, `target_us` from `currentTime` |
+| `lost` | The next `lines()` after the bound was reached | `count` |
+
+- **Ticket.** The recorder starts at ticket 1 and adds one at every `seeking` event. A frame carries the ticket that
+  was current when its callback ran.
+- **Bound.** `lines()` returns what was written since the last call. The recorder keeps 4096 lines between calls,
+  refuses the rest and reports the number in one `lost` line, so C0 fails for a run that read too late.
+- **No port records.** A browser cannot observe the port, so the recorder writes no `port_attached`,
+  `player_state`, `clock` or audio record. Rules that need them are not evaluated, and C0 does not ask for
+  `port_attached` of a log whose producer is `web`. `seek` is always `accurate`, because the element does not tell
+  an accurate seek from `fastSeek`, and it has no `resolved_us`.
+- **Stamp.** The recorder draws the top-left quarter of the element to a 128 by 128 canvas and reads it with
+  `readQuarterStamp` of `web/frame_stamp.mjs`, which applies the reading of [Frame stamp](#frame-stamp) to a quarter
+  that is already cut out. `readFrameStamp` in the same module reads a full luma plane exactly as the C++ reader
+  does. A frame below 64 by 64 has no stamp.
+- **Frames the callback misses.** A browser calls the callback at most once for each rendering step, so a frame that
+  was composited between two steps is never reported. `presented_frames` counts every frame that was composited,
+  and C1 and C3 use its growth to tell a missed callback from a missing frame.
+
+`web/evidence.test.mjs` compares the lines with the golden log byte for byte and covers the ticket, the bound, the
+listeners and the canvas reader. `web/frame_stamp.test.mjs` and
+`FrameStampTest.ReadsEveryFrameThatTheBrowserReaderIsCheckedAgainst` read the same frames, exported by
+`test/fixtures/web/stamped/generate.sh` from a stamped clip: full size, half size and without a stamp.
+`tools/site/scripts/mse-playback.browser.test.mjs` plays the stamped clip through the WebAssembly engine in Chromium,
+seeks backwards and forwards, and runs the checker with C0, C1, C3 and C5 required.
+
 ### Reference player tests
 
 | | Invariant | Test (`ReferenceEvidenceTest`) |
@@ -494,10 +591,10 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | `PlayerOptions::evidence_sink`, `media_event`, `seek`, the drain and `lux-cli --evidence` | Open (#960) |
 | Stamped clips | Open (#961) |
 | Checker rules C1 to C6 and C14 | Done |
-| Checker rules C7 to C13 | Open (#963) |
+| Checker rules C7 to C13 | Done (#963) |
 | `lux-cli --scenario` | Open (#964) |
 | The evidence test harness and play-through tests | Open (#965) |
 | `rendition` records | Open (#966) |
-| The browser producer | Open (#967) |
+| The browser producer, with C0, C1, C3 and C5 on a stamped clip in Chromium | Done (#967) |
 | Conformance suite for ports that record | Open (#968) |
 | `video_displayed` | Open, with present feedback (#915) |
