@@ -32,6 +32,21 @@ element waiting at zero with nothing buffered there. While the playhead still si
 no track buffers it, the player therefore moves it to the start of the data once every track covers that point, whatever
 the distance. A hole after playback has begun is left to the engine.
 
+## Starvation and holes
+
+While the clock runs (a positive rate), the port reports `kStarved` when the element stops advancing because its ready
+state fell below `HAVE_FUTURE_DATA`, and the element is neither seeking nor ended. That covers the buffer running dry
+at the end of the appended media and a hole in the buffered ranges of any one track: the element raises `waiting` and
+stops, even while another track still has data at the playhead. Umbra lowers the player's ready state to
+`HAVE_CURRENT_DATA` and raises `waiting`, as ADR-0049 requires. When the element advances again the port reports
+`kReady` and then `kPresenting`. An element that stops with enough data, because it was paused, is reported as `kReady`
+as before.
+
+The gap-jump rule is `gap_tolerance` (500 ms). A hole of up to that size ahead of the playhead is crossed by moving the
+playhead past it, and that move is not reported as starvation. A larger hole is never skipped: the player waits until
+the hole is filled or the user seeks past it. The port does not time the stall; it relies on the browser's ready state,
+which Chromium reports within about three seconds of the playhead reaching the end of a track's data.
+
 ## Readiness
 
 The player reports `kReady` once every track has settled a media append (or has no more input), the element is not

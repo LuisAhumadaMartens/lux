@@ -32,6 +32,7 @@ namespace {
 using ::testing::Contains;
 using ::testing::ElementsAre;
 using ::testing::IsEmpty;
+using ::testing::Not;
 
 constexpr uint32_t kVideo = 1;
 constexpr uint32_t kAudio = 2;
@@ -87,6 +88,8 @@ std::string Describe(const PlayerEvent& event) {
       name = "ready";
     } else if (state->state == PlayerState::kPresenting) {
       name = "presenting";
+    } else if (state->state == PlayerState::kStarved) {
+      name = "starved";
     }
     if (state->track_id.has_value()) {
       absl::StrAppend(&name, ":", *state->track_id);
@@ -235,6 +238,26 @@ class MsePlayerTest : public ::testing::Test {
     }
     recorder_->events.clear();
     return described;
+  }
+
+  std::vector<std::string> States() {
+    std::vector<std::string> states;
+    for (std::string& event : Events()) {
+      if (!event.starts_with("needs:")) {
+        states.push_back(std::move(event));
+      }
+    }
+    return states;
+  }
+
+  std::vector<std::string> Moves() {
+    std::vector<std::string> moves;
+    for (std::string& command : Commands()) {
+      if (command.starts_with("current_time")) {
+        moves.push_back(std::move(command));
+      }
+    }
+    return moves;
   }
 
   std::vector<std::string> Commands() {
@@ -510,7 +533,7 @@ TEST_F(MsePlayerTest,
   EXPECT_THAT(Commands(), Contains("current_time:10000"));
 }
 
-TEST_F(MsePlayerTest, PresentingFollowsTheElementAndUnderflowReportsReady) {
+TEST_F(MsePlayerTest, PresentingFollowsTheElementAndUnderflowReportsStarved) {
   Create();
   Fill(kVideo, 0, 2000);
   Fill(kAudio, 0, 2000);
@@ -526,18 +549,128 @@ TEST_F(MsePlayerTest, PresentingFollowsTheElementAndUnderflowReportsReady) {
 
   source_.Play(absl::Seconds(2));
   source_.Notify();
-  EXPECT_THAT(Events(), ElementsAre("ready"));
+  EXPECT_THAT(States(), ElementsAre("starved"));
   EXPECT_EQ(Now(), Ms(2000));
+  source_.Notify();
+  EXPECT_THAT(States(), IsEmpty());
 
   Fill(kVideo, 2000, 2000);
   Fill(kAudio, 2000, 2000);
-  static_cast<void>(Events());
+  EXPECT_THAT(States(), IsEmpty());
   source_.Notify();
-  EXPECT_THAT(Events(), ElementsAre("presenting"));
+  EXPECT_THAT(States(), ElementsAre("ready", "presenting"));
+  EXPECT_THAT(Moves(), IsEmpty());
 
   ASSERT_TRUE(player_->SetPlaybackRate(0.0).ok());
   source_.Notify();
   EXPECT_THAT(Events(), ElementsAre("ready"));
+}
+
+TEST_F(MsePlayerTest, RecoveryAfterStarvationReportsReadyThenPresenting) {
+  Create();
+  StartPresenting();
+  source_.Play(absl::Seconds(4));
+  source_.Notify();
+  ASSERT_THAT(States(), ElementsAre("starved"));
+
+  ASSERT_TRUE(Write(kVideo, 4000, 2000).ok());
+  ASSERT_TRUE(Write(kAudio, 4000, 2000).ok());
+  ASSERT_EQ(source_.Settle(2), 2U);
+  runner_->RunPending();
+  source_.Notify();
+  EXPECT_THAT(States(), ElementsAre("ready", "presenting"));
+}
+
+TEST_F(MsePlayerTest, AHoleBeyondToleranceInOneTrackStarvesAndWaitsForData) {
+  options_.gap_tolerance = TimeDelta::FromMilliseconds(500);
+  Create();
+  Fill(kVideo, 0, 2000);
+  Fill(kAudio, 0, 12000);
+  source_.Notify();
+  ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+  source_.Notify();
+  static_cast<void>(Events());
+  static_cast<void>(Commands());
+  Fill(kVideo, 8000, 4000);
+
+  source_.Play(absl::Seconds(2));
+  source_.Notify();
+  EXPECT_THAT(States(), ElementsAre("starved"));
+  EXPECT_THAT(Moves(), IsEmpty());
+  EXPECT_EQ(Now(), Ms(2000));
+
+  for (int round = 0; round < 3; ++round) {
+    source_.Play(absl::Seconds(1));
+    source_.Notify();
+  }
+  EXPECT_THAT(States(), IsEmpty());
+  EXPECT_THAT(Moves(), IsEmpty());
+  EXPECT_EQ(Now(), Ms(2000));
+
+  Fill(kVideo, 2000, 6000);
+  EXPECT_THAT(States(), IsEmpty());
+  source_.Notify();
+  EXPECT_THAT(States(), ElementsAre("ready", "presenting"));
+  EXPECT_THAT(Moves(), IsEmpty());
+}
+
+TEST_F(MsePlayerTest, AHoleWithinToleranceIsCrossedWithoutStarving) {
+  options_.gap_tolerance = TimeDelta::FromMilliseconds(500);
+  Create();
+  Fill(kVideo, 0, 2000);
+  Fill(kAudio, 0, 12000);
+  source_.Notify();
+  ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+  source_.Notify();
+  Fill(kVideo, 2300, 6000);
+  static_cast<void>(Events());
+  static_cast<void>(Commands());
+
+  source_.Play(absl::Seconds(2));
+  source_.Notify();
+  EXPECT_THAT(Moves(), ElementsAre("current_time:2300"));
+  EXPECT_THAT(States(), Not(Contains("starved")));
+  source_.Notify();
+  EXPECT_THAT(States(), Not(Contains("starved")));
+  EXPECT_EQ(Now(), Ms(2300));
+}
+
+TEST_F(MsePlayerTest, ASeekingElementIsNotStarved) {
+  Create();
+  StartPresenting();
+  ElementSnapshot snapshot = source_.Snapshot();
+  snapshot.epoch = ticket_;
+  snapshot.advancing = false;
+  snapshot.seeking = true;
+  snapshot.ready_state = ElementReadyState::kHaveMetadata;
+  source_.Deliver(snapshot);
+  EXPECT_THAT(States(), ElementsAre("ready"));
+}
+
+TEST_F(MsePlayerTest, AnElementPausedWithDataIsReadyNotStarved) {
+  Create();
+  StartPresenting();
+  ElementSnapshot snapshot = source_.Snapshot();
+  snapshot.epoch = ticket_;
+  snapshot.advancing = false;
+  snapshot.ready_state = ElementReadyState::kHaveEnoughData;
+  source_.Deliver(snapshot);
+  EXPECT_THAT(States(), ElementsAre("ready"));
+}
+
+TEST_F(MsePlayerTest, AStarvedPlayerThatIsPausedBecomesReadyOnRecovery) {
+  Create();
+  StartPresenting();
+  source_.Play(absl::Seconds(4));
+  source_.Notify();
+  ASSERT_THAT(States(), ElementsAre("starved"));
+  ASSERT_TRUE(player_->SetPlaybackRate(0.0).ok());
+  Fill(kVideo, 4000, 2000);
+  Fill(kAudio, 4000, 2000);
+  source_.Notify();
+  const std::vector<std::string> events = States();
+  EXPECT_THAT(events, Contains("ready"));
+  EXPECT_THAT(events, Not(Contains("presenting")));
 }
 
 TEST_F(MsePlayerTest, ReadyAndPresentingArriveTogetherWhenAlreadyPlaying) {

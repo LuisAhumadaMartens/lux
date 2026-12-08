@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -133,13 +134,15 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
              const internal::TextTrackRoutingOptions&,
              const std::vector<std::string>& preferred_languages,
              bool prefer_descriptions, const pipeline::CmcdOptions& cmcd,
-             std::size_t max_mpd_bytes)
+             std::size_t max_mpd_bytes,
+             const std::optional<settings::Snapshot>& load_settings)
       -> std::unique_ptr<pipeline::SampleSource> {
     resolved_.emplace_back(url);
     resolved_audio_languages_ = preferred_languages;
     resolved_prefer_descriptions_ = prefer_descriptions;
     resolved_cmcd_.push_back(cmcd);
     resolved_mpd_limits_.push_back(max_mpd_bytes);
+    resolved_settings_.push_back(load_settings);
     if (source_factory_) {
       return source_factory_(url);
     }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -116,6 +116,16 @@ async function createFixtureServer() {
       type: fixture.type,
       ranges: true,
       opaque: fixture.opaque === true,
+    });
+  }
+  const holeDirectory = "test/fixtures/web/hls_hole";
+  for (const name of await readdir(resolve(repositoryRoot, holeDirectory))) {
+    if (name.endsWith(".sh")) {
+      continue;
+    }
+    files.set(`/hole/${name}`, {
+      body: await readText(`${holeDirectory}/${name}`),
+      type: name.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp4",
     });
   }
   files.set("/captions.vtt", {
@@ -274,6 +284,87 @@ test("a stamped clip played through the engine leaves a log that the checker pas
       await browser.close();
     }
     await rm(directory, { recursive: true, force: true });
+    server.closeAllConnections();
+    await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  }
+});
+
+test("a playhead in front of a hole in the video makes the player wait, and a seek past it resumes", { skip }, async () => {
+  const { server, origin } = await createFixtureServer();
+  let browser;
+  try {
+    browser = await chromium.launch({
+      headless: true,
+      args: ["--autoplay-policy=no-user-gesture-required"],
+    });
+    const page = await browser.newPage();
+    const failures = [];
+    page.on("pageerror", (error) => failures.push(error.message));
+    await page.goto(`${origin}/`);
+    const result = await page.evaluate(async () => {
+      const { LuxPlayer } = await import("/lux.mjs");
+      const { default: createModule } = await import("/lux_web_bindings.mjs");
+      const module = await createModule();
+      const video = document.createElement("video");
+      video.muted = true;
+      document.body.append(video);
+      const player = LuxPlayer.create(module, { video });
+      const events = [];
+      for (const name of ["waiting", "playing", "seeked", "ended", "error"]) {
+        player.addEventListener(name, () => events.push({
+          name,
+          time: player.currentTime,
+          readyState: player.readyState,
+        }));
+      }
+      const until = (predicate, label, timeout = 20000) => new Promise((resolve, reject) => {
+        const started = performance.now();
+        const poll = () => {
+          if (predicate()) resolve();
+          else if (performance.now() - started > timeout) reject(new Error(`timed out waiting for ${label}`));
+          else setTimeout(poll, 20);
+        };
+        poll();
+      });
+      player.src = new URL("/hole/master.m3u8", location.href).href;
+      player.load();
+      await player.play();
+      await until(() => events.some((event) => event.name === "waiting" && event.time > 1), "waiting at the hole");
+      const stalledAt = player.currentTime;
+      const stalledState = player.readyState;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const heldAt = player.currentTime;
+      const heldState = player.readyState;
+      const heldPaused = player.paused;
+      player.currentTime = 11;
+      await until(() => events.some((event) => event.name === "ended"), "the end after the seek");
+      const result = {
+        stalledAt,
+        stalledState,
+        heldAt,
+        heldState,
+        heldPaused,
+        events,
+        error: player.error?.message ?? null,
+      };
+      player.dispose();
+      return result;
+    });
+    assert.deepEqual(failures, []);
+    assert.equal(result.error, null);
+    assert.ok(result.stalledAt > 3.9 && result.stalledAt < 10, `stalled at ${result.stalledAt}`);
+    assert.ok(result.stalledState < 3, `ready state ${result.stalledState}`);
+    assert.equal(result.heldAt, result.stalledAt);
+    assert.ok(result.heldState < 3);
+    assert.equal(result.heldPaused, false);
+    const waiting = result.events.filter((event) => event.name === "waiting" && event.time > 1);
+    assert.equal(waiting.length, 1);
+    const resumed = result.events.filter((event) => event.name === "playing" && event.time >= 11);
+    assert.ok(resumed.length >= 1);
+  } finally {
+    if (browser !== undefined) {
+      await browser.close();
+    }
     server.closeAllConnections();
     await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
   }
