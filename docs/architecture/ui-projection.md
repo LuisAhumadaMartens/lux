@@ -114,8 +114,7 @@ automatic, a new load or an emptied source clears it. A choice the player refuse
 A `PlayerSeek` is precise or fast as the machine decided. A step, a click on the seek bar and the end of a scrub
 that did not move follow `UiConfig::default_seek_mode`, which `UiConfigFromSettings` reads from
 `playback.seek.default_mode`; the end of a drag is always precise. `UiDriver::SetDefaultSeekMode` changes the mode of
-a running machine. The desktop window calls it before a seek gesture, as it does on its own machine today, so the
-setting stays live there. Through the C ABI the mode is the one read at `lux_ui_create` until #930 applies setting
+a running machine. The desktop window calls it before a seek gesture, so the setting stays live there. Through the C ABI the mode is the one read at `lux_ui_create` until #930 applies setting
 changes to a running machine.
 
 ## Invariants

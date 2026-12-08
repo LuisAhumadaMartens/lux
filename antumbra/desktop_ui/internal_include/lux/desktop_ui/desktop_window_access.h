@@ -1,14 +1,21 @@
 #ifndef LUX_DESKTOP_UI_DESKTOP_WINDOW_ACCESS_H_
 #define LUX_DESKTOP_UI_DESKTOP_WINDOW_ACCESS_H_
 
+#include <memory>
+
+#include "lux/desktop_ui/desktop_window.h"
+
+namespace umbra::base {
+class TickClock;
+}
+
 namespace umbra::ui {
-class UiMachine;
+class UiDriver;
 }
 
 namespace lux::desktop_ui {
 
 class DesktopUi;
-class DesktopWindow;
 class DrawList;
 
 namespace internal {
@@ -18,7 +25,10 @@ class DesktopWindowAccess {
   [[nodiscard]] static const DrawList* DrawCommands(
       const DesktopWindow& window);
   [[nodiscard]] static const DesktopUi* Ui(const DesktopWindow& window);
-  [[nodiscard]] static umbra::ui::UiMachine& Machine(DesktopWindow& window);
+  [[nodiscard]] static umbra::ui::UiDriver& Driver(DesktopWindow& window);
+  [[nodiscard]] static std::unique_ptr<DesktopWindow> Create(
+      umbra::player::Player& player, const DesktopWindowOptions& options,
+      const umbra::base::TickClock& clock);
 };
 
 }
