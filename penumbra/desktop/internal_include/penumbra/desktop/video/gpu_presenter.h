@@ -24,6 +24,7 @@
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/stream_info.h"
 
@@ -102,7 +103,7 @@ struct GpuPresenterOptions {
   bool debug_mode = false;
 };
 
-class GpuPresenter final : public Presenter {
+class GpuPresenter final : public WindowPresenter {
  public:
   static absl::StatusOr<std::unique_ptr<GpuPresenter>> Create(
       const GpuPresenterOptions& options);
@@ -117,12 +118,12 @@ class GpuPresenter final : public Presenter {
   void SetContentFrameRate(Rational frame_rate) override;
   void RequestRefresh(RefreshDemand demand) override;
   void SetOverlaySource(std::shared_ptr<OverlaySource> source) override;
-  void SetWindowLifetime(std::shared_ptr<void> lifetime);
+  void SetWindowLifetime(std::shared_ptr<void> lifetime) override;
   [[nodiscard]] RefreshRate CurrentRefreshRate() const override;
   [[nodiscard]] PresenterStats Stats() const override;
   [[nodiscard]] PresenterCapabilities Capabilities() const override;
 
-  bool HandleEvent(const SDL_Event& event);
+  bool HandleEvent(const SDL_Event& event) override;
 
   absl::Status ResizeOffscreen(PixelSize logical_size, float pixel_density);
   absl::StatusOr<RgbaImage> ReadbackTarget();
@@ -130,9 +131,11 @@ class GpuPresenter final : public Presenter {
       const DecodedVideoFrame& frame);
 
   [[nodiscard]] std::shared_ptr<GpuContext> Context() const { return context_; }
-  [[nodiscard]] PixelSize TargetPixels() const { return target_pixels_; }
-  [[nodiscard]] float PixelDensity() const { return pixel_density_; }
-  [[nodiscard]] PixelRect VideoRect() const;
+  [[nodiscard]] PixelSize TargetPixels() const override {
+    return target_pixels_;
+  }
+  [[nodiscard]] float PixelDensity() const override { return pixel_density_; }
+  [[nodiscard]] PixelRect VideoRect() const override;
   [[nodiscard]] SDL_Window* Window() const { return options_.window; }
   [[nodiscard]] std::string DriverName() const;
 

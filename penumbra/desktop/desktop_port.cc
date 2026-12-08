@@ -45,9 +45,12 @@
 #include "penumbra/desktop/video/hardware_decode.h"
 #include "penumbra/desktop/video/headless_video_sink.h"
 #include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/presenter_factory.h"
+#include "penumbra/desktop/video/presenter_selection.h"
 #include "penumbra/desktop/video/sdl_session.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/desktop/video/video_sink.h"
+#include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/callback_dispatcher.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
@@ -708,8 +711,9 @@ class DesktopPort final : public Port,
     SDL_Window* window;
     std::shared_ptr<void> lifetime;
     DesktopWindowObserver* observer;
-    GpuPresenter* presenter = nullptr;
+    WindowPresenter* presenter = nullptr;
     DesktopVideoSink* sink = nullptr;
+    PresenterChoice choice;
   };
 
  public:
@@ -748,6 +752,21 @@ class DesktopPort final : public Port,
     binding_ =
         std::make_shared<WindowBinding>(window, std::move(lifetime), observer);
     return true;
+  }
+
+  [[nodiscard]] std::optional<DesktopPresenterStatistics>
+  GetPresenterStatistics() const override {
+    if (binding_ == nullptr || binding_->presenter == nullptr) {
+      return std::nullopt;
+    }
+    const WindowPresenter& presenter = *binding_->presenter;
+    return DesktopPresenterStatistics{
+        .choice = binding_->choice,
+        .capabilities = presenter.Capabilities(),
+        .stats = presenter.Stats(),
+        .target_pixels = presenter.TargetPixels(),
+        .video_rect = presenter.VideoRect(),
+        .pixel_density = presenter.PixelDensity()};
   }
 
   void DetachWindow(SDL_Window* window) override {
@@ -895,23 +914,27 @@ class DesktopPort final : public Port,
       return absl::FailedPreconditionError(
           "the desktop window already has a video sink");
     }
-    const GpuPresenterOptions presenter_options{
-        .window = binding_->window,
-        .offscreen_logical_size = {.width = 640, .height = 360},
-        .offscreen_pixel_density = 1.0F,
-        .scaling_filter = ScalingFilter::kLinear,
-        .frames_in_flight = 1,
-        .display_rate_match = options_.display_rate_match,
-        .debug_mode = false};
-    auto presenter = GpuPresenter::Create(presenter_options);
-    if (!presenter.ok()) {
-      return presenter.status();
+    absl::StatusOr<CreatedPresenter> created = CreateDesktopPresenter(
+        {.window = binding_->window,
+         .preference = options_.presenter_preference,
+         .display_rate_match = options_.display_rate_match,
+         .offscreen_logical_size = {.width = 640, .height = 360}});
+    if (!created.ok()) {
+      return created.status();
     }
-    (*presenter)->SetWindowLifetime(binding_->lifetime);
-    GpuPresenter* const presenter_ptr = presenter->get();
+    if (!created->choice.preference_honoured && !presenter_warning_logged_) {
+      presenter_warning_logged_ = true;
+      static_cast<void>(log_sink_->Log(
+          LogLevel::kWarning,
+          absl::StrCat("[render] the requested presenter was not used: ",
+                       created->choice.reason)));
+    }
+    created->presenter->SetWindowLifetime(binding_->lifetime);
+    WindowPresenter* const presenter_ptr = created->presenter.get();
     binding_->presenter = presenter_ptr;
+    binding_->choice = created->choice;
     binding_->observer->PresenterAttached(*presenter_ptr);
-    std::shared_ptr<Presenter> shared_presenter(std::move(*presenter));
+    std::shared_ptr<Presenter> shared_presenter(std::move(created->presenter));
     auto sink = std::make_unique<DesktopVideoSink>(std::move(shared_presenter),
                                                    binding_);
     binding_->sink = sink.get();
@@ -1182,6 +1205,7 @@ class DesktopPort final : public Port,
 
   DesktopPortOptions options_;
   std::shared_ptr<WindowBinding> binding_;
+  bool presenter_warning_logged_ = false;
   std::shared_ptr<CurlHttpTransport> transport_;
   std::shared_ptr<StderrLogSink> log_sink_;
   std::shared_ptr<FileByteStreamProvider> file_provider_;
