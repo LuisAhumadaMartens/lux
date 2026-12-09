@@ -363,6 +363,29 @@ class DesktopHarness final : public conformance::PortHarness {
     return found->second->TakeLastFrame();
   }
 
+  std::optional<MediaTime> DriveVideoOutput(
+      Player& player, MediaTime time, conformance::FrameFate fate) override {
+    static_cast<void>(player);
+    const auto found = presenters_.find(player_sink_);
+    if (player_sink_ == nullptr || found == presenters_.end()) {
+      return std::nullopt;
+    }
+    RecordingPresenter& presenter = *found->second;
+    static_cast<void>(presenter.TakeLastFrame());
+    static_cast<void>(presenter.TakeLastRefused());
+    const bool refuse = fate == conformance::FrameFate::kRefuse;
+    if (refuse) {
+      presenter.RefuseFrames(absl::InternalError("the presenter refuses"));
+    }
+    static_cast<void>(player_sink_->RunFrame(time));
+    presenter.RefuseFrames(absl::OkStatus());
+    const std::optional<DecodedVideoFrame> frame =
+        refuse ? presenter.TakeLastRefused() : presenter.TakeLastFrame();
+    return frame.has_value()
+               ? std::optional<MediaTime>(frame->presentation_time)
+               : std::nullopt;
+  }
+
   absl::StatusOr<std::string> LoadByteStreamErrorFixture() override {
     conformance::HttpFixture response;
     response.status = 404;
@@ -380,10 +403,12 @@ class DesktopHarness final : public conformance::PortHarness {
     auto presenter = std::make_shared<RecordingPresenter>();
     auto sink = std::make_unique<DesktopVideoSink>(presenter);
     presenters_[sink.get()] = std::move(presenter);
+    player_sink_ = sink.get();
     return std::unique_ptr<VideoSink>(std::move(sink));
   }
 
   std::map<const VideoSink*, std::shared_ptr<RecordingPresenter>> presenters_;
+  DesktopVideoSink* player_sink_ = nullptr;
   std::vector<std::unique_ptr<HttpTestServer>> servers_;
   std::shared_ptr<std::atomic<int64_t>> now_micros_ =
       std::make_shared<std::atomic<int64_t>>(1'000'000);
@@ -411,7 +436,8 @@ const std::vector<conformance::PortCase>& Cases() {
                         conformance::Capability::kByteStreamHttpRangeFixture,
                         conformance::Capability::kByteStreamErrorFixture,
                         conformance::Capability::kPresentationFixture,
-                        conformance::Capability::kEvidence},
+                        conformance::Capability::kEvidence,
+                        conformance::Capability::kVideoOutputDrive},
        .capability_query_budget = absl::Milliseconds(1)}};
   return cases;
 }

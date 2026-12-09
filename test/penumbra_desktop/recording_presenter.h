@@ -16,6 +16,7 @@ class RecordingPresenter final : public Presenter {
  public:
   absl::Status Present(const PresentRequest& request) override {
     if (request.frame != nullptr && !refusal_.ok()) {
+      last_refused_ = *request.frame;
       return refusal_;
     }
     if (request.frame != nullptr && drop_silently_) {
@@ -67,6 +68,10 @@ class RecordingPresenter final : public Presenter {
     return std::exchange(last_, std::nullopt);
   }
 
+  std::optional<DecodedVideoFrame> TakeLastRefused() {
+    return std::exchange(last_refused_, std::nullopt);
+  }
+
   [[nodiscard]] const std::optional<PixelRect>& Bounds() const {
     return bounds_;
   }
@@ -79,6 +84,7 @@ class RecordingPresenter final : public Presenter {
   bool drop_silently_ = false;
   PresenterStats stats_;
   std::optional<DecodedVideoFrame> last_;
+  std::optional<DecodedVideoFrame> last_refused_;
   std::optional<PixelRect> bounds_;
 };
 

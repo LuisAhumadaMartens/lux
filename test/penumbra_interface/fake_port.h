@@ -54,6 +54,8 @@ struct FakeFaults {
   bool evidence_clock_unrecorded = false;
   bool evidence_state_unrecorded = false;
   bool evidence_stale_ticket = false;
+  bool evidence_take_unrecorded = false;
+  bool evidence_refusal_unpaired = false;
 };
 
 class FakePlayer;
@@ -96,6 +98,7 @@ class FakePlayer final : public Player {
   absl::Status RequestData(uint32_t track_id, size_t max_samples);
   absl::Status ReportError(PortError error);
   absl::Status Advance(absl::Duration elapsed);
+  std::optional<MediaTime> TakeFrame(MediaTime time, bool refuse);
   absl::Status EmitState(PlayerState state,
                          std::optional<uint32_t> track_id = std::nullopt);
   void SetMediaTime(MediaTime time) { snapshot_.media_time = time; }

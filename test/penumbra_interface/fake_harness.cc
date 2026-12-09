@@ -142,6 +142,14 @@ class FakeHarness final : public PortHarness {
     return fake == nullptr ? std::nullopt : fake->Vsync(time);
   }
 
+  std::optional<MediaTime> DriveVideoOutput(
+      Player& player, MediaTime time, conformance::FrameFate fate) override {
+    auto* fake = dynamic_cast<FakePlayer*>(&player);
+    return fake == nullptr
+               ? std::nullopt
+               : fake->TakeFrame(time, fate == conformance::FrameFate::kRefuse);
+  }
+
   size_t DriveAudioRender(AudioSink& sink,
                           std::span<uint8_t> destination) override {
     auto* fake = dynamic_cast<FakeAudioSink*>(&sink);
@@ -280,6 +288,7 @@ PortCase MakeCase(std::string name, FakeFaults faults, bool modelled = false) {
   if (modelled) {
     port_case.capabilities.insert(Capability::kPresentationFixture);
     port_case.capabilities.insert(Capability::kEvidence);
+    port_case.capabilities.insert(Capability::kVideoOutputDrive);
   } else {
     port_case.capabilities.insert(Capability::kClockAdvance);
   }
@@ -349,6 +358,10 @@ std::vector<PortCase> BrokenFakePortCases() {
                            {.evidence_state_unrecorded = true}, true));
   cases.push_back(MakeCase("broken_evidence_stale_ticket",
                            {.evidence_stale_ticket = true}, true));
+  cases.push_back(MakeCase("broken_evidence_take_unrecorded",
+                           {.evidence_take_unrecorded = true}, true));
+  cases.push_back(MakeCase("broken_evidence_refusal_unpaired",
+                           {.evidence_refusal_unpaired = true}, true));
   return cases;
 }
 

@@ -51,6 +51,7 @@ add_test(NAME penumbra_conformance_report
     --skipped fake:PresentationConformance
     --skipped fake:EvidenceConformance:ThePortIsAttachedFirstWithTheInitialTicket
     --skipped fake:EvidenceConformance:EveryFrameEndsAsPresentedOrDroppedOnceInOrder
+    --skipped fake:EvidenceConformance:ASinkTakeAndARefusalLeaveTheirRecords
     --skipped fake:EvidenceConformance:AudioSpansAreContiguousBetweenSilenceAndSkips
     --skipped fake:EvidenceConformance:SilenceIsNotRecordedWhileTheClockIsHeld
     --skipped fake:EvidenceConformance:TheClockRecordFollowsStartRateChangeAndHold
@@ -115,6 +116,10 @@ lux_check_broken_evidence(broken_evidence_no_attach
   ThePortIsAttachedFirstWithTheInitialTicket "creating the player wrote no record")
 lux_check_broken_evidence(broken_evidence_frame_twice
   EveryFrameEndsAsPresentedOrDroppedOnceInOrder "times and must end once")
+lux_check_broken_evidence(broken_evidence_take_unrecorded
+  ASinkTakeAndARefusalLeaveTheirRecords "has no video_presented record")
+lux_check_broken_evidence(broken_evidence_refusal_unpaired
+  ASinkTakeAndARefusalLeaveTheirRecords "has no video_dropped record with the reason")
 lux_check_broken_evidence(broken_evidence_audio_gap
   AudioSpansAreContiguousBetweenSilenceAndSkips "no silence or skip lies between them")
 lux_check_broken_evidence(broken_evidence_silence_while_held

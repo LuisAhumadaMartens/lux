@@ -159,10 +159,12 @@ std::optional<size_t> FrameIndex(const std::vector<int64_t>& expected,
 std::vector<std::string> FrameProblems(const std::vector<EvidenceRecord>& video,
                                        const std::vector<int64_t>& expected) {
   std::vector<std::string> problems;
-  std::vector<size_t> ends(expected.size(), 0);
   std::vector<size_t> presented(expected.size(), 0);
+  std::vector<size_t> dropped(expected.size(), 0);
   std::vector<size_t> refused(expected.size(), 0);
-  std::optional<size_t> previous;
+  std::optional<size_t> last_taken;
+  std::optional<size_t> last_dropped;
+  bool drops_in_order = true;
   for (const EvidenceRecord& record : video) {
     const std::optional<size_t> index =
         FrameIndex(expected, record.media_time_us);
@@ -173,30 +175,50 @@ std::vector<std::string> FrameProblems(const std::vector<EvidenceRecord>& video,
     }
     if (record.kind == EvidenceKind::kVideoPresented) {
       ++presented[*index];
-    }
-    if (IsRefusal(record)) {
+      if (last_taken.has_value() && *index <= *last_taken) {
+        problems.push_back(absl::StrCat(
+            "the sink took the frame at ", expected[*index],
+            " us after the one at ", expected[*last_taken], " us"));
+      }
+      last_taken = index;
+    } else if (IsRefusal(record)) {
       if (++refused[*index] > presented[*index]) {
         problems.push_back(absl::StrCat("the frame at ", expected[*index],
                                         " us was refused without being taken"));
       }
-      continue;
+    } else {
+      ++dropped[*index];
+      drops_in_order &= !last_dropped.has_value() || *index > *last_dropped;
+      last_dropped = index;
     }
-    ++ends[*index];
-    if (previous.has_value() && *index <= *previous) {
-      problems.push_back(absl::StrCat("the frame at ", expected[*index],
-                                      " us ended after the one at ",
-                                      expected[*previous], " us"));
-    }
-    previous = index;
+  }
+  const bool sink_took_nothing = !last_taken.has_value();
+  if (sink_took_nothing && !drops_in_order) {
+    problems.emplace_back(
+        "the output poll dropped the frames out of order while the sink took "
+        "none");
   }
   for (size_t index = 0; index < expected.size(); ++index) {
-    if (ends[index] != 1) {
+    const size_t ends = presented[index] + dropped[index];
+    if (ends != 1) {
       problems.push_back(absl::StrCat("the frame at ", expected[index],
-                                      " us ended ", ends[index],
+                                      " us ended ", ends,
                                       " times and must end once"));
     }
   }
   return problems;
+}
+
+bool ExpectedFrames(const PresentationFixture& fixture,
+                    std::vector<int64_t>* expected) {
+  *expected = FrameTimes(fixture);
+  bool sound = expected->size() == fixture.video_samples.size();
+  for (size_t index = 1; index < expected->size(); ++index) {
+    sound &= Distance((*expected)[index - 1], (*expected)[index]) > 1;
+  }
+  EXPECT_TRUE(sound) << "the suite expects the video samples of the fixture to "
+                        "decode to one frame each, at distinct times";
+  return sound && !expected->empty();
 }
 
 std::vector<std::string> ContinuityProblems(
@@ -287,8 +309,8 @@ TEST_P(EvidenceConformance, EveryFrameEndsAsPresentedOrDroppedOnceInOrder) {
   ASSERT_TRUE(Feed(AudioId(fixture), fixture.audio_samples, &audio,
                    fixture.audio_samples.size()));
   ASSERT_TRUE(PlayToTheEnd(fixture));
-  const std::vector<int64_t> expected = FrameTimes(fixture);
-  ASSERT_FALSE(expected.empty());
+  std::vector<int64_t> expected;
+  ASSERT_TRUE(ExpectedFrames(fixture, &expected));
   const auto recorded = [&recorder, &fixture, &expected] {
     return static_cast<size_t>(std::ranges::count_if(
                OfTrack(recorder->Of({EvidenceKind::kVideoPresented,
@@ -313,6 +335,109 @@ TEST_P(EvidenceConformance, EveryFrameEndsAsPresentedOrDroppedOnceInOrder) {
     EXPECT_EQ(record.ticket, Ticket());
     EXPECT_NE(record.clock_time_us, kEvidenceUnknown);
   }
+}
+
+TEST_P(EvidenceConformance, ASinkTakeAndARefusalLeaveTheirRecords) {
+  LUX_PORT_REQUIRE(Capability::kVideoOutputDrive);
+  LUX_EVIDENCE_FIXTURE(fixture);
+  const auto recorder = std::make_shared<EvidenceCollector>();
+  ASSERT_TRUE(Create(EvidenceConfig(fixture, recorder)).ok());
+  std::vector<int64_t> expected;
+  ASSERT_TRUE(ExpectedFrames(fixture, &expected));
+  ASSERT_GE(expected.size(), 3U);
+  size_t video = 0;
+  size_t audio = 0;
+  ASSERT_TRUE(Feed(VideoId(fixture), fixture.video_samples, &video,
+                   fixture.video_preroll_samples));
+  ASSERT_TRUE(Feed(AudioId(fixture), fixture.audio_samples, &audio,
+                   fixture.audio_preroll_samples));
+  ASSERT_TRUE(WaitForEvents([this](const std::vector<PlayerEvent>& events) {
+    return HasState(WholePlayer(events, Ticket()), PlayerState::kReady);
+  }));
+  const auto take = [this, &fixture, &expected](size_t index, FrameFate fate) {
+    std::optional<MediaTime> taken;
+    const MediaTime due = MediaTime::FromMicroseconds(expected[index]);
+    EXPECT_TRUE(
+        Elapse(fixture, kLimit,
+               [this, &taken, due, fate](const std::vector<PlayerEvent>&) {
+                 taken = TakeFrame(due, fate);
+                 return taken.has_value();
+               }))
+        << "the sink could not take the frame at " << expected[index] << " us";
+    return taken;
+  };
+  const auto records_of = [&recorder, &fixture, &expected](size_t index) {
+    std::vector<EvidenceRecord> records =
+        OfTrack(recorder->Of({EvidenceKind::kVideoPresented,
+                              EvidenceKind::kVideoDropped}),
+                VideoId(fixture));
+    std::erase_if(records, [&expected, index](const EvidenceRecord& record) {
+      return FrameIndex(expected, record.media_time_us) != index;
+    });
+    return records;
+  };
+  const std::optional<MediaTime> first = take(0, FrameFate::kPresent);
+  ASSERT_TRUE(first.has_value());
+  EXPECT_LE(Distance(first->InMicroseconds(), expected[0]), 1U);
+  const std::vector<EvidenceRecord> taken = records_of(0);
+  ASSERT_FALSE(taken.empty())
+      << "the frame that the sink took at " << expected[0]
+      << " us has no video_presented record";
+  EXPECT_EQ(taken.size(), 1U) << "the frame that the sink took at "
+                              << expected[0] << " us ended more than once";
+  EXPECT_EQ(taken[0].kind, EvidenceKind::kVideoPresented);
+  EXPECT_EQ(taken[0].ticket, Ticket());
+  EXPECT_EQ(taken[0].track_id, VideoId(fixture));
+  EXPECT_NE(taken[0].clock_time_us, kEvidenceUnknown);
+  const std::optional<MediaTime> second = take(1, FrameFate::kRefuse);
+  ASSERT_TRUE(second.has_value());
+  EXPECT_LE(Distance(second->InMicroseconds(), expected[1]), 1U);
+  const std::vector<EvidenceRecord> refused = records_of(1);
+  ASSERT_GE(refused.size(), 2U)
+      << "the frame at " << expected[1]
+      << " us was taken and refused, and has no video_dropped record with the "
+         "reason refused";
+  EXPECT_EQ(refused[0].kind, EvidenceKind::kVideoPresented);
+  EXPECT_TRUE(IsRefusal(refused[1]));
+  EXPECT_EQ(refused[1].ticket, Ticket());
+  const auto drive = [this] {
+    const std::optional<PlaybackSnapshot> snapshot = Snapshot();
+    if (snapshot.has_value() && snapshot->media_time.is_finite()) {
+      while (TakeFrame(snapshot->media_time, FrameFate::kPresent).has_value()) {
+      }
+    }
+  };
+  SetPumpHook(drive);
+  ASSERT_TRUE(SetRate(1).ok());
+  ASSERT_TRUE(Feed(VideoId(fixture), fixture.video_samples, &video,
+                   fixture.video_samples.size()));
+  ASSERT_TRUE(Feed(AudioId(fixture), fixture.audio_samples, &audio,
+                   fixture.audio_samples.size()));
+  ASSERT_TRUE(EndInput(VideoId(fixture)));
+  ASSERT_TRUE(EndInput(AudioId(fixture)));
+  const auto frame_count = [&recorder, &fixture] {
+    return static_cast<size_t>(std::ranges::count_if(
+        OfTrack(recorder->Of({EvidenceKind::kVideoPresented,
+                              EvidenceKind::kVideoDropped}),
+                VideoId(fixture)),
+        [](const EvidenceRecord& record) { return !IsRefusal(record); }));
+  };
+  ASSERT_TRUE(Elapse(
+      fixture, kLimit,
+      [&drive, &frame_count, &expected](const std::vector<PlayerEvent>&) {
+        drive();
+        return frame_count() >= expected.size();
+      }))
+      << "the frames of the fixture did not all leave a record";
+  const std::vector<EvidenceRecord> frames =
+      OfTrack(recorder->Of(
+                  {EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped}),
+              VideoId(fixture));
+  for (const std::string& problem : FrameProblems(frames, expected)) {
+    ADD_FAILURE() << problem;
+  }
+  EXPECT_EQ(records_of(0).size(), 1U);
+  EXPECT_EQ(records_of(1).size(), 2U);
 }
 
 TEST_P(EvidenceConformance, AudioSpansAreContiguousBetweenSilenceAndSkips) {

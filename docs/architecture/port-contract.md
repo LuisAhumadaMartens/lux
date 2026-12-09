@@ -185,8 +185,8 @@ writes the same record for the same event.
 
 The `EvidenceConformance` suite of the [port conformance kit](porting-guide.md#suites) holds a port that claims
 `kEvidence` to rules R1 to R7, R10 and R11, so a new port finds out from a test, and not from a failing evidence
-check, that it records wrongly. The modelled fake port and the desktop port pass it, and seven broken fake ports
-each fail the case that names their rule.
+check, that it records wrongly. The modelled fake port and the desktop port pass it, and nine broken fake ports
+each fail the case that names their rule. A case that drives the sink through a known take and a refusal keeps a port from passing by expiring every frame.
 
 ## Output conditions
 

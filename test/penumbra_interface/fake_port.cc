@@ -665,6 +665,43 @@ void FakePlayer::RecordOutput(MediaTime from, MediaTime to) {
   }
 }
 
+std::optional<MediaTime> FakePlayer::TakeFrame(MediaTime time, bool refuse) {
+  if (!modelled_ || !CheckRunning().ok()) {
+    return std::nullopt;
+  }
+  for (const ModelStream& stream : model_streams_) {
+    if (stream.audio) {
+      continue;
+    }
+    std::vector<MediaTime> ends = stream.ends;
+    std::ranges::sort(ends);
+    for (const MediaTime end : ends) {
+      const int64_t start = end.InMicroseconds() - kModelVideoMicros;
+      if (frame_taken_ && start <= last_frame_start_) {
+        continue;
+      }
+      if (start > time.InMicroseconds()) {
+        return std::nullopt;
+      }
+      frame_taken_ = true;
+      last_frame_start_ = start;
+      const MediaTime presented = MediaTime::FromMicroseconds(start);
+      const TimeDelta duration = TimeDelta::FromMicroseconds(kModelVideoMicros);
+      if (!faults_.evidence_take_unrecorded) {
+        RecordEvidence(VideoPresentedEvidence(
+            ticket_, stream.track_id, presented, duration, time, std::nullopt));
+      }
+      if (refuse && !faults_.evidence_refusal_unpaired) {
+        RecordEvidence(VideoDroppedEvidence(
+            ticket_, stream.track_id, VideoDropReason::kRefused, presented,
+            duration, time, std::nullopt));
+      }
+      return presented;
+    }
+  }
+  return std::nullopt;
+}
+
 void FakePlayer::RecordVideo(const ModelStream& stream, MediaTime to) {
   const int64_t now = to.InMicroseconds();
   std::vector<MediaTime> ends = stream.ends;

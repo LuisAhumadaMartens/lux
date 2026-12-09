@@ -77,6 +77,7 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   void Run(ControlTaskRunner::Task task);
   void Settle();
   void Pump();
+  void SetPumpHook(std::function<void()> hook);
   absl::Status Create(PlayerConfig config = {});
   absl::Status CreateExtra(PlayerConfig config = {});
   absl::Status TryCreate(PlayerConfig config,
@@ -105,6 +106,7 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   absl::Status DoSeek(SeekTicket ticket, MediaTime position);
   absl::Status DoFlush(SeekTicket ticket);
   void DestroyPlayer();
+  std::optional<MediaTime> TakeFrame(MediaTime time, FrameFate fate);
 
   PortHarness& Harness() { return *harness_; }
   Player& CurrentPlayer() { return *player_; }
@@ -123,6 +125,7 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   std::vector<std::unique_ptr<Player>> extra_players_;
   std::vector<std::shared_ptr<CallbackDispatcher>> extra_dispatchers_;
   SeekTicket ticket_ = 1;
+  std::function<void()> pump_hook_;
   std::chrono::steady_clock::time_point last_pump_;
 };
 

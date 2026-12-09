@@ -90,6 +90,8 @@ std::string CapabilityName(Capability capability) {
       return "presentation-fixture";
     case Capability::kEvidence:
       return "evidence";
+    case Capability::kVideoOutputDrive:
+      return "video-output-drive";
   }
   return "unknown";
 }
@@ -133,6 +135,12 @@ absl::Status PortHarness::AdvancePlayback(
 
 std::optional<DecodedVideoFrame> PortHarness::DriveVsync(
     [[maybe_unused]] VideoSink& sink, [[maybe_unused]] MediaTime time) {
+  return std::nullopt;
+}
+
+std::optional<MediaTime> PortHarness::DriveVideoOutput(
+    [[maybe_unused]] Player& player, [[maybe_unused]] MediaTime time,
+    [[maybe_unused]] FrameFate fate) {
   return std::nullopt;
 }
 
@@ -339,6 +347,7 @@ void PortConformanceTest::SetUp() {
 }
 
 void PortConformanceTest::TearDown() {
+  pump_hook_ = nullptr;
   Run([this] {
     for (auto& extra : extra_players_) {
       EXPECT_TRUE(extra->Stop().ok());
@@ -375,6 +384,13 @@ void PortConformanceTest::Pump() {
   }
   last_pump_ = now;
   environment_.RunUntilIdle();
+  if (pump_hook_) {
+    pump_hook_();
+  }
+}
+
+void PortConformanceTest::SetPumpHook(std::function<void()> hook) {
+  pump_hook_ = std::move(hook);
 }
 
 absl::Status PortConformanceTest::Create(PlayerConfig config) {
@@ -697,6 +713,13 @@ bool PortConformanceTest::PlayToTheEnd(const PresentationFixture& fixture) {
   EXPECT_GE(snapshot->media_time, fixture.video_end);
   EXPECT_GE(snapshot->media_time, fixture.audio_end);
   return true;
+}
+
+std::optional<MediaTime> PortConformanceTest::TakeFrame(MediaTime time,
+                                                        FrameFate fate) {
+  std::optional<MediaTime> taken;
+  Run([&] { taken = harness_->DriveVideoOutput(*player_, time, fate); });
+  return taken;
 }
 
 void PortConformanceTest::DestroyPlayer() {

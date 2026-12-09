@@ -55,7 +55,10 @@ enum class Capability {
   kElementaryStreamErrorFixture,
   kPresentationFixture,
   kEvidence,
+  kVideoOutputDrive,
 };
+
+enum class FrameFate { kPresent, kRefuse };
 
 struct HttpFixture {
   int status = 200;
@@ -130,6 +133,9 @@ class PortHarness {
   virtual absl::Status AdvancePlayback(Player& player, absl::Duration elapsed);
   virtual std::optional<DecodedVideoFrame> DriveVsync(VideoSink& sink,
                                                       MediaTime time);
+  virtual std::optional<MediaTime> DriveVideoOutput(Player& player,
+                                                    MediaTime time,
+                                                    FrameFate fate);
   virtual size_t DriveAudioRender(AudioSink& sink,
                                   std::span<uint8_t> destination);
   virtual absl::StatusOr<std::string> ServeHttp(const HttpFixture& fixture);
