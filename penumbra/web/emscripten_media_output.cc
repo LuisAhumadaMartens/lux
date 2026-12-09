@@ -276,7 +276,8 @@ EMSCRIPTEN_KEEPALIVE void lux_web_mse_operation(uintptr_t core,
 EMSCRIPTEN_KEEPALIVE void lux_web_mse_element(
     uintptr_t core, double epoch, double observed_at, double current_time,
     int ready_state, int advancing, int seeking, int ended, double total_frames,
-    double dropped_frames, double corrupted_frames) {
+    double dropped_frames, double corrupted_frames, int display_width,
+    int display_height, int video_height) {
   Driver* driver = DriverFor(core);
   const auto position = FromSeconds(current_time);
   if (driver == nullptr || driver->client() == nullptr ||
@@ -294,7 +295,10 @@ EMSCRIPTEN_KEEPALIVE void lux_web_mse_element(
        .ended = ended != 0,
        .total_video_frames = static_cast<uint64_t>(total_frames),
        .dropped_video_frames = static_cast<uint64_t>(dropped_frames),
-       .corrupted_video_frames = static_cast<uint64_t>(corrupted_frames)});
+       .corrupted_video_frames = static_cast<uint64_t>(corrupted_frames),
+       .display_width = display_width,
+       .display_height = display_height,
+       .video_height = video_height});
 }
 
 EMSCRIPTEN_KEEPALIVE void lux_web_mse_buffered(uintptr_t core,
