@@ -46,8 +46,12 @@ configuration in effect as it is. Otherwise it replaces it, starting with the fi
 A source test reads a change as "this sample states another configuration than the one before it". It must not
 read `config_change != nullptr` as a change.
 
-A sample that reaches the store before any statement takes the opening description's configuration. The sink does
-not yet reject a delivery without a statement, because test sources deliver them (#1019 lists the follow-up).
+A sample that reaches the store before any statement takes the opening description's configuration. `SampleStore::Clear`
+forgets the configuration last stated, so the first sample of the next generation has to state one.
+`SampleStore::Append` rejects a batch whose first sample states none while none is known for the track, and stores
+nothing from it. `PlaybackStateMachine::OnSourceSamples` turns that rejection into a fatal `kPlayerInternal` error
+whose context names the track, and the port receives no sample from the delivery. A replacement already needed a
+statement before it joined (`SampleStore::AppendReplacement`).
 
 ## Timeline: given to the port
 
@@ -93,6 +97,7 @@ budget at the new position.
 | Part | State |
 |------|-------|
 | Configuration stated on every sample (`AdaptiveSource`, `ProgressiveSource`) | Implemented with ADR-0055 |
+| A delivery that states no configuration is an error (`SampleStore`, `PlaybackStateMachine`) | Implemented with #1033 |
 | Recreate budget refilled by progress | Implemented with ADR-0055 |
 | Contract version 18 and the state machine side of the timeline (`PlaybackStateMachine`, `FakePlayer`, conformance case) | Implemented with #1030 |
 | MSE port: duration, live seekable range, epoch adoption and snapshot admission | Follow-up of #1019 |
@@ -111,3 +116,6 @@ budget at the new position.
 - `MachineTest.PresentingAloneDoesNotRefillTheRecreationBudget`, `AFaultThatRecursAtOnePositionEndsInOneError`,
   `ProgressRefillsTheRecreationBudget`, `AFaultElsewhereAfterASeekBackHasAFreshBudget` and
   `ProgressShortOfTheConfiguredDistanceDoesNotRefill`.
+- `SampleStoreTest.ClearForgetsTheConfigurationLastStated` and `ABatchWhoseFirstSampleStatesNothingIsRejectedWhole`, and
+  `MachineTest.ASourceThatStatesNoConfigurationAfterASeekFailsOnce`: the first delivery after a seek that states no
+  configuration is one error and writes nothing to the port.

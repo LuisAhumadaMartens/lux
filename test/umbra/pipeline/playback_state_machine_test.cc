@@ -1565,6 +1565,28 @@ TEST_F(MachineTest, StaleSamplesAfterASeekAreDropped) {
   EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveMetadata);
 }
 
+TEST_F(MachineTest, ASourceThatStatesNoConfigurationAfterASeekFailsOnce) {
+  ToReady();
+  Pull();
+  source_->Hold();
+  Seek(2000);
+  Grant(kVideoTrack);
+  Grant(kAudioTrack);
+  EXPECT_FALSE(machine_->GetError().has_value());
+  source_->omit_configuration = true;
+  DeliverQueued();
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kPlayerInternal);
+  EXPECT_EQ(machine_->GetError()->detail.context.at("source_error"),
+            "sample states no configuration");
+  EXPECT_FALSE(machine_->GetError()->detail.context.at("track").empty());
+  EXPECT_EQ(machine_->GetState(), S::kError);
+  EXPECT_EQ(port_.ActivePlayers(), 0);
+  const Names events = Pull();
+  EXPECT_EQ(std::ranges::count(events, "error"), 1);
+}
+
 TEST_F(MachineTest, ReachingTheEndWhilePlayingPausesThenEnds) {
   ToEnded();
   Pull();

@@ -1626,7 +1626,8 @@ void PlaybackStateMachine::OnSourceSamples(
   const absl::Status appended = store_.Append(track_id, std::move(samples));
   if (!appended.ok()) {
     FailFatal(MakeDetail(base::ErrorCode::kPlayerInternal,
-                         {{"source_error", std::string(appended.message())}}));
+                         {{"source_error", std::string(appended.message())},
+                          {"track", std::to_string(track_id)}}));
     return;
   }
   data_since_progress_ = true;
