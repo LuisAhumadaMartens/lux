@@ -1,6 +1,8 @@
 name: DASH multi-period live playback
 
 on:
+  push:
+    branches: [verify/issue-115-linux]
   schedule:
     - cron: '41 4 * * 2'
   workflow_dispatch:
