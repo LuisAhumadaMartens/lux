@@ -793,6 +793,14 @@ TEST_F(MsePlayerTest, OutputStartsUnknownAndFollowsTheElementDisplayBox) {
   EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
 }
 
+TEST_F(MsePlayerTest, AudioOnlyOutputDoesNotReportTheElementBox) {
+  Create({AudioStream()});
+  source_.display_width = 640;
+  source_.display_height = 360;
+  source_.Notify();
+  EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
+}
+
 TEST_F(MsePlayerTest, AHalfKnownDisplayBoxIsReportedAsUnknown) {
   Create();
   StartPresenting();

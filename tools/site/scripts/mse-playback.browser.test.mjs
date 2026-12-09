@@ -602,10 +602,8 @@ test("the engine is told the element's size and the height of the decoded video"
       document.body.append(video);
       const player = LuxPlayer.create(module, { video });
       window.probe = { player, video, reports };
-      const loaded = new Promise((resolve) => video.addEventListener("loadedmetadata", resolve, { once: true }));
       player.src = new URL("/clip.webm", location.href).href;
       player.load();
-      await loaded;
     });
     const lastReport = () => page.evaluate(() => window.probe.reports[window.probe.reports.length - 1] ?? null);
     await page.waitForFunction(() => {

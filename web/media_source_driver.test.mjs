@@ -840,6 +840,14 @@ test("the display box is observed in device pixels and reported with the video h
   assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [640, 360]);
 });
 
+test("a vertical writing mode reports physical device pixel dimensions", () => {
+  const environment = makeEnvironment();
+  environment.api.getComputedStyle = () => ({ writingMode: "vertical-rl" });
+  opened(environment);
+  resize(environment, 360, 640);
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [640, 360]);
+});
+
 test("a browser without device pixel boxes gets the content rectangle times the pixel ratio", () => {
   const environment = makeEnvironment();
   environment.FakeResizeObserver.supportsBox = false;
@@ -942,7 +950,7 @@ test("picture in picture reports its window size times the pixel ratio and follo
   assert.equal(lastElement(environment).displayWidth, 1000);
 });
 
-test("picture in picture keeps reporting while the page is hidden", () => {
+test("the display box is unknown while the page is hidden even in picture in picture", () => {
   const environment = makeEnvironment();
   opened(environment);
   const pipWindow = new CountedTarget();
@@ -953,7 +961,13 @@ test("picture in picture keeps reporting while the page is hidden", () => {
   environment.element.dispatchEvent(enter);
   environment.document.visibilityState = "hidden";
   environment.document.dispatchEvent(new Event("visibilitychange"));
-  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [320, 180]);
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [0, 0]);
+  pipWindow.width = 400;
+  pipWindow.dispatchEvent(new Event("resize"));
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [0, 0]);
+  environment.document.visibilityState = "visible";
+  environment.document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [400, 180]);
 });
 
 test("closing releases the observers and every display listener", () => {

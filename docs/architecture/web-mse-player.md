@@ -130,8 +130,8 @@ is already ended, so a reopening by a removal cannot end the source a second tim
 `PlaybackSnapshot::output` ([port contract](port-contract.md#output-conditions)) is filled from the element snapshots.
 
 - **Display box.** `ElementSnapshot::display_width` and `display_height` are the box that the driver measured in device
-  pixels. The player reports them as they are when both are positive and as unknown (0, 0) otherwise, so a half-known
-  box never reaches Umbra. Every snapshot updates the box, including one from an older generation, because a seek
+  pixels. The player reports them when it has a video track and both are positive. Otherwise it reports unknown (0, 0).
+  Every snapshot updates the box, including one from an older generation, because a seek
   does not change how large the element is.
 - **Overload height.** `ElementSnapshot::video_height` is the element's `videoHeight`, the coded height that the
   browser is decoding. While the element advances, the player feeds the increase of `total_video_frames` as frames due

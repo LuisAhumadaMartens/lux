@@ -106,6 +106,11 @@ class Core final : public MediaSourceClient,
         now_(std::move(dependencies.now)),
         options_(dependencies.options),
         tracks_(std::move(tracks)),
+        has_video_(std::ranges::any_of(tracks_,
+                                       [](const Track& track) {
+                                         return track.type ==
+                                                StreamType::kVideo;
+                                       })),
         anchor_at_(now_()) {}
 
   absl::Status Open(bool preserves_pitch) {
@@ -388,7 +393,7 @@ class Core final : public MediaSourceClient,
     frames_.corrupted =
         std::max(frames_.corrupted, snapshot.corrupted_video_frames);
     const bool shown =
-        snapshot.display_width > 0 && snapshot.display_height > 0;
+        has_video_ && snapshot.display_width > 0 && snapshot.display_height > 0;
     display_width_ = shown ? snapshot.display_width : 0;
     display_height_ = shown ? snapshot.display_height : 0;
     if (snapshot.epoch != ticket_) {
@@ -488,7 +493,8 @@ class Core final : public MediaSourceClient,
   void ObserveDrops(const ElementSnapshot& snapshot) {
     const uint64_t total = snapshot.total_video_frames;
     const uint64_t dropped = snapshot.dropped_video_frames;
-    const bool measurable = snapshot.advancing && snapshot.video_height > 0;
+    const bool measurable =
+        has_video_ && snapshot.advancing && snapshot.video_height > 0;
     const bool continuing = measurable && !drops_restart_ &&
                             snapshot.video_height == drops_height_ &&
                             total >= drops_total_ && dropped >= drops_dropped_;
@@ -1076,6 +1082,7 @@ class Core final : public MediaSourceClient,
   std::function<absl::Duration()> now_;
   MsePlayerOptions options_;
   std::vector<Track> tracks_;
+  const bool has_video_;
   std::optional<ElementSnapshot> snapshot_;
   Presentation presentation_ = Presentation::kPending;
   MediaTime anchor_media_ = MediaTime::Zero();

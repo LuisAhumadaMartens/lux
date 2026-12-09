@@ -368,7 +368,13 @@ export class MediaSourceController {
     }
     const device = entry.devicePixelContentBoxSize?.[0];
     if (device) {
-      this.#contentBox = { width: device.inlineSize, height: device.blockSize, device: true };
+      const mode = this.#api.getComputedStyle?.(this.#element)?.writingMode ?? "";
+      const vertical = mode.startsWith("vertical-") || mode.startsWith("sideways-");
+      this.#contentBox = {
+        width: vertical ? device.blockSize : device.inlineSize,
+        height: vertical ? device.inlineSize : device.blockSize,
+        device: true,
+      };
     } else if (entry.contentRect) {
       this.#contentBox = {
         width: entry.contentRect.width,
@@ -430,6 +436,9 @@ export class MediaSourceController {
   }
 
   #rawDisplay() {
+    if (this.#document()?.visibilityState === "hidden") {
+      return { width: 0, height: 0 };
+    }
     const ratio = this.#api.devicePixelRatio ?? 1;
     if (this.#pipWindow !== null) {
       return {
@@ -437,7 +446,7 @@ export class MediaSourceController {
         height: deviceExtent(this.#pipWindow.height, ratio),
       };
     }
-    if (this.#document()?.visibilityState === "hidden" || this.#contentBox === null) {
+    if (this.#contentBox === null) {
       return { width: 0, height: 0 };
     }
     const scale = this.#contentBox.device ? 1 : ratio;

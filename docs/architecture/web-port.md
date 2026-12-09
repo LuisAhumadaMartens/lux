@@ -87,8 +87,7 @@ One `MediaSourceController` serves one engine player.
   rectangle times `devicePixelRatio`, and a `matchMedia` query on `(resolution: Ndppx)` follows a change of the ratio
   and is re-armed for the new one. Before the first observation the element's `clientWidth` and `clientHeight` stand in.
   While the video is in picture-in-picture the box is the `pictureInPictureWindow` size times `devicePixelRatio`, which
-  follows that window's `resize` event, and it stays in use when the page is hidden because the window is still
-  showing the video. Otherwise a hidden document (`visibilitychange`), an empty element or a half-empty box reports
+  follows that window's `resize` event. A hidden document (`visibilitychange`), an empty element or a half-empty box reports
   unknown (0, 0). Values are rounded to integers, and a snapshot is sent when the box changes (once the source is open).
   The player turns the box and the frame counters into `PlaybackSnapshot::output`
   ([MSE player](web-mse-player.md#output-conditions)).
