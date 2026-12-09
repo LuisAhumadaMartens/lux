@@ -121,7 +121,13 @@ const Rendition* BolaChoice(const std::vector<Rendition>& eligible,
   const double top_utility =
       std::log(static_cast<double>(highest.bitrate_bps) / base) + 1.0;
   if (top_utility <= 1.0) {
-    return &lowest;
+    const Rendition* tied = &lowest;
+    for (const Rendition& candidate : eligible) {
+      if (candidate.score > tied->score) {
+        tied = &candidate;
+      }
+    }
+    return tied;
   }
   const auto minimum_buffer = static_cast<double>(config.low_buffer_ms);
   const double gamma =
@@ -215,7 +221,9 @@ AbrDecision SteadyDecision(const AbrSnapshot& snapshot,
   if (buffer_based) {
     const Rendition* calibrated =
         BolaChoice(eligible, snapshot.buffer_ms, config);
-    if (calibrated->bitrate_bps > proposed->bitrate_bps) {
+    if (calibrated->bitrate_bps > proposed->bitrate_bps ||
+        (calibrated->bitrate_bps == proposed->bitrate_bps &&
+         calibrated->score > proposed->score)) {
       proposed = calibrated;
     }
   }
