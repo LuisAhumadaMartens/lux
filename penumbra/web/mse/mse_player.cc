@@ -1082,7 +1082,7 @@ class Core final : public MediaSourceClient,
   std::function<absl::Duration()> now_;
   MsePlayerOptions options_;
   std::vector<Track> tracks_;
-  const bool has_video_;
+  bool has_video_;
   std::optional<ElementSnapshot> snapshot_;
   Presentation presentation_ = Presentation::kPending;
   MediaTime anchor_media_ = MediaTime::Zero();
