@@ -11,6 +11,7 @@ add_executable(penumbra_reference_player_test
   audio_ring_test.cc
   decoder_chain_test.cc
   decoder_selection_test.cc
+  drop_attribution_test.cc
   frame_stamp_test.cc
   frame_stamp_tool_test.cc
   media_clock_test.cc

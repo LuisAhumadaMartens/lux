@@ -183,6 +183,20 @@ TEST(DecoderSelectionTest, PreferHardwareAlwaysKeepsHardwareOnly) {
   EXPECT_EQ(Names(selected), (Names_t{"hardware.a", "hardware.b"}));
 }
 
+TEST(DecoderSelectionTest, PreferHardwareAlwaysLeavesAudioDecodersAlone) {
+  auto request = Request(Hardware(HardwarePreference::kAlways));
+  request.stream.info.codec = CodecId::kAac;
+  request.stream.info.format =
+      AudioInfo{.sample_rate = 48000, .channel_count = 2};
+  auto pool = Pool();
+  for (DecoderCandidate& candidate : pool) {
+    candidate.codecs = {CodecId::kAac};
+  }
+  EXPECT_EQ(Names(SelectDecoderCandidates(pool, request)),
+            (Names_t{"hardware.a", "hardware.b", "platform.a", "bundled.a",
+                     "bundled.b"}));
+}
+
 TEST(DecoderSelectionTest, RequiredSecureDecoderSurvivesPreferHardware) {
   const std::vector<DecoderCandidate> pool = {
       Candidate("secure.software", DecoderKind::kPlatformSoftware, true),

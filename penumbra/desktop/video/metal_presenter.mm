@@ -43,6 +43,7 @@
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/refresh_sequencer.h"
 #include "penumbra/desktop/video/shader_blobs.h"
+#include "penumbra/desktop/video/surface_path.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/desktop/video/window_presenter.h"
 #include "penumbra/interface/decoded_frame.h"
@@ -891,8 +892,8 @@ PresenterCapabilities MetalPresenter::Impl::Capabilities() const {
   PresenterCapabilities capabilities;
   capabilities.backend = "metal";
   capabilities.offscreen = options_.window == nullptr;
-  capabilities.imported_surface_kinds = {SurfaceKind::kTexturePlanes,
-                                         SurfaceKind::kCoreVideoPixelBuffer};
+  const PresenterCapabilities surfaces = MetalSurfaceCapabilities();
+  capabilities.imported_surface_kinds = surfaces.imported_surface_kinds;
   if (link_ != nil) {
     capabilities.refresh_drive = RefreshDrive::kDisplayLink;
     capabilities.present_timing = PresentTimingSupport::kPlatform;
@@ -908,7 +909,7 @@ PresenterCapabilities MetalPresenter::Impl::Capabilities() const {
   capabilities.rate_match = rate_match_;
   capabilities.rate_match_effective = rate_match_effective_;
   capabilities.variable_refresh = link_ != nil && screen_variable_;
-  capabilities.cpu_formats = {PixelFormat::kI420, PixelFormat::kNv12, PixelFormat::kP010};
+  capabilities.cpu_formats = surfaces.cpu_formats;
   return capabilities;
 }
 

@@ -104,10 +104,8 @@ and #86 should) do not lose frames.
 
 ## Drop attribution and statistics
 
-`DropAttribution` (`penumbra/interface/drop_attribution.h`, an internal header shared by the reference player and the
-[web MSE player](web-mse-player.md#output-conditions)) records dropped frames by cause and evaluates the trigger of
-ADR-0029 over tumbling windows. A port that only sees counters, such as the web port, records a batch of frames due and
-decode-late drops with `RecordBatch`. The reference player calls `RecordFrameDue` for every frame due (including dropped ones) and `RecordDroppedFrame` with
+`DropAttribution` records dropped frames by cause and evaluates the trigger of ADR-0029 over tumbling windows. The
+reference player calls `RecordFrameDue` for every frame due (including dropped ones) and `RecordDroppedFrame` with
 `DropCause::kDecodeLate` or `kPresentLate`, passing a monotonic `TimeDelta`. When a window of
 `dropped_frames_window_ms` ends with more than `dropped_frames_max_percent` of the frames due decode-late dropped,
 `DecoderChainObserver::OnDropTrigger` receives a `DropTriggerEvent` and the next window starts. Present-late drops

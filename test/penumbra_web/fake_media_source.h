@@ -94,9 +94,6 @@ class FakeMediaSource {
   uint64_t total_video_frames = 0;
   uint64_t dropped_video_frames = 0;
   uint64_t corrupted_video_frames = 0;
-  int32_t display_width = 0;
-  int32_t display_height = 0;
-  int32_t video_height = 0;
 
  private:
   class Driver;

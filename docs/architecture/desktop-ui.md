@@ -296,8 +296,8 @@ modes are not drawn yet; those cues lay out horizontally.
 
 ## Stubs and follow-ups
 
-- Caption composition accepts supplied text cues. Vertical writing, region scroll-up and font families stay open in
-  #140. The settings panel for caption styles (#160), ad chrome (#164) and image primitives are not
+- Caption composition accepts supplied text cues. Vertical writing, region scroll-up, edge effects and font families
+  stay open in #140. The settings panel for caption styles (#160), ad chrome (#164) and image primitives are not
   drawn. The settings menu lists audio tracks and video quality only; text tracks and playback rate are not in it.
 - The Dear ImGui developer overlay is out of scope here; it needs a vcpkg review of its own and a place in the
   composition order after the UI.

@@ -1,4 +1,4 @@
-#include "penumbra/interface/drop_attribution.h"
+#include "penumbra/reference_player/drop_attribution.h"
 
 #include <cstdint>
 
@@ -97,36 +97,6 @@ TEST(DropAttributionTest, NeverFiresWithoutFramesDue) {
   DropAttribution drops(0, Ms(1000));
   drops.RecordDrop(DropCause::kDecodeLate, Ms(0));
   EXPECT_FALSE(drops.Poll(Ms(5000)).has_value());
-}
-
-TEST(DropAttributionTest, ABatchCountsLikeTheSameNumberOfSingleRecords) {
-  DropAttribution drops(10, Ms(5000));
-  EXPECT_FALSE(drops.RecordBatch(60, 7, Ms(0)).has_value());
-  EXPECT_FALSE(drops.RecordBatch(40, 4, Ms(2500)).has_value());
-  const auto event = drops.RecordBatch(0, 0, Ms(5000));
-  ASSERT_TRUE(event.has_value());
-  EXPECT_EQ(event->decode_late, 11U);
-  EXPECT_EQ(event->frames_due, 100U);
-  EXPECT_EQ(drops.DecodeLate(), 11U);
-  EXPECT_EQ(drops.PresentLate(), 0U);
-  EXPECT_EQ(drops.Triggers(), 1U);
-}
-
-TEST(DropAttributionTest, ABatchAtTheThresholdDoesNotFire) {
-  DropAttribution drops(10, Ms(1000));
-  EXPECT_FALSE(drops.RecordBatch(100, 10, Ms(0)).has_value());
-  EXPECT_FALSE(drops.RecordBatch(0, 0, Ms(1000)).has_value());
-  EXPECT_EQ(drops.Triggers(), 0U);
-}
-
-TEST(DropAttributionTest, ABatchPastTheWindowStartsTheNextWindow) {
-  DropAttribution drops(10, Ms(1000));
-  EXPECT_FALSE(drops.RecordBatch(10, 0, Ms(0)).has_value());
-  EXPECT_FALSE(drops.RecordBatch(10, 10, Ms(1000)).has_value());
-  const auto event = drops.Poll(Ms(2000));
-  ASSERT_TRUE(event.has_value());
-  EXPECT_EQ(event->frames_due, 10U);
-  EXPECT_EQ(event->decode_late, 10U);
 }
 
 }

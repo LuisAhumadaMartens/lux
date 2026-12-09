@@ -10,20 +10,24 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "penumbra/desktop/capability_provider.h"
 #include "penumbra/desktop/decode_session.h"
 #include "penumbra/desktop/decode_test_util.h"
 #include "penumbra/desktop/desktop_component_factory.h"
+#include "penumbra/desktop/ts_fixture_support.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/surface_path.h"
 #include "penumbra/desktop/video/videotoolbox_support.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
+#include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
 
@@ -258,6 +262,91 @@ INSTANTIATE_TEST_SUITE_P(Codecs, VideoToolboxDecoderTest,
                                                   ? "H264"
                                                   : "Hevc");
                          });
+
+void ExpectSameFrames(const DecodeOutput& actual,
+                      const DecodeOutput& expected) {
+  ASSERT_EQ(actual.video.size(), expected.video.size());
+  for (size_t index = 0; index < actual.video.size(); ++index) {
+    SCOPED_TRACE(index);
+    const DecodedVideoFrame& frame = actual.video[index];
+    ASSERT_EQ(frame.format, PixelFormat::kOpaque);
+    EXPECT_EQ(frame.presentation_time, expected.video[index].presentation_time);
+    ASSERT_EQ(frame.width, expected.video[index].width);
+    ASSERT_EQ(frame.height, expected.video[index].height);
+    const PlaneBytes hardware_planes = ReadPlanes(frame);
+    const PlaneBytes software_planes = ReadPlanes(expected.video[index]);
+    const Difference luma = Compare(hardware_planes.luma, software_planes.luma);
+    const Difference chroma =
+        Compare(hardware_planes.chroma, software_planes.chroma);
+    ASSERT_LE(luma.max, kMaxLumaDifference);
+    ASSERT_LE(chroma.max, kMaxLumaDifference);
+  }
+}
+
+TEST(VideoToolboxConfigChangeTest,
+     SwitchesRenditionsInPlaceWithoutLosingAFrame) {
+  if (!VideoToolboxProbe().IsHardwareDecodeSupported(CodecId::kH264)) {
+    GTEST_SKIP() << "VideoToolbox has no hardware H.264 decoder";
+  }
+  auto low = decode_test::DemuxTsLadderRung("abr_ts_baseline_160x90");
+  ASSERT_TRUE(low.ok()) << low.status();
+  auto high = decode_test::DemuxTsLadderRung("abr_ts_high_320x180");
+  ASSERT_TRUE(high.ok()) << high.status();
+  const std::array<const decode_test::ClipStream*, 2> rungs = {&*low, &*high};
+  const size_t frames =
+      decode_test::kLadderSegments * decode_test::kLadderFramesPerSegment;
+  ASSERT_EQ(low->samples.size(), frames);
+  ASSERT_EQ(high->samples.size(), frames);
+
+  std::vector<EncodedSample> samples;
+  for (size_t index = 0; index < frames; ++index) {
+    const size_t segment = index / decode_test::kLadderFramesPerSegment;
+    const ClipStream& rung = *rungs.at(segment % rungs.size());
+    EncodedSample sample = rung.samples.at(index);
+    sample.track_id = low->info.track_id;
+    sample.config_change.reset();
+    if (segment > 0 && index % decode_test::kLadderFramesPerSegment == 0) {
+      StreamInfo change = rung.info;
+      change.track_id = low->info.track_id;
+      sample.config_change = std::make_shared<StreamInfo>(std::move(change));
+    }
+    samples.push_back(std::move(sample));
+  }
+
+  const Session software("ffmpeg.h264", *low);
+  ASSERT_TRUE(software.Status().ok()) << software.Status();
+  const DecodeOutput expected = software.Run(samples);
+  ASSERT_THAT(expected.errors, IsEmpty());
+  ASSERT_EQ(expected.video.size(), frames);
+
+  const Session hardware("videotoolbox.h264", *low, HardwareOptions(), 1,
+                         std::make_shared<VideoToolboxProbe>());
+  ASSERT_TRUE(hardware.Status().ok()) << hardware.Status();
+  const DecodeOutput actual = hardware.Run(samples);
+  EXPECT_FALSE(actual.timed_out);
+  EXPECT_TRUE(actual.end_of_stream);
+  EXPECT_THAT(actual.errors, IsEmpty());
+  ExpectSameFrames(actual, expected);
+}
+
+TEST(VideoToolboxFailureTest, AFailedFirstFrameIsADecodeErrorWithNoOutput) {
+  if (!VideoToolboxProbe().IsHardwareDecodeSupported(CodecId::kH264)) {
+    GTEST_SKIP() << "VideoToolbox has no hardware H.264 decoder";
+  }
+  DesktopDecoderOptions options;
+  options.videotoolbox_frame_wrapper =
+      [](void*) -> absl::StatusOr<std::shared_ptr<const void>> {
+    return absl::InternalError("no surface");
+  };
+  const ClipStream stream = Load(kFixtures[0].file, StreamType::kVideo);
+  const Session hardware("videotoolbox.h264", stream, options, 1,
+                         std::make_shared<VideoToolboxProbe>());
+  ASSERT_TRUE(hardware.Status().ok()) << hardware.Status();
+  const DecodeOutput output = hardware.Run(stream.samples, 1, false);
+  EXPECT_TRUE(output.video.empty());
+  ASSERT_FALSE(output.errors.empty());
+  EXPECT_EQ(output.errors.front().category, PortErrorCategory::kDecode);
+}
 
 TEST(VideoToolboxFactoryTest, ListsNoHardwareCandidateWithoutAFrameWrapper) {
   const DesktopComponentFactory factory({},

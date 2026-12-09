@@ -4,9 +4,6 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
-#include <ios>
-#include <iterator>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -26,6 +23,7 @@
 #include "penumbra/desktop/decode_test_util.h"
 #include "penumbra/desktop/decoder_probe.h"
 #include "penumbra/desktop/desktop_component_factory.h"
+#include "penumbra/desktop/ts_fixture_support.h"
 #include "penumbra/desktop/worker_decoder.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
@@ -37,12 +35,10 @@
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
-#include "test_support.h"
 #include "umbra/codec/avc.h"
 #include "umbra/codec/flac.h"
 #include "umbra/codec/hevc.h"
 #include "umbra/codec/nal_unit.h"
-#include "umbra/demux/ts_demuxer.h"
 
 extern "C" {
 #include "libavutil/log.h"
@@ -54,9 +50,14 @@ namespace {
 using decode_test::ClipStream;
 using decode_test::ConfigOf;
 using decode_test::DecodeOutput;
+using decode_test::DemuxTsLadderRung;
+using decode_test::DemuxTsVideo;
 using decode_test::Digests;
 using decode_test::EventCollector;
+using decode_test::kLadderFramesPerSegment;
+using decode_test::kLadderSegments;
 using decode_test::Load;
+using decode_test::ReadTsFixture;
 using decode_test::Session;
 using ::testing::IsEmpty;
 
@@ -662,44 +663,6 @@ const std::array<TsDecodeFixture, 2> kTsDecodeFixtures = {{
     {.file = "hevc_ac3.ts", .codec = CodecId::kHevc, .decoder = "ffmpeg.hevc"},
 }};
 
-absl::StatusOr<std::vector<uint8_t>> ReadTsFixture(std::string_view name) {
-  std::ifstream input(
-      std::string(LUX_DEMUX_FIXTURE_DIR) + "/" + std::string(name),
-      std::ios::binary);
-  if (!input.good()) {
-    return absl::NotFoundError(absl::StrCat("missing TS fixture ", name));
-  }
-  return std::vector<uint8_t>((std::istreambuf_iterator<char>(input)),
-                              std::istreambuf_iterator<char>());
-}
-
-absl::StatusOr<ClipStream> DemuxTsVideo(const std::vector<uint8_t>& bytes,
-                                        CodecId codec) {
-  umbra::demux::test::RecordingOutput output;
-  umbra::demux::TsDemuxer demuxer(output);
-  const auto driven = umbra::demux::test::DriveBytes(demuxer, bytes, 4096);
-  if (!driven.status.ok()) {
-    return driven.status;
-  }
-  const auto found = std::ranges::find_if(
-      output.streams,
-      [codec](const auto& info) { return info.codec == codec; });
-  if (found == output.streams.end()) {
-    return absl::NotFoundError("TS fixture has no matching video stream");
-  }
-  ClipStream stream;
-  stream.info = *found;
-  for (const EncodedSample& sample : output.samples) {
-    if (sample.track_id == found->track_id) {
-      stream.samples.push_back(sample);
-    }
-  }
-  if (stream.samples.empty()) {
-    return absl::NotFoundError("TS fixture has no video samples");
-  }
-  return stream;
-}
-
 class TsGoldenDecodeTest : public ::testing::TestWithParam<TsDecodeFixture> {};
 
 TEST_P(TsGoldenDecodeTest, DecodesThroughFfmpeg) {
@@ -864,29 +827,6 @@ TEST(ConfigChangeTest, DecodesH264ProfileChangeInPlace) {
   expected.insert(expected.end(), high_expected.begin(), high_expected.end());
   EXPECT_EQ(Digests(output.video), expected);
 }
-
-absl::StatusOr<ClipStream> DemuxTsLadderRung(std::string_view stem) {
-  ClipStream rung;
-  for (const int segment : {0, 1, 2, 3}) {
-    const auto bytes = ReadTsFixture(absl::StrCat(stem, "_", segment, ".ts"));
-    if (!bytes.ok()) {
-      return bytes.status();
-    }
-    auto part = DemuxTsVideo(*bytes, CodecId::kH264);
-    if (!part.ok()) {
-      return part.status();
-    }
-    if (segment == 0) {
-      rung.info = part->info;
-    }
-    rung.samples.insert(rung.samples.end(), part->samples.begin(),
-                        part->samples.end());
-  }
-  return rung;
-}
-
-constexpr size_t kLadderSegments = 4;
-constexpr size_t kLadderFramesPerSegment = 50;
 
 struct LadderRung {
   ClipStream stream;

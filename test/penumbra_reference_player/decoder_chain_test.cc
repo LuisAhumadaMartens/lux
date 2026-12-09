@@ -6,6 +6,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -16,7 +17,6 @@
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
-#include "penumbra/interface/drop_attribution.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
@@ -24,6 +24,7 @@
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra/reference_player/decoder_blocklist.h"
+#include "penumbra/reference_player/drop_attribution.h"
 #include "penumbra_interface/fake_port.h"
 #include "scripted_decoder.h"
 #include "umbra/base/task_runner.h"
@@ -310,6 +311,47 @@ TEST_F(ChainTest, ReportsAnErrorOnlyWhenEveryCandidateFails) {
   EXPECT_EQ(observer_->fallbacks[0].next, "b");
   EXPECT_EQ(observer_->fallbacks[1].previous, "b");
   EXPECT_TRUE(observer_->fallbacks[1].next.empty());
+}
+
+TEST_F(ChainTest, AHardwareInitialisationFailureFallsBackSilentlyUnderAuto) {
+  factory_.AddCandidate(Candidate("hardware", DecoderKind::kHardware),
+                        CreateFails(absl::InternalError("the device is gone")));
+  factory_.AddCandidate(Candidate("software"));
+  settings_.prefer_hardware = HardwarePreference::kAuto;
+  Create();
+  ASSERT_TRUE(create_status_.ok()) << create_status_;
+  EXPECT_EQ(chain_->GetStats().decoder_name, "software");
+  EXPECT_TRUE(sink_->Errors().empty());
+  ASSERT_EQ(observer_->fallbacks.size(), 1U);
+  EXPECT_EQ(observer_->fallbacks[0].previous, "hardware");
+  EXPECT_EQ(observer_->fallbacks[0].next, "software");
+}
+
+TEST_F(ChainTest, AHardwareInitialisationFailureIsReportedUnderAlways) {
+  factory_.AddCandidate(Candidate("hardware", DecoderKind::kHardware),
+                        CreateFails(absl::InternalError("the device is gone")));
+  factory_.AddCandidate(Candidate("software"));
+  settings_.prefer_hardware = HardwarePreference::kAlways;
+  Create();
+  EXPECT_EQ(create_status_.code(), absl::StatusCode::kInternal);
+  EXPECT_NE(create_status_.message().find("the device is gone"),
+            std::string_view::npos)
+      << create_status_;
+  EXPECT_EQ(factory_.CreationOrder(), (Names{"hardware"}));
+}
+
+TEST_F(ChainTest, AHardwareFailureBeforeOutputIsReportedUnderAlways) {
+  factory_.AddCandidate(Candidate("hardware", DecoderKind::kHardware),
+                        NoOutput());
+  factory_.AddCandidate(Candidate("software"));
+  settings_.prefer_hardware = HardwarePreference::kAlways;
+  Create();
+  ASSERT_TRUE(create_status_.ok()) << create_status_;
+  Fail("hardware");
+  ASSERT_EQ(sink_->Errors().size(), 1U);
+  EXPECT_EQ(sink_->Errors()[0].category, PortErrorCategory::kDecode);
+  EXPECT_EQ(sink_->Errors()[0].recovery, RecoveryHint::kFatal);
+  EXPECT_EQ(factory_.CreationOrder(), (Names{"hardware"}));
 }
 
 TEST_F(ChainTest, UnsupportedCodecIsDistinctFromFailedInitialisation) {

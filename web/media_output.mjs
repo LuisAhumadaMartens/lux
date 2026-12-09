@@ -35,8 +35,7 @@ function createSink(module, core) {
       core, snapshot.epoch, snapshot.observedAt, snapshot.currentTime,
       snapshot.readyState, snapshot.advancing ? 1 : 0, snapshot.seeking ? 1 : 0,
       snapshot.ended ? 1 : 0, snapshot.totalVideoFrames,
-      snapshot.droppedVideoFrames, snapshot.corruptedVideoFrames,
-      snapshot.displayWidth, snapshot.displayHeight, snapshot.videoHeight),
+      snapshot.droppedVideoFrames, snapshot.corruptedVideoFrames),
     buffered: (trackId, ranges) => withRanges(
       module, ranges,
       (pointer, count) => module._lux_web_mse_buffered(core, trackId, pointer, count)),

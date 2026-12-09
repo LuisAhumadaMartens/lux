@@ -16,6 +16,7 @@
 #include "penumbra/desktop/codec_string.h"
 #include "penumbra/desktop/decoder_probe.h"
 #include "penumbra/desktop/decoder_table.h"
+#include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/encryption_info.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
@@ -292,6 +293,63 @@ TEST(CapabilityProviderTest, HardwareDoesNotAnswerForProfilesItCannotDecode) {
           .power_efficient);
   EXPECT_FALSE(
       Query(provider, Audio(CodecId::kAac, "mp4a.40.2")).power_efficient);
+}
+
+CandidateFilter Rejecting(std::set<std::string> names) {
+  return [names = std::move(names)](const DecoderCandidate& candidate,
+                                    const StreamInfo&) {
+    return !names.contains(candidate.name);
+  };
+}
+
+TEST(CapabilityProviderTest, ExcludedDecodersChangeTheAnswer) {
+  auto probe = FakeProbe::WithEveryTableDecoder();
+  probe->hardware = {CodecId::kH264};
+  const CapabilityRequest request =
+      Video(CodecId::kH264, "avc1.640033", 3840, 2160, 60);
+  DecodeLimits limits;
+  limits.hardware_decode_offered = true;
+
+  limits.candidate_allowed = Rejecting({"videotoolbox.h264"});
+  const DecodingCapability software =
+      Query(MakeProvider(limits, probe), request);
+  EXPECT_TRUE(software.supported);
+  EXPECT_FALSE(software.power_efficient);
+
+  limits.candidate_allowed = Rejecting({"ffmpeg.h264"});
+  const DecodingCapability hardware =
+      Query(MakeProvider(limits, probe), request);
+  EXPECT_TRUE(hardware.supported);
+  EXPECT_TRUE(hardware.power_efficient);
+
+  limits.candidate_allowed = Rejecting({"ffmpeg.h264", "videotoolbox.h264"});
+  EXPECT_FALSE(Query(MakeProvider(limits, probe), request).supported);
+}
+
+TEST(CapabilityProviderTest, TheFilterSeesTheCodecOfTheCodecString) {
+  DecodeLimits limits;
+  limits.candidate_allowed = [](const DecoderCandidate& candidate,
+                                const StreamInfo& stream) {
+    return stream.codec == CodecId::kHevc && candidate.name == "ffmpeg.hevc";
+  };
+  const DesktopCapabilityProvider provider = MakeProvider(limits);
+  const CapabilityRequest request =
+      Video(CodecId::kUnknown, "hvc1.1.6.L93.B0", 1280, 720, 30);
+  EXPECT_TRUE(Query(provider, request).supported);
+}
+
+TEST(CapabilityProviderTest, ANewDecodePolicyReplacesCachedAnswers) {
+  auto probe = FakeProbe::WithEveryTableDecoder();
+  probe->hardware = {CodecId::kH264};
+  const CapabilityRequest request =
+      Video(CodecId::kH264, "avc1.640033", 3840, 2160, 60);
+  DesktopCapabilityProvider provider = MakeProvider({}, probe);
+  EXPECT_FALSE(Query(provider, request).power_efficient);
+  provider.SetDecodePolicy(true, {});
+  EXPECT_TRUE(Query(provider, request).power_efficient);
+  provider.SetDecodePolicy(false,
+                           Rejecting({"ffmpeg.h264", "videotoolbox.h264"}));
+  EXPECT_FALSE(Query(provider, request).supported);
 }
 
 TEST(CapabilityProviderTest, DisablingADecoderChangesTheAnswer) {

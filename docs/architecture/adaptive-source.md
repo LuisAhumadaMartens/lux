@@ -28,11 +28,9 @@ follow-up work.
 Static presentations report their declared duration. Dynamic presentations
 report an infinite duration.
 
-The source can select another track from the active switching set. When a
-switch preserves requests already in flight, the fetcher also keeps queued
-segments that precede them on the old track. It delivers the old track's
-segments in order before delivering the new track's initialisation and media.
-Every sample the source delivers states the
+The source can select another track from the active switching set. The fetcher
+finishes requests already in flight, then fetches the new initialisation
+segment before its media segment. Every sample the source delivers states the
 configuration in effect for it in `config_change`, so no sample depends on an
 earlier one that a seek, an overlap trim or a stale ticket discarded (see
 [seek generations](seek-generations.md)). A demuxer announces its configuration

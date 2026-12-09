@@ -11,13 +11,13 @@
 #include "absl/status/statusor.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoder_types.h"
-#include "penumbra/interface/drop_attribution.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra/reference_player/decoder_blocklist.h"
 #include "penumbra/reference_player/decoder_blocklist_table.h"
+#include "penumbra/reference_player/drop_attribution.h"
 
 namespace penumbra {
 

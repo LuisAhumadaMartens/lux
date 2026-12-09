@@ -244,8 +244,7 @@ absl::Status FfmpegDecoder::CheckConfigChange(const StreamInfo& from,
   if (!after.ok()) {
     return after.status();
   }
-  if (before.ok() && *before != *after &&
-      (!AcceptsNewExtradata(to.codec) || hardware_frame_wrapper_ != nullptr)) {
+  if (before.ok() && *before != *after && !AcceptsNewExtradata(to.codec)) {
     return absl::UnimplementedError(
         "this decoder cannot take a new configuration in place");
   }

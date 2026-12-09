@@ -101,8 +101,8 @@ only where ADR-0029 allows it:
 | `always` | offered | offered | not offered |
 | `never` | not offered | not offered | not offered |
 
-The macOS desktop port applies this table to the VideoToolbox candidate of the SDL_GPU presenter, which maps Core Video
-surfaces, so only `always` offers it until the Metal presenter imports them
+The macOS desktop port applies this table to the VideoToolbox candidate: the Metal presenter imports Core Video
+surfaces, so `auto` offers it, and the SDL_GPU presenter maps them, so there only `always` does
 ([FFmpeg decoders](ffmpeg-decoders.md#videotoolbox-hardware-decoding)).
 
 ## What every presenter does

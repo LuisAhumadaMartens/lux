@@ -19,6 +19,7 @@
 #include "absl/status/status.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/callback_dispatcher.h"
+#include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
@@ -621,6 +622,12 @@ void PlaybackStateMachine::SetDecoderBlocklistOverrides(
   assert(sequence_.CalledOnValidSequence());
   decoder_settings_.blocklist_extra_decoders = std::move(extra_decoders);
   decoder_settings_.blocklist_ignored_entries = std::move(ignored_entries);
+}
+
+void PlaybackStateMachine::SetHardwarePreference(
+    penumbra::HardwarePreference preference) {
+  assert(sequence_.CalledOnValidSequence());
+  decoder_settings_.prefer_hardware = preference;
 }
 
 void PlaybackStateMachine::SetSyncSettings(const penumbra::SyncSettings& sync) {

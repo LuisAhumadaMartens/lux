@@ -67,7 +67,8 @@ bool HardwareAllowed(const DecoderCandidate& candidate,
     case HardwarePreference::kNever:
       return candidate.kind != DecoderKind::kHardware;
     case HardwarePreference::kAlways:
-      return candidate.kind == DecoderKind::kHardware;
+      return request.stream.info.type() != StreamType::kVideo ||
+             candidate.kind == DecoderKind::kHardware;
   }
   return true;
 }

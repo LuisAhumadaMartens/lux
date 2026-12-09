@@ -125,32 +125,11 @@ is already ended, so a reopening by a removal cannot end the source a second tim
   configuration and audio trimming (`trim_start`, `trim_end`). Colour is written as an `nclx` `colr` box and a
   non-square pixel aspect ratio as `pasp`.
 
-## Output conditions
-
-`PlaybackSnapshot::output` ([port contract](port-contract.md#output-conditions)) is filled from the element snapshots.
-
-- **Display box.** `ElementSnapshot::display_width` and `display_height` are the box that the driver measured in device
-  pixels. The player reports them when it has a video track and both are positive. Otherwise it reports unknown (0, 0).
-  Every snapshot updates the box, including one from an older generation, because a seek
-  does not change how large the element is.
-- **Overload height.** `ElementSnapshot::video_height` is the element's `videoHeight`, the coded height that the
-  browser is decoding. While the element advances, the player feeds the increase of `total_video_frames` as frames due
-  and the increase of `dropped_video_frames` as decode-late drops to a `DropAttribution` configured with
-  `PlayerConfig::decoder` (`decode.dropped_frames_max_percent` and `decode.dropped_frames_window_ms`). When a window
-  ends above the threshold, `overload_height` becomes the `video_height` of that snapshot if it is lower than the held
-  value or none is held. It never rises, and Seek and Flush keep it although they restart the frame counters.
-- **Window restarts.** The window restarts, and the counters of that snapshot only set the baseline, on Seek, Flush, a
-  rate change, a snapshot where the element does not advance (pause, seek, stall, end) and so a resume from it, and a
-  change of `video_height`. A height of zero (no video decoded yet) is never attributed. Frames dropped while the
-  element is paused therefore never count.
-- **Why a height change restarts the window.** The element reports one height at a time, and a window that mixed two
-  heights could blame the wrong one. After a rendition switch the new height has to fail on its own evidence.
-
 ## Tests
 
-`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (64 cases) and `MsePlayerTruncationTest` (19 cases) drive the player against a fake driver:
+`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (41 cases) and `MsePlayerTruncationTest` (19 cases) drive the player against a fake driver:
 initialisation order, grants, ready and presenting transitions, extrapolated media time, seek generations,
-flush generations, output conditions (display box, drop trigger and its restarts), gap closing, end of stream, back-buffer eviction at random access points, quota failures with ordered
+flush generations, gap closing, end of stream, back-buffer eviction at random access points, quota failures with ordered
 retry, streaming pause, user-agent eviction and error mapping. `Mp4FragmentMuxerTest` (13 cases) muxes samples and
 parses the result back with `umbra::demux::Mp4Demuxer`, checking streams, sample bytes, decode, and presentation
 timestamps, key frames, ADTS stripping, discontinuities, and every rejected input.

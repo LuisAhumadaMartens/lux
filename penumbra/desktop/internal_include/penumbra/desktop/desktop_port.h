@@ -12,6 +12,7 @@
 #include "penumbra/desktop/desktop_window_control.h"
 #include "penumbra/desktop/video/presentation_timing.h"
 #include "penumbra/desktop/video/presenter_selection.h"
+#include "penumbra/desktop/video/surface_path.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/player.h"
@@ -49,8 +50,16 @@ struct DesktopPortOptions {
       video_sink_factory;
 };
 
+struct DesktopDecodeStatistics {
+  std::string video_decoder;
+  DecoderKind video_decoder_kind = DecoderKind::kBundledSoftware;
+  SurfacePathCounters surface_paths;
+};
+
 [[nodiscard]] absl::StatusOr<std::unique_ptr<Port>> CreatePort(
     DesktopPortOptions options = {});
+[[nodiscard]] std::optional<DesktopDecodeStatistics> GetDesktopDecodeStatistics(
+    const Port& port);
 [[nodiscard]] DesktopWindowControl* GetDesktopWindowControl(Port& port);
 
 absl::Status SetControlTaskRunnerForTesting(
