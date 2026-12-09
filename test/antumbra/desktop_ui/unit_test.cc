@@ -1617,6 +1617,109 @@ TEST_F(ComposeTest, CaptionColourAndOpacityOverrideIndependently) {
       std::get<RoundedRectCommand>(swapped.Commands()[0]).fill.alpha, 0);
 }
 
+std::vector<GlyphCommand> GlyphsOf(const DrawList& list) {
+  std::vector<GlyphCommand> glyphs;
+  for (const DrawCommand& command : list.Commands()) {
+    if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      glyphs.push_back(*glyph);
+    }
+  }
+  return glyphs;
+}
+
+TEST_F(ComposeTest, EdgeStylesDrawOffsetCopiesBeforeTheGlyphs) {
+  struct Case {
+    penumbra::CaptionEdgeStyle edge;
+    std::size_t layers;
+  };
+  const auto cue = CaptionCue("A");
+  const auto plain = GlyphsOf(RunCaptions({cue}, 500000, Size{480, 270}));
+  ASSERT_EQ(plain.size(), 1U);
+  for (const Case& test_case :
+       {Case{.edge = penumbra::CaptionEdgeStyle::kNone, .layers = 0},
+        Case{.edge = penumbra::CaptionEdgeStyle::kUniform, .layers = 8},
+        Case{.edge = penumbra::CaptionEdgeStyle::kDropShadow, .layers = 1},
+        Case{.edge = penumbra::CaptionEdgeStyle::kRaised, .layers = 2},
+        Case{.edge = penumbra::CaptionEdgeStyle::kDepressed, .layers = 2}}) {
+    penumbra::CaptionPreferences preferences;
+    preferences.edge_style = test_case.edge;
+    const auto glyphs =
+        GlyphsOf(RunCaptions({cue}, 500000, Size{480, 270}, preferences));
+    ASSERT_EQ(glyphs.size(), test_case.layers + 1)
+        << static_cast<int>(test_case.edge);
+    EXPECT_EQ(glyphs.back(), plain.front());
+    for (std::size_t layer = 0; layer < test_case.layers; ++layer) {
+      EXPECT_EQ(glyphs[layer].glyph, plain.front().glyph);
+      EXPECT_NE(glyphs[layer].origin, plain.front().origin);
+    }
+  }
+}
+
+TEST_F(ComposeTest, EdgeColoursFollowTheTokensAndTheTextOpacity) {
+  const auto cue = CaptionCue("A");
+  penumbra::CaptionPreferences preferences;
+  preferences.text_opacity = 0.5;
+  preferences.edge_style = penumbra::CaptionEdgeStyle::kRaised;
+  const auto raised =
+      GlyphsOf(RunCaptions({cue}, 500000, Size{480, 270}, preferences));
+  const Style style = StyleOf(tokens_);
+  ASSERT_EQ(raised.size(), 3U);
+  EXPECT_FLOAT_EQ(raised[0].color.red, style.text_primary.red);
+  EXPECT_FLOAT_EQ(raised[1].color.red, style.scrim.red);
+  EXPECT_FLOAT_EQ(raised[0].color.alpha, 0.5F);
+  EXPECT_FLOAT_EQ(raised[1].color.alpha, 0.5F);
+  EXPECT_LT(raised[0].origin.x, raised[2].origin.x);
+  EXPECT_GT(raised[1].origin.x, raised[2].origin.x);
+  preferences.edge_style = penumbra::CaptionEdgeStyle::kDepressed;
+  const auto depressed =
+      GlyphsOf(RunCaptions({cue}, 500000, Size{480, 270}, preferences));
+  ASSERT_EQ(depressed.size(), 3U);
+  EXPECT_FLOAT_EQ(depressed[0].color.red, style.scrim.red);
+  EXPECT_FLOAT_EQ(depressed[1].color.red, style.text_primary.red);
+}
+
+TEST_F(ComposeTest, WindowPreferencesPaintABoxBehindTheCaptionBackground) {
+  const auto cue = CaptionCue("A");
+  const auto original = RunCaptions({cue}, 500000, Size{480, 270});
+  ASSERT_EQ(CaptionBoxes(original).size(), 1U);
+
+  penumbra::CaptionPreferences preferences;
+  preferences.window_color =
+      penumbra::CaptionColor{.red = 51, .green = 102, .blue = 153};
+  EXPECT_EQ(RunCaptions({cue}, 500000, Size{480, 270}, preferences), original);
+
+  preferences.window_opacity = 0;
+  EXPECT_EQ(RunCaptions({cue}, 500000, Size{480, 270}, preferences), original);
+
+  preferences.window_opacity = 0.5;
+  const auto windowed = RunCaptions({cue}, 500000, Size{480, 270}, preferences);
+  ASSERT_EQ(windowed.Commands().size(), original.Commands().size() + 1);
+  const auto window = std::get<RoundedRectCommand>(windowed.Commands()[0]);
+  const auto background = std::get<RoundedRectCommand>(windowed.Commands()[1]);
+  EXPECT_EQ(background, std::get<RoundedRectCommand>(original.Commands()[0]));
+  EXPECT_FLOAT_EQ(window.fill.red, 51.0F / 255.0F);
+  EXPECT_FLOAT_EQ(window.fill.green, 102.0F / 255.0F);
+  EXPECT_FLOAT_EQ(window.fill.blue, 153.0F / 255.0F);
+  EXPECT_FLOAT_EQ(window.fill.alpha, 0.5F);
+  EXPECT_LT(window.rect.x, background.rect.x);
+  EXPECT_LT(window.rect.y, background.rect.y);
+  EXPECT_GT(window.rect.Right(), background.rect.Right());
+  EXPECT_GT(window.rect.Bottom(), background.rect.Bottom());
+}
+
+TEST_F(ComposeTest, WindowOpacityAloneUsesTheScrimColour) {
+  const auto cue = CaptionCue("A");
+  penumbra::CaptionPreferences preferences;
+  preferences.window_opacity = 1;
+  const auto list = RunCaptions({cue}, 500000, Size{480, 270}, preferences);
+  const auto window = std::get<RoundedRectCommand>(list.Commands()[0]);
+  const Style style = StyleOf(tokens_);
+  EXPECT_FLOAT_EQ(window.fill.red, style.scrim.red);
+  EXPECT_FLOAT_EQ(window.fill.green, style.scrim.green);
+  EXPECT_FLOAT_EQ(window.fill.blue, style.scrim.blue);
+  EXPECT_FLOAT_EQ(window.fill.alpha, 1.0F);
+}
+
 TEST_F(ComposeTest, RejectsAndLogsInvalidAndUnsafePreferences) {
   class CapturingSink final : public umbra::observability::Sink {
    public:

@@ -22,8 +22,11 @@ image. The sources are in `test/antumbra/desktop_ui/captions/`:
   pop-on with two indented rows.
 
 Style goldens draw one cue with one display preference at a time: text colour,
-text opacity, background colour, background opacity, font size scale, position
-offset and captions disabled. A right-to-left cue covers direction handling.
+text opacity, background colour, background opacity, window colour, window
+opacity, the four edge styles, font size scale, position offset and captions
+disabled. The edge goldens enlarge the text to 2.5 times and clear the
+background so that the edge is several pixels wide and visible against the
+frame. A right-to-left cue covers direction handling.
 
 `tools/conformance/manifest.py` checks the registered cases. Every golden must
 exist, be exercised by a test in `caption_golden_test.cc` and be registered, and
@@ -40,8 +43,7 @@ them afterwards so CI artefacts only contain real failures.
 
 The desktop renderer does not yet draw these, so no golden claims them:
 
-- Caption edge style, window colour and opacity, and font family: the renderer
-  paints one scrim and one font.
+- Caption font family: the renderer paints one font.
 - CJK and vertical text: only Inter Regular is bundled and the renderer lays
   out horizontally.
 - IMSC image profile: bitmap cues are not drawn.
