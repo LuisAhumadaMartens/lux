@@ -406,10 +406,13 @@ class Core final : public MediaSourceClient,
         has_video_ && snapshot.display_width > 0 && snapshot.display_height > 0;
     display_width_ = shown ? snapshot.display_width : 0;
     display_height_ = shown ? snapshot.display_height : 0;
-    if (snapshot.epoch != ticket_ || !AdmitPosition(snapshot)) {
+    if (snapshot.epoch != ticket_) {
       return;
     }
     ObserveDrops(snapshot);
+    if (!AdmitPosition(snapshot)) {
+      return;
+    }
     snapshot_ = snapshot;
     anchor_media_ = snapshot.current_time;
     anchor_at_ = snapshot.observed_at;
