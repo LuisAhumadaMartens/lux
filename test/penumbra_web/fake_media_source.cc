@@ -479,6 +479,9 @@ ElementSnapshot FakeMediaSource::Snapshot() const {
   snapshot.total_video_frames = total_video_frames;
   snapshot.dropped_video_frames = dropped_video_frames;
   snapshot.corrupted_video_frames = corrupted_video_frames;
+  snapshot.display_width = display_width;
+  snapshot.display_height = display_height;
+  snapshot.video_height = video_height;
   return snapshot;
 }
 
