@@ -240,6 +240,26 @@ class WorkflowTest(unittest.TestCase):
             if action.startswith("actions/"):
                 self.assertRegex(action, r"\Aactions/[^@]+@[0-9a-f]{40}\Z")
 
+    def test_evidence_playback_is_schedule_and_dispatch_only(self):
+        steps = self.workflow["jobs"]["build"]["steps"]
+        evidence = next(step for step in steps if step["name"] == "Check playback evidence")
+        self.assertEqual(
+            evidence["if"],
+            "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+            " && matrix.id != 'linux-clang'")
+        self.assertEqual(evidence["env"]["LUX_ASSET_OFFLINE"], "1")
+        self.assertIn("cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON", evidence["run"])
+        self.assertIn(r"ctest --preset debug -R '^conformance\.evidence\.'", evidence["run"])
+        summary = next(step for step in steps if step["name"] == "Summarize")
+        self.assertEqual(summary["if"], "always()")
+        self.assertIn(
+            'cp -R build/debug/test/conformance/evidence-runs "$RUNNER_TEMP/reports/"',
+            summary["run"])
+        upload = next(step for step in steps
+                      if step.get("uses", "").startswith("actions/upload-artifact"))
+        self.assertEqual(upload["if"], "always()")
+        self.assertEqual(upload["with"]["path"], "${{ runner.temp }}/reports")
+
     def test_remote_probe_reports_its_result_to_ci_ok(self):
         jobs = self.workflow["jobs"]
         remote = jobs["conformance-remote"]
