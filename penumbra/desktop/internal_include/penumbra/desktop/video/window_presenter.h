@@ -24,6 +24,8 @@ class WindowPresenter : public Presenter {
 
 [[nodiscard]] bool IsDisplayStateEvent(const SDL_Event& event);
 
+[[nodiscard]] bool IsWindowOnScreen(SDL_Window* window);
+
 }
 
 #endif
