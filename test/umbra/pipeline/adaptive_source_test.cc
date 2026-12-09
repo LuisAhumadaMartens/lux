@@ -9382,6 +9382,16 @@ class ManualTransport final : public penumbra::HttpTransport {
     return delivered_;
   }
 
+  [[nodiscard]] std::vector<std::string> PendingUrls() const {
+    std::vector<std::string> urls;
+    for (const auto& entry : entries_) {
+      if (!entry->released && !entry->cancelled) {
+        urls.push_back(entry->url);
+      }
+    }
+    return urls;
+  }
+
   [[nodiscard]] std::vector<std::string> Cancelled() const {
     std::vector<std::string> urls;
     for (const auto& entry : entries_) {
@@ -9424,6 +9434,189 @@ class ManualTransport final : public penumbra::HttpTransport {
   std::vector<std::shared_ptr<Entry>> entries_;
   std::vector<std::string> delivered_;
 };
+
+constexpr std::string_view kSwitchBaseUrl = "https://cdn.example/";
+constexpr size_t kAutomaticSwitchSegments = 8;
+constexpr uint32_t kSwitchSegmentTicks = 4000;
+
+class SplitLoadWindow final : public fetch::LoadPolicy {
+ public:
+  [[nodiscard]] fetch::LoadWindow WindowFor(
+      fetch::StreamKind kind) const override {
+    static_cast<void>(kind);
+    return {.demand_until = penumbra::MediaTime::FromSeconds(16),
+            .prefetch_until = penumbra::MediaTime::FromSeconds(32)};
+  }
+};
+
+std::string SwitchMediaUrl(std::string_view rendition, size_t segment) {
+  return absl::StrCat(kSwitchBaseUrl, rendition, "/", segment, ".m4s");
+}
+
+void AddSwitchMedia(ManualTransport& transport, std::string_view rendition,
+                    uint32_t sample_bytes) {
+  demux::test::TrackSpec video;
+  video.codec = demux::test::TestCodec::kAvc;
+  video.samples.assign(
+      kAutomaticSwitchSegments,
+      demux::test::MakeSample(sample_bytes, kSwitchSegmentTicks, 0, true));
+  demux::test::FragmentedSpec spec;
+  spec.tracks = {std::move(video)};
+  spec.fragments = kAutomaticSwitchSegments;
+  spec.samples_per_fragment = 1;
+  const auto file = demux::test::BuildFragmented(spec);
+  const auto at = [&](uint64_t offset) {
+    return file.bytes.begin() + static_cast<std::ptrdiff_t>(offset);
+  };
+  transport.Add(absl::StrCat(kSwitchBaseUrl, rendition, "/init.mp4"),
+                {file.bytes.begin(), at(file.init_size)});
+
+  std::string playlist =
+      "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n"
+      "#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-MAP:URI=\"init.mp4\"\n";
+  for (size_t segment = 0; segment < spec.fragments; ++segment) {
+    const auto begin = at(file.fragment_offsets.at(segment));
+    const auto end = segment + 1 < spec.fragments
+                         ? at(file.fragment_offsets.at(segment + 1))
+                         : file.bytes.end();
+    transport.Add(SwitchMediaUrl(rendition, segment), {begin, end});
+    absl::StrAppend(&playlist, "#EXTINF:4,\n", segment, ".m4s\n");
+  }
+  absl::StrAppend(&playlist, "#EXT-X-ENDLIST\n");
+  transport.Add(absl::StrCat(kSwitchBaseUrl, rendition, "/index.m3u8"),
+                {playlist.begin(), playlist.end()});
+}
+
+void ExpectAutomaticSwitchPreservesSampleTimeline(
+    manifest::Presentation presentation, std::string manifest_url) {
+  constexpr uint32_t kHighSampleBytes = 200;
+  constexpr uint32_t kLowSampleBytes = 100;
+  const auto& tracks = presentation.periods.at(0)->switching_sets.at(0)->tracks;
+  ASSERT_EQ(tracks.size(), 2U);
+  const std::string high_id = tracks.at(0)->id.Value();
+  const std::string low_id = tracks.at(1)->id.Value();
+
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  config.manifest_url = std::move(manifest_url);
+  config.load_policy = std::make_shared<SplitLoadWindow>();
+  config.fetch.max_media_requests = 2;
+  config.fetch.max_prefetch_requests = 2;
+  const auto transport = std::make_shared<ManualTransport>();
+  AddSwitchMedia(*transport, "high", kHighSampleBytes);
+  AddSwitchMedia(*transport, "low", kLowSampleBytes);
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto source = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(source.ok()) << source.status();
+  auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
+  sink->on_open = [&] {
+    (*source)->RequestSamples(1, 1, kAutomaticSwitchSegments);
+  };
+  runner->PostTask([&] { (*source)->Open(sink); });
+  environment.RunUntilIdle();
+
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (transport->NextUrl().ends_with(".m4s")) {
+      break;
+    }
+    ASSERT_FALSE(transport->ReleaseNext().empty());
+    environment.RunUntilIdle();
+  }
+  EXPECT_EQ((*source)->SelectedVideoTrackId(), high_id);
+  const std::vector<std::string> initial_requests = {
+      SwitchMediaUrl("high", 0), SwitchMediaUrl("high", 1),
+      SwitchMediaUrl("high", 4), SwitchMediaUrl("high", 5)};
+  ASSERT_EQ(transport->PendingUrls(), initial_requests);
+  ASSERT_EQ(transport->ReleaseNext(), initial_requests.front());
+  environment.RunUntilIdle();
+  EXPECT_EQ((*source)->SelectedVideoTrackId(), low_id);
+  auto remaining = transport->PendingUrls();
+  std::erase_if(remaining,
+                [](const std::string& url) { return !url.ends_with(".m4s"); });
+  EXPECT_EQ(remaining, (std::vector<std::string>{
+                           initial_requests.at(1), initial_requests.at(2),
+                           initial_requests.at(3), SwitchMediaUrl("high", 2)}));
+
+  for (size_t attempt = 0; attempt < kAutomaticSwitchSegments + 2; ++attempt) {
+    if (transport->ReleaseNext().empty()) {
+      break;
+    }
+    environment.RunUntilIdle();
+  }
+  runner->PostTask([&] { (*source)->Close(); });
+  environment.RunUntilIdle();
+  EXPECT_TRUE(transport->Cancelled().empty());
+  EXPECT_FALSE(sink->error.has_value());
+  EXPECT_TRUE(sink->opened);
+  EXPECT_TRUE(sink->ended);
+
+  auto delivered = transport->Delivered();
+  std::erase_if(delivered,
+                [](const std::string& url) { return !url.ends_with(".m4s"); });
+  std::ranges::sort(delivered);
+  std::vector<std::string> expected;
+  expected.reserve(kAutomaticSwitchSegments);
+  for (size_t segment = 0; segment < kAutomaticSwitchSegments; ++segment) {
+    expected.push_back(SwitchMediaUrl(segment < 6 ? "high" : "low", segment));
+  }
+  EXPECT_EQ(delivered, expected);
+
+  ASSERT_EQ(sink->samples.size(), kAutomaticSwitchSegments);
+  for (size_t segment = 0; segment < sink->samples.size(); ++segment) {
+    SCOPED_TRACE(segment);
+    const auto& sample = sink->samples.at(segment);
+    const auto start =
+        penumbra::MediaTime::FromSeconds(static_cast<int64_t>(segment) * 4);
+    EXPECT_EQ(penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest),
+              start);
+    EXPECT_EQ(penumbra::ToMediaTime(sample.dts, penumbra::Rounding::kNearest),
+              start);
+    EXPECT_EQ(
+        penumbra::ToTimeDelta(sample.duration, penumbra::Rounding::kNearest),
+        penumbra::TimeDelta::FromSeconds(4));
+    EXPECT_EQ(sample.data.size(),
+              segment < 6 ? kHighSampleBytes : kLowSampleBytes);
+  }
+}
+
+TEST(AdaptiveSourceTest, HlsFmp4AutomaticSwitchPreservesSampleTimeline) {
+  const std::string url = absl::StrCat(kSwitchBaseUrl, "master.m3u8");
+  manifest::HlsParserOptions options;
+  options.base_uri = url;
+  auto presentation = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n#EXT-X-VERSION:7\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=8000000,RESOLUTION=1280x720,"
+      "CODECS=\"avc1.64001f\"\nhigh/index.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=500000,RESOLUTION=640x360,"
+      "CODECS=\"avc1.64001f\"\nlow/index.m3u8\n",
+      options);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  ExpectAutomaticSwitchPreservesSampleTimeline(*std::move(presentation), url);
+}
+
+TEST(AdaptiveSourceTest, DashAutomaticSwitchPreservesSampleTimeline) {
+  const std::string url = absl::StrCat(kSwitchBaseUrl, "manifest.mpd");
+  auto presentation = manifest::ParseDashMpd(
+      "<MPD xmlns='urn:mpeg:dash:schema:mpd:2011' type='static' "
+      "mediaPresentationDuration='PT32S' minBufferTime='PT2S' "
+      "profiles='urn:mpeg:dash:profile:isoff-live:2011'>"
+      "<Period><AdaptationSet mimeType='video/mp4' segmentAlignment='true'>"
+      "<SegmentTemplate timescale='1' duration='4' startNumber='0' "
+      "initialization='$RepresentationID$/init.mp4' "
+      "media='$RepresentationID$/$Number$.m4s'/>"
+      "<Representation id='high' bandwidth='8000000' width='1280' "
+      "height='720' codecs='avc1.64001f'/>"
+      "<Representation id='low' bandwidth='500000' width='640' "
+      "height='360' codecs='avc1.64001f'/>"
+      "</AdaptationSet></Period></MPD>",
+      url);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  ExpectAutomaticSwitchPreservesSampleTimeline(*std::move(presentation), url);
+}
 
 penumbra::MediaTime Ms(int64_t value) {
   return penumbra::MediaTime::FromMilliseconds(value);
