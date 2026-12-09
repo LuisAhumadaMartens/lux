@@ -37,9 +37,10 @@ function createSink(module, core) {
       snapshot.ended ? 1 : 0, snapshot.totalVideoFrames,
       snapshot.droppedVideoFrames, snapshot.corruptedVideoFrames,
       snapshot.displayWidth, snapshot.displayHeight, snapshot.videoHeight),
-    buffered: (trackId, ranges) => withRanges(
+    buffered: (trackId, ranges, trimmedEnd = NaN) => withRanges(
       module, ranges,
-      (pointer, count) => module._lux_web_mse_buffered(core, trackId, pointer, count)),
+      (pointer, count) => module._lux_web_mse_buffered(
+        core, trackId, pointer, count, trimmedEnd)),
     streaming: (streaming) => module._lux_web_mse_streaming(core, streaming ? 1 : 0),
     error: (kind, message) => {
       const pointer = allocateString(module, String(message));
@@ -126,6 +127,8 @@ export function createMediaOutputs(module, api = globalThis) {
     changeType: (core, trackId, mimeType) =>
       controller(core).changeType(trackId, mimeType),
     reset: (core, epoch, position) => controller(core).reset(epoch, position),
+    setTimeline: (core, duration, start, end) =>
+      controller(core).setTimeline(duration, start, end),
     setCurrentTime: (core, position) => controller(core).setCurrentTime(position),
     setPlaybackRate: (core, rate) => controller(core).setPlaybackRate(rate),
     setPreservesPitch: (core, preserves) => controller(core).setPreservesPitch(preserves),

@@ -1,4 +1,6 @@
 export class SourceBufferQueue {
+  #pending = 0;
+
   constructor(sourceBuffer, { currentTime, backBufferSeconds, evictOnQuota = true }) {
     if (typeof currentTime !== "function" ||
         !Number.isFinite(backBufferSeconds) || backBufferSeconds < 0) {
@@ -51,20 +53,25 @@ export class SourceBufferQueue {
     });
   }
 
-  dispose() {
-    if (this.disposed) return;
+  get idle() {
+    return this.#pending === 0 && !this.sourceBuffer.updating;
+  }
+
+  dispose({ drainUpdate = false } = {}) {
     this.disposed = true;
-    this.cancelUpdate?.();
+    if (!drainUpdate) this.cancelUpdate?.();
+    return this.tail;
   }
 
   enqueue(operation) {
+    this.#pending++;
     const result = this.tail.then(() => {
       if (this.disposed) throw new Error("SourceBuffer queue is disposed");
       if (this.sourceBuffer.updating) {
         throw new Error("SourceBuffer is updating outside the queue");
       }
       return operation();
-    });
+    }).finally(() => this.#pending--);
     this.tail = result.catch(() => {});
     return result;
   }

@@ -89,7 +89,8 @@ class MediaSourceClient {
   virtual void OnOperation(OperationResult result) = 0;
   virtual void OnElement(const ElementSnapshot& snapshot) = 0;
   virtual void OnBufferedChanged(uint32_t track_id,
-                                 std::vector<BufferedRange> buffered) = 0;
+                                 std::vector<BufferedRange> buffered,
+                                 MediaTime trimmed_end) = 0;
   virtual void OnStreamingChanged(bool streaming) = 0;
   virtual void OnElementError(ElementError error) = 0;
 };
@@ -101,6 +102,7 @@ class MediaSourceDriver {
       std::string_view mime_type) const = 0;
   [[nodiscard]] virtual bool SupportsChangeType() const = 0;
   virtual void Open(OpenRequest request, MediaSourceClient* client) = 0;
+  virtual void SetTimeline(const Timeline& timeline) = 0;
   virtual void Append(uint64_t operation, uint32_t track_id,
                       SharedBytes bytes) = 0;
   virtual void Remove(uint64_t operation, uint32_t track_id, MediaTime start,
