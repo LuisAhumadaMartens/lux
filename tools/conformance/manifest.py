@@ -48,8 +48,9 @@ TEXT_GOLDEN_FORMATS = {
 TEXT_GOLDEN_SOURCES = {"sidecar", "hls", "mp4", "elementary", "api"}
 TEXT_STYLE_KEYS = {
     "text.background_colour", "text.background_opacity_percent",
-    "text.font_size_percent", "text.position_offset_percent",
-    "text.text_colour", "text.text_opacity_percent", "bidi",
+    "text.edge", "text.font_size_percent", "text.position_offset_percent",
+    "text.text_colour", "text.text_opacity_percent", "text.window_colour",
+    "text.window_opacity_percent", "bidi",
 }
 TEXT_GOLDEN_DIRECTORY = "test/antumbra/desktop_ui"
 LICENCE_FIELDS = {"spdx", "url", "evidence", "attribution", "notes"}
