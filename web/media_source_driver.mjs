@@ -38,6 +38,7 @@ const elementEvents = [
   "error",
 ];
 
+const maximumDisplayExtent = 0x7fffffff;
 const minimumRate = 0.0625;
 const maximumRate = 16;
 const infinitePosition = Number.POSITIVE_INFINITY;
@@ -87,6 +88,11 @@ function rangesOf(buffer) {
   return ranges;
 }
 
+function deviceExtent(value, ratio) {
+  const scaled = Math.round(value * ratio);
+  return Number.isFinite(scaled) ? Math.min(maximumDisplayExtent, Math.max(0, scaled)) : 0;
+}
+
 function clampRate(rate) {
   return Math.min(maximumRate, Math.max(minimumRate, rate));
 }
@@ -111,6 +117,12 @@ export class MediaSourceController {
   #listeners = [];
   #rate = 0;
   #endRequested = false;
+  #resizeObserver = null;
+  #contentBox = null;
+  #pipWindow = null;
+  #ratioQuery = null;
+  #ratioListener = null;
+  #display = { width: 0, height: 0 };
 
   constructor({ element, sink, api = globalThis, options = {}, now }) {
     if (!element || typeof element.addEventListener !== "function") {
@@ -173,6 +185,7 @@ export class MediaSourceController {
     for (const name of elementEvents) {
       this.#listen(this.#element, name, (event) => this.#onElementEvent(event));
     }
+    this.#observeDisplay();
     this.#attach(mediaSource);
   }
 
@@ -276,6 +289,10 @@ export class MediaSourceController {
     }
     this.#closed = true;
     this.#stopTimer();
+    this.#resizeObserver?.disconnect();
+    this.#resizeObserver = null;
+    this.#watchRatio(false);
+    this.#pipWindow = null;
     for (const track of this.#tracks.values()) {
       track.queue.dispose();
     }
@@ -301,6 +318,152 @@ export class MediaSourceController {
           this.#objectUrl = null;
         }
       }
+    }
+  }
+
+  #document() {
+    const owner = this.#element.ownerDocument;
+    return typeof owner?.addEventListener === "function" ? owner : this.#api.document;
+  }
+
+  #observeDisplay() {
+    const element = this.#element;
+    const document = this.#document();
+    const initial = this.#elementBoxFromLayout();
+    if (initial !== null) {
+      this.#contentBox = initial;
+    }
+    if (typeof this.#api.ResizeObserver === "function") {
+      this.#resizeObserver = new this.#api.ResizeObserver((entries) => this.#onResize(entries));
+      try {
+        this.#resizeObserver.observe(element, { box: "device-pixel-content-box" });
+      } catch {
+        this.#resizeObserver.observe(element);
+      }
+    }
+    this.#watchRatio(true);
+    if (typeof document?.addEventListener === "function") {
+      this.#listen(document, "visibilitychange", () => this.#updateDisplay());
+    }
+    this.#listen(element, "enterpictureinpicture", (event) => this.#onPictureInPicture(event));
+    this.#listen(element, "leavepictureinpicture", () => this.#onPictureInPicture(null));
+    this.#display = this.#computeDisplay();
+  }
+
+  #elementBoxFromLayout() {
+    const { clientWidth, clientHeight } = this.#element;
+    if (typeof clientWidth !== "number" || typeof clientHeight !== "number") {
+      return null;
+    }
+    return { width: clientWidth, height: clientHeight, device: false };
+  }
+
+  #onResize(entries) {
+    if (this.#closed) {
+      return;
+    }
+    const entry = entries[entries.length - 1];
+    if (!entry) {
+      return;
+    }
+    const device = entry.devicePixelContentBoxSize?.[0];
+    if (device) {
+      const mode = this.#api.getComputedStyle?.(this.#element)?.writingMode ?? "";
+      const vertical = mode.startsWith("vertical-") || mode.startsWith("sideways-");
+      this.#contentBox = {
+        width: vertical ? device.blockSize : device.inlineSize,
+        height: vertical ? device.inlineSize : device.blockSize,
+        device: true,
+      };
+    } else if (entry.contentRect) {
+      this.#contentBox = {
+        width: entry.contentRect.width,
+        height: entry.contentRect.height,
+        device: false,
+      };
+    }
+    this.#updateDisplay();
+  }
+
+  #watchRatio(enabled) {
+    if (this.#ratioQuery !== null && this.#ratioListener !== null) {
+      this.#ratioQuery.removeEventListener("change", this.#ratioListener);
+    }
+    this.#ratioQuery = null;
+    this.#ratioListener = null;
+    if (!enabled || this.#closed || typeof this.#api.matchMedia !== "function") {
+      return;
+    }
+    const ratio = this.#api.devicePixelRatio ?? 1;
+    const query = this.#api.matchMedia(`(resolution: ${ratio}dppx)`);
+    if (typeof query?.addEventListener !== "function") {
+      return;
+    }
+    const listener = () => {
+      if (this.#closed) {
+        return;
+      }
+      this.#watchRatio(true);
+      this.#updateDisplay();
+    };
+    query.addEventListener("change", listener);
+    this.#ratioQuery = query;
+    this.#ratioListener = listener;
+  }
+
+  #onPictureInPicture(event) {
+    if (this.#closed) {
+      return;
+    }
+    if (this.#pipWindow !== null) {
+      this.#pipWindow.removeEventListener("resize", this.#onPipResize);
+      this.#listeners = this.#listeners.filter(([target]) => target !== this.#pipWindow);
+      this.#pipWindow = null;
+    }
+    const pipWindow = event?.pictureInPictureWindow;
+    if (pipWindow && typeof pipWindow.addEventListener === "function") {
+      this.#pipWindow = pipWindow;
+      this.#listen(pipWindow, "resize", this.#onPipResize);
+    }
+    this.#updateDisplay();
+  }
+
+  #onPipResize = () => this.#updateDisplay();
+
+  #computeDisplay() {
+    const display = this.#rawDisplay();
+    return display.width === 0 || display.height === 0 ? { width: 0, height: 0 } : display;
+  }
+
+  #rawDisplay() {
+    if (this.#document()?.visibilityState === "hidden") {
+      return { width: 0, height: 0 };
+    }
+    const ratio = this.#api.devicePixelRatio ?? 1;
+    if (this.#pipWindow !== null) {
+      return {
+        width: deviceExtent(this.#pipWindow.width, ratio),
+        height: deviceExtent(this.#pipWindow.height, ratio),
+      };
+    }
+    if (this.#contentBox === null) {
+      return { width: 0, height: 0 };
+    }
+    const scale = this.#contentBox.device ? 1 : ratio;
+    return {
+      width: deviceExtent(this.#contentBox.width, scale),
+      height: deviceExtent(this.#contentBox.height, scale),
+    };
+  }
+
+  #updateDisplay() {
+    const display = this.#computeDisplay();
+    if (display.width === this.#display.width && display.height === this.#display.height) {
+      return;
+    }
+    this.#display = display;
+    if (this.#tracks.size > 0) {
+      this.#emitSnapshot();
     }
   }
 
@@ -477,6 +640,9 @@ export class MediaSourceController {
       totalVideoFrames: quality?.totalVideoFrames ?? 0,
       droppedVideoFrames: quality?.droppedVideoFrames ?? 0,
       corruptedVideoFrames: quality?.corruptedVideoFrames ?? 0,
+      displayWidth: this.#display.width,
+      displayHeight: this.#display.height,
+      videoHeight: Math.max(0, element.videoHeight | 0),
     });
   }
 
