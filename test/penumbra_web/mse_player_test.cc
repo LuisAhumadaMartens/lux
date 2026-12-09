@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -272,6 +273,36 @@ class MsePlayerTest : public ::testing::Test {
     return player_->GetSnapshot()->media_time;
   }
 
+  void DeliverElement(int32_t video_height, bool advancing = true) {
+    ElementSnapshot snapshot;
+    snapshot.epoch = ticket_;
+    snapshot.observed_at = clock_;
+    snapshot.current_time = Ms(1000);
+    snapshot.ready_state = ElementReadyState::kHaveFutureData;
+    snapshot.advancing = advancing;
+    snapshot.total_video_frames = delivered_total_;
+    snapshot.dropped_video_frames = delivered_dropped_;
+    snapshot.video_height = video_height;
+    source_.Deliver(snapshot);
+  }
+
+  void Steps(int32_t video_height, int count, uint64_t frames,
+             uint64_t dropped) {
+    for (int step = 0; step < count; ++step) {
+      clock_ += absl::Seconds(1);
+      delivered_total_ += frames;
+      delivered_dropped_ += dropped;
+      DeliverElement(video_height);
+    }
+  }
+
+  [[nodiscard]] int32_t Overload() const {
+    return player_->GetSnapshot()->output.overload_height;
+  }
+
+  uint64_t delivered_total_ = 0;
+  uint64_t delivered_dropped_ = 0;
+
   absl::Duration clock_ = absl::Seconds(100);
   FakeMediaSource source_{&clock_};
   std::shared_ptr<FakeFragmentMuxerFactory> muxers_ =
@@ -333,9 +364,12 @@ TEST_F(MsePlayerTest, OpensOneBufferPerTrackOnTheBiasedDecodeTimeline) {
   options_.decode_bias = TimeDelta::FromSeconds(3);
   PlayerConfig config;
   config.preserves_pitch = false;
+  config.timeline = {.duration = Ms(30000), .seekable = std::nullopt};
   ASSERT_TRUE(TryCreate({VideoStream(), AudioStream()}, config).ok());
 
-  EXPECT_THAT(Commands(), ElementsAre("open", "preserves_pitch:0", "rate:0"));
+  EXPECT_THAT(Commands(),
+              ElementsAre("open", "timeline", "preserves_pitch:0", "rate:0"));
+  EXPECT_EQ(source_.AppliedTimeline(), config.timeline);
   const OpenRequest& request = source_.Request();
   EXPECT_EQ(request.epoch, ticket_);
   EXPECT_EQ(request.timestamp_offset, TimeDelta::FromSeconds(-3));
@@ -347,6 +381,21 @@ TEST_F(MsePlayerTest, OpensOneBufferPerTrackOnTheBiasedDecodeTimeline) {
   ASSERT_EQ(muxers_->MutableState().created.size(), 2U);
   EXPECT_EQ(muxers_->MutableState().created[0].decode_bias,
             TimeDelta::FromSeconds(3));
+}
+
+TEST_F(MsePlayerTest, ANewTimelineWaitsForQueuedAppends) {
+  Create();
+  const Timeline updated{
+      .duration = MediaTime::Unknown(),
+      .seekable = TimeRange{.start = Ms(1000), .end = Ms(25000)}};
+  ASSERT_TRUE(Write(kVideo, 0, 4000).ok());
+  ASSERT_TRUE(Write(kAudio, 0, 4000).ok());
+  ASSERT_TRUE(player_->SetTimeline(updated).ok());
+  EXPECT_EQ(source_.AppliedTimeline(), Timeline{});
+  source_.Settle(3);
+  EXPECT_EQ(source_.AppliedTimeline(), Timeline{});
+  source_.Settle(1);
+  EXPECT_EQ(source_.AppliedTimeline(), updated);
 }
 
 TEST_F(MsePlayerTest, GrantsArePostedAfterCreationReturns) {
@@ -405,7 +454,8 @@ TEST_F(MsePlayerTest, InvalidWritesKeepTheGrant) {
 
   EXPECT_EQ(player_->WriteSamples(ticket_ + 1, kVideo, foreign).code(),
             absl::StatusCode::kInvalidArgument);
-  EXPECT_THAT(Commands(), ElementsAre("open", "preserves_pitch:1", "rate:0"));
+  EXPECT_THAT(Commands(),
+              ElementsAre("open", "timeline", "preserves_pitch:1", "rate:0"));
 
   EXPECT_TRUE(Write(kVideo, 0, 1000).ok());
   EXPECT_THAT(Commands(), ElementsAre("append:1:init", "append:1:media"));
@@ -737,6 +787,247 @@ TEST_F(MsePlayerTest, FrameCountersRestartWithEachGeneration) {
   EXPECT_EQ(frames.corrupted, 0U);
 }
 
+TEST_F(MsePlayerTest, OutputStartsUnknownAndFollowsTheElementDisplayBox) {
+  Create();
+  StartPresenting();
+  EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
+
+  source_.display_width = 1280;
+  source_.display_height = 720;
+  source_.Notify();
+  OutputConditions output = player_->GetSnapshot()->output;
+  EXPECT_EQ(output.display_width, 1280);
+  EXPECT_EQ(output.display_height, 720);
+  EXPECT_EQ(output.overload_height, 0);
+
+  source_.display_width = 640;
+  source_.display_height = 360;
+  source_.Notify();
+  output = player_->GetSnapshot()->output;
+  EXPECT_EQ(output.display_width, 640);
+  EXPECT_EQ(output.display_height, 360);
+
+  source_.display_width = 0;
+  source_.display_height = 0;
+  source_.Notify();
+  EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
+}
+
+TEST_F(MsePlayerTest, AudioOnlyOutputDoesNotReportTheElementBox) {
+  Create({AudioStream()});
+  source_.display_width = 640;
+  source_.display_height = 360;
+  source_.Notify();
+  EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
+}
+
+TEST_F(MsePlayerTest, AHalfKnownDisplayBoxIsReportedAsUnknown) {
+  Create();
+  StartPresenting();
+  source_.display_width = 640;
+  source_.display_height = 0;
+  source_.Notify();
+  EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
+  source_.display_width = 0;
+  source_.display_height = -3;
+  source_.Notify();
+  EXPECT_EQ(player_->GetSnapshot()->output, OutputConditions{});
+}
+
+TEST_F(MsePlayerTest,
+       TheDisplayBoxSurvivesSeeksAndSnapshotsOfAnOlderGeneration) {
+  Create();
+  StartPresenting();
+  source_.display_width = 800;
+  source_.display_height = 450;
+  source_.Notify();
+
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(2000)).ok());
+  EXPECT_EQ(player_->GetSnapshot()->output.display_width, 800);
+
+  ElementSnapshot stale = source_.Snapshot();
+  stale.epoch = ticket_ - 1;
+  stale.display_width = 400;
+  stale.display_height = 225;
+  source_.Deliver(stale);
+  EXPECT_EQ(player_->GetSnapshot()->output.display_width, 400);
+  EXPECT_EQ(player_->GetSnapshot()->output.display_height, 225);
+}
+
+TEST_F(MsePlayerTest, TwentyPercentDroppedOverAWindowSetsTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 7, 30, 6);
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, FivePercentDroppedDoesNotSetTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 20, 60, 3);
+  EXPECT_EQ(Overload(), 0);
+}
+
+TEST_F(MsePlayerTest, AWindowMustCompleteBeforeTheTriggerCanFire) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 5, 30, 30);
+  EXPECT_EQ(Overload(), 0);
+  Steps(1080, 1, 30, 30);
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, ASecondFiringAtAHigherHeightLeavesTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 7, 30, 6);
+  ASSERT_EQ(Overload(), 1080);
+  DeliverElement(2160);
+  Steps(2160, 7, 30, 6);
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, AFiringAtALowerHeightLowersTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 7, 30, 6);
+  ASSERT_EQ(Overload(), 1080);
+  DeliverElement(720);
+  Steps(720, 7, 30, 6);
+  EXPECT_EQ(Overload(), 720);
+}
+
+TEST_F(MsePlayerTest, ARepeatedFiringAtTheSameHeightKeepsTheValue) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 20, 30, 6);
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, AChangeOfVideoHeightRestartsTheWindow) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  Steps(720, 5, 30, 0);
+  EXPECT_EQ(Overload(), 0);
+  Steps(720, 3, 30, 0);
+  EXPECT_EQ(Overload(), 0);
+}
+
+TEST_F(MsePlayerTest, SeekRestartsTheDropWindowAndKeepsTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(2000)).ok());
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  EXPECT_EQ(Overload(), 0);
+  Steps(1080, 3, 30, 30);
+  EXPECT_EQ(Overload(), 1080);
+
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(3000)).ok());
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, FlushRestartsTheDropWindowAndKeepsTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  ++ticket_;
+  ASSERT_TRUE(player_->Flush(ticket_).ok());
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  EXPECT_EQ(Overload(), 0);
+  Steps(1080, 3, 30, 30);
+  EXPECT_EQ(Overload(), 1080);
+
+  ++ticket_;
+  ASSERT_TRUE(player_->Flush(ticket_).ok());
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest,
+       ARateChangeRestartsTheDropWindowAndKeepsTheOverloadHeight) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  ASSERT_TRUE(player_->SetPlaybackRate(2.0).ok());
+  DeliverElement(1080);
+  Steps(1080, 4, 30, 30);
+  EXPECT_EQ(Overload(), 0);
+  Steps(1080, 3, 30, 30);
+  ASSERT_EQ(Overload(), 1080);
+  ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+  EXPECT_EQ(Overload(), 1080);
+}
+
+TEST_F(MsePlayerTest, DropsWhileThePlayheadIsNotAdvancingAreNotCounted) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 2, 30, 0);
+  for (int step = 0; step < 10; ++step) {
+    clock_ += absl::Seconds(1);
+    delivered_total_ += 30;
+    delivered_dropped_ += 30;
+    DeliverElement(1080, false);
+  }
+  clock_ += absl::Seconds(1);
+  DeliverElement(1080);
+  Steps(1080, 10, 30, 0);
+  EXPECT_EQ(Overload(), 0);
+}
+
+TEST_F(MsePlayerTest, AResumeFromPauseDoesNotCountTheFramesOfThePause) {
+  Create();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 2, 30, 0);
+  ASSERT_TRUE(player_->SetPlaybackRate(0.0).ok());
+  delivered_total_ += 300;
+  delivered_dropped_ += 300;
+  DeliverElement(1080, false);
+  ASSERT_TRUE(player_->SetPlaybackRate(1.0).ok());
+  DeliverElement(1080);
+  Steps(1080, 10, 30, 0);
+  EXPECT_EQ(Overload(), 0);
+}
+
+TEST_F(MsePlayerTest, AnUnknownVideoHeightIsNeverAttributed) {
+  Create();
+  StartPresenting();
+  DeliverElement(0);
+  Steps(0, 20, 30, 30);
+  EXPECT_EQ(Overload(), 0);
+}
+
+TEST_F(MsePlayerTest, TheDropThresholdsComeFromTheDecoderSettings) {
+  PlayerConfig config;
+  config.decoder.dropped_frames_max_percent = 30;
+  config.decoder.dropped_frames_window_ms = 2000;
+  ASSERT_TRUE(TryCreate({VideoStream(), AudioStream()}, config).ok());
+  runner_->RunPending();
+  StartPresenting();
+  DeliverElement(1080);
+  Steps(1080, 5, 30, 6);
+  EXPECT_EQ(Overload(), 0);
+  Steps(1080, 5, 30, 12);
+  EXPECT_EQ(Overload(), 1080);
+}
+
 TEST_F(MsePlayerTest, SeekStartsANewGenerationFromEmptyBuffers) {
   Create();
   StartPresenting();
@@ -839,6 +1130,63 @@ TEST_F(MsePlayerTest, SnapshotsFromAnOlderGenerationAreIgnored) {
   EXPECT_THAT(Events(), IsEmpty());
 }
 
+TEST_F(MsePlayerTest, TheSeekEpochNeedsAPositionNearTheTarget) {
+  Create({VideoStream()});
+  Fill(kVideo, 0, 4000);
+  source_.Notify();
+  ElementSnapshot old_position = source_.Snapshot();
+  static_cast<void>(Events());
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(42000)).ok());
+  runner_->RunPending();
+  static_cast<void>(Events());
+  Fill(kVideo, 40000, 4000);
+  static_cast<void>(Commands());
+
+  old_position.epoch = ticket_;
+  old_position.ready_state = ElementReadyState::kHaveEnoughData;
+  old_position.advancing = true;
+  old_position.ended = true;
+  old_position.total_video_frames = 3;
+  source_.Deliver(old_position);
+  EXPECT_EQ(Now(), Ms(42000));
+  EXPECT_EQ(player_->GetSnapshot()->frames.decoded, 3U);
+  EXPECT_THAT(States(), IsEmpty());
+  EXPECT_THAT(Moves(), IsEmpty());
+
+  ElementSnapshot at_target = source_.Snapshot();
+  at_target.ready_state = ElementReadyState::kHaveCurrentData;
+  at_target.seeking = true;
+  source_.Deliver(at_target);
+  EXPECT_THAT(States(), IsEmpty());
+  at_target.seeking = false;
+  source_.Deliver(at_target);
+  EXPECT_THAT(States(), ElementsAre("ready"));
+  EXPECT_EQ(Now(), Ms(42000));
+}
+
+TEST_F(MsePlayerTest, ASeekClampedToTheEndOfTheMediaIsAdmitted) {
+  Create({VideoStream()});
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(40000), .seekable = std::nullopt})
+          .ok());
+  Fill(kVideo, 0, 4000);
+  source_.Notify();
+  static_cast<void>(Events());
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(42000)).ok());
+  runner_->RunPending();
+  static_cast<void>(Events());
+
+  ElementSnapshot clamped = source_.Snapshot();
+  clamped.current_time = Ms(40000);
+  source_.Deliver(clamped);
+  EXPECT_EQ(Now(), Ms(42000));
+  clamped.ended = true;
+  source_.Deliver(clamped);
+  EXPECT_EQ(Now(), Ms(40000));
+}
+
 TEST_F(MsePlayerTest, FlushKeepsThePositionAndEmptiesTheBuffers) {
   Create();
   StartPresenting();
@@ -856,6 +1204,10 @@ TEST_F(MsePlayerTest, FlushKeepsThePositionAndEmptiesTheBuffers) {
 
   runner_->RunPending();
   EXPECT_THAT(Events(), ElementsAre("needs:1:30", "needs:2:48"));
+  ElementSnapshot after_flush = source_.Snapshot();
+  after_flush.current_time = Ms(2000);
+  source_.Deliver(after_flush);
+  EXPECT_EQ(Now(), Ms(2000));
   source_.Notify();
   EXPECT_THAT(Events(), IsEmpty());
 
@@ -1152,6 +1504,40 @@ TEST_F(MsePlayerTest, UserAgentEvictionAheadOfThePlayheadAsksForRecreation) {
   EXPECT_THAT(Events(), ElementsAre("error:DATA_LOSS:1:1"));
   source_.EvictByUserAgent(kVideo, Ms(6000), Ms(12000));
   EXPECT_THAT(Events(), IsEmpty());
+}
+
+TEST_F(MsePlayerTest, BufferRemovalBeyondANewDurationIsExpected) {
+  Create({VideoStream()});
+  Fill(kVideo, 0, 6000);
+  Fill(kVideo, 6000, 6000);
+  source_.Notify();
+  static_cast<void>(Events());
+
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(6000), .seekable = std::nullopt})
+          .ok());
+  source_.TrimByDriver(kVideo, Ms(6000));
+  EXPECT_THAT(Events(), IsEmpty());
+}
+
+TEST_F(MsePlayerTest, ATrimStaysExpectedAfterANewerLongerDuration) {
+  Create({VideoStream()});
+  Fill(kVideo, 0, 6000);
+  Fill(kVideo, 6000, 6000);
+  source_.Notify();
+  static_cast<void>(Events());
+
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(6000), .seekable = std::nullopt})
+          .ok());
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(12000), .seekable = std::nullopt})
+          .ok());
+  source_.TrimByDriver(kVideo, Ms(6000));
+  EXPECT_THAT(Events(), IsEmpty());
+
+  source_.EvictByUserAgent(kVideo, Ms(0), Ms(6000));
+  EXPECT_THAT(Events(), ElementsAre("error:DATA_LOSS:1:1"));
 }
 
 TEST_F(MsePlayerTest, ElementErrorsMapToPortErrors) {

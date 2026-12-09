@@ -36,6 +36,9 @@ class FakeSourceBuffer extends EventTarget {
   appendBuffer(bytes) {
     this.calls.push(["append", bytes]);
     this.reopen();
+    if (this.parent && Number.isNaN(this.parent.durationValue)) {
+      this.parent.durationValue = Infinity;
+    }
     if (this.quotaFailures > 0) {
       this.quotaFailures--;
       throw new DOMException("full", "QuotaExceededError");
@@ -68,6 +71,20 @@ class FakeSourceBuffer extends EventTarget {
   }
 }
 
+class CountedTarget extends EventTarget {
+  active = 0;
+
+  addEventListener(...args) {
+    this.active++;
+    super.addEventListener(...args);
+  }
+
+  removeEventListener(...args) {
+    this.active--;
+    super.removeEventListener(...args);
+  }
+}
+
 class FakeMediaSource extends EventTarget {
   static supported = new Set(["video/mp4; codecs=\"avc1.64001f\"", "audio/mp4; codecs=\"mp4a.40.2\""]);
   static isTypeSupported(type) {
@@ -79,6 +96,29 @@ class FakeMediaSource extends EventTarget {
   endCalls = 0;
   endFailure = null;
   addFailure = null;
+  durationValue = NaN;
+  durationWrites = [];
+  liveRange = null;
+  liveRangeCalls = [];
+
+  set duration(value) {
+    this.durationValue = value;
+    this.durationWrites.push(value);
+  }
+
+  get duration() {
+    return this.durationValue;
+  }
+
+  setLiveSeekableRange(start, end) {
+    this.liveRangeCalls.push(["set", start, end]);
+    this.liveRange = [start, end];
+  }
+
+  clearLiveSeekableRange() {
+    this.liveRangeCalls.push(["clear"]);
+    this.liveRange = null;
+  }
 
   addSourceBuffer(type) {
     if (this.addFailure) {
@@ -174,11 +214,37 @@ function makeEnvironment({ managed = false, standard = true, options = {} } = {}
   const events = [];
   const revoked = [];
   const intervals = [];
+  const observers = [];
+  const queries = [];
+  const document = new CountedTarget();
+  document.visibilityState = "visible";
+  class FakeResizeObserver {
+    observed = [];
+    disconnected = false;
+
+    constructor(callback) {
+      this.callback = callback;
+      observers.push(this);
+    }
+
+    observe(target, options) {
+      if (options?.box && !FakeResizeObserver.supportsBox) {
+        throw new TypeError("unsupported box");
+      }
+      this.observed.push([target, options]);
+    }
+
+    disconnect() {
+      this.disconnected = true;
+    }
+  }
+  FakeResizeObserver.supportsBox = true;
   const sink = {
     operation: (operation, trackId, outcome, ranges) =>
       events.push(["operation", operation, trackId, outcome, ranges]),
     element: (snapshot) => events.push(["element", snapshot]),
-    buffered: (trackId, ranges) => events.push(["buffered", trackId, ranges]),
+    buffered: (trackId, ranges, ...trimmed) =>
+      events.push(["buffered", trackId, ranges, ...trimmed]),
     streaming: (value) => events.push(["streaming", value]),
     error: (kind, message) => events.push(["error", kind, message]),
   };
@@ -201,6 +267,15 @@ function makeEnvironment({ managed = false, standard = true, options = {} } = {}
       revokeObjectURL: (url) => revoked.push(url),
     },
     performance: { now: () => 5000 },
+    document,
+    devicePixelRatio: 1,
+    ResizeObserver: FakeResizeObserver,
+    matchMedia: (query) => {
+      const target = new CountedTarget();
+      target.media = query;
+      queries.push(target);
+      return target;
+    },
     setInterval: (callback, delay) => {
       intervals.push({ callback, delay });
       return intervals.length;
@@ -212,7 +287,10 @@ function makeEnvironment({ managed = false, standard = true, options = {} } = {}
   if (standard) api.MediaSource.isTypeSupported = FakeMediaSource.isTypeSupported;
   if (managed) api.ManagedMediaSource.isTypeSupported = FakeMediaSource.isTypeSupported;
   const controller = new MediaSourceController({ element, sink, api, options });
-  return { element, sources, events, revoked, intervals, api, controller };
+  return {
+    element, sources, events, revoked, intervals, api, controller, observers, queries, document,
+    FakeResizeObserver,
+  };
 }
 
 const specs = {
@@ -373,6 +451,7 @@ test("reset aborts in-flight work, empties the buffers and ignores stale results
 test("reset moves the playhead only after every buffer is emptied", async () => {
   const environment = makeEnvironment();
   const source = opened(environment);
+  source.durationValue = 100;
   const [video, audio] = source.buffers;
   environment.element.currentTime = 12;
   environment.controller.reset(2, 5);
@@ -389,6 +468,7 @@ test("reset moves the playhead only after every buffer is emptied", async () => 
 test("reset does not move the playhead when a newer reset has replaced it", async () => {
   const environment = makeEnvironment();
   const source = opened(environment);
+  source.durationValue = 100;
   const [video, audio] = source.buffers;
   environment.element.currentTime = 12;
   environment.controller.reset(2, 5);
@@ -601,6 +681,9 @@ test("element events produce snapshots with the frame counters and clock", () =>
     totalVideoFrames: 10,
     droppedVideoFrames: 1,
     corruptedVideoFrames: 0,
+    displayWidth: 0,
+    displayHeight: 0,
+    videoHeight: 0,
   });
   environment.element.seeking = true;
   environment.element.dispatchEvent(new Event("seeking"));
@@ -751,6 +834,10 @@ test("commands never call back into the player before they return", async () => 
   environment.controller.reset(2, 1);
   assert.deepEqual(environment.events, []);
   await tick();
+  const [video, audio] = environment.sources[0].buffers;
+  video.finish();
+  audio.finish();
+  await tick();
   assert.equal(environment.events.filter(([name]) => name === "element").length, 3);
 });
 
@@ -760,4 +847,444 @@ test("a deferred error is dropped when the controller closes first", async () =>
   environment.controller.close();
   await tick();
   assert.deepEqual(environment.events, []);
+});
+
+const elementEvents = (environment) =>
+  environment.events.filter(([name]) => name === "element").map(([, snapshot]) => snapshot);
+
+const settleAll = async (source) => {
+  for (const buffer of source.buffers) {
+    if (buffer.updating) buffer.finish();
+  }
+  await tick();
+};
+
+test("a finite duration is set before the first append", async () => {
+  const environment = makeEnvironment();
+  environment.controller.open(specs);
+  environment.controller.setTimeline(120, null, null);
+  environment.controller.append(1, 1, new Uint8Array([1]));
+  const source = environment.sources[0];
+  source.open();
+  await tick();
+  assert.deepEqual(source.durationWrites, [120]);
+  assert.equal(source.buffers[0].calls.length, 1);
+});
+
+test("a duration change waits for the buffers to go idle", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  environment.controller.append(1, 1, new Uint8Array([1]));
+  await tick();
+  environment.controller.setTimeline(90, null, null);
+  await tick();
+  assert.deepEqual(source.durationWrites, []);
+  source.buffers[0].ranges = [[0, 2]];
+  source.buffers[0].finish();
+  await tick();
+  assert.deepEqual(source.durationWrites, [90]);
+});
+
+test("a shorter duration removes the media beyond it first", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  const video = source.buffers[0];
+  video.ranges = [[0, 100]];
+  environment.controller.setTimeline(60, null, null);
+  await tick();
+  assert.deepEqual(video.calls.at(-1), ["remove", 60, Infinity]);
+  assert.deepEqual(source.durationWrites, []);
+  video.ranges = [[0, 60]];
+  video.finish();
+  await tick();
+  assert.deepEqual(source.durationWrites, [60]);
+});
+
+test("a trim reports where it cut even after a longer duration arrives", async () => {
+  const environment = makeEnvironment({ managed: true, standard: false });
+  const source = opened(environment);
+  const video = source.buffers[0];
+  video.ranges = [[0, 100]];
+  environment.events.length = 0;
+  environment.controller.setTimeline(60, null, null);
+  environment.controller.setTimeline(100, null, null);
+  await tick();
+  video.ranges = [[0, 60]];
+  video.dispatchEvent(new Event("bufferedchange"));
+  video.finish();
+  await tick();
+  assert.deepEqual(
+    environment.events.filter(([name]) => name === "buffered"),
+    [["buffered", 1, [[0, 60]], 60]],
+  );
+  assert.equal(source.durationWrites.at(-1), 100);
+});
+
+test("a codec change survives a reset that replaces the one it waited for", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const [video] = source.buffers;
+  const next = "video/mp4; codecs=\"hvc1.1.6.L93.B0\"";
+  environment.controller.reset(2, 5);
+  environment.controller.changeType(1, next);
+  environment.controller.reset(3, 8);
+  environment.controller.append(7, 1, new Uint8Array([9]));
+  await tick();
+  await settleAll(source);
+  await settleAll(source);
+  const issued = video.calls.map(([name]) => name).filter((name) => name !== "remove");
+  assert.deepEqual(issued, ["changeType", "append"]);
+  assert.deepEqual(video.calls.find(([name]) => name === "changeType"), ["changeType", next]);
+});
+
+test("codec changes issued during a reset keep their place between appends", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const [video] = source.buffers;
+  environment.controller.reset(2, 5);
+  environment.controller.append(7, 1, new Uint8Array([1]));
+  environment.controller.changeType(1, "video/mp4; codecs=\"hvc1.1.6.L93.B0\"");
+  environment.controller.append(8, 1, new Uint8Array([2]));
+  for (let round = 0; round < 4; round++) await settleAll(source);
+  const issued = video.calls.map(([name]) => name).filter((name) => name !== "remove");
+  assert.deepEqual(issued, ["append", "changeType", "append"]);
+});
+
+test("a live range uses an infinite duration and a finite duration clears it", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  environment.controller.setTimeline(Infinity, 10, 40);
+  await tick();
+  assert.deepEqual(source.durationWrites, [Infinity]);
+  assert.deepEqual(source.liveRangeCalls, [["set", 10, 40]]);
+  environment.controller.setTimeline(Infinity, 20, 50);
+  await tick();
+  assert.deepEqual(source.liveRangeCalls, [["set", 10, 40], ["set", 20, 50]]);
+  environment.controller.setTimeline(300, null, null);
+  await tick();
+  assert.deepEqual(source.liveRangeCalls.at(-1), ["clear"]);
+  assert.equal(source.durationWrites.at(-1), 300);
+});
+
+test("a timeline with neither a duration nor a range changes nothing", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  environment.controller.setTimeline(NaN, null, null);
+  await tick();
+  assert.deepEqual(source.durationWrites, []);
+  assert.deepEqual(source.liveRangeCalls, []);
+});
+
+test("reset assigns the position after the removals and stamps the new epoch only then", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const [video, audio] = source.buffers;
+  await tick();
+  environment.events.length = 0;
+  environment.element.currentTime = 69;
+  environment.controller.reset(2, 5);
+  await tick();
+  environment.element.dispatchEvent(new Event("timeupdate"));
+  assert.equal(environment.element.currentTime, 69);
+  assert.deepEqual(elementEvents(environment).filter((snapshot) => snapshot.epoch === 2), []);
+  video.finish();
+  audio.finish();
+  await tick();
+  assert.equal(environment.element.currentTime, 5);
+  const stamped = elementEvents(environment).filter((snapshot) => snapshot.epoch === 2);
+  assert.ok(stamped.length >= 1);
+  assert.equal(stamped[0].currentTime, 5);
+});
+
+test("a reset without a position adopts the epoch at once", async () => {
+  const environment = makeEnvironment();
+  opened(environment);
+  environment.events.length = 0;
+  environment.element.currentTime = 12;
+  environment.controller.reset(2, null);
+  await tick();
+  const snapshot = elementEvents(environment).at(-1);
+  assert.equal(snapshot.epoch, 2);
+  assert.equal(snapshot.currentTime, 12);
+});
+
+test("a seek the element could not take is assigned again once the target is seekable", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const [video, audio] = source.buffers;
+  const element = environment.element;
+  let seekable = [];
+  let position = 69;
+  Object.defineProperty(element, "seekable", {
+    get: () => ({
+      length: seekable.length,
+      start: (index) => seekable[index][0],
+      end: (index) => seekable[index][1],
+    }),
+  });
+  Object.defineProperty(element, "currentTime", {
+    get: () => position,
+    set: (value) => {
+      if (seekable.length > 0) position = value;
+    },
+  });
+  environment.controller.reset(2, 5);
+  await tick();
+  video.finish();
+  audio.finish();
+  await tick();
+  assert.equal(position, 69);
+  seekable = [[0, 100]];
+  environment.controller.append(3, 1, new Uint8Array([1]));
+  await tick();
+  video.ranges = [[0, 2]];
+  video.finish();
+  await tick();
+  assert.equal(position, 5);
+});
+
+test("a seek the element clamped is assigned again when it reports seeked", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const element = environment.element;
+  let seekable = [[0, 3]];
+  let position = 69;
+  Object.defineProperty(element, "seekable", {
+    get: () => ({
+      length: seekable.length,
+      start: (index) => seekable[index][0],
+      end: (index) => seekable[index][1],
+    }),
+  });
+  Object.defineProperty(element, "currentTime", {
+    get: () => position,
+    set: (value) => {
+      position = Math.min(value, seekable[0][1]);
+      element.seeking = true;
+    },
+  });
+  environment.controller.reset(2, 5);
+  await tick();
+  await settleAll(source);
+  assert.equal(position, 3);
+  seekable = [[0, 100]];
+  element.seeking = false;
+  element.dispatchEvent(new Event("seeked"));
+  assert.equal(position, 5);
+});
+
+test("appends issued during a reset run after it", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const [video, audio] = source.buffers;
+  environment.controller.reset(2, 5);
+  environment.controller.append(7, 1, new Uint8Array([9]));
+  await tick();
+  assert.equal(video.calls.filter(([name]) => name === "append").length, 0);
+  await settleAll(source);
+  await settleAll(source);
+  assert.equal(video.calls.filter(([name]) => name === "append").length, 1);
+  assert.equal(audio.calls.filter(([name]) => name === "append").length, 0);
+});
+
+test("a reset before the media source has a duration needs no removal", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  environment.events.length = 0;
+  environment.element.currentTime = 12;
+  environment.controller.reset(2, 5);
+  await tick();
+  assert.equal(source.buffers[0].calls.filter(([name]) => name === "remove").length, 0);
+  assert.equal(environment.element.currentTime, 5);
+  assert.equal(elementEvents(environment).at(-1).epoch, 2);
+});
+
+const lastElement = (environment) => environment.events.filter(([name]) => name === "element").at(-1)?.[1];
+
+const resize = (environment, width, height, { device = true, index = 0 } = {}) => {
+  const entry = device
+    ? { devicePixelContentBoxSize: [{ inlineSize: width, blockSize: height }] }
+    : { contentRect: { width, height } };
+  environment.observers[index].callback([entry]);
+};
+
+test("the display box is observed in device pixels and reported with the video height", () => {
+  const environment = makeEnvironment();
+  opened(environment);
+  assert.equal(environment.observers.length, 1);
+  assert.deepEqual(environment.observers[0].observed, [[environment.element, { box: "device-pixel-content-box" }]]);
+  environment.element.videoHeight = 1080;
+  resize(environment, 1280, 720);
+  assert.deepEqual(
+    [lastElement(environment).displayWidth, lastElement(environment).displayHeight, lastElement(environment).videoHeight],
+    [1280, 720, 1080],
+  );
+  resize(environment, 640, 360);
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [640, 360]);
+});
+
+test("a vertical writing mode reports physical device pixel dimensions", () => {
+  const environment = makeEnvironment();
+  environment.api.getComputedStyle = () => ({ writingMode: "vertical-rl" });
+  opened(environment);
+  resize(environment, 360, 640);
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [640, 360]);
+});
+
+test("a browser without device pixel boxes gets the content rectangle times the pixel ratio", () => {
+  const environment = makeEnvironment();
+  environment.FakeResizeObserver.supportsBox = false;
+  environment.api.devicePixelRatio = 1.5;
+  opened(environment);
+  assert.deepEqual(environment.observers[0].observed, [[environment.element, undefined]]);
+  resize(environment, 641, 361, { device: false });
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [962, 542]);
+});
+
+test("the initial layout size is reported before the observer fires", () => {
+  const environment = makeEnvironment();
+  environment.element.clientWidth = 800;
+  environment.element.clientHeight = 450;
+  environment.api.devicePixelRatio = 2;
+  opened(environment);
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [1600, 900]);
+});
+
+test("a change of the device pixel ratio rescales a content rectangle and watches the new ratio", () => {
+  const environment = makeEnvironment();
+  environment.FakeResizeObserver.supportsBox = false;
+  opened(environment);
+  resize(environment, 400, 300, { device: false });
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [400, 300]);
+  assert.equal(environment.queries.length, 1);
+  assert.equal(environment.queries[0].media, "(resolution: 1dppx)");
+  environment.api.devicePixelRatio = 2;
+  environment.queries[0].dispatchEvent(new Event("change"));
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [800, 600]);
+  assert.equal(environment.queries[0].active, 0);
+  assert.equal(environment.queries.length, 2);
+  assert.equal(environment.queries[1].media, "(resolution: 2dppx)");
+  assert.equal(environment.queries[1].active, 1);
+});
+
+test("the box is unknown while the document is hidden and returns when it is visible again", () => {
+  const environment = makeEnvironment();
+  opened(environment);
+  resize(environment, 640, 360);
+  environment.document.visibilityState = "hidden";
+  environment.document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [0, 0]);
+  resize(environment, 320, 180);
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [0, 0]);
+  environment.document.visibilityState = "visible";
+  environment.document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [320, 180]);
+});
+
+test("an empty box is unknown and a half empty box is not reported", () => {
+  const environment = makeEnvironment();
+  opened(environment);
+  resize(environment, 640, 360);
+  resize(environment, 0, 0);
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [0, 0]);
+  resize(environment, 640, 360);
+  resize(environment, 640, 0);
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [0, 0]);
+  resize(environment, 0.2, 0.2, { device: false });
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [0, 0]);
+});
+
+test("a snapshot is sent only when the box changes and only after the source opened", () => {
+  const environment = makeEnvironment();
+  environment.controller.open(specs);
+  resize(environment, 640, 360);
+  assert.equal(environment.events.filter(([name]) => name === "element").length, 0);
+  environment.sources[0].open();
+  assert.equal(lastElement(environment).displayWidth, 640);
+  environment.events.length = 0;
+  resize(environment, 640, 360);
+  assert.equal(environment.events.length, 0);
+  resize(environment, 641, 360);
+  assert.equal(environment.events.length, 1);
+});
+
+test("picture in picture reports its window size times the pixel ratio and follows its resizes", () => {
+  const environment = makeEnvironment();
+  environment.api.devicePixelRatio = 2;
+  opened(environment);
+  resize(environment, 1000, 600);
+  const pipWindow = new CountedTarget();
+  pipWindow.width = 320;
+  pipWindow.height = 180;
+  const enter = new Event("enterpictureinpicture");
+  enter.pictureInPictureWindow = pipWindow;
+  environment.element.dispatchEvent(enter);
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [640, 360]);
+  assert.equal(pipWindow.active, 1);
+  pipWindow.width = 400;
+  pipWindow.height = 225;
+  pipWindow.dispatchEvent(new Event("resize"));
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [800, 450]);
+  environment.element.dispatchEvent(new Event("leavepictureinpicture"));
+  assert.equal(pipWindow.active, 0);
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [1000, 600]);
+  pipWindow.width = 100;
+  pipWindow.dispatchEvent(new Event("resize"));
+  assert.equal(lastElement(environment).displayWidth, 1000);
+});
+
+test("the display box is unknown while the page is hidden even in picture in picture", () => {
+  const environment = makeEnvironment();
+  opened(environment);
+  const pipWindow = new CountedTarget();
+  pipWindow.width = 320;
+  pipWindow.height = 180;
+  const enter = new Event("enterpictureinpicture");
+  enter.pictureInPictureWindow = pipWindow;
+  environment.element.dispatchEvent(enter);
+  environment.document.visibilityState = "hidden";
+  environment.document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [0, 0]);
+  pipWindow.width = 400;
+  pipWindow.dispatchEvent(new Event("resize"));
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [0, 0]);
+  environment.document.visibilityState = "visible";
+  environment.document.dispatchEvent(new Event("visibilitychange"));
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [400, 180]);
+});
+
+test("closing releases the observers and every display listener", () => {
+  const environment = makeEnvironment();
+  opened(environment);
+  const pipWindow = new CountedTarget();
+  pipWindow.width = 320;
+  pipWindow.height = 180;
+  const enter = new Event("enterpictureinpicture");
+  enter.pictureInPictureWindow = pipWindow;
+  environment.element.dispatchEvent(enter);
+  assert.equal(environment.document.active, 1);
+  assert.equal(environment.queries[0].active, 1);
+  environment.controller.close();
+  assert.equal(environment.observers[0].disconnected, true);
+  assert.equal(environment.document.active, 0);
+  assert.equal(environment.queries[0].active, 0);
+  assert.equal(pipWindow.active, 0);
+  environment.events.length = 0;
+  resize(environment, 10, 10);
+  assert.equal(environment.events.length, 0);
+});
+
+test("a page without a resize observer or media queries reports an unknown box", () => {
+  const environment = makeEnvironment();
+  delete environment.api.ResizeObserver;
+  delete environment.api.matchMedia;
+  opened(environment);
+  environment.element.dispatchEvent(new Event("timeupdate"));
+  assert.deepEqual([lastElement(environment).displayWidth, lastElement(environment).displayHeight], [0, 0]);
 });

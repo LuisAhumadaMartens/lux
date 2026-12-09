@@ -12,7 +12,7 @@ driver, which wraps `MediaSource`, `ManagedMediaSource`, `SourceBuffer` and the 
 | Piece | Responsibility |
 |-------|----------------|
 | `CreateMsePlayer` | Validates the `PlayerConfig` (no text streams, no encrypted streams, every codec accepted by the driver) and returns a `Player`. |
-| `MediaSourceDriver` | The browser seam: open one buffer per track, append, remove, change type, seek, rate, volume, end of stream. Results come back through `MediaSourceClient`, tagged with the seek epoch. |
+| `MediaSourceDriver` | The browser seam for source buffers, the presentation timeline, seeking and playback controls. Results come back through `MediaSourceClient` with the seek epoch. |
 | `FragmentMuxer` | Turns the samples of one grant into an initialisation segment and media segments for one track. |
 | `CreateMp4FragmentMuxerFactory` | The fragmented MP4 muxer used for every codec that MSE accepts in `video/mp4` or `audio/mp4`. |
 
@@ -24,13 +24,21 @@ or a transport stream that starts at a negative value) never needs a negative de
 reported by the element equals the Umbra media time. `MuxedSegment::start`, `end` and `random_access_points` are
 presentation times in that element timeline.
 
+The player forwards the opening timeline before the first append and forwards later changes to the driver.
+The driver applies a finite duration or a live seekable range when the source is open and the buffer queues are
+idle. A live range uses an infinite duration. A finite duration clears the live range, and a shorter duration
+requires removing any buffered media beyond the new end first. The driver reports where that removal cut, so the
+player lowers the end it expects to stay buffered and does not read the removal as eviction by the user agent, even
+when a longer duration has arrived in the meantime. With neither a duration nor a range, the browser derives the
+seekable range from buffered media.
+
 ## Start of the timeline
 
 The player moves the element's playhead across a small hole in the buffered data, up to `gap_tolerance` (500 ms).
 A stream whose timestamps begin well after zero, such as Apple's HLS examples that start at 10 s, would leave the
-element waiting at zero with nothing buffered there. While the playhead still sits where the generation began and
-no track buffers it, the player therefore moves it to the start of the data once every track covers that point, whatever
-the distance. A hole after playback has begun is left to the engine.
+element waiting at zero with nothing buffered there. At startup, while no track covers the playhead, the player
+moves it to the start of the data once every track covers that point, whatever the distance. After a seek or during
+playback, only the small-gap rule applies.
 
 ## Starvation and holes
 
@@ -48,6 +56,12 @@ the hole is filled or the user seeks past it. The port does not time the stall; 
 which Chromium reports within about three seconds of the playhead reaching the end of a track's data.
 
 ## Readiness
+
+On seek, the driver clears the source buffers and assigns the requested position before stamping its snapshots with
+the new epoch. Until a snapshot from that epoch is within `gap_tolerance` of the requested position or reaches
+a position the player set itself, the player reports the requested position and uses snapshots only for frame
+counters. For a target beyond a known duration, the player also accepts an `ended` snapshot near that duration.
+A flush keeps the element's position and accepts snapshots from its new epoch immediately.
 
 The player reports `kReady` once every track has settled a media append (or has no more input), the element is not
 seeking and the element holds at least the current frame. Browsers do not agree on the order in which the element
@@ -125,22 +139,38 @@ is already ended, so a reopening by a removal cannot end the source a second tim
   configuration and audio trimming (`trim_start`, `trim_end`). Colour is written as an `nclx` `colr` box and a
   non-square pixel aspect ratio as `pasp`.
 
+## Output conditions
+
+`PlaybackSnapshot::output` ([port contract](port-contract.md#output-conditions)) is filled from the element snapshots.
+
+- **Display box.** `ElementSnapshot::display_width` and `display_height` are the box that the driver measured in device
+  pixels. The player reports them when it has a video track and both are positive. Otherwise it reports unknown (0, 0).
+  Every snapshot updates the box, including one from an older generation, because a seek
+  does not change how large the element is.
+- **Overload height.** `ElementSnapshot::video_height` is the element's `videoHeight`, the coded height that the
+  browser is decoding. While the element advances, the player feeds the increase of `total_video_frames` as frames due
+  and the increase of `dropped_video_frames` as decode-late drops to a `DropAttribution` configured with
+  `PlayerConfig::decoder` (`decode.dropped_frames_max_percent` and `decode.dropped_frames_window_ms`). When a window
+  ends above the threshold, `overload_height` becomes the `video_height` of that snapshot if it is lower than the held
+  value or none is held. It never rises, and Seek and Flush keep it although they restart the frame counters.
+- **Window restarts.** The window restarts, and the counters of that snapshot only set the baseline, on Seek, Flush, a
+  rate change, a snapshot where the element does not advance (pause, seek, stall, end) and so a resume from it, and a
+  change of `video_height`. A height of zero (no video decoded yet) is never attributed. Frames dropped while the
+  element is paused therefore never count.
+- **Why a height change restarts the window.** The element reports one height at a time, and a window that mixed two
+  heights could blame the wrong one. After a rendition switch the new height has to fail on its own evidence.
+
 ## Tests
 
-`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (41 cases) and `MsePlayerTruncationTest` (19 cases) drive the player against a fake driver:
+`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (64 cases) and `MsePlayerTruncationTest` (19 cases) drive the player against a fake driver:
 initialisation order, grants, ready and presenting transitions, extrapolated media time, seek generations,
-flush generations, gap closing, end of stream, back-buffer eviction at random access points, quota failures with ordered
+flush generations, output conditions (display box, drop trigger and its restarts), gap closing, end of stream, back-buffer eviction at random access points, quota failures with ordered
 retry, streaming pause, user-agent eviction and error mapping. `Mp4FragmentMuxerTest` (13 cases) muxes samples and
 parses the result back with `umbra::demux::Mp4Demuxer`, checking streams, sample bytes, decode, and presentation
 timestamps, key frames, ADTS stripping, discontinuities, and every rejected input.
 
 ## Open work for #147
 
-- A duration or live seekable range for the media source, and snapshots admitted by generation
-  ([ADR-0055](../adr/0055-make-each-seek-generation-self-describing.md), follow-ups of #1019). Until then the
-  browser ignores a seek into media that is not buffered, the start-of-timeline move stands in for it, and a seek
-  lands on the start of the first segment that arrives instead of on its target. See
-  [seek generations](seek-generations.md).
 - Remuxing MPEG-TS, Matroska video that is not yet carried, and packed audio (the Layer 2 task, #345) beyond the
   codecs listed earlier. The Opus and FLAC records of Matroska are already normalised.
 - Browser conformance on Firefox and WebKit and Chrome on Android, and the iPhone device check.
