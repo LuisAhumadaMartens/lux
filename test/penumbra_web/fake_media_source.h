@@ -74,6 +74,7 @@ class FakeMediaSource {
   void Deliver(OperationResult result);
   void Play(absl::Duration elapsed);
   void EvictByUserAgent(uint32_t track_id, MediaTime start, MediaTime end);
+  void TrimByDriver(uint32_t track_id, MediaTime end);
   void SetStreaming(bool streaming);
   void RaiseError(ElementError error);
 

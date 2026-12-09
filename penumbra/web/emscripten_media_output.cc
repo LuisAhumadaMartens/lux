@@ -322,12 +322,15 @@ EMSCRIPTEN_KEEPALIVE void lux_web_mse_element(
 EMSCRIPTEN_KEEPALIVE void lux_web_mse_buffered(uintptr_t core,
                                                uint32_t track_id,
                                                const double* ranges,
-                                               size_t count) {
+                                               size_t count,
+                                               double trimmed_end) {
   Driver* driver = DriverFor(core);
   if (driver == nullptr || driver->client() == nullptr) {
     return;
   }
-  driver->client()->OnBufferedChanged(track_id, Ranges(ranges, count));
+  driver->client()->OnBufferedChanged(
+      track_id, Ranges(ranges, count),
+      FromSeconds(trimmed_end).value_or(MediaTime::Unknown()));
 }
 
 EMSCRIPTEN_KEEPALIVE void lux_web_mse_streaming(uintptr_t core, int streaming) {

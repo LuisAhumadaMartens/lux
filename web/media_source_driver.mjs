@@ -106,6 +106,7 @@ export class MediaSourceController {
   #objectUrl = null;
   #alternateSources = [];
   #tracks = new Map();
+  #desiredTypes = new Map();
   #epoch = 0;
   #reset = null;
   #pendingSeek = null;
@@ -194,21 +195,14 @@ export class MediaSourceController {
   }
 
   changeType(trackId, mimeType) {
+    this.#desiredTypes.set(trackId, mimeType);
     this.#whenReady(trackId, (track) => {
-      const epoch = this.#epoch;
-      track.queue.changeType(mimeType).then(
-        () => this.#settle(),
-        (error) => {
-          if (this.#acceptsOperation(epoch)) {
-            this.#fail(ElementErrorKind.notSupported, `changeType failed: ${error?.message}`);
-          }
-        },
-      );
+      this.#queueTypeChange(track, mimeType);
     });
   }
 
   reset(epoch, position) {
-    const reset = { epoch, position };
+    const reset = { epoch, position, types: new Map(this.#desiredTypes) };
     this.#reset = reset;
     this.#pendingSeek = null;
     this.#endRequested = false;
@@ -339,11 +333,11 @@ export class MediaSourceController {
         const buffer = this.#mediaSource.addSourceBuffer(mimeType);
         buffer.mode = "segments";
         buffer.timestampOffset = this.#timestampOffset;
-        const track = { queue: this.#createQueue(buffer) };
+        const track = { queue: this.#createQueue(buffer), mimeType, trim: null };
         this.#tracks.set(trackId, track);
         if (this.#managed) {
           this.#listen(buffer, "bufferedchange", () => {
-            if (this.#reset === null) {
+            if (this.#reset === null && track.trim === null) {
               this.#sink.buffered(trackId, rangesOf(buffer));
             }
           });
@@ -380,6 +374,21 @@ export class MediaSourceController {
     this.#whenReady(trackId, (track) => {
       this.#execute(trackId, track, operation, start);
     });
+  }
+
+  #queueTypeChange(track, mimeType) {
+    const epoch = this.#epoch;
+    track.queue.changeType(mimeType).then(
+      () => {
+        track.mimeType = mimeType;
+        this.#settle();
+      },
+      (error) => {
+        if (this.#acceptsOperation(epoch)) {
+          this.#fail(ElementErrorKind.notSupported, `changeType failed: ${error?.message}`);
+        }
+      },
+    );
   }
 
   #whenReady(trackId, action) {
@@ -462,6 +471,10 @@ export class MediaSourceController {
     this.#epoch = reset.epoch;
     this.#reset = null;
     for (const [trackId, track] of this.#tracks) {
+      const mimeType = reset.types.get(trackId);
+      if (mimeType !== undefined && mimeType !== track.mimeType) {
+        this.#queueTypeChange(track, mimeType);
+      }
       this.#sink.buffered(trackId, rangesOf(track.queue.sourceBuffer));
     }
     this.#emitSnapshot();
@@ -483,7 +496,7 @@ export class MediaSourceController {
   #retrySeek() {
     const target = this.#pendingSeek;
     const element = this.#element;
-    if (target === null || element.seeking) return;
+    if (this.#closed || target === null || element.seeking) return;
     const ranges = element.seekable;
     for (let index = 0; index < ranges?.length; index++) {
       if (ranges.start(index) <= target && target <= ranges.end(index)) {
@@ -507,12 +520,8 @@ export class MediaSourceController {
     if (exceeding.length > 0 && !timeline.trimmed) {
       timeline.trimmed = true;
       const epoch = this.#epoch;
-      Promise.all(exceeding.map(async ([trackId, { queue }]) => {
-        await queue.remove(duration, infinitePosition);
-        if (this.#acceptsOperation(epoch)) {
-          this.#sink.buffered(trackId, rangesOf(queue.sourceBuffer));
-        }
-      })).then(
+      Promise.all(exceeding.map(([trackId, track]) =>
+        this.#trimTrack(trackId, track, epoch, duration))).then(
         () => this.#settle(),
         (error) => {
           if (this.#acceptsOperation(epoch) && this.#timeline === timeline) {
@@ -544,6 +553,19 @@ export class MediaSourceController {
       }
     } catch (error) {
       this.#fail(ElementErrorKind.decode, `Timeline update failed: ${error?.message}`);
+    }
+  }
+
+  async #trimTrack(trackId, track, epoch, duration) {
+    const queue = track.queue;
+    track.trim = queue;
+    try {
+      await queue.remove(duration, infinitePosition);
+      if (this.#acceptsOperation(epoch)) {
+        this.#sink.buffered(trackId, rangesOf(queue.sourceBuffer), duration);
+      }
+    } finally {
+      if (track.trim === queue) track.trim = null;
     }
   }
 
@@ -599,6 +621,7 @@ export class MediaSourceController {
       return;
     }
     this.#emitSnapshot();
+    if (event.type === "seeked") this.#retrySeek();
   }
 
   #emitSnapshot() {

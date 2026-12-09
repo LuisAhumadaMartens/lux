@@ -86,7 +86,8 @@ class MediaSourceClient {
   virtual void OnOperation(OperationResult result) = 0;
   virtual void OnElement(const ElementSnapshot& snapshot) = 0;
   virtual void OnBufferedChanged(uint32_t track_id,
-                                 std::vector<BufferedRange> buffered) = 0;
+                                 std::vector<BufferedRange> buffered,
+                                 MediaTime trimmed_end) = 0;
   virtual void OnStreamingChanged(bool streaming) = 0;
   virtual void OnElementError(ElementError error) = 0;
 };

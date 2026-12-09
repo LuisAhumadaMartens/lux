@@ -27,8 +27,10 @@ presentation times in that element timeline.
 The player forwards the opening timeline before the first append and forwards later changes to the driver.
 The driver applies a finite duration or a live seekable range when the source is open and the buffer queues are
 idle. A live range uses an infinite duration. A finite duration clears the live range, and a shorter duration
-requires removing any buffered media beyond the new end first. With neither a duration nor a range, the browser
-derives the seekable range from buffered media.
+requires removing any buffered media beyond the new end first. The driver reports where that removal cut, so the
+player lowers the end it expects to stay buffered and does not read the removal as eviction by the user agent, even
+when a longer duration has arrived in the meantime. With neither a duration nor a range, the browser derives the
+seekable range from buffered media.
 
 ## Start of the timeline
 
@@ -58,7 +60,8 @@ which Chromium reports within about three seconds of the playhead reaching the e
 On seek, the driver clears the source buffers and assigns the requested position before stamping its snapshots with
 the new epoch. Until a snapshot from that epoch is within `gap_tolerance` of the requested position or reaches
 a position the player set itself, the player reports the requested position and uses snapshots only for frame
-counters. A flush keeps the element's position and accepts snapshots from its new epoch immediately.
+counters. For a target beyond a known duration, the player also accepts an `ended` snapshot near that duration.
+A flush keeps the element's position and accepts snapshots from its new epoch immediately.
 
 The player reports `kReady` once every track has settled a media append (or has no more input), the element is not
 seeking and the element holds at least the current frame. Browsers do not agree on the order in which the element

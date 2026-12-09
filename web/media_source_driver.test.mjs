@@ -204,7 +204,8 @@ function makeEnvironment({ managed = false, standard = true, options = {} } = {}
     operation: (operation, trackId, outcome, ranges) =>
       events.push(["operation", operation, trackId, outcome, ranges]),
     element: (snapshot) => events.push(["element", snapshot]),
-    buffered: (trackId, ranges) => events.push(["buffered", trackId, ranges]),
+    buffered: (trackId, ranges, ...trimmed) =>
+      events.push(["buffered", trackId, ranges, ...trimmed]),
     streaming: (value) => events.push(["streaming", value]),
     error: (kind, message) => events.push(["error", kind, message]),
   };
@@ -845,6 +846,58 @@ test("a shorter duration removes the media beyond it first", async () => {
   assert.deepEqual(source.durationWrites, [60]);
 });
 
+test("a trim reports where it cut even after a longer duration arrives", async () => {
+  const environment = makeEnvironment({ managed: true, standard: false });
+  const source = opened(environment);
+  const video = source.buffers[0];
+  video.ranges = [[0, 100]];
+  environment.events.length = 0;
+  environment.controller.setTimeline(60, null, null);
+  environment.controller.setTimeline(100, null, null);
+  await tick();
+  video.ranges = [[0, 60]];
+  video.dispatchEvent(new Event("bufferedchange"));
+  video.finish();
+  await tick();
+  assert.deepEqual(
+    environment.events.filter(([name]) => name === "buffered"),
+    [["buffered", 1, [[0, 60]], 60]],
+  );
+  assert.equal(source.durationWrites.at(-1), 100);
+});
+
+test("a codec change survives a reset that replaces the one it waited for", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const [video] = source.buffers;
+  const next = "video/mp4; codecs=\"hvc1.1.6.L93.B0\"";
+  environment.controller.reset(2, 5);
+  environment.controller.changeType(1, next);
+  environment.controller.reset(3, 8);
+  environment.controller.append(7, 1, new Uint8Array([9]));
+  await tick();
+  await settleAll(source);
+  await settleAll(source);
+  const issued = video.calls.map(([name]) => name).filter((name) => name !== "remove");
+  assert.deepEqual(issued, ["changeType", "append"]);
+  assert.deepEqual(video.calls.find(([name]) => name === "changeType"), ["changeType", next]);
+});
+
+test("codec changes issued during a reset keep their place between appends", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const [video] = source.buffers;
+  environment.controller.reset(2, 5);
+  environment.controller.append(7, 1, new Uint8Array([1]));
+  environment.controller.changeType(1, "video/mp4; codecs=\"hvc1.1.6.L93.B0\"");
+  environment.controller.append(8, 1, new Uint8Array([2]));
+  for (let round = 0; round < 4; round++) await settleAll(source);
+  const issued = video.calls.map(([name]) => name).filter((name) => name !== "remove");
+  assert.deepEqual(issued, ["append", "changeType", "append"]);
+});
+
 test("a live range uses an infinite duration and a finite duration clears it", async () => {
   const environment = makeEnvironment();
   const source = opened(environment);
@@ -937,6 +990,37 @@ test("a seek the element could not take is assigned again once the target is see
   video.ranges = [[0, 2]];
   video.finish();
   await tick();
+  assert.equal(position, 5);
+});
+
+test("a seek the element clamped is assigned again when it reports seeked", async () => {
+  const environment = makeEnvironment();
+  const source = opened(environment);
+  source.durationValue = 100;
+  const element = environment.element;
+  let seekable = [[0, 3]];
+  let position = 69;
+  Object.defineProperty(element, "seekable", {
+    get: () => ({
+      length: seekable.length,
+      start: (index) => seekable[index][0],
+      end: (index) => seekable[index][1],
+    }),
+  });
+  Object.defineProperty(element, "currentTime", {
+    get: () => position,
+    set: (value) => {
+      position = Math.min(value, seekable[0][1]);
+      element.seeking = true;
+    },
+  });
+  environment.controller.reset(2, 5);
+  await tick();
+  await settleAll(source);
+  assert.equal(position, 3);
+  seekable = [[0, 100]];
+  element.seeking = false;
+  element.dispatchEvent(new Event("seeked"));
   assert.equal(position, 5);
 });
 

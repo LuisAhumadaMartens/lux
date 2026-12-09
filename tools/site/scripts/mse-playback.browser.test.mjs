@@ -291,8 +291,12 @@ async function seekThroughDash(browserType) {
           player.removeEventListener("seeked", onSeeked);
         }
       };
+      let startup;
       try {
-        await play;
+        await Promise.race([play, new Promise((_, reject) => {
+          startup = setTimeout(() => reject(new Error("playback did not start")), 10000);
+        })]);
+        clearTimeout(startup);
         await until(() => video.currentTime > 0.25, "playback");
         const forward = await seek(8.37);
         await until(() => video.currentTime > forward.target + 0.12, "playback after forward seek");
@@ -303,6 +307,7 @@ async function seekThroughDash(browserType) {
         const paused = await seek(5.61);
         return { duration: video.duration, frame, forward, backward, paused };
       } finally {
+        clearTimeout(startup);
         player.dispose();
       }
     });

@@ -388,7 +388,7 @@ class Core final : public MediaSourceClient,
     frames_.dropped = std::max(frames_.dropped, snapshot.dropped_video_frames);
     frames_.corrupted =
         std::max(frames_.corrupted, snapshot.corrupted_video_frames);
-    if (snapshot.epoch != ticket_ || !AdmitPosition(snapshot.current_time)) {
+    if (snapshot.epoch != ticket_ || !AdmitPosition(snapshot)) {
       return;
     }
     snapshot_ = snapshot;
@@ -414,8 +414,8 @@ class Core final : public MediaSourceClient,
     GrantEligible();
   }
 
-  void OnBufferedChanged(uint32_t track_id,
-                         std::vector<BufferedRange> buffered) override {
+  void OnBufferedChanged(uint32_t track_id, std::vector<BufferedRange> buffered,
+                         MediaTime trimmed_end) override {
     if (stopped_) {
       return;
     }
@@ -425,15 +425,15 @@ class Core final : public MediaSourceClient,
     }
     track->buffered = std::move(buffered);
     PruneRandomAccessPoints(*track);
+    if (trimmed_end.is_finite() && track->settled_end.is_finite()) {
+      track->settled_end = std::min(track->settled_end, trimmed_end);
+    }
     if (failed_ || !track->appended || !track->settled_end.is_finite()) {
       return;
     }
     const MediaTime position = EstimatedTime();
-    const MediaTime expected_end = duration_.is_finite()
-                                       ? std::min(track->settled_end, duration_)
-                                       : track->settled_end;
     if (ContiguousEnd(*track, position) + options_.gap_tolerance <
-        expected_end) {
+        track->settled_end) {
       Fail(absl::DataLossError(
                "the user agent evicted media ahead of the playhead"),
            PortErrorCategory::kOutput, RecoveryHint::kRecreate);
@@ -479,8 +479,13 @@ class Core final : public MediaSourceClient,
     driver_->SetTimeline(timeline);
   }
 
-  bool AdmitPosition(MediaTime position) {
-    if (seek_target_.is_finite() && position != nudged_to_ &&
+  bool AdmitPosition(const ElementSnapshot& snapshot) {
+    const MediaTime position = snapshot.current_time;
+    const bool clamped_to_end =
+        snapshot.ended && duration_.is_finite() && seek_target_ > duration_ &&
+        position >= duration_ - options_.gap_tolerance &&
+        position <= duration_ + options_.gap_tolerance;
+    if (seek_target_.is_finite() && position != nudged_to_ && !clamped_to_end &&
         (position < seek_target_ - options_.gap_tolerance ||
          position > seek_target_ + options_.gap_tolerance)) {
       return false;

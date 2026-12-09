@@ -537,7 +537,17 @@ void FakeMediaSource::EvictByUserAgent(uint32_t track_id, MediaTime start,
     return stored.start >= start && stored.start < end;
   });
   if (client_ != nullptr) {
-    client_->OnBufferedChanged(track_id, Merge(segments));
+    client_->OnBufferedChanged(track_id, Merge(segments), MediaTime::Unknown());
+  }
+}
+
+void FakeMediaSource::TrimByDriver(uint32_t track_id, MediaTime end) {
+  std::vector<FakeSegment>& segments = stored_[track_id];
+  std::erase_if(segments, [end](const FakeSegment& stored) {
+    return stored.start >= end;
+  });
+  if (client_ != nullptr) {
+    client_->OnBufferedChanged(track_id, Merge(segments), end);
   }
 }
 

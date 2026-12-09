@@ -875,6 +875,7 @@ TEST_F(MsePlayerTest, TheSeekEpochNeedsAPositionNearTheTarget) {
   old_position.epoch = ticket_;
   old_position.ready_state = ElementReadyState::kHaveEnoughData;
   old_position.advancing = true;
+  old_position.ended = true;
   old_position.total_video_frames = 3;
   source_.Deliver(old_position);
   EXPECT_EQ(Now(), Ms(42000));
@@ -891,6 +892,28 @@ TEST_F(MsePlayerTest, TheSeekEpochNeedsAPositionNearTheTarget) {
   source_.Deliver(at_target);
   EXPECT_THAT(States(), ElementsAre("ready"));
   EXPECT_EQ(Now(), Ms(42000));
+}
+
+TEST_F(MsePlayerTest, ASeekClampedToTheEndOfTheMediaIsAdmitted) {
+  Create({VideoStream()});
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(40000), .seekable = std::nullopt})
+          .ok());
+  Fill(kVideo, 0, 4000);
+  source_.Notify();
+  static_cast<void>(Events());
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(42000)).ok());
+  runner_->RunPending();
+  static_cast<void>(Events());
+
+  ElementSnapshot clamped = source_.Snapshot();
+  clamped.current_time = Ms(40000);
+  source_.Deliver(clamped);
+  EXPECT_EQ(Now(), Ms(42000));
+  clamped.ended = true;
+  source_.Deliver(clamped);
+  EXPECT_EQ(Now(), Ms(40000));
 }
 
 TEST_F(MsePlayerTest, FlushKeepsThePositionAndEmptiesTheBuffers) {
@@ -1222,8 +1245,28 @@ TEST_F(MsePlayerTest, BufferRemovalBeyondANewDurationIsExpected) {
   ASSERT_TRUE(
       player_->SetTimeline({.duration = Ms(6000), .seekable = std::nullopt})
           .ok());
-  source_.EvictByUserAgent(kVideo, Ms(6000), Ms(12000));
+  source_.TrimByDriver(kVideo, Ms(6000));
   EXPECT_THAT(Events(), IsEmpty());
+}
+
+TEST_F(MsePlayerTest, ATrimStaysExpectedAfterANewerLongerDuration) {
+  Create({VideoStream()});
+  Fill(kVideo, 0, 6000);
+  Fill(kVideo, 6000, 6000);
+  source_.Notify();
+  static_cast<void>(Events());
+
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(6000), .seekable = std::nullopt})
+          .ok());
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(12000), .seekable = std::nullopt})
+          .ok());
+  source_.TrimByDriver(kVideo, Ms(6000));
+  EXPECT_THAT(Events(), IsEmpty());
+
+  source_.EvictByUserAgent(kVideo, Ms(0), Ms(6000));
+  EXPECT_THAT(Events(), ElementsAre("error:DATA_LOSS:1:1"));
 }
 
 TEST_F(MsePlayerTest, ElementErrorsMapToPortErrors) {
