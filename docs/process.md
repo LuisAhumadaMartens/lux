@@ -104,6 +104,11 @@ cancelled and passes when the gate skipped the macOS jobs; helper tests require 
 `pull_request` to declare this policy. The dependency scan runs on a pull request only with `full-ci`, and
 workflow edits start it only when they change `dependency-scan.yml`; the daily and weekly schedules remain.
 
+The Web MSE conformance workflow ([`web-conformance.yml`](../.github/workflows/web-conformance.yml)) builds the
+WebAssembly engine on macOS and plays the [MSE conformance streams](architecture/web-port.md#tests) in Chromium,
+Firefox, and WebKit. It runs on relevant pushes to `main` and on relevant pull requests with `full-ci`. It also
+runs each Tuesday at 03:41 UTC and supports manual dispatch.
+
 [ADR-0021](adr/0021-testing-strategy.md) defines the testing strategy and the merge/release evidence
 boundary. The table below describes implemented jobs, not its staged future gates. Missing assets,
 calibrated thresholds or real-device/output results remain explicit evidence gaps, not passing checks.

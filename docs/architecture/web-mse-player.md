@@ -162,16 +162,23 @@ is already ended, so a reopening by a removal cannot end the source a second tim
 
 ## Tests
 
-`penumbra_web_mse_test` has two suites, and `mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (64 cases) and `MsePlayerTruncationTest` (19 cases) drive the player against a fake driver:
+`mp4_fragment_muxer_fuzzer` runs arbitrary sample bytes through the muxer. `MsePlayerTest` (64 cases) and `MsePlayerTruncationTest` (19 cases) drive the player against a fake driver:
 initialisation order, grants, ready and presenting transitions, extrapolated media time, seek generations,
 flush generations, output conditions (display box, drop trigger and its restarts), gap closing, end of stream, back-buffer eviction at random access points, quota failures with ordered
 retry, streaming pause, user-agent eviction and error mapping. `Mp4FragmentMuxerTest` (13 cases) muxes samples and
 parses the result back with `umbra::demux::Mp4Demuxer`, checking streams, sample bytes, decode, and presentation
 timestamps, key frames, ADTS stripping, discontinuities, and every rejected input.
 
+`TsTransmuxSyncTest` (4 streams) demuxes MPEG transport streams, muxes each track in grants of the player's size,
+parses the fragments back and requires every presentation and decode timestamp to be the source timestamp plus the
+decode bias. Both buffers use the same `timestampOffset`, so the transmux adds no offset between audio and video.
+The [browser tests](web-port.md#tests) also check the relative timing of the buffered ranges.
+
 ## Open work for #147
 
 - Remuxing MPEG-TS, Matroska video that is not yet carried, and packed audio (the Layer 2 task, #345) beyond the
   codecs listed earlier. The Opus and FLAC records of Matroska are already normalised.
-- Browser conformance on Firefox and WebKit and Chrome on Android, and the iPhone device check.
-- The transmux A/V offset proof, and the `MediaCapabilities.decodingInfo` probe results in stats.
+- Browser conformance on Chrome on Android and the iPhone device check. The [web port tests](web-port.md#tests)
+  cover progressive MP4, HLS TS, HLS fMP4 and DASH in desktop Chromium, Firefox, and WebKit.
+- Picture and sound capture against the [ADR-0024 tolerance](../adr/0024-media-clock-and-av-sync.md#sync-tolerance-and-measurement),
+  and the `MediaCapabilities.decodingInfo` probe results in stats.
