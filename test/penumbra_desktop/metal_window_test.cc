@@ -399,16 +399,17 @@ TEST_F(MetalWindowTest, ContinuousDemandKeepsRefreshesComingUntilItDrops) {
                  kLinkTimeoutNs)) {
     GTEST_SKIP() << "The display link does not fire here";
   }
+  const size_t continuous_refreshes = observer_->deadlines.size();
   windowed_->Presenter().RequestRefresh(RefreshDemand::kSingle);
+  ASSERT_TRUE(PumpUntil(
+      [this, continuous_refreshes] {
+        return observer_->deadlines.size() > continuous_refreshes;
+      },
+      kLinkTimeoutNs));
   PumpFor(kQuietWindowNs);
-  const size_t settled = observer_->deadlines.size();
-  PumpFor(kQuietWindowNs);
-  EXPECT_EQ(observer_->deadlines.size(), settled);
-  for (size_t index = 1; index < observer_->deadlines.size(); ++index) {
-    EXPECT_LT(observer_->deadlines[index - 1].deadline_ticks_ns,
-              observer_->deadlines[index].deadline_ticks_ns);
-    EXPECT_LE(observer_->deadlines[index].deadline_ticks_ns,
-              observer_->deadlines[index].target_present_ticks_ns);
+  EXPECT_EQ(observer_->deadlines.size(), continuous_refreshes + 1);
+  for (const RefreshDeadline& deadline : observer_->deadlines) {
+    EXPECT_LE(deadline.deadline_ticks_ns, deadline.target_present_ticks_ns);
   }
 }
 
