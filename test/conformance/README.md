@@ -266,3 +266,77 @@ fails unless the CTest label selection equals `assets.py list --tags`.
   then fails unless a second run serves every clip from the cache.
 - **Probe remote conformance vectors** runs on full CI and probes the remote streams and every download URL, then
   downloads and probes the downloads of up to 16 MiB. A failure reports an outage or link rot and fails `ci-ok`.
+
+## Evidence tests
+
+An evidence test plays a stamped clip with `lux-cli --headless --evidence`, checks the log it wrote with
+[`tools/evidence/check.py`](../../tools/evidence/check.py) and passes when every required rule passes
+([playback evidence](../../docs/architecture/playback-evidence.md)). They exist only with
+`-DLUX_CONFORMANCE_ASSETS=ON` on a desktop build and need FFmpeg to generate the clips.
+
+```sh
+cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON
+cmake --build --preset debug --target lux-cli
+ctest --preset debug -R '^conformance\.evidence\.' --output-on-failure
+```
+
+### Adding a test
+
+Declare it in [`CMakeLists.txt`](CMakeLists.txt):
+
+```cmake
+lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
+  REQUIRE C0 C1 C2 C4 C5 C6 C7 C10 C11 C12 C13
+  ALLOW clock_rate_ppm=70000)
+```
+
+- The test is named `conformance.evidence.<clip>.<NAME>` and has the label `conformance`. It needs the clip's
+  `conformance.asset.<clip>` fixture, and its own name is a fixture that later tests can require.
+- The clip's `evidence/<clip>.expect.json` states what the content is. `REQUIRE` adds the rules that decide the
+  result to the ones that file requires, and `ALLOW key=value` sets a field of the expectation's `allow` object
+  (a pair is written `av_offset_us=-60000,40000`). The merged expectation is saved with the run.
+- `SCENARIO` is a scenario file that `lux-cli --scenario` applies, relative to this directory. `SET` passes a
+  setting with `--set`. Software decoding (`decode.prefer_hardware=never`) is always selected, so that stamps are
+  readable. A progressive clip plays from a file URL and any other clip from a loopback HTTP server that answers
+  range requests.
+- `ATTEMPTS <n>` (default 3) repeats a run whose check fails, up to n times, and passes when one attempt passes: the
+  rules measure real time, which a busy machine disturbs. A fault that is really there fails every attempt, and the
+  earlier attempts stay in `attempt-<n>/` next to the last one. Playing tests take a lock, so that they do not
+  disturb one another.
+- A **negative test** takes the log of an earlier test of the same clip, edits it, and expects the checker to
+  notice: `FROM play_through FAULT <fault> EXPECT_FAILED <rules>`. The faults are `drop-frame`,
+  `duplicate-frame` and `audio-gap` (100 ms). It passes when the named rules fail, and fails when the checker
+  accepts the edited log or fails other rules only.
+
+[`evidence_playback.py`](evidence_playback.py) is the driver. Its exit status is 0 for a pass, 1 for a failed
+check and 2 for a mistake in the test itself. A player that crashes, is killed by a signal, exits with a failure
+status or does not finish within its time limit gives a failed C0 whatever its log holds, because a partial log
+could still look complete. [`test_evidence_playback.py`](test_evidence_playback.py) tests the driver with fake
+players and runs without the assets.
+
+### Values measured for the headless run
+
+- `clock_rate_ppm=70000` (7 %) for C13. The headless audio device is SDL's dummy driver, whose clock runs 1 % to
+  4 % slow against the monotonic clock on macOS (-13 800 to -37 600 ppm per presenting stretch measured on arm64),
+  so the allowance leaves room for a slower machine. A windowed run with real audio keeps the clock within 300 ppm
+  over a long clip, so a windowed test would keep the default.
+- `lateness_us=33333` for the 60 frames per second clip. The headless sink takes due frames on a 60 Hz timer, so a
+  frame is taken up to one timer period after its time: the largest lateness measured was 20 600 µs, more than one
+  frame at 60 frames per second.
+- C9 is not required, because the dummy device gives no real output latency. Require it only where the audio clock
+  is real.
+
+### Reading a failing run
+
+Each run leaves its files in `<build>/test/conformance/evidence-runs/<clip>.<NAME>/`: `log.jsonl` (the evidence
+log), `expect.json` (the merged expectation), `report.json` (every rule with its status, its message, and the log lines
+it names), `report.txt` (the checker's output) and `lux-cli.log` (what the player printed). A failing test prints
+the report and the player output. A line such as
+
+```text
+C1 failed (required): every frame once and in order: ticket 1: frame 20 is missing [lines 75, 80]
+```
+
+names the rule, what was wrong and the lines of `log.jsonl` to read. The rules are in
+[playback evidence](../../docs/architecture/playback-evidence.md#rules-of-the-checker). The Linux GCC and macOS
+build jobs upload the same directory in their reports artefacts.
