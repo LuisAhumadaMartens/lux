@@ -19,6 +19,9 @@ inline constexpr int kGlyphPadding = 1;
 inline constexpr int kCaptionGlyphAtlasSafetyDivisor = 4;
 inline constexpr int kCaptionMinimumSafeAreaPercent = 80;
 inline constexpr std::int64_t kCaptionDiagnosticIntervalMs = 5000;
+inline constexpr float kCaptionEdgeThicknessFraction = 0.06F;
+inline constexpr float kCaptionEdgeDiagonal = 0.70710678F;
+inline constexpr float kCaptionDropShadowReach = 1.5F;
 
 inline constexpr std::size_t kSpinnerDots = 8;
 

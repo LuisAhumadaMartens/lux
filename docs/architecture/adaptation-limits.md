@@ -131,7 +131,7 @@ source and the player now use them:
   and `abr.cap_to_viewport` from its settings store at the time of the call, so changing either while a stream plays
   applies at the next decision.
 
-No port reports conditions yet, so a display or an overload cap appears only once a port does. The remaining work is one issue each, listed in #997: the web port, the desktop port, the per-rendition capability answers, the
+The web port reports both facts (#1011, [MSE player](web-mse-player.md#output-conditions)). The remaining work is one issue each, listed in #997: the desktop port, the per-rendition capability answers, the
 statistics, the evidence tests, and the forward-buffer replacement for an overload.
 
 ## Tests

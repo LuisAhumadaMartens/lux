@@ -20,6 +20,8 @@
 #include "absl/time/time.h"
 #include "penumbra/interface/callback_dispatcher.h"
 #include "penumbra/interface/decoded_frame.h"
+#include "penumbra/interface/decoder_types.h"
+#include "penumbra/interface/drop_attribution.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/interface.h"
 #include "penumbra/interface/media_time.h"
@@ -91,9 +93,12 @@ bool Contains(const BufferedRange& range, MediaTime position) {
 class Core final : public MediaSourceClient,
                    public std::enable_shared_from_this<Core> {
  public:
-  Core(SeekTicket ticket, std::shared_ptr<PlayerCallbacks> callbacks,
+  Core(SeekTicket ticket, const DecoderSettings& decoder,
+       std::shared_ptr<PlayerCallbacks> callbacks,
        MsePlayerDependencies dependencies, std::vector<Track> tracks)
       : ticket_(ticket),
+        drops_(decoder.dropped_frames_max_percent,
+               TimeDelta::FromMilliseconds(decoder.dropped_frames_window_ms)),
         callbacks_(std::move(callbacks)),
         driver_(std::move(dependencies.driver)),
         muxers_(std::move(dependencies.muxers)),
@@ -101,9 +106,14 @@ class Core final : public MediaSourceClient,
         now_(std::move(dependencies.now)),
         options_(dependencies.options),
         tracks_(std::move(tracks)),
+        has_video_(std::ranges::any_of(tracks_,
+                                       [](const Track& track) {
+                                         return track.type ==
+                                                StreamType::kVideo;
+                                       })),
         anchor_at_(now_()) {}
 
-  absl::Status Open(bool preserves_pitch) {
+  absl::Status Open(const PlayerConfig& config) {
     OpenRequest request;
     request.epoch = ticket_;
     request.timestamp_offset = TimeDelta::Zero() - options_.decode_bias;
@@ -112,7 +122,8 @@ class Core final : public MediaSourceClient,
           {.track_id = track.id, .mime_type = track.muxer->MimeType()});
     }
     driver_->Open(std::move(request), this);
-    driver_->SetPreservesPitch(preserves_pitch);
+    UpdateTimeline(config.timeline);
+    driver_->SetPreservesPitch(config.preserves_pitch);
     driver_->SetPlaybackRate(0.0);
     ScheduleService();
     if (failed_) {
@@ -237,6 +248,7 @@ class Core final : public MediaSourceClient,
       return absl::InvalidArgumentError("seek position must be finite");
     }
     StartGeneration(ticket, position);
+    seek_target_ = position;
     driver_->Reset(ticket, position);
     ScheduleService();
     return absl::OkStatus();
@@ -265,7 +277,16 @@ class Core final : public MediaSourceClient,
     anchor_media_ = EstimatedTime();
     anchor_at_ = now_();
     rate_ = rate;
+    drops_restart_ = true;
     driver_->SetPlaybackRate(rate);
+    return absl::OkStatus();
+  }
+
+  absl::Status SetTimeline(const Timeline& timeline) {
+    if (stopped_) {
+      return absl::FailedPreconditionError("player is stopped");
+    }
+    UpdateTimeline(timeline);
     return absl::OkStatus();
   }
 
@@ -313,6 +334,9 @@ class Core final : public MediaSourceClient,
     snapshot.frames.dropped = dropped;
     snapshot.frames.decoded = total > dropped ? total - dropped : 0;
     snapshot.frames.corrupted = Since(frames_.corrupted, baseline_.corrupted);
+    snapshot.output = {.display_width = display_width_,
+                       .display_height = display_height_,
+                       .overload_height = overload_height_};
     return snapshot;
   }
 
@@ -378,7 +402,15 @@ class Core final : public MediaSourceClient,
     frames_.dropped = std::max(frames_.dropped, snapshot.dropped_video_frames);
     frames_.corrupted =
         std::max(frames_.corrupted, snapshot.corrupted_video_frames);
+    const bool shown =
+        has_video_ && snapshot.display_width > 0 && snapshot.display_height > 0;
+    display_width_ = shown ? snapshot.display_width : 0;
+    display_height_ = shown ? snapshot.display_height : 0;
     if (snapshot.epoch != ticket_) {
+      return;
+    }
+    ObserveDrops(snapshot);
+    if (!AdmitPosition(snapshot)) {
       return;
     }
     snapshot_ = snapshot;
@@ -404,8 +436,8 @@ class Core final : public MediaSourceClient,
     GrantEligible();
   }
 
-  void OnBufferedChanged(uint32_t track_id,
-                         std::vector<BufferedRange> buffered) override {
+  void OnBufferedChanged(uint32_t track_id, std::vector<BufferedRange> buffered,
+                         MediaTime trimmed_end) override {
     if (stopped_) {
       return;
     }
@@ -415,6 +447,9 @@ class Core final : public MediaSourceClient,
     }
     track->buffered = std::move(buffered);
     PruneRandomAccessPoints(*track);
+    if (trimmed_end.is_finite() && track->settled_end.is_finite()) {
+      track->settled_end = std::min(track->settled_end, trimmed_end);
+    }
     if (failed_ || !track->appended || !track->settled_end.is_finite()) {
       return;
     }
@@ -461,6 +496,26 @@ class Core final : public MediaSourceClient,
   }
 
  private:
+  void UpdateTimeline(const Timeline& timeline) {
+    duration_ = timeline.duration;
+    driver_->SetTimeline(timeline);
+  }
+
+  bool AdmitPosition(const ElementSnapshot& snapshot) {
+    const MediaTime position = snapshot.current_time;
+    const bool clamped_to_end =
+        snapshot.ended && duration_.is_finite() && seek_target_ > duration_ &&
+        position >= duration_ - options_.gap_tolerance &&
+        position <= duration_ + options_.gap_tolerance;
+    if (seek_target_.is_finite() && position != nudged_to_ && !clamped_to_end &&
+        (position < seek_target_ - options_.gap_tolerance ||
+         position > seek_target_ + options_.gap_tolerance)) {
+      return false;
+    }
+    seek_target_ = MediaTime::Unknown();
+    return true;
+  }
+
   struct Frames {
     uint64_t total = 0;
     uint64_t dropped = 0;
@@ -469,6 +524,32 @@ class Core final : public MediaSourceClient,
 
   static uint64_t Since(uint64_t value, uint64_t baseline) {
     return value > baseline ? value - baseline : 0;
+  }
+
+  void ObserveDrops(const ElementSnapshot& snapshot) {
+    const uint64_t total = snapshot.total_video_frames;
+    const uint64_t dropped = snapshot.dropped_video_frames;
+    const bool measurable =
+        has_video_ && snapshot.advancing && snapshot.video_height > 0;
+    const bool continuing = measurable && !drops_restart_ &&
+                            snapshot.video_height == drops_height_ &&
+                            total >= drops_total_ && dropped >= drops_dropped_;
+    if (continuing) {
+      const std::optional<DropTriggerEvent> event = drops_.RecordBatch(
+          total - drops_total_, dropped - drops_dropped_,
+          TimeDelta::FromMicroseconds(
+              absl::ToInt64Microseconds(snapshot.observed_at)));
+      if (event.has_value() &&
+          (overload_height_ == 0 || snapshot.video_height < overload_height_)) {
+        overload_height_ = snapshot.video_height;
+      }
+    } else {
+      drops_.RestartWindow();
+    }
+    drops_total_ = total;
+    drops_dropped_ = dropped;
+    drops_height_ = snapshot.video_height;
+    drops_restart_ = !measurable;
   }
 
   [[nodiscard]] absl::Status CheckTicket(SeekTicket ticket) const {
@@ -779,8 +860,9 @@ class Core final : public MediaSourceClient,
       return false;
     }
     const MediaTime position = snapshot_->current_time;
-    const bool leading_gap =
-        position == anchor_media_ && NothingBuffered(position);
+    const bool leading_gap = initial_generation_ &&
+                             presentation_ == Presentation::kPending &&
+                             NothingBuffered(position);
     MediaTime target = MediaTime::Unknown();
     for (const Track& track : tracks_) {
       const auto ahead = std::ranges::find_if(
@@ -956,6 +1038,8 @@ class Core final : public MediaSourceClient,
 
   void StartGeneration(SeekTicket ticket, MediaTime position) {
     ticket_ = ticket;
+    initial_generation_ = false;
+    seek_target_ = MediaTime::Unknown();
     anchor_media_ = position;
     anchor_at_ = now_();
     anchor_running_ = false;
@@ -964,6 +1048,7 @@ class Core final : public MediaSourceClient,
     presentation_ = Presentation::kPending;
     end_signalled_ = false;
     baseline_ = frames_;
+    drops_restart_ = true;
     for (Track& track : tracks_) {
       track.needs_initialization = true;
       track.granted = false;
@@ -1028,6 +1113,7 @@ class Core final : public MediaSourceClient,
   }
 
   SeekTicket ticket_;
+  DropAttribution drops_;
   std::shared_ptr<PlayerCallbacks> callbacks_;
   std::unique_ptr<MediaSourceDriver> driver_;
   std::shared_ptr<FragmentMuxerFactory> muxers_;
@@ -1035,7 +1121,11 @@ class Core final : public MediaSourceClient,
   std::function<absl::Duration()> now_;
   MsePlayerOptions options_;
   std::vector<Track> tracks_;
+  bool has_video_;
   std::optional<ElementSnapshot> snapshot_;
+  MediaTime duration_ = MediaTime::Unknown();
+  MediaTime seek_target_ = MediaTime::Unknown();
+  bool initial_generation_ = true;
   Presentation presentation_ = Presentation::kPending;
   MediaTime anchor_media_ = MediaTime::Zero();
   absl::Duration anchor_at_;
@@ -1044,6 +1134,13 @@ class Core final : public MediaSourceClient,
   double rate_ = 0.0;
   Frames frames_;
   Frames baseline_;
+  uint64_t drops_total_ = 0;
+  uint64_t drops_dropped_ = 0;
+  int32_t drops_height_ = 0;
+  bool drops_restart_ = true;
+  int32_t display_width_ = 0;
+  int32_t display_height_ = 0;
+  int32_t overload_height_ = 0;
   uint64_t next_operation_ = 1;
   bool streaming_ = true;
   bool end_signalled_ = false;
@@ -1091,6 +1188,10 @@ class MsePlayer final : public Player {
   absl::Status SetPlaybackRate(double rate) override {
     const PortCallScope scope;
     return core_->SetPlaybackRate(rate);
+  }
+  absl::Status SetTimeline(const Timeline& timeline) override {
+    const PortCallScope scope;
+    return core_->SetTimeline(timeline);
   }
   absl::Status SetPreservesPitch(bool preserves_pitch) override {
     const PortCallScope scope;
@@ -1218,10 +1319,10 @@ absl::StatusOr<std::unique_ptr<Player>> CreateMsePlayer(
     track.muxer = *std::move(muxer);
     tracks.push_back(std::move(track));
   }
-  auto core =
-      std::make_shared<Core>(config.initial_ticket, std::move(callbacks),
-                             std::move(dependencies), std::move(tracks));
-  if (absl::Status opened = core->Open(config.preserves_pitch); !opened.ok()) {
+  auto core = std::make_shared<Core>(
+      config.initial_ticket, config.decoder, std::move(callbacks),
+      std::move(dependencies), std::move(tracks));
+  if (absl::Status opened = core->Open(config); !opened.ok()) {
     return opened;
   }
   return std::make_unique<MsePlayer>(std::move(core));

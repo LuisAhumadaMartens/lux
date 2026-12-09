@@ -57,12 +57,19 @@ successful snapshot, or uses an empty one until the first success. The window dr
 sequence, including repeated frames while paused. The player and window must remain on that sequence, and the player
 must outlive calls on the window.
 
-The compositor applies enabled, size scale, foreground and background colour and opacity. Unset fields preserve the
-existing cue or renderer style. Size scales authored or default glyph sizes, padding and caption box height. Invalid
-opacities and scales, and scales that would produce a box or glyph larger than one quarter of the glyph atlas at the
-current pixel density, are logged and ignored; unsupported glyph sizes are logged and skipped. Font family, edge,
-window preferences are not yet painted. The position offset translates the desktop caption group by a
-percentage of the viewport height, clamping it to the viewport while preserving spacing between cues.
+The compositor applies enabled, size scale, foreground, background and window colour and opacity, and edge style.
+Unset fields preserve the existing cue or renderer style. Size scales authored or default glyph sizes, padding and
+caption box height. Invalid opacities and scales, and scales that would produce a box or glyph larger than one quarter
+of the glyph atlas at the current pixel density, are logged and ignored; unsupported glyph sizes are logged and
+skipped. The window is a rounded box one padding wider on every side than the caption background, painted behind it.
+It is drawn only when the window opacity is set and above zero; without a window colour it is black. Each caption gets
+its own window. The edge is drawn by repeating the glyphs at offsets before the glyphs themselves, with an offset of 6
+per cent of the glyph size and at least one pixel. The uniform style repeats the glyphs in black at eight directions,
+and the drop shadow once in black down and to the right by one and a half offsets. A raised edge puts a white copy
+up and to the left and a black copy down and to the right, and a depressed edge swaps the two. The edge uses the
+opacity of the text, and it applies to every text cue, including ASS cues. There is no edge colour preference, so the
+edge colours are fixed. Font family preferences are not yet painted. The position offset translates the desktop
+caption group by a percentage of the viewport height, clamping it to the viewport while preserving spacing between cues.
 When the group is taller than the viewport, the offset is limited to avoid increasing overflow.
 An unset or zero offset preserves existing placement. Bitmap captions and automatic track selection are not wired into
 the desktop window.
