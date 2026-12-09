@@ -110,6 +110,19 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   endforeach()
 endif()
 
+if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
+    AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  set(_periods_id dashif-livesim2-testpic-2s-multi-period-live)
+  lux_add_test(NAME "conformance.dash_periods.${_periods_id}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/dash_periods.py"
+      "$<TARGET_FILE:lux-cli>" --asset-id "${_periods_id}"
+      --output "${CMAKE_CURRENT_BINARY_DIR}/dash_periods"
+    LABELS conformance
+    PROPERTIES
+      SKIP_RETURN_CODE 77
+      TIMEOUT 600)
+endif()
+
 if(LUX_CONFORMANCE_ASSETS AND TARGET frame_stamp_tool)
   foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
     if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
@@ -158,6 +171,9 @@ add_test(NAME conformance_tools_unittests
 add_test(NAME conformance_desktop_playback_unittests
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_desktop_playback.py")
+add_test(NAME conformance_dash_periods_unittests
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_dash_periods.py")
 add_test(NAME conformance_tag_labels
   COMMAND "${Python3_EXECUTABLE}" "${_assets}" check-labels
     --ctest "${CMAKE_CTEST_COMMAND}"
@@ -166,5 +182,6 @@ add_test(NAME conformance_tag_labels
     --combination progressive,h264)
 set_tests_properties(
   conformance_manifest_validation conformance_attribution_current
-  conformance_tools_unittests conformance_desktop_playback_unittests conformance_tag_labels
+  conformance_tools_unittests conformance_desktop_playback_unittests
+  conformance_dash_periods_unittests conformance_tag_labels
   PROPERTIES LABELS conformance_tools)

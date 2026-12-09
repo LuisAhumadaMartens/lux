@@ -15,7 +15,7 @@ Third-party works are credited on the generated
 |------|--------|-----------|---------------|
 | `download` | A file fetched from one of its `urls`, tried in order. | `sha256` and `size` are required and checked while downloading and on every cache hit. | Blocking tests, once fetched. |
 | `generated` | A committed FFmpeg `lavfi` script in [`generators/`](generators/). | The output is probed with `ffprobe` against `expected` (codecs, profile and level, dimensions, frame rate, frame count, sample rate, channels, duration). DASH generators write an MPD and its sibling segments; the cache retains the complete generated directory. Encoder versions change the bytes, so no digest is pinned. | Blocking tests, offline. |
-| `remote` | A public HLS or DASH presentation streamed from its publisher. | The `urls` must answer with an HLS playlist or a DASH MPD. Live and moving content has no fixed digest or duration. | The **Probe remote conformance vectors** job only. |
+| `remote` | A public HLS or DASH presentation streamed from its publisher. | The `urls` must answer with an HLS playlist or a DASH MPD. Live and moving content has no fixed digest or duration. | The **Probe remote conformance vectors** job, and the [live multi-period playback test](#live-multi-period-playback). |
 
 ## Manifest format
 
@@ -257,8 +257,36 @@ the attribution-page check, the tool unit tests and `conformance_tag_labels`,
 which runs `ctest --show-only` for every tag and for `progressive,h264` and
 fails unless the CTest label selection equals `assets.py list --tags`.
 
+## Live multi-period playback
+
+`conformance.dash_periods.dashif-livesim2-testpic-2s-multi-period-live` plays the DASH-IF livesim2 `periods_60`
+stream, which starts a new period every minute, with `lux-cli --headless --scenario --evidence` for six minutes.
+[`dash_periods.py`](dash_periods.py) then judges the [playback evidence](../../docs/architecture/playback-evidence.md):
+
+- `tools/evidence/check.py` must pass C0 (the log is complete), C7 (audio is contiguous), C10 (state and event
+  grammar), C11 (no `waiting` once playing) and C12 (`currentTime` never decreases).
+- Video and audio must each cross at least five period boundaries.
+- The video frames, presented and dropped together, must follow each other with no jump or repeat, no frame may be
+  dropped within a second of a boundary, no two presented frames may be more than 500 ms apart on the monotonic
+  clock, and the port must never starve.
+
+The test needs the network and six minutes, so it is skipped (exit 77) unless `LUX_RUN_LIVE_CONFORMANCE` is `1`,
+and also when the server cannot be reached. The log, the scenario and the console output stay in
+`build/<preset>/test/conformance/dash_periods`.
+
+```sh
+cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON
+cmake --build --preset debug --target lux-cli
+LUX_RUN_LIVE_CONFORMANCE=1 ctest --preset debug -R '^conformance\.dash_periods\.' --output-on-failure
+```
+
+Headless playback uses null video output and a dummy audio device, so a pass shows that the player takes every
+frame and audio sample across the boundaries. It doesn't show that a display or a speaker reproduced them.
+
 ## Continuous integration
 
+- **DASH multi-period live playback** runs this playback test on Linux once a week and on request, outside `ci-ok`, and
+  keeps the evidence for download.
 - **Validate conformance manifest** (blocking, part of `ci-ok`): validates the
   manifest, rejects a stale attribution page, runs the tool unit tests (a local
   `http.server` fixture, no real network) with PyYAML parity required, and

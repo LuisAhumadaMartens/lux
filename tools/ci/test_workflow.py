@@ -240,6 +240,21 @@ class WorkflowTest(unittest.TestCase):
             if action.startswith("actions/"):
                 self.assertRegex(action, r"\Aactions/[^@]+@[0-9a-f]{40}\Z")
 
+    def test_dash_period_playback_is_schedule_and_dispatch_only(self):
+        _, workflow = load("dash-periods.yml")
+        self.assertEqual(set(workflow["on"]), {"schedule", "workflow_dispatch"})
+        job = workflow["jobs"]["playback"]
+        self.assertNotIn("continue-on-error", job)
+        steps = {step["name"]: step for step in job["steps"]}
+        play = steps["Play across the period boundaries"]
+        self.assertEqual(play["env"]["LUX_RUN_LIVE_CONFORMANCE"], "1")
+        self.assertIn("--no-tests=error", play["run"])
+        self.assertIn("-DLUX_CONFORMANCE_ASSETS=ON", steps["Configure debug"]["run"])
+        for step in job["steps"]:
+            action = step.get("uses", "")
+            if action.startswith("actions/"):
+                self.assertRegex(action, r"\Aactions/[^@]+@[0-9a-f]{40}\Z")
+
     def test_remote_probe_reports_its_result_to_ci_ok(self):
         jobs = self.workflow["jobs"]
         remote = jobs["conformance-remote"]
