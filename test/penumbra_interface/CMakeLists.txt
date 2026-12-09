@@ -6,6 +6,7 @@ add_executable(penumbra_interface_test
   shared_bytes_test.cc
   encryption_info_test.cc
   encoded_sample_test.cc
+  drop_attribution_test.cc
   evidence_test.cc
   stream_info_test.cc)
 target_link_libraries(penumbra_interface_test PRIVATE

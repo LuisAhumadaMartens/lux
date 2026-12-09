@@ -10,7 +10,7 @@ import { test } from "node:test";
 const playwrightModule = process.env.LUX_PLAYWRIGHT_PATH
   ? await import(pathToFileURL(resolve(process.env.LUX_PLAYWRIGHT_PATH)))
   : await import("playwright");
-const { chromium } = playwrightModule;
+const { chromium, webkit } = playwrightModule;
 
 const repositoryRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const bindingsDirectory = resolve(
@@ -128,6 +128,16 @@ async function createFixtureServer() {
       type: name.endsWith(".m3u8") ? "application/vnd.apple.mpegurl" : "video/mp4",
     });
   }
+  const seekDirectory = "test/fixtures/web/dash_seek";
+  for (const name of await readdir(resolve(repositoryRoot, seekDirectory))) {
+    if (name.endsWith(".sh")) {
+      continue;
+    }
+    files.set(`/seek/${name}`, {
+      body: await readText(`${seekDirectory}/${name}`),
+      type: name.endsWith(".mpd") ? "application/dash+xml" : "video/mp4",
+    });
+  }
   files.set("/captions.vtt", {
     body: Buffer.from("WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nHello from a sideloaded file\n"),
     type: "text/vtt",
@@ -183,6 +193,14 @@ async function createFixtureServer() {
 
 const skip = process.env.LUX_TEST_WASM_BINDINGS !== "1";
 
+for (const browserType of [chromium, webkit]) {
+  const browserName = browserType.name();
+  const skipSeek = skip || (browserName === "webkit" && process.env.LUX_TEST_WASM_WEBKIT !== "1");
+  test(`${browserName} completes accurate forward, backward and paused DASH seeks`, { skip: skipSeek }, async () => {
+    await seekThroughDash(browserType);
+  });
+}
+
 for (const [path, fixture] of Object.entries(fixtures)) {
   if (fixture.unplayable) {
     test(`reports an error for ${fixture.label} and stays responsive`, { skip }, async () => {
@@ -192,6 +210,130 @@ for (const [path, fixture] of Object.entries(fixtures)) {
     test(`plays ${fixture.label} through the wasm engine and a media element`, { skip }, async () => {
       await playFixture(path, fixture);
     });
+  }
+}
+
+async function seekThroughDash(browserType) {
+  const { server, origin } = await createFixtureServer();
+  let browser;
+  try {
+    browser = await browserType.launch({ headless: true });
+    const page = await browser.newPage();
+    const failures = [];
+    page.on("pageerror", (error) => failures.push(error.message));
+    await page.goto(`${origin}/`);
+    await page.evaluate(async () => {
+      const { LuxPlayer } = await import("/lux.mjs");
+      const { default: createModule } = await import("/lux_web_bindings.mjs");
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      const player = LuxPlayer.create(await createModule(), { video });
+      player.setSetting("buffer.forward_goal_ms", 2000);
+      player.src = new URL("/seek/manifest.mpd", location.href).href;
+      const button = document.createElement("button");
+      button.textContent = "Play";
+      button.addEventListener("click", () => {
+        globalThis.fixture.play = player.play();
+      });
+      document.body.append(video, button);
+      globalThis.fixture = { player, video };
+    });
+    await page.getByRole("button", { name: "Play" }).click();
+    const result = await page.evaluate(async () => {
+      const { player, video, play } = globalThis.fixture;
+      const frame = 1 / 25;
+      const until = (predicate, label) => new Promise((resolve, reject) => {
+        const deadline = performance.now() + 10000;
+        const poll = () => {
+          if (predicate()) resolve();
+          else if (player.error || video.error || performance.now() > deadline) {
+            reject(new Error(`${label}: ${JSON.stringify({
+              playerTime: player.currentTime, elementTime: video.currentTime,
+              playerError: player.error?.message, elementError: video.error?.message,
+              seeking: player.seeking, readyState: video.readyState,
+            })}`));
+          } else setTimeout(poll, 10);
+        };
+        poll();
+      });
+      const seek = async (target) => {
+        const before = player.currentTime;
+        const buffered = Array.from({ length: video.buffered.length }, (_, index) =>
+          [video.buffered.start(index), video.buffered.end(index)]);
+        let seeking;
+        let seeked;
+        let stale;
+        const observe = () => {
+          if (seeking !== undefined && seeked === undefined) {
+            const time = player.currentTime;
+            if (Math.abs(time - target) > frame) stale ??= time;
+          }
+        };
+        const onSeeking = () => {
+          seeking = player.currentTime;
+          observe();
+        };
+        const onSeeked = () => {
+          observe();
+          seeked = { time: player.currentTime, elementTime: video.currentTime, paused: player.paused };
+        };
+        player.addEventListener("seeking", onSeeking);
+        player.addEventListener("seeked", onSeeked);
+        const observer = setInterval(observe, 4);
+        try {
+          player.currentTime = target;
+          await until(() => seeked !== undefined, `seeked at ${target}`);
+          return { before, buffered, target, seeking, seeked, stale };
+        } finally {
+          clearInterval(observer);
+          player.removeEventListener("seeking", onSeeking);
+          player.removeEventListener("seeked", onSeeked);
+        }
+      };
+      let startup;
+      try {
+        await Promise.race([play, new Promise((_, reject) => {
+          startup = setTimeout(() => reject(new Error("playback did not start")), 10000);
+        })]);
+        clearTimeout(startup);
+        await until(() => video.currentTime > 0.25, "playback");
+        const forward = await seek(8.37);
+        await until(() => video.currentTime > forward.target + 0.12, "playback after forward seek");
+        const backward = await seek(2.31);
+        await until(() => video.currentTime > backward.target + 0.12, "playback after backward seek");
+        player.pause();
+        await until(() => video.paused, "pause");
+        const paused = await seek(5.61);
+        return { duration: video.duration, frame, forward, backward, paused };
+      } finally {
+        clearTimeout(startup);
+        player.dispose();
+      }
+    });
+    assert.deepEqual(failures, []);
+    assert.equal(result.duration, 12);
+    assert.ok(result.forward.target > result.forward.before);
+    assert.ok(result.forward.buffered.length > 0);
+    assert.ok(result.forward.buffered.every(([start, end]) =>
+      result.forward.target < start || result.forward.target >= end));
+    assert.ok(result.backward.target < result.backward.before);
+    for (const seek of [result.forward, result.backward, result.paused]) {
+      const diagnostic = JSON.stringify(seek);
+      assert.equal(seek.stale, undefined, diagnostic);
+      assert.ok(Math.abs(seek.seeking - seek.target) <= result.frame, diagnostic);
+      assert.ok(Math.abs(seek.seeked.time - seek.target) <= result.frame, diagnostic);
+      assert.ok(Math.abs(seek.seeked.elementTime - seek.target) <= result.frame, diagnostic);
+    }
+    assert.equal(result.forward.seeked.paused, false);
+    assert.equal(result.backward.seeked.paused, false);
+    assert.equal(result.paused.seeked.paused, true);
+  } finally {
+    if (browser !== undefined) {
+      await browser.close();
+    }
+    server.closeAllConnections();
+    await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
   }
 }
 
@@ -576,3 +718,63 @@ async function playFixture(path, fixture) {
     await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
   }
 }
+
+test("the engine is told the element's size and the height of the decoded video", { skip }, async () => {
+  const { server, origin } = await createFixtureServer();
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
+    const page = await browser.newPage({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: 1 });
+    const failures = [];
+    page.on("pageerror", (error) => failures.push(error.message));
+    await page.goto(`${origin}/`);
+    await page.evaluate(async () => {
+      const { LuxPlayer } = await import("/lux.mjs");
+      const { default: createModule } = await import("/lux_web_bindings.mjs");
+      const module = await createModule();
+      const reports = [];
+      const exported = module._lux_web_mse_element;
+      module._lux_web_mse_element = (...args) => {
+        reports.push({ displayWidth: args[11], displayHeight: args[12], videoHeight: args[13] });
+        return exported(...args);
+      };
+      const video = document.createElement("video");
+      video.muted = true;
+      video.style.cssText = "display:block;width:200px;height:100px";
+      document.body.append(video);
+      const player = LuxPlayer.create(module, { video });
+      window.probe = { player, video, reports };
+      player.src = new URL("/clip.webm", location.href).href;
+      player.load();
+    });
+    const lastReport = () => page.evaluate(() => window.probe.reports[window.probe.reports.length - 1] ?? null);
+    await page.waitForFunction(() => {
+      const last = window.probe.reports[window.probe.reports.length - 1];
+      return last !== undefined && last.displayWidth === 200 && last.displayHeight === 100 && last.videoHeight === 90;
+    }, undefined, { timeout: 20000 });
+    await page.evaluate(() => {
+      window.probe.video.style.width = "300px";
+      window.probe.video.style.height = "150px";
+    });
+    await page.waitForFunction(() => {
+      const last = window.probe.reports[window.probe.reports.length - 1];
+      return last.displayWidth === 300 && last.displayHeight === 150;
+    }, undefined, { timeout: 20000 });
+    assert.equal((await lastReport()).videoHeight, 90);
+    await page.evaluate(() => {
+      window.probe.video.style.display = "none";
+    });
+    await page.waitForFunction(() => {
+      const last = window.probe.reports[window.probe.reports.length - 1];
+      return last.displayWidth === 0 && last.displayHeight === 0;
+    }, undefined, { timeout: 20000 });
+    assert.deepEqual(failures, []);
+    await page.evaluate(() => window.probe.player.dispose());
+  } finally {
+    if (browser !== undefined) {
+      await browser.close();
+    }
+    server.closeAllConnections();
+    await new Promise((resolveClose, reject) => server.close((error) => error ? reject(error) : resolveClose()));
+  }
+});

@@ -1314,6 +1314,36 @@ text_golden_cases:
     source: api
     golden: caption_style_position_offset.png
     style_keys: [text.position_offset_percent]
+  - id: text-golden-style-edge-uniform
+    format: cue
+    source: api
+    golden: caption_style_edge_uniform.png
+    style_keys: [text.edge]
+  - id: text-golden-style-edge-drop-shadow
+    format: cue
+    source: api
+    golden: caption_style_edge_drop_shadow.png
+    style_keys: [text.edge]
+  - id: text-golden-style-edge-raised
+    format: cue
+    source: api
+    golden: caption_style_edge_raised.png
+    style_keys: [text.edge]
+  - id: text-golden-style-edge-depressed
+    format: cue
+    source: api
+    golden: caption_style_edge_depressed.png
+    style_keys: [text.edge]
+  - id: text-golden-style-window-colour
+    format: cue
+    source: api
+    golden: caption_style_window_colour.png
+    style_keys: [text.window_colour]
+  - id: text-golden-style-window-opacity
+    format: cue
+    source: api
+    golden: caption_style_window_opacity.png
+    style_keys: [text.window_opacity_percent]
   - id: text-golden-style-disabled
     format: cue
     source: api
