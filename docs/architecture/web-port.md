@@ -101,6 +101,23 @@ One `MediaSourceController` serves one engine player.
   picture-in-picture window) and every `<source>` child, disconnects the resize observer, stops the timer, clears
   `src`, calls `load()` and revokes the object URL.
 
+## Media payload copies
+
+The WebAssembly bridge makes one owned JavaScript copy of each MSE append payload with `HEAPU8.slice`.
+The append queue can outlive the native fragment storage and WebAssembly can grow its memory during playback.
+The queue forwards that same array to `SourceBuffer.appendBuffer`.
+ADR-0038 sets no numeric target for these copies, so the test enforces this rule: exactly one heap copy per append
+and no further copy before the browser call.
+
+The Chromium playback test checks both steps during real playback. It reads the sample counts from the muxer's
+`trun` boxes and reports fragment copies and bytes copied per sample. The per-sample figures cover media
+appends that reach the browser, exclude initialisation segments and include the fragment headers in the byte
+count. The measurement covers the bridge and JavaScript queue. The muxer's writes to native fragment storage
+and the browser's handling of the append are outside that boundary.
+
+Run the playback benchmark with `LUX_TEST_WASM_BINDINGS=1 node tools/site/scripts/mse-playback.browser.test.mjs`
+after building the `wasm-release` preset and installing the site's Playwright dependency and Chromium.
+
 ## Task pump
 
 The C API runs posted tasks inside the calls that the embedder makes. In a browser nothing calls in between, so
