@@ -125,9 +125,12 @@ These rules bind the reference player, which implements them (see [media clock](
   uses holds no frame once `TakeDueFrame` returns. The queue guards its slots with a short mutex, because the
   control sequence expires and clears while the sink's thread takes; no call into the port or onto the control
   sequence happens under it.
-- Open frames of a video track never exceed the decoder's frames in flight plus `max_units` plus two: one frame
-  that the sink presents and the player's current frame for `GetCurrentFrame`. A port whose frames own scarce
-  platform objects, such as the browser `VideoFrame` of the WebCodecs path, relies on this bound.
+- With a nonzero `max_units`, the open frames that the decoder, the queue, the sink and the player hold for a
+  video track never exceed the decoder's frames in flight plus `max_units` plus two: one frame that the sink
+  presents and the player's current frame for `GetCurrentFrame`. A `max_units` of zero means no unit cap, so the
+  bound does not apply. A caller that keeps the descriptors that `GetCurrentFrame` returned keeps those frames
+  open as well. A port whose frames own scarce platform objects, such as the browser `VideoFrame` of the
+  WebCodecs path, relies on this bound.
 - `ReferencePlayerOptions` lets a port replace the default flow limits of either stream type when it creates the
   reference player, so a port with a small decoder pool can lower `max_units`. Without an option the limits are
   `PresentationController::DefaultLimits`.
