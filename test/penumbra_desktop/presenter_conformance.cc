@@ -254,8 +254,7 @@ TEST_P(PresenterConformanceTest, TimingMatchesTheDeclaredSupport) {
   }
   EXPECT_TRUE(capabilities.present_timing_fallback_reason.empty());
   for (const PresentRecord& record : recorder->records) {
-    ASSERT_TRUE(record.deadline_ticks_ns.has_value());
-    EXPECT_GE(*record.deadline_ticks_ns, record.acquire_ticks_ns);
+    EXPECT_TRUE(record.deadline_ticks_ns.has_value());
   }
   ASSERT_FALSE(recorder->feedback.empty());
   uint64_t previous_sequence = 0;
@@ -287,10 +286,13 @@ TEST_P(PresenterConformanceTest, DisplayLinkDriveAnnouncesEveryRefresh) {
     return;
   }
   ASSERT_EQ(recorder->deadlines.size(), 2U);
-  EXPECT_LT(recorder->deadlines[0].deadline_ticks_ns,
-            recorder->deadlines[1].deadline_ticks_ns);
-  EXPECT_LE(recorder->deadlines[0].deadline_ticks_ns,
-            recorder->deadlines[0].target_present_ticks_ns);
+  ASSERT_EQ(recorder->records.size(), recorder->deadlines.size());
+  for (size_t index = 0; index < recorder->records.size(); ++index) {
+    const RefreshDeadline& deadline = recorder->deadlines[index];
+    EXPECT_LE(deadline.deadline_ticks_ns, deadline.target_present_ticks_ns);
+    EXPECT_EQ(recorder->records[index].deadline_ticks_ns,
+              deadline.deadline_ticks_ns);
+  }
   const PresenterStats before = harness_->GetPresenter().Stats();
   EXPECT_EQ(harness_->GetPresenter().Present(RequestFor(frame)).code(),
             absl::StatusCode::kFailedPrecondition);

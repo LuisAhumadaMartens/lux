@@ -133,11 +133,14 @@ class ModelPresenter final : public Presenter {
     return capabilities;
   }
 
-  absl::Status RunRefresh(const std::function<absl::Status()>& body) {
+  absl::Status RunRefresh(
+      const std::function<absl::Status()>& body,
+      std::optional<int64_t> deadline_ticks_ns = std::nullopt) {
     ticks_ns_ += kRefreshNs;
-    open_deadline_ =
-        RefreshDeadline{.deadline_ticks_ns = ticks_ns_ + (kRefreshNs / 2),
-                        .target_present_ticks_ns = ticks_ns_ + kRefreshNs};
+    open_deadline_ = RefreshDeadline{
+        .deadline_ticks_ns =
+            deadline_ticks_ns.value_or(ticks_ns_ + (kRefreshNs / 2)),
+        .target_present_ticks_ns = ticks_ns_ + kRefreshNs};
     DeliverFeedback();
     if (observer_ != nullptr) {
       observer_->OnRefreshDue(*open_deadline_);
