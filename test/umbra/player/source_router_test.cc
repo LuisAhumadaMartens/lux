@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <fstream>
 #include <ios>
+#include <iostream>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -42,6 +43,7 @@
 #include "umbra/player/events.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
+#include "umbra/player/tracks.h"
 #include "umbra/source/http_byte_stream_provider.h"
 #include "umbra/source/scheme_registry.h"
 #include "umbra/source/source_resolver.h"
@@ -320,6 +322,112 @@ TEST_F(SourceRouterTest, ForwardsTimelineDateQueriesForDatedHls) {
     }));
     environment_.RunUntilIdle();
   }
+}
+
+TEST_F(SourceRouterTest, ForwardsTrackRestartsToTheAdaptiveSource) {
+  const auto read = [](const std::string& name) {
+    std::ifstream input(std::string(LUX_ADAPTIVE_FIXTURE_DIR) + "/" + name,
+                        std::ios::binary);
+    return std::vector<uint8_t>{std::istreambuf_iterator<char>(input),
+                                std::istreambuf_iterator<char>()};
+  };
+  const auto media_playlist = [](const std::string& rendition) {
+    std::string playlist =
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:2\n"
+        "#EXT-X-PLAYLIST-TYPE:VOD\n";
+    for (int index = 0; index < 4; ++index) {
+      playlist += "#EXTINF:2,\nhttps://media.test/" + rendition + "_" +
+                  std::to_string(index) + ".ts\n";
+    }
+    return playlist + "#EXT-X-ENDLIST\n";
+  };
+  std::map<std::string, std::vector<uint8_t>> bodies;
+  for (const auto& [rendition, file] :
+       std::vector<std::pair<std::string, std::string>>{
+           {"low", "abr_ts_baseline_160x90"},
+           {"high", "abr_ts_high_320x180"}}) {
+    const std::string playlist = media_playlist(rendition);
+    bodies["https://media.test/" + rendition + ".m3u8"] =
+        std::vector<uint8_t>(playlist.begin(), playlist.end());
+    for (int index = 0; index < 4; ++index) {
+      bodies["https://media.test/" + rendition + "_" + std::to_string(index) +
+             ".ts"] = read(file + "_" + std::to_string(index) + ".ts");
+    }
+  }
+  const std::string master =
+      "#EXTM3U\n#EXT-X-VERSION:3\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=160x90,"
+      "CODECS=\"avc1.42c00d\"\nhttps://media.test/low.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180,"
+      "CODECS=\"avc1.64000d\"\nhttps://media.test/high.m3u8\n";
+  provider_ = std::make_shared<source::test::FakeStreamProvider>(
+      std::vector<uint8_t>(master.begin(), master.end()), true, true, 4096);
+  transport_ = std::make_shared<source::test::FakeHttpTransport>();
+  auto registry = std::make_shared<source::SchemeRegistry>();
+  ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
+  auto resolver = std::make_shared<source::SourceResolver>(registry, redactor_);
+  auto create = CreateSourceResolver(resolver, runner_, transport_, redactor_);
+  auto routed =
+      create("fake://example.test/master.m3u8", nullptr, DefaultTextOptions(),
+             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
+  ASSERT_NE(routed, nullptr);
+  auto sink = std::make_shared<RecordingSink>();
+  ASSERT_TRUE(runner_->PostTask([&] { routed->Open(sink); }));
+  size_t served = 0;
+  const auto serve = [&] {
+    for (int round = 0; round < 40; ++round) {
+      provider_->StepAll();
+      environment_.RunUntilIdle();
+      while (served < transport_->Requests().size()) {
+        const std::string url = transport_->Requests().at(served)->request.url;
+        const auto body = bodies.find(url);
+        ASSERT_NE(body, bodies.end()) << url;
+        transport_->Respond(served, 200, {});
+        transport_->Chunk(served, body->second);
+        transport_->Complete(served, 200, body->second.size());
+        ++served;
+        environment_.RunUntilIdle();
+      }
+    }
+  };
+  serve();
+  ASSERT_FALSE(sink->error.has_value());
+  ASSERT_TRUE(sink->description.has_value());
+  const std::vector<player::VideoTrack>& tracks =
+      sink->description->video_tracks;
+  const auto high = std::ranges::find(tracks, 180, &player::VideoTrack::height);
+  ASSERT_NE(high, tracks.end());
+  const penumbra::SeekTicket ticket = 1;
+  constexpr uint32_t kVideoTrack = 1;
+  const pipeline::TrackRestart window{
+      .earliest = penumbra::MediaTime::FromMilliseconds(2000),
+      .latest = penumbra::MediaTime::FromMilliseconds(4000)};
+  const size_t before = transport_->Requests().size();
+  bool unseeked = true;
+  bool selected = false;
+  bool restarted = false;
+  ASSERT_TRUE(runner_->PostTask([&] {
+    unseeked = routed->RestartTrack(ticket, kVideoTrack, window);
+    selected = routed->SelectVideoTrack(high->id);
+    routed->Seek(ticket, penumbra::MediaTime::Zero());
+    restarted = routed->RestartTrack(ticket, kVideoTrack, window);
+  }));
+  environment_.RunUntilIdle();
+  EXPECT_FALSE(unseeked);
+  EXPECT_TRUE(selected);
+  EXPECT_TRUE(restarted);
+  ASSERT_TRUE(runner_->PostTask(
+      [&] { routed->RequestSamples(ticket, kVideoTrack, 4); }));
+  serve();
+  std::vector<std::string> urls;
+  for (size_t index = before; index < transport_->Requests().size(); ++index) {
+    urls.push_back(transport_->Requests().at(index)->request.url);
+  }
+  EXPECT_NE(std::ranges::find(urls, "https://media.test/high_1.ts"),
+            urls.end());
+  EXPECT_EQ(std::ranges::find(urls, "https://media.test/low_1.ts"), urls.end());
+  ASSERT_TRUE(runner_->PostTask([&] { routed->Close(); }));
+  environment_.RunUntilIdle();
 }
 
 TEST_F(SourceRouterTest, RoutesDashManifestToAdaptiveFetching) {

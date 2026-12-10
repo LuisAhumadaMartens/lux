@@ -12,6 +12,7 @@ on:
       - penumbra/web/port/**
       - test/fixtures/decode/av1_main.mp4
       - test/fixtures/web/hls_menu/**
+      - test/fixtures/web/hls_switch/**
       - test/fixtures/web/mse_conformance/**
       - test/umbra/demux/fixtures/progressive_faststart.mp4
       - tools/site/.nvmrc
@@ -32,6 +33,7 @@ on:
       - penumbra/web/port/**
       - test/fixtures/decode/av1_main.mp4
       - test/fixtures/web/hls_menu/**
+      - test/fixtures/web/hls_switch/**
       - test/fixtures/web/mse_conformance/**
       - test/umbra/demux/fixtures/progressive_faststart.mp4
       - tools/site/.nvmrc
