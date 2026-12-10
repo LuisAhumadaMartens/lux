@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -15,7 +16,9 @@
 #include "ladder_fixture.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
+#include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
@@ -80,15 +83,66 @@ class LimitsSink final : public SampleSink {
   std::optional<base::ErrorDetail> error;
 };
 
+class LadderCapabilities final : public penumbra::CapabilityProvider {
+ public:
+  [[nodiscard]] absl::StatusOr<penumbra::DecodingCapability> QueryDecoding(
+      const penumbra::CapabilityRequest& request) const override {
+    ++queries;
+    if (fail) {
+      return absl::UnavailableError("the port cannot answer");
+    }
+    const auto& video = std::get<penumbra::VideoInfo>(request.stream.format);
+    heights.push_back(video.coded_height);
+    const bool codec_supported =
+        unsupported_codec_prefix.empty() ||
+        !request.stream.codec_string.starts_with(unsupported_codec_prefix);
+    const bool supported = codec_supported && !nothing_supported;
+    return penumbra::DecodingCapability{
+        .supported = supported,
+        .smooth = supported && video.coded_height <= smooth_up_to_height,
+        .power_efficient = false,
+        .preferred_output_mode = penumbra::OutputMode::kTexture,
+        .accepts_fragments = false};
+  }
+
+  [[nodiscard]] absl::StatusOr<bool> CanChangeType(
+      const penumbra::StreamConfig& from,
+      const penumbra::StreamConfig& to) const override {
+    static_cast<void>(from);
+    static_cast<void>(to);
+    return false;
+  }
+
+  bool fail = false;
+  bool nothing_supported = false;
+  std::int32_t smooth_up_to_height = std::numeric_limits<std::int32_t>::max();
+  std::string unsupported_codec_prefix;
+  mutable int queries = 0;
+  mutable std::vector<std::int32_t> heights;
+};
+
+struct HarnessOptions {
+  std::optional<settings::Snapshot> snapshot;
+  std::int64_t forward_goal_ms = 30'000;
+  std::shared_ptr<const penumbra::CapabilityProvider> capabilities;
+  std::map<std::string, std::string> codecs;
+};
+
 class LadderHarness {
  public:
   explicit LadderHarness(std::optional<settings::Snapshot> snapshot = {},
                          std::int64_t forward_goal_ms = 30'000)
+      : LadderHarness(HarnessOptions{.snapshot = std::move(snapshot),
+                                     .forward_goal_ms = forward_goal_ms,
+                                     .capabilities = nullptr,
+                                     .codecs = {}}) {}
+
+  explicit LadderHarness(HarnessOptions options)
       : transport_(
             std::make_shared<LadderTransport>(ReadLadderSegmentFixture())),
         sink_(std::make_shared<LimitsSink>()) {
     AdaptiveSourceConfig config;
-    config.presentation = MakeLadderPresentation();
+    config.presentation = MakeLadderPresentation(false, options.codecs);
     config.manifest_url = "https://cdn.example/manifest.mpd";
     config.transport = transport_;
     runner_ =
@@ -97,8 +151,9 @@ class LadderHarness {
     config.clock = &environment_.clock();
     config.jitter = std::make_shared<fetch::SeededJitter>(1);
     config.fetch.max_concurrent_requests = 1;
-    config.buffer.forward_goal_ms = forward_goal_ms;
-    config.settings = std::move(snapshot);
+    config.buffer.forward_goal_ms = options.forward_goal_ms;
+    config.settings = std::move(options.snapshot);
+    config.capabilities = std::move(options.capabilities);
     auto created = AdaptiveSource::Create(std::move(config));
     EXPECT_TRUE(created.ok()) << created.status();
     if (created.ok()) {
@@ -133,6 +188,14 @@ class LadderHarness {
     for (int step = 0; step < count; ++step) {
       Step();
     }
+  }
+
+  void UpdatePresentation(const std::map<std::string, std::string>& codecs) {
+    runner_->PostTask(
+        [this, presentation = MakeLadderPresentation(false, codecs)] {
+          EXPECT_TRUE(source_->UpdatePresentation(presentation).ok());
+        });
+    environment_.RunUntilIdle();
   }
 
   LimitsSink& Sink() { return *sink_; }
@@ -349,6 +412,126 @@ TEST(AdaptationLimitsTest, TheLoadCapAndTheDisplayCapTheLowerWins) {
   harness.Start();
   harness.Steps(6);
   ExpectSettledOn(harness, "p720");
+}
+
+HarnessOptions WithCapabilities(
+    const std::shared_ptr<LadderCapabilities>& capabilities,
+    std::map<std::string, std::string> codecs = {}) {
+  return {.snapshot = std::nullopt,
+          .forward_goal_ms = 30'000,
+          .capabilities = capabilities,
+          .codecs = std::move(codecs)};
+}
+
+TEST(AdaptationLimitsTest,
+     ARenditionTheDecoderCannotPlaySmoothlyIsNeverChosen) {
+  auto capabilities = std::make_shared<LadderCapabilities>();
+  capabilities->smooth_up_to_height = 1080;
+  LadderHarness harness(WithCapabilities(capabilities));
+  harness.Start();
+  harness.Steps(8);
+  ExpectSettledOn(harness, "p1080");
+  EXPECT_FALSE(Requested(harness.Renditions(), "p2160"));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p1080");
+}
+
+TEST(AdaptationLimitsTest, AnUnsupportedCodecInAMixedSetIsNeverChosen) {
+  auto capabilities = std::make_shared<LadderCapabilities>();
+  capabilities->unsupported_codec_prefix = "hvc1";
+  LadderHarness harness(
+      WithCapabilities(capabilities, {{"p360", "avc1.64001f"},
+                                      {"p720", "avc1.64001f"},
+                                      {"p1080", "hvc1.1.6.L93.B0"},
+                                      {"p2160", "hvc1.1.6.L153.B0"}}));
+  harness.Start();
+  harness.Steps(8);
+  ExpectSettledOn(harness, "p720");
+  EXPECT_FALSE(Requested(harness.Renditions(), "p1080"));
+  EXPECT_FALSE(Requested(harness.Renditions(), "p2160"));
+}
+
+TEST(AdaptationLimitsTest, TheProviderIsAskedOncePerRenditionNotPerDecision) {
+  auto capabilities = std::make_shared<LadderCapabilities>();
+  LadderHarness harness(WithCapabilities(capabilities));
+  harness.Start();
+  harness.Steps(8);
+  ExpectSettledOn(harness, "p2160");
+  EXPECT_GT(harness.Sink().pulls, 4);
+  EXPECT_EQ(capabilities->queries, 4);
+  std::ranges::sort(capabilities->heights);
+  EXPECT_EQ(capabilities->heights,
+            (std::vector<std::int32_t>{360, 720, 1080, 2160}));
+}
+
+TEST(AdaptationLimitsTest, AChangedCodecIsQueriedWhenTheTrackIdIsReused) {
+  auto capabilities = std::make_shared<LadderCapabilities>();
+  capabilities->unsupported_codec_prefix = "hvc1";
+  LadderHarness harness(
+      WithCapabilities(capabilities, {{"p2160", "hvc1.1.6.L153.B0"}}));
+  harness.Start();
+  harness.Steps(4);
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p1080");
+  EXPECT_EQ(capabilities->queries, 4);
+
+  harness.UpdatePresentation({});
+  harness.Steps(4);
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+  EXPECT_EQ(capabilities->queries, 5);
+}
+
+TEST(AdaptationLimitsTest, ATrackWithNoCodecStaysEligible) {
+  auto capabilities = std::make_shared<LadderCapabilities>();
+  LadderHarness harness(WithCapabilities(capabilities, {{"p2160", ""}}));
+  harness.Start();
+  harness.Steps(6);
+  ExpectSettledOn(harness, "p2160");
+  EXPECT_EQ(capabilities->queries, 3);
+}
+
+TEST(AdaptationLimitsTest,
+     AFailedQueryLeavesEveryRenditionEligibleAndIsNotRepeated) {
+  auto capabilities = std::make_shared<LadderCapabilities>();
+  capabilities->fail = true;
+  LadderHarness harness(WithCapabilities(capabilities));
+  harness.Start();
+  harness.Steps(8);
+  ExpectSettledOn(harness, "p2160");
+  EXPECT_EQ(capabilities->queries, 1);
+  EXPECT_FALSE(harness.Sink().error.has_value());
+
+  capabilities->fail = false;
+  harness.UpdatePresentation({});
+  harness.Steps(3);
+  EXPECT_EQ(capabilities->queries, 5);
+}
+
+TEST(AdaptationLimitsTest, ASetWithNoSupportedRenditionKeepsTheCurrentOne) {
+  auto capabilities = std::make_shared<LadderCapabilities>();
+  capabilities->nothing_supported = true;
+  LadderHarness harness(WithCapabilities(capabilities));
+  harness.Start();
+  harness.Steps(6);
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p360");
+  EXPECT_EQ(std::ranges::count(harness.Renditions(), "p360"),
+            static_cast<std::ptrdiff_t>(harness.Renditions().size()));
+  EXPECT_FALSE(harness.Sink().error.has_value());
+}
+
+TEST(AdaptationLimitsTest, CapabilitiesAndTheDisplayCapTheLowerWins) {
+  auto capabilities = std::make_shared<LadderCapabilities>();
+  capabilities->smooth_up_to_height = 1080;
+  LadderHarness harness(WithCapabilities(capabilities));
+  harness.Sink().limits = Limits(1280, 720);
+  harness.Start();
+  harness.Steps(8);
+  ExpectSettledOn(harness, "p720");
+}
+
+TEST(AdaptationLimitsTest, WithoutAProviderEveryRenditionIsEligible) {
+  LadderHarness harness(WithCapabilities(nullptr));
+  harness.Start();
+  harness.Steps(6);
+  ExpectSettledOn(harness, "p2160");
 }
 
 }

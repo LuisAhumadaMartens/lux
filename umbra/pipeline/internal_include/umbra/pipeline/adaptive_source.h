@@ -12,6 +12,7 @@
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/http_transport.h"
+#include "penumbra/interface/player.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/tick_clock.h"
 #include "umbra/fetch/fetch_types.h"
@@ -39,6 +40,7 @@ struct AdaptiveSourceConfig {
   fetch::FetchConfig fetch;
   fetch::RecoveryConfig recovery;
   std::optional<settings::Snapshot> settings;
+  std::shared_ptr<const penumbra::CapabilityProvider> capabilities;
   std::optional<CmcdOptions> cmcd;
   std::string cmcd_session_id;
   bool cmsd_enabled = false;

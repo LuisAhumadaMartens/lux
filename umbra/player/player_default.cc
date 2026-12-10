@@ -136,7 +136,7 @@ std::unique_ptr<Player> PlayerAccess::CreateWithPort(
   dependencies.resolve_source = internal::CreateSourceResolver(
       source_resolver,
       std::static_pointer_cast<base::SequencedTaskRunner>(control),
-      std::move(*http), redactor, text_track_loader);
+      std::move(*http), redactor, text_track_loader, dependencies.capabilities);
   dependencies.load_text_track = std::move(text_track_loader);
   return PlayerAccess::Create(std::move(options), std::move(control),
                               std::move(dependencies));
