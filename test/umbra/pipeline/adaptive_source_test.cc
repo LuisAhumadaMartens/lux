@@ -2997,6 +2997,7 @@ TEST(AdaptiveSourceTest, AutomaticRenditionTracksTheAdvancingPlayhead) {
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(presentation));
   config.fetch.max_concurrent_requests = 1;
+  config.fetch.link_min_sample_bytes = 1;
 
   const auto fixture = ReadFixture("fragmented_sidx.mp4");
   ASSERT_FALSE(fixture.empty());
@@ -3027,6 +3028,7 @@ TEST(AdaptiveSourceTest, AutomaticRenditionTracksTheAdvancingPlayhead) {
   ASSERT_EQ(decode_times, (std::vector<uint64_t>{0, 0, 12800, 44488}));
 
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  transport->SetSerialTimeline(true);
   ASSERT_TRUE(
       transport
           ->SetScript(TimedFixtureScript(fixture, offsets, decode_times, 0))
@@ -3907,6 +3909,7 @@ TEST(AdaptiveSourceTest, ResolvesDashSegmentBaseWithoutCustomResolver) {
 TEST(AdaptiveSourceTest, AppliesCmcdOptionsToSegmentRequests) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
+  config.fetch.max_media_requests_per_stream = 4;
   config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   ASSERT_TRUE(transport->SetScript(penumbra::test::HttpScript{}).ok());
@@ -3967,6 +3970,7 @@ std::vector<penumbra::HttpRequest> RunBufferedCmcdLoad(
     const std::shared_ptr<RecordingSink>& sink) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
+  config.fetch.max_media_requests_per_stream = 4;
   config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   {
     manifest::Presentation presentation = *config.presentation;
@@ -6398,6 +6402,7 @@ TEST(AdaptiveSourceTest, DashInitialDescriptionListsOnlyActivePeriodTracks) {
 TEST(AdaptiveSourceTest, DashRefreshKeepsTheSelectedTracksOwningPeriod) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeTwoPeriodVideoConfig(environment);
+  config.fetch.max_media_requests_per_stream = 4;
   const auto transport =
       std::static_pointer_cast<penumbra::test::FakeHttpTransport>(
           config.transport);
@@ -7925,6 +7930,7 @@ TEST(AdaptiveSourceTest, LiveDurationIsReportedAsInfinite) {
 TEST(AdaptiveSourceTest, DashUtcTimingCompletesBeforeAnySegmentRequest) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeConfig(environment);
+  config.fetch.max_media_requests_per_stream = 4;
   auto presentation =
       std::make_shared<manifest::Presentation>(*config.presentation);
   presentation->type = manifest::PresentationType::kDynamic;
@@ -9345,10 +9351,16 @@ class ManualTransport final : public penumbra::HttpTransport {
     if (found == resources_.end()) {
       script.status = 404;
     } else {
-      script.completion = absl::Milliseconds(1);
+      const absl::Duration busy = request.url.ends_with(".m4s")
+                                      ? absl::Milliseconds(1)
+                                      : absl::ZeroDuration();
+      script.request_start = timeline_end_;
+      script.response_start = timeline_end_;
+      script.completion = timeline_end_ + busy;
       script.chunks.push_back({.data = penumbra::SharedBytes::Adopt(
                                    std::vector<uint8_t>(found->second)),
-                               .arrival_time = absl::Milliseconds(1)});
+                               .arrival_time = script.completion});
+      timeline_end_ = script.completion;
     }
     auto entry = std::make_shared<Entry>();
     entry->url = request.url;
@@ -9445,6 +9457,7 @@ class ManualTransport final : public penumbra::HttpTransport {
   std::map<std::string, std::vector<uint8_t>> resources_;
   std::vector<std::shared_ptr<Entry>> entries_;
   std::vector<std::string> delivered_;
+  absl::Duration timeline_end_ = absl::ZeroDuration();
 };
 
 constexpr std::string_view kSwitchBaseUrl = "https://cdn.example/";
@@ -9516,6 +9529,8 @@ void ExpectAutomaticSwitchPreservesSampleTimeline(
   config.load_policy = std::make_shared<SplitLoadWindow>();
   config.fetch.max_media_requests = 2;
   config.fetch.max_prefetch_requests = 2;
+  config.fetch.max_media_requests_per_stream = 2;
+  config.fetch.link_min_sample_bytes = 1;
   const auto transport = std::make_shared<ManualTransport>();
   AddSwitchMedia(*transport, "high", kHighSampleBytes);
   AddSwitchMedia(*transport, "low", kLowSampleBytes);
@@ -10919,10 +10934,10 @@ TEST(AdaptiveSourceTest, NextPeriodInitialisationIsFetchedBeforeItsMedia) {
   ASSERT_FALSE(harness.sink_->error.has_value());
   const auto& released = harness.transport_->Released();
   EXPECT_EQ(std::ranges::count(released, "https://cdn.example/b/init.mp4"), 1);
-  EXPECT_EQ(harness.Position("https://cdn.example/b/init.mp4"),
-            harness.Position("https://cdn.example/a/3.m4s") + 1);
   EXPECT_LT(harness.Position("https://cdn.example/b/init.mp4"),
             harness.Position("https://cdn.example/b/0.m4s"));
+  EXPECT_LT(harness.Position("https://cdn.example/b/init.mp4"),
+            harness.Position("https://cdn.example/a/3.m4s"));
 }
 
 TEST(AdaptiveSourceTest,

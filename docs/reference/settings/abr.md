@@ -8,7 +8,7 @@
 
 ## `abr.bandwidth.min_sample_bytes`
 
-Minimum body size for a bandwidth sample, filtering manifests, keys and likely cache hits. The default is 16 KiB; #119 consumes this value.
+Minimum bytes the link must carry before the fetcher reports a bandwidth sample; a smaller window joins the next sample. Manifests and cache hits add no bytes. The default is 16 KiB.
 
 | Field | Value |
 |-------|-------|

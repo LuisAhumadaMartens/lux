@@ -123,7 +123,7 @@ turns the reports into metrics:
 |---|---|---|
 | `LinkMeter` with tests | On `main` with this design | #1036 |
 | `SampleSink::OnMediaDelivered`, `DeliveredMedia`, `DeliveryAccounting` with tests | On `main` with this design | #1036 |
-| The fetcher feeds the meter; the source estimates from link samples; one media request per stream | Not started | #1040 |
+| The fetcher feeds the meter; the source estimates from link samples; one media request per stream | Done | #1040 |
 | The estimator is per player and configured from settings; startup decision | Not started | #1041 |
 | Calibrated BOLA, the throughput floor and an unknown buffer level | On `main`; the simulator baseline moved (see "Simulator effect") | #1042 |
 | Fetch window at the playhead plus the forward goal; buffer level as defined | Not started | #1043 |

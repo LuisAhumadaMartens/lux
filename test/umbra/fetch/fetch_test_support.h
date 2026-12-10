@@ -176,7 +176,12 @@ class RecordingTiming final : public TransferTimingSink {
     samples.push_back(sample);
   }
 
+  void OnResponseHints(const ResponseHints& hint) override {
+    hints.push_back(hint);
+  }
+
   std::vector<TransferSample> samples;
+  std::vector<ResponseHints> hints;
 };
 
 class FakeResolver final : public IndexResolver {

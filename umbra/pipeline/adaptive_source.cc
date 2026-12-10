@@ -1746,11 +1746,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
   static std::optional<std::int64_t> CmsdCapBps(
-      const fetch::TransferSample& sample) {
-    std::optional<std::int64_t> kbps = sample.cmsd_max_bitrate_kbps;
-    if (sample.cmsd_estimated_throughput_kbps.has_value() &&
-        (!kbps.has_value() || *sample.cmsd_estimated_throughput_kbps < *kbps)) {
-      kbps = sample.cmsd_estimated_throughput_kbps;
+      const fetch::ResponseHints& hints) {
+    std::optional<std::int64_t> kbps = hints.cmsd_max_bitrate_kbps;
+    if (hints.cmsd_estimated_throughput_kbps.has_value() &&
+        (!kbps.has_value() || *hints.cmsd_estimated_throughput_kbps < *kbps)) {
+      kbps = hints.cmsd_estimated_throughput_kbps;
     }
     if (!kbps.has_value() || *kbps <= 0 || *kbps > source::kCmcdMaxInteger) {
       return std::nullopt;
@@ -2565,25 +2565,36 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (config_.transfer_timing != nullptr) {
       config_.transfer_timing->OnTransferSample(sample);
     }
-    if (sample.kind != fetch::StreamKind::kVideo ||
-        sample.request_class != penumbra::RequestClass::kMedia) {
-      return;
-    }
     bandwidth_estimator_->AddSample(sample.bytes, sample.time_to_first_byte,
                                     sample.transfer_time);
-    if (config_.cmsd_enabled) {
-      cmsd_cap_bps_ = CmsdCapBps(sample);
+    RequestAutomaticRendition();
+  }
+
+  void OnResponseHints(const fetch::ResponseHints& hints) override {
+    if (config_.transfer_timing != nullptr) {
+      config_.transfer_timing->OnResponseHints(hints);
     }
-    if (!manual_video_selection_) {
-      const std::weak_ptr<Impl> weak = weak_from_this();
-      static_cast<void>(config_.runner->PostTask([weak] {
-        if (const std::shared_ptr<Impl> self = weak.lock()) {
-          if (!self->manual_video_selection_) {
-            self->ApplyAutomaticRendition();
-          }
+    if (hints.kind != fetch::StreamKind::kVideo ||
+        hints.request_class != penumbra::RequestClass::kMedia ||
+        !config_.cmsd_enabled) {
+      return;
+    }
+    cmsd_cap_bps_ = CmsdCapBps(hints);
+    RequestAutomaticRendition();
+  }
+
+  void RequestAutomaticRendition() {
+    if (manual_video_selection_) {
+      return;
+    }
+    const std::weak_ptr<Impl> weak = weak_from_this();
+    static_cast<void>(config_.runner->PostTask([weak] {
+      if (const std::shared_ptr<Impl> self = weak.lock()) {
+        if (!self->manual_video_selection_) {
+          self->ApplyAutomaticRendition();
         }
-      }));
-    }
+      }
+    }));
   }
 
   void OnInitSegment(fetch::InitSegmentData init) override {
@@ -4175,6 +4186,8 @@ absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
   if (config.settings.has_value()) {
     const settings::Snapshot& snapshot = *config.settings;
     config.cmsd_enabled = snapshot.Get(settings::kNetworkCmsdEnabled);
+    config.fetch.link_min_sample_bytes =
+        snapshot.Get(settings::kAbrBandwidthMinSampleBytes);
     config.max_mpd_bytes =
         static_cast<std::size_t>(snapshot.Get(settings::kDashMpdMaxBytes));
     config.recovery.failover_enabled =
