@@ -265,6 +265,9 @@ absl::Status FakePlayer::EndOfStream(SeekTicket ticket, uint32_t track_id) {
     }
     return ModelUpdate();
   }
+  if (deferred_end_reports_) {
+    return absl::OkStatus();
+  }
   std::optional<CallbackScope> scope;
   if (!faults_.deliver_outside_callback_scope) {
     scope.emplace();
@@ -349,6 +352,11 @@ absl::Status FakePlayer::TruncateTrack(SeekTicket ticket, uint32_t track_id,
   if (ticket < ticket_) {
     return absl::OkStatus();
   }
+  if (!truncation_failures_.empty()) {
+    auto failure = truncation_failures_.front();
+    truncation_failures_.erase(truncation_failures_.begin());
+    return failure;
+  }
   if (ticket != ticket_ || FindStream(track_id) == nullptr ||
       !from.is_finite()) {
     return absl::InvalidArgumentError("unknown track, ticket or position");
@@ -361,7 +369,8 @@ absl::Status FakePlayer::TruncateTrack(SeekTicket ticket, uint32_t track_id,
     return absl::OutOfRangeError("truncation inside the guard");
   }
   ModelStream* model = modelled_ ? ModelFind(track_id) : nullptr;
-  if (model != nullptr ? model->reported : ended_[track_id]) {
+  if (model != nullptr ? model->reported
+                       : ended_[track_id] && !deferred_end_reports_) {
     return absl::FailedPreconditionError("track has reported its end");
   }
   bool cut = false;
@@ -1131,6 +1140,7 @@ absl::StatusOr<std::unique_ptr<Player>> FakePort::CreatePlayer(
   auto player = std::make_unique<FakePlayer>(
       std::move(config), std::move(callbacks), budget_, faults_, modelled_);
   player->SetTruncationGuard(truncation_guard_);
+  player->SetDeferredEndReports(deferred_end_reports_);
   return player;
 }
 

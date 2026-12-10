@@ -40,7 +40,7 @@ offline and deterministic.
 
 ## Conformance tests
 
-Two systems provide conformance tests.
+Three systems provide conformance tests.
 
 - **Manifest-driven streams.** [`test/conformance/manifest.yaml`](../test/conformance/manifest.yaml)
   lists every test stream with provenance, licence evidence, checksums and expected behaviour. Each entry becomes a
@@ -50,6 +50,11 @@ Two systems provide conformance tests.
   port instantiates with its own factory, as described in the [porting guide](architecture/porting-guide.md). The
   fake port runs it in `penumbra_fake_port_conformance_test`, the desktop port in
   `penumbra_desktop_conformance_test`, and deliberately broken fakes prove that the suites fail when they should.
+
+- **Evidence tests.** `lux_add_evidence_test` plays a stamped clip with `lux-cli --evidence` and checks the log
+  against the [playback evidence rules](architecture/playback-evidence.md#rules-of-the-checker). Scheduled and
+  manually dispatched CI runs exercise these tests on Linux and macOS. The
+  [conformance README](../test/conformance/README.md#evidence-tests) explains how to add a test and read its report.
 
 The A/V synchronisation analyser consumes captures of presented flashes and audible beeps. Its input timestamps,
 calibration, output fields and synthetic-CI boundary are documented in [`test/av_sync/README.md`](../test/av_sync/README.md).

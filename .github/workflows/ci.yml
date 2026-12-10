@@ -1000,6 +1000,19 @@ jobs:
           else
             ctest --preset release --output-junit "$RUNNER_TEMP/reports/junit/release.xml"
           fi
+      - name: Check playback evidence
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.id != 'linux-clang'
+        env:
+          LUX_ASSET_OFFLINE: "1"
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          elif ! command -v ffmpeg; then
+            brew install ffmpeg
+          fi
+          cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON
+          ctest --preset debug -R '^conformance\.evidence\.' --no-tests=error \
+            --output-junit "$RUNNER_TEMP/reports/junit/evidence.xml"
       - name: Configure patent-free FFmpeg
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: cmake --preset debug -B build/patent-free -DLUX_FFMPEG_PATENT_DECODERS=OFF
@@ -1017,6 +1030,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/reports"
           if [ -d build/debug/test/penumbra_desktop/shaders-regenerated ]; then
             cp -R build/debug/test/penumbra_desktop/shaders-regenerated "$RUNNER_TEMP/reports/"
+          fi
+          if [ -d build/debug/test/conformance/evidence-runs ]; then
+            cp -R build/debug/test/conformance/evidence-runs "$RUNNER_TEMP/reports/"
           fi
           for preset in debug release; do
             result="build/$preset/test/cxx-probe/cxx-probe-results.json"

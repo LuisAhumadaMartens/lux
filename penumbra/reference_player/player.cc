@@ -13,6 +13,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -104,15 +105,14 @@ class FrameQueue final : public VideoFrameSource {
   }
 
   [[nodiscard]] bool Push(DecodedVideoFrame frame, SeekTicket ticket) {
-    const size_t head = head_.load(std::memory_order_relaxed);
-    const size_t tail = tail_.load(std::memory_order_acquire);
-    if (head - tail == kCapacity) {
+    const std::scoped_lock lock(mutex_);
+    if (head_ - tail_ == kCapacity) {
       return false;
     }
-    Slot& slot = slots_[head % kCapacity];
+    Slot& slot = slots_[head_ % kCapacity];
     slot.frame = std::move(frame);
     slot.ticket = ticket;
-    head_.store(head + 1, std::memory_order_release);
+    ++head_;
     return true;
   }
 
@@ -121,26 +121,15 @@ class FrameQueue final : public VideoFrameSource {
       return 0;
     }
     size_t expired = 0;
-    size_t tail = tail_.load(std::memory_order_relaxed);
-    const size_t head = head_.load(std::memory_order_acquire);
-    while (tail < head && IsLate(slots_[tail % kCapacity].frame, time)) {
-      std::optional<Slot> expiring;
-      if (recording_.recorder != nullptr) {
-        expiring = slots_[tail % kCapacity];
+    {
+      const std::scoped_lock lock(mutex_);
+      while (tail_ < head_ && IsLate(slots_[tail_ % kCapacity].frame, time)) {
+        Slot& slot = slots_[tail_ % kCapacity];
+        RecordDropped(slot.frame, slot.ticket, VideoDropReason::kLate);
+        Release(slot);
+        ++tail_;
+        ++expired;
       }
-      size_t expected = tail;
-      if (!tail_.compare_exchange_strong(expected, tail + 1,
-                                         std::memory_order_acq_rel,
-                                         std::memory_order_relaxed)) {
-        tail = expected;
-        continue;
-      }
-      if (expiring.has_value()) {
-        RecordDropped(expiring->frame, expiring->ticket,
-                      VideoDropReason::kLate);
-      }
-      ++tail;
-      ++expired;
     }
     expired_frames_.fetch_add(expired, std::memory_order_relaxed);
     return expired;
@@ -152,49 +141,11 @@ class FrameQueue final : public VideoFrameSource {
       polled_us_.store(recording_.monotonic_micros(),
                        std::memory_order_relaxed);
     }
-    const size_t tail = tail_.load(std::memory_order_relaxed);
-    const size_t head = head_.load(std::memory_order_acquire);
-    const size_t count = std::min(head - tail, kCapacity);
-    if (count == 0) {
-      return std::nullopt;
+    bool consumed = false;
+    std::optional<DecodedVideoFrame> frame = TakeLocked(time, consumed);
+    if (consumed) {
+      NotifyConsumed();
     }
-    for (size_t index = 0; index < count; ++index) {
-      const Slot& slot = slots_[(tail + index) % kCapacity];
-      selection_frames_[index] = slot.frame;
-      selection_tickets_[index] = slot.ticket;
-    }
-    const VideoFrameSelection selection =
-        selector_.Select({selection_frames_.data(), count}, time);
-    if (!selection.frame_index.has_value()) {
-      if (selection.dropped_frames > 0) {
-        size_t expected_tail = tail;
-        if (tail_.compare_exchange_strong(
-                expected_tail, tail + selection.dropped_frames,
-                std::memory_order_acq_rel, std::memory_order_relaxed)) {
-          dropped_frames_.fetch_add(selection.dropped_frames,
-                                    std::memory_order_relaxed);
-          RecordPassedOver(selection.dropped_frames);
-          NotifyConsumed();
-        }
-      }
-      return std::nullopt;
-    }
-    const size_t selected = *selection.frame_index;
-    size_t expected_tail = tail;
-    if (!tail_.compare_exchange_strong(expected_tail, tail + selected + 1,
-                                       std::memory_order_acq_rel,
-                                       std::memory_order_relaxed)) {
-      return std::nullopt;
-    }
-    DecodedVideoFrame frame = std::move(selection_frames_[selected]);
-    const SeekTicket ticket = selection_tickets_[selected];
-    dropped_frames_.fetch_add(selection.dropped_frames,
-                              std::memory_order_relaxed);
-    taken_ticket_.store(ticket, std::memory_order_relaxed);
-    RecordTaken(frame);
-    RecordPassedOver(selected);
-    RecordPresented(frame, ticket);
-    NotifyConsumed();
     return frame;
   }
 
@@ -210,16 +161,17 @@ class FrameQueue final : public VideoFrameSource {
   }
 
   [[nodiscard]] size_t Size() const {
-    return head_.load(std::memory_order_relaxed) -
-           tail_.load(std::memory_order_acquire);
+    const std::scoped_lock lock(mutex_);
+    return head_ - tail_;
   }
 
   void Clear() {
-    size_t tail = tail_.load(std::memory_order_relaxed);
-    const size_t head = head_.load(std::memory_order_acquire);
-    while (tail < head &&
-           !tail_.compare_exchange_weak(tail, head, std::memory_order_release,
-                                        std::memory_order_relaxed)) {
+    {
+      const std::scoped_lock lock(mutex_);
+      while (tail_ < head_) {
+        Release(slots_[tail_ % kCapacity]);
+        ++tail_;
+      }
     }
     dropped_frames_.store(0, std::memory_order_relaxed);
     expired_frames_.store(0, std::memory_order_relaxed);
@@ -239,6 +191,52 @@ class FrameQueue final : public VideoFrameSource {
     DecodedVideoFrame frame;
     SeekTicket ticket = 0;
   };
+
+  static void Release(Slot& slot) noexcept {
+    slot.frame = DecodedVideoFrame();
+    slot.ticket = 0;
+  }
+
+  std::optional<DecodedVideoFrame> TakeLocked(MediaTime time,
+                                              bool& consumed) noexcept {
+    const std::scoped_lock lock(mutex_);
+    const size_t count = std::min(head_ - tail_, kCapacity);
+    if (count == 0) {
+      return std::nullopt;
+    }
+    for (size_t index = 0; index < count; ++index) {
+      const Slot& slot = slots_[(tail_ + index) % kCapacity];
+      selection_frames_[index] = slot.frame;
+      selection_tickets_[index] = slot.ticket;
+    }
+    const VideoFrameSelection selection =
+        selector_.Select({selection_frames_.data(), count}, time);
+    std::optional<DecodedVideoFrame> result;
+    size_t leaving = selection.dropped_frames;
+    if (selection.frame_index.has_value()) {
+      const size_t selected = *selection.frame_index;
+      result = std::move(selection_frames_[selected]);
+      const SeekTicket ticket = selection_tickets_[selected];
+      taken_ticket_.store(ticket, std::memory_order_relaxed);
+      RecordTaken(*result);
+      RecordPassedOver(selected);
+      RecordPresented(*result, ticket);
+      leaving = selected + 1;
+    } else if (leaving > 0) {
+      RecordPassedOver(leaving);
+    }
+    dropped_frames_.fetch_add(selection.dropped_frames,
+                              std::memory_order_relaxed);
+    for (size_t index = 0; index < leaving; ++index) {
+      Release(slots_[tail_ % kCapacity]);
+      ++tail_;
+    }
+    for (size_t index = 0; index < count; ++index) {
+      selection_frames_[index] = DecodedVideoFrame();
+    }
+    consumed = leaving > 0;
+    return result;
+  }
 
   void NotifyConsumed() const noexcept {
     if (recording_.consumed) {
@@ -322,11 +320,12 @@ class FrameQueue final : public VideoFrameSource {
            static_cast<long double>(duration_us) * lateness_percent_ / 100.0L;
   }
 
+  mutable std::mutex mutex_;
   std::vector<Slot> slots_;
   std::vector<DecodedVideoFrame> selection_frames_;
   std::vector<SeekTicket> selection_tickets_;
-  std::atomic<size_t> head_{0};
-  std::atomic<size_t> tail_{0};
+  size_t head_ = 0;
+  size_t tail_ = 0;
   VideoFrameSelector selector_;
   int32_t lateness_percent_;
   Recording recording_;
@@ -342,14 +341,16 @@ class PlayerCore final : public Player,
  public:
   PlayerCore(PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks,
              Port& port, std::shared_ptr<ControlTaskRunner> control,
-             std::function<int64_t()> monotonic_micros)
+             std::function<int64_t()> monotonic_micros,
+             ReferencePlayerOptions options)
       : config_(std::move(config)),
         callbacks_(std::move(callbacks)),
         port_(port),
         control_(std::move(control)),
         ticket_(config_.initial_ticket),
         monotonic_micros_(monotonic_micros ? std::move(monotonic_micros)
-                                           : MonotonicMicros) {}
+                                           : MonotonicMicros),
+        options_(options) {}
 
   absl::Status Initialise();
   absl::Status WriteSamples(SeekTicket ticket, uint32_t track_id,
@@ -448,6 +449,7 @@ class PlayerCore final : public Player,
   absl::Status InitialiseTrack(StreamConfig& stream);
   absl::Status InitialiseDecoders();
   absl::Status InitialiseController();
+  [[nodiscard]] StreamFlowLimits LimitsFor(StreamType type) const;
   absl::Status ValidateSample(const Track& track,
                               const EncodedSample& sample) const;
   void ResetGeneration(SeekTicket ticket, bool reset_clock, MediaTime position,
@@ -460,6 +462,7 @@ class PlayerCore final : public Player,
   std::vector<Track> tracks_;
   SeekTicket ticket_;
   std::function<int64_t()> monotonic_micros_;
+  ReferencePlayerOptions options_;
   double rate_ = 1.0;
   double volume_ = 1.0;
   bool stopped_ = false;
@@ -864,7 +867,7 @@ void PlayerCore::FeedAudioClock(const Track& master,
        .audio_offset =
            TimeDelta::FromMilliseconds(config_.sync.audio_offset_ms),
        .observed_at_us = record.observed_at_us},
-      now_us);
+      now_us, record.media_rate);
   audio_engaged_ = true;
   if (jumped) {
     RecordClock(now_us);
@@ -1032,6 +1035,14 @@ absl::Status PlayerCore::Initialise() {
   return absl::OkStatus();
 }
 
+StreamFlowLimits PlayerCore::LimitsFor(StreamType type) const {
+  const std::optional<StreamFlowLimits>& chosen = type == StreamType::kAudio
+                                                      ? options_.audio_limits
+                                                      : options_.video_limits;
+  return chosen.has_value() ? *chosen
+                            : PresentationController::DefaultLimits(type);
+}
+
 absl::Status PlayerCore::InitialiseController() {
   std::vector<StreamFlowConfig> streams;
   for (const Track& track : tracks_) {
@@ -1041,7 +1052,7 @@ absl::Status PlayerCore::InitialiseController() {
     const StreamType type = track.stream.info.type();
     streams.push_back({.track_id = track.stream.info.track_id,
                        .type = type,
-                       .limits = PresentationController::DefaultLimits(type)});
+                       .limits = LimitsFor(type)});
   }
   if (streams.empty()) {
     return absl::OkStatus();
@@ -1544,7 +1555,7 @@ absl::Status PlayerCore::Stop() {
 absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
     PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks, Port& port,
     std::shared_ptr<ControlTaskRunner> control,
-    std::function<int64_t()> monotonic_micros) {
+    std::function<int64_t()> monotonic_micros, ReferencePlayerOptions options) {
   if (config.api_version != kApiVersion || config.initial_ticket == 0 ||
       config.streams.empty() || callbacks == nullptr || control == nullptr) {
     return absl::InvalidArgumentError("invalid player configuration");
@@ -1566,7 +1577,7 @@ absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
   }
   auto player = std::make_shared<PlayerCore>(
       std::move(config), std::move(callbacks), port, std::move(control),
-      std::move(monotonic_micros));
+      std::move(monotonic_micros), options);
   auto status = player->Initialise();
   if (!status.ok()) {
     static_cast<void>(player->Stop());

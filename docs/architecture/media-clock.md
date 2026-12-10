@@ -134,11 +134,12 @@ applies its plan before pushing to the ring:
 - **Discontinuity.** A difference of more than two seconds in either direction
   is not repaired. The buffer is pushed as it arrives and the clock
   resynchronises, as it does for any large audio jump.
-- **Aligned start.** After `Seek` the expected time is the seek position, so
-  audio decoded before the target is trimmed and audio that starts later is
-  padded with silence up to the position. A `Flush` and the first load have no
-  expected time and take the first buffer as it comes, because a stream may
-  start at an arbitrary timestamp.
+- **Aligned start.** After `Seek`, discard every buffer that ends at or before
+  the target, even if it starts more than two seconds early. Trim the buffer
+  that crosses the target to the nearest sample. If the first output starts
+  late, fill the gap with silence within the limits above. Jitter tolerance
+  resumes once a buffer contributes audio. A `Flush` and the first load have
+  no expected time because a stream may start at an arbitrary timestamp.
 
 Differences below ten milliseconds are ignored and absorbed by the clock's own
 correction.
@@ -154,11 +155,34 @@ contract version is unchanged. Updating them during playback needs a new
 `Player` method and a contract bump, which is follow-up work.
 
 The reference player passes the offset to `MediaClock` with every audio update
-and with every latency slew, so the audible position is the consumed position
-minus the sink latency minus the offset. A positive offset delays audio against
-video. The frame queue gives the threshold to its `VideoFrameSelector`. The
-reference player refuses to start with a threshold outside 0 to 1000 percent or
-an offset beyond 10 seconds in either direction.
+and latency slew. The clock subtracts the sink latency and the offset from the
+age of the audio observation. It multiplies that wall-time difference by the
+playback rate and the resample ratio before adding it to the observed media
+position. At 2× speed, a 120 ms output delay is 240 ms of media time. The clock
+uses the same conversion as it slews between latencies. A positive offset delays
+audio against video.
+
+The rate of that conversion is the rate of the audio that is queued, not the
+current playback rate. `SetPlaybackRate` changes the converter at once, but the
+ring and the sink's device queue keep the frames they already hold at the old
+rate for the length of the output delay. Each read record therefore carries the
+media rate of the first frame it took, taken from the ring segment (media
+microseconds per frame times the sample rate). `MediaClock::UpdateAudio` takes
+that rate as a third argument and keeps two linear segments of the audio
+timeline: the latest observation, and the last observation at the previous rate
+with the time at which the new rate was first read. The audible position is the
+timeline at the wall time of the sample being heard, which is the clock time
+minus the output delay and offset. A read inside the delay window before the rate
+change is placed on the old segment, so the position does not jump when the
+rate changes. The clock's own interpolation switches from the old rate to the new
+one at the same moment, one output delay after the first read at the new rate.
+Until a record reports a rate, or when the caller passes none, the clock falls
+back to the playback rate and the resample ratio. A second rate change inside one
+output delay discards the older segment; the next record corrects the difference.
+
+The frame queue gives the threshold to its `VideoFrameSelector`. The reference
+player refuses to start with a threshold outside 0 to 1000 percent or an offset
+beyond 10 seconds in either direction.
 
 ## Verification
 
