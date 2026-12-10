@@ -24,7 +24,8 @@ see [ADR-0041](docs/adr/0041-releases-and-package-publication.md).
 ## What works today
 
 Checked on `main` on macOS arm64 with the `debug` preset: the rows from the first to the conformance vectors at
-commit 18b60b9 (7 December 2026), and the seek rows at commit ab65502 (10 December 2026).
+commit 18b60b9 (7 December 2026), the Bip Bop 16:9 playback row at commit c65e6fe (8 December 2026), and the seek rows
+at commit ab65502 (10 December 2026).
 `lux-cli` was built from a clean worktree following the quick start below and run on generated H.264 and AAC
 clips, with `--stats` printing the dropped-frame count. The HLS rows use streams that `ffmpeg` segmented from a
 10 s H.264 and AAC clip, served from a loopback HTTP server:
@@ -51,6 +52,7 @@ clips, with `--stats` printing the dropped-frame count. The HLS rows use streams
 | Seeks, local MP4, 20 s, burst | `lux-cli --headless --stats --scenario burst.json clip.mp4`, 12 accurate seeks, each after the `seeked` event of the previous one | Exits 0 after 5 s, `seeking` and `seeked` for every seek, every seek resolves to its target, 0 dropped frames. |
 | Seeks, Bip Bop 16:9 HLS (1,800 s, remote) | `lux-cli --headless --stats --scenario hls.json --evidence hls.jsonl https://devstreaming-cdn.apple.com/…/bipbop_16x9_variant.m3u8`, five accurate seeks 2.5 s apart (1,054 s, 164 s, 1,709 s, 595 s, 668 s) | Exits 0 after 13 s. The first frame after four of the seeks covers the target; after the seek to 1,709 s it starts 96 ms later, in two runs. In that run 11 consecutive frames were dropped as late about 0.4 s after the seek to 164 s; another run dropped none. |
 | Seeks, DASH-IF livesim2 `testpic_2s` VOD (3,600 s, remote) | `lux-cli --headless --stats --scenario dash.json --evidence dash.jsonl https://livesim.dashif.org/vod/testpic_2s/Manifest.mpd`, five accurate seeks 2.5 s apart (444 s, 1,174 s, 2,469 s, 115 s, 998 s) | Exits 0 after 14 s, 0 dropped frames, the first frame after every seek covers the target. In an earlier run the first frame after the seek to 444 s started 8 ms after the target and one frame was dropped as late. |
+
 Headless mode uses null video output and dummy audio output. Exit status, elapsed time, dropped frames and,
 where noted, the audio output opening were observed. The remote conformance vectors were played near their end
 with `--start`, so those rows exercise one seek at startup, not a full run. Seek rows use the scenario files described in [docs/apps/lux-cli.md](docs/apps/lux-cli.md) and the presentation
@@ -69,7 +71,7 @@ at the bottom, and setting the track back to `disabled` cleared the cues.
 | Area | State | Detail |
 |------|-------|--------|
 | Containers | Partial | MP4 and fragmented MP4, MPEG-TS and Matroska/WebM demuxers, plus an FFmpeg fallback demuxer, with fixture and fuzz tests. |
-| Video and audio codecs | Partial | Desktop software decode paths cover H.264, HEVC, VP8, VP9, AV1 (dav1d), AAC, Opus, Vorbis, MP3, AC-3, E-AC-3 and FLAC. Hardware decode and HDR are planned. |
+| Video and audio codecs | Partial | Desktop software decode paths cover H.264, HEVC, VP8, VP9, AV1 (dav1d), AAC, Opus, Vorbis, MP3, AC-3, E-AC-3 and FLAC. The macOS port can select VideoToolbox when available. HDR output is planned. |
 | Progressive playback | Partial | MP4, WebM and MPEG-TS files play in real time in the runs above. Seeks resolve to their targets in the runs above, but an accurate seek can present the frame after the target ([#1050](https://github.com/LuisAhumadaMartens/lux/issues/1050)) and drop frames as late. A/V synchronisation over long runs remains open ([M1](https://github.com/LuisAhumadaMartens/lux/milestone/2)). |
 | HLS | Partial | Media and multivariant playlists with MPEG-TS or fMP4 segments play in real time with audio in the runs above. The engine can switch fMP4 and MPEG-TS video variants in tests. The Apple fMP4 vector and the Bip Bop 16:9 vector (with an alternate audio rendition) play to their end after a seek, and seeks within the 16:9 vector were observed. Live playlists and a full real-time run of a vector remain open. |
 | DASH | Partial | A `SegmentTemplate` stream plays in real time in the run above, and four remote DASH-IF and Akamai vectors (`SegmentTemplate`, `SegmentBase`, multi-period, one-hour VOD) play to their end after a seek, and seeks within the one-hour VOD were observed. Live playback and a full real-time run of a vector remain open. |
@@ -168,11 +170,11 @@ build/debug/antumbra/apps/lux-cli/lux-cli --headless path/to/clip.mp4
 
 Leave out `--headless` to open the desktop window. Use `cmake --workflow --preset debug` for the configured
 debug test suite. [docs/apps/lux-cli.md](docs/apps/lux-cli.md) lists the options.
-The configure, build and run commands were run on macOS arm64 in a fresh worktree with an existing vcpkg checkout; the
-vcpkg clone and bootstrap were not repeated there. On Linux, a GitHub Actions run on Ubuntu 26.04 executed every
-command, including the vcpkg clone and bootstrap, from a fresh checkout after installing the prerequisites in
-[CONTRIBUTING.md](CONTRIBUTING.md#building-the-desktop-skeleton), with a restored vcpkg binary cache, and played a short
-MP4 fixture headless.
+On macOS arm64, the quick start ran from a fresh worktree at ab65502 with a new vcpkg checkout and a vcpkg binary
+cache, and played a short MP4 fixture headless. A [GitHub Actions run on Ubuntu 26.04](https://github.com/LuisAhumadaMartens/lux/actions/runs/48097266156)
+executed every command from a fresh checkout after installing the prerequisites in
+[CONTRIBUTING.md](CONTRIBUTING.md#building-the-desktop-skeleton). It built the dependencies from source and played the
+same MP4 fixture headless.
 
 ## Contributing
 
