@@ -36,8 +36,10 @@ class HarnessError(Exception):
     pass
 
 
-def merge_expectation(clip, require, allow):
+def merge_expectation(clip, require, allow, ends=None):
     merged = dict(clip)
+    if ends is not None:
+        merged["ends"] = ends
     merged["require"] = list(
         dict.fromkeys([*clip.get("require", []), *require]))
     if allow:
@@ -220,16 +222,51 @@ def run_player(command, output, timeout):
     return None
 
 
-def run_checker(directory, expectation, failure):
+def scenario_seeks(path, mode):
+    if path is None:
+        raise HarnessError("--check-seeks needs --scenario")
+    try:
+        scenario = json.loads(path.read_text(encoding="utf-8"))
+        seeks = tuple(
+            (step["target_us"], step.get("mode", "accurate"))
+            for step in scenario["steps"] if step.get("do") == "seek")
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise HarnessError(f"invalid seek scenario at {path}: {error}") from error
+    if not seeks or any(type(target) is not int for target, _ in seeks):
+        raise HarnessError(f"{path} needs seek steps with integer targets")
+    return seeks[-1:] if mode == "last" else seeks
+
+
+def seek_mismatch(log, expected, mode):
+    actual = sorted(log.of_kind("seek"), key=lambda record: record.time)
+    if mode == "last":
+        actual = actual[-1:]
+    if len(actual) != len(expected):
+        return f"expected {len(expected)} seek records, found {len(actual)}"
+    for index, (record, (target, seek_mode)) in enumerate(
+            zip(actual, expected), start=1):
+        observed = record.get("target_us")
+        if (observed is None or abs(observed - target) > 1
+                or record.get("mode") != seek_mode):
+            position = "last seek" if mode == "last" else f"seek {index}"
+            return (f"{position} expected {seek_mode} to {target} us, "
+                    f"recorded {record.get('mode')} to {observed} us")
+    return None
+
+
+def run_checker(directory, expectation, failure, expected_seeks=(), mode=None):
     if failure is not None:
         results = evidence.unreadable(f"the run did not complete: {failure}")
     else:
         try:
-            log = (directory / LOG_NAME).read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as error:
+            text = (directory / LOG_NAME).read_text(encoding="utf-8")
+            log = evidence.read_log(text)
+        except (OSError, UnicodeError, evidence.EvidenceError) as error:
             results = evidence.unreadable(f"the log cannot be read: {error}")
         else:
-            results = check.check_text(log, expectation, check.load_checks())
+            mismatch = seek_mismatch(log, expected_seeks, mode) if expected_seeks else None
+            results = (evidence.unreadable(mismatch) if mismatch else
+                       evidence.evaluate(log, expectation, check.load_checks()))
     report = evidence.report(results, expectation)
     (directory / REPORT_NAME).write_text(
         json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -238,14 +275,15 @@ def run_checker(directory, expectation, failure):
     return report, summary
 
 
-def play_once(options, directory, expectation, media, server):
+def play_once(options, directory, expectation, media, server, expected_seeks):
     log = directory / LOG_NAME
     output = directory / PLAYER_OUTPUT_NAME
     source = server.url(media.name) if server is not None else media.as_uri()
     command = player_command(
         options.lux_cli, log, options.scenario, options.set, source)
     failure = run_player(command, output, options.timeout)
-    return run_checker(directory, expectation, failure)
+    return run_checker(directory, expectation, failure,
+                       expected_seeks, options.check_seeks)
 
 
 def keep_attempt(directory, number):
@@ -257,13 +295,14 @@ def keep_attempt(directory, number):
             source.replace(kept / name)
 
 
-def play_with_attempts(options, directory, expectation, media):
+def play_with_attempts(options, directory, expectation, media, expected_seeks):
     server = LoopbackServer(media.parent) if options.transport == "http" else None
     if server is not None:
         server.__enter__()
     try:
         for number in range(1, options.attempts + 1):
-            report, summary = play_once(options, directory, expectation, media, server)
+            report, summary = play_once(
+                options, directory, expectation, media, server, expected_seeks)
             if report["result"] == evidence.PASSED or number == options.attempts:
                 return report, summary
             sys.stdout.write(f"attempt {number} of {options.attempts} failed:\n{summary}")
@@ -293,6 +332,10 @@ def run(options):
         raise HarnessError("--fault edits the log of an earlier run, so it needs --from-run")
     if options.expect_failed and not options.fault:
         raise HarnessError("--expect-failed is for a run with --fault")
+    if options.check_seeks and options.from_run:
+        raise HarnessError("--check-seeks needs a playback run")
+    expected_seeks = (scenario_seeks(options.scenario, options.check_seeks)
+                      if options.check_seeks else ())
     if options.timeout < 1:
         raise HarnessError("--timeout must be positive")
     if options.attempts < 1:
@@ -309,7 +352,8 @@ def run(options):
         raise HarnessError(f"no expectation at {expectation_source}: {error}") from error
     evidence.read_expectation(clip_text)
     expectation = merge_expectation(
-        json.loads(clip_text), split_rules(options.require), parse_allow(options.allow))
+        json.loads(clip_text), split_rules(options.require),
+        parse_allow(options.allow), False if options.no_end else None)
     expectation_text = json.dumps(expectation, indent=2) + "\n"
     expectation = evidence.read_expectation(expectation_text)
     directory = prepare_directory(options.output)
@@ -324,7 +368,8 @@ def run(options):
         report, summary = run_checker(directory, expectation, None)
     else:
         media = resolve_clip(options.assets, options.clip)
-        report, summary = play_with_attempts(options, directory, expectation, media)
+        report, summary = play_with_attempts(
+            options, directory, expectation, media, expected_seeks)
     passed = report["result"] == evidence.PASSED
     sys.stdout.write(summary)
     if options.expect_failed:
@@ -360,6 +405,8 @@ def parse(arguments):
     parser.add_argument("--expectations", type=pathlib.Path, default=DEFAULT_EXPECTATIONS)
     parser.add_argument("--require", default="")
     parser.add_argument("--allow", action="append", default=[])
+    parser.add_argument("--no-end", action="store_true")
+    parser.add_argument("--check-seeks", choices=("all", "last"))
     parser.add_argument("--set", action="append", default=[])
     parser.add_argument("--scenario", type=pathlib.Path)
     parser.add_argument("--transport", choices=("file", "http"), default="file")
