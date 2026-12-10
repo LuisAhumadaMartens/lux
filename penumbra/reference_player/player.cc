@@ -388,6 +388,7 @@ class PlayerCore final : public Player,
     std::shared_ptr<FrameQueue> frames;
     std::shared_ptr<AudioRing> audio;
     AudioContinuity continuity;
+    MediaTime decoded_audio_end = MediaTime::Unknown();
     bool granted = false;
     size_t grant_max = 0;
     bool needs_data_pending = false;
@@ -420,9 +421,18 @@ class PlayerCore final : public Player,
   static void HandleNeedsData(Track& track, const NeedsData& needs);
   void HandleVideoFrame(Track& track, DecodedVideoFrame frame);
   void HandleAudioBuffer(Track& track, const DecodedAudioBuffer& buffer);
+  struct AudioSpan {
+    MediaTime start = MediaTime::Unknown();
+    int64_t duration_us = 0;
+    double exact_duration_us = 0.0;
+    int32_t sample_rate = 0;
+    double microseconds_per_frame = 0.0;
+  };
+  void StageConverted(Track& track, const ConvertedAudioBlock& block,
+                      const AudioSpan& fallback) const;
+  bool FinishAudio(Track& track, AudioDrainMode mode);
   void StageAudio(Track& track, std::span<const float> samples,
-                  const DecodedAudioBuffer& buffer, size_t channels,
-                  double microseconds_per_frame) const;
+                  const AudioSpan& span, size_t channels) const;
   void FlushStaging(Track& track) const;
   void FlushVideoStaging(Track& track) const;
   static void FlushAudioStaging(Track& track);
@@ -545,6 +555,7 @@ void PlayerCore::OnDecoderEvent(uint32_t track_id, DecoderEvent event) {
     HandleAudioBuffer(*track, *audio);
   } else if (const auto* state = std::get_if<StateChanged>(&event.detail)) {
     if (state->state == PlayerState::kEndOfStream) {
+      FinishAudio(*track, AudioDrainMode::kEndOfStream);
       track->drained = true;
     }
   } else if (const auto* error = std::get_if<PortError>(&event.detail)) {
@@ -908,19 +919,31 @@ void PlayerCore::HandleAudioBuffer(Track& track,
   if (audio_converter_ == nullptr || track.audio == nullptr) {
     return;
   }
-  auto converted = audio_converter_->ConvertAudio(track.stream, buffer);
-  if (converted.ok()) {
-    const size_t channels = static_cast<size_t>(std::max(
-        std::get<AudioInfo>(track.stream.info.format).channel_count, 1));
-    const size_t output_frames = converted->size() / channels;
-    double microseconds_per_frame = 0.0;
-    if (output_frames > 0 && buffer.sample_rate > 0 && buffer.frame_count > 0) {
-      microseconds_per_frame = static_cast<double>(buffer.frame_count) *
-                               1'000'000.0 /
-                               static_cast<double>(buffer.sample_rate) /
-                               static_cast<double>(output_frames);
+  AudioSpan span{.start = buffer.presentation_time,
+                 .duration_us = 0,
+                 .exact_duration_us = 0.0,
+                 .sample_rate = buffer.sample_rate,
+                 .microseconds_per_frame = 0.0};
+  if (buffer.sample_rate > 0 && buffer.frame_count > 0) {
+    span.exact_duration_us = static_cast<double>(buffer.frame_count) *
+                             1'000'000.0 /
+                             static_cast<double>(buffer.sample_rate);
+    span.duration_us = static_cast<int64_t>(span.exact_duration_us);
+    if (span.start.is_finite() && track.decoded_audio_end.is_finite()) {
+      constexpr int64_t kTolerance = AudioContinuity::kToleranceMicroseconds;
+      const int64_t gap =
+          (span.start - track.decoded_audio_end).InMicroseconds();
+      if ((gap < -kTolerance || gap > kTolerance) &&
+          !FinishAudio(track, AudioDrainMode::kDiscontinuity)) {
+        return;
+      }
     }
-    StageAudio(track, *converted, buffer, channels, microseconds_per_frame);
+    track.decoded_audio_end =
+        span.start + TimeDelta::FromMicroseconds(span.duration_us);
+  }
+  auto converted = audio_converter_->ConvertAudioBlock(track.stream, buffer);
+  if (converted.ok()) {
+    StageConverted(track, *converted, span);
     return;
   }
   static_cast<void>(
@@ -930,19 +953,65 @@ void PlayerCore::HandleAudioBuffer(Track& track,
                                    .recovery = RecoveryHint::kFatal}}));
 }
 
-void PlayerCore::StageAudio(Track& track, std::span<const float> samples,
-                            const DecodedAudioBuffer& buffer, size_t channels,
-                            double microseconds_per_frame) const {
-  const size_t frames = samples.size() / channels;
-  int64_t duration_us = 0;
-  if (buffer.sample_rate > 0 && buffer.frame_count > 0) {
-    duration_us = static_cast<int64_t>(static_cast<double>(buffer.frame_count) *
-                                       1'000'000.0 /
-                                       static_cast<double>(buffer.sample_rate));
+void PlayerCore::StageConverted(Track& track, const ConvertedAudioBlock& block,
+                                const AudioSpan& fallback) const {
+  const size_t channels = static_cast<size_t>(
+      std::max(std::get<AudioInfo>(track.stream.info.format).channel_count, 1));
+  const size_t output_frames = block.samples.size() / channels;
+  if (output_frames == 0) {
+    return;
   }
+  AudioSpan span = fallback;
+  if (block.content_duration > TimeDelta::Zero()) {
+    span.start = block.content_start;
+    span.duration_us = block.content_duration.InMicroseconds();
+    span.microseconds_per_frame = static_cast<double>(span.duration_us) /
+                                  static_cast<double>(output_frames);
+  } else if (fallback.sample_rate > 0 && fallback.duration_us > 0) {
+    span.microseconds_per_frame =
+        fallback.exact_duration_us / static_cast<double>(output_frames);
+  }
+  StageAudio(track, block.samples, span, channels);
+}
+
+bool PlayerCore::FinishAudio(Track& track, AudioDrainMode mode) {
+  if (audio_converter_ == nullptr || track.audio == nullptr) {
+    return true;
+  }
+  auto drained = audio_converter_->DrainAudio(track.stream, mode);
+  if (!drained.ok()) {
+    static_cast<void>(
+        Deliver({.ticket = ticket_,
+                 .detail = PortError{.status = drained.status(),
+                                     .category = PortErrorCategory::kOutput,
+                                     .recovery = RecoveryHint::kFatal}}));
+    return false;
+  }
+  const auto& format = std::get<AudioInfo>(track.stream.info.format);
+  const size_t frames = drained->samples.size() /
+                        static_cast<size_t>(std::max(format.channel_count, 1));
+  AudioSpan span{.start = track.continuity.ExpectedStart(),
+                 .duration_us = 0,
+                 .exact_duration_us = 0.0,
+                 .sample_rate = format.sample_rate,
+                 .microseconds_per_frame = 0.0};
+  if (format.sample_rate > 0) {
+    span.exact_duration_us = static_cast<double>(frames) * 1'000'000.0 /
+                             static_cast<double>(format.sample_rate);
+    span.duration_us = static_cast<int64_t>(span.exact_duration_us);
+  }
+  StageConverted(track, *drained, span);
+  return true;
+}
+
+void PlayerCore::StageAudio(Track& track, std::span<const float> samples,
+                            const AudioSpan& span, size_t channels) const {
+  const size_t frames = samples.size() / channels;
+  const int64_t duration_us = span.duration_us;
+  const double microseconds_per_frame = span.microseconds_per_frame;
   const MediaTime expected = track.continuity.ExpectedStart();
   const AudioContinuityPlan plan = track.continuity.Plan(
-      buffer.presentation_time, duration_us, frames, microseconds_per_frame,
+      span.start, duration_us, frames, microseconds_per_frame,
       track.audio->CapacityFrames());
   const SeekTicket ticket = ticket_;
   const auto stage = [&track, channels, microseconds_per_frame, ticket](
@@ -972,13 +1041,13 @@ void PlayerCore::StageAudio(Track& track, std::span<const float> samples,
   }
   if (plan.skip_frames > 0 && config_.evidence != nullptr) {
     config_.evidence->Record(AudioSkippedEvidence(
-        ticket_, track.stream.info.track_id, buffer.presentation_time,
-        static_cast<int64_t>(plan.skip_frames), buffer.sample_rate));
+        ticket_, track.stream.info.track_id, span.start,
+        static_cast<int64_t>(plan.skip_frames), span.sample_rate));
   }
   if (plan.skip_frames >= frames) {
     return;
   }
-  MediaTime start = buffer.presentation_time;
+  MediaTime start = span.start;
   if (plan.skip_frames > 0 && start.is_finite()) {
     start =
         start +
@@ -1332,6 +1401,7 @@ void PlayerCore::ResetGeneration(SeekTicket ticket, bool reset_clock,
       track.audio->Clear();
       track.audio->SetPaused(true);
       track.continuity.Reset(align_audio ? position : MediaTime::Unknown());
+      track.decoded_audio_end = MediaTime::Unknown();
       audio_record_sequence_ = track.audio->LatestRead().sequence;
     }
     if (track.decoder != nullptr) {

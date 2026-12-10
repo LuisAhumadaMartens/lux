@@ -684,9 +684,13 @@ TEST(DesktopPortTest, PausingTheAudioRateKeepsTheStretchRateForNewConverters) {
                                  .channel_mask = 0,
                                  .sample_format = SampleFormat::kF32};
 
-  const auto converted = provider->ConvertAudio(stream, buffer);
+  auto converted = provider->ConvertAudioBlock(stream, buffer);
   ASSERT_TRUE(converted.ok()) << converted.status();
-  EXPECT_EQ(converted->size(), static_cast<size_t>(kFrames) * 2U * 2U);
+  auto drained = provider->DrainAudio(stream, AudioDrainMode::kEndOfStream);
+  ASSERT_TRUE(drained.ok()) << drained.status();
+  const size_t frames =
+      (converted->samples.size() + drained->samples.size()) / 2U;
+  EXPECT_NEAR(static_cast<double>(frames), kFrames * 2.0, 2.0);
 }
 
 TEST(DesktopPortTest, ExposesFileAndHttpByteStreamProviders) {
