@@ -127,6 +127,13 @@ class ExpectationTest(unittest.TestCase):
             [], {"lateness_us": 9})
         self.assertEqual(merged["allow"], {"dropped_frames": 1, "lateness_us": 9})
 
+    def test_a_clip_that_ends_stops_ending_when_the_test_quits(self):
+        clip = {"schema": 1, "require": ["C0"], "ends": True}
+        self.assertFalse(
+            evidence_playback.merge_expectation(clip, [], {}, False)["ends"])
+        self.assertTrue(
+            evidence_playback.merge_expectation(clip, [], {})["ends"])
+
     def test_allowances_are_integers_or_pairs(self):
         self.assertEqual(
             evidence_playback.parse_allow(
@@ -190,6 +197,17 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual(
             self.workspace.report()["result"], evidence.PASSED)
 
+    def test_a_run_that_never_ends_fails_c10_unless_the_test_quits(self):
+        lines = synthetic_log().splitlines()
+        unfinished = "\n".join(lines[:-1]) + "\n"
+        player = self.workspace.copying_player(unfinished)
+        status, _, _ = self.workspace.play(player, "--require", "C10")
+        self.assertEqual(status, 1)
+        self.assertEqual(rule_status(self.workspace.report(), "C10"), "failed")
+        status, output, errors = self.workspace.play(
+            player, "--require", "C10", "--no-end")
+        self.assertEqual((status, errors), (0, ""), output)
+
     def test_the_player_gets_software_decoding_settings_and_scenario(self):
         record = self.workspace.directory / "arguments.json"
         player = self.workspace.player(
@@ -207,6 +225,29 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual(
             arguments[arguments.index("--scenario") + 1], str(scenario))
         self.assertEqual(arguments[-1], self.workspace.media.as_uri())
+
+    def test_scenario_seek_validation_rejects_missing_or_wrong_seeks(self):
+        scenario = self.workspace.directory / "scenario.json"
+        scenario.write_text(json.dumps({
+            "schema": 1,
+            "steps": [
+                {"do": "seek", "target_us": 1000},
+                {"do": "seek", "target_us": 2000, "mode": "fast"},
+            ],
+        }), encoding="utf-8")
+        for mode, target, expected, detail in (
+                ("all", 2000, 1, "expected 2 seek records, found 1"),
+                ("last", 1000, 1, "last seek expected fast to 2000 us"),
+                ("last", 2000, 0, "evidence: passed")):
+            with self.subTest(mode=mode, target=target):
+                player = self.workspace.copying_player(
+                    synthetic_log() + evidence_testing.seek(
+                        8, 2, target, "fast", 0) + "\n")
+                status, output, errors = self.workspace.play(
+                    player, "--require", "C0", "--scenario", str(scenario),
+                    "--check-seeks", mode)
+                self.assertEqual((status, errors), (expected, ""), output)
+                self.assertIn(detail, output)
 
     def flaky_player(self, good_runs_after):
         counter = self.workspace.directory / "runs"

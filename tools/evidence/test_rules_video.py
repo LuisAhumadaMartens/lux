@@ -354,6 +354,37 @@ class FirstFrameAfterSeekTest(unittest.TestCase):
         self.assertEqual(outcome.status, evidence.FAILED)
         self.assertIn("ticket 2", outcome.message)
 
+    def storm(self, **allow):
+        lines = ([seek(2000 + number, number, number * 1_000_000)
+                  for number in range(2, 6)]
+                 + play(2, ticket=5, first=150, start=2100))
+        return self.check(
+            lines, video={"frames": 300}, allow=allow)
+
+    def test_a_replaced_seek_is_allowed_unless_the_expectation_bounds_them(self):
+        self.assertEqual(self.storm().status, evidence.PASSED)
+
+    def test_replaced_seeks_up_to_the_bound_pass(self):
+        self.assertEqual(self.storm(replaced_seeks=3).status,
+                         evidence.PASSED)
+
+    def test_more_replaced_seeks_than_the_bound_fail(self):
+        outcome = self.storm(replaced_seeks=2)
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("3 of 4 seeks were replaced before they presented a "
+                      "frame and 2 may be", outcome.message)
+        self.assertEqual(outcome.lines, (2, 3, 4))
+
+    def test_a_bound_of_zero_requires_every_seek_to_present(self):
+        outcome = self.storm(replaced_seeks=0)
+        self.assertEqual(outcome.status, evidence.FAILED)
+
+    def test_the_message_counts_the_seeks_that_presented(self):
+        lines = self.after(2, 150, 5_000_000)
+        outcome = self.check(lines, video={"frames": 300})
+        self.assertEqual(outcome.message,
+                         "1 of 1 seeks presented the frame that they should")
+
     def test_the_last_seek_presenting_nothing_fails(self):
         lines = (self.after(2, 150, 5_000_000)
                  + [seek(3000, 3, 6_000_000)])
