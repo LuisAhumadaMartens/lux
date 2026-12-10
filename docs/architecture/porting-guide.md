@@ -46,6 +46,7 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `InjectError` | Make the player report the given `PortError` through its callbacks. | `kErrorInjection` |
    | `AdvancePlayback` | Let the given amount of playback time pass for the player (a test-only clock step). The clock cases start playback at rate 1 and use a video-only player, because an audio master holds the media clock while its sink has nothing to play. The presentation suite calls it only when the fixture says the clock is steppable. | `kClockAdvance` |
    | `DriveVsync` | Make a started `VideoSink` call `TakeDueFrame` once, as its vsync thread would, and return the frame. | `kVsyncDrive` |
+   | `DriveVideoOutput` | Make the video sink that the port created for the player take the frame that is due at the given media time, as its vsync thread would, and either present it or, for `FrameFate::kRefuse`, have the presenter refuse it. Return the presentation time of the frame that was taken, or nothing when no frame was due. For the evidence suite, the fixture's video preroll must decode at least two frames with the clock held. | `kVideoOutputDrive` |
    | `DriveAudioRender` | Make a started `AudioSink` fill one buffer from its source, as its audio thread would. | `kAudioRenderDrive` |
    | `ServeHttp` | Make an `HttpFixture` (a status and body chunks, or an unreachable peer) available to the port's transport and return the URL that requests it. A fake scripts its transport; a real port serves the fixture from a loopback server that the harness owns. | `kHttpFixture` |
    | `StepTransport` | Deliver at most the given number of pending transport callbacks and return how many were delivered. Only for a transport that delivers nothing on its own. | `kTransportStep` |
@@ -60,13 +61,16 @@ A port provides one `PortHarness` and one `PortCase`, then instantiates the suit
    | `StepElementaryStream` | Deliver at most the given number of pending elementary stream callbacks and return how many were delivered. Only for a provider that delivers nothing on its own. | `kElementaryStreamStep` |
    | `LoadPresentationFixture` | Return a `PresentationFixture`: one video and one audio `StreamConfig` with distinct track identifiers, their encoded samples in decode order, how many leading samples of each stream preroll it (at least 200 ms of audio, at least one displayed frame), the end of the last output of each stream, the indices of the video samples that are access points (`video_access_points`; only index 0 when empty), and whether `AdvancePlayback` steps the port's presentation clock. A port that decodes real media returns a short clip whose two streams end at about the same time, and uses one decoder thread so that the first frame needs no more input than the preroll count. | `kPresentationFixture` |
 
-   Three more capabilities are declarations without a hook. `kAsyncGrants` says that the port issues its own
+   Four more capabilities are declarations without a hook. `kAsyncGrants` says that the port issues its own
    `NeedsData` grants from decoder worker threads, so the kit waits (up to 30 seconds, by yielding rather than
    sleeping) for a grant, creates players with `allow_preroll` set, and sends the synthetic payloads to the port's
    real decoders. It needs no `RequestData` hook; a port may claim it instead of `kDataRequestHook`. `kCoarseHttpTiming` says that the transport reports
    `coarse_timing` in its metrics, as a `fetch` transport does; a port that does not claim it must report exact
    chunk arrival times. `kFallbackDemuxer` also says that the port fills the optional fallback-demuxer slot; a port
    that does not claim it must answer `kUnimplemented` from both calls of the slot.
+   `kEvidence` says that the port records what it presents: it takes the recorder of `PlayerConfig::evidence` and
+   follows every [recording rule](playback-evidence.md#recording-rules). A port that does not claim it is checked
+   to write nothing to a recorder it was given.
 
 2. Describe the port with a `PortCase`: a `name` (letters, digits and underscores; it becomes the GoogleTest
    parameter name and the port name in the report), the `factory`, the set of `Capability` values the port
@@ -105,7 +109,7 @@ are synthetic because the kit exercises the port contract, not codecs.
 
 ## Capability gates and skips
 
-The presentation and truncation suites need `kPresentationFixture` and a grant source; the truncation suite also needs a port that declares a truncation guard, and the modelled fake port declares one of 100 ms through `FakePort::SetTruncationGuard`. A port with real threads leaves the fixture's `steppable_clock` unset. The kit then waits for events: each wait moves the fake time of the control sequence forward by the wall time that passed, so that the port's delayed control tasks (its output poll) run, and nothing sleeps. A port that sets `steppable_clock` is driven through `AdvancePlayback` in steps of 10 ms. The fake port claims `kClockAdvance` in its scripted mode and `kPresentationFixture` in its modelled mode, never both, because a model that derives its states from data has no free-running clock.
+The presentation, truncation and evidence suites need `kPresentationFixture` and a grant source (the evidence suite also needs `kEvidence`, and still runs one case for a port that lacks it); the truncation suite also needs a port that declares a truncation guard, and the modelled fake port declares one of 100 ms through `FakePort::SetTruncationGuard`. A port with real threads leaves the fixture's `steppable_clock` unset. The kit then waits for events: each wait moves the fake time of the control sequence forward by the wall time that passed, so that the port's delayed control tasks (its output poll) run, and nothing sleeps. A port that sets `steppable_clock` is driven through `AdvancePlayback` in steps of 10 ms. The fake port claims `kClockAdvance` in its scripted mode and `kPresentationFixture` in its modelled mode, never both, because a model that derives its states from data has no free-running clock.
 
 A test that needs a hook or an optional path begins with `LUX_PORT_REQUIRE(capability)`. A test that only needs a
 grant to exist begins with `LUX_PORT_REQUIRE_GRANTS()`, which passes for a port that claims `kDataRequestHook` or
@@ -150,6 +154,7 @@ suite then checks the contract and not the reference player.
 | `PresentationConformance` | The presentation states of [port contract](port-contract.md#presentation-states) with a fixture of one video and one audio stream: `kReady` arrives once after preroll at a rate of zero and holds the clock (and not before the audio stream is prerolled); `kPresenting` never precedes `kReady`, also when the rate was set first; `kStarved` arrives when the master runs out and holds the clock; `kReady` precedes `kPresenting` after starvation; a video stream without data never starves playback while audio plays; the track-less `kEndOfStream` arrives only after the clock reached the end of the last output, follows both track events and is last; after `Seek` the new generation reports nothing until a presentable output and prerolls again; output that was not late is never counted as dropped. |
 | `FallbackDemuxerConformance` | A port without the slot answers `kUnimplemented` and retains no recipient. A port with it recognises its clip and rejects unknown bytes, rejects a missing recipient or a zero ticket, reports distinct playable streams, answers one grant with one delivery of at most the granted samples, follows the ticket rules for grants and seeks, ends every track exactly once, reports unknown bytes with one `kInvalidArgument` error, and makes no callback after `Stop`, which also releases the recipients. |
 | `TruncationConformance` | `Player::TruncateTrack` for a port whose limits declare a `truncation_guard`; a port without one is checked for `kUnimplemented` and for playing on unharmed. With a guard, the suite checks that a position at or after the media time plus the guard succeeds, withdraws the track's outstanding grant, is followed by `NeedsData` and accepts an access point written at the position, which then presents to the end; that a position inside the guard gives `kOutOfRange` and leaves the grant and every sample in place; that the call reports no `StateChanged`, keeps the media time and lets the other track go on presenting; that an end of stream that was written and not yet reported is taken back, so `kEndOfStream` for the track arrives only after a second one; that a stale ticket returns OK and discards nothing; that a future ticket, an unknown track and a non-finite position give `kInvalidArgument` without changing anything; and that a track whose end was reported gives `kFailedPrecondition`. The suite needs a presentation fixture whose `video_access_points` lists the video samples that are access points, at least one of them beyond the guard. |
+| `EvidenceConformance` | The recording rules of [playback evidence](playback-evidence.md#recording-rules) for a port that claims `kEvidence`, with the presentation fixture and a collecting recorder. R1: `port_attached` is the first record, written while the player is created, with the initial ticket and `kApiVersion`, and only once. R2 and R3: every frame of the fixture ends as `video_presented` or `video_dropped` exactly once; a frame that was refused has both records. The suite takes the expected frames from the fixture and states one assumption, which it checks: each video sample decodes to one frame at the time of its presentation timestamp, and those times are distinct. Order is held where it is defined. The `video_presented` records are in the order that the sink took the frames, because one consumer takes them. The output poll and the sink can both end frames, in different threads, so the suite compares their records for each frame only, and requires the drops to be in order when the sink took nothing. The case `ASinkTakeAndARefusalLeaveTheirRecords`, which needs `kVideoOutputDrive`, takes a known frame through the sink and checks its `video_presented` record, takes the next one and has the presenter refuse it, checks the `video_presented` and `video_dropped` records with the reason `refused`, and then lets the sink take the rest while the player ends. The other case runs for a harness that never polls the video sink, as the desktop harness does not outside that case, and sees every frame end as dropped. R4: the `audio_rendered` spans of a ticket state a time, a duration and a rate, and each starts where the one before it ended, within two sample periods; a gap shows as `audio_silence` or `audio_skipped`. R5: no `audio_silence` record is written while the clock is held. R6: a `clock` record follows the start, a change of rate and a hold. R7: a `player_state` record with the same state, track and ticket exists before each `StateChanged` event reaches the receiver. R10: after a seek, every `player_state`, `clock` and `audio_skipped` record carries the new ticket. Once the new generation records its presenting state, all subsequent records must carry that ticket. The test also requires a video record for the new ticket. R11: a recreated player writes `port_attached` again with the ticket it was given and no record falls below it. A port without a recorder writes nothing, and a port that does not claim `kEvidence` writes nothing to a recorder it was given: that case runs for every port. The suite needs `kPresentationFixture` and a grant source for the cases that play; it does not sleep. |
 
 ### Capability query speed
 
@@ -186,8 +191,8 @@ future conformance dashboard (#268):
 `penumbra_conformance_report` CTest runs the fake port and validates this shape, and
 `penumbra_desktop_conformance_report` does the same for the desktop port. `check_report.py` also takes
 `--skipped PORT:SUITE` and `--ran PORT:SUITE`, which require every case of the suite to be reported as skipped or as
-passed for that port. The fake report uses them to show that the scripted fake reports all of `PresentationConformance`
-as skipped, and the modelled fake runs all of it.
+passed for that port, and accepts `PORT:SUITE:CASE` to name one case. The fake report uses them to show that the scripted fake reports all of `PresentationConformance`
+as skipped, and the modelled fake runs all of it. The modelled fake also runs all of `EvidenceConformance`, and the scripted fake skips it, apart from the case that needs no `kEvidence`.
 An empty or unwritable report path makes the test process fail instead of silently omitting the report.
 
 ## Proving the kit detects broken ports
@@ -213,6 +218,15 @@ each named expectation as `WILL_FAIL`, so the kit regresses loudly if it stops d
 | `broken_presenting_without_ready` (modelled; reports `kPresenting` without `kReady`) | `PresentationConformance.PresentingNeverPrecedesReady` |
 | `broken_end_before_last_output` (modelled; ends when the input ends, before the last output is presented) | `PresentationConformance.EndOfStreamFollowsTheLastOutput` |
 | `broken_half_known_display` (the snapshot reports a display width with no height) | `OutputConformance.OutputConditionsAreWellFormedAndStartWithoutOverload` |
+| `broken_evidence_no_attach` (modelled; records but never writes `port_attached`) | `EvidenceConformance.ThePortIsAttachedFirstWithTheInitialTicket` |
+| `broken_evidence_frame_twice` (modelled; records one frame as presented twice) | `EvidenceConformance.EveryFrameEndsAsPresentedOrDroppedOnceInOrder` |
+| `broken_evidence_take_unrecorded` (modelled; the sink takes a frame and no `video_presented` record is written) | `EvidenceConformance.ASinkTakeAndARefusalLeaveTheirRecords` |
+| `broken_evidence_refusal_unpaired` (modelled; a refused frame has `video_presented` and no `video_dropped` record) | `EvidenceConformance.ASinkTakeAndARefusalLeaveTheirRecords` |
+| `broken_evidence_audio_gap` (modelled; one audio span starts 10 ms late with no silence between) | `EvidenceConformance.AudioSpansAreContiguousBetweenSilenceAndSkips` |
+| `broken_evidence_silence_while_held` (modelled; records silence while the clock is held) | `EvidenceConformance.SilenceIsNotRecordedWhileTheClockIsHeld` |
+| `broken_evidence_clock_unrecorded` (modelled; the clock changes with no `clock` record) | `EvidenceConformance.TheClockRecordFollowsStartRateChangeAndHold` |
+| `broken_evidence_state_unrecorded` (modelled; delivers `kReady` with no `player_state` record) | `EvidenceConformance.EveryStateEventHasARecordWrittenBeforeIt` |
+| `broken_evidence_stale_ticket` (modelled; keeps writing the ticket of its first generation after a seek) | `EvidenceConformance.AfterASeekNoControlRecordCarriesTheOldTicket` |
 
 A filter that matches no test makes GoogleTest exit successfully, which fails a `WILL_FAIL` test, so renaming a test
 without updating the table is caught.
@@ -231,9 +245,9 @@ Each of these is tracked on #71:
   The callback-scope, stop-barrier, grant-naming and seek-ticket cases that used to require `kDataRequestHook` now
   run against the desktop player too. A write before any grant and `DeliveryFailureIsObservable` still need the hook
   and report skipped for desktop, because its player issues the first grant on its own.
-- **Desktop video sink.** The desktop harness claims `kVsyncDrive`. It creates the port's video sinks through
+- **Desktop video sink.** The desktop harness claims `kVsyncDrive` and `kVideoOutputDrive`. It creates the port's video sinks through
   `DesktopPortOptions::video_sink_factory` as real `DesktopVideoSink` objects over a recording presenter, and
-  `DriveVsync` runs one `RunFrame` and returns the frame that reached the presenter. The windowed sink therefore runs
+  `DriveVsync` runs one `RunFrame` and returns the frame that reached the presenter. `DriveVideoOutput` does the same for the sink that the player created, and a refusal makes the recording presenter turn the frame down. The windowed sink therefore runs
   the lifecycle and due-frame cases without a GPU. A dedicated lifecycle test covers the headless port's video sink.
   The audio sink is not yet driven, so `AudioShortfallIsFilledWithSilenceUntilStop`
   still reports skipped for desktop.
