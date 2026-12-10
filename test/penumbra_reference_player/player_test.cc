@@ -2850,6 +2850,32 @@ TEST_F(ReferenceEvidenceTest, ASeekPastAWholeBufferRecordsItAsSkipped) {
 }
 
 TEST_F(ReferenceEvidenceTest,
+       ASeekFarBeyondTheAudioDropsEveryBufferBeforeTheTarget) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  Run([&] { ASSERT_TRUE(player_->Seek(2, MediaTime::FromSeconds(30)).ok()); });
+  for (int64_t start = 20'000; start < 22'000; start += 200) {
+    WriteAudio(start, 2, 2);
+  }
+  WriteAudio(29'850, 2, 2);
+  WriteAudio(30'050, 2, 2);
+  const std::vector<EvidenceRecord> skipped =
+      recorder_->Of({EvidenceKind::kAudioSkipped});
+  ASSERT_EQ(skipped.size(), 22U);
+  EXPECT_EQ(skipped.front().media_time_us, 20'000'000);
+  EXPECT_EQ(skipped.front().count, 4800);
+  EXPECT_EQ(skipped.back().media_time_us, 29'950'000);
+  EXPECT_EQ(skipped.back().count, 2400);
+  ASSERT_EQ(ReadFrames(12'000), 12'000U);
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  ASSERT_FALSE(spans.empty());
+  EXPECT_EQ(spans.front().ticket, 2U);
+  EXPECT_EQ(spans.front().media_time_us, 30'000'000);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
        TheOutputLatencyIsRecordedAtStartAndWhenItChanges) {
   streams_ = {AudioConfig()};
   Create(1.0);
