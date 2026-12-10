@@ -188,6 +188,7 @@ class WebPort final : public Port {
     }
     capability.supported =
         options_.output->IsTypeSupported(MimeTypeFor(request.stream));
+    capability.smooth = capability.supported;
     return capability;
   }
 

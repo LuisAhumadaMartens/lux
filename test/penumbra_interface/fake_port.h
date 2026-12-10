@@ -17,6 +17,7 @@
 #include "absl/time/time.h"
 #include "fake_network.h"
 #include "penumbra/interface/callback_dispatcher.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/port.h"
 #include "penumbra_conformance/control_runner_adapter.h"
 #include "umbra/base/sequence_checker.h"
@@ -46,6 +47,15 @@ struct FakeFaults {
   bool truncation_reports_state = false;
   bool truncation_discards_other_track = false;
   bool half_known_display = false;
+  bool evidence_no_attach = false;
+  bool evidence_frame_twice = false;
+  bool evidence_audio_gap = false;
+  bool evidence_silence_while_held = false;
+  bool evidence_clock_unrecorded = false;
+  bool evidence_state_unrecorded = false;
+  bool evidence_stale_ticket = false;
+  bool evidence_take_unrecorded = false;
+  bool evidence_refusal_unpaired = false;
 };
 
 class FakePlayer;
@@ -88,6 +98,7 @@ class FakePlayer final : public Player {
   absl::Status RequestData(uint32_t track_id, size_t max_samples);
   absl::Status ReportError(PortError error);
   absl::Status Advance(absl::Duration elapsed);
+  std::optional<MediaTime> TakeFrame(MediaTime time, bool refuse);
   absl::Status EmitState(PlayerState state,
                          std::optional<uint32_t> track_id = std::nullopt);
   void SetMediaTime(MediaTime time) { snapshot_.media_time = time; }
@@ -159,6 +170,14 @@ class FakePlayer final : public Player {
   absl::Status ModelEmit(PlayerState state,
                          std::optional<uint32_t> track_id = std::nullopt);
   absl::Status ModelUpdate();
+  absl::Status ModelUpdateState();
+  void RecordEvidence(const EvidenceRecord& record) const;
+  void RecordState(PlayerState state, std::optional<uint32_t> track_id) const;
+  void RecordClock();
+  void RecordOutput(MediaTime from, MediaTime to);
+  void RecordVideo(const ModelStream& stream, MediaTime to);
+  void RecordAudio(const ModelStream& stream, MediaTime from, MediaTime to);
+  void RecordIdleSilence();
   void DiscardOtherTracks(uint32_t track_id);
   PlayerConfig config_;
   SeekTicket ticket_;
@@ -190,6 +209,11 @@ class FakePlayer final : public Player {
   bool stopped_ = false;
   bool aggregate_ended_ = false;
   bool modelled_ = false;
+  std::shared_ptr<EvidenceRecorder> recorder_;
+  int64_t clock_value_ = 0;
+  int64_t last_frame_start_ = 0;
+  bool frame_taken_ = false;
+  int audio_spans_ = 0;
   ModelPhase phase_ = ModelPhase::kPrerolling;
   std::vector<ModelStream> model_streams_;
   umbra::base::SequenceChecker sequence_;

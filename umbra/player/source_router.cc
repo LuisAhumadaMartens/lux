@@ -22,6 +22,7 @@
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
+#include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/shared_bytes.h"
@@ -126,13 +127,15 @@ class RoutedSource final : public pipeline::SampleSource {
                std::vector<std::string> preferred_languages,
                bool prefer_descriptions, pipeline::CmcdOptions cmcd,
                std::size_t max_mpd_bytes,
-               std::optional<settings::Snapshot> load_settings)
+               std::optional<settings::Snapshot> load_settings,
+               std::shared_ptr<const penumbra::CapabilityProvider> capabilities)
       : impl_(std::make_shared<Impl>(
             std::move(resolved), text_tracks, std::move(text_options),
             std::move(text_track_loader), std::move(runner),
             std::move(transport), std::move(redactor),
             std::move(preferred_languages), prefer_descriptions,
-            std::move(cmcd), max_mpd_bytes, std::move(load_settings))) {}
+            std::move(cmcd), max_mpd_bytes, std::move(load_settings),
+            std::move(capabilities))) {}
 
   ~RoutedSource() override { Close(); }
   RoutedSource(const RoutedSource&) = delete;
@@ -194,7 +197,8 @@ class RoutedSource final : public pipeline::SampleSource {
          std::shared_ptr<const base::UrlRedactor> redactor,
          std::vector<std::string> preferred_languages, bool prefer_descriptions,
          pipeline::CmcdOptions cmcd, std::size_t max_mpd_bytes,
-         std::optional<settings::Snapshot> load_settings)
+         std::optional<settings::Snapshot> load_settings,
+         std::shared_ptr<const penumbra::CapabilityProvider> capabilities)
         : resolved_(std::move(resolved)),
           text_tracks_(text_tracks),
           text_options_(std::move(text_options)),
@@ -208,7 +212,8 @@ class RoutedSource final : public pipeline::SampleSource {
           cmcd_session_id_(cmcd_.enabled ? source::NewCmcdSessionId()
                                          : std::string()),
           max_mpd_bytes_(max_mpd_bytes),
-          load_settings_(std::move(load_settings)) {}
+          load_settings_(std::move(load_settings)),
+          capabilities_(std::move(capabilities)) {}
 
     void Open(std::shared_ptr<pipeline::SampleSink> sink) {
       sink_ = std::move(sink);
@@ -835,6 +840,7 @@ class RoutedSource final : public pipeline::SampleSource {
       config.cmcd_session_id = cmcd_session_id_;
       config.max_mpd_bytes = max_mpd_bytes_;
       config.settings = load_settings_;
+      config.capabilities = capabilities_;
       config.text_observer = shared_from_this();
       auto created = pipeline::AdaptiveSource::Create(std::move(config));
       if (!created.ok()) {
@@ -1391,6 +1397,7 @@ class RoutedSource final : public pipeline::SampleSource {
     std::string injected_cmcd_;
     std::size_t max_mpd_bytes_;
     std::optional<settings::Snapshot> load_settings_;
+    std::shared_ptr<const penumbra::CapabilityProvider> capabilities_;
     std::optional<manifest::TrackId> initial_audio_track_;
     std::shared_ptr<pipeline::SampleSink> sink_;
     std::shared_ptr<source::OpenRequest> open_request_;
@@ -1526,10 +1533,12 @@ SourceResolverCallback CreateSourceResolver(
     std::shared_ptr<base::SequencedTaskRunner> runner,
     std::shared_ptr<penumbra::HttpTransport> transport,
     std::shared_ptr<const base::UrlRedactor> redactor,
-    TextTrackUrlLoader text_track_loader) {
+    TextTrackUrlLoader text_track_loader,
+    std::shared_ptr<const penumbra::CapabilityProvider> capabilities) {
   return [resolver = std::move(resolver), runner = std::move(runner),
           transport = std::move(transport), redactor = std::move(redactor),
-          text_track_loader = std::move(text_track_loader)](
+          text_track_loader = std::move(text_track_loader),
+          capabilities = std::move(capabilities)](
              std::string_view url, TextTrackList* text_tracks,
              TextTrackRoutingOptions text_options,
              const std::vector<std::string>& preferred_languages,
@@ -1544,7 +1553,7 @@ SourceResolverCallback CreateSourceResolver(
     return std::make_unique<RoutedSource>(
         std::move(*result), text_tracks, std::move(text_options),
         text_track_loader, runner, transport, redactor, preferred_languages,
-        prefer_descriptions, cmcd, max_mpd_bytes, load_settings);
+        prefer_descriptions, cmcd, max_mpd_bytes, load_settings, capabilities);
   };
 }
 

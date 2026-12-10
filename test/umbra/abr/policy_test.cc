@@ -73,17 +73,18 @@ TEST(AbrPolicyTest, NeverSelectsRenditionsExcludedByCapabilityFilter) {
   AbrSnapshot snapshot = Snapshot();
   snapshot.current_rendition_id = 3;
   snapshot.rendition_capabilities = {
-      {.id = "1", .supported = true, .smooth = true},
+      {.id = "1", .supported = false, .smooth = false},
       {.id = "2", .supported = true, .smooth = true},
-      {.id = "3", .supported = false, .smooth = false}};
+      {.id = "3", .supported = true, .smooth = false}};
 
   const AbrDecision decision = CreateAbrPolicy()->Decide(snapshot);
 
-  EXPECT_NE(decision.rendition_id, 3U);
-  ASSERT_EQ(decision.excluded_renditions.size(), 1);
-  EXPECT_EQ(decision.excluded_renditions.front().id, "3");
-  EXPECT_EQ(decision.excluded_renditions.front().reason,
-            FilterReason::kUnsupported);
+  EXPECT_EQ(decision.rendition_id, 2U);
+  ASSERT_EQ(decision.excluded_renditions.size(), 2);
+  EXPECT_EQ(decision.excluded_renditions[0].id, "1");
+  EXPECT_EQ(decision.excluded_renditions[0].reason, FilterReason::kUnsupported);
+  EXPECT_EQ(decision.excluded_renditions[1].id, "3");
+  EXPECT_EQ(decision.excluded_renditions[1].reason, FilterReason::kNotSmooth);
 }
 
 TEST(AbrPolicyTest, DoesNotChangeFrameRateWithoutAnExplicitForce) {

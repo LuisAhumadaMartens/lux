@@ -355,6 +355,38 @@ class CurrentTimeTest(unittest.TestCase):
                  seek(4, 2, 1000), event(5, "timeupdate", 1000)]
         self.assertEqual(self.check(lines).status, evidence.PASSED)
 
+    def test_a_fast_seek_may_land_before_the_position_it_announced(self):
+        lines = [event(2, "timeupdate", 5000),
+                 seek(3, 2, 3_139_053, "fast", 3_000_000),
+                 event(4, "seeking", 3_139_053),
+                 event(5, "timeupdate", 3_000_000),
+                 event(6, "seeked", 3_000_000),
+                 event(7, "timeupdate", 3_250_000)]
+        self.assertEqual(self.check(lines).status, evidence.PASSED)
+
+    def test_a_fast_seek_does_not_excuse_a_later_decrease(self):
+        lines = [seek(3, 2, 3_139_053, "fast", 3_000_000),
+                 event(4, "seeking", 3_139_053),
+                 event(5, "timeupdate", 3_000_000),
+                 event(6, "timeupdate", 3_250_000),
+                 event(7, "timeupdate", 3_100_000)]
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
+    def test_fast_seek_may_not_move_time_before_the_resolved_position(self):
+        for seeking_first in (False, True):
+            with self.subTest(seeking_first=seeking_first):
+                lines = [
+                    seek(3 + seeking_first, 2, 3_139_053, "fast", 3_000_000),
+                    event(4 - seeking_first, "seeking", 3_139_053),
+                    event(5, "seeked", 2_900_000),
+                ]
+                self.assertEqual(self.check(lines).status, evidence.FAILED)
+
+    def test_an_accurate_seek_does_not_excuse_a_decrease_after_seeking(self):
+        lines = [seek(3, 2, 3_139_053), event(4, "seeking", 3_139_053),
+                 event(5, "timeupdate", 3_000_000)]
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
     def test_a_new_load_starts_from_zero(self):
         lines = [event(2, "timeupdate", 5000), event(3, "emptied", 0),
                  event(4, "loadstart", 0), event(5, "timeupdate", 100)]
