@@ -47,11 +47,24 @@ passes candidate descriptors, capability results and filter inputs to `FilterRen
 eligible candidates to its selection rules. The filter applies decoder, viewport, user, data-saver, CMSD and
 decode-late caps and returns their exclusion reasons. The resulting `AbrDecision` includes those reasons alongside
 the selected rendition and ABR reason. The selection rules keep frame rate fixed unless a caller explicitly
-forces a change. At low buffer it uses a conservative throughput
-budget; once buffer is healthy it uses a buffer utility score, with HLS `SCORE` resolving equal choices. A switch
-cooldown and a minimum buffer for up-switches limit oscillation. The `abr.switch_buffer_ms` setting gates only
-switches to a higher rendition; it does not choose between throughput and buffer-based selection and does not gate
-down-switches. That split remains controlled by the policy's low-buffer threshold. The default up-switch threshold
+forces a change. Below the low-buffer threshold it uses a conservative throughput
+budget: the highest rendition at or below 0.85 of the estimate. At or above the threshold the proposal is the higher
+of that throughput choice and the choice of a calibrated BOLA rule, with HLS `SCORE` resolving equal choices, so a
+healthy buffer never pulls quality below what the link carries.
+
+BOLA is calibrated as in the BOLA paper and dash.js. The utility of rendition `i` is `uᵢ = ln(rᵢ / r₀) + 1`, with
+`r₀` the lowest bit rate. With `B_min` the low-buffer threshold and `B_target` the target buffer,
+`γp = (u_max − 1) / (B_target / B_min − 1)` and `V = B_min / γp`. The score at buffer level `Q` is
+`(V·(uᵢ + γp) − Q) / rᵢ`, and the highest score wins. The rule chooses the lowest rendition at `B_min` and the
+highest at `B_target`, and its choice never falls as the buffer grows. When the target is not above the low-buffer
+threshold the rule has no slope to calibrate, so it chooses the highest rendition once the buffer reaches the target.
+
+An unknown buffer level (a negative `buffer_ms`) uses the throughput rule alone and skips both the emergency rule
+and the up-switch gate. A known level of zero is not unknown: it still blocks up-switches.
+
+A switch cooldown and a minimum buffer for up-switches limit oscillation. The `abr.switch_buffer_ms` setting gates
+only switches to a higher rendition; it does not choose between throughput and buffer-based selection and does not
+gate down-switches. That split is controlled by the policy's low-buffer threshold. The default up-switch threshold
 is 8000 ms. If the current segment is projected to outlast the buffer and a lower rendition is projected to finish
 sooner, the decision requests abandonment.
 
