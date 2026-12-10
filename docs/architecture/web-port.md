@@ -163,11 +163,11 @@ posts.
   regenerate them, run
   `bash test/fixtures/web/mse_conformance/generate.sh test/fixtures/web/mse_conformance` from the repository root.
   The [Web MSE conformance workflow](../process.md#continuous-integration) runs the four cases in all three browsers.
-  Two more Chromium cases use an HLS stream with twelve one-second segments, two renditions and two audio languages
+  Two more Chromium cases use an HLS stream with twelve one-second segments, two renditions, and two audio languages
   (`test/fixtures/web/hls_switch`, regenerated with its `generate.sh`) with adaptation off. A quality chosen in the
   `<lux-player>` menu while playing reaches the picture within three seconds of media time (the one-second guard, the
   one-second lead and one segment), and an audio language chosen the same way is heard within two seconds, which an
-  analyser on the element measures as the tone of the new language. Both require no `waiting` event, no `error` and a
+  analyser on the element measures as the tone of the new language. Both require no `waiting` event, no `error`, and a
   `currentTime` that never goes back, and the audio case keeps the picture on the same rendition.
 - `node tools/site/scripts/mse-playback.browser.test.mjs` plays a VP9 and Opus WebM file and an AV1 MP4 file through
   the WebAssembly engine and a real `<video>` in headless Chromium, seeks, and waits for the end. A stamped clip is

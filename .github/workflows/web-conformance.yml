@@ -19,6 +19,8 @@ on:
       - tools/site/package.json
       - tools/site/pnpm-lock.yaml
       - tools/site/scripts/player-element-engine.browser.test.mjs
+      - umbra/pipeline/playback_state_machine.cc
+      - umbra/player/source_router.cc
       - vcpkg.json
       - web/**
   push:
@@ -40,6 +42,8 @@ on:
       - tools/site/package.json
       - tools/site/pnpm-lock.yaml
       - tools/site/scripts/player-element-engine.browser.test.mjs
+      - umbra/pipeline/playback_state_machine.cc
+      - umbra/player/source_router.cc
       - vcpkg.json
       - web/**
   schedule:
