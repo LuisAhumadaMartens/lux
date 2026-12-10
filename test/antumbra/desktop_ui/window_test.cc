@@ -70,6 +70,27 @@
 namespace lux::desktop_ui {
 namespace {
 
+void KeepOnTop() {
+  int count = 0;
+  SDL_Window** const windows = SDL_GetWindows(&count);
+  if (windows == nullptr) {
+    return;
+  }
+  for (SDL_Window* const window :
+       std::span<SDL_Window* const>(windows, static_cast<std::size_t>(count))) {
+    SDL_SetWindowAlwaysOnTop(window, true);
+    SDL_RaiseWindow(window);
+  }
+  SDL_free(static_cast<void*>(windows));
+}
+
+SDL_Window* OnlyWindow() {
+  int count = 0;
+  const std::unique_ptr<SDL_Window*, void (*)(void*)> windows(
+      SDL_GetWindows(&count), &SDL_free);
+  return windows != nullptr && count == 1 ? *windows : nullptr;
+}
+
 class DesktopWindowLifetimeTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -113,6 +134,19 @@ class DesktopWindowLifetimeTest : public ::testing::Test {
       return nullptr;
     }
     return std::move(*sink);
+  }
+
+  bool WaitUntilOnScreen() {
+    SDL_Window* const window = OnlyWindow();
+    constexpr std::uint64_t kVisibilityTimeoutNs = 2'000'000'000;
+    const std::uint64_t deadline = SDL_GetTicksNS() + kVisibilityTimeoutNs;
+    do {
+      if (!window_->PumpEvents()) {
+        return false;
+      }
+    } while (!penumbra::desktop::IsWindowOnScreen(window) &&
+             SDL_GetTicksNS() < deadline);
+    return penumbra::desktop::IsWindowOnScreen(window);
   }
 
   void RunPendingTasks() {
@@ -324,6 +358,10 @@ TEST_F(DesktopWindowLifetimeTest, RefreshesShowingCuesAndUserPreferences) {
   };
   auto frames = std::make_shared<FrameSource>();
   ASSERT_TRUE(sink->Start(frames).ok());
+  KeepOnTop();
+  if (!WaitUntilOnScreen()) {
+    GTEST_SKIP() << "The test window is covered";
+  }
   auto track = player_->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
                                      "captions", "en");
   umbra::player::TextCue cue;
@@ -779,14 +817,6 @@ TEST_F(DesktopWindowSeekTest, ChoosingAnAudioTrackFromTheMenuSwitchesIt) {
   });
 }
 
-#ifdef __APPLE__
-
-constexpr std::uint64_t kLinkWaitNs = 2'000'000'000;
-constexpr std::uint64_t kSettleNs = 500'000'000;
-constexpr std::uint64_t kQuietNs = 1'000'000'000;
-constexpr std::int64_t kClockStepMs = 8;
-constexpr int kSettleRounds = 10;
-
 class CountingFrames final : public penumbra::VideoFrameSource {
  public:
   std::optional<penumbra::DecodedVideoFrame> TakeDueFrame(
@@ -797,6 +827,43 @@ class CountingFrames final : public penumbra::VideoFrameSource {
   }
   int calls = 0;
 };
+
+TEST_F(DesktopWindowLifetimeTest, AHiddenWindowTakesNoFramesFromTheSink) {
+  auto sink = CreateSink();
+  if (sink == nullptr) {
+    GTEST_SKIP() << "Windowed GPU presenter unavailable";
+  }
+  auto frames = std::make_shared<CountingFrames>();
+  ASSERT_TRUE(sink->Start(frames).ok());
+  SDL_Window* const window = OnlyWindow();
+  ASSERT_NE(window, nullptr);
+  KeepOnTop();
+  if (!WaitUntilOnScreen()) {
+    GTEST_SKIP() << "The test window is covered";
+  }
+  static_cast<void>(window_->RenderFrame());
+  ASSERT_GT(frames->calls, 0);
+
+  const int before_hide = frames->calls;
+  ASSERT_TRUE(SDL_HideWindow(window));
+  ASSERT_TRUE(window_->PumpEvents());
+  static_cast<void>(window_->RenderFrame());
+  EXPECT_EQ(frames->calls, before_hide);
+
+  ASSERT_TRUE(SDL_ShowWindow(window));
+  KeepOnTop();
+  ASSERT_TRUE(WaitUntilOnScreen());
+  static_cast<void>(window_->RenderFrame());
+  EXPECT_GT(frames->calls, before_hide);
+}
+
+#ifdef __APPLE__
+
+constexpr std::uint64_t kLinkWaitNs = 2'000'000'000;
+constexpr std::uint64_t kSettleNs = 500'000'000;
+constexpr std::uint64_t kQuietNs = 1'000'000'000;
+constexpr std::int64_t kClockStepMs = 8;
+constexpr int kSettleRounds = 10;
 
 class DesktopWindowDisplayLinkTest : public DesktopWindowLifetimeTest {
  protected:
@@ -816,16 +883,7 @@ class DesktopWindowDisplayLinkTest : public DesktopWindowLifetimeTest {
             penumbra::desktop::RefreshDrive::kDisplayLink) {
       return false;
     }
-    int count = 0;
-    SDL_Window** const windows = SDL_GetWindows(&count);
-    if (windows != nullptr) {
-      for (SDL_Window* const window : std::span<SDL_Window* const>(
-               windows, static_cast<std::size_t>(count))) {
-        SDL_SetWindowAlwaysOnTop(window, true);
-        SDL_RaiseWindow(window);
-      }
-      SDL_free(static_cast<void*>(windows));
-    }
+    KeepOnTop();
     frames_ = std::make_shared<CountingFrames>();
     return sink_->Start(frames_).ok();
   }
@@ -926,6 +984,37 @@ TEST_F(DesktopWindowDisplayLinkTest, PlayingKeepsTheLinkRunningUntilItPauses) {
   const std::uint64_t paused = Refreshes();
   static_cast<void>(Loop(kQuietNs, [] { return false; }));
   EXPECT_EQ(Refreshes(), paused);
+}
+
+TEST_F(DesktopWindowDisplayLinkTest, AHiddenWindowDrawsNothingUntilItIsShown) {
+  if (!StartLinkDriven()) {
+    GTEST_SKIP() << "No display-link presenter";
+  }
+  if (!Loop(kLinkWaitNs, [this] { return Refreshes() > 0; })) {
+    GTEST_SKIP() << "The display link does not fire here";
+  }
+  player_->Play([](const umbra::player::PlayResult&) {});
+  if (player_->paused()) {
+    GTEST_SKIP() << "The player did not start without a source";
+  }
+  const std::uint64_t before_play = Refreshes();
+  ASSERT_TRUE(Loop(kLinkWaitNs, [&] { return Refreshes() > before_play; }));
+  SDL_Window* const window = OnlyWindow();
+  ASSERT_NE(window, nullptr);
+  const std::uint64_t hidden = Refreshes();
+  const int taken = frames_->calls;
+  ASSERT_TRUE(SDL_HideWindow(window));
+  static_cast<void>(Loop(kQuietNs, [] { return false; }));
+  EXPECT_EQ(Refreshes(), hidden);
+  EXPECT_EQ(frames_->calls, taken);
+
+  player_->Pause();
+  static_cast<void>(Loop(kSettleNs, [] { return false; }));
+  EXPECT_EQ(Refreshes(), hidden);
+  ASSERT_TRUE(SDL_ShowWindow(window));
+  KeepOnTop();
+  EXPECT_TRUE(Loop(kLinkWaitNs, [&] { return Refreshes() > hidden; }));
+  EXPECT_GT(frames_->calls, taken);
 }
 
 #endif

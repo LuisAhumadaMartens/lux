@@ -240,7 +240,7 @@ class DesktopWindow::Impl final
     }
     if (link_driven_) {
       UpdateRefreshDemand(*prepared);
-    } else if (prepared->presentable) {
+    } else if (prepared->presentable && OnScreen()) {
       PresentPrepared(*prepared, 0);
     }
     return prepared->animated;
@@ -317,6 +317,10 @@ class DesktopWindow::Impl final
     }
   }
 
+  [[nodiscard]] bool OnScreen() const {
+    return penumbra::desktop::IsWindowOnScreen(window_->window->get());
+  }
+
   [[nodiscard]] bool Playing() const {
     return !player_.paused() && !player_.ended();
   }
@@ -334,9 +338,17 @@ class DesktopWindow::Impl final
   }
 
   void OnRefreshDue(const penumbra::desktop::RefreshDeadline& deadline) {
+    if (!OnScreen()) {
+      drawn_.reset();
+      return;
+    }
     const std::weak_ptr<int> alive = alive_;
     const std::optional<PreparedFrame> prepared = PrepareFrame();
     if (!prepared.has_value() || alive.expired() || !prepared->presentable) {
+      return;
+    }
+    if (!OnScreen()) {
+      drawn_.reset();
       return;
     }
     PresentPrepared(*prepared, PresentLeadMicros(deadline));
@@ -353,7 +365,11 @@ class DesktopWindow::Impl final
     if (presenter_ == nullptr || ui_ == nullptr || !prepared.presentable) {
       return;
     }
-    if (prepared.animated || Playing()) {
+    const bool on_screen = OnScreen();
+    if (!on_screen) {
+      drawn_.reset();
+    }
+    if (on_screen && (prepared.animated || Playing())) {
       if (!requested_continuous_) {
         requested_continuous_ = true;
         presenter_->RequestRefresh(
@@ -361,9 +377,10 @@ class DesktopWindow::Impl final
       }
       return;
     }
-    const bool dirty = !drawn_.has_value() || drawn_->events != event_count_ ||
-                       drawn_->media_us != ToMicros(prepared.media_time) ||
-                       drawn_->list != ui_->GetDrawList();
+    const bool dirty =
+        on_screen && (!drawn_.has_value() || drawn_->events != event_count_ ||
+                      drawn_->media_us != ToMicros(prepared.media_time) ||
+                      drawn_->list != ui_->GetDrawList());
     if (requested_continuous_ || dirty) {
       requested_continuous_ = false;
       presenter_->RequestRefresh(penumbra::desktop::RefreshDemand::kSingle);
