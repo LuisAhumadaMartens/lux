@@ -207,6 +207,34 @@ TEST(PackedAudioDemuxerTest, UsesId3PrivateTimestampForFirstFrame) {
   EXPECT_EQ(output.samples.front().duration.value, 1024);
 }
 
+TEST(PackedAudioDemuxerTest, SeekingToFirstFrameRetainsItsOriginalTimestamp) {
+  auto bytes = PackedTimestampTag(900000);
+  const auto frame = AdtsFrame();
+  Append(bytes, frame);
+  Append(bytes, PackedTimestampTag(1800000));
+  Append(bytes, frame);
+  test::RecordingOutput output;
+  AdtsDemuxer demuxer(output);
+  demuxer.SetSourceInfo(bytes.size(), true);
+  const auto result = test::DriveBytes(demuxer, bytes, bytes.size());
+  ASSERT_TRUE(result.status.ok()) << result.status;
+  ASSERT_EQ(output.samples.size(), 2U);
+  const auto first_pts = output.samples.front().pts;
+  EXPECT_EQ(first_pts.value, 441000);
+  ASSERT_NE(output.seek_map, nullptr);
+  const auto point =
+      output.seek_map->SeekPointFor(penumbra::MediaTime::FromSeconds(10));
+  ASSERT_TRUE(point.has_value());
+  const auto offset = demuxer.Seek(*point);
+  ASSERT_TRUE(offset.ok()) << offset.status();
+  ASSERT_TRUE(demuxer.Append(*offset, penumbra::SharedBytes::Copy(frame)).ok());
+  const auto step = demuxer.Step();
+  ASSERT_TRUE(step.ok()) << step.status();
+  ASSERT_EQ(output.samples.size(), 3U);
+  EXPECT_EQ(output.samples.back().pts, first_pts);
+  EXPECT_TRUE(output.samples.back().discontinuity);
+}
+
 TEST(PackedAudioDemuxerTest, UnwrapsId3PrivateTimestampAcrossSegments) {
   const uint64_t wrap = uint64_t{1} << 33;
   std::vector<uint8_t> first = PackedTimestampTag(wrap - 45000);
@@ -347,9 +375,21 @@ TEST(PackedAudioDemuxerTest, ParsesMp3FramesAndSupportsFrameSeek) {
       output.seek_map->SeekPointFor(penumbra::MediaTime::FromMilliseconds(30));
   ASSERT_TRUE(point.has_value());
   EXPECT_EQ(point->byte_offset, 417U);
-  const auto offset = demuxer.Seek(*point);
-  ASSERT_TRUE(offset.ok()) << offset.status();
-  EXPECT_EQ(*offset, 417U);
+  const size_t seek_map_count = output.seek_map_count;
+  const auto frame = penumbra::SharedBytes::Copy(Mp3Frame());
+  const auto expected_pts = output.samples[1].pts;
+  for (size_t index = 0; index < 2; ++index) {
+    const auto offset = demuxer.Seek(*point);
+    ASSERT_TRUE(offset.ok()) << offset.status();
+    EXPECT_EQ(*offset, 417U);
+    ASSERT_TRUE(demuxer.Append(*offset, frame).ok());
+    const auto step = demuxer.Step();
+    ASSERT_TRUE(step.ok()) << step.status();
+    ASSERT_EQ(output.samples.size(), 4 + index);
+    EXPECT_EQ(output.samples.back().pts, expected_pts);
+    EXPECT_TRUE(output.samples.back().discontinuity);
+    EXPECT_EQ(output.seek_map_count, seek_map_count);
+  }
 }
 
 TEST(PackedAudioDemuxerTest, UsesXingDurationAndLameTrims) {
