@@ -95,6 +95,16 @@ See the [conformance README](README.md) for the rules every entry follows.
 - Source: <https://devstreaming-cdn.apple.com/videos/streaming/examples/bipbop_16x9/bipbop_16x9_variant.m3u8>
 - Notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
 
+### Apple Bip Bop advanced MPEG-TS HLS example
+
+- Entry: `apple-bipbop-advanced-ts-hls`
+- Attribution: Copyright Apple Inc. All rights reserved.
+- Licence: [terms of use](https://www.apple.com/legal/internet-services/terms/site.html), as stated at <https://developer.apple.com/streaming/examples/>
+- Verified redistribution permission: no
+- Use: streamed from the publisher at test time; never cached or mirrored
+- Source: <https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8>
+- Notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
+
 ### Apple Bip Bop advanced fragmented MP4 HLS example
 
 - Entry: `apple-bipbop-advanced-fmp4-hls`

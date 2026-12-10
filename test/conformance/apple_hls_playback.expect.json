@@ -1,0 +1,6 @@
+{
+  "schema": 1,
+  "require": ["C0", "C4", "C10", "C12"],
+  "ends": false,
+  "audio": {}
+}
