@@ -145,7 +145,7 @@ function(lux_make_seek_scenario NAME)
   cmake_parse_arguments(PARSE_ARGV 1 _seek
     "STORM;PAUSED" "SEED;COUNT;DURATION_US;MODE;SETTLE_MS;OUT_VAR" "")
   if(_seek_UNPARSED_ARGUMENTS OR _seek_KEYWORDS_MISSING_VALUES
-      OR NOT _seek_SEED OR NOT _seek_COUNT OR NOT _seek_DURATION_US
+      OR NOT DEFINED _seek_SEED OR NOT _seek_COUNT OR NOT _seek_DURATION_US
       OR NOT _seek_OUT_VAR)
     message(FATAL_ERROR
       "lux_make_seek_scenario needs SEED, COUNT, DURATION_US and OUT_VAR: ${ARGN}")
@@ -178,7 +178,7 @@ endfunction()
 
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "NO_END" "NAME;CLIP;SCENARIO;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END" "NAME;CLIP;SCENARIO;CHECK_SEEKS;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -233,6 +233,9 @@ function(lux_add_evidence_test)
     endforeach()
     if(_evidence_NO_END)
       list(APPEND _command --no-end)
+    endif()
+    if(_evidence_CHECK_SEEKS)
+      list(APPEND _command --check-seeks "${_evidence_CHECK_SEEKS}")
     endif()
     if(_evidence_SCENARIO)
       if(IS_ABSOLUTE "${_evidence_SCENARIO}")
@@ -297,7 +300,6 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
   set(_seek_settle_ms 75)
   set(_seek_range_us 9000000)
-  set(_headless_clock_rate_ppm 70000)
   lux_make_seek_scenario(accurate-paused SEED 1 COUNT 200
     DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms} PAUSED
     OUT_VAR _accurate_paused)
@@ -312,15 +314,15 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     OUT_VAR _storm_paused)
   foreach(_id IN ITEMS stamped-h264-aac-mp4 stamped-vp9-opus-webm)
     lux_add_evidence_test(NAME seek_random_accurate_frames CLIP "${_id}"
-      SCENARIO "${_accurate_paused}" NO_END
+      SCENARIO "${_accurate_paused}" CHECK_SEEKS all NO_END
       REQUIRE C0 C3 C4 C10 C12
       ALLOW replaced_seeks=60)
     lux_add_evidence_test(NAME seek_random_fast_frames CLIP "${_id}"
-      SCENARIO "${_fast_paused}" NO_END
+      SCENARIO "${_fast_paused}" CHECK_SEEKS all NO_END
       REQUIRE C0 C3 C4 C10 C12
       ALLOW replaced_seeks=30)
     lux_add_evidence_test(NAME seek_storm_frames CLIP "${_id}"
-      SCENARIO "${_storm_paused}" NO_END
+      SCENARIO "${_storm_paused}" CHECK_SEEKS last NO_END
       REQUIRE C0 C3 C4 C10
       ALLOW replaced_seeks=99)
   endforeach()
@@ -329,9 +331,9 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
       stamped-h264-aac-ts
       stamped-vp9-opus-webm)
     lux_add_evidence_test(NAME seek_random_accurate_audio CLIP "${_id}"
-      SCENARIO "${_accurate_playing}" NO_END
+      SCENARIO "${_accurate_playing}" CHECK_SEEKS all NO_END
       REQUIRE C0 C4 C8 C10 C12
-      ALLOW replaced_seeks=140 clock_rate_ppm=${_headless_clock_rate_ppm})
+      ALLOW replaced_seeks=20)
   endforeach()
 endif()
 

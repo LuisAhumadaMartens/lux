@@ -360,6 +360,8 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
   accepts the edited log or fails other rules only.
 
 - `NO_END` states that the run stops at a `quit` step before the clip ends, so C10 does not ask for `ended`.
+- `CHECK_SEEKS all` requires logged seek targets and modes to match the scenario in order.
+  `CHECK_SEEKS last` checks the final target and mode when a scenario intentionally coalesces seeks.
 - `lux_make_seek_scenario(<name> SEED <n> COUNT <n> DURATION_US <us> OUT_VAR <variable> [SETTLE_MS <ms>] [PAUSED] [STORM] [MODE fast])`
   writes a scenario of seeks to pseudo-random positions at configure time with
   [`make_seek_scenario.py`](../../tools/evidence/make_seek_scenario.py), so the same seed gives the same seeks on
@@ -383,10 +385,9 @@ rules that read seeks.
 | `seek_storm_frames` | MP4, WebM | 100 accurate seeks with no wait, while paused | C3 for the last seek, C4: no frame of an old ticket after the new one |
 | `seek_random_accurate_audio` | MP4, MPEG-TS, WebM | 200 accurate seeks while playing, 75 ms apart | C8: the first audio span starts within one sample of the target |
 
-- Each seek waits a fixed time on the monotonic clock and not for `seeked`, because the first frame of a seek can
-  arrive after `seeked`, and a seek that the next one replaces presents nothing. `ALLOW replaced_seeks=<n>` bounds
-  how many may be replaced, so that a slow machine does not fail the test but a test that checks a handful of
-  seeks cannot pass. The summary line of C3 and C8 says how many seeks were checked.
+- Outside the storm, the scenario waits a fixed time on the monotonic clock after each seek. The first frame
+  can arrive after `seeked`, and the next seek can replace it before it presents. `ALLOW replaced_seeks=<n>`
+  bounds those replacements. C3 and C8 report how many of the requested seeks produced output they could check.
 - The seeks are made while paused for the frame tests, because a paused seek presents its frame when the player is
   ready, whereas a playing seek takes its first frame from a 60 Hz sink that can pass over a frame with less than
   one period left. C3 is therefore not required in the playing test. It is not evaluated for the MPEG-TS clip while

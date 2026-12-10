@@ -177,23 +177,33 @@ def current_time_never_decreases(log, expectation):
         return evidence.not_evaluated("the log has no media_event record")
     problems = []
     last = None
-    snapped = False
+    fast_seek = None
     for record in walk:
-        if record.kind == "seek" or record.get("event") in SEEK_BOUNDARY_EVENTS:
-            last = None
         if record.kind == "seek":
-            snapped = _snapped_back(record)
-        current = record.get("current_time_us")
-        if record.kind != "media_event" or current is None:
+            fast_seek = record if _snapped_back(record) else None
+            if (fast_seek is None or last is None or last.get("event") != "seeking"
+                    or last.get("current_time_us") != fast_seek.get("target_us")):
+                last = None
             continue
-        if snapped and record.get("event") == "seeking":
-            snapped = False
+        name = record.get("event")
+        if name in SEEK_BOUNDARY_EVENTS:
+            last = None
+            if name != "seeking":
+                fast_seek = None
+        current = record.get("current_time_us")
+        if current is None:
             continue
         if last is not None and current < last.get("current_time_us"):
-            problems.append((
-                f"currentTime went back from {last.get('current_time_us')} us "
-                f"to {current} us at {record.get('event')} with no seek between",
-                (last.line, record.line)))
+            snapped = (fast_seek is not None and last.get("event") == "seeking"
+                       and last.get("current_time_us") == fast_seek.get("target_us")
+                       and current >= fast_seek.get("resolved_us"))
+            if not snapped:
+                problems.append((
+                    f"currentTime went back from {last.get('current_time_us')} us "
+                    f"to {current} us at {name} with no seek between",
+                    (last.line, record.line)))
+        if name != "seeking":
+            fast_seek = None
         last = record
     if problems:
         return video_log.collect(problems)

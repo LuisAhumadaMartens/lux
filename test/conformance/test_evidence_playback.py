@@ -226,6 +226,29 @@ class PlaybackTest(unittest.TestCase):
             arguments[arguments.index("--scenario") + 1], str(scenario))
         self.assertEqual(arguments[-1], self.workspace.media.as_uri())
 
+    def test_scenario_seek_validation_rejects_missing_or_wrong_seeks(self):
+        scenario = self.workspace.directory / "scenario.json"
+        scenario.write_text(json.dumps({
+            "schema": 1,
+            "steps": [
+                {"do": "seek", "target_us": 1000},
+                {"do": "seek", "target_us": 2000, "mode": "fast"},
+            ],
+        }), encoding="utf-8")
+        for mode, target, expected, detail in (
+                ("all", 2000, 1, "expected 2 seek records, found 1"),
+                ("last", 1000, 1, "last seek expected fast to 2000 us"),
+                ("last", 2000, 0, "evidence: passed")):
+            with self.subTest(mode=mode, target=target):
+                player = self.workspace.copying_player(
+                    synthetic_log() + evidence_testing.seek(
+                        8, 2, target, "fast", 0) + "\n")
+                status, output, errors = self.workspace.play(
+                    player, "--require", "C0", "--scenario", str(scenario),
+                    "--check-seeks", mode)
+                self.assertEqual((status, errors), (expected, ""), output)
+                self.assertIn(detail, output)
+
     def flaky_player(self, good_runs_after):
         counter = self.workspace.directory / "runs"
         source = self.workspace.directory / "source.jsonl"

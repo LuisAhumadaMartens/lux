@@ -355,8 +355,8 @@ element and clock rules live in `tools/evidence/rules_element.py`.
 - **C12** reads `current_time_us` of `media_event` records in time order, and a decrease fails. A `seek` record and
   the events `seeking`, `emptied` and `loadstart` start a new run of positions, because a seek or a new load moves
   `currentTime` and the event can come before or after the record. A fast seek whose `resolved_us` is below its
-  `target_us` may move `currentTime` back from the target to the key frame once: the `seeking` event that follows
-  such a record does not start the run, and the position after it does.
+  `target_us` may move `currentTime` back once from a `seeking` event at the target to a position at or after
+  the resolved key frame. The next event establishes the position for subsequent comparisons.
 - **C13** takes the `clock` records of each ticket, in time order. A record with a positive `rate_millionths` opens a
   stretch of presenting and the next `clock` record, a held clock or the end of the ticket's records closes it. The
   stretch is every `clock`, `video_presented` and `player_state` record in it that carries `clock_us`. The slope of a

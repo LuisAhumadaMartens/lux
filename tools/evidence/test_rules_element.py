@@ -372,6 +372,16 @@ class CurrentTimeTest(unittest.TestCase):
                  event(7, "timeupdate", 3_100_000)]
         self.assertEqual(self.check(lines).status, evidence.FAILED)
 
+    def test_fast_seek_may_not_move_time_before_the_resolved_position(self):
+        for seeking_first in (False, True):
+            with self.subTest(seeking_first=seeking_first):
+                lines = [
+                    seek(3 + seeking_first, 2, 3_139_053, "fast", 3_000_000),
+                    event(4 - seeking_first, "seeking", 3_139_053),
+                    event(5, "seeked", 2_900_000),
+                ]
+                self.assertEqual(self.check(lines).status, evidence.FAILED)
+
     def test_an_accurate_seek_does_not_excuse_a_decrease_after_seeking(self):
         lines = [seek(3, 2, 3_139_053), event(4, "seeking", 3_139_053),
                  event(5, "timeupdate", 3_000_000)]
