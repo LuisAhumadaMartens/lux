@@ -76,14 +76,23 @@ Prerequisites for macOS arm64 and Ubuntu LTS:
 - Python 3 (standard library only) for the layering tests; configuration fails
   without it unless `LUX_BUILD_TESTS=OFF`.
 
-For example, on Ubuntu 26.04 LTS install `build-essential`, `cmake`,
-`ninja-build`, `git`, `curl`, `zip`, `unzip`, `tar`, `pkg-config` and `python3`;
-add `clang` for Clang and `libc++-dev` for libc++. Ubuntu 24.04's default GCC 13
-and Clang 18 are below the floors, and an upgraded Clang alone is not enough there
-because libstdc++ 13 stays below the library floor. On macOS install Xcode or the
-Command Line Tools and CMake, Ninja and `pkg-config` (for example, via Homebrew).
-vcpkg's FFmpeg port uses the host `pkg-config` on both systems; it does not
-download one.
+On Ubuntu 26.04 LTS, install GCC 15 and the packages that vcpkg's FFmpeg and SDL3 builds need:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends build-essential ninja-build git curl \
+  zip unzip tar pkg-config python3 nasm autoconf autoconf-archive automake libtool \
+  libx11-dev libxext-dev libxrandr-dev libwayland-dev wayland-protocols \
+  libxkbcommon-dev libegl1-mesa-dev
+```
+
+Use `CC=gcc-15 CXX=g++-15` if `gcc` is not GCC 15. If the distribution's `cmake` package is older than 4.4, install
+a current CMake from [cmake.org](https://cmake.org/download/). Add `clang` for Clang and `libc++-dev` for libc++.
+Ubuntu 24.04's default GCC 13 and Clang 18 are below the floors, and an upgraded Clang alone is not enough there
+because libstdc++ 13 stays below the library floor. On macOS install Xcode or the Command Line Tools, CMake, Ninja
+and `pkg-config` (for example, via Homebrew). vcpkg's FFmpeg port uses the host `pkg-config` on both systems; it does
+not download one.
+
 Prepare vcpkg outside this repository:
 
 ```sh
