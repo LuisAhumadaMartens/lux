@@ -867,7 +867,7 @@ void PlayerCore::FeedAudioClock(const Track& master,
        .audio_offset =
            TimeDelta::FromMilliseconds(config_.sync.audio_offset_ms),
        .observed_at_us = record.observed_at_us},
-      now_us);
+      now_us, record.media_rate);
   audio_engaged_ = true;
   if (jumped) {
     RecordClock(now_us);

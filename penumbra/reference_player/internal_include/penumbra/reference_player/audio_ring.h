@@ -20,6 +20,7 @@ struct AudioReadRecord {
   MediaTime media_time = MediaTime::Unknown();
   int64_t frames = 0;
   int64_t observed_at_us = 0;
+  double media_rate = 0.0;
 };
 
 struct AudioRecording {
@@ -79,8 +80,9 @@ class AudioRing final : public AudioSource {
   [[nodiscard]] MediaTime MediaTimeAt(int64_t frame) noexcept;
   void RecordRead(int64_t first_frame, size_t count, size_t wanted,
                   bool paused) noexcept;
-  void Publish(MediaTime media_time, int64_t frames,
-               int64_t observed_at_us) noexcept;
+  [[nodiscard]] double MediaRateAt(int64_t frame) noexcept;
+  void Publish(MediaTime media_time, int64_t frames, int64_t observed_at_us,
+               double media_rate) noexcept;
 
   size_t channels_;
   int32_t sample_rate_;
@@ -104,6 +106,7 @@ class AudioRing final : public AudioSource {
   std::atomic<int64_t> record_media_us_{0};
   std::atomic<int64_t> record_frames_{0};
   std::atomic<int64_t> record_observed_us_{0};
+  std::atomic<double> record_media_rate_{0.0};
 
   uint64_t segment_hint_ = 0;
   float gain_ = 1.0F;
