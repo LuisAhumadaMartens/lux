@@ -134,11 +134,12 @@ applies its plan before pushing to the ring:
 - **Discontinuity.** A difference of more than two seconds in either direction
   is not repaired. The buffer is pushed as it arrives and the clock
   resynchronises, as it does for any large audio jump.
-- **Aligned start.** After `Seek` the expected time is the seek position, so
-  audio decoded before the target is trimmed and audio that starts later is
-  padded with silence up to the position. A `Flush` and the first load have no
-  expected time and take the first buffer as it comes, because a stream may
-  start at an arbitrary timestamp.
+- **Aligned start.** After `Seek`, discard every buffer that ends at or before
+  the target, even if it starts more than two seconds early. Trim the buffer
+  that crosses the target to the nearest sample. If the first output starts
+  late, fill the gap with silence within the limits above. Jitter tolerance
+  resumes once a buffer contributes audio. A `Flush` and the first load have
+  no expected time because a stream may start at an arbitrary timestamp.
 
 Differences below ten milliseconds are ignored and absorbed by the clock's own
 correction.
