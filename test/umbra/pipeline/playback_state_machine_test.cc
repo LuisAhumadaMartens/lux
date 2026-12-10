@@ -3919,6 +3919,30 @@ TEST_F(TrackSwitchTest, ASelectionTheSourceRejectsStartsNothing) {
   EXPECT_TRUE(source_->restarts.empty());
 }
 
+TEST_F(TrackSwitchTest, ATerminalSourceErrorDuringRestartStopsPlayback) {
+  port_.SetTruncationGuard(penumbra::TimeDelta::FromMilliseconds(200));
+  port_.SetDeferredEndReports(true);
+  config_.buffer.forward_goal_ms = 3000;
+  Describe(900);
+  PreloadAuto();
+  Open();
+  Preroll(3);
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  ASSERT_EQ(machine_->GetNetworkState(), NetworkState::kIdle);
+  Pull();
+  source_->restart_error = Detail(base::ErrorCode::kNetworkRequestFailed);
+  const size_t requests = source_->requests.size();
+  EXPECT_TRUE(SelectAudio("a-es"));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  EXPECT_TRUE(source_->closed);
+  EXPECT_EQ(source_->requests.size(), requests);
+  EXPECT_EQ(Pull(), (Names{"error"}));
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->code, MediaErrorCode::kNetwork);
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kIdle);
+}
+
 TEST_F(TrackSwitchTest, SelectingTheCurrentTrackAgainStartsNothing) {
   ToPlayingSwitchable();
   ASSERT_TRUE(SelectAudio("a-en"));

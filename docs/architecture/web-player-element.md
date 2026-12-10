@@ -241,7 +241,9 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
   an HLS stream with two audio tracks and two renditions (`test/fixtures/web/hls_menu/`): the settings menu lists audio
   and quality and a choice changes the selection, clicks and keys play, pause, mute and seek, the seek bar follows,
   every control is reachable with the arrow keys and Enter on the `tv` layout, a failing stream shows the error panel,
-  and a long spinner delay keeps the spinner away. It needs `LUX_TEST_WASM_BINDINGS=1`.
+  and a long spinner delay keeps the spinner away. Two more cases run on `test/fixtures/web/hls_switch` (one-second
+  segments) and judge a quality or language chosen in the menu while playing by what the element shows and plays, see
+  [the web port tests](web-port.md#tests). It needs `LUX_TEST_WASM_BINDINGS=1`.
 - `player-element.browser.test.mjs` also covers the caption layer in the element: cues are painted only while a track
   shows, sit above the controls while the chrome is visible, and stop with picture-in-picture suspension and detaching.
   The layer itself is tested in `caption-layer.browser.test.mjs`.

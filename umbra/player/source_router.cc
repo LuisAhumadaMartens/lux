@@ -156,6 +156,11 @@ class RoutedSource final : public pipeline::SampleSource {
   [[nodiscard]] bool ClearVideoTrackSelection() override {
     return impl_->ClearVideoTrackSelection();
   }
+  [[nodiscard]] bool RestartTrack(
+      penumbra::SeekTicket ticket, uint32_t track_id,
+      const pipeline::TrackRestart& window) override {
+    return impl_->RestartTrack(ticket, track_id, window);
+  }
   [[nodiscard]] std::string SelectedAudioTrackId() const override {
     return impl_->SelectedAudioTrackId();
   }
@@ -1274,6 +1279,12 @@ class RoutedSource final : public pipeline::SampleSource {
 
     bool ClearVideoTrackSelection() const {
       return active_ != nullptr && active_->ClearVideoTrackSelection();
+    }
+
+    bool RestartTrack(penumbra::SeekTicket ticket, uint32_t track_id,
+                      const pipeline::TrackRestart& window) const {
+      return active_ != nullptr &&
+             active_->RestartTrack(ticket, track_id, window);
     }
 
     std::string SelectedAudioTrackId() const {
