@@ -17,8 +17,12 @@ every rendition as eligible.
 - The source asks at the first automatic decision that sees a rendition, for the
   renditions that have no answer yet, and keeps each answer by track identifier.
   A rendition is asked about once per presentation, not at every decision.
-- A presentation update keeps the answers for tracks that are still candidates
-  and asks about new ones at the next decision.
+- A presentation update keeps answers for candidates whose decoding inputs
+  are unchanged. It asks about new or changed candidates at the next decision,
+  including a candidate with a reused track identifier and a different codec.
+- A track without an identifiable video codec stays eligible. The web MSE port
+  uses the browser's MIME type support for eligibility because its synchronous
+  query has no separate playback smoothness measurement.
 - A failed query leaves the capability list empty for that decision, so every
   rendition stays eligible as before. The source logs the failure once and does
   not ask again until the presentation changes.

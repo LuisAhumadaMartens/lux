@@ -105,7 +105,7 @@ inline std::shared_ptr<const manifest::Presentation> MakeLadderPresentation(
   for (const LadderStep& step : kLadder) {
     const auto codec = codecs.find(step.id);
     set.tracks.push_back(MakeLadderTrack(
-        step, codec == codecs.end() ? std::string() : codec->second));
+        step, codec == codecs.end() ? "avc1.64001f" : codec->second));
   }
   if (top_first) {
     std::ranges::reverse(set.tracks);

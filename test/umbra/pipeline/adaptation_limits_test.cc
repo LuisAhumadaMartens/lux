@@ -190,6 +190,14 @@ class LadderHarness {
     }
   }
 
+  void UpdatePresentation(const std::map<std::string, std::string>& codecs) {
+    runner_->PostTask(
+        [this, presentation = MakeLadderPresentation(false, codecs)] {
+          EXPECT_TRUE(source_->UpdatePresentation(presentation).ok());
+        });
+    environment_.RunUntilIdle();
+  }
+
   LimitsSink& Sink() { return *sink_; }
   AdaptiveSource& Source() { return *source_; }
   [[nodiscard]] std::vector<std::string> Renditions() const {
@@ -455,6 +463,31 @@ TEST(AdaptationLimitsTest, TheProviderIsAskedOncePerRenditionNotPerDecision) {
             (std::vector<std::int32_t>{360, 720, 1080, 2160}));
 }
 
+TEST(AdaptationLimitsTest, AChangedCodecIsQueriedWhenTheTrackIdIsReused) {
+  auto capabilities = std::make_shared<LadderCapabilities>();
+  capabilities->unsupported_codec_prefix = "hvc1";
+  LadderHarness harness(
+      WithCapabilities(capabilities, {{"p2160", "hvc1.1.6.L153.B0"}}));
+  harness.Start();
+  harness.Steps(4);
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p1080");
+  EXPECT_EQ(capabilities->queries, 4);
+
+  harness.UpdatePresentation({});
+  harness.Steps(4);
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+  EXPECT_EQ(capabilities->queries, 5);
+}
+
+TEST(AdaptationLimitsTest, ATrackWithNoCodecStaysEligible) {
+  auto capabilities = std::make_shared<LadderCapabilities>();
+  LadderHarness harness(WithCapabilities(capabilities, {{"p2160", ""}}));
+  harness.Start();
+  harness.Steps(6);
+  ExpectSettledOn(harness, "p2160");
+  EXPECT_EQ(capabilities->queries, 3);
+}
+
 TEST(AdaptationLimitsTest,
      AFailedQueryLeavesEveryRenditionEligibleAndIsNotRepeated) {
   auto capabilities = std::make_shared<LadderCapabilities>();
@@ -465,6 +498,11 @@ TEST(AdaptationLimitsTest,
   ExpectSettledOn(harness, "p2160");
   EXPECT_EQ(capabilities->queries, 1);
   EXPECT_FALSE(harness.Sink().error.has_value());
+
+  capabilities->fail = false;
+  harness.UpdatePresentation({});
+  harness.Steps(3);
+  EXPECT_EQ(capabilities->queries, 5);
 }
 
 TEST(AdaptationLimitsTest, ASetWithNoSupportedRenditionKeepsTheCurrentOne) {

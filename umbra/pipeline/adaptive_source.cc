@@ -1882,6 +1882,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                          snapshot.filter_policy);
   }
 
+  struct CachedRenditionCapability {
+    std::shared_ptr<const manifest::Track> track;
+    std::optional<abr::RenditionCapability> capability;
+  };
+
   std::vector<abr::RenditionCapability> RenditionCapabilitiesFor(
       const std::vector<std::shared_ptr<const manifest::Track>>& candidates) {
     if (config_.capabilities == nullptr) {
@@ -1889,44 +1894,44 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
     if (capability_presentation_ != config_.presentation) {
       capability_presentation_ = config_.presentation;
-      capability_query_failed_ = false;
       std::erase_if(rendition_capabilities_, [&](const auto& entry) {
-        return std::ranges::none_of(candidates, [&](const auto& candidate) {
-          return candidate->id.Value() == entry.first;
-        });
+        return !entry.second.capability.has_value() ||
+               std::ranges::none_of(candidates, [&](const auto& candidate) {
+                 return candidate->id.Value() == entry.first;
+               });
       });
-    }
-    if (capability_query_failed_) {
-      return {};
-    }
-    std::vector<const manifest::Track*> missing;
-    for (const auto& candidate : candidates) {
-      if (!rendition_capabilities_.contains(candidate->id.Value())) {
-        missing.push_back(candidate.get());
-      }
-    }
-    if (!missing.empty()) {
-      auto answers =
-          abr::QueryRenditionCapabilities(missing, *config_.capabilities);
-      if (!answers.ok()) {
-        capability_query_failed_ = true;
-        if (!capability_failure_logged_) {
-          capability_failure_logged_ = true;
-          LUX_LOG(kAbr, kWarning) << "rendition capability query failed: "
-                                  << answers.status().message();
-        }
-        return {};
-      }
-      for (abr::RenditionCapability& answer : *answers) {
-        std::string id = answer.id;
-        rendition_capabilities_.insert_or_assign(std::move(id),
-                                                 std::move(answer));
-      }
     }
     std::vector<abr::RenditionCapability> result;
     result.reserve(candidates.size());
     for (const auto& candidate : candidates) {
-      result.push_back(rendition_capabilities_.at(candidate->id.Value()));
+      auto cached = rendition_capabilities_.find(candidate->id.Value());
+      if (cached == rendition_capabilities_.end() ||
+          (cached->second.track != candidate &&
+           !abr::SameRenditionCapabilityInputs(*cached->second.track,
+                                               *candidate))) {
+        const std::array tracks{candidate.get()};
+        auto answers =
+            abr::QueryRenditionCapabilities(tracks, *config_.capabilities);
+        std::optional<abr::RenditionCapability> answer;
+        if (answers.ok()) {
+          answer = std::move(answers->front());
+        } else if (!capability_failure_logged_) {
+          capability_failure_logged_ = true;
+          LUX_LOG(kAbr, kWarning) << "rendition capability query failed: "
+                                  << answers.status().message();
+        }
+        cached = rendition_capabilities_
+                     .insert_or_assign(candidate->id.Value(),
+                                       CachedRenditionCapability{
+                                           .track = candidate,
+                                           .capability = std::move(answer)})
+                     .first;
+      }
+      cached->second.track = candidate;
+      if (!cached->second.capability.has_value()) {
+        return {};
+      }
+      result.push_back(*cached->second.capability);
     }
     return result;
   }
@@ -4155,9 +4160,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::optional<manifest::SwitchingSetId> audio_set_id_;
   std::unique_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
   std::unique_ptr<abr::AbrPolicy> abr_policy_;
-  std::map<std::string, abr::RenditionCapability> rendition_capabilities_;
+  std::map<std::string, CachedRenditionCapability> rendition_capabilities_;
   std::shared_ptr<const manifest::Presentation> capability_presentation_;
-  bool capability_query_failed_ = false;
   bool capability_failure_logged_ = false;
   bool hls_live_timeline_ = false;
   bool manual_video_selection_ = false;
