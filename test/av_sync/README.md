@@ -44,7 +44,7 @@ same wall-clock domain as the frame timestamps:
     "first_sample_position": 0,
     "first_sample_capture_ms": 0.0,
     "windows": [
-      {"sample_position": 48000, "level": 0.42}
+      {"sample_position": 48000, "capture_ms": 1000.0, "level": 0.42}
     ]
   }
 }
@@ -54,8 +54,11 @@ Frame luminance and audio levels are in the range zero to one. Frames use the
 `--flash-threshold` setting (default `0.8`); audio window levels use
 `--beep-threshold` (default `0.1`). The audio capture reports a 1 kHz
 band-limited RMS level per window rather than serialising every PCM sample. The
-analyser finds rising threshold edges, pairs flashes and beeps by order and
-rejects a capture when their counts differ. A detected frame may include the
+analyser finds rising threshold edges and pairs flashes and beeps by order. It
+rejects a capture when their counts differ. Audio windows can carry measured
+`capture_ms` timestamps on the same monotonic clock as the video. Supply a
+timestamp for every window or omit them all. Older captures derive audio times
+from the first sample timestamp and the sample rate. A detected frame may include the
 phase field. Otherwise, when `metadata.startup_capture_ms` contains the first
 presented frame's capture-clock timestamp, frames presented less than five
 wall-clock seconds after it are startup; later frames are steady state. Without
@@ -118,8 +121,10 @@ steady-state markers. Legacy `--enforce` alone can pass such a capture and
 therefore cannot establish the steady-state target. Add
 `--require-steady-state` to reject it, including on Bluetooth routes; this flag
 rejects missing steady state even without `--enforce`. Use both flags to require
-steady-state evidence and enforce the tolerance bounds. The SVG plot draws the
-target and hard-bound lines.
+steady-state evidence and enforce the tolerance bounds. Add
+`--expected-markers <count>` to require that many flash and beep pairs over the
+capture. The report includes the time span between the first and last pairs.
+The SVG plot draws the target and hard-bound lines.
 
 Generate a ten-minute clip by default. The supported combinations are MP4 with
 H.264/AAC, MPEG-TS with H.264/AAC, and WebM with VP9/Vorbis. The flash and beep
@@ -141,9 +146,13 @@ frame luminance and a paced audio capture sink for sample windows. The analyser
 runs with `--enforce`, and CI uploads its JSON and SVG report. The weekly/manual
 workflow runs the same real playback capture for each Linux and macOS runner and
 each MP4, MPEG-TS and WebM container, alongside the full clip-generation matrix.
-The weekly capture adds `--require-steady-state`, so a startup-only capture
-fails rather than passing without evidence. It does not measure ten-minute
-playback.
+The weekly capture adds `--require-steady-state`. A separate step plays the
+600-second, 25 fps, 48 kHz variant through the same runner with `--timeout 900`.
+It requires all 600 flash and beep pairs and enforces the same bounds across
+the whole capture. The workflow uploads the long capture with the reports.
+These measurements cover the offscreen GPU and paced audio sink. The hardware
+acceptance criterion requires a calibrated built-in or wired output.
+[ADR-0024](../../docs/adr/0024-media-clock-and-av-sync.md#sync-tolerance-and-measurement)
 
 The CTest `av_sync_capture_integration` exercises the capture runner at 1.0x.
 The same integration script accepts a final rate argument. CTest registers it
@@ -155,7 +164,8 @@ default beep lasts 10 ms (`generate_clip.py --beep-ms`). The time-stretcher
 works on whole decoder buffers and can drop or repeat a 10 ms transient, so at
 2.0x a beep of that length can vanish and the analyser rejects the capture for
 having fewer beeps than flashes. A 100 ms beep survives. The runner accepts
-`--rate <rate>` (default 1.0) before the clip and capture paths and records the
+`--rate <rate>` (default 1.0) and `--timeout <seconds>` (an integer from 1 to 7200, default 30, the wall-clock
+limit for the clip to reach its end) before the clip and capture paths and records the
 rate and the capture-clock time of the first presented frame in metadata. The
 explicit-rate integration checks require startup and steady-state markers and
 enforce the measured tolerances. The default CTest retains the legacy

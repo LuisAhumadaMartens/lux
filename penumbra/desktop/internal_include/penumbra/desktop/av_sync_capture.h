@@ -23,6 +23,7 @@ struct AvSyncVideoObservation {
 
 struct AvSyncAudioObservation {
   int64_t sample_position = 0;
+  double capture_ms = 0;
   double level = 0;
 };
 
@@ -41,7 +42,6 @@ class AvSyncCapture final {
   [[nodiscard]] std::optional<MediaTime> PlayerMediaTime() const;
   [[nodiscard]] std::vector<AvSyncVideoObservation> Video() const;
   [[nodiscard]] std::vector<AvSyncAudioObservation> Audio() const;
-  [[nodiscard]] double FirstAudioCaptureMs() const;
   [[nodiscard]] int32_t SampleRate() const;
   void SetSampleRate(int32_t sample_rate);
   void SetFailure(std::string failure);
@@ -57,7 +57,6 @@ class AvSyncCapture final {
   mutable std::mutex mutex_;
   std::vector<AvSyncVideoObservation> video_;
   std::vector<AvSyncAudioObservation> audio_;
-  double first_audio_capture_ms_ = 0;
   int32_t sample_rate_ = 0;
   std::string failure_;
 };

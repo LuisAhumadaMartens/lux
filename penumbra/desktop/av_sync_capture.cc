@@ -90,10 +90,9 @@ void AvSyncCapture::RecordAudio(int64_t sample_position,
   }
   const double level = std::sqrt(sum / static_cast<double>(samples.size()));
   const std::scoped_lock lock(mutex_);
-  if (audio_.empty()) {
-    first_audio_capture_ms_ = capture_ms;
-  }
-  audio_.push_back({.sample_position = sample_position, .level = level});
+  audio_.push_back({.sample_position = sample_position,
+                    .capture_ms = capture_ms,
+                    .level = level});
 }
 
 std::vector<AvSyncVideoObservation> AvSyncCapture::Video() const {
@@ -104,11 +103,6 @@ std::vector<AvSyncVideoObservation> AvSyncCapture::Video() const {
 std::vector<AvSyncAudioObservation> AvSyncCapture::Audio() const {
   const std::scoped_lock lock(mutex_);
   return audio_;
-}
-
-double AvSyncCapture::FirstAudioCaptureMs() const {
-  const std::scoped_lock lock(mutex_);
-  return first_audio_capture_ms_;
 }
 
 int32_t AvSyncCapture::SampleRate() const {

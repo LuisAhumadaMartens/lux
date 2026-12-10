@@ -235,6 +235,20 @@ class WorkflowTest(unittest.TestCase):
             self.assertIn(fps, commands)
         for sample_rate in ("44100", "48000"):
             self.assertIn(sample_rate, commands)
+        steps = {step["name"]: step for step in job["steps"]}
+        long_capture = steps["Capture ten minutes of playback"]
+        self.assertIn("!cancelled()", long_capture["if"])
+        self.assertIn("steps.capture_runner.outcome == 'success'", long_capture["if"])
+        long_run = long_capture["run"].replace("\\\n", " ")
+        self.assertIn("--duration 600", long_run)
+        self.assertIn("--timeout 900", long_run)
+        long_analysis = next(line for line in long_run.splitlines()
+                             if "python3 tools/av_sync/av_sync.py analyse" in line)
+        arguments = shlex.split(long_analysis)
+        self.assertIn("--enforce", arguments)
+        self.assertIn("--require-steady-state", arguments)
+        self.assertEqual(arguments[arguments.index("--expected-markers") + 1], "600")
+        self.assertGreaterEqual(int(job["timeout-minutes"]), 90)
         for step in job["steps"]:
             action = step.get("uses", "")
             if action.startswith("actions/"):
