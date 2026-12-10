@@ -82,6 +82,29 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
         SKIP_RETURN_CODE 77
         TIMEOUT 40)
   endif()
+
+  foreach(_scheme IN ITEMS template timeline list base)
+    set(_id "dash-generated-segment-${_scheme}")
+    lux_add_test(NAME "conformance.dash_playback.${_id}"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/dash_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>" "${_id}" --duration 2
+      LABELS conformance
+      PROPERTIES FIXTURES_REQUIRED "conformance.asset.${_id}" TIMEOUT 90)
+  endforeach()
+
+  function(lux_add_remote_dash_test id start duration)
+    lux_add_test(NAME "conformance.dash_playback.${id}"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/dash_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>" "${id}"
+        --remote-start "${start}" --duration "${duration}" ${ARGN}
+      LABELS conformance network
+      PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
+  endfunction()
+
+  lux_add_remote_dash_test(dashif-testvector-segmentbase 645 653.781333 --audio-only)
+  lux_add_remote_dash_test(dashif-testvector-segmenttemplate-number 586 594)
+  lux_add_remote_dash_test(dashif-testvector-segmenttimeline 586 594)
+  lux_add_remote_dash_test(dashif-testvector-multi-period 586 594)
 endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
@@ -223,6 +246,20 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
 endif()
 
+if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
+    AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  foreach(_id IN ITEMS apple-bipbop-advanced-ts-hls apple-bipbop-advanced-fmp4-hls)
+    lux_add_test(NAME "conformance.apple_hls.${_id}"
+      COMMAND "${Python3_EXECUTABLE}" "${_conformance_tools}/apple_hls_playback.py"
+        "$<TARGET_FILE:lux-cli>" "${_id}"
+      LABELS conformance network slow
+      PROPERTIES
+        SKIP_RETURN_CODE 77
+        RUN_SERIAL TRUE
+        TIMEOUT 1800)
+  endforeach()
+endif()
+
 if(LUX_CONFORMANCE_ASSETS AND TARGET frame_stamp_tool)
   foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
     if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
@@ -271,6 +308,9 @@ add_test(NAME conformance_tools_unittests
 add_test(NAME conformance_desktop_playback_unittests
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_desktop_playback.py")
+add_test(NAME conformance_dash_playback_unittests
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_dash_playback.py")
 add_test(NAME conformance_evidence_playback_unittests
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_evidence_playback.py")
@@ -283,5 +323,6 @@ add_test(NAME conformance_tag_labels
 set_tests_properties(
   conformance_manifest_validation conformance_attribution_current
   conformance_tools_unittests conformance_desktop_playback_unittests
+  conformance_dash_playback_unittests
   conformance_evidence_playback_unittests conformance_tag_labels
   PROPERTIES LABELS conformance_tools)

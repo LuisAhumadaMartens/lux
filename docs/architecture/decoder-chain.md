@@ -32,8 +32,11 @@ other decoder settings still need wiring.
 
 1. Drop candidates that do not support the stream's codec or size, and, for a secure stream (`require_secure`),
    every non-secure candidate.
-2. Apply `prefer_hardware`: `never` drops hardware candidates, `always` drops the others. A secure candidate that
-   the stream requires is never dropped by this setting.
+2. Apply `prefer_hardware`: `never` drops hardware candidates. `always` drops nothing and moves the hardware
+   candidates ahead of the others after step 5, so software is used only after the hardware candidates fail; with
+   `fallback_enabled` false the first hardware failure is reported instead, which is how a test asks for hardware only.
+   The settings schema defines `always` this way, and a stream with no hardware candidate, such as audio, still plays.
+   A secure candidate that the stream requires is never dropped by this setting.
 3. Drop candidates that the blocklist matches (an entry listed in `blocklist_ignored_entries` is not applied) and
    candidates named in `blocklist_extra_decoders`. An item is `name` or `name:codec`, where `codec` is one of the
    lowercase codec names (`h264`, `hevc`, `vp9`, `av1`, `aac`, ...).

@@ -370,7 +370,14 @@ container timestamps. Two more tests serve a TS video with an alternate packed
 audio rendition: one seeks to 8 s and checks that the audio segment requested
 is the third and that both streams resume at 8 s, and one seeks past the end of
 a shorter audio rendition and checks that the audio ends, the video still
-delivers its segment and no audio segment is requested.
+delivers its segment and no audio segment is requested. A further test checks
+alignment with FFmpeg-generated media. `generate_ts.sh` writes two 0.64 s TS
+video segments that start at 10 s and two packed AAC segments, and the test
+precedes each AAC segment with a `com.apple.streaming.transportStreamTimestamp`
+tag that is 20 ms later than its video segment. The video presentation times
+must stay on the 40 ms frame grid, every AAC frame must sit within one
+microsecond of the grid that its first frame and the 1024-sample frame duration
+define, and the audio of each segment must start exactly 20 ms after its video.
 
 A rendition selection takes effect for the first segment requested after the
 request that is in flight when it is made, and a segment that has not yet been
