@@ -286,8 +286,9 @@ TEST_P(EvidenceConformance, ThePortIsAttachedFirstWithTheInitialTicket) {
   PlayerConfig config;
   config.evidence = recorder;
   config.initial_ticket = 5;
-  ASSERT_TRUE(Create(std::move(config)).ok());
-  const std::vector<EvidenceRecord> records = recorder->Records();
+  std::vector<EvidenceRecord> records;
+  ASSERT_TRUE(
+      Create(std::move(config), [&] { records = recorder->Records(); }).ok());
   ASSERT_FALSE(records.empty()) << "creating the player wrote no record";
   EXPECT_EQ(records.front().kind, EvidenceKind::kPortAttached);
   EXPECT_EQ(records.front().ticket, 5U);
@@ -344,7 +345,7 @@ TEST_P(EvidenceConformance, ASinkTakeAndARefusalLeaveTheirRecords) {
   ASSERT_TRUE(Create(EvidenceConfig(fixture, recorder)).ok());
   std::vector<int64_t> expected;
   ASSERT_TRUE(ExpectedFrames(fixture, &expected));
-  ASSERT_GE(expected.size(), 3U);
+  ASSERT_GE(fixture.video_preroll_samples, 2U);
   size_t video = 0;
   size_t audio = 0;
   ASSERT_TRUE(Feed(VideoId(fixture), fixture.video_samples, &video,
@@ -400,12 +401,17 @@ TEST_P(EvidenceConformance, ASinkTakeAndARefusalLeaveTheirRecords) {
   EXPECT_EQ(refused[0].kind, EvidenceKind::kVideoPresented);
   EXPECT_TRUE(IsRefusal(refused[1]));
   EXPECT_EQ(refused[1].ticket, Ticket());
-  const auto drive = [this] {
+  const auto drive = [this, frame_count = expected.size()] {
     const std::optional<PlaybackSnapshot> snapshot = Snapshot();
-    if (snapshot.has_value() && snapshot->media_time.is_finite()) {
-      while (TakeFrame(snapshot->media_time, FrameFate::kPresent).has_value()) {
+    if (!snapshot.has_value() || !snapshot->media_time.is_finite()) {
+      return;
+    }
+    for (size_t index = 0; index <= frame_count; ++index) {
+      if (!TakeFrame(snapshot->media_time, FrameFate::kPresent).has_value()) {
+        return;
       }
     }
+    ADD_FAILURE() << "the sink took more frames than the fixture supplies";
   };
   SetPumpHook(drive);
   ASSERT_TRUE(SetRate(1).ok());
@@ -563,8 +569,13 @@ TEST_P(EvidenceConformance, AfterASeekNoControlRecordCarriesTheOldTicket) {
                         PlayerState::kPresenting);
       }));
   const SeekTicket old_ticket = Ticket();
-  const size_t mark = recorder->Size();
-  ASSERT_TRUE(DoSeek(old_ticket + 1, MediaTime::Zero()).ok());
+  size_t mark = 0;
+  absl::Status seek_status;
+  Run([&] {
+    mark = recorder->Size();
+    seek_status = SeekInBlock(old_ticket + 1, MediaTime::Zero());
+  });
+  ASSERT_TRUE(seek_status.ok());
   const SeekTicket ticket = Ticket();
   ASSERT_GT(ticket, old_ticket);
   video = 0;
@@ -589,8 +600,13 @@ TEST_P(EvidenceConformance, AfterASeekNoControlRecordCarriesTheOldTicket) {
                               framed();
                      }))
       << "the new generation wrote no record for any frame";
+  ASSERT_TRUE(Feed(VideoId(fixture), fixture.video_samples, &video,
+                   fixture.video_samples.size()));
+  ASSERT_TRUE(Feed(AudioId(fixture), fixture.audio_samples, &audio,
+                   fixture.audio_samples.size()));
+  ASSERT_TRUE(PlayToTheEnd(fixture));
   const std::vector<EvidenceRecord> records = recorder->Records();
-  bool new_state = false;
+  bool presenting = false;
   for (size_t index = 0; index < records.size(); ++index) {
     const EvidenceRecord& record = records[index];
     EXPECT_TRUE(record.ticket == old_ticket || record.ticket == ticket)
@@ -598,14 +614,19 @@ TEST_P(EvidenceConformance, AfterASeekNoControlRecordCarriesTheOldTicket) {
     const bool control = record.kind == EvidenceKind::kPlayerState ||
                          record.kind == EvidenceKind::kClock ||
                          record.kind == EvidenceKind::kAudioSkipped;
-    if (index >= mark && control) {
-      EXPECT_EQ(record.ticket, ticket)
-          << "the control record " << index << " after the seek is stale";
+    if (index < mark) {
+      continue;
     }
-    new_state |= index >= mark && record.kind == EvidenceKind::kPlayerState &&
-                 record.ticket == ticket;
+    if (control || presenting) {
+      EXPECT_EQ(record.ticket, ticket)
+          << "record " << index << " after the seek is stale";
+    }
+    if (record.kind == EvidenceKind::kPlayerState && record.ticket == ticket) {
+      presenting |=
+          record.detail == static_cast<uint8_t>(PlayerState::kPresenting);
+    }
   }
-  EXPECT_TRUE(new_state) << "the new generation wrote no state record";
+  EXPECT_TRUE(presenting) << "the new generation wrote no presenting record";
 }
 
 TEST_P(EvidenceConformance, ARecreatedPlayerContinuesTheTicketSequence) {

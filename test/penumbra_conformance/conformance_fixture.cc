@@ -393,7 +393,8 @@ void PortConformanceTest::SetPumpHook(std::function<void()> hook) {
   pump_hook_ = std::move(hook);
 }
 
-absl::Status PortConformanceTest::Create(PlayerConfig config) {
+absl::Status PortConformanceTest::Create(
+    PlayerConfig config, const std::function<void()>& on_created) {
   if (config.streams.empty()) {
     config.streams = {VideoStream(), AudioStream()};
   }
@@ -407,6 +408,9 @@ absl::Status PortConformanceTest::Create(PlayerConfig config) {
         harness_->UnderTest().CreatePlayer(std::move(config), dispatcher_);
     if (result.ok()) {
       player_ = std::move(*result);
+      if (on_created) {
+        on_created();
+      }
     } else {
       status = result.status();
     }

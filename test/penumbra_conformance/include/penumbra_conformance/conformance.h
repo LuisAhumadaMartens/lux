@@ -78,7 +78,8 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   void Settle();
   void Pump();
   void SetPumpHook(std::function<void()> hook);
-  absl::Status Create(PlayerConfig config = {});
+  absl::Status Create(PlayerConfig config = {},
+                      const std::function<void()>& on_created = {});
   absl::Status CreateExtra(PlayerConfig config = {});
   absl::Status TryCreate(PlayerConfig config,
                          std::shared_ptr<PlayerCallbacks> callbacks);
