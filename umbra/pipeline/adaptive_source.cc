@@ -66,6 +66,7 @@
 #include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
+#include "umbra/observability/log.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/dash_index_resolver.h"
@@ -1881,6 +1882,55 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                          snapshot.filter_policy);
   }
 
+  std::vector<abr::RenditionCapability> RenditionCapabilitiesFor(
+      const std::vector<std::shared_ptr<const manifest::Track>>& candidates) {
+    if (config_.capabilities == nullptr) {
+      return {};
+    }
+    if (capability_presentation_ != config_.presentation) {
+      capability_presentation_ = config_.presentation;
+      capability_query_failed_ = false;
+      std::erase_if(rendition_capabilities_, [&](const auto& entry) {
+        return std::ranges::none_of(candidates, [&](const auto& candidate) {
+          return candidate->id.Value() == entry.first;
+        });
+      });
+    }
+    if (capability_query_failed_) {
+      return {};
+    }
+    std::vector<const manifest::Track*> missing;
+    for (const auto& candidate : candidates) {
+      if (!rendition_capabilities_.contains(candidate->id.Value())) {
+        missing.push_back(candidate.get());
+      }
+    }
+    if (!missing.empty()) {
+      auto answers =
+          abr::QueryRenditionCapabilities(missing, *config_.capabilities);
+      if (!answers.ok()) {
+        capability_query_failed_ = true;
+        if (!capability_failure_logged_) {
+          capability_failure_logged_ = true;
+          LUX_LOG(kAbr, kWarning) << "rendition capability query failed: "
+                                  << answers.status().message();
+        }
+        return {};
+      }
+      for (abr::RenditionCapability& answer : *answers) {
+        std::string id = answer.id;
+        rendition_capabilities_.insert_or_assign(std::move(id),
+                                                 std::move(answer));
+      }
+    }
+    std::vector<abr::RenditionCapability> result;
+    result.reserve(candidates.size());
+    for (const auto& candidate : candidates) {
+      result.push_back(rendition_capabilities_.at(candidate->id.Value()));
+    }
+    return result;
+  }
+
   void ApplyAutomaticRendition() {
     if (closed_ || pending_seek_.has_value() || !ticket_.has_value() ||
         fetcher_ == nullptr || sink_ == nullptr || video_track_ == nullptr ||
@@ -1945,6 +1995,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     snapshot.current_rendition_id = current_id;
+    snapshot.rendition_capabilities = RenditionCapabilitiesFor(candidates);
     ApplyFilterPolicy(snapshot, limits, shapes);
     ApplyCmsdCap(snapshot);
     const abr::AbrDecision decision = abr_policy_->Decide(snapshot);
@@ -4104,6 +4155,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::optional<manifest::SwitchingSetId> audio_set_id_;
   std::unique_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
   std::unique_ptr<abr::AbrPolicy> abr_policy_;
+  std::map<std::string, abr::RenditionCapability> rendition_capabilities_;
+  std::shared_ptr<const manifest::Presentation> capability_presentation_;
+  bool capability_query_failed_ = false;
+  bool capability_failure_logged_ = false;
   bool hls_live_timeline_ = false;
   bool manual_video_selection_ = false;
   bool hls_failed_ = false;
