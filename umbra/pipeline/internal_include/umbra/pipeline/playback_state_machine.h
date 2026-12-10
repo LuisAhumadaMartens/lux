@@ -13,6 +13,7 @@
 #include "absl/status/status.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/callback_dispatcher.h"
+#include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
@@ -117,6 +118,8 @@ class PlaybackStateMachine {
   void SetPreload(player::Preload preload);
   void SetDecoderBlocklistOverrides(std::vector<std::string> extra_decoders,
                                     std::vector<std::string> ignored_entries);
+  void SetDecoderPreference(penumbra::HardwarePreference preference,
+                            bool fallback_enabled);
   void SetSyncSettings(const penumbra::SyncSettings& sync);
   [[nodiscard]] absl::Status SetBufferConfig(BufferManager::Config config);
   [[nodiscard]] BufferManager::Config GetBufferConfig() const;

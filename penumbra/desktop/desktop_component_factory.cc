@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <memory>
 #include <string>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -34,26 +33,11 @@ bool IsVideoCodec(CodecId codec) {
          codec == CodecId::kTheora || codec == CodecId::kAv1;
 }
 
-std::string CandidateName(const DecoderEntry& entry) {
-  if (entry.codec == CodecId::kAv1) {
-    return std::string(kDav1dDecoderName);
-  }
-  return absl::StrCat(kFfmpegDecoderPrefix, entry.decoder_name);
-}
-
-bool IsVideoToolboxCodec(CodecId codec) {
-  return codec == CodecId::kH264 || codec == CodecId::kHevc;
-}
-
-std::string VideoToolboxCandidateName(const DecoderEntry& entry) {
-  return absl::StrCat(kVideoToolboxDecoderPrefix, entry.decoder_name);
-}
-
 const DecoderEntry* EntryForCandidate(const DecoderCandidate& candidate) {
   for (const DecoderEntry& entry : SoftwareDecoderTable()) {
-    if (CandidateName(entry) == candidate.name ||
-        (IsVideoToolboxCodec(entry.codec) &&
-         VideoToolboxCandidateName(entry) == candidate.name)) {
+    if (SoftwareCandidate(entry).name == candidate.name ||
+        (HasVideoToolboxCandidate(entry.codec) &&
+         VideoToolboxCandidate(entry).name == candidate.name)) {
       return &entry;
     }
   }
@@ -85,14 +69,7 @@ DesktopComponentFactory::GetDecoderCandidates(StreamType type) const {
     if (!*compiled) {
       continue;
     }
-    DecoderCandidate candidate = {.name = CandidateName(entry),
-                                  .kind = DecoderKind::kBundledSoftware,
-                                  .output = DecoderOutput::kCpuBuffer,
-                                  .secure = false,
-                                  .codecs = {entry.codec},
-                                  .max_width = 0,
-                                  .max_height = 0,
-                                  .quirks = {}};
+    DecoderCandidate candidate = SoftwareCandidate(entry);
     if (entry.codec == CodecId::kAv1) {
       candidates.insert(candidates.begin(), std::move(candidate));
     } else {
@@ -103,20 +80,13 @@ DesktopComponentFactory::GetDecoderCandidates(StreamType type) const {
       options_.videotoolbox_frame_wrapper != nullptr) {
     size_t position = 0;
     for (const DecoderEntry& entry : SoftwareDecoderTable()) {
-      if (!IsVideoToolboxCodec(entry.codec) ||
+      if (!HasVideoToolboxCandidate(entry.codec) ||
           !probe_->IsHardwareDecodeSupported(entry.codec)) {
         continue;
       }
       candidates.insert(
           candidates.begin() + static_cast<std::ptrdiff_t>(position++),
-          DecoderCandidate{.name = VideoToolboxCandidateName(entry),
-                           .kind = DecoderKind::kHardware,
-                           .output = DecoderOutput::kGpuSurface,
-                           .secure = false,
-                           .codecs = {entry.codec},
-                           .max_width = 0,
-                           .max_height = 0,
-                           .quirks = {}});
+          VideoToolboxCandidate(entry));
     }
   }
   return candidates;

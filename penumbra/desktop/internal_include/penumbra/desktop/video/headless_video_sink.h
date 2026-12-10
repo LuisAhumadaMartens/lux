@@ -9,7 +9,9 @@
 
 #include "absl/status/status.h"
 #include "absl/time/time.h"
+#include "penumbra/desktop/video/surface_path.h"
 #include "penumbra/interface/components.h"
+#include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/task_runner.h"
@@ -23,7 +25,8 @@ class HeadlessVideoSink final : public VideoSink {
   static constexpr absl::Duration kPollInterval = absl::Nanoseconds(16666667);
 
   HeadlessVideoSink(std::shared_ptr<ControlTaskRunner> control,
-                    ClockSource clock);
+                    ClockSource clock,
+                    std::shared_ptr<SurfacePathTally> paths = nullptr);
   HeadlessVideoSink(const HeadlessVideoSink&) = delete;
   HeadlessVideoSink& operator=(const HeadlessVideoSink&) = delete;
   ~HeadlessVideoSink() override;
@@ -38,6 +41,7 @@ class HeadlessVideoSink final : public VideoSink {
     std::shared_ptr<VideoFrameSource> frames;
     std::shared_ptr<ControlTaskRunner> control;
     ClockSource clock;
+    std::shared_ptr<SurfacePathTally> paths;
     std::optional<int64_t> last_poll_us;
     bool running = false;
   };
@@ -48,6 +52,8 @@ class HeadlessVideoSink final : public VideoSink {
   static void Schedule(const std::shared_ptr<State>& state,
                        absl::Duration delay);
   static void Poll(const std::shared_ptr<State>& state);
+  static void Consume(const State& state,
+                      const std::optional<DecodedVideoFrame>& frame);
 
   std::shared_ptr<State> state_;
   bool started_ = false;

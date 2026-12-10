@@ -177,16 +177,29 @@ if(APPLE)
   lux_target_options(metal_import_benchmark)
 
   add_executable(penumbra_desktop_videotoolbox_test
-    videotoolbox_decoder_test.cc)
+    videotoolbox_decoder_test.cc
+    videotoolbox_window_test.cc
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/mp4_builder.cc"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/test_support.cc")
+  target_include_directories(penumbra_desktop_videotoolbox_test PRIVATE
+    "${PROJECT_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux")
+  target_compile_definitions(penumbra_desktop_videotoolbox_test PRIVATE
+    "LUX_DEMUX_FIXTURE_DIR=\"${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures\"")
   target_link_libraries(penumbra_desktop_videotoolbox_test PRIVATE
     penumbra::desktop penumbra::desktop_port penumbra::desktop_capability
-    penumbra_desktop_decode_testing GTest::gmock GTest::gtest_main
+    penumbra_desktop_decode_testing umbra::demux GTest::gmock GTest::gtest_main
     "-framework CoreFoundation" "-framework CoreVideo" "-framework CoreMedia"
     "-framework VideoToolbox")
   lux_target_options(penumbra_desktop_videotoolbox_test)
   gtest_discover_tests(penumbra_desktop_videotoolbox_test
     TEST_PREFIX "penumbra_desktop_videotoolbox_test."
+    TEST_FILTER "-*Window*"
     PROPERTIES ${_golden_properties})
+  gtest_discover_tests(penumbra_desktop_videotoolbox_test
+    TEST_PREFIX "penumbra_desktop_videotoolbox_test."
+    TEST_FILTER "*Window*"
+    PROPERTIES ${_golden_properties} RESOURCE_LOCK lux_display_link_window)
 endif()
 
 set(_shader_host_root "${VCPKG_INSTALLED_DIR}/x64-linux")
