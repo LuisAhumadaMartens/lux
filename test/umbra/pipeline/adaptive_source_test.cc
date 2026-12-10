@@ -8682,6 +8682,7 @@ class ForcedSwitchHarness {
     machine_config.buffer.forward_goal_ms = 1000;
     machine_config.buffer.start_threshold_ms = 250;
     machine_config.buffer.rebuffer_threshold_ms = 250;
+    source_ = created->get();
     runner_->PostTask([&] {
       machine_ = std::make_unique<PlaybackStateMachine>(*port_, control_,
                                                         machine_config);
@@ -8767,7 +8768,7 @@ class ForcedSwitchHarness {
         protocol_ == manifest::Protocol::kHls
             ? hls_track_ids_.at(slot)
             : manifest::DashTrackId("v", renditions_.at(slot).id).Value();
-    runner_->PostTask([&, id] { EXPECT_TRUE(machine_->SelectVideoTrack(id)); });
+    runner_->PostTask([&, id] { EXPECT_TRUE(source_->SelectVideoTrack(id)); });
     environment_.RunUntilIdle();
   }
 
@@ -8814,6 +8815,7 @@ class ForcedSwitchHarness {
   std::shared_ptr<penumbra::test::RunnerAdapter> control_;
   std::unique_ptr<penumbra::test::FakePort> port_;
   std::unique_ptr<PlaybackStateMachine> machine_;
+  SampleSource* source_ = nullptr;
 };
 
 void ExpectSwitchedSamples(const std::vector<penumbra::EncodedSample>& samples,
@@ -9288,9 +9290,10 @@ TEST(AdaptiveSourceTest, AudioLanguageSwitchKeepsVideoOnItsTimeline) {
           "https://cdn.example/low/init.mp4",
           "https://cdn.example/a-en/init.mp4", "https://cdn.example/low/0.m4s",
           "https://cdn.example/a-en/0.m4s", "https://cdn.example/a-es/init.mp4",
-          "https://cdn.example/low/1.m4s", "https://cdn.example/a-es/1.m4s",
-          "https://cdn.example/low/2.m4s", "https://cdn.example/a-es/2.m4s",
-          "https://cdn.example/low/3.m4s", "https://cdn.example/a-es/3.m4s"}));
+          "https://cdn.example/a-es/0.m4s", "https://cdn.example/low/1.m4s",
+          "https://cdn.example/a-es/1.m4s", "https://cdn.example/low/2.m4s",
+          "https://cdn.example/a-es/2.m4s", "https://cdn.example/low/3.m4s",
+          "https://cdn.example/a-es/3.m4s"}));
 
   const std::vector<std::string> events = harness.Events();
   const auto first_playing = std::ranges::find(events, std::string("playing"));
@@ -9319,8 +9322,17 @@ TEST(AdaptiveSourceTest, AudioLanguageSwitchKeepsVideoOnItsTimeline) {
 
   const std::vector<penumbra::EncodedSample> audio_samples =
       harness.Samples(kAudioPipelineTrackId);
-  const size_t switch_index = kAudioFramesPerSegment;
   ASSERT_EQ(audio_samples.size(), kSwitchSegments * kAudioFramesPerSegment);
+  size_t switch_index = audio_samples.size();
+  for (size_t index = 0; index < audio_samples.size(); ++index) {
+    if (audio_samples.at(index).data.size() !=
+        languages.at(0).golden.at(index).size) {
+      switch_index = index;
+      break;
+    }
+  }
+  EXPECT_GT(switch_index, 0U);
+  EXPECT_LT(switch_index, kAudioFramesPerSegment);
   for (size_t index = 0; index < audio_samples.size(); ++index) {
     SCOPED_TRACE(index);
     const penumbra::EncodedSample& sample = audio_samples.at(index);
