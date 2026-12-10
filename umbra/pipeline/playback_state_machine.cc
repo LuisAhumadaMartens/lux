@@ -1730,9 +1730,9 @@ void PlaybackStateMachine::OnSourceSamples(
   } else {
     const absl::Status appended = store_.Append(track_id, std::move(samples));
     if (!appended.ok()) {
-      FailFatal(
-          MakeDetail(base::ErrorCode::kPlayerInternal,
-                     {{"source_error", std::string(appended.message())}}));
+      FailFatal(MakeDetail(base::ErrorCode::kPlayerInternal,
+                           {{"source_error", std::string(appended.message())},
+                            {"track", std::to_string(track_id)}}));
       return;
     }
   }
