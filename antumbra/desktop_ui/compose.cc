@@ -438,16 +438,67 @@ void PaintCaptionBackground(DrawList* list, const CaptionItem& item,
              opacity));
 }
 
-void PaintCaptionText(DrawList* list, const CaptionItem& item,
-                      const CaptionPaintContext& context) {
+struct EdgeLayer {
+  Point direction;
+  Rgba colour;
+};
+
+std::vector<EdgeLayer> EdgeLayersOf(
+    const std::optional<penumbra::CaptionEdgeStyle>& edge, const Style& style) {
+  constexpr float kDiagonal = kCaptionEdgeDiagonal;
+  Rgba dark = style.scrim;
+  dark.alpha = 1.0F;
+  Rgba light = style.text_primary;
+  light.alpha = 1.0F;
+  if (!edge.has_value()) {
+    return {};
+  }
+  switch (*edge) {
+    case penumbra::CaptionEdgeStyle::kUniform:
+      return {{Point{-1, 0}, dark},
+              {Point{1, 0}, dark},
+              {Point{0, -1}, dark},
+              {Point{0, 1}, dark},
+              {Point{-kDiagonal, -kDiagonal}, dark},
+              {Point{kDiagonal, -kDiagonal}, dark},
+              {Point{-kDiagonal, kDiagonal}, dark},
+              {Point{kDiagonal, kDiagonal}, dark}};
+    case penumbra::CaptionEdgeStyle::kDropShadow:
+      return {{Point{kCaptionDropShadowReach, kCaptionDropShadowReach}, dark}};
+    case penumbra::CaptionEdgeStyle::kRaised:
+      return {{Point{-1, -1}, light}, {Point{1, 1}, dark}};
+    case penumbra::CaptionEdgeStyle::kDepressed:
+      return {{Point{-1, -1}, dark}, {Point{1, 1}, light}};
+    case penumbra::CaptionEdgeStyle::kNone:
+      break;
+  }
+  return {};
+}
+
+void PaintCaptionWindow(DrawList* list, const CaptionItem& item,
+                        const CaptionPaintContext& context) {
+  const auto& preferences = context.input->caption_preferences;
+  Rgba base = context.style->scrim;
+  base.alpha = 0.0F;
+  const Rgba colour =
+      CaptionColour(base, preferences.window_color, preferences.window_opacity);
+  if (!(colour.alpha > 0)) {
+    return;
+  }
+  const float margin = context.style->small * context.scale;
+  list->FillRoundedRect(
+      Rect{item.box.x - margin, item.box.y - margin,
+           item.box.width + (2 * margin), item.box.height + (2 * margin)},
+      context.style->radius_small, Scaled(colour, item.paint.opacity));
+}
+
+void PaintCaptionGlyphs(DrawList* list, const CaptionItem& item,
+                        const CaptionPaintContext& context,
+                        const EdgeLayer* layer) {
+  constexpr float kMinimumEdgeThickness = 1.0F;
   const CaptionPaint& paint = item.paint;
   const float padding = context.style->small * context.scale;
   const float available = std::max(0.0F, item.box.width - (2 * padding));
-  const bool clipped = paint.size.width + (2 * padding) > item.box.width ||
-                       paint.size.height + (2 * padding) > item.box.height;
-  if (clipped) {
-    list->PushClip(item.box);
-  }
   const auto alignment =
       CaptionAlignmentOf(item.cue->alignment, item.cue->right_to_left);
   float line_y = item.box.y + padding;
@@ -461,16 +512,42 @@ void PaintCaptionText(DrawList* list, const CaptionItem& item,
     const float baseline =
         line_y + (line.height * context.input->shaper->Metrics().ascent);
     for (const CaptionRun& run : line.runs) {
+      Rgba colour = run.colour;
+      Point shift{0, 0};
+      if (layer != nullptr) {
+        const float thickness = std::max(
+            kMinimumEdgeThickness, run.size * kCaptionEdgeThicknessFraction);
+        colour = layer->colour;
+        colour.alpha *= run.colour.alpha;
+        shift = Point{layer->direction.x * thickness,
+                      layer->direction.y * thickness};
+      }
       for (const ShapedGlyph& glyph : run.shaped.glyphs) {
         list->DrawGlyph(glyph.glyph,
-                        Point{glyph_x + (glyph.x_offset * run.size),
-                              baseline - (glyph.y_offset * run.size)},
-                        run.size, Scaled(run.colour, paint.opacity));
+                        Point{glyph_x + (glyph.x_offset * run.size) + shift.x,
+                              baseline - (glyph.y_offset * run.size) + shift.y},
+                        run.size, Scaled(colour, paint.opacity));
         glyph_x += glyph.x_advance * run.size;
       }
     }
     line_y += line.height;
   }
+}
+
+void PaintCaptionText(DrawList* list, const CaptionItem& item,
+                      const CaptionPaintContext& context) {
+  const CaptionPaint& paint = item.paint;
+  const float padding = context.style->small * context.scale;
+  const bool clipped = paint.size.width + (2 * padding) > item.box.width ||
+                       paint.size.height + (2 * padding) > item.box.height;
+  if (clipped) {
+    list->PushClip(item.box);
+  }
+  for (const EdgeLayer& layer : EdgeLayersOf(
+           context.input->caption_preferences.edge_style, *context.style)) {
+    PaintCaptionGlyphs(list, item, context, &layer);
+  }
+  PaintCaptionGlyphs(list, item, context, nullptr);
   if (clipped) {
     list->PopClip();
   }
@@ -621,6 +698,9 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
   const float delta = CaptionOffsetDelta(input, to_paint);
   for (CaptionItem& item : items) {
     item.box.y += delta;
+  }
+  for (const CaptionItem* item : to_paint) {
+    PaintCaptionWindow(list, *item, context);
   }
   for (const CaptionItem* item : to_paint) {
     PaintCaptionBackground(list, *item, context);

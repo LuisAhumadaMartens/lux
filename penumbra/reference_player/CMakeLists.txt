@@ -4,7 +4,6 @@ add_library(penumbra_reference_player STATIC
   decoder_blocklist.cc
   decoder_chain.cc
   decoder_selection.cc
-  drop_attribution.cc
   frame_stamp.cc
   media_clock.cc
   player.cc

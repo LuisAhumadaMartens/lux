@@ -614,7 +614,7 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | Checker rules C1 to C6 and C14 | Done |
 | Checker rules C7 to C13 | Done (#963) |
 | `lux-cli --scenario` and `tools/evidence/make_seek_scenario.py` | Done (#964) |
-| The evidence test harness and play-through tests | Open (#965) |
+| The evidence test harness (`test/conformance/evidence_playback.py`, `lux_add_evidence_test`) and the play-through tests of the MP4, MPEG-TS, WebM, 60 frames per second and B-frame clips, with three negative tests | Done (#965); [how to add one](../../test/conformance/README.md#evidence-tests) |
 | `rendition` records | Open (#966) |
 | The browser producer, with C0, C1, C3 and C5 on a stamped clip in Chromium | Done (#967) |
 | Conformance suite for ports that record | Open (#968) |

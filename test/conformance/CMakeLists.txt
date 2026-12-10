@@ -110,6 +110,119 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   endforeach()
 endif()
 
+set(_evidence_playback "${CMAKE_CURRENT_SOURCE_DIR}/evidence_playback.py")
+set(_evidence_runs "${CMAKE_CURRENT_BINARY_DIR}/evidence-runs")
+
+function(lux_add_evidence_test)
+  cmake_parse_arguments(PARSE_ARGV 0 _evidence
+    "" "NAME;CLIP;SCENARIO;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "REQUIRE;ALLOW;SET;EXPECT_FAILED")
+  if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
+      OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
+    message(FATAL_ERROR
+      "lux_add_evidence_test needs NAME, CLIP and REQUIRE: ${ARGN}")
+  endif()
+  if(NOT _evidence_CLIP IN_LIST LUX_CONFORMANCE_ASSET_IDS)
+    message(FATAL_ERROR
+      "lux_add_evidence_test: ${_evidence_CLIP} is not in the conformance manifest")
+  endif()
+  set(_properties "")
+  if(NOT _evidence_ATTEMPTS)
+    set(_evidence_ATTEMPTS 3)
+  endif()
+  if(NOT _evidence_ATTEMPTS MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR "lux_add_evidence_test: ATTEMPTS must be a positive integer")
+  endif()
+  if(NOT _evidence_TIMEOUT)
+    set(_evidence_TIMEOUT 150)
+  endif()
+  if(NOT _evidence_TIMEOUT MATCHES "^[1-9][0-9]*$" OR _evidence_TIMEOUT LESS_EQUAL 30)
+    message(FATAL_ERROR "lux_add_evidence_test: TIMEOUT must be an integer above 30 seconds")
+  endif()
+  math(EXPR _player_timeout "${_evidence_TIMEOUT} - 30")
+  set(_ctest_timeout "${_evidence_TIMEOUT}")
+  set(_test "conformance.evidence.${_evidence_CLIP}.${_evidence_NAME}")
+  set(_output "${_evidence_runs}/${_evidence_CLIP}.${_evidence_NAME}")
+  list(JOIN _evidence_REQUIRE "," _require)
+  set(_command "${Python3_EXECUTABLE}" "${_evidence_playback}"
+    --output "${_output}" --require "${_require}")
+  foreach(_allow IN LISTS _evidence_ALLOW)
+    list(APPEND _command --allow "${_allow}")
+  endforeach()
+  if(_evidence_FAULT)
+    if(NOT _evidence_FROM OR NOT _evidence_EXPECT_FAILED)
+      message(FATAL_ERROR
+        "lux_add_evidence_test(${_test}): FAULT needs FROM and EXPECT_FAILED")
+    endif()
+    list(JOIN _evidence_EXPECT_FAILED "," _expect_failed)
+    set(_from "conformance.evidence.${_evidence_CLIP}.${_evidence_FROM}")
+    list(APPEND _command
+      --from-run "${_evidence_runs}/${_evidence_CLIP}.${_evidence_FROM}"
+      --fault "${_evidence_FAULT}" --expect-failed "${_expect_failed}")
+    set(_fixtures_required "${_from}")
+  else()
+    list(APPEND _command
+      --assets "${_assets}" --lux-cli "$<TARGET_FILE:lux-cli>"
+      --clip "${_evidence_CLIP}" --timeout "${_player_timeout}"
+      --attempts "${_evidence_ATTEMPTS}")
+    foreach(_setting IN LISTS _evidence_SET)
+      list(APPEND _command --set "${_setting}")
+    endforeach()
+    if(_evidence_SCENARIO)
+      list(APPEND _command --scenario
+        "${CMAKE_CURRENT_SOURCE_DIR}/${_evidence_SCENARIO}")
+    endif()
+    if("progressive" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_evidence_CLIP})
+      list(APPEND _command --transport file)
+    else()
+      list(APPEND _command --transport http)
+    endif()
+    set(_fixtures_required "conformance.asset.${_evidence_CLIP}")
+    set(_properties RESOURCE_LOCK lux_evidence_playback)
+    math(EXPR _ctest_timeout "${_evidence_TIMEOUT} * ${_evidence_ATTEMPTS}")
+  endif()
+  lux_add_test(NAME "${_test}"
+    COMMAND ${_command}
+    LABELS conformance
+    PROPERTIES
+      FIXTURES_REQUIRED "${_fixtures_required}"
+      FIXTURES_SETUP "${_test}"
+      TIMEOUT "${_ctest_timeout}"
+      ${_properties})
+endfunction()
+
+if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
+    AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  set(_play_through_rules C0 C1 C2 C4 C5 C6 C7 C10 C11 C12 C13)
+  set(_headless_clock_rate_ppm 70000)
+  set(_sixty_fps_lateness_us 33333)
+  foreach(_id IN ITEMS
+      stamped-h264-aac-mp4
+      stamped-h264-aac-ts
+      stamped-vp9-opus-webm
+      stamped-h264-aac-bframes-mp4)
+    lux_add_evidence_test(NAME play_through CLIP "${_id}"
+      REQUIRE ${_play_through_rules}
+      ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
+  endforeach()
+  lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-60fps-mp4
+    REQUIRE ${_play_through_rules}
+    ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
+      lateness_us=${_sixty_fps_lateness_us})
+  lux_add_evidence_test(NAME dropped_frame CLIP stamped-h264-aac-mp4
+    FROM play_through FAULT drop-frame EXPECT_FAILED C1 C2
+    REQUIRE ${_play_through_rules}
+    ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
+  lux_add_evidence_test(NAME duplicated_frame CLIP stamped-h264-aac-mp4
+    FROM play_through FAULT duplicate-frame EXPECT_FAILED C1
+    REQUIRE ${_play_through_rules}
+    ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
+  lux_add_evidence_test(NAME audio_gap CLIP stamped-h264-aac-mp4
+    FROM play_through FAULT audio-gap EXPECT_FAILED C7
+    REQUIRE ${_play_through_rules}
+    ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
+endif()
+
 if(LUX_CONFORMANCE_ASSETS AND TARGET frame_stamp_tool)
   foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
     if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
@@ -158,6 +271,9 @@ add_test(NAME conformance_tools_unittests
 add_test(NAME conformance_desktop_playback_unittests
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_desktop_playback.py")
+add_test(NAME conformance_evidence_playback_unittests
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_evidence_playback.py")
 add_test(NAME conformance_tag_labels
   COMMAND "${Python3_EXECUTABLE}" "${_assets}" check-labels
     --ctest "${CMAKE_CTEST_COMMAND}"
@@ -166,5 +282,6 @@ add_test(NAME conformance_tag_labels
     --combination progressive,h264)
 set_tests_properties(
   conformance_manifest_validation conformance_attribution_current
-  conformance_tools_unittests conformance_desktop_playback_unittests conformance_tag_labels
+  conformance_tools_unittests conformance_desktop_playback_unittests
+  conformance_evidence_playback_unittests conformance_tag_labels
   PROPERTIES LABELS conformance_tools)

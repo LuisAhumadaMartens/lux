@@ -46,6 +46,7 @@
 #include "penumbra/reference_player/audio_converter_provider.h"
 #include "penumbra/reference_player/frame_stamp.h"
 #include "penumbra/reference_player/player.h"
+#include "penumbra/reference_player/presentation_controller.h"
 #include "penumbra_conformance/control_runner_adapter.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
@@ -105,6 +106,28 @@ class TestAudioSink final : public AudioSink {
   TimeDelta* latency_;
 };
 
+struct LiveFrames {
+  std::atomic<int> live{0};
+  std::atomic<int> peak{0};
+};
+
+struct CountedStorage {
+  explicit CountedStorage(std::shared_ptr<LiveFrames> counter)
+      : counter(std::move(counter)) {
+    const int now = ++this->counter->live;
+    int peak = this->counter->peak.load();
+    while (now > peak &&
+           !this->counter->peak.compare_exchange_weak(peak, now)) {
+    }
+  }
+  CountedStorage(const CountedStorage&) = delete;
+  CountedStorage& operator=(const CountedStorage&) = delete;
+  ~CountedStorage() { --counter->live; }
+
+  std::array<uint8_t, 6> bytes{16, 128, 128, 128, 128, 128};
+  std::shared_ptr<LiveFrames> counter;
+};
+
 constexpr int32_t kAudioFramesPerSample = 4800;
 constexpr uint32_t kStampStream = 3;
 
@@ -112,12 +135,14 @@ class SyntheticDecoder final : public Decoder {
  public:
   SyntheticDecoder(StreamConfig stream, SeekTicket ticket,
                    std::shared_ptr<DecoderCallbacks> callbacks,
-                   std::shared_ptr<ControlTaskRunner> control, bool stamped)
+                   std::shared_ptr<ControlTaskRunner> control, bool stamped,
+                   std::shared_ptr<LiveFrames> live = nullptr)
       : stream_(std::move(stream)),
         ticket_(ticket),
         callbacks_(std::move(callbacks)),
         control_(std::move(control)),
-        stamped_(stamped) {
+        stamped_(stamped),
+        live_(std::move(live)) {
     Request();
   }
 
@@ -163,7 +188,7 @@ class SyntheticDecoder final : public Decoder {
         return absl::InvalidArgumentError("invalid synthetic sample");
       }
       DecodedVideoFrame frame =
-          stamped_ ? StampedFrame(sample, *time) : PlainFrame(*time);
+          stamped_ ? StampedFrame(sample, *time) : PlainFrame(*time, live_);
       auto status = callbacks_->OnDecoded(
           {.ticket = ticket_, .detail = std::move(frame)});
       if (!status.ok()) {
@@ -202,19 +227,30 @@ class SyntheticDecoder final : public Decoder {
   }
 
  private:
-  static DecodedVideoFrame PlainFrame(MediaTime time) {
-    auto storage = std::make_shared<std::array<uint8_t, 6>>(
-        std::array<uint8_t, 6>{16, 128, 128, 128, 128, 128});
+  static DecodedVideoFrame PlainFrame(MediaTime time,
+                                      const std::shared_ptr<LiveFrames>& live) {
+    std::shared_ptr<const void> owner;
+    const std::array<uint8_t, 6>* bytes = nullptr;
+    if (live != nullptr) {
+      auto counted = std::make_shared<CountedStorage>(live);
+      bytes = &counted->bytes;
+      owner = std::move(counted);
+    } else {
+      auto plain = std::make_shared<std::array<uint8_t, 6>>(
+          std::array<uint8_t, 6>{16, 128, 128, 128, 128, 128});
+      bytes = plain.get();
+      owner = std::move(plain);
+    }
     DecodedVideoFrame frame;
     frame.presentation_time = time;
     frame.duration = TimeDelta::FromMilliseconds(33);
     frame.width = 2;
     frame.height = 2;
     frame.format = PixelFormat::kI420;
-    frame.planes = {{{.data = storage->data(), .stride = 2},
-                     {.data = &storage->at(4), .stride = 1},
-                     {.data = &storage->at(5), .stride = 1}}};
-    frame.storage = std::move(storage);
+    frame.planes = {{{.data = bytes->data(), .stride = 2},
+                     {.data = &bytes->at(4), .stride = 1},
+                     {.data = &bytes->at(5), .stride = 1}}};
+    frame.storage = std::move(owner);
     return frame;
   }
 
@@ -271,6 +307,7 @@ class SyntheticDecoder final : public Decoder {
   bool granted_ = false;
   bool stopped_ = false;
   bool stamped_;
+  std::shared_ptr<LiveFrames> live_;
 };
 
 class SyntheticPort final : public Port,
@@ -341,7 +378,7 @@ class SyntheticPort final : public Port,
     static_cast<void>(candidate);
     return std::unique_ptr<Decoder>(
         new SyntheticDecoder(std::move(config), ticket, std::move(callbacks),
-                             control_, stamped_frames));
+                             control_, stamped_frames, live_frames));
   }
   absl::StatusOr<std::unique_ptr<VideoSink>> CreateVideoSink(
       OutputMode mode) override {
@@ -428,6 +465,7 @@ class SyntheticPort final : public Port,
   std::shared_ptr<AudioSource> audio;
   std::deque<std::shared_ptr<AudioSource>> extra_audio;
   bool stamped_frames = false;
+  std::shared_ptr<LiveFrames> live_frames;
   bool stretch_audio = false;
   double audio_rate = 1.0;
   TimeDelta latency = TimeDelta::FromMilliseconds(25);
@@ -747,8 +785,9 @@ class ReferenceAudioPlayerTest : public testing::Test {
     config.allow_preroll = allow_preroll_;
     config.evidence = evidence_;
     Run([&] {
-      auto result = CreateReferencePlayer(config, events_, port_, control_,
-                                          [this] { return now_us_.load(); });
+      auto result = CreateReferencePlayer(
+          config, events_, port_, control_, [this] { return now_us_.load(); },
+          options_);
       ASSERT_TRUE(result.ok()) << result.status();
       player_ = std::move(*result);
       ASSERT_TRUE(player_->SetPlaybackRate(rate).ok());
@@ -962,6 +1001,7 @@ class ReferenceAudioPlayerTest : public testing::Test {
   std::unique_ptr<Player> player_;
   std::atomic<int64_t> now_us_{0};
   std::shared_ptr<EvidenceRecorder> evidence_;
+  ReferencePlayerOptions options_;
   bool allow_preroll_ = false;
   std::vector<StreamConfig> streams_ = {AudioConfig()};
   SyncSettings sync_;
@@ -1666,6 +1706,167 @@ TEST_F(ReferenceVideoPlayerTest, PrerollKeepsTheDecodedFramesBounded) {
   EXPECT_EQ(DecodedFrames(), 60U);
   EXPECT_LE(DroppedFrames(), 2U);
   Stop();
+}
+
+class ReferenceFrameReleaseTest : public ReferenceVideoPlayerTest {
+ protected:
+  static constexpr int kInFlight = 2;
+  static constexpr int kCurrentFrame = 1;
+  static constexpr int kOnScreenAndCurrent = 2;
+
+  ReferenceFrameReleaseTest() : live_(std::make_shared<LiveFrames>()) {
+    port_.live_frames = live_;
+  }
+
+  [[nodiscard]] int Live() const { return live_->live.load(); }
+
+  [[nodiscard]] static int Bound(size_t max_units) {
+    return kInFlight + static_cast<int>(max_units) + kOnScreenAndCurrent;
+  }
+
+  std::shared_ptr<LiveFrames> live_;
+};
+
+TEST_F(ReferenceFrameReleaseTest,
+       OpenFramesStayWithinTheBoundAcrossPlaySeeksAndAFlush) {
+  Create();
+  const int bound = Bound(
+      PresentationController::DefaultLimits(StreamType::kVideo).max_units);
+  int fed = 0;
+  for (int step = 0; step < 400; ++step) {
+    fed += FeedVideo(fed, 100 - fed);
+    Advance(10);
+    environment_.FastForwardBy(absl::Milliseconds(10));
+    {
+      const auto frame = port_.frames->TakeDueFrame(MediaTimeNow());
+      EXPECT_LE(Live(), bound) << "step " << step;
+    }
+  }
+  EXPECT_GT(fed, 50);
+  Run([&] { ASSERT_TRUE(player_->Seek(2, MediaTime::FromSeconds(20)).ok()); });
+  EXPECT_EQ(Live(), 0);
+  int first = 600;
+  for (int step = 0; step < 100; ++step) {
+    first += FeedVideo(first, 5, 2);
+    Advance(10);
+    environment_.FastForwardBy(absl::Milliseconds(10));
+    const auto frame = port_.frames->TakeDueFrame(MediaTimeNow());
+    EXPECT_LE(Live(), bound) << "step " << step;
+  }
+  Run([&] { ASSERT_TRUE(player_->Flush(3).ok()); });
+  EXPECT_EQ(Live(), 0);
+  EXPECT_LE(live_->peak.load(), bound);
+  Stop();
+}
+
+TEST_F(ReferenceFrameReleaseTest, AFrameTheSinkTakesLeavesNoCopyBehind) {
+  Create();
+  const int fed = FeedVideo(0, 100);
+  ASSERT_GE(fed, 8);
+  ASSERT_EQ(Live(), fed);
+  Advance(100);
+  int taken_live = 0;
+  {
+    const auto frame = port_.frames->TakeDueFrame(MediaTimeNow());
+    ASSERT_TRUE(frame.has_value());
+    taken_live = Live();
+  }
+  const int queued = fed - 1 - static_cast<int>(DroppedFrames());
+  EXPECT_LE(Live(), queued + kCurrentFrame);
+  EXPECT_GE(Live(), queued);
+  EXPECT_GE(taken_live, Live());
+  Stop();
+}
+
+TEST_F(ReferenceFrameReleaseTest, AFramePassedOverIsReleasedAtOnce) {
+  Create();
+  const int fed = FeedVideo(0, 100);
+  ASSERT_GE(fed, 8);
+  Advance(250);
+  {
+    const auto frame = port_.frames->TakeDueFrame(MediaTimeNow());
+    ASSERT_TRUE(frame.has_value());
+    EXPECT_GE(DroppedFrames(), 1U);
+  }
+  const int queued = fed - 1 - static_cast<int>(DroppedFrames());
+  EXPECT_LE(Live(), queued + kCurrentFrame);
+  EXPECT_GE(Live(), queued);
+  EXPECT_LT(Live(), fed / 2);
+  Stop();
+}
+
+TEST_F(ReferenceFrameReleaseTest, AFrameExpiredByTheClockIsReleasedAtOnce) {
+  Create();
+  const int fed = FeedVideo(0, 4);
+  ASSERT_EQ(fed, 4);
+  ASSERT_EQ(Live(), 4);
+  RunClock(500);
+  EXPECT_EQ(DroppedFrames(), 4U);
+  EXPECT_LE(Live(), 1);
+  Stop();
+}
+
+TEST_F(ReferenceFrameReleaseTest, ClearingTheQueueReleasesEveryFrame) {
+  Create();
+  ASSERT_GE(FeedVideo(0, 100), 8);
+  Run([&] { ASSERT_TRUE(player_->Flush(2).ok()); });
+  EXPECT_EQ(Live(), 0);
+  Stop();
+}
+
+TEST_F(ReferenceFrameReleaseTest, StoppingThePlayerReleasesEveryFrame) {
+  Create();
+  ASSERT_GE(FeedVideo(0, 100), 8);
+  Stop();
+  port_.frames.reset();
+  player_.reset();
+  EXPECT_EQ(Live(), 0);
+}
+
+TEST_F(ReferenceFrameReleaseTest, VideoLimitsFromTheOptionsStopGrants) {
+  options_.video_limits =
+      StreamFlowLimits{.preroll = TimeDelta::Zero(),
+                       .preroll_units = 1,
+                       .high_watermark = TimeDelta::FromSeconds(1),
+                       .max_units = 6};
+  Create();
+  const int fed = FeedVideo(0, 100);
+  EXPECT_GE(fed, 6);
+  EXPECT_LE(fed, 6 + kInFlight - 1);
+  const size_t grants = CountGrants();
+  environment_.FastForwardBy(absl::Milliseconds(50));
+  EXPECT_EQ(CountGrants(), grants);
+  EXPECT_LE(live_->peak.load(), Bound(6));
+  Stop();
+}
+
+TEST_F(ReferenceFrameReleaseTest, LargerVideoLimitsAllowMoreQueuedFrames) {
+  options_.video_limits =
+      StreamFlowLimits{.preroll = TimeDelta::Zero(),
+                       .preroll_units = 1,
+                       .high_watermark = TimeDelta::FromSeconds(1),
+                       .max_units = 12};
+  Create();
+  const int fed = FeedVideo(0, 100);
+  EXPECT_GE(fed, 12);
+  EXPECT_LE(fed, 12 + kInFlight - 1);
+  Stop();
+}
+
+TEST_F(ReferenceFrameReleaseTest, AnInvalidLimitIsRejectedWhenTheFlowIsBuilt) {
+  options_.video_limits =
+      StreamFlowLimits{.preroll = TimeDelta::Zero(),
+                       .preroll_units = 0,
+                       .high_watermark = TimeDelta::FromSeconds(1),
+                       .max_units = 6};
+  PlayerConfig config;
+  config.streams = streams_;
+  Run([&] {
+    auto result = CreateReferencePlayer(
+        config, events_, port_, control_, [this] { return now_us_.load(); },
+        options_);
+    EXPECT_EQ(result.status().code(), absl::StatusCode::kInvalidArgument);
+  });
 }
 
 TEST_F(ReferenceVideoPlayerTest, VideoOnlyContentStarvesWhenItsQueueIsEmpty) {
