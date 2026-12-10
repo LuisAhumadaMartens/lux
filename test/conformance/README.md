@@ -229,6 +229,27 @@ progressive clips, loopback HTTP for the ladders). Reading a DASH presentation n
 demuxer (`libxml2`). Some distributions, among them Homebrew's, omit it. Without it, no DASH entry can be generated or
 verified, the existing ones included, and the read-back of the DASH ladder skips with exit 77.
 
+## DASH addressing playback
+
+[`dash_playback.py`](dash_playback.py) plays a DASH presentation with `lux-cli --headless --evidence` and checks the
+evidence log: the player reports `ended` at the end of the presentation, and audio and, unless `--audio-only` is
+given, video reach their sinks from the start to the end of the presentation, within 500 ms, with no lost records.
+One test per addressing scheme runs offline:
+
+| Test | Presentation | Scheme |
+| --- | --- | --- |
+| `conformance.dash_playback.dash-generated-segment-template` | FFmpeg `dash` muxer, one-second segments | `SegmentTemplate` with `$Number$` |
+| `conformance.dash_playback.dash-generated-segment-timeline` | FFmpeg `dash` muxer, 2.1-second segments | `SegmentTemplate` with `$Time$` and `SegmentTimeline` |
+| `conformance.dash_playback.dash-generated-segment-list` | The muxer output rewritten to the on-demand profile | `SegmentList` |
+| `conformance.dash_playback.dash-generated-segment-base` | One fragmented MP4 file per track with a global `sidx` | `SegmentBase` with `indexRange` and `indexRangeExact` |
+
+The generated presentations are served from a loopback server that answers range requests. The published DASH-IF
+vectors `dashif-testvector-segmentbase`, `dashif-testvector-segmenttemplate-number`,
+`dashif-testvector-segmenttimeline` and `dashif-testvector-multi-period` are played for a window of a few seconds
+by tests of the same name. They stream from the publisher, carry the `network` label and skip with exit 77 unless
+`LUX_RUN_REMOTE_DASH_PLAYBACK=1` is set. DASH-IF publishes no `SegmentList` vector in the manifest, so the generated
+presentation is the only `SegmentList` check.
+
 ## CTest labels
 
 Every entry is registered as the CTest test `conformance.asset.<id>`, labelled
