@@ -246,6 +246,20 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
 endif()
 
+if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
+    AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  foreach(_id IN ITEMS apple-bipbop-advanced-ts-hls apple-bipbop-advanced-fmp4-hls)
+    lux_add_test(NAME "conformance.apple_hls.${_id}"
+      COMMAND "${Python3_EXECUTABLE}" "${_conformance_tools}/apple_hls_playback.py"
+        "$<TARGET_FILE:lux-cli>" "${_id}"
+      LABELS conformance network slow
+      PROPERTIES
+        SKIP_RETURN_CODE 77
+        RUN_SERIAL TRUE
+        TIMEOUT 1800)
+  endforeach()
+endif()
+
 if(LUX_CONFORMANCE_ASSETS AND TARGET frame_stamp_tool)
   foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
     if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
