@@ -100,7 +100,7 @@ budget at the new position.
 | A delivery that states no configuration is an error (`SampleStore`, `PlaybackStateMachine`) | Implemented with #1033 |
 | Recreate budget refilled by progress | Implemented with ADR-0055 |
 | Contract version 18 and the state machine side of the timeline (`PlaybackStateMachine`, `FakePlayer`, conformance case) | Implemented with #1030 |
-| MSE port: duration, live seekable range, epoch adoption and snapshot admission | Follow-up of #1019 |
+| MSE port timeline and seek snapshot admission | Implemented with #1031 |
 | Browser tests for seeks into unbuffered media, bursts of seeks and seeks during a switch | Follow-up of #1019 |
 
 ## Tests

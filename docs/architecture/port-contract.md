@@ -97,8 +97,9 @@ the media position; Seek also resets the clock to the requested finite position.
 After a Seek the port presents the frame whose interval `[pts, pts + duration)` contains the position, so it discards
 only decoded frames that end at or before it (a frame with no duration is discarded when it starts before the
 position). Audio starts at the position to within one sample: the frame that straddles the position is trimmed to it
-and a first frame that starts after it is preceded by silence. The reference player applies the same exact alignment
-to the first audio buffer of a generation, and only to that buffer: later buffers keep the 10 ms jitter tolerance.
+and a first frame that starts after it can be preceded by silence. The reference player discards every audio buffer
+that ends at or before the seek position, regardless of how far back decoding begins. The 10 ms jitter tolerance
+resumes once a buffer contributes audio.
 
 `NeedsData{track_id,max_samples}` grants **one** write or EOS for that stream and ticket. The maximum is positive;
 there may be only one outstanding grant per stream. An accepted write of 1..max samples consumes the whole grant,
@@ -267,7 +268,7 @@ grants. The port must pace grants to prevent duplicate multiplexed appends; Umbr
 
 The reference player owns scheduling, sync, frame drop, statistics and generation-filtered queues. Granular
 decoders obey the same pull grants and ticket rules as Player, and output #51's descriptors with **port-owned**
-storage. The source objects below represent the lock-free frame queue and preallocated SPSC audio ring; they do
+storage. The source objects below represent the frame queue (a short mutex guards its slots, see [presentation flow](presentation-flow.md)) and preallocated SPSC audio ring; they do
 not implement either queue. A reference player must clear or filter them on every generation change before
 presentation. Direct players are allowed to return `kUnimplemented` from all component factories.
 
@@ -283,8 +284,8 @@ presentation. Direct players are allowed to return `kUnimplemented` from all com
 | `Decoder::Flush` | Control; strictly increasing ticket clears input/output work, grants and EOS; stale callbacks still need receiver filtering. Invalid ticket gives `kInvalidArgument`. |
 | `Decoder::Stop` | Control; common terminal callback barrier, releases retained input and recipient. Existing decoded owners remain valid. |
 | `Decoder` destruction | Control after successful Stop; releases exclusive decoder resources, never invalidates externally retained output storage. |
-| `VideoSink::Start` | Control; retains non-null shared lock-free frame source. Null gives `kInvalidArgument`, already started/stopped gives `kFailedPrecondition`; platform failures are non-OK. |
-| `VideoFrameSource::TakeDueFrame` | Platform vsync thread; `noexcept`, nonblocking lock-free pull of at most one due frame for the supplied media time. Moves descriptor ownership, never pixels; empty means no frame due. No engine/port calls, task posting or internal locks. Generation filtering belongs to the source/reference player. |
+| `VideoSink::Start` | Control; retains non-null shared frame source. Null gives `kInvalidArgument`, already started/stopped gives `kFailedPrecondition`; platform failures are non-OK. |
+| `VideoFrameSource::TakeDueFrame` | Platform vsync thread; `noexcept` pull of at most one due frame for the supplied media time. Moves descriptor ownership, never pixels; empty means no frame due. No engine/port calls or task posting; the reference queue takes only its own short mutex, held to move descriptors. Generation filtering belongs to the source/reference player. |
 | `VideoFrameSource::OnFrameRefused` | Optional, platform vsync thread, `noexcept`. A sink calls it for a frame that it took with `TakeDueFrame` and then could not present. The reference player's source records the frame as dropped (`refused`) for [playback evidence](playback-evidence.md) and otherwise ignores it. The default does nothing, so a source and a sink that do not record need no change, and the contract version stays the same. |
 | `VideoSink::SetBounds` | Control; value bounds/z-order applied in presentation order, nonnegative extent. Same extent errors as Player; composition policy is D-19/D-23. |
 | `VideoSink::Stop` | Control; common terminal barrier, including all source invocations; release source only after quiescence. |

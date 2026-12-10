@@ -227,6 +227,20 @@ unread samples (a write of at most `max` samples, in decode order) and otherwise
 the store has ended and every sample was read, the grant carries end of stream. Each port grant permits one write.
 A grant is never dropped, and a write never exceeds its grant.
 
+**Track selection.** `SelectAudioTrack` and `SelectVideoTrack` ask the source first. When the source accepts a
+different track, the machine plans a restart of that track's stream (`PlanTrackRestart`, from the position, the track's
+read and buffered ends, the port rate and whether the end was written), calls `SampleSource::RestartTrack`, and marks the
+track replacing in the store. The track's outstanding request is void and the fill loop requests it at once, whatever
+its buffered end says, within the byte budget. A batch for a replacing track goes to `SampleStore::AppendReplacement`.
+When it joins behind the read cursor, or after an end of stream that was written, the machine calls
+`Player::TruncateTrack`, forgets the track's grant and its written end, and serves the new run from the splice. A
+selection changes no ticket, clock or state, and fires no `seeking`, `seeked` or `waiting`. The video lead past the
+commit point is `Config::track_switch_video_lead_ms` (1000 ms, 0 to 60000). A source that refuses, a missing plan, an
+ended playback, or a selection of the track already in use leaves the selection to apply to the next fetch. A seek
+while a track replaces clears the store and seeks the source. A replacement that ends before it joins an open run
+refetches every track at the position, as a recreated player does. [Track switching](track-switching.md#state-machine)
+has the transition table.
+
 Before every request the back buffer is trimmed: `SampleStore::EvictBefore` removes read samples older than
 `buffer.back_goal_ms` behind the playhead, keeping the keyframe that a restart needs, and removes everything behind
 the playhead when the byte budget is exhausted or a memory pressure signal is active. Unread samples are never

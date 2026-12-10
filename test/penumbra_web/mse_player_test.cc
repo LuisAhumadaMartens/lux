@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <variant>
@@ -363,9 +364,12 @@ TEST_F(MsePlayerTest, OpensOneBufferPerTrackOnTheBiasedDecodeTimeline) {
   options_.decode_bias = TimeDelta::FromSeconds(3);
   PlayerConfig config;
   config.preserves_pitch = false;
+  config.timeline = {.duration = Ms(30000), .seekable = std::nullopt};
   ASSERT_TRUE(TryCreate({VideoStream(), AudioStream()}, config).ok());
 
-  EXPECT_THAT(Commands(), ElementsAre("open", "preserves_pitch:0", "rate:0"));
+  EXPECT_THAT(Commands(),
+              ElementsAre("open", "timeline", "preserves_pitch:0", "rate:0"));
+  EXPECT_EQ(source_.AppliedTimeline(), config.timeline);
   const OpenRequest& request = source_.Request();
   EXPECT_EQ(request.epoch, ticket_);
   EXPECT_EQ(request.timestamp_offset, TimeDelta::FromSeconds(-3));
@@ -377,6 +381,21 @@ TEST_F(MsePlayerTest, OpensOneBufferPerTrackOnTheBiasedDecodeTimeline) {
   ASSERT_EQ(muxers_->MutableState().created.size(), 2U);
   EXPECT_EQ(muxers_->MutableState().created[0].decode_bias,
             TimeDelta::FromSeconds(3));
+}
+
+TEST_F(MsePlayerTest, ANewTimelineWaitsForQueuedAppends) {
+  Create();
+  const Timeline updated{
+      .duration = MediaTime::Unknown(),
+      .seekable = TimeRange{.start = Ms(1000), .end = Ms(25000)}};
+  ASSERT_TRUE(Write(kVideo, 0, 4000).ok());
+  ASSERT_TRUE(Write(kAudio, 0, 4000).ok());
+  ASSERT_TRUE(player_->SetTimeline(updated).ok());
+  EXPECT_EQ(source_.AppliedTimeline(), Timeline{});
+  source_.Settle(3);
+  EXPECT_EQ(source_.AppliedTimeline(), Timeline{});
+  source_.Settle(1);
+  EXPECT_EQ(source_.AppliedTimeline(), updated);
 }
 
 TEST_F(MsePlayerTest, GrantsArePostedAfterCreationReturns) {
@@ -435,7 +454,8 @@ TEST_F(MsePlayerTest, InvalidWritesKeepTheGrant) {
 
   EXPECT_EQ(player_->WriteSamples(ticket_ + 1, kVideo, foreign).code(),
             absl::StatusCode::kInvalidArgument);
-  EXPECT_THAT(Commands(), ElementsAre("open", "preserves_pitch:1", "rate:0"));
+  EXPECT_THAT(Commands(),
+              ElementsAre("open", "timeline", "preserves_pitch:1", "rate:0"));
 
   EXPECT_TRUE(Write(kVideo, 0, 1000).ok());
   EXPECT_THAT(Commands(), ElementsAre("append:1:init", "append:1:media"));
@@ -1110,6 +1130,63 @@ TEST_F(MsePlayerTest, SnapshotsFromAnOlderGenerationAreIgnored) {
   EXPECT_THAT(Events(), IsEmpty());
 }
 
+TEST_F(MsePlayerTest, TheSeekEpochNeedsAPositionNearTheTarget) {
+  Create({VideoStream()});
+  Fill(kVideo, 0, 4000);
+  source_.Notify();
+  ElementSnapshot old_position = source_.Snapshot();
+  static_cast<void>(Events());
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(42000)).ok());
+  runner_->RunPending();
+  static_cast<void>(Events());
+  Fill(kVideo, 40000, 4000);
+  static_cast<void>(Commands());
+
+  old_position.epoch = ticket_;
+  old_position.ready_state = ElementReadyState::kHaveEnoughData;
+  old_position.advancing = true;
+  old_position.ended = true;
+  old_position.total_video_frames = 3;
+  source_.Deliver(old_position);
+  EXPECT_EQ(Now(), Ms(42000));
+  EXPECT_EQ(player_->GetSnapshot()->frames.decoded, 3U);
+  EXPECT_THAT(States(), IsEmpty());
+  EXPECT_THAT(Moves(), IsEmpty());
+
+  ElementSnapshot at_target = source_.Snapshot();
+  at_target.ready_state = ElementReadyState::kHaveCurrentData;
+  at_target.seeking = true;
+  source_.Deliver(at_target);
+  EXPECT_THAT(States(), IsEmpty());
+  at_target.seeking = false;
+  source_.Deliver(at_target);
+  EXPECT_THAT(States(), ElementsAre("ready"));
+  EXPECT_EQ(Now(), Ms(42000));
+}
+
+TEST_F(MsePlayerTest, ASeekClampedToTheEndOfTheMediaIsAdmitted) {
+  Create({VideoStream()});
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(40000), .seekable = std::nullopt})
+          .ok());
+  Fill(kVideo, 0, 4000);
+  source_.Notify();
+  static_cast<void>(Events());
+  ++ticket_;
+  ASSERT_TRUE(player_->Seek(ticket_, Ms(42000)).ok());
+  runner_->RunPending();
+  static_cast<void>(Events());
+
+  ElementSnapshot clamped = source_.Snapshot();
+  clamped.current_time = Ms(40000);
+  source_.Deliver(clamped);
+  EXPECT_EQ(Now(), Ms(42000));
+  clamped.ended = true;
+  source_.Deliver(clamped);
+  EXPECT_EQ(Now(), Ms(40000));
+}
+
 TEST_F(MsePlayerTest, FlushKeepsThePositionAndEmptiesTheBuffers) {
   Create();
   StartPresenting();
@@ -1127,6 +1204,10 @@ TEST_F(MsePlayerTest, FlushKeepsThePositionAndEmptiesTheBuffers) {
 
   runner_->RunPending();
   EXPECT_THAT(Events(), ElementsAre("needs:1:30", "needs:2:48"));
+  ElementSnapshot after_flush = source_.Snapshot();
+  after_flush.current_time = Ms(2000);
+  source_.Deliver(after_flush);
+  EXPECT_EQ(Now(), Ms(2000));
   source_.Notify();
   EXPECT_THAT(Events(), IsEmpty());
 
@@ -1423,6 +1504,40 @@ TEST_F(MsePlayerTest, UserAgentEvictionAheadOfThePlayheadAsksForRecreation) {
   EXPECT_THAT(Events(), ElementsAre("error:DATA_LOSS:1:1"));
   source_.EvictByUserAgent(kVideo, Ms(6000), Ms(12000));
   EXPECT_THAT(Events(), IsEmpty());
+}
+
+TEST_F(MsePlayerTest, BufferRemovalBeyondANewDurationIsExpected) {
+  Create({VideoStream()});
+  Fill(kVideo, 0, 6000);
+  Fill(kVideo, 6000, 6000);
+  source_.Notify();
+  static_cast<void>(Events());
+
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(6000), .seekable = std::nullopt})
+          .ok());
+  source_.TrimByDriver(kVideo, Ms(6000));
+  EXPECT_THAT(Events(), IsEmpty());
+}
+
+TEST_F(MsePlayerTest, ATrimStaysExpectedAfterANewerLongerDuration) {
+  Create({VideoStream()});
+  Fill(kVideo, 0, 6000);
+  Fill(kVideo, 6000, 6000);
+  source_.Notify();
+  static_cast<void>(Events());
+
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(6000), .seekable = std::nullopt})
+          .ok());
+  ASSERT_TRUE(
+      player_->SetTimeline({.duration = Ms(12000), .seekable = std::nullopt})
+          .ok());
+  source_.TrimByDriver(kVideo, Ms(6000));
+  EXPECT_THAT(Events(), IsEmpty());
+
+  source_.EvictByUserAgent(kVideo, Ms(0), Ms(6000));
+  EXPECT_THAT(Events(), ElementsAre("error:DATA_LOSS:1:1"));
 }
 
 TEST_F(MsePlayerTest, ElementErrorsMapToPortErrors) {
