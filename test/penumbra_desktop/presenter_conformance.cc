@@ -256,6 +256,10 @@ TEST_P(PresenterConformanceTest, TimingMatchesTheDeclaredSupport) {
   for (const PresentRecord& record : recorder->records) {
     EXPECT_TRUE(record.deadline_ticks_ns.has_value());
   }
+  if (recorder->feedback.empty() && harness_->ExpectsNoPresentationTimes()) {
+    GTEST_SKIP() << "The display discarded every presented drawable without a "
+                    "presentation time";
+  }
   ASSERT_FALSE(recorder->feedback.empty());
   uint64_t previous_sequence = 0;
   int64_t previous_ticks = 0;
