@@ -13,6 +13,7 @@
 #include "absl/time/time.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/pipeline/sample_source.h"
 
@@ -45,6 +46,7 @@ struct SourceControl {
   std::vector<Restart> restarts;
   bool restartable = false;
   bool mark_access_points = false;
+  bool omit_configuration = false;
   std::map<uint32_t, bool> announce;
   std::map<uint32_t, std::shared_ptr<const penumbra::StreamInfo>>
       pending_configuration;
@@ -59,6 +61,12 @@ struct SourceControl {
   void Hold() { held = true; }
   void Release();
   void Deliver(const Request& request);
+
+ private:
+  [[nodiscard]] std::shared_ptr<const penumbra::StreamInfo> Stated(
+      uint32_t track_id);
+
+  std::map<uint32_t, std::shared_ptr<const penumbra::StreamInfo>> stated_;
 };
 
 class FakeSampleSource final : public SampleSource {
