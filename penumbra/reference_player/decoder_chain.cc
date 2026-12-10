@@ -25,6 +25,7 @@
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
+#include "penumbra/interface/drop_attribution.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
@@ -32,7 +33,6 @@
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra/reference_player/decoder_selection.h"
-#include "penumbra/reference_player/drop_attribution.h"
 
 namespace penumbra {
 namespace {

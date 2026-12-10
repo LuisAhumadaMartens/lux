@@ -80,16 +80,43 @@ One `MediaSourceController` serves one engine player.
   Completions of the old epoch are dropped, and so is the element time of a reset that a newer one replaced.
 - **Snapshots.** `loadedmetadata`, `playing`, `pause`, `waiting`, `seeking`, `seeked`, `ratechange`, `timeupdate`,
   `progress` and `ended`, and a 100 ms timer while the element advances, produce an element snapshot: the epoch, the
-  `performance.now()` clock, the current time, the ready state, whether it is advancing, seeking or ended, and the
-  frame counters from `getVideoPlaybackQuality`.
+  `performance.now()` clock, the current time, the ready state, whether it is advancing, seeking or ended, the
+  frame counters from `getVideoPlaybackQuality`, the display box and the element's `videoHeight`.
+- **Display box.** A `ResizeObserver` watches the element with `box: "device-pixel-content-box"` and reads
+  `devicePixelContentBoxSize`. A browser that rejects that box (Safari) gets a plain observer and the content
+  rectangle times `devicePixelRatio`, and a `matchMedia` query on `(resolution: Ndppx)` follows a change of the ratio
+  and is re-armed for the new one. Before the first observation the element's `clientWidth` and `clientHeight` stand in.
+  While the video is in picture-in-picture the box is the `pictureInPictureWindow` size times `devicePixelRatio`, which
+  follows that window's `resize` event. A hidden document (`visibilitychange`), an empty element or a half-empty box reports
+  unknown (0, 0). Values are rounded to integers, and a snapshot is sent when the box changes (once the source is open).
+  The player turns the box and the frame counters into `PlaybackSnapshot::output`
+  ([MSE player](web-mse-player.md#output-conditions)).
 - **Playback.** A rate of zero pauses the element. A positive rate is clamped to 0.0625 to 16, which is what
   browsers accept, and starts the element. A rejected `play()` is reported as not allowed for `NotAllowedError`, is
   ignored for `AbortError` and is an unsupported error otherwise.
 - **End of stream.** `endOfStream` waits until no source buffer is updating.
 - **Errors.** An element error maps to decode (`MEDIA_ERR_DECODE`), unsupported (`MEDIA_ERR_SRC_NOT_SUPPORTED`) or
   source closed. A `sourceclose` while buffers exist is a source-closed error.
-- **Close.** Closing removes every listener and `<source>` child, stops the timer, clears `src`, calls `load()` and
-  revokes the object URL.
+- **Close.** Closing removes every listener (including those on the document, the media query and the
+  picture-in-picture window) and every `<source>` child, disconnects the resize observer, stops the timer, clears
+  `src`, calls `load()` and revokes the object URL.
+
+## Media payload copies
+
+The WebAssembly bridge makes one owned JavaScript copy of each MSE append payload with `HEAPU8.slice`.
+The append queue can outlive the native fragment storage and WebAssembly can grow its memory during playback.
+The queue forwards that same array to `SourceBuffer.appendBuffer`.
+ADR-0038 sets no numeric target for these copies, so the test enforces this rule: exactly one heap copy per append
+and no further copy before the browser call.
+
+The Chromium playback test checks both steps during real playback. It reads the sample counts from the muxer's
+`trun` boxes and reports fragment copies and bytes copied per sample. The per-sample figures cover media
+appends that reach the browser, exclude initialisation segments and include the fragment headers in the byte
+count. The measurement covers the bridge and JavaScript queue. The muxer's writes to native fragment storage
+and the browser's handling of the append are outside that boundary.
+
+Run the playback benchmark with `LUX_TEST_WASM_BINDINGS=1 node tools/site/scripts/mse-playback.browser.test.mjs`
+after building the `wasm-release` preset and installing the site's Playwright dependency and Chromium.
 
 ## Task pump
 
@@ -121,16 +148,19 @@ posts.
 
 - `penumbra_web_mse_test` covers the port (`WebPortTest`) and the byte stream provider
   (`HttpByteStreamProviderTest`, `ContentRangeTest`) against fakes.
-- `node --test web/media_source_driver.test.mjs` runs the controller against fake `MediaSource`, `SourceBuffer` and
-  element objects, including quota failures, stale completions after a seek, `ManagedMediaSource` and the alternate
-  source.
+- `node --test web/media_source_driver.test.mjs` runs the controller against fake `MediaSource`, `SourceBuffer`,
+  element, `ResizeObserver`, `matchMedia` and picture-in-picture objects, including quota failures, stale completions
+  after a seek, `ManagedMediaSource`, the alternate source and the display box (resize, pixel ratio, picture in
+  picture, hidden and empty boxes, release on close).
 - `node tools/site/scripts/mse-playback.browser.test.mjs` plays a VP9 and Opus WebM file and an AV1 MP4 file through
   the WebAssembly engine and a real `<video>` in headless Chromium, seeks, and waits for the end. A stamped clip is
   also recorded with the [browser evidence producer](playback-evidence.md#the-browser-producer) through two seeks and
   judged by the evidence checker. It reads `build/wasm-release/web`, or `LUX_WASM_BINDINGS_DIR`.
   A fixture with a six-second hole in the video of an HLS stream (`test/fixtures/web/hls_hole`, regenerated with its
   `generate.sh`) checks that the player raises `waiting` in front of the hole, holds its position, and resumes after a
-  seek past it. The [MSE player](web-mse-player.md#starvation-and-holes) describes the rule.
+  seek past it. The [MSE player](web-mse-player.md#starvation-and-holes) describes the rule. Another case wraps
+  `_lux_web_mse_element` and checks that the engine is told the element's box in device pixels (a resize, then
+  unknown while the element is hidden) and the height of the decoded video.
 
 ## Faults in the module
 

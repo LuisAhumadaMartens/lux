@@ -117,9 +117,23 @@ These rules bind the reference player, which implements them (see [media clock](
   `Update` after every decoder event, rate change and output poll, all on the control sequence.
 - It delivers the returned events in order with the current ticket, holds or releases the media clock as
   `clock_running` says, and forwards a decoder's grant only while the stream is in `grantable`.
-- Decoded output that does not fit the lock-free frame queue or the audio ring waits in a staging list on the
+- Decoded output that does not fit the frame queue or the audio ring waits in a staging list on the
   control sequence and moves when the sink has made room. Nothing ahead of the clock is dropped.
 - Frames before the seek position are discarded on arrival and do not count towards a level.
+- The frame queue releases a frame the moment it leaves: when the sink takes it, when a newer due frame passes it
+  over, when the clock expires it and when a generation change clears the queue. The scratch list that selection
+  uses holds no frame once `TakeDueFrame` returns. The queue guards its slots with a short mutex, because the
+  control sequence expires and clears while the sink's thread takes; no call into the port or onto the control
+  sequence happens under it.
+- With a nonzero `max_units`, the open frames that the decoder, the queue, the sink and the player hold for a
+  video track never exceed the decoder's frames in flight plus `max_units` plus two: one frame that the sink
+  presents and the player's current frame for `GetCurrentFrame`. A `max_units` of zero means no unit cap, so the
+  bound does not apply. A caller that keeps the descriptors that `GetCurrentFrame` returned keeps those frames
+  open as well. A port whose frames own scarce platform objects, such as the browser `VideoFrame` of the
+  WebCodecs path, relies on this bound.
+- `ReferencePlayerOptions` lets a port replace the default flow limits of either stream type when it creates the
+  reference player, so a port with a small decoder pool can lower `max_units`. Without an option the limits are
+  `PresentationController::DefaultLimits`.
 - A sink that stops pulling does not stop playback: levels follow the clock, and the output poll expires what the
   clock has passed once the sink has been silent for two seconds of wall time (or has never pulled). While the
   sink pulls more often than that, expiry belongs to the sink: it passes over the frames that a newer due frame

@@ -172,6 +172,9 @@ class FakeMediaSource::Driver final : public MediaSourceDriver {
   void Open(OpenRequest request, MediaSourceClient* client) override {
     source_->Open(std::move(request), client);
   }
+  void SetTimeline(const Timeline& timeline) override {
+    source_->SetTimeline(timeline);
+  }
   void Append(uint64_t operation, uint32_t track_id,
               SharedBytes bytes) override {
     source_->Append(operation, track_id, std::move(bytes));
@@ -236,6 +239,15 @@ void FakeMediaSource::Open(OpenRequest request, MediaSourceClient* client) {
   }
   request_ = std::move(request);
   Record({.name = "open", .text = {}});
+}
+
+void FakeMediaSource::SetTimeline(const Timeline& timeline) {
+  Record({.name = "timeline", .text = {}});
+  if (pending_.empty()) {
+    timeline_ = timeline;
+    return;
+  }
+  pending_timeline_ = timeline;
 }
 
 void FakeMediaSource::CheckOperation(uint64_t operation, uint32_t track_id) {
@@ -385,6 +397,10 @@ size_t FakeMediaSource::Settle(size_t count) {
     result.buffered = Merge(segments);
     client_->OnOperation(std::move(result));
   }
+  if (pending_.empty() && pending_timeline_.has_value()) {
+    timeline_ = *pending_timeline_;
+    pending_timeline_.reset();
+  }
   return settled;
 }
 
@@ -479,6 +495,9 @@ ElementSnapshot FakeMediaSource::Snapshot() const {
   snapshot.total_video_frames = total_video_frames;
   snapshot.dropped_video_frames = dropped_video_frames;
   snapshot.corrupted_video_frames = corrupted_video_frames;
+  snapshot.display_width = display_width;
+  snapshot.display_height = display_height;
+  snapshot.video_height = video_height;
   return snapshot;
 }
 
@@ -521,7 +540,17 @@ void FakeMediaSource::EvictByUserAgent(uint32_t track_id, MediaTime start,
     return stored.start >= start && stored.start < end;
   });
   if (client_ != nullptr) {
-    client_->OnBufferedChanged(track_id, Merge(segments));
+    client_->OnBufferedChanged(track_id, Merge(segments), MediaTime::Unknown());
+  }
+}
+
+void FakeMediaSource::TrimByDriver(uint32_t track_id, MediaTime end) {
+  std::vector<FakeSegment>& segments = stored_[track_id];
+  std::erase_if(segments, [end](const FakeSegment& stored) {
+    return stored.start >= end;
+  });
+  if (client_ != nullptr) {
+    client_->OnBufferedChanged(track_id, Merge(segments), end);
   }
 }
 
