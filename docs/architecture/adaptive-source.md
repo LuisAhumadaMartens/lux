@@ -206,12 +206,17 @@ Seeks requested from demux callbacks are deferred until the current callback
 unwinds; a newer seek supersedes a pending one, and sample requests for the
 pending ticket are retained. The default fetch window does not move before the
 initial or seek decode position when a sample request arrives before samples.
-The window ends one forward goal after the end of the last sample delivered to the pipeline, not after the last
-sample demuxed. Each grant moves the end of the window only by what the pipeline has taken, and the pipeline asks
-only while its store holds less than a forward goal ahead of the playhead, so the loader and the store together
-stay within about two forward goals of the playhead. A window that followed the demuxed end would advance by a goal
-at every grant, and a fast network would then download the whole presentation, which exhausted the 512 MiB of a
-WebAssembly module on a 10-minute stream.
+The window ends one forward goal after the playhead. The playhead is the sink's `PlaybackPosition` for the current
+ticket, else the last position it reported in this generation, else the seek or start position. The source refreshes
+the window whenever it is asked for samples, after each delivery and after each automatic decision. While a stream
+waits for the window to open, with a grant outstanding and nothing queued, the source polls the playhead every 250 ms
+so that the window follows playback even when no other event arrives. A window that followed the demuxed end would
+advance by a goal at every grant, and a fast network would then download the whole presentation, which exhausted
+the 512 MiB of a WebAssembly module on a 10-minute stream. A window that followed the delivered end would run a
+forward goal ahead of what the port has consumed and delay every automatic decision by that much.
+The buffer level given to the ABR policy is the end of the video media the source holds, minus the playhead, clamped
+to 0. It is −1 while the playhead is unknown, and the decision is still made. The segment duration in the snapshot is
+the duration of the next video segment of the current rendition.
 Presentation updates superseded by a synchronous seek are retried against the
 selected tracks after that seek. Pending updates are coalesced to the newest
 snapshot rather than being treated as fatal refresh failures. Each queued

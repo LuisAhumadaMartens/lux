@@ -123,7 +123,7 @@ class LadderCapabilities final : public penumbra::CapabilityProvider {
 
 struct HarnessOptions {
   std::optional<settings::Snapshot> snapshot;
-  std::int64_t forward_goal_ms = 30'000;
+  std::int64_t forward_goal_ms = 60'000;
   std::shared_ptr<const penumbra::CapabilityProvider> capabilities;
   std::map<std::string, std::string> codecs;
 };
@@ -131,7 +131,7 @@ struct HarnessOptions {
 class LadderHarness {
  public:
   explicit LadderHarness(std::optional<settings::Snapshot> snapshot = {},
-                         std::int64_t forward_goal_ms = 30'000)
+                         std::int64_t forward_goal_ms = 60'000)
       : LadderHarness(HarnessOptions{.snapshot = std::move(snapshot),
                                      .forward_goal_ms = forward_goal_ms,
                                      .capabilities = nullptr,
@@ -418,7 +418,7 @@ HarnessOptions WithCapabilities(
     const std::shared_ptr<LadderCapabilities>& capabilities,
     std::map<std::string, std::string> codecs = {}) {
   return {.snapshot = std::nullopt,
-          .forward_goal_ms = 30'000,
+          .forward_goal_ms = 60'000,
           .capabilities = capabilities,
           .codecs = std::move(codecs)};
 }

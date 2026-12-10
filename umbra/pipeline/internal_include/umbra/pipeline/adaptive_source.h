@@ -13,6 +13,7 @@
 #include "absl/time/time.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/player.h"
+#include "umbra/abr/policy.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/tick_clock.h"
 #include "umbra/fetch/fetch_types.h"
@@ -36,6 +37,7 @@ struct AdaptiveSourceConfig {
   std::shared_ptr<fetch::IndexResolver> index_resolver;
   std::shared_ptr<fetch::TransferTimingSink> transfer_timing;
   std::shared_ptr<fetch::LoadPolicy> load_policy;
+  std::shared_ptr<const abr::AbrPolicy> abr_policy;
   BufferManager::Config buffer;
   fetch::FetchConfig fetch;
   fetch::RecoveryConfig recovery;

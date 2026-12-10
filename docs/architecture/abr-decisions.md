@@ -126,7 +126,7 @@ turns the reports into metrics:
 | The fetcher feeds the meter; the source estimates from link samples; one media request per stream | Not started | #1040 |
 | The estimator is per player and configured from settings; startup decision | Not started | #1041 |
 | Calibrated BOLA, the throughput floor and an unknown buffer level | On `main`; the simulator baseline moved (see "Simulator effect") | #1042 |
-| Fetch window at the playhead plus the forward goal; buffer level as defined | Not started | #1043 |
+| Fetch window at the playhead plus the forward goal; buffer level as defined | On `main` | #1043 |
 | The source reports deliveries; the state machine accounts them into the player's statistics | Not started | #1044 |
 | Web transport timing from Resource Timing | Not started | #1045 |
 | ABR simulator scenarios and a browser check of the demo presets | Not started | #1046 |

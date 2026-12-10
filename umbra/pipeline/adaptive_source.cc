@@ -85,6 +85,9 @@ namespace {
 constexpr size_t kMaxDemuxSteps = 100000;
 constexpr uint32_t kVideoPipelineTrack = 1;
 constexpr uint32_t kAudioPipelineTrack = 2;
+constexpr std::int64_t kUnknownBufferMs = -1;
+constexpr std::int64_t kFallbackSegmentDurationMs = 4000;
+constexpr absl::Duration kPlayheadPollInterval = absl::Milliseconds(250);
 
 base::ErrorDetail ErrorFor(const absl::Status& status) {
   const base::UrlRedactor redactor;
@@ -867,7 +870,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                 : PickTrack(*config_.presentation, penumbra::StreamType::kAudio,
                             config_.initial_audio_track)),
         bandwidth_estimator_(abr::CreateBandwidthEstimator()),
-        abr_policy_(abr::CreateAbrPolicy()),
+        abr_policy_(config_.abr_policy != nullptr ? config_.abr_policy
+                                                  : abr::CreateAbrPolicy()),
         hls_live_timeline_(config_.presentation->protocol ==
                                manifest::Protocol::kHls &&
                            config_.presentation->type ==
@@ -1742,8 +1746,58 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (closed_ || ticket != ticket_) {
       return;
     }
-    fixed_policy_->Set(std::max(active_position_, queue.delivered_end));
+    RefreshFetchWindow();
     fetcher_->OnBufferChanged();
+    SchedulePlayheadPoll();
+  }
+
+  [[nodiscard]] bool WaitingForTheWindow(fetch::StreamKind kind) const {
+    const Queue& queue =
+        kind == fetch::StreamKind::kAudio ? audio_queue_ : video_queue_;
+    return queue.grant > 0 && queue.samples.empty() && !queue.ended &&
+           fetcher_->State(kind) == fetch::LoaderState::kIdle;
+  }
+
+  void SchedulePlayheadPoll() {
+    if (playhead_poll_armed_ || closed_ || fetcher_ == nullptr ||
+        pending_seek_.has_value() ||
+        !(WaitingForTheWindow(fetch::StreamKind::kVideo) ||
+          WaitingForTheWindow(fetch::StreamKind::kAudio))) {
+      return;
+    }
+    playhead_poll_armed_ = true;
+    config_.runner->PostDelayedTask(
+        [weak = weak_from_this()] {
+          if (const std::shared_ptr<Impl> owner = weak.lock();
+              owner != nullptr) {
+            owner->PollPlayhead();
+          }
+        },
+        kPlayheadPollInterval);
+  }
+
+  void PollPlayhead() {
+    playhead_poll_armed_ = false;
+    if (closed_ || fetcher_ == nullptr || pending_seek_.has_value()) {
+      return;
+    }
+    RefreshFetchWindow();
+    fetcher_->OnBufferChanged();
+    SchedulePlayheadPoll();
+  }
+
+  std::optional<penumbra::MediaTime> ObservePlayhead() {
+    if (sink_ != nullptr && ticket_.has_value()) {
+      const auto reported = sink_->PlaybackPosition(*ticket_);
+      if (reported.has_value() && reported->is_finite()) {
+        reported_position_ = *reported;
+      }
+    }
+    return reported_position_;
+  }
+
+  void RefreshFetchWindow() {
+    fixed_policy_->Set(ObservePlayhead().value_or(active_position_));
   }
 
   static std::optional<std::int64_t> CmsdCapBps(
@@ -1834,13 +1888,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   fetch::CmcdPlaybackState CmcdState(fetch::StreamKind kind) {
     fetch::CmcdPlaybackState state;
-    penumbra::MediaTime position = active_position_;
-    if (sink_ != nullptr && ticket_.has_value()) {
-      const auto reported = sink_->PlaybackPosition(*ticket_);
-      if (reported.has_value() && reported->is_finite()) {
-        position = *reported;
-      }
-    }
+    const penumbra::MediaTime position =
+        ObservePlayhead().value_or(active_position_);
     state.buffer_length_ms = CmcdBufferMs(QueueFor(kind), position);
     if (sink_ != nullptr && ticket_.has_value()) {
       AddCmcdRate(state, *ticket_);
@@ -1863,12 +1912,45 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
   [[nodiscard]] std::int64_t VideoBufferMilliseconds(
-      const penumbra::MediaTime& position) const {
+      const std::optional<penumbra::MediaTime>& position) const {
+    if (!position.has_value()) {
+      return kUnknownBufferMs;
+    }
     const penumbra::MediaTime buffered_end = video_queue_.last_end;
-    if (buffered_end.is_finite() && buffered_end > position) {
-      return (buffered_end - position).InMicroseconds() / 1000;
+    if (buffered_end.is_finite() && buffered_end > *position) {
+      return (buffered_end - *position).InMicroseconds() / 1000;
     }
     return 0;
+  }
+
+  [[nodiscard]] std::int64_t NextVideoSegmentDurationMs(
+      const std::optional<penumbra::MediaTime>& position) const {
+    const manifest::SegmentIndex* const index =
+        video_track_ == nullptr ? nullptr : video_track_->segments.Index();
+    if (index == nullptr || index->empty()) {
+      return kFallbackSegmentDurationMs;
+    }
+    penumbra::MediaTime reference =
+        position.value_or(penumbra::MediaTime::Zero());
+    if (video_queue_.last_end.is_finite()) {
+      reference = std::max(reference, video_queue_.last_end);
+    }
+    std::size_t next = 0;
+    if (reference >= index->End()) {
+      next = index->size() - 1;
+    } else if (reference >= index->Start()) {
+      const std::optional<std::size_t> found = index->FindByTime(reference);
+      next = found.value_or(index->size() - 1);
+      if (found.has_value() && index->StartOf(next) < reference &&
+          next + 1 < index->size()) {
+        ++next;
+      }
+    }
+    const penumbra::TimeDelta duration = index->At(next).duration;
+    if (!duration.is_finite() || duration <= penumbra::TimeDelta::Zero()) {
+      return kFallbackSegmentDurationMs;
+    }
+    return std::max<std::int64_t>(1, duration.InMicroseconds() / 1000);
   }
 
   void ApplyFilterPolicy(abr::AbrSnapshot& snapshot,
@@ -1955,18 +2037,16 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     abr::AbrSnapshot snapshot;
     snapshot.bandwidth_estimate_bps =
         bandwidth_estimator_->GetEstimate().bandwidth_bps;
-    const auto position = sink_->PlaybackPosition(*ticket_);
-    if (!position.has_value() || !position->is_finite()) {
-      return;
-    }
-    snapshot.buffer_ms = VideoBufferMilliseconds(*position);
+    const std::optional<penumbra::MediaTime> position = ObservePlayhead();
+    RefreshFetchWindow();
+    snapshot.buffer_ms = VideoBufferMilliseconds(position);
     snapshot.now_ms = absl::ToInt64Milliseconds(
         (config_.clock == nullptr ? base::GetDefaultTickClock()
                                   : *config_.clock)
             .NowTicks()
             .SinceOrigin());
     snapshot.last_switch_ms = last_video_switch_ms_;
-    snapshot.segment_duration_ms = 4000;
+    snapshot.segment_duration_ms = NextVideoSegmentDurationMs(position);
     snapshot.force_frame_rate_change = true;
     std::uint64_t current_id = 0;
     std::vector<std::shared_ptr<const manifest::Track>> candidates;
@@ -2502,6 +2582,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     RestoreSeekGrant(audio_queue_, ticket, grants[1]);
     fixed_policy_->Set(decode_position);
     active_position_ = decode_position;
+    reported_position_.reset();
     opened_ = dash_at_end_ && (published_video_ || published_audio_);
     for (const fetch::StreamKind kind :
          {fetch::StreamKind::kVideo, fetch::StreamKind::kAudio}) {
@@ -2863,7 +2944,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (kind == fetch::StreamKind::kVideo || video_track_ == nullptr) {
       active_position_ = std::max(active_position_, period.start);
     }
-    fixed_policy_->Set(std::max(active_position_, period.start));
+    RefreshFetchWindow();
     RefreshRecoveryPeriods();
     const absl::Status status = Select(kind, track, period.start);
     if (closed_ || seek_epoch_ != epoch) {
@@ -4159,7 +4240,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::vector<manifest::Role> audio_roles_;
   std::optional<manifest::SwitchingSetId> audio_set_id_;
   std::unique_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
-  std::unique_ptr<abr::AbrPolicy> abr_policy_;
+  std::shared_ptr<const abr::AbrPolicy> abr_policy_;
   std::map<std::string, CachedRenditionCapability> rendition_capabilities_;
   std::shared_ptr<const manifest::Presentation> capability_presentation_;
   bool capability_failure_logged_ = false;
@@ -4181,6 +4262,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::optional<size_t>, 2> pending_grants_;
   bool pending_seek_posted_ = false;
   penumbra::MediaTime active_position_ = penumbra::MediaTime::Zero();
+  std::optional<penumbra::MediaTime> reported_position_;
   std::array<bool, 2> awaiting_period_ = {false, false};
   std::array<bool, 2> continuous_handover_ = {false, false};
   std::array<std::optional<penumbra::MediaTime>, 2> orphan_period_end_;
@@ -4197,6 +4279,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   bool muxed_audio_ = false;
   bool dash_at_end_ = false;
   bool closed_ = false;
+  bool playhead_poll_armed_ = false;
 };
 
 absl::StatusOr<std::unique_ptr<AdaptiveSource>> AdaptiveSource::Create(
