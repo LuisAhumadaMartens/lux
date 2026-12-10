@@ -95,6 +95,20 @@ foreach(_case IN ITEMS mp4 ts webm mkv)
     LABELS "cli_integration")
 endforeach()
 
+if(APPLE)
+  foreach(_codec IN ITEMS h264 hevc)
+    add_test(NAME lux_cli_headless_videotoolbox_${_codec}
+      COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/cli_hardware_decode_test.py"
+        "$<TARGET_FILE:lux-cli>"
+        "${PROJECT_SOURCE_DIR}/test/fixtures/decode" "${_codec}")
+    set_tests_properties(lux_cli_headless_videotoolbox_${_codec} PROPERTIES
+      LABELS "cli_integration"
+      SKIP_RETURN_CODE 77
+      TIMEOUT 90)
+  endforeach()
+endif()
+
 add_test(NAME lux_cli_headless_start
   COMMAND "${Python3_EXECUTABLE}"
     "${CMAKE_CURRENT_SOURCE_DIR}/cli_start_test.py"

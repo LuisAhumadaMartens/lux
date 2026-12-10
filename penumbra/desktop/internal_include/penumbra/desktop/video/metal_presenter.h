@@ -98,6 +98,8 @@ class MetalPresenter final : public WindowPresenter {
 
 [[nodiscard]] absl::Status CheckMetalAvailable();
 
+[[nodiscard]] bool IsCocoaWindowVisible(SDL_Window* window);
+
 }
 
 #endif

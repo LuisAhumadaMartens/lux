@@ -101,8 +101,8 @@ only where ADR-0029 allows it:
 | `always` | offered | offered | not offered |
 | `never` | not offered | not offered | not offered |
 
-The macOS desktop port applies this table to the VideoToolbox candidate of the SDL_GPU presenter, which maps Core Video
-surfaces, so only `always` offers it until the Metal presenter imports them
+The macOS desktop port applies this table to the VideoToolbox candidate: the Metal presenter imports Core Video
+surfaces, so `auto` offers it, and the SDL_GPU presenter maps them, so there only `always` does
 ([FFmpeg decoders](ffmpeg-decoders.md#videotoolbox-hardware-decoding)).
 
 ## What every presenter does
@@ -241,7 +241,7 @@ On macOS 14 and later the window presenter creates a `CAMetalDisplayLink` on its
 | Size | A drawable that was allocated before a resize can still have the old size. `Present` draws at the drawable's own size and the next refresh is at the new one. |
 | Record | The `PresentRecord` of a refresh carries the deadline. |
 | Feedback | Each presented drawable gets a presented handler, which runs on a Metal thread and only calls `PresentFeedbackQueue::Presented` or `Discarded` (zero presented time). The window thread takes the ready entries at the start of the next update. `MetalPresenter::FeedbackCounters` exposes the queue's counters. |
-| Hidden windows | The system stops a link whose window is occluded or minimised. No refresh opens, `TakeDueFrame` is not called and late frames expire as dropped frames until the window is visible again. |
+| Hidden windows | The system can still deliver occasional updates for a covered window. The desktop window checks SDL visibility flags and, on macOS, the native window's occlusion state before presenting. |
 | Rate matching | `PlanDisplayRateMatch` runs with the rates the window's screen can follow: when the screen's refresh interval range is variable, the candidates from 48 Hz up that fall inside it; otherwise none. `PresenterCapabilities::variable_refresh` reports whether the screen has that range. A request sets the link's `preferredFrameRateRange` to the exact rate, and `PresenterCapabilities::rate_match_effective` becomes true once eight consecutive updates average within 3 % of the requested interval. Candidates start at 48 Hz so that the UI animates smoothly; a 24 fps clip therefore asks for 48, 72, 96 or 120 Hz, as the screen allows, and a screen without variable refresh reports why it cannot follow. |
 
 The desktop window (`antumbra/desktop_ui/desktop_window.cc`) follows `Capabilities().refresh_drive`. With `kBlockingPresent` it presents from `RenderFrame`, as before. With `kDisplayLink` it installs an observer and presents from `OnRefreshDue`:
@@ -249,6 +249,13 @@ The desktop window (`antumbra/desktop_ui/desktop_window.cc`) follows `Capabiliti
 - `RenderFrame` builds the UI and captions and then sets the demand. It asks for `kContinuous` while the player is playing or the UI is animating. When that stops it asks for `kSingle` once more. Otherwise it asks for `kSingle` only when something changed since the last drawn refresh: an event was handled, the media time moved or the draw list differs. A paused player with a still UI therefore receives no refresh at all.
 - `OnRefreshDue` builds the same frame, then passes the media time at the refresh's target present time to `TakeDueFrame` (the current time plus the lead to the target, limited to 100 ms and scaled by the playback rate, while playing) and presents. `VideoFrameSource` takes a media time only, so the deadline reaches frame selection through that time; display resample ([ADR-0024](../adr/0024-media-clock-and-av-sync.md)) is still to do.
 - The loop never blocks on a present: `PumpEvents` waits at most 8 ms for an event and the link's callbacks run inside that wait.
+
+Both refresh paths skip presentation when SDL reports that the window is hidden, minimised, or occluded.
+On macOS they also check the native window's visibility. While the window is off screen, the sink stops
+pulling frames. The reference player starts expiring late frames two seconds after the last pull, so
+covering a window just before the end can briefly delay completion. For a display-link window, going
+off screen clears the last drawn state and ends continuous refresh demand. Returning on screen requests
+a new draw, including while paused.
 
 ### The overlay pass
 

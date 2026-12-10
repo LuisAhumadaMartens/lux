@@ -2,10 +2,12 @@
 #define PENUMBRA_DESKTOP_VIDEO_SURFACE_PATH_H_
 
 #include <cstdint>
+#include <mutex>
 #include <string_view>
 
 #include "absl/status/statusor.h"
 #include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/presenter_selection.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
 
@@ -38,6 +40,11 @@ constexpr std::string_view SurfacePathName(SurfacePath path) {
 
 [[nodiscard]] PresenterCapabilities SdlGpuSurfaceCapabilities();
 
+[[nodiscard]] PresenterCapabilities MetalSurfaceCapabilities();
+
+[[nodiscard]] PresenterCapabilities SurfaceCapabilitiesFor(
+    PresenterBackend backend);
+
 [[nodiscard]] SurfacePath CoreVideoPathFor(
     const PresenterCapabilities& capabilities);
 
@@ -57,6 +64,17 @@ struct SurfacePathCounters {
   uint64_t imported_frames = 0;
   uint64_t mapped_frames = 0;
   uint64_t refused_frames = 0;
+};
+
+class SurfacePathTally {
+ public:
+  void Record(SurfacePath path);
+  void RecordRefused();
+  [[nodiscard]] SurfacePathCounters Snapshot() const;
+
+ private:
+  mutable std::mutex mutex_;
+  SurfacePathCounters counters_;
 };
 
 }

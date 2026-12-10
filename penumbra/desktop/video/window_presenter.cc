@@ -6,6 +6,9 @@
 #include <optional>
 
 #include "penumbra/desktop/video/presenter.h"
+#ifdef __APPLE__
+#include "penumbra/desktop/video/metal_presenter.h"
+#endif
 #include "penumbra/interface/rational.h"
 
 namespace penumbra::desktop {
@@ -30,6 +33,20 @@ RefreshRate ReadWindowRefreshRate(SDL_Window* window) {
     rate.hertz = *hertz;
   }
   return rate;
+}
+
+bool IsWindowOnScreen(SDL_Window* window) {
+  constexpr SDL_WindowFlags kOffScreenFlags =
+      SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
+  if (window == nullptr ||
+      (SDL_GetWindowFlags(window) & kOffScreenFlags) != 0) {
+    return false;
+  }
+#ifdef __APPLE__
+  return IsCocoaWindowVisible(window);
+#else
+  return true;
+#endif
 }
 
 bool IsDisplayStateEvent(const SDL_Event& event) {

@@ -153,6 +153,23 @@ TEST_F(AudioRingTest, MapsFramesWithTheSegmentRate) {
   EXPECT_EQ(ring.LatestRead().media_time, MediaTime::FromMilliseconds(10));
 }
 
+TEST_F(AudioRingTest, ReportsTheMediaRateOfTheFramesHandedOver) {
+  AudioRing ring = MakeRing();
+  ring.Push(Ramp(480), MediaTime::Zero(), 2.0 * 1e6 / kRate);
+  ring.Push(Ramp(480), MediaTime::FromSeconds(1), 0.5 * 1e6 / kRate);
+  ReadFrames(ring, 480);
+  EXPECT_NEAR(ring.LatestRead().media_rate, 2.0, 1e-9);
+  ReadFrames(ring, 480);
+  EXPECT_NEAR(ring.LatestRead().media_rate, 0.5, 1e-9);
+}
+
+TEST_F(AudioRingTest, ReportsAnUnknownMediaRateForUnscaledSegments) {
+  AudioRing ring = MakeRing();
+  ring.Push(Ramp(100), MediaTime::Zero(), 0.0);
+  ReadFrames(ring, 50);
+  EXPECT_EQ(ring.LatestRead().media_rate, 0.0);
+}
+
 TEST_F(AudioRingTest, ReportsUnknownMediaTimeForUntimedAudio) {
   AudioRing ring = MakeRing();
   ring.Push(Ramp(100), MediaTime::Unknown(), 20.0);

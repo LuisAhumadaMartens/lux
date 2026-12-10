@@ -152,6 +152,17 @@ posts.
   element, `ResizeObserver`, `matchMedia` and picture-in-picture objects, including quota failures, stale completions
   after a seek, `ManagedMediaSource`, the alternate source and the display box (resize, pixel ratio, picture in
   picture, hidden and empty boxes, release on close).
+- `LUX_TEST_WASM_BINDINGS=1 node --test scripts/player-element-engine.browser.test.mjs` in `tools/site` runs
+  the Chromium tests used by the WebAssembly CI job, including a trusted click on Play with a progressive AV1 MP4.
+  For the desktop H.264/AAC cases, run the same command with `LUX_BROWSER` set to `chromium`, `firefox` or `webkit`.
+  The selected Playwright browser needs H.264/AAC MSE support. The four cases cover progressive MP4, HLS TS,
+  HLS fMP4, and DASH. Each checks that the unmuted element calls `play()` during the trusted click, plays multiple
+  frames, buffers the expected tracks and reaches `ended` in both the element and Lux. The HLS TS case also checks
+  that the browser's audio and video buffers retain the transport stream's relative timing. The adaptive clips are
+  synthetic test patterns and a tone, with B-frames and the AAC priming frame ahead of the first picture. To
+  regenerate them, run
+  `bash test/fixtures/web/mse_conformance/generate.sh test/fixtures/web/mse_conformance` from the repository root.
+  The [Web MSE conformance workflow](../process.md#continuous-integration) runs the four cases in all three browsers.
 - `node tools/site/scripts/mse-playback.browser.test.mjs` plays a VP9 and Opus WebM file and an AV1 MP4 file through
   the WebAssembly engine and a real `<video>` in headless Chromium, seeks, and waits for the end. A stamped clip is
   also recorded with the [browser evidence producer](playback-evidence.md#the-browser-producer) through two seeks and

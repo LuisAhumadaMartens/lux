@@ -23,6 +23,7 @@
 #include "fake_sample_source.h"
 #include "gtest/gtest.h"
 #include "penumbra/interface/components.h"
+#include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
@@ -143,6 +144,40 @@ TEST_F(PlayerTest, DecoderBlocklistOverridesApplyOnNextLoad) {
   EXPECT_EQ(Fake()->GetDecoderSettings().blocklist_extra_decoders,
             (std::vector<std::string>{"hardware.b"}));
   EXPECT_TRUE(Fake()->GetDecoderSettings().blocklist_ignored_entries.empty());
+}
+
+TEST_F(PlayerTest, HardwarePreferenceAppliesOnNextLoad) {
+  Create();
+  SetSrc("https://example.test/a.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().prefer_hardware,
+            penumbra::HardwarePreference::kAuto);
+
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.prefer_hardware", std::string("always"))
+                     .has_value());
+  });
+  EXPECT_EQ(Fake()->GetDecoderSettings().prefer_hardware,
+            penumbra::HardwarePreference::kAuto);
+
+  SetSrc("https://example.test/b.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().prefer_hardware,
+            penumbra::HardwarePreference::kAlways);
+
+  Do([&] {
+    ASSERT_FALSE(player_->settings()
+                     .Set("decode.prefer_hardware", std::string("never"))
+                     .has_value());
+  });
+  SetSrc("https://example.test/c.mp4");
+  Open();
+  ASSERT_NE(Fake(), nullptr);
+  EXPECT_EQ(Fake()->GetDecoderSettings().prefer_hardware,
+            penumbra::HardwarePreference::kNever);
 }
 
 TEST_F(PlayerTest, SyncSettingsApplyOnNextLoad) {

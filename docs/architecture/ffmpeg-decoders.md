@@ -88,11 +88,18 @@ On macOS the factory adds a hardware candidate for H.264 and HEVC, named `videot
 with `kind = kHardware`, `output = kGpuSurface`, `secure = false`, its one codec and no size limit. It sits before every
 software candidate. The factory lists it only when all of these hold:
 
-- the port gave `DesktopDecoderOptions::videotoolbox_frame_wrapper`, which it does only when
-  `AllowsHardwareCandidate(decode.prefer_hardware, CoreVideoPathFor(presenter capabilities))` is true
+- the port offers hardware decoding: `AllowsHardwareCandidate(decode.prefer_hardware, CoreVideoPathFor(presenter
+  capabilities))` is true for the preference the player passed in `PlayerConfig::decoder` (the player forwards
+  `decode.prefer_hardware` from its settings; an `auto` preference there keeps the port's own option)
   ([desktop presenters](desktop-presenters.md#one-path-per-frame));
 - `DecoderProbe::IsHardwareDecodeSupported` answers true, which `VideoToolboxProbe` does when FFmpeg offers a
-  VideoToolbox device configuration for the codec and `VTIsHardwareDecodeSupported` is true for it.
+  VideoToolbox device configuration for the codec and `VTIsHardwareDecodeSupported` is true for it;
+- the candidate passes the decoder selection of ADR-0029 for the stream, so the blocklist of #334 and the
+  `decode.blocklist.*` keys remove it exactly as they do in the player.
+
+Before a presenter exists the port assumes the surface capabilities of the presenter it would create (Metal for a
+window on macOS, SDL_GPU otherwise and headless), and it takes the capabilities of the real presenter when the video
+sink is created.
 
 `FfmpegDecoder` opens the software decoder `h264` or `hevc` with a VideoToolbox `hw_device_ctx` and a `get_format`
 callback that accepts only `AV_PIX_FMT_VIDEOTOOLBOX`. A stream that VideoToolbox cannot decode therefore fails at the
@@ -103,12 +110,34 @@ bi-planar 4:2:0 buffers in 8 or 10 bits (NV12 or P010). Frame threading is off, 
 use it, and a configuration change that carries new codec data is refused with `kUnimplemented`, so the chain creates a
 new decoder instance.
 
-Until the Metal presenter imports Core Video surfaces (#913, #914), the SDL_GPU presenter takes these frames on the
-`mapped` path, so the candidate is offered for `decode.prefer_hardware = always` and not for `auto`.
+On the Metal presenter the frames take the `imported` path, so the candidate is first in the list for `auto` and for
+`always`. The SDL_GPU presenter, which the headless port uses, takes them on the `mapped` path, so there the candidate
+is offered for `always` and not for `auto`.
+
+A hardware initialisation failure, or a failure before the first output, moves the chain to the next candidate without
+an error event under `auto` and is reported as a decode error under `always`, which drops the software candidates
+([decoder chain](decoder-chain.md)).
+
+The port keeps the name and kind of the video decoder the chain created and, through `SurfacePathTally`, the number of
+frames each presenter path took. `GetDesktopDecodeStatistics` returns them, and a player that ran with hardware offered
+logs one line when it is destroyed:
+
+```text
+[decode] video decoder videotoolbox.h264 (hardware): frames cpu=0 imported=0 mapped=60 refused=0
+```
 
 `DesktopCapabilityProvider` answers `smooth` and `power_efficient` as true for H.264 (Baseline, Main and High) and HEVC
 (Main and Main 10) when `DecodeLimits::hardware_decode_offered` is set and the probe says the codec is supported in
-hardware; it keeps answering from the software budgets otherwise, and `supported` never depends on hardware.
+hardware and the candidate passes the same decoder selection as the player; it keeps answering from the software
+budgets otherwise, and `supported` never depends on hardware. A codec whose hardware and software candidates are both
+excluded by the selection, such as by a blocklist entry, answers `supported = false`. The port changes the offer when the video sink replaces
+the assumed presenter capabilities, and the provider then drops its cached answers.
+
+`VideoToolboxWindowTest` in the same executable opens a window on the Metal presenter, checks that `auto` lists
+`videotoolbox.h264` first, presents the decoded frames and expects every one to count as `imported`. `lux_cli_headless_videotoolbox_h264` and
+`lux_cli_headless_videotoolbox_hevc` run `lux-cli --headless --stats --set decode.prefer_hardware=always` on the H.264
+and HEVC clips and expect the clip to play to its end, the `[decode]` line to name the VideoToolbox decoder and the
+frames to count as `mapped`. Both skip where VideoToolbox has no hardware decoder for the codec.
 
 `penumbra_desktop_videotoolbox_test` decodes the H.264 and HEVC clips with the hardware candidate and compares each
 frame with the software decode. On Apple silicon the output is bit-exact; the test allows a difference of one level and

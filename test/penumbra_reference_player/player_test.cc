@@ -1030,6 +1030,52 @@ TEST_F(ReferenceAudioPlayerTest, MediaTimeFollowsTheAudioActuallyConsumed) {
   Stop();
 }
 
+TEST_F(ReferenceAudioPlayerTest, CompensatesForOutputDelayAtDoubleSpeed) {
+  port_.latency = TimeDelta::FromMilliseconds(120);
+  port_.stretch_audio = true;
+  sync_.audio_offset_ms = 30;
+  Create(2.0);
+  WriteAudio(500, 2);
+  Advance(100);
+  ASSERT_EQ(ReadFrames(480), 480U);
+  EXPECT_EQ(MediaTimeNow(), MediaTime::FromMilliseconds(200));
+  Stop();
+}
+
+TEST_F(ReferenceAudioPlayerTest,
+       QueuedAudioKeepsItsRateWhenThePlaybackRateChanges) {
+  port_.latency = TimeDelta::FromMilliseconds(120);
+  port_.stretch_audio = true;
+  Create(2.0);
+  WriteAudio(440, 2);
+  Advance(100);
+  const auto expect_media_ms = [&](double expected_ms) {
+    EXPECT_NEAR(static_cast<double>(MediaTimeNow().InMicroseconds()) / 1000.0,
+                expected_ms, 1.0)
+        << now_us_.load();
+  };
+  ASSERT_EQ(ReadFrames(480), 480U);
+  expect_media_ms(440 - 240);
+  Advance(5);
+  Run([&] { ASSERT_TRUE(player_->SetPlaybackRate(0.5).ok()); });
+  WriteAudio(640, 1);
+  Advance(5);
+  ASSERT_EQ(ReadFrames(480), 480U);
+  expect_media_ms(460 - 240);
+  MediaTime previous = MediaTimeNow();
+  for (int step = 2; step < 26; ++step) {
+    Advance(10);
+    ASSERT_EQ(ReadFrames(480), 480U);
+    const MediaTime time = MediaTimeNow();
+    EXPECT_GE(time, previous);
+    previous = time;
+    const auto read_ms = (static_cast<double>(now_us_.load()) / 1000.0) - 120.0;
+    expect_media_ms(read_ms < 200 ? 440 + (2.0 * (read_ms - 100))
+                                  : 640 + (0.5 * (read_ms - 200)));
+  }
+  Stop();
+}
+
 TEST_F(ReferenceAudioPlayerTest, HoldsMediaTimeWhileTheSinkIsStarved) {
   Create();
   WriteAudio(0, 2);
@@ -2846,6 +2892,32 @@ TEST_F(ReferenceEvidenceTest, ASeekPastAWholeBufferRecordsItAsSkipped) {
   EXPECT_EQ(skipped[0].count, 4800);
   EXPECT_EQ(skipped[1].media_time_us, 29'900'000);
   EXPECT_EQ(skipped[1].count, 4800);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
+       ASeekFarBeyondTheAudioDropsEveryBufferBeforeTheTarget) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  Run([&] { ASSERT_TRUE(player_->Seek(2, MediaTime::FromSeconds(30)).ok()); });
+  for (int64_t start = 20'000; start < 22'000; start += 200) {
+    WriteAudio(start, 2, 2);
+  }
+  WriteAudio(29'850, 2, 2);
+  WriteAudio(30'050, 2, 2);
+  const std::vector<EvidenceRecord> skipped =
+      recorder_->Of({EvidenceKind::kAudioSkipped});
+  ASSERT_EQ(skipped.size(), 22U);
+  EXPECT_EQ(skipped.front().media_time_us, 20'000'000);
+  EXPECT_EQ(skipped.front().count, 4800);
+  EXPECT_EQ(skipped.back().media_time_us, 29'950'000);
+  EXPECT_EQ(skipped.back().count, 2400);
+  ASSERT_EQ(ReadFrames(12'000), 12'000U);
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  ASSERT_FALSE(spans.empty());
+  EXPECT_EQ(spans.front().ticket, 2U);
+  EXPECT_EQ(spans.front().media_time_us, 30'000'000);
   Stop();
 }
 

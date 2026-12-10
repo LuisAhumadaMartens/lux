@@ -109,6 +109,9 @@ class FakePlayer final : public Player {
   void FailNextSeek(const absl::Status& status) {
     seek_failures_.push_back(status);
   }
+  void FailNextTruncation(const absl::Status& status) {
+    truncation_failures_.push_back(status);
+  }
   void FailNextStops(size_t count) { stop_failures_ = count; }
   void FailNextTimeline(const absl::Status& status) {
     timeline_failures_.push_back(status);
@@ -121,7 +124,14 @@ class FakePlayer final : public Player {
   void SetTruncationGuard(std::optional<TimeDelta> guard) {
     truncation_guard_ = guard;
   }
+  void SetDeferredEndReports(bool deferred) {
+    deferred_end_reports_ = deferred;
+  }
   const std::vector<Truncation>& Truncations() const { return truncations_; }
+  bool InputEnded(uint32_t track_id) const {
+    const auto found = ended_.find(track_id);
+    return found != ended_.end() && found->second;
+  }
   SeekTicket Ticket() const { return ticket_; }
   bool IsStopped() const { return stopped_; }
   bool PreservesPitch() const { return preserves_pitch_; }
@@ -187,12 +197,14 @@ class FakePlayer final : public Player {
   std::vector<double> volumes_;
   std::vector<MediaTime> seeks_;
   std::vector<absl::Status> seek_failures_;
+  std::vector<absl::Status> truncation_failures_;
   std::vector<absl::Status> timeline_failures_;
   std::vector<Timeline> timelines_;
   size_t stop_failures_ = 0;
   size_t stop_calls_ = 0;
   size_t flush_calls_ = 0;
   std::optional<TimeDelta> truncation_guard_;
+  bool deferred_end_reports_ = false;
   std::vector<Truncation> truncations_;
   bool stopped_ = false;
   bool aggregate_ended_ = false;
@@ -288,6 +300,9 @@ class FakePort final : public Port {
   [[nodiscard]] absl::StatusOr<PortLimits> GetLimits() const override;
   [[nodiscard]] BufferBudgets GetBufferBudgets() const override;
   void SetBufferBudgets(BufferBudgets budgets) { buffer_budgets_ = budgets; }
+  void SetDeferredEndReports(bool deferred) {
+    deferred_end_reports_ = deferred;
+  }
   void SetTruncationGuard(std::optional<TimeDelta> guard) {
     truncation_guard_ = guard;
   }
@@ -358,6 +373,7 @@ class FakePort final : public Port {
   AudioPreferences audio_preferences_;
   BufferBudgets buffer_budgets_;
   std::optional<TimeDelta> truncation_guard_;
+  bool deferred_end_reports_ = false;
   mutable std::mutex hooks_mutex_;
   size_t memory_callbacks_ = 0;
   size_t caption_callbacks_ = 0;

@@ -229,6 +229,56 @@ progressive clips, loopback HTTP for the ladders). Reading a DASH presentation n
 demuxer (`libxml2`). Some distributions, among them Homebrew's, omit it. Without it, no DASH entry can be generated or
 verified, the existing ones included, and the read-back of the DASH ladder skips with exit 77.
 
+## DASH addressing playback
+
+[`dash_playback.py`](dash_playback.py) plays a DASH presentation with `lux-cli --headless --evidence` and checks the
+evidence log: the player reports `ended` at the end of the presentation, and audio and, unless `--audio-only` is
+given, video reach their sinks from the start to the end of the presentation, within 500 ms, with no lost records.
+One test per addressing scheme runs offline:
+
+| Test | Presentation | Scheme |
+| --- | --- | --- |
+| `conformance.dash_playback.dash-generated-segment-template` | FFmpeg `dash` muxer, one-second segments | `SegmentTemplate` with `$Number$` |
+| `conformance.dash_playback.dash-generated-segment-timeline` | FFmpeg `dash` muxer, 2.1-second segments | `SegmentTemplate` with `$Time$` and `SegmentTimeline` |
+| `conformance.dash_playback.dash-generated-segment-list` | The muxer output rewritten to the on-demand profile | `SegmentList` |
+| `conformance.dash_playback.dash-generated-segment-base` | One fragmented MP4 file per track with a global `sidx` | `SegmentBase` with `indexRange` and `indexRangeExact` |
+
+The generated presentations are served from a loopback server that answers range requests. The published DASH-IF
+vectors `dashif-testvector-segmentbase`, `dashif-testvector-segmenttemplate-number`,
+`dashif-testvector-segmenttimeline` and `dashif-testvector-multi-period` are played for a window of a few seconds
+by tests of the same name. They stream from the publisher, carry the `network` label and skip with exit 77 unless
+`LUX_RUN_REMOTE_DASH_PLAYBACK=1` is set. DASH-IF publishes no `SegmentList` vector in the manifest, so the generated
+presentation is the only `SegmentList` check.
+
+## Apple HLS examples
+
+[`tools/conformance/apple_hls_playback.py`](../../tools/conformance/apple_hls_playback.py) plays every variant of
+`apple-bipbop-advanced-ts-hls` and `apple-bipbop-advanced-fmp4-hls` through the desktop player. The transport stream
+example carries its audio as packed AAC, AC-3 and E-AC-3 renditions, and the fragmented MP4 example offers the same
+three codecs. The player picks one variant of a multivariant playlist by itself, so the tool reads Apple's playlist and
+serves one reduced playlist per variant from a loopback server: the variant, the audio renditions of its audio group and
+the subtitle and caption renditions. Every reference in it stays on Apple's servers, so no media is copied.
+
+Each variant plays headless to 7 s using a [scenario](../../docs/architecture/playback-evidence.md). The player must
+reach `playing` without an `error`. The evidence must show both presented video and rendered audio before the 6 s
+segment boundary and after 6.5 s. The [expectation](apple_hls_playback.expect.json) also requires a complete log
+(C0), current-generation output (C4), a valid state and event sequence (C10), and a `currentTime` that never decreases
+(C12).
+
+The output reports frame counts, audio continuity (C7), and rebuffering (C11) for each variant. Network delays and
+the runner's decode capacity affect those results. The [A/V synchronisation harness](../av_sync/README.md) measures
+synchronisation.
+
+```sh
+cmake --preset release -DLUX_CONFORMANCE_ASSETS=ON
+cmake --build --preset release --target lux-cli
+ctest --preset release -R '^conformance[.]apple_hls[.]' --output-on-failure
+```
+
+The `conformance.apple_hls.<id>` tests carry the `conformance`, `network`, and `slow` labels. A full run takes about
+eight minutes. The tests skip with exit status 77 in offline mode or when the master playlist fetch exhausts its
+network retries. Playback failures include the variant and its audio group in the report.
+
 ## CTest labels
 
 Every entry is registered as the CTest test `conformance.asset.<id>`, labelled
@@ -264,6 +314,7 @@ fails unless the CTest label selection equals `assets.py list --tags`.
   `http.server` fixture, no real network) with PyYAML parity required, and
   generates and verifies every synthetic clip with `LUX_ASSET_OFFLINE=1`,
   then fails unless a second run serves every clip from the cache.
+- **Apple HLS playback** builds the player on Linux and runs the two `conformance.apple_hls` tests weekly and on demand.
 - **Probe remote conformance vectors** runs on full CI and probes the remote streams and every download URL, then
   downloads and probes the downloads of up to 16 MiB. A failure reports an outage or link rot and fails `ci-ok`.
 

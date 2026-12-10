@@ -361,6 +361,37 @@ entries:
           codec: mp4a.40.2
           sample_rate: 48000
           channels: 1
+  - id: dash-generated-segment-base
+    title: DASH SegmentBase generated with FFmpeg
+    kind: generated
+    generator: test/conformance/generators/dash_muxer.sh
+    file: segment-base.mpd
+    provenance: FFmpeg dash muxer testsrc video and sine audio, encoded as two-second H.264 and AAC fragmented MP4 with a global SIDX in each track file and a SegmentBase MPD.
+    licence:
+      spdx: Apache-2.0
+      url: https://www.apache.org/licenses/LICENSE-2.0
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
+    redistributable: true
+    protocol: dash
+    container: dash
+    codecs: [avc1.42c01e, mp4a.40.2]
+    tags: [dash, fmp4, h264, aac, segment-base, generated]
+    platforms: [linux, macos]
+    expected:
+      outcome: plays
+      duration:
+        value: 2
+        timescale: 1
+      tracks:
+        - type: video
+          codec: avc1.42c01e
+          width: 160
+          height: 90
+          frame_rate: 10
+        - type: audio
+          codec: mp4a.40.2
+          sample_rate: 48000
+          channels: 1
   - id: apple-bipbop-advanced-hls
     title: Apple Bip Bop advanced HLS example with AVC and HEVC variants
     kind: remote
@@ -418,6 +449,25 @@ entries:
     platforms: [linux, macos]
     expected:
       outcome: plays
+  - id: apple-bipbop-advanced-ts-hls
+    title: Apple Bip Bop advanced MPEG-TS HLS example
+    kind: remote
+    urls:
+      - https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8
+    provenance: Apple Bip Bop advanced MPEG-TS example with packed-audio renditions.
+    licence:
+      url: https://www.apple.com/legal/internet-services/terms/site.html
+      evidence: https://developer.apple.com/streaming/examples/
+      attribution: "Copyright Apple Inc. All rights reserved."
+      notes: Apple grants no licence for these examples beyond its website terms. Lux only streams them from Apple for testing and never copies, caches or mirrors them.
+    redistributable: false
+    protocol: hls
+    container: mpegts
+    codecs: [avc1.640015, avc1.64001e, avc1.640020, avc1.64002a, mp4a.40.2, ac-3, ec-3]
+    tags: [hls, ts, h264, aac, ac-3, eac-3, packed-audio, subtitles, closed-captions, trick-play, master-playlist, multi-variant, multi-audio, alternate-audio, remote]
+    platforms: [linux, macos]
+    expected:
+      outcome: plays
   - id: apple-bipbop-advanced-fmp4-hls
     title: Apple Bip Bop advanced fragmented MP4 HLS example
     kind: remote
@@ -432,8 +482,8 @@ entries:
     redistributable: false
     protocol: hls
     container: mp4
-    codecs: [avc1.64001f, mp4a.40.2]
-    tags: [hls, fmp4, h264, aac, master-playlist, multi-variant, multi-audio, alternate-audio, remote]
+    codecs: [avc1.640015, avc1.64001e, avc1.640020, avc1.64002a, mp4a.40.2, ac-3, ec-3]
+    tags: [hls, fmp4, h264, aac, ac-3, eac-3, subtitles, closed-captions, trick-play, master-playlist, multi-variant, multi-audio, alternate-audio, remote]
     platforms: [linux, macos]
     expected:
       outcome: plays

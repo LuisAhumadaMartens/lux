@@ -20,8 +20,12 @@ namespace penumbra::desktop {
 
 DesktopVideoSink::DesktopVideoSink(
     std::shared_ptr<Presenter> presenter,
-    std::weak_ptr<DesktopVideoSinkObserver> observer)
-    : presenter_(std::move(presenter)), observer_(std::move(observer)) {
+    std::weak_ptr<DesktopVideoSinkObserver> observer,
+    std::shared_ptr<SurfacePathTally> paths)
+    : presenter_(std::move(presenter)),
+      paths_(paths != nullptr ? std::move(paths)
+                              : std::make_shared<SurfacePathTally>()),
+      observer_(std::move(observer)) {
   if (presenter_ != nullptr) {
     capabilities_ = presenter_->Capabilities();
   }
@@ -102,24 +106,12 @@ absl::Status DesktopVideoSink::RunFrame(MediaTime media_time) {
   const absl::StatusOr<PresentableFrame> prepared =
       PrepareFrameForPresenter(*due, capabilities_);
   if (!prepared.ok()) {
-    ++paths_.refused_frames;
+    paths_->RecordRefused();
     frames_->OnFrameRefused(*due);
     const absl::Status repeated = presenter_->Present(request);
     return repeated.ok() ? prepared.status() : repeated;
   }
-  switch (prepared->path) {
-    case SurfacePath::kCpu:
-      ++paths_.cpu_frames;
-      break;
-    case SurfacePath::kImported:
-      ++paths_.imported_frames;
-      break;
-    case SurfacePath::kMapped:
-      ++paths_.mapped_frames;
-      break;
-    case SurfacePath::kUnsupported:
-      break;
-  }
+  paths_->Record(prepared->path);
   request.frame = &prepared->frame;
   const uint64_t dropped_before = presenter_->Stats().dropped_frames;
   const absl::Status presented = presenter_->Present(request);
@@ -136,7 +128,8 @@ VideoPlaybackQuality DesktopVideoSink::PlaybackQuality() const {
   const PresenterStats stats = presenter_->Stats();
   return VideoPlaybackQuality{
       .presented_frames = stats.presented_frames,
-      .dropped_frames = stats.dropped_frames + paths_.refused_frames};
+      .dropped_frames =
+          stats.dropped_frames + paths_->Snapshot().refused_frames};
 }
 
 }
