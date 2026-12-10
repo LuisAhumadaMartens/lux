@@ -347,9 +347,21 @@ TEST(PackedAudioDemuxerTest, ParsesMp3FramesAndSupportsFrameSeek) {
       output.seek_map->SeekPointFor(penumbra::MediaTime::FromMilliseconds(30));
   ASSERT_TRUE(point.has_value());
   EXPECT_EQ(point->byte_offset, 417U);
-  const auto offset = demuxer.Seek(*point);
-  ASSERT_TRUE(offset.ok()) << offset.status();
-  EXPECT_EQ(*offset, 417U);
+  const size_t seek_map_count = output.seek_map_count;
+  const auto frame = penumbra::SharedBytes::Copy(Mp3Frame());
+  const auto expected_pts = output.samples[1].pts;
+  for (size_t index = 0; index < 2; ++index) {
+    const auto offset = demuxer.Seek(*point);
+    ASSERT_TRUE(offset.ok()) << offset.status();
+    EXPECT_EQ(*offset, 417U);
+    ASSERT_TRUE(demuxer.Append(*offset, frame).ok());
+    const auto step = demuxer.Step();
+    ASSERT_TRUE(step.ok()) << step.status();
+    ASSERT_EQ(output.samples.size(), 4 + index);
+    EXPECT_EQ(output.samples.back().pts, expected_pts);
+    EXPECT_TRUE(output.samples.back().discontinuity);
+    EXPECT_EQ(output.seek_map_count, seek_map_count);
+  }
 }
 
 TEST(PackedAudioDemuxerTest, UsesXingDurationAndLameTrims) {
