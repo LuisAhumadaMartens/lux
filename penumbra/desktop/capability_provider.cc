@@ -16,6 +16,7 @@
 #include "penumbra/desktop/codec_string.h"
 #include "penumbra/desktop/decoder_probe.h"
 #include "penumbra/desktop/decoder_table.h"
+#include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
 
@@ -157,24 +158,35 @@ bool DesktopCapabilityProvider::IsDisabled(
          limits_.disabled_decoders.end();
 }
 
+bool DesktopCapabilityProvider::Allows(const DecoderCandidate& candidate,
+                                       const StreamInfo& stream) const {
+  return !limits_.candidate_allowed ||
+         limits_.candidate_allowed(candidate, stream);
+}
+
+void DesktopCapabilityProvider::SetDecodePolicy(
+    bool hardware_decode_offered, CandidateFilter candidate_allowed) {
+  const std::scoped_lock lock(mutex_);
+  limits_.hardware_decode_offered = hardware_decode_offered;
+  limits_.candidate_allowed = std::move(candidate_allowed);
+  cache_.clear();
+}
+
 absl::StatusOr<DecodingCapability> DesktopCapabilityProvider::QueryDecoding(
     const CapabilityRequest& request) const {
   if (absl::Status status = Validate(request); !status.ok()) {
     return status;
   }
   const std::string key = CacheKey(request);
-  {
-    const std::scoped_lock lock(mutex_);
-    const auto found = cache_.find(key);
-    if (found != cache_.end()) {
-      return found->second;
-    }
+  const std::scoped_lock lock(mutex_);
+  const auto found = cache_.find(key);
+  if (found != cache_.end()) {
+    return found->second;
   }
   absl::StatusOr<DecodingCapability> result = Evaluate(request);
   if (!result.ok()) {
     return result;
   }
-  const std::scoped_lock lock(mutex_);
   if (cache_.size() >= kMaxCachedQueries) {
     cache_.clear();
   }
@@ -221,16 +233,19 @@ absl::StatusOr<DecodingCapability> DesktopCapabilityProvider::Evaluate(
   if (!*available) {
     return unsupported;
   }
+  StreamInfo candidate_stream = stream;
+  candidate_stream.codec = parsed.codec;
+  const bool hardware = video != nullptr && limits_.hardware_decode_offered &&
+                        HardwareAccepts(parsed) &&
+                        probe_->IsHardwareDecodeSupported(parsed.codec) &&
+                        Allows(VideoToolboxCandidate(*entry), candidate_stream);
+  if (!hardware && !Allows(SoftwareCandidate(*entry), candidate_stream)) {
+    return unsupported;
+  }
   DecodingCapability capability;
   capability.supported = true;
-  capability.smooth = video == nullptr || IsSmooth(*entry, *video);
-  capability.power_efficient = false;
-  if (video != nullptr && limits_.hardware_decode_offered &&
-      HardwareAccepts(parsed) &&
-      probe_->IsHardwareDecodeSupported(parsed.codec)) {
-    capability.smooth = true;
-    capability.power_efficient = true;
-  }
+  capability.smooth = hardware || video == nullptr || IsSmooth(*entry, *video);
+  capability.power_efficient = hardware;
   capability.preferred_output_mode = OutputMode::kTexture;
   capability.accepts_fragments = false;
   return capability;

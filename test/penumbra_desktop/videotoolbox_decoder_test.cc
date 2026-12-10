@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 #include "penumbra/desktop/capability_provider.h"
@@ -258,6 +259,25 @@ INSTANTIATE_TEST_SUITE_P(Codecs, VideoToolboxDecoderTest,
                                                   ? "H264"
                                                   : "Hevc");
                          });
+
+TEST(VideoToolboxFailureTest, AFailedFirstFrameIsADecodeErrorWithNoOutput) {
+  if (!VideoToolboxProbe().IsHardwareDecodeSupported(CodecId::kH264)) {
+    GTEST_SKIP() << "VideoToolbox has no hardware H.264 decoder";
+  }
+  DesktopDecoderOptions options;
+  options.videotoolbox_frame_wrapper =
+      [](void*) -> absl::StatusOr<std::shared_ptr<const void>> {
+    return absl::InternalError("no surface");
+  };
+  const ClipStream stream = Load(kFixtures[0].file, StreamType::kVideo);
+  const Session hardware("videotoolbox.h264", stream, options, 1,
+                         std::make_shared<VideoToolboxProbe>());
+  ASSERT_TRUE(hardware.Status().ok()) << hardware.Status();
+  const DecodeOutput output = hardware.Run(stream.samples, 1, false);
+  EXPECT_TRUE(output.video.empty());
+  ASSERT_FALSE(output.errors.empty());
+  EXPECT_EQ(output.errors.front().category, PortErrorCategory::kDecode);
+}
 
 TEST(VideoToolboxFactoryTest, ListsNoHardwareCandidateWithoutAFrameWrapper) {
   const DesktopComponentFactory factory({},
