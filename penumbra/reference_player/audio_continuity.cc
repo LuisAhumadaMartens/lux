@@ -43,24 +43,28 @@ AudioContinuityPlan AudioContinuity::Plan(MediaTime start,
   }
   const MediaTime end =
       start + TimeDelta::FromMicroseconds(duration_microseconds);
-  if (!expected_.is_finite() || frames == 0 ||
-      !std::isfinite(microseconds_per_frame) || microseconds_per_frame <= 0.0) {
-    expected_ = end;
+  if (exact_start_ && end <= expected_) {
+    plan.skip_frames = frames;
+    skipped_frames_ += frames;
     return plan;
   }
-  const int64_t tolerance = exact_start_ ? 0 : kToleranceMicroseconds;
-  exact_start_ = false;
+  if (!expected_.is_finite() || frames == 0 ||
+      !std::isfinite(microseconds_per_frame) || microseconds_per_frame <= 0.0) {
+    if (!exact_start_) {
+      expected_ = end;
+    }
+    return plan;
+  }
   const TimeDelta gap = start - expected_;
   const int64_t gap_us = gap.InMicroseconds();
   const int64_t magnitude =
       gap_us < 0 ? -std::max(gap_us, -std::numeric_limits<int64_t>::max())
                  : gap_us;
-  if (magnitude > kMaxCorrectionMicroseconds) {
+  const int64_t tolerance = exact_start_ ? 0 : kToleranceMicroseconds;
+  if (magnitude > kMaxCorrectionMicroseconds && (!exact_start_ || gap_us > 0)) {
     ++discontinuities_;
     expected_ = end;
-    return plan;
-  }
-  if (magnitude > tolerance) {
+  } else if (magnitude > tolerance) {
     if (gap_us > 0) {
       plan.silence_frames =
           FramesFor(gap_us, microseconds_per_frame, max_silence_frames);
@@ -69,11 +73,15 @@ AudioContinuityPlan AudioContinuity::Plan(MediaTime start,
     } else {
       plan.skip_frames = FramesFor(magnitude, microseconds_per_frame, frames);
       skipped_frames_ += plan.skip_frames;
+      if (exact_start_ && plan.skip_frames == frames) {
+        return plan;
+      }
       expected_ = std::max(expected_, end);
     }
-    return plan;
+  } else {
+    expected_ = end;
   }
-  expected_ = end;
+  exact_start_ = false;
   return plan;
 }
 

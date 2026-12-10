@@ -76,6 +76,24 @@ Invariants:
 - **P3.** A decision is made at the start of a load and after each link sample. No decision is skipped for want of
   a position.
 
+### Simulator effect
+
+The throughput floor changes the committed synthetic results (`test/umbra/abr/baseline.csv`). The policy climbs to
+the highest rung the estimate carries as soon as the up-switch gate opens, instead of waiting for the buffer rule.
+
+| Trace | Rebuffer ratio | Bitrate efficiency | Switches per minute |
+|---|---|---|---|
+| `oscillation` | 0.00236, unchanged | 0.537 to 0.599 | 1.00, unchanged |
+| `outage` | 0.0038 to 0.0290 | 0.842 to 0.863 | 1.15 to 1.47 |
+| `ramp` | 0.0232, unchanged | 0.667 to 0.673 | 2.25 to 2.00 |
+| `step_drop` | 0.0029 to 0.0029 (slightly lower) | 0.752 to 0.780 | 1.07 to 2.11 |
+
+The `outage` trace stalls more because the 3 Mbit/s top rung of the simulator ladder is inside 0.85 of the 4 Mbit/s
+link, so the buffer is 18.5 s when the 20 s outage starts instead of more than 20 s. Invariant P1 forbids choosing
+a lower rung there, so the baseline records the new result rather than the policy hiding it.
+`step_drop` switches more often because the buffer rule lifts the rung above a 1 Mbit/s link while the buffer is
+above 20 s, then returns to the rung the link carries as the buffer falls.
+
 ## Forward depth
 
 The source's fetch window for each stream ends at the playhead plus `buffer.forward_goal_ms`. The playhead is the
@@ -107,7 +125,7 @@ turns the reports into metrics:
 | `SampleSink::OnMediaDelivered`, `DeliveredMedia`, `DeliveryAccounting` with tests | On `main` with this design | #1036 |
 | The fetcher feeds the meter; the source estimates from link samples; one media request per stream | Not started | #1040 |
 | The estimator is per player and configured from settings; startup decision | Not started | #1041 |
-| Calibrated BOLA, the throughput floor and an unknown buffer level | Not started | #1042 |
+| Calibrated BOLA, the throughput floor and an unknown buffer level | On `main`; the simulator baseline moved (see "Simulator effect") | #1042 |
 | Fetch window at the playhead plus the forward goal; buffer level as defined | Not started | #1043 |
 | The source reports deliveries; the state machine accounts them into the player's statistics | Not started | #1044 |
 | Web transport timing from Resource Timing | Not started | #1045 |

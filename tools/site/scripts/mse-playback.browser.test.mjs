@@ -207,8 +207,9 @@ for (const [path, fixture] of Object.entries(fixtures)) {
       await rejectFixture(path);
     });
   } else {
-    test(`plays ${fixture.label} through the wasm engine and a media element`, { skip }, async () => {
-      await playFixture(path, fixture);
+    test(`plays ${fixture.label} through the wasm engine and a media element`, { skip }, async (context) => {
+      const copies = await playFixture(path, fixture);
+      context.diagnostic(JSON.stringify(copies));
     });
   }
 }
@@ -647,6 +648,71 @@ async function playFixture(path, fixture) {
       video.muted = true;
       document.body.append(video);
       const player = LuxPlayer.create(module, { video });
+      const copies = {
+        heapCopies: 0,
+        bridgeAppends: 0,
+        unexpectedBridgePayloads: 0,
+        unexpectedBrowserPayloads: 0,
+        mediaAppends: 0,
+        mediaBytesCopied: 0,
+        samples: 0,
+      };
+      const pendingCopies = [];
+      const bridgePayloads = new WeakSet();
+      const slice = Uint8Array.prototype.slice;
+      Uint8Array.prototype.slice = function (...args) {
+        const bytes = slice.apply(this, args);
+        if (this === module.HEAPU8) {
+          copies.heapCopies++;
+          pendingCopies.push(bytes);
+        }
+        return bytes;
+      };
+      const outputs = module.LuxMediaOutputs;
+      const append = outputs.append;
+      outputs.append = function (core, operation, track, bytes) {
+        copies.bridgeAppends++;
+        if (pendingCopies.length !== 1 || pendingCopies[0] !== bytes) {
+          copies.unexpectedBridgePayloads++;
+        }
+        pendingCopies.length = 0;
+        bridgePayloads.add(bytes);
+        return append.call(this, core, operation, track, bytes);
+      };
+      const samplesInFragment = (bytes) => {
+        const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+        const countSamples = (start, end) => {
+          let count = 0;
+          for (let offset = start; offset < end;) {
+            const size = view.getUint32(offset);
+            if (size < 8 || size > end - offset) {
+              throw new Error("Invalid box in muxed fMP4 payload");
+            }
+            const type = String.fromCharCode(...bytes.subarray(offset + 4, offset + 8));
+            if (type === "moof" || type === "traf") {
+              count += countSamples(offset + 8, offset + size);
+            } else if (type === "trun" && size >= 16) {
+              count += view.getUint32(offset + 12);
+            }
+            offset += size;
+          }
+          return count;
+        };
+        return countSamples(0, view.byteLength);
+      };
+      const appendBuffer = SourceBuffer.prototype.appendBuffer;
+      SourceBuffer.prototype.appendBuffer = function (bytes) {
+        if (!bridgePayloads.has(bytes)) {
+          copies.unexpectedBrowserPayloads++;
+        }
+        const samples = samplesInFragment(bytes);
+        if (samples > 0) {
+          copies.mediaAppends++;
+          copies.mediaBytesCopied += bytes.byteLength;
+          copies.samples += samples;
+        }
+        return appendBuffer.call(this, bytes);
+      };
       const events = [];
       for (const name of ["loadedmetadata", "playing", "ended", "error", "seeked"]) {
         player.addEventListener(name, () => events.push(name));
@@ -685,6 +751,7 @@ async function playFixture(path, fixture) {
       await until(() => video.currentTime > 0.4, "playback after seek");
       await until(() => events.includes("ended"), "end");
       const state = {
+        copies,
         events,
         ended: video.ended,
         elementDuration: video.duration,
@@ -710,6 +777,17 @@ async function playFixture(path, fixture) {
     assert.ok(result.events.includes("seeked"));
     assert.equal(result.srcAfterDispose, null);
     assert.ok(requests.some((entry) => entry.url === path));
+    const { copies } = result;
+    assert.equal(copies.unexpectedBridgePayloads, 0, "each bridge append must receive exactly one WASM heap copy");
+    assert.equal(copies.unexpectedBrowserPayloads, 0, "the append queue must forward the copied payload unchanged");
+    assert.equal(copies.heapCopies, copies.bridgeAppends);
+    assert.ok(copies.mediaAppends > 0);
+    assert.ok(copies.samples >= copies.mediaAppends);
+    return {
+      ...copies,
+      fragmentCopiesPerSample: copies.mediaAppends / copies.samples,
+      copiedBytesPerSample: copies.mediaBytesCopied / copies.samples,
+    };
   } finally {
     if (browser !== undefined) {
       await browser.close();
