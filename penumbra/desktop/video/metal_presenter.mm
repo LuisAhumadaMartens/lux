@@ -1833,6 +1833,14 @@ PresentFeedbackCounters MetalPresenter::FeedbackCounters() const {
   return impl_->FeedbackCounters();
 }
 
+bool IsCocoaWindowVisible(SDL_Window* window) {
+  @autoreleasepool {
+    auto* const native = (__bridge NSWindow*)SDL_GetPointerProperty(
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
+    return native == nil || (native.occlusionState & NSWindowOcclusionStateVisible) != 0;
+  }
+}
+
 absl::Status CheckMetalAvailable() {
   @autoreleasepool {
     id<MTLDevice> const device = MTLCreateSystemDefaultDevice();
