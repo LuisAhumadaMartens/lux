@@ -220,6 +220,7 @@ TEST_F(WebPortTest, DeclaresSupportedFragmentedMp4Codecs) {
   const auto video = port_->QueryDecoding(Request(VideoConfig()));
   ASSERT_TRUE(video.ok());
   EXPECT_TRUE(video->supported);
+  EXPECT_TRUE(video->smooth);
   EXPECT_EQ(video->preferred_output_mode, OutputMode::kPunchOut);
   EXPECT_FALSE(video->accepts_fragments);
   const auto audio = port_->QueryDecoding(Request(AudioConfig()));
@@ -229,7 +230,10 @@ TEST_F(WebPortTest, DeclaresSupportedFragmentedMp4Codecs) {
 
 TEST_F(WebPortTest, ConsultsTheBrowserForTheMimeType) {
   source_.unsupported_types.insert("video/mp4; codecs=\"avc1.640028\"");
-  EXPECT_FALSE(port_->QueryDecoding(Request(VideoConfig()))->supported);
+  const auto video = port_->QueryDecoding(Request(VideoConfig()));
+  ASSERT_TRUE(video.ok());
+  EXPECT_FALSE(video->supported);
+  EXPECT_FALSE(video->smooth);
   EXPECT_TRUE(port_->QueryDecoding(Request(AudioConfig()))->supported);
 }
 

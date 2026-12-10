@@ -39,6 +39,7 @@
 #include "umbra/pipeline/playback_state.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/media_state.h"
+#include "umbra/player/tracks.h"
 
 namespace umbra::pipeline {
 namespace {
@@ -1563,6 +1564,28 @@ TEST_F(MachineTest, StaleSamplesAfterASeekAreDropped) {
   Do([this] { source_->Release(); });
   EXPECT_TRUE(Fake()->Samples().empty());
   EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveMetadata);
+}
+
+TEST_F(MachineTest, ASourceThatStatesNoConfigurationAfterASeekFailsOnce) {
+  ToReady();
+  Pull();
+  source_->Hold();
+  Seek(2000);
+  Grant(kVideoTrack);
+  Grant(kAudioTrack);
+  EXPECT_FALSE(machine_->GetError().has_value());
+  source_->omit_configuration = true;
+  DeliverQueued();
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->detail.code,
+            base::ErrorCode::kPlayerInternal);
+  EXPECT_EQ(machine_->GetError()->detail.context.at("source_error"),
+            "sample states no configuration");
+  EXPECT_FALSE(machine_->GetError()->detail.context.at("track").empty());
+  EXPECT_EQ(machine_->GetState(), S::kError);
+  EXPECT_EQ(port_.ActivePlayers(), 0);
+  const Names events = Pull();
+  EXPECT_EQ(std::ranges::count(events, "error"), 1);
 }
 
 TEST_F(MachineTest, ReachingTheEndWhilePlayingPausesThenEnds) {
@@ -3598,6 +3621,549 @@ TEST_F(MachineTest, ConfigValidationEnforcesTheSettingRange) {
   config.recreate_progress_ms = 1;
   EXPECT_TRUE(PlaybackStateMachine::ValidateConfig(config).ok());
   config.recreate_progress_ms = 0;
+  EXPECT_FALSE(PlaybackStateMachine::ValidateConfig(config).ok());
+}
+
+class TrackSwitchTest : public MachineTest {
+ protected:
+  static std::shared_ptr<const penumbra::StreamInfo> AudioRate(
+      int32_t sample_rate) {
+    penumbra::StreamInfo info = AudioStream().info;
+    std::get<penumbra::AudioInfo>(info.format).sample_rate = sample_rate;
+    return std::make_shared<const penumbra::StreamInfo>(info);
+  }
+
+  static std::shared_ptr<const penumbra::StreamInfo> VideoWidth(int32_t width) {
+    penumbra::StreamInfo info = VideoStream().info;
+    std::get<penumbra::VideoInfo>(info.format).coded_width = width;
+    return std::make_shared<const penumbra::StreamInfo>(info);
+  }
+
+  void Describe(int64_t duration_ms) {
+    Create();
+    Load(duration_ms);
+    source_->restartable = true;
+    source_->description.audio_tracks = {
+        {.id = "a-en",
+         .kind = player::AudioTrackKind::kMain,
+         .label = "English",
+         .language = "en",
+         .enabled = true},
+        {.id = "a-es",
+         .kind = player::AudioTrackKind::kAlternative,
+         .label = "Spanish",
+         .language = "es",
+         .enabled = false}};
+    source_->description.video_tracks = {
+        {.id = "v-low",
+         .kind = player::VideoTrackKind::kMain,
+         .label = "low",
+         .language = "",
+         .selected = true,
+         .height = 360,
+         .bitrate_bps = 500000,
+         .codec = "avc1"},
+        {.id = "v-high",
+         .kind = player::VideoTrackKind::kAlternative,
+         .label = "high",
+         .language = "",
+         .selected = false,
+         .height = 720,
+         .bitrate_bps = 2000000,
+         .codec = "avc1"}};
+  }
+
+  void ToPlayingSwitchable(int64_t duration_ms = 6000) {
+    Describe(duration_ms);
+    Open();
+    Preroll();
+    StartPlayback();
+    PortState(PlayerState::kPresenting);
+    Pull();
+  }
+
+  bool SelectAudio(std::string_view id) {
+    bool accepted = false;
+    Do([&] { accepted = machine_->SelectAudioTrack(id); });
+    return accepted;
+  }
+
+  std::string SelectedAudio() {
+    std::string id;
+    Do([&] { id = machine_->SelectedAudioTrackId(); });
+    return id;
+  }
+
+  bool SelectVideo(std::string_view id) {
+    bool accepted = false;
+    Do([&] { accepted = machine_->SelectVideoTrack(id); });
+    return accepted;
+  }
+
+  static int32_t SampleRateOf(const penumbra::EncodedSample& sample) {
+    return sample.config_change == nullptr
+               ? 0
+               : std::get<penumbra::AudioInfo>(sample.config_change->format)
+                     .sample_rate;
+  }
+
+  static int32_t WidthOf(const penumbra::EncodedSample& sample) {
+    return sample.config_change == nullptr
+               ? 0
+               : std::get<penumbra::VideoInfo>(sample.config_change->format)
+                     .coded_width;
+  }
+
+  std::vector<penumbra::EncodedSample> Written(uint32_t track,
+                                               size_t from) const {
+    std::vector<penumbra::EncodedSample> samples;
+    const auto& all = port_.LatestPlayer()->Samples();
+    for (size_t i = from; i < all.size(); ++i) {
+      if (all[i].track_id == track) {
+        samples.push_back(all[i]);
+      }
+    }
+    return samples;
+  }
+
+  static bool NoSwitchEvents(const Names& names) {
+    return std::ranges::none_of(names, [](const std::string& name) {
+      return name == "seeking" || name == "seeked" || name == "waiting";
+    });
+  }
+};
+
+TEST_F(TrackSwitchTest, AnAudioSwitchWhilePlayingSplicesAtTheCommitPoint) {
+  ToPlayingSwitchable();
+  const size_t before = Fake()->Samples().size();
+  const std::vector<int64_t> old_audio = WrittenMs(kAudioTrack, 0);
+  const std::vector<int64_t> old_video = WrittenMs(kVideoTrack, 0);
+  ASSERT_EQ(old_audio, (std::vector<int64_t>{0, 100, 200, 300, 400, 500}));
+  source_->pending_configuration[kAudioTrack] = AudioRate(44100);
+  ASSERT_TRUE(SelectAudio("a-es"));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  EXPECT_EQ(source_->restarts[0].track_id, kAudioTrack);
+  EXPECT_EQ(source_->restarts[0].ticket, source_->seek_ticket);
+  EXPECT_EQ(source_->restarts[0].window.earliest,
+            MediaTime::FromMilliseconds(600));
+  EXPECT_EQ(source_->restarts[0].start, MediaTime::FromMilliseconds(600));
+  EXPECT_EQ(SelectedAudio(), "a-es");
+  Grant(kVideoTrack, 3);
+  Grant(kAudioTrack, 6);
+  EXPECT_EQ(WrittenMs(kAudioTrack, before),
+            (std::vector<int64_t>{600, 700, 800, 900, 1000, 1100}));
+  const std::vector<penumbra::EncodedSample> audio =
+      Written(kAudioTrack, before);
+  EXPECT_EQ(SampleRateOf(audio.front()), 44100);
+  for (size_t i = 1; i < audio.size(); ++i) {
+    EXPECT_EQ(audio[i].config_change, nullptr);
+  }
+  EXPECT_EQ(WrittenMs(kVideoTrack, before),
+            (std::vector<int64_t>{600, 700, 800}));
+  EXPECT_EQ(WrittenMs(kAudioTrack, 0).size(), 12U);
+  EXPECT_EQ(WrittenMs(kVideoTrack, 0).size(), old_video.size() + 3);
+  EXPECT_TRUE(Fake()->Truncations().empty());
+  EXPECT_EQ(port_.PlayersCreated(), 1);
+  EXPECT_TRUE(source_->seeks.empty());
+  EXPECT_TRUE(NoSwitchEvents(Pull()));
+  EXPECT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+}
+
+TEST_F(TrackSwitchTest, AVideoSwitchJoinsAtTheFirstAccessPointAfterTheLead) {
+  config_.buffer.forward_goal_ms = 3000;
+  Describe(6000);
+  source_->mark_access_points = true;
+  source_->keyframe_interval_ms = 500;
+  Open();
+  Preroll();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Pull();
+  const size_t before = Fake()->Samples().size();
+  source_->pending_configuration[kVideoTrack] = VideoWidth(1280);
+  ASSERT_TRUE(SelectVideo("v-high"));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  EXPECT_EQ(source_->restarts[0].track_id, kVideoTrack);
+  EXPECT_EQ(source_->restarts[0].window.earliest,
+            MediaTime::FromMilliseconds(1600));
+  EXPECT_EQ(source_->restarts[0].start, MediaTime::FromMilliseconds(2000));
+  Grant(kVideoTrack, 30);
+  const std::vector<int64_t> video = WrittenMs(kVideoTrack, before);
+  ASSERT_GE(video.size(), 20U);
+  for (size_t i = 0; i < video.size(); ++i) {
+    EXPECT_EQ(video[i], 600 + (static_cast<int64_t>(i) * 100));
+  }
+  const std::vector<penumbra::EncodedSample> written =
+      Written(kVideoTrack, before);
+  size_t announced = 0;
+  for (const penumbra::EncodedSample& sample : written) {
+    if (sample.config_change != nullptr) {
+      ++announced;
+      EXPECT_EQ(sample.pts.value, 2000);
+      EXPECT_TRUE(sample.key_frame);
+      EXPECT_EQ(WidthOf(sample), 1280);
+    }
+  }
+  EXPECT_EQ(announced, 1U);
+  EXPECT_EQ(WrittenMs(kAudioTrack, 0),
+            (std::vector<int64_t>{0, 100, 200, 300, 400, 500}));
+  EXPECT_TRUE(NoSwitchEvents(Pull()));
+}
+
+TEST_F(TrackSwitchTest, ALateVideoDeliveryJoinsAtTheNextAccessPoint) {
+  config_.buffer.forward_goal_ms = 3000;
+  Describe(6000);
+  source_->mark_access_points = true;
+  source_->keyframe_interval_ms = 500;
+  Open();
+  Preroll();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Pull();
+  source_->Hold();
+  source_->pending_configuration[kVideoTrack] = VideoWidth(1280);
+  ASSERT_TRUE(SelectVideo("v-high"));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  EXPECT_EQ(source_->restarts[0].start, MediaTime::FromMilliseconds(2000));
+  const size_t before = Fake()->Samples().size();
+  Grant(kVideoTrack, 24);
+  ASSERT_EQ(WrittenMs(kVideoTrack, before).size(), 24U);
+  EXPECT_EQ(WrittenMs(kVideoTrack, before).back(), 2900);
+  for (int round = 0; round < 5; ++round) {
+    DeliverQueued();
+  }
+  EXPECT_TRUE(Fake()->Truncations().empty());
+  const size_t joined = Fake()->Samples().size();
+  Grant(kVideoTrack, 6);
+  const std::vector<penumbra::EncodedSample> written =
+      Written(kVideoTrack, joined);
+  ASSERT_EQ(written.size(), 2U);
+  EXPECT_EQ(written.front().pts.value, 3000);
+  EXPECT_EQ(WidthOf(written.front()), 1280);
+  EXPECT_TRUE(written.front().key_frame);
+  for (size_t i = 1; i < written.size(); ++i) {
+    EXPECT_EQ(written[i].pts.value, 3000 + (static_cast<int64_t>(i) * 100));
+  }
+}
+
+TEST_F(TrackSwitchTest, ASecondSelectionSupersedesTheFirst) {
+  ToPlayingSwitchable();
+  source_->Hold();
+  source_->pending_configuration[kAudioTrack] = AudioRate(44100);
+  ASSERT_TRUE(SelectAudio("a-es"));
+  source_->pending_configuration[kAudioTrack] = AudioRate(32000);
+  ASSERT_TRUE(SelectAudio("a-en"));
+  EXPECT_EQ(source_->restarts.size(), 2U);
+  EXPECT_EQ(source_->queued.size(), 1U);
+  const size_t before = Fake()->Samples().size();
+  DeliverQueued();
+  Grant(kAudioTrack, 3);
+  const std::vector<penumbra::EncodedSample> audio =
+      Written(kAudioTrack, before);
+  ASSERT_EQ(audio.size(), 3U);
+  EXPECT_EQ(audio.front().pts.value, 600);
+  EXPECT_EQ(SampleRateOf(audio.front()), 32000);
+  EXPECT_TRUE(NoSwitchEvents(Pull()));
+}
+
+TEST_F(TrackSwitchTest, ASeekWhileReplacingSeeksTheSource) {
+  ToPlayingSwitchable();
+  source_->Hold();
+  ASSERT_TRUE(SelectAudio("a-es"));
+  Seek(4000);
+  EXPECT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(4000)}));
+  EXPECT_EQ(SelectedAudio(), "a-es");
+  Do([this] { source_->Release(); });
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(TrackSwitchTest, ASeekBeforeAJoinedSpliceSeeksTheSource) {
+  ToPlayingSwitchable();
+  ASSERT_TRUE(SelectAudio("a-es"));
+  Grant(kAudioTrack, 6);
+  ASSERT_TRUE(source_->seeks.empty());
+  Seek(100);
+  EXPECT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(100)}));
+  EXPECT_EQ(SelectedAudio(), "a-es");
+  Seek(2000);
+  EXPECT_EQ(source_->seeks.size(), 2U);
+}
+
+TEST_F(TrackSwitchTest, ASeekWithinTheNewRunIsServedFromTheStore) {
+  ToPlayingSwitchable();
+  ASSERT_TRUE(SelectAudio("a-es"));
+  Grant(kAudioTrack, 6);
+  Seek(800);
+  EXPECT_TRUE(source_->seeks.empty());
+}
+
+TEST_F(TrackSwitchTest, ASourceThatRefusesLeavesThePlayerAsItWas) {
+  ToPlayingSwitchable();
+  source_->restartable = false;
+  const size_t before = Fake()->Samples().size();
+  ASSERT_TRUE(SelectAudio("a-es"));
+  EXPECT_TRUE(source_->restarts.empty());
+  EXPECT_EQ(source_->audio_selections, (std::vector<std::string>{"a-es"}));
+  Grant(kAudioTrack, 3);
+  EXPECT_EQ(WrittenMs(kAudioTrack, before),
+            (std::vector<int64_t>{600, 700, 800}));
+  EXPECT_TRUE(Written(kAudioTrack, before).front().config_change == nullptr);
+  EXPECT_TRUE(NoSwitchEvents(Pull()));
+}
+
+TEST_F(TrackSwitchTest, ASelectionTheSourceRejectsStartsNothing) {
+  ToPlayingSwitchable();
+  EXPECT_FALSE(SelectAudio("a-missing"));
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+TEST_F(TrackSwitchTest, ATerminalSourceErrorDuringRestartStopsPlayback) {
+  port_.SetTruncationGuard(penumbra::TimeDelta::FromMilliseconds(200));
+  port_.SetDeferredEndReports(true);
+  config_.buffer.forward_goal_ms = 3000;
+  Describe(900);
+  PreloadAuto();
+  Open();
+  Preroll(3);
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  ASSERT_EQ(machine_->GetNetworkState(), NetworkState::kIdle);
+  Pull();
+  source_->restart_error = Detail(base::ErrorCode::kNetworkRequestFailed);
+  const size_t requests = source_->requests.size();
+  EXPECT_TRUE(SelectAudio("a-es"));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  EXPECT_TRUE(source_->closed);
+  EXPECT_EQ(source_->requests.size(), requests);
+  EXPECT_EQ(Pull(), (Names{"error"}));
+  ASSERT_TRUE(machine_->GetError().has_value());
+  EXPECT_EQ(machine_->GetError()->code, MediaErrorCode::kNetwork);
+  EXPECT_EQ(machine_->GetNetworkState(), NetworkState::kIdle);
+}
+
+TEST_F(TrackSwitchTest, SelectingTheCurrentTrackAgainStartsNothing) {
+  ToPlayingSwitchable();
+  ASSERT_TRUE(SelectAudio("a-en"));
+  ASSERT_TRUE(SelectVideo("v-low"));
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+TEST_F(TrackSwitchTest, ASelectionBeforeTheSourceOpensStartsNothing) {
+  Describe(6000);
+  EXPECT_FALSE(SelectAudio("a-es") && !source_->restarts.empty());
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+TEST_F(TrackSwitchTest,
+       AfterTheEndWasWrittenWithoutAGuardASelectionStartsNoRestart) {
+  config_.buffer.forward_goal_ms = 3000;
+  Describe(900);
+  PreloadAuto();
+  Open();
+  Preroll(3);
+  TryGrant(kAudioTrack, 3);
+  ASSERT_TRUE(Fake()->InputEnded(kAudioTrack));
+  ASSERT_TRUE(SelectAudio("a-es"));
+  EXPECT_TRUE(source_->restarts.empty());
+  EXPECT_EQ(source_->audio_selections, (std::vector<std::string>{"a-es"}));
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(TrackSwitchTest,
+       ATruncatingPortRecallsFromTheSpliceAndWritesTheEndAgain) {
+  port_.SetTruncationGuard(penumbra::TimeDelta::FromMilliseconds(200));
+  port_.SetDeferredEndReports(true);
+  config_.buffer.forward_goal_ms = 3000;
+  Describe(900);
+  PreloadAuto();
+  Open();
+  Preroll(3);
+  Grant(kAudioTrack, 3);
+  ASSERT_TRUE(Fake()->InputEnded(kAudioTrack));
+  SetMediaTime(300);
+  source_->pending_configuration[kAudioTrack] = AudioRate(44100);
+  ASSERT_TRUE(SelectAudio("a-es"));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  EXPECT_EQ(source_->restarts[0].window.earliest,
+            MediaTime::FromMilliseconds(500));
+  ASSERT_EQ(Fake()->Truncations().size(), 1U);
+  EXPECT_EQ(Fake()->Truncations()[0].track_id, kAudioTrack);
+  EXPECT_EQ(Fake()->Truncations()[0].from, MediaTime::FromMilliseconds(500));
+  EXPECT_FALSE(Fake()->InputEnded(kAudioTrack));
+  const size_t before = Fake()->Samples().size();
+  Grant(kAudioTrack, 10);
+  const std::vector<penumbra::EncodedSample> audio =
+      Written(kAudioTrack, before);
+  ASSERT_EQ(audio.size(), 4U);
+  EXPECT_EQ(audio.front().pts.value, 500);
+  EXPECT_EQ(SampleRateOf(audio.front()), 44100);
+  EXPECT_EQ(audio.back().pts.value, 800);
+  EXPECT_EQ(WrittenMs(kAudioTrack, 0),
+            (std::vector<int64_t>{0, 100, 200, 300, 400, 500, 600, 700, 800}));
+  EXPECT_FALSE(Fake()->InputEnded(kAudioTrack));
+  Grant(kAudioTrack, 1);
+  EXPECT_TRUE(Fake()->InputEnded(kAudioTrack));
+  EXPECT_EQ(Fake()->Truncations().size(), 1U);
+  EXPECT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(TrackSwitchTest, ATruncatingPortNeverRecallsInsideTheGuard) {
+  port_.SetTruncationGuard(penumbra::TimeDelta::FromMilliseconds(300));
+  ToPlayingSwitchable();
+  SetMediaTime(200);
+  source_->pending_configuration[kAudioTrack] = AudioRate(44100);
+  ASSERT_TRUE(SelectAudio("a-es"));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  EXPECT_EQ(source_->restarts[0].window.earliest,
+            MediaTime::FromMilliseconds(500));
+  ASSERT_EQ(Fake()->Truncations().size(), 1U);
+  EXPECT_GE(Fake()->Truncations()[0].from, MediaTime::FromMilliseconds(500));
+  const size_t before = Fake()->Samples().size();
+  Grant(kAudioTrack, 3);
+  EXPECT_EQ(WrittenMs(kAudioTrack, before),
+            (std::vector<int64_t>{500, 600, 700}));
+  EXPECT_FALSE(machine_->GetError().has_value());
+  EXPECT_TRUE(NoSwitchEvents(Pull()));
+}
+
+TEST_F(TrackSwitchTest,
+       ATruncationThePortRefusesRecreatesThePlayerAndRefetches) {
+  port_.SetTruncationGuard(penumbra::TimeDelta::FromMilliseconds(200));
+  ToPlayingSwitchable();
+  SetMediaTime(300);
+  Fake()->FailNextTruncation(absl::OutOfRangeError("inside the guard"));
+  source_->pending_configuration[kAudioTrack] = AudioRate(44100);
+  ASSERT_TRUE(SelectAudio("a-es"));
+  ASSERT_EQ(port_.PlayersCreated(), 2);
+  EXPECT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(300)}));
+  EXPECT_FALSE(machine_->GetError().has_value());
+  Grant(kAudioTrack, 3);
+  EXPECT_EQ(WrittenMs(kAudioTrack, 0), (std::vector<int64_t>{300, 400, 500}));
+  EXPECT_EQ(SampleRateOf(Written(kAudioTrack, 0).front()), 44100);
+  EXPECT_EQ(Pull(), (Names{"timeupdate", "waiting"}));
+}
+
+TEST_F(TrackSwitchTest, AReplacementThatEndsUnjoinedOnAnOpenRunRefetches) {
+  ToPlayingSwitchable();
+  source_->Hold();
+  ASSERT_TRUE(SelectAudio("a-es"));
+  ASSERT_EQ(source_->queued.size(), 1U);
+  SetMediaTime(200);
+  Do([this] {
+    source_->queued.clear();
+    penumbra::EncodedSample sample;
+    sample.track_id = kAudioTrack;
+    sample.data = penumbra::SharedBytes::Adopt({1, 2, 3, 4});
+    sample.pts = {.value = 600, .time_base = penumbra::Rational::Of(1, 1000)};
+    sample.duration = {.value = 100,
+                       .time_base = penumbra::Rational::Of(1, 1000)};
+    sample.key_frame = false;
+    sample.config_change =
+        std::make_shared<const penumbra::StreamInfo>(AudioStream().info);
+    std::vector<penumbra::EncodedSample> samples;
+    samples.push_back(std::move(sample));
+    source_->sink->OnSamples(source_->seek_ticket, kAudioTrack,
+                             std::move(samples));
+  });
+  EXPECT_TRUE(source_->seeks.empty());
+  Do([this] {
+    source_->sink->OnEndOfStream(source_->seek_ticket, kAudioTrack);
+  });
+  EXPECT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(200)}));
+  EXPECT_EQ(port_.PlayersCreated(), 1);
+  const Names names = Pull();
+  EXPECT_EQ(std::count(names.begin(), names.end(), "seeking"), 0);
+  EXPECT_EQ(std::count(names.begin(), names.end(), "seeked"), 0);
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(TrackSwitchTest,
+       AReplacementThatEndsUnjoinedOnAnEndedRunChangesNothing) {
+  config_.buffer.forward_goal_ms = 3000;
+  Describe(900);
+  PreloadAuto();
+  Open();
+  Preroll(1);
+  source_->Hold();
+  ASSERT_TRUE(SelectAudio("a-es"));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  Do([this] { source_->queued.clear(); });
+  Do([this] {
+    source_->sink->OnEndOfStream(source_->seek_ticket, kAudioTrack);
+  });
+  EXPECT_TRUE(source_->seeks.empty());
+  const size_t before = Fake()->Samples().size();
+  Grant(kAudioTrack, 9);
+  EXPECT_EQ(WrittenMs(kAudioTrack, before),
+            (std::vector<int64_t>{300, 400, 500, 600, 700, 800}));
+  EXPECT_FALSE(machine_->GetError().has_value());
+}
+
+TEST_F(TrackSwitchTest, ABufferedSeekAcrossAConfigurationChangeAnnouncesIt) {
+  Describe(6000);
+  source_->Hold();
+  Open();
+  DeliverQueued();
+  source_->pending_configuration[kVideoTrack] = VideoWidth(1280);
+  DeliverQueued();
+  DeliverQueued();
+  Grant(kVideoTrack, 3);
+  Grant(kAudioTrack, 3);
+  PortState(PlayerState::kReady);
+  Pull();
+  Grant(kVideoTrack, 3);
+  Grant(kAudioTrack, 3);
+  Seek(100);
+  EXPECT_TRUE(source_->seeks.empty());
+  Grant(kVideoTrack, 5);
+  const std::vector<penumbra::EncodedSample> video = Written(kVideoTrack, 0);
+  ASSERT_EQ(video.size(), 5U);
+  std::vector<int32_t> widths(video.size());
+  std::ranges::transform(video, widths.begin(), WidthOf);
+  EXPECT_EQ(widths, (std::vector<int32_t>{640, 0, 1280, 0, 0}));
+}
+
+TEST_F(TrackSwitchTest, ASpliceDoesNotLowerTheReadyState) {
+  port_.SetTruncationGuard(penumbra::TimeDelta::FromMilliseconds(200));
+  ToPlayingSwitchable();
+  ASSERT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  SetMediaTime(300);
+  ASSERT_TRUE(SelectAudio("a-es"));
+  EXPECT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  Grant(kAudioTrack, 3);
+  EXPECT_GE(machine_->GetReadyState(), ReadyState::kHaveFutureData);
+  EXPECT_TRUE(NoSwitchEvents(Pull()));
+}
+
+TEST_F(TrackSwitchTest, ASelectionAfterPlaybackEndedStartsNoRestart) {
+  Describe(600);
+  PreloadAuto();
+  Open();
+  Preroll();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Feed(1);
+  ASSERT_EQ(machine_->GetState(), S::kEnded);
+  ASSERT_TRUE(SelectAudio("a-es"));
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+TEST(TrackSwitchConfigTest, TheVideoLeadIsValidated) {
+  PlaybackStateMachine::Config config;
+  EXPECT_TRUE(PlaybackStateMachine::ValidateConfig(config).ok());
+  EXPECT_EQ(config.track_switch_video_lead_ms, 1000);
+  config.track_switch_video_lead_ms = 0;
+  EXPECT_TRUE(PlaybackStateMachine::ValidateConfig(config).ok());
+  config.track_switch_video_lead_ms = 60000;
+  EXPECT_TRUE(PlaybackStateMachine::ValidateConfig(config).ok());
+  config.track_switch_video_lead_ms = -1;
+  EXPECT_FALSE(PlaybackStateMachine::ValidateConfig(config).ok());
+  config.track_switch_video_lead_ms = 60001;
   EXPECT_FALSE(PlaybackStateMachine::ValidateConfig(config).ok());
 }
 

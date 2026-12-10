@@ -235,6 +235,7 @@ def first_frame_after_seek(log, expectation):
         return evidence.not_evaluated(
             "a fast seek needs video.key_frame_interval")
     problems = []
+    unpresented = []
     for position, seek in enumerate(seeks):
         if seek.get("mode") not in (ACCURATE, FAST):
             problems.append((
@@ -247,13 +248,23 @@ def first_frame_after_seek(log, expectation):
                 problems.append((
                     f"the last seek, of ticket {seek.ticket}, presented no "
                     f"frame", (seek.line,)))
+            else:
+                unpresented.append(seek)
             continue
         problem = _check_seek(video, seek, first, frames)
         if problem is not None:
             problems.append(problem)
+    allowed = expectation.allow.replaced_seeks
+    if allowed is not None and len(unpresented) > allowed:
+        problems.append((
+            f"{len(unpresented)} of {len(seeks)} seeks were replaced before "
+            f"they presented a frame and {allowed} may be",
+            tuple(seek.line for seek in unpresented)))
     if problems:
         return video_log.collect(problems)
-    return evidence.passed()
+    return evidence.passed(
+        f"{len(seeks) - len(unpresented)} of {len(seeks)} seeks presented the "
+        f"frame that they should")
 
 
 def _ticket_order_problems(log, kind):

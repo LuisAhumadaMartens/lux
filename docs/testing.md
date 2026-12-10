@@ -55,6 +55,10 @@ Three systems provide conformance tests.
   against the [playback evidence rules](architecture/playback-evidence.md#rules-of-the-checker). Scheduled and
   manually dispatched CI runs exercise these tests on Linux and macOS. The
   [conformance README](../test/conformance/README.md#evidence-tests) explains how to add a test and read its report.
+- **DASH addressing playback.** One test per DASH addressing scheme plays a generated presentation with `lux-cli`
+  and checks that audio and video reach the sinks over the whole presentation. Tests for the published DASH-IF vectors
+  carry the `network` label. Scheduled and manually dispatched CI runs on Linux play them. The
+  [conformance README](../test/conformance/README.md#dash-addressing-playback) lists them.
 
 The A/V synchronisation analyser consumes captures of presented flashes and audible beeps. Its input timestamps,
 calibration, output fields and synthetic-CI boundary are documented in [`test/av_sync/README.md`](../test/av_sync/README.md).

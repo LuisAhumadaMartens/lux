@@ -141,6 +141,16 @@ MediaTime AudioRing::MediaTimeAt(int64_t frame) noexcept {
   return TimeIn(Locate(frame), frame);
 }
 
+double AudioRing::MediaRateAt(int64_t frame) noexcept {
+  const Located located = Locate(frame);
+  if (!located.valid || sample_rate_ <= 0) {
+    return 0.0;
+  }
+  const double rate = located.microseconds_per_frame *
+                      static_cast<double>(sample_rate_) / 1'000'000.0;
+  return std::isfinite(rate) && rate > 0.0 ? rate : 0.0;
+}
+
 void AudioRing::RecordRead(int64_t first_frame, size_t count, size_t wanted,
                            bool paused) noexcept {
   if (segment_head_.load(std::memory_order_acquire) == 0) {
@@ -189,7 +199,7 @@ void AudioRing::RecordRead(int64_t first_frame, size_t count, size_t wanted,
 }
 
 void AudioRing::Publish(MediaTime media_time, int64_t frames,
-                        int64_t observed_at_us) noexcept {
+                        int64_t observed_at_us, double media_rate) noexcept {
   const uint64_t sequence = record_sequence_.load(std::memory_order_relaxed);
   record_sequence_.store(sequence + 1, std::memory_order_release);
   record_media_us_.store(media_time.is_finite() ? media_time.InMicroseconds()
@@ -197,6 +207,7 @@ void AudioRing::Publish(MediaTime media_time, int64_t frames,
                          std::memory_order_release);
   record_frames_.store(frames, std::memory_order_release);
   record_observed_us_.store(observed_at_us, std::memory_order_release);
+  record_media_rate_.store(media_rate, std::memory_order_release);
   record_sequence_.store(sequence + 2, std::memory_order_release);
 }
 
@@ -240,6 +251,8 @@ size_t AudioRing::Read(std::span<uint8_t> destination) noexcept {
   const MediaTime media_time = count > 0
                                    ? MediaTimeAt(static_cast<int64_t>(tail))
                                    : MediaTime::Unknown();
+  const double media_rate =
+      count > 0 ? MediaRateAt(static_cast<int64_t>(tail)) : 0.0;
   uint64_t expected = tail;
   if (!tail_.compare_exchange_strong(expected, tail + count,
                                      std::memory_order_acq_rel,
@@ -248,7 +261,8 @@ size_t AudioRing::Read(std::span<uint8_t> destination) noexcept {
   }
   gain_ = gain;
   if (count > 0) {
-    Publish(media_time, static_cast<int64_t>(count), observed_at_us);
+    Publish(media_time, static_cast<int64_t>(count), observed_at_us,
+            media_rate);
   }
   if (recording_.recorder != nullptr) {
     RecordRead(static_cast<int64_t>(tail), count, wanted, paused);
@@ -286,6 +300,7 @@ AudioReadRecord AudioRing::LatestRead() const noexcept {
                             : MediaTime::FromMicroseconds(media_us);
     record.frames = record_frames_.load(std::memory_order_acquire);
     record.observed_at_us = record_observed_us_.load(std::memory_order_acquire);
+    record.media_rate = record_media_rate_.load(std::memory_order_acquire);
     if (before == record_sequence_.load(std::memory_order_acquire)) {
       return record;
     }

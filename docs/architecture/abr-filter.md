@@ -7,6 +7,29 @@ track is supported and smooth. It passes the video codec string, dimensions,
 frame rate, bitrate, MIME type and HDR range. Query errors propagate to the
 caller.
 
+## When the source asks
+
+`AdaptiveSource` asks the port's `CapabilityProvider` about the renditions it may
+choose automatically. `SourceRouter` hands it the provider through
+`AdaptiveSourceConfig::capabilities`. A source built without a provider treats
+every rendition as eligible.
+
+- The source asks at the first automatic decision that sees a rendition, for the
+  renditions that have no answer yet, and keeps each answer by track identifier.
+  A rendition is asked about once per presentation, not at every decision.
+- A presentation update keeps answers for candidates whose decoding inputs
+  are unchanged. It asks about new or changed candidates at the next decision,
+  including a candidate with a reused track identifier and a different codec.
+- A track without an identifiable video codec stays eligible. The web MSE port
+  uses the browser's MIME type support for eligibility because its synchronous
+  query has no separate playback smoothness measurement.
+- A failed query leaves the capability list empty for that decision, so every
+  rendition stays eligible as before. The source logs the failure once and does
+  not ask again until the presentation changes.
+- If the port rejects every rendition of the set, the filter returns no
+  candidates and the source keeps its current rendition. The decoder reports the
+  failure when it cannot open the stream, as before.
+
 ## Filter inputs and output
 
 `FilterRenditions` is pure and deterministic. It receives generic rendition

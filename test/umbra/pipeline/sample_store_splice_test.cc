@@ -561,8 +561,7 @@ TEST_F(SampleStoreSpliceTest, ARecreatedPortIsToldWhatDiffersFromItsStart) {
             (std::vector<std::int32_t>{0, 0, 0, 0}));
 }
 
-TEST_F(SampleStoreSpliceTest,
-       ClearEndsAReplacementAndKeepsTheSourceConfiguration) {
+TEST_F(SampleStoreSpliceTest, ClearEndsAReplacementAndForgetsItsConfiguration) {
   AppendVideoSeconds(2);
   ASSERT_TRUE(store_.BeginReplacement(kVideo).ok());
   std::vector<penumbra::EncodedSample> lead{Sample(kVideo, 900, 100, false)};
@@ -570,7 +569,11 @@ TEST_F(SampleStoreSpliceTest,
   EXPECT_FALSE(Replace(kVideo, std::move(lead)).joined);
   store_.Clear();
   EXPECT_FALSE(store_.Replacing(kVideo));
-  ASSERT_TRUE(store_.Append(kVideo, Gop(5000)).ok());
+  EXPECT_EQ(store_.Append(kVideo, Gop(5000)).code(),
+            absl::StatusCode::kInvalidArgument);
+  std::vector<penumbra::EncodedSample> stated = Gop(5000);
+  stated.front().config_change = Announce(VideoConfiguration(kHighWidth));
+  ASSERT_TRUE(store_.Append(kVideo, std::move(stated)).ok());
   EXPECT_EQ(AnnouncedWidths(store_.Read(kVideo, 4)),
             (std::vector<std::int32_t>{kHighWidth, 0, 0, 0}));
 }

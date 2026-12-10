@@ -113,6 +113,7 @@ class Allow:
     silent_frames: int = 0
     skipped_audio_frames: int = 0
     lateness_us: int | None = None
+    replaced_seeks: int | None = None
     clock_rate_ppm: int = DEFAULT_CLOCK_RATE_PPM
     av_offset_us: tuple = DEFAULT_AV_OFFSET_US
 

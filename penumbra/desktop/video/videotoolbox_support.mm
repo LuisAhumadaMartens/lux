@@ -85,16 +85,10 @@ std::shared_ptr<const DecoderProbe> MakeDecoderProbe() {
   return std::make_shared<VideoToolboxProbe>();
 }
 
-bool HardwareDecodeOffered(HardwarePreference preference) {
-  return AllowsHardwareCandidate(preference, CoreVideoPathFor(SdlGpuSurfaceCapabilities()));
+bool HardwareDecodeOffered(HardwarePreference preference, const PresenterCapabilities& presenter) {
+  return AllowsHardwareCandidate(preference, CoreVideoPathFor(presenter));
 }
 
-HardwareFrameWrapper MakeHardwareFrameWrapper(HardwarePreference preference) {
-  HardwareFrameWrapper wrapper;
-  if (HardwareDecodeOffered(preference)) {
-    wrapper = CoreVideoFrameWrapper();
-  }
-  return wrapper;
-}
+HardwareFrameWrapper MakeHardwareFrameWrapper() { return CoreVideoFrameWrapper(); }
 
 }

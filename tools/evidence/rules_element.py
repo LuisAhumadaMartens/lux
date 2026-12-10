@@ -164,23 +164,46 @@ def waiting_events(log, expectation):
         f"{len(counted)} waiting events; {detail}")
 
 
+def _snapped_back(seek):
+    target = seek.get("target_us")
+    resolved = seek.get("resolved_us")
+    return (seek.get("mode") == "fast" and target is not None
+            and resolved is not None and resolved < target)
+
+
 def current_time_never_decreases(log, expectation):
     walk = _ordered(log.of_kind("media_event", "seek"))
     if not any(record.kind == "media_event" for record in walk):
         return evidence.not_evaluated("the log has no media_event record")
     problems = []
     last = None
+    fast_seek = None
     for record in walk:
-        if record.kind == "seek" or record.get("event") in SEEK_BOUNDARY_EVENTS:
+        if record.kind == "seek":
+            fast_seek = record if _snapped_back(record) else None
+            if (fast_seek is None or last is None or last.get("event") != "seeking"
+                    or last.get("current_time_us") != fast_seek.get("target_us")):
+                last = None
+            continue
+        name = record.get("event")
+        if name in SEEK_BOUNDARY_EVENTS:
             last = None
+            if name != "seeking":
+                fast_seek = None
         current = record.get("current_time_us")
-        if record.kind != "media_event" or current is None:
+        if current is None:
             continue
         if last is not None and current < last.get("current_time_us"):
-            problems.append((
-                f"currentTime went back from {last.get('current_time_us')} us "
-                f"to {current} us at {record.get('event')} with no seek between",
-                (last.line, record.line)))
+            snapped = (fast_seek is not None and last.get("event") == "seeking"
+                       and last.get("current_time_us") == fast_seek.get("target_us")
+                       and current >= fast_seek.get("resolved_us"))
+            if not snapped:
+                problems.append((
+                    f"currentTime went back from {last.get('current_time_us')} us "
+                    f"to {current} us at {name} with no seek between",
+                    (last.line, record.line)))
+        if name != "seeking":
+            fast_seek = None
         last = record
     if problems:
         return video_log.collect(problems)

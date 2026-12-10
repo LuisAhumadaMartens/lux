@@ -101,7 +101,9 @@ virtual bool RestartTrack(penumbra::SeekTicket ticket, uint32_t track_id, const 
 
 `FakeSampleSource` (`test/umbra/pipeline/fake_sample_source.h`) implements the contract when `restartable` is set,
 with sparse video access points when `mark_access_points` is set. `RestartContractTest` states each row as a test,
-and the adaptive source must pass the same statements.
+and the adaptive source must pass the same statements. The source router wraps the adaptive source that every
+manifest load uses, and it forwards `RestartTrack` like the selection calls: a wrapper that kept the default would
+refuse every restart, so a manual choice would apply to the next fetch only (`SourceRouterTest.ForwardsTrackRestartsToTheAdaptiveSource`).
 
 ## Store: the splice
 
@@ -240,8 +242,11 @@ from a `kStarved` until the port presents again.
 | T12 | `PortTest`: `APortWithoutATruncationGuardCannotTruncate`, `TruncationDiscardsOneTrackFromAPositionAndReopensIt`, `TruncationFollowsWriteOrderForReorderedFrames`, `TruncationInsideTheGuardOrWithBadArgumentsChangesNothing`, `AStaleTruncationIsIgnoredAndAReportedEndCannotBeTakenBack` |
 
 The window rules have `TrackSwitchPlanTest`, and the source contract has `RestartContractTest`. T10 is invariant U8 of
-the [presentation flow](presentation-flow.md#sample-store-and-ready-state) and has its `MachineTest` cases there. T11 belongs to the
-state machine and gains its tests with the work listed below.
+the [presentation flow](presentation-flow.md#sample-store-and-ready-state). The state machine's rows, T6, T7, T8, T10, T11 and T12 have
+`TrackSwitchTest` (#978): `AnAudioSwitchWhilePlayingSplicesAtTheCommitPoint`, `AVideoSwitchJoinsAtTheFirstAccessPointAfterTheLead`,
+`ALateVideoDeliveryJoinsAtTheNextAccessPoint`, `ASecondSelectionSupersedesTheFirst`, `ASeekWhileReplacingSeeksTheSource`,
+`ASeekBeforeAJoinedSpliceSeeksTheSource`, `ATruncatingPortRecallsFromTheSpliceAndWritesTheEndAgain`,
+`AReplacementThatEndsUnjoinedOnAnOpenRunRefetches`, `ASpliceDoesNotLowerTheReadyState` and the cases for a source that refuses.
 
 ## Ownership
 
@@ -263,15 +268,14 @@ Everything runs on the control sequence. The store and the planner hold no refer
 | `SampleSource::RestartTrack` and the fake source | Done, with `RestartContractTest` |
 | Contract version 17: `Player::TruncateTrack`, `PortLimits::truncation_guard`, fake port | Done, with `PortTest`. The web port sets the guard (#979); no other production port does |
 | Stall rule in the state machine | Done (#975) |
-| State machine: manual selections restart and splice; delivered configurations reset on recreation | Open (#978) |
+| State machine: manual selections restart and splice; delivered configurations reset on recreation | Done (#978), with `TrackSwitchTest`. The video lead is `PlaybackStateMachine::Config::track_switch_video_lead_ms` (1000 ms, not a setting) |
 | Adaptive source and segment fetcher: restart one stream kind | Done (#976), with `AdaptiveSourceRestartTest` and `RestartStreamTest`. The limits are in the [adaptive source](adaptive-source.md#limits) |
 | Conformance cases for truncation | Open (#977) |
-| MSE port truncation | Done for the player and the driver (#979), with `MsePlayerTruncationTest` and `web/media_source_driver.test.mjs`. The browser tests wait for #978 |
+| MSE port truncation | Done for the player and the driver (#979), with `MsePlayerTruncationTest` and `web/media_source_driver.test.mjs`. The browser tests can now use the state machine's restarts |
 | Evidence tests for switch latency and continuity | Open (#980) |
 
-Until the state machine is wired, a selection behaves as before: it applies to the next fetch. The one change that
-is already visible is in `Read`, which now announces the configuration in effect after a rewind and removes an
-announcement that changes nothing.
+A manual selection now restarts its track on every source that accepts `RestartTrack`: the adaptive source does, and a
+progressive source refuses, so its selection still applies to the next fetch.
 
 ## Not covered
 

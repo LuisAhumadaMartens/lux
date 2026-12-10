@@ -69,6 +69,9 @@ struct FilterResult {
 QueryRenditionCapabilities(std::span<const manifest::Track* const> tracks,
                            const penumbra::CapabilityProvider& capabilities);
 
+[[nodiscard]] bool SameRenditionCapabilityInputs(const manifest::Track& a,
+                                                 const manifest::Track& b);
+
 [[nodiscard]] absl::StatusOr<FilterResult> FilterRenditions(
     std::span<const RenditionDescriptor> renditions,
     std::span<const RenditionCapability> capabilities,
