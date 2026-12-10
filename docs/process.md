@@ -104,6 +104,11 @@ cancelled and passes when the gate skipped the macOS jobs; helper tests require 
 `pull_request` to declare this policy. The dependency scan runs on a pull request only with `full-ci`, and
 workflow edits start it only when they change `dependency-scan.yml`; the daily and weekly schedules remain.
 
+The Web MSE conformance workflow ([`web-conformance.yml`](../.github/workflows/web-conformance.yml)) builds the
+WebAssembly engine on macOS and plays the [MSE conformance streams](architecture/web-port.md#tests) in Chromium,
+Firefox, and WebKit. It runs on relevant pushes to `main` and on relevant pull requests with `full-ci`. It also
+runs each Tuesday at 03:41 UTC and supports manual dispatch.
+
 [ADR-0021](adr/0021-testing-strategy.md) defines the testing strategy and the merge/release evidence
 boundary. The table below describes implemented jobs, not its staged future gates. Missing assets,
 calibrated thresholds or real-device/output results remain explicit evidence gaps, not passing checks.
@@ -121,6 +126,7 @@ calibrated thresholds or real-device/output results remain explicit evidence gap
 | **A/V synchronisation smoke check** | On labelled pull requests, runs for changes to the analyser, fixtures or CI workflow. One Linux job tests the analyser, generates and probes one short clip per container, captures a short MP4 through the headless desktop player, enforces the measured tolerance and uploads its JSON/SVG report. The change classifier and `ci-ok` require success for relevant changes and accept a skip otherwise. |
 | **A/V synchronisation full matrix** | In `av-sync-full.yml`, runs weekly and on manual dispatch: Linux and macOS generate and probe ten-minute MP4, MPEG-TS and WebM variants at all required frame and audio rates. Each platform/container job also captures short real playback and enforces the measured tolerance; JSON/SVG reports are uploaded. See [`test/av_sync/README.md`](../test/av_sync/README.md). |
 | **Playback evidence tests** | On scheduled and manually dispatched runs, the Linux GCC and macOS build jobs play stamped clips headlessly and check each evidence log. The jobs upload the logs and reports. See the [conformance README](../test/conformance/README.md#evidence-tests). |
+| **Apple HLS playback** | In `apple-hls.yml`, runs weekly and on manual dispatch: a Linux job builds the headless player and plays every variant of Apple's advanced MPEG-TS and fragmented MP4 examples for 7 s, checking the evidence log. It is not part of `ci-ok`. See [`test/conformance/README.md`](../test/conformance/README.md#apple-hls-examples). |
 | **Probe remote conformance vectors** | Probes the remote HLS/DASH vectors and every download source, then fetches and verifies the small downloads. A failed or cancelled probe fails `ci-ok` on a full run. |
 | **Linux x64 GCC 15**, **Linux x64 Clang 21**, **macOS arm64 Xcode 26.6** | Configure, build and test the `debug` and `release` presets, including the layering, C++ feature probe, installed-consumer, vcpkg manifest and fuzz corpus replay tests. |
 | **Linux x64 Clang 21 ASan/UBSan**, **Linux x64 Clang 21 TSan**, **macOS arm64 Xcode 26.6 ASan/UBSan** | Run the complete CTest suite under each applicable sanitizer, verify instrumentation in Lux compile commands and dependency archives, and preserve the output of deliberately failing opt-in canaries. |

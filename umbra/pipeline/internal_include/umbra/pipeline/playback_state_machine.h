@@ -13,6 +13,7 @@
 #include "absl/status/status.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/callback_dispatcher.h"
+#include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
@@ -28,6 +29,7 @@
 #include "umbra/pipeline/playback_state.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/pipeline/sample_store.h"
+#include "umbra/pipeline/track_switch.h"
 #include "umbra/player/media_state.h"
 
 namespace penumbra {
@@ -47,11 +49,13 @@ class PlaybackStateMachine {
   static constexpr int kStalledAfterMs = 3000;
   static constexpr size_t kDefaultFetchBatchSamples = 32;
   static constexpr size_t kMaxFetchBatchSamples = 1024;
+  static constexpr int kMaxTrackSwitchVideoLeadMs = 60000;
 
   struct Config {
     int preroll_ms = kDefaultPrerollMs;
     int max_recreate_attempts = 2;
     int recreate_progress_ms = 1000;
+    int track_switch_video_lead_ms = 1000;
     size_t fetch_batch_samples = kDefaultFetchBatchSamples;
     int timeupdate_interval_ms = kMaxTimeUpdateIntervalMs;
     FastSeekSnap fast_seek_snap = FastSeekSnap::kPrevious;
@@ -114,6 +118,8 @@ class PlaybackStateMachine {
   void SetPreload(player::Preload preload);
   void SetDecoderBlocklistOverrides(std::vector<std::string> extra_decoders,
                                     std::vector<std::string> ignored_entries);
+  void SetDecoderPreference(penumbra::HardwarePreference preference,
+                            bool fallback_enabled);
   void SetSyncSettings(const penumbra::SyncSettings& sync);
   [[nodiscard]] absl::Status SetBufferConfig(BufferManager::Config config);
   [[nodiscard]] BufferManager::Config GetBufferConfig() const;
@@ -235,6 +241,15 @@ class PlaybackStateMachine {
   void TearDownPipeline();
   void ResetTracks();
   void RestartTracks();
+  void RestartForSelection(penumbra::StreamType type);
+  [[nodiscard]] SwitchPolicy CurrentSwitchPolicy() const;
+  [[nodiscard]] bool AcceptsSamples(const TrackState& track) const;
+  [[nodiscard]] bool AppendReplacement(
+      TrackState& track, std::vector<penumbra::EncodedSample> samples);
+  void RefetchAtPosition();
+  [[nodiscard]] bool WantsSamples(const TrackState& track,
+                                  const SampleStore::TrackLevel& level,
+                                  std::int64_t goal_limit);
 
   void OnSourceOpened(SourceDescription description);
   void OnSourceTracks(const std::vector<umbra::player::AudioTrack>& audio,

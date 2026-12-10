@@ -43,6 +43,25 @@ void SourceControl::Release() {
   }
 }
 
+std::shared_ptr<const penumbra::StreamInfo> SourceControl::Stated(
+    uint32_t track_id) {
+  std::shared_ptr<const penumbra::StreamInfo>& stated = stated_[track_id];
+  const auto stream = std::ranges::find_if(
+      description.streams, [track_id](const penumbra::StreamConfig& config) {
+        return config.info.track_id == track_id;
+      });
+  if ((std::exchange(announce[track_id], false) || stated == nullptr) &&
+      stream != description.streams.end()) {
+    stated = std::make_shared<const penumbra::StreamInfo>(stream->info);
+  }
+  if (const auto pending = pending_configuration.find(track_id);
+      pending != pending_configuration.end()) {
+    stated = std::move(pending->second);
+    pending_configuration.erase(pending);
+  }
+  return stated;
+}
+
 void SourceControl::Deliver(const Request& request) {
   const int64_t total_ms = description.duration.InMicroseconds() / 1000;
   int64_t& cursor = cursor_ms[request.track_id];
@@ -69,15 +88,10 @@ void SourceControl::Deliver(const Request& request) {
                        .time_base = penumbra::Rational::Of(1, 1000)};
     sample.key_frame =
         !sparse_access_points || cursor % keyframe_interval_ms == 0;
-    if (std::exchange(announce[request.track_id], false) &&
-        stream != description.streams.end()) {
-      sample.config_change =
-          std::make_shared<const penumbra::StreamInfo>(stream->info);
-    }
-    if (const auto pending = pending_configuration.find(request.track_id);
-        pending != pending_configuration.end()) {
-      sample.config_change = std::move(pending->second);
-      pending_configuration.erase(pending);
+    std::shared_ptr<const penumbra::StreamInfo> stated =
+        Stated(request.track_id);
+    if (!omit_configuration) {
+      sample.config_change = std::move(stated);
     }
     samples.push_back(std::move(sample));
     cursor += sample_ms;

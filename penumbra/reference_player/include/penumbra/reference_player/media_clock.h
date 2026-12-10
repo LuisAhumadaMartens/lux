@@ -24,7 +24,8 @@ class MediaClock {
   void SetResampleRatio(double ratio, int64_t monotonic_us);
   void SetPaused(bool paused, int64_t monotonic_us);
   void SetAudioActive(bool active, int64_t monotonic_us);
-  bool UpdateAudio(const AudioClockUpdate& update, int64_t monotonic_us);
+  bool UpdateAudio(const AudioClockUpdate& update, int64_t monotonic_us,
+                   double media_rate = 0.0);
   void SlewAudioLatency(TimeDelta latency, TimeDelta audio_offset,
                         int64_t monotonic_us, TimeDelta duration);
   [[nodiscard]] MediaTime Now(int64_t monotonic_us) const;
@@ -43,6 +44,11 @@ class MediaClock {
   mutable std::atomic<int64_t> last_media_us_{0};
   std::atomic<int64_t> audio_media_us_{0};
   std::atomic<int64_t> audio_observed_us_{0};
+  std::atomic<double> audio_rate_{0.0};
+  std::atomic<int64_t> prior_media_us_{0};
+  std::atomic<int64_t> prior_observed_us_{0};
+  std::atomic<double> prior_rate_{0.0};
+  std::atomic<int64_t> boundary_us_{0};
   std::atomic<int64_t> latency_us_{0};
   std::atomic<int64_t> offset_us_{0};
   std::atomic<int64_t> slew_start_us_{0};

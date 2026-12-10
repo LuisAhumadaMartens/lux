@@ -13,6 +13,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -24,6 +25,8 @@
 #include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/encryption_info.h"
+#include "penumbra/interface/evidence.h"
+#include "penumbra/interface/evidence_records.h"
 #include "penumbra/interface/fallback_demuxer.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/interface.h"
@@ -124,6 +127,10 @@ FakePlayer::FakePlayer(PlayerConfig config,
     rate_ = config_.playback_rate;
     snapshot_.media_time = MediaTime::Zero();
     ModelReset();
+    recorder_ = config_.evidence;
+    if (recorder_ != nullptr && !faults_.evidence_no_attach) {
+      recorder_->Record(PortAttachedEvidence(config_.initial_ticket));
+    }
   }
 }
 
@@ -265,6 +272,9 @@ absl::Status FakePlayer::EndOfStream(SeekTicket ticket, uint32_t track_id) {
     }
     return ModelUpdate();
   }
+  if (deferred_end_reports_) {
+    return absl::OkStatus();
+  }
   std::optional<CallbackScope> scope;
   if (!faults_.deliver_outside_callback_scope) {
     scope.emplace();
@@ -310,6 +320,8 @@ absl::Status FakePlayer::AdvanceTicket(SeekTicket ticket) {
   snapshot_.frames = {};
   if (modelled_) {
     ModelReset();
+    frame_taken_ = false;
+    RecordClock();
   }
   return absl::OkStatus();
 }
@@ -349,6 +361,11 @@ absl::Status FakePlayer::TruncateTrack(SeekTicket ticket, uint32_t track_id,
   if (ticket < ticket_) {
     return absl::OkStatus();
   }
+  if (!truncation_failures_.empty()) {
+    auto failure = truncation_failures_.front();
+    truncation_failures_.erase(truncation_failures_.begin());
+    return failure;
+  }
   if (ticket != ticket_ || FindStream(track_id) == nullptr ||
       !from.is_finite()) {
     return absl::InvalidArgumentError("unknown track, ticket or position");
@@ -361,7 +378,8 @@ absl::Status FakePlayer::TruncateTrack(SeekTicket ticket, uint32_t track_id,
     return absl::OutOfRangeError("truncation inside the guard");
   }
   ModelStream* model = modelled_ ? ModelFind(track_id) : nullptr;
-  if (model != nullptr ? model->reported : ended_[track_id]) {
+  if (model != nullptr ? model->reported
+                       : ended_[track_id] && !deferred_end_reports_) {
     return absl::FailedPreconditionError("track has reported its end");
   }
   bool cut = false;
@@ -563,6 +581,7 @@ absl::Status FakePlayer::Advance(absl::Duration elapsed) {
   ++advances_;
   if (modelled_) {
     if (phase_ != ModelPhase::kPresenting) {
+      RecordIdleSilence();
       return absl::OkStatus();
     }
     auto step = static_cast<int64_t>(
@@ -584,8 +603,10 @@ absl::Status FakePlayer::Advance(absl::Duration elapsed) {
           step,
           std::max<int64_t>(0, limit - snapshot_.media_time.InMicroseconds()));
     }
+    const MediaTime before = snapshot_.media_time;
     snapshot_.media_time =
         snapshot_.media_time + TimeDelta::FromMicroseconds(step);
+    RecordOutput(before, snapshot_.media_time);
     return ModelUpdate();
   }
   auto delta = TimeDelta::FromMicroseconds(static_cast<int64_t>(
@@ -604,9 +625,148 @@ absl::Status FakePlayer::EmitState(PlayerState state,
     return status;
   }
   CallbackScope const scope;
+  RecordState(state, track_id);
   return callbacks_->OnEvent(
       {.ticket = ticket_,
        .detail = StateChanged{.state = state, .track_id = track_id}});
+}
+
+void FakePlayer::RecordEvidence(const EvidenceRecord& record) const {
+  if (recorder_ != nullptr) {
+    recorder_->Record(record);
+  }
+}
+
+void FakePlayer::RecordState(PlayerState state,
+                             std::optional<uint32_t> track_id) const {
+  if (faults_.evidence_state_unrecorded && state == PlayerState::kReady) {
+    return;
+  }
+  RecordEvidence(
+      PlayerStateEvidence(ticket_, state, track_id, snapshot_.media_time));
+}
+
+void FakePlayer::RecordClock() {
+  if (recorder_ == nullptr || faults_.evidence_clock_unrecorded) {
+    return;
+  }
+  const double rate = phase_ == ModelPhase::kPresenting ? rate_ : 0.0;
+  const int64_t value = std::llround(rate * 1'000'000.0);
+  if (value == clock_value_) {
+    return;
+  }
+  clock_value_ = value;
+  const SeekTicket clock_ticket =
+      faults_.evidence_stale_ticket ? config_.initial_ticket : ticket_;
+  RecordEvidence(ClockEvidence(clock_ticket, snapshot_.media_time, rate));
+}
+
+void FakePlayer::RecordOutput(MediaTime from, MediaTime to) {
+  if (recorder_ == nullptr) {
+    return;
+  }
+  for (const ModelStream& stream : model_streams_) {
+    if (stream.audio) {
+      RecordAudio(stream, from, to);
+    } else {
+      RecordVideo(stream, to);
+    }
+  }
+}
+
+std::optional<MediaTime> FakePlayer::TakeFrame(MediaTime time, bool refuse) {
+  if (!modelled_ || !CheckRunning().ok()) {
+    return std::nullopt;
+  }
+  for (const ModelStream& stream : model_streams_) {
+    if (stream.audio) {
+      continue;
+    }
+    std::vector<MediaTime> ends = stream.ends;
+    std::ranges::sort(ends);
+    for (const MediaTime end : ends) {
+      const int64_t start = end.InMicroseconds() - kModelVideoMicros;
+      if (frame_taken_ && start <= last_frame_start_) {
+        continue;
+      }
+      if (start > time.InMicroseconds()) {
+        return std::nullopt;
+      }
+      frame_taken_ = true;
+      last_frame_start_ = start;
+      const MediaTime presented = MediaTime::FromMicroseconds(start);
+      const TimeDelta duration = TimeDelta::FromMicroseconds(kModelVideoMicros);
+      if (!faults_.evidence_take_unrecorded) {
+        RecordEvidence(VideoPresentedEvidence(
+            ticket_, stream.track_id, presented, duration, time, std::nullopt));
+      }
+      if (refuse && !faults_.evidence_refusal_unpaired) {
+        RecordEvidence(VideoDroppedEvidence(
+            ticket_, stream.track_id, VideoDropReason::kRefused, presented,
+            duration, time, std::nullopt));
+      }
+      return presented;
+    }
+  }
+  return std::nullopt;
+}
+
+void FakePlayer::RecordVideo(const ModelStream& stream, MediaTime to) {
+  const int64_t now = to.InMicroseconds();
+  std::vector<MediaTime> ends = stream.ends;
+  std::ranges::sort(ends);
+  for (const MediaTime end : ends) {
+    const int64_t start = end.InMicroseconds() - kModelVideoMicros;
+    if (start > now || (frame_taken_ && start <= last_frame_start_)) {
+      continue;
+    }
+    frame_taken_ = true;
+    last_frame_start_ = start;
+    const EvidenceRecord record = VideoPresentedEvidence(
+        ticket_, stream.track_id, MediaTime::FromMicroseconds(start),
+        TimeDelta::FromMicroseconds(kModelVideoMicros), to, std::nullopt);
+    RecordEvidence(record);
+    if (faults_.evidence_frame_twice && start > 0 &&
+        start < 2 * kModelVideoMicros) {
+      RecordEvidence(record);
+    }
+  }
+}
+
+void FakePlayer::RecordAudio(const ModelStream& stream, MediaTime from,
+                             MediaTime to) {
+  const StreamConfig* config = FindStream(stream.track_id);
+  const auto* audio = config == nullptr
+                          ? nullptr
+                          : std::get_if<AudioInfo>(&config->info.format);
+  const int64_t begin = from.InMicroseconds();
+  const int64_t end = std::min(to.InMicroseconds(), LatestEnd(stream.ends));
+  if (audio == nullptr || end <= begin) {
+    return;
+  }
+  int64_t first = begin;
+  if (faults_.evidence_audio_gap && ++audio_spans_ == 3) {
+    first += 10'000;
+  }
+  RecordEvidence(AudioRenderedEvidence(
+      ticket_, stream.track_id, MediaTime::FromMicroseconds(first),
+      TimeDelta::FromMicroseconds(end - begin),
+      std::llround(static_cast<double>(end - begin) * audio->sample_rate /
+                   1'000'000.0),
+      audio->sample_rate));
+}
+
+void FakePlayer::RecordIdleSilence() {
+  if (recorder_ == nullptr || !faults_.evidence_silence_while_held) {
+    return;
+  }
+  for (const ModelStream& stream : model_streams_) {
+    if (stream.audio) {
+      RecordEvidence(AudioSilenceEvidence(ticket_, stream.track_id,
+                                          AudioSilenceReason::kUnderrun,
+                                          snapshot_.media_time, 480, 48000));
+    }
+  }
 }
 
 void FakePlayer::ModelAdd(uint32_t track_id,
@@ -712,12 +872,19 @@ absl::Status FakePlayer::ModelEmit(PlayerState state,
   if (!faults_.deliver_outside_callback_scope) {
     scope.emplace();
   }
+  RecordState(state, track_id);
   return callbacks_->OnEvent(
       {.ticket = ticket_,
        .detail = StateChanged{.state = state, .track_id = track_id}});
 }
 
 absl::Status FakePlayer::ModelUpdate() {
+  const absl::Status status = ModelUpdateState();
+  RecordClock();
+  return status;
+}
+
+absl::Status FakePlayer::ModelUpdateState() {
   if (phase_ == ModelPhase::kEnded) {
     return absl::OkStatus();
   }
@@ -1131,6 +1298,7 @@ absl::StatusOr<std::unique_ptr<Player>> FakePort::CreatePlayer(
   auto player = std::make_unique<FakePlayer>(
       std::move(config), std::move(callbacks), budget_, faults_, modelled_);
   player->SetTruncationGuard(truncation_guard_);
+  player->SetDeferredEndReports(deferred_end_reports_);
   return player;
 }
 

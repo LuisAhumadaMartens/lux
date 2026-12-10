@@ -24,6 +24,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/evidence.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
@@ -116,6 +117,19 @@ MediaErrorCode ToPublic(pipeline::MediaErrorCode code) {
       return MediaErrorCode::kSrcNotSupported;
   }
   return MediaErrorCode::kDecode;
+}
+
+penumbra::HardwarePreference ToHardwarePreference(
+    settings::DecodePreferHardware preference) {
+  switch (preference) {
+    case settings::DecodePreferHardware::kAuto:
+      return penumbra::HardwarePreference::kAuto;
+    case settings::DecodePreferHardware::kAlways:
+      return penumbra::HardwarePreference::kAlways;
+    case settings::DecodePreferHardware::kNever:
+      return penumbra::HardwarePreference::kNever;
+  }
+  return penumbra::HardwarePreference::kAuto;
 }
 
 struct Listener {
@@ -727,6 +741,9 @@ class Player::Impl {
     machine_.SetDecoderBlocklistOverrides(
         settings.Get(settings::kDecodeBlocklistExtraDecoders),
         settings.Get(settings::kDecodeBlocklistIgnoredEntries));
+    machine_.SetDecoderPreference(
+        ToHardwarePreference(settings.Get(settings::kDecodePreferHardware)),
+        settings.Get(settings::kDecodeFallbackEnabled));
     machine_.SetSyncSettings(
         {.frame_drop_lateness_percent = static_cast<std::int32_t>(
              settings.Get(settings::kPlaybackSyncFrameDropLatenessPercent)),

@@ -4409,32 +4409,34 @@ TEST(AdaptiveSourceTest, HlsPackedAudioRenditionStaysAlignedWithTsVideo) {
       "#EXTM3U\n"
       "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"en\",LANGUAGE=\"en\","
       "DEFAULT=YES,AUTOSELECT=YES,URI=\"audio.m3u8\"\n"
-      "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=160x90,"
+      "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=96x64,"
       "CODECS=\"avc1.42c00a,mp4a.40.2\",AUDIO=\"aud\"\nvideo.m3u8\n";
   constexpr std::string_view video_playlist =
-      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
       "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
-      "#EXTINF:4,\nv0.ts\n#EXTINF:4,\nv1.ts\n#EXT-X-ENDLIST\n";
+      "#EXTINF:0.64,\nv0.ts\n#EXTINF:0.64,\nv1.ts\n#EXT-X-ENDLIST\n";
   constexpr std::string_view audio_playlist =
-      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n"
+      "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:1\n"
       "#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
-      "#EXTINF:4,\na0.aac\n#EXTINF:4,\na1.aac\n#EXT-X-ENDLIST\n";
-  constexpr uint64_t kVideoStart = 900000;
-  constexpr uint64_t kAudioSkewTicks = 1800;
-  constexpr uint64_t kSegmentTicks = uint64_t{4} * 90000;
+      "#EXTINF:0.64,\na0.aac\n#EXTINF:0.64,\na1.aac\n#EXT-X-ENDLIST\n";
+  constexpr uint64_t kVideoStart = 900'000;
+  constexpr uint64_t kAudioSkewTicks = 1'800;
+  constexpr uint64_t kSegmentTicks = 57'600;
+  constexpr size_t kSegments = 2;
   PackedAudioPlayback playback;
-  for (uint64_t segment = 0; segment < 2; ++segment) {
-    umbra::demux::test::SyntheticSpec spec;
-    spec.frames = 100;
-    spec.audio = false;
-    spec.start = kVideoStart + (segment * kSegmentTicks);
-    playback.transport
-        ->bodies["https://cdn.example/v" + std::to_string(segment) + ".ts"] =
-        umbra::demux::test::Flatten(
-            umbra::demux::test::BuildSynthetic(spec).packets);
-    playback.transport
-        ->bodies["https://cdn.example/a" + std::to_string(segment) + ".aac"] =
-        PackedAdtsSegment(spec.start + kAudioSkewTicks, 2);
+  for (size_t segment = 0; segment < kSegments; ++segment) {
+    const std::string index = std::to_string(segment);
+    auto video = ReadFixture("hls_packed_video_" + index + ".ts");
+    const auto audio = ReadFixture("hls_packed_audio_" + index + ".aac");
+    ASSERT_FALSE(video.empty());
+    ASSERT_FALSE(audio.empty());
+    auto packed = PackedTimestampTag(kVideoStart + (segment * kSegmentTicks) +
+                                     kAudioSkewTicks);
+    Append(packed, audio);
+    playback.transport->bodies["https://cdn.example/v" + index + ".ts"] =
+        std::move(video);
+    playback.transport->bodies["https://cdn.example/a" + index + ".aac"] =
+        std::move(packed);
   }
   playback.transport->bodies["https://cdn.example/video.m3u8"] =
       std::vector<uint8_t>(video_playlist.begin(), video_playlist.end());
@@ -4449,10 +4451,8 @@ TEST(AdaptiveSourceTest, HlsPackedAudioRenditionStaysAlignedWithTsVideo) {
   std::vector<int64_t> video_us;
   std::vector<int64_t> audio_us;
   for (const penumbra::EncodedSample& sample : playback.sink->samples) {
-    const penumbra::Timestamp& stamp =
-        sample.dts.is_known() ? sample.dts : sample.pts;
     const auto time =
-        penumbra::ToMediaTime(stamp, penumbra::Rounding::kNearest);
+        penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
     ASSERT_TRUE(time.has_value());
     if (sample.track_id == 1) {
       video_us.push_back(time->InMicroseconds());
@@ -4460,18 +4460,33 @@ TEST(AdaptiveSourceTest, HlsPackedAudioRenditionStaysAlignedWithTsVideo) {
       audio_us.push_back(time->InMicroseconds());
     }
   }
-  ASSERT_EQ(video_us.size(), 200U);
-  ASSERT_EQ(audio_us.size(), 4U);
+  constexpr size_t kVideoFramesPerSegment = 16;
+  constexpr size_t kAudioFramesPerSegment = 30;
   constexpr int64_t kSkewUs = 20'000;
-  EXPECT_EQ(video_us[0], 0);
-  EXPECT_EQ(audio_us[0] - video_us[0], kSkewUs);
-  EXPECT_EQ(audio_us[2] - video_us[100], kSkewUs);
-  for (const int64_t audio : {audio_us[0], audio_us[2]}) {
-    const int64_t offset =
-        audio - (audio < 4'000'000 ? video_us[0] : video_us[100]);
-    EXPECT_LE(offset, 40'000);
-    EXPECT_GE(offset, -60'000);
+  ASSERT_EQ(video_us.size(), kSegments * kVideoFramesPerSegment);
+  ASSERT_EQ(audio_us.size(), kSegments * kAudioFramesPerSegment);
+  for (size_t index = 0; index < video_us.size(); ++index) {
+    SCOPED_TRACE(index);
+    EXPECT_EQ(video_us[index], static_cast<int64_t>(index) * 40'000);
   }
+  for (size_t index = 0; index < audio_us.size(); ++index) {
+    SCOPED_TRACE(index);
+    const int64_t elapsed_us =
+        (static_cast<int64_t>(index) * 1'024 * 1'000'000 + 24'000) / 48'000;
+    const int64_t timestamp_error = audio_us[index] - (kSkewUs + elapsed_us);
+    EXPECT_GE(timestamp_error, -1);
+    EXPECT_LE(timestamp_error, 1);
+  }
+  for (size_t segment = 0; segment < kSegments; ++segment) {
+    SCOPED_TRACE(segment);
+    const int64_t video_start = video_us[segment * kVideoFramesPerSegment];
+    const int64_t audio_start = audio_us[segment * kAudioFramesPerSegment];
+    EXPECT_EQ(audio_start - video_start, kSkewUs);
+  }
+  EXPECT_NE(std::ranges::find(playback.sink->ended_tracks, 1U),
+            playback.sink->ended_tracks.end());
+  EXPECT_NE(std::ranges::find(playback.sink->ended_tracks, 2U),
+            playback.sink->ended_tracks.end());
   EXPECT_FALSE(playback.sink->error.has_value());
   playback.Close();
 }
@@ -8667,6 +8682,7 @@ class ForcedSwitchHarness {
     machine_config.buffer.forward_goal_ms = 1000;
     machine_config.buffer.start_threshold_ms = 250;
     machine_config.buffer.rebuffer_threshold_ms = 250;
+    source_ = created->get();
     runner_->PostTask([&] {
       machine_ = std::make_unique<PlaybackStateMachine>(*port_, control_,
                                                         machine_config);
@@ -8752,7 +8768,7 @@ class ForcedSwitchHarness {
         protocol_ == manifest::Protocol::kHls
             ? hls_track_ids_.at(slot)
             : manifest::DashTrackId("v", renditions_.at(slot).id).Value();
-    runner_->PostTask([&, id] { EXPECT_TRUE(machine_->SelectVideoTrack(id)); });
+    runner_->PostTask([&, id] { EXPECT_TRUE(source_->SelectVideoTrack(id)); });
     environment_.RunUntilIdle();
   }
 
@@ -8799,6 +8815,7 @@ class ForcedSwitchHarness {
   std::shared_ptr<penumbra::test::RunnerAdapter> control_;
   std::unique_ptr<penumbra::test::FakePort> port_;
   std::unique_ptr<PlaybackStateMachine> machine_;
+  SampleSource* source_ = nullptr;
 };
 
 void ExpectSwitchedSamples(const std::vector<penumbra::EncodedSample>& samples,
@@ -9273,9 +9290,10 @@ TEST(AdaptiveSourceTest, AudioLanguageSwitchKeepsVideoOnItsTimeline) {
           "https://cdn.example/low/init.mp4",
           "https://cdn.example/a-en/init.mp4", "https://cdn.example/low/0.m4s",
           "https://cdn.example/a-en/0.m4s", "https://cdn.example/a-es/init.mp4",
-          "https://cdn.example/low/1.m4s", "https://cdn.example/a-es/1.m4s",
-          "https://cdn.example/low/2.m4s", "https://cdn.example/a-es/2.m4s",
-          "https://cdn.example/low/3.m4s", "https://cdn.example/a-es/3.m4s"}));
+          "https://cdn.example/a-es/0.m4s", "https://cdn.example/low/1.m4s",
+          "https://cdn.example/a-es/1.m4s", "https://cdn.example/low/2.m4s",
+          "https://cdn.example/a-es/2.m4s", "https://cdn.example/low/3.m4s",
+          "https://cdn.example/a-es/3.m4s"}));
 
   const std::vector<std::string> events = harness.Events();
   const auto first_playing = std::ranges::find(events, std::string("playing"));
@@ -9304,8 +9322,17 @@ TEST(AdaptiveSourceTest, AudioLanguageSwitchKeepsVideoOnItsTimeline) {
 
   const std::vector<penumbra::EncodedSample> audio_samples =
       harness.Samples(kAudioPipelineTrackId);
-  const size_t switch_index = kAudioFramesPerSegment;
   ASSERT_EQ(audio_samples.size(), kSwitchSegments * kAudioFramesPerSegment);
+  size_t switch_index = audio_samples.size();
+  for (size_t index = 0; index < audio_samples.size(); ++index) {
+    if (audio_samples.at(index).data.size() !=
+        languages.at(0).golden.at(index).size) {
+      switch_index = index;
+      break;
+    }
+  }
+  EXPECT_GT(switch_index, 0U);
+  EXPECT_LT(switch_index, kAudioFramesPerSegment);
   for (size_t index = 0; index < audio_samples.size(); ++index) {
     SCOPED_TRACE(index);
     const penumbra::EncodedSample& sample = audio_samples.at(index);

@@ -278,14 +278,22 @@ TEST_F(RestartContractTest, TheDefaultSourceRefuses) {
 
 TEST_F(RestartContractTest, AudioRestartsInTheUnitThatHoldsTheEarliestTime) {
   source_.RequestSamples(kTicket, kAudio, 3);
+  ASSERT_EQ(sink_->batches[kAudio].size(), 3U);
+  const auto before = sink_->batches[kAudio][0].config_change;
+  ASSERT_NE(before, nullptr);
+  for (const penumbra::EncodedSample& sample : sink_->batches[kAudio]) {
+    EXPECT_EQ(sample.config_change, before);
+  }
   ASSERT_EQ(Take(kAudio), (std::vector<int64_t>{0, 100, 200}));
   ASSERT_TRUE(source_.RestartTrack(kTicket, kAudio,
                                    {.earliest = Ms(5250), .latest = Ms(9000)}));
   source_.RequestSamples(kTicket, kAudio, 3);
   ASSERT_EQ(sink_->batches[kAudio].size(), 3U);
   EXPECT_NE(sink_->batches[kAudio][0].config_change, nullptr);
+  EXPECT_NE(sink_->batches[kAudio][0].config_change, before);
   EXPECT_TRUE(sink_->batches[kAudio][0].key_frame);
-  EXPECT_EQ(sink_->batches[kAudio][1].config_change, nullptr);
+  EXPECT_EQ(sink_->batches[kAudio][1].config_change,
+            sink_->batches[kAudio][0].config_change);
   EXPECT_EQ(Take(kAudio), (std::vector<int64_t>{5200, 5300, 5400}));
 }
 
@@ -333,12 +341,15 @@ TEST_F(RestartContractTest, ARestartVoidsTheRequestThatWasOutstanding) {
 
 TEST_F(RestartContractTest, TheOtherTrackKeepsItsPosition) {
   source_.RequestSamples(kTicket, kVideo, 3);
+  ASSERT_EQ(sink_->batches[kVideo].size(), 3U);
+  const auto before = sink_->batches[kVideo][0].config_change;
+  ASSERT_NE(before, nullptr);
   ASSERT_EQ(Take(kVideo), (std::vector<int64_t>{0, 100, 200}));
   ASSERT_TRUE(source_.RestartTrack(kTicket, kAudio,
                                    {.earliest = Ms(8000), .latest = Ms(9000)}));
   source_.RequestSamples(kTicket, kVideo, 2);
   ASSERT_EQ(sink_->batches[kVideo].size(), 2U);
-  EXPECT_EQ(sink_->batches[kVideo][0].config_change, nullptr);
+  EXPECT_EQ(sink_->batches[kVideo][0].config_change, before);
   EXPECT_EQ(Take(kVideo), (std::vector<int64_t>{300, 400}));
 }
 

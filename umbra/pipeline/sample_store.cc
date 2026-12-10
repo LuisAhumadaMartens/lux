@@ -73,6 +73,7 @@ void SampleStore::Clear() {
     track.ended = false;
     track.replacing = false;
     track.replacement_announced = false;
+    track.announced = nullptr;
   }
 }
 
@@ -159,6 +160,10 @@ absl::Status SampleStore::Append(std::uint32_t track_id,
                             return sample.track_id != track_id;
                           })) {
     return absl::InvalidArgumentError("sample belongs to another track");
+  }
+  if (track->announced == nullptr && !samples.empty() &&
+      samples.front().config_change == nullptr) {
+    return absl::InvalidArgumentError("sample states no configuration");
   }
   for (penumbra::EncodedSample& sample : samples) {
     Store(*track, std::move(sample));

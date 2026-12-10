@@ -72,9 +72,7 @@ class AudioConverter final {
   absl::Status ValidateInput(const DecodedAudioBuffer& input) const;
   absl::Status ConfigureResampler(const DecodedAudioBuffer& input,
                                   uint64_t input_channel_mask);
-  void ApplyGain(ConvertedAudio& output);
-  void ApplyGainRamp(ConvertedAudio& output);
-  void SmoothOutputBoundary(ConvertedAudio& output);
+  void PostProcess(ConvertedAudio& output);
   std::unique_ptr<State> state_;
 };
 

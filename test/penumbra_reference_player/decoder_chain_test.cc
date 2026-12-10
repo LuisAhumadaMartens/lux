@@ -6,6 +6,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -310,6 +311,50 @@ TEST_F(ChainTest, ReportsAnErrorOnlyWhenEveryCandidateFails) {
   EXPECT_EQ(observer_->fallbacks[0].next, "b");
   EXPECT_EQ(observer_->fallbacks[1].previous, "b");
   EXPECT_TRUE(observer_->fallbacks[1].next.empty());
+}
+
+TEST_F(ChainTest, AHardwareInitialisationFailureFallsBackSilentlyUnderAuto) {
+  factory_.AddCandidate(Candidate("hardware", DecoderKind::kHardware),
+                        CreateFails(absl::InternalError("the device is gone")));
+  factory_.AddCandidate(Candidate("software"));
+  settings_.prefer_hardware = HardwarePreference::kAuto;
+  Create();
+  ASSERT_TRUE(create_status_.ok()) << create_status_;
+  EXPECT_EQ(chain_->GetStats().decoder_name, "software");
+  EXPECT_TRUE(sink_->Errors().empty());
+  ASSERT_EQ(observer_->fallbacks.size(), 1U);
+  EXPECT_EQ(observer_->fallbacks[0].previous, "hardware");
+  EXPECT_EQ(observer_->fallbacks[0].next, "software");
+}
+
+TEST_F(ChainTest,
+       AHardwareInitialisationFailureIsReportedWithFallbackDisabled) {
+  factory_.AddCandidate(Candidate("hardware", DecoderKind::kHardware),
+                        CreateFails(absl::InternalError("the device is gone")));
+  factory_.AddCandidate(Candidate("software"));
+  settings_.prefer_hardware = HardwarePreference::kAlways;
+  settings_.fallback_enabled = false;
+  Create();
+  EXPECT_EQ(create_status_.code(), absl::StatusCode::kInternal);
+  EXPECT_NE(create_status_.message().find("the device is gone"),
+            std::string_view::npos)
+      << create_status_;
+  EXPECT_EQ(factory_.CreationOrder(), (Names{"hardware"}));
+}
+
+TEST_F(ChainTest, AHardwareFailureBeforeOutputIsReportedWithFallbackDisabled) {
+  factory_.AddCandidate(Candidate("hardware", DecoderKind::kHardware),
+                        NoOutput());
+  factory_.AddCandidate(Candidate("software"));
+  settings_.prefer_hardware = HardwarePreference::kAlways;
+  settings_.fallback_enabled = false;
+  Create();
+  ASSERT_TRUE(create_status_.ok()) << create_status_;
+  Fail("hardware");
+  ASSERT_EQ(sink_->Errors().size(), 1U);
+  EXPECT_EQ(sink_->Errors()[0].category, PortErrorCategory::kDecode);
+  EXPECT_EQ(sink_->Errors()[0].recovery, RecoveryHint::kFatal);
+  EXPECT_EQ(factory_.CreationOrder(), (Names{"hardware"}));
 }
 
 TEST_F(ChainTest, UnsupportedCodecIsDistinctFromFailedInitialisation) {

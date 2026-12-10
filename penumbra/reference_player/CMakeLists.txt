@@ -1,5 +1,7 @@
 add_library(penumbra_reference_player STATIC
+  audio_channel_mixer.cc
   audio_continuity.cc
+  audio_rate_gain.cc
   audio_ring.cc
   decoder_blocklist.cc
   decoder_chain.cc
@@ -7,6 +9,7 @@ add_library(penumbra_reference_player STATIC
   frame_stamp.cc
   media_clock.cc
   player.cc
+  portable_audio_converter.cc
   presentation_controller.cc
   video_cadence.cc
   video_frame_selector.cc)

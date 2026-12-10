@@ -7,8 +7,11 @@
 #include <utility>
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "penumbra/desktop/video/surface_path.h"
 #include "penumbra/interface/components.h"
+#include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/task_runner.h"
@@ -16,10 +19,12 @@
 namespace penumbra::desktop {
 
 HeadlessVideoSink::HeadlessVideoSink(std::shared_ptr<ControlTaskRunner> control,
-                                     ClockSource clock)
+                                     ClockSource clock,
+                                     std::shared_ptr<SurfacePathTally> paths)
     : state_(std::make_shared<State>()) {
   state_->control = std::move(control);
   state_->clock = std::move(clock);
+  state_->paths = std::move(paths);
 }
 
 HeadlessVideoSink::~HeadlessVideoSink() { static_cast<void>(Stop()); }
@@ -84,6 +89,21 @@ void HeadlessVideoSink::Schedule(const std::shared_ptr<State>& state,
   }
 }
 
+void HeadlessVideoSink::Consume(const State& state,
+                                const std::optional<DecodedVideoFrame>& frame) {
+  if (!frame.has_value() || state.paths == nullptr) {
+    return;
+  }
+  const absl::StatusOr<PresentableFrame> prepared =
+      PrepareFrameForPresenter(*frame, SdlGpuSurfaceCapabilities());
+  if (!prepared.ok()) {
+    state.paths->RecordRefused();
+    state.frames->OnFrameRefused(*frame);
+    return;
+  }
+  state.paths->Record(prepared->path);
+}
+
 void HeadlessVideoSink::Poll(const std::shared_ptr<State>& state) {
   {
     const std::scoped_lock lock(state->mutex);
@@ -100,13 +120,13 @@ void HeadlessVideoSink::Poll(const std::shared_ptr<State>& state) {
                 ? ((elapsed_us + kTickMicros - 1) / kTickMicros) - 1
                 : 0;
         for (int64_t tick = 1; tick <= missed_ticks; ++tick) {
-          static_cast<void>(
-              state->frames->TakeDueFrame(MediaTime::FromMicroseconds(
-                  *state->last_poll_us + (tick * kTickMicros))));
+          Consume(*state,
+                  state->frames->TakeDueFrame(MediaTime::FromMicroseconds(
+                      *state->last_poll_us + (tick * kTickMicros))));
         }
       }
       state->last_poll_us = now_us;
-      static_cast<void>(state->frames->TakeDueFrame(*time));
+      Consume(*state, state->frames->TakeDueFrame(*time));
     }
   }
   Schedule(state, kPollInterval);

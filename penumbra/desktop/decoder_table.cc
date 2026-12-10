@@ -3,8 +3,11 @@
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <utility>
 
 #include "penumbra/desktop/codec_string.h"
+#include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/stream_info.h"
 
 namespace penumbra::desktop {
@@ -129,6 +132,39 @@ const DecoderEntry* FindDecoderEntry(CodecId codec) {
     }
   }
   return nullptr;
+}
+
+DecoderCandidate SoftwareCandidate(const DecoderEntry& entry) {
+  std::string name;
+  if (entry.codec == CodecId::kAv1) {
+    name = kDav1dDecoderName;
+  } else {
+    name = std::string(kFfmpegDecoderPrefix) + std::string(entry.decoder_name);
+  }
+  return DecoderCandidate{.name = std::move(name),
+                          .kind = DecoderKind::kBundledSoftware,
+                          .output = DecoderOutput::kCpuBuffer,
+                          .secure = false,
+                          .codecs = {entry.codec},
+                          .max_width = 0,
+                          .max_height = 0,
+                          .quirks = {}};
+}
+
+bool HasVideoToolboxCandidate(CodecId codec) {
+  return codec == CodecId::kH264 || codec == CodecId::kHevc;
+}
+
+DecoderCandidate VideoToolboxCandidate(const DecoderEntry& entry) {
+  return DecoderCandidate{.name = std::string(kVideoToolboxDecoderPrefix) +
+                                  std::string(entry.decoder_name),
+                          .kind = DecoderKind::kHardware,
+                          .output = DecoderOutput::kGpuSurface,
+                          .secure = false,
+                          .codecs = {entry.codec},
+                          .max_width = 0,
+                          .max_height = 0,
+                          .quirks = {}};
 }
 
 }
