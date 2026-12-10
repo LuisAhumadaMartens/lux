@@ -209,6 +209,14 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     REQUIRE ${_play_through_rules}
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
       lateness_us=${_sixty_fps_lateness_us})
+  lux_add_evidence_test(NAME accurate_seek_mid_frame CLIP stamped-h264-aac-mp4
+    SCENARIO scenarios/accurate-seek-mid-frame.json
+    REQUIRE C0 C3 C8)
+  foreach(_id IN ITEMS stamped-ladder-hls-ts stamped-ladder-hls-fmp4)
+    lux_add_evidence_test(NAME accurate_seek_mid_frame CLIP "${_id}"
+      SCENARIO scenarios/accurate-seek-mid-frame-ladder.json
+      REQUIRE C0 C3 C8)
+  endforeach()
   lux_add_evidence_test(NAME dropped_frame CLIP stamped-h264-aac-mp4
     FROM play_through FAULT drop-frame EXPECT_FAILED C1 C2
     REQUIRE ${_play_through_rules}

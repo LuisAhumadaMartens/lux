@@ -308,6 +308,14 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
   `duplicate-frame` and `audio-gap` (100 ms). It passes when the named rules fail, and fails when the checker
   accepts the edited log or fails other rules only.
 
+The [accurate seek scenario](scenarios/accurate-seek-mid-frame.json) plays the stamped H.264/AAC MP4
+to 2 s, then seeks to 7.005 s. The target is inside both a video frame and an AAC packet. C3 requires
+the first presented frame after the seek to carry the stamp of the frame containing the target. C8
+requires the first rendered audio span to start within one sample of the target. The
+[ladder scenario](scenarios/accurate-seek-mid-frame-ladder.json) seeks the two stamped HLS ladders
+(MPEG-TS and fMP4 segments, served over loopback HTTP) to 3 s, which falls inside a frame of every
+rendition. Reverting the accurate-seek rules of the reference player fails all three tests.
+
 [`evidence_playback.py`](evidence_playback.py) is the driver. Its exit status is 0 for a pass, 1 for a failed
 check and 2 for a mistake in the test itself. A player that crashes, is killed by a signal, exits with a failure
 status or does not finish within its time limit gives a failed C0 whatever its log holds, because a partial log
