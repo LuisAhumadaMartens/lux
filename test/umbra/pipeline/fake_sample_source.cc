@@ -197,6 +197,10 @@ bool FakeSampleSource::RestartTrack(penumbra::SeekTicket ticket,
        .track_id = track_id,
        .window = window,
        .start = penumbra::MediaTime::FromMilliseconds(start_ms)});
+  if (control_->restart_error.has_value()) {
+    const auto sink = control_->sink;
+    sink->OnSourceError(*control_->restart_error);
+  }
   return true;
 }
 
