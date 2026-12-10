@@ -1,12 +1,11 @@
 #include "penumbra/desktop/audio_converter.h"
 
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,6 +24,8 @@ extern "C" {
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/stream_info.h"
+#include "penumbra/reference_player/audio_channel_mixer.h"
+#include "penumbra/reference_player/audio_rate_gain.h"
 
 namespace penumbra::desktop {
 namespace {
@@ -175,42 +176,6 @@ absl::StatusOr<AVChannelLayout> MakeLayout(
   return layout;
 }
 
-std::pair<double, double> MatrixCoefficients(AVChannel channel, double center,
-                                             double surround, double lfe) {
-  switch (channel) {
-    case AV_CHAN_FRONT_LEFT:
-      return {1.0, 0.0};
-    case AV_CHAN_FRONT_RIGHT:
-      return {0.0, 1.0};
-    case AV_CHAN_FRONT_LEFT_OF_CENTER:
-      return {center, 0.0};
-    case AV_CHAN_FRONT_RIGHT_OF_CENTER:
-      return {0.0, center};
-    case AV_CHAN_SIDE_LEFT:
-    case AV_CHAN_BACK_LEFT:
-      return {surround, 0.0};
-    case AV_CHAN_SIDE_RIGHT:
-    case AV_CHAN_BACK_RIGHT:
-      return {0.0, surround};
-    case AV_CHAN_FRONT_CENTER:
-      return {center, center};
-    case AV_CHAN_BACK_CENTER:
-      return {surround * 0.7071067811865476, surround * 0.7071067811865476};
-    case AV_CHAN_LOW_FREQUENCY:
-    case AV_CHAN_LOW_FREQUENCY_2:
-      return {lfe, lfe};
-    default:
-      return {0.0, 0.0};
-  }
-}
-
-double SafeCoefficient(float value, double fallback) {
-  if (std::isfinite(value) && value >= 0.0F && value <= 1.0F) {
-    return static_cast<double>(value);
-  }
-  return fallback;
-}
-
 int FilterSize(AudioResamplerQuality quality) {
   switch (quality) {
     case AudioResamplerQuality::kLow:
@@ -227,226 +192,70 @@ int PhaseShift(AudioResamplerQuality quality) {
   return quality == AudioResamplerQuality::kLow ? 6 : 10;
 }
 
-int32_t BestWsolaCandidate(const std::vector<float>& input,
-                           const std::vector<float>& output,
-                           int32_t output_frames, int32_t overlap,
-                           int32_t channel_count, int32_t expected,
-                           int32_t search, int32_t maximum_candidate) {
-  const int32_t first_candidate =
-      std::clamp(expected - search, 0, maximum_candidate);
-  const int32_t last_candidate =
-      std::clamp(expected + search, first_candidate, maximum_candidate);
-  int32_t best_candidate = first_candidate;
-  double best_score = -std::numeric_limits<double>::infinity();
-  for (int32_t candidate = first_candidate; candidate <= last_candidate;
-       ++candidate) {
-    double score = 0.0;
-    for (int32_t frame = 0; frame < overlap; ++frame) {
-      const size_t output_base =
-          static_cast<size_t>(output_frames - overlap + frame) *
-          static_cast<size_t>(channel_count);
-      const size_t input_base = static_cast<size_t>(candidate + frame) *
-                                static_cast<size_t>(channel_count);
-      for (int32_t channel = 0; channel < channel_count; ++channel) {
-        const auto channel_index = static_cast<size_t>(channel);
-        score += static_cast<double>(output.at(output_base + channel_index)) *
-                 input.at(input_base + channel_index);
-      }
-    }
-    if (score > best_score) {
-      best_score = score;
-      best_candidate = candidate;
-    }
+AudioChannel FromAvChannel(AVChannel channel) {
+  switch (channel) {
+    case AV_CHAN_FRONT_LEFT:
+      return AudioChannel::kFrontLeft;
+    case AV_CHAN_FRONT_RIGHT:
+      return AudioChannel::kFrontRight;
+    case AV_CHAN_FRONT_CENTER:
+      return AudioChannel::kFrontCenter;
+    case AV_CHAN_LOW_FREQUENCY:
+      return AudioChannel::kLowFrequency;
+    case AV_CHAN_BACK_LEFT:
+      return AudioChannel::kBackLeft;
+    case AV_CHAN_BACK_RIGHT:
+      return AudioChannel::kBackRight;
+    case AV_CHAN_FRONT_LEFT_OF_CENTER:
+      return AudioChannel::kFrontLeftOfCenter;
+    case AV_CHAN_FRONT_RIGHT_OF_CENTER:
+      return AudioChannel::kFrontRightOfCenter;
+    case AV_CHAN_BACK_CENTER:
+      return AudioChannel::kBackCenter;
+    case AV_CHAN_SIDE_LEFT:
+      return AudioChannel::kSideLeft;
+    case AV_CHAN_SIDE_RIGHT:
+      return AudioChannel::kSideRight;
+    case AV_CHAN_LOW_FREQUENCY_2:
+      return AudioChannel::kLowFrequency2;
+    default:
+      return AudioChannel::kUnknown;
   }
-  return best_candidate;
-}
-
-void CrossfadeWsola(std::vector<float>& input, std::vector<float>& output,
-                    int32_t output_frames, int32_t crossfade,
-                    int32_t channel_count, int32_t candidate, int32_t overlap) {
-  for (int32_t frame = 0; frame < crossfade; ++frame) {
-    const float incoming_weight =
-        static_cast<float>(frame + 1) / static_cast<float>(overlap + 1);
-    const float outgoing_weight = 1.0F - incoming_weight;
-    const size_t output_base =
-        static_cast<size_t>(output_frames - overlap + frame) *
-        static_cast<size_t>(channel_count);
-    const size_t input_base = static_cast<size_t>(candidate + frame) *
-                              static_cast<size_t>(channel_count);
-    for (int32_t channel = 0; channel < channel_count; ++channel) {
-      const auto channel_index = static_cast<size_t>(channel);
-      output.at(output_base + channel_index) =
-          (output.at(output_base + channel_index) * outgoing_weight) +
-          (input.at(input_base + channel_index) * incoming_weight);
-    }
-  }
-}
-
-void AppendWsolaFrames(const std::vector<float>& input,
-                       std::vector<float>& output, int32_t append,
-                       int32_t candidate, int32_t overlap,
-                       int32_t channel_count) {
-  const int32_t input_start = candidate + overlap;
-  for (int32_t frame = 0; frame < append; ++frame) {
-    const size_t input_base = static_cast<size_t>(input_start + frame) *
-                              static_cast<size_t>(channel_count);
-    output.insert(
-        output.end(), input.begin() + static_cast<ptrdiff_t>(input_base),
-        input.begin() + static_cast<ptrdiff_t>(input_base + channel_count));
-  }
-}
-
-void ApplyWsola(std::vector<float>& samples, int32_t& frame_count,
-                int32_t channel_count, int32_t sample_rate, double rate) {
-  if (rate == 1.0 || frame_count < 64) {
-    return;
-  }
-  const int32_t window =
-      std::min(frame_count, std::max(64, (sample_rate / 50) & ~int32_t{1}));
-  const int32_t overlap = window / 2;
-  const int32_t hop = window - overlap;
-  const auto target_frames = static_cast<int32_t>(
-      std::llround(static_cast<double>(frame_count) / rate));
-  if (target_frames <= 0) {
-    samples.clear();
-    frame_count = 0;
-    return;
-  }
-  const int32_t search = std::max(1, sample_rate / 200);
-  std::vector<float> stretched;
-  stretched.reserve(static_cast<size_t>(target_frames) *
-                    static_cast<size_t>(channel_count));
-  const int32_t initial = std::min(window, target_frames);
-  stretched.insert(
-      stretched.end(), samples.begin(),
-      samples.begin() + static_cast<ptrdiff_t>(initial) * channel_count);
-  int32_t output_frames = initial;
-  while (output_frames < target_frames) {
-    const auto expected = static_cast<int32_t>(
-        std::llround(static_cast<double>(output_frames - overlap) * rate));
-    const int32_t maximum_candidate = frame_count - window;
-    const int32_t best_candidate =
-        BestWsolaCandidate(samples, stretched, output_frames, overlap,
-                           channel_count, expected, search, maximum_candidate);
-    const int32_t crossfade =
-        std::min(overlap, target_frames - (output_frames - overlap));
-    CrossfadeWsola(samples, stretched, output_frames, crossfade, channel_count,
-                   best_candidate, overlap);
-    const int32_t append = std::min(hop, target_frames - output_frames);
-    AppendWsolaFrames(samples, stretched, append, best_candidate, overlap,
-                      channel_count);
-    output_frames += append;
-    if (append == 0) {
-      break;
-    }
-  }
-  stretched.resize(static_cast<size_t>(target_frames) *
-                   static_cast<size_t>(channel_count));
-  samples = std::move(stretched);
-  frame_count = target_frames;
-}
-
-void ApplyResampling(std::vector<float>& samples, int32_t& frame_count,
-                     int32_t channel_count, double rate) {
-  if (rate == 1.0 || frame_count == 0) {
-    return;
-  }
-  const auto target_frames = static_cast<int32_t>(
-      std::llround(static_cast<double>(frame_count) / rate));
-  if (target_frames <= 0) {
-    samples.clear();
-    frame_count = 0;
-    return;
-  }
-  std::vector<float> resampled(static_cast<size_t>(target_frames) *
-                               static_cast<size_t>(channel_count));
-  for (int32_t frame = 0; frame < target_frames; ++frame) {
-    const double source_position = static_cast<double>(frame) * rate;
-    const auto source_frame =
-        std::min(static_cast<int32_t>(source_position), frame_count - 1);
-    const int32_t next_frame = std::min(source_frame + 1, frame_count - 1);
-    const auto fraction =
-        static_cast<float>(source_position - static_cast<double>(source_frame));
-    for (int32_t channel = 0; channel < channel_count; ++channel) {
-      const size_t destination =
-          (static_cast<size_t>(frame) * static_cast<size_t>(channel_count)) +
-          static_cast<size_t>(channel);
-      const size_t first = (static_cast<size_t>(source_frame) *
-                            static_cast<size_t>(channel_count)) +
-                           static_cast<size_t>(channel);
-      const size_t second = (static_cast<size_t>(next_frame) *
-                             static_cast<size_t>(channel_count)) +
-                            static_cast<size_t>(channel);
-      resampled.at(destination) =
-          samples.at(first) +
-          ((samples.at(second) - samples.at(first)) * fraction);
-    }
-  }
-  samples = std::move(resampled);
-  frame_count = target_frames;
-}
-
-absl::Status SetDownmixMatrix(SwrContext* context, const AVChannelLayout& input,
-                              const AVChannelLayout& output,
-                              AudioDownmixMode mode,
-                              const DecodedAudioBuffer& buffer) {
-  if (output.nb_channels != 2 || input.nb_channels <= 2 ||
-      mode == AudioDownmixMode::kNone) {
-    return absl::OkStatus();
-  }
-  const double center =
-      buffer.has_downmix_metadata
-          ? SafeCoefficient(buffer.center_mix_level, 0.7071067811865476)
-          : 0.7071067811865476;
-  const double surround =
-      buffer.has_downmix_metadata
-          ? SafeCoefficient(buffer.surround_mix_level, 0.7071067811865476)
-          : 0.7071067811865476;
-  const double lfe = buffer.has_downmix_metadata
-                         ? SafeCoefficient(buffer.lfe_mix_level, 0.0)
-                         : 0.0;
-  std::vector<double> matrix(static_cast<size_t>(input.nb_channels) * 2U, 0.0);
-  for (int channel = 0; channel < input.nb_channels; ++channel) {
-    const AVChannel id = av_channel_layout_channel_from_index(&input, channel);
-    const auto [left, right] = MatrixCoefficients(id, center, surround, lfe);
-    matrix[static_cast<size_t>(channel)] = left;
-    matrix[static_cast<size_t>(input.nb_channels) +
-           static_cast<size_t>(channel)] = right;
-  }
-  if (swr_set_matrix(context, matrix.data(), input.nb_channels) < 0) {
-    return absl::InternalError("Could not set audio downmix matrix");
-  }
-  return absl::OkStatus();
 }
 
 }
 
 struct AudioConverter::State {
-  explicit State(AudioConversionConfig value) : config(value) {}
+  explicit State(AudioConversionConfig value)
+      : config(value), rate_gain(RateGainConfig(value)) {}
+
+  static AudioRateGainConfig RateGainConfig(
+      const AudioConversionConfig& value) {
+    AudioRateGainConfig rate_gain_config;
+    rate_gain_config.volume = value.volume;
+    rate_gain_config.muted = value.muted;
+    rate_gain_config.preserves_pitch = value.preserves_pitch;
+    rate_gain_config.minimum_audible_rate = value.minimum_audible_rate;
+    rate_gain_config.maximum_audible_rate = value.maximum_audible_rate;
+    rate_gain_config.gain_ramp_frames = value.gain_ramp_frames;
+    return rate_gain_config;
+  }
 
   AudioConversionConfig config;
+  AudioRateGain rate_gain;
   SwrPtr resampler;
+  std::optional<StereoDownmix> downmix;
   AVChannelLayout input_layout{};
   AVSampleFormat input_format = AV_SAMPLE_FMT_NONE;
   int32_t input_rate = 0;
-  double time_stretch_ratio = 1.0;
-  double display_resample_ratio = 1.0;
+  int32_t resampler_channels = 0;
   MediaTime time_anchor = MediaTime::Unknown();
   int64_t total_output_frames = 0;
   MediaTime next_time = MediaTime::Unknown();
-  float current_gain = 1.0F;
-  float target_gain = 1.0F;
-  int32_t ramp_remaining = 0;
-  std::array<float, DecodedAudioBuffer::kMaxPlanes> last_output_samples{};
-  bool has_last_output = false;
-  bool boundary_smoothing_pending = false;
 };
 
 AudioConverter::AudioConverter(AudioConversionConfig config)
-    : state_(std::make_unique<State>(config)) {
-  state_->current_gain = config.muted ? 0.0F : config.volume;
-  state_->target_gain = state_->current_gain;
-}
+    : state_(std::make_unique<State>(config)) {}
 
 AudioConverter::~AudioConverter() {
   av_channel_layout_uninit(&state_->input_layout);
@@ -455,13 +264,8 @@ AudioConverter::~AudioConverter() {
 absl::StatusOr<std::unique_ptr<AudioConverter>> AudioConverter::Create(
     AudioConversionConfig config) {
   if (config.output_sample_rate <= 0 || config.output_channel_count <= 0 ||
-      config.output_channel_count > 8 || !std::isfinite(config.volume) ||
-      config.volume < 0.0F || config.volume > 1.0F ||
-      config.gain_ramp_frames < 0 ||
-      !std::isfinite(config.minimum_audible_rate) ||
-      !std::isfinite(config.maximum_audible_rate) ||
-      config.minimum_audible_rate < 0.25 || config.maximum_audible_rate > 4.0 ||
-      config.minimum_audible_rate > config.maximum_audible_rate) {
+      config.output_channel_count > 8 ||
+      !AudioRateGain::Validate(State::RateGainConfig(config)).ok()) {
     return absl::InvalidArgumentError(
         "Audio conversion configuration is invalid");
   }
@@ -503,8 +307,11 @@ absl::Status AudioConverter::ConfigureResampler(const DecodedAudioBuffer& input,
     av_channel_layout_uninit(&*input_layout);
     return output_layout.status();
   }
+  const bool downmix = state_->config.output_channel_count == 2 &&
+                       input_layout->nb_channels > 2 &&
+                       state_->config.downmix_mode != AudioDownmixMode::kNone;
   const int allocated = swr_alloc_set_opts2(
-      &raw, &*output_layout, AV_SAMPLE_FMT_FLT,
+      &raw, downmix ? &*input_layout : &*output_layout, AV_SAMPLE_FMT_FLT,
       state_->config.output_sample_rate, &*input_layout, input_format,
       input.sample_rate, SWR_FLAG_RESAMPLE, nullptr);
   if (allocated < 0 || raw == nullptr) {
@@ -517,13 +324,15 @@ absl::Status AudioConverter::ConfigureResampler(const DecodedAudioBuffer& input,
                  FilterSize(state_->config.quality), 0);
   av_opt_set_int(replacement.get(), "phase_shift",
                  PhaseShift(state_->config.quality), 0);
-  auto matrix_status =
-      SetDownmixMatrix(replacement.get(), *input_layout, *output_layout,
-                       state_->config.downmix_mode, input);
-  if (!matrix_status.ok()) {
-    av_channel_layout_uninit(&*output_layout);
-    av_channel_layout_uninit(&*input_layout);
-    return matrix_status;
+  std::optional<StereoDownmix> replacement_downmix;
+  if (downmix) {
+    std::vector<AudioChannel> positions;
+    positions.reserve(static_cast<size_t>(input_layout->nb_channels));
+    for (int channel = 0; channel < input_layout->nb_channels; ++channel) {
+      positions.push_back(FromAvChannel(
+          av_channel_layout_channel_from_index(&*input_layout, channel)));
+    }
+    replacement_downmix.emplace(positions, DownmixLevelsOf(input));
   }
   av_channel_layout_uninit(&*output_layout);
   if (swr_init(replacement.get()) < 0) {
@@ -531,6 +340,9 @@ absl::Status AudioConverter::ConfigureResampler(const DecodedAudioBuffer& input,
     return absl::InvalidArgumentError("Could not initialise audio resampler");
   }
   state_->resampler = std::move(replacement);
+  state_->downmix = std::move(replacement_downmix);
+  state_->resampler_channels =
+      downmix ? input_layout->nb_channels : state_->config.output_channel_count;
   av_channel_layout_uninit(&state_->input_layout);
   if (av_channel_layout_copy(&state_->input_layout, &*input_layout) < 0) {
     av_channel_layout_uninit(&*input_layout);
@@ -545,68 +357,14 @@ absl::Status AudioConverter::ConfigureResampler(const DecodedAudioBuffer& input,
   return absl::OkStatus();
 }
 
-void AudioConverter::ApplyGain(ConvertedAudio& output) {
-  const bool outside_preserved_range =
-      (state_->time_stretch_ratio < state_->config.minimum_audible_rate ||
-       state_->time_stretch_ratio > state_->config.maximum_audible_rate);
-  state_->target_gain = state_->config.muted || outside_preserved_range
-                            ? 0.0F
-                            : state_->config.volume;
-  if (state_->ramp_remaining == 0 &&
-      state_->current_gain != state_->target_gain) {
-    state_->ramp_remaining = state_->config.gain_ramp_frames;
-    if (state_->ramp_remaining == 0) {
-      state_->current_gain = state_->target_gain;
-    }
+void AudioConverter::PostProcess(ConvertedAudio& output) {
+  if (state_->downmix.has_value()) {
+    std::vector<float> stereo(static_cast<size_t>(output.frame_count) * 2U);
+    state_->downmix->Apply(output.samples, output.frame_count, stereo);
+    output.samples = std::move(stereo);
   }
-  ApplyGainRamp(output);
-  SmoothOutputBoundary(output);
-}
-
-void AudioConverter::ApplyGainRamp(ConvertedAudio& output) {
-  for (int32_t frame = 0; frame < output.frame_count; ++frame) {
-    if (state_->ramp_remaining > 0) {
-      state_->current_gain += (state_->target_gain - state_->current_gain) /
-                              static_cast<float>(state_->ramp_remaining);
-      --state_->ramp_remaining;
-    }
-    for (int32_t channel = 0; channel < output.channel_count; ++channel) {
-      const size_t index = (static_cast<size_t>(frame) *
-                            static_cast<size_t>(output.channel_count)) +
-                           static_cast<size_t>(channel);
-      output.samples.at(index) *= state_->current_gain;
-    }
-  }
-}
-
-void AudioConverter::SmoothOutputBoundary(ConvertedAudio& output) {
-  if (output.frame_count > 0) {
-    if (state_->has_last_output && state_->boundary_smoothing_pending) {
-      const int32_t ramp_frames = std::min(128, output.frame_count);
-      for (int32_t channel = 0; channel < output.channel_count; ++channel) {
-        const auto channel_index = static_cast<size_t>(channel);
-        const float correction = state_->last_output_samples.at(channel_index) -
-                                 output.samples.at(channel_index);
-        for (int32_t frame = 0; frame < ramp_frames; ++frame) {
-          const float weight = 1.0F - (static_cast<float>(frame) /
-                                       static_cast<float>(ramp_frames));
-          const size_t index = (static_cast<size_t>(frame) *
-                                static_cast<size_t>(output.channel_count)) +
-                               channel_index;
-          output.samples.at(index) += correction * weight;
-        }
-      }
-    }
-    for (int32_t channel = 0; channel < output.channel_count; ++channel) {
-      const size_t index = (static_cast<size_t>(output.frame_count - 1) *
-                            static_cast<size_t>(output.channel_count)) +
-                           static_cast<size_t>(channel);
-      state_->last_output_samples.at(static_cast<size_t>(channel)) =
-          output.samples.at(index);
-    }
-    state_->has_last_output = true;
-    state_->boundary_smoothing_pending = false;
-  }
+  state_->rate_gain.Process(output.samples, output.frame_count,
+                            output.channel_count, output.sample_rate);
 }
 
 absl::StatusOr<ConvertedAudio> AudioConverter::Convert(
@@ -661,14 +419,13 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Convert(
   if (capacity < 0 || capacity > std::numeric_limits<int32_t>::max()) {
     return absl::ResourceExhaustedError("Audio conversion buffer is too large");
   }
-  ConvertedAudio output{
-      .presentation_time = state_->next_time,
-      .frame_count = 0,
-      .sample_rate = state_->config.output_sample_rate,
-      .channel_count = state_->config.output_channel_count,
-      .samples = std::vector<float>(
-          static_cast<size_t>(capacity) *
-          static_cast<size_t>(state_->config.output_channel_count))};
+  ConvertedAudio output{.presentation_time = state_->next_time,
+                        .frame_count = 0,
+                        .sample_rate = state_->config.output_sample_rate,
+                        .channel_count = state_->config.output_channel_count,
+                        .samples = std::vector<float>(
+                            static_cast<size_t>(capacity) *
+                            static_cast<size_t>(state_->resampler_channels))};
   std::array<const uint8_t*, DecodedAudioBuffer::kMaxPlanes> input_planes{};
   const bool planar = av_sample_fmt_is_planar(input_format) != 0;
   const size_t plane_count =
@@ -689,24 +446,8 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Convert(
   }
   output.frame_count = converted;
   output.samples.resize(static_cast<size_t>(converted) *
-                        static_cast<size_t>(output.channel_count));
-  if (state_->config.preserves_pitch &&
-      state_->time_stretch_ratio >= state_->config.minimum_audible_rate &&
-      state_->time_stretch_ratio <= state_->config.maximum_audible_rate) {
-    ApplyWsola(output.samples, output.frame_count, output.channel_count,
-               output.sample_rate, state_->time_stretch_ratio);
-    ApplyResampling(output.samples, output.frame_count, output.channel_count,
-                    state_->display_resample_ratio);
-  } else if (!state_->config.preserves_pitch &&
-             state_->time_stretch_ratio >=
-                 state_->config.minimum_audible_rate &&
-             state_->time_stretch_ratio <=
-                 state_->config.maximum_audible_rate) {
-    ApplyResampling(
-        output.samples, output.frame_count, output.channel_count,
-        state_->time_stretch_ratio * state_->display_resample_ratio);
-  }
-  ApplyGain(output);
+                        static_cast<size_t>(state_->resampler_channels));
+  PostProcess(output);
   state_->total_output_frames += output.frame_count;
   const int64_t output_duration =
       av_rescale_q(state_->total_output_frames,
@@ -734,7 +475,7 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Drain() {
     return absl::ResourceExhaustedError("Audio drain buffer is too large");
   }
   output.samples.resize(static_cast<size_t>(delay) *
-                        static_cast<size_t>(output.channel_count));
+                        static_cast<size_t>(state_->resampler_channels));
   std::array<uint8_t*, 1> output_planes = {
       {reinterpret_cast<uint8_t*>(output.samples.data())}};
   const int converted =
@@ -745,24 +486,8 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Drain() {
   }
   output.frame_count = converted;
   output.samples.resize(static_cast<size_t>(converted) *
-                        static_cast<size_t>(output.channel_count));
-  if (state_->config.preserves_pitch &&
-      state_->time_stretch_ratio >= state_->config.minimum_audible_rate &&
-      state_->time_stretch_ratio <= state_->config.maximum_audible_rate) {
-    ApplyWsola(output.samples, output.frame_count, output.channel_count,
-               output.sample_rate, state_->time_stretch_ratio);
-    ApplyResampling(output.samples, output.frame_count, output.channel_count,
-                    state_->display_resample_ratio);
-  } else if (!state_->config.preserves_pitch &&
-             state_->time_stretch_ratio >=
-                 state_->config.minimum_audible_rate &&
-             state_->time_stretch_ratio <=
-                 state_->config.maximum_audible_rate) {
-    ApplyResampling(
-        output.samples, output.frame_count, output.channel_count,
-        state_->time_stretch_ratio * state_->display_resample_ratio);
-  }
-  ApplyGain(output);
+                        static_cast<size_t>(state_->resampler_channels));
+  PostProcess(output);
   state_->total_output_frames += output.frame_count;
   const int64_t output_duration =
       av_rescale_q(state_->total_output_frames,
@@ -774,38 +499,21 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Drain() {
 }
 
 absl::Status AudioConverter::SetVolume(float volume) {
-  if (!std::isfinite(volume) || volume < 0.0F || volume > 1.0F) {
-    return absl::InvalidArgumentError(
-        "Audio volume must be in the range 0 to 1");
-  }
-  state_->config.volume = volume;
-  return absl::OkStatus();
+  return state_->rate_gain.SetVolume(volume);
 }
 
-void AudioConverter::SetMuted(bool muted) { state_->config.muted = muted; }
+void AudioConverter::SetMuted(bool muted) { state_->rate_gain.SetMuted(muted); }
 
 absl::Status AudioConverter::SetTimeStretchRatio(double ratio) {
-  if (!std::isfinite(ratio) || ratio < 0.0) {
-    return absl::InvalidArgumentError("Audio playback rate is invalid");
-  }
-  state_->boundary_smoothing_pending = ratio != state_->time_stretch_ratio;
-  state_->time_stretch_ratio = ratio;
-  return absl::OkStatus();
+  return state_->rate_gain.SetTimeStretchRatio(ratio);
 }
 
 void AudioConverter::SetPreservesPitch(bool preserves_pitch) {
-  state_->boundary_smoothing_pending =
-      preserves_pitch != state_->config.preserves_pitch;
-  state_->config.preserves_pitch = preserves_pitch;
+  state_->rate_gain.SetPreservesPitch(preserves_pitch);
 }
 
 absl::Status AudioConverter::SetDisplayResampleRatio(double ratio) {
-  if (!std::isfinite(ratio) || ratio <= 0.0) {
-    return absl::InvalidArgumentError("Display resample ratio is invalid");
-  }
-  state_->boundary_smoothing_pending = ratio != state_->display_resample_ratio;
-  state_->display_resample_ratio = ratio;
-  return absl::OkStatus();
+  return state_->rate_gain.SetDisplayResampleRatio(ratio);
 }
 
 void AudioConverter::Reset() {
@@ -816,12 +524,7 @@ void AudioConverter::Reset() {
   state_->next_time = MediaTime::Unknown();
   state_->time_anchor = MediaTime::Unknown();
   state_->total_output_frames = 0;
-  state_->current_gain = state_->config.muted ? 0.0F : state_->config.volume;
-  state_->target_gain = state_->current_gain;
-  state_->ramp_remaining = 0;
-  state_->last_output_samples.fill(0.0F);
-  state_->has_last_output = false;
-  state_->boundary_smoothing_pending = false;
+  state_->rate_gain.Reset();
 }
 
 }
