@@ -842,6 +842,7 @@ absl::StatusOr<uint64_t> PackedAudioDemuxer::Seek(const SeekPoint& point) {
   queue_.Reset(point.byte_offset);
   ended_ = false;
   failure_ = absl::OkStatus();
+  timestamp_90khz_.reset();
   total_samples_ = static_cast<uint64_t>(std::max<int64_t>(0, *sample));
   frames_ =
       static_cast<uint64_t>(std::ranges::distance(points_.begin(), found));
