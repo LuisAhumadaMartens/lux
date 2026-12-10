@@ -161,6 +161,24 @@ position. At 2× speed, a 120 ms output delay is 240 ms of media time. The clock
 uses the same conversion as it slews between latencies. A positive offset delays
 audio against video.
 
+The rate of that conversion is the rate of the audio that is queued, not the
+current playback rate. `SetPlaybackRate` changes the converter at once, but the
+ring and the sink's device queue keep the frames they already hold at the old
+rate for the length of the output delay. Each read record therefore carries the
+media rate of the first frame it took, taken from the ring segment (media
+microseconds per frame times the sample rate). `MediaClock::UpdateAudio` takes
+that rate as a third argument and keeps two linear segments of the audio
+timeline: the latest observation, and the last observation at the previous rate
+with the time at which the new rate was first read. The audible position is the
+timeline at the wall time of the sample being heard, which is the clock time
+minus the output delay and offset. A read inside the delay window before the rate
+change is placed on the old segment, so the position does not jump when the
+rate changes. The clock's own interpolation switches from the old rate to the new
+one at the same moment, one output delay after the first read at the new rate.
+Until a record reports a rate, or when the caller passes none, the clock falls
+back to the playback rate and the resample ratio. A second rate change inside one
+output delay discards the older segment; the next record corrects the difference.
+
 The frame queue gives the threshold to its `VideoFrameSelector`. The reference
 player refuses to start with a threshold outside 0 to 1000 percent or an offset
 beyond 10 seconds in either direction.
