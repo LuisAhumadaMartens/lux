@@ -43,6 +43,7 @@ target_link_libraries(penumbra_desktop
     "$<BUILD_INTERFACE:absl::status>"
     "$<BUILD_INTERFACE:absl::statusor>"
   PRIVATE
+    penumbra::reference_player
     absl::strings)
 target_include_directories(penumbra_desktop SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
 target_link_directories(penumbra_desktop PRIVATE ${FFMPEG_LIBRARY_DIRS})
