@@ -361,6 +361,37 @@ entries:
           codec: mp4a.40.2
           sample_rate: 48000
           channels: 1
+  - id: dash-generated-segment-base
+    title: DASH SegmentBase generated with FFmpeg
+    kind: generated
+    generator: test/conformance/generators/dash_muxer.sh
+    file: segment-base.mpd
+    provenance: FFmpeg dash muxer testsrc video and sine audio, encoded as two-second H.264 and AAC fragmented MP4 with a global SIDX in each track file and a SegmentBase MPD.
+    licence:
+      spdx: Apache-2.0
+      url: https://www.apache.org/licenses/LICENSE-2.0
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
+    redistributable: true
+    protocol: dash
+    container: dash
+    codecs: [avc1.42c01e, mp4a.40.2]
+    tags: [dash, fmp4, h264, aac, segment-base, generated]
+    platforms: [linux, macos]
+    expected:
+      outcome: plays
+      duration:
+        value: 2
+        timescale: 1
+      tracks:
+        - type: video
+          codec: avc1.42c01e
+          width: 160
+          height: 90
+          frame_rate: 10
+        - type: audio
+          codec: mp4a.40.2
+          sample_rate: 48000
+          channels: 1
   - id: apple-bipbop-advanced-hls
     title: Apple Bip Bop advanced HLS example with AVC and HEVC variants
     kind: remote
