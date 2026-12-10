@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -68,6 +70,13 @@ std::vector<std::int64_t> StartsMs(
     starts.push_back(sample.pts.value);
   }
   return starts;
+}
+
+std::shared_ptr<const penumbra::StreamInfo> Stated(std::uint32_t track_id) {
+  return std::make_shared<const penumbra::StreamInfo>(
+      Stream(track_id, track_id == kVideo ? penumbra::StreamType::kVideo
+                                          : penumbra::StreamType::kAudio)
+          .info);
 }
 
 class SampleStoreTest : public ::testing::Test {
@@ -358,8 +367,60 @@ TEST_F(SampleStoreTest, ClearStartsANewGeneration) {
   EXPECT_FALSE(audio.ended);
   EXPECT_TRUE(audio.buffered_end.is_unknown());
   EXPECT_EQ(store_.Ahead(MediaTime::Zero()), TimeDelta::Zero());
-  EXPECT_TRUE(store_.Append(kAudio, {Sample(kAudio, 0, 500, 10, true)}).ok());
+  std::vector<penumbra::EncodedSample> stated = {
+      Sample(kAudio, 0, 500, 10, true)};
+  stated.front().config_change = Stated(kAudio);
+  EXPECT_TRUE(store_.Append(kAudio, std::move(stated)).ok());
   EXPECT_TRUE(store_.HasUnread(kAudio));
+}
+
+TEST_F(SampleStoreTest, TheOpeningDescriptionLabelsSamplesThatStateNothing) {
+  EXPECT_TRUE(store_.Append(kAudio, {Sample(kAudio, 0, 500, 10, true)}).ok());
+  EXPECT_EQ(store_.Read(kAudio, 1).size(), 1U);
+}
+
+TEST_F(SampleStoreTest, ClearForgetsTheConfigurationLastStated) {
+  std::vector<penumbra::EncodedSample> first = {
+      Sample(kAudio, 0, 500, 10, true)};
+  first.front().config_change = Stated(kAudio);
+  ASSERT_TRUE(store_.Append(kAudio, std::move(first)).ok());
+  store_.Clear();
+  const absl::Status status =
+      store_.Append(kAudio, {Sample(kAudio, 0, 500, 10, true)});
+  EXPECT_EQ(status.code(), absl::StatusCode::kInvalidArgument);
+  const SampleStore::TrackLevel audio = *store_.Level(kAudio);
+  EXPECT_EQ(audio.retained_samples, 0U);
+  EXPECT_EQ(audio.bytes, 0U);
+  EXPECT_FALSE(store_.HasUnread(kAudio));
+}
+
+TEST_F(SampleStoreTest, ABatchWhoseFirstSampleStatesNothingIsRejectedWhole) {
+  store_.Clear();
+  std::vector<penumbra::EncodedSample> batch = {
+      Sample(kAudio, 0, 500, 10, true), Sample(kAudio, 500, 500, 10, true)};
+  batch.back().config_change = Stated(kAudio);
+  EXPECT_EQ(store_.Append(kAudio, std::move(batch)).code(),
+            absl::StatusCode::kInvalidArgument);
+  EXPECT_EQ(store_.Level(kAudio)->retained_samples, 0U);
+}
+
+TEST_F(SampleStoreTest, StatementsInOneGenerationCarryToLaterSamples) {
+  store_.Clear();
+  std::vector<penumbra::EncodedSample> first = {
+      Sample(kAudio, 0, 500, 10, true)};
+  first.front().config_change = Stated(kAudio);
+  ASSERT_TRUE(store_.Append(kAudio, std::move(first)).ok());
+  EXPECT_TRUE(store_.Append(kAudio, {Sample(kAudio, 500, 500, 10, true)}).ok());
+  const std::vector<penumbra::EncodedSample> read = store_.Read(kAudio, 2);
+  ASSERT_EQ(read.size(), 2U);
+  EXPECT_EQ(read[1].config_change, nullptr);
+}
+
+TEST_F(SampleStoreTest, ARewindKeepsTheConfigurationInEffect) {
+  AppendSeconds(2);
+  ASSERT_TRUE(store_.Rewind(MediaTime::Zero()));
+  EXPECT_TRUE(
+      store_.Append(kAudio, {Sample(kAudio, 2000, 500, 10, true)}).ok());
 }
 
 TEST(SampleStoreTracksTest, SetTracksReplacesTheTrackSetAndIgnoresDuplicates) {

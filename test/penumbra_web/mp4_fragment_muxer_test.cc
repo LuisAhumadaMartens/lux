@@ -1,7 +1,11 @@
 #include "penumbra/web/mse/mp4_fragment_muxer.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <ios>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -9,6 +13,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -21,8 +26,10 @@
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/web/mse/fragment_muxer.h"
+#include "penumbra/web/mse/mse_player.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/mp4_demuxer.h"
+#include "umbra/demux/ts_demuxer.h"
 
 namespace penumbra::web {
 namespace {
@@ -171,8 +178,7 @@ std::vector<uint8_t> Concatenate(const std::vector<SharedBytes>& parts) {
   return bytes;
 }
 
-void Demux(const std::vector<uint8_t>& bytes, Collector& output) {
-  umbra::demux::Mp4Demuxer demuxer(output);
+void Drain(umbra::demux::Demuxer& demuxer, const std::vector<uint8_t>& bytes) {
   demuxer.SetSourceInfo(bytes.size(), false);
   ASSERT_TRUE(demuxer.Append(0, SharedBytes::Copy(bytes)).ok());
   demuxer.EndOfInput();
@@ -184,6 +190,11 @@ void Demux(const std::vector<uint8_t>& bytes, Collector& output) {
     }
   }
   FAIL() << "the demuxer did not finish";
+}
+
+void Demux(const std::vector<uint8_t>& bytes, Collector& output) {
+  umbra::demux::Mp4Demuxer demuxer(output);
+  Drain(demuxer, bytes);
 }
 
 constexpr int64_t kBias = int64_t{10} * 90000;
@@ -645,6 +656,106 @@ TEST(Mp4FragmentMuxerTest, TimescaleFollowsTheStreamTimeBase) {
   EXPECT_EQ(output.samples[0].dts.value, 10 * 1000000);
   EXPECT_EQ(output.samples[0].duration.value, 33367);
 }
+
+std::vector<uint8_t> ReadFiles(const std::vector<std::string>& paths) {
+  std::vector<uint8_t> bytes;
+  for (const std::string& path : paths) {
+    std::ifstream file(std::string(LUX_TEST_DIR) + "/" + path,
+                       std::ios::binary);
+    EXPECT_TRUE(file.good()) << path;
+    bytes.insert(bytes.end(), std::istreambuf_iterator<char>(file),
+                 std::istreambuf_iterator<char>());
+  }
+  return bytes;
+}
+
+void Transmux(const StreamInfo& stream,
+              const std::vector<EncodedSample>& samples, size_t per_grant,
+              TimeDelta decode_bias, Collector& output) {
+  auto muxer = MakeMuxer(stream, decode_bias);
+  ASSERT_NE(muxer, nullptr);
+  const auto initialization = muxer->InitializationSegment();
+  ASSERT_TRUE(initialization.ok()) << initialization.status();
+  std::vector<SharedBytes> parts{*initialization};
+  const std::span<const EncodedSample> all(samples);
+  for (size_t first = 0; first < all.size(); first += per_grant) {
+    const auto media = muxer->MediaSegment(
+        all.subspan(first, std::min(per_grant, all.size() - first)));
+    ASSERT_TRUE(media.ok()) << media.status();
+    parts.push_back(media->bytes);
+  }
+  Demux(Concatenate(parts), output);
+}
+
+struct TransportStream {
+  std::string name;
+  std::vector<std::string> segments;
+};
+
+class TsTransmuxSyncTest : public ::testing::TestWithParam<TransportStream> {};
+
+TEST_P(TsTransmuxSyncTest, AudioAndVideoKeepTheirSourceTimestamps) {
+  const std::vector<uint8_t> file = ReadFiles(GetParam().segments);
+  Collector source;
+  umbra::demux::TsDemuxer demuxer(source);
+  ASSERT_NO_FATAL_FAILURE(Drain(demuxer, file));
+  ASSERT_EQ(source.streams.size(), 2U);
+
+  const MsePlayerOptions options;
+  bool has_video = false;
+  bool has_audio = false;
+  for (const StreamInfo& stream : source.streams) {
+    const bool video = std::holds_alternative<VideoInfo>(stream.format);
+    has_video = has_video || video;
+    has_audio = has_audio || std::holds_alternative<AudioInfo>(stream.format);
+    std::vector<EncodedSample> samples;
+    std::ranges::copy_if(source.samples, std::back_inserter(samples),
+                         [&stream](const EncodedSample& sample) {
+                           return sample.track_id == stream.track_id;
+                         });
+    ASSERT_FALSE(samples.empty());
+    Collector output;
+    ASSERT_NO_FATAL_FAILURE(Transmux(stream, samples,
+                                     video ? options.video_samples_per_grant
+                                           : options.audio_samples_per_grant,
+                                     options.decode_bias, output));
+    ASSERT_EQ(output.samples.size(), samples.size()) << stream.codec_string;
+
+    const auto bias = ToTimestamp(options.decode_bias, stream.time_base,
+                                  Rounding::kTowardZero);
+    ASSERT_TRUE(bias.has_value());
+    for (size_t index = 0; index < samples.size(); ++index) {
+      const EncodedSample& before = samples[index];
+      const EncodedSample& after = output.samples[index];
+      ASSERT_EQ(after.pts.time_base, before.pts.time_base);
+      ASSERT_EQ(after.dts.time_base, before.dts.time_base);
+      ASSERT_EQ(after.pts.value - bias->value, before.pts.value)
+          << stream.codec_string << " sample " << index;
+      ASSERT_EQ(after.dts.value - bias->value, before.dts.value)
+          << stream.codec_string << " sample " << index;
+    }
+  }
+  EXPECT_TRUE(has_video);
+  EXPECT_TRUE(has_audio);
+}
+
+INSTANTIATE_TEST_SUITE_P(
+    Streams, TsTransmuxSyncTest,
+    ::testing::Values(
+        TransportStream{.name = "H264Aac",
+                        .segments = {"umbra/demux/fixtures/h264_aac.ts"}},
+        TransportStream{
+            .name = "H264AacLateTimestamps",
+            .segments = {"umbra/demux/fixtures/h264_aac_rebased.ts"}},
+        TransportStream{.name = "HevcAc3",
+                        .segments = {"umbra/demux/fixtures/hevc_ac3.ts"}},
+        TransportStream{
+            .name = "TwoHlsSegments",
+            .segments = {"fixtures/web/mse_conformance/hls-ts-0.ts",
+                         "fixtures/web/mse_conformance/hls-ts-1.ts"}}),
+    [](const ::testing::TestParamInfo<TransportStream>& info) {
+      return info.param.name;
+    });
 
 }
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, resolve } from "node:path";
+import { extname, resolve, sep } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -11,7 +11,10 @@ const playwright = process.env.LUX_PLAYWRIGHT_PATH
 
 const repositoryRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
 const bindingsDirectory = resolve(repositoryRoot, process.env.LUX_WASM_BINDINGS_DIR ?? "build/wasm-release/web");
+const selectedBrowser = process.env.LUX_BROWSER;
+const browserName = selectedBrowser ?? "chromium";
 const skip = process.env.LUX_TEST_WASM_BINDINGS !== "1" && "needs the wasm-release module; set LUX_TEST_WASM_BINDINGS=1";
+const skipChromium = skip || (browserName !== "chromium" && "Chromium player element test");
 
 const types = new Map([
   [".mjs", "text/javascript"],
@@ -22,12 +25,17 @@ const types = new Map([
   [".m3u8", "application/vnd.apple.mpegurl"],
   [".mp4", "video/mp4"],
   [".m4s", "video/iso.segment"],
+  [".mpd", "application/dash+xml"],
+  [".ts", "video/mp2t"],
   [".webm", "video/webm"],
 ]);
 const routes = [
   ["/web/", resolve(repositoryRoot, "web")],
   ["/engine/", bindingsDirectory],
   ["/hls/", resolve(repositoryRoot, "test/fixtures/web/hls_menu")],
+  ["/mse/", resolve(repositoryRoot, "test/fixtures/web/mse_conformance")],
+  ["/av1.mp4", resolve(repositoryRoot, "test/fixtures/decode/av1_main.mp4")],
+  ["/progressive.mp4", resolve(repositoryRoot, "test/umbra/demux/fixtures/progressive_faststart.mp4")],
   ["/unsupported.webm", resolve(repositoryRoot, "test/umbra/demux/fixtures/webm_vp8_vorbis.webm")],
   ["/tokens.css", resolve(repositoryRoot, "antumbra/generated/design-tokens.css")],
 ];
@@ -40,12 +48,13 @@ before(async () => {
   if (skip) {
     return;
   }
+  assert.ok(["chromium", "firefox", "webkit"].includes(browserName), `Unsupported Playwright browser: ${browserName}`);
   server = createServer(async (request, response) => {
     const path = decodeURIComponent(request.url.split("?")[0]);
     for (const [prefix, target] of routes) {
       if (path === prefix || (prefix.endsWith("/") && path.startsWith(prefix))) {
         const file = prefix.endsWith("/") ? resolve(target, path.slice(prefix.length)) : target;
-        if (!file.startsWith(target)) {
+        if (prefix.endsWith("/") && !file.startsWith(target + sep)) {
           break;
         }
         try {
@@ -55,6 +64,10 @@ before(async () => {
           if (range) {
             const first = Number(range[1]);
             const last = Math.min(range[2] === "" ? body.length - 1 : Number(range[2]), body.length - 1);
+            if (first > last) {
+              response.writeHead(416, { ...headers, "content-range": `bytes */${body.length}` }).end();
+              return;
+            }
             response.writeHead(206, { ...headers, "content-range": `bytes ${first}-${last}/${body.length}` }).end(body.subarray(first, last + 1));
           } else {
             response.writeHead(200, headers).end(body);
@@ -77,7 +90,7 @@ before(async () => {
     server.listen(0, "127.0.0.1", resolveListen);
   });
   origin = `http://127.0.0.1:${server.address().port}`;
-  browser = await playwright.chromium.launch({ headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
+  browser = await playwright[browserName].launch();
 });
 
 after(async () => {
@@ -88,11 +101,14 @@ after(async () => {
   }
 });
 
-async function openEngine(settings, source) {
+async function openEngine(settings, source, initScript) {
   const context = await browser.newContext({ viewport: { width: 900, height: 600 } });
   const page = await context.newPage();
   const failures = [];
   page.on("pageerror", (error) => failures.push(error.message));
+  if (initScript) {
+    await page.addInitScript(initScript);
+  }
   await page.goto(`${origin}/`);
   await page.evaluate(async ({ values, src }) => {
     const { defineLuxPlayer } = await import("/web/lux_player_element.mjs");
@@ -120,6 +136,112 @@ async function openEngine(settings, source) {
 
 const fixture = (page, expression) => page.evaluate(`(() => { const { element, player } = globalThis.fixture; return (${expression}); })()`);
 
+const mseClips = selectedBrowser ? [
+  { format: "H.264/AAC progressive MP4", source: "/progressive.mp4", height: 90, audio: true },
+  { format: "H.264/AAC HLS TS", source: "/mse/hls-ts.m3u8", height: 90, audio: true, sync: { videoStartsLater: 1920 / 90000, audioEndsLater: 480 / 90000 } },
+  { format: "H.264/AAC HLS fMP4", source: "/mse/hls-fmp4.m3u8", height: 90, audio: true },
+  { format: "H.264/AAC DASH", source: "/mse/dash.mpd", height: 90, audio: true },
+] : [{ format: "AV1 progressive MP4", source: "/av1.mp4", height: 96, audio: false }];
+
+for (const clip of mseClips) {
+  test(`${browserName} plays ${clip.format} through MSE from a trusted click`, { skip }, async () => {
+    await playMseFromClick(clip);
+  });
+}
+
+function observeMsePlayback() {
+  const { prototype } = globalThis.MediaSource ?? globalThis.ManagedMediaSource;
+  const addSourceBuffer = prototype.addSourceBuffer;
+  globalThis.sourceBuffers = [];
+  prototype.addSourceBuffer = function (type) {
+    const buffer = addSourceBuffer.call(this, type);
+    globalThis.sourceBuffers.push({ type, buffer });
+    return buffer;
+  };
+
+  let playClick;
+  globalThis.playCalls = [];
+  document.addEventListener("click", (event) => {
+    if (event.isTrusted && event.composedPath().some((node) => node.dataset?.control === "play_pause")) {
+      playClick = event;
+    }
+  }, { capture: true });
+  const play = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function () {
+    globalThis.playCalls.push(playClick !== undefined && playClick.eventPhase !== Event.NONE);
+    return play.call(this);
+  };
+}
+
+async function assertSourceSync(page, { videoStartsLater, audioEndsLater }) {
+  const ranges = await page.evaluate(() => Object.fromEntries(globalThis.sourceBuffers.map(({ type, buffer }) => [
+    type.split("/")[0],
+    Array.from({ length: buffer.buffered.length }, (_, index) => ({ start: buffer.buffered.start(index), end: buffer.buffered.end(index) })),
+  ])));
+  const { video, audio } = ranges;
+  assert.deepEqual([video.length, audio.length], [1, 1], JSON.stringify(ranges));
+  const tolerance = 0.001;
+  assert.ok(Math.abs(video[0].start - audio[0].start - videoStartsLater) < tolerance, JSON.stringify(ranges));
+  assert.ok(Math.abs(audio[0].end - video[0].end - audioEndsLater) < tolerance, JSON.stringify(ranges));
+}
+
+async function playMseFromClick({ source, height, audio, sync }) {
+  const { context, page, failures } = await openEngine({}, source, observeMsePlayback);
+  try {
+    await page.waitForFunction(() => {
+      const { element, player } = globalThis.fixture;
+      const video = element.videoElement;
+      return video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA || video.error || player.error;
+    }, undefined, { timeout: 15000 });
+    const beforeClick = await page.evaluate(() => {
+      const { element, player } = globalThis.fixture;
+      const video = element.videoElement;
+      return { muted: video.muted, paused: video.paused, error: video.error?.message ?? player.error?.message ?? null, playCalls: globalThis.playCalls };
+    });
+    assert.deepEqual(beforeClick, { muted: false, paused: true, error: null, playCalls: [] });
+    await page.getByRole("button", { name: "Play", exact: true }).click({ timeout: 15000 });
+    await page.waitForFunction(() => {
+      const { element, player } = globalThis.fixture;
+      return (element.videoElement.ended && player.ended) || element.videoElement.error || player.error;
+    }, undefined, { timeout: 15000 });
+    const result = await page.evaluate(() => {
+      const { element, player, errors } = globalThis.fixture;
+      const video = element.videoElement;
+      const quality = video.getVideoPlaybackQuality();
+      return {
+        onMediaSource: video.currentSrc.startsWith("blob:"),
+        width: video.videoWidth,
+        height: video.videoHeight,
+        error: video.error?.message ?? player.error?.message ?? null,
+        playCalledDuringClick: globalThis.playCalls[0],
+        multipleFrames: quality.totalVideoFrames - quality.droppedVideoFrames > 1,
+        bufferedTracks: globalThis.sourceBuffers.map(({ type, buffer }) => ({
+          kind: type.split("/")[0],
+          reachedEnd: buffer.buffered.length > 0 && buffer.buffered.end(buffer.buffered.length - 1) >= 1.9,
+        })).sort((left, right) => left.kind.localeCompare(right.kind)),
+        errors,
+      };
+    });
+    const tracks = audio ? ["audio", "video"] : ["video"];
+    assert.deepEqual(result, {
+      onMediaSource: true,
+      width: 160,
+      height,
+      error: null,
+      playCalledDuringClick: true,
+      multipleFrames: true,
+      bufferedTracks: tracks.map((kind) => ({ kind, reachedEnd: true })),
+      errors: [],
+    });
+    if (sync) {
+      await assertSourceSync(page, sync);
+    }
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+}
+
 async function ready(page) {
   await page.waitForFunction(() => {
     const button = globalThis.fixture.element.shadowRoot.querySelector("[data-control=settings]");
@@ -132,7 +254,7 @@ async function openSettings(page) {
   await page.getByRole("menu").waitFor();
 }
 
-test("the settings menu lists audio and quality, and a choice changes the track on the player", { skip }, async () => {
+test("the settings menu lists audio and quality, and a choice changes the track on the player", { skip: skipChromium }, async () => {
   const { context, page, failures } = await openEngine({}, "/hls/master.m3u8");
   try {
     await ready(page);
@@ -178,7 +300,7 @@ test("the settings menu lists audio and quality, and a choice changes the track 
   }
 });
 
-test("a click and the shared keys play, pause and seek through the machine, and the seek bar follows", { skip }, async () => {
+test("a click and the shared keys play, pause and seek through the machine, and the seek bar follows", { skip: skipChromium }, async () => {
   const { context, page, failures } = await openEngine({}, "/hls/master.m3u8");
   try {
     await ready(page);
@@ -213,7 +335,7 @@ test("a click and the shared keys play, pause and seek through the machine, and 
   }
 });
 
-test("on the tv layout every control is reachable with the arrow keys and Enter alone", { skip }, async () => {
+test("on the tv layout every control is reachable with the arrow keys and Enter alone", { skip: skipChromium }, async () => {
   const { context, page, failures } = await openEngine({ "ui.spatial_navigation": "on" }, "/hls/master.m3u8");
   try {
     await ready(page);
@@ -255,7 +377,7 @@ test("on the tv layout every control is reachable with the arrow keys and Enter 
   }
 });
 
-test("a decode failure shows the error panel with the catalogue string", { skip }, async () => {
+test("a decode failure shows the error panel with the catalogue string", { skip: skipChromium }, async () => {
   const { context, page, failures } = await openEngine({}, "/unsupported.webm");
   try {
     const panel = page.locator("lux-player [part=error]");
@@ -268,7 +390,7 @@ test("a decode failure shows the error panel with the catalogue string", { skip 
   }
 });
 
-test("a stall shorter than the spinner delay shows no spinner", { skip }, async () => {
+test("a stall shorter than the spinner delay shows no spinner", { skip: skipChromium }, async () => {
   const { context, page, failures } = await openEngine({ "ui.spinner.delay_ms": 60000 }, "/hls/master.m3u8");
   try {
     const seen = await page.evaluate(() => new Promise((resolveSeen) => {

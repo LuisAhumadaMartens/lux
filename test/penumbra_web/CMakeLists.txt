@@ -6,6 +6,8 @@ add_executable(penumbra_web_mse_test
   web_port_test.cc)
 target_include_directories(penumbra_web_mse_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(penumbra_web_mse_test PRIVATE
+  LUX_TEST_DIR="${PROJECT_SOURCE_DIR}/test")
 target_link_libraries(penumbra_web_mse_test PRIVATE
   penumbra::web_mse
   penumbra::web_port
