@@ -36,8 +36,10 @@ class HarnessError(Exception):
     pass
 
 
-def merge_expectation(clip, require, allow):
+def merge_expectation(clip, require, allow, ends=None):
     merged = dict(clip)
+    if ends is not None:
+        merged["ends"] = ends
     merged["require"] = list(
         dict.fromkeys([*clip.get("require", []), *require]))
     if allow:
@@ -309,7 +311,8 @@ def run(options):
         raise HarnessError(f"no expectation at {expectation_source}: {error}") from error
     evidence.read_expectation(clip_text)
     expectation = merge_expectation(
-        json.loads(clip_text), split_rules(options.require), parse_allow(options.allow))
+        json.loads(clip_text), split_rules(options.require),
+        parse_allow(options.allow), False if options.no_end else None)
     expectation_text = json.dumps(expectation, indent=2) + "\n"
     expectation = evidence.read_expectation(expectation_text)
     directory = prepare_directory(options.output)
@@ -360,6 +363,7 @@ def parse(arguments):
     parser.add_argument("--expectations", type=pathlib.Path, default=DEFAULT_EXPECTATIONS)
     parser.add_argument("--require", default="")
     parser.add_argument("--allow", action="append", default=[])
+    parser.add_argument("--no-end", action="store_true")
     parser.add_argument("--set", action="append", default=[])
     parser.add_argument("--scenario", type=pathlib.Path)
     parser.add_argument("--transport", choices=("file", "http"), default="file")

@@ -113,9 +113,49 @@ endif()
 set(_evidence_playback "${CMAKE_CURRENT_SOURCE_DIR}/evidence_playback.py")
 set(_evidence_runs "${CMAKE_CURRENT_BINARY_DIR}/evidence-runs")
 
+set(_seek_scenarios "${CMAKE_CURRENT_BINARY_DIR}/evidence-scenarios")
+set(_make_seek_scenario "${CMAKE_SOURCE_DIR}/tools/evidence/make_seek_scenario.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${_make_seek_scenario}")
+
+function(lux_make_seek_scenario NAME)
+  cmake_parse_arguments(PARSE_ARGV 1 _seek
+    "STORM;PAUSED" "SEED;COUNT;DURATION_US;MODE;SETTLE_MS;OUT_VAR" "")
+  if(_seek_UNPARSED_ARGUMENTS OR _seek_KEYWORDS_MISSING_VALUES
+      OR NOT _seek_SEED OR NOT _seek_COUNT OR NOT _seek_DURATION_US
+      OR NOT _seek_OUT_VAR)
+    message(FATAL_ERROR
+      "lux_make_seek_scenario needs SEED, COUNT, DURATION_US and OUT_VAR: ${ARGN}")
+  endif()
+  set(_file "${_seek_scenarios}/${NAME}.json")
+  set(_arguments --seed "${_seek_SEED}" --count "${_seek_COUNT}"
+    --duration-us "${_seek_DURATION_US}" --output "${_file}")
+  if(_seek_MODE)
+    list(APPEND _arguments --mode "${_seek_MODE}")
+  endif()
+  if(_seek_SETTLE_MS)
+    list(APPEND _arguments --settle-ms "${_seek_SETTLE_MS}")
+  endif()
+  if(_seek_STORM)
+    list(APPEND _arguments --storm)
+  endif()
+  if(_seek_PAUSED)
+    list(APPEND _arguments --paused)
+  endif()
+  file(MAKE_DIRECTORY "${_seek_scenarios}")
+  execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${_make_seek_scenario}" ${_arguments}
+    RESULT_VARIABLE _status
+    ERROR_VARIABLE _error)
+  if(NOT _status EQUAL 0)
+    message(FATAL_ERROR "lux_make_seek_scenario(${NAME}) failed: ${_error}")
+  endif()
+  set(${_seek_OUT_VAR} "${_file}" PARENT_SCOPE)
+endfunction()
+
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "" "NAME;CLIP;SCENARIO;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END" "NAME;CLIP;SCENARIO;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -168,9 +208,16 @@ function(lux_add_evidence_test)
     foreach(_setting IN LISTS _evidence_SET)
       list(APPEND _command --set "${_setting}")
     endforeach()
+    if(_evidence_NO_END)
+      list(APPEND _command --no-end)
+    endif()
     if(_evidence_SCENARIO)
-      list(APPEND _command --scenario
-        "${CMAKE_CURRENT_SOURCE_DIR}/${_evidence_SCENARIO}")
+      if(IS_ABSOLUTE "${_evidence_SCENARIO}")
+        list(APPEND _command --scenario "${_evidence_SCENARIO}")
+      else()
+        list(APPEND _command --scenario
+          "${CMAKE_CURRENT_SOURCE_DIR}/${_evidence_SCENARIO}")
+      endif()
     endif()
     if("progressive" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_evidence_CLIP})
       list(APPEND _command --transport file)
@@ -221,6 +268,48 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     FROM play_through FAULT audio-gap EXPECT_FAILED C7
     REQUIRE ${_play_through_rules}
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
+endif()
+
+if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
+    AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  set(_seek_settle_ms 75)
+  set(_seek_range_us 9000000)
+  set(_headless_clock_rate_ppm 70000)
+  lux_make_seek_scenario(accurate-paused SEED 1 COUNT 200
+    DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms} PAUSED
+    OUT_VAR _accurate_paused)
+  lux_make_seek_scenario(accurate-playing SEED 2 COUNT 200
+    DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms}
+    OUT_VAR _accurate_playing)
+  lux_make_seek_scenario(fast-paused SEED 3 COUNT 100
+    DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms} MODE fast PAUSED
+    OUT_VAR _fast_paused)
+  lux_make_seek_scenario(storm-paused SEED 4 COUNT 100
+    DURATION_US ${_seek_range_us} SETTLE_MS 400 STORM PAUSED
+    OUT_VAR _storm_paused)
+  foreach(_id IN ITEMS stamped-h264-aac-mp4 stamped-vp9-opus-webm)
+    lux_add_evidence_test(NAME seek_random_accurate_frames CLIP "${_id}"
+      SCENARIO "${_accurate_paused}" NO_END
+      REQUIRE C0 C3 C4 C10 C12
+      ALLOW replaced_seeks=60)
+    lux_add_evidence_test(NAME seek_random_fast_frames CLIP "${_id}"
+      SCENARIO "${_fast_paused}" NO_END
+      REQUIRE C0 C3 C4 C10 C12
+      ALLOW replaced_seeks=30)
+    lux_add_evidence_test(NAME seek_storm_frames CLIP "${_id}"
+      SCENARIO "${_storm_paused}" NO_END
+      REQUIRE C0 C3 C4 C10
+      ALLOW replaced_seeks=99)
+  endforeach()
+  foreach(_id IN ITEMS
+      stamped-h264-aac-mp4
+      stamped-h264-aac-ts
+      stamped-vp9-opus-webm)
+    lux_add_evidence_test(NAME seek_random_accurate_audio CLIP "${_id}"
+      SCENARIO "${_accurate_playing}" NO_END
+      REQUIRE C0 C4 C8 C10 C12
+      ALLOW replaced_seeks=140 clock_rate_ppm=${_headless_clock_rate_ppm})
+  endforeach()
 endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET frame_stamp_tool)

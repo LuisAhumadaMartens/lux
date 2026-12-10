@@ -127,6 +127,13 @@ class ExpectationTest(unittest.TestCase):
             [], {"lateness_us": 9})
         self.assertEqual(merged["allow"], {"dropped_frames": 1, "lateness_us": 9})
 
+    def test_a_clip_that_ends_stops_ending_when_the_test_quits(self):
+        clip = {"schema": 1, "require": ["C0"], "ends": True}
+        self.assertFalse(
+            evidence_playback.merge_expectation(clip, [], {}, False)["ends"])
+        self.assertTrue(
+            evidence_playback.merge_expectation(clip, [], {})["ends"])
+
     def test_allowances_are_integers_or_pairs(self):
         self.assertEqual(
             evidence_playback.parse_allow(
@@ -189,6 +196,17 @@ class PlaybackTest(unittest.TestCase):
             self.assertTrue((self.workspace.output / name).is_file(), name)
         self.assertEqual(
             self.workspace.report()["result"], evidence.PASSED)
+
+    def test_a_run_that_never_ends_fails_c10_unless_the_test_quits(self):
+        lines = synthetic_log().splitlines()
+        unfinished = "\n".join(lines[:-1]) + "\n"
+        player = self.workspace.copying_player(unfinished)
+        status, _, _ = self.workspace.play(player, "--require", "C10")
+        self.assertEqual(status, 1)
+        self.assertEqual(rule_status(self.workspace.report(), "C10"), "failed")
+        status, output, errors = self.workspace.play(
+            player, "--require", "C10", "--no-end")
+        self.assertEqual((status, errors), (0, ""), output)
 
     def test_the_player_gets_software_decoding_settings_and_scenario(self):
         record = self.workspace.directory / "arguments.json"

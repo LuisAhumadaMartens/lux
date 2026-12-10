@@ -288,7 +288,9 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
   a later seek replaced may present nothing, and the last seek must present a frame. After an accurate seek, the
   first frame may follow the one at the target by as many frames as `presented_frames` grew between the last
   presented record before it and the frame itself, less one: a browser can composite a frame that its callback never
-  reports. The allowance never admits a frame before the target, and a fast seek has none.
+  reports. The allowance never admits a frame before the target, and a fast seek has none. `allow.replaced_seeks`
+  bounds the seeks that a later seek replaced before they presented, and the message counts the seeks that did, so
+  that a test of 200 seeks which waits too little cannot pass with a handful of them checked.
 - **C4** reports an old ticket after a newer one among the records of one kind, and a `video_presented` or
   `audio_rendered` record that comes strictly after the first `player_state` record of a newer ticket.
 - **C5** compares `pts_us` with `first_pts_us` plus the frame index times the frame duration, with exact fractions.
@@ -321,6 +323,8 @@ element and clock rules live in `tools/evidence/rules_element.py`.
   `seek` record started, before the first span of that ticket, belongs to the seek and is not counted.
 - **C8** takes the first span of the ticket of each accurate seek and compares its `pts_us` with `target_us`. A fast
   seek is not checked. A seek that a later seek replaced may render no audio, and the last seek must render some.
+  `allow.replaced_seeks` bounds how many may, and the message counts the seeks that did render audio, so a test of
+  200 seeks that waits too little cannot pass with a handful of them checked.
 - **C9** places each presented frame on the audio timeline. The span that covers the frame's `t` is the last span of
   the frame's ticket that started at or before `t` and has not yet played for its wall duration, `frames` over
   `sample_rate`. The position handed to the device at `t` is the span's `pts_us` plus the time since the span
@@ -350,7 +354,9 @@ element and clock rules live in `tools/evidence/rules_element.py`.
   with no `media_event` record.
 - **C12** reads `current_time_us` of `media_event` records in time order, and a decrease fails. A `seek` record and
   the events `seeking`, `emptied` and `loadstart` start a new run of positions, because a seek or a new load moves
-  `currentTime` and the event can come before or after the record.
+  `currentTime` and the event can come before or after the record. A fast seek whose `resolved_us` is below its
+  `target_us` may move `currentTime` back from the target to the key frame once: the `seeking` event that follows
+  such a record does not start the run, and the position after it does.
 - **C13** takes the `clock` records of each ticket, in time order. A record with a positive `rate_millionths` opens a
   stretch of presenting and the next `clock` record, a held clock or the end of the ticket's records closes it. The
   stretch is every `clock`, `video_presented` and `player_state` record in it that carries `clock_us`. The slope of a
@@ -402,6 +408,7 @@ because an expectation that is misread could let a run pass.
 | `allow.waiting_events` | `waiting` events that may occur (C11) | 0 |
 | `allow.silent_frames` | Audio frames of `audio_silence` that may occur (C7) | 0 |
 | `allow.skipped_audio_frames` | Audio frames of `audio_skipped` that may occur outside a seek (C7) | 0 |
+| `allow.replaced_seeks` | Seeks that a later seek may replace before they present a frame (C3) or, for accurate seeks, render audio (C8) | Any number |
 | `allow.lateness_us` | How late a frame may be taken (C6) | One frame duration |
 | `allow.clock_rate_ppm` | Tolerance of the clock rate against monotonic time (C13) | 2000 |
 | `allow.av_offset_us` | The lowest and highest offset of audio against video (C9) | −60000 and 40000, the failure bounds of ADR-0024 |
@@ -614,6 +621,7 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | Checker rules C1 to C6 and C14 | Done |
 | Checker rules C7 to C13 | Done (#963) |
 | `lux-cli --scenario` and `tools/evidence/make_seek_scenario.py` | Done (#964) |
+| Seek evidence tests: 200 random accurate seeks while paused on the MP4 and WebM clips (C3), 100 random fast seeks while paused on the same two (C3 with the key frame interval), a storm of 100 seeks that ends on the exact frame without a stale one (C3, C4), and 200 random accurate seeks while playing on the MP4, MPEG-TS and WebM clips with the audio onset within one sample (C8) | Done (#91). Open: a paused seek of the MPEG-TS clip presents no frame, an accurate seek while playing can present the frame after the target, and the fast seek of an MPEG-TS clip is accurate |
 | The evidence test harness (`test/conformance/evidence_playback.py`, `lux_add_evidence_test`) and the play-through tests of the MP4, MPEG-TS, WebM, 60 frames per second and B-frame clips, with three negative tests | Done (#965); [how to add one](../../test/conformance/README.md#evidence-tests) |
 | `rendition` records | Open (#966) |
 | The browser producer, with C0, C1, C3 and C5 on a stamped clip in Chromium | Done (#967) |

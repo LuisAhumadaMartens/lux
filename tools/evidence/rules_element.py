@@ -164,17 +164,30 @@ def waiting_events(log, expectation):
         f"{len(counted)} waiting events; {detail}")
 
 
+def _snapped_back(seek):
+    target = seek.get("target_us")
+    resolved = seek.get("resolved_us")
+    return (seek.get("mode") == "fast" and target is not None
+            and resolved is not None and resolved < target)
+
+
 def current_time_never_decreases(log, expectation):
     walk = _ordered(log.of_kind("media_event", "seek"))
     if not any(record.kind == "media_event" for record in walk):
         return evidence.not_evaluated("the log has no media_event record")
     problems = []
     last = None
+    snapped = False
     for record in walk:
         if record.kind == "seek" or record.get("event") in SEEK_BOUNDARY_EVENTS:
             last = None
+        if record.kind == "seek":
+            snapped = _snapped_back(record)
         current = record.get("current_time_us")
         if record.kind != "media_event" or current is None:
+            continue
+        if snapped and record.get("event") == "seeking":
+            snapped = False
             continue
         if last is not None and current < last.get("current_time_us"):
             problems.append((
