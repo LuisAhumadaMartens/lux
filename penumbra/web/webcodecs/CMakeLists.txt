@@ -1,4 +1,5 @@
-add_library(penumbra_web_webcodecs STATIC frame_output.cc output_path.cc)
+add_library(penumbra_web_webcodecs STATIC canvas_video_sink.cc frame_output.cc
+  output_path.cc)
 add_library(penumbra::web_webcodecs ALIAS penumbra_web_webcodecs)
 target_include_directories(penumbra_web_webcodecs PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")

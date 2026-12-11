@@ -208,6 +208,22 @@ the median of the last eight intervals. The port answers each tick on the contro
 3. The sink takes the due frame from the queue. With one, it asks the driver to draw it scaled to fit the canvas,
    honouring the stream's sample aspect ratio. With none, it draws nothing.
 
+### `CanvasVideoSink` and `WebCodecsFrameLoop`
+
+`CanvasVideoSink` is the `penumbra::VideoSink` over a `CanvasDriver`. `Start` hands the driver a `WebCodecsFrameLoop`,
+so the driver ticks only while the sink is started, and `Stop` (or destroying the sink) detaches the loop, clears the
+canvas when a frame was shown and stops the driver. A sink starts once. Everything runs on the control sequence.
+
+| Rule | Behaviour |
+|------|-----------|
+| Target time | The loop reads (media time, rate) from the supplied clock and runs the sink at `t + interval × rate`. A rate at or below zero, or an interval that is zero or not finite, adds nothing. The lead is capped at 250 ms, so a throttled tab cannot pull frames far ahead. A tick without a clock reading or with an unknown media time does nothing. |
+| One frame per tick | `RunFrame` calls `TakeDueFrame` once. With no due frame it draws nothing and the frame on screen stays. |
+| Draw request | The frame's identifier from its `VideoFrameHandle`, and a display size whose width is the frame width times the sample aspect ratio (set with `SetVideoInfo`) and whose height is the frame height. An unusable ratio leaves the frame size. |
+| Refusal | A frame without a `VideoFrameHandle` (not `kOpaque`), or a draw that fails, calls `OnFrameRefused` and counts as a dropped frame. The sink keeps drawing on later ticks. |
+| Frame on screen | The sink holds the newest frame it was given to draw, whether or not the draw succeeded, so one frame is open beyond the queue. A frame that cannot be named does not replace it. |
+| Context restored | The loop passes `OnContextRestored` to the sink, which draws the frame on screen again. A failed redraw is not a dropped frame, because the viewer was never owed a new frame. |
+| Quality | `PlaybackQuality` reports presented frames (successful draws) and dropped frames (refusals). |
+
 | Canvas event | Effect |
 |--------------|--------|
 | page hidden | no ticks; the reference player expires late frames itself, and audio continues |
