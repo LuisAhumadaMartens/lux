@@ -22,6 +22,7 @@ target_link_libraries(umbra_fetch
     "$<BUILD_INTERFACE:absl::status>"
     "$<BUILD_INTERFACE:absl::statusor>"
   PRIVATE
+    umbra::abr
     umbra::source
     absl::strings)
 lux_target_options(umbra_fetch)
