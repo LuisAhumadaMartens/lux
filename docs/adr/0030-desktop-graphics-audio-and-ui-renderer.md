@@ -541,7 +541,7 @@ display resample belongs to the Windows playback milestone that
 - X11: [Present extension protocol](https://gitlab.freedesktop.org/xorg/proto/xorgproto/-/blob/master/presentproto.txt)
 - Mesa: [lavapipe source](https://gitlab.freedesktop.org/mesa/mesa/-/tree/main/src/gallium/frontends/lavapipe) and
   [llvmpipe, which lavapipe builds on](https://docs.mesa3d.org/drivers/llvmpipe.html)
-- Vulkan: [VK_EXT_external_memory_dma_buf](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_external_memory_dma_buf.html);
+- Vulkan: [VK_EXT_external_memory_dma_buf](https://github.com/KhronosGroup/Vulkan-Docs/blob/main/appendices/VK_EXT_external_memory_dma_buf.adoc);
   [VA-API core API](https://intel.github.io/libva/group__api__core.html)
 - Text: [HarfBuzz](https://harfbuzz.github.io/) · [FreeType licence](https://freetype.org/license.html) ·
   [SheenBidi](https://github.com/Tehreer/SheenBidi) · [libunibreak](https://github.com/adah1972/libunibreak) ·
@@ -559,7 +559,7 @@ display resample belongs to the Windows playback milestone that
   [GLFW](https://www.glfw.org/) · [miniaudio](https://miniaud.io/) ·
   [Qt: LGPL obligations](https://www.qt.io/licensing/open-source-lgpl-obligations) ·
   [AccessKit](https://github.com/AccessKit/accesskit)
-- [mpv manual: video-sync](https://mpv.io/manual/stable/#options-video-sync)
+- [mpv manual: video-sync](https://mpv.io/manual/stable/#video-sync)
 - [ITU-R BT.2408](https://www.itu.int/rec/R-REC-BT.2408)
 - [ADR-0006](0006-platform-order.md), [ADR-0007](0007-ui-architecture.md),
   [ADR-0014](0014-dependency-and-licensing-policy.md), [ADR-0015](0015-threading-and-task-runners.md),

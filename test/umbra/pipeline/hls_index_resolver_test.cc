@@ -1,7 +1,6 @@
 #include "umbra/pipeline/hls_index_resolver.h"
 
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <vector>
 

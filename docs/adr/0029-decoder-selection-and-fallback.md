@@ -489,7 +489,7 @@ blocklisted candidate or give a secure stream a non-secure decoder.
 - [Chromium: gpu/config/gpu_driver_bug_list.json](https://chromium.googlesource.com/chromium/src/+/main/gpu/config/gpu_driver_bug_list.json)
   and [software_rendering_list.json](https://chromium.googlesource.com/chromium/src/+/main/gpu/config/software_rendering_list.json)
 - [Cobalt: starboard/player.h (`kSbPlayerErrorCapabilityChanged`)](https://github.com/youtube/cobalt/blob/main/starboard/player.h)
-- [mpv manual: `--hwdec`](https://mpv.io/manual/stable/#options-hwdec)
+- [mpv manual: `--hwdec`](https://mpv.io/manual/stable/#video)
 - [FFmpeg wiki: HWAccelIntro](https://trac.ffmpeg.org/wiki/HWAccelIntro)
 - [Apple: VTIsHardwareDecodeSupported](https://developer.apple.com/documentation/videotoolbox/vtishardwaredecodesupported(_:))
 - [W3C: Media Capabilities, `decodingInfo()`](https://www.w3.org/TR/media-capabilities/#dom-mediacapabilities-decodinginfo)

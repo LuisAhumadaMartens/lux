@@ -457,7 +457,7 @@ class PlayerCore final : public Player,
 
   PlayerConfig config_;
   std::shared_ptr<PlayerCallbacks> callbacks_;
-  Port& port_;
+  std::reference_wrapper<Port> port_;
   std::shared_ptr<ControlTaskRunner> control_;
   std::vector<Track> tracks_;
   SeekTicket ticket_;
@@ -998,7 +998,8 @@ absl::Status PlayerCore::Initialise() {
     return absl::UnimplementedError(
         "the reference player does not transform fragments");
   }
-  audio_converter_ = dynamic_cast<ReferenceAudioConverterProvider*>(&port_);
+  audio_converter_ =
+      dynamic_cast<ReferenceAudioConverterProvider*>(&port_.get());
   if (audio_converter_ != nullptr) {
     auto status = audio_converter_->ConfigureAudioRateRange(
         config_.minimum_audible_rate, config_.maximum_audible_rate);
@@ -1071,7 +1072,7 @@ absl::Status PlayerCore::InitialiseTrack(StreamConfig& stream) {
   request.stream = stream.info;
   request.mime_type = CapabilityMimeType(stream.info);
   request.encryption_scheme = stream.encryption_scheme;
-  auto capability = port_.QueryDecoding(request);
+  auto capability = port_.get().QueryDecoding(request);
   if (!capability.ok()) {
     return capability.status();
   }
@@ -1088,7 +1089,7 @@ absl::Status PlayerCore::InitialiseTrack(StreamConfig& stream) {
                               .monotonic_micros = monotonic_micros_,
                               .track_id = stream.info.track_id,
                               .consumed = ConsumptionNotifier()});
-    auto sink = port_.CreateVideoSink(stream.output_mode);
+    auto sink = port_.get().CreateVideoSink(stream.output_mode);
     if (!sink.ok()) {
       return sink.status();
     }
@@ -1105,7 +1106,7 @@ absl::Status PlayerCore::InitialiseTrack(StreamConfig& stream) {
         audio.sample_rate, true, monotonic_micros_,
         AudioRecording{.recorder = config_.evidence,
                        .track_id = stream.info.track_id});
-    auto sink = port_.CreateAudioSink();
+    auto sink = port_.get().CreateAudioSink();
     if (!sink.ok()) {
       return sink.status();
     }
@@ -1130,8 +1131,8 @@ absl::Status PlayerCore::InitialiseDecoders() {
     auto receiver =
         std::make_shared<DecoderReceiver>(weak, track.stream.info.track_id);
     DecoderChainConfig chain_config;
-    chain_config.factory = &port_;
-    chain_config.capabilities = &port_;
+    chain_config.factory = &port_.get();
+    chain_config.capabilities = &port_.get();
     chain_config.control = control_;
     chain_config.downstream = std::move(receiver);
     chain_config.stream = track.stream;
@@ -1169,7 +1170,7 @@ absl::Status PlayerCore::ValidateSample(const Track& track,
     return absl::InvalidArgumentError(
         "configuration change cannot change track identity");
   }
-  auto can_change = port_.CanChangeType(
+  auto can_change = port_.get().CanChangeType(
       track.stream,
       StreamConfig{.info = *sample.config_change,
                    .encryption_scheme = track.stream.encryption_scheme,

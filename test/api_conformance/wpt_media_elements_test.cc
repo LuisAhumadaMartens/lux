@@ -1276,7 +1276,7 @@ TEST(WptPublicPlayer, AddTextTrackFromUrlAddsTrackToList) {
   options.post_task = [&](std::function<void()> task,
                           std::chrono::microseconds) {
     {
-      const std::lock_guard<std::mutex> lock(mutex);
+      const std::scoped_lock lock(mutex);
       posted.push_back(std::move(task));
     }
     posted_signal.notify_all();
@@ -1301,7 +1301,7 @@ TEST(WptPublicPlayer, AddTextTrackFromUrlAddsTrackToList) {
       posted_signal.wait_until(lock, deadline, [&] { return !posted.empty(); });
       batch.swap(posted);
     }
-    for (std::function<void()>& task : batch) {
+    for (const std::function<void()>& task : batch) {
       task();
     }
   }

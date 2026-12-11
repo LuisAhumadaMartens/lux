@@ -94,6 +94,22 @@ class NativeScanTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA512 mismatch"):
                 native.verify_resource(self.resource)
 
+    def test_tagged_raw_source_matches_commit_file(self):
+        tag = "https://raw.githubusercontent.com/example/project/v1.0/COPYING"
+        commit = "a" * 40
+        pinned = f"https://raw.githubusercontent.com/example/project/{commit}/COPYING"
+        content = b"licence"
+        self.resource["downloadLocation"] = tag
+        self.resource["checksums"][0]["checksumValue"] = hashlib.sha512(content).hexdigest()
+        with mock.patch.object(native, "resolve_commit", return_value=commit), \
+                mock.patch.object(native, "download", side_effect=[content, content]) as download:
+            self.assertEqual(native.verify_resource(self.resource)["commit"], commit)
+            self.assertEqual(download.call_args_list, [mock.call(tag), mock.call(pinned)])
+        with mock.patch.object(native, "resolve_commit", return_value=commit), \
+                mock.patch.object(native, "download", side_effect=[content, b"different"]):
+            with self.assertRaisesRegex(ValueError, "differs"):
+                native.verify_resource(self.resource)
+
     def test_reviewed_helper_requires_exact_tree_and_clean_checkout(self):
         tree = native.HELPER_TREES["vcpkg-cmake"]
         port = {"name": "vcpkg-cmake"}
@@ -223,7 +239,8 @@ class NativeScanTest(unittest.TestCase):
     def test_nested_submodules_are_scanned(self):
         port = {"name": "a", "version": "1", "triplet": "arm64-osx"}
         root = {"name": "github.com/example/root", "commit": "a" * 40, "has_submodules": True,
-                "submodules": {"child": ("github.com", "example/child")}}
+                "submodules": {"child": ("github.com", "example/child"),
+                               "removed": ("github.com", "example/removed")}}
         packages, provenance, unresolved = {}, [], []
         with mock.patch.object(native, "gitlinks", side_effect=[
                 {"child": "b" * 40}, {"nested": "c" * 40}, {}]), \
@@ -251,7 +268,7 @@ class NativeScanTest(unittest.TestCase):
                 mock.patch.object(native.third_party, "read_json",
                                   side_effect=lambda path: documents[str(path)]), \
                 mock.patch.object(native, "verify_resource", return_value=resolved), \
-                mock.patch.object(native, "gitlinks", return_value={}):
+                mock.patch.object(native, "gitlinks", return_value={"vendor/undeclared": "c" * 40}):
             data, inventory, provenance, unresolved = native.build_input(pathlib.Path("installed"), "arm64-osx")
             self.assertEqual(len(data["results"][0]["packages"]), 1)
             self.assertEqual(inventory, ports)

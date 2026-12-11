@@ -6,13 +6,13 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/str_cat.h"
 #include "penumbra/desktop/video/gpu_presenter.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/presenter_selection.h"
 #include "penumbra/desktop/video/window_presenter.h"
 
 #ifdef __APPLE__
+#include "absl/strings/str_cat.h"
 #include "penumbra/desktop/video/metal_presenter.h"
 #endif
 

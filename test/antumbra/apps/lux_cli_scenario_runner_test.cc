@@ -1,6 +1,5 @@
 #include <array>
 #include <chrono>
-#include <cstddef>
 #include <functional>
 #include <optional>
 #include <sstream>

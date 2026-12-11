@@ -20,7 +20,9 @@ class PresenterHarness {
   virtual Presenter& GetPresenter() = 0;
   virtual absl::Status Refresh(const PresentRequest& request) = 0;
   virtual void SettleFeedback() = 0;
-  virtual bool ExpectsNoPresentationTimes() const { return false; }
+  [[nodiscard]] virtual bool ExpectsNoPresentationTimes() const {
+    return false;
+  }
   virtual DecodedVideoFrame MakeCpuFrame(MediaTime presentation_time) = 0;
 };
 

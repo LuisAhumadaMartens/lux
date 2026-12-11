@@ -400,9 +400,9 @@ that implement them, not through this ADR:
   [ADR-0021](0021-testing-strategy.md)
 - [Layering checks](../architecture/layering.md), [port contract](../architecture/port-contract.md),
   [media types](../architecture/media-types.md), [errors](../architecture/errors.md)
-- [ISO/IEC 14496-12: ISO base media file format](https://www.iso.org/standard/83102.html),
-  [ISO/IEC 23000-19: CMAF](https://www.iso.org/standard/85623.html),
-  [ISO/IEC 23009-1: DASH, including `emsg`](https://www.iso.org/standard/83314.html)
+- [ISO/IEC 14496-12: ISO base media file format](https://webstore.iec.ch/en/publication/74007),
+  [ISO/IEC 23000-19: CMAF](https://webstore.iec.ch/en/publication/92817),
+  [ISO/IEC 23009-1: DASH, including `emsg`](https://www.mpeg.org/standards/MPEG-DASH/1/)
 - [Apple: QuickTime edit list atom](https://developer.apple.com/documentation/quicktime-file-format/edit_list_atom),
   [Apple: audio priming and encoder delay in AAC](https://developer.apple.com/library/archive/documentation/QuickTime/QTFF/QTFFAppenG/QTFFAppenG.html)
 - [ITU-T H.222.0: MPEG-2 systems](https://www.itu.int/rec/T-REC-H.222.0)
@@ -422,7 +422,7 @@ that implement them, not through this ADR:
 - Chromium: [MP4 `track_run_iterator.cc` (edit lists)](https://chromium.googlesource.com/chromium/src/+/main/media/formats/mp4/track_run_iterator.cc),
   [MP2T `timestamp_unroller.h`](https://chromium.googlesource.com/chromium/src/+/main/media/formats/mp2t/timestamp_unroller.h),
   [`ffmpeg_demuxer.h`](https://chromium.googlesource.com/chromium/src/+/main/media/filters/ffmpeg_demuxer.h),
-  [The Rule of 2](https://chromium.googlesource.com/chromium/src/+/main/docs/security/rule-of-2.md)
+  [The Rule of 2](https://github.com/chromium/chromium/blob/main/docs/security/rule-of-2.md)
 - FFmpeg: [`avio.h` (custom I/O)](https://ffmpeg.org/doxygen/trunk/avio_8h.html),
   [packet side data](https://ffmpeg.org/doxygen/trunk/group__lavc__packet__side__data.html),
   [licence and legal considerations](https://ffmpeg.org/legal.html),

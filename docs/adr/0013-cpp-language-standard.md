@@ -110,7 +110,7 @@ use `CMAKE_CXX_STANDARD 23`, `CMAKE_CXX_STANDARD_REQUIRED ON` and
 - [Google C++ Style Guide: C++ version](https://google.github.io/styleguide/cppguide.html#C++_Version)
 - [Chromium: Modern C++ use in Chromium](https://chromium.googlesource.com/chromium/src/+/main/styleguide/c++/c++-features.md)
 - [Train IT: The result of the C++26 DIS ballot](https://train-it.eu/blog/cpp26-contracts-the-ballot-result/)
-- [cppreference: C++23 compiler support](https://en.cppreference.com/w/cpp/compiler_support/23)
+- [cppreference: C++23 compiler support](https://en.cppreference.com/cpp/compiler_support/23)
 - [libc++: C++23 status](https://libcxx.llvm.org/Status/Cxx23.html)
 - [libstdc++: C++23 status](https://gcc.gnu.org/onlinedocs/libstdc++/manual/status.html#status.iso.2023)
 - [ADR-0009: Toolchain](0009-toolchain.md)

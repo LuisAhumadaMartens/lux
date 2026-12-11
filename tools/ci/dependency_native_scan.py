@@ -26,7 +26,7 @@ ARCHIVE_SOURCE = re.compile(
 )
 RAW_SOURCE = re.compile(
     r"^https://raw\.githubusercontent\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/"
-    r"([a-f0-9]{40})/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)$"
+    r"([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)$"
 )
 HELPER_TREES = {
     "vcpkg-cmake": "16b9390dfeaca6df7288ba3f827e40e48e5fc942",
@@ -203,14 +203,14 @@ def collect_submodules(port, root, packages, provenance, unresolved):
             links = gitlinks(host, repository, commit)
             if declarations is None:
                 declarations = fetch_submodules(host, repository, commit) if links else {}
-            if set(links) != set(declarations):
+            if links.keys() - declarations.keys():
                 raise ValueError("submodule declarations and Git tree disagree")
         except (OSError, ValueError, KeyError, TypeError, configparser.Error) as error:
             unresolved.append(f"{port['name']}:{port['triplet']}: {name}@{commit}: {error}")
             continue
-        for path, (child_host, child_repo) in declarations.items():
+        for path, child_commit in links.items():
+            child_host, child_repo = declarations[path]
             try:
-                child_commit = links[path]
                 confirm_commit(child_host, child_repo, child_commit)
                 child_name = f"{child_host}/{child_repo}"
                 child_key = (child_name, child_commit)
@@ -343,15 +343,20 @@ def verify_resource(resource):
     location = resource.get("downloadLocation")
     raw = RAW_SOURCE.fullmatch(location) if isinstance(location, str) else None
     if raw:
-        repository, commit, file_path = raw.groups()
+        repository, ref, file_path = raw.groups()
         if any(part in (".", "..") for part in file_path.split("/")):
             raise ValueError("invalid raw source path")
         checksum = source_checksum(resource)
-        confirm_commit("github.com", repository, commit)
-        if hashlib.sha512(download(location)).hexdigest() != checksum:
-            raise ValueError(f"file SHA512 mismatch for {repository}@{commit}")
+        commit = resolve_commit("github.com", repository, ref)
+        original = download(location)
+        if hashlib.sha512(original).hexdigest() != checksum:
+            raise ValueError(f"file SHA512 mismatch for {repository}@{ref}")
+        if ref != commit:
+            pinned_url = f"https://raw.githubusercontent.com/{repository}/{commit}/{file_path}"
+            if original != download(pinned_url):
+                raise ValueError(f"tag file differs from commit file for {repository}@{ref}")
         return {"name": f"github.com/{repository}", "commit": commit,
-                "ref": commit, "sha512": checksum, "has_submodules": False, "archive": False}
+                "ref": ref, "sha512": checksum, "has_submodules": False, "archive": False}
     host, repository, ref, checksum = source_details(resource)
     commit = resolve_commit(host, repository, ref)
     original = download(archive_url(host, repository, ref))

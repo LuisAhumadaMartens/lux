@@ -1,6 +1,5 @@
 #include "penumbra/web/port/http_byte_stream_provider.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
