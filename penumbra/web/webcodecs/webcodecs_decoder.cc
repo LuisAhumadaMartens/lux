@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -193,7 +194,7 @@ class WebCodecsDecoder final : public Decoder {
     eos_requested_ = false;
     eos_reported_ = false;
     need_key_ = type_ == StreamType::kVideo;
-    timing_.clear();
+    ForgetTiming();
     configured_ = false;
     driver_->Reset();
     if (auto status = Configure(); !status.ok()) {
@@ -215,7 +216,7 @@ class WebCodecsDecoder final : public Decoder {
     if (driver_ != nullptr) {
       driver_->Close();
     }
-    timing_.clear();
+    ForgetTiming();
     return absl::OkStatus();
   }
 
@@ -390,10 +391,44 @@ class WebCodecsDecoder final : public Decoder {
   }
 
   void Remember(const PendingChunk& pending) {
+    if (type_ == StreamType::kAudio) {
+      if (audio_timing_.size() >= kMaxTimingEntries) {
+        audio_timing_.pop_front();
+      }
+      audio_timing_.push_back(pending.timing);
+      return;
+    }
     if (timing_.size() >= kMaxTimingEntries) {
       timing_.erase(timing_.begin());
     }
     timing_.emplace(pending.chunk.timestamp_us, pending.timing);
+  }
+
+  void ForgetTiming() {
+    timing_.clear();
+    audio_timing_.clear();
+  }
+
+  SampleTiming TakeAudioTiming(int64_t timestamp_us, int64_t output_micros) {
+    SampleTiming unmatched;
+    unmatched.presentation = MediaTime::FromMicroseconds(timestamp_us);
+    for (auto entry = audio_timing_.begin(); entry != audio_timing_.end();
+         ++entry) {
+      const auto presentation = entry->presentation.InMicroseconds();
+      int64_t span = output_micros;
+      if (entry->duration.is_finite()) {
+        span = std::max(span, entry->duration.InMicroseconds());
+      }
+      const int64_t distance = timestamp_us > presentation
+                                   ? timestamp_us - presentation
+                                   : presentation - timestamp_us;
+      if (distance <= span / 2) {
+        const SampleTiming matched = *entry;
+        audio_timing_.erase(audio_timing_.begin(), entry + 1);
+        return matched;
+      }
+    }
+    return unmatched;
   }
 
   SampleTiming TakeTiming(int64_t timestamp_us,
@@ -515,7 +550,10 @@ class WebCodecsDecoder final : public Decoder {
            PortErrorCategory::kDecode, RecoveryHint::kRecreate);
       return;
     }
-    const SampleTiming timing = TakeTiming(data.timestamp_us, std::nullopt);
+    const int64_t output_micros =
+        static_cast<int64_t>(frames) * 1'000'000 / data.sample_rate;
+    const SampleTiming timing =
+        TakeAudioTiming(data.timestamp_us, output_micros);
     const size_t start = TrimFrames(timing.trim_start, *period, frames);
     const size_t end = TrimFrames(timing.trim_end, *period, frames - start);
     const size_t kept = frames - start - end;
@@ -584,7 +622,7 @@ class WebCodecsDecoder final : public Decoder {
                       .category = PortErrorCategory::kDecode,
                       .recovery = RecoveryHint::kTransient});
     need_key_ = type_ == StreamType::kVideo;
-    timing_.clear();
+    ForgetTiming();
     configured_ = false;
     driver_->Reset();
     if (auto status = Configure(); !status.ok()) {
@@ -613,6 +651,7 @@ class WebCodecsDecoder final : public Decoder {
   bool stopped_ = false;
   absl::Status delivery_;
   std::multimap<int64_t, SampleTiming> timing_;
+  std::deque<SampleTiming> audio_timing_;
 };
 
 }

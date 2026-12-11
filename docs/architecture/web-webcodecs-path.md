@@ -101,6 +101,14 @@ keeps a map from that timestamp to the sample's exact `MediaTime` and duration u
 outputs come back in presentation order and `MediaTime` can be finer than a microsecond. An output with no entry in
 the map (the browser changed its timestamp) keeps the microsecond value.
 
+An audio decoder does not rely on exact timestamps. A browser derives audio timestamps from the first chunk's time and
+the decoded frame count, so they drift from the demuxer's millisecond-rounded packet times: Chromium 159 returns the last
+packet of a 48 kHz Opus WebM at 113000 µs when the packet was written at 114000 µs. The decoder instead keeps the audio
+packets in decode order and gives each output to the first packet whose time lies within half the longer of the packet's
+duration and the output's duration. Packets before the match produced no output and are dropped. An output that matches
+no packet keeps the browser's time and has no trim, and a seek or a replacement probe forgets every pending packet.
+The decoder assumes one output per audio chunk, as every codec in the candidate list produces.
+
 ## The decoder
 
 ### States of a `CodecDriver`

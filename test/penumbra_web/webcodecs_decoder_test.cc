@@ -1282,6 +1282,121 @@ TEST(WebCodecsDecoderAudioTest, TrimsBothEndsOfEveryPlaneAndAdvancesTheTime) {
             (std::vector<float>{7.0F, 8.0F}));
 }
 
+void OutputAudio(const Harness& harness, int64_t micros, int32_t frames) {
+  const std::vector<float> planes(static_cast<size_t>(frames), 0.5F);
+  AudioDataOutput data;
+  data.configuration = harness.Configuration();
+  data.timestamp_us = micros;
+  data.frame_count = frames;
+  data.sample_rate = 48000;
+  data.channel_count = 1;
+  data.planes = planes;
+  harness.codec->sink->OnAudioData(data);
+}
+
+StreamInfo MonoAudioStream() {
+  StreamInfo info = AudioStream();
+  std::get<AudioInfo>(info.format).channel_count = 1;
+  std::get<AudioInfo>(info.format).channel_mask = 0x4U;
+  return info;
+}
+
+EncodedSample AudioPacket(int64_t micros) {
+  return Sample(kAudioTrack, micros, false, 20000);
+}
+
+void WriteEach(const Harness& harness, std::vector<EncodedSample> samples,
+               SeekTicket ticket = kFirstTicket) {
+  for (EncodedSample& sample : samples) {
+    harness.Dequeue(0);
+    ASSERT_TRUE(harness.Write({std::move(sample)}, ticket).ok());
+  }
+}
+
+TEST(WebCodecsDecoderAudioTest,
+     TrimsTheLastPacketWhenTheBrowserNormalisesItsTimestamp) {
+  const Harness harness(MonoAudioStream());
+  harness.Configured();
+  const std::vector<int64_t> inputs = {-7000, 14000, 34000, 54000,
+                                       74000, 94000, 114000};
+  const std::vector<int64_t> outputs = {-7000, 13000, 33000, 53000,
+                                        73000, 93000, 113000};
+  std::vector<EncodedSample> samples;
+  samples.reserve(inputs.size());
+  for (const int64_t micros : inputs) {
+    samples.push_back(AudioPacket(micros));
+  }
+  samples.back().trim_end = {.value = 648, .time_base = Rational::Of(1, 48000)};
+  WriteEach(harness, samples);
+  for (const int64_t micros : outputs) {
+    OutputAudio(harness, micros, 960);
+  }
+  const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
+  ASSERT_EQ(buffers.size(), outputs.size());
+  for (size_t index = 0; index + 1 < buffers.size(); ++index) {
+    EXPECT_EQ(buffers[index]->frame_count, 960);
+    EXPECT_EQ(buffers[index]->presentation_time,
+              MediaTime::FromMicroseconds(inputs[index]));
+  }
+  EXPECT_EQ(buffers.back()->frame_count, 312);
+  EXPECT_EQ(buffers.back()->presentation_time,
+            MediaTime::FromMicroseconds(114000));
+}
+
+TEST(WebCodecsDecoderAudioTest, SkipsPacketsTheBrowserProducedNoOutputFor) {
+  const Harness harness(MonoAudioStream());
+  harness.Configured();
+  std::vector<EncodedSample> samples = {AudioPacket(0), AudioPacket(20000),
+                                        AudioPacket(40000)};
+  samples.back().trim_end = {.value = 480, .time_base = Rational::Of(1, 48000)};
+  WriteEach(harness, samples);
+  OutputAudio(harness, 40000, 960);
+  const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
+  ASSERT_EQ(buffers.size(), 1U);
+  EXPECT_EQ(buffers.front()->frame_count, 480);
+  EXPECT_EQ(buffers.front()->presentation_time,
+            MediaTime::FromMicroseconds(40000));
+}
+
+TEST(WebCodecsDecoderAudioTest, KeepsTheQueueWhenAnOutputMatchesNothing) {
+  const Harness harness(MonoAudioStream());
+  harness.Configured();
+  std::vector<EncodedSample> samples = {AudioPacket(100000)};
+  samples.back().trim_end = {.value = 480, .time_base = Rational::Of(1, 48000)};
+  WriteEach(harness, samples);
+  OutputAudio(harness, 500000, 960);
+  OutputAudio(harness, 99000, 960);
+  const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
+  ASSERT_EQ(buffers.size(), 2U);
+  EXPECT_EQ(buffers[0]->frame_count, 960);
+  EXPECT_EQ(buffers[0]->presentation_time, MediaTime::FromMicroseconds(500000));
+  EXPECT_EQ(buffers[1]->frame_count, 480);
+  EXPECT_EQ(buffers[1]->presentation_time, MediaTime::FromMicroseconds(100000));
+}
+
+TEST(WebCodecsDecoderAudioTest, ASeekForgetsThePacketsOfTheOldPosition) {
+  const Harness harness(MonoAudioStream());
+  harness.Configured();
+  std::vector<EncodedSample> samples = {AudioPacket(0), AudioPacket(20000)};
+  samples.back().trim_end = {.value = 480, .time_base = Rational::Of(1, 48000)};
+  WriteEach(harness, samples);
+  ASSERT_TRUE(harness.decoder->Flush(2).ok());
+  harness.Configured();
+  harness.callbacks->events.clear();
+  std::vector<EncodedSample> after = {AudioPacket(1000000),
+                                      AudioPacket(1020000)};
+  after.back().trim_end = {.value = 240, .time_base = Rational::Of(1, 48000)};
+  WriteEach(harness, after, 2);
+  OutputAudio(harness, 1000000, 960);
+  OutputAudio(harness, 1019000, 960);
+  const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
+  ASSERT_EQ(buffers.size(), 2U);
+  EXPECT_EQ(buffers[0]->frame_count, 960);
+  EXPECT_EQ(buffers[1]->frame_count, 720);
+  EXPECT_EQ(buffers[1]->presentation_time,
+            MediaTime::FromMicroseconds(1020000));
+}
+
 TEST(WebCodecsDecoderAudioTest, DoesNotReapplyOpusHeaderPreSkipAfterASeek) {
   StreamInfo info = AudioStream();
   info.codec = CodecId::kOpus;
