@@ -1391,7 +1391,7 @@ TEST(WebCodecsDecoderAudioTest, RejectsAnExtremelyDistantTimestampMatch) {
   const Harness harness(MonoAudioStream());
   harness.Configured();
   constexpr int64_t kDistantTime =
-      std::numeric_limits<int64_t>::max() / 2 + 100000;
+      (std::numeric_limits<int64_t>::max() / 2) + 100000;
   WriteEach(harness, {AudioPacket(-kDistantTime)});
   OutputAudio(harness, kDistantTime, 960);
   const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
@@ -1408,6 +1408,7 @@ TEST(WebCodecsDecoderAudioTest, KeepsATimelineGapTheBrowserDoesNotReproduce) {
   const std::vector<int64_t> outputs = {-7000, 13000, 33000, 53000,
                                         73000, 93000, 113000};
   std::vector<EncodedSample> samples;
+  samples.reserve(inputs.size());
   for (const int64_t micros : inputs) {
     samples.push_back(AudioPacket(micros));
   }
@@ -1434,6 +1435,7 @@ TEST(WebCodecsDecoderAudioTest, KeepsTwoTimelineGapsInARow) {
   const std::vector<int64_t> inputs = {0, 20000, 500000, 520000, 900000};
   const std::vector<int64_t> outputs = {0, 20000, 40000, 60000, 80000};
   std::vector<EncodedSample> samples;
+  samples.reserve(inputs.size());
   for (const int64_t micros : inputs) {
     samples.push_back(AudioPacket(micros));
   }
