@@ -38,6 +38,8 @@ class AvSyncCapture final {
   [[nodiscard]] double CaptureTimeMilliseconds() const;
   [[nodiscard]] MediaTime PlaybackMediaTime(
       std::chrono::microseconds elapsed) const;
+  [[nodiscard]] std::optional<MediaTime> AudioStartMediaTime(
+      double capture_ms) const;
   void SetPlayerMediaTime(MediaTime time);
   [[nodiscard]] std::optional<MediaTime> PlayerMediaTime() const;
   [[nodiscard]] std::vector<AvSyncVideoObservation> Video() const;
@@ -50,10 +52,13 @@ class AvSyncCapture final {
  private:
   static constexpr int64_t kNoPlayerMediaTime =
       std::numeric_limits<int64_t>::min();
+  static constexpr int64_t kNoAudioCapture =
+      std::numeric_limits<int64_t>::min();
 
   std::chrono::steady_clock::time_point start_;
   double playback_rate_;
   std::atomic<int64_t> player_media_time_us_{kNoPlayerMediaTime};
+  std::atomic<int64_t> first_audio_capture_us_{kNoAudioCapture};
   mutable std::mutex mutex_;
   std::vector<AvSyncVideoObservation> video_;
   std::vector<AvSyncAudioObservation> audio_;

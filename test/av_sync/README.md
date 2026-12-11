@@ -183,6 +183,21 @@ TMPDIR="$PWD/build" python3 test/av_sync/capture_integration.py \
   "$PWD/build/debug/test/av_sync_capture_runner" "$PWD/tools/av_sync/av_sync.py" 2.0
 ```
 
+The `--container ts` variant of the same script plays an MPEG-TS clip whose
+first video frame starts 21.333 ms after the audio. The opening frame is due
+only once the clock passes that start, and the frame after it becomes due 40 ms
+later, so the presenter has a 40 ms window to take the opening flash. The audio
+sink reads its first windows in a burst while it fills the ring, so the
+player's clock runs ahead of the capture clock by tens of milliseconds at that
+moment. A presenter that followed the player's clock found the second frame
+already due, dropped the opening flash and left 599 flashes against 600 beeps.
+Until the first frame is presented, the presenter therefore times frames from
+the capture time of the first audio window, which is when the clip starts to
+sound, and it follows the player's clock afterwards. The runner also publishes
+the player's media time after every task it runs, because startup decoding
+posts tasks back to back. The variant fails when the first captured frame is
+not the opening flash or when the analyser does not find every marker.
+
 The reference player holds decoding until its audio ring and frame queue have
 room, reports `kReady` when output is presentable and reports end of playback
 only after the sinks have taken the last frame and audio. Umbra creates the

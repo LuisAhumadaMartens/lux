@@ -270,15 +270,19 @@ int RunCapture(int argc, char** argv) {
     return 1;
   }
   player->Play([](const umbra::player::PlayResult&) {});
+  const auto publish_time = [&] {
+    capture->SetPlayerMediaTime(penumbra::MediaTime::FromMicroseconds(
+        std::llround(player->current_time() * 1'000'000.0)));
+  };
   const auto deadline = std::chrono::steady_clock::now() +
                         std::chrono::seconds(arguments->timeout_seconds);
   while (!player->ended() && !player->error().has_value() &&
          std::chrono::steady_clock::now() < deadline) {
-    while (tasks.RunReady()) {
-    }
+    do {
+      publish_time();
+    } while (tasks.RunReady());
     player->DispatchEvents();
-    capture->SetPlayerMediaTime(penumbra::MediaTime::FromMicroseconds(
-        std::llround(player->current_time() * 1'000'000.0)));
+    publish_time();
     tasks.Wait();
   }
   player->DispatchEvents();
