@@ -244,7 +244,6 @@ class PlaybackStateMachine {
   void RestartTracks();
   void RestartForSelection(penumbra::StreamType type);
   void RestartForOverload();
-  [[nodiscard]] bool OverloadRestartApplies() const;
   [[nodiscard]] RestartOutcome RestartTrack(penumbra::StreamType type,
                                             int32_t replaced_height);
   [[nodiscard]] SwitchPolicy CurrentSwitchPolicy() const;
@@ -330,7 +329,6 @@ class PlaybackStateMachine {
   bool loop_ = false;
   bool buffer_starved_ = false;
   bool shut_down_ = false;
-  bool video_selection_manual_ = false;
   player::Preload preload_ = player::Preload::kMetadata;
   bool deferred_open_ = false;
   uint64_t timer_epoch_ = 0;

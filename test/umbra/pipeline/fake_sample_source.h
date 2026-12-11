@@ -54,6 +54,9 @@ struct SourceControl {
   std::vector<std::string> audio_selections;
   std::vector<std::string> video_selections;
   size_t video_selection_clears = 0;
+  bool video_selection_manual = false;
+  VideoReplacement video_replacement = VideoReplacement::kUnavailable;
+  std::vector<int32_t> replacement_queries;
   std::optional<absl::Time> timeline_start;
   std::map<uint32_t, int64_t> cursor_ms;
 
@@ -88,6 +91,7 @@ class FakeSampleSource final : public SampleSource {
   [[nodiscard]] bool RestartTrack(penumbra::SeekTicket ticket,
                                   uint32_t track_id,
                                   const TrackRestart& window) override;
+  [[nodiscard]] VideoReplacement VideoReplacementBelow(int32_t height) override;
   [[nodiscard]] std::string SelectedAudioTrackId() const override;
   [[nodiscard]] std::string SelectedVideoTrackId() const override;
   [[nodiscard]] std::optional<absl::Time> DateAt(

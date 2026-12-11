@@ -113,9 +113,12 @@ At each automatic decision a source that selects renditions:
 A limit changes the next segment the source requests. Media already buffered plays out, with one exception: a lowered
 overload cap replaces the forward buffer of the video track, because the buffered media is the media that fails. The
 state machine restarts the video track as it does for a manual choice ([overload
-replacement](playback-state-machine.md#overload-replacement)), and `AdaptiveSource::RestartTrack` runs the automatic
-decision again before it refetches, so the replacement comes from the lower rendition. A manual video choice, switched-off
-adaptation and a ladder whose lowest rendition is not below the overload keep the buffer.
+replacement](playback-state-machine.md#overload-replacement)) when the source answers `VideoReplacementBelow` with
+`kAvailable`. `AdaptiveSource::RestartTrack` runs the automatic decision again, checks that the restart window is
+available for the chosen rendition, and then selects the rendition and restarts the stream under one fetcher scheduling
+hold, so no request is planned at the old position and a refused restart leaves the rendition unchanged. A manual video
+choice, switched-off adaptation and an active switching set whose lowest rendition is not below the overload keep the
+buffer. Renditions of other switching sets, and renditions that an HLS audio group excludes, are not replacements.
 
 The first segment of a presentation is chosen before a port player exists and is not capped by the display.
 

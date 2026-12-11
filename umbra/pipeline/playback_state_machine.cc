@@ -724,7 +724,6 @@ bool PlaybackStateMachine::SelectVideoTrack(std::string_view id) {
   if (!source_->SelectVideoTrack(id)) {
     return false;
   }
-  video_selection_manual_ = true;
   if (changes) {
     RestartForSelection(penumbra::StreamType::kVideo);
   }
@@ -733,11 +732,7 @@ bool PlaybackStateMachine::SelectVideoTrack(std::string_view id) {
 
 bool PlaybackStateMachine::ClearVideoTrackSelection() {
   assert(sequence_.CalledOnValidSequence());
-  if (source_ == nullptr || !source_->ClearVideoTrackSelection()) {
-    return false;
-  }
-  video_selection_manual_ = false;
-  return true;
+  return source_ != nullptr && source_->ClearVideoTrackSelection();
 }
 
 std::string PlaybackStateMachine::SelectedAudioTrackId() const {
@@ -786,7 +781,6 @@ void PlaybackStateMachine::AbortAndReset() {
   position_ = penumbra::MediaTime::Zero();
   duration_ = penumbra::MediaTime::Unknown();
   description_ = {};
-  video_selection_manual_ = false;
   default_start_position_.reset();
   default_start_position_seconds_.reset();
   default_start_mode_ = SeekMode::kAccurate;
@@ -1527,27 +1521,19 @@ PlaybackStateMachine::RestartOutcome PlaybackStateMachine::RestartTrack(
   return RestartOutcome::kRestarted;
 }
 
-bool PlaybackStateMachine::OverloadRestartApplies() const {
-  if (video_selection_manual_ ||
-      (config_.adaptation_limits && !config_.adaptation_limits().automatic)) {
-    return false;
-  }
-  int32_t lowest = 0;
-  for (const player::VideoTrack& track : description_.video_tracks) {
-    if (track.height > 0 && (lowest == 0 || track.height < lowest)) {
-      lowest = track.height;
-    }
-  }
-  return lowest > 0 && lowest < output_conditions_.Current().overload_height;
-}
-
 void PlaybackStateMachine::RestartForOverload() {
   if (!output_conditions_.OverloadLowered()) {
     return;
   }
-  if (!OverloadRestartApplies() ||
-      RestartTrack(penumbra::StreamType::kVideo,
-                   output_conditions_.Current().overload_height) !=
+  const int32_t overload_height = output_conditions_.Current().overload_height;
+  const VideoReplacement replacement =
+      source_ == nullptr ? VideoReplacement::kUnavailable
+                         : source_->VideoReplacementBelow(overload_height);
+  if (replacement == VideoReplacement::kUndecided) {
+    return;
+  }
+  if (replacement == VideoReplacement::kUnavailable ||
+      RestartTrack(penumbra::StreamType::kVideo, overload_height) !=
           RestartOutcome::kRefused) {
     output_conditions_.AcknowledgeOverload();
   }

@@ -1362,6 +1362,85 @@ class RestartStreamTest : public ::testing::Test {
   Fixture fixture;
 };
 
+TEST(SegmentFetcherTest, AHoldKeepsASelectionFromRequestingAnything) {
+  Fixture fixture;
+  fixture.Create();
+  std::optional<SegmentFetcher::Hold> hold;
+  fixture.Run([&] { hold.emplace(fixture.fetcher->HoldScheduling()); });
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  EXPECT_EQ(fixture.InFlight(), 0U);
+  EXPECT_TRUE(fixture.transport->Requests().empty());
+  fixture.Run([&] { hold.reset(); });
+  EXPECT_GT(fixture.InFlight(), 0U);
+}
+
+TEST(SegmentFetcherTest, SchedulingResumesWhenTheLastHoldIsReleased) {
+  Fixture fixture;
+  fixture.Create();
+  std::optional<SegmentFetcher::Hold> first;
+  std::optional<SegmentFetcher::Hold> second;
+  fixture.Run([&] {
+    first.emplace(fixture.fetcher->HoldScheduling());
+    second.emplace(fixture.fetcher->HoldScheduling());
+  });
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  fixture.Run([&] { first.reset(); });
+  EXPECT_EQ(fixture.InFlight(), 0U);
+  fixture.Run([&] { second.reset(); });
+  EXPECT_GT(fixture.InFlight(), 0U);
+}
+
+TEST(SegmentFetcherTest, AMovedHoldReleasesOnlyOnce) {
+  Fixture fixture;
+  fixture.Create();
+  std::optional<SegmentFetcher::Hold> original;
+  std::optional<SegmentFetcher::Hold> other;
+  fixture.Run([&] {
+    original.emplace(fixture.fetcher->HoldScheduling());
+    other.emplace(fixture.fetcher->HoldScheduling());
+  });
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  fixture.Run([&] {
+    SegmentFetcher::Hold moved(std::move(*original));
+    original.reset();
+    EXPECT_EQ(fixture.InFlight(), 0U);
+  });
+  EXPECT_EQ(fixture.InFlight(), 0U);
+  fixture.Run([&] { other.reset(); });
+  EXPECT_GT(fixture.InFlight(), 0U);
+}
+
+TEST(SegmentFetcherTest,
+     ARestartInstalledUnderAHoldRequestsOnlyTheNewPosition) {
+  Fixture fixture;
+  fixture.Create();
+  fixture.policy->Set(Seconds(80), Seconds(80));
+  std::optional<SegmentFetcher::Hold> hold;
+  fixture.Run([&] { hold.emplace(fixture.fetcher->HoldScheduling()); });
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 24, 40,
+                    RestartAlignment::kFirstSegmentAtOrAfterEarliest);
+  ASSERT_TRUE(generation.has_value());
+  EXPECT_TRUE(fixture.transport->Requests().empty());
+  fixture.Run([&] { hold.reset(); });
+  fixture.Settle();
+  const std::vector<int64_t> sequences =
+      MediaSequencesAfterRestart(fixture, StreamKind::kVideo, *generation);
+  ASSERT_FALSE(sequences.empty());
+  EXPECT_EQ(sequences.front(), 6);
+  EXPECT_TRUE(
+      MediaSequencesAfterRestart(fixture, StreamKind::kVideo, 0).empty());
+}
+
 TEST_F(RestartStreamTest, TheSegmentContainingTheEarliestTimeIsFetchedFirst) {
   SelectVideo();
   const auto generation =
