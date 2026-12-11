@@ -3,14 +3,17 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "umbra/base/error_detail.h"
@@ -99,6 +102,14 @@ class SampleSink {
   }
   virtual void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                          std::vector<penumbra::EncodedSample> samples) = 0;
+  using SampleAcceptance = std::function<void(std::size_t)>;
+  virtual void OnSamplesWithAcceptance(
+      penumbra::SeekTicket ticket, uint32_t track_id,
+      std::vector<penumbra::EncodedSample> samples,
+      const SampleAcceptance& accepted) {
+    accepted(0);
+    OnSamples(ticket, track_id, std::move(samples));
+  }
   virtual void OnEndOfStream(penumbra::SeekTicket ticket,
                              uint32_t track_id) = 0;
   virtual void OnMediaDelivered(penumbra::SeekTicket ticket, uint32_t track_id,
@@ -147,6 +158,10 @@ class SampleSource {
   }
   [[nodiscard]] virtual std::optional<absl::Time> TimelineStartDate() const {
     return std::nullopt;
+  }
+  virtual void SetEvidenceRecorder(
+      const std::shared_ptr<penumbra::EvidenceRecorder>& recorder) {
+    static_cast<void>(recorder);
   }
   virtual void Close() = 0;
 };

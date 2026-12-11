@@ -178,7 +178,7 @@ endfunction()
 
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "NO_END;PLAIN_MANIFEST" "NAME;CLIP;SCENARIO;CHECK_SEEKS;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END;PLAIN_MANIFEST" "NAME;CLIP;SCENARIO;CHECK_SEEKS;STREAM_SEQUENCE;FRAMES_PER_SEGMENT;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -236,6 +236,10 @@ function(lux_add_evidence_test)
     endif()
     if(_evidence_CHECK_SEEKS)
       list(APPEND _command --check-seeks "${_evidence_CHECK_SEEKS}")
+    endif()
+    if(_evidence_STREAM_SEQUENCE)
+      list(APPEND _command --stream-sequence "${_evidence_STREAM_SEQUENCE}"
+        --frames-per-segment "${_evidence_FRAMES_PER_SEGMENT}")
     endif()
     if(_evidence_SCENARIO)
       if(IS_ABSOLUTE "${_evidence_SCENARIO}")
@@ -305,6 +309,20 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     lux_add_evidence_test(NAME accurate_seek_mid_frame CLIP "${_id}"
       SCENARIO scenarios/accurate-seek-mid-frame-ladder.json CHECK_SEEKS all
       REQUIRE C0 C3 C8)
+  endforeach()
+  foreach(_id IN ITEMS stamped-ladder-dash
+      stamped-ladder-separate-hls-ts stamped-ladder-separate-hls-fmp4)
+    lux_add_evidence_test(NAME switch_every_segment CLIP "${_id}"
+      SCENARIO scenarios/switch-at-every-boundary-ladder.json
+      STREAM_SEQUENCE 0,1,2,0,1 FRAMES_PER_SEGMENT 60
+      SET abr.enabled=false buffer.forward_goal_ms=1000 buffer.start_threshold_ms=250
+      REQUIRE C0 C1 C5 C11 C14
+      ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
+  endforeach()
+  foreach(_id IN ITEMS stamped-ladder-hls-ts stamped-ladder-hls-fmp4)
+    lux_add_evidence_test(NAME rendition_records CLIP "${_id}"
+      REQUIRE C0 C1 C5 C11 C14
+      ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
   endforeach()
   lux_add_evidence_test(NAME dropped_frame CLIP stamped-h264-aac-mp4
     FROM play_through FAULT drop-frame EXPECT_FAILED C1 C2

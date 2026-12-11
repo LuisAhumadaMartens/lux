@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "absl/time/time.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
@@ -55,6 +56,7 @@ struct SourceControl {
   std::vector<std::string> video_selections;
   size_t video_selection_clears = 0;
   std::optional<absl::Time> timeline_start;
+  std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   std::map<uint32_t, int64_t> cursor_ms;
 
   void CompleteOpen();
@@ -93,6 +95,8 @@ class FakeSampleSource final : public SampleSource {
   [[nodiscard]] std::optional<absl::Time> DateAt(
       penumbra::MediaTime position) const override;
   [[nodiscard]] std::optional<absl::Time> TimelineStartDate() const override;
+  void SetEvidenceRecorder(
+      const std::shared_ptr<penumbra::EvidenceRecorder>& recorder) override;
   void Close() override;
 
  private:

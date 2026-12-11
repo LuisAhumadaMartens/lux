@@ -63,7 +63,7 @@ heights=(180 270 360)
 bitrates=(400 900 1800)
 
 ladder() {
-  local protocol="$1" segments="${2:-}"
+  local protocol="$1" segments="${2:-}" audio_layout="${3:-muxed}"
   local graph index map=() video_options=()
   graph="$(background 640 360 30 3)"
   for index in 0 1 2; do
@@ -84,15 +84,21 @@ ladder() {
     return
   fi
   local base="${name%.m3u8}"
+  local audio_map=(-map 0:a -map 0:a -map 0:a)
+  local stream_map="v:0,a:0 v:1,a:1 v:2,a:2"
+  if [ "${audio_layout}" = "separate" ]; then
+    audio_map=(-map 0:a)
+    stream_map="v:0,agroup:audio v:1,agroup:audio v:2,agroup:audio a:0,agroup:audio,default:yes"
+  fi
   local hls_options=(-f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type vod -master_pl_name "${name}"
-    -var_stream_map "v:0,a:0 v:1,a:1 v:2,a:2")
+    -var_stream_map "${stream_map}")
   if [ "${segments}" = "fmp4" ]; then
     hls_options+=(-hls_segment_type fmp4 -hls_fmp4_init_filename "${base}_%v_init.mp4"
       -hls_segment_filename "${directory}/${base}_%v_%03d.m4s")
   else
     hls_options+=(-muxdelay 0 -muxpreload 0 -hls_segment_filename "${directory}/${base}_%v_%03d.ts")
   fi
-  run -filter_complex "${graph}" "${inputs[@]}" "${map[@]}" -map 0:a -map 0:a -map 0:a \
+  run -filter_complex "${graph}" "${inputs[@]}" "${map[@]}" "${audio_map[@]}" \
     -threads 1 -profile:v high -level:v 3.0 -preset medium -g 30 -keyint_min 30 -bf 0 \
     -x264-params scenecut=0:open-gop=0 "${video_options[@]}" -pix_fmt yuv420p -c:a aac -b:a 128k \
     "${bitexact[@]}" "${hls_options[@]}" "${directory}/${base}_%v.m3u8"
@@ -113,6 +119,10 @@ case "${name}" in
     ladder hls ts ;;
   stamped_ladder_hls_fmp4.m3u8)
     ladder hls fmp4 ;;
+  stamped_ladder_separate_hls_ts.m3u8)
+    ladder hls ts separate ;;
+  stamped_ladder_separate_hls_fmp4.m3u8)
+    ladder hls fmp4 separate ;;
   stamped_ladder_dash.mpd)
     ladder dash ;;
   *)

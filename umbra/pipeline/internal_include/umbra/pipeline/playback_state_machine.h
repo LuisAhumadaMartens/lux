@@ -245,7 +245,8 @@ class PlaybackStateMachine {
   [[nodiscard]] SwitchPolicy CurrentSwitchPolicy() const;
   [[nodiscard]] bool AcceptsSamples(const TrackState& track) const;
   [[nodiscard]] bool AppendReplacement(
-      TrackState& track, std::vector<penumbra::EncodedSample> samples);
+      TrackState& track, std::vector<penumbra::EncodedSample> samples,
+      const SampleSink::SampleAcceptance& accepted);
   void RefetchAtPosition();
   [[nodiscard]] bool WantsSamples(const TrackState& track,
                                   const SampleStore::TrackLevel& level,
@@ -260,7 +261,8 @@ class PlaybackStateMachine {
   [[nodiscard]] penumbra::Timeline CurrentTimeline() const;
   void PushTimeline();
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
-                       std::vector<penumbra::EncodedSample> samples);
+                       std::vector<penumbra::EncodedSample> samples,
+                       const SampleSink::SampleAcceptance& accepted = {});
   bool ServeGrant(TrackState& track);
   void FillTracks();
   [[nodiscard]] std::int64_t FillGoalLimitMs() const;

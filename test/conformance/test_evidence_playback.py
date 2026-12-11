@@ -273,6 +273,19 @@ class PlaybackTest(unittest.TestCase):
                 self.assertEqual((status, errors), (expected, ""), output)
                 self.assertIn(detail, output)
 
+    def test_every_presented_stamp_must_match_the_stream_at_its_segment(self):
+        for sequence, expected, detail in (
+                ("0,0", 0, "evidence: passed"),
+                ("0,1", 1, f"frame {FRAMES // 2} in segment 1 expected stream 1, found 0"),
+                ("0,0,0", 1, f"expected {FRAMES * 3 // 2} stamped frames, found {FRAMES}")):
+            with self.subTest(sequence=sequence):
+                player = self.workspace.copying_player(synthetic_log())
+                status, output, errors = self.workspace.play(
+                    player, "--require", "C0", "--stream-sequence", sequence,
+                    "--frames-per-segment", str(FRAMES // 2))
+                self.assertEqual((status, errors), (expected, ""), output)
+                self.assertIn(detail, output)
+
     def flaky_player(self, good_runs_after):
         counter = self.workspace.directory / "runs"
         source = self.workspace.directory / "source.jsonl"

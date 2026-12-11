@@ -254,6 +254,14 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
     }
   }
 
+  void OnSamplesWithAcceptance(penumbra::SeekTicket ticket, uint32_t track_id,
+                               std::vector<penumbra::EncodedSample> samples,
+                               const SampleAcceptance& accepted) override {
+    if (PlaybackStateMachine* machine = Live()) {
+      machine->OnSourceSamples(ticket, track_id, std::move(samples), accepted);
+    }
+  }
+
   void OnEndOfStream(penumbra::SeekTicket ticket, uint32_t track_id) override {
     if (PlaybackStateMachine* machine = Live()) {
       machine->OnSourceEndOfStream(ticket, track_id);
@@ -814,6 +822,9 @@ void PlaybackStateMachine::SelectResource(const SourceFactory& resolve_source) {
     FailFatal(MakeDetail(base::ErrorCode::kCodecUnsupported,
                          {{"reason", "no source handles this resource"}}));
     return;
+  }
+  if (config_.evidence != nullptr) {
+    source_->SetEvidenceRecorder(config_.evidence);
   }
   if (preload_ == player::Preload::kNone && !autoplay_ && paused_) {
     deferred_open_ = true;
@@ -1716,7 +1727,8 @@ void PlaybackStateMachine::PushTimeline() {
 
 void PlaybackStateMachine::OnSourceSamples(
     penumbra::SeekTicket ticket, uint32_t track_id,
-    std::vector<penumbra::EncodedSample> samples) {
+    std::vector<penumbra::EncodedSample> samples,
+    const SampleSink::SampleAcceptance& accepted) {
   assert(sequence_.CalledOnValidSequence());
   if (ticket != source_ticket_ || player_ == nullptr || samples.empty()) {
     return;
@@ -1733,7 +1745,7 @@ void PlaybackStateMachine::OnSourceSamples(
   }
   track->requested -= samples.size();
   if (store_.Replacing(track_id)) {
-    if (!AppendReplacement(*track, std::move(samples))) {
+    if (!AppendReplacement(*track, std::move(samples), accepted)) {
       return;
     }
   } else {
@@ -1743,6 +1755,9 @@ void PlaybackStateMachine::OnSourceSamples(
                            {{"source_error", std::string(appended.message())},
                             {"track", std::to_string(track_id)}}));
       return;
+    }
+    if (accepted) {
+      accepted(0);
     }
   }
   data_since_progress_ = true;
@@ -1755,7 +1770,8 @@ void PlaybackStateMachine::OnSourceSamples(
 }
 
 bool PlaybackStateMachine::AppendReplacement(
-    TrackState& track, std::vector<penumbra::EncodedSample> samples) {
+    TrackState& track, std::vector<penumbra::EncodedSample> samples,
+    const SampleSink::SampleAcceptance& accepted) {
   RefreshPosition();
   const SwitchPolicy policy = CurrentSwitchPolicy();
   const absl::StatusOr<SampleStore::Splice> splice = store_.AppendReplacement(
@@ -1767,18 +1783,23 @@ bool PlaybackStateMachine::AppendReplacement(
                     {"track_id", std::to_string(track.track_id)}}));
     return false;
   }
-  if (!splice->joined || !(splice->recalled || track.eos_written)) {
+  if (!splice->joined) {
     return true;
   }
-  const absl::Status status =
-      player_->TruncateTrack(ticket_, track.track_id, splice->at);
-  track.grant = 0;
-  track.eos_written = false;
-  if (!status.ok()) {
-    HandlePortFailure({.status = status,
-                       .category = penumbra::PortErrorCategory::kPlatform,
-                       .recovery = penumbra::RecoveryHint::kRecreate});
-    return false;
+  if (splice->recalled || track.eos_written) {
+    const absl::Status status =
+        player_->TruncateTrack(ticket_, track.track_id, splice->at);
+    track.grant = 0;
+    track.eos_written = false;
+    if (!status.ok()) {
+      HandlePortFailure({.status = status,
+                         .category = penumbra::PortErrorCategory::kPlatform,
+                         .recovery = penumbra::RecoveryHint::kRecreate});
+      return false;
+    }
+  }
+  if (accepted) {
+    accepted(splice->dropped);
   }
   return true;
 }

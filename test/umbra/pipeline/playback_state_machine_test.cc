@@ -2726,6 +2726,21 @@ TEST_F(MachineTest, TheRecorderIsHandedToEveryPortPlayer) {
   EXPECT_EQ(recorder->Records(), 1);
 }
 
+TEST_F(MachineTest, ASourceGetsNoRecorderUnlessOneIsConfigured) {
+  Create();
+  Load();
+  Open();
+  EXPECT_EQ(source_->evidence, nullptr);
+}
+
+TEST_F(MachineTest, TheRecorderIsHandedToTheSourceBeforeItOpens) {
+  const auto recorder = std::make_shared<CountingRecorder>();
+  config_.evidence = recorder;
+  Create();
+  Load();
+  EXPECT_EQ(source_->evidence, recorder);
+}
+
 TEST_F(MachineTest, EverySeekIsRecordedWithItsTicketModeTargetAndResolution) {
   const auto recorder = std::make_shared<CollectingRecorder>();
   config_.evidence = recorder;

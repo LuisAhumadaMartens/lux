@@ -11,6 +11,7 @@
 
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/player.h"
 #include "umbra/abr/bandwidth_estimator.h"
@@ -54,6 +55,7 @@ struct AdaptiveSourceConfig {
   std::int64_t dash_start_delay_ms = -1;
   std::function<absl::Time()> wall_clock;
   std::shared_ptr<ProgressiveTextObserver> text_observer;
+  std::shared_ptr<penumbra::EvidenceRecorder> evidence;
 };
 
 class AdaptiveSource final : public SampleSource {
@@ -89,6 +91,8 @@ class AdaptiveSource final : public SampleSource {
                                       FastSeekSnap snap) const override;
   void Seek(penumbra::SeekTicket ticket,
             penumbra::MediaTime decode_position) override;
+  void SetEvidenceRecorder(
+      const std::shared_ptr<penumbra::EvidenceRecorder>& recorder) override;
   void Close() override;
 
  private:

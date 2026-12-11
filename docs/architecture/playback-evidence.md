@@ -525,7 +525,7 @@ site, and the site holds what the record needs.
 |--------|------|-------|
 | `media_event` | Where the player maps a queued event to its public type and calls the listeners | Track-list events pass through the same place |
 | `seek` | Where the state machine sends a seek to the port, after it resolved the position | The deferred seek of a start position and the seek after a recreation pass through the same place |
-| `rendition` | The adaptive source, where it delivers a demultiplexed sample: it knows the segment and so the rendition | A progressive source writes none |
+| `rendition` | The adaptive source, where it delivers a demultiplexed sample: it knows the segment and so the rendition | The record carries the delivery ticket and the rebased presentation time of the first accepted sample. During a track replacement, the state machine reports how many samples preceded the splice so the source records the first sample that joined the store. A progressive source writes none. The index is the position of the rendition in the published list of its stream type (`videoTracks` or `audioTracks`) and the value is its declared bit rate, 0 when the manifest declares none. Audio that is multiplexed into a video segment has no list and writes none |
 
 Umbra creates the `EvidenceLog` when the embedder gave a sink, hands it to the state machine, which hands it to the
 port and to the source, and owns the drain (V4). The first task of the drain writes the header line, so the header is
@@ -630,7 +630,7 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | Seek evidence tests: 200 random accurate seeks while paused (C3), a storm of 100 seeks (C3, C4), and 200 random accurate seeks while playing to check audio onset (C8) on MP4, MPEG-TS and WebM. The MP4 and WebM clips also exercise 100 random fast seeks (C3 with the key frame interval). | #91 remains open for progressive MPEG-TS fast seek. During playing seeks, the first presented frame can still follow the target (#1050). |
 | The evidence test harness (`test/conformance/evidence_playback.py`, `lux_add_evidence_test`) and the play-through tests of the MP4, MPEG-TS, WebM, 60 frames per second and B-frame clips, with three negative tests | Done (#965); [how to add one](../../test/conformance/README.md#evidence-tests) |
 | Accurate seek inside a stamped video frame and AAC packet (progressive MP4 and the two HLS ladders), requiring C3 and C8 | Tested; [scenario](../../test/conformance/scenarios/accurate-seek-mid-frame.json). Timing-dependent late drops remain open (#1050). |
-| `rendition` records | Open (#966) |
+| `rendition` records | Done (#966). The adaptive source records the first accepted sample of each rendition change. Stamped DASH and HLS clips verify the displayed rendition at each switch. |
 | The browser producer, with C0, C1, C3 and C5 on a stamped clip in Chromium | Done (#967) |
 | Conformance suite for ports that record | Open (#968) |
 | `video_displayed` | Open. Present feedback reaches the observer of the Metal presenter (#915); writing the record is open |
