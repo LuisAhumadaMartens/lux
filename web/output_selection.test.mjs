@@ -283,3 +283,25 @@ test("software add-on respects its configured maximum video height", async () =>
   assert.equal(result.renditions[0].eligible, false);
   assert.equal(result.softwareDecode.required, false);
 });
+
+test("a probe records the WebCodecs answer for synchronous lookups", async () => {
+  const session = new CapabilitySession(browser({ video: true, audio: false }));
+  assert.equal(session.KnownWebCodecs("video", "avc1.640028"), undefined);
+  await session.Probe(stream("v", "video"));
+  await session.Probe(stream("a", "audio", "opus"));
+  assert.equal(session.KnownWebCodecs("video", "avc1.640028"), true);
+  assert.equal(session.KnownWebCodecs("audio", "opus"), false);
+  assert.equal(session.KnownWebCodecs("video", "opus"), undefined);
+});
+
+test("a codec supported at one size stays known as supported", async () => {
+  const supported = new Set(["1920"]);
+  const api = {
+    ...browser(),
+    VideoDecoder: { isConfigSupported: async ({ codedWidth }) => ({ supported: supported.has(String(codedWidth)) }) },
+  };
+  const session = new CapabilitySession(api);
+  await session.Probe(stream("big", "video"));
+  await session.Probe(stream("small", "video", "avc1.640028", { width: 3840 }));
+  assert.equal(session.KnownWebCodecs("video", "avc1.640028"), true);
+});

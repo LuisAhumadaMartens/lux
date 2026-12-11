@@ -3,6 +3,7 @@ import {
   mediaSourceSupports,
   sourceBufferSupportsChangeType,
 } from "./media_source_driver.mjs";
+import { offerFrameOutput } from "./webcodecs_decoder.mjs";
 
 function allocateString(module, value) {
   const size = module.lengthBytesUTF8(value) + 1;
@@ -147,6 +148,7 @@ export function offerMediaOutput(module, element, api = globalThis) {
     throw new TypeError("video must be a media element");
   }
   module.LuxMediaOutputs ??= createMediaOutputs(module, api);
+  offerFrameOutput(module, api);
   const options = {
     element,
     mediaSource: "auto",

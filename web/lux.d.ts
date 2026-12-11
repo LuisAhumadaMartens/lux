@@ -61,11 +61,13 @@ export interface LuxPlayerCreateOptions {
 export interface LuxModule {
   LuxRequestHook?: LuxRequestHook | null;
   LuxMediaOutputs?: object;
+  LuxFrameOutputs?: object;
   readonly _lux_web_mse_operation?: (core: number, operation: number, trackId: number, outcome: number, ranges: number, count: number) => void;
   readonly _lux_web_mse_element?: (core: number, epoch: number, observedAt: number, currentTime: number, readyState: number, advancing: number, seeking: number, ended: number, totalFrames: number, droppedFrames: number, corruptedFrames: number, displayWidth: number, displayHeight: number, videoHeight: number) => void;
   readonly _lux_web_mse_buffered?: (core: number, trackId: number, ranges: number, count: number, trimmedEnd: number) => void;
   readonly _lux_web_mse_streaming?: (core: number, streaming: number) => void;
   readonly _lux_web_mse_error?: (core: number, kind: number, message: number) => void;
+  readonly _lux_web_codec_event?: (core: number, event: number, configuration: number, a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, payload: number) => void;
   readonly HEAPU8: Uint8Array;
   readonly HEAPU32: Uint32Array;
   readonly HEAPF64: Float64Array;
