@@ -76,7 +76,7 @@ export interface LuxModule {
   readonly _lux_web_mse_buffered?: (core: number, trackId: number, ranges: number, count: number, trimmedEnd: number) => void;
   readonly _lux_web_mse_streaming?: (core: number, streaming: number) => void;
   readonly _lux_web_mse_error?: (core: number, kind: number, message: number) => void;
-  readonly _lux_web_codec_event?: (core: number, event: number, configuration: number, a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+  readonly _lux_web_codec_event?: (core: number, event: number, configuration: number, a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, payload: number) => void;
   readonly HEAPU8: Uint8Array;
   readonly HEAPU32: Uint32Array;
   readonly HEAPF64: Float64Array;

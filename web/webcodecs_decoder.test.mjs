@@ -476,6 +476,31 @@ test("a fault of an old configuration is dropped", async () => {
   assert.deepEqual(rig.sink.events, []);
 });
 
+test("a fault discards already queued output and dequeue callbacks", async () => {
+  const rig = videoRig();
+  const number = rig.controller.configure(h264);
+  await settle();
+  rig.sink.events.length = 0;
+  const frame = new FakeFrame(1000);
+  const decoder = rig.created[0];
+  decoder.init.output(frame);
+  decoder.dequeue();
+  decoder.init.error(new DOMException("failed", "EncodingError"));
+  await settle();
+  assert.deepEqual(rig.sink.events, [["fault", number, CodecFault.decode, "failed"]]);
+  assert.equal(frame.closes, 1);
+  assert.equal(rig.registry.openCount, 0);
+});
+
+test("a rejected held chunk faults before configuration is reported", async () => {
+  const rig = videoRig();
+  rig.Decoder.prototype.decode = () => { throw new DOMException("failed", "EncodingError"); };
+  const number = rig.controller.configure(h264);
+  assert.equal(rig.controller.decode(keyChunk(1000)), DecodeStatus.ok);
+  await settle();
+  assert.deepEqual(rig.sink.events, [["fault", number, CodecFault.decode, "failed"]]);
+});
+
 test("a failed controller recovers through reset and configure", async () => {
   const rig = videoRig();
   rig.controller.configure(h264);
@@ -546,7 +571,7 @@ test("flush resolution is reported once and the controller returns to configured
   });
   rig.controller.flush();
   assert.equal(rig.controller.state, "flushing");
-  assert.equal(rig.controller.decode(keyChunk(1)), DecodeStatus.ok);
+  assert.equal(rig.controller.decode(keyChunk(1)), DecodeStatus.failedPrecondition);
   resolve();
   await settle();
   assert.deepEqual(rig.sink.events, [["flushed", number]]);
@@ -749,6 +774,7 @@ test("codec support falls back to the capability session cache", () => {
   const support = new CodecSupportRegistry(api);
   const known = new Map([["video:av01.0.04M.08", true], ["video:hev1.1.6.L93.B0", false]]);
   support.attachSession({ KnownWebCodecs: (type, codec) => known.get(`${type}:${codec}`) });
+  support.record("video", "av01.0.04M.08", false);
   assert.equal(support.lookup(StreamKind.video, "av01.0.04M.08"), CodecSupport.supported);
   assert.equal(support.lookup(StreamKind.video, "hev1.1.6.L93.B0"), CodecSupport.unsupported);
   assert.equal(support.lookup(StreamKind.video, "avc1.64001f"), CodecSupport.unknown);
@@ -777,7 +803,7 @@ function fakeModule() {
       return pointer;
     },
     _free: record("free"),
-    _lux_web_codec_event(core, event, configuration, a, b, c, d, e, f, g, h) {
+    _lux_web_codec_event(core, event, configuration, a, b, c, d, e, f, g, h, payload) {
       switch (event) {
         case 0:
           calls.push(["configured", core, configuration]);
@@ -786,7 +812,7 @@ function fakeModule() {
           calls.push(["video_frame", core, configuration, a, b, c, d, e, f, g, h]);
           break;
         case 2:
-          calls.push(["audio_data", core, configuration, a, b, c, d, e]);
+          calls.push(["audio_data", core, configuration, a, b, c, d, payload]);
           break;
         case 3:
           calls.push(["dequeue", core, configuration, a]);
@@ -796,7 +822,7 @@ function fakeModule() {
           break;
         default:
           calls.push(["fault", core, configuration, a,
-            Buffer.from(heap.subarray(b, heap.indexOf(0, b))).toString()]);
+            Buffer.from(heap.subarray(payload, heap.indexOf(0, payload))).toString()]);
       }
     },
   };
@@ -857,6 +883,7 @@ test("the module bridge forwards every callback with its core and configuration"
   await settle();
   codec.created[0].init.output(new FakeFrame(7000, 100));
   codec.created[0].dequeue();
+  await settle();
   codec.created[0].init.error(new DOMException("broken é", "EncodingError"));
   await settle();
   const names = module.calls.filter(([name]) => name !== "free").map(([name]) => name);

@@ -1,7 +1,9 @@
 #include "penumbra/web/emscripten_frame_output.h"
 
-#include <emscripten.h>
+#include <emscripten/em_js.h>
+#include <emscripten/em_macros.h>
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -87,10 +89,19 @@ enum class Event : int {
 
 class Codec final : public CodecDriver {
  public:
-  Codec(uint32_t output, StreamType type, std::shared_ptr<CodecDriverSink> sink)
-      : output_(output), sink_(std::move(sink)) {
-    Call(Operation::kCreateCodec, output_, static_cast<uint32_t>(KindOf(type)),
-         Core());
+  Codec(std::shared_ptr<FrameOutput> output, uint32_t output_id,
+        StreamType type, std::shared_ptr<CodecDriverSink> sink)
+      : output_(std::move(output)), sink_(std::move(sink)) {
+    static thread_local uint32_t last_id = 0;
+    do {
+      ++last_id;
+    } while (last_id == 0 || Find(last_id) != nullptr);
+    core_ = last_id;
+    auto& first = First();
+    next_ = first;
+    first = this;
+    Call(Operation::kCreateCodec, output_id,
+         static_cast<uint32_t>(KindOf(type)), core_);
   }
 
   Codec(const Codec&) = delete;
@@ -104,7 +115,7 @@ class Codec final : public CodecDriver {
       return absl::FailedPreconditionError("the codec is closed");
     }
     const double number = ConfigureCodec(
-        Core(), configuration.codec.c_str(), configuration.description.data(),
+        core_, configuration.codec.c_str(), configuration.description.data(),
         configuration.description.size(), configuration.coded_width,
         configuration.coded_height, configuration.display_width,
         configuration.display_height, configuration.sample_rate,
@@ -122,7 +133,7 @@ class Codec final : public CodecDriver {
       return absl::FailedPreconditionError("the codec is closed");
     }
     return StatusOfDecode(
-        DecodeChunk(Core(), static_cast<double>(chunk.timestamp_us),
+        DecodeChunk(core_, static_cast<double>(chunk.timestamp_us),
                     chunk.duration_us.has_value()
                         ? static_cast<double>(*chunk.duration_us)
                         : std::numeric_limits<double>::quiet_NaN(),
@@ -131,13 +142,13 @@ class Codec final : public CodecDriver {
 
   void Flush() override {
     if (!closed_) {
-      Call(Operation::kFlush, Core());
+      Call(Operation::kFlush, core_);
     }
   }
 
   void Reset() override {
     if (!closed_) {
-      Call(Operation::kReset, Core());
+      Call(Operation::kReset, core_);
     }
   }
 
@@ -145,7 +156,7 @@ class Codec final : public CodecDriver {
     if (closed_) {
       return 0;
     }
-    const int size = Call(Operation::kQueueSize, Core());
+    const int size = Call(Operation::kQueueSize, core_);
     return size > 0 ? static_cast<size_t>(size) : 0;
   }
 
@@ -154,28 +165,43 @@ class Codec final : public CodecDriver {
       return;
     }
     closed_ = true;
+    auto** entry = &First();
+    while (*entry != this) {
+      entry = &(*entry)->next_;
+    }
+    *entry = next_;
+    Call(Operation::kDestroyCodec, core_);
+    output_ = nullptr;
     sink_ = nullptr;
-    Call(Operation::kDestroyCodec, Core());
   }
 
-  [[nodiscard]] std::shared_ptr<CodecDriverSink> sink() const { return sink_; }
-  [[nodiscard]] uint32_t output() const { return output_; }
+  [[nodiscard]] std::shared_ptr<CodecDriverSink> Sink() const { return sink_; }
+  [[nodiscard]] FrameOutput& Owner() const { return *output_; }
+
+  [[nodiscard]] static Codec* Find(uint32_t core) {
+    for (auto* codec = First(); codec != nullptr; codec = codec->next_) {
+      if (codec->core_ == core) {
+        return codec;
+      }
+    }
+    return nullptr;
+  }
 
  private:
-  [[nodiscard]] uint32_t Core() const {
-    return static_cast<uint32_t>(reinterpret_cast<uintptr_t>(this));
+  static Codec*& First() {
+    static thread_local Codec* first = nullptr;
+    return first;
   }
 
-  uint32_t output_;
+  std::shared_ptr<FrameOutput> output_;
   bool closed_ = false;
   std::shared_ptr<CodecDriverSink> sink_;
+  uint32_t core_ = 0;
+  Codec* next_ = nullptr;
 };
 
-Codec* CodecFor(uint32_t core) {
-  return reinterpret_cast<Codec*>(static_cast<uintptr_t>(core));
-}
-
-class Output final : public FrameOutput {
+class Output final : public FrameOutput,
+                     public std::enable_shared_from_this<Output> {
  public:
   explicit Output(uint32_t output) : output_(output) {}
   Output(const Output&) = delete;
@@ -206,7 +232,8 @@ class Output final : public FrameOutput {
       return absl::InvalidArgumentError(
           "a codec driver needs an audio or video stream and a sink");
     }
-    return std::make_unique<Codec>(output_, type, std::move(sink));
+    return std::make_unique<Codec>(shared_from_this(), output_, type,
+                                   std::move(sink));
   }
 
   absl::StatusOr<std::unique_ptr<CanvasDriver>> CreateCanvasDriver() override {
@@ -231,18 +258,47 @@ class Output final : public FrameOutput {
   uint32_t output_;
 };
 
+constexpr double kMaxSafeInteger = 9007199254740991.0;
+
+bool IsInteger(double value, double lower, double upper) {
+  return value >= lower && value <= upper && std::trunc(value) == value;
+}
+
+bool IsTimestamp(double value) {
+  return IsInteger(value, -kMaxSafeInteger, kMaxSafeInteger);
+}
+
+bool IsUint32(double value) {
+  return IsInteger(value, 0.0, std::numeric_limits<uint32_t>::max());
+}
+
+bool IsPositiveInt32(double value) {
+  return IsInteger(value, 1.0, std::numeric_limits<int32_t>::max());
+}
+
 std::optional<int64_t> OptionalMicroseconds(bool has_value, double value) {
-  if (!has_value || !std::isfinite(value)) {
+  if (!has_value || !IsInteger(value, 0.0, kMaxSafeInteger)) {
     return std::nullopt;
   }
   return static_cast<int64_t>(value);
 }
 
 void DeliverVideoFrame(const std::shared_ptr<CodecDriverSink>& sink,
-                       uint64_t configuration, const double* values) {
+                       FrameOutput& output, uint64_t configuration,
+                       const std::array<double, 8>& values) {
+  if (!IsUint32(values[0]) || values[0] == 0.0) {
+    return;
+  }
+  const auto frame = static_cast<uint32_t>(values[0]);
+  if (!IsTimestamp(values[1]) || !IsPositiveInt32(values[4]) ||
+      !IsPositiveInt32(values[5]) || !IsPositiveInt32(values[6]) ||
+      !IsPositiveInt32(values[7])) {
+    output.CloseFrame(frame);
+    return;
+  }
   sink->OnVideoFrame(
       {.configuration = configuration,
-       .frame = static_cast<uint32_t>(values[0]),
+       .frame = frame,
        .timestamp_us = static_cast<int64_t>(values[1]),
        .duration_us = OptionalMicroseconds(values[2] != 0.0, values[3]),
        .coded_width = static_cast<int32_t>(values[4]),
@@ -252,12 +308,16 @@ void DeliverVideoFrame(const std::shared_ptr<CodecDriverSink>& sink,
 }
 
 void DeliverAudioData(const std::shared_ptr<CodecDriverSink>& sink,
-                      uint64_t configuration, const double* values) {
+                      uint64_t configuration,
+                      const std::array<double, 4>& values,
+                      const float* planes) {
+  if (!IsTimestamp(values[0]) || !IsPositiveInt32(values[1]) ||
+      !IsPositiveInt32(values[2]) || !IsPositiveInt32(values[3])) {
+    return;
+  }
   const auto frame_count = static_cast<int64_t>(values[1]);
   const auto channel_count = static_cast<int64_t>(values[3]);
-  const auto* planes =
-      reinterpret_cast<const float*>(static_cast<uintptr_t>(values[4]));
-  if (planes == nullptr || frame_count <= 0 || channel_count <= 0 ||
+  if (planes == nullptr ||
       frame_count * channel_count > std::numeric_limits<int32_t>::max()) {
     return;
   }
@@ -272,13 +332,12 @@ void DeliverAudioData(const std::shared_ptr<CodecDriverSink>& sink,
 }
 
 void DeliverFault(const std::shared_ptr<CodecDriverSink>& sink,
-                  uint64_t configuration, const double* values) {
-  const auto fault = static_cast<int>(values[0]);
-  if (fault < 0 || fault > static_cast<int>(CodecFault::kInternal)) {
+                  uint64_t configuration, double fault_code,
+                  const char* message) {
+  if (!IsInteger(fault_code, 0.0, static_cast<int>(CodecFault::kInternal))) {
     return;
   }
-  const auto* message =
-      reinterpret_cast<const char*>(static_cast<uintptr_t>(values[1]));
+  const auto fault = static_cast<int>(fault_code);
   sink->OnFault(configuration, static_cast<CodecFault>(fault),
                 message == nullptr ? std::string_view() : message);
 }
@@ -295,43 +354,45 @@ std::shared_ptr<FrameOutput> ClaimEmscriptenFrameOutput() {
 
 extern "C" {
 
-EMSCRIPTEN_KEEPALIVE void lux_web_codec_event(uint32_t core, int event,
-                                              double configuration, double a,
-                                              double b, double c, double d,
-                                              double e, double f, double g,
-                                              double h) {
-  const Codec* codec = CodecFor(core);
-  const auto sink = codec == nullptr ? nullptr : codec->sink();
-  if (sink == nullptr) {
-    if (codec != nullptr && event == static_cast<int>(Event::kVideoFrame)) {
-      Call(Operation::kCloseFrame, codec->output(), static_cast<uint32_t>(a));
-    }
+void ReceiveCodecEvent(uint32_t core, int event, double configuration, double a,
+                       double b, double c, double d, double e, double f,
+                       double g, double h,
+                       const void* payload) __asm__("lux_web_codec_event");
+
+EMSCRIPTEN_KEEPALIVE void ReceiveCodecEvent(uint32_t core, int event,
+                                            double configuration, double a,
+                                            double b, double c, double d,
+                                            double e, double f, double g,
+                                            double h, const void* payload) {
+  const Codec* codec = Codec::Find(core);
+  if (codec == nullptr || !IsInteger(configuration, 1.0, kMaxSafeInteger)) {
     return;
   }
+  const auto sink = codec->Sink();
   const auto number = static_cast<uint64_t>(configuration);
   switch (static_cast<Event>(event)) {
     case Event::kConfigured:
       sink->OnConfigured(number);
       break;
     case Event::kVideoFrame: {
-      const double values[] = {a, b, c, d, e, f, g, h};
-      DeliverVideoFrame(sink, number, values);
+      DeliverVideoFrame(sink, codec->Owner(), number, {a, b, c, d, e, f, g, h});
       break;
     }
     case Event::kAudioData: {
-      const double values[] = {a, b, c, d, e};
-      DeliverAudioData(sink, number, values);
+      DeliverAudioData(sink, number, {a, b, c, d},
+                       static_cast<const float*>(payload));
       break;
     }
     case Event::kDequeue:
-      sink->OnDequeue(number, a > 0.0 ? static_cast<size_t>(a) : 0);
+      if (IsUint32(a)) {
+        sink->OnDequeue(number, static_cast<size_t>(a));
+      }
       break;
     case Event::kFlushed:
       sink->OnFlushed(number);
       break;
     case Event::kFault: {
-      const double values[] = {a, b};
-      DeliverFault(sink, number, values);
+      DeliverFault(sink, number, a, static_cast<const char*>(payload));
       break;
     }
   }

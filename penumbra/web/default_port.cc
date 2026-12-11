@@ -1,6 +1,6 @@
 #include "penumbra/interface/default_port.h"
 
-#include <emscripten.h>
+#include <emscripten/emscripten.h>
 
 #include <memory>
 #include <optional>
@@ -19,7 +19,7 @@
 namespace penumbra {
 
 absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(
-    bool headless, std::optional<std::string> ca_bundle_path) {
+    bool headless, const std::optional<std::string>& ca_bundle_path) {
   static_cast<void>(headless);
   if (ca_bundle_path.has_value()) {
     return absl::InvalidArgumentError("the browser owns the certificate store");

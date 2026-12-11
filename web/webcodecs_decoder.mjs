@@ -144,11 +144,11 @@ export class CodecSupportRegistry {
       return CodecSupport.unsupported;
     }
     const recorded = this.#known.get(`${name}:${codec}`);
-    const cached = recorded ?? this.#session?.KnownWebCodecs?.(name, codec);
-    if (cached === undefined) {
-      return CodecSupport.unknown;
+    const cached = this.#session?.KnownWebCodecs?.(name, codec);
+    if (recorded === true || cached === true) {
+      return CodecSupport.supported;
     }
-    return cached ? CodecSupport.supported : CodecSupport.unsupported;
+    return recorded === false || cached === false ? CodecSupport.unsupported : CodecSupport.unknown;
   }
 }
 
@@ -249,8 +249,7 @@ export class CodecController {
   }
 
   decode({ timestampUs, durationUs = null, key, data }) {
-    if (this.#closed || (this.#state !== "probing" && this.#state !== "configured"
-        && this.#state !== "flushing")) {
+    if (this.#closed || (this.#state !== "probing" && this.#state !== "configured")) {
       return DecodeStatus.failedPrecondition;
     }
     const Chunk = chunkConstructor(this.#api, this.#kind);
@@ -334,12 +333,8 @@ export class CodecController {
       return;
     }
     this.#state = "failed";
-    this.#held = [];
-    this.#flushRequested = false;
-    const decoder = this.#decoder;
-    this.#decoder = null;
-    closeQuietly(decoder);
-    this.#defer(number, (sink) => sink.fault(number, fault, String(message ?? "")));
+    this.#discard();
+    this.#defer(this.#configuration, (sink) => sink.fault(number, fault, String(message ?? "")));
   }
 
   #probed(number, Decoder, config, result) {
@@ -495,6 +490,9 @@ export class CodecController {
 function withString(module, value, call) {
   const size = module.lengthBytesUTF8(value) + 1;
   const pointer = module._malloc(size);
+  if (pointer === 0) {
+    return call(0);
+  }
   try {
     module.stringToUTF8(value, pointer, size);
     return call(pointer);
@@ -515,26 +513,30 @@ const CodecEvent = Object.freeze({
 function createCodecSink(module, core) {
   const event = module._lux_web_codec_event;
   return {
-    configured: (configuration) => event(core, CodecEvent.configured, configuration, 0, 0, 0, 0, 0, 0, 0, 0),
+    configured: (configuration) => event(core, CodecEvent.configured, configuration, 0, 0, 0, 0, 0, 0, 0, 0, 0),
     videoFrame: (configuration, frame) => event(
       core, CodecEvent.videoFrame, configuration, frame.frame, frame.timestampUs,
       frame.durationUs === null ? 0 : 1, frame.durationUs ?? 0,
-      frame.codedWidth, frame.codedHeight, frame.displayWidth, frame.displayHeight),
+      frame.codedWidth, frame.codedHeight, frame.displayWidth, frame.displayHeight, 0),
     audioData: (configuration, data) => event(
       core, CodecEvent.audioData, configuration, data.timestampUs, data.frameCount,
-      data.sampleRate, data.channelCount, data.pointer, 0, 0, 0),
-    dequeue: (configuration, size) => event(core, CodecEvent.dequeue, configuration, size, 0, 0, 0, 0, 0, 0, 0),
-    flushed: (configuration) => event(core, CodecEvent.flushed, configuration, 0, 0, 0, 0, 0, 0, 0, 0),
+      data.sampleRate, data.channelCount, 0, 0, 0, 0, data.pointer),
+    dequeue: (configuration, size) => event(core, CodecEvent.dequeue, configuration, size, 0, 0, 0, 0, 0, 0, 0, 0),
+    flushed: (configuration) => event(core, CodecEvent.flushed, configuration, 0, 0, 0, 0, 0, 0, 0, 0, 0),
     fault: (configuration, fault, message) => withString(
       module, message,
-      (pointer) => event(core, CodecEvent.fault, configuration, fault, pointer, 0, 0, 0, 0, 0, 0)),
+      (pointer) => event(core, CodecEvent.fault, configuration, fault, 0, 0, 0, 0, 0, 0, 0, pointer)),
   };
 }
 
 export function moduleMemory(module) {
   return {
     allocateFloats(count) {
-      const pointer = module._malloc(count * 4);
+      const bytes = count * Float32Array.BYTES_PER_ELEMENT;
+      if (!Number.isSafeInteger(bytes) || bytes <= 0 || bytes > 0x7fffffff) {
+        return null;
+      }
+      const pointer = module._malloc(bytes);
       if (pointer === 0) {
         return null;
       }

@@ -162,15 +162,16 @@ claim returns no `FrameOutput` and the port can play only through MSE.
   one the controller issued.
 - The probe is `isConfigSupported` of the decoder class. The decoder is constructed only after a supported answer, and it
   is configured with the configuration the browser returned.
-- `decode` while the probe runs holds the chunk. After the answer the held chunks are decoded in order, then `configured`
-  is reported, then a flush that was requested during the probe starts.
+- `decode` while the probe runs holds the chunk. After the answer the held chunks are submitted in order. A flush that
+  was requested during the probe starts once the held chunks have been submitted.
 - `reset`, `close`, a fault and a new `configure` each discard the decoder, the held chunks and a flush in progress, and
   advance the configuration number. A promise or callback that belongs to an older number does nothing, and an output
   of an older number is closed by the controller.
 - Every callback into the module (`configured`, a video frame, audio data, `dequeue`, `flushed`, a fault) is delivered
   from a microtask and only if its configuration number is still current and the controller is open. A video frame
   that cannot be delivered is closed by its identifier. A call from the module never produces a callback before it
-  returns.
+  returns. The fault callback identifies the failed configuration, and a subsequent reset or configure discards
+  the pending fault notification.
 - A fault closes the decoder, and the controller then refuses chunks until `reset`. A fault of a number that is no
   longer current is dropped.
 - The fault mapping is `NotSupportedError` to `kNotSupported`, `EncodingError` to `kDecode`, `QuotaExceededError` to
@@ -187,10 +188,12 @@ To keep the loader small, the C++ side calls JavaScript through one trampoline w
 unsigned arguments (`FrameOutputOperation`: claim, release, close a frame, count open frames, create a codec, flush,
 reset, read the decode queue size, destroy a codec and ask for codec support), and two typed calls for the operations
 that carry more data: configuring a codec (the codec string, the description bytes and the dimensions are read from
-module memory) and decoding a chunk. A `Codec` names its controller by its own address. Callbacks come back through
-one export, `lux_web_codec_event(core, event, configuration, a … h)`, where the event is configured, video frame, audio
-data, dequeue, flushed or fault and `a … h` carry that event's numbers or pointers. The export ignores a core that has
-no sink and closes a video frame it cannot deliver.
+module memory) and decoding a chunk. A `Codec` registers a numeric controller identifier and keeps the frame output
+alive until it closes. Callbacks come back through
+one export, `lux_web_codec_event(core, event, configuration, a … h, payload)`, where the event is configured, video
+frame, audio data, dequeue, flushed or fault. The `a … h` arguments carry the event's numbers and `payload` points to
+audio samples or a fault message. Closing the driver revokes the
+identifier before destroying the controller. The export ignores unknown identifiers.
 
 `penumbra_web_port` carries the claimed `FrameOutput` in `WebPortOptions::frame_output`. The port holds it for the
 WebCodecs path and does not use it yet.
