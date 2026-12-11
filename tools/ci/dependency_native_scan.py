@@ -32,8 +32,16 @@ HELPER_TREES = {
     "vcpkg-cmake": "16b9390dfeaca6df7288ba3f827e40e48e5fc942",
     "vcpkg-cmake-config": "51befcb03097f8d19c1c59f9ec3625e69d85322a",
     "vcpkg-cmake-get-vars": "d6510f888dd526c7828f6b973349e7f30be51254",
+    "vcpkg-make": "071f1ee50c003b1e6bcc1b898b8d90002170c04d",
     "vcpkg-pkgconfig-get-modules": "6845369c8cb7d3c318e8e3ae92fd2b7570a756ca",
 }
+AUTOMAKE_SOURCE = "https://ftpmirror.gnu.org/gnu/automake/automake-1.17.tar.gz"
+AUTOMAKE_FILES = (
+    ("autotools-mirror/automake", "cb0c4be349e6a3a521ee3ac85a08f60de9eb83ec",
+     (("lib/ar-lib", "lib/ar-lib"), ("lib/compile", "lib/compile"))),
+    ("chipp/gnu-config", "948ae97ca5703224bd3eada06b7a69f40dd15a02",
+     (("lib/config.guess", "config.guess"),)),
+)
 SHA = re.compile(r"^[0-9a-f]{40}$")
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_CONTENT = 1024 * 1024 * 1024
@@ -372,6 +380,28 @@ def verify_resource(resource):
             "archive": True}
 
 
+def verify_port_resource(port, resource):
+    if port["name"] != "vcpkg-make" or resource.get("downloadLocation") != AUTOMAKE_SOURCE:
+        return [verify_resource(resource)]
+    checksum = source_checksum(resource)
+    original = download("https://ftp.gnu.org/gnu/automake/automake-1.17.tar.gz")
+    if hashlib.sha512(original).hexdigest() != checksum:
+        raise ValueError("Automake archive SHA512 mismatch")
+    files, _ = archive_contents(original)
+    resolved = []
+    for repository, commit, paths in AUTOMAKE_FILES:
+        confirm_commit("github.com", repository, commit)
+        for archive_path, upstream_path in paths:
+            content = download(f"https://raw.githubusercontent.com/{repository}/{commit}/{upstream_path}")
+            member = files.get(archive_path)
+            if (member is None or member[0] != "file"
+                    or member[2] != hashlib.sha256(content).hexdigest()):
+                raise ValueError(f"Automake archive file differs from pinned source: {archive_path}")
+        resolved.append({"name": f"github.com/{repository}", "commit": commit,
+                         "ref": commit, "sha512": checksum, "has_submodules": False})
+    return resolved
+
+
 def helper_source(port, spdx):
     expected = HELPER_TREES.get(port["name"])
     if not expected:
@@ -413,7 +443,11 @@ def build_input(installed, triplet):
         resources = [entry for entry in spdx["packages"]
                      if isinstance(entry, dict)
                      and str(entry.get("SPDXID", "")).startswith("SPDXRef-resource-")]
-        if not resources:
+        if port["name"] == "vcpkg-make" and not any(
+                resource.get("downloadLocation") == AUTOMAKE_SOURCE for resource in resources):
+            unresolved.append(f"{port['name']}:{port['triplet']}: expected Automake release is missing")
+            continue
+        if not resources or port["name"] == "vcpkg-make":
             try:
                 resolved = helper_source(port, spdx)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -425,16 +459,17 @@ def build_input(installed, triplet):
             packages[key] = {"package": {"name": key[0], "commit": key[1]}}
         for resource in resources:
             try:
-                resolved = verify_resource(resource)
+                sources = verify_port_resource(port, resource)
             except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError, configparser.Error) as error:
                 unresolved.append(f"{port['name']}:{port['triplet']}: {error}")
                 continue
-            provenance.append({"port": port["name"], "version": port["version"],
-                               "triplet": port["triplet"], **resolved})
-            key = (resolved["name"], resolved["commit"])
-            packages[key] = {"package": {"name": key[0], "commit": key[1]}}
-            if resolved.get("archive", resolved["has_submodules"]):
-                collect_submodules(port, resolved, packages, provenance, unresolved)
+            for resolved in sources:
+                provenance.append({"port": port["name"], "version": port["version"],
+                                   "triplet": port["triplet"], **resolved})
+                key = (resolved["name"], resolved["commit"])
+                packages[key] = {"package": {"name": key[0], "commit": key[1]}}
+                if resolved.get("archive", resolved["has_submodules"]):
+                    collect_submodules(port, resolved, packages, provenance, unresolved)
     return {"results": [{"packages": list(packages.values())}]}, ports, provenance, unresolved
 
 

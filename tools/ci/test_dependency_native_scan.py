@@ -110,6 +110,35 @@ class NativeScanTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs"):
                 native.verify_resource(self.resource)
 
+    def test_automake_release_matches_each_used_script_to_its_commit(self):
+        scripts = {
+            "lib/ar-lib": b"archiver wrapper",
+            "lib/compile": b"compiler wrapper",
+            "lib/config.guess": b"triplet guess",
+        }
+        original = io.BytesIO()
+        with tarfile.open(fileobj=original, mode="w:gz") as output:
+            for name, contents in scripts.items():
+                info = tarfile.TarInfo(f"automake-1.17/{name}")
+                info.size = len(contents)
+                output.addfile(info, io.BytesIO(contents))
+        data = original.getvalue()
+        resource = {
+            "downloadLocation": native.AUTOMAKE_SOURCE,
+            "checksums": [{"algorithm": "SHA512", "checksumValue": hashlib.sha512(data).hexdigest()}],
+        }
+        port = {"name": "vcpkg-make"}
+        with mock.patch.object(native, "confirm_commit") as confirm, \
+                mock.patch.object(native, "download", side_effect=[data, *scripts.values()]):
+            sources = native.verify_port_resource(port, resource)
+        self.assertEqual([source["name"] for source in sources],
+                         ["github.com/autotools-mirror/automake", "github.com/chipp/gnu-config"])
+        self.assertEqual(confirm.call_count, 2)
+        with mock.patch.object(native, "confirm_commit"), \
+                mock.patch.object(native, "download", side_effect=[data, b"wrong"]):
+            with self.assertRaisesRegex(ValueError, "file differs"):
+                native.verify_port_resource(port, resource)
+
     def test_reviewed_helper_requires_exact_tree_and_clean_checkout(self):
         tree = native.HELPER_TREES["vcpkg-cmake"]
         port = {"name": "vcpkg-cmake"}

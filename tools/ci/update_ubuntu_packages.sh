@@ -5,9 +5,8 @@ if apt-cache policy | grep -E 'release .*o=Ubuntu,a=resolute,' >/dev/null; then
   exit 0
 fi
 
-. /etc/os-release
-test "${ID}" = ubuntu
-test "${VERSION_CODENAME}" = resolute
+grep -Fxq 'ID=ubuntu' /etc/os-release
+grep -Fxq 'VERSION_CODENAME=resolute' /etc/os-release
 case "$(dpkg --print-architecture)" in
   amd64)
     archive=https://archive.ubuntu.com/ubuntu
