@@ -17,6 +17,13 @@
 namespace penumbra::desktop {
 namespace {
 
+constexpr double kStretchOverlapFrames = 480.0;
+
+double StretchedFrames(double source_frames, double rate) {
+  return (source_frames + (std::max(rate - 1.0, 0.0) * kStretchOverlapFrames)) /
+         rate;
+}
+
 DecodedAudioBuffer InterleavedS16(const std::vector<int16_t>& samples,
                                   int32_t channels, int32_t sample_rate,
                                   MediaTime time) {
@@ -404,7 +411,7 @@ TEST(AudioConverterTest, PreservesToneFrequencyAtSupportedPlaybackRates) {
   for (const double rate : {0.5, 1.5, 2.0}) {
     const auto converted = ConvertToneAtRate(rate, true);
     EXPECT_NEAR(EstimateToneFrequency(converted), 1000.0, 20.0) << rate;
-    EXPECT_NEAR(converted.frame_count, static_cast<double>(48000) / rate, 2.0)
+    EXPECT_NEAR(converted.frame_count, StretchedFrames(48000.0, rate), 2.0)
         << rate;
   }
 }
@@ -506,7 +513,8 @@ TEST(AudioConverterTest, StretchesBufferByBufferAtSlowAndFastRates) {
     ASSERT_TRUE(converter.ok()) << converter.status();
     ASSERT_TRUE((*converter)->SetTimeStretchRatio(rate).ok());
     const StreamedAudio streamed = StreamTone(**converter, 96000, 1024, true);
-    EXPECT_NEAR(streamed.all.frame_count, 96000.0 / rate, 2.0) << rate;
+    EXPECT_NEAR(streamed.all.frame_count, StretchedFrames(96000.0, rate), 2.0)
+        << rate;
     EXPECT_NEAR(EstimateToneFrequency(streamed.all), 1000.0, 20.0) << rate;
   }
 }
@@ -681,7 +689,8 @@ TEST(AudioConverterTest, DrainFlushesAudioHeldBackForLookahead) {
   auto drained = (*converter)->Drain();
   ASSERT_TRUE(drained.ok()) << drained.status();
   EXPECT_GT(drained->frame_count, 0);
-  EXPECT_NEAR(streamed.all.frame_count + drained->frame_count, 12000, 2);
+  EXPECT_NEAR(streamed.all.frame_count + drained->frame_count,
+              StretchedFrames(24000.0, 2.0), 2);
 }
 
 std::vector<ConvertedAudio> StreamWithDriftingTimestamps(

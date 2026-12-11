@@ -60,8 +60,11 @@ class TimeStretcher final {
   [[nodiscard]] std::ptrdiff_t Samples(int64_t frames) const;
   [[nodiscard]] int64_t BestCandidate(int64_t lowest, int64_t highest) const;
   void AppendCrossfade(std::vector<float>& out, int64_t candidate,
-                       int64_t frames) const;
+                       int64_t frames, int64_t fade) const;
+  [[nodiscard]] double LeadAfter(int64_t frames) const;
+  [[nodiscard]] int64_t FramesToReach(double end_position) const;
   [[nodiscard]] bool StepReady() const;
+  void HandOver(Cursor& cursor) const;
   void Run(Cursor& cursor, double end_position);
   void EmitFirst(Cursor& cursor, int64_t frames);
   void EmitStep(Cursor& cursor, int64_t frames);
