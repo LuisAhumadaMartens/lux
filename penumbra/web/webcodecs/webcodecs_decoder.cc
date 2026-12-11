@@ -4,7 +4,6 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -38,6 +37,8 @@ constexpr std::string_view kCandidate = "webcodecs";
 constexpr std::string_view kHardwareCandidate = "webcodecs-hardware";
 constexpr std::string_view kSoftwareCandidate = "webcodecs-software";
 constexpr size_t kMaxTimingEntries = 256;
+constexpr size_t kOpusPreSkipLowByte = 10;
+constexpr size_t kOpusPreSkipHighByte = 11;
 
 using EventDetail = std::variant<NeedsData, DecodedVideoFrame,
                                  DecodedAudioBuffer, StateChanged, PortError>;
@@ -45,6 +46,8 @@ using EventDetail = std::variant<NeedsData, DecodedVideoFrame,
 struct SampleTiming {
   MediaTime presentation = MediaTime::Unknown();
   TimeDelta duration = TimeDelta::Unknown();
+  Timestamp trim_start;
+  Timestamp trim_end;
 };
 
 std::optional<HardwareAcceleration> AccelerationOf(std::string_view name) {
@@ -71,8 +74,8 @@ DecoderCandidate MakeCandidate(std::string_view name, DecoderKind kind,
                         CodecId::kVp9, CodecId::kAv1};
   } else {
     candidate.output = DecoderOutput::kCpuBuffer;
-    candidate.codecs = {CodecId::kAac, CodecId::kMp3, CodecId::kOpus,
-                        CodecId::kVorbis, CodecId::kFlac};
+    candidate.codecs = {CodecId::kAac,    CodecId::kMp3,  CodecId::kOpus,
+                        CodecId::kVorbis, CodecId::kFlac, CodecId::kUnknown};
   }
   return candidate;
 }
@@ -86,6 +89,18 @@ std::optional<int64_t> MicrosOf(Timestamp timestamp) {
     return std::nullopt;
   }
   return time->InMicroseconds();
+}
+
+size_t TrimFrames(Timestamp trim, Rational period, size_t frames) {
+  if (!trim.is_known() || trim.value <= 0) {
+    return 0;
+  }
+  const auto scaled = Rescale(trim, period, Rounding::kNearest);
+  if (!scaled.has_value()) {
+    return frames;
+  }
+  return static_cast<size_t>(
+      std::clamp<int64_t>(scaled->value, 0, static_cast<int64_t>(frames)));
 }
 
 class WebCodecsDecoder final : public Decoder {
@@ -158,7 +173,9 @@ class WebCodecsDecoder final : public Decoder {
     }
     grant_ = 0;
     eos_requested_ = true;
-    driver_->Flush();
+    if (configured_) {
+      driver_->Flush();
+    }
     return delivery_;
   }
 
@@ -210,7 +227,7 @@ class WebCodecsDecoder final : public Decoder {
 
   class Receiver final : public CodecDriverSink {
    public:
-    Receiver(WebCodecsDecoder* owner, std::shared_ptr<FrameOutput> output)
+    Receiver(WebCodecsDecoder* owner, std::weak_ptr<FrameOutput> output)
         : owner_(owner), output_(std::move(output)) {}
 
     void Detach() { owner_ = nullptr; }
@@ -222,7 +239,11 @@ class WebCodecsDecoder final : public Decoder {
     }
 
     void OnVideoFrame(const VideoFrameOutput& frame) override {
-      auto storage = MakeFrameStorage(output_, frame.frame);
+      auto output = output_.lock();
+      if (output == nullptr) {
+        return;
+      }
+      auto storage = MakeFrameStorage(std::move(output), frame.frame);
       if (owner_ != nullptr) {
         owner_->OnVideoFrame(frame, std::move(storage));
       }
@@ -256,7 +277,7 @@ class WebCodecsDecoder final : public Decoder {
 
    private:
     WebCodecsDecoder* owner_;
-    std::shared_ptr<FrameOutput> output_;
+    std::weak_ptr<FrameOutput> output_;
   };
 
   absl::Status CheckUsable(SeekTicket ticket) const {
@@ -276,7 +297,13 @@ class WebCodecsDecoder final : public Decoder {
   }
 
   absl::Status Configure() {
-    auto configuration = driver_->Configure(configuration_);
+    CodecConfiguration browser_configuration = configuration_;
+    if (info_.codec == CodecId::kOpus &&
+        !browser_configuration.description.empty()) {
+      browser_configuration.description.at(kOpusPreSkipLowByte) = 0;
+      browser_configuration.description.at(kOpusPreSkipHighByte) = 0;
+    }
+    auto configuration = driver_->Configure(browser_configuration);
     if (!configuration.ok()) {
       return configuration.status();
     }
@@ -309,12 +336,15 @@ class WebCodecsDecoder final : public Decoder {
       }
       PendingChunk pending;
       pending.timing.presentation = MediaTime::FromMicroseconds(*micros);
+      pending.timing.trim_start = sample.trim_start;
+      pending.timing.trim_end = sample.trim_end;
       pending.chunk.timestamp_us = *micros;
       pending.chunk.key = type_ == StreamType::kAudio || sample.key_frame;
       pending.chunk.data = sample.data.span();
       if (const auto duration =
               ToTimeDelta(sample.duration, Rounding::kNearest);
-          duration.has_value() && duration->is_finite()) {
+          duration.has_value() && duration->is_finite() &&
+          *duration >= TimeDelta::Zero()) {
         pending.timing.duration = *duration;
         pending.chunk.duration_us = duration->InMicroseconds();
       }
@@ -330,18 +360,33 @@ class WebCodecsDecoder final : public Decoder {
       return configuration.status();
     }
     const CodecConfiguration& current = configuration_;
-    if (configuration->codec != current.codec ||
+    if (next.track_id != track_id_ || configuration->type != current.type ||
+        configuration->codec != current.codec ||
         configuration->description != current.description ||
         configuration->coded_width != current.coded_width ||
         configuration->coded_height != current.coded_height ||
         configuration->display_width != current.display_width ||
         configuration->display_height != current.display_height ||
         configuration->sample_rate != current.sample_rate ||
-        configuration->channel_count != current.channel_count) {
+        configuration->channel_count != current.channel_count ||
+        (next.codec == CodecId::kAv1 &&
+         !std::ranges::equal(next.codec_config.span(),
+                             info_.codec_config.span())) ||
+        next.nal_unit_framing != info_.nal_unit_framing ||
+        next.nal_length_size != info_.nal_length_size ||
+        next.aac_framing != info_.aac_framing || OutputMetadataChanged(next)) {
       return absl::UnimplementedError(
           "the stream configuration changed; recreate the decoder");
     }
     return absl::OkStatus();
+  }
+
+  [[nodiscard]] bool OutputMetadataChanged(const StreamInfo& next) const {
+    if (const auto* video = std::get_if<VideoInfo>(&info_.format)) {
+      return video->color != std::get<VideoInfo>(next.format).color;
+    }
+    return std::get<AudioInfo>(info_.format).channel_mask !=
+           std::get<AudioInfo>(next.format).channel_mask;
   }
 
   void Remember(const PendingChunk& pending) {
@@ -360,8 +405,12 @@ class WebCodecsDecoder final : public Decoder {
     }
     const auto found = timing_.lower_bound(timestamp_us);
     if (found != timing_.end() && found->first == timestamp_us) {
+      const TimeDelta driver_duration = timing.duration;
       timing = found->second;
-      timing_.erase(timing_.begin(), std::next(found));
+      if (timing.duration.is_unknown()) {
+        timing.duration = driver_duration;
+      }
+      timing_.erase(found);
     }
     return timing;
   }
@@ -401,7 +450,7 @@ class WebCodecsDecoder final : public Decoder {
   }
 
   void OnConfigured(uint64_t configuration) {
-    if (!Accepts(configuration)) {
+    if (!Accepts(configuration) || configured_) {
       return;
     }
     configured_ = true;
@@ -419,7 +468,8 @@ class WebCodecsDecoder final : public Decoder {
   }
 
   void OnFlushed(uint64_t configuration) {
-    if (!Accepts(configuration) || !eos_requested_ || eos_reported_) {
+    if (!Accepts(configuration) || !configured_ || !eos_requested_ ||
+        eos_reported_) {
       return;
     }
     eos_reported_ = true;
@@ -456,19 +506,31 @@ class WebCodecsDecoder final : public Decoder {
     }
     const auto channels = static_cast<size_t>(std::max(data.channel_count, 0));
     const auto frames = static_cast<size_t>(std::max(data.frame_count, 0));
+    const auto period = Rational::Create(1, data.sample_rate);
     if (channels == 0 || channels > DecodedAudioBuffer::kMaxPlanes ||
-        frames == 0 || data.sample_rate <= 0 ||
-        data.planes.size() != channels * frames) {
+        frames == 0 || data.sample_rate <= 0 || !period.has_value() ||
+        data.planes.size() % channels != 0 ||
+        data.planes.size() / channels != frames) {
       Fail(absl::InternalError("the browser produced an unusable audio buffer"),
            PortErrorCategory::kDecode, RecoveryHint::kRecreate);
       return;
     }
+    const SampleTiming timing = TakeTiming(data.timestamp_us, std::nullopt);
+    const size_t start = TrimFrames(timing.trim_start, *period, frames);
+    const size_t end = TrimFrames(timing.trim_end, *period, frames - start);
+    const size_t kept = frames - start - end;
+    if (kept == 0) {
+      return;
+    }
     auto samples = std::make_shared<const std::vector<float>>(
         data.planes.begin(), data.planes.end());
-    const SampleTiming timing = TakeTiming(data.timestamp_us, std::nullopt);
     DecodedAudioBuffer buffer;
-    buffer.presentation_time = timing.presentation;
-    buffer.frame_count = data.frame_count;
+    buffer.presentation_time =
+        timing.presentation + ToTimeDelta({.value = static_cast<int64_t>(start),
+                                           .time_base = *period},
+                                          Rounding::kNearest)
+                                  .value_or(TimeDelta::Unknown());
+    buffer.frame_count = static_cast<int32_t>(kept);
     buffer.sample_rate = data.sample_rate;
     buffer.channel_count = data.channel_count;
     if (const auto* audio = std::get_if<AudioInfo>(&info_.format);
@@ -480,7 +542,7 @@ class WebCodecsDecoder final : public Decoder {
     const std::span<const float> all(*samples);
     for (size_t channel = 0; channel < channels; ++channel) {
       buffer.planes.at(channel) = reinterpret_cast<const uint8_t*>(
-          all.subspan(channel * frames, frames).data());
+          all.subspan((channel * frames) + start, kept).data());
     }
     buffer.storage = std::move(samples);
     has_output_ = true;

@@ -32,7 +32,7 @@ Umbra ──CreatePlayer▶│ SelectOutputPath ─┬─ MSE: CreateMsePlayer  
 | `CanvasDriver` | same header | The canvas, its WebGL2 (or 2D) context, and the frame loop. |
 | `AudioOutputDriver` | same header | One `AudioContext` with the Lux worklet processor. |
 | `WebCodecsDecoder` | `penumbra/web/webcodecs/webcodecs_decoder.cc` | The `penumbra::Decoder` over a `CodecDriver`, made by `CreateWebCodecsDecoder`, with the candidates from `GetWebCodecsCandidates`. |
-| `WebCodecsCodecString`, `MakeCodecConfiguration` | `penumbra/web/webcodecs/codec_configuration.cc` | The WebCodecs codec string and `description` for a `StreamInfo`, in the form the fragment muxer writes. A configuration change after creation is refused with `kUnimplemented`, so the decoder chain recreates the decoder. |
+| `WebCodecsCodecString`, `MakeCodecConfiguration` | `penumbra/web/webcodecs/codec_configuration.cc` | Derive the WebCodecs codec string and any required `description` from the stream and its codec record. |
 | `CanvasVideoSink` | `penumbra/web/webcodecs/` | The `penumbra::VideoSink` over a `CanvasDriver`. |
 | `WebAudioSink` | `penumbra/web/webcodecs/` | The `penumbra::AudioSink` over an `AudioOutputDriver`. |
 | `VideoFrameHandle` | `frame_output.h` | The storage of a `kOpaque` frame. Closes the frame when the last reference goes. |
@@ -126,16 +126,25 @@ controller holds chunks while it probes. A key frame must follow `Configure` and
 | `WriteSamples` | `Decode` for each sample | none |
 | driver `OnDequeue` | none | `NeedsData` for `4 − decodeQueueSize` samples, when positive and no grant is outstanding |
 | driver output | none | `DecodedVideoFrame` or `DecodedAudioBuffer` |
-| `EndOfStream` | `Flush` | `StateChanged{kEndOfStream, track}` after `OnFlushed` |
+| `EndOfStream` | `Flush` once the current configuration is ready | `StateChanged{kEndOfStream, track}` after `OnFlushed` |
 | `Flush` (a seek) | `Reset`, then `Configure` with the same configuration | `NeedsData` once configured |
 | `Stop` | `Close` | none |
-| driver fault `kDecode` on a sample | none | `PortError{kDataLoss, kDecode, kTransient}`; decoding continues from the next key frame |
+| driver fault `kDecode` on a sample | `Reset`, then `Configure` | `PortError{kDataLoss, kDecode, kTransient}` and decoding resumes from the next key frame |
 | driver fault before the first output | none | `PortError{kDecode, kRecreate}`; the decoder chain moves to its next candidate |
 | driver fault `kNotSupported` | none | `PortError{kCapability, kFatal}` once no candidate is left |
 | driver fault `kReclaimed` (the browser reclaimed an idle codec, as Chromium does in background tabs) or `kInternal` | none | `PortError{kDecode, kRecreate}`; the chain recreates the candidate and replays its retained samples from the last key frame |
 
 Audio outputs are copied out of `AudioData` as 32-bit float planes into module memory by the controller and closed at
-once. The decoder hands them on as `DecodedAudioBuffer` with `SampleFormat::kF32Planar`.
+once. The decoder applies the demuxer's packet trim to every plane, advances the presentation time by the leading
+frames removed and hands the remaining frames on as `DecodedAudioBuffer` with `SampleFormat::kF32Planar`.
+The decoder clears Opus header pre-skip in the browser configuration because the demuxer supplies trim on the media
+timeline. This keeps a browser reset or reconfiguration from applying the startup trim again midstream.
+
+A write that changes the stream configuration returns `kUnimplemented`. The reference player's decoder chain recreates
+the decoder and replays the sample when the change leads the write and the decoder has already produced output.
+Before the first output, the chain handles it as a write error. WebCodecs port wiring is in [#1073][web-port-wiring].
+
+[web-port-wiring]: https://github.com/LuisAhumadaMartens/lux/issues/1073
 
 The candidate list follows `decode.prefer_hardware` as ADR-0057 sets out. Candidates are named `webcodecs`,
 `webcodecs-hardware` and `webcodecs-software`, of kind `kPlatformSoftware`, `kHardware` and `kPlatformSoftware`,

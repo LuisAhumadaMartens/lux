@@ -27,6 +27,7 @@
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
+#include "penumbra/reference_player/decoder_selection.h"
 #include "penumbra/web/webcodecs/frame_output.h"
 
 namespace penumbra::web {
@@ -141,6 +142,7 @@ struct Harness {
       : info(std::move(stream)) {
     output->SetSupport(info.type(), "avc1.640028", CodecSupport::kSupported);
     output->SetSupport(info.type(), "mp4a.40.2", CodecSupport::kSupported);
+    output->SetSupport(info.type(), "opus", CodecSupport::kSupported);
     auto created =
         CreateWebCodecsDecoder(output, Candidate(std::move(candidate)),
                                ConfigOf(info), kFirstTicket, callbacks);
@@ -224,10 +226,33 @@ TEST(GetWebCodecsCandidatesTest, AudioHasOneCandidateWhateverTheSetting) {
     ASSERT_EQ(audio.size(), 1U);
     EXPECT_EQ(audio[0].name, "webcodecs");
     EXPECT_EQ(audio[0].output, DecoderOutput::kCpuBuffer);
-    EXPECT_EQ(audio[0].codecs, (std::vector<CodecId>{
-                                   CodecId::kAac, CodecId::kMp3, CodecId::kOpus,
-                                   CodecId::kVorbis, CodecId::kFlac}));
+    EXPECT_EQ(audio[0].codecs,
+              (std::vector<CodecId>{CodecId::kAac, CodecId::kMp3,
+                                    CodecId::kOpus, CodecId::kVorbis,
+                                    CodecId::kFlac, CodecId::kUnknown}));
   }
+}
+
+TEST(GetWebCodecsCandidatesTest, TheSelectedAudioFactoryChecksUnknownFormats) {
+  const auto output = std::make_shared<test::FakeFrameOutput>();
+  output->SetSupport(StreamType::kAudio, "pcm-s16", CodecSupport::kSupported);
+  const auto callbacks = std::make_shared<RecordingCallbacks>();
+  SelectionRequest request;
+  request.stream = ConfigOf(AudioStream());
+  request.stream.info.codec = CodecId::kUnknown;
+  request.stream.info.codec_string = "pcm-s16";
+  auto selected = SelectDecoderCandidates(
+      GetWebCodecsCandidates(StreamType::kAudio, {}), request);
+  ASSERT_EQ(selected.size(), 1U);
+  EXPECT_TRUE(CreateWebCodecsDecoder(output, selected.front(), request.stream,
+                                     kFirstTicket, callbacks)
+                  .ok());
+  request.stream.info.codec_string = "unknown-audio";
+  EXPECT_EQ(CreateWebCodecsDecoder(output, selected.front(), request.stream,
+                                   kFirstTicket, callbacks)
+                .status()
+                .code(),
+            absl::StatusCode::kUnimplemented);
 }
 
 TEST(GetWebCodecsCandidatesTest, TextHasNoCandidate) {
@@ -757,7 +782,7 @@ TEST(WebCodecsDecoderTest, KeepsTheOutputTimeWhenTheBrowserChangedIt) {
   EXPECT_EQ(frames[0]->duration, TimeDelta::FromMicroseconds(40000));
 }
 
-TEST(WebCodecsDecoderTest, ForgetsSamplesTheDecoderNeverOutput) {
+TEST(WebCodecsDecoderTest, PreservesTimingWhenOutputsArriveOutOfOrder) {
   const Harness harness;
   harness.Configured();
   ASSERT_TRUE(harness
@@ -770,7 +795,19 @@ TEST(WebCodecsDecoderTest, ForgetsSamplesTheDecoderNeverOutput) {
   const auto frames = harness.callbacks->Of<DecodedVideoFrame>();
   ASSERT_EQ(frames.size(), 2U);
   EXPECT_EQ(frames[0]->duration, TimeDelta::FromMicroseconds(33000));
-  EXPECT_TRUE(frames[1]->duration.is_unknown());
+  EXPECT_EQ(frames[1]->duration, TimeDelta::FromMicroseconds(33000));
+}
+
+TEST(WebCodecsDecoderTest, KeepsTheDriverDurationWhenTheInputHasNone) {
+  const Harness harness;
+  harness.Configured();
+  EncodedSample sample = Sample(kVideoTrack, 1000, true);
+  sample.duration = {};
+  ASSERT_TRUE(harness.Write({sample}).ok());
+  harness.Output(1000, 40000);
+  const auto frames = harness.callbacks->Of<DecodedVideoFrame>();
+  ASSERT_EQ(frames.size(), 1U);
+  EXPECT_EQ(frames[0]->duration, TimeDelta::FromMicroseconds(40000));
 }
 
 TEST(WebCodecsDecoderTest, BoundsTheTimeMapWhenOutputsNeverMatch) {
@@ -924,6 +961,15 @@ TEST(WebCodecsDecoderTest, StopClosesTheDriverOnceAndRefusesWork) {
   EXPECT_EQ(harness.callbacks->Grants(), 1U);
 }
 
+TEST(WebCodecsDecoderTest, TheReceiverDoesNotKeepTheRegistryAlive) {
+  std::weak_ptr<test::FakeFrameOutput> output;
+  {
+    const Harness harness;
+    output = harness.output;
+  }
+  EXPECT_TRUE(output.expired());
+}
+
 TEST(WebCodecsDecoderTest, DestroyingTheDecoderClosesTheDriver) {
   Harness harness;
   auto codec = harness.codec;
@@ -1006,6 +1052,23 @@ TEST(WebCodecsDecoderFaultTest, TheTransientRecoveryKeepsAnOutstandingGrant) {
   harness.Configured();
   EXPECT_EQ(harness.callbacks->Grants(), grants);
   EXPECT_TRUE(harness.Write({Sample(kVideoTrack, 1000, true)}).ok());
+}
+
+TEST(WebCodecsDecoderFaultTest, EndOfStreamWaitsForTheReplacementProbe) {
+  const Harness harness;
+  harness.Configured();
+  harness.Output(0);
+  harness.codec->sink->OnFault(harness.Configuration(), CodecFault::kDecode,
+                               "corrupt");
+  ASSERT_TRUE(harness.decoder->EndOfStream(kFirstTicket).ok());
+  EXPECT_EQ(harness.codec->flushes, 0U);
+  harness.codec->sink->OnFlushed(harness.Configuration());
+  EXPECT_TRUE(harness.callbacks->Of<StateChanged>().empty());
+  harness.Configured();
+  harness.Configured();
+  EXPECT_EQ(harness.codec->flushes, 1U);
+  harness.codec->sink->OnFlushed(harness.Configuration());
+  EXPECT_EQ(harness.callbacks->Of<StateChanged>().size(), 1U);
 }
 
 TEST(WebCodecsDecoderFaultTest, AnAudioDecodeFaultNeedsNoKeyFrame) {
@@ -1107,6 +1170,11 @@ TEST(WebCodecsDecoderTest, AChangedConfigurationAsksForARecreate) {
   changed.config_change = std::make_shared<const StreamInfo>(wider);
   EXPECT_EQ(harness.Write({changed}).code(), absl::StatusCode::kUnimplemented);
 
+  StreamInfo new_colour = VideoStream();
+  std::get<VideoInfo>(new_colour.format).color.primaries = 9;
+  changed.config_change = std::make_shared<const StreamInfo>(new_colour);
+  EXPECT_EQ(harness.Write({changed}).code(), absl::StatusCode::kUnimplemented);
+
   StreamInfo other_codec = VideoStream();
   other_codec.codec = CodecId::kTheora;
   changed.config_change = std::make_shared<const StreamInfo>(other_codec);
@@ -1181,6 +1249,60 @@ TEST(WebCodecsDecoderAudioTest, KeepsTheBrowsersTimeForAnUnmatchedOutput) {
   EXPECT_EQ(buffers[0]->sample_rate, 44100);
 }
 
+TEST(WebCodecsDecoderAudioTest, TrimsBothEndsOfEveryPlaneAndAdvancesTheTime) {
+  const Harness harness(AudioStream());
+  harness.Configured();
+  const Rational period = Rational::Of(1, 48000);
+  EncodedSample sample = Sample(kAudioTrack, -21, false);
+  sample.trim_start = {.value = 1, .time_base = period};
+  sample.trim_end = {.value = 2, .time_base = period};
+  ASSERT_TRUE(harness.Write({sample}).ok());
+
+  const std::vector<float> planes = {1.0F, 2.0F, 3.0F, 4.0F, 5.0F,
+                                     6.0F, 7.0F, 8.0F, 9.0F, 10.0F};
+  AudioDataOutput data;
+  data.configuration = harness.Configuration();
+  data.timestamp_us = -21;
+  data.frame_count = 5;
+  data.sample_rate = 48000;
+  data.channel_count = 2;
+  data.planes = planes;
+  harness.codec->sink->OnAudioData(data);
+  const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
+  ASSERT_EQ(buffers.size(), 1U);
+  EXPECT_EQ(buffers.front()->presentation_time, MediaTime::Zero());
+  ASSERT_EQ(buffers.front()->frame_count, 2);
+  const std::span<const float> left(
+      reinterpret_cast<const float*>(buffers.front()->planes[0]), 2);
+  const std::span<const float> right(
+      reinterpret_cast<const float*>(buffers.front()->planes[1]), 2);
+  EXPECT_EQ(std::vector<float>(left.begin(), left.end()),
+            (std::vector<float>{2.0F, 3.0F}));
+  EXPECT_EQ(std::vector<float>(right.begin(), right.end()),
+            (std::vector<float>{7.0F, 8.0F}));
+}
+
+TEST(WebCodecsDecoderAudioTest, DoesNotReapplyOpusHeaderPreSkipAfterASeek) {
+  StreamInfo info = AudioStream();
+  info.codec = CodecId::kOpus;
+  info.codec_string = "opus";
+  info.codec_config =
+      SharedBytes::Adopt({'O', 'p', 'u', 's', 'H', 'e', 'a', 'd', 1, 2, 0x38, 1,
+                          0x80, 0xBB, 0, 0, 0, 0, 0});
+  const Harness harness(info);
+  harness.Configured();
+  EncodedSample sample = Sample(kAudioTrack, -6500, false);
+  sample.config_change = std::make_shared<const StreamInfo>(info);
+  ASSERT_TRUE(harness.Write({sample}).ok());
+  ASSERT_TRUE(harness.decoder->Flush(2).ok());
+  ASSERT_EQ(harness.codec->configurations.size(), 2U);
+  for (const auto& config : harness.codec->configurations) {
+    EXPECT_EQ(config.description,
+              (std::vector<uint8_t>{'O', 'p', 'u', 's', 'H', 'e', 'a', 'd', 1,
+                                    2, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 0}));
+  }
+}
+
 TEST(WebCodecsDecoderAudioTest, LeavesTheMaskUnsetWhenItDoesNotMatch) {
   StreamInfo info = AudioStream();
   std::get<AudioInfo>(info.format).channel_mask = 0x7;
@@ -1220,6 +1342,7 @@ TEST(WebCodecsDecoderAudioTest, AnUnusableBufferFailsTheDecoder) {
   EXPECT_TRUE(emit(2, 0, 48000, 0));
   EXPECT_TRUE(emit(2, 9, 48000, 18));
   EXPECT_TRUE(emit(2, 2, 0, 4));
+  EXPECT_TRUE(emit(536870913, 8, 48000, 8));
 }
 
 TEST(WebCodecsDecoderAudioTest, EndsTheStreamLikeVideo) {

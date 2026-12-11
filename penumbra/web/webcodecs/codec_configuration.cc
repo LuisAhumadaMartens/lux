@@ -39,7 +39,7 @@ constexpr std::string_view kDefaultAac = "mp4a.40.2";
 
 bool IsPlainCodecString(std::string_view text) {
   return !text.empty() && text.size() <= 64 &&
-         std::ranges::all_of(text, [](char value) {
+         std::ranges::all_of(text, [](char value) noexcept {
            return absl::ascii_isalnum(static_cast<unsigned char>(value)) ||
                   value == '.' || value == '-' || value == '_';
          });
@@ -50,7 +50,7 @@ bool HasPrefix(const StreamInfo& info,
   if (!IsPlainCodecString(info.codec_string)) {
     return false;
   }
-  return std::ranges::any_of(prefixes, [&](std::string_view prefix) {
+  return std::ranges::any_of(prefixes, [&](std::string_view prefix) noexcept {
     return absl::StartsWith(info.codec_string, prefix);
   });
 }
@@ -249,8 +249,11 @@ absl::StatusOr<std::vector<uint8_t>> DescriptionFor(
       if (info.nal_unit_framing == NalUnitFraming::kAnnexB) {
         return std::vector<uint8_t>();
       }
-      return std::vector<uint8_t>(config.begin(), config.end());
-    case CodecId::kAv1:
+      if (info.nal_unit_framing == NalUnitFraming::kLengthPrefixed &&
+          config.empty()) {
+        return absl::InvalidArgumentError(
+            "length-prefixed video needs its codec configuration record");
+      }
       return std::vector<uint8_t>(config.begin(), config.end());
     case CodecId::kAac:
       if (info.aac_framing == AacFraming::kAdts) {

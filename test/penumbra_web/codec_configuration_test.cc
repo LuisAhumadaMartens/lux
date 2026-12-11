@@ -227,6 +227,30 @@ TEST(MakeCodecConfigurationTest, VideoWithoutAConfigurationHasNoDescription) {
   EXPECT_TRUE(configuration->description.empty());
 }
 
+TEST(MakeCodecConfigurationTest, LengthPrefixedVideoNeedsItsRecord) {
+  StreamInfo info = Video(CodecId::kH264, "avc1.640028", {});
+  info.nal_unit_framing = NalUnitFraming::kLengthPrefixed;
+  EXPECT_EQ(MakeCodecConfiguration(info, HardwareAcceleration::kNoPreference)
+                .status()
+                .code(),
+            absl::StatusCode::kInvalidArgument);
+  info.codec = CodecId::kHevc;
+  info.codec_string = "hvc1.1.6.L93.B0";
+  EXPECT_EQ(MakeCodecConfiguration(info, HardwareAcceleration::kNoPreference)
+                .status()
+                .code(),
+            absl::StatusCode::kInvalidArgument);
+}
+
+TEST(MakeCodecConfigurationTest, Av1UsesItsRecordForTheCodecStringOnly) {
+  const auto configuration =
+      MakeCodecConfiguration(Video(CodecId::kAv1, "", {0x81, 0x08, 0x0C, 0x00}),
+                             HardwareAcceleration::kNoPreference);
+  ASSERT_TRUE(configuration.ok());
+  EXPECT_EQ(configuration->codec, "av01.0.08M.08");
+  EXPECT_TRUE(configuration->description.empty());
+}
+
 TEST(MakeCodecConfigurationTest, VideoCodecsWithoutRecordsHaveNoDescription) {
   for (const CodecId codec : {CodecId::kVp8, CodecId::kVp9}) {
     auto configuration =

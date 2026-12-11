@@ -28,6 +28,7 @@ add_executable(penumbra_web_webcodecs_test
 target_include_directories(penumbra_web_webcodecs_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(penumbra_web_webcodecs_test PRIVATE
+  penumbra::reference_player
   penumbra::web_webcodecs
   GTest::gmock
   GTest::gtest_main)
