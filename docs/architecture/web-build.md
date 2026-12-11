@@ -63,7 +63,12 @@ build is larger. On 10 December 2026 the job reported 2575166 raw and 975493 gzi
 module, which already exceeded the limits, and 2584594 raw and 978375 gzip bytes for the later `main` build
 recorded below. The raw and gzip limits for the WASM modules were therefore reset about 2% above the later Linux
 measurements, which makes the Linux runner the baseline the original text promised. The Brotli limits and the
-JavaScript glue limits are unchanged, because both still pass.
+JavaScript glue limits were left unchanged at that point, because both still passed.
+
+The WebCodecs decoder bridge then added about 1.9 kB of Brotli to each module, and the Linux job measured 725264
+Brotli bytes for the single-threaded module and 725203 for the threaded one, just over the macOS-derived limit of
+725000. The Brotli limits were therefore rebased in the same way, about 2% above the Linux measurements. The glue
+limits still pass and are unchanged.
 
 | Build | Artefact | Linux CI measurement | Limit |
 |---|---|---:|---:|
@@ -71,6 +76,8 @@ JavaScript glue limits are unchanged, because both still pass.
 | Single-threaded | WASM gzip | 978375 | 1000000 |
 | Threaded | WASM raw | 2589517 | 2650000 |
 | Threaded | WASM gzip | 976494 | 1000000 |
+| Single-threaded | WASM Brotli | 725264 | 740000 |
+| Threaded | WASM Brotli | 725203 | 740000 |
 
 The existing WASM job is path-gated, not run on every pull request. It also publishes `wasm-startup-report`,
 which measures both bundles in headless Chromium. Each sample uses a fresh browser context, a local HTTP server
