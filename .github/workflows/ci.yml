@@ -81,13 +81,19 @@ jobs:
         run: scripts/format --check
 
   tidy:
-    name: Check C++ lint and feature policy
+    name: Check C++ lint and feature policy (${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.cxx == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     env:
       LLVM_MAJOR: ${{ needs.changes.outputs.llvm_major }}
+      CMAKE_BUILD_PARALLEL_LEVEL: 3
+      VCPKG_MAX_CONCURRENCY: 3
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
@@ -130,8 +136,8 @@ jobs:
         run: cmake --preset debug
       - name: Build debug prerequisites
         run: cmake --build --preset debug
-      - name: Lint every Lux translation unit
-        run: scripts/tidy -j 2
+      - name: Lint the assigned Lux translation units
+        run: scripts/tidy -j 2 --shard ${{ matrix.shard }} --shard-count 4
 
   actionlint:
     name: Lint workflows

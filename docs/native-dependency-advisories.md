@@ -39,7 +39,8 @@ feature alone, including the
 [8 December Linux TSan inventory](https://github.com/LuisAhumadaMartens/lux/actions/runs/47966502663). The upstream archive checksums match
 both recipes. The OpenSSL archive contains no files under `cloudflare-quiche`
 or `pyca-cryptography`, and the nghttp2 archive contains no files under
-`third-party/mruby`.
+`third-party/mruby`. The same pins and core-only feature sets appear in the
+[Intel macOS patent-free scan](https://github.com/LuisAhumadaMartens/lux/actions/runs/48681637187/job/149701881594).
 
 - The [OpenSSL 3.5.10 recipe](../cmake/ports/openssl/portfile.cmake) uses the
   release archive and builds with `no-tests` for all targets. The affected
@@ -411,6 +412,14 @@ OSV does not provide a fixed commit; do not assume one.
 
 ## Other dependency findings fixed by the resolved versions
 
+The Linux TSan inventory also reported [OSV-2025-447](https://osv.dev/vulnerability/OSV-2025-447)
+against the SPIRV-Tools commit in DXC v1.9.2602.24. The
+[DXC v1.10.2611 overlay](../cmake/ports/directx-dxc/portfile.cmake) selects a
+release whose SPIRV-Tools commit `340b4c41f92610d914abbf3754ba2354856a580f`
+returned no match in an exact-commit OSV query. The advisory provides no fix
+commit. The same DXC compiler flags produced byte-identical SPIR-V for the four
+checked-in shaders with both compiler releases.
+
 These advisories matched earlier versions of dependencies that are not part of
 the FFmpeg and OpenSSL overlays. Each is closed by the version now resolved on
 `main`, checked against the upstream fix rather than inferred from a database
@@ -419,6 +428,7 @@ affected ranges.
 
 | Dependency | Resolved version | Advisory | Fix evidence |
 |---|---|---|---|
+| ALSA | 1.2.16.1 | [CVE-2026-56109](https://osv.dev/vulnerability/CVE-2026-56109) | The [upstream fix](https://github.com/alsa-project/alsa-lib/commit/536dd6f8affdf5197c12a63a71c92a70b2833cc0) is an ancestor of the selected release. |
 | FreeType | 2.15.0 | [CVE-2026-50811](https://osv.dev/vulnerability/CVE-2026-50811) | The [fix commit](https://github.com/freetype/freetype/commit/5a280ecde6f324de0d226261036e736e0cb49a71) is an ancestor of `VER-2-15-0` according to a GitHub compare. |
 | FreeType | 2.15.0 | [CVE-2026-95512](https://osv.dev/vulnerability/CVE-2026-95512) | The [fix commit](https://github.com/freetype/freetype/commit/f3ca71c9900fe860849b3163a6e2c1e765b291d9) is an ancestor of `VER-2-15-0` according to a GitHub compare. |
 | zlib | 1.4 | [CVE-2026-85091](https://osv.dev/vulnerability/CVE-2026-85091) | The [fix commit](https://github.com/madler/zlib/commit/df84af25dc1942490e1d1c899a07619152a46148) is an ancestor of `v1.4` according to a GitHub compare. |
