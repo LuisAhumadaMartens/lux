@@ -21,6 +21,7 @@
 #include "penumbra/interface/task_runner.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/sequence_checker.h"
+#include "umbra/observability/metrics.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/event_queue.h"
 #include "umbra/pipeline/media_events.h"
@@ -68,6 +69,7 @@ class PlaybackStateMachine {
     std::function<bool()> allow_playback;
     StateTracker::Observer on_transition;
     std::function<void(uint64_t)> on_frames_dropped;
+    std::function<void(const observability::MetricsEvent&)> on_metric;
     std::function<AdaptationLimits()> adaptation_limits;
     std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   };
@@ -261,6 +263,11 @@ class PlaybackStateMachine {
   void PushTimeline();
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
+  void OnSourceRenditionCap(penumbra::SeekTicket ticket,
+                            const std::optional<RenditionCap>& cap);
+  void ObserveOutputConditions(const penumbra::OutputConditions& reported);
+  void ReportOutputConditions();
+  void ReportRenditionCap(const std::optional<RenditionCap>& cap);
   bool ServeGrant(TrackState& track);
   void FillTracks();
   [[nodiscard]] std::int64_t FillGoalLimitMs() const;
@@ -301,6 +308,8 @@ class PlaybackStateMachine {
   uint64_t port_generation_ = 0;
   uint64_t port_dropped_frames_ = 0;
   OutputConditionsTracker output_conditions_;
+  penumbra::OutputConditions reported_output_conditions_;
+  std::optional<RenditionCap> reported_rendition_cap_;
   penumbra::SeekTicket ticket_ = 0;
   penumbra::SeekTicket source_ticket_ = 0;
   SourceDescription description_;

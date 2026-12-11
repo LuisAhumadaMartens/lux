@@ -14,6 +14,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "umbra/base/error_detail.h"
+#include "umbra/player/statistics.h"
 #include "umbra/player/tracks.h"
 
 namespace umbra::pipeline {
@@ -53,6 +54,15 @@ struct DeliveredMedia {
   uint64_t bytes = 0;
   penumbra::MediaTime start;
   penumbra::TimeDelta duration;
+};
+
+struct RenditionCap {
+  int32_t height = 0;
+  umbra::player::RenditionCapReason reason =
+      umbra::player::RenditionCapReason::kDisplay;
+
+  friend constexpr bool operator==(const RenditionCap&,
+                                   const RenditionCap&) = default;
 };
 
 struct SourceDescription {
@@ -106,6 +116,11 @@ class SampleSink {
     static_cast<void>(ticket);
     static_cast<void>(track_id);
     static_cast<void>(media);
+  }
+  virtual void OnRenditionCap(penumbra::SeekTicket ticket,
+                              const std::optional<RenditionCap>& cap) {
+    static_cast<void>(ticket);
+    static_cast<void>(cap);
   }
   virtual void OnSourceError(base::ErrorDetail detail) = 0;
 };

@@ -34,11 +34,13 @@
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
 #include "umbra/base/url_redactor.h"
+#include "umbra/observability/metrics.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/media_state.h"
+#include "umbra/player/statistics.h"
 #include "umbra/player/tracks.h"
 
 namespace umbra::pipeline {
@@ -3558,6 +3560,128 @@ TEST_F(MachineTest, ANewLoadForgetsTheOutputConditions) {
     ASSERT_TRUE(limits.has_value());
     EXPECT_EQ(limits->output, penumbra::OutputConditions{});
   });
+}
+
+TEST_F(MachineTest, OutputConditionsAreReportedWhenTheyChange) {
+  std::vector<observability::MetricsEvent> events;
+  config_.on_metric = [&](const observability::MetricsEvent& event) {
+    events.push_back(event);
+  };
+  ToBuffered();
+  const auto sink = source_->sink;
+  const auto ticket = source_->seek_ticket;
+  events.clear();
+  Do([&] {
+    Fake()->SetOutputConditions(
+        {.display_width = 1280, .display_height = 720, .overload_height = 0});
+    ASSERT_TRUE(sink->AdaptationLimitsFor(ticket).has_value());
+    ASSERT_TRUE(sink->AdaptationLimitsFor(ticket).has_value());
+  });
+  ASSERT_EQ(events.size(), 1U);
+  const auto* update =
+      std::get_if<observability::OutputConditionsUpdate>(&events.front());
+  ASSERT_NE(update, nullptr);
+  EXPECT_EQ(update->display_width, 1280);
+  EXPECT_EQ(update->display_height, 720);
+  EXPECT_EQ(update->overload_height, 0);
+  Do([&] {
+    Fake()->SetOutputConditions(
+        {.display_width = 1280, .display_height = 720, .overload_height = 540});
+    ASSERT_TRUE(sink->AdaptationLimitsFor(ticket).has_value());
+  });
+  ASSERT_EQ(events.size(), 2U);
+  update = std::get_if<observability::OutputConditionsUpdate>(&events.back());
+  ASSERT_NE(update, nullptr);
+  EXPECT_EQ(update->overload_height, 540);
+}
+
+TEST_F(MachineTest, ARenditionCapIsReportedOnceUntilItChanges) {
+  std::vector<observability::RenditionCapUpdate> caps;
+  config_.on_metric = [&](const observability::MetricsEvent& event) {
+    if (const auto* cap =
+            std::get_if<observability::RenditionCapUpdate>(&event)) {
+      caps.push_back(*cap);
+    }
+  };
+  ToBuffered();
+  const auto sink = source_->sink;
+  const auto ticket = source_->seek_ticket;
+  const RenditionCap display{.height = 720,
+                             .reason = player::RenditionCapReason::kDisplay};
+  Do([&] {
+    sink->OnRenditionCap(ticket, std::nullopt);
+    sink->OnRenditionCap(ticket, display);
+    sink->OnRenditionCap(ticket, display);
+  });
+  ASSERT_EQ(caps.size(), 1U);
+  EXPECT_EQ(caps.front().cap_height, 720);
+  EXPECT_EQ(caps.front().reason, player::RenditionCapReason::kDisplay);
+  Do([&] {
+    sink->OnRenditionCap(
+        ticket, RenditionCap{.height = 360,
+                             .reason = player::RenditionCapReason::kDecode});
+    sink->OnRenditionCap(ticket, std::nullopt);
+  });
+  ASSERT_EQ(caps.size(), 3U);
+  EXPECT_EQ(caps[1].cap_height, 360);
+  EXPECT_EQ(caps[1].reason, player::RenditionCapReason::kDecode);
+  EXPECT_EQ(caps[2].cap_height, 0);
+}
+
+TEST_F(MachineTest, AStaleRenditionCapIsIgnored) {
+  std::vector<observability::RenditionCapUpdate> caps;
+  config_.on_metric = [&](const observability::MetricsEvent& event) {
+    if (const auto* cap =
+            std::get_if<observability::RenditionCapUpdate>(&event)) {
+      caps.push_back(*cap);
+    }
+  };
+  ToBuffered();
+  const auto sink = source_->sink;
+  const auto ticket = source_->seek_ticket;
+  Do([&] {
+    sink->OnRenditionCap(
+        ticket + 1,
+        RenditionCap{.height = 720,
+                     .reason = player::RenditionCapReason::kDisplay});
+  });
+  EXPECT_TRUE(caps.empty());
+}
+
+TEST_F(MachineTest, ANewLoadClearsTheReportedLimits) {
+  std::vector<observability::MetricsEvent> events;
+  config_.on_metric = [&](const observability::MetricsEvent& event) {
+    events.push_back(event);
+  };
+  ToBuffered();
+  const auto sink = source_->sink;
+  const auto ticket = source_->seek_ticket;
+  Do([&] {
+    Fake()->SetOutputConditions(
+        {.display_width = 1280, .display_height = 720, .overload_height = 0});
+    ASSERT_TRUE(sink->AdaptationLimitsFor(ticket).has_value());
+    sink->OnRenditionCap(
+        ticket, RenditionCap{.height = 720,
+                             .reason = player::RenditionCapReason::kDisplay});
+  });
+  events.clear();
+  Load();
+  Open();
+  bool cleared_output = false;
+  bool cleared_cap = false;
+  for (const observability::MetricsEvent& event : events) {
+    if (const auto* output =
+            std::get_if<observability::OutputConditionsUpdate>(&event)) {
+      cleared_output =
+          output->display_width == 0 && output->overload_height == 0;
+    }
+    if (const auto* cap =
+            std::get_if<observability::RenditionCapUpdate>(&event)) {
+      cleared_cap = cap->cap_height == 0;
+    }
+  }
+  EXPECT_TRUE(cleared_output);
+  EXPECT_TRUE(cleared_cap);
 }
 
 TEST_F(MachineTest, AdaptationLimitsTakeThePreferencesFromTheHook) {

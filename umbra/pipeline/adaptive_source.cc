@@ -73,6 +73,7 @@
 #include "umbra/pipeline/hls_index_resolver.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/pipeline/stream_configuration.h"
+#include "umbra/player/statistics.h"
 #include "umbra/player/tracks.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
@@ -1919,6 +1920,32 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                          snapshot.filter_policy);
   }
 
+  void ReportRenditionCap(
+      const abr::FilterPolicy& policy,
+      const std::vector<abr::RenditionShape>& shapes) const {
+    const std::optional<abr::HeightCap> lowest =
+        abr::LowestHeightCap(policy, shapes);
+    std::optional<RenditionCap> cap;
+    if (lowest.has_value()) {
+      cap = RenditionCap{.height = lowest->height,
+                         .reason = CapReason(lowest->reason)};
+    }
+    if (ticket_.has_value()) {
+      sink_->OnRenditionCap(*ticket_, cap);
+    }
+  }
+
+  static player::RenditionCapReason CapReason(abr::FilterReason reason) {
+    switch (reason) {
+      case abr::FilterReason::kDecodeDropCap:
+        return player::RenditionCapReason::kDecode;
+      case abr::FilterReason::kMaximumHeight:
+        return player::RenditionCapReason::kSetting;
+      default:
+        return player::RenditionCapReason::kDisplay;
+    }
+  }
+
   struct CachedRenditionCapability {
     std::shared_ptr<const manifest::Track> track;
     std::optional<abr::RenditionCapability> capability;
@@ -2099,6 +2126,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     snapshot.current_rendition_id = current_id;
     snapshot.rendition_capabilities = RenditionCapabilitiesFor(candidates);
     ApplyFilterPolicy(snapshot, limits, shapes);
+    ReportRenditionCap(snapshot.filter_policy, shapes);
     ApplyCmsdCap(snapshot);
     const abr::AbrDecision decision = abr_policy_->Decide(snapshot);
     const std::size_t selected_index =
