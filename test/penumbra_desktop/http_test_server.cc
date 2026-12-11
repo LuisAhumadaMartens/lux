@@ -6,10 +6,13 @@
 #include <openssl/bio.h>
 #include <openssl/ec.h>
 #include <openssl/evp.h>
+#include <openssl/obj_mac.h>
 #include <openssl/pem.h>
 #include <openssl/prov_ssl.h>
 #include <openssl/ssl.h>
+#include <openssl/types.h>
 #include <openssl/x509.h>
+#include <openssl/x509v3.h>
 #include <sys/poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -220,6 +223,18 @@ absl::StatusOr<std::unique_ptr<HttpTestServer>> HttpTestServer::Start(
         name, "CN", MBSTRING_ASC,
         reinterpret_cast<const unsigned char*>("localhost"), -1, -1, 0);
     X509_set_issuer_name(certificate, name);
+    X509V3_CTX extension_context;
+    X509V3_set_ctx_nodb(&extension_context);
+    X509V3_set_ctx(&extension_context, certificate, certificate, nullptr,
+                   nullptr, 0);
+    X509_EXTENSION* alternative_name = X509V3_EXT_conf_nid(
+        nullptr, &extension_context, NID_subject_alt_name, "DNS:localhost");
+    if (alternative_name == nullptr ||
+        X509_add_ext(certificate, alternative_name, -1) != 1) {
+      X509_EXTENSION_free(alternative_name);
+      return absl::InternalError("cannot name the test certificate host");
+    }
+    X509_EXTENSION_free(alternative_name);
     if (X509_sign(certificate, state->key, EVP_sha256()) == 0) {
       return absl::InternalError("cannot sign the test certificate");
     }
