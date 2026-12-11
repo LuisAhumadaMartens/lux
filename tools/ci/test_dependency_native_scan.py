@@ -110,6 +110,28 @@ class NativeScanTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "differs"):
                 native.verify_resource(self.resource)
 
+    def test_binary_release_requires_both_upstream_and_recipe_checksums(self):
+        location = "https://github.com/example/project/releases/download/v1.0/build.tar.gz"
+        content = b"binary archive"
+        self.resource["downloadLocation"] = location
+        self.resource["checksums"][0]["checksumValue"] = hashlib.sha512(content).hexdigest()
+        asset = {"name": "build.tar.gz", "browser_download_url": location, "state": "uploaded",
+                 "digest": "sha256:" + hashlib.sha256(content).hexdigest()}
+        release = {"tag_name": "v1.0", "draft": False, "immutable": True, "assets": [asset]}
+        with mock.patch.object(native, "resolve_commit", return_value="a" * 40), \
+                mock.patch.object(native, "api_json", return_value=release), \
+                mock.patch.object(native, "download", return_value=content):
+            self.assertEqual(native.verify_resource(self.resource)["commit"], "a" * 40)
+            asset["digest"] = "sha256:" + "0" * 64
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                native.verify_resource(self.resource)
+            self.resource["checksums"][0]["checksumValue"] = "0" * 128
+            with self.assertRaisesRegex(ValueError, "asset SHA512 mismatch"):
+                native.verify_resource(self.resource)
+            release["immutable"] = False
+            with self.assertRaisesRegex(ValueError, "mutable"):
+                native.verify_resource(self.resource)
+
     def test_automake_release_matches_each_used_script_to_its_commit(self):
         scripts = {
             "lib/ar-lib": b"archiver wrapper",

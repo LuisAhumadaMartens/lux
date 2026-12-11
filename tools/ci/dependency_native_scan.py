@@ -28,6 +28,10 @@ RAW_SOURCE = re.compile(
     r"^https://raw\.githubusercontent\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/"
     r"([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)$"
 )
+RELEASE_SOURCE = re.compile(
+    r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/releases/download/"
+    r"([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)$"
+)
 HELPER_TREES = {
     "vcpkg-cmake": "16b9390dfeaca6df7288ba3f827e40e48e5fc942",
     "vcpkg-cmake-config": "51befcb03097f8d19c1c59f9ec3625e69d85322a",
@@ -347,8 +351,34 @@ def archive_contents(data):
     return files, has_submodules
 
 
+def verify_release_asset(resource, location, repository, ref, filename):
+    checksum = source_checksum(resource)
+    commit = resolve_commit("github.com", repository, ref)
+    release = api_json(f"https://api.github.com/repos/{repository}/releases/tags/{ref}",
+                       os.environ.get("GITHUB_TOKEN"))
+    if (not isinstance(release, dict) or release.get("tag_name") != ref
+            or release.get("draft") is not False or release.get("immutable") is not True
+            or not isinstance(release.get("assets"), list)):
+        raise ValueError(f"missing or mutable GitHub release for {repository}@{ref}")
+    assets = [asset for asset in release["assets"] if isinstance(asset, dict)
+              and asset.get("name") == filename and asset.get("browser_download_url") == location
+              and asset.get("state") == "uploaded"]
+    if len(assets) != 1:
+        raise ValueError(f"GitHub release asset is missing or ambiguous: {location}")
+    data = download(location)
+    if hashlib.sha512(data).hexdigest() != checksum:
+        raise ValueError(f"release asset SHA512 mismatch for {location}")
+    if assets[0].get("digest") != f"sha256:{hashlib.sha256(data).hexdigest()}":
+        raise ValueError(f"GitHub release asset digest mismatch for {location}")
+    return {"name": f"github.com/{repository}", "commit": commit,
+            "ref": ref, "sha512": checksum, "has_submodules": False, "archive": True}
+
+
 def verify_resource(resource):
     location = resource.get("downloadLocation")
+    release = RELEASE_SOURCE.fullmatch(location) if isinstance(location, str) else None
+    if release:
+        return verify_release_asset(resource, location, *release.groups())
     raw = RAW_SOURCE.fullmatch(location) if isinstance(location, str) else None
     if raw:
         repository, ref, file_path = raw.groups()

@@ -34,8 +34,9 @@ or triplets.
 
 The [10 December scan](https://github.com/LuisAhumadaMartens/lux/actions/runs/48635806673)
 reports advisories against OpenSSL and nghttp2 Git submodule commits. The native
-exemptions cover the exact matches for the five triplets whose installed
-inventories show the core feature alone. The upstream archive checksums match
+exemptions cover the exact matches in installed inventories with the core
+feature alone, including the
+[8 December Linux TSan inventory](https://github.com/LuisAhumadaMartens/lux/actions/runs/47966502663). The upstream archive checksums match
 both recipes. The OpenSSL archive contains no files under `cloudflare-quiche`
 or `pyca-cryptography`, and the nghttp2 archive contains no files under
 `third-party/mruby`.
