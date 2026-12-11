@@ -45,6 +45,7 @@ const recordFields = Object.freeze({
 
 const quarterSize = 128;
 const staleFrameToleranceUs = 1000;
+const maximumTicketStarts = 8;
 const nanosecondsPerMillisecond = 1e6;
 const microsecondsPerSecond = 1e6;
 
@@ -135,6 +136,7 @@ export function createEvidenceRecorder(video, options = {}) {
   let refused = 0;
   let headerWritten = false;
   let ticket = 1;
+  const ticketStarts = [];
   let stopped = false;
   let callback = null;
 
@@ -150,13 +152,30 @@ export function createEvidenceRecorder(video, options = {}) {
     return microseconds(video.currentTime);
   }
 
+  function ticketOf(presentedAt) {
+    if (typeof presentedAt !== "number") {
+      return ticket;
+    }
+    for (let index = ticketStarts.length - 1; index >= 0; index -= 1) {
+      if (ticketStarts[index].at <= presentedAt) {
+        return ticketStarts[index].ticket;
+      }
+    }
+    return ticketStarts.length === 0 ? ticket : ticketStarts[0].ticket - 1;
+  }
+
   function onEvent(event) {
     if (stopped) {
       return;
     }
-    const t = nanoseconds(now());
+    const at = now();
+    const t = nanoseconds(at);
     if (event.type === "seeking") {
       ticket += 1;
+      ticketStarts.push({ ticket, at });
+      if (ticketStarts.length > maximumTicketStarts) {
+        ticketStarts.shift();
+      }
       write({
         t,
         kind: "seek",
@@ -181,7 +200,7 @@ export function createEvidenceRecorder(video, options = {}) {
     write({
       t: nanoseconds(metadata.expectedDisplayTime ?? frameNow),
       kind: "video_presented",
-      ticket,
+      ticket: ticketOf(metadata.presentationTime),
       pts_us: microseconds(metadata.mediaTime),
       stream: stamp?.stream,
       frame: stamp?.frame,

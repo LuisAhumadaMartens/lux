@@ -557,7 +557,9 @@ without a recorder the element carries no listener and no callback, and `stop()`
 | `lost` | The next `lines()` after the bound was reached | `count` |
 
 - **Ticket.** The recorder starts at ticket 1 and adds one at every `seeking` event. A frame carries the ticket that
-  was current when its callback ran.
+  was current when the browser composited it, which it takes from `presentationTime` and compares with the time of
+  each `seeking` event. A callback that runs after a seek therefore still files the last frame of the old position
+  under the old ticket. Without `presentationTime` the frame carries the ticket current when its callback ran.
 - **Bound.** `lines()` returns what was written since the last call. The recorder keeps 4096 lines between calls,
   refuses the rest and reports the number in one `lost` line, so C0 fails for a run that read too late.
 - **No port records.** A browser cannot observe the port, so the recorder writes no `port_attached`,

@@ -226,6 +226,28 @@ test("each seek starts a ticket and frames carry the ticket current when they we
   recorder.stop();
 });
 
+test("a frame composited before a seek keeps the ticket it was composited under", () => {
+  const video = new FakeVideo();
+  const recorder = createEvidenceRecorder(video, {
+    now: clockAt([100, 200]),
+    readStamp: () => null,
+  });
+  video.emit("seeking");
+  video.present({ mediaTime: 0.52, expectedDisplayTime: 210, presentationTime: 90, presentedFrames: 13 });
+  video.present({ mediaTime: 0.2, expectedDisplayTime: 230, presentationTime: 150, presentedFrames: 14 });
+  video.emit("seeking");
+  video.present({ mediaTime: 0.24, expectedDisplayTime: 260, presentationTime: 160, presentedFrames: 15 });
+  video.present({ mediaTime: 0.28, expectedDisplayTime: 280, presentedFrames: 16 });
+  const tickets = recorder
+    .lines()
+    .slice(1)
+    .map((line) => JSON.parse(line))
+    .filter((record) => record.kind === "video_presented")
+    .map((record) => record.ticket);
+  assert.deepEqual(tickets, [1, 2, 2, 3]);
+  recorder.stop();
+});
+
 test("returns the header once and each record once", () => {
   const video = new FakeVideo();
   const recorder = createEvidenceRecorder(video, { now: () => 0, readStamp: () => null });
