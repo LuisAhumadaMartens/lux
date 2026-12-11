@@ -241,6 +241,18 @@ while a track replaces clears the store and seeks the source. A replacement that
 refetches every track at the position, as a recreated player does. [Track switching](track-switching.md#state-machine)
 has the transition table.
 
+**Overload replacement.** When the port lowers its overload height (the dropped-frame trigger of ADR-0029), the tracker
+raises a flag that the machine acts on at its next time update, never inside a source callback. The machine then restarts
+the video track as for a manual choice, with two further conditions. Video of a coded height at or above the new overload
+must be buffered at or after the earliest splice point (`SampleStore::HasVideoHeightAtLeast`), and the lowest rendition
+that the source announced must be below the overload. Nothing restarts when the viewer chose a video track
+(`SelectVideoTrack` was accepted and not cleared), when adaptation is switched off (`AdaptationLimits::automatic`), or
+when nothing buffered would be replaced. The restart picks no rendition: `AdaptiveSource::RestartTrack` runs its ordinary
+automatic decision first, and that decision sees the lowered cap. A source that refuses is asked again at the next time
+update. The flag is cleared by a restart, by any condition that makes one pointless, and by a new load. A display change
+and a repeated report of the same overload never set it. [Adaptation limits](adaptation-limits.md#what-a-source-does-with-the-limits)
+describes the cap.
+
 Before every request the back buffer is trimmed: `SampleStore::EvictBefore` removes read samples older than
 `buffer.back_goal_ms` behind the playhead, keeping the keyframe that a restart needs, and removes everything behind
 the playhead when the byte budget is exhausted or a memory pressure signal is active. Unread samples are never

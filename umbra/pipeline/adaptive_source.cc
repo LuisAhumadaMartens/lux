@@ -2298,6 +2298,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (track_id != kVideoPipelineTrack && track_id != kAudioPipelineTrack) {
       return false;
     }
+    const auto keep_alive = shared_from_this();
+    if (track_id == kVideoPipelineTrack && !manual_video_selection_) {
+      const uint64_t epoch = seek_epoch_;
+      ApplyAutomaticRendition();
+      if (closed_ || seek_epoch_ != epoch) {
+        return false;
+      }
+    }
     const fetch::StreamKind kind = track_id == kVideoPipelineTrack
                                        ? fetch::StreamKind::kVideo
                                        : fetch::StreamKind::kAudio;
@@ -2306,7 +2314,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (track == nullptr || !RestartWindowIsAvailable(track, window)) {
       return false;
     }
-    const auto keep_alive = shared_from_this();
     const auto fetcher = fetcher_;
     const std::optional<uint64_t> floor = fetcher->RestartStream(
         kind, {.earliest = window.earliest,

@@ -198,6 +198,25 @@ class LadderHarness {
     environment_.RunUntilIdle();
   }
 
+  bool Restart(int64_t earliest_seconds, int64_t latest_seconds) {
+    bool restarted = false;
+    runner_->PostTask([&] {
+      restarted = source_->RestartTrack(
+          LimitsSink::kTicket, 1,
+          {.earliest = penumbra::MediaTime::FromSeconds(earliest_seconds),
+           .latest = penumbra::MediaTime::FromSeconds(latest_seconds)});
+    });
+    environment_.RunUntilIdle();
+    return restarted;
+  }
+
+  bool Select(const std::string& id) {
+    bool selected = false;
+    runner_->PostTask([&] { selected = source_->SelectVideoTrack(id); });
+    environment_.RunUntilIdle();
+    return selected;
+  }
+
   LimitsSink& Sink() { return *sink_; }
   AdaptiveSource& Source() { return *source_; }
   [[nodiscard]] std::vector<std::string> Renditions() const {
@@ -375,6 +394,50 @@ TEST(AdaptationLimitsTest, ALimitThatChangesAppliesToTheNextRequest) {
   harness.Steps(4);
   EXPECT_EQ(harness.Renditions().back(), "p2160");
   EXPECT_GT(harness.Renditions().size(), lowered);
+}
+
+TEST(AdaptationLimitsTest, ARestartDecidesAgainUnderTheCurrentLimits) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  ASSERT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+  harness.Sink().limits = Limits(0, 0, 1080);
+  const std::size_t before = harness.Renditions().size();
+  ASSERT_TRUE(harness.Restart(4, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p720");
+  harness.Steps(2);
+  const std::vector<std::string> later = After(harness.Renditions(), before);
+  ASSERT_FALSE(later.empty());
+  for (const std::string& rendition : later) {
+    EXPECT_EQ(rendition, "p720");
+  }
+}
+
+TEST(AdaptationLimitsTest, ARestartWithUnchangedLimitsKeepsTheRendition) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  ASSERT_TRUE(harness.Restart(4, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
+}
+
+TEST(AdaptationLimitsTest, ARestartKeepsAManualVideoChoice) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  ASSERT_TRUE(harness.Select("p1080"));
+  harness.Sink().limits = Limits(0, 0, 360);
+  ASSERT_TRUE(harness.Restart(4, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p1080");
+}
+
+TEST(AdaptationLimitsTest, ARestartWithAutomaticSelectionOffKeepsTheRendition) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Start();
+  harness.Steps(3);
+  harness.Sink().limits = Limits(0, 0, 1080, true, false);
+  ASSERT_TRUE(harness.Restart(4, 12));
+  EXPECT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");
 }
 
 settings::Snapshot SnapshotWith(std::int64_t max_height,
