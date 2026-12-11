@@ -2846,6 +2846,30 @@ TEST_F(ReferenceEvidenceTest,
   Stop();
 }
 
+TEST_F(ReferenceEvidenceTest,
+       AudioStaysOnTheDecodedTimelineWhenStampsDriftApart) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  constexpr int kBuffers = 12;
+  size_t total = 0;
+  for (int buffer = 0; buffer < kBuffers; ++buffer) {
+    ASSERT_EQ(FeedAudio(int64_t{buffer} * 105, 1), 1);
+    while (const size_t frames = ReadFrames(960)) {
+      total += frames;
+    }
+  }
+  EXPECT_EQ(total, static_cast<size_t>(kBuffers) * 4800U);
+  EXPECT_TRUE(recorder_->Of({EvidenceKind::kAudioSkipped}).empty());
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  ASSERT_FALSE(spans.empty());
+  EXPECT_EQ(spans.front().media_time_us, 0);
+  const EvidenceRecord& last = spans.back();
+  EXPECT_NEAR(static_cast<double>(last.media_time_us + last.duration_us),
+              static_cast<double>(((kBuffers - 1) * 105 + 100) * 1000), 2000.0);
+  Stop();
+}
+
 TEST_F(ReferenceEvidenceTest, EndOfStreamPlaysTheAudioTheConverterHeldBack) {
   streams_ = {AudioConfig()};
   port_.hold_back_audio = true;

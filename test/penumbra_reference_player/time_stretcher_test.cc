@@ -18,6 +18,7 @@ namespace {
 
 constexpr int32_t kSampleRate = 48000;
 constexpr double kPi = std::numbers::pi;
+constexpr size_t kSettledBlocks = 12;
 
 std::vector<float> Tone(size_t frames, size_t channels, double frequency,
                         size_t first_frame = 0) {
@@ -166,7 +167,9 @@ TEST(TimeStretcherTest, BlocksCoverContiguousContentTime) {
     int64_t total = 0;
     size_t steady_frames = 0;
     size_t empty = 0;
+    size_t index = 0;
     for (const StretchedBlock& block : run.blocks) {
+      ++index;
       if (block.samples.empty()) {
         ++empty;
         continue;
@@ -179,7 +182,7 @@ TEST(TimeStretcherTest, BlocksCoverContiguousContentTime) {
             << rate;
       }
       expected = block.content_start + block.content_duration;
-      if (&block != &run.blocks.front()) {
+      if (index > kSettledBlocks) {
         total += block.content_duration.InMicroseconds();
         steady_frames += block.samples.size() / 2U;
       }
@@ -244,6 +247,194 @@ TEST(TimeStretcherTest, FinishedStreamEndsAtTheInputEndWithinTheCrossfadeLag) {
     EXPECT_LE(static_cast<double>(covered), 1e6 + 100.0) << rate;
     EXPECT_GE(static_cast<double>(covered), 1e6 - lag_us - 100.0) << rate;
   }
+}
+
+MediaTime FrameTime(int64_t frame) {
+  return MediaTime::FromMicroseconds(static_cast<int64_t>(
+      std::llround(static_cast<double>(frame) * 1e6 / kSampleRate)));
+}
+
+TEST(TimeStretcherTest, FastStreamPulledOnceThenFinishedCoversTheWholeSource) {
+  for (const double rate : {1.5, 2.0, 4.0}) {
+    TimeStretcher stretcher(kSampleRate, 1);
+    stretcher.SetRate(rate);
+    stretcher.Push(Tone(1920, 1, 440.0), MediaTime::Zero());
+    const StretchedBlock pulled = stretcher.Pull();
+    const StretchedBlock finished = stretcher.Finish(StretchFinish::kZeroPad);
+    ASSERT_FALSE(pulled.samples.empty()) << rate;
+    EXPECT_EQ(pulled.content_start, MediaTime::Zero()) << rate;
+    const MediaTime end =
+        finished.samples.empty()
+            ? pulled.content_start + pulled.content_duration
+            : finished.content_start + finished.content_duration;
+    EXPECT_EQ(end, MediaTime::FromMilliseconds(40)) << rate;
+    if (!finished.samples.empty()) {
+      EXPECT_EQ(finished.content_start,
+                pulled.content_start + pulled.content_duration)
+          << rate;
+    }
+  }
+}
+
+TEST(TimeStretcherTest, LeavingStretchingContinuesAtTheEndOfTheStretchedSpan) {
+  TimeStretcher stretcher(kSampleRate, 1);
+  stretcher.SetRate(4.0);
+  stretcher.Push(Tone(1920, 1, 440.0), MediaTime::Zero());
+  const StretchedBlock pulled = stretcher.Pull();
+  ASSERT_FALSE(pulled.samples.empty());
+  EXPECT_EQ(pulled.content_start + pulled.content_duration,
+            MediaTime::FromMilliseconds(40));
+  stretcher.SetRate(1.0);
+  stretcher.Push(Tone(960, 1, 440.0, 1920), MediaTime::FromMilliseconds(40));
+  const StretchedBlock raw = stretcher.Finish(StretchFinish::kContinueRaw);
+  ASSERT_FALSE(raw.samples.empty());
+  EXPECT_EQ(raw.content_start, MediaTime::FromMilliseconds(40));
+  EXPECT_EQ(raw.content_start + raw.content_duration,
+            MediaTime::FromMilliseconds(60));
+}
+
+TEST(TimeStretcherTest,
+     LeavingStretchingKeepsSamplesThatArrivedAfterTheLastStep) {
+  TimeStretcher stretcher(kSampleRate, 1);
+  stretcher.SetRate(4.0);
+  stretcher.Push(std::vector<float>(3120, 0.0F), MediaTime::Zero());
+  const StretchedBlock pulled = stretcher.Pull();
+  ASSERT_FALSE(pulled.samples.empty());
+  stretcher.SetRate(1.0);
+  const std::vector<float> fresh(100, 0.5F);
+  stretcher.Push(fresh, FrameTime(3120));
+  const StretchedBlock raw = stretcher.Finish(StretchFinish::kContinueRaw);
+  ASSERT_GE(raw.samples.size(), fresh.size());
+  EXPECT_EQ(std::vector<float>(raw.samples.end() - 100, raw.samples.end()),
+            fresh);
+  EXPECT_EQ(raw.content_start, pulled.content_start + pulled.content_duration);
+  EXPECT_EQ(raw.content_start + raw.content_duration, FrameTime(3220));
+  EXPECT_FALSE(stretcher.Active());
+}
+
+TEST(TimeStretcherTest, UnityHandOverNeverLeavesOrOverlapsTheSourceTimeline) {
+  uint32_t seed = 12345;
+  const auto next = [&seed](uint32_t bound) {
+    seed = (seed * 1664525U) + 1013904223U;
+    return (seed >> 8U) % bound;
+  };
+  for (const double rate : {0.25, 0.5, 1.5, 2.0, 3.0, 4.0}) {
+    for (int trial = 0; trial < 12; ++trial) {
+      TimeStretcher stretcher(kSampleRate, 1);
+      stretcher.SetRate(rate);
+      int64_t frame = 0;
+      MediaTime expected = MediaTime::Unknown();
+      const auto check = [&expected, rate](const StretchedBlock& block) {
+        if (block.samples.empty()) {
+          return;
+        }
+        ASSERT_TRUE(block.content_start.is_finite()) << rate;
+        if (expected.is_finite()) {
+          EXPECT_NEAR(static_cast<double>(
+                          (block.content_start - expected).InMicroseconds()),
+                      0.0, 2.0)
+              << rate;
+        }
+        EXPECT_GT(block.content_duration, TimeDelta::Zero()) << rate;
+        expected = block.content_start + block.content_duration;
+      };
+      const int pushes = 3 + static_cast<int>(next(40));
+      for (int push = 0; push < pushes; ++push) {
+        const auto count = size_t{1} + next(3000);
+        stretcher.Push(Tone(count, 1, 300.0, static_cast<size_t>(frame)),
+                       FrameTime(frame));
+        frame += static_cast<int64_t>(count);
+        check(stretcher.Pull());
+      }
+      stretcher.SetRate(1.0);
+      const auto tail = size_t{1} + next(2000);
+      stretcher.Push(Tone(tail, 1, 300.0, static_cast<size_t>(frame)),
+                     FrameTime(frame));
+      frame += static_cast<int64_t>(tail);
+      const StretchedBlock raw = stretcher.Finish(StretchFinish::kContinueRaw);
+      check(raw);
+      if (!raw.samples.empty()) {
+        const MediaTime end = raw.content_start + raw.content_duration;
+        EXPECT_GE(end, FrameTime(frame) - TimeDelta::FromMicroseconds(2))
+            << rate;
+        EXPECT_LE(end, FrameTime(frame) + TimeDelta::FromMilliseconds(11))
+            << rate;
+      }
+      EXPECT_FALSE(stretcher.Active());
+    }
+  }
+}
+
+TEST(TimeStretcherTest, EndOfStreamCoversExactlyTheSourceAfterAnyChunking) {
+  uint32_t seed = 777;
+  const auto next = [&seed](uint32_t bound) {
+    seed = (seed * 1664525U) + 1013904223U;
+    return (seed >> 8U) % bound;
+  };
+  for (const double rate : {0.25, 0.5, 0.95, 1.05, 1.5, 2.0, 4.0}) {
+    for (int trial = 0; trial < 10; ++trial) {
+      TimeStretcher stretcher(kSampleRate, 2);
+      int64_t frame = 0;
+      MediaTime first = MediaTime::Unknown();
+      MediaTime last = MediaTime::Unknown();
+      MediaTime expected = MediaTime::Unknown();
+      const auto record = [&](const StretchedBlock& block) {
+        if (block.samples.empty()) {
+          return;
+        }
+        if (first.is_unknown()) {
+          first = block.content_start;
+        }
+        if (expected.is_finite()) {
+          EXPECT_NEAR(static_cast<double>(
+                          (block.content_start - expected).InMicroseconds()),
+                      0.0, 2.0)
+              << rate;
+        }
+        expected = block.content_start + block.content_duration;
+        last = expected;
+      };
+      const int pushes = 2 + static_cast<int>(next(30));
+      for (int push = 0; push < pushes; ++push) {
+        stretcher.SetRate(rate *
+                          (1.0 + (0.04 * static_cast<double>(push % 3))));
+        const auto count = size_t{1} + next(4000);
+        stretcher.Push(Tone(count, 2, 440.0, static_cast<size_t>(frame)),
+                       FrameTime(frame));
+        frame += static_cast<int64_t>(count);
+        record(stretcher.Pull());
+      }
+      record(stretcher.Finish(StretchFinish::kZeroPad));
+      EXPECT_EQ(first, MediaTime::Zero()) << rate;
+      EXPECT_NEAR(static_cast<double>(last.InMicroseconds()),
+                  static_cast<double>(FrameTime(frame).InMicroseconds()), 2.0)
+          << rate;
+    }
+  }
+}
+
+TEST(TimeStretcherTest, ContentTimeFollowsSourceTimestampsThatDriftApart) {
+  TimeStretcher stretcher(kSampleRate, 1);
+  stretcher.SetRate(2.0);
+  MediaTime end = MediaTime::Unknown();
+  for (int buffer = 0; buffer < 12; ++buffer) {
+    const MediaTime start = MediaTime::FromMilliseconds(int64_t{buffer} * 105);
+    stretcher.Push(Tone(4800, 1, 440.0, static_cast<size_t>(buffer) * 4800),
+                   start);
+    const StretchedBlock block = stretcher.Pull();
+    if (!block.samples.empty()) {
+      end = block.content_start + block.content_duration;
+    }
+  }
+  const StretchedBlock finished = stretcher.Finish(StretchFinish::kZeroPad);
+  if (!finished.samples.empty()) {
+    end = finished.content_start + finished.content_duration;
+  }
+  EXPECT_NEAR(
+      static_cast<double>(end.InMicroseconds()),
+      static_cast<double>(
+          MediaTime::FromMilliseconds((11 * 105) + 100).InMicroseconds()),
+      2.0);
 }
 
 TEST(TimeStretcherTest, UnknownInputTimeGivesUnknownContentTime) {

@@ -65,8 +65,13 @@ resampling, or the pitch mode. At 1.0 the span is the block's own duration. A
 stretched block starts where its first window starts in the source, which the
 crossfade moves earlier than the first output sample, so a feature in the source
 is located within ten milliseconds of its source time at every rate from 0.25 to
-4.0. For the same reason the coverage of a finished stream can end that offset
-short of the end of the source when the rate is greater than 1.0. The reference player
+4.0. A span never reaches past the input the stretcher has received, so a stream
+that changes rate or ends always continues from the media time its last span
+reached. At end of stream the span of the final block is extended to the end of
+the source. When the stretcher had already emitted everything its lookahead
+allowed, the final block is the pending tail of the last window faded out, so a
+fast stretch can play up to one overlap (10 ms at 48 kHz) more than the source
+duration divided by the rate. The reference player
 stages the audio ring on this timeline, so the ring's media clock stays correct
 at any rate. A capture at 0.5x (`av_sync_capture_runner --rate 0.5`) places the beeps exactly
 2000 ms apart in the output, so the stream does not drift, but the offset
@@ -77,6 +82,23 @@ pre-echo about 9 ms early, and the detector's 10 ms windows add up to another
 10 ms. The offset sits near the 20 ms tolerance and the drift fit over nine
 events is too noisy for the 50 ppm gate, so no 0.5x capture runs in CTest; the
 1.5x and 2.0x captures do.
+
+When the rate returns to 1.0, the stretcher crossfades its pending window into
+the waveform it has received and plays the rest unstretched. The block it
+returns covers media time from the last span to the end of the received input,
+whichever alignment the waveform search chose, and it keeps every sample
+received since the stretcher last consumed input. Audio the stretcher skipped
+at a fast rate before it was received is not replayed.
+
+Blocks without stretching start at the decoded presentation time of their input
+buffer, less the resampler's delay, so the source timeline is preserved. The
+converter keeps its own running timeline only while it stays within one
+millisecond of the decoded one, which keeps blocks exactly adjacent in the
+ordinary case and stops small gaps in decoded timestamps from accumulating.
+
+`DesktopPort` discards its converters when it creates a player, so a new player
+never inherits the resampler anchor or held-back audio of the previous one, even
+when its tracks reuse the same identifiers.
 
 A port that does not report a span (`content_duration` of zero)
 gets the earlier behaviour: the span is the decoded buffer's own duration.

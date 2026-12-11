@@ -684,6 +684,69 @@ TEST(AudioConverterTest, DrainFlushesAudioHeldBackForLookahead) {
   EXPECT_NEAR(streamed.all.frame_count + drained->frame_count, 12000, 2);
 }
 
+std::vector<ConvertedAudio> StreamWithDriftingTimestamps(
+    AudioConverter& converter, int32_t input_rate, int buffers, bool drain) {
+  std::vector<ConvertedAudio> blocks;
+  const auto frames = static_cast<size_t>(input_rate / 10);
+  const auto samples = StereoToneSamples(frames, input_rate, 440.0);
+  for (int buffer = 0; buffer < buffers; ++buffer) {
+    auto converted = converter.Convert(
+        InterleavedS16(samples, 2, input_rate,
+                       MediaTime::FromMilliseconds(int64_t{buffer} * 105)),
+        0x3);
+    if (!converted.ok()) {
+      return blocks;
+    }
+    blocks.push_back(std::move(*converted));
+  }
+  if (drain) {
+    auto drained = converter.Drain();
+    if (drained.ok()) {
+      blocks.push_back(std::move(*drained));
+    }
+  }
+  return blocks;
+}
+
+TEST(AudioConverterTest,
+     UnityBlocksStayOnTheSourceTimelineWhenTimestampsDrift) {
+  for (const int32_t input_rate : {48000, 44100}) {
+    auto converter = AudioConverter::Create(
+        Config(48000, 2, 0, AudioDownmixMode::kAuto, 1.0F, 0));
+    ASSERT_TRUE(converter.ok()) << converter.status();
+    const std::vector<ConvertedAudio> blocks =
+        StreamWithDriftingTimestamps(**converter, input_rate, 12, false);
+    ASSERT_EQ(blocks.size(), 12U);
+    for (size_t index = 0; index < blocks.size(); ++index) {
+      EXPECT_NEAR(
+          static_cast<double>(blocks[index].presentation_time.InMicroseconds()),
+          static_cast<double>(index) * 105000.0, 1500.0)
+          << input_rate << " " << index;
+    }
+  }
+}
+
+TEST(AudioConverterTest,
+     StretchedBlocksStayOnTheSourceTimelineWhenTimestampsDrift) {
+  for (const double rate : {0.5, 2.0}) {
+    auto converter = AudioConverter::Create(
+        Config(48000, 2, 0, AudioDownmixMode::kAuto, 1.0F, 0));
+    ASSERT_TRUE(converter.ok()) << converter.status();
+    ASSERT_TRUE((*converter)->SetTimeStretchRatio(rate).ok());
+    const std::vector<ConvertedAudio> blocks =
+        StreamWithDriftingTimestamps(**converter, 48000, 12, true);
+    MediaTime end = MediaTime::Unknown();
+    for (const ConvertedAudio& block : blocks) {
+      if (block.frame_count > 0) {
+        end = block.presentation_time + block.content_duration;
+      }
+    }
+    EXPECT_NEAR(static_cast<double>(end.InMicroseconds()),
+                static_cast<double>((11 * 105 + 100) * 1000), 2000.0)
+        << rate;
+  }
+}
+
 TEST(AudioConverterTest, RatesOutsidePitchPreservedRangeMuteAudio) {
   auto converter = AudioConverter::Create(
       Config(48000, 2, 0, AudioDownmixMode::kAuto, 1.0F, 0));

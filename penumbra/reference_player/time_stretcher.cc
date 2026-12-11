@@ -18,6 +18,7 @@ constexpr int32_t kWindowDivisor = 50;
 constexpr int32_t kSearchDivisor = 200;
 constexpr int64_t kCoarseCandidateStride = 4;
 constexpr double kMicrosecondsPerSecond = 1'000'000.0;
+constexpr double kLeadSlewPerStep = 0.25;
 
 }
 
@@ -58,7 +59,6 @@ MediaTime TimeStretcher::TimeAt(double position) const {
   if (anchors_.empty()) {
     return MediaTime::Unknown();
   }
-  position = std::max(position, static_cast<double>(anchors_.front().frame));
   const auto frame = static_cast<int64_t>(std::floor(position));
   const Anchor* anchor = &anchors_.front();
   for (const Anchor& candidate : anchors_) {
@@ -120,13 +120,24 @@ int64_t TimeStretcher::BestCandidate(int64_t lowest, int64_t highest) const {
 void TimeStretcher::Begin(Cursor& cursor, double position) const {
   cursor.started = true;
   cursor.first_position = position;
+  cursor.last_position = position;
   cursor.block->content_start = TimeAt(position);
 }
 
 void TimeStretcher::End(Cursor& cursor) const {
-  cursor.block->content_duration = TimeDelta::FromMicroseconds(
-      static_cast<int64_t>(std::llround(cursor.span * kMicrosecondsPerSecond /
-                                        static_cast<double>(sample_rate_))));
+  if (!cursor.started) {
+    return;
+  }
+  const MediaTime end = TimeAt(cursor.last_position);
+  if (cursor.block->content_start.is_finite() && end.is_finite()) {
+    cursor.block->content_duration =
+        std::max(end - cursor.block->content_start, TimeDelta::Zero());
+    return;
+  }
+  cursor.block->content_duration =
+      TimeDelta::FromMicroseconds(static_cast<int64_t>(std::llround(
+          std::max(cursor.last_position - cursor.first_position, 0.0) *
+          kMicrosecondsPerSecond / static_cast<double>(sample_rate_))));
 }
 
 void TimeStretcher::EmitFirst(Cursor& cursor, int64_t frames) {
@@ -137,8 +148,11 @@ void TimeStretcher::EmitFirst(Cursor& cursor, int64_t frames) {
                                input_.begin() + Samples(frames));
   tail_.assign(input_.begin() + Samples(overlap_),
                input_.begin() + Samples(window_));
-  cursor.span += static_cast<double>(frames);
-  content_position_ = static_cast<double>(origin_ + frames);
+  content_position_ =
+      static_cast<double>(origin_) + (static_cast<double>(frames) * rate_);
+  lead_ = 0.0;
+  label_position_ = content_position_;
+  cursor.last_position = label_position_;
   ideal_ = static_cast<double>(origin_) + (overlap_ * rate_);
   primed_ = true;
 }
@@ -166,16 +180,25 @@ void TimeStretcher::EmitStep(Cursor& cursor, int64_t frames) {
       std::max<int64_t>(expected - search_, origin_), highest);
   const int64_t candidate = BestCandidate(lowest, highest);
   if (!cursor.started) {
-    Begin(cursor, content_position_);
+    Begin(cursor, label_position_);
   }
   AppendCrossfade(cursor.block->samples, candidate, frames);
   const int64_t offset = candidate - origin_;
   tail_.assign(input_.begin() + Samples(offset + overlap_),
                input_.begin() + Samples(offset + window_));
-  const double advance = static_cast<double>(frames) * rate_;
-  cursor.span += advance;
-  content_position_ += advance;
+  content_position_ += static_cast<double>(frames) * rate_;
+  const double slew = kLeadSlewPerStep * overlap_;
+  lead_ += std::clamp(((rate_ - 1.0) * overlap_) - lead_, -slew, slew);
+  label_position_ = content_position_ - lead_;
+  cursor.last_position = label_position_;
   ideal_ += overlap_ * rate_;
+}
+
+bool TimeStretcher::StepReady() const {
+  const auto expected = static_cast<int64_t>(std::llround(ideal_));
+  return Total() >= expected + search_ + window_ &&
+         static_cast<double>(Total()) >=
+             ideal_ + (static_cast<double>(overlap_) * rate_);
 }
 
 void TimeStretcher::Run(Cursor& cursor, double end_position) {
@@ -210,8 +233,7 @@ void TimeStretcher::Run(Cursor& cursor, double end_position) {
         return;
       }
     }
-    const auto expected = static_cast<int64_t>(std::llround(ideal_));
-    if (Total() < expected + search_ + window_) {
+    if (!StepReady()) {
       return;
     }
     EmitStep(cursor, frames);
@@ -226,14 +248,17 @@ void TimeStretcher::Trim() {
     return;
   }
   const int64_t keep = std::max(
-      origin_, static_cast<int64_t>(std::llround(ideal_)) - search_ - 1);
+      origin_,
+      std::min(static_cast<int64_t>(std::llround(ideal_)) - search_ - 1,
+               Total() - overlap_));
   const int64_t drop = std::min(keep - origin_, FrameCount());
   if (drop > 0) {
     input_.erase(input_.begin(), input_.begin() + Samples(drop));
     origin_ += drop;
   }
-  const int64_t anchored =
-      std::min(origin_, static_cast<int64_t>(std::floor(content_position_)));
+  const int64_t anchored = std::min(
+      origin_, static_cast<int64_t>(
+                   std::floor(std::min(content_position_, label_position_))));
   while (anchors_.size() > 1 && anchors_[1].frame <= anchored) {
     anchors_.pop_front();
   }
@@ -262,30 +287,27 @@ StretchedBlock TimeStretcher::Finish(StretchFinish mode) {
     input_.resize(input_.size() + (padding * channels_), 0.0F);
     Run(cursor, real_end);
     if (!block.samples.empty()) {
-      cursor.span = std::max(0.0, real_end - cursor.first_position);
+      cursor.last_position = real_end;
     }
   } else if (!primed_) {
     Begin(cursor, static_cast<double>(origin_));
     block.samples = std::move(input_);
-    cursor.span = static_cast<double>(FrameCountOf(block.samples));
+    cursor.last_position =
+        static_cast<double>(origin_ + FrameCountOf(block.samples));
   } else {
     const auto expected = static_cast<int64_t>(std::llround(ideal_));
     const int64_t highest =
         std::min<int64_t>(expected + search_, Total() - overlap_);
-    const int64_t lowest = std::max<int64_t>(expected - search_, origin_);
-    Begin(cursor, content_position_);
-    if (highest < lowest) {
-      block.samples = tail_;
-      cursor.span = static_cast<double>(overlap_);
-    } else {
-      const int64_t candidate = BestCandidate(lowest, highest);
-      AppendCrossfade(block.samples, candidate, overlap_);
-      const int64_t rest = candidate - origin_ + overlap_;
-      block.samples.insert(block.samples.end(), input_.begin() + Samples(rest),
-                           input_.end());
-      cursor.span = static_cast<double>(overlap_) +
-                    static_cast<double>(FrameCount() - rest);
-    }
+    const int64_t lowest = std::min<int64_t>(
+        std::max<int64_t>(expected - search_, origin_), highest);
+    Begin(cursor, label_position_);
+    const int64_t candidate = BestCandidate(lowest, highest);
+    AppendCrossfade(block.samples, candidate, overlap_);
+    const int64_t rest = candidate - origin_ + overlap_;
+    block.samples.insert(block.samples.end(), input_.begin() + Samples(rest),
+                         input_.end());
+    cursor.last_position =
+        std::max(static_cast<double>(Total()), label_position_ + overlap_);
   }
   End(cursor);
   Clear();
@@ -300,6 +322,8 @@ void TimeStretcher::Clear() {
   primed_ = false;
   ideal_ = 0.0;
   content_position_ = 0.0;
+  lead_ = 0.0;
+  label_position_ = 0.0;
 }
 
 void TimeStretcher::Reset() { Clear(); }

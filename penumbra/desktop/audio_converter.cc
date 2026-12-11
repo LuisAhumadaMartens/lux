@@ -31,6 +31,7 @@ namespace penumbra::desktop {
 namespace {
 
 constexpr int32_t kMaxAudioChannels = 8;
+constexpr int64_t kTimelineSlackMicroseconds = 1000;
 
 struct SwrDeleter {
   void operator()(SwrContext* context) const { swr_free(&context); }
@@ -432,6 +433,20 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Convert(
   }
   const int64_t delay =
       swr_get_delay(state_->resampler.get(), input.sample_rate);
+  if (state_->next_time.is_finite() && input.presentation_time.is_finite()) {
+    const int64_t delay_us =
+        av_rescale_rnd(delay, 1'000'000, input.sample_rate, AV_ROUND_NEAR_INF);
+    const MediaTime source_time =
+        input.presentation_time - TimeDelta::FromMicroseconds(delay_us);
+    const int64_t divergence =
+        (source_time - state_->next_time).InMicroseconds();
+    if (divergence > kTimelineSlackMicroseconds ||
+        divergence < -kTimelineSlackMicroseconds) {
+      state_->time_anchor = source_time;
+      state_->next_time = source_time;
+      state_->resampled_frames = 0;
+    }
+  }
   const int64_t capacity = av_rescale_rnd(delay + input.frame_count,
                                           state_->config.output_sample_rate,
                                           input.sample_rate, AV_ROUND_UP);

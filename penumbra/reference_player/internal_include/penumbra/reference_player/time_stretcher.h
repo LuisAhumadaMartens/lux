@@ -49,7 +49,7 @@ class TimeStretcher final {
   struct Cursor {
     StretchedBlock* block = nullptr;
     double first_position = 0.0;
-    double span = 0.0;
+    double last_position = 0.0;
     bool started = false;
   };
 
@@ -61,6 +61,7 @@ class TimeStretcher final {
   [[nodiscard]] int64_t BestCandidate(int64_t lowest, int64_t highest) const;
   void AppendCrossfade(std::vector<float>& out, int64_t candidate,
                        int64_t frames) const;
+  [[nodiscard]] bool StepReady() const;
   void Run(Cursor& cursor, double end_position);
   void EmitFirst(Cursor& cursor, int64_t frames);
   void EmitStep(Cursor& cursor, int64_t frames);
@@ -82,6 +83,8 @@ class TimeStretcher final {
   bool primed_ = false;
   double ideal_ = 0.0;
   double content_position_ = 0.0;
+  double lead_ = 0.0;
+  double label_position_ = 0.0;
 };
 
 }

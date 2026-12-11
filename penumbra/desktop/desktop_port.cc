@@ -939,6 +939,7 @@ class DesktopPort final : public Port,
         config.decoder.blocklist_ignored_entries.end());
     config.decoder = decoder;
     decoder_settings_ = std::move(decoder);
+    audio_converters_.clear();
     decode_report_ = std::make_shared<DecodeReport>();
     ApplyDecodePolicy();
     auto probe = std::make_shared<PlayerClockProbe>();
