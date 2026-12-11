@@ -92,9 +92,9 @@
         "x64-linux"
       ],
       "upstream": "https://www.alsa-project.org/",
-      "version": "1.2.15.3#1",
+      "version": "1.2.16.1",
       "evidence": [
-        "Pinned vcpkg port manifest ports/alsa/vcpkg.json declares license LGPL-2.1-or-later and supports linux and android.",
+        "The overlay manifest cmake/ports/alsa/vcpkg.json declares license LGPL-2.1-or-later and supports linux and android.",
         "The installed copyright is alsa-lib's COPYING, the GNU Lesser General Public License, Version 2.1, February 1999.",
         "The Lux Linux triplets build the alsa port with dynamic linkage, like FFmpeg, so the installed library is libasound.so.",
         "The sdl3 port leaves SDL_ALSA_SHARED at its default, so SDL's ALSA driver opens libasound.so.2 with SDL_LoadObject and the static SDL library does not link ALSA.",
@@ -232,7 +232,7 @@
       "licence_texts": {
         "LicenseRef-DXC-LICENSE-TXT-NCSA": {
           "sha256": "b2551288a0381a79527d63c1590ae8bac98de4dafa1afd0702625d6e82524b85",
-          "source": "https://github.com/microsoft/DirectXShaderCompiler/blob/v1.9.2602.24/LICENSE.TXT",
+          "source": "https://github.com/microsoft/DirectXShaderCompiler/blob/v1.10.2611/LICENSE.TXT",
           "text": "==============================================================================\nLLVM Release License\n==============================================================================\nUniversity of Illinois/NCSA\nOpen Source License\n\nCopyright (c) 2003-2015 University of Illinois at Urbana-Champaign.\nAll rights reserved.\n\nDeveloped by:\n\n    LLVM Team\n\n    University of Illinois at Urbana-Champaign\n\n    http://llvm.org\n\nPermission is hereby granted, free of charge, to any person obtaining a copy of\nthis software and associated documentation files (the \"Software\"), to deal with\nthe Software without restriction, including without limitation the rights to\nuse, copy, modify, merge, publish, distribute, sublicense, and/or sell copies\nof the Software, and to permit persons to whom the Software is furnished to do\nso, subject to the following conditions:\n\n    * Redistributions of source code must retain the above copyright notice,\n      this list of conditions and the following disclaimers.\n\n    * Redistributions in binary form must reproduce the above copyright notice,\n      this list of conditions and the following disclaimers in the\n      documentation and/or other materials provided with the distribution.\n\n    * Neither the names of the LLVM Team, University of Illinois at\n      Urbana-Champaign, nor the names of its contributors may be used to\n      endorse or promote products derived from this Software without specific\n      prior written permission.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS\nFOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE\nCONTRIBUTORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE\nSOFTWARE.\n"
         }
       },
@@ -255,10 +255,10 @@
         "x64-linux"
       ],
       "upstream": "https://github.com/microsoft/DirectXShaderCompiler",
-      "version": "2026-05-27",
+      "version": "2026-11-26",
       "evidence": [
-        "Pinned vcpkg port manifest ports/directx-dxc/vcpkg.json (SHA-256 07644f91eddadf7504300ccb14f2ec2ad62c1ff0674d5392c8c4a687f3db5b2f) declares an explicit null license field; installed SPDX 2.3 licenseConcluded is LicenseRef-vcpkg-null.",
-        "The portfile downloads the Microsoft release linux_dxc_2026_05_26.x86_64.tar.gz of tag v1.9.2602.24, pinned by SHA-512, and installs LICENSE.TXT from that tag (SHA-512 9feaa85ca6d42d5a2d6fe773706bbab8241e78390a9d61ea9061c8f0eeb5a3e380ff07c222e02fbf61af7f2b2f6dd31c5fc87247a94dae275dc0a20cdfcc8c9d) as the port's copyright file.",
+        "The overlay manifest cmake/ports/directx-dxc/vcpkg.json (SHA-256 d78650d0311d9e250db59bdfca2bf41374aca83db18df320f955245428c0c339) declares an explicit null license field; installed SPDX 2.3 licenseConcluded is LicenseRef-vcpkg-null.",
+        "The portfile downloads the Microsoft release linux_dxc_2026_11_25.x86_x64.tar.gz of tag v1.10.2611, pinned by SHA-512, and installs LICENSE.TXT from that tag (SHA-512 9feaa85ca6d42d5a2d6fe773706bbab8241e78390a9d61ea9061c8f0eeb5a3e380ff07c222e02fbf61af7f2b2f6dd31c5fc87247a94dae275dc0a20cdfcc8c9d) as the port's copyright file.",
         "The licence text recorded here is the first section of that file, the NCSA open source licence. The file also reproduces third-party notices for LLVM's bundled components, and its build- and test-dependency section includes GPL text that applies to build and test dependencies only. copyright_sha256 pins the whole reviewed bundle.",
         "directx-dxc has only build dependency paths: sdl3-shadercross declares it as a dependency and the Lux manifest lists sdl3-shadercross with host true. The dxc executable runs from tools/directx-dxc during tools/shaders/generate.py and the shader_outputs_match_sources test, and only on x64-linux because the port supports no macOS target.",
         "Lux's binaries embed only the SPIR-V and MSL that DXC and SPIRV-Cross produced; the embedded blobs carry no DXC code."

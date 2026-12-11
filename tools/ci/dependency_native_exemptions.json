@@ -75,6 +75,20 @@
     "commit": "7e33b0e7739d633c77b8c478620167f693ed13f4",
     "port": "openssl",
     "version": "3.5.10",
+    "triplet": "x64-osx",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified OpenSSL archive contains no files for this test submodule, and the port builds with no-tests.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "CVE-2023-49083",
+    "name": "github.com/pyca/cryptography",
+    "commit": "7e33b0e7739d633c77b8c478620167f693ed13f4",
+    "port": "openssl",
+    "version": "3.5.10",
     "triplet": "x64-windows-clang",
     "features": [
       "core"
@@ -159,6 +173,20 @@
     "commit": "7e33b0e7739d633c77b8c478620167f693ed13f4",
     "port": "openssl",
     "version": "3.5.10",
+    "triplet": "x64-osx",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified OpenSSL archive contains no files for this test submodule, and the port builds with no-tests.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "CVE-2023-50782",
+    "name": "github.com/pyca/cryptography",
+    "commit": "7e33b0e7739d633c77b8c478620167f693ed13f4",
+    "port": "openssl",
+    "version": "3.5.10",
     "triplet": "x64-windows-clang",
     "features": [
       "core"
@@ -243,6 +271,20 @@
     "commit": "7e33b0e7739d633c77b8c478620167f693ed13f4",
     "port": "openssl",
     "version": "3.5.10",
+    "triplet": "x64-osx",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified OpenSSL archive contains no files for this test submodule, and the port builds with no-tests.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "CVE-2024-26130",
+    "name": "github.com/pyca/cryptography",
+    "commit": "7e33b0e7739d633c77b8c478620167f693ed13f4",
+    "port": "openssl",
+    "version": "3.5.10",
     "triplet": "x64-windows-clang",
     "features": [
       "core"
@@ -327,6 +369,20 @@
     "commit": "7ab6a55cfe471267d61e4d28ba43d41defcd87e0",
     "port": "openssl",
     "version": "3.5.10",
+    "triplet": "x64-osx",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified OpenSSL archive contains no files for this test submodule, and the port builds with no-tests.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "CVE-2025-4821",
+    "name": "github.com/cloudflare/quiche",
+    "commit": "7ab6a55cfe471267d61e4d28ba43d41defcd87e0",
+    "port": "openssl",
+    "version": "3.5.10",
     "triplet": "x64-windows-clang",
     "features": [
       "core"
@@ -411,6 +467,20 @@
     "commit": "7ab6a55cfe471267d61e4d28ba43d41defcd87e0",
     "port": "openssl",
     "version": "3.5.10",
+    "triplet": "x64-osx",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified OpenSSL archive contains no files for this test submodule, and the port builds with no-tests.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "CVE-2026-12708",
+    "name": "github.com/cloudflare/quiche",
+    "commit": "7ab6a55cfe471267d61e4d28ba43d41defcd87e0",
+    "port": "openssl",
+    "version": "3.5.10",
     "triplet": "x64-windows-clang",
     "features": [
       "core"
@@ -482,6 +552,20 @@
     "port": "openssl",
     "version": "3.5.10",
     "triplet": "x64-linux-tsan",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified OpenSSL archive contains no files for this test submodule, and the port builds with no-tests.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "CVE-2026-26007",
+    "name": "github.com/pyca/cryptography",
+    "commit": "7e33b0e7739d633c77b8c478620167f693ed13f4",
+    "port": "openssl",
+    "version": "3.5.10",
+    "triplet": "x64-osx",
     "features": [
       "core"
     ],
@@ -566,6 +650,20 @@
     "port": "nghttp2",
     "version": "1.70.0",
     "triplet": "x64-linux-tsan",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified nghttp2 archive contains no mruby files, and the port builds the library only with tests disabled.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "OSV-2022-599",
+    "name": "github.com/mruby/mruby",
+    "commit": "831da26b9021de0369d17b71b5667e2941a1a32d",
+    "port": "nghttp2",
+    "version": "1.70.0",
+    "triplet": "x64-osx",
     "features": [
       "core"
     ],
@@ -650,6 +748,20 @@
     "port": "nghttp2",
     "version": "1.70.0",
     "triplet": "x64-linux-tsan",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified nghttp2 archive contains no mruby files, and the port builds the library only with tests disabled.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "OSV-2022-652",
+    "name": "github.com/mruby/mruby",
+    "commit": "831da26b9021de0369d17b71b5667e2941a1a32d",
+    "port": "nghttp2",
+    "version": "1.70.0",
+    "triplet": "x64-osx",
     "features": [
       "core"
     ],
@@ -734,6 +846,20 @@
     "port": "nghttp2",
     "version": "1.70.0",
     "triplet": "x64-linux-tsan",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified nghttp2 archive contains no mruby files, and the port builds the library only with tests disabled.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "OSV-2022-679",
+    "name": "github.com/mruby/mruby",
+    "commit": "831da26b9021de0369d17b71b5667e2941a1a32d",
+    "port": "nghttp2",
+    "version": "1.70.0",
+    "triplet": "x64-osx",
     "features": [
       "core"
     ],
@@ -818,6 +944,20 @@
     "port": "nghttp2",
     "version": "1.70.0",
     "triplet": "x64-linux-tsan",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified nghttp2 archive contains no mruby files, and the port builds the library only with tests disabled.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "OSV-2026-1220",
+    "name": "github.com/mruby/mruby",
+    "commit": "831da26b9021de0369d17b71b5667e2941a1a32d",
+    "port": "nghttp2",
+    "version": "1.70.0",
+    "triplet": "x64-osx",
     "features": [
       "core"
     ],
@@ -902,6 +1042,20 @@
     "port": "openssl",
     "version": "3.5.10",
     "triplet": "x64-linux-tsan",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified OpenSSL archive contains no files for this test submodule, and the port builds with no-tests.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "PYSEC-2023-254",
+    "name": "github.com/pyca/cryptography",
+    "commit": "7e33b0e7739d633c77b8c478620167f693ed13f4",
+    "port": "openssl",
+    "version": "3.5.10",
+    "triplet": "x64-osx",
     "features": [
       "core"
     ],
@@ -986,6 +1140,20 @@
     "port": "openssl",
     "version": "3.5.10",
     "triplet": "x64-linux-tsan",
+    "features": [
+      "core"
+    ],
+    "reason": "The verified OpenSSL archive contains no files for this test submodule, and the port builds with no-tests.",
+    "expires": "2027-01-10",
+    "evidence": "docs/native-dependency-advisories.md#test-and-example-submodules"
+  },
+  {
+    "id": "PYSEC-2024-225",
+    "name": "github.com/pyca/cryptography",
+    "commit": "7e33b0e7739d633c77b8c478620167f693ed13f4",
+    "port": "openssl",
+    "version": "3.5.10",
+    "triplet": "x64-osx",
     "features": [
       "core"
     ],
