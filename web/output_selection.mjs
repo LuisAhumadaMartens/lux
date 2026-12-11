@@ -24,9 +24,14 @@ const safeCall = async (callback, fallback) => {
 export class CapabilitySession {
   #api;
   #cache = new Map();
+  #webcodecs = new Map();
 
   constructor(api = globalThis) {
     this.#api = api;
+  }
+
+  KnownWebCodecs(type, codec) {
+    return this.#webcodecs.get(`${type}:${codec}`);
   }
 
   async Probe(stream, options = {}) {
@@ -92,6 +97,10 @@ export class CapabilitySession {
     const decoderResult = typeof decoder?.isConfigSupported === "function"
       ? await safeCall(() => decoder.isConfigSupported(config), { supported: false })
       : { supported: false };
+    if (typeof stream.codec === "string" && typeof decoder?.isConfigSupported === "function") {
+      const key = `${stream.type}:${stream.codec}`;
+      this.#webcodecs.set(key, this.#webcodecs.get(key) === true || decoderResult.supported === true);
+    }
     return Object.freeze({
       mediaSource: mediaSourceName,
       mse: Object.freeze({
