@@ -65,6 +65,10 @@
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
 
+#ifdef __APPLE__
+#include "penumbra/desktop/video/presenter.h"
+#endif
+
 namespace lux::desktop_ui {
 namespace {
 

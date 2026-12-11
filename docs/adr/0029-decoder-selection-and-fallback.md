@@ -485,7 +485,7 @@ blocklisted candidate or give a secure stream a non-secure decoder.
 - [Android: MediaCodecInfo.VideoCapabilities](https://developer.android.com/reference/android/media/MediaCodecInfo.VideoCapabilities)
 - [Chromium: media/filters/decoder_selector.h](https://chromium.googlesource.com/chromium/src/+/main/media/filters/decoder_selector.h)
 - [Chromium: media/filters/decoder_stream.cc (buffers kept until the first decoded frame)](https://chromium.googlesource.com/chromium/src/+/main/media/filters/decoder_stream.cc)
-- [Chromium: media/mojo/services/video_decode_perf_history.cc (smoothness history and threshold)](https://chromium.googlesource.com/chromium/src/+/main/media/mojo/services/video_decode_perf_history.cc)
+- [Chromium: media/mojo/services/video_decode_perf_history.cc (smoothness history and threshold)](https://github.com/chromium/chromium/blob/main/media/mojo/services/video_decode_perf_history.cc)
 - [Chromium: gpu/config/gpu_driver_bug_list.json](https://chromium.googlesource.com/chromium/src/+/main/gpu/config/gpu_driver_bug_list.json)
   and [software_rendering_list.json](https://chromium.googlesource.com/chromium/src/+/main/gpu/config/software_rendering_list.json)
 - [Cobalt: starboard/player.h (`kSbPlayerErrorCapabilityChanged`)](https://github.com/youtube/cobalt/blob/main/starboard/player.h)
