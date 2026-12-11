@@ -18,9 +18,11 @@ wired into `CreatePlayer`, everything below describes the only player the port b
 | `HttpByteStreamProvider` | `penumbra/web/port/http_byte_stream_provider.cc` | Opens `http` and `https` byte streams over the `HttpTransport`, with range requests and `Content-Range` validation. |
 | `FetchHttpTransport` | `penumbra/web/fetch_http_transport.cc` | The `HttpTransport` over `fetch`. |
 | `ClaimEmscriptenMediaOutput` | `penumbra/web/emscripten_media_output.cc` | The `MediaOutput` and `MediaSourceDriver` that call into JavaScript. |
+| `ClaimEmscriptenFrameOutput` | `penumbra/web/emscripten_frame_output.cc` | The `FrameOutput` and `CodecDriver` that call into the WebCodecs controllers. See [the WebCodecs path](web-webcodecs-path.md#the-browser-side-of-the-decoder). |
 | `CreateDefaultPort` | `penumbra/web/default_port.cc` | Builds the port for `umbra::player::Player::Create` in the WebAssembly build. |
 | `MediaSourceController` | `web/media_source_driver.mjs` | Owns the `MediaSource`, the source buffers, and the element for one player. |
 | `createMediaOutputs` | `web/media_output.mjs` | The per-module registry that connects the controllers to the exported C callbacks. |
+| `createFrameOutputs` | `web/webcodecs_decoder.mjs` | The per-module registry of WebCodecs controllers and open frames. |
 
 ## Attaching a media element
 
