@@ -130,11 +130,12 @@ class LadderTransport final : public penumbra::HttpTransport {
       std::shared_ptr<penumbra::HttpTransportCallbacks> callbacks) override {
     urls_.push_back(request.url);
     penumbra::test::HttpScript script;
-    script.request_start = absl::ZeroDuration();
-    script.response_start = absl::Milliseconds(1);
-    script.completion = absl::Milliseconds(2);
+    script.request_start = timeline_end_;
+    script.response_start = timeline_end_ + absl::Milliseconds(1);
+    script.completion = timeline_end_ + absl::Milliseconds(2);
     script.chunks.push_back({.data = penumbra::SharedBytes::Copy(body_),
-                             .arrival_time = absl::Milliseconds(2)});
+                             .arrival_time = script.completion});
+    timeline_end_ = script.completion;
     auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
     absl::Status status = transport->SetScript(std::move(script));
     if (!status.ok()) {
@@ -158,6 +159,7 @@ class LadderTransport final : public penumbra::HttpTransport {
  private:
   std::vector<uint8_t> body_;
   std::vector<std::string> urls_;
+  absl::Duration timeline_end_ = absl::ZeroDuration();
   std::vector<std::shared_ptr<penumbra::test::FakeHttpTransport>> transports_;
 };
 

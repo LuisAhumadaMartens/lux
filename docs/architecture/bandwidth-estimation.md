@@ -19,7 +19,8 @@ separately. The adaptive source currently supplies whole-request samples for vid
 encoder-paced requests. Such a sample can underestimate available capacity because its transfer time includes
 waiting for the encoder. On web `fetch`, ADR-0033 specifies whole-request timing because chunk timing is coarse.
 TTFB is supplied separately in both cases. Samples below the configured size, samples with invalid timing and
-requests identified as cache hits are ignored.
+requests identified as cache hits are ignored. The adaptive source sets the minimum size from
+`abr.bandwidth.min_sample_bytes`, the value that the link meter uses.
 
 `MeasureActiveTransfer` provides a building block for encoder-paced requests. Given a caller-supplied maximum
 inter-arrival gap and minimum burst size, it groups adjacent chunks into bursts. It excludes the first chunk of

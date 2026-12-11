@@ -35,7 +35,9 @@
 namespace umbra::fetch::test {
 namespace {
 
+using ::testing::Contains;
 using ::testing::ElementsAre;
+using ::testing::IsEmpty;
 using ::testing::SizeIs;
 
 class PassThroughDecryptor final : public penumbra::Aes128CbcDecryptor {
@@ -548,12 +550,11 @@ TEST(SegmentFetcherTest, VodRequestSequenceMatchesGoldenLog) {
   EXPECT_THAT(fixture.Log(),
               ElementsAre("init https://cdn.test/v1/init.mp4",
                           "media https://cdn.test/v1/seg0.m4s",
-                          "media https://cdn.test/v1/seg1.m4s",
                           "prefetch https://cdn.test/v1/seg2.m4s",
                           "prefetch https://cdn.test/v1/seg3.m4s"));
   fixture.Settle();
   EXPECT_THAT(fixture.Log(), SizeIs(6));
-  EXPECT_EQ(fixture.Log()[5], "prefetch https://cdn.test/v1/seg4.m4s");
+  EXPECT_THAT(fixture.Log(), Contains("prefetch https://cdn.test/v1/seg4.m4s"));
   EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
               ElementsAre(0, 1, 2, 3, 4));
   EXPECT_EQ(fixture.sink->Count(Event::Kind::kInit), 1U);
@@ -855,7 +856,9 @@ TEST(SegmentFetcherTest, SuccessorInitialisationIsNotFetchedAgainWhenCached) {
 TEST(SegmentFetcherTest, FailedSuccessorPrefetchDoesNotFailTheStream) {
   Fixture fixture;
   fixture.policy->Set(Seconds(12), Seconds(12));
-  fixture.Create();
+  FetchConfig config;
+  config.max_media_requests_per_stream = 2;
+  fixture.Create(config);
   fixture.Select(
       StreamKind::kVideo,
       MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(2))));
@@ -1762,31 +1765,299 @@ TEST(SegmentFetcherTest, ManifestAndInitRequestsGoBeforeMedia) {
   EXPECT_THAT(fixture.Log(), ElementsAre("init https://cdn.test/v1/init.mp4"));
 }
 
-TEST(SegmentFetcherTest, EveryCompletedRequestEmitsOneTimingSample) {
+TEST(SegmentFetcherTest, ASampleCarriesTheBytesAndTimeOfTheLink) {
   Fixture fixture;
-  fixture.Create();
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.Create(config);
   fixture.Select(StreamKind::kVideo,
                  MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
   fixture.Settle();
-  EXPECT_THAT(fixture.timing->samples, SizeIs(6));
-  size_t media = 0;
-  for (const TransferSample& sample : fixture.timing->samples) {
-    if (sample.request_class == penumbra::RequestClass::kMedia ||
-        sample.request_class == penumbra::RequestClass::kPrefetch) {
-      ++media;
-      EXPECT_EQ(sample.bytes, 1000U);
-      EXPECT_EQ(sample.time_to_first_byte, absl::Milliseconds(50));
-      EXPECT_EQ(sample.transfer_time, absl::Milliseconds(200));
-      ASSERT_THAT(sample.chunks, SizeIs(2));
-      EXPECT_EQ(sample.chunks[0].bytes, 500U);
-      EXPECT_EQ(sample.chunks[0].arrival_time, absl::Milliseconds(160));
-      EXPECT_EQ(sample.chunks[1].arrival_time, absl::Milliseconds(260));
-    }
-  }
-  EXPECT_EQ(media, 5U);
+  ASSERT_FALSE(fixture.timing->samples.empty());
+  const TransferSample& first = fixture.timing->samples.front();
+  EXPECT_EQ(first.kind, StreamKind::kVideo);
+  EXPECT_EQ(first.request_class, penumbra::RequestClass::kInit);
+  EXPECT_EQ(first.bytes, 1000U);
+  EXPECT_EQ(first.time_to_first_byte, absl::Milliseconds(50));
+  EXPECT_EQ(first.transfer_time, absl::Milliseconds(200));
 }
 
-TEST(SegmentFetcherTest, TimingSamplesCarryCmsdHintsFromTheResponse) {
+penumbra::test::HttpScript LinkScript(size_t body_bytes, absl::Duration end) {
+  penumbra::test::HttpScript script;
+  script.request_start = absl::ZeroDuration();
+  script.response_start = absl::ZeroDuration();
+  penumbra::HttpChunk chunk;
+  chunk.data =
+      penumbra::SharedBytes::Adopt(std::vector<uint8_t>(body_bytes, 1));
+  chunk.arrival_time = end;
+  script.chunks.push_back(std::move(chunk));
+  script.completion = end;
+  return script;
+}
+
+TEST(SegmentFetcherTest, OverlappingRequestsGiveOneSampleOfTheSharedLink) {
+  Fixture fixture;
+  ASSERT_TRUE(
+      fixture.transport->SetScript(LinkScript(1'000'000, absl::Seconds(4)))
+          .ok());
+  fixture.policy->Set(Seconds(16), Seconds(16));
+  FetchConfig config;
+  config.max_media_requests_per_stream = 4;
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo,
+                           MakeIndex(IndexOptions().Count(4).NoInit())));
+  ASSERT_THAT(fixture.Log(), SizeIs(4));
+  fixture.Run([&] { fixture.transport->Pump(); });
+  ASSERT_THAT(fixture.timing->samples, SizeIs(1));
+  const TransferSample& sample = fixture.timing->samples.front();
+  EXPECT_EQ(sample.bytes, 4'000'000U);
+  EXPECT_EQ(sample.transfer_time, absl::Seconds(4));
+  EXPECT_EQ(sample.kind, StreamKind::kVideo);
+  EXPECT_EQ(sample.request_class, penumbra::RequestClass::kMedia);
+}
+
+TEST(SegmentFetcherTest, ARequestIsInFlightPerStreamByDefault) {
+  Fixture fixture;
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(5))));
+  fixture.Select(
+      StreamKind::kAudio,
+      MakeTrack(
+          "a1", StreamKind::kAudio,
+          MakeIndex(IndexOptions().Base("https://cdn.test/a1").Count(5))));
+  const auto started = [&](const std::string& track) {
+    return std::ranges::count_if(fixture.Log(), [&](const std::string& line) {
+      return line.starts_with("media ") &&
+             line.find("/" + track + "/") != std::string::npos;
+    });
+  };
+  const auto delivered = [&](StreamKind kind) {
+    return static_cast<std::ptrdiff_t>(
+        fixture.sink->MediaSequences(kind).size());
+  };
+  size_t steps = 0;
+  do {
+    EXPECT_LE(started("v1") - delivered(StreamKind::kVideo), 1);
+    EXPECT_LE(started("a1") - delivered(StreamKind::kAudio), 1);
+    ++steps;
+    fixture.Run([&] { fixture.transport->Pump(1); });
+  } while (fixture.InFlight() > 0 && steps < 1000);
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1, 2, 3, 4));
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kAudio),
+              ElementsAre(0, 1, 2, 3, 4));
+}
+
+TEST(SegmentFetcherTest, ARaisedStreamLimitStartsMoreMediaRequests) {
+  Fixture fixture;
+  FetchConfig config;
+  config.max_media_requests_per_stream = 2;
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  EXPECT_THAT(fixture.Log(),
+              ElementsAre("init https://cdn.test/v1/init.mp4",
+                          "media https://cdn.test/v1/seg0.m4s",
+                          "media https://cdn.test/v1/seg1.m4s",
+                          "prefetch https://cdn.test/v1/seg2.m4s",
+                          "prefetch https://cdn.test/v1/seg3.m4s"));
+}
+
+TEST(SegmentFetcherTest, TheMediaRequestLimitPerStreamMustBePositive) {
+  FetchConfig config;
+  config.max_media_requests_per_stream = 0;
+  EXPECT_FALSE(ValidateFetchConfig(config).ok());
+  config.max_media_requests_per_stream = 1;
+  EXPECT_TRUE(ValidateFetchConfig(config).ok());
+}
+
+TEST(SegmentFetcherTest, ACancelledRequestKeepsItsBytesForTheNextSample) {
+  Fixture fixture;
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.policy->Set(Seconds(8), Seconds(8));
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo,
+                           MakeIndex(IndexOptions().Count(10).NoInit())));
+  fixture.Run([&] { fixture.transport->Pump(2); });
+  ASSERT_TRUE(fixture.timing->samples.empty());
+  fixture.Run([&] { fixture.fetcher->Seek(Seconds(20)); });
+  fixture.policy->Set(Seconds(28), Seconds(28));
+  fixture.Run([&] { fixture.fetcher->OnBufferChanged(); });
+  fixture.Settle();
+  ASSERT_FALSE(fixture.timing->samples.empty());
+  EXPECT_EQ(fixture.timing->samples.front().bytes, 1500U);
+  uint64_t total = 0;
+  for (const TransferSample& sample : fixture.timing->samples) {
+    total += sample.bytes;
+  }
+  EXPECT_EQ(total % 500U, 0U);
+}
+
+TEST(SegmentFetcherTest, ACacheHitContributesNoBytesToASample) {
+  Fixture fixture;
+  penumbra::test::HttpScript script = BodyScript();
+  script.cache_hit = true;
+  ASSERT_TRUE(fixture.transport->SetScript(std::move(script)).ok());
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
+  fixture.Settle();
+  EXPECT_THAT(fixture.timing->samples, IsEmpty());
+  EXPECT_FALSE(fixture.timing->hints.empty());
+  EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 5U);
+}
+
+TEST(SegmentFetcherTest, ADecisionPostedByTheSinkAppliesToTheNextMediaRequest) {
+  Fixture fixture;
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.policy->Set(Seconds(8), Seconds(8));
+  fixture.Create(config);
+  const auto lower = MakeTrack(
+      "v2", StreamKind::kVideo,
+      MakeIndex(IndexOptions().Base("https://cdn.test/v2").Count(5).NoInit()));
+  bool decided = false;
+  fixture.timing->on_sample = [&](const TransferSample& sample) {
+    static_cast<void>(sample);
+    if (decided) {
+      return;
+    }
+    decided = true;
+    fixture.runner->PostTask([&] {
+      StreamSelection selection;
+      selection.track = lower;
+      EXPECT_TRUE(fixture.fetcher
+                      ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                    SwitchMode::kAfterInFlight)
+                      .ok());
+    });
+  };
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo,
+                           MakeIndex(IndexOptions().Count(5).NoInit())));
+  EXPECT_THAT(fixture.Log(), ElementsAre("media https://cdn.test/v1/seg0.m4s"));
+
+  fixture.Run([&] { fixture.transport->Pump(4); });
+
+  ASSERT_TRUE(decided);
+  ASSERT_GE(fixture.Log().size(), 2U);
+  EXPECT_EQ(fixture.Log().at(1), "media https://cdn.test/v2/seg1.m4s");
+  for (const std::string& line : fixture.Log()) {
+    EXPECT_EQ(line.find("v1/seg1.m4s"), std::string::npos) << line;
+  }
+}
+
+TEST(SegmentFetcherTest, TheMediaSlotIsNotHeldWithoutATimingSink) {
+  Fixture fixture;
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo,
+                           MakeIndex(IndexOptions().Count(3).NoInit())));
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1, 2));
+}
+
+TEST(SegmentFetcherTest, AnIndexRequestGivesNoSample) {
+  Fixture fixture;
+  fixture.transport->SetSerialTimeline(true);
+  fixture.resolver->index = MakeIndex(IndexOptions().Count(2).NoInit());
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeDeferredTrack("v1", "https://cdn.test/v1/media.m3u8"));
+  fixture.Settle();
+  ASSERT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 2U);
+  uint64_t total = 0;
+  for (const TransferSample& sample : fixture.timing->samples) {
+    EXPECT_EQ(sample.request_class, penumbra::RequestClass::kMedia);
+    total += sample.bytes;
+  }
+  EXPECT_EQ(total, 2000U);
+}
+
+TEST(SegmentFetcherTest, AKeyRequestFeedsTheLinkMeter) {
+  Fixture fixture;
+  fixture.transport->SetSerialTimeline(true);
+  auto crypto = std::make_shared<PassThroughCryptoProvider>();
+  fixture.sink->stream_media = true;
+  ASSERT_TRUE(fixture.transport->SetScript(EncryptedBodyScript()).ok());
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.Run([&] {
+    FetcherDependencies dependencies;
+    dependencies.transport = fixture.transport;
+    dependencies.crypto = crypto;
+    dependencies.runner = fixture.runner;
+    dependencies.sink = fixture.sink;
+    dependencies.policy = fixture.policy;
+    dependencies.timing = fixture.timing;
+    dependencies.resolver = fixture.resolver;
+    auto created = SegmentFetcher::Create(std::move(dependencies), config);
+    ASSERT_TRUE(created.ok()) << created.status();
+    fixture.fetcher = *std::move(created);
+  });
+  fixture.Select(StreamKind::kVideo, MakeTrack("video", StreamKind::kVideo,
+                                               MakeEncryptedIndex(1, "video")));
+  fixture.Settle();
+  const size_t requests = fixture.transport->Requests().size();
+  ASSERT_GE(requests, 2U);
+  uint64_t total = 0;
+  size_t key_samples = 0;
+  for (const TransferSample& sample : fixture.timing->samples) {
+    total += sample.bytes;
+    if (sample.request_class == penumbra::RequestClass::kManifest) {
+      ++key_samples;
+    }
+  }
+  EXPECT_EQ(total, 16U * requests);
+  EXPECT_EQ(key_samples, 1U);
+}
+
+TEST(SegmentFetcherTest, ACacheHitOverlappingANetworkRequestLeavesNoBytes) {
+  Fixture fixture;
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.Create(config);
+  penumbra::test::HttpScript network =
+      LinkScript(1'000'000, absl::Milliseconds(1000));
+  network.response_start = absl::Milliseconds(500);
+  ASSERT_TRUE(fixture.transport->SetScript(std::move(network)).ok());
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo,
+                           MakeIndex(IndexOptions().Count(1).NoInit())));
+  penumbra::test::HttpScript cached =
+      LinkScript(4'000'000, absl::Milliseconds(2000));
+  cached.chunks.front().arrival_time = absl::Milliseconds(100);
+  cached.cache_hit = true;
+  ASSERT_TRUE(fixture.transport->SetScript(std::move(cached)).ok());
+  fixture.Select(
+      StreamKind::kAudio,
+      MakeTrack(
+          "a1", StreamKind::kAudio,
+          MakeIndex(
+              IndexOptions().Base("https://cdn.test/a1").Count(1).NoInit())));
+  ASSERT_THAT(fixture.Log(), SizeIs(2));
+
+  fixture.Settle();
+
+  ASSERT_THAT(fixture.timing->samples, SizeIs(1));
+  const TransferSample& sample = fixture.timing->samples.front();
+  EXPECT_EQ(sample.bytes, 1'000'000U);
+  EXPECT_EQ(sample.transfer_time, absl::Milliseconds(500));
+  EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 1U);
+  EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kAudio).size(), 1U);
+}
+
+TEST(SegmentFetcherTest, ResponseHintsCarryCmsdValuesOfMediaResponses) {
   Fixture fixture;
   penumbra::test::HttpScript script = BodyScript();
   script.headers.push_back(
@@ -1796,30 +2067,33 @@ TEST(SegmentFetcherTest, TimingSamplesCarryCmsdHintsFromTheResponse) {
   fixture.Select(StreamKind::kVideo,
                  MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
   fixture.Settle();
-  ASSERT_FALSE(fixture.timing->samples.empty());
-  for (const TransferSample& sample : fixture.timing->samples) {
-    EXPECT_EQ(sample.cmsd_estimated_throughput_kbps, std::make_optional(4200));
-    EXPECT_EQ(sample.cmsd_max_bitrate_kbps, std::make_optional(3000));
+  ASSERT_FALSE(fixture.timing->hints.empty());
+  for (const ResponseHints& hints : fixture.timing->hints) {
+    EXPECT_EQ(hints.request_class, penumbra::RequestClass::kMedia);
+    EXPECT_EQ(hints.cmsd_estimated_throughput_kbps, std::make_optional(4200));
+    EXPECT_EQ(hints.cmsd_max_bitrate_kbps, std::make_optional(3000));
   }
 }
 
-TEST(SegmentFetcherTest, TimingSamplesWithoutCmsdHeadersCarryNoHints) {
+TEST(SegmentFetcherTest, ResponseHintsWithoutCmsdHeadersCarryNoValues) {
   Fixture fixture;
   fixture.Create();
   fixture.Select(StreamKind::kVideo,
                  MakeTrack("v1", StreamKind::kVideo, MakeIndex()));
   fixture.Settle();
-  ASSERT_FALSE(fixture.timing->samples.empty());
-  for (const TransferSample& sample : fixture.timing->samples) {
-    EXPECT_FALSE(sample.cmsd_estimated_throughput_kbps.has_value());
-    EXPECT_FALSE(sample.cmsd_max_bitrate_kbps.has_value());
+  ASSERT_FALSE(fixture.timing->hints.empty());
+  for (const ResponseHints& hints : fixture.timing->hints) {
+    EXPECT_FALSE(hints.cmsd_estimated_throughput_kbps.has_value());
+    EXPECT_FALSE(hints.cmsd_max_bitrate_kbps.has_value());
   }
 }
 
 TEST(SegmentFetcherTest, ByteRangesBecomeRangeRequests) {
   Fixture fixture;
   ASSERT_TRUE(fixture.transport->SetScript(BodyScript(250, 206)).ok());
-  fixture.Create();
+  FetchConfig config;
+  config.max_media_requests_per_stream = 2;
+  fixture.Create(config);
   fixture.Select(StreamKind::kVideo,
                  MakeTrack("v1", StreamKind::kVideo,
                            MakeIndex(IndexOptions().Count(2).Ranges(500))));
@@ -1913,7 +2187,9 @@ TEST(SegmentFetcherTest, GoalsHoldLoadingUntilTheBufferDrains) {
 
 TEST(SegmentFetcherTest, ByteBudgetLimitsTheQueue) {
   Fixture fixture;
-  fixture.Create();
+  FetchConfig config;
+  config.max_media_requests_per_stream = 4;
+  fixture.Create(config);
   fixture.policy->windows[0].byte_budget = uint64_t{2'000'000} * 4 / 8 * 2;
   fixture.Select(StreamKind::kVideo,
                  MakeTrack("v1", StreamKind::kVideo,

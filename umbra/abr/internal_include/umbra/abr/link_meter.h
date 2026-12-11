@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <optional>
 #include <vector>
@@ -36,7 +37,7 @@ class LinkMeter {
   void Reset();
 
   [[nodiscard]] std::size_t ActiveTransfers() const { return active_.size(); }
-  [[nodiscard]] std::uint64_t PendingBytes() const { return window_bytes_; }
+  [[nodiscard]] std::uint64_t PendingBytes() const;
 
  private:
   struct Active {
@@ -45,19 +46,35 @@ class LinkMeter {
   };
 
   struct Interval {
+    std::uint64_t transfer = 0;
     absl::Duration begin = absl::ZeroDuration();
     absl::Duration end = absl::ZeroDuration();
   };
 
+  struct ClosedWindow {
+    std::optional<absl::Duration> floor;
+    absl::Duration time_to_first_byte = absl::ZeroDuration();
+    std::uint64_t bytes = 0;
+    std::vector<Interval> intervals;
+    std::map<std::uint64_t, std::uint64_t> unclassified;
+  };
+
   [[nodiscard]] absl::Duration Clip(absl::Duration at) const;
-  [[nodiscard]] absl::Duration BusyTime(absl::Duration now) const;
-  void CloseWindow(absl::Duration at);
+  [[nodiscard]] std::vector<Interval> OpenIntervals(absl::Duration now) const;
+  void CloseWindow(absl::Duration at, absl::Duration time_to_first_byte,
+                   std::vector<Interval> intervals);
+  [[nodiscard]] static absl::Duration UnionLength(
+      std::vector<Interval> intervals);
+  void Classify(std::uint64_t transfer, bool cache_hit);
+  [[nodiscard]] std::optional<LinkSample> Release();
+  void CarryForward(ClosedWindow window);
 
   std::uint64_t min_sample_bytes_;
   std::optional<absl::Duration> floor_;
   std::uint64_t window_bytes_ = 0;
   std::map<std::uint64_t, Active> active_;
   std::vector<Interval> finished_;
+  std::deque<ClosedWindow> closed_;
 };
 
 }
