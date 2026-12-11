@@ -5,6 +5,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <ios>
 #include <iterator>
@@ -31,7 +32,7 @@
 
 namespace umbra::pipeline::test {
 
-inline constexpr int64_t kLadderSegmentCount = 12;
+inline constexpr int64_t kLadderSegmentCount = 24;
 
 struct LadderStep {
   const char* id;
@@ -55,6 +56,115 @@ inline std::vector<uint8_t> ReadLadderSegmentFixture() {
       std::ios::binary);
   return {std::istreambuf_iterator<char>(input),
           std::istreambuf_iterator<char>()};
+}
+
+struct LadderBox {
+  std::size_t offset;
+  std::size_t end;
+  std::string type;
+};
+
+inline std::uint64_t ReadBigEndian(const std::vector<uint8_t>& bytes,
+                                   std::size_t offset, std::size_t width) {
+  std::uint64_t value = 0;
+  for (std::size_t index = 0; index < width; ++index) {
+    value = (value << 8) | bytes.at(offset + index);
+  }
+  return value;
+}
+
+inline void WriteBigEndian(std::vector<uint8_t>& bytes, std::size_t offset,
+                           std::size_t width, std::uint64_t value) {
+  for (std::size_t index = 0; index < width; ++index) {
+    bytes.at(offset + index) =
+        static_cast<uint8_t>(value >> (8 * (width - 1 - index)));
+  }
+}
+
+inline std::vector<LadderBox> LadderBoxes(const std::vector<uint8_t>& bytes,
+                                          std::size_t begin, std::size_t end) {
+  std::vector<LadderBox> boxes;
+  while (begin + 8 <= end) {
+    const auto size = static_cast<std::size_t>(ReadBigEndian(bytes, begin, 4));
+    if (size < 8 || begin + size > end) {
+      break;
+    }
+    boxes.push_back({.offset = begin,
+                     .end = begin + size,
+                     .type = std::string(bytes.begin() + begin + 4,
+                                         bytes.begin() + begin + 8)});
+    begin += size;
+  }
+  return boxes;
+}
+
+inline const LadderBox* FindLadderBox(const std::vector<LadderBox>& boxes,
+                                      const std::string& type) {
+  const auto found = std::ranges::find(boxes, type, &LadderBox::type);
+  return found == boxes.end() ? nullptr : &*found;
+}
+
+inline std::map<std::uint64_t, std::uint64_t> LadderTimescales(
+    const std::vector<uint8_t>& bytes) {
+  std::map<std::uint64_t, std::uint64_t> timescales;
+  const auto top = LadderBoxes(bytes, 0, bytes.size());
+  const LadderBox* moov = FindLadderBox(top, "moov");
+  if (moov == nullptr) {
+    return timescales;
+  }
+  for (const LadderBox& trak :
+       LadderBoxes(bytes, moov->offset + 8, moov->end)) {
+    if (trak.type != "trak") {
+      continue;
+    }
+    const auto children = LadderBoxes(bytes, trak.offset + 8, trak.end);
+    const LadderBox* tkhd = FindLadderBox(children, "tkhd");
+    const LadderBox* mdia = FindLadderBox(children, "mdia");
+    if (tkhd == nullptr || mdia == nullptr) {
+      continue;
+    }
+    const auto media = LadderBoxes(bytes, mdia->offset + 8, mdia->end);
+    const LadderBox* mdhd = FindLadderBox(media, "mdhd");
+    if (mdhd != nullptr) {
+      timescales[ReadBigEndian(bytes, tkhd->offset + 20, 4)] =
+          ReadBigEndian(bytes, mdhd->offset + 20, 4);
+    }
+  }
+  return timescales;
+}
+
+inline std::vector<uint8_t> ShiftLadderSegment(std::vector<uint8_t> bytes,
+                                               std::int64_t seconds) {
+  const auto timescales = LadderTimescales(bytes);
+  for (const LadderBox& moof : LadderBoxes(bytes, 0, bytes.size())) {
+    if (moof.type != "moof") {
+      continue;
+    }
+    for (const LadderBox& traf :
+         LadderBoxes(bytes, moof.offset + 8, moof.end)) {
+      if (traf.type != "traf") {
+        continue;
+      }
+      const auto children = LadderBoxes(bytes, traf.offset + 8, traf.end);
+      const LadderBox* tfhd = FindLadderBox(children, "tfhd");
+      const LadderBox* tfdt = FindLadderBox(children, "tfdt");
+      if (tfhd == nullptr || tfdt == nullptr) {
+        continue;
+      }
+      const auto timescale =
+          timescales.find(ReadBigEndian(bytes, tfhd->offset + 12, 4));
+      if (timescale == timescales.end()) {
+        continue;
+      }
+      const std::size_t width = bytes.at(tfdt->offset + 8) == 1 ? 8 : 4;
+      const std::size_t at = tfdt->offset + 12;
+      WriteBigEndian(
+          bytes, at, width,
+          ReadBigEndian(bytes, at, width) +
+              static_cast<std::uint64_t>(seconds) * timescale->second);
+    }
+  }
+  return bytes;
 }
 
 inline std::shared_ptr<const manifest::Track> MakeLadderTrack(
@@ -122,8 +232,9 @@ inline std::shared_ptr<const manifest::Presentation> MakeLadderPresentation(
 
 class LadderTransport final : public penumbra::HttpTransport {
  public:
-  explicit LadderTransport(std::vector<uint8_t> body)
-      : body_(std::move(body)) {}
+  explicit LadderTransport(std::vector<uint8_t> body,
+                           std::int64_t seconds_per_segment = 0)
+      : body_(std::move(body)), seconds_per_segment_(seconds_per_segment) {}
 
   absl::StatusOr<std::unique_ptr<penumbra::HttpRequestHandle>> Start(
       penumbra::HttpRequest request,
@@ -133,8 +244,9 @@ class LadderTransport final : public penumbra::HttpTransport {
     script.request_start = absl::ZeroDuration();
     script.response_start = absl::Milliseconds(1);
     script.completion = absl::Milliseconds(2);
-    script.chunks.push_back({.data = penumbra::SharedBytes::Copy(body_),
-                             .arrival_time = absl::Milliseconds(2)});
+    script.chunks.push_back(
+        {.data = penumbra::SharedBytes::Copy(BodyFor(request.url)),
+         .arrival_time = absl::Milliseconds(2)});
     auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
     absl::Status status = transport->SetScript(std::move(script));
     if (!status.ok()) {
@@ -156,7 +268,18 @@ class LadderTransport final : public penumbra::HttpTransport {
   [[nodiscard]] const std::vector<std::string>& Urls() const { return urls_; }
 
  private:
+  [[nodiscard]] std::vector<uint8_t> BodyFor(const std::string& url) const {
+    if (seconds_per_segment_ == 0) {
+      return body_;
+    }
+    const std::size_t slash = url.rfind('/');
+    const std::int64_t sequence =
+        slash == std::string::npos ? 0 : std::atoll(url.c_str() + slash + 1);
+    return ShiftLadderSegment(body_, sequence * seconds_per_segment_);
+  }
+
   std::vector<uint8_t> body_;
+  std::int64_t seconds_per_segment_;
   std::vector<std::string> urls_;
   std::vector<std::shared_ptr<penumbra::test::FakeHttpTransport>> transports_;
 };

@@ -32,13 +32,14 @@
 namespace umbra::pipeline::test {
 namespace {
 
+constexpr int kRampSteps = 4;
+
 class LimitsSink final : public SampleSink {
  public:
   [[nodiscard]] std::optional<penumbra::MediaTime> PlaybackPosition(
       penumbra::SeekTicket ticket) const override {
-    return ticket == kTicket
-               ? std::make_optional(penumbra::MediaTime::FromSeconds(-7))
-               : std::nullopt;
+    return ticket == kTicket ? std::make_optional(penumbra::MediaTime::Zero())
+                             : std::nullopt;
   }
 
   [[nodiscard]] std::optional<AdaptationLimits> AdaptationLimitsFor(
@@ -139,7 +140,7 @@ class LadderHarness {
 
   explicit LadderHarness(HarnessOptions options)
       : transport_(
-            std::make_shared<LadderTransport>(ReadLadderSegmentFixture())),
+            std::make_shared<LadderTransport>(ReadLadderSegmentFixture(), 2)),
         sink_(std::make_shared<LimitsSink>()) {
     AdaptiveSourceConfig config;
     config.presentation = MakeLadderPresentation(false, options.codecs);
@@ -185,7 +186,7 @@ class LadderHarness {
   }
 
   void Steps(int count) {
-    for (int step = 0; step < count; ++step) {
+    for (int step = 0; step < count + kRampSteps; ++step) {
       Step();
     }
   }
@@ -241,12 +242,12 @@ bool Requested(const std::vector<std::string>& renditions,
   return std::ranges::find(renditions, id) != renditions.end();
 }
 
-constexpr std::size_t kBeforeTheFirstDecision = 2;
+constexpr std::size_t kBeforeTheFirstDecision = 2 + kRampSteps;
 
 void ExpectSettledOn(const LadderHarness& harness, const std::string& id) {
   const std::vector<std::string> renditions = harness.Renditions();
   ASSERT_GT(renditions.size(), kBeforeTheFirstDecision + 2);
-  for (const std::string& rendition : After(renditions, 3)) {
+  for (const std::string& rendition : After(renditions, 3 + kRampSteps)) {
     EXPECT_EQ(rendition, id);
   }
 }
@@ -358,7 +359,7 @@ TEST(AdaptationLimitsTest, WithTheDisplayCapOffTheDisplayIsIgnored) {
 }
 
 TEST(AdaptationLimitsTest, ALimitThatChangesAppliesToTheNextRequest) {
-  LadderHarness harness(std::nullopt, 60'000);
+  LadderHarness harness(std::nullopt, 120'000);
   harness.Start();
   harness.Steps(3);
   ASSERT_EQ(harness.Source().SelectedVideoTrackId(), "p2160");

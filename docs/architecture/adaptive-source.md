@@ -210,13 +210,18 @@ The window ends one forward goal after the playhead. The playhead is the sink's 
 ticket, else the last position it reported in this generation, else the seek or start position. The source refreshes
 the window whenever it is asked for samples, after each delivery and after each automatic decision. While a stream
 waits for the window to open, with a grant outstanding and nothing queued, the source polls the playhead every 250 ms
-so that the window follows playback even when no other event arrives. A window that followed the demuxed end would
+so that the window follows playback even when no other event arrives. The poll keeps running while the loader is
+busy with the last in-window request, so a grant that outlasts that request still sees the window open afterwards. A window that followed the demuxed end would
 advance by a goal at every grant, and a fast network would then download the whole presentation, which exhausted
 the 512 MiB of a WebAssembly module on a 10-minute stream. A window that followed the delivered end would run a
 forward goal ahead of what the port has consumed and delay every automatic decision by that much.
-The buffer level given to the ABR policy is the end of the video media the source holds, minus the playhead, clamped
-to 0. It is −1 while the playhead is unknown, and the decision is still made. The segment duration in the snapshot is
-the duration of the next video segment of the current rendition.
+The buffer level given to the ABR policy is the contiguous video media the source holds from the playhead: the end of
+the buffered range that contains the playhead, minus the playhead, or 0 when the playhead lies in a hole or outside
+every range. Gaps of up to 100 ms between samples do not split a range. Media beyond a DASH period gap or a dropped
+section in a rendition switch therefore does not count. The level is −1 while the playhead is unknown, and the
+decision is still made. The segment duration in the snapshot is the duration of the next video segment that the
+fetcher will request, taken from its effective index, so a SegmentBase index resolved from the media file and an
+explicit index with holes both give the duration of the segment that comes next; it is 4000 ms when none is known.
 Presentation updates superseded by a synchronous seek are retried against the
 selected tracks after that seek. Pending updates are coalesced to the newest
 snapshot rather than being treated as fatal refresh failures. Each queued

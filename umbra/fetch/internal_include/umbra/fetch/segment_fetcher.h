@@ -78,6 +78,8 @@ class SegmentFetcher {
   void Retry(StreamKind kind);
 
   [[nodiscard]] LoaderState State(StreamKind kind) const;
+  [[nodiscard]] std::optional<penumbra::TimeDelta> NextSegmentDuration(
+      StreamKind kind) const;
   [[nodiscard]] size_t InFlightRequests() const;
   [[nodiscard]] size_t InitCacheSize() const;
 

@@ -634,6 +634,8 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
   void OnBufferChanged();
   void Retry(StreamKind kind);
   [[nodiscard]] LoaderState State(StreamKind kind) const;
+  [[nodiscard]] std::optional<penumbra::TimeDelta> NextSegmentDuration(
+      StreamKind kind) const;
   [[nodiscard]] size_t InFlightRequests() const { return requests_.size(); }
   [[nodiscard]] size_t InitCacheSize() const { return cache_.size(); }
 
@@ -1009,6 +1011,35 @@ LoaderState SegmentFetcher::Impl::State(StreamKind kind) const {
       return LoaderState::kLoadingMedia;
   }
   return LoaderState::kIdle;
+}
+
+std::optional<penumbra::TimeDelta> SegmentFetcher::Impl::NextSegmentDuration(
+    StreamKind kind) const {
+  const Stream& stream = StreamOf(kind);
+  if (!stream.selected || !stream.error.ok() || stream.end_reported) {
+    return std::nullopt;
+  }
+  const manifest::SegmentIndex* index = stream.provider.Index();
+  if (index == nullptr) {
+    return std::nullopt;
+  }
+  MediaTime frontier = stream.restart.has_value()
+                           ? RestartStart(*index, *stream.restart)
+                           : stream.frontier;
+  for (;;) {
+    const auto position = LocateNext(*index, frontier);
+    if (!position.has_value()) {
+      return std::nullopt;
+    }
+    const manifest::Segment segment = index->At(*position);
+    if (segment.End() <= frontier) {
+      return std::nullopt;
+    }
+    if (!segment.gap) {
+      return segment.duration;
+    }
+    frontier = segment.End();
+  }
 }
 
 void SegmentFetcher::Impl::Schedule() {
@@ -2032,6 +2063,11 @@ void SegmentFetcher::Retry(StreamKind kind) { impl_->Retry(kind); }
 
 LoaderState SegmentFetcher::State(StreamKind kind) const {
   return impl_->State(kind);
+}
+
+std::optional<penumbra::TimeDelta> SegmentFetcher::NextSegmentDuration(
+    StreamKind kind) const {
+  return impl_->NextSegmentDuration(kind);
 }
 
 size_t SegmentFetcher::InFlightRequests() const {
