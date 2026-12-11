@@ -134,7 +134,7 @@ source and the player now use them:
   and `abr.cap_to_viewport` from its settings store at the time of the call, so changing either while a stream plays
   applies at the next decision.
 
-The web port reports both facts (#1011, [MSE player](web-mse-player.md#output-conditions)). The forward-buffer replacement for an overload is in place (#1016). The remaining work is one issue each, listed in #997: the desktop port, the statistics and the evidence tests.
+The web port reports both facts (#1011, [MSE player](web-mse-player.md#output-conditions)). The forward-buffer replacement for an overload is in place (#1016). The remaining work is one issue each, listed in #997: the desktop port, the statistics, and the evidence tests.
 
 ## Tests
 
