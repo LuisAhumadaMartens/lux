@@ -557,7 +557,9 @@ without a recorder the element carries no listener and no callback, and `stop()`
 | `lost` | The next `lines()` after the bound was reached | `count` |
 
 - **Ticket.** The recorder starts at ticket 1 and adds one at every `seeking` event. A frame carries the ticket that
-  was current when its callback ran.
+  was current when the browser composited it, which it takes from `presentationTime` and compares with the time of
+  each `seeking` event. A callback that runs after a seek therefore still files the last frame of the old position
+  under the old ticket. Without `presentationTime` the frame carries the ticket current when its callback ran.
 - **Bound.** `lines()` returns what was written since the last call. The recorder keeps 4096 lines between calls,
   refuses the rest and reports the number in one `lost` line, so C0 fails for a run that read too late.
 - **No port records.** A browser cannot observe the port, so the recorder writes no `port_attached`,
@@ -567,10 +569,14 @@ without a recorder the element carries no listener and no callback, and `stop()`
 - **Stamp.** The recorder draws the top-left quarter of the element to a 128 by 128 canvas and reads it with
   `readQuarterStamp` of `web/frame_stamp.mjs`, which applies the reading of [Frame stamp](#frame-stamp) to a quarter
   that is already cut out. `readFrameStamp` in the same module reads a full luma plane exactly as the C++ reader
-  does. A frame below 64 by 64 has no stamp.
+  does. A frame below 64 by 64 has no stamp. Where the browser has `VideoFrame`, the recorder captures the element's
+  current frame first and draws that capture, and it writes no record when the capture's timestamp is more than a
+  millisecond from the callback's `mediaTime`. A callback that runs late finds a newer frame than the one it
+  describes, and a stamp read from that frame would be logged against the wrong time.
 - **Frames the callback misses.** A browser calls the callback at most once for each rendering step, so a frame that
   was composited between two steps is never reported. `presented_frames` counts every frame that was composited,
-  and C1 and C3 use its growth to tell a missed callback from a missing frame.
+  and C1 and C3 use its growth to tell a missed callback from a missing frame. A callback whose frame was replaced
+  before it read the stamp is handled the same way, because it writes no record.
 
 `web/evidence.test.mjs` compares the lines with the golden log byte for byte and covers the ticket, the bound, the
 listeners and the canvas reader. `web/frame_stamp.test.mjs` and
