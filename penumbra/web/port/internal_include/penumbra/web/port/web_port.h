@@ -14,6 +14,7 @@
 #include "penumbra/web/mse/media_source_driver.h"
 #include "penumbra/web/mse/mse_player.h"
 #include "penumbra/web/port/http_byte_stream_provider.h"
+#include "penumbra/web/webcodecs/frame_output.h"
 
 namespace penumbra::web {
 
@@ -28,6 +29,7 @@ class MediaOutput {
 
 struct WebPortOptions {
   std::shared_ptr<MediaOutput> output;
+  std::shared_ptr<FrameOutput> frame_output;
   std::shared_ptr<HttpTransport> transport;
   std::function<absl::Duration()> now;
   std::function<void(LogLevel, std::string_view)> log;

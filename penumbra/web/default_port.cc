@@ -11,6 +11,7 @@
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/port.h"
+#include "penumbra/web/emscripten_frame_output.h"
 #include "penumbra/web/emscripten_media_output.h"
 #include "penumbra/web/fetch_http_transport.h"
 #include "penumbra/web/port/web_port.h"
@@ -29,6 +30,7 @@ absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(
   }
   web::WebPortOptions options;
   options.output = web::ClaimEmscriptenMediaOutput();
+  options.frame_output = web::ClaimEmscriptenFrameOutput();
   options.transport = *std::move(transport);
   options.now = [] { return absl::Milliseconds(emscripten_get_now()); };
   return web::CreateWebPort(std::move(options));

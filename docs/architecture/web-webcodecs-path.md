@@ -140,6 +140,61 @@ The candidate list follows `decode.prefer_hardware` as ADR-0057 sets out. Candid
 `webcodecs-hardware` and `webcodecs-software`, of kind `kPlatformSoftware`, `kHardware` and `kPlatformSoftware`,
 with GPU-surface output for video.
 
+## The browser side of the decoder
+
+`web/webcodecs_decoder.mjs` holds every piece of the `FrameOutput` and `CodecDriver` interfaces that runs in the
+browser. `penumbra/web/emscripten_frame_output.cc` (`ClaimEmscriptenFrameOutput`) is the C++ half. The module offers
+the registry as `Module.LuxFrameOutputs` when the page attaches an element, next to `Module.LuxMediaOutputs`,
+and the port claims it while it is built. A browser without `VideoDecoder` and `AudioDecoder` offers nothing, the
+claim returns no `FrameOutput` and the port can play only through MSE.
+
+| Piece | Responsibility |
+|-------|----------------|
+| `FrameRegistry` | The open `VideoFrame` objects by identifier. Identifiers are unsigned 32-bit numbers, never zero, never in use by an open frame, and wrap. `close` removes the entry first and then closes the frame, so a frame whose `close` throws is still gone. |
+| `CodecSupportRegistry` | The synchronous answer to `SupportsCodec`. It answers from the results of earlier `isConfigSupported` probes (its own, and those of the `CapabilitySession`, which records the answer for each codec string it probes), `kUnknown` when no probe ran, and `kUnsupported` when the browser has no decoder of that kind. A codec that probed as supported once stays supported, because a probe at one size says nothing against a smaller one. |
+| `CodecController` | One `VideoDecoder` or `AudioDecoder`, with the state machine of [The decoder](#the-decoder). |
+| `createFrameOutputs` | The per-module registry that connects controllers to the exported callback. |
+
+### Controller rules
+
+- `configure` returns the new configuration number, or zero when the configuration is unusable (no codec, an unknown
+  hardware preference, no sample rate or channel count for audio). Every configuration number is higher than the last
+  one the controller issued.
+- The probe is `isConfigSupported` of the decoder class. The decoder is constructed only after a supported answer, and it
+  is configured with the configuration the browser returned.
+- `decode` while the probe runs holds the chunk. After the answer the held chunks are decoded in order, then `configured`
+  is reported, then a flush that was requested during the probe starts.
+- `reset`, `close`, a fault and a new `configure` each discard the decoder, the held chunks and a flush in progress, and
+  advance the configuration number. A promise or callback that belongs to an older number does nothing, and an output
+  of an older number is closed by the controller.
+- Every callback into the module (`configured`, a video frame, audio data, `dequeue`, `flushed`, a fault) is delivered
+  from a microtask and only if its configuration number is still current and the controller is open. A video frame
+  that cannot be delivered is closed by its identifier. A call from the module never produces a callback before it
+  returns.
+- A fault closes the decoder, and the controller then refuses chunks until `reset`. A fault of a number that is no
+  longer current is dropped.
+- The fault mapping is `NotSupportedError` to `kNotSupported`, `EncodingError` to `kDecode`, `QuotaExceededError` to
+  `kReclaimed` and any other error to `kInternal`. A probe that rejects with `TypeError` is `kNotSupported`.
+- `decode` returns a status the C++ side maps to `absl::Status`: `DataError` and `TypeError` (a rejected chunk) are
+  invalid arguments, `InvalidStateError` is a failed precondition, and anything else is internal.
+- Audio is copied out plane by plane with `copyTo(..., { format: "f32-planar" })` into memory taken from the module's
+  `malloc`, and the `AudioData` is closed at once. The memory belongs to the controller until the module callback
+  returns, and the controller frees it afterwards or when it discards the delivery. The C++ side must copy what it keeps.
+
+### The boundary
+
+To keep the loader small, the C++ side calls JavaScript through one trampoline with an operation number and three
+unsigned arguments (`FrameOutputOperation`: claim, release, close a frame, count open frames, create a codec, flush,
+reset, read the decode queue size, destroy a codec and ask for codec support), and two typed calls for the operations
+that carry more data: configuring a codec (the codec string, the description bytes and the dimensions are read from
+module memory) and decoding a chunk. A `Codec` names its controller by its own address. Callbacks come back through
+one export, `lux_web_codec_event(core, event, configuration, a … h)`, where the event is configured, video frame, audio
+data, dequeue, flushed or fault and `a … h` carry that event's numbers or pointers. The export ignores a core that has
+no sink and closes a video frame it cannot deliver.
+
+`penumbra_web_port` carries the claimed `FrameOutput` in `WebPortOptions::frame_output`. The port holds it for the
+WebCodecs path and does not use it yet.
+
 ## The frame loop
 
 The `CanvasDriver` calls `OnTick` for every animation frame while it is started, with the callback's timestamp and
