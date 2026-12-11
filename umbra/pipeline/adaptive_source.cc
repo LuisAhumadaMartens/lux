@@ -66,6 +66,7 @@
 #include "umbra/manifest/refresh.h"
 #include "umbra/manifest/segment.h"
 #include "umbra/manifest/segment_index.h"
+#include "umbra/observability/log.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/dash_index_resolver.h"
@@ -1881,6 +1882,60 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                          snapshot.filter_policy);
   }
 
+  struct CachedRenditionCapability {
+    std::shared_ptr<const manifest::Track> track;
+    std::optional<abr::RenditionCapability> capability;
+  };
+
+  std::vector<abr::RenditionCapability> RenditionCapabilitiesFor(
+      const std::vector<std::shared_ptr<const manifest::Track>>& candidates) {
+    if (config_.capabilities == nullptr) {
+      return {};
+    }
+    if (capability_presentation_ != config_.presentation) {
+      capability_presentation_ = config_.presentation;
+      std::erase_if(rendition_capabilities_, [&](const auto& entry) {
+        return !entry.second.capability.has_value() ||
+               std::ranges::none_of(candidates, [&](const auto& candidate) {
+                 return candidate->id.Value() == entry.first;
+               });
+      });
+    }
+    std::vector<abr::RenditionCapability> result;
+    result.reserve(candidates.size());
+    for (const auto& candidate : candidates) {
+      auto cached = rendition_capabilities_.find(candidate->id.Value());
+      if (cached == rendition_capabilities_.end() ||
+          (cached->second.track != candidate &&
+           !abr::SameRenditionCapabilityInputs(*cached->second.track,
+                                               *candidate))) {
+        const std::array tracks{candidate.get()};
+        auto answers =
+            abr::QueryRenditionCapabilities(tracks, *config_.capabilities);
+        std::optional<abr::RenditionCapability> answer;
+        if (answers.ok()) {
+          answer = std::move(answers->front());
+        } else if (!capability_failure_logged_) {
+          capability_failure_logged_ = true;
+          LUX_LOG(kAbr, kWarning) << "rendition capability query failed: "
+                                  << answers.status().message();
+        }
+        cached = rendition_capabilities_
+                     .insert_or_assign(candidate->id.Value(),
+                                       CachedRenditionCapability{
+                                           .track = candidate,
+                                           .capability = std::move(answer)})
+                     .first;
+      }
+      cached->second.track = candidate;
+      if (!cached->second.capability.has_value()) {
+        return {};
+      }
+      result.push_back(*cached->second.capability);
+    }
+    return result;
+  }
+
   void ApplyAutomaticRendition() {
     if (closed_ || pending_seek_.has_value() || !ticket_.has_value() ||
         fetcher_ == nullptr || sink_ == nullptr || video_track_ == nullptr ||
@@ -1945,6 +2000,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     snapshot.current_rendition_id = current_id;
+    snapshot.rendition_capabilities = RenditionCapabilitiesFor(candidates);
     ApplyFilterPolicy(snapshot, limits, shapes);
     ApplyCmsdCap(snapshot);
     const abr::AbrDecision decision = abr_policy_->Decide(snapshot);
@@ -4104,6 +4160,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::optional<manifest::SwitchingSetId> audio_set_id_;
   std::unique_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
   std::unique_ptr<abr::AbrPolicy> abr_policy_;
+  std::map<std::string, CachedRenditionCapability> rendition_capabilities_;
+  std::shared_ptr<const manifest::Presentation> capability_presentation_;
+  bool capability_failure_logged_ = false;
   bool hls_live_timeline_ = false;
   bool manual_video_selection_ = false;
   bool hls_failed_ = false;

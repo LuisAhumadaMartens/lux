@@ -36,6 +36,9 @@ class Demuxer {
 | `Seek` | Takes a `SeekPoint` from the `SeekMap`, repositions the parser and returns the byte offset the data source must continue at. The first sample of every track after it has `discontinuity` set. |
 | `Reset(offset)` | Drops all buffered state except the track description and continues at `offset` of a new resource. HLS and DASH use it to feed one segment after another to the same demuxer. |
 
+After a successful `Seek`, the progressive source resumes with `Step`. This preserves the demuxer's
+seek state, including any range probes it still needs to make.
+
 ### Step results
 
 | Result | Meaning | What the caller does |
@@ -248,7 +251,8 @@ frame, the `dec3` configuration records the dependent substreams, and a
 dependent frame that has no independent frame before it is dropped.
 
 The seek map records each parsed frame boundary, so a seek after parsing has
-reached its target starts at a frame no later than the requested time. Xing,
+reached its target starts at a frame no later than the requested time.
+Replaying an indexed frame preserves its original sample timestamp and index entry. Xing,
 Info and VBRI metadata frames are skipped as audio and their frame counts
 provide duration; otherwise duration is the sum of parsed frame durations.
 LAME and Lavc encoder delay and padding are mapped to `trim_start` and

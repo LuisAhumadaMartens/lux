@@ -383,19 +383,15 @@ class WorkflowTest(unittest.TestCase):
                 "print_stacktrace=1:halt_on_error=1")
         self.assertEqual(
             macos_address[0]["asan_options"],
-            "detect_stack_use_after_return=1:strict_string_checks=1")
+            "detect_stack_use_after_return=1:strict_string_checks=1:"
+            "intercept_strndup=0")
         self.assertEqual(
             thread[0]["tsan_options"],
             "halt_on_error=1:second_deadlock_stack=1")
         commands = [step.get("run", "") for step in sanitizer["steps"]]
         steps = {step["name"]: step for step in sanitizer["steps"]}
-        window_filter = "^desktop_ui_golden_test[.]DesktopWindow(Lifetime|Seek)Test[.]"
-        self.assertIn(f"-E '{window_filter}'", steps["Test full sanitizer suite"]["run"])
-        window = steps["Test macOS sanitizer window tests"]
-        self.assertEqual(window["if"], "matrix.id == 'macos-asan'")
-        self.assertEqual(window["env"]["ASAN_OPTIONS"],
-                         "${{ matrix.asan_options }}:intercept_strndup=0")
-        self.assertIn(f"-R '{window_filter}'", window["run"])
+        self.assertNotIn("Test macOS sanitizer window tests", steps)
+        self.assertNotIn(" -E ", steps["Test full sanitizer suite"]["run"])
         self.assertTrue(any("verify_sanitizer_instrumentation.py" in command
                             for command in commands))
         self.assertTrue(any("sanitizer_canary" in command

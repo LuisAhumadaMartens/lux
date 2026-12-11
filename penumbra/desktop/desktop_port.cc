@@ -48,6 +48,7 @@
 #include "penumbra/desktop/video/presenter_factory.h"
 #include "penumbra/desktop/video/presenter_selection.h"
 #include "penumbra/desktop/video/sdl_session.h"
+#include "penumbra/desktop/video/surface_path.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/desktop/video/video_sink.h"
 #include "penumbra/desktop/video/window_presenter.h"
@@ -68,6 +69,8 @@
 #include "penumbra/interface/stream_provider.h"
 #include "penumbra/interface/task_runner.h"
 #include "penumbra/reference_player/audio_converter_provider.h"
+#include "penumbra/reference_player/decoder_blocklist_table.h"
+#include "penumbra/reference_player/decoder_selection.h"
 #include "penumbra/reference_player/player.h"
 
 namespace penumbra::desktop {
@@ -248,7 +251,16 @@ class CapturingVideoSink final : public VideoSink {
       } else if (anchored) {
         due_time = capture_->PlaybackMediaTime(elapsed);
       }
-      const auto due = frames_->TakeDueFrame(due_time);
+      std::optional<DecodedVideoFrame> due = frames_->TakeDueFrame(due_time);
+      if (due.has_value()) {
+        absl::StatusOr<PresentableFrame> prepared =
+            PrepareFrameForPresenter(*due, presenter_->Capabilities());
+        if (!prepared.ok()) {
+          capture_->SetFailure(prepared.status().ToString());
+          return;
+        }
+        due = std::move(prepared->frame);
+      }
       PresentRequest request;
       request.frame = due.has_value() ? &*due : nullptr;
       request.bounds = PixelRect{.x = 0, .y = 0, .width = 640, .height = 360};
@@ -693,6 +705,85 @@ class HttpByteStreamProvider final : public ByteStreamProvider {
   bool allow_https_downgrade_;
 };
 
+class DecodeReport {
+ public:
+  void SetHardwareOffered(bool offered) {
+    const std::scoped_lock lock(mutex_);
+    hardware_offered_ = offered;
+  }
+
+  void SetVideoDecoder(const DecoderCandidate& candidate) {
+    const std::scoped_lock lock(mutex_);
+    decoder_ = candidate.name;
+    kind_ = candidate.kind;
+  }
+
+  [[nodiscard]] std::optional<DesktopDecodeStatistics> Snapshot() const {
+    const std::scoped_lock lock(mutex_);
+    if (decoder_.empty()) {
+      return std::nullopt;
+    }
+    return DesktopDecodeStatistics{.video_decoder = decoder_,
+                                   .video_decoder_kind = kind_,
+                                   .surface_paths = paths_->Snapshot()};
+  }
+
+  [[nodiscard]] std::optional<std::string> Summary() const {
+    const std::optional<DesktopDecodeStatistics> statistics = Snapshot();
+    const std::scoped_lock lock(mutex_);
+    if (!statistics.has_value() || !hardware_offered_) {
+      return std::nullopt;
+    }
+    const SurfacePathCounters& counters = statistics->surface_paths;
+    return absl::StrCat("[decode] video decoder ", statistics->video_decoder,
+                        " (", DecoderKindName(statistics->video_decoder_kind),
+                        "): frames cpu=", counters.cpu_frames,
+                        " imported=", counters.imported_frames,
+                        " mapped=", counters.mapped_frames,
+                        " refused=", counters.refused_frames);
+  }
+
+  [[nodiscard]] const std::shared_ptr<SurfacePathTally>& Paths() const {
+    return paths_;
+  }
+
+ private:
+  const std::shared_ptr<SurfacePathTally> paths_ =
+      std::make_shared<SurfacePathTally>();
+  mutable std::mutex mutex_;
+  std::string decoder_;
+  DecoderKind kind_ = DecoderKind::kBundledSoftware;
+  bool hardware_offered_ = false;
+};
+
+CandidateFilter AllowedBy(DecoderSettings settings) {
+  return [settings = std::move(settings)](const DecoderCandidate& candidate,
+                                          const StreamInfo& stream) {
+    return !SelectDecoderCandidates(
+                {candidate}, {.stream = {.info = stream,
+                                         .encryption_scheme = std::nullopt,
+                                         .output_mode = OutputMode::kTexture},
+                              .require_secure = false,
+                              .settings = settings,
+                              .device = {},
+                              .blocklist = kDecoderBlocklist})
+                .empty();
+  };
+}
+
+PresenterCapabilities ExpectedSurfaces(const DesktopPortOptions& options) {
+  if (options.video_sink_factory) {
+    return {};
+  }
+  if (options.headless) {
+    return SdlGpuSurfaceCapabilities();
+  }
+  return SurfaceCapabilitiesFor(
+      SelectPresenterBackend(options.presenter_preference,
+                             DescribePresenterEnvironment(true))
+          .backend);
+}
+
 class DesktopPort final : public Port,
                           public ReferenceAudioConverterProvider,
                           public DesktopWindowControl {
@@ -753,6 +844,11 @@ class DesktopPort final : public Port,
     binding_ =
         std::make_shared<WindowBinding>(window, std::move(lifetime), observer);
     return true;
+  }
+
+  [[nodiscard]] std::optional<DesktopDecodeStatistics> GetDecodeStatistics()
+      const {
+    return decode_report_->Snapshot();
   }
 
   [[nodiscard]] std::optional<DesktopPresenterStatistics>
@@ -828,6 +924,11 @@ class DesktopPort final : public Port,
           "create a control task runner before creating a player");
     }
     DecoderSettings decoder = options_.decoder_settings;
+    if (config.decoder.prefer_hardware != HardwarePreference::kAuto) {
+      decoder.prefer_hardware = config.decoder.prefer_hardware;
+    }
+    decoder.fallback_enabled =
+        decoder.fallback_enabled && config.decoder.fallback_enabled;
     decoder.blocklist_extra_decoders.insert(
         decoder.blocklist_extra_decoders.end(),
         config.decoder.blocklist_extra_decoders.begin(),
@@ -836,7 +937,10 @@ class DesktopPort final : public Port,
         decoder.blocklist_ignored_entries.end(),
         config.decoder.blocklist_ignored_entries.begin(),
         config.decoder.blocklist_ignored_entries.end());
-    config.decoder = std::move(decoder);
+    config.decoder = decoder;
+    decoder_settings_ = std::move(decoder);
+    decode_report_ = std::make_shared<DecodeReport>();
+    ApplyDecodePolicy();
     auto probe = std::make_shared<PlayerClockProbe>();
     clock_probe_ = probe;
     auto player =
@@ -848,8 +952,9 @@ class DesktopPort final : public Port,
     }
     auto lease = std::make_shared<int>(0);
     active_player_ = lease;
-    return std::unique_ptr<Player>(new LeasedPlayer(
-        std::move(*player), std::move(lease), std::move(probe)));
+    return std::unique_ptr<Player>(
+        new LeasedPlayer(std::move(*player), std::move(lease), std::move(probe),
+                         decode_report_, log_sink_));
   }
 
   absl::StatusOr<DecodingCapability> QueryDecoding(
@@ -867,15 +972,26 @@ class DesktopPort final : public Port,
   absl::StatusOr<std::vector<DecoderCandidate>> GetDecoderCandidates(
       StreamType type) const override {
     const PortCallScope scope;
-    return components_.GetDecoderCandidates(type);
+    auto candidates = components_.GetDecoderCandidates(type);
+    if (candidates.ok() && !hardware_offered_) {
+      std::erase_if(*candidates, [](const DecoderCandidate& candidate) {
+        return candidate.kind == DecoderKind::kHardware;
+      });
+    }
+    return candidates;
   }
 
   absl::StatusOr<std::unique_ptr<Decoder>> CreateDecoder(
       const DecoderCandidate& candidate, StreamConfig config, SeekTicket ticket,
       std::shared_ptr<DecoderCallbacks> callbacks) override {
     const PortCallScope scope;
-    return components_.CreateDecoder(candidate, std::move(config), ticket,
-                                     std::move(callbacks));
+    const bool video = config.info.type() == StreamType::kVideo;
+    auto decoder = components_.CreateDecoder(candidate, std::move(config),
+                                             ticket, std::move(callbacks));
+    if (video && decoder.ok()) {
+      decode_report_->SetVideoDecoder(candidate);
+    }
+    return decoder;
   }
 
   absl::StatusOr<std::unique_ptr<VideoSink>> CreateVideoSink(
@@ -905,7 +1021,8 @@ class DesktopPort final : public Port,
               return std::nullopt;
             }
             return snapshot->media_time;
-          }));
+          },
+          decode_report_->Paths()));
     }
     if (binding_ == nullptr) {
       return absl::FailedPreconditionError(
@@ -936,8 +1053,10 @@ class DesktopPort final : public Port,
     binding_->choice = created->choice;
     binding_->observer->PresenterAttached(*presenter_ptr);
     std::shared_ptr<Presenter> shared_presenter(std::move(created->presenter));
-    auto sink = std::make_unique<DesktopVideoSink>(std::move(shared_presenter),
-                                                   binding_);
+    surfaces_ = shared_presenter->Capabilities();
+    ApplyDecodePolicy();
+    auto sink = std::make_unique<DesktopVideoSink>(
+        std::move(shared_presenter), binding_, decode_report_->Paths());
     binding_->sink = sink.get();
     return std::unique_ptr<VideoSink>(std::move(sink));
   }
@@ -1163,15 +1282,24 @@ class DesktopPort final : public Port,
   class LeasedPlayer final : public Player, public ReferencePlayerTestHooks {
    public:
     LeasedPlayer(std::unique_ptr<Player> player, std::shared_ptr<int> lease,
-                 std::shared_ptr<PlayerClockProbe> probe)
+                 std::shared_ptr<PlayerClockProbe> probe,
+                 std::shared_ptr<DecodeReport> report,
+                 std::shared_ptr<StderrLogSink> log_sink)
         : player_(std::move(player)),
           lease_(std::move(lease)),
-          probe_(std::move(probe)) {
+          probe_(std::move(probe)),
+          report_(std::move(report)),
+          log_sink_(std::move(log_sink)) {
       probe_->player = player_.get();
     }
     LeasedPlayer(const LeasedPlayer&) = delete;
     LeasedPlayer& operator=(const LeasedPlayer&) = delete;
-    ~LeasedPlayer() override { probe_->player = nullptr; }
+    ~LeasedPlayer() override {
+      probe_->player = nullptr;
+      if (const std::optional<std::string> summary = report_->Summary()) {
+        static_cast<void>(log_sink_->Log(LogLevel::kInfo, *summary));
+      }
+    }
     absl::Status WriteSamples(SeekTicket ticket, uint32_t track_id,
                               std::span<const EncodedSample> samples) override {
       return player_->WriteSamples(ticket, track_id, samples);
@@ -1221,6 +1349,8 @@ class DesktopPort final : public Port,
     std::unique_ptr<Player> player_;
     std::shared_ptr<int> lease_;
     std::shared_ptr<PlayerClockProbe> probe_;
+    std::shared_ptr<DecodeReport> report_;
+    std::shared_ptr<StderrLogSink> log_sink_;
   };
 
   DesktopPort(DesktopPortOptions options,
@@ -1234,16 +1364,27 @@ class DesktopPort final : public Port,
             std::make_shared<HttpByteStreamProvider>(transport_, options_)),
         capabilities_({.disabled_decoders = options_.disabled_decoders,
                        .max_video_height = options_.max_video_height,
-                       .hardware_decode_offered = HardwareDecodeOffered(
-                           options_.decoder_settings.prefer_hardware)},
+                       .hardware_decode_offered = false,
+                       .candidate_allowed = {}},
                       MakeDecoderProbe()),
         components_({.video_threads = options_.video_threads,
                      .av1_apply_film_grain = options_.av1_apply_film_grain,
                      .av1_max_frame_delay = options_.av1_max_frame_delay,
                      .av1_operating_point = options_.av1_operating_point,
-                     .videotoolbox_frame_wrapper = MakeHardwareFrameWrapper(
-                         options_.decoder_settings.prefer_hardware)},
-                    MakeDecoderProbe()) {}
+                     .videotoolbox_frame_wrapper = MakeHardwareFrameWrapper()},
+                    MakeDecoderProbe()),
+        decoder_settings_(options_.decoder_settings),
+        surfaces_(ExpectedSurfaces(options_)) {
+    ApplyDecodePolicy();
+  }
+
+  void ApplyDecodePolicy() {
+    hardware_offered_ =
+        HardwareDecodeOffered(decoder_settings_.prefer_hardware, surfaces_);
+    decode_report_->SetHardwareOffered(hardware_offered_);
+    capabilities_.SetDecodePolicy(hardware_offered_,
+                                  AllowedBy(decoder_settings_));
+  }
 
   DesktopPortOptions options_;
   std::shared_ptr<WindowBinding> binding_;
@@ -1254,6 +1395,11 @@ class DesktopPort final : public Port,
   std::shared_ptr<HttpByteStreamProvider> http_provider_;
   DesktopCapabilityProvider capabilities_;
   DesktopComponentFactory components_;
+  DecoderSettings decoder_settings_;
+  PresenterCapabilities surfaces_;
+  std::atomic<bool> hardware_offered_{false};
+  std::shared_ptr<DecodeReport> decode_report_ =
+      std::make_shared<DecodeReport>();
   DesktopCaptionPreferences caption_preferences_{
       CreateCaptionAppearanceSource()};
   std::unique_ptr<AudioPreferenceSource> audio_preferences_ =
@@ -1281,6 +1427,15 @@ absl::StatusOr<std::unique_ptr<Port>> CreatePort(DesktopPortOptions options) {
     return port.status();
   }
   return std::unique_ptr<Port>(std::move(*port));
+}
+
+std::optional<DesktopDecodeStatistics> GetDesktopDecodeStatistics(
+    const Port& port) {
+  const auto* desktop = dynamic_cast<const DesktopPort*>(&port);
+  if (desktop == nullptr) {
+    return std::nullopt;
+  }
+  return desktop->GetDecodeStatistics();
 }
 
 DesktopWindowControl* GetDesktopWindowControl(Port& port) {

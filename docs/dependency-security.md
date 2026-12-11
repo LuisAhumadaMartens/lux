@@ -23,7 +23,11 @@ attempts an OSV scan of action commits and three tools. It reports incomplete
 coverage as a failure. The native job installs the macOS arm64 desktop and
 test dependencies, checks source archives against the vcpkg SPDX checksums,
 and scans verified upstream commits. It fails on unresolved provenance as well
-as findings.
+as findings. For the vcpkg Make helper, the scan checks the GNU release
+archive against the recipe checksum. It matches the two installed wrappers
+and the triplet discovery script to pinned Automake and GNU config commits.
+For immutable GitHub release assets, it checks both the recipe checksum and the
+publisher's asset digest before scanning the release tag's commit.
 
 On pushes, schedules and manual runs, a separate authenticated GHSA audit
 reports version-range matches for supported action and tool mappings. Action

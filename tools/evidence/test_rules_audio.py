@@ -272,6 +272,31 @@ class AudioOnsetAfterSeekTest(unittest.TestCase):
                             audio(1110 * MS, 3, pts=6_000_000)]
         self.assertEqual(self.check(lines).status, evidence.PASSED)
 
+    def storm(self, **allow):
+        lines = spans(2) + [seek(1100 * MS, 2, 5_000_000),
+                            seek(1101 * MS, 3, 6_000_000),
+                            seek(1102 * MS, 4, 7_000_000),
+                            audio(1110 * MS, 4, pts=7_000_000)]
+        return self.check(lines, allow=allow)
+
+    def test_replaced_seeks_up_to_the_bound_pass(self):
+        self.assertEqual(self.storm().status, evidence.PASSED)
+        self.assertEqual(self.storm(replaced_seeks=2).status, evidence.PASSED)
+
+    def test_more_replaced_seeks_than_the_bound_fail(self):
+        outcome = self.storm(replaced_seeks=1)
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("2 of 3 accurate seeks were replaced before they "
+                      "rendered audio and 1 may be", outcome.message)
+        self.assertEqual(outcome.lines, (5, 6))
+
+    def test_the_message_counts_the_seeks_that_rendered_audio(self):
+        lines = [seek(1100 * MS, 2, 5_000_000),
+                 audio(1110 * MS, 2, pts=5_000_000)]
+        self.assertEqual(
+            self.check(lines).message,
+            "1 of 1 accurate seeks rendered audio at the target")
+
     def test_a_first_span_without_a_time_fails(self):
         lines = [seek(1100 * MS, 2, 5_000_000),
                  '{"t":1110000000,"kind":"audio_rendered","ticket":2,'

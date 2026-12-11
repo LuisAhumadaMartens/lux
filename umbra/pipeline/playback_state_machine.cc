@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -20,6 +19,7 @@
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/callback_dispatcher.h"
+#include "penumbra/interface/decoder_types.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
@@ -628,6 +628,13 @@ void PlaybackStateMachine::SetDecoderBlocklistOverrides(
   assert(sequence_.CalledOnValidSequence());
   decoder_settings_.blocklist_extra_decoders = std::move(extra_decoders);
   decoder_settings_.blocklist_ignored_entries = std::move(ignored_entries);
+}
+
+void PlaybackStateMachine::SetDecoderPreference(
+    penumbra::HardwarePreference preference, bool fallback_enabled) {
+  assert(sequence_.CalledOnValidSequence());
+  decoder_settings_.prefer_hardware = preference;
+  decoder_settings_.fallback_enabled = fallback_enabled;
 }
 
 void PlaybackStateMachine::SetSyncSettings(const penumbra::SyncSettings& sync) {
@@ -1479,8 +1486,10 @@ void PlaybackStateMachine::RestartForSelection(penumbra::StreamType type) {
                                .end_written = track.eos_written};
   const std::optional<TrackRestart> plan =
       PlanTrackRestart(state, CurrentSwitchPolicy());
+  const uint64_t generation = source_generation_;
   if (!plan.has_value() ||
-      !source_->RestartTrack(source_ticket_, track.track_id, *plan)) {
+      !source_->RestartTrack(source_ticket_, track.track_id, *plan) ||
+      source_generation_ != generation) {
     return;
   }
   static_cast<void>(store_.BeginReplacement(track.track_id));

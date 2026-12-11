@@ -94,6 +94,73 @@ class NativeScanTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SHA512 mismatch"):
                 native.verify_resource(self.resource)
 
+    def test_tagged_raw_source_matches_commit_file(self):
+        tag = "https://raw.githubusercontent.com/example/project/v1.0/COPYING"
+        commit = "a" * 40
+        pinned = f"https://raw.githubusercontent.com/example/project/{commit}/COPYING"
+        content = b"licence"
+        self.resource["downloadLocation"] = tag
+        self.resource["checksums"][0]["checksumValue"] = hashlib.sha512(content).hexdigest()
+        with mock.patch.object(native, "resolve_commit", return_value=commit), \
+                mock.patch.object(native, "download", side_effect=[content, content]) as download:
+            self.assertEqual(native.verify_resource(self.resource)["commit"], commit)
+            self.assertEqual(download.call_args_list, [mock.call(tag), mock.call(pinned)])
+        with mock.patch.object(native, "resolve_commit", return_value=commit), \
+                mock.patch.object(native, "download", side_effect=[content, b"different"]):
+            with self.assertRaisesRegex(ValueError, "differs"):
+                native.verify_resource(self.resource)
+
+    def test_binary_release_requires_both_upstream_and_recipe_checksums(self):
+        location = "https://github.com/example/project/releases/download/v1.0/build.tar.gz"
+        content = b"binary archive"
+        self.resource["downloadLocation"] = location
+        self.resource["checksums"][0]["checksumValue"] = hashlib.sha512(content).hexdigest()
+        asset = {"name": "build.tar.gz", "browser_download_url": location, "state": "uploaded",
+                 "digest": "sha256:" + hashlib.sha256(content).hexdigest()}
+        release = {"tag_name": "v1.0", "draft": False, "immutable": True, "assets": [asset]}
+        with mock.patch.object(native, "resolve_commit", return_value="a" * 40), \
+                mock.patch.object(native, "api_json", return_value=release), \
+                mock.patch.object(native, "download", return_value=content):
+            self.assertEqual(native.verify_resource(self.resource)["commit"], "a" * 40)
+            asset["digest"] = "sha256:" + "0" * 64
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                native.verify_resource(self.resource)
+            self.resource["checksums"][0]["checksumValue"] = "0" * 128
+            with self.assertRaisesRegex(ValueError, "asset SHA512 mismatch"):
+                native.verify_resource(self.resource)
+            release["immutable"] = False
+            with self.assertRaisesRegex(ValueError, "mutable"):
+                native.verify_resource(self.resource)
+
+    def test_automake_release_matches_each_used_script_to_its_commit(self):
+        scripts = {
+            "lib/ar-lib": b"archiver wrapper",
+            "lib/compile": b"compiler wrapper",
+            "lib/config.guess": b"triplet guess",
+        }
+        original = io.BytesIO()
+        with tarfile.open(fileobj=original, mode="w:gz") as output:
+            for name, contents in scripts.items():
+                info = tarfile.TarInfo(f"automake-1.17/{name}")
+                info.size = len(contents)
+                output.addfile(info, io.BytesIO(contents))
+        data = original.getvalue()
+        resource = {
+            "downloadLocation": native.AUTOMAKE_SOURCE,
+            "checksums": [{"algorithm": "SHA512", "checksumValue": hashlib.sha512(data).hexdigest()}],
+        }
+        port = {"name": "vcpkg-make"}
+        with mock.patch.object(native, "confirm_commit") as confirm, \
+                mock.patch.object(native, "download", side_effect=[data, *scripts.values()]):
+            sources = native.verify_port_resource(port, resource)
+        self.assertEqual([source["name"] for source in sources],
+                         ["github.com/autotools-mirror/automake", "github.com/chipp/gnu-config"])
+        self.assertEqual(confirm.call_count, 2)
+        with mock.patch.object(native, "confirm_commit"), \
+                mock.patch.object(native, "download", side_effect=[data, b"wrong"]):
+            with self.assertRaisesRegex(ValueError, "file differs"):
+                native.verify_port_resource(port, resource)
+
     def test_reviewed_helper_requires_exact_tree_and_clean_checkout(self):
         tree = native.HELPER_TREES["vcpkg-cmake"]
         port = {"name": "vcpkg-cmake"}
@@ -223,7 +290,8 @@ class NativeScanTest(unittest.TestCase):
     def test_nested_submodules_are_scanned(self):
         port = {"name": "a", "version": "1", "triplet": "arm64-osx"}
         root = {"name": "github.com/example/root", "commit": "a" * 40, "has_submodules": True,
-                "submodules": {"child": ("github.com", "example/child")}}
+                "submodules": {"child": ("github.com", "example/child"),
+                               "removed": ("github.com", "example/removed")}}
         packages, provenance, unresolved = {}, [], []
         with mock.patch.object(native, "gitlinks", side_effect=[
                 {"child": "b" * 40}, {"nested": "c" * 40}, {}]), \
@@ -251,7 +319,7 @@ class NativeScanTest(unittest.TestCase):
                 mock.patch.object(native.third_party, "read_json",
                                   side_effect=lambda path: documents[str(path)]), \
                 mock.patch.object(native, "verify_resource", return_value=resolved), \
-                mock.patch.object(native, "gitlinks", return_value={}):
+                mock.patch.object(native, "gitlinks", return_value={"vendor/undeclared": "c" * 40}):
             data, inventory, provenance, unresolved = native.build_input(pathlib.Path("installed"), "arm64-osx")
             self.assertEqual(len(data["results"][0]["packages"]), 1)
             self.assertEqual(inventory, ports)

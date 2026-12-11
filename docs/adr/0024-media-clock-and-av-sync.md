@@ -478,12 +478,12 @@ Chromium's estimator with hysteresis.
 ## References
 
 - [D-02 discussion](https://github.com/LuisAhumadaMartens/lux/issues/2)
-- [EBU R 37: Relative timing of sound and vision components of a TV signal](https://tech.ebu.ch/publications/r037)
+- [EBU R 37: Relative timing of sound and vision components of a TV signal](https://tech.ebu.ch/docs/r/r037.pdf)
 - [Recommendation ITU-R BT.1359: Relative timing of sound and vision for broadcasting](https://www.itu.int/rec/R-REC-BT.1359/en)
-- [Chromium: media/filters/video_renderer_algorithm.h](https://chromium.googlesource.com/chromium/src/+/main/media/filters/video_renderer_algorithm.h) ·
-  [video_cadence_estimator.h](https://chromium.googlesource.com/chromium/src/+/main/media/filters/video_cadence_estimator.h) ·
-  [wall_clock_time_source.h](https://chromium.googlesource.com/chromium/src/+/main/media/base/wall_clock_time_source.h)
-- [mpv manual: `--video-sync`](https://mpv.io/manual/stable/#options-video-sync) ·
+- [Chromium: media/filters/video_renderer_algorithm.h](https://github.com/chromium/chromium/blob/main/media/filters/video_renderer_algorithm.h) ·
+  [video_cadence_estimator.h](https://github.com/chromium/chromium/blob/main/media/filters/video_cadence_estimator.h) ·
+  [wall_clock_time_source.h](https://github.com/chromium/chromium/blob/main/media/base/wall_clock_time_source.h)
+- [mpv manual: `--video-sync`](https://mpv.io/manual/stable/#video-sync) ·
   [options source, including `--video-sync-max-video-change` and `--video-sync-max-audio-change`](https://github.com/mpv-player/mpv/blob/master/DOCS/man/options.rst)
 - [Media3: DefaultMediaClock](https://github.com/androidx/media/blob/release/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/DefaultMediaClock.java) ·
   [AudioTrackPositionTracker](https://github.com/androidx/media/blob/release/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/audio/AudioTrackPositionTracker.java) ·
@@ -499,9 +499,9 @@ Chromium's estimator with hysteresis.
   [CVDisplayLink](https://developer.apple.com/documentation/corevideo/cvdisplaylink-k0k) ·
   [AVDisplayManager](https://developer.apple.com/documentation/avkit/avdisplaymanager) ·
   [AVSampleBufferRenderSynchronizer](https://developer.apple.com/documentation/avfoundation/avsamplebufferrendersynchronizer)
-- [Vulkan: VK_EXT_present_timing](https://docs.vulkan.org/refpages/latest/refpages/source/VK_EXT_present_timing.html) ·
-  [VK_KHR_present_wait](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_present_wait.html) ·
-  [VK_KHR_present_wait2](https://docs.vulkan.org/refpages/latest/refpages/source/VK_KHR_present_wait2.html)
+- [Vulkan: VK_EXT_present_timing](https://github.com/KhronosGroup/Vulkan-Docs/blob/main/appendices/VK_EXT_present_timing.adoc) ·
+  [VK_KHR_present_wait](https://github.com/KhronosGroup/Vulkan-Docs/blob/main/appendices/VK_KHR_present_wait.adoc) ·
+  [VK_KHR_present_wait2](https://github.com/KhronosGroup/Vulkan-Docs/blob/main/appendices/VK_KHR_present_wait2.adoc)
 - [Wayland: presentation-time protocol](https://wayland.app/protocols/presentation-time)
 - [Microsoft: IDXGISwapChain::GetFrameStatistics](https://learn.microsoft.com/en-us/windows/win32/api/dxgi/nf-dxgi-idxgiswapchain-getframestatistics)
 - [Android: Surface.setFrameRate](https://developer.android.com/reference/android/view/Surface#setFrameRate(float,%20int,%20int)) ·

@@ -31,7 +31,8 @@ class DesktopVideoSink final : public VideoSink {
  public:
   explicit DesktopVideoSink(
       std::shared_ptr<Presenter> presenter,
-      std::weak_ptr<DesktopVideoSinkObserver> observer = {});
+      std::weak_ptr<DesktopVideoSinkObserver> observer = {},
+      std::shared_ptr<SurfacePathTally> paths = nullptr);
   DesktopVideoSink(const DesktopVideoSink&) = delete;
   DesktopVideoSink& operator=(const DesktopVideoSink&) = delete;
   ~DesktopVideoSink() override;
@@ -43,14 +44,16 @@ class DesktopVideoSink final : public VideoSink {
   void SetVideoInfo(const VideoInfo& info);
   absl::Status RunFrame(MediaTime media_time);
   [[nodiscard]] VideoPlaybackQuality PlaybackQuality() const;
-  [[nodiscard]] SurfacePathCounters SurfacePaths() const { return paths_; }
+  [[nodiscard]] SurfacePathCounters SurfacePaths() const {
+    return paths_->Snapshot();
+  }
 
  private:
   void Release() noexcept;
 
   std::shared_ptr<Presenter> presenter_;
   PresenterCapabilities capabilities_;
-  SurfacePathCounters paths_;
+  std::shared_ptr<SurfacePathTally> paths_;
   std::weak_ptr<DesktopVideoSinkObserver> observer_;
   std::shared_ptr<VideoFrameSource> frames_;
   std::optional<PixelRect> bounds_;

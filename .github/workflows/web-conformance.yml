@@ -12,12 +12,15 @@ on:
       - penumbra/web/port/**
       - test/fixtures/decode/av1_main.mp4
       - test/fixtures/web/hls_menu/**
+      - test/fixtures/web/hls_switch/**
       - test/fixtures/web/mse_conformance/**
       - test/umbra/demux/fixtures/progressive_faststart.mp4
       - tools/site/.nvmrc
       - tools/site/package.json
       - tools/site/pnpm-lock.yaml
       - tools/site/scripts/player-element-engine.browser.test.mjs
+      - umbra/pipeline/playback_state_machine.cc
+      - umbra/player/source_router.cc
       - vcpkg.json
       - web/**
   push:
@@ -32,12 +35,15 @@ on:
       - penumbra/web/port/**
       - test/fixtures/decode/av1_main.mp4
       - test/fixtures/web/hls_menu/**
+      - test/fixtures/web/hls_switch/**
       - test/fixtures/web/mse_conformance/**
       - test/umbra/demux/fixtures/progressive_faststart.mp4
       - tools/site/.nvmrc
       - tools/site/package.json
       - tools/site/pnpm-lock.yaml
       - tools/site/scripts/player-element-engine.browser.test.mjs
+      - umbra/pipeline/playback_state_machine.cc
+      - umbra/player/source_router.cc
       - vcpkg.json
       - web/**
   schedule:

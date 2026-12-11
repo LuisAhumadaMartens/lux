@@ -42,10 +42,12 @@ class RecordingReceiver final : public PlayerCallbacks {
   [[nodiscard]] size_t OutsideCallbackScope() const;
   [[nodiscard]] size_t OffControlSequence() const;
   bool ConsumeGrant(uint32_t track_id, SeekTicket ticket, size_t* max_samples);
+  void SetObserver(std::function<void(const PlayerEvent&)> observer);
 
  private:
   std::shared_ptr<ControlTaskRunner> control_;
   mutable std::mutex mutex_;
+  std::function<void(const PlayerEvent&)> observer_;
   std::vector<PlayerEvent> events_;
   std::vector<bool> consumed_;
   size_t outside_scope_ = 0;
@@ -75,7 +77,9 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   void Run(ControlTaskRunner::Task task);
   void Settle();
   void Pump();
-  absl::Status Create(PlayerConfig config = {});
+  void SetPumpHook(std::function<void()> hook);
+  absl::Status Create(PlayerConfig config = {},
+                      const std::function<void()>& on_created = {});
   absl::Status CreateExtra(PlayerConfig config = {});
   absl::Status TryCreate(PlayerConfig config,
                          std::shared_ptr<PlayerCallbacks> callbacks);
@@ -103,6 +107,7 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   absl::Status DoSeek(SeekTicket ticket, MediaTime position);
   absl::Status DoFlush(SeekTicket ticket);
   void DestroyPlayer();
+  std::optional<MediaTime> TakeFrame(MediaTime time, FrameFate fate);
 
   PortHarness& Harness() { return *harness_; }
   Player& CurrentPlayer() { return *player_; }
@@ -121,6 +126,7 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   std::vector<std::unique_ptr<Player>> extra_players_;
   std::vector<std::shared_ptr<CallbackDispatcher>> extra_dispatchers_;
   SeekTicket ticket_ = 1;
+  std::function<void()> pump_hook_;
   std::chrono::steady_clock::time_point last_pump_;
 };
 
@@ -154,7 +160,8 @@ class PortConformanceTest : public ::testing::TestWithParam<PortCase> {
   X(StreamProviderConformance, __VA_ARGS__)    \
   X(FallbackDemuxerConformance, __VA_ARGS__)   \
   X(PresentationConformance, __VA_ARGS__)      \
-  X(TruncationConformance, __VA_ARGS__)
+  X(TruncationConformance, __VA_ARGS__)        \
+  X(EvidenceConformance, __VA_ARGS__)
 
 #define LUX_PORT_CONFORMANCE_DECLARE(suite, ...) \
   class suite : public PortConformanceTest {};

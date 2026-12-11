@@ -179,7 +179,7 @@ and is excluded from web builds.
 - [D-31 testing strategy](https://github.com/LuisAhumadaMartens/lux/issues/31)
 - [ADR-0017: Settings schema](0017-settings-schema-and-configuration.md)
 - [ADR-0018: Error model and recovery](0018-error-model-and-recovery.md)
-- [CTA-2066: Streaming QoE events, properties and metrics](https://shop.cta.tech/products/cta-2066)
+- [CTA-2066: Streaming QoE events, properties and metrics](https://www.cta.tech/standards/cta-2066/)
 - [CTA-WAVE: CTA-2066 public version](https://github.com/cta-wave/R4WG20-QoE-Metrics/blob/master/CTA-2066_Public_Version.pdf)
 - [CTA-5004-B: Common Media Client Data](https://cta-wave.github.io/Resources/common-media-client-data--cta-5004-b.html)
 - [CTA-WAVE: CMCD specification repository](https://github.com/cta-wave/common-media-client-data)

@@ -247,6 +247,11 @@ absl::StatusOr<std::vector<RenditionCapability>> QueryRenditionCapabilities(
       return absl::InvalidArgumentError("rendition must be a video track");
     }
     auto request = MakeCapabilityRequest(*track);
+    if (request.stream.codec == penumbra::CodecId::kUnknown) {
+      results.push_back(RenditionCapability{
+          .id = track->id.Value(), .supported = true, .smooth = true});
+      continue;
+    }
     auto result = capabilities.QueryDecoding(request);
     if (!result.ok()) {
       return result.status();
@@ -265,6 +270,14 @@ absl::StatusOr<std::vector<RenditionCapability>> QueryRenditionCapabilities(
                                           .smooth = result->smooth});
   }
   return results;
+}
+
+bool SameRenditionCapabilityInputs(const manifest::Track& a,
+                                   const manifest::Track& b) {
+  return a.bandwidth_bps == b.bandwidth_bps && a.codecs == b.codecs &&
+         a.format == b.format && MimeType(a) == MimeType(b) &&
+         HasCompatibleSupplementalDolbyVision(a) ==
+             HasCompatibleSupplementalDolbyVision(b);
 }
 
 absl::StatusOr<FilterResult> FilterRenditions(

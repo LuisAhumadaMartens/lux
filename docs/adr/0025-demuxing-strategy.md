@@ -400,9 +400,9 @@ that implement them, not through this ADR:
   [ADR-0021](0021-testing-strategy.md)
 - [Layering checks](../architecture/layering.md), [port contract](../architecture/port-contract.md),
   [media types](../architecture/media-types.md), [errors](../architecture/errors.md)
-- [ISO/IEC 14496-12: ISO base media file format](https://www.iso.org/standard/83102.html),
-  [ISO/IEC 23000-19: CMAF](https://www.iso.org/standard/85623.html),
-  [ISO/IEC 23009-1: DASH, including `emsg`](https://www.iso.org/standard/83314.html)
+- [ISO/IEC 14496-12: ISO base media file format](https://webstore.iec.ch/en/publication/74007),
+  [ISO/IEC 23000-19: CMAF](https://webstore.iec.ch/en/publication/92817),
+  [ISO/IEC 23009-1: DASH, including `emsg`](https://www.mpeg.org/standards/MPEG-DASH/1/)
 - [Apple: QuickTime edit list atom](https://developer.apple.com/documentation/quicktime-file-format/edit_list_atom),
   [Apple: audio priming and encoder delay in AAC](https://developer.apple.com/library/archive/documentation/QuickTime/QTFF/QTFFAppenG/QTFFAppenG.html)
 - [ITU-T H.222.0: MPEG-2 systems](https://www.itu.int/rec/T-REC-H.222.0)
@@ -410,7 +410,7 @@ that implement them, not through this ADR:
   [WebM container guidelines](https://www.webmproject.org/docs/container/)
 - [RFC 8216 §3.4: packed audio](https://www.rfc-editor.org/rfc/rfc8216#section-3.4),
   [Apple: timed metadata for HTTP Live Streaming](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/HTTP_Live_Streaming_Metadata_Spec/Introduction/Introduction.html),
-  [ID3 v2.4 structure](https://id3.org/id3v2.4.0-structure),
+  [ID3 v2.4 structure](https://github.com/id3/ID3v2.4/blob/516075e38ff648a6390e48aff490abed987d3199/id3v2.40-structure.txt),
   [AOM: carriage of ID3 timed metadata in CMAF](https://aomediacodec.github.io/id3-emsg/)
 - [ATSC A/53: digital television standard (Part 4, captions in SEI)](https://www.atsc.org/atsc-documents/a53-atsc-digital-television-standard/)
 - [RFC 6381: codecs and profiles parameters](https://www.rfc-editor.org/rfc/rfc6381),
@@ -419,10 +419,10 @@ that implement them, not through this ADR:
   [`SeekMap`](https://github.com/androidx/media/blob/release/libraries/extractor/src/main/java/androidx/media3/extractor/SeekMap.java),
   [MP4 `BoxParser` (edit lists and gapless)](https://github.com/androidx/media/blob/release/libraries/extractor/src/main/java/androidx/media3/extractor/mp4/BoxParser.java),
   [`TimestampAdjuster`](https://github.com/androidx/media/blob/release/libraries/common/src/main/java/androidx/media3/common/util/TimestampAdjuster.java)
-- Chromium: [MP4 `track_run_iterator.cc` (edit lists)](https://chromium.googlesource.com/chromium/src/+/main/media/formats/mp4/track_run_iterator.cc),
-  [MP2T `timestamp_unroller.h`](https://chromium.googlesource.com/chromium/src/+/main/media/formats/mp2t/timestamp_unroller.h),
-  [`ffmpeg_demuxer.h`](https://chromium.googlesource.com/chromium/src/+/main/media/filters/ffmpeg_demuxer.h),
-  [The Rule of 2](https://chromium.googlesource.com/chromium/src/+/main/docs/security/rule-of-2.md)
+- Chromium: [MP4 `track_run_iterator.cc` (edit lists)](https://github.com/chromium/chromium/blob/main/media/formats/mp4/track_run_iterator.cc),
+  [MP2T `timestamp_unroller.h`](https://github.com/chromium/chromium/blob/main/media/formats/mp2t/timestamp_unroller.h),
+  [`ffmpeg_demuxer.h`](https://github.com/chromium/chromium/blob/main/media/filters/ffmpeg_demuxer.h),
+  [The Rule of 2](https://github.com/chromium/chromium/blob/main/docs/security/rule-of-2.md)
 - FFmpeg: [`avio.h` (custom I/O)](https://ffmpeg.org/doxygen/trunk/avio_8h.html),
   [packet side data](https://ffmpeg.org/doxygen/trunk/group__lavc__packet__side__data.html),
   [licence and legal considerations](https://ffmpeg.org/legal.html),

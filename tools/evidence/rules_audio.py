@@ -111,6 +111,7 @@ def audio_onset_after_seek(log, expectation):
     if outcome is not None:
         return outcome
     problems = []
+    unrendered = []
     for seek in accurate:
         target = seek.get("target_us")
         if target is None:
@@ -124,6 +125,8 @@ def audio_onset_after_seek(log, expectation):
                 problems.append((
                     f"the last seek, of ticket {seek.ticket}, rendered no "
                     f"audio", (seek.line,)))
+            else:
+                unrendered.append(seek)
             continue
         if not audio_log.is_timed(first):
             problems.append((
@@ -138,9 +141,17 @@ def audio_onset_after_seek(log, expectation):
                 f"us the first audio span starts at {first.get('pts_us')} us, "
                 f"{abs(offset)} us {'after' if offset > 0 else 'before'} the "
                 f"target", (seek.line, first.line)))
+    allowed = expectation.allow.replaced_seeks
+    if allowed is not None and len(unrendered) > allowed:
+        problems.append((
+            f"{len(unrendered)} of {len(accurate)} accurate seeks were "
+            f"replaced before they rendered audio and {allowed} may be",
+            tuple(seek.line for seek in unrendered)))
     if problems:
         return video_log.collect(problems)
-    return evidence.passed()
+    return evidence.passed(
+        f"{len(accurate) - len(unrendered)} of {len(accurate)} accurate seeks "
+        f"rendered audio at the target")
 
 
 def _percentile(ordered, fraction):

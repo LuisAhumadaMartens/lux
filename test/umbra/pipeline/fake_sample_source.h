@@ -44,6 +44,7 @@ struct SourceControl {
     penumbra::MediaTime start;
   };
   std::vector<Restart> restarts;
+  std::optional<base::ErrorDetail> restart_error;
   bool restartable = false;
   bool mark_access_points = false;
   bool omit_configuration = false;
