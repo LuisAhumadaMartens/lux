@@ -211,6 +211,7 @@ std::int64_t LastMeasuredKbps(const LinkRun& run) {
 std::vector<std::string> LadderUrls(
     const std::vector<penumbra::HttpRequest>& requests) {
   std::vector<std::string> urls;
+  urls.reserve(requests.size());
   for (const penumbra::HttpRequest& request : requests) {
     urls.push_back(request.url);
   }
