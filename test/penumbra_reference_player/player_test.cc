@@ -56,8 +56,9 @@ namespace {
 
 class TestVideoSink final : public VideoSink {
  public:
-  explicit TestVideoSink(std::shared_ptr<VideoFrameSource>* source)
-      : source_(source) {}
+  explicit TestVideoSink(std::shared_ptr<VideoFrameSource>* source,
+                         const DisplayBox* display = nullptr)
+      : source_(source), display_(display) {}
   absl::Status Start(std::shared_ptr<VideoFrameSource> frames) override {
     if (frames == nullptr) {
       return absl::InvalidArgumentError("missing frames");
@@ -74,9 +75,13 @@ class TestVideoSink final : public VideoSink {
     frames_.reset();
     return absl::OkStatus();
   }
+  [[nodiscard]] DisplayBox GetDisplayBox() const override {
+    return display_ != nullptr ? *display_ : DisplayBox{};
+  }
 
  private:
   std::shared_ptr<VideoFrameSource>* source_;
+  const DisplayBox* display_;
   std::shared_ptr<VideoFrameSource> frames_;
 };
 
@@ -353,7 +358,7 @@ class SyntheticPort final : public Port,
                                      const StreamConfig& to) const override {
     static_cast<void>(from);
     static_cast<void>(to);
-    return false;
+    return can_change_type;
   }
   absl::StatusOr<std::vector<DecoderCandidate>> GetDecoderCandidates(
       StreamType type) const override {
@@ -385,7 +390,8 @@ class SyntheticPort final : public Port,
     if (mode != OutputMode::kTexture) {
       return absl::UnimplementedError("unsupported output mode");
     }
-    return std::unique_ptr<VideoSink>(std::make_unique<TestVideoSink>(&frames));
+    return std::unique_ptr<VideoSink>(
+        std::make_unique<TestVideoSink>(&frames, &display));
   }
   absl::StatusOr<std::unique_ptr<AudioSink>> CreateAudioSink() override {
     auto* const slot =
@@ -462,6 +468,8 @@ class SyntheticPort final : public Port,
   }
 
   std::shared_ptr<VideoFrameSource> frames;
+  DisplayBox display;
+  bool can_change_type = false;
   std::shared_ptr<AudioSource> audio;
   std::deque<std::shared_ptr<AudioSource>> extra_audio;
   bool stamped_frames = false;
@@ -782,6 +790,7 @@ class ReferenceAudioPlayerTest : public testing::Test {
     PlayerConfig config;
     config.streams = streams_;
     config.sync = sync_;
+    config.decoder = decoder_;
     config.allow_preroll = allow_preroll_;
     config.evidence = evidence_;
     Run([&] {
@@ -1005,6 +1014,7 @@ class ReferenceAudioPlayerTest : public testing::Test {
   bool allow_preroll_ = false;
   std::vector<StreamConfig> streams_ = {AudioConfig()};
   SyncSettings sync_;
+  DecoderSettings decoder_;
 };
 
 TEST_F(ReferenceAudioPlayerTest, MediaTimeFollowsTheAudioActuallyConsumed) {
@@ -1547,6 +1557,291 @@ TEST_F(ReferenceAudioPlayerTest,
   Advance(40);
   EXPECT_FALSE(port_.frames->TakeDueFrame(MediaTimeNow()).has_value());
   EXPECT_EQ(DroppedFrames(), 2U);
+  Stop();
+}
+
+class ReferenceOutputConditionsTest : public ReferenceAudioPlayerTest {
+ protected:
+  static constexpr int64_t kWindowMs = 1000;
+
+  ReferenceOutputConditionsTest() {
+    decoder_.dropped_frames_window_ms = kWindowMs;
+    port_.can_change_type = true;
+  }
+
+  static StreamConfig VideoOfHeight(int32_t height) {
+    StreamConfig config = VideoConfig();
+    auto& video = std::get<VideoInfo>(config.info.format);
+    video.coded_width = height * 16 / 9;
+    video.coded_height = height;
+    return config;
+  }
+
+  OutputConditions Output() {
+    OutputConditions result;
+    Run([&] {
+      auto snapshot = player_->GetSnapshot();
+      ASSERT_TRUE(snapshot.ok()) << snapshot.status();
+      result = snapshot->output;
+    });
+    return result;
+  }
+
+  void TakeAndSettle() {
+    static_cast<void>(port_.frames->TakeDueFrame(MediaTimeNow()));
+    environment_.RunUntilIdle();
+  }
+
+  [[nodiscard]] bool WriteVideoAtMs(int64_t milliseconds, bool key = true) {
+    EncodedSample sample;
+    const std::array<uint8_t, 5> bytes{0, 0, 1, 0x65, 0x80};
+    sample.track_id = kVideoTrack;
+    sample.data = SharedBytes::Copy(bytes);
+    sample.pts = {.value = milliseconds * 90,
+                  .time_base = Rational::Of(1, 90000)};
+    sample.key_frame = key;
+    bool written = false;
+    Run([&] {
+      written = player_->WriteSamples(kTicket, kVideoTrack, {&sample, 1}).ok();
+    });
+    return written;
+  }
+
+  void WriteFrameThatArrivesLate() {
+    ASSERT_TRUE(WriteVideoAtMs(late_pts_ms_));
+    late_pts_ms_ += 40;
+  }
+
+  void WriteFrameInTime() {
+    ASSERT_TRUE(WriteVideoAtMs(MediaTimeNow().InMicroseconds() / 1000));
+  }
+
+  void DropFramesThatArrivedLate(int count) {
+    for (int index = 0; index < count; ++index) {
+      WriteFrameThatArrivesLate();
+      TakeAndSettle();
+    }
+  }
+
+  void DropFramesThatMissedTheirRefresh(int count) {
+    for (int index = 0; index < count; ++index) {
+      WriteFrameInTime();
+      Advance(300);
+      environment_.FastForwardBy(absl::Milliseconds(300));
+      TakeAndSettle();
+    }
+  }
+
+  void AdvanceOneWindow() {
+    Advance(kWindowMs + 100);
+    environment_.FastForwardBy(absl::Milliseconds(kWindowMs + 100));
+  }
+
+  void StartPlaying() {
+    Create();
+    ASSERT_NE(port_.frames, nullptr);
+    WriteFrameInTime();
+    Advance(5000);
+    environment_.FastForwardBy(absl::Seconds(5));
+    late_pts_ms_ = 100;
+  }
+
+  void FireTrigger() {
+    DropFramesThatArrivedLate(5);
+    AdvanceOneWindow();
+    DropFramesThatArrivedLate(1);
+  }
+
+  void ChangeCodedHeight(int32_t height) {
+    EncodedSample sample;
+    const std::array<uint8_t, 5> bytes{0, 0, 1, 0x65, 0x80};
+    sample.track_id = kVideoTrack;
+    sample.data = SharedBytes::Copy(bytes);
+    sample.pts = {.value = late_pts_ms_ * 90,
+                  .time_base = Rational::Of(1, 90000)};
+    late_pts_ms_ += 40;
+    sample.key_frame = true;
+    sample.config_change =
+        std::make_shared<const StreamInfo>(VideoOfHeight(height).info);
+    Run([&] {
+      EXPECT_TRUE(
+          player_->WriteSamples(kTicket, kVideoTrack, {&sample, 1}).ok());
+    });
+    TakeAndSettle();
+  }
+
+  void PlayMixedRounds() {
+    for (int round = 0; round < 3; ++round) {
+      DropFramesThatArrivedLate(1);
+      for (int index = 0; index < 4; ++index) {
+        WriteFrameInTime();
+        Advance(10);
+        environment_.FastForwardBy(absl::Milliseconds(10));
+        TakeAndSettle();
+      }
+      AdvanceOneWindow();
+    }
+    DropFramesThatArrivedLate(1);
+  }
+
+  int64_t late_pts_ms_ = 100;
+};
+
+TEST_F(ReferenceOutputConditionsTest, TheSnapshotStartsWithAnUnknownDisplay) {
+  streams_ = {VideoOfHeight(1080)};
+  Create();
+  EXPECT_EQ(Output(), OutputConditions{});
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, TheDisplayBoxFollowsTheVideoSink) {
+  streams_ = {VideoOfHeight(1080)};
+  Create();
+  port_.display = {.width = 1280, .height = 720};
+  EXPECT_EQ(Output().display_width, 1280);
+  EXPECT_EQ(Output().display_height, 720);
+  port_.display = {.width = 640, .height = 360};
+  EXPECT_EQ(Output().display_width, 640);
+  EXPECT_EQ(Output().display_height, 360);
+  port_.display = {.width = 0, .height = 0};
+  EXPECT_EQ(Output().display_width, 0);
+  EXPECT_EQ(Output().display_height, 0);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, AMalformedDisplayBoxIsReportedAsUnknown) {
+  streams_ = {VideoOfHeight(1080)};
+  Create();
+  for (const DisplayBox box : {DisplayBox{.width = 1280, .height = 0},
+                               DisplayBox{.width = 0, .height = 720},
+                               DisplayBox{.width = -1280, .height = 720},
+                               DisplayBox{.width = 1280, .height = -720}}) {
+    port_.display = box;
+    EXPECT_EQ(Output().display_width, 0);
+    EXPECT_EQ(Output().display_height, 0);
+  }
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, AnAudioOnlyPlayerReportsNoDisplay) {
+  Create();
+  port_.display = {.width = 1280, .height = 720};
+  EXPECT_EQ(Output(), OutputConditions{});
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest,
+       ALateDecoderOverloadsTheHeightThatWasDecoding) {
+  streams_ = {VideoOfHeight(1080)};
+  StartPlaying();
+  DropFramesThatArrivedLate(5);
+  EXPECT_EQ(Output().overload_height, 0);
+  FireTrigger();
+  EXPECT_EQ(Output().overload_height, 1080);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, ALaterFiringAtAGreaterHeightLeavesIt) {
+  streams_ = {VideoOfHeight(1080)};
+  StartPlaying();
+  FireTrigger();
+  ASSERT_EQ(Output().overload_height, 1080);
+  ChangeCodedHeight(2160);
+  FireTrigger();
+  FireTrigger();
+  EXPECT_EQ(Output().overload_height, 1080);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, ALaterFiringAtALowerHeightLowersIt) {
+  streams_ = {VideoOfHeight(1080)};
+  StartPlaying();
+  FireTrigger();
+  ASSERT_EQ(Output().overload_height, 1080);
+  ChangeCodedHeight(720);
+  FireTrigger();
+  FireTrigger();
+  EXPECT_EQ(Output().overload_height, 720);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, TheHeightInForceIsTheOneThatDecodes) {
+  streams_ = {VideoOfHeight(1080)};
+  StartPlaying();
+  ChangeCodedHeight(540);
+  FireTrigger();
+  FireTrigger();
+  EXPECT_EQ(Output().overload_height, 540);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, PresentLateDropsNeverSetTheOverload) {
+  streams_ = {VideoOfHeight(1080)};
+  StartPlaying();
+  DropFramesThatMissedTheirRefresh(5);
+  AdvanceOneWindow();
+  DropFramesThatMissedTheirRefresh(5);
+  AdvanceOneWindow();
+  DropFramesThatMissedTheirRefresh(1);
+  EXPECT_GT(DroppedFrames(), 5U);
+  EXPECT_EQ(Output().overload_height, 0);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, FewDecodeLateDropsStayBelowTheThreshold) {
+  streams_ = {VideoOfHeight(1080)};
+  decoder_.dropped_frames_max_percent = 50;
+  StartPlaying();
+  PlayMixedRounds();
+  EXPECT_EQ(Output().overload_height, 0);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, TheThresholdIsTheSettingOfTheDecoder) {
+  streams_ = {VideoOfHeight(1080)};
+  decoder_.dropped_frames_max_percent = 10;
+  StartPlaying();
+  PlayMixedRounds();
+  EXPECT_EQ(Output().overload_height, 1080);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, ARateChangeRestartsTheWindow) {
+  streams_ = {VideoOfHeight(1080)};
+  StartPlaying();
+  DropFramesThatArrivedLate(5);
+  Run([&] { EXPECT_TRUE(player_->SetPlaybackRate(2).ok()); });
+  AdvanceOneWindow();
+  DropFramesThatArrivedLate(1);
+  EXPECT_EQ(Output().overload_height, 0);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest, SeekAndFlushKeepTheOverload) {
+  streams_ = {VideoOfHeight(1080)};
+  StartPlaying();
+  FireTrigger();
+  ASSERT_EQ(Output().overload_height, 1080);
+  Run([&] { EXPECT_TRUE(player_->Seek(2, MediaTime::Zero()).ok()); });
+  EXPECT_EQ(Output().overload_height, 1080);
+  Run([&] { EXPECT_TRUE(player_->Flush(3).ok()); });
+  EXPECT_EQ(Output().overload_height, 1080);
+  Stop();
+}
+
+TEST_F(ReferenceOutputConditionsTest,
+       ARefusedFrameIsPresentLateAndNeverCounts) {
+  streams_ = {VideoOfHeight(1080)};
+  StartPlaying();
+  for (int round = 0; round < 3; ++round) {
+    WriteFrameInTime();
+    auto frame = port_.frames->TakeDueFrame(MediaTimeNow());
+    ASSERT_TRUE(frame.has_value());
+    port_.frames->OnFrameRefused(*frame);
+    environment_.RunUntilIdle();
+    AdvanceOneWindow();
+  }
+  EXPECT_EQ(Output().overload_height, 0);
   Stop();
 }
 

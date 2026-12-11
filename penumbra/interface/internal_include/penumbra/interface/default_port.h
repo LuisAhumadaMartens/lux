@@ -6,12 +6,14 @@
 #include <string>
 
 #include "absl/status/statusor.h"
+#include "penumbra/interface/components.h"
 #include "penumbra/interface/port.h"
 
 namespace penumbra {
 
 [[nodiscard]] absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(
-    bool headless, std::optional<std::string> ca_bundle_path);
+    bool headless, std::optional<std::string> ca_bundle_path,
+    DisplayBox headless_display = DisplayBox{});
 
 }
 

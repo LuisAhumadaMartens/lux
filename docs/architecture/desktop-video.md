@@ -70,6 +70,13 @@ With a window, the pixel size comes from the swapchain texture, so HiDPI follows
 `GpuPresenter::HandleEvent` re-reads the density and the refresh rate on `SDL_EVENT_WINDOW_DISPLAY_CHANGED`,
 `SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED` and the pixel-size and scale events.
 
+`DesktopVideoSink::GetDisplayBox` reports the display box for adaptation: the bounds of `SetBounds` when the host set
+them, and otherwise the size of the presenter's target in drawable pixels, not points. Both presenters publish that
+size in an atomic when the window, its backing scale or the swapchain changes, so the answer is correct on the
+control sequence without touching the GPU thread. A presenter without a target, and a headless sink that was not
+created with a display size, report zero by zero. `DesktopPortOptions::headless_display` is that size for a headless
+port and `lux-cli --display-size` sets it.
+
 ## Frame counts and timing hooks
 
 `PresenterStats` carries `presented_frames` (new frames shown), `dropped_frames` (frames that failed to upload or

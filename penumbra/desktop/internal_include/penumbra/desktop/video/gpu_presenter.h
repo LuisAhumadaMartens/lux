@@ -132,7 +132,7 @@ class GpuPresenter final : public WindowPresenter {
 
   [[nodiscard]] std::shared_ptr<GpuContext> Context() const { return context_; }
   [[nodiscard]] PixelSize TargetPixels() const override {
-    return target_pixels_;
+    return published_target_.Load();
   }
   [[nodiscard]] float PixelDensity() const override { return pixel_density_; }
   [[nodiscard]] PixelRect VideoRect() const override;
@@ -243,6 +243,7 @@ class GpuPresenter final : public WindowPresenter {
   std::optional<PixelRect> bounds_;
   TexturePtr offscreen_target_;
   PixelSize target_pixels_;
+  PublishedPixelSize published_target_;
   float pixel_density_ = 1.0F;
   RefreshRate refresh_rate_;
   Rational content_frame_rate_;

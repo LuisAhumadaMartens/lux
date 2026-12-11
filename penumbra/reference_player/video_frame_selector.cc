@@ -37,18 +37,11 @@ VideoFrameSelection VideoFrameSelector::Select(
       continue;
     }
     const int64_t start_us = frame.presentation_time.InMicroseconds();
-    const int64_t duration_us =
-        frame.duration.is_finite()
-            ? std::max<int64_t>(frame.duration.InMicroseconds(), 0)
-            : 0;
     if (start_us > now_us) {
       prefix_is_late = false;
       continue;
     }
-    const int64_t lateness_us = now_us - start_us;
-    const long double threshold =
-        static_cast<long double>(duration_us) * lateness_percent_ / 100.0L;
-    if (duration_us > 0 && static_cast<long double>(lateness_us) > threshold) {
+    if (IsLate(frame, media_time, lateness_percent_)) {
       ++late_frames;
       if (prefix_is_late) {
         ++late_prefix;
@@ -70,5 +63,25 @@ VideoFrameSelection VideoFrameSelector::Select(
 }
 
 uint64_t VideoFrameSelector::DroppedFrames() const { return dropped_frames_; }
+
+bool VideoFrameSelector::IsLate(const DecodedVideoFrame& frame,
+                                MediaTime media_time,
+                                int32_t lateness_percent) {
+  if (!frame.presentation_time.is_finite() || !media_time.is_finite()) {
+    return false;
+  }
+  const int64_t duration_us =
+      frame.duration.is_finite()
+          ? std::max<int64_t>(frame.duration.InMicroseconds(), 0)
+          : 0;
+  if (duration_us <= 0) {
+    return false;
+  }
+  const int64_t lateness_us =
+      media_time.InMicroseconds() - frame.presentation_time.InMicroseconds();
+  const long double threshold = static_cast<long double>(duration_us) *
+                                std::max(lateness_percent, 0) / 100.0L;
+  return lateness_us >= 0 && static_cast<long double>(lateness_us) > threshold;
+}
 
 }

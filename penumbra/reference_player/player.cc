@@ -29,6 +29,7 @@
 #include "penumbra/interface/callback_dispatcher.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
+#include "penumbra/interface/drop_attribution.h"
 #include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/encryption_info.h"
 #include "penumbra/interface/evidence.h"
@@ -80,6 +81,41 @@ std::string CapabilityMimeType(const StreamInfo& stream) {
   return absl::StrCat(media_type, "; codecs=\"", stream.codec_string, "\"");
 }
 
+struct DropTally {
+  uint64_t frames_due = 0;
+  uint64_t decode_late = 0;
+  uint64_t present_late = 0;
+};
+
+struct StagedFrame {
+  DecodedVideoFrame frame;
+  bool decode_late = false;
+};
+
+class DropObserver final : public DecoderChainObserver {
+ public:
+  explicit DropObserver(std::shared_ptr<std::atomic<int32_t>> overload_height)
+      : overload_height_(std::move(overload_height)) {}
+
+  void OnFallback(const DecoderFallbackEvent& event) override {
+    static_cast<void>(event);
+  }
+
+  void OnDropTrigger(const DropTriggerEvent& event) override {
+    if (event.coded_height <= 0) {
+      return;
+    }
+    int32_t held = overload_height_->load(std::memory_order_relaxed);
+    while ((held <= 0 || event.coded_height < held) &&
+           !overload_height_->compare_exchange_weak(
+               held, event.coded_height, std::memory_order_relaxed)) {
+    }
+  }
+
+ private:
+  std::shared_ptr<std::atomic<int32_t>> overload_height_;
+};
+
 class FrameQueue final : public VideoFrameSource {
  public:
   static constexpr size_t kCapacity = 16;
@@ -104,7 +140,8 @@ class FrameQueue final : public VideoFrameSource {
     }
   }
 
-  [[nodiscard]] bool Push(DecodedVideoFrame frame, SeekTicket ticket) {
+  [[nodiscard]] bool Push(DecodedVideoFrame frame, SeekTicket ticket,
+                          bool decode_late) {
     const std::scoped_lock lock(mutex_);
     if (head_ - tail_ == kCapacity) {
       return false;
@@ -112,6 +149,7 @@ class FrameQueue final : public VideoFrameSource {
     Slot& slot = slots_[head_ % kCapacity];
     slot.frame = std::move(frame);
     slot.ticket = ticket;
+    slot.decode_late = decode_late;
     ++head_;
     return true;
   }
@@ -126,6 +164,7 @@ class FrameQueue final : public VideoFrameSource {
       while (tail_ < head_ && IsLate(slots_[tail_ % kCapacity].frame, time)) {
         Slot& slot = slots_[tail_ % kCapacity];
         RecordDropped(slot.frame, slot.ticket, VideoDropReason::kLate);
+        TallyDrop(slot.decode_late);
         Release(slot);
         ++tail_;
         ++expired;
@@ -150,8 +189,16 @@ class FrameQueue final : public VideoFrameSource {
   }
 
   void OnFrameRefused(const DecodedVideoFrame& frame) noexcept override {
+    present_late_.fetch_add(1, std::memory_order_relaxed);
     RecordDropped(frame, taken_ticket_.load(std::memory_order_relaxed),
                   VideoDropReason::kRefused);
+  }
+
+  [[nodiscard]] DropTally DrainDropTally() {
+    return DropTally{
+        .frames_due = frames_due_.exchange(0, std::memory_order_relaxed),
+        .decode_late = decode_late_.exchange(0, std::memory_order_relaxed),
+        .present_late = present_late_.exchange(0, std::memory_order_relaxed)};
   }
 
   [[nodiscard]] MediaTime TakenUntil() const {
@@ -175,6 +222,9 @@ class FrameQueue final : public VideoFrameSource {
     }
     dropped_frames_.store(0, std::memory_order_relaxed);
     expired_frames_.store(0, std::memory_order_relaxed);
+    frames_due_.store(0, std::memory_order_relaxed);
+    decode_late_.store(0, std::memory_order_relaxed);
+    present_late_.store(0, std::memory_order_relaxed);
     taken_until_us_.store(kNothingTaken, std::memory_order_relaxed);
     polled_us_.store(kNothingTaken, std::memory_order_relaxed);
   }
@@ -190,11 +240,33 @@ class FrameQueue final : public VideoFrameSource {
   struct Slot {
     DecodedVideoFrame frame;
     SeekTicket ticket = 0;
+    bool decode_late = false;
   };
 
   static void Release(Slot& slot) noexcept {
     slot.frame = DecodedVideoFrame();
     slot.ticket = 0;
+    slot.decode_late = false;
+  }
+
+  void TallyDrop(bool decode_late) noexcept {
+    frames_due_.fetch_add(1, std::memory_order_relaxed);
+    (decode_late ? decode_late_ : present_late_)
+        .fetch_add(1, std::memory_order_relaxed);
+  }
+
+  void TallyTaken(uint64_t dropped, size_t passed_over,
+                  uint64_t presented) noexcept {
+    uint64_t decode_late = 0;
+    for (size_t index = 0; index < passed_over; ++index) {
+      if (slots_[(tail_ + index) % kCapacity].decode_late) {
+        ++decode_late;
+      }
+    }
+    decode_late = std::min(decode_late, dropped);
+    frames_due_.fetch_add(dropped + presented, std::memory_order_relaxed);
+    decode_late_.fetch_add(decode_late, std::memory_order_relaxed);
+    present_late_.fetch_add(dropped - decode_late, std::memory_order_relaxed);
   }
 
   std::optional<DecodedVideoFrame> TakeLocked(MediaTime time,
@@ -213,6 +285,10 @@ class FrameQueue final : public VideoFrameSource {
         selector_.Select({selection_frames_.data(), count}, time);
     std::optional<DecodedVideoFrame> result;
     size_t leaving = selection.dropped_frames;
+    TallyTaken(
+        selection.dropped_frames,
+        selection.frame_index.has_value() ? *selection.frame_index : leaving,
+        selection.frame_index.has_value() ? 1 : 0);
     if (selection.frame_index.has_value()) {
       const size_t selected = *selection.frame_index;
       result = std::move(selection_frames_[selected]);
@@ -331,6 +407,9 @@ class FrameQueue final : public VideoFrameSource {
   Recording recording_;
   std::atomic<uint64_t> dropped_frames_{0};
   std::atomic<uint64_t> expired_frames_{0};
+  std::atomic<uint64_t> frames_due_{0};
+  std::atomic<uint64_t> decode_late_{0};
+  std::atomic<uint64_t> present_late_{0};
   std::atomic<int64_t> taken_until_us_{kNothingTaken};
   std::atomic<int64_t> polled_us_{kNothingTaken};
   std::atomic<SeekTicket> taken_ticket_{0};
@@ -394,7 +473,7 @@ class PlayerCore final : public Player,
     bool ended = false;
     bool drained = false;
     bool eos_notified = false;
-    std::deque<DecodedVideoFrame> staged_frames;
+    std::deque<StagedFrame> staged_frames;
     std::deque<StagedAudio> staged_audio;
     MediaTime output_end = MediaTime::Unknown();
     MediaTime discard_before = MediaTime::Unknown();
@@ -436,6 +515,8 @@ class PlayerCore final : public Player,
   void OnOutputConsumed();
   std::function<void()> ConsumptionNotifier();
   void ApplyDecision(PresentationDecision decision, int64_t now_us);
+  static void FeedDropAttribution(Track& track, int64_t now_us);
+  void RestartDropWindows() const;
   void SchedulePoll();
   void PollOutput();
   void RecordClock(int64_t now_us) const;
@@ -477,6 +558,8 @@ class PlayerCore final : public Player,
   mutable TimeDelta audio_latency_ = TimeDelta::Unknown();
   mutable TimeDelta recorded_latency_ = TimeDelta::Unknown();
   bool poll_scheduled_ = false;
+  std::shared_ptr<std::atomic<int32_t>> overload_height_ =
+      std::make_shared<std::atomic<int32_t>>(0);
   ReferenceAudioConverterProvider* audio_converter_ = nullptr;
 };
 
@@ -591,7 +674,9 @@ void PlayerCore::FlushStaging(Track& track) const {
 void PlayerCore::FlushVideoStaging(Track& track) const {
   while (!track.staged_frames.empty() &&
          track.frames->Size() < FrameQueue::kCapacity) {
-    if (!track.frames->Push(std::move(track.staged_frames.front()), ticket_)) {
+    StagedFrame& staged = track.staged_frames.front();
+    if (!track.frames->Push(std::move(staged.frame), ticket_,
+                            staged.decode_late)) {
       return;
     }
     track.staged_frames.pop_front();
@@ -675,6 +760,7 @@ void PlayerCore::Update() {
     }
     if (track.frames != nullptr) {
       track.frames->ExpireLate(now, now_us);
+      FeedDropAttribution(track, now_us);
     }
     FlushStaging(track);
     levels.push_back(LevelFor(track, now, RateIsAudible()));
@@ -685,6 +771,32 @@ void PlayerCore::Update() {
         return HasStagedOutput(track);
       })) {
     SchedulePoll();
+  }
+}
+
+void PlayerCore::FeedDropAttribution(Track& track, int64_t now_us) {
+  if (track.decoder == nullptr) {
+    return;
+  }
+  const DropTally tally = track.frames->DrainDropTally();
+  const TimeDelta now = TimeDelta::FromMicroseconds(now_us);
+  for (uint64_t count = 0; count < tally.frames_due; ++count) {
+    track.decoder->RecordFrameDue(now);
+  }
+  for (uint64_t count = 0; count < tally.decode_late; ++count) {
+    track.decoder->RecordDroppedFrame(DropCause::kDecodeLate, now);
+  }
+  for (uint64_t count = 0; count < tally.present_late; ++count) {
+    track.decoder->RecordDroppedFrame(DropCause::kPresentLate, now);
+  }
+  track.decoder->PollDropTrigger(now);
+}
+
+void PlayerCore::RestartDropWindows() const {
+  for (const auto& track : tracks_) {
+    if (track.decoder != nullptr && track.frames != nullptr) {
+      track.decoder->RestartDropWindow();
+    }
   }
 }
 
@@ -899,7 +1011,11 @@ void PlayerCore::HandleVideoFrame(Track& track, DecodedVideoFrame frame) {
   if (!track.current_frame.has_value() || clock_running_) {
     track.current_frame = frame;
   }
-  track.staged_frames.push_back(std::move(frame));
+  const bool decode_late =
+      VideoFrameSelector::IsLate(frame, clock_->Now(monotonic_micros_()),
+                                 config_.sync.frame_drop_lateness_percent);
+  track.staged_frames.push_back(
+      StagedFrame{.frame = std::move(frame), .decode_late = decode_late});
 }
 
 void PlayerCore::HandleAudioBuffer(Track& track,
@@ -1142,6 +1258,9 @@ absl::Status PlayerCore::InitialiseDecoders() {
     chain_config.capability_request.encryption_scheme =
         track.stream.encryption_scheme;
     chain_config.settings = config_.decoder;
+    if (track.stream.info.type() == StreamType::kVideo) {
+      chain_config.observer = std::make_shared<DropObserver>(overload_height_);
+    }
     auto chain = DecoderChain::Create(std::move(chain_config), ticket_);
     if (!chain.ok()) {
       return chain.status();
@@ -1394,6 +1513,7 @@ absl::Status PlayerCore::SetPlaybackRate(double rate) {
   const int64_t now_us = monotonic_micros_();
   clock_->SetRate(rate, now_us);
   RecordClock(now_us);
+  RestartDropWindows();
   if (controller_.has_value()) {
     status = controller_->SetRate(rate);
     if (!status.ok()) {
@@ -1468,14 +1588,23 @@ absl::StatusOr<PlaybackSnapshot> PlayerCore::GetSnapshot() const {
   RefreshAudioClock();
   result.media_time = clock_->Now(monotonic_micros_());
   bool found_audio_sink = false;
+  bool found_display = false;
+  result.output.overload_height =
+      overload_height_->load(std::memory_order_relaxed);
   for (const auto& track : tracks_) {
     if (track.frames != nullptr) {
       result.frames.dropped += track.frames->DroppedFrames();
     }
     if (track.decoder != nullptr) {
-      const DecoderChainStats stats = track.decoder->GetStats();
-      result.frames.dropped += stats.Dropped();
-      result.frames.corrupted += stats.corrupted;
+      result.frames.corrupted += track.decoder->GetStats().corrupted;
+    }
+    if (track.video_sink != nullptr && !found_display) {
+      const DisplayBox box = track.video_sink->GetDisplayBox();
+      if (box.width > 0 && box.height > 0) {
+        found_display = true;
+        result.output.display_width = box.width;
+        result.output.display_height = box.height;
+      }
     }
     if (track.audio_sink != nullptr && !found_audio_sink) {
       found_audio_sink = true;

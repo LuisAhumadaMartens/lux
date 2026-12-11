@@ -43,6 +43,8 @@ struct PlayerOptions {
   TraceSink trace_sink;
   std::function<void(std::string_view line)> evidence_sink;
   bool headless = false;
+  int headless_display_width = 0;
+  int headless_display_height = 0;
   int preroll_ms = 500;
   FastSeekSnap fast_seek_snap = FastSeekSnap::kPrevious;
   int text_cue_memory_budget_kb = 1024;

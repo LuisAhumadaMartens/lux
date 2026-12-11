@@ -18,8 +18,10 @@
 namespace penumbra {
 
 absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(
-    bool headless, std::optional<std::string> ca_bundle_path) {
+    bool headless, std::optional<std::string> ca_bundle_path,
+    DisplayBox headless_display) {
   static_cast<void>(headless);
+  static_cast<void>(headless_display);
   if (ca_bundle_path.has_value()) {
     return absl::InvalidArgumentError("the browser owns the certificate store");
   }

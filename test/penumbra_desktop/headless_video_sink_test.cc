@@ -102,6 +102,24 @@ class HeadlessVideoSinkTest : public ::testing::Test {
   std::optional<MediaTime> clock_ = MediaTime::Zero();
 };
 
+TEST_F(HeadlessVideoSinkTest, ReportsAnUnknownDisplayUnlessGivenOne) {
+  EXPECT_EQ(MakeSink()->GetDisplayBox(), DisplayBox{});
+}
+
+TEST_F(HeadlessVideoSinkTest, ReportsTheDisplayItWasGiven) {
+  const HeadlessVideoSink sink(
+      control_, [this] { return clock_; }, nullptr,
+      DisplayBox{.width = 640, .height = 360});
+  EXPECT_EQ(sink.GetDisplayBox(), (DisplayBox{.width = 640, .height = 360}));
+}
+
+TEST_F(HeadlessVideoSinkTest, AHalfKnownDisplayIsReportedAsUnknown) {
+  const HeadlessVideoSink sink(
+      control_, [this] { return clock_; }, nullptr,
+      DisplayBox{.width = 640, .height = 0});
+  EXPECT_EQ(sink.GetDisplayBox(), DisplayBox{});
+}
+
 TEST_F(HeadlessVideoSinkTest, TakesTheDueFrameAtOnceAfterStart) {
   auto sink = MakeSink();
   ASSERT_TRUE(sink->Start(source_).ok());

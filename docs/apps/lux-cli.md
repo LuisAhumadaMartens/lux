@@ -27,6 +27,8 @@ For extensionless HLS and DASH manifests served as `text/plain`, run
 These smoke tests invoke the command-line tool without flags and check media requests and successful exit;
 they do not verify frame presentation.
 
+`--display-size <width>x<height>` gives a headless run a display of that many pixels, so that the player reports it as the video area in `PlaybackSnapshot::output` and rendition selection is capped as it would be in a window of that size ([adaptation limits](../architecture/adaptation-limits.md)). Both values must be positive integers, and the option requires `--headless`. Without it a headless run reports an unknown display and selection is not capped by display size. A windowed run reports its own drawable size.
+
 `--ca-bundle <path>` selects a PEM CA bundle for this player's HTTPS requests, replacing the default trust bundle. On macOS it bypasses SecTrust and the Keychain trust store. Certificate chain and hostname verification remain enabled. This creation-time transport option is not a runtime setting and has no effect on file or HTTP sources.
 
 The HTTPS integration test generates a short-lived localhost-only certificate with the `openssl` command, checks that

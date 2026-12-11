@@ -408,6 +408,12 @@ void GpuPresenter::RefreshDisplayState() {
     if (density > 0.0F) {
       pixel_density_ = density;
     }
+    int width = 0;
+    int height = 0;
+    if (SDL_GetWindowSizeInPixels(options_.window, &width, &height) &&
+        width > 0 && height > 0) {
+      published_target_.Store(PixelSize{.width = width, .height = height});
+    }
     const RefreshRate rate = ReadWindowRefreshRate(options_.window);
     if (rate.hertz != refresh_rate_.hertz) {
       refresh_rate_ = rate;
@@ -513,6 +519,7 @@ absl::Status GpuPresenter::ResizeOffscreen(PixelSize logical_size,
   SDL_WaitForGPUIdle(context_->device);
   offscreen_target_ = *std::move(target);
   target_pixels_ = pixels;
+  published_target_.Store(pixels);
   pixel_density_ = pixel_density;
   return absl::OkStatus();
 }
@@ -826,6 +833,7 @@ absl::Status GpuPresenter::Present(const PresentRequest& request) {
     return absl::OkStatus();
   }
   target_pixels_ = target->size;
+  published_target_.Store(target_pixels_);
   const absl::StatusOr<OverlayFrame> overlay =
       BuildOverlayFrame(commands, *target);
   if (!overlay.ok()) {
