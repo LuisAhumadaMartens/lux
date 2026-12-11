@@ -410,7 +410,7 @@ that implement them, not through this ADR:
   [WebM container guidelines](https://www.webmproject.org/docs/container/)
 - [RFC 8216 §3.4: packed audio](https://www.rfc-editor.org/rfc/rfc8216#section-3.4),
   [Apple: timed metadata for HTTP Live Streaming](https://developer.apple.com/library/archive/documentation/AudioVideo/Conceptual/HTTP_Live_Streaming_Metadata_Spec/Introduction/Introduction.html),
-  [ID3 v2.4 structure](https://id3.org/id3v2.4.0-structure),
+  [ID3 v2.4 structure](https://github.com/id3/ID3v2.4/blob/516075e38ff648a6390e48aff490abed987d3199/id3v2.40-structure.txt),
   [AOM: carriage of ID3 timed metadata in CMAF](https://aomediacodec.github.io/id3-emsg/)
 - [ATSC A/53: digital television standard (Part 4, captions in SEI)](https://www.atsc.org/atsc-documents/a53-atsc-digital-television-standard/)
 - [RFC 6381: codecs and profiles parameters](https://www.rfc-editor.org/rfc/rfc6381),
