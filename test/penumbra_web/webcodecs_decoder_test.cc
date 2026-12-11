@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -505,7 +506,7 @@ TEST(WebCodecsDecoderTest, RejectsAWriteThatExceedsTheGrant) {
 TEST(WebCodecsDecoderTest, RejectsAWriteWithoutAGrant) {
   const Harness harness;
   EXPECT_EQ(harness.Write({Sample(kVideoTrack, 0, true)}).code(),
-            absl::StatusCode::kInvalidArgument);
+            absl::StatusCode::kFailedPrecondition);
   harness.Configured();
   ASSERT_TRUE(harness
                   .Write({Sample(kVideoTrack, 0, true),
@@ -514,7 +515,7 @@ TEST(WebCodecsDecoderTest, RejectsAWriteWithoutAGrant) {
                           Sample(kVideoTrack, 3000, false)})
                   .ok());
   EXPECT_EQ(harness.Write({Sample(kVideoTrack, 4000, false)}).code(),
-            absl::StatusCode::kInvalidArgument);
+            absl::StatusCode::kFailedPrecondition);
 }
 
 TEST(WebCodecsDecoderTest, RejectsSamplesOfAnotherTrackOrWithoutData) {
@@ -1372,6 +1373,31 @@ TEST(WebCodecsDecoderAudioTest, KeepsTheQueueWhenAnOutputMatchesNothing) {
   EXPECT_EQ(buffers[0]->presentation_time, MediaTime::FromMicroseconds(500000));
   EXPECT_EQ(buffers[1]->frame_count, 480);
   EXPECT_EQ(buffers[1]->presentation_time, MediaTime::FromMicroseconds(100000));
+}
+
+TEST(WebCodecsDecoderAudioTest, PrefersAnExactMatchToAnEarlierApproximateOne) {
+  const Harness harness(MonoAudioStream());
+  harness.Configured();
+  WriteEach(harness,
+            {Sample(kAudioTrack, 0, false, 40000), AudioPacket(20000)});
+  OutputAudio(harness, 20000, 960);
+  const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
+  ASSERT_EQ(buffers.size(), 1U);
+  EXPECT_EQ(buffers.front()->presentation_time,
+            MediaTime::FromMicroseconds(20000));
+}
+
+TEST(WebCodecsDecoderAudioTest, RejectsAnExtremelyDistantTimestampMatch) {
+  const Harness harness(MonoAudioStream());
+  harness.Configured();
+  constexpr int64_t kDistantTime =
+      std::numeric_limits<int64_t>::max() / 2 + 100000;
+  WriteEach(harness, {AudioPacket(-kDistantTime)});
+  OutputAudio(harness, kDistantTime, 960);
+  const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
+  ASSERT_EQ(buffers.size(), 1U);
+  EXPECT_EQ(buffers.front()->presentation_time,
+            MediaTime::FromMicroseconds(kDistantTime));
 }
 
 TEST(WebCodecsDecoderAudioTest, ASeekForgetsThePacketsOfTheOldPosition) {

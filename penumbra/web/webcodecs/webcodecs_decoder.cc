@@ -142,7 +142,10 @@ class WebCodecsDecoder final : public Decoder {
     if (auto status = CheckUsable(ticket); !status.ok() || ticket < ticket_) {
       return status;
     }
-    if (samples.empty() || samples.size() > grant_ || eos_requested_) {
+    if (grant_ == 0 || eos_requested_) {
+      return absl::FailedPreconditionError("write without an active grant");
+    }
+    if (samples.empty() || samples.size() > grant_) {
       return absl::InvalidArgumentError("write does not match the grant");
     }
     auto chunks = PrepareChunks(samples);
@@ -412,23 +415,31 @@ class WebCodecsDecoder final : public Decoder {
   SampleTiming TakeAudioTiming(int64_t timestamp_us, int64_t output_micros) {
     SampleTiming unmatched;
     unmatched.presentation = MediaTime::FromMicroseconds(timestamp_us);
+    const MediaTime timestamp = unmatched.presentation;
+    auto match = audio_timing_.end();
+    TimeDelta closest = TimeDelta::Infinite();
     for (auto entry = audio_timing_.begin(); entry != audio_timing_.end();
          ++entry) {
-      const auto presentation = entry->presentation.InMicroseconds();
+      const MediaTime presentation = entry->presentation;
       int64_t span = output_micros;
       if (entry->duration.is_finite()) {
         span = std::max(span, entry->duration.InMicroseconds());
       }
-      const int64_t distance = timestamp_us > presentation
-                                   ? timestamp_us - presentation
-                                   : presentation - timestamp_us;
-      if (distance <= span / 2) {
-        const SampleTiming matched = *entry;
-        audio_timing_.erase(audio_timing_.begin(), entry + 1);
-        return matched;
+      const TimeDelta distance = timestamp < presentation
+                                     ? presentation - timestamp
+                                     : timestamp - presentation;
+      if (distance < closest &&
+          distance <= TimeDelta::FromMicroseconds(span / 2)) {
+        match = entry;
+        closest = distance;
       }
     }
-    return unmatched;
+    if (match == audio_timing_.end()) {
+      return unmatched;
+    }
+    const SampleTiming matched = *match;
+    audio_timing_.erase(audio_timing_.begin(), match + 1);
+    return matched;
   }
 
   SampleTiming TakeTiming(int64_t timestamp_us,
