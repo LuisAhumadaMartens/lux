@@ -35,6 +35,7 @@ namespace {
 
 constexpr std::int64_t kLinkBitsPerSecond = 20'000'000;
 constexpr std::int64_t kFirstMeasuredStep = 5;
+constexpr std::size_t kSingleFragmentBytes = 14558;
 
 class SharedLinkTransport final : public penumbra::HttpTransport {
  public:
@@ -143,13 +144,21 @@ std::optional<std::int64_t> MeasuredThroughputKbps(
   return value;
 }
 
-std::int64_t LastMeasuredKbps(int max_media_requests_per_stream) {
+struct LinkRun {
+  bool top_first = true;
+  std::int64_t bits_per_second = kLinkBitsPerSecond;
+  std::vector<uint8_t> body = ReadLadderSegmentFixture();
+  std::uint64_t min_sample_bytes = 16384;
+  int max_media_requests_per_stream = 1;
+};
+
+std::vector<penumbra::HttpRequest> RequestsOf(const LinkRun& run) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config;
-  config.presentation = MakeLadderPresentation(true);
+  config.presentation = MakeLadderPresentation(run.top_first);
   config.manifest_url = "https://cdn.example/manifest.mpd";
   const auto transport = std::make_shared<SharedLinkTransport>(
-      ReadLadderSegmentFixture(), kLinkBitsPerSecond, &environment.clock());
+      run.body, run.bits_per_second, &environment.clock());
   config.transport = transport;
   const auto runner =
       environment.CreateSequencedTaskRunner(base::TaskPriority::kControl);
@@ -158,12 +167,14 @@ std::int64_t LastMeasuredKbps(int max_media_requests_per_stream) {
   config.jitter = std::make_shared<fetch::SeededJitter>(1);
   config.fetch.max_concurrent_requests = 4;
   config.fetch.max_media_requests = 4;
-  config.fetch.max_media_requests_per_stream = max_media_requests_per_stream;
+  config.fetch.max_media_requests_per_stream =
+      run.max_media_requests_per_stream;
+  config.fetch.link_min_sample_bytes = run.min_sample_bytes;
   config.cmcd = CmcdOptions{.enabled = true, .query = true, .content_id = {}};
   auto created = AdaptiveSource::Create(std::move(config));
   EXPECT_TRUE(created.ok()) << created.status();
   if (!created.ok()) {
-    return -1;
+    return {};
   }
   const std::unique_ptr<AdaptiveSource> source = std::move(*created);
   const auto sink = std::make_shared<DiscardingSink>();
@@ -186,11 +197,24 @@ std::int64_t LastMeasuredKbps(int max_media_requests_per_stream) {
   runner->PostTask([&] { source->Close(); });
   environment.RunUntilIdle();
   EXPECT_FALSE(sink->error.has_value());
+  return transport->Requests();
+}
+
+std::int64_t LastMeasuredKbps(const LinkRun& run) {
   std::int64_t measured = -1;
-  for (const penumbra::HttpRequest& sent : transport->Requests()) {
+  for (const penumbra::HttpRequest& sent : RequestsOf(run)) {
     measured = MeasuredThroughputKbps(sent).value_or(measured);
   }
   return measured;
+}
+
+std::vector<std::string> LadderUrls(
+    const std::vector<penumbra::HttpRequest>& requests) {
+  std::vector<std::string> urls;
+  for (const penumbra::HttpRequest& request : requests) {
+    urls.push_back(request.url);
+  }
+  return urls;
 }
 
 void ExpectWithinTenPercentOfTheLink(std::int64_t measured_kbps) {
@@ -200,11 +224,37 @@ void ExpectWithinTenPercentOfTheLink(std::int64_t measured_kbps) {
 }
 
 TEST(AdaptiveSourceLinkTest, OneRequestPerStreamMeasuresTheLink) {
-  ExpectWithinTenPercentOfTheLink(LastMeasuredKbps(1));
+  ExpectWithinTenPercentOfTheLink(LastMeasuredKbps(LinkRun{}));
 }
 
 TEST(AdaptiveSourceLinkTest, OverlappingRequestsStillMeasureTheWholeLink) {
-  ExpectWithinTenPercentOfTheLink(LastMeasuredKbps(4));
+  LinkRun run;
+  run.max_media_requests_per_stream = 4;
+  ExpectWithinTenPercentOfTheLink(LastMeasuredKbps(run));
+}
+
+TEST(AdaptiveSourceLinkTest,
+     ASampleBelowTheDefaultMinimumIsEstimatedWhenConfigured) {
+  LinkRun run;
+  run.body = ReadLadderSegmentFixture();
+  run.body.resize(kSingleFragmentBytes);
+  ASSERT_LT(run.body.size(), std::size_t{16384});
+  run.min_sample_bytes = 1000;
+  ExpectWithinTenPercentOfTheLink(LastMeasuredKbps(run));
+}
+
+TEST(AdaptiveSourceLinkTest, ADownSwitchAppliesToTheNextSegmentRequest) {
+  LinkRun run;
+  run.bits_per_second = 2'000'000;
+  const std::vector<std::string> renditions =
+      LadderRenditions(LadderUrls(RequestsOf(run)));
+  ASSERT_GE(renditions.size(), 3U);
+  EXPECT_EQ(renditions.front(), "p2160");
+  EXPECT_EQ(renditions.at(1), "p360");
+  for (const std::string& rendition : renditions) {
+    EXPECT_TRUE(rendition == "p2160" || rendition == "p360") << rendition;
+  }
+  EXPECT_EQ(std::ranges::count(renditions, "p2160"), 1);
 }
 
 }

@@ -95,7 +95,10 @@ init, media, prefetch), then by segment start time, then by stream. A request st
 A request that is blocked by a cap stays queued while a lower-ranked candidate of another class may start. The per-stream
 limit counts only `kMedia` requests, so the next segment of a stream starts when the previous one completes, an ABR decision
 applies to the next segment, and audio and video still fetch in parallel. Initialisation segments, keys, indexes and
-prefetches do not count against it ([ABR decisions](abr-decisions.md)). Priority
+prefetches do not count against it ([ABR decisions](abr-decisions.md)). When a media request completes and the fetcher has a
+timing sink, the stream's next media request waits for one task on the fetcher's runner. The sink posts its rendition
+decision from the completion callbacks, which run first, so the decision applies before the next segment is committed
+to a rendition. Delivery to the sink, other streams and the other classes do not wait. Priority
 hints follow the class: prefetch is `kLow`, media `kNormal`, the rest `kHigh`. `ValidateFetchConfig` checks the
 ranges. The defaults are starting values. The settings keys `streaming.fetch.max_concurrent_requests`,
 `streaming.fetch.max_concurrent_requests_per_host` and `streaming.init_cache.max_entries` map onto `FetchConfig`
@@ -382,7 +385,7 @@ source](adaptive-source.md)). The fetcher does not depend on `umbra::demux`.
 ## Timing for ABR
 
 The fetcher owns one `umbra::abr::LinkMeter`, constructed with `FetchConfig::link_min_sample_bytes` (the setting
-`abr.bandwidth.min_sample_bytes`, default 16 KiB), and feeds it every request that is not a manifest request: init, key,
+`abr.bandwidth.min_sample_bytes`, default 16 KiB), and feeds it every request except the index and playlist loads, which are manifests: init, key,
 media and prefetch requests of both streams share one link. The request identifier is the transfer identifier.
 
 | Event | Call |
@@ -391,13 +394,15 @@ media and prefetch requests of both streams share one link. The request identifi
 | The response is complete and valid | `OnComplete(id, request start, response start, completion, cache_hit)` |
 | The request is cancelled or fails after its first chunk | `OnAbandoned(id, arrival of its last chunk)` |
 
-The meter returns a `LinkSample` when a completion leaves at least the minimum number of bytes in its window. The fetcher
-reports it to the `TransferTimingSink` as a `TransferSample`: the kind and request class of the completing request,
+The meter returns a `LinkSample` when a completion leaves at least the minimum number of bytes in its window and every
+transfer that delivered bytes into that window has completed, because the transport reports a cache hit only at
+completion. The adaptive source gives its bandwidth estimator the same minimum, so a window is never discarded a second
+time. The fetcher reports it to the `TransferTimingSink` as a `TransferSample`: the kind and request class of the completing request,
 the bytes of the window, the busy time of the link as `transfer_time`, the time to first byte of the completing request
 and the coarse-timing flag. Four media requests that overlap for four seconds give one sample of their combined bytes
 over four seconds, not four samples that each read a quarter of the link. A cancelled request's bytes stay in the window and
 appear in the next sample. A cache hit's bytes appear in none. A completion that leaves the window below the minimum
-gives no sample, and its bytes join the next one. A manifest request gives none.
+gives no sample, and its bytes join the next one. An index or playlist request gives none.
 
 `ResponseHints` carries the CMSD values of a completed media response ([CMSD hints](#cmsd-hints)) and is
 reported whether or not the completion produced a sample.

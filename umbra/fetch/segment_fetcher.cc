@@ -146,6 +146,7 @@ struct Stream {
   absl::Status error;
   bool end_reported = false;
   bool waiting = false;
+  bool awaiting_decision = false;
   std::optional<StreamRestart> restart;
 };
 
@@ -163,6 +164,7 @@ struct Request {
   bool expect_partial = false;
   std::vector<penumbra::SharedBytes> parts;
   absl::Duration last_arrival = absl::ZeroDuration();
+  bool link_measured = false;
   bool metered = false;
   std::unique_ptr<penumbra::Aes128CbcDecryptor> decryptor;
   std::vector<std::uint8_t> plaintext;
@@ -695,6 +697,7 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
   void ReportResponseHints(StreamKind kind, const Request& request) const;
   [[nodiscard]] bool MediaSlotFree(StreamKind kind,
                                    RequestClass request_class) const;
+  void HoldMediaSlotForDecision(StreamKind kind);
   absl::Status FinishBody(StreamKind kind, Request& request, Item& item);
   void CacheCompletedItem(const Item& item);
   absl::StatusOr<KeyTarget> QueueKey(Stream& stream,
@@ -1630,6 +1633,7 @@ absl::Status SegmentFetcher::Impl::StartItem(StreamKind kind, Item& item,
   }
   tracked.kind = kind;
   tracked.request_class = request_class;
+  tracked.link_measured = item.kind != ItemKind::kIndex;
   tracked.host = HostOf(item.url);
   tracked.url = item.url;
   tracked.wire_url = request.url;
@@ -1816,7 +1820,7 @@ void SegmentFetcher::Impl::HandleChunk(uint64_t id, penumbra::HttpChunk chunk) {
     return;
   }
   request.bytes += chunk.data.size();
-  if (request.request_class != RequestClass::kManifest) {
+  if (request.link_measured) {
     request.metered = true;
     request.last_arrival = chunk.arrival_time;
     link_meter_.OnBytes(id, chunk.data.size(), chunk.arrival_time);
@@ -1876,7 +1880,7 @@ void SegmentFetcher::Impl::ReportResponseHints(StreamKind kind,
 void SegmentFetcher::Impl::RecordTransferSample(
     uint64_t id, StreamKind kind, Request& request,
     const penumbra::HttpMetrics& metrics) {
-  if (request.request_class == RequestClass::kManifest) {
+  if (!request.link_measured) {
     return;
   }
   ReportResponseHints(kind, request);
@@ -1903,12 +1907,30 @@ bool SegmentFetcher::Impl::MediaSlotFree(StreamKind kind,
   if (request_class != RequestClass::kMedia) {
     return true;
   }
+  if (StreamOf(kind).awaiting_decision) {
+    return false;
+  }
   const auto in_flight =
       std::ranges::count_if(requests_, [&](const auto& entry) {
         return entry.second.kind == kind &&
                entry.second.request_class == RequestClass::kMedia;
       });
   return std::cmp_less(in_flight, config_.max_media_requests_per_stream);
+}
+
+void SegmentFetcher::Impl::HoldMediaSlotForDecision(StreamKind kind) {
+  Stream& stream = StreamOf(kind);
+  if (stream.awaiting_decision) {
+    return;
+  }
+  stream.awaiting_decision = true;
+  const std::weak_ptr<Impl> weak = weak_from_this();
+  static_cast<void>(deps_.runner->PostTask([weak, kind] {
+    if (const std::shared_ptr<Impl> self = weak.lock()) {
+      self->StreamOf(kind).awaiting_decision = false;
+      self->Schedule();
+    }
+  }));
 }
 
 absl::Status SegmentFetcher::Impl::FinishBody(StreamKind kind, Request& request,
@@ -2012,7 +2034,12 @@ void SegmentFetcher::Impl::HandleComplete(
   }
   item->state = ItemState::kDone;
   CacheCompletedItem(*item);
+  const bool reports_to_timing =
+      request.request_class == RequestClass::kMedia && deps_.timing != nullptr;
   ReleaseRequest(id, false);
+  if (reports_to_timing) {
+    HoldMediaSlotForDecision(kind);
+  }
   Schedule();
 }
 

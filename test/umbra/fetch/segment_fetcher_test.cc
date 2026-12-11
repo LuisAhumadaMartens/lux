@@ -1914,6 +1914,149 @@ TEST(SegmentFetcherTest, ACacheHitContributesNoBytesToASample) {
   EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 5U);
 }
 
+TEST(SegmentFetcherTest, ADecisionPostedByTheSinkAppliesToTheNextMediaRequest) {
+  Fixture fixture;
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.policy->Set(Seconds(8), Seconds(8));
+  fixture.Create(config);
+  const auto lower = MakeTrack(
+      "v2", StreamKind::kVideo,
+      MakeIndex(IndexOptions().Base("https://cdn.test/v2").Count(5).NoInit()));
+  bool decided = false;
+  fixture.timing->on_sample = [&](const TransferSample& sample) {
+    static_cast<void>(sample);
+    if (decided) {
+      return;
+    }
+    decided = true;
+    fixture.runner->PostTask([&] {
+      StreamSelection selection;
+      selection.track = lower;
+      EXPECT_TRUE(fixture.fetcher
+                      ->SelectTrack(StreamKind::kVideo, std::move(selection),
+                                    SwitchMode::kAfterInFlight)
+                      .ok());
+    });
+  };
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo,
+                           MakeIndex(IndexOptions().Count(5).NoInit())));
+  EXPECT_THAT(fixture.Log(), ElementsAre("media https://cdn.test/v1/seg0.m4s"));
+
+  fixture.Run([&] { fixture.transport->Pump(4); });
+
+  ASSERT_TRUE(decided);
+  ASSERT_GE(fixture.Log().size(), 2U);
+  EXPECT_EQ(fixture.Log().at(1), "media https://cdn.test/v2/seg1.m4s");
+  for (const std::string& line : fixture.Log()) {
+    EXPECT_EQ(line.find("v1/seg1.m4s"), std::string::npos) << line;
+  }
+}
+
+TEST(SegmentFetcherTest, TheMediaSlotIsNotHeldWithoutATimingSink) {
+  Fixture fixture;
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo,
+                           MakeIndex(IndexOptions().Count(3).NoInit())));
+  fixture.Settle();
+  EXPECT_THAT(fixture.sink->MediaSequences(StreamKind::kVideo),
+              ElementsAre(0, 1, 2));
+}
+
+TEST(SegmentFetcherTest, AnIndexRequestGivesNoSample) {
+  Fixture fixture;
+  fixture.transport->SetSerialTimeline(true);
+  fixture.resolver->index = MakeIndex(IndexOptions().Count(2).NoInit());
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeDeferredTrack("v1", "https://cdn.test/v1/media.m3u8"));
+  fixture.Settle();
+  ASSERT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 2U);
+  uint64_t total = 0;
+  for (const TransferSample& sample : fixture.timing->samples) {
+    EXPECT_EQ(sample.request_class, penumbra::RequestClass::kMedia);
+    total += sample.bytes;
+  }
+  EXPECT_EQ(total, 2000U);
+}
+
+TEST(SegmentFetcherTest, AKeyRequestFeedsTheLinkMeter) {
+  Fixture fixture;
+  fixture.transport->SetSerialTimeline(true);
+  auto crypto = std::make_shared<PassThroughCryptoProvider>();
+  fixture.sink->stream_media = true;
+  ASSERT_TRUE(fixture.transport->SetScript(EncryptedBodyScript()).ok());
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.Run([&] {
+    FetcherDependencies dependencies;
+    dependencies.transport = fixture.transport;
+    dependencies.crypto = crypto;
+    dependencies.runner = fixture.runner;
+    dependencies.sink = fixture.sink;
+    dependencies.policy = fixture.policy;
+    dependencies.timing = fixture.timing;
+    dependencies.resolver = fixture.resolver;
+    auto created = SegmentFetcher::Create(std::move(dependencies), config);
+    ASSERT_TRUE(created.ok()) << created.status();
+    fixture.fetcher = *std::move(created);
+  });
+  fixture.Select(StreamKind::kVideo, MakeTrack("video", StreamKind::kVideo,
+                                               MakeEncryptedIndex(1, "video")));
+  fixture.Settle();
+  const size_t requests = fixture.transport->Requests().size();
+  ASSERT_GE(requests, 2U);
+  uint64_t total = 0;
+  size_t key_samples = 0;
+  for (const TransferSample& sample : fixture.timing->samples) {
+    total += sample.bytes;
+    if (sample.request_class == penumbra::RequestClass::kManifest) {
+      ++key_samples;
+    }
+  }
+  EXPECT_EQ(total, 16U * requests);
+  EXPECT_EQ(key_samples, 1U);
+}
+
+TEST(SegmentFetcherTest, ACacheHitOverlappingANetworkRequestLeavesNoBytes) {
+  Fixture fixture;
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.Create(config);
+  penumbra::test::HttpScript network =
+      LinkScript(1'000'000, absl::Milliseconds(1000));
+  network.response_start = absl::Milliseconds(500);
+  ASSERT_TRUE(fixture.transport->SetScript(std::move(network)).ok());
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo,
+                           MakeIndex(IndexOptions().Count(1).NoInit())));
+  penumbra::test::HttpScript cached =
+      LinkScript(4'000'000, absl::Milliseconds(2000));
+  cached.chunks.front().arrival_time = absl::Milliseconds(100);
+  cached.cache_hit = true;
+  ASSERT_TRUE(fixture.transport->SetScript(std::move(cached)).ok());
+  fixture.Select(
+      StreamKind::kAudio,
+      MakeTrack(
+          "a1", StreamKind::kAudio,
+          MakeIndex(
+              IndexOptions().Base("https://cdn.test/a1").Count(1).NoInit())));
+  ASSERT_THAT(fixture.Log(), SizeIs(2));
+
+  fixture.Settle();
+
+  ASSERT_THAT(fixture.timing->samples, SizeIs(1));
+  const TransferSample& sample = fixture.timing->samples.front();
+  EXPECT_EQ(sample.bytes, 1'000'000U);
+  EXPECT_EQ(sample.transfer_time, absl::Milliseconds(500));
+  EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kVideo).size(), 1U);
+  EXPECT_EQ(fixture.sink->MediaSequences(StreamKind::kAudio).size(), 1U);
+}
+
 TEST(SegmentFetcherTest, ResponseHintsCarryCmsdValuesOfMediaResponses) {
   Fixture fixture;
   penumbra::test::HttpScript script = BodyScript();

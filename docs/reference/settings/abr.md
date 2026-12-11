@@ -8,7 +8,7 @@
 
 ## `abr.bandwidth.min_sample_bytes`
 
-Minimum bytes the link must carry before the fetcher reports a bandwidth sample; a smaller window joins the next sample. Manifests and cache hits add no bytes. The default is 16 KiB.
+Minimum bytes the link must carry before the fetcher reports a bandwidth sample, and the smallest sample the bandwidth estimator accepts; a smaller window joins the next sample. Manifests and cache hits add no bytes. The default is 16 KiB.
 
 | Field | Value |
 |-------|-------|

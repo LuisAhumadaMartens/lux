@@ -82,6 +82,13 @@
 namespace umbra::pipeline {
 namespace {
 
+abr::BandwidthEstimatorConfig EstimatorConfigFor(
+    std::uint64_t min_sample_bytes) {
+  abr::BandwidthEstimatorConfig estimator;
+  estimator.min_sample_bytes = min_sample_bytes;
+  return estimator;
+}
+
 constexpr size_t kMaxDemuxSteps = 100000;
 constexpr uint32_t kVideoPipelineTrack = 1;
 constexpr uint32_t kAudioPipelineTrack = 2;
@@ -866,7 +873,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
                 ? nullptr
                 : PickTrack(*config_.presentation, penumbra::StreamType::kAudio,
                             config_.initial_audio_track)),
-        bandwidth_estimator_(abr::CreateBandwidthEstimator()),
+        bandwidth_estimator_(abr::CreateBandwidthEstimator(
+            EstimatorConfigFor(config_.fetch.link_min_sample_bytes))),
         abr_policy_(abr::CreateAbrPolicy()),
         hls_live_timeline_(config_.presentation->protocol ==
                                manifest::Protocol::kHls &&
