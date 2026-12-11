@@ -1407,7 +1407,7 @@ TEST(SegmentFetcherTest, AMovedHoldReleasesOnlyOnce) {
       StreamKind::kVideo,
       MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
   fixture.Run([&] {
-    SegmentFetcher::Hold moved(std::move(*original));
+    const SegmentFetcher::Hold moved(std::move(*original));
     original.reset();
     EXPECT_EQ(fixture.InFlight(), 0U);
   });

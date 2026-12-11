@@ -2067,7 +2067,7 @@ SegmentFetcher::Hold::~Hold() { Release(); }
 
 void SegmentFetcher::Hold::Release() {
   if (impl_ != nullptr) {
-    std::shared_ptr<Impl> impl = std::move(impl_);
+    const std::shared_ptr<Impl> impl = std::move(impl_);
     impl->ReleaseScheduleHold();
   }
 }
