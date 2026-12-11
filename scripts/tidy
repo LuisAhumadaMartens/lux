@@ -14,7 +14,11 @@ def main():
     parser = argparse.ArgumentParser(description="Lint every Lux debug TU")
     parser.add_argument("-p", default=str(ROOT / "build/debug"))
     parser.add_argument("-j", type=int, default=2)
+    parser.add_argument("--shard", type=int, default=1)
+    parser.add_argument("--shard-count", type=int, default=1)
     args = parser.parse_args()
+    if not 1 <= args.shard <= args.shard_count:
+        parser.error("--shard must be between 1 and --shard-count")
     tidy = llvm_tool("clang-tidy")
     clang = llvm_tool("clang++")
     runner = pathlib.Path(tidy).parent / "run-clang-tidy"
@@ -24,7 +28,10 @@ def main():
             raise RuntimeError("run-clang-tidy must accompany the pinned LLVM")
         runner = pathlib.Path(found)
     build = pathlib.Path(args.p).resolve()
-    files = {str(file) for file, _ in translation_units(build)}
+    all_files = sorted({str(file) for file, _ in translation_units(build)})
+    files = all_files[args.shard - 1::args.shard_count]
+    if not files:
+        parser.error("the selected shard has no translation units")
     extra = []
     if sys.platform == "darwin":
         resource = subprocess.check_output(
@@ -34,8 +41,8 @@ def main():
     result = subprocess.run(
         [sys.executable, str(runner), "-p", str(build), "-j", str(args.j),
          f"-clang-tidy-binary={tidy}", "-warnings-as-errors=*",
-         *extra, *[f"^{re.escape(file)}$" for file in sorted(files)]])
-    if result.returncode:
+         *extra, *[f"^{re.escape(file)}$" for file in files]])
+    if result.returncode or args.shard != 1:
         return result.returncode
     return subprocess.run(
         [sys.executable, str(ROOT / "tools/ci/check_cpp_policy.py"),
