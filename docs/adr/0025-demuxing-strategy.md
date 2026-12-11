@@ -419,9 +419,9 @@ that implement them, not through this ADR:
   [`SeekMap`](https://github.com/androidx/media/blob/release/libraries/extractor/src/main/java/androidx/media3/extractor/SeekMap.java),
   [MP4 `BoxParser` (edit lists and gapless)](https://github.com/androidx/media/blob/release/libraries/extractor/src/main/java/androidx/media3/extractor/mp4/BoxParser.java),
   [`TimestampAdjuster`](https://github.com/androidx/media/blob/release/libraries/common/src/main/java/androidx/media3/common/util/TimestampAdjuster.java)
-- Chromium: [MP4 `track_run_iterator.cc` (edit lists)](https://chromium.googlesource.com/chromium/src/+/main/media/formats/mp4/track_run_iterator.cc),
-  [MP2T `timestamp_unroller.h`](https://chromium.googlesource.com/chromium/src/+/main/media/formats/mp2t/timestamp_unroller.h),
-  [`ffmpeg_demuxer.h`](https://chromium.googlesource.com/chromium/src/+/main/media/filters/ffmpeg_demuxer.h),
+- Chromium: [MP4 `track_run_iterator.cc` (edit lists)](https://github.com/chromium/chromium/blob/main/media/formats/mp4/track_run_iterator.cc),
+  [MP2T `timestamp_unroller.h`](https://github.com/chromium/chromium/blob/main/media/formats/mp2t/timestamp_unroller.h),
+  [`ffmpeg_demuxer.h`](https://github.com/chromium/chromium/blob/main/media/filters/ffmpeg_demuxer.h),
   [The Rule of 2](https://github.com/chromium/chromium/blob/main/docs/security/rule-of-2.md)
 - FFmpeg: [`avio.h` (custom I/O)](https://ffmpeg.org/doxygen/trunk/avio_8h.html),
   [packet side data](https://ffmpeg.org/doxygen/trunk/group__lavc__packet__side__data.html),

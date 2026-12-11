@@ -108,7 +108,7 @@ use `CMAKE_CXX_STANDARD 23`, `CMAKE_CXX_STANDARD_REQUIRED ON` and
 
 - [D-36: C++ language standard and library feature policy](https://github.com/LuisAhumadaMartens/lux/issues/274)
 - [Google C++ Style Guide: C++ version](https://google.github.io/styleguide/cppguide.html#C++_Version)
-- [Chromium: Modern C++ use in Chromium](https://chromium.googlesource.com/chromium/src/+/main/styleguide/c++/c++-features.md)
+- [Chromium: Modern C++ use in Chromium](https://github.com/chromium/chromium/blob/main/styleguide/c%2B%2B/c%2B%2B-features.md)
 - [Train IT: The result of the C++26 DIS ballot](https://train-it.eu/blog/cpp26-contracts-the-ballot-result/)
 - [cppreference: C++23 compiler support](https://en.cppreference.com/cpp/compiler_support/23)
 - [libc++: C++23 status](https://libcxx.llvm.org/Status/Cxx23.html)

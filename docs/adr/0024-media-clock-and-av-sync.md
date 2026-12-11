@@ -481,8 +481,8 @@ Chromium's estimator with hysteresis.
 - [EBU R 37: Relative timing of sound and vision components of a TV signal](https://tech.ebu.ch/docs/r/r037.pdf)
 - [Recommendation ITU-R BT.1359: Relative timing of sound and vision for broadcasting](https://www.itu.int/rec/R-REC-BT.1359/en)
 - [Chromium: media/filters/video_renderer_algorithm.h](https://github.com/chromium/chromium/blob/main/media/filters/video_renderer_algorithm.h) ·
-  [video_cadence_estimator.h](https://chromium.googlesource.com/chromium/src/+/main/media/filters/video_cadence_estimator.h) ·
-  [wall_clock_time_source.h](https://chromium.googlesource.com/chromium/src/+/main/media/base/wall_clock_time_source.h)
+  [video_cadence_estimator.h](https://github.com/chromium/chromium/blob/main/media/filters/video_cadence_estimator.h) ·
+  [wall_clock_time_source.h](https://github.com/chromium/chromium/blob/main/media/base/wall_clock_time_source.h)
 - [mpv manual: `--video-sync`](https://mpv.io/manual/stable/#video-sync) ·
   [options source, including `--video-sync-max-video-change` and `--video-sync-max-audio-change`](https://github.com/mpv-player/mpv/blob/master/DOCS/man/options.rst)
 - [Media3: DefaultMediaClock](https://github.com/androidx/media/blob/release/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/DefaultMediaClock.java) ·

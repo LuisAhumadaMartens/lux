@@ -143,8 +143,8 @@ budget applies to any single-threaded build, and the key was never released, so 
 ## References
 
 - [D-07 discussion](https://github.com/LuisAhumadaMartens/lux/issues/7)
-- [Chromium: policy_definitions (YAML)](https://chromium.googlesource.com/chromium/src/+/main/components/policy/resources/templates/policy_definitions/)
-- [Chromium: components/prefs/pref_value_store.h](https://chromium.googlesource.com/chromium/src/+/main/components/prefs/pref_value_store.h)
+- [Chromium: policy_definitions (YAML)](https://github.com/chromium/chromium/tree/main/components/policy/resources/templates/policy_definitions)
+- [Chromium: components/prefs/pref_value_store.h](https://github.com/chromium/chromium/blob/main/components/prefs/pref_value_store.h)
 - [GStreamer: gstparamspecs.h (mutable flags)](https://gitlab.freedesktop.org/gstreamer/gstreamer/-/blob/main/subprojects/gstreamer/gst/gstparamspecs.h)
 - [Shaka Player: Configuration tutorial](https://github.com/shaka-project/shaka-player/blob/main/docs/tutorials/config.md)
 - [TOML v1.0.0](https://toml.io/en/v1.0.0)
