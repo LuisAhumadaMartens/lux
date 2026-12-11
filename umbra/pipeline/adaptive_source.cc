@@ -82,13 +82,6 @@
 namespace umbra::pipeline {
 namespace {
 
-abr::BandwidthEstimatorConfig EstimatorConfigFor(
-    std::uint64_t min_sample_bytes) {
-  abr::BandwidthEstimatorConfig estimator;
-  estimator.min_sample_bytes = min_sample_bytes;
-  return estimator;
-}
-
 constexpr size_t kMaxDemuxSteps = 100000;
 constexpr uint32_t kVideoPipelineTrack = 1;
 constexpr uint32_t kAudioPipelineTrack = 2;
@@ -314,6 +307,34 @@ std::shared_ptr<const manifest::Track> PickTrack(
     }
   }
   return nullptr;
+}
+
+std::shared_ptr<const manifest::Track> InitialAudioTrack(
+    const AdaptiveSourceConfig& config, const manifest::Track* video) {
+  if (HasMuxedOnlyHlsAudio(*config.presentation, video) ||
+      (!config.initial_audio_track.has_value() &&
+       HasMuxedDefaultHlsAudio(*config.presentation, video))) {
+    return nullptr;
+  }
+  return PickTrack(*config.presentation, penumbra::StreamType::kAudio,
+                   config.initial_audio_track);
+}
+
+std::shared_ptr<abr::BandwidthEstimator> MakeBandwidthEstimator(
+    const AdaptiveSourceConfig& config) {
+  if (config.bandwidth_estimator == nullptr) {
+    abr::BandwidthEstimatorConfig estimator =
+        config.settings.has_value()
+            ? abr::ReadBandwidthEstimatorConfig(*config.settings)
+            : abr::BandwidthEstimatorConfig{};
+    estimator.min_sample_bytes = config.fetch.link_min_sample_bytes;
+    return abr::CreateBandwidthEstimator(estimator);
+  }
+  if (config.settings.has_value()) {
+    config.bandwidth_estimator->Reconfigure(
+        abr::ReadBandwidthEstimatorConfig(*config.settings));
+  }
+  return config.bandwidth_estimator;
 }
 
 std::shared_ptr<const manifest::Track> FindManifestTrack(
@@ -865,21 +886,18 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         video_track_(
             PickTrack(*config_.presentation, penumbra::StreamType::kVideo)),
         automatic_video_track_(video_track_),
-        audio_track_(
-            HasMuxedOnlyHlsAudio(*config_.presentation, video_track_.get()) ||
-                    (!config_.initial_audio_track.has_value() &&
-                     HasMuxedDefaultHlsAudio(*config_.presentation,
-                                             video_track_.get()))
-                ? nullptr
-                : PickTrack(*config_.presentation, penumbra::StreamType::kAudio,
-                            config_.initial_audio_track)),
-        bandwidth_estimator_(abr::CreateBandwidthEstimator(
-            EstimatorConfigFor(config_.fetch.link_min_sample_bytes))),
-        abr_policy_(abr::CreateAbrPolicy()),
+        audio_track_(InitialAudioTrack(config_, video_track_.get())),
+        bandwidth_estimator_(MakeBandwidthEstimator(config_)),
+        abr_policy_(config_.settings.has_value()
+                        ? abr::CreateAbrPolicy(
+                              abr::ReadAbrPolicyConfig(*config_.settings))
+                        : abr::CreateAbrPolicy()),
         hls_live_timeline_(config_.presentation->protocol ==
                                manifest::Protocol::kHls &&
                            config_.presentation->type ==
-                               manifest::PresentationType::kDynamic) {}
+                               manifest::PresentationType::kDynamic) {
+    ChooseStartupRendition();
+  }
 
   absl::Status Start(std::shared_ptr<SampleSink> sink) {
     sink_ = std::move(sink);
@@ -1944,6 +1962,90 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return result;
   }
 
+  struct AbrCandidates {
+    std::vector<std::shared_ptr<const manifest::Track>> tracks;
+    std::vector<abr::RenditionShape> shapes;
+    std::vector<abr::Rendition> renditions;
+    std::uint64_t current_id = 0;
+  };
+
+  AbrCandidates CollectAbrCandidates(
+      const manifest::SwitchingSet& set, const manifest::Track* current,
+      const std::shared_ptr<const manifest::Track>& audio) const {
+    AbrCandidates found;
+    for (const auto& candidate : set.tracks) {
+      if (!IsAutomaticVideoCandidate(*config_.presentation, candidate, audio)) {
+        continue;
+      }
+      const auto id = static_cast<std::uint64_t>(found.tracks.size()) + 1;
+      const auto* format =
+          std::get_if<manifest::VideoTrackFormat>(&candidate->format);
+      const std::int32_t height = format == nullptr ? 0 : format->height;
+      found.shapes.push_back(
+          {.width = format == nullptr ? 0 : format->width, .height = height});
+      found.renditions.push_back(
+          {.id = id,
+           .bitrate_bps = candidate->bandwidth_bps.value_or(0),
+           .height = height,
+           .frame_rate_numerator = 30,
+           .frame_rate_denominator = 1,
+           .score = 0.0,
+           .filter_id = candidate->id.Value()});
+      found.tracks.push_back(candidate);
+      if (current != nullptr && candidate->id == current->id) {
+        found.current_id = id;
+      }
+    }
+    return found;
+  }
+
+  std::int64_t NowMilliseconds() const {
+    return absl::ToInt64Milliseconds((config_.clock == nullptr
+                                          ? base::GetDefaultTickClock()
+                                          : *config_.clock)
+                                         .NowTicks()
+                                         .SinceOrigin());
+  }
+
+  void ChooseStartupRendition() {
+    if (video_track_ == nullptr ||
+        (config_.settings.has_value() &&
+         !config_.settings->Get(settings::kAbrEnabled))) {
+      return;
+    }
+    const manifest::SwitchingSet* set = OwningSet(video_track_);
+    if (set == nullptr || set->tracks.size() < 2) {
+      return;
+    }
+    AbrCandidates found = CollectAbrCandidates(*set, nullptr, audio_track_);
+    if (found.tracks.size() < 2) {
+      return;
+    }
+    abr::AbrSnapshot snapshot;
+    snapshot.bandwidth_estimate_bps =
+        bandwidth_estimator_->GetEstimate().bandwidth_bps;
+    snapshot.buffer_ms = -1;
+    snapshot.now_ms = NowMilliseconds();
+    snapshot.segment_duration_ms = 4000;
+    snapshot.force_frame_rate_change = true;
+    snapshot.current_rendition_id = 0;
+    snapshot.candidates = std::move(found.renditions);
+    snapshot.rendition_capabilities = RenditionCapabilitiesFor(found.tracks);
+    ApplyFilterPolicy(snapshot, AdaptationLimits{}, found.shapes);
+    const abr::AbrDecision decision = abr_policy_->Decide(snapshot);
+    if (decision.rendition_id == 0 ||
+        decision.rendition_id > found.tracks.size()) {
+      return;
+    }
+    const auto& chosen = found.tracks[decision.rendition_id - 1];
+    if (chosen == video_track_) {
+      return;
+    }
+    video_track_ = chosen;
+    automatic_video_track_ = chosen;
+    audio_track_ = InitialAudioTrack(config_, video_track_.get());
+  }
+
   void ApplyAutomaticRendition() {
     if (closed_ || pending_seek_.has_value() || !ticket_.has_value() ||
         fetcher_ == nullptr || sink_ == nullptr || video_track_ == nullptr ||
@@ -1968,41 +2070,17 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     snapshot.buffer_ms = VideoBufferMilliseconds(*position);
-    snapshot.now_ms = absl::ToInt64Milliseconds(
-        (config_.clock == nullptr ? base::GetDefaultTickClock()
-                                  : *config_.clock)
-            .NowTicks()
-            .SinceOrigin());
+    snapshot.now_ms = NowMilliseconds();
     snapshot.last_switch_ms = last_video_switch_ms_;
     snapshot.segment_duration_ms = 4000;
     snapshot.force_frame_rate_change = true;
-    std::uint64_t current_id = 0;
-    std::vector<std::shared_ptr<const manifest::Track>> candidates;
-    std::vector<abr::RenditionShape> shapes;
-    for (const auto& candidate : active_set->tracks) {
-      if (!IsAutomaticVideoCandidate(*config_.presentation, candidate,
-                                     audio_track_)) {
-        continue;
-      }
-      const auto id = static_cast<std::uint64_t>(candidates.size()) + 1;
-      const auto* format =
-          std::get_if<manifest::VideoTrackFormat>(&candidate->format);
-      const std::int32_t height = format == nullptr ? 0 : format->height;
-      shapes.push_back(
-          {.width = format == nullptr ? 0 : format->width, .height = height});
-      snapshot.candidates.push_back(
-          {.id = id,
-           .bitrate_bps = candidate->bandwidth_bps.value_or(0),
-           .height = height,
-           .frame_rate_numerator = 30,
-           .frame_rate_denominator = 1,
-           .score = 0.0,
-           .filter_id = candidate->id.Value()});
-      candidates.push_back(candidate);
-      if (candidate->id == video_track_->id) {
-        current_id = id;
-      }
-    }
+    AbrCandidates found =
+        CollectAbrCandidates(*active_set, video_track_.get(), audio_track_);
+    const std::uint64_t current_id = found.current_id;
+    const std::vector<std::shared_ptr<const manifest::Track>>& candidates =
+        found.tracks;
+    const std::vector<abr::RenditionShape>& shapes = found.shapes;
+    snapshot.candidates = std::move(found.renditions);
     if (snapshot.candidates.empty() ||
         (snapshot.candidates.size() == 1 && current_id != 0)) {
       return;
@@ -4177,7 +4255,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::string audio_language_;
   std::vector<manifest::Role> audio_roles_;
   std::optional<manifest::SwitchingSetId> audio_set_id_;
-  std::unique_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
+  std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
   std::unique_ptr<abr::AbrPolicy> abr_policy_;
   std::map<std::string, CachedRenditionCapability> rendition_capabilities_;
   std::shared_ptr<const manifest::Presentation> capability_presentation_;

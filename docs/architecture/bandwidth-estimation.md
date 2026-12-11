@@ -38,6 +38,32 @@ Before a qualifying sample, `GetEstimate` returns the configured initial estimat
 accepted sample it reports the lower of the fast and slow estimates, TTFB and the accepted sample count. Each
 accepted result is also sent to `umbra::observability` as `BandwidthEstimateMetric` for QoE statistics.
 
+## Ownership and configuration
+
+Each `umbra::player::Player` owns one estimator for its lifetime. `SourceRouter` hands it to every
+`AdaptiveSource` of that player through `AdaptiveSourceConfig::bandwidth_estimator`, so a second load starts from
+what the first measured and a new player starts from the setting. A source built without an estimator, as in unit
+tests, creates its own. No estimator is process-global.
+
+The configuration of a load comes from its settings snapshot: `abr.default_bandwidth_bps`,
+`abr.estimator.fast_half_life_ms`, `abr.estimator.slow_half_life_ms` and `abr.bandwidth.min_sample_bytes`.
+`ReadBandwidthEstimatorConfig` reads them. `BandwidthEstimator::Reconfigure` applies the half-lives and the minimum
+sample size of a new load and keeps the estimate and its sample count. The default bandwidth is the estimate until
+the first sample, so a change reaches a player that has not measured anything yet. `ReadAbrPolicyConfig` reads
+`abr.switch_buffer_ms` for the policy of each source.
+
+## Startup
+
+When `abr.enabled` is true and the active switching set has two or more automatic candidates, `AdaptiveSource`
+asks the policy for a startup decision before the first video request. The decision runs with no current
+rendition, so the ADR-0033 rule applies: the highest rendition at or below 0.70 of the estimate, or the lowest
+rendition when none fits. The user and data-saver filters and the capability results apply. Manifest order only
+breaks ties. With the default 1 Mbit/s, a ladder listed highest first starts on the highest rung at or below
+700 kbit/s; with `abr.default_bandwidth_bps` at 10 Mbit/s it starts at or below 7 Mbit/s.
+
+The output caps of ADR-0054 come from the port through a seek ticket, which exists only after the first request.
+The startup decision therefore does not apply them; the first automatic decision after a delivered segment does.
+
 Tests use synthetic durations and do not wait on a clock. `ctest --preset debug -R umbra_abr_unittests` runs the
 estimator suite.
 

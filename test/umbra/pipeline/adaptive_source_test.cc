@@ -37,6 +37,7 @@
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "ts_builder.h"
+#include "umbra/abr/bandwidth_estimator.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
@@ -404,6 +405,20 @@ std::shared_ptr<const manifest::Track> MakeHlsTrack(std::string id,
   extension.stable_variant_id = "stable-variant";
   track.extension = std::move(extension);
   return manifest::Freeze(std::move(track));
+}
+
+std::shared_ptr<abr::BandwidthEstimator> StartOnTheFirstRendition(
+    AdaptiveSourceConfig& config) {
+  abr::BandwidthEstimatorConfig fast;
+  fast.default_bandwidth_bps = 1'000'000'000;
+  std::shared_ptr<abr::BandwidthEstimator> estimator =
+      abr::CreateBandwidthEstimator(fast);
+  config.bandwidth_estimator = estimator;
+  return estimator;
+}
+
+void SlowTheLinkToTheDefaultEstimate(abr::BandwidthEstimator& estimator) {
+  estimator.Reconfigure(abr::BandwidthEstimatorConfig{});
 }
 
 AdaptiveSourceConfig MakeConfig(base::TestTaskEnvironment& environment) {
@@ -1998,8 +2013,10 @@ TEST(AdaptiveSourceTest, AutomaticRenditionRequiresPlaybackPosition) {
     ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
     config.transport = transport;
     auto runner = config.runner;
+    const auto estimator = StartOnTheFirstRendition(config);
     auto created = AdaptiveSource::Create(std::move(config));
     ASSERT_TRUE(created.ok()) << created.status();
+    SlowTheLinkToTheDefaultEstimate(*estimator);
     auto source = std::move(*created);
     auto sink = std::make_shared<RecordingSink>();
     if (known_position) {
@@ -2833,6 +2850,110 @@ TEST(AdaptiveSourceTest, AutomaticHlsRenditionPreservesSelectedAudio) {
   }
 }
 
+AdaptiveSourceConfig MakeLadderConfig(
+    base::TestTaskEnvironment& environment,
+    const std::vector<std::pair<std::string, std::int64_t>>& ladder) {
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  manifest::Presentation presentation = *config.presentation;
+  manifest::Period period = *presentation.periods.front();
+  manifest::SwitchingSet video = *period.switching_sets.front();
+  video.tracks.clear();
+  for (const auto& [id, bandwidth] : ladder) {
+    manifest::Track track = *MakeVideoTrack("m4s", 1, id);
+    track.bandwidth_bps = bandwidth;
+    video.tracks.push_back(manifest::Freeze(std::move(track)));
+  }
+  period.switching_sets.front() = manifest::Freeze(std::move(video));
+  presentation.periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  config.transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  return config;
+}
+
+settings::Snapshot StartupSnapshot(std::int64_t default_bandwidth_bps,
+                                   bool abr_enabled) {
+  settings::Store store(settings::GetRegistry(), settings::Platform::kLinux);
+  EXPECT_TRUE(store
+                  .Set(settings::Layer::kIntegrator,
+                       settings::kAbrDefaultBandwidthBps, default_bandwidth_bps)
+                  .ok());
+  EXPECT_TRUE(
+      store
+          .Set(settings::Layer::kIntegrator, settings::kAbrEnabled, abr_enabled)
+          .ok());
+  return store.TakeSnapshot();
+}
+
+std::string FirstVideoRenditionOf(
+    const std::vector<std::pair<std::string, std::int64_t>>& ladder,
+    const std::optional<settings::Snapshot>& snapshot,
+    const std::shared_ptr<abr::BandwidthEstimator>& estimator = nullptr) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeLadderConfig(environment, ladder);
+  config.settings = snapshot;
+  config.bandwidth_estimator = estimator;
+  auto created = AdaptiveSource::Create(std::move(config));
+  EXPECT_TRUE(created.ok()) << created.status();
+  return created.ok() ? (*created)->SelectedVideoTrackId() : std::string();
+}
+
+const std::vector<std::pair<std::string, std::int64_t>> kHighestFirstLadder = {
+    {"r8000", 8'000'000},
+    {"r5000", 5'000'000},
+    {"r1500", 1'500'000},
+    {"r600", 600'000},
+    {"r300", 300'000}};
+
+TEST(AdaptiveSourceStartupTest, DefaultEstimateStartsAtTheHighestRungItFits) {
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder, std::nullopt), "r600");
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder,
+                                  StartupSnapshot(1'000'000, true)),
+            "r600");
+}
+
+TEST(AdaptiveSourceStartupTest, ConfiguredDefaultBandwidthMovesTheStartRung) {
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder,
+                                  StartupSnapshot(10'000'000, true)),
+            "r5000");
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder,
+                                  StartupSnapshot(100'000, true)),
+            "r300");
+}
+
+TEST(AdaptiveSourceStartupTest, ManifestOrderDoesNotChangeTheStartRung) {
+  const std::vector<std::pair<std::string, std::int64_t>> lowest_first(
+      kHighestFirstLadder.rbegin(), kHighestFirstLadder.rend());
+  EXPECT_EQ(FirstVideoRenditionOf(lowest_first, std::nullopt), "r600");
+  const std::vector<std::pair<std::string, std::int64_t>> shuffled = {
+      kHighestFirstLadder[2], kHighestFirstLadder[4], kHighestFirstLadder[0],
+      kHighestFirstLadder[3], kHighestFirstLadder[1]};
+  EXPECT_EQ(FirstVideoRenditionOf(shuffled, std::nullopt), "r600");
+}
+
+TEST(AdaptiveSourceStartupTest, DisabledAbrKeepsTheManifestChoice) {
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder,
+                                  StartupSnapshot(1'000'000, false)),
+            "r8000");
+}
+
+TEST(AdaptiveSourceStartupTest, SingleRenditionIsKept) {
+  EXPECT_EQ(FirstVideoRenditionOf({{"only", 8'000'000}}, std::nullopt), "only");
+}
+
+TEST(AdaptiveSourceStartupTest, SharedEstimatorStartsFromItsMeasurement) {
+  abr::BandwidthEstimatorConfig fast;
+  fast.default_bandwidth_bps = 1'000'000;
+  fast.min_sample_bytes = 1;
+  const std::shared_ptr<abr::BandwidthEstimator> estimator =
+      abr::CreateBandwidthEstimator(fast);
+  estimator->AddChunkSample(300'000, absl::Milliseconds(10), absl::Seconds(1));
+  ASSERT_TRUE(estimator->GetEstimate().has_samples);
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder,
+                                  StartupSnapshot(1'000'000, true), estimator),
+            "r1500");
+}
+
 TEST(AdaptiveSourceTest, CmsdHintsCapAutomaticVideoRendition) {
   struct Case {
     const char* name;
@@ -2891,6 +3012,10 @@ TEST(AdaptiveSourceTest, CmsdHintsCapAutomaticVideoRendition) {
                       .Set(settings::Layer::kIntegrator,
                            settings::kNetworkCmsdEnabled, true)
                       .ok());
+      ASSERT_TRUE(store
+                      .Set(settings::Layer::kIntegrator,
+                           settings::kAbrDefaultBandwidthBps, 1'000'000'000)
+                      .ok());
       config.settings = store.TakeSnapshot();
     }
     manifest::Presentation presentation = *config.presentation;
@@ -2926,6 +3051,7 @@ TEST(AdaptiveSourceTest, CmsdHintsCapAutomaticVideoRendition) {
     ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
     config.transport = transport;
     auto runner = config.runner;
+    StartOnTheFirstRendition(config);
     auto created = AdaptiveSource::Create(std::move(config));
     ASSERT_TRUE(created.ok()) << created.status();
     auto source = std::move(*created);
@@ -7658,8 +7784,8 @@ TEST(AdaptiveSourceTest, MissingHlsRepresentationUsesAnotherRendition) {
       *MakeHlsTrack("missing", "https://primary.example/missing.ts", "primary");
   manifest::Track alternative = *MakeHlsTrack(
       "available", "https://alternative.example/segment.ts", "alternative");
-  first.bandwidth_bps = 1'000'000;
-  alternative.bandwidth_bps = 500'000;
+  first.bandwidth_bps = 500'000;
+  alternative.bandwidth_bps = 250'000;
   std::get<manifest::HlsTrackExtension>(alternative.extension)
       .stable_variant_id.reset();
   std::get<manifest::HlsTrackExtension>(first.extension)
@@ -8488,7 +8614,7 @@ std::string ForcedSwitchManifest(const std::vector<std::string>& ids,
   for (const std::string& id : ids) {
     const bool high = id == "high";
     xml += "<Representation id='" + id + "' bandwidth='";
-    xml += high ? "600000" : "300000";
+    xml += high ? "1200000" : "300000";
     xml += "' width='";
     xml += high ? "320" : "160";
     xml += "' height='";
@@ -8517,7 +8643,7 @@ std::string ForcedSwitchHlsMultivariant(const std::vector<std::string>& ids) {
   for (const std::string& id : ids) {
     const bool high = id == "high";
     playlist += "#EXT-X-STREAM-INF:BANDWIDTH=";
-    playlist += high ? "600000" : "300000";
+    playlist += high ? "1200000" : "300000";
     playlist += ",RESOLUTION=";
     playlist += high ? "320x180" : "160x90";
     playlist += ",FRAME-RATE=25.000,CODECS=\"";
@@ -9551,8 +9677,10 @@ void ExpectAutomaticSwitchPreservesSampleTimeline(
   AddSwitchMedia(*transport, "low", kLowSampleBytes);
   config.transport = transport;
   const auto runner = config.runner;
+  const auto estimator = StartOnTheFirstRendition(config);
   auto source = AdaptiveSource::Create(std::move(config));
   ASSERT_TRUE(source.ok()) << source.status();
+  SlowTheLinkToTheDefaultEstimate(*estimator);
   auto sink = std::make_shared<RecordingSink>();
   sink->position = penumbra::MediaTime::Zero();
   sink->on_open = [&] {
