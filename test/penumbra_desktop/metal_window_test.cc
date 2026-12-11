@@ -236,6 +236,12 @@ class LinkDrivenPresenter final : public penumbra::desktop::Presenter {
   uint64_t feedback_seen_ = 0;
 };
 
+bool DisplayDiscardsEveryDrawable(const MetalPresenter& presenter) {
+  const PresentFeedbackCounters counters = presenter.FeedbackCounters();
+  return !penumbra::desktop::testing::GpuRequired() &&
+         counters.delivered == 0 && counters.discarded > 0;
+}
+
 class MetalWindowHarness final : public PresenterHarness {
  public:
   explicit MetalWindowHarness(std::unique_ptr<WindowedMetal> windowed)
@@ -256,6 +262,10 @@ class MetalWindowHarness final : public PresenterHarness {
          ++refresh) {
       static_cast<void>(driven_->RunRefresh([] { return absl::OkStatus(); }));
     }
+  }
+
+  bool ExpectsNoPresentationTimes() const override {
+    return DisplayDiscardsEveryDrawable(windowed_->Presenter());
   }
 
   absl::Status Probe() {
@@ -438,6 +448,11 @@ TEST_F(MetalWindowTest, PresentedTimesAdvanceInMultiplesOfTheRefreshInterval) {
     GTEST_SKIP() << "The window is hidden, so the system throttles its link";
   }
   ASSERT_GT(observer_->records.size(), 100U);
+  if (observer_->feedback.empty() &&
+      DisplayDiscardsEveryDrawable(windowed_->Presenter())) {
+    GTEST_SKIP() << "The display discarded every presented drawable without a "
+                    "presentation time";
+  }
   ASSERT_GT(observer_->feedback.size(), 100U);
 
   const RefreshRate rate = windowed_->Presenter().CurrentRefreshRate();

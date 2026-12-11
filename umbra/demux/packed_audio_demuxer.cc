@@ -805,12 +805,14 @@ absl::Status PackedAudioDemuxer::EmitFrame(const FrameHeader& header,
     return Corrupt("packed audio timestamp is out of range");
   }
   output_.OnSample(std::move(sample));
-  points_.push_back(
-      SeekPoint{.time = penumbra::MediaTime::FromMicroseconds(*micros),
-                .byte_offset = frame_offset});
   total_samples_ += header.samples;
   ++frames_;
-  UpdateSeekMap();
+  if (frames_ > points_.size()) {
+    points_.push_back(
+        SeekPoint{.time = penumbra::MediaTime::FromMicroseconds(*micros),
+                  .byte_offset = frame_offset});
+    UpdateSeekMap();
+  }
   return absl::OkStatus();
 }
 
@@ -833,13 +835,14 @@ absl::StatusOr<uint64_t> PackedAudioDemuxer::Seek(const SeekPoint& point) {
   }
   const auto sample = penumbra::Rescale(point.time.InMicroseconds(),
                                         penumbra::kMicrosecondTimeBase, *base,
-                                        penumbra::Rounding::kDown);
+                                        penumbra::Rounding::kNearest);
   if (!sample.has_value()) {
     return absl::OutOfRangeError("packed audio seek time is out of range");
   }
   queue_.Reset(point.byte_offset);
   ended_ = false;
   failure_ = absl::OkStatus();
+  timestamp_90khz_.reset();
   total_samples_ = static_cast<uint64_t>(std::max<int64_t>(0, *sample));
   frames_ =
       static_cast<uint64_t>(std::ranges::distance(points_.begin(), found));

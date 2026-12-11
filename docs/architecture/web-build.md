@@ -58,6 +58,20 @@ The JavaScript glue is the same size in both builds, because a build without the
 `lux_ui_*` functions, as stubs that return `LUX_STATUS_UNSUPPORTED`. The `LuxUi` class lives in `web/lux_ui.mjs`
 and is not part of the glue.
 
+The limits above were measured on macOS, and the first Linux CI artefacts then showed that the Linux Emscripten
+build is larger. On 10 December 2026 the job reported 2575166 raw and 975493 gzip bytes for the single-threaded
+module, which already exceeded the limits, and 2584594 raw and 978375 gzip bytes for the later `main` build
+recorded below. The raw and gzip limits for the WASM modules were therefore reset about 2% above the later Linux
+measurements, which makes the Linux runner the baseline the original text promised. The Brotli limits and the
+JavaScript glue limits are unchanged, because both still pass.
+
+| Build | Artefact | Linux CI measurement | Limit |
+|---|---|---:|---:|
+| Single-threaded | WASM raw | 2584594 | 2640000 |
+| Single-threaded | WASM gzip | 978375 | 1000000 |
+| Threaded | WASM raw | 2589517 | 2650000 |
+| Threaded | WASM gzip | 976494 | 1000000 |
+
 The existing WASM job is path-gated, not run on every pull request. It also publishes `wasm-startup-report`,
 which measures both bundles in headless Chromium. Each sample uses a fresh browser context, a local HTTP server
 with caching disabled and an `application/wasm` response. The builds are sampled in alternating order. The

@@ -1390,6 +1390,7 @@ absl::StatusOr<uint64_t> TsDemuxer::Seek(const SeekPoint& point) {
   }
   failure_ = absl::OkStatus();
   seek_request_.reset();
+  pending_.clear();
   mode_ = Mode::kStream;
   uint64_t offset = sync_base_;
   if (*target > *first_ticks_) {
