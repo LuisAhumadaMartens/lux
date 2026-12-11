@@ -100,11 +100,26 @@ A chunk carries the sample's presentation time and duration in whole microsecond
 keeps a map from that timestamp to the sample timing so it can associate frames returned in presentation order
 with the samples submitted in decode order. A frame with no matching entry keeps its browser timestamp.
 
-Chromium can derive audio timestamps from the first chunk's time and the decoded frame count. In Chromium 159, the last
-packet of a 48 kHz Opus WebM came back at 113000 µs after submission at 114000 µs. The decoder queues audio packet
-timings in decode order and matches each output to the closest timestamp within half the longer duration of the two.
-It discards earlier queue entries when it finds a match. An unmatched output keeps the browser's timestamp and all of
-its samples. A seek or codec replacement clears the queue. This association assumes at most one output per input chunk.
+Chromium derives audio timestamps from the first chunk's time and the number of frames it has decoded, so they drift
+from the demuxer's millisecond-rounded packet times and do not reproduce a gap in the packet timeline. In Chromium 159,
+the last packet of a 48 kHz Opus WebM came back at 113000 µs after submission at 114000 µs, and when the demuxer left a
+50 ms gap before the fourth packet the outputs after it continued from the previous output without the gap.
+
+The decoder queues the audio packet timings in decode order and gives each output to one packet:
+
+1. It looks for the queued packet closest to the output's time shifted by the offset of the previous match (the
+   difference between the browser's time and the packet's time), within half the longer duration of the two. The first
+   output after a start, seek or replacement uses no offset.
+2. Failing that, an output that starts where the previous output ended (within the same half duration) is the next
+   output of the browser's own timeline. It belongs to the first queued packet, which is how a gap in the packet
+   timeline is preserved.
+3. An output that fits neither keeps the browser's time and all of its samples, and the queue is left alone.
+
+An output that matches a packet drops every earlier queue entry, because those packets produced no output. The packet's
+presentation time, duration and trim are applied to the output, and the offset follows the latest match so a drift of
+one millisecond does not accumulate. A seek or codec replacement clears the queue, the offset and the expected next
+output time. This association assumes at most one output per input chunk, and it cannot tell a skipped packet from
+a gap when both occur between two outputs.
 
 ## The decoder
 

@@ -1400,6 +1400,77 @@ TEST(WebCodecsDecoderAudioTest, RejectsAnExtremelyDistantTimestampMatch) {
             MediaTime::FromMicroseconds(kDistantTime));
 }
 
+TEST(WebCodecsDecoderAudioTest, KeepsATimelineGapTheBrowserDoesNotReproduce) {
+  const Harness harness(MonoAudioStream());
+  harness.Configured();
+  const std::vector<int64_t> inputs = {-7000,  14000,  34000, 104000,
+                                       124000, 144000, 164000};
+  const std::vector<int64_t> outputs = {-7000, 13000, 33000, 53000,
+                                        73000, 93000, 113000};
+  std::vector<EncodedSample> samples;
+  for (const int64_t micros : inputs) {
+    samples.push_back(AudioPacket(micros));
+  }
+  samples.back().trim_end = {.value = 648, .time_base = Rational::Of(1, 48000)};
+  WriteEach(harness, samples);
+  for (const int64_t micros : outputs) {
+    OutputAudio(harness, micros, 960);
+  }
+  const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
+  ASSERT_EQ(buffers.size(), inputs.size());
+  for (size_t index = 0; index < buffers.size(); ++index) {
+    EXPECT_EQ(buffers[index]->presentation_time,
+              MediaTime::FromMicroseconds(inputs[index]))
+        << index;
+    EXPECT_EQ(buffers[index]->frame_count,
+              index + 1 == buffers.size() ? 312 : 960)
+        << index;
+  }
+}
+
+TEST(WebCodecsDecoderAudioTest, KeepsTwoTimelineGapsInARow) {
+  const Harness harness(MonoAudioStream());
+  harness.Configured();
+  const std::vector<int64_t> inputs = {0, 20000, 500000, 520000, 900000};
+  const std::vector<int64_t> outputs = {0, 20000, 40000, 60000, 80000};
+  std::vector<EncodedSample> samples;
+  for (const int64_t micros : inputs) {
+    samples.push_back(AudioPacket(micros));
+  }
+  samples.back().trim_end = {.value = 480, .time_base = Rational::Of(1, 48000)};
+  WriteEach(harness, samples);
+  for (const int64_t micros : outputs) {
+    OutputAudio(harness, micros, 960);
+  }
+  const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
+  ASSERT_EQ(buffers.size(), inputs.size());
+  for (size_t index = 0; index < buffers.size(); ++index) {
+    EXPECT_EQ(buffers[index]->presentation_time,
+              MediaTime::FromMicroseconds(inputs[index]))
+        << index;
+  }
+  EXPECT_EQ(buffers.back()->frame_count, 480);
+}
+
+TEST(WebCodecsDecoderAudioTest, ASeekForgetsTheOffsetOfAnEarlierGap) {
+  const Harness harness(MonoAudioStream());
+  harness.Configured();
+  WriteEach(harness, {AudioPacket(0), AudioPacket(500000)});
+  OutputAudio(harness, 0, 960);
+  OutputAudio(harness, 20000, 960);
+  ASSERT_TRUE(harness.decoder->Flush(2).ok());
+  harness.Configured();
+  std::vector<EncodedSample> after = {AudioPacket(30000)};
+  after.back().trim_end = {.value = 480, .time_base = Rational::Of(1, 48000)};
+  WriteEach(harness, after, 2);
+  OutputAudio(harness, 30000, 960);
+  const auto buffers = harness.callbacks->Of<DecodedAudioBuffer>();
+  ASSERT_EQ(buffers.size(), 3U);
+  EXPECT_EQ(buffers.back()->presentation_time,
+            MediaTime::FromMicroseconds(30000));
+  EXPECT_EQ(buffers.back()->frame_count, 480);
+}
+
 TEST(WebCodecsDecoderAudioTest, ASeekForgetsThePacketsOfTheOldPosition) {
   const Harness harness(MonoAudioStream());
   harness.Configured();

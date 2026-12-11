@@ -410,34 +410,64 @@ class WebCodecsDecoder final : public Decoder {
   void ForgetTiming() {
     timing_.clear();
     audio_timing_.clear();
+    audio_offset_.reset();
+    audio_next_output_.reset();
+  }
+
+  [[nodiscard]] std::deque<SampleTiming>::iterator FindAudioPacket(
+      MediaTime timestamp, int64_t output_micros) {
+    const MediaTime target =
+        timestamp - audio_offset_.value_or(TimeDelta::FromMicroseconds(0));
+    auto match = audio_timing_.end();
+    TimeDelta closest = TimeDelta::Infinite();
+    for (auto entry = audio_timing_.begin(); entry != audio_timing_.end();
+         ++entry) {
+      const TimeDelta distance = AbsoluteDistance(target, entry->presentation);
+      if (distance < closest &&
+          distance <=
+              TimeDelta::FromMicroseconds(HalfSpan(*entry, output_micros))) {
+        match = entry;
+        closest = distance;
+      }
+    }
+    return match;
+  }
+
+  [[nodiscard]] bool ContinuesAudioTimeline(MediaTime timestamp,
+                                            int64_t output_micros) const {
+    return audio_next_output_.has_value() &&
+           AbsoluteDistance(timestamp, *audio_next_output_) <=
+               TimeDelta::FromMicroseconds(output_micros / 2);
+  }
+
+  [[nodiscard]] static TimeDelta AbsoluteDistance(MediaTime a, MediaTime b) {
+    return a < b ? b - a : a - b;
+  }
+
+  [[nodiscard]] static int64_t HalfSpan(const SampleTiming& packet,
+                                        int64_t output_micros) {
+    int64_t span = output_micros;
+    if (packet.duration.is_finite()) {
+      span = std::max(span, packet.duration.InMicroseconds());
+    }
+    return span / 2;
   }
 
   SampleTiming TakeAudioTiming(int64_t timestamp_us, int64_t output_micros) {
     SampleTiming unmatched;
     unmatched.presentation = MediaTime::FromMicroseconds(timestamp_us);
     const MediaTime timestamp = unmatched.presentation;
-    auto match = audio_timing_.end();
-    TimeDelta closest = TimeDelta::Infinite();
-    for (auto entry = audio_timing_.begin(); entry != audio_timing_.end();
-         ++entry) {
-      const MediaTime presentation = entry->presentation;
-      int64_t span = output_micros;
-      if (entry->duration.is_finite()) {
-        span = std::max(span, entry->duration.InMicroseconds());
-      }
-      const TimeDelta distance = timestamp < presentation
-                                     ? presentation - timestamp
-                                     : timestamp - presentation;
-      if (distance < closest &&
-          distance <= TimeDelta::FromMicroseconds(span / 2)) {
-        match = entry;
-        closest = distance;
-      }
+    const bool continues = ContinuesAudioTimeline(timestamp, output_micros);
+    audio_next_output_ = timestamp + TimeDelta::FromMicroseconds(output_micros);
+    auto match = FindAudioPacket(timestamp, output_micros);
+    if (match == audio_timing_.end() && continues && !audio_timing_.empty()) {
+      match = audio_timing_.begin();
     }
     if (match == audio_timing_.end()) {
       return unmatched;
     }
     const SampleTiming matched = *match;
+    audio_offset_ = timestamp - matched.presentation;
     audio_timing_.erase(audio_timing_.begin(), match + 1);
     return matched;
   }
@@ -663,6 +693,8 @@ class WebCodecsDecoder final : public Decoder {
   absl::Status delivery_;
   std::multimap<int64_t, SampleTiming> timing_;
   std::deque<SampleTiming> audio_timing_;
+  std::optional<TimeDelta> audio_offset_;
+  std::optional<MediaTime> audio_next_output_;
 };
 
 }
