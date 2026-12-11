@@ -49,13 +49,13 @@ browser or enterprise policy may disable it.
 | Integrity checks for downloaded fixtures and pinned CI tool archives | SHA-256, 256-bit digest | `tools/conformance/assets.py` checks conformance-asset digests; CI workflows verify pinned tool archives | SHA-2 remains approved for current use under NIST's published guidance. A digest check detects changed content but does not authenticate its publisher by itself. |
 | Release artefact signing | No Lux release-signing algorithm is implemented yet. ADR-0041 plans GPG for Maven and Apple signing/notarisation; it does not select a signature algorithm or key size. | Release automation and signed artefacts remain planned before 1.0.0; archives are currently described as unsigned. | ADR-0041 follow-up: evaluate ML-DSA (FIPS 204) when release tooling supports it. The parameter set and migration trigger are not yet selected. |
 
-NIST's current [PQC FAQ](https://csrc.nist.gov/Projects/Post-Quantum-Cryptography/faqs)
+Appendix A of the [NIST SP 800-131A Rev. 3 draft](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-131Ar3.ipd.pdf#page=50)
 states that applications may continue to use AES with 128-, 192- or 256-bit
-keys and that NIST will provide guidance on symmetric algorithms and hash
-functions when a transition need is foreseeable. This is different from
+keys and that NIST and the CMVP will provide guidance on symmetric algorithms
+and hash functions when a transition need is foreseeable. This is different from
 public-key key establishment and signatures, for which NIST has published
 post-quantum standards and a transition plan in
-[NIST IR 8547](https://csrc.nist.gov/pubs/ir/8547/final).
+[NIST IR 8547](https://www.nist.gov/publications/transition-post-quantum-cryptography-standards).
 
 ## Platform support references
 

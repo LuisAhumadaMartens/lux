@@ -282,6 +282,14 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     REQUIRE ${_play_through_rules}
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
       lateness_us=${_sixty_fps_lateness_us})
+  lux_add_evidence_test(NAME accurate_seek_mid_frame CLIP stamped-h264-aac-mp4
+    SCENARIO scenarios/accurate-seek-mid-frame.json CHECK_SEEKS all
+    REQUIRE C0 C3 C8)
+  foreach(_id IN ITEMS stamped-ladder-hls-ts stamped-ladder-hls-fmp4)
+    lux_add_evidence_test(NAME accurate_seek_mid_frame CLIP "${_id}"
+      SCENARIO scenarios/accurate-seek-mid-frame-ladder.json CHECK_SEEKS all
+      REQUIRE C0 C3 C8)
+  endforeach()
   lux_add_evidence_test(NAME dropped_frame CLIP stamped-h264-aac-mp4
     FROM play_through FAULT drop-frame EXPECT_FAILED C1 C2
     REQUIRE ${_play_through_rules}
@@ -306,6 +314,9 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   lux_make_seek_scenario(accurate-playing SEED 2 COUNT 200
     DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms}
     OUT_VAR _accurate_playing)
+  lux_make_seek_scenario(accurate-paused-ts SEED 1 COUNT 200
+    DURATION_US ${_seek_range_us} SETTLE_MS 200 PAUSED
+    OUT_VAR _accurate_paused_ts)
   lux_make_seek_scenario(fast-paused SEED 3 COUNT 100
     DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms} MODE fast PAUSED
     OUT_VAR _fast_paused)
@@ -326,6 +337,14 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
       REQUIRE C0 C3 C4 C10
       ALLOW replaced_seeks=99)
   endforeach()
+  lux_add_evidence_test(NAME seek_random_accurate_frames CLIP stamped-h264-aac-ts
+    SCENARIO "${_accurate_paused_ts}" CHECK_SEEKS all NO_END
+    REQUIRE C0 C3 C4 C10 C12
+    ALLOW replaced_seeks=0)
+  lux_add_evidence_test(NAME seek_storm_frames CLIP stamped-h264-aac-ts
+    SCENARIO "${_storm_paused}" CHECK_SEEKS last NO_END
+    REQUIRE C0 C3 C4 C10
+    ALLOW replaced_seeks=99)
   foreach(_id IN ITEMS
       stamped-h264-aac-mp4
       stamped-h264-aac-ts

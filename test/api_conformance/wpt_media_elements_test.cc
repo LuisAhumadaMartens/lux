@@ -1,10 +1,12 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <functional>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -1267,11 +1269,17 @@ TEST_F(TrackListConformance, AddAndRemoveTrackEventsUsePlayerDispatch) {
 }
 
 TEST(WptPublicPlayer, AddTextTrackFromUrlAddsTrackToList) {
+  std::mutex mutex;
+  std::condition_variable posted_signal;
   std::vector<std::function<void()>> posted;
   PlayerOptions options;
   options.post_task = [&](std::function<void()> task,
                           std::chrono::microseconds) {
-    posted.push_back(std::move(task));
+    {
+      const std::scoped_lock lock(mutex);
+      posted.push_back(std::move(task));
+    }
+    posted_signal.notify_all();
   };
   std::unique_ptr<Player> player = Player::Create(std::move(options));
   ASSERT_NE(player, nullptr);
@@ -1282,6 +1290,22 @@ TEST(WptPublicPlayer, AddTextTrackFromUrlAddsTrackToList) {
   EXPECT_EQ(track->language(), "en");
   EXPECT_EQ(player->text_tracks().length(), 1U);
   EXPECT_EQ(player->text_tracks().item(0), track);
+
+  const auto deadline =
+      std::chrono::steady_clock::now() + std::chrono::seconds(30);
+  while (player->text_tracks().length() > 0 &&
+         std::chrono::steady_clock::now() < deadline) {
+    std::vector<std::function<void()>> batch;
+    {
+      std::unique_lock<std::mutex> lock(mutex);
+      posted_signal.wait_until(lock, deadline, [&] { return !posted.empty(); });
+      batch.swap(posted);
+    }
+    for (const std::function<void()>& task : batch) {
+      task();
+    }
+  }
+  EXPECT_EQ(player->text_tracks().length(), 0U);
 }
 
 }

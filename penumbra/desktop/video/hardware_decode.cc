@@ -14,7 +14,9 @@ std::shared_ptr<const DecoderProbe> MakeDecoderProbe() {
   return std::make_shared<SoftwareDecoderProbe>();
 }
 
-bool HardwareDecodeOffered(HardwarePreference, const PresenterCapabilities&) {
+bool HardwareDecodeOffered(
+    [[maybe_unused]] HardwarePreference preference,
+    [[maybe_unused]] const PresenterCapabilities& presenter) {
   return false;
 }
 

@@ -36,6 +36,25 @@ The FFmpeg overlay narrows the build to the components and licence conditions re
 [ADR-0014](../../docs/adr/0014-dependency-and-licensing-policy.md). Its source pin and the host-only `ffmpeg-bin2c`
 overlay both use FFmpeg 9.1; the host tool follows the baseline vcpkg recipe. Keep their source pins aligned.
 
+## `curl`
+
+Copy of the vcpkg curl 8.23.0 recipe at the pinned `builtin-baseline`, with its source pin and SHA-512 updated to
+curl 8.24.0 for the 19 advisories that release fixes, listed in the
+[advisory review](../../docs/native-dependency-advisories.md). The recipe's `dependencies.patch` applies unchanged.
+Remove the overlay when a baseline bump brings curl 8.24.0 or later.
+
+## alsa
+
+The baseline recipe now pins [alsa-lib 1.2.16.1](https://github.com/alsa-project/alsa-lib/releases/tag/v1.2.16.1),
+which fixes [CVE-2026-56109](https://security-tracker.debian.org/tracker/CVE-2026-56109).
+The overlay retains the baseline patches and Linux plug-in paths. Remove it once the baseline includes the fix.
+
+## directx-dxc
+
+The overlay uses the [vcpkg recipe for DXC v1.10.2611](https://github.com/microsoft/vcpkg/tree/7b9fcfbf913bca780a4b534fb8b7d7d98987f4a7/ports/directx-dxc).
+This release updates the SPIRV-Tools revision reported by the dependency scan. Remove the overlay once the
+baseline includes this release or later.
+
 ## `freetype` and `zlib`
 
 These are source-pinned upstream vcpkg recipes from commit `0e54c56a29db185d784a3afeb864b8ca822c1866`, for

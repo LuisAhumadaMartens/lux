@@ -286,4 +286,4 @@ stamped clips and write the checker.
   [ADR-0050](0050-import-hardware-frames-in-the-presenter-and-build-the-native-metal-presenter.md)
 - [HTMLVideoElement.requestVideoFrameCallback](https://wicg.github.io/video-rvfc/)
 - [FFmpeg `geq` filter](https://ffmpeg.org/ffmpeg-filters.html#geq)
-- [Bounded MPMC queue, Dmitry Vyukov](https://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue)
+- [Bounded MPMC queue, Dmitry Vyukov](https://sites.google.com/site/1024cores/home/lock-free-algorithms/queues/bounded-mpmc-queue)

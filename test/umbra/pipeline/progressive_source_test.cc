@@ -24,8 +24,10 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/task_runner.h"
+#include "ts_builder.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
@@ -54,6 +56,9 @@ class RecordingSink final : public SampleSink {
     static_cast<void>(ticket);
     static_cast<void>(track_id);
     samples += values.size();
+    if (!first_sample.has_value() && !values.empty()) {
+      first_sample = std::move(values.front());
+    }
   }
   void OnEndOfStream(penumbra::SeekTicket ticket, uint32_t track_id) override {
     static_cast<void>(ticket);
@@ -66,6 +71,7 @@ class RecordingSink final : public SampleSink {
 
   std::optional<SourceDescription> description;
   std::optional<base::ErrorDetail> error;
+  std::optional<penumbra::EncodedSample> first_sample;
   penumbra::MediaTime duration = penumbra::MediaTime::Unknown();
   size_t samples = 0;
   size_t eos = 0;
@@ -120,8 +126,8 @@ class ProgressiveSourceTest : public ::testing::Test {
     }
   }
 
-  void Run() {
-    for (size_t i = 0; i < 20; ++i) {
+  void Run(size_t max_passes = 20) {
+    for (size_t i = 0; i < max_passes; ++i) {
       source_data_->DeliverAll();
       environment_.RunUntilIdle();
     }
@@ -241,6 +247,38 @@ class ProgressiveSeekResolutionTest : public ProgressiveSourceTest {
 
   std::shared_ptr<RecordingSink> sink_;
 };
+
+TEST_F(ProgressiveSeekResolutionTest,
+       TransportStreamSeekProbesBeforeDeliveringVideo) {
+  demux::test::SyntheticSpec spec;
+  spec.frames = 360;
+  spec.video_bytes = 19000;
+  auto source = OpenBytes(
+      demux::test::Flatten(demux::test::BuildSynthetic(spec).packets));
+  ASSERT_NE(source, nullptr);
+  ASSERT_FALSE(sink_->error.has_value());
+  sink_->first_sample.reset();
+
+  const auto target = Millis(19200);
+  ASSERT_TRUE(
+      runner_->PostTask([raw = source.get(), target, id = spec.video_pid] {
+        raw->Seek(2, target);
+        raw->RequestSamples(2, id, 1);
+      }));
+  Run(200);
+  ASSERT_TRUE(runner_->PostTask([raw = source.get()] { raw->Close(); }));
+  Run();
+
+  ASSERT_FALSE(sink_->error.has_value());
+  ASSERT_TRUE(sink_->first_sample.has_value());
+  const auto& first = *sink_->first_sample;
+  EXPECT_TRUE(first.key_frame);
+  EXPECT_TRUE(first.discontinuity);
+  const auto pts = penumbra::ToMediaTime(first.pts, penumbra::Rounding::kDown);
+  ASSERT_TRUE(pts.has_value());
+  EXPECT_LE(*pts, target);
+  EXPECT_GE(*pts, target - penumbra::TimeDelta::FromSeconds(3));
+}
 
 TEST_F(ProgressiveSeekResolutionTest,
        AVideoCueIsTheExactPositionDespitePreRoll) {
