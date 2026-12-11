@@ -206,4 +206,4 @@ The full model, with its states and invariants, is in
 - Apple: [CVMetalTextureCache](https://developer.apple.com/documentation/corevideo/cvmetaltexturecache) ·
   [CAMetalDisplayLink](https://developer.apple.com/documentation/quartzcore/cametaldisplaylink) ·
   [MTLDrawable addPresentedHandler](https://developer.apple.com/documentation/metal/mtldrawable/addpresentedhandler(_:))
-- [mpv manual: hwdec](https://mpv.io/manual/stable/#options-hwdec)
+- [mpv manual: hwdec](https://mpv.io/manual/stable/#video)

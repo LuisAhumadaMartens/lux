@@ -184,6 +184,11 @@ shared pointer for as long as any of its threads can still write. The builders i
 `penumbra/interface/evidence_records.h` fill the fields of each kind, and a port uses them so that every port
 writes the same record for the same event.
 
+The `EvidenceConformance` suite of the [port conformance kit](porting-guide.md#suites) holds a port that claims
+`kEvidence` to rules R1 to R7, R10 and R11, so a new port finds out from a test, and not from a failing evidence
+check, that it records wrongly. The modelled fake port and the desktop port pass it, and nine broken fake ports
+each fail the case that names their rule. A case that drives the sink through a known take and a refusal keeps a port from passing by expiring every frame.
+
 ## Output conditions
 
 [ADR-0054](../adr/0054-publish-output-conditions-in-the-port-snapshot-and-let-the-source-pull-its-adaptation-limits.md)

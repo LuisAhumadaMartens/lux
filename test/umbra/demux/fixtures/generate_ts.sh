@@ -37,6 +37,17 @@ for index in 0 1; do
     -f mpegts -output_ts_offset "$((index * 4))" "$out/hls_sliding_$index.ts"
 done
 
+"$ffmpeg" "${quiet[@]}" \
+  -f lavfi -i 'testsrc2=size=96x64:rate=25:duration=1.28,format=yuv420p' \
+  -c:v libx264 -profile:v baseline -threads 1 -g 16 -sc_threshold 0 -bf 0 -an \
+  "${bitexact[@]}" -output_ts_offset 10 -f segment -segment_time 0.64 \
+  -segment_format mpegts -segment_format_options mpegts_copyts=1 \
+  "$out/hls_packed_video_%d.ts"
+
+"$ffmpeg" "${quiet[@]}" -f lavfi -i "$audio_src" -af atrim=end_sample=60416 \
+  -c:a aac -b:a 64k "${bitexact[@]}" -f segment -segment_time 0.64 \
+  -segment_format adts "$out/hls_packed_audio_%d.aac"
+
 abr_ts_x264=(-c:v libx264 -preset veryfast -threads 1 -crf 28 -g 50 -bf 0)
 abr_ts_segment=(-f segment -segment_time 2 -segment_format mpegts)
 abr_ts_tmp="$(mktemp -d)"

@@ -33,6 +33,7 @@ const routes = [
   ["/web/", resolve(repositoryRoot, "web")],
   ["/engine/", bindingsDirectory],
   ["/hls/", resolve(repositoryRoot, "test/fixtures/web/hls_menu")],
+  ["/switch/", resolve(repositoryRoot, "test/fixtures/web/hls_switch")],
   ["/mse/", resolve(repositoryRoot, "test/fixtures/web/mse_conformance")],
   ["/av1.mp4", resolve(repositoryRoot, "test/fixtures/decode/av1_main.mp4")],
   ["/progressive.mp4", resolve(repositoryRoot, "test/umbra/demux/fixtures/progressive_faststart.mp4")],
@@ -410,6 +411,138 @@ test("a stall shorter than the spinner delay shows no spinner", { skip: skipChro
     }));
     assert.ok(seen.phases.includes("loading"), JSON.stringify(seen));
     assert.equal(seen.spinnerShown, false);
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+});
+
+async function chooseSetting(page, group, label) {
+  await openSettings(page);
+  await page.getByRole("menuitem", { name: group }).click();
+  await page.getByRole("menuitemradio").first().waitFor();
+  await page.getByRole("menuitemradio", { name: label, exact: true }).click();
+  await page.getByRole("menu").waitFor({ state: "detached" });
+}
+
+function observeTimeline() {
+  const video = globalThis.fixture.element.videoElement;
+  const timeline = { waiting: 0, regressions: [], widths: [], choices: [], last: 0 };
+  globalThis.timeline = timeline;
+  video.addEventListener("waiting", () => {
+    timeline.waiting += 1;
+  });
+  document.addEventListener("click", (event) => {
+    if (event.composedPath().some((node) => node.getAttribute?.("role") === "menuitemradio")) {
+      timeline.choices.push(video.currentTime);
+    }
+  }, { capture: true });
+  const sample = () => {
+    const time = video.currentTime;
+    if (time + 0.001 < timeline.last) {
+      timeline.regressions.push({ from: timeline.last, to: time });
+    }
+    timeline.last = time;
+    if (timeline.widths.at(-1)?.width !== video.videoWidth) {
+      timeline.widths.push({ at: time, width: video.videoWidth });
+    }
+    requestAnimationFrame(sample);
+  };
+  sample();
+}
+
+function measureTone() {
+  const video = globalThis.fixture.element.videoElement;
+  const context = new AudioContext();
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 8192;
+  context.createMediaElementSource(video).connect(analyser);
+  analyser.connect(context.destination);
+  const bins = new Float32Array(analyser.frequencyBinCount);
+  const heard = [];
+  globalThis.tone = {
+    heard,
+    resume: () => context.resume(),
+    peak() {
+      analyser.getFloatFrequencyData(bins);
+      let best = 0;
+      for (let index = 1; index < bins.length; index += 1) {
+        if (bins[index] > bins[best]) {
+          best = index;
+        }
+      }
+      return bins[best] > -70 ? Math.round((best * context.sampleRate) / analyser.fftSize) : 0;
+    },
+  };
+  const listen = () => {
+    const frequency = globalThis.tone.peak();
+    if (frequency !== 0 && Math.abs(frequency - (heard.at(-1)?.frequency ?? 0)) > 25) {
+      heard.push({ at: video.currentTime, frequency });
+    }
+    requestAnimationFrame(listen);
+  };
+  listen();
+}
+
+async function startPlayback(page, until) {
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page.waitForFunction((time) => globalThis.fixture.element.videoElement.currentTime > time, until, { timeout: 30000 });
+}
+
+async function settled(page, seconds) {
+  await page.waitForFunction((time) => globalThis.fixture.element.videoElement.currentTime > time, await fixture(page, `element.videoElement.currentTime + ${seconds}`), { timeout: 30000 });
+  return page.evaluate(() => {
+    const { element, player, errors } = globalThis.fixture;
+    return { ...globalThis.timeline, paused: element.videoElement.paused, ended: element.videoElement.ended, error: element.videoElement.error?.message ?? player.error?.message ?? null, errors };
+  });
+}
+
+function assertUninterrupted(result) {
+  assert.deepEqual({ waiting: result.waiting, regressions: result.regressions, paused: result.paused, ended: result.ended, error: result.error, errors: result.errors },
+    { waiting: 0, regressions: [], paused: false, ended: false, error: null, errors: [] }, JSON.stringify(result));
+}
+
+test("a quality choice while playing reaches the picture within three seconds of media time", { skip: skipChromium }, async () => {
+  const { context, page, failures } = await openEngine({ "abr.enabled": false }, "/switch/master.m3u8");
+  try {
+    await ready(page);
+    await startPlayback(page, 2.5);
+    await page.evaluate(observeTimeline);
+    assert.equal(await fixture(page, "element.videoElement.videoWidth"), 160);
+    await chooseSetting(page, "Quality", "180p");
+    await page.waitForFunction(() => globalThis.timeline.widths.at(-1).width === 320, undefined, { timeout: 30000 });
+    const result = await settled(page, 1);
+    assert.equal(result.choices.length, 1, JSON.stringify(result));
+    assert.deepEqual(result.widths.map(({ width }) => width), [160, 320], JSON.stringify(result.widths));
+    const elapsed = result.widths[1].at - result.choices[0];
+    assert.ok(elapsed > 0 && elapsed <= 3, `the picture changed ${elapsed} s of media time after the choice`);
+    assertUninterrupted(result);
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("an audio language choice while playing is heard within two seconds and the video keeps playing", { skip: skipChromium }, async () => {
+  const { context, page, failures } = await openEngine({ "abr.enabled": false }, "/switch/master.m3u8");
+  try {
+    await ready(page);
+    await startPlayback(page, 1);
+    await page.evaluate(measureTone);
+    await page.evaluate(() => globalThis.tone.resume());
+    await page.waitForFunction(() => Math.abs(globalThis.tone.peak() - 440) < 25, undefined, { timeout: 30000 });
+    await page.evaluate(observeTimeline);
+    await chooseSetting(page, "Audio", "Espanol");
+    await page.waitForFunction(() => globalThis.tone.heard.some(({ frequency }) => Math.abs(frequency - 660) < 25), undefined, { timeout: 30000 });
+    const result = await settled(page, 1);
+    const heard = await page.evaluate(() => globalThis.tone.heard);
+    const spanish = heard.find(({ frequency }) => Math.abs(frequency - 660) < 25);
+    assert.equal(result.choices.length, 1, JSON.stringify(result));
+    const elapsed = spanish.at - result.choices[0];
+    assert.ok(elapsed > 0 && elapsed <= 2, `the new language was heard ${elapsed} s of media time after the choice: ${JSON.stringify(heard)}`);
+    assert.ok(Math.abs((await page.evaluate(() => globalThis.tone.peak())) - 660) < 25);
+    assert.deepEqual(result.widths.map(({ width }) => width), [160], JSON.stringify(result.widths));
+    assertUninterrupted(result);
     assert.deepEqual(failures, []);
   } finally {
     await context.close();

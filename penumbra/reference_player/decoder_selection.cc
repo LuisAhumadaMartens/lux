@@ -58,18 +58,9 @@ int KindRank(DecoderKind kind) noexcept { return static_cast<int>(kind); }
 
 bool HardwareAllowed(const DecoderCandidate& candidate,
                      const SelectionRequest& request) {
-  if (request.require_secure && candidate.secure) {
-    return true;
-  }
-  switch (request.settings.prefer_hardware) {
-    case HardwarePreference::kAuto:
-      return true;
-    case HardwarePreference::kNever:
-      return candidate.kind != DecoderKind::kHardware;
-    case HardwarePreference::kAlways:
-      return candidate.kind == DecoderKind::kHardware;
-  }
-  return true;
+  return request.settings.prefer_hardware != HardwarePreference::kNever ||
+         candidate.kind != DecoderKind::kHardware ||
+         (request.require_secure && candidate.secure);
 }
 
 }
@@ -116,6 +107,12 @@ std::vector<DecoderCandidate> SelectDecoderCandidates(
                   match + 1);
       ++front;
     }
+  }
+  if (settings.prefer_hardware == HardwarePreference::kAlways) {
+    std::ranges::stable_partition(
+        selected, [](const DecoderCandidate& candidate) {
+          return candidate.kind == DecoderKind::kHardware;
+        });
   }
   return selected;
 }

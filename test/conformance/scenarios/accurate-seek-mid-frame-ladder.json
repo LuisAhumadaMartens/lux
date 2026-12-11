@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "steps": [
+    { "do": "play" },
+    {
+      "after": { "position_us": 1000000 },
+      "do": "seek",
+      "target_us": 3000000,
+      "mode": "accurate"
+    }
+  ]
+}

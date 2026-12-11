@@ -257,7 +257,7 @@ Windows playback milestone is scheduled.
 - [Clang: AddressSanitizer](https://clang.llvm.org/docs/AddressSanitizer.html),
   [MSVC: AddressSanitizer](https://learn.microsoft.com/en-us/cpp/sanitizers/asan),
   [Clang: ThreadSanitizer supported platforms](https://clang.llvm.org/docs/ThreadSanitizer.html#supported-platforms)
-- [Chromium: Windows build instructions](https://chromium.googlesource.com/chromium/src/+/main/docs/windows_build_instructions.md)
+- [Chromium: Windows build instructions](https://github.com/chromium/chromium/blob/main/docs/windows_build_instructions.md)
 - Provisional playback defaults: [SDL3 GPU API](https://wiki.libsdl.org/SDL3/CategoryGPU),
   [FFmpeg: hardware acceleration](https://trac.ffmpeg.org/wiki/HWAccelIntro),
   [Windows Package Manager](https://learn.microsoft.com/en-us/windows/package-manager/)

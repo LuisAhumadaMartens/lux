@@ -88,6 +88,10 @@ std::string CapabilityName(Capability capability) {
       return "elementary-stream-error-fixture";
     case Capability::kPresentationFixture:
       return "presentation-fixture";
+    case Capability::kEvidence:
+      return "evidence";
+    case Capability::kVideoOutputDrive:
+      return "video-output-drive";
   }
   return "unknown";
 }
@@ -131,6 +135,12 @@ absl::Status PortHarness::AdvancePlayback(
 
 std::optional<DecodedVideoFrame> PortHarness::DriveVsync(
     [[maybe_unused]] VideoSink& sink, [[maybe_unused]] MediaTime time) {
+  return std::nullopt;
+}
+
+std::optional<MediaTime> PortHarness::DriveVideoOutput(
+    [[maybe_unused]] Player& player, [[maybe_unused]] MediaTime time,
+    [[maybe_unused]] FrameFate fate) {
   return std::nullopt;
 }
 
@@ -241,12 +251,26 @@ RecordingReceiver::RecordingReceiver(std::shared_ptr<ControlTaskRunner> control)
 absl::Status RecordingReceiver::OnEvent(PlayerEvent event) {
   const bool in_scope = CallbackScope::IsActive();
   const bool on_control = control_->RunsTasksInCurrentSequence();
+  std::function<void(const PlayerEvent&)> observer;
+  {
+    std::scoped_lock const lock(mutex_);
+    outside_scope_ += in_scope ? 0 : 1;
+    off_control_ += on_control ? 0 : 1;
+    observer = observer_;
+  }
+  if (observer) {
+    observer(event);
+  }
   std::scoped_lock const lock(mutex_);
-  outside_scope_ += in_scope ? 0 : 1;
-  off_control_ += on_control ? 0 : 1;
   events_.push_back(std::move(event));
   consumed_.push_back(false);
   return absl::OkStatus();
+}
+
+void RecordingReceiver::SetObserver(
+    std::function<void(const PlayerEvent&)> observer) {
+  std::scoped_lock const lock(mutex_);
+  observer_ = std::move(observer);
 }
 
 std::vector<PlayerEvent> RecordingReceiver::Events() const {
@@ -323,6 +347,7 @@ void PortConformanceTest::SetUp() {
 }
 
 void PortConformanceTest::TearDown() {
+  pump_hook_ = nullptr;
   Run([this] {
     for (auto& extra : extra_players_) {
       EXPECT_TRUE(extra->Stop().ok());
@@ -359,9 +384,17 @@ void PortConformanceTest::Pump() {
   }
   last_pump_ = now;
   environment_.RunUntilIdle();
+  if (pump_hook_) {
+    pump_hook_();
+  }
 }
 
-absl::Status PortConformanceTest::Create(PlayerConfig config) {
+void PortConformanceTest::SetPumpHook(std::function<void()> hook) {
+  pump_hook_ = std::move(hook);
+}
+
+absl::Status PortConformanceTest::Create(
+    PlayerConfig config, const std::function<void()>& on_created) {
   if (config.streams.empty()) {
     config.streams = {VideoStream(), AudioStream()};
   }
@@ -375,6 +408,9 @@ absl::Status PortConformanceTest::Create(PlayerConfig config) {
         harness_->UnderTest().CreatePlayer(std::move(config), dispatcher_);
     if (result.ok()) {
       player_ = std::move(*result);
+      if (on_created) {
+        on_created();
+      }
     } else {
       status = result.status();
     }
@@ -681,6 +717,13 @@ bool PortConformanceTest::PlayToTheEnd(const PresentationFixture& fixture) {
   EXPECT_GE(snapshot->media_time, fixture.video_end);
   EXPECT_GE(snapshot->media_time, fixture.audio_end);
   return true;
+}
+
+std::optional<MediaTime> PortConformanceTest::TakeFrame(MediaTime time,
+                                                        FrameFate fate) {
+  std::optional<MediaTime> taken;
+  Run([&] { taken = harness_->DriveVideoOutput(*player_, time, fate); });
+  return taken;
 }
 
 void PortConformanceTest::DestroyPlayer() {

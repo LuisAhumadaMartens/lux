@@ -3,12 +3,12 @@
 
 #include <cstdint>
 #include <memory>
-#include <string_view>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "penumbra/desktop/decoder_probe.h"
+#include "penumbra/desktop/decoder_table.h"
 #include "penumbra/desktop/ffmpeg_frame.h"
 #include "penumbra/interface/components.h"
 #include "penumbra/interface/decoder_types.h"
@@ -16,10 +16,6 @@
 #include "penumbra/interface/stream_info.h"
 
 namespace penumbra::desktop {
-
-inline constexpr std::string_view kFfmpegDecoderPrefix = "ffmpeg.";
-inline constexpr std::string_view kDav1dDecoderName = "dav1d";
-inline constexpr std::string_view kVideoToolboxDecoderPrefix = "videotoolbox.";
 
 struct DesktopDecoderOptions {
   int32_t video_threads = 0;

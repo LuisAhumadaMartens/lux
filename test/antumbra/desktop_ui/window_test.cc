@@ -35,7 +35,6 @@
 #include "lux/desktop_ui/layout.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
-#include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/presenter_selection.h"
 #include "penumbra/desktop/video/sdl_session.h"
 #include "penumbra/desktop/video/window_presenter.h"
@@ -54,7 +53,6 @@
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/observability.h"
-#include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
 #include "umbra/player/player_access.h"
 #include "umbra/player/settings_access.h"
@@ -66,6 +64,10 @@
 #include "umbra/ui/state.h"
 #include "umbra/ui/types.h"
 #include "umbra/ui/view_model.h"
+
+#ifdef __APPLE__
+#include "penumbra/desktop/video/presenter.h"
+#endif
 
 namespace lux::desktop_ui {
 namespace {
@@ -894,6 +896,7 @@ class DesktopWindowDisplayLinkTest : public DesktopWindowLifetimeTest {
       EXPECT_TRUE(window_->PumpEvents());
       clock_.Advance(absl::Milliseconds(kClockStepMs));
       static_cast<void>(window_->RenderFrame());
+      SDL_Delay(1);
     }
     return done();
   }
@@ -973,7 +976,9 @@ TEST_F(DesktopWindowDisplayLinkTest, PlayingKeepsTheLinkRunningUntilItPauses) {
     GTEST_SKIP() << "The display link does not fire here";
   }
   static_cast<void>(Loop(kSettleNs, [] { return false; }));
-  player_->Play([](const umbra::player::PlayResult&) {});
+  KeepOnTop();
+  ASSERT_TRUE(WaitUntilOnScreen());
+  player_->Play([](const auto&) {});
   if (player_->paused()) {
     GTEST_SKIP() << "The player did not start without a source";
   }
@@ -993,7 +998,7 @@ TEST_F(DesktopWindowDisplayLinkTest, AHiddenWindowDrawsNothingUntilItIsShown) {
   if (!Loop(kLinkWaitNs, [this] { return Refreshes() > 0; })) {
     GTEST_SKIP() << "The display link does not fire here";
   }
-  player_->Play([](const umbra::player::PlayResult&) {});
+  player_->Play([](const auto&) {});
   if (player_->paused()) {
     GTEST_SKIP() << "The player did not start without a source";
   }

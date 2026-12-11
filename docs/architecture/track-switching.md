@@ -101,7 +101,9 @@ virtual bool RestartTrack(penumbra::SeekTicket ticket, uint32_t track_id, const 
 
 `FakeSampleSource` (`test/umbra/pipeline/fake_sample_source.h`) implements the contract when `restartable` is set,
 with sparse video access points when `mark_access_points` is set. `RestartContractTest` states each row as a test,
-and the adaptive source must pass the same statements.
+and the adaptive source must pass the same statements. The source router wraps the adaptive source that every
+manifest load uses, and it forwards `RestartTrack` like the selection calls: a wrapper that kept the default would
+refuse every restart, so a manual choice would apply to the next fetch only (`SourceRouterTest.ForwardsTrackRestartsToTheAdaptiveSource`).
 
 ## Store: the splice
 

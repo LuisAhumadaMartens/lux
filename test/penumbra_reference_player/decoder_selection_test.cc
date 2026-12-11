@@ -177,10 +177,12 @@ TEST(DecoderSelectionTest, PreferHardwareNeverKeepsSoftwareOnly) {
   EXPECT_EQ(Names(selected), (Names_t{"platform.a", "bundled.a", "bundled.b"}));
 }
 
-TEST(DecoderSelectionTest, PreferHardwareAlwaysKeepsHardwareOnly) {
-  const auto selected = SelectDecoderCandidates(
-      Pool(), Request(Hardware(HardwarePreference::kAlways)));
-  EXPECT_EQ(Names(selected), (Names_t{"hardware.a", "hardware.b"}));
+TEST(DecoderSelectionTest, PreferHardwareAlwaysTriesHardwareBeforeSoftware) {
+  auto settings = Preferring({"bundled.b", "hardware.b"});
+  settings.prefer_hardware = HardwarePreference::kAlways;
+  const auto selected = SelectDecoderCandidates(Pool(), Request(settings));
+  EXPECT_EQ(Names(selected), (Names_t{"hardware.b", "hardware.a", "bundled.b",
+                                      "platform.a", "bundled.a"}));
 }
 
 TEST(DecoderSelectionTest, RequiredSecureDecoderSurvivesPreferHardware) {

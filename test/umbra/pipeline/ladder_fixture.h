@@ -8,6 +8,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -22,6 +23,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/shared_bytes.h"
+#include "umbra/codec/codec_string.h"
 #include "umbra/manifest/ids.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/manifest/segment.h"
@@ -56,7 +58,7 @@ inline std::vector<uint8_t> ReadLadderSegmentFixture() {
 }
 
 inline std::shared_ptr<const manifest::Track> MakeLadderTrack(
-    const LadderStep& step) {
+    const LadderStep& step, const std::string& codec = {}) {
   manifest::ExplicitSegmentIndexParameters parameters;
   parameters.first_sequence_number = 0;
   for (int64_t sequence = 0; sequence < kLadderSegmentCount; ++sequence) {
@@ -78,12 +80,20 @@ inline std::shared_ptr<const manifest::Track> MakeLadderTrack(
   format.height = step.height;
   format.frame_rate = penumbra::Rational::Of(30, 1);
   track.format = format;
+  if (!codec.empty()) {
+    auto parsed = codec::ParseCodecString(codec);
+    EXPECT_TRUE(parsed.ok());
+    if (parsed.ok()) {
+      track.codecs.push_back(*parsed);
+    }
+  }
   track.segments = manifest::SegmentIndexProvider::Resolved(*index);
   return manifest::Freeze(std::move(track));
 }
 
 inline std::shared_ptr<const manifest::Presentation> MakeLadderPresentation(
-    bool top_first = false) {
+    bool top_first = false,
+    const std::map<std::string, std::string>& codecs = {}) {
   manifest::Presentation presentation;
   presentation.protocol = manifest::Protocol::kDash;
   presentation.type = manifest::PresentationType::kStatic;
@@ -93,7 +103,9 @@ inline std::shared_ptr<const manifest::Presentation> MakeLadderPresentation(
   set.id = manifest::SwitchingSetId("video");
   set.type = penumbra::StreamType::kVideo;
   for (const LadderStep& step : kLadder) {
-    set.tracks.push_back(MakeLadderTrack(step));
+    const auto codec = codecs.find(step.id);
+    set.tracks.push_back(MakeLadderTrack(
+        step, codec == codecs.end() ? "avc1.64001f" : codec->second));
   }
   if (top_first) {
     std::ranges::reverse(set.tracks);

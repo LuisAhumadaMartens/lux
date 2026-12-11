@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -9,6 +10,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/presenter_selection.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
@@ -56,6 +58,53 @@ PresenterCapabilities SdlGpuSurfaceCapabilities() {
   capabilities.cpu_formats = {PixelFormat::kI420, PixelFormat::kNv12,
                               PixelFormat::kP010};
   return capabilities;
+}
+
+PresenterCapabilities MetalSurfaceCapabilities() {
+  PresenterCapabilities capabilities;
+  capabilities.imported_surface_kinds = {SurfaceKind::kTexturePlanes,
+                                         SurfaceKind::kCoreVideoPixelBuffer};
+  capabilities.cpu_formats = {PixelFormat::kI420, PixelFormat::kNv12,
+                              PixelFormat::kP010};
+  return capabilities;
+}
+
+PresenterCapabilities SurfaceCapabilitiesFor(PresenterBackend backend) {
+  switch (backend) {
+    case PresenterBackend::kSdlGpu:
+      return SdlGpuSurfaceCapabilities();
+    case PresenterBackend::kMetal:
+      return MetalSurfaceCapabilities();
+  }
+  return SdlGpuSurfaceCapabilities();
+}
+
+void SurfacePathTally::Record(SurfacePath path) {
+  const std::scoped_lock lock(mutex_);
+  switch (path) {
+    case SurfacePath::kCpu:
+      ++counters_.cpu_frames;
+      break;
+    case SurfacePath::kImported:
+      ++counters_.imported_frames;
+      break;
+    case SurfacePath::kMapped:
+      ++counters_.mapped_frames;
+      break;
+    case SurfacePath::kUnsupported:
+      ++counters_.refused_frames;
+      break;
+  }
+}
+
+void SurfacePathTally::RecordRefused() {
+  const std::scoped_lock lock(mutex_);
+  ++counters_.refused_frames;
+}
+
+SurfacePathCounters SurfacePathTally::Snapshot() const {
+  const std::scoped_lock lock(mutex_);
+  return counters_;
 }
 
 SurfacePath CoreVideoPathFor(const PresenterCapabilities& capabilities) {

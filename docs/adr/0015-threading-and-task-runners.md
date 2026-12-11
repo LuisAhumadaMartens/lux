@@ -151,8 +151,8 @@ The final names and schema belong to D-07 (#7). The provisional keys are `engine
 ## References
 
 - [D-01 discussion](https://github.com/LuisAhumadaMartens/lux/issues/1)
-- [Chromium: Threading and tasks](https://chromium.googlesource.com/chromium/src/+/main/docs/threading_and_tasks.md)
-- [Chromium: Testing components that post tasks](https://chromium.googlesource.com/chromium/src/+/main/docs/threading_and_tasks_testing.md)
+- [Chromium: Threading and tasks](https://github.com/chromium/chromium/blob/main/docs/threading_and_tasks.md)
+- [Chromium: Testing components that post tasks](https://github.com/chromium/chromium/blob/main/docs/threading_and_tasks_testing.md)
 - [Cobalt: starboard/shared/starboard/player/job_queue.h](https://github.com/youtube/cobalt/blob/main/starboard/shared/starboard/player/job_queue.h)
 - [Media3: A note on threading](https://developer.android.com/media/media3/exoplayer/hello-world#a-note-on-threading)
 - [HTML: media element events (`timeupdate`)](https://html.spec.whatwg.org/multipage/media.html#event-media-timeupdate)

@@ -59,7 +59,8 @@ the answer yet (see below).
 FFmpeg component list nor on the machine's GPU. One test opens every table decoder for real.
 
 Answers are cached per request, keyed on every field that can change the answer. The cache is bounded (512 entries,
-cleared when full) and thread safe. Limits are fixed at construction, so nothing invalidates it.
+cleared when full) and thread safe. The limits are fixed at construction except the decode policy (whether hardware decoding is offered and which
+candidates the decoder selection allows), which the port sets again when the presenter is known; that clears the cache.
 `capability_provider_benchmark` measures cached and uncached queries; a cached query takes under a microsecond.
 
 ## Not yet covered
@@ -67,7 +68,7 @@ cleared when full) and thread safe. Limits are fixed at construction, so nothing
 - Display capabilities from [ADR-0030](../adr/0030-desktop-graphics-audio-and-ui-renderer.md): per-display refresh rate
   and VRR content-multiple matching need SDL display information, after #68.
 - Opening a decoder per profile and bit depth. The probe checks only that the decoder exists.
-- Hardware decoding, after M1.
+- Hardware decoding on Linux (VA-API and NVDEC, #917).
 - Windows ([ADR-0031](../adr/0031-windows-support-scope-and-toolchain.md)) has no capability code.
 - `CanChangeType` accepts supported clear H.264 video configuration changes
   with unchanged track and texture output. Other codec changes require a

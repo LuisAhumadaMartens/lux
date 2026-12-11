@@ -1,0 +1,251 @@
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_timer.h>
+#include <SDL3/SDL_video.h>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
+
+#include "absl/status/status.h"
+#include "gpu_test_environment.h"
+#include "gtest/gtest.h"
+#include "penumbra/desktop/decode_session.h"
+#include "penumbra/desktop/decode_test_util.h"
+#include "penumbra/desktop/desktop_port.h"
+#include "penumbra/desktop/desktop_window_control.h"
+#include "penumbra/desktop/video/presenter.h"
+#include "penumbra/desktop/video/presenter_selection.h"
+#include "penumbra/desktop/video/sdl_session.h"
+#include "penumbra/desktop/video/videotoolbox_support.h"
+#include "penumbra/desktop/video/window_presenter.h"
+#include "penumbra/interface/components.h"
+#include "penumbra/interface/decoded_frame.h"
+#include "penumbra/interface/decoder_types.h"
+#include "penumbra/interface/media_time.h"
+#include "penumbra/interface/port.h"
+#include "penumbra/interface/port_types.h"
+#include "penumbra/interface/stream_info.h"
+
+namespace penumbra::desktop {
+namespace {
+
+constexpr uint64_t kLinkTimeoutNs = 2'000'000'000;
+constexpr int32_t kPumpMilliseconds = 4;
+
+struct WindowLifetime {
+  std::unique_ptr<SdlVideoSession> session;
+  std::unique_ptr<SdlWindow> window;
+};
+
+class StubObserver final : public DesktopWindowObserver {
+ public:
+  void PresenterAttached(WindowPresenter& presenter) override {
+    presenter_ = &presenter;
+  }
+  void PresenterReleased() noexcept override { presenter_ = nullptr; }
+
+  [[nodiscard]] WindowPresenter* Attached() const { return presenter_; }
+
+ private:
+  WindowPresenter* presenter_ = nullptr;
+};
+
+class LinkDriver final : public PresenterObserver {
+ public:
+  LinkDriver(Port* port, SDL_Window* window) : port_(port), window_(window) {}
+
+  void OnRefreshRateChanged(const RefreshRate& /*rate*/) override {}
+  void OnPresented(const PresentRecord& /*record*/) override {}
+  void OnRefreshDue(const RefreshDeadline& /*deadline*/) override {
+    status = PresentDesktopWindowFrame(*port_, window_, MediaTime::Zero());
+    ran = true;
+  }
+
+  absl::Status status;
+  bool ran = false;
+
+ private:
+  Port* port_;
+  SDL_Window* window_;
+};
+
+class QueuedFrames final : public VideoFrameSource {
+ public:
+  explicit QueuedFrames(std::vector<DecodedVideoFrame> frames)
+      : frames_(std::move(frames)) {}
+
+  std::optional<DecodedVideoFrame> TakeDueFrame(
+      MediaTime /*time*/) noexcept override {
+    if (next_ >= frames_.size()) {
+      return std::nullopt;
+    }
+    return frames_[next_++];
+  }
+
+ private:
+  std::vector<DecodedVideoFrame> frames_;
+  size_t next_ = 0;
+};
+
+class VideoToolboxWindowTest : public ::testing::Test {
+ protected:
+  void TearDown() override {
+    if (observer_.Attached() != nullptr && driver_ != nullptr) {
+      observer_.Attached()->SetObserver(nullptr);
+    }
+    sink_.reset();
+    if (control_ != nullptr && lifetime_ != nullptr) {
+      control_->DetachWindow(lifetime_->window->get());
+    }
+    lifetime_.reset();
+    port_.reset();
+  }
+
+  static void Unavailable(const absl::Status& status) {
+    if (testing::GpuRequired()) {
+      ADD_FAILURE() << "A window is required: " << status;
+      return;
+    }
+    GTEST_SKIP() << "No window: " << status;
+  }
+
+  bool Open(HardwarePreference preference) {
+    auto session = SdlVideoSession::Create(SessionMode::kWindowed);
+    if (!session.ok()) {
+      Unavailable(session.status());
+      return false;
+    }
+    auto window = SdlWindow::Create(**session, "VideoToolbox test",
+                                    {.width = 320, .height = 180});
+    if (!window.ok()) {
+      Unavailable(window.status());
+      return false;
+    }
+    lifetime_ = std::make_shared<WindowLifetime>(WindowLifetime{
+        .session = std::move(*session), .window = std::move(*window)});
+    DesktopPortOptions options;
+    options.decoder_settings.prefer_hardware = preference;
+    auto port = CreatePort(std::move(options));
+    if (!port.ok()) {
+      ADD_FAILURE() << port.status();
+      return false;
+    }
+    port_ = std::move(*port);
+    control_ = GetDesktopWindowControl(*port_);
+    if (control_ == nullptr || !control_->AttachWindow(lifetime_->window->get(),
+                                                       lifetime_, observer_)) {
+      ADD_FAILURE() << "The window did not attach";
+      return false;
+    }
+    auto sink = port_->CreateVideoSink(OutputMode::kTexture);
+    if (!sink.ok()) {
+      Unavailable(sink.status());
+      return false;
+    }
+    sink_ = std::move(*sink);
+    return true;
+  }
+
+  absl::Status PresentNext() {
+    WindowPresenter* const presenter = observer_.Attached();
+    SDL_Window* const window = lifetime_->window->get();
+    if (driver_ == nullptr) {
+      SDL_SetWindowAlwaysOnTop(window, true);
+      SDL_RaiseWindow(window);
+      driver_ = std::make_shared<LinkDriver>(port_.get(), window);
+      presenter->SetObserver(driver_);
+    }
+    driver_->ran = false;
+    presenter->RequestRefresh(RefreshDemand::kSingle);
+    const uint64_t deadline = SDL_GetTicksNS() + kLinkTimeoutNs;
+    SDL_Event event;
+    while (!driver_->ran && SDL_GetTicksNS() < deadline) {
+      static_cast<void>(SDL_WaitEventTimeout(&event, kPumpMilliseconds));
+    }
+    if (!driver_->ran) {
+      return absl::DeadlineExceededError("The display link did not fire");
+    }
+    return driver_->status;
+  }
+
+  std::shared_ptr<WindowLifetime> lifetime_;
+  std::unique_ptr<Port> port_;
+  DesktopWindowControl* control_ = nullptr;
+  StubObserver observer_;
+  std::unique_ptr<VideoSink> sink_;
+  std::shared_ptr<LinkDriver> driver_;
+};
+
+TEST_F(VideoToolboxWindowTest, AutoOnTheMetalPresenterImportsHardwareFrames) {
+  if (!VideoToolboxProbe().IsHardwareDecodeSupported(CodecId::kH264)) {
+    GTEST_SKIP() << "VideoToolbox has no hardware H.264 decoder";
+  }
+  if (!Open(HardwarePreference::kAuto)) {
+    return;
+  }
+  const auto statistics = control_->GetPresenterStatistics();
+  ASSERT_TRUE(statistics.has_value());
+  ASSERT_EQ(statistics->choice.backend, PresenterBackend::kMetal);
+
+  const auto candidates = port_->GetDecoderCandidates(StreamType::kVideo);
+  ASSERT_TRUE(candidates.ok()) << candidates.status();
+  const auto first_h264 =
+      std::ranges::find_if(*candidates, [](const DecoderCandidate& candidate) {
+        return std::ranges::find(candidate.codecs, CodecId::kH264) !=
+               candidate.codecs.end();
+      });
+  ASSERT_NE(first_h264, candidates->end());
+  ASSERT_EQ(first_h264->name, "videotoolbox.h264");
+
+  const decode_test::ClipStream clip =
+      decode_test::Load("h264_high_bframes.mp4", StreamType::kVideo);
+  auto events = std::make_shared<decode_test::EventCollector>();
+  auto decoder =
+      port_->CreateDecoder(*first_h264, decode_test::ConfigOf(clip), 1, events);
+  ASSERT_TRUE(decoder.ok()) << decoder.status();
+  decode_test::DecodeOutput decoded =
+      decode_test::RunDecode({.decoder = decoder->get(),
+                              .events = events.get(),
+                              .ticket = 1,
+                              .samples = clip.samples,
+                              .end_stream = true,
+                              .stop_after_writes = 0});
+  ASSERT_TRUE((*decoder)->Stop().ok());
+  ASSERT_FALSE(decoded.video.empty());
+  const size_t frames = decoded.video.size();
+
+  ASSERT_TRUE(
+      sink_->Start(std::make_shared<QueuedFrames>(std::move(decoded.video)))
+          .ok());
+  for (size_t frame = 0; frame < frames; ++frame) {
+    const absl::Status presented = PresentNext();
+    ASSERT_TRUE(presented.ok()) << presented;
+  }
+
+  const auto decode = GetDesktopDecodeStatistics(*port_);
+  ASSERT_TRUE(decode.has_value());
+  EXPECT_EQ(decode->video_decoder, "videotoolbox.h264");
+  EXPECT_EQ(decode->video_decoder_kind, DecoderKind::kHardware);
+  EXPECT_EQ(decode->surface_paths.imported_frames, frames);
+  EXPECT_EQ(decode->surface_paths.mapped_frames, 0U);
+  EXPECT_EQ(decode->surface_paths.refused_frames, 0U);
+}
+
+TEST_F(VideoToolboxWindowTest, NeverOnTheMetalPresenterOffersNoHardware) {
+  if (!Open(HardwarePreference::kNever)) {
+    return;
+  }
+  const auto candidates = port_->GetDecoderCandidates(StreamType::kVideo);
+  ASSERT_TRUE(candidates.ok()) << candidates.status();
+  EXPECT_TRUE(
+      std::ranges::none_of(*candidates, [](const DecoderCandidate& candidate) {
+        return candidate.kind == DecoderKind::kHardware;
+      }));
+}
+
+}
+}

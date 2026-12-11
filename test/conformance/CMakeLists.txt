@@ -82,6 +82,29 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
         SKIP_RETURN_CODE 77
         TIMEOUT 40)
   endif()
+
+  foreach(_scheme IN ITEMS template timeline list base)
+    set(_id "dash-generated-segment-${_scheme}")
+    lux_add_test(NAME "conformance.dash_playback.${_id}"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/dash_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>" "${_id}" --duration 2
+      LABELS conformance
+      PROPERTIES FIXTURES_REQUIRED "conformance.asset.${_id}" TIMEOUT 90)
+  endforeach()
+
+  function(lux_add_remote_dash_test id start duration)
+    lux_add_test(NAME "conformance.dash_playback.${id}"
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/dash_playback.py"
+        "${_assets}" "$<TARGET_FILE:lux-cli>" "${id}"
+        --remote-start "${start}" --duration "${duration}" ${ARGN}
+      LABELS conformance network
+      PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 90)
+  endfunction()
+
+  lux_add_remote_dash_test(dashif-testvector-segmentbase 645 653.781333 --audio-only)
+  lux_add_remote_dash_test(dashif-testvector-segmenttemplate-number 586 594)
+  lux_add_remote_dash_test(dashif-testvector-segmenttimeline 586 594)
+  lux_add_remote_dash_test(dashif-testvector-multi-period 586 594)
 endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
@@ -113,9 +136,49 @@ endif()
 set(_evidence_playback "${CMAKE_CURRENT_SOURCE_DIR}/evidence_playback.py")
 set(_evidence_runs "${CMAKE_CURRENT_BINARY_DIR}/evidence-runs")
 
+set(_seek_scenarios "${CMAKE_CURRENT_BINARY_DIR}/evidence-scenarios")
+set(_make_seek_scenario "${CMAKE_SOURCE_DIR}/tools/evidence/make_seek_scenario.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  "${_make_seek_scenario}")
+
+function(lux_make_seek_scenario NAME)
+  cmake_parse_arguments(PARSE_ARGV 1 _seek
+    "STORM;PAUSED" "SEED;COUNT;DURATION_US;MODE;SETTLE_MS;OUT_VAR" "")
+  if(_seek_UNPARSED_ARGUMENTS OR _seek_KEYWORDS_MISSING_VALUES
+      OR NOT DEFINED _seek_SEED OR NOT _seek_COUNT OR NOT _seek_DURATION_US
+      OR NOT _seek_OUT_VAR)
+    message(FATAL_ERROR
+      "lux_make_seek_scenario needs SEED, COUNT, DURATION_US and OUT_VAR: ${ARGN}")
+  endif()
+  set(_file "${_seek_scenarios}/${NAME}.json")
+  set(_arguments --seed "${_seek_SEED}" --count "${_seek_COUNT}"
+    --duration-us "${_seek_DURATION_US}" --output "${_file}")
+  if(_seek_MODE)
+    list(APPEND _arguments --mode "${_seek_MODE}")
+  endif()
+  if(_seek_SETTLE_MS)
+    list(APPEND _arguments --settle-ms "${_seek_SETTLE_MS}")
+  endif()
+  if(_seek_STORM)
+    list(APPEND _arguments --storm)
+  endif()
+  if(_seek_PAUSED)
+    list(APPEND _arguments --paused)
+  endif()
+  file(MAKE_DIRECTORY "${_seek_scenarios}")
+  execute_process(
+    COMMAND "${Python3_EXECUTABLE}" "${_make_seek_scenario}" ${_arguments}
+    RESULT_VARIABLE _status
+    ERROR_VARIABLE _error)
+  if(NOT _status EQUAL 0)
+    message(FATAL_ERROR "lux_make_seek_scenario(${NAME}) failed: ${_error}")
+  endif()
+  set(${_seek_OUT_VAR} "${_file}" PARENT_SCOPE)
+endfunction()
+
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "" "NAME;CLIP;SCENARIO;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END" "NAME;CLIP;SCENARIO;CHECK_SEEKS;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -168,9 +231,19 @@ function(lux_add_evidence_test)
     foreach(_setting IN LISTS _evidence_SET)
       list(APPEND _command --set "${_setting}")
     endforeach()
+    if(_evidence_NO_END)
+      list(APPEND _command --no-end)
+    endif()
+    if(_evidence_CHECK_SEEKS)
+      list(APPEND _command --check-seeks "${_evidence_CHECK_SEEKS}")
+    endif()
     if(_evidence_SCENARIO)
-      list(APPEND _command --scenario
-        "${CMAKE_CURRENT_SOURCE_DIR}/${_evidence_SCENARIO}")
+      if(IS_ABSOLUTE "${_evidence_SCENARIO}")
+        list(APPEND _command --scenario "${_evidence_SCENARIO}")
+      else()
+        list(APPEND _command --scenario
+          "${CMAKE_CURRENT_SOURCE_DIR}/${_evidence_SCENARIO}")
+      endif()
     endif()
     if("progressive" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_evidence_CLIP})
       list(APPEND _command --transport file)
@@ -209,6 +282,14 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     REQUIRE ${_play_through_rules}
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
       lateness_us=${_sixty_fps_lateness_us})
+  lux_add_evidence_test(NAME accurate_seek_mid_frame CLIP stamped-h264-aac-mp4
+    SCENARIO scenarios/accurate-seek-mid-frame.json CHECK_SEEKS all
+    REQUIRE C0 C3 C8)
+  foreach(_id IN ITEMS stamped-ladder-hls-ts stamped-ladder-hls-fmp4)
+    lux_add_evidence_test(NAME accurate_seek_mid_frame CLIP "${_id}"
+      SCENARIO scenarios/accurate-seek-mid-frame-ladder.json CHECK_SEEKS all
+      REQUIRE C0 C3 C8)
+  endforeach()
   lux_add_evidence_test(NAME dropped_frame CLIP stamped-h264-aac-mp4
     FROM play_through FAULT drop-frame EXPECT_FAILED C1 C2
     REQUIRE ${_play_through_rules}
@@ -221,6 +302,72 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     FROM play_through FAULT audio-gap EXPECT_FAILED C7
     REQUIRE ${_play_through_rules}
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
+endif()
+
+if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
+    AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  set(_seek_settle_ms 75)
+  set(_seek_range_us 9000000)
+  lux_make_seek_scenario(accurate-paused SEED 1 COUNT 200
+    DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms} PAUSED
+    OUT_VAR _accurate_paused)
+  lux_make_seek_scenario(accurate-playing SEED 2 COUNT 200
+    DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms}
+    OUT_VAR _accurate_playing)
+  lux_make_seek_scenario(accurate-paused-ts SEED 1 COUNT 200
+    DURATION_US ${_seek_range_us} SETTLE_MS 200 PAUSED
+    OUT_VAR _accurate_paused_ts)
+  lux_make_seek_scenario(fast-paused SEED 3 COUNT 100
+    DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms} MODE fast PAUSED
+    OUT_VAR _fast_paused)
+  lux_make_seek_scenario(storm-paused SEED 4 COUNT 100
+    DURATION_US ${_seek_range_us} SETTLE_MS 400 STORM PAUSED
+    OUT_VAR _storm_paused)
+  foreach(_id IN ITEMS stamped-h264-aac-mp4 stamped-vp9-opus-webm)
+    lux_add_evidence_test(NAME seek_random_accurate_frames CLIP "${_id}"
+      SCENARIO "${_accurate_paused}" CHECK_SEEKS all NO_END
+      REQUIRE C0 C3 C4 C10 C12
+      ALLOW replaced_seeks=60)
+    lux_add_evidence_test(NAME seek_random_fast_frames CLIP "${_id}"
+      SCENARIO "${_fast_paused}" CHECK_SEEKS all NO_END
+      REQUIRE C0 C3 C4 C10 C12
+      ALLOW replaced_seeks=30)
+    lux_add_evidence_test(NAME seek_storm_frames CLIP "${_id}"
+      SCENARIO "${_storm_paused}" CHECK_SEEKS last NO_END
+      REQUIRE C0 C3 C4 C10
+      ALLOW replaced_seeks=99)
+  endforeach()
+  lux_add_evidence_test(NAME seek_random_accurate_frames CLIP stamped-h264-aac-ts
+    SCENARIO "${_accurate_paused_ts}" CHECK_SEEKS all NO_END
+    REQUIRE C0 C3 C4 C10 C12
+    ALLOW replaced_seeks=0)
+  lux_add_evidence_test(NAME seek_storm_frames CLIP stamped-h264-aac-ts
+    SCENARIO "${_storm_paused}" CHECK_SEEKS last NO_END
+    REQUIRE C0 C3 C4 C10
+    ALLOW replaced_seeks=99)
+  foreach(_id IN ITEMS
+      stamped-h264-aac-mp4
+      stamped-h264-aac-ts
+      stamped-vp9-opus-webm)
+    lux_add_evidence_test(NAME seek_random_accurate_audio CLIP "${_id}"
+      SCENARIO "${_accurate_playing}" CHECK_SEEKS all NO_END
+      REQUIRE C0 C4 C8 C10 C12
+      ALLOW replaced_seeks=20)
+  endforeach()
+endif()
+
+if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
+    AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  foreach(_id IN ITEMS apple-bipbop-advanced-ts-hls apple-bipbop-advanced-fmp4-hls)
+    lux_add_test(NAME "conformance.apple_hls.${_id}"
+      COMMAND "${Python3_EXECUTABLE}" "${_conformance_tools}/apple_hls_playback.py"
+        "$<TARGET_FILE:lux-cli>" "${_id}"
+      LABELS conformance network slow
+      PROPERTIES
+        SKIP_RETURN_CODE 77
+        RUN_SERIAL TRUE
+        TIMEOUT 1800)
+  endforeach()
 endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET frame_stamp_tool)
@@ -271,6 +418,9 @@ add_test(NAME conformance_tools_unittests
 add_test(NAME conformance_desktop_playback_unittests
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_desktop_playback.py")
+add_test(NAME conformance_dash_playback_unittests
+  COMMAND "${Python3_EXECUTABLE}" -m unittest discover
+    -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_dash_playback.py")
 add_test(NAME conformance_evidence_playback_unittests
   COMMAND "${Python3_EXECUTABLE}" -m unittest discover
     -s "${CMAKE_CURRENT_SOURCE_DIR}" -p "test_evidence_playback.py")
@@ -283,5 +433,6 @@ add_test(NAME conformance_tag_labels
 set_tests_properties(
   conformance_manifest_validation conformance_attribution_current
   conformance_tools_unittests conformance_desktop_playback_unittests
+  conformance_dash_playback_unittests
   conformance_evidence_playback_unittests conformance_tag_labels
   PROPERTIES LABELS conformance_tools)

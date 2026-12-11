@@ -1,5 +1,6 @@
 #include "penumbra/desktop/desktop_port.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -592,6 +593,121 @@ bool HardwareHevcAvailable() {
 #endif
 }
 
+struct DecodeObservation {
+  absl::Status created;
+  std::vector<std::string> video_candidates;
+  std::vector<std::string> audio_candidates;
+  DecodingCapability h264;
+  DecodingCapability vp9;
+  DecodingCapability aac;
+  std::optional<DesktopDecodeStatistics> statistics;
+};
+
+StreamInfo CapabilityStream(CodecId codec, const char* codec_string) {
+  StreamInfo stream;
+  stream.codec = codec;
+  stream.codec_string = codec_string;
+  if (codec == CodecId::kAac) {
+    AudioInfo audio;
+    audio.sample_rate = 48000;
+    audio.channel_count = 2;
+    stream.format = audio;
+    return stream;
+  }
+  VideoInfo video;
+  video.coded_width = 640;
+  video.coded_height = 360;
+  video.display_width = 640;
+  video.display_height = 360;
+  stream.format = video;
+  return stream;
+}
+
+std::vector<std::string> CandidateNames(const Port& port, StreamType type) {
+  std::vector<std::string> names;
+  const auto candidates = port.GetDecoderCandidates(type);
+  EXPECT_TRUE(candidates.ok());
+  if (candidates.ok()) {
+    for (const DecoderCandidate& candidate : *candidates) {
+      names.push_back(candidate.name);
+    }
+  }
+  return names;
+}
+
+DecodingCapability Query(const Port& port, CodecId codec,
+                         const char* codec_string) {
+  CapabilityRequest request;
+  request.stream = CapabilityStream(codec, codec_string);
+  const auto capability = port.QueryDecoding(request);
+  EXPECT_TRUE(capability.ok());
+  return capability.ok() ? *capability : DecodingCapability{};
+}
+
+DecodeObservation ObserveVideoPlayer(DesktopPortOptions options,
+                                     DecoderSettings incoming) {
+  DecodeObservation observation;
+  auto port = CreatePort(std::move(options));
+  if (!port.ok()) {
+    observation.created = port.status();
+    return observation;
+  }
+  auto runner = (*port)->CreateTaskRunner(TaskPriority::kControl,
+                                          BlockingPolicy::kNonBlocking);
+  if (!runner.ok()) {
+    observation.created = runner.status();
+    return observation;
+  }
+  StreamConfig stream;
+  stream.info.track_id = 1;
+  stream.info.codec = CodecId::kH264;
+  stream.info.codec_string = "avc1.64001e";
+  stream.info.time_base = Rational::Of(1, 90000);
+  VideoInfo video;
+  video.coded_width = 640;
+  video.coded_height = 368;
+  video.display_width = 640;
+  video.display_height = 368;
+  stream.info.format = video;
+  PlayerConfig config;
+  config.streams = {stream};
+  config.decoder = std::move(incoming);
+
+  std::promise<void> done;
+  auto future = done.get_future();
+  const auto posted = (*runner)->PostTask(
+      [&port, &observation, config = std::move(config),
+       done = std::move(done)]() mutable {
+        auto player = (*port)->CreatePlayer(
+            std::move(config), std::make_shared<TestPlayerCallbacks>());
+        observation.created = player.status();
+        observation.video_candidates =
+            CandidateNames(**port, StreamType::kVideo);
+        observation.audio_candidates =
+            CandidateNames(**port, StreamType::kAudio);
+        observation.h264 = Query(**port, CodecId::kH264, "avc1.64001e");
+        observation.vp9 = Query(**port, CodecId::kVp9, "vp09.00.30.08");
+        observation.aac = Query(**port, CodecId::kAac, "mp4a.40.2");
+        observation.statistics = GetDesktopDecodeStatistics(**port);
+        if (player.ok()) {
+          static_cast<void>((*player)->Stop());
+          player->reset();
+        }
+        done.set_value();
+      },
+      absl::ZeroDuration());
+  if (!posted.ok()) {
+    observation.created = posted;
+    return observation;
+  }
+  future.get();
+  return observation;
+}
+
+bool IsHardwareName(const std::string& name) {
+  return name.starts_with("videotoolbox.");
+}
+
 absl::Status CreateVideoPlayer(DesktopPortOptions options,
                                DecoderSettings incoming) {
   auto port = CreatePort(std::move(options));
@@ -768,34 +884,77 @@ TEST(DesktopPortTest, CombinesOptionAndIncomingDecoderExclusions) {
   options.decoder_settings.blocklist_extra_decoders = {"ffmpeg.h264:h264"};
   auto status = CreateVideoPlayer(options, incoming);
   EXPECT_EQ(status.code(), absl::StatusCode::kUnimplemented);
-  EXPECT_EQ(status.message(),
-            "no decoder remains after filtering for the stream");
+  EXPECT_EQ(status.message(), "stream codec is unsupported");
 
   options.decoder_settings.blocklist_extra_decoders = {"ffmpeg.h264:vp9"};
   incoming.blocklist_extra_decoders = {"ffmpeg.h264:h264"};
   status = CreateVideoPlayer(options, incoming);
   EXPECT_EQ(status.code(), absl::StatusCode::kUnimplemented);
-  EXPECT_EQ(status.message(),
-            "no decoder remains after filtering for the stream");
+  EXPECT_EQ(status.message(), "stream codec is unsupported");
 }
 
-TEST(DesktopPortTest,
-     KeepsOptionHardwarePreferenceInsteadOfIncomingPreference) {
-  DesktopPortOptions options = HeadlessOptions();
+TEST(DesktopPortTest, CapabilityAnswersFollowThePlayersDecoderExclusions) {
+  DecoderSettings incoming;
+  incoming.blocklist_extra_decoders = {"ffmpeg.vp9", "ffmpeg.aac"};
+  const DecodeObservation observation =
+      ObserveVideoPlayer(HeadlessOptions(), incoming);
+  ASSERT_TRUE(observation.created.ok()) << observation.created;
+  EXPECT_TRUE(observation.h264.supported);
+  EXPECT_FALSE(observation.vp9.supported);
+  EXPECT_FALSE(observation.aac.supported);
+}
+
+TEST(DesktopPortTest, HeadlessAutoOffersNoHardwareCandidate) {
+  const DecodeObservation observation =
+      ObserveVideoPlayer(HeadlessOptions(), DecoderSettings{});
+  ASSERT_TRUE(observation.created.ok()) << observation.created;
+  EXPECT_TRUE(
+      std::ranges::none_of(observation.video_candidates, IsHardwareName));
+  EXPECT_FALSE(observation.h264.power_efficient);
+  ASSERT_TRUE(observation.statistics.has_value());
+  EXPECT_EQ(observation.statistics->video_decoder, "ffmpeg.h264");
+  EXPECT_EQ(observation.statistics->video_decoder_kind,
+            DecoderKind::kBundledSoftware);
+}
+
+TEST(DesktopPortTest, AlwaysFromThePlayerPrefersHardwareVideoDecoders) {
   DecoderSettings incoming;
   incoming.prefer_hardware = HardwarePreference::kAlways;
-  EXPECT_TRUE(CreateVideoPlayer(options, incoming).ok());
+  const DecodeObservation observation =
+      ObserveVideoPlayer(HeadlessOptions(), incoming);
+  EXPECT_TRUE(observation.aac.supported);
+  EXPECT_TRUE(observation.vp9.supported);
+  EXPECT_FALSE(observation.audio_candidates.empty());
+  ASSERT_TRUE(observation.created.ok()) << observation.created;
+  EXPECT_EQ(observation.h264.power_efficient, HardwareH264Available());
+  ASSERT_TRUE(observation.statistics.has_value());
+  EXPECT_EQ(observation.statistics->video_decoder,
+            HardwareH264Available() ? "videotoolbox.h264" : "ffmpeg.h264");
+  EXPECT_EQ(observation.statistics->video_decoder_kind,
+            HardwareH264Available() ? DecoderKind::kHardware
+                                    : DecoderKind::kBundledSoftware);
+}
 
+TEST(DesktopPortTest, ThePlayersExplicitPreferenceOverridesTheOption) {
+  DesktopPortOptions options = HeadlessOptions();
   options.decoder_settings.prefer_hardware = HardwarePreference::kAlways;
+  DecoderSettings incoming;
   incoming.prefer_hardware = HardwarePreference::kNever;
-  const auto status = CreateVideoPlayer(options, incoming);
-  if (HardwareH264Available()) {
-    EXPECT_TRUE(status.ok()) << status;
-    return;
-  }
-  EXPECT_EQ(status.code(), absl::StatusCode::kUnimplemented);
-  EXPECT_EQ(status.message(),
-            "no decoder remains after filtering for the stream");
+  const DecodeObservation observation = ObserveVideoPlayer(options, incoming);
+  ASSERT_TRUE(observation.created.ok()) << observation.created;
+  EXPECT_TRUE(
+      std::ranges::none_of(observation.video_candidates, IsHardwareName));
+  ASSERT_TRUE(observation.statistics.has_value());
+  EXPECT_EQ(observation.statistics->video_decoder, "ffmpeg.h264");
+}
+
+TEST(DesktopPortTest, AutoFromThePlayerKeepsTheOptionPreference) {
+  DesktopPortOptions options = HeadlessOptions();
+  options.decoder_settings.prefer_hardware = HardwarePreference::kAlways;
+  const DecodeObservation observation =
+      ObserveVideoPlayer(options, DecoderSettings{});
+  ASSERT_TRUE(observation.created.ok()) << observation.created;
+  EXPECT_EQ(observation.h264.power_efficient, HardwareH264Available());
 }
 
 DecodingCapability QueryUhdHevc(const DesktopPortOptions& options) {
