@@ -31,7 +31,8 @@ Umbra ──CreatePlayer▶│ SelectOutputPath ─┬─ MSE: CreateMsePlayer  
 | `CodecDriver` | same header | One `VideoDecoder` or `AudioDecoder`. |
 | `CanvasDriver` | same header | The canvas, its WebGL2 (or 2D) context, and the frame loop. |
 | `AudioOutputDriver` | same header | One `AudioContext` with the Lux worklet processor. |
-| `WebCodecsDecoder` | `penumbra/web/webcodecs/` | The `penumbra::Decoder` over a `CodecDriver`. |
+| `WebCodecsDecoder` | `penumbra/web/webcodecs/webcodecs_decoder.cc` | The `penumbra::Decoder` over a `CodecDriver`, made by `CreateWebCodecsDecoder`, with the candidates from `GetWebCodecsCandidates`. |
+| `WebCodecsCodecString`, `MakeCodecConfiguration` | `penumbra/web/webcodecs/codec_configuration.cc` | The WebCodecs codec string and `description` for a `StreamInfo`, in the form the fragment muxer writes. A configuration change after creation is refused with `kUnimplemented`, so the decoder chain recreates the decoder. |
 | `CanvasVideoSink` | `penumbra/web/webcodecs/` | The `penumbra::VideoSink` over a `CanvasDriver`. |
 | `WebAudioSink` | `penumbra/web/webcodecs/` | The `penumbra::AudioSink` over an `AudioOutputDriver`. |
 | `VideoFrameHandle` | `frame_output.h` | The storage of a `kOpaque` frame. Closes the frame when the last reference goes. |
