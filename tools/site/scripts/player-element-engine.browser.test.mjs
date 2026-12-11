@@ -443,12 +443,16 @@ function observeTimeline() {
       timeline.regressions.push({ from: timeline.last, to: time });
     }
     timeline.last = time;
-    if (timeline.widths.at(-1)?.width !== video.videoWidth) {
-      timeline.widths.push({ at: time, width: video.videoWidth });
-    }
     requestAnimationFrame(sample);
   };
+  const sampleFrame = (_now, { mediaTime, width }) => {
+    if (timeline.widths.at(-1)?.width !== width) {
+      timeline.widths.push({ at: mediaTime, width });
+    }
+    video.requestVideoFrameCallback(sampleFrame);
+  };
   sample();
+  video.requestVideoFrameCallback(sampleFrame);
 }
 
 function measureTone() {
@@ -510,12 +514,14 @@ test("a quality choice while playing reaches the picture within three seconds of
     await page.evaluate(observeTimeline);
     assert.equal(await fixture(page, "element.videoElement.videoWidth"), 160);
     await chooseSetting(page, "Quality", "180p");
-    await page.waitForFunction(() => globalThis.timeline.widths.at(-1).width === 320, undefined, { timeout: 30000 });
+    await page.waitForFunction(() => globalThis.timeline.widths.at(-1)?.width === 320, undefined, { timeout: 30000 });
     const result = await settled(page, 1);
     assert.equal(result.choices.length, 1, JSON.stringify(result));
     assert.deepEqual(result.widths.map(({ width }) => width), [160, 320], JSON.stringify(result.widths));
-    const elapsed = result.widths[1].at - result.choices[0];
-    assert.ok(elapsed > 0 && elapsed <= 3, `the picture changed ${elapsed} s of media time after the choice`);
+    const [choiceTime] = result.choices;
+    const switchTime = result.widths[1].at;
+    const elapsed = switchTime - choiceTime;
+    assert.ok(elapsed > 0 && elapsed <= 3, `the picture changed ${elapsed} s after the choice (${choiceTime} s to frame at ${switchTime} s)`);
     assertUninterrupted(result);
     assert.deepEqual(failures, []);
   } finally {
