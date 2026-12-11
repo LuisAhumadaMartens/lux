@@ -264,7 +264,7 @@ class MetalWindowHarness final : public PresenterHarness {
     }
   }
 
-  bool ExpectsNoPresentationTimes() const override {
+  [[nodiscard]] bool ExpectsNoPresentationTimes() const override {
     return DisplayDiscardsEveryDrawable(windowed_->Presenter());
   }
 

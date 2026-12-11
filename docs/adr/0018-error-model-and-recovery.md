@@ -146,7 +146,7 @@ provisional keys are `abr.rendition_exclusion_ms`, `network.pathway_exclusion_ms
 
 - [D-09 discussion](https://github.com/LuisAhumadaMartens/lux/issues/9)
 - [Abseil: Status guide](https://abseil.io/docs/cpp/guides/status)
-- [Chromium: media/base/status.h (TypedStatus)](https://chromium.googlesource.com/chromium/src/+/main/media/base/status.h)
+- [Chromium: media/base/status.h (TypedStatus)](https://github.com/chromium/chromium/blob/main/media/base/status.h)
 - [Media3: PlaybackException](https://developer.android.com/reference/androidx/media3/common/PlaybackException)
 - [Shaka Player: shaka.util.Error](https://shaka-player-demo.appspot.com/docs/api/shaka.util.Error.html)
 - [HTML: MediaError](https://html.spec.whatwg.org/multipage/media.html#mediaerror)

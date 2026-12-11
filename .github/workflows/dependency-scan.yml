@@ -340,7 +340,7 @@ jobs:
         env:
           USE_CLANG: ${{ matrix.clang == true && 'true' || 'false' }}
         run: |
-          sudo apt-get update
+          bash tools/ci/update_ubuntu_packages.sh
           sudo apt-get install -y --no-install-recommends nasm autoconf autoconf-archive automake libtool libx11-dev libxext-dev libxrandr-dev libwayland-dev wayland-protocols libxkbcommon-dev libegl1-mesa-dev
           if [ "$USE_CLANG" = true ]; then
             llvm="$(cat tools/ci/llvm-major)"
@@ -349,6 +349,9 @@ jobs:
             echo "CC=clang-$llvm" >> "$GITHUB_ENV"
             echo "CXX=clang++-$llvm" >> "$GITHUB_ENV"
           fi
+      - name: Install NASM for Intel macOS
+        if: runner.os == 'macOS' && runner.arch == 'X64'
+        run: brew install nasm
       - name: Install pinned Emscripten SDK
         if: ${{ matrix.wasm == true }}
         env:

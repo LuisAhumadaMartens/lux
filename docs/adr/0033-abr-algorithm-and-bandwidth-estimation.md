@@ -118,7 +118,7 @@ in the issue is ADR-0015's `TickClock`.
 
 - [dash.js ABR documentation](https://dashif.org/dash.js/pages/usage/abr/)
 - [BOLA: Near-optimal bitrate adaptation for online videos](https://arxiv.org/abs/1601.06748)
-- [Model predictive control for video streaming (Yin et al., SIGCOMM 2015)](https://dl.acm.org/doi/10.1145/2785956.2787486)
-- [CTA-5006: Common Media Server Data (CMSD)](https://shop.cta.tech/products/common-media-server-data-cta-5006)
+- [Model predictive control for video streaming (Yin et al., SIGCOMM 2015)](https://web.stanford.edu/class/cs244/papers/videostreaming-sigcomm2015.pdf)
+- [CTA-5006: Common Media Server Data (CMSD)](https://github.com/cta-wave/common-media-server-data)
 - [ADR-0015](0015-threading-and-task-runners.md), [ADR-0017](0017-settings-schema-and-configuration.md),
   [ADR-0026](0026-network-stack-and-http-transport.md), [ADR-0029](0029-decoder-selection-and-fallback.md)

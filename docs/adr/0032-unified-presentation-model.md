@@ -119,7 +119,7 @@ Chosen options: **C, with explicit periods.**
 
 - [RFC 8216: HTTP Live Streaming](https://www.rfc-editor.org/rfc/rfc8216)
 - [HLS authoring specification for Apple devices](https://developer.apple.com/documentation/http-live-streaming/hls-authoring-specification-for-apple-devices)
-- [ISO/IEC 23009-1: MPEG-DASH](https://www.iso.org/standard/79329.html)
+- [ISO/IEC 23009-1: MPEG-DASH](https://www.mpeg.org/standards/MPEG-DASH/1/)
 - [DASH-IF interoperability guidelines](https://dashif.org/guidelines/)
 - [Shaka Player](https://github.com/shaka-project/shaka-player), the flattened-period prior art
 - [ADR-0015](0015-threading-and-task-runners.md), [ADR-0016](0016-penumbra-port-contract.md),

@@ -1244,7 +1244,7 @@ jobs:
           persist-credentials: false
       - name: Install pinned Linux Clang and libFuzzer
         run: |
-          sudo apt-get update
+          bash tools/ci/update_ubuntu_packages.sh
           sudo apt-get install -y --no-install-recommends nasm \
             "clang-$LLVM_MAJOR" "libclang-rt-$LLVM_MAJOR-dev" "llvm-$LLVM_MAJOR"
           echo "CC=clang-$LLVM_MAJOR" >> "$GITHUB_ENV"

@@ -30,6 +30,25 @@ No observation here alone creates a waiver. Do not waive an unverified finding;
 recheck observations after changing versions, build features, advisory data,
 or triplets.
 
+## Test and example submodules
+
+The [10 December scan](https://github.com/LuisAhumadaMartens/lux/actions/runs/48635806673)
+reports advisories against OpenSSL and nghttp2 Git submodule commits. The native
+exemptions cover the exact matches in installed inventories with the core
+feature alone, including the
+[8 December Linux TSan inventory](https://github.com/LuisAhumadaMartens/lux/actions/runs/47966502663). The upstream archive checksums match
+both recipes. The OpenSSL archive contains no files under `cloudflare-quiche`
+or `pyca-cryptography`, and the nghttp2 archive contains no files under
+`third-party/mruby`.
+
+- The [OpenSSL 3.5.10 recipe](../cmake/ports/openssl/portfile.cmake) uses the
+  release archive and builds with `no-tests` for all targets. The affected
+  submodules belong to OpenSSL's interoperability tests.
+- The [nghttp2 1.70.0 recipe](https://github.com/microsoft/vcpkg/blob/9a5dfef5d1a0438a7d24856a85bd60f309d355e9/ports/nghttp2/portfile.cmake)
+  uses the release archive and builds with `ENABLE_LIB_ONLY=ON` and
+  `BUILD_TESTING=OFF`. The affected mruby submodule belongs to the optional
+  HTTP/2 proxy application.
+
 ## FFmpeg priority findings
 
 The table covers every high or critical FFmpeg finding in the two input sets.
