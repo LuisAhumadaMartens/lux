@@ -108,7 +108,7 @@ The issue's `buffer.max_bytes.video` and `.audio` break the ADR-0017 rule that t
 
 - [Media Source Extensions: coded frame eviction](https://www.w3.org/TR/media-source-2/#sourcebuffer-coded-frame-eviction)
 - [Managed Media Source](https://w3c.github.io/media-source/#managedmediasource-interface)
-- [Shaka Player buffering configuration](https://shaka-player-demo.appspot.com/docs/api/tutorial-config.html)
+- [Shaka Player buffering configuration](https://shaka-project.github.io/shaka-player/docs/api/tutorial-network-and-buffering-config.html)
 - [Cobalt and Starboard research note](../research/cobalt-and-starboard.md), for the per-codec budget query not adopted
 - [ADR-0016](0016-penumbra-port-contract.md), [ADR-0017](0017-settings-schema-and-configuration.md),
   [ADR-0018](0018-error-model-and-recovery.md)

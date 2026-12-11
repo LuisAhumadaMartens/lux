@@ -382,7 +382,6 @@ class ProgressiveSource::Impl final
     samples_.clear();
     grants_.clear();
     eos_sent_.clear();
-    demuxer_->Reset(*offset);
     Pump();
   }
 

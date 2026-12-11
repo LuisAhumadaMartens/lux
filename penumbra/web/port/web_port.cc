@@ -1,6 +1,5 @@
 #include "penumbra/web/port/web_port.h"
 
-#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>

@@ -621,8 +621,9 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | Checker rules C1 to C6 and C14 | Done |
 | Checker rules C7 to C13 | Done (#963) |
 | `lux-cli --scenario` and `tools/evidence/make_seek_scenario.py` | Done (#964) |
-| Seek evidence tests: 200 random accurate seeks while paused on the MP4 and WebM clips (C3), 100 random fast seeks while paused on the same two (C3 with the key frame interval), a storm of 100 seeks that ends on the exact frame without a stale one (C3, C4), and 200 random accurate seeks while playing on the MP4, MPEG-TS and WebM clips with the audio onset within one sample (C8) | Done (#91). Open: a paused seek of the MPEG-TS clip presents no frame, an accurate seek while playing can present the frame after the target, and the fast seek of an MPEG-TS clip is accurate |
+| Seek evidence tests: 200 random accurate seeks while paused (C3), a storm of 100 seeks (C3, C4), and 200 random accurate seeks while playing to check audio onset (C8) on MP4, MPEG-TS and WebM. The MP4 and WebM clips also exercise 100 random fast seeks (C3 with the key frame interval). | #91 remains open for progressive MPEG-TS fast seek. During playing seeks, the first presented frame can still follow the target (#1050). |
 | The evidence test harness (`test/conformance/evidence_playback.py`, `lux_add_evidence_test`) and the play-through tests of the MP4, MPEG-TS, WebM, 60 frames per second and B-frame clips, with three negative tests | Done (#965); [how to add one](../../test/conformance/README.md#evidence-tests) |
+| Accurate seek inside a stamped video frame and AAC packet (progressive MP4 and the two HLS ladders), requiring C3 and C8 | Tested; [scenario](../../test/conformance/scenarios/accurate-seek-mid-frame.json). Timing-dependent late drops remain open (#1050). |
 | `rendition` records | Open (#966) |
 | The browser producer, with C0, C1, C3 and C5 on a stamped clip in Chromium | Done (#967) |
 | Conformance suite for ports that record | Open (#968) |

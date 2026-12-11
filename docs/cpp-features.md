@@ -2,7 +2,7 @@
 
 This page implements [ADR-0013](adr/0013-cpp-language-standard.md). Lux's own targets build as **C++23**;
 installed public headers stay **C++20**, so embedders need only a C++20 compiler. Like Chromium's
-[Modern C++ use in Chromium](https://chromium.googlesource.com/chromium/src/+/main/styleguide/c++/c++-features.md),
+[Modern C++ use in Chromium](https://github.com/chromium/chromium/blob/main/styleguide/c%2B%2B/c%2B%2B-features.md),
 every C++23 feature has one of three states:
 
 | Status | Meaning |

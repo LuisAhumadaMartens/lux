@@ -207,7 +207,7 @@ Primary sources checked on 2026-10-31; snapshots below establish facts, not the 
 - vcpkg-tool [SPDX generator](https://github.com/microsoft/vcpkg-tool/blob/3018eed59e56cb116c6e34a622775298df37cba8/src/vcpkg/spdx.cpp)
   and [SPDX version constant](https://github.com/microsoft/vcpkg-tool/blob/3018eed59e56cb116c6e34a622775298df37cba8/include/vcpkg/base/contractual-constants.h);
   [SPDX specifications](https://spdx.dev/use/specifications/), [REUSE specification](https://reuse.software/spec/).
-- [LIVE555 official 2026-10-29 source archive](https://download.live555.com/live.2026.10.29.tar.gz)
+- [LIVE555 2026-10-29 source archive (mirror)](https://lengfeld.github.io/live555-unofficial-archive/list.html#2026.10.29)
   (`liveMedia/include/liveMedia.hh` licence header),
   [upstream FAQ](http://www.live555.com/liveMedia/faq.html#copyright-and-license) and
   [vcpkg licence declaration](https://github.com/microsoft/vcpkg/blob/9a5dfef5d1a0438a7d24856a85bd60f309d355e9/ports/live555/vcpkg.json).

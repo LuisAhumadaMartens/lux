@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -1487,8 +1486,10 @@ void PlaybackStateMachine::RestartForSelection(penumbra::StreamType type) {
                                .end_written = track.eos_written};
   const std::optional<TrackRestart> plan =
       PlanTrackRestart(state, CurrentSwitchPolicy());
+  const uint64_t generation = source_generation_;
   if (!plan.has_value() ||
-      !source_->RestartTrack(source_ticket_, track.track_id, *plan)) {
+      !source_->RestartTrack(source_ticket_, track.track_id, *plan) ||
+      source_generation_ != generation) {
     return;
   }
   static_cast<void>(store_.BeginReplacement(track.track_id));

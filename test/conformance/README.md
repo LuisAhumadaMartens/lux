@@ -365,7 +365,15 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
 - `lux_make_seek_scenario(<name> SEED <n> COUNT <n> DURATION_US <us> OUT_VAR <variable> [SETTLE_MS <ms>] [PAUSED] [STORM] [MODE fast])`
   writes a scenario of seeks to pseudo-random positions at configure time with
   [`make_seek_scenario.py`](../../tools/evidence/make_seek_scenario.py), so the same seed gives the same seeks on
-  every machine. The seek tests in this file use it.
+  every machine. The randomised seek tests in this file use it.
+
+The [accurate seek scenario](scenarios/accurate-seek-mid-frame.json) plays the stamped H.264/AAC MP4
+to 2 s, then seeks to 7.005 s. The target is inside both a video frame and an AAC packet. C3 checks
+that the first presented frame after the seek contains the target. C8 requires the first rendered
+audio span to start within one sample of the target. The
+[ladder scenario](scenarios/accurate-seek-mid-frame-ladder.json) seeks the two stamped HLS ladders
+(MPEG-TS and fMP4 segments, served over loopback HTTP) to 3 s, which falls inside a frame of every
+rendition. Reverting the accurate-seek rules of the reference player fails all three tests.
 
 [`evidence_playback.py`](evidence_playback.py) is the driver. Its exit status is 0 for a pass, 1 for a failed
 check and 2 for a mistake in the test itself. A player that crashes, is killed by a signal, exits with a failure
@@ -380,19 +388,19 @@ rules that read seeks.
 
 | Test | Clips | Scenario | Rules |
 |------|-------|----------|-------|
-| `seek_random_accurate_frames` | MP4, WebM | 200 accurate seeks while paused, 75 ms apart | C3: the first frame is the one that holds the target |
+| `seek_random_accurate_frames` | MP4, MPEG-TS, WebM | 200 accurate seeks while paused, 75 ms apart for MP4 and WebM and 200 ms apart for MPEG-TS | C3: the first frame is the one that holds the target |
 | `seek_random_fast_frames` | MP4, WebM | 100 fast seeks while paused | C3: the first frame is the key frame at `resolved_us`, at most one group of pictures from the target; C12 |
-| `seek_storm_frames` | MP4, WebM | 100 accurate seeks with no wait, while paused | C3 for the last seek, C4: no frame of an old ticket after the new one |
+| `seek_storm_frames` | MP4, MPEG-TS, WebM | 100 accurate seeks with no wait, while paused | C3 for the last seek, C4: no frame of an old ticket after the new one |
 | `seek_random_accurate_audio` | MP4, MPEG-TS, WebM | 200 accurate seeks while playing, 75 ms apart | C8: the first audio span starts within one sample of the target |
 
 - Outside the storm, the scenario waits a fixed time on the monotonic clock after each seek. The first frame
   can arrive after `seeked`, and the next seek can replace it before it presents. `ALLOW replaced_seeks=<n>`
-  bounds those replacements. C3 and C8 report how many of the requested seeks produced output they could check.
+  bounds those replacements. The MPEG-TS paused test gives timestamp bisection more time and requires a frame
+  for every seek. C3 and C8 report how many of the requested seeks produced output they could check.
 - The seeks are made while paused for the frame tests, because a paused seek presents its frame when the player is
   ready, whereas a playing seek takes its first frame from a 60 Hz sink that can pass over a frame with less than
-  one period left. C3 is therefore not required in the playing test. It is not evaluated for the MPEG-TS clip while
-  paused, because the player presents no frame there (see the status table of the design), and its fast seek is
-  accurate because an MPEG-TS stream has no key frame index.
+  one period left. The playing test requires C8. Fast seek on the progressive MPEG-TS clip falls back to accurate
+  seek because the stream has no key frame index.
 - The positions stay below 9 s of the 10 s clips, so that no seek lands at the end.
 
 ### Values measured for the headless run

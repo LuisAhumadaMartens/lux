@@ -38,14 +38,12 @@ RefreshRate ReadWindowRefreshRate(SDL_Window* window) {
 bool IsWindowOnScreen(SDL_Window* window) {
   constexpr SDL_WindowFlags kOffScreenFlags =
       SDL_WINDOW_HIDDEN | SDL_WINDOW_MINIMIZED | SDL_WINDOW_OCCLUDED;
-  if (window == nullptr ||
-      (SDL_GetWindowFlags(window) & kOffScreenFlags) != 0) {
-    return false;
-  }
+  const bool visible =
+      window != nullptr && (SDL_GetWindowFlags(window) & kOffScreenFlags) == 0;
 #ifdef __APPLE__
-  return IsCocoaWindowVisible(window);
+  return visible && IsCocoaWindowVisible(window);
 #else
-  return true;
+  return visible;
 #endif
 }
 

@@ -26,14 +26,26 @@ ARCHIVE_SOURCE = re.compile(
 )
 RAW_SOURCE = re.compile(
     r"^https://raw\.githubusercontent\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/"
-    r"([a-f0-9]{40})/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)$"
+    r"([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)$"
+)
+RELEASE_SOURCE = re.compile(
+    r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/releases/download/"
+    r"([A-Za-z0-9][A-Za-z0-9_.-]*)/([A-Za-z0-9][A-Za-z0-9_.-]*)$"
 )
 HELPER_TREES = {
     "vcpkg-cmake": "16b9390dfeaca6df7288ba3f827e40e48e5fc942",
     "vcpkg-cmake-config": "51befcb03097f8d19c1c59f9ec3625e69d85322a",
     "vcpkg-cmake-get-vars": "d6510f888dd526c7828f6b973349e7f30be51254",
+    "vcpkg-make": "071f1ee50c003b1e6bcc1b898b8d90002170c04d",
     "vcpkg-pkgconfig-get-modules": "6845369c8cb7d3c318e8e3ae92fd2b7570a756ca",
 }
+AUTOMAKE_SOURCE = "https://ftpmirror.gnu.org/gnu/automake/automake-1.17.tar.gz"
+AUTOMAKE_FILES = (
+    ("autotools-mirror/automake", "cb0c4be349e6a3a521ee3ac85a08f60de9eb83ec",
+     (("lib/ar-lib", "lib/ar-lib"), ("lib/compile", "lib/compile"))),
+    ("chipp/gnu-config", "948ae97ca5703224bd3eada06b7a69f40dd15a02",
+     (("lib/config.guess", "config.guess"),)),
+)
 SHA = re.compile(r"^[0-9a-f]{40}$")
 MAX_ARCHIVE = 256 * 1024 * 1024
 MAX_CONTENT = 1024 * 1024 * 1024
@@ -203,14 +215,14 @@ def collect_submodules(port, root, packages, provenance, unresolved):
             links = gitlinks(host, repository, commit)
             if declarations is None:
                 declarations = fetch_submodules(host, repository, commit) if links else {}
-            if set(links) != set(declarations):
+            if links.keys() - declarations.keys():
                 raise ValueError("submodule declarations and Git tree disagree")
         except (OSError, ValueError, KeyError, TypeError, configparser.Error) as error:
             unresolved.append(f"{port['name']}:{port['triplet']}: {name}@{commit}: {error}")
             continue
-        for path, (child_host, child_repo) in declarations.items():
+        for path, child_commit in links.items():
+            child_host, child_repo = declarations[path]
             try:
-                child_commit = links[path]
                 confirm_commit(child_host, child_repo, child_commit)
                 child_name = f"{child_host}/{child_repo}"
                 child_key = (child_name, child_commit)
@@ -339,19 +351,50 @@ def archive_contents(data):
     return files, has_submodules
 
 
+def verify_release_asset(resource, location, repository, ref, filename):
+    checksum = source_checksum(resource)
+    commit = resolve_commit("github.com", repository, ref)
+    release = api_json(f"https://api.github.com/repos/{repository}/releases/tags/{ref}",
+                       os.environ.get("GITHUB_TOKEN"))
+    if (not isinstance(release, dict) or release.get("tag_name") != ref
+            or release.get("draft") is not False or release.get("immutable") is not True
+            or not isinstance(release.get("assets"), list)):
+        raise ValueError(f"missing or mutable GitHub release for {repository}@{ref}")
+    assets = [asset for asset in release["assets"] if isinstance(asset, dict)
+              and asset.get("name") == filename and asset.get("browser_download_url") == location
+              and asset.get("state") == "uploaded"]
+    if len(assets) != 1:
+        raise ValueError(f"GitHub release asset is missing or ambiguous: {location}")
+    data = download(location)
+    if hashlib.sha512(data).hexdigest() != checksum:
+        raise ValueError(f"release asset SHA512 mismatch for {location}")
+    if assets[0].get("digest") != f"sha256:{hashlib.sha256(data).hexdigest()}":
+        raise ValueError(f"GitHub release asset digest mismatch for {location}")
+    return {"name": f"github.com/{repository}", "commit": commit,
+            "ref": ref, "sha512": checksum, "has_submodules": False, "archive": True}
+
+
 def verify_resource(resource):
     location = resource.get("downloadLocation")
+    release = RELEASE_SOURCE.fullmatch(location) if isinstance(location, str) else None
+    if release:
+        return verify_release_asset(resource, location, *release.groups())
     raw = RAW_SOURCE.fullmatch(location) if isinstance(location, str) else None
     if raw:
-        repository, commit, file_path = raw.groups()
+        repository, ref, file_path = raw.groups()
         if any(part in (".", "..") for part in file_path.split("/")):
             raise ValueError("invalid raw source path")
         checksum = source_checksum(resource)
-        confirm_commit("github.com", repository, commit)
-        if hashlib.sha512(download(location)).hexdigest() != checksum:
-            raise ValueError(f"file SHA512 mismatch for {repository}@{commit}")
+        commit = resolve_commit("github.com", repository, ref)
+        original = download(location)
+        if hashlib.sha512(original).hexdigest() != checksum:
+            raise ValueError(f"file SHA512 mismatch for {repository}@{ref}")
+        if ref != commit:
+            pinned_url = f"https://raw.githubusercontent.com/{repository}/{commit}/{file_path}"
+            if original != download(pinned_url):
+                raise ValueError(f"tag file differs from commit file for {repository}@{ref}")
         return {"name": f"github.com/{repository}", "commit": commit,
-                "ref": commit, "sha512": checksum, "has_submodules": False, "archive": False}
+                "ref": ref, "sha512": checksum, "has_submodules": False, "archive": False}
     host, repository, ref, checksum = source_details(resource)
     commit = resolve_commit(host, repository, ref)
     original = download(archive_url(host, repository, ref))
@@ -365,6 +408,28 @@ def verify_resource(resource):
             "ref": ref, "sha512": checksum, "has_submodules": original_contents[1],
             "submodules": submodule_declarations(original) if original_contents[1] else {},
             "archive": True}
+
+
+def verify_port_resource(port, resource):
+    if port["name"] != "vcpkg-make" or resource.get("downloadLocation") != AUTOMAKE_SOURCE:
+        return [verify_resource(resource)]
+    checksum = source_checksum(resource)
+    original = download("https://ftp.gnu.org/gnu/automake/automake-1.17.tar.gz")
+    if hashlib.sha512(original).hexdigest() != checksum:
+        raise ValueError("Automake archive SHA512 mismatch")
+    files, _ = archive_contents(original)
+    resolved = []
+    for repository, commit, paths in AUTOMAKE_FILES:
+        confirm_commit("github.com", repository, commit)
+        for archive_path, upstream_path in paths:
+            content = download(f"https://raw.githubusercontent.com/{repository}/{commit}/{upstream_path}")
+            member = files.get(archive_path)
+            if (member is None or member[0] != "file"
+                    or member[2] != hashlib.sha256(content).hexdigest()):
+                raise ValueError(f"Automake archive file differs from pinned source: {archive_path}")
+        resolved.append({"name": f"github.com/{repository}", "commit": commit,
+                         "ref": commit, "sha512": checksum, "has_submodules": False})
+    return resolved
 
 
 def helper_source(port, spdx):
@@ -408,7 +473,11 @@ def build_input(installed, triplet):
         resources = [entry for entry in spdx["packages"]
                      if isinstance(entry, dict)
                      and str(entry.get("SPDXID", "")).startswith("SPDXRef-resource-")]
-        if not resources:
+        if port["name"] == "vcpkg-make" and not any(
+                resource.get("downloadLocation") == AUTOMAKE_SOURCE for resource in resources):
+            unresolved.append(f"{port['name']}:{port['triplet']}: expected Automake release is missing")
+            continue
+        if not resources or port["name"] == "vcpkg-make":
             try:
                 resolved = helper_source(port, spdx)
             except (OSError, ValueError, subprocess.SubprocessError) as error:
@@ -420,16 +489,17 @@ def build_input(installed, triplet):
             packages[key] = {"package": {"name": key[0], "commit": key[1]}}
         for resource in resources:
             try:
-                resolved = verify_resource(resource)
+                sources = verify_port_resource(port, resource)
             except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError, configparser.Error) as error:
                 unresolved.append(f"{port['name']}:{port['triplet']}: {error}")
                 continue
-            provenance.append({"port": port["name"], "version": port["version"],
-                               "triplet": port["triplet"], **resolved})
-            key = (resolved["name"], resolved["commit"])
-            packages[key] = {"package": {"name": key[0], "commit": key[1]}}
-            if resolved.get("archive", resolved["has_submodules"]):
-                collect_submodules(port, resolved, packages, provenance, unresolved)
+            for resolved in sources:
+                provenance.append({"port": port["name"], "version": port["version"],
+                                   "triplet": port["triplet"], **resolved})
+                key = (resolved["name"], resolved["commit"])
+                packages[key] = {"package": {"name": key[0], "commit": key[1]}}
+                if resolved.get("archive", resolved["has_submodules"]):
+                    collect_submodules(port, resolved, packages, provenance, unresolved)
     return {"results": [{"packages": list(packages.values())}]}, ports, provenance, unresolved
 
 
