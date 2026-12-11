@@ -44,6 +44,7 @@ const recordFields = Object.freeze({
 });
 
 const quarterSize = 128;
+const staleFrameToleranceUs = 1000;
 const nanosecondsPerMillisecond = 1e6;
 const microsecondsPerSecond = 1e6;
 
@@ -77,8 +78,15 @@ function nanoseconds(milliseconds) {
   return Math.max(0, Math.round(milliseconds * nanosecondsPerMillisecond));
 }
 
+export const staleFrame = Object.freeze({ stale: true });
+
+function captureVideoFrame(video) {
+  return typeof VideoFrame === "function" ? new VideoFrame(video) : null;
+}
+
 export function createCanvasStampReader(options = {}) {
   const size = options.size ?? quarterSize;
+  const captureFrame = options.captureFrame ?? captureVideoFrame;
   const createCanvas =
     options.createCanvas ??
     (() =>
@@ -87,7 +95,7 @@ export function createCanvasStampReader(options = {}) {
         : Object.assign(document.createElement("canvas"), { width: size, height: size }));
   let context = null;
   let luma = null;
-  return function readStamp(video) {
+  return function readStamp(video, metadata) {
     const width = video.videoWidth;
     const height = video.videoHeight;
     if (width < frameStampMinimumSize || height < frameStampMinimumSize) {
@@ -97,7 +105,18 @@ export function createCanvasStampReader(options = {}) {
       context = createCanvas().getContext("2d", { willReadFrequently: true });
       luma = new Uint8Array(size * size);
     }
-    context.drawImage(video, 0, 0, width >> 1, height >> 1, 0, 0, size, size);
+    const captured = metadata === undefined ? null : captureFrame(video);
+    try {
+      if (
+        captured !== null &&
+        Math.abs(captured.timestamp - microseconds(metadata.mediaTime)) > staleFrameToleranceUs
+      ) {
+        return staleFrame;
+      }
+      context.drawImage(captured ?? video, 0, 0, width >> 1, height >> 1, 0, 0, size, size);
+    } finally {
+      captured?.close();
+    }
     const { data } = context.getImageData(0, 0, size, size);
     for (let index = 0; index < luma.length; index += 1) {
       const offset = index * 4;
@@ -155,6 +174,9 @@ export function createEvidenceRecorder(video, options = {}) {
     }
     callback = video.requestVideoFrameCallback(onFrame);
     const word = readStamp(video, metadata);
+    if (word === staleFrame) {
+      return;
+    }
     const stamp = word === null || word === undefined ? null : unpackFrameStamp(word);
     write({
       t: nanoseconds(metadata.expectedDisplayTime ?? frameNow),

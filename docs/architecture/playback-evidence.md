@@ -567,10 +567,14 @@ without a recorder the element carries no listener and no callback, and `stop()`
 - **Stamp.** The recorder draws the top-left quarter of the element to a 128 by 128 canvas and reads it with
   `readQuarterStamp` of `web/frame_stamp.mjs`, which applies the reading of [Frame stamp](#frame-stamp) to a quarter
   that is already cut out. `readFrameStamp` in the same module reads a full luma plane exactly as the C++ reader
-  does. A frame below 64 by 64 has no stamp.
+  does. A frame below 64 by 64 has no stamp. Where the browser has `VideoFrame`, the recorder captures the element's
+  current frame first and draws that capture, and it writes no record when the capture's timestamp is more than a
+  millisecond from the callback's `mediaTime`. A callback that runs late finds a newer frame than the one it
+  describes, and a stamp read from that frame would be logged against the wrong time.
 - **Frames the callback misses.** A browser calls the callback at most once for each rendering step, so a frame that
   was composited between two steps is never reported. `presented_frames` counts every frame that was composited,
-  and C1 and C3 use its growth to tell a missed callback from a missing frame.
+  and C1 and C3 use its growth to tell a missed callback from a missing frame. A callback whose frame was replaced
+  before it read the stamp is handled the same way, because it writes no record.
 
 `web/evidence.test.mjs` compares the lines with the golden log byte for byte and covers the ticket, the bound, the
 listeners and the canvas reader. `web/frame_stamp.test.mjs` and
