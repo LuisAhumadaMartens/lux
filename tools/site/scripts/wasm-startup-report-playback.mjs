@@ -68,6 +68,7 @@ export async function measurePlayback(browser, origin, variant, { viewport, cpuT
       document.body.append(video);
       const player = LuxPlayer.create(module, { video });
       const timer = setInterval(sampleWasmHeap, heapSampleIntervalMs);
+      const events = new AbortController();
       let frameRequest;
       try {
         player.muted = true;
@@ -76,12 +77,19 @@ export async function measurePlayback(browser, origin, variant, { viewport, cpuT
           frameRequest = video.requestVideoFrameCallback((now) => resolve(now - start));
         });
         const ended = new Promise((resolve, reject) => {
-          video.addEventListener("ended", resolve, { once: true });
-          video.addEventListener("error", () => reject(new Error(video.error.message)), { once: true });
+          const options = { once: true, signal: events.signal };
+          video.addEventListener("ended", resolve, options);
+          video.addEventListener("error", () => reject(new Error(video.error.message)), options);
+          player.addEventListener("error", (event) => {
+            reject(new Error(event.detail?.error?.message ?? "Lux playback failed"));
+          }, options);
         });
-        player.src = new URL(fixture, location.href).href;
-        player.load();
-        const [firstFrameMs] = await Promise.all([firstFrame, ended, player.play()]);
+        const play = Promise.resolve().then(() => {
+          player.src = new URL(fixture, location.href).href;
+          player.load();
+          return player.play();
+        });
+        const [firstFrameMs] = await Promise.all([firstFrame, ended, play]);
         const quality = video.getVideoPlaybackQuality();
         if (!video.currentSrc.startsWith("blob:") || video.videoWidth !== 160 || video.videoHeight !== 90 ||
             quality.totalVideoFrames - quality.droppedVideoFrames < 2 || player.error) {
@@ -91,6 +99,7 @@ export async function measurePlayback(browser, origin, variant, { viewport, cpuT
         return { firstFrameMs, initialWasmHeapBytes, peakWasmHeapBytes };
       } finally {
         clearInterval(timer);
+        events.abort();
         if (frameRequest !== undefined) video.cancelVideoFrameCallback(frameRequest);
       }
     }, { variant, fixture, heapSampleIntervalMs });
@@ -98,16 +107,15 @@ export async function measurePlayback(browser, origin, variant, { viewport, cpuT
     const timeout = new Promise((_, reject) => {
       deadline = globalThis.setTimeout(() => reject(new Error("HLS playback benchmark timed out")), 30_000);
     });
-    let result;
     try {
-      result = await Promise.race([playback, sampling, timeout]);
+      const result = await Promise.race([playback, sampling, timeout]);
+      stopSampling.abort();
+      await Promise.race([sampling.then(sampleJsHeap), timeout]);
+      return { ...result, initialJsHeapBytes, peakJsHeapBytes };
     } finally {
       clearTimeout(deadline);
       stopSampling.abort();
-      await sampling;
     }
-    await sampleJsHeap();
-    return { ...result, initialJsHeapBytes, peakJsHeapBytes };
   } finally {
     await context.close();
   }

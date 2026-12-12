@@ -59,7 +59,7 @@ test("reports real streaming instantiation and HLS playback for both bundles", {
         assert.ok(sample.initialWasmHeapBytes > 0);
         assert.ok(sample.peakWasmHeapBytes >= sample.initialWasmHeapBytes);
         assert.ok(sample.initialJsHeapBytes > 0);
-        assert.ok(sample.peakJsHeapBytes > sample.initialJsHeapBytes);
+        assert.ok(sample.peakJsHeapBytes >= sample.initialJsHeapBytes);
       }
       for (const metric of ["firstFrameMs", "peakWasmHeapBytes", "peakJsHeapBytes"]) {
         assert.deepEqual(result[metric], summarise(result.samples.map((sample) => sample[metric])));

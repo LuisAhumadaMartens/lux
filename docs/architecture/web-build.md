@@ -88,8 +88,8 @@ Cross-origin isolation is enabled for both builds. To
 reproduce the report after building both variants and installing the locked site dependencies and Chromium:
 
 ```sh
-LUX_TEST_WASM_STARTUP=1 node --test tools/site/scripts/wasm-startup-report.test.mjs
 node tools/site/scripts/wasm-startup-report.mjs build build/wasm-startup-report
+LUX_WASM_STARTUP_REPORT_DIR=build/wasm-startup-report node --test tools/site/scripts/wasm-startup-report.test.mjs
 ```
 
 The report also plays the checked-in VP9/Opus HLS fixture to completion through Lux and MSE. Each build has
