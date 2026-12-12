@@ -138,8 +138,8 @@ after(async () => {
   }
 });
 
-async function openEngine(settings, source, initScript, width = 640, preparePage) {
-  const context = androidContext ?? await browser.newContext({ viewport: { width: 900, height: 600 } });
+async function openEngine(settings, source, initScript, { width = 640, preparePage, contextOptions } = {}) {
+  const context = androidContext ?? await browser.newContext({ viewport: { width: 900, height: 600 }, ...contextOptions });
   let page;
   const close = async () => {
     if (android) {
@@ -493,6 +493,143 @@ test("on the tv layout every control is reachable with the arrow keys and Enter 
   }
 });
 
+test("phone touch targets stay inside the player and operate the playback controls", { skip: skipChromium }, async () => {
+  const { context, page, failures, close } = await openEngine({}, "/switch/master.m3u8", undefined, {
+    contextOptions: { viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" },
+  });
+  try {
+    page.setDefaultTimeout(10000);
+    await page.evaluate(() => { document.documentElement.dataset.luxDensity = "phone"; });
+    await ready(page);
+    const root = page.locator("lux-player [part=root]");
+    assert.equal(await root.getAttribute("data-layout"), "mobile");
+    const rootBox = await root.boundingBox();
+    const controlsBox = await page.locator("lux-player [part=controls]").boundingBox();
+    assert.ok(controlsBox.y > rootBox.y, JSON.stringify({ controlsBox, rootBox }));
+    const fullscreen = page.getByRole("button", { name: "Full screen" });
+    const settings = page.getByRole("button", { name: "Settings" });
+    const stats = page.getByRole("button", { name: "Statistics" });
+    const mute = page.getByRole("button", { name: "Mute" });
+    const play = page.getByRole("button", { name: "Play", exact: true });
+    const volume = page.getByRole("slider", { name: "Volume" });
+    const seek = page.locator("lux-player [part=seekbar]");
+    for (const control of [play, seek, mute, volume, settings, stats, fullscreen]) {
+      const box = await control.boundingBox();
+      assert.ok(box && box.width >= 48 && box.height >= 48, `Undersized touch target: ${JSON.stringify(box)}`);
+      assert.ok(box.x >= rootBox.x && box.x + box.width <= rootBox.x + rootBox.width &&
+        box.y >= rootBox.y && box.y + box.height <= rootBox.y + rootBox.height,
+        `Touch target outside the player: ${JSON.stringify(box)}`);
+    }
+
+    await play.tap();
+    await page.waitForFunction(() => globalThis.fixture.element.videoElement.currentTime > 0.1);
+    await page.getByRole("button", { name: "Pause", exact: true }).tap();
+    await play.waitFor();
+    assert.equal(await fixture(page, "player.paused"), true);
+    const surface = page.locator("lux-player [part=surface]");
+    const surfacePoint = { x: 12, y: (controlsBox.y - rootBox.y) / 2 };
+    await surface.tap({ position: surfacePoint });
+    await play.waitFor({ state: "hidden" });
+    await surface.tap({ position: surfacePoint });
+    await play.waitFor();
+    assert.equal(await fixture(page, "player.paused"), true);
+
+    const seekBox = await seek.boundingBox();
+    await seek.tap({ position: { x: Math.floor(seekBox.width * 0.75), y: seekBox.height / 2 } });
+    await page.waitForFunction(() => {
+      const { element, player } = globalThis.fixture;
+      return Math.abs(element.videoElement.currentTime / player.duration - 0.75) < 0.04;
+    });
+    await mute.tap();
+    assert.equal(await fixture(page, "player.muted"), true);
+    await mute.tap();
+    assert.equal(await fixture(page, "player.muted"), false);
+    const volumeBox = await volume.boundingBox();
+    await volume.tap({ position: { x: Math.floor(volumeBox.width / 2), y: volumeBox.height / 2 } });
+    await page.waitForFunction(() => Math.abs(globalThis.fixture.player.volume - 0.5) < 0.1);
+    await stats.tap();
+    await page.locator("lux-player [part=stats]").waitFor();
+    await stats.tap();
+    await page.locator("lux-player [part=stats]").waitFor({ state: "hidden" });
+
+    await page.evaluate(() => {
+      const { player } = globalThis.fixture;
+      globalThis.fixture.captions = player.addTextTrack(1, "English captions", "en");
+    });
+    const menu = page.getByRole("menu");
+    const openGroup = async (name) => {
+      await settings.tap();
+      await menu.getByRole("menuitem", { name }).tap();
+      await page.getByRole("menu", { name, exact: true }).waitFor();
+    };
+    for (const name of ["Audio", "Quality"]) {
+      await openGroup(name);
+      const choice = menu.getByRole("menuitemradio").last();
+      assert.equal(await choice.getAttribute("aria-checked"), "false");
+      await choice.tap();
+      await menu.waitFor({ state: "detached" });
+      await openGroup(name);
+      assert.equal(await choice.getAttribute("aria-checked"), "true");
+      await page.getByRole("button", { name, exact: true }).tap();
+      await surface.tap({ position: surfacePoint });
+      await menu.waitFor({ state: "detached" });
+    }
+    await openGroup("Captions");
+    await menu.getByRole("menuitemradio", { name: "English captions" }).tap();
+    await menu.waitFor({ state: "detached" });
+    assert.equal(await fixture(page, "globalThis.fixture.captions.mode"), 2);
+    await openGroup("Speed");
+    const menuPanel = page.locator("lux-player [part=menu]");
+    const panelBox = await menuPanel.boundingBox();
+    assert.ok(panelBox.y >= rootBox.y && panelBox.y + panelBox.height <= rootBox.y + rootBox.height);
+    const fastest = menu.getByRole("menuitemradio", { name: "2×", exact: true });
+    const initialBox = await fastest.boundingBox();
+    const panelBottom = panelBox.y + panelBox.height;
+    assert.ok(initialBox.y >= panelBottom);
+    const distance = await menuPanel.evaluate((node) => node.scrollHeight - node.clientHeight);
+    const cdp = await context.newCDPSession(page);
+    try {
+      await cdp.send("Input.synthesizeScrollGesture", {
+        x: Math.floor(panelBox.x + panelBox.width / 2),
+        y: Math.floor(panelBottom - 24),
+        yDistance: -distance,
+        gestureSourceType: "touch",
+        preventFling: true,
+      });
+    } finally {
+      await cdp.detach();
+    }
+    const choiceBox = await fastest.boundingBox();
+    const tapY = choiceBox.y + choiceBox.height / 2;
+    assert.ok(tapY > panelBox.y && tapY < panelBottom, JSON.stringify({ choiceBox, panelBox }));
+    await page.touchscreen.tap(choiceBox.x + choiceBox.width / 2, tapY);
+    await menu.waitFor({ state: "detached" });
+    assert.equal(await fixture(page, "player.playbackRate"), 2);
+
+    await openGroup("Speed");
+    await page.keyboard.press("ArrowUp");
+    await page.waitForFunction(() => {
+      const { shadowRoot } = globalThis.fixture.element;
+      const item = shadowRoot.activeElement;
+      if (!item?.matches('[role="menuitemradio"][data-highlighted]') || item.textContent !== "2×") {
+        return false;
+      }
+      const panel = shadowRoot.querySelector("[part=menu]").getBoundingClientRect();
+      const bounds = item.getBoundingClientRect();
+      return bounds.top >= panel.top && bounds.bottom <= panel.bottom;
+    });
+    await page.keyboard.press("Enter");
+    await menu.waitFor({ state: "detached" });
+    assert.deepEqual(await root.evaluate((node) => [node.scrollLeft, node.scrollTop]), [0, 0]);
+    await fullscreen.tap();
+    await page.waitForFunction(() => document.fullscreenElement === globalThis.fixture.element);
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
+  }
+});
+
 test("a decode failure shows the error panel with the catalogue string", { skip: skipChromium }, async () => {
   const { context, page, failures } = await openEngine({}, "/unsupported.webm");
   try {
@@ -674,7 +811,7 @@ test("an audio language choice while playing is heard within two seconds and the
 });
 
 test("a small element shows its size and the cap it puts on the quality in the statistics panel", { skip: skipChromium }, async () => {
-  const { context, page, failures } = await openEngine({}, "/switch/master.m3u8", undefined, 160);
+  const { context, page, failures } = await openEngine({}, "/switch/master.m3u8", undefined, { width: 160 });
   try {
     await ready(page);
     await page.getByRole("button", { name: "Statistics" }).click();
@@ -708,7 +845,7 @@ test("automatic quality stays within the display box and rises when the element 
   const { context, page, failures } = await openEngine({
     "abr.default_bandwidth_bps": 200000,
     "abr.switch_buffer_ms": 2500,
-  }, "/viewport/master.m3u8", undefined, 320, preparePage);
+  }, "/viewport/master.m3u8", undefined, { width: 320, preparePage });
   try {
     await ready(page);
     await page.evaluate(observeTimeline);
