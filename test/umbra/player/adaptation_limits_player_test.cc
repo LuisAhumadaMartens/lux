@@ -320,6 +320,10 @@ class OverloadReplacementPlayerTest : public PlayerFixture {
       ASSERT_FALSE(player_->settings()
                        .Set("buffer.forward_goal_ms", std::int64_t{30'000})
                        .has_value());
+      ASSERT_FALSE(
+          player_->settings()
+              .Set("abr.default_bandwidth_bps", std::int64_t{100'000'000})
+              .has_value());
     });
   }
 
