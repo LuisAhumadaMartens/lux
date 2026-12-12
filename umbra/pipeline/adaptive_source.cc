@@ -2957,6 +2957,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     const auto keep_alive = shared_from_this();
+    segment_renditions_.at(static_cast<size_t>(init.kind)).reset();
     demux::Demuxer* demuxer = GetDemuxer(init.kind, init.bytes, "mp4");
     if (demuxer == nullptr) {
       Fail(absl::UnimplementedError("adaptive init format is unsupported"));
@@ -3007,7 +3008,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     queue.discontinuity_sequence = media.segment.discontinuity_sequence;
     queue.segment_track = media.track;
     if (deliver_rendition_provenance_ || config_.evidence != nullptr) {
-      queue.segment_rendition = FindPublishedRendition(media_track);
+      segment_renditions_.at(static_cast<size_t>(media.kind)) =
+          FindPublishedRendition(media_track);
     }
     queue.has_segment = true;
     queue.segment_media.reset();
@@ -3414,30 +3416,24 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       queue.segment_media.reset();
     }
     ++queue.queued_samples;
-    NoteRendition(kind, type, queue);
+    NoteRendition(kind, id, queue);
     queue.samples.push_back(std::move(sample));
     Deliver(id, queue);
   }
-
-  struct PublishedRendition {
-    penumbra::StreamType type;
-    std::shared_ptr<const SampleRendition> rendition;
-  };
 
   struct RenditionRun {
     std::shared_ptr<const SampleRendition> rendition;
     size_t count;
   };
 
-  void NoteRendition(fetch::StreamKind kind, penumbra::StreamType type,
-                     Queue& queue) {
+  void NoteRendition(fetch::StreamKind kind, uint32_t track_id, Queue& queue) {
     if (!deliver_rendition_provenance_ && config_.evidence == nullptr) {
       return;
     }
-    const auto& rendition = QueueFor(kind).segment_rendition;
-    const auto published = rendition.has_value() && rendition->type == type
-                               ? rendition->rendition
-                               : nullptr;
+    const auto published =
+        PipelineTrack(kind) == track_id
+            ? segment_renditions_.at(static_cast<size_t>(kind))
+            : nullptr;
     if (!queue.runs.empty() && queue.runs.back().rendition == published) {
       ++queue.runs.back().count;
       return;
@@ -3445,10 +3441,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     queue.runs.push_back({.rendition = published, .count = 1});
   }
 
-  [[nodiscard]] std::optional<PublishedRendition> FindPublishedRendition(
+  [[nodiscard]] std::shared_ptr<const SampleRendition> FindPublishedRendition(
       const std::shared_ptr<const manifest::Track>& track) const {
     if (track == nullptr) {
-      return std::nullopt;
+      return nullptr;
     }
     const manifest::Period* period = RenditionPeriod(track);
     if (period == nullptr) {
@@ -3457,7 +3453,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
             return !candidate->switching_sets.empty();
           });
       if (first == config_.presentation->periods.end()) {
-        return std::nullopt;
+        return nullptr;
       }
       period = first->get();
     }
@@ -3471,18 +3467,15 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           continue;
         }
         if (candidate->id == track->id) {
-          return PublishedRendition{
-              .type = set->type,
-              .rendition =
-                  std::make_shared<const SampleRendition>(SampleRendition{
-                      .id = candidate->id.Value(),
-                      .index = index,
-                      .bitrate = candidate->bandwidth_bps.value_or(0)})};
+          return std::make_shared<const SampleRendition>(
+              SampleRendition{.id = candidate->id.Value(),
+                              .index = index,
+                              .bitrate = candidate->bandwidth_bps.value_or(0)});
         }
         ++index;
       }
     }
-    return std::nullopt;
+    return nullptr;
   }
 
   void RecordRendition(uint32_t track_id, Queue& queue,
@@ -3684,6 +3677,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     std::deque<penumbra::EncodedSample> samples;
     penumbra::SeekTicket ticket = 0;
     size_t grant = 0;
+    bool delivering = false;
     std::vector<BufferedRange> buffered;
     std::vector<BufferedRange> delivered;
     penumbra::MediaTime segment_end = penumbra::MediaTime::Unknown();
@@ -3691,7 +3685,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     penumbra::MediaTime clip_end = penumbra::MediaTime::Unknown();
     std::int64_t discontinuity_sequence = 0;
     std::optional<manifest::TrackId> segment_track;
-    std::optional<PublishedRendition> segment_rendition;
     std::deque<RenditionRun> runs;
     penumbra::SeekTicket evidence_ticket = 0;
     std::shared_ptr<const SampleRendition> evidence_rendition;
@@ -4505,47 +4498,49 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
             ? published_audio_ && audio_track_ == nullptr &&
                   !video_kind_audio_only_
             : published_video_ && video_track_ == nullptr;
-    if (sink_ == nullptr || queue.ticket == 0 ||
+    if (sink_ == nullptr || queue.ticket == 0 || queue.delivering ||
         (!opened_ &&
          !(missing_published_stream && queue.ended && queue.samples.empty()))) {
       return;
     }
-    const size_t count = std::min(queue.grant, queue.samples.size());
-    if (count > 0) {
-      const uint64_t epoch = seek_epoch_;
+    queue.delivering = true;
+    DrainQueue(track_id, queue);
+    queue.delivering = false;
+  }
+
+  void DrainQueue(uint32_t track_id, Queue& queue) const {
+    const auto sink = sink_;
+    const penumbra::SeekTicket ticket = queue.ticket;
+    const uint64_t epoch = seek_epoch_;
+    while (queue.grant != 0 && !queue.samples.empty()) {
+      const size_t count = std::min(queue.grant, queue.samples.size());
+      queue.grant -= count;
+      while (!queue.deliveries.empty() &&
+             queue.deliveries.front().first - queue.sent_samples < count) {
+        const DeliveredMedia media = std::move(queue.deliveries.front().second);
+        queue.deliveries.pop_front();
+        sink->OnMediaDelivered(ticket, track_id, media);
+        if (!queue.delivering || seek_epoch_ != epoch) {
+          return;
+        }
+      }
       std::vector<penumbra::EncodedSample> samples;
       samples.reserve(count);
-      std::vector<DeliveredMedia> delivered;
       for (size_t index = 0; index < count; ++index) {
-        if (!queue.deliveries.empty() &&
-            queue.deliveries.front().first == queue.sent_samples) {
-          delivered.push_back(std::move(queue.deliveries.front().second));
-          queue.deliveries.pop_front();
-        }
-        ++queue.sent_samples;
         UpdateBuffered(queue.delivered, queue.samples.front());
         samples.push_back(std::move(queue.samples.front()));
         queue.samples.pop_front();
       }
-      queue.grant -= count;
+      queue.sent_samples += count;
       const std::vector<RenditionRun> runs = TakeRenditionRuns(queue, count);
-      const auto sink = sink_;
-      const penumbra::SeekTicket ticket = queue.ticket;
-      for (const DeliveredMedia& media : delivered) {
-        sink->OnMediaDelivered(ticket, track_id, media);
-        if (closed_ || seek_epoch_ != epoch) {
-          return;
-        }
-      }
       DeliverSamples(*sink, ticket, track_id, queue, std::move(samples), runs);
-      if (closed_ || seek_epoch_ != epoch) {
+      if (!queue.delivering || seek_epoch_ != epoch) {
         return;
       }
     }
     if (queue.ended && queue.samples.empty() && !queue.eos_sent) {
       queue.eos_sent = true;
-      const auto sink = sink_;
-      sink->OnEndOfStream(queue.ticket, track_id);
+      sink->OnEndOfStream(ticket, track_id);
     }
   }
 
@@ -4598,6 +4593,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     queue.samples.clear();
     queue.ticket = 0;
     queue.grant = 0;
+    queue.delivering = false;
     queue.ended = false;
     queue.eos_sent = false;
     queue.buffered.clear();
@@ -4607,7 +4603,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     queue.clip_end = penumbra::MediaTime::Unknown();
     queue.has_segment = false;
     queue.segment_track.reset();
-    queue.segment_rendition.reset();
     queue.runs.clear();
     queue.awaiting_key = false;
     queue.dropped_discontinuity = false;
@@ -4656,6 +4651,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   std::array<std::unique_ptr<demux::Demuxer>, fetch::kStreamKindCount>
       demuxers_;
   std::array<std::unique_ptr<OutputAdapter>, fetch::kStreamKindCount> outputs_;
+  std::array<std::shared_ptr<const SampleRendition>, fetch::kStreamKindCount>
+      segment_renditions_;
   std::array<bool, fetch::kStreamKindCount> keeps_streams_{};
   std::array<std::optional<penumbra::StreamInfo>, 3> stream_info_;
   std::array<std::optional<penumbra::StreamInfo>, 3> delivered_config_;

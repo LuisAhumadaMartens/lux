@@ -320,6 +320,9 @@ class RecordingSink : public SampleSink {
                          .track_id = track_id,
                          .samples_before = samples.size(),
                          .media = value});
+    if (on_first_delivery != nullptr) {
+      std::exchange(on_first_delivery, {})();
+    }
   }
   void OnSourceError(base::ErrorDetail value) override {
     error = std::move(value);
@@ -358,6 +361,7 @@ class RecordingSink : public SampleSink {
   size_t opened_count = 0;
   std::function<void()> on_open;
   std::function<void()> on_end;
+  std::function<void()> on_first_delivery;
   std::function<void()> on_duration_changed;
   bool ended = false;
 };
@@ -5351,7 +5355,8 @@ struct PackedAudioPlayback {
   }
 
   void StartMaster(const std::string& master_url, const std::string& master,
-                   const std::string& media_url, const std::string& media) {
+                   const std::string& media_url, const std::string& media,
+                   std::shared_ptr<penumbra::EvidenceRecorder> evidence) {
     manifest::HlsParserOptions options;
     options.base_uri = master_url;
     auto parsed = manifest::ParseHlsPlaylist(master, options);
@@ -5383,6 +5388,7 @@ struct PackedAudioPlayback {
         std::make_shared<const manifest::Presentation>(std::move(presentation));
     config.manifest_url = master_url;
     config.transport = transport;
+    config.evidence = std::move(evidence);
     runner = config.runner;
     auto created = AdaptiveSource::Create(std::move(config));
     ASSERT_TRUE(created.ok()) << created.status();
@@ -5693,7 +5699,9 @@ TEST(AdaptiveSourceTest, HlsSeekBeyondTheEndOfTheAudioRenditionEndsAudio) {
 
 TEST(AdaptiveSourceTest, HlsAudioOnlyVariantOfAMasterPlaylistPlays) {
   constexpr std::string_view master =
-      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"\n"
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10000000,RESOLUTION=1920x1080,"
+      "CODECS=\"avc1.42001e,mp4a.40.2\"\nvideo.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"\n"
       "audio.m3u8\n";
   const uint64_t wrap = uint64_t{1} << 33;
   PackedAudioPlayback playback;
@@ -5704,11 +5712,25 @@ TEST(AdaptiveSourceTest, HlsAudioOnlyVariantOfAMasterPlaylistPlays) {
       PackedAdtsSegment(wrap - 45000, 2);
   playback.transport->bodies["https://cdn.example/seg1.aac"] =
       PackedAdtsSegment(45000, 2);
+  auto evidence = std::make_shared<EvidenceCollector>();
   playback.StartMaster("https://cdn.example/master.m3u8", std::string(master),
                        "https://cdn.example/audio.m3u8",
-                       std::string(kPackedAudioPlaylist));
+                       std::string(kPackedAudioPlaylist), evidence);
   playback.Request(2);
   ExpectPackedAudioOnly(playback);
+  const auto& description = playback.sink->description;
+  EXPECT_TRUE(description.audio_tracks.empty());
+  ASSERT_EQ(description.video_tracks.size(), 2U);
+  EXPECT_TRUE(description.video_tracks.at(1).selected);
+  const auto records = evidence->Renditions();
+  ASSERT_EQ(records.size(), 1U);
+  const auto& record = records.front();
+  EXPECT_EQ(record.ticket, 1U);
+  EXPECT_EQ(record.track_id, 2U);
+  EXPECT_EQ(record.count, 1);
+  EXPECT_EQ(record.value, 64000);
+  ASSERT_FALSE(playback.sink->samples.empty());
+  EXPECT_EQ(record.media_time_us, SamplePtsUs(playback.sink->samples.front()));
   playback.Close();
 }
 
@@ -10901,8 +10923,10 @@ class RestartFixture {
   }
 
   bool Open(manifest::Presentation presentation,
-            const std::string& manifest_url) {
+            const std::string& manifest_url,
+            std::shared_ptr<penumbra::EvidenceRecorder> evidence = nullptr) {
     AdaptiveSourceConfig config = MakeConfig(environment_);
+    config.evidence = std::move(evidence);
     config.presentation =
         std::make_shared<const manifest::Presentation>(std::move(presentation));
     config.manifest_url = manifest_url;
@@ -11147,6 +11171,64 @@ void ExpectVideoRestart(manifest::Protocol protocol,
 TEST(AdaptiveSourceRestartTest,
      ADashVideoRestartPlaysTheNewRenditionFromTheNextSegment) {
   ExpectVideoRestart(manifest::Protocol::kDash, SwitchContainer::kFmp4);
+}
+
+class ReentrantDeliveryTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    renditions = LoadSwitchRenditions(*fixture.transport);
+    ASSERT_EQ(renditions.size(), 2U);
+    const std::string manifest_url = "https://cdn.example/manifest.mpd";
+    auto presentation = ParseSwitchPresentation(manifest::Protocol::kDash,
+                                                {"low", "high"}, manifest_url);
+    ASSERT_TRUE(presentation.has_value());
+    ASSERT_TRUE(fixture.Open(*std::move(presentation), manifest_url, evidence));
+    ASSERT_TRUE(fixture.ReleaseUntilOpened());
+    ASSERT_TRUE(fixture.ReleaseUntil(
+        [this] { return !fixture.DeliveredMatching("/low/0.m4s").empty(); }));
+    ASSERT_TRUE(fixture.sink->samples.empty());
+  }
+
+  RestartFixture fixture;
+  std::vector<SwitchRendition> renditions;
+  std::shared_ptr<EvidenceCollector> evidence =
+      std::make_shared<EvidenceCollector>();
+};
+
+TEST_F(ReentrantDeliveryTest, NestedGrantDeliversSamplesInStreamOrder) {
+  fixture.sink->on_first_delivery = [this] {
+    fixture.Source()->RequestSamples(1, 1, 1);
+  };
+  fixture.Request(1, 1);
+  const auto samples = fixture.Take(1);
+  ASSERT_EQ(samples.size(), 2U);
+  ExpectRestartedVideo(samples, renditions.front(), 0);
+  const auto records = evidence->Renditions();
+  ASSERT_EQ(records.size(), 1U);
+  EXPECT_EQ(records.front().count, 0);
+  EXPECT_EQ(records.front().media_time_us, SamplePtsUs(samples.front()));
+}
+
+TEST_F(ReentrantDeliveryTest, SameTicketRestartDiscardsTheInterruptedBatch) {
+  fixture.sink->on_first_delivery = [this] {
+    ASSERT_TRUE(fixture.Source()->SelectVideoTrack(
+        manifest::DashTrackId("v", "high").Value()));
+    ASSERT_TRUE(fixture.Source()->RestartTrack(
+        1, 1, {.earliest = Ms(3000), .latest = Ms(7000)}));
+    fixture.Source()->RequestSamples(1, 1, kSwitchFramesPerSegment);
+  };
+  fixture.Request(1, kSwitchFramesPerSegment);
+  EXPECT_TRUE(fixture.sink->samples.empty());
+  EXPECT_TRUE(evidence->Renditions().empty());
+  fixture.ReleaseAll();
+  const auto samples = fixture.Take(1);
+  ASSERT_EQ(samples.size(), kSwitchFramesPerSegment);
+  ExpectRestartedVideo(samples, renditions.back(), 2 * kSwitchFramesPerSegment);
+  const auto records = evidence->Renditions();
+  ASSERT_EQ(records.size(), 1U);
+  EXPECT_EQ(records.front().ticket, 1U);
+  EXPECT_EQ(records.front().count, 1);
+  EXPECT_EQ(records.front().media_time_us, SamplePtsUs(samples.front()));
 }
 
 TEST(AdaptiveSourceRestartTest,
