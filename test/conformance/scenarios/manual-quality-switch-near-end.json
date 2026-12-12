@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "steps": [
+    { "do": "play" },
+    { "after": { "position_us": 9100000 }, "do": "select_quality", "index": 1 }
+  ]
+}

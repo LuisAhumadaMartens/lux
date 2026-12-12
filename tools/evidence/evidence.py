@@ -51,6 +51,7 @@ RULES = (
     RuleInfo("C12", "currentTime never decreases", False),
     RuleInfo("C13", "clock rate", True),
     RuleInfo("C14", "rendition of each frame", True),
+    RuleInfo("C15", "manual video switch latency", True),
 )
 RULE_IDS = tuple(info.identifier for info in RULES)
 
@@ -107,6 +108,13 @@ class Audio:
 
 
 @dataclasses.dataclass(frozen=True)
+class VideoSwitch:
+    position_us: int
+    rendition: int
+    max_latency_us: int
+
+
+@dataclasses.dataclass(frozen=True)
 class Allow:
     dropped_frames: int = 0
     waiting_events: int = 0
@@ -126,6 +134,7 @@ class Expectation:
     audio: Audio | None = None
     allow: Allow = Allow()
     clock_rate_millionths: int | None = None
+    video_switch: VideoSwitch | None = None
 
     def needs_port(self):
         return any(info.port for info in RULES if info.identifier in self.require)
@@ -274,6 +283,17 @@ def _audio(value):
     return Audio(track=_optional_count(value, "track", "audio"))
 
 
+def _video_switch(value):
+    fields = {"position_us", "rendition", "max_latency_us"}
+    value = _object(value, "video_switch", fields)
+    if value.keys() != fields:
+        raise EvidenceError("video_switch needs position_us, rendition and max_latency_us")
+    return VideoSwitch(
+        position_us=_count(value["position_us"], "video_switch.position_us", 1),
+        rendition=_count(value["rendition"], "video_switch.rendition"),
+        max_latency_us=_count(value["max_latency_us"], "video_switch.max_latency_us", 1))
+
+
 def _allow(value):
     names = {field.name for field in dataclasses.fields(Allow)}
     value = _object(value, "allow", names)
@@ -309,7 +329,7 @@ def read_expectation(text):
         raise EvidenceError(f"the expectation is not JSON ({error.msg})") from error
     value = _object(value, "the expectation", {
         "schema", "require", "ends", "video", "audio", "allow",
-        "clock_rate_millionths"})
+        "clock_rate_millionths", "video_switch"})
     if value.get("schema") != SCHEMA or not _is_integer(value.get("schema")):
         raise EvidenceError("the expectation has no known schema number")
     if "require" not in value:
@@ -324,7 +344,8 @@ def read_expectation(text):
         audio=_audio(value["audio"]) if "audio" in value else None,
         allow=_allow(value.get("allow", {})),
         clock_rate_millionths=_optional_count(
-            value, "clock_rate_millionths", "expectation", 1))
+            value, "clock_rate_millionths", "expectation", 1),
+        video_switch=_video_switch(value["video_switch"]) if "video_switch" in value else None)
 
 
 def evaluate(log, expectation, checks):

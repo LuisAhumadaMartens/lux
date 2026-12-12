@@ -330,18 +330,22 @@ test("the build refuses a non-empty output and a missing engine file", () => {
   }
 });
 
-test("the build copies an engine directory under engine/", () => {
+test("the build copies an engine and its optional source map under engine/", () => {
   const output = scratch();
   const engine = scratch();
   try {
     for (const file of engineFiles) {
       writeFileSync(join(engine, file), file);
     }
+    const map = "lux_web_bindings.wasm.map";
+    const mapContent = JSON.stringify({ version: 3, sources: ["lux://source/web/bindings_entry.cc"] });
+    writeFileSync(join(engine, map), mapContent);
     const result = buildDemo({ output: join(output, "demo"), engine });
     assert.equal(result.withEngine, true);
     for (const file of engineFiles) {
       assert.ok(statSync(join(output, "demo/engine", file)).isFile(), file);
     }
+    assert.equal(readFileSync(join(output, "demo/engine", map), "utf8"), mapContent);
   } finally {
     rmSync(output, { recursive: true, force: true });
     rmSync(engine, { recursive: true, force: true });

@@ -166,7 +166,7 @@ class ReadExpectationTest(unittest.TestCase):
             (json.dumps({"schema": 1}), "requires no rule"),
             (json.dumps({"schema": 1, "require": []}), "not a list"),
             (json.dumps({"schema": 1, "require": "C0"}), "not a list"),
-            (json.dumps({"schema": 1, "require": ["C15"]}), "unknown rule"),
+            (json.dumps({"schema": 1, "require": ["C16"]}), "unknown rule"),
             (json.dumps({"schema": 1, "require": ["C1", "C1"]}), "twice"),
             (json.dumps({"schema": 1, "require": ["C0"], "extra": 1}),
              "unknown fields: extra"),
@@ -202,6 +202,12 @@ class ReadExpectationTest(unittest.TestCase):
             (json.dumps({"schema": 1, "require": ["C0"],
                          "audio": {"sample_rate": 48000}}),
              "unknown fields: sample_rate"),
+            (json.dumps({"schema": 1, "require": ["C15"],
+                         "video_switch": {"rendition": 1}}), "max_latency_us"),
+            (json.dumps({"schema": 1, "require": ["C15"],
+                         "video_switch": {"position_us": 3000000, "rendition": 1,
+                                          "max_latency_us": 0}}),
+             "video_switch.max_latency_us"),
             (json.dumps({"schema": 1, "require": ["C0"],
                          "allow": {"dropped_frames": -1}}), "at least 0"),
             (json.dumps({"schema": 1, "require": ["C0"],
@@ -276,7 +282,7 @@ class EvaluateTest(unittest.TestCase):
         self.assertEqual([info.identifier for info, _ in results],
                          list(evidence.RULE_IDS))
         self.assertEqual(evidence.RULE_IDS,
-                         tuple(f"C{number}" for number in range(15)))
+                         tuple(f"C{number}" for number in range(16)))
 
     def test_a_rule_without_a_check_is_not_evaluated(self):
         statuses = self.statuses(self.results(expectation(), rules_integrity.CHECKS))
@@ -325,7 +331,7 @@ class EvaluateTest(unittest.TestCase):
         found = evidence.report(self.results(expected, checks), expected)
         self.assertEqual(found["schema"], 1)
         self.assertEqual(found["result"], evidence.FAILED)
-        self.assertEqual(len(found["rules"]), 15)
+        self.assertEqual(len(found["rules"]), 16)
         self.assertEqual(found["rules"][1], {
             "id": "C1", "title": "every frame once and in order",
             "required": True, "status": "failed", "message": "frame 3 twice",
@@ -363,7 +369,7 @@ class CheckToolTest(unittest.TestCase):
             lines[1], "C1 passed (optional): every frame once and in order")
         self.assertTrue(lines[7].startswith("C7 not_evaluated (optional): "))
         self.assertEqual(lines[-1], "evidence: passed")
-        self.assertEqual(len(lines), 16)
+        self.assertEqual(len(lines), 17)
 
     def test_a_log_with_a_loss_fails_and_writes_a_report(self):
         expected = self.write("expect.json", '{"schema":1,"require":["C0"]}')

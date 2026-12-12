@@ -59,10 +59,11 @@ try {
   }
   await cp(join(root, "antumbra/generated/design-tokens.css"), join(staging, "design-tokens.css"));
   for (const [variant, preset] of Object.entries(variants)) {
+    const engine = join(builds, preset, "web");
     const destination = join(staging, "engine", variant);
     await mkdir(destination, { recursive: true });
-    for (const file of ["lux_web_bindings.mjs", "lux_web_bindings.wasm"]) {
-      await cp(join(builds, preset, "web", file), join(destination, file));
+    for (const file of ["lux_web_bindings.mjs", "lux_web_bindings.wasm", "lux_web_bindings.wasm.map"]) {
+      await cp(join(engine, file), join(destination, file));
     }
   }
   await writeFile(join(staging, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
