@@ -417,8 +417,17 @@ input[type="range"]::-moz-range-track {
 .root[data-layout="tv"] :is(.leading, .custom, .trailing) {
   display: contents;
 }
-.root:is([data-layout="mobile"], [data-layout="tv"]) input.volume {
+.root[data-layout="mobile"] input.volume {
   width: calc(var(--lux-target-minimum) * 2);
+}
+.root[data-layout="tv"] input.volume {
+  width: min(calc(var(--lux-target-minimum) * 2), 100%);
+  min-width: 0;
+}
+.root[data-layout="tv"] .time {
+  min-width: min(calc(var(--lux-target-minimum) * 2), 100%);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .menu {
   --menu-bottom: calc(var(--lux-target-minimum) * 2 + var(--lux-spacing-large));

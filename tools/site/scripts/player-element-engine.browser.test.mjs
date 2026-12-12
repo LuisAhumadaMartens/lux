@@ -865,9 +865,9 @@ test(`${browserName} keeps TV remote focus visible in a compact settings menu`, 
     await page.evaluate(() => { document.documentElement.dataset.luxDensity = "tv"; });
     await ready(page);
     const root = page.locator("lux-player [part=root]");
-    const clippedControls = await root.evaluate((playerRoot) => {
+    const clippedControls = () => root.evaluate((playerRoot) => {
       const playerBounds = playerRoot.getBoundingClientRect();
-      const controls = [...playerRoot.querySelectorAll("[part=controls] :is(button, input)")];
+      const controls = [...playerRoot.querySelectorAll("[part=controls] :is(button, input, [part=time])")];
       return controls.filter((control) => {
         const bounds = control.getBoundingClientRect();
         return bounds.width > 0 && bounds.height > 0 && (
@@ -875,12 +875,12 @@ test(`${browserName} keeps TV remote focus visible in a compact settings menu`, 
           bounds.top < playerBounds.top || bounds.bottom > playerBounds.bottom
         );
       }).map((control) => ({
-        name: control.getAttribute("aria-label"),
+        name: control.getAttribute("aria-label") ?? control.getAttribute("part"),
         control: control.getBoundingClientRect().toJSON(),
         player: playerBounds.toJSON(),
       }));
     });
-    assert.deepEqual(clippedControls, [], "The TV toolbar clips visible controls");
+    assert.deepEqual(await clippedControls(), [], "The TV toolbar clips visible controls at 500px");
     const settings = page.getByRole("button", { name: "Settings" });
     const focus = page.locator(":focus");
     const waitForFocus = (control) => control.and(focus).waitFor({ timeout: 3000 });
@@ -922,6 +922,7 @@ test(`${browserName} keeps TV remote focus visible in a compact settings menu`, 
     await page.keyboard.press("ArrowRight");
     await waitForFocus(slowest);
     await page.locator("lux-player").evaluate((node) => { node.style.width = "140px"; });
+    assert.deepEqual(await clippedControls(), [], "The TV toolbar clips visible controls at 140px");
     const menuBounds = await panel.boundingBox();
     const playerBounds = await root.boundingBox();
     assert.ok(menuBounds.x >= playerBounds.x && menuBounds.x + menuBounds.width <= playerBounds.x + playerBounds.width,
