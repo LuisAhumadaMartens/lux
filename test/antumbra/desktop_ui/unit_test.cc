@@ -1116,7 +1116,8 @@ TEST_F(ComposeTest, FitsALowPositiveWebVttLineOnItsGrid) {
   constexpr float kViewportHeight = 270.0F;
   constexpr float kTolerance = 1.0F;
   const float last_row = std::floor((kViewportHeight - boxes[0].height) / step);
-  EXPECT_NEAR(boxes[0].y, last_row * step, kTolerance);
+  const float last_row_y = last_row * step;
+  EXPECT_NEAR(boxes[0].y, last_row_y, kTolerance);
   EXPECT_LE(boxes[0].Bottom(), kViewportHeight);
 }
 
