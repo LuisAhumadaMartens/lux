@@ -56,11 +56,26 @@ export async function measurePlayback(browser, origin, bundle, { viewport, cpuTh
         import(new URL("web/lux.mjs", location.href).href),
         import(new URL(bundle, location.href).href),
       ]);
-      const module = await createModule();
-      const initialWasmHeapBytes = module.HEAPU8.byteLength;
+      const instantiateStreaming = WebAssembly.instantiateStreaming;
+      let memory;
+      WebAssembly.instantiateStreaming = async (source, imports, ...options) => {
+        const result = await instantiateStreaming(source, imports, ...options);
+        memory = [...Object.values(result.instance.exports),
+          ...Object.values(imports ?? {}).flatMap((namespace) => Object.values(namespace))]
+          .find((value) => value instanceof WebAssembly.Memory);
+        return result;
+      };
+      let module;
+      try {
+        module = await createModule();
+      } finally {
+        WebAssembly.instantiateStreaming = instantiateStreaming;
+      }
+      if (!memory) throw new Error("Could not observe the playback module's WASM linear memory");
+      const initialWasmHeapBytes = memory.buffer.byteLength;
       let peakWasmHeapBytes = initialWasmHeapBytes;
       const sampleWasmHeap = () => {
-        peakWasmHeapBytes = Math.max(peakWasmHeapBytes, module.HEAPU8.byteLength);
+        peakWasmHeapBytes = Math.max(peakWasmHeapBytes, memory.buffer.byteLength);
       };
       const video = document.createElement("video");
       video.muted = true;
