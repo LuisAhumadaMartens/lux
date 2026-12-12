@@ -385,7 +385,7 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
       SCENARIO scenarios/switch-at-every-boundary-ladder.json
       STREAM_SEQUENCE 0,1,2,0,1 FRAMES_PER_SEGMENT 60
       SET abr.enabled=false buffer.forward_goal_ms=1000 buffer.start_threshold_ms=250
-      REQUIRE C0 C1 C5 C11 C14
+      REQUIRE C0 C1 C2 C5 C11 C14
       ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
   endforeach()
   foreach(_id IN ITEMS stamped-ladder-hls-ts stamped-ladder-hls-fmp4)

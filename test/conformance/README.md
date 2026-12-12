@@ -419,9 +419,10 @@ rendition. Reverting the accurate-seek rules of the reference player fails all t
 
 The [switch scenario](scenarios/switch-at-every-boundary-ladder.json) cycles through the
 three qualities of the stamped DASH and separate-audio HLS ladders while each segment plays. The
-`switch_every_segment` tests require C0, C1, C5, C11 and C14 and compare every presented stamp with
-the expected sequence of 60-frame segments. Both HLS containers use the same scenario and a shared
-AAC audio rendition, so the player can restart the video track independently. In the separate-audio
+`switch_every_segment` tests require C0, C1, C2, C5, C11 and C14. Playback must reach the end with all
+300 frames presented and zero drops. Each stamp must match the expected stream for its 60-frame segment.
+Both HLS containers use the same scenario and share an AAC audio rendition, so the player can restart
+the video track independently. In the separate-audio
 transport stream, the generator delays the audio input by the encoder's 1024 priming samples. The first
 encoded audio and video packets then both start at zero, whichever playlist the player reads first. The original HLS
 ladders retain multiplexed audio and exercise the player's automatic choices in `rendition_records`.
