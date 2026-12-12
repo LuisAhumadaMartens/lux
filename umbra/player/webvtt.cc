@@ -1,3 +1,8 @@
+#include <SheenBidi/SBBase.h>
+#include <SheenBidi/SBBidiType.h>
+#include <SheenBidi/SBCodepoint.h>
+#include <SheenBidi/SBCodepointSequence.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -517,6 +522,48 @@ std::vector<StyledTextRun> ParseCueText(std::string_view text, TextCue* cue,
   return runs;
 }
 
+bool CueIsRightToLeft(const std::vector<StyledTextRun>& runs) {
+  size_t isolate_depth = 0;
+  for (const StyledTextRun& run : runs) {
+    const SBCodepointSequence sequence{
+        .stringEncoding = SBStringEncodingUTF8,
+        .stringBuffer = run.text.data(),
+        .stringLength = run.text.size(),
+    };
+    SBUInteger index = 0;
+    while (index < sequence.stringLength) {
+      const SBCodepoint codepoint =
+          SBCodepointSequenceGetCodepointAt(&sequence, &index);
+      const SBBidiType type = SBCodepointGetBidiType(codepoint);
+      switch (type) {
+        case SBBidiTypeLRI:
+        case SBBidiTypeRLI:
+        case SBBidiTypeFSI:
+          ++isolate_depth;
+          break;
+        case SBBidiTypePDI:
+          if (isolate_depth != 0) {
+            --isolate_depth;
+          }
+          break;
+        case SBBidiTypeB:
+          isolate_depth = 0;
+          break;
+        case SBBidiTypeL:
+        case SBBidiTypeR:
+        case SBBidiTypeAL:
+          if (isolate_depth == 0) {
+            return type != SBBidiTypeL;
+          }
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  return false;
+}
+
 }
 
 class WebVttParser::Impl {
@@ -776,15 +823,16 @@ class WebVttParser::Impl {
         ApplyCueSetting(key, value, cue);
       }
     }
-    if (has_position && cue->position == kMidpointPercent &&
-        cue->position_alignment == "auto") {
-      if (cue->alignment == "left") {
-        cue->position_alignment = "line-left";
-      } else if (cue->alignment == "right") {
-        cue->position_alignment = "line-right";
-      } else if (cue->alignment == "start" || cue->alignment == "end") {
-        cue->position_alignment = cue->alignment;
-      }
+    if (cue->position != kMidpointPercent ||
+        cue->position_alignment != "auto") {
+      return;
+    }
+    if (cue->alignment == "start" || cue->alignment == "end") {
+      cue->position_alignment = cue->alignment;
+    } else if (has_position && cue->alignment == "left") {
+      cue->position_alignment = "line-left";
+    } else if (has_position && cue->alignment == "right") {
+      cue->position_alignment = "line-right";
     }
   }
 
@@ -892,6 +940,7 @@ class WebVttParser::Impl {
           {line_number - block.size(), "cue text nesting limit exceeded"});
       return;
     }
+    cue.right_to_left = CueIsRightToLeft(cue.runs);
     ++cue_count;
     if (callback) {
       callback(std::move(cue));

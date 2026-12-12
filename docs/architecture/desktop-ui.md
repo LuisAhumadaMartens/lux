@@ -284,9 +284,10 @@ cue-box fields of the cue model, and each format's adapter fills them:
   Otherwise `line` is a per cent of the frame height, and `line_alignment` says whether the box starts at,
   is centred on or ends at that point. See the [WebVTT cue settings algorithm](https://w3c.github.io/webvtt/#apply-webvtt-cue-settings).
 - **Horizontal position.** `position` is a per cent of the frame width and `position_alignment` says whether the box
-  starts at, is centred on or ends at it. With an automatic position alignment, the cue's `alignment` decides, and a
-  cue that kept the default position of 50 per cent sits at the start, centre or end of the frame to match. For a
-  right-to-left cue, `start` and `end` swap.
+  starts at, is centred on or ends at it. WebVTT uses the first strong directional character in the parsed cue text
+  to resolve an automatic `start` or `end` anchor. Ruby annotations and text inside bidirectional isolates do
+  not contribute to that direction. With no explicit position, WebVTT uses 0 per cent for `left`, 100 per cent for
+  `right`, and 50 per cent for `start`, `end` and `center`.
 - **Overlap.** Boxes that overlap in the same region move by one line at a time, towards the top for cues on a
   bottom line and towards the bottom otherwise. A snapped box reverses direction if the next full step would
   take it outside the available space. After checking every available row in both directions, the compositor

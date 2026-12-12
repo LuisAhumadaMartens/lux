@@ -1,3 +1,4 @@
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -39,6 +40,42 @@ TEST(WebVttTest, ParsesCueAndSettings) {
   ASSERT_EQ(result.cues[0].runs.size(), 1);
   EXPECT_EQ(result.cues[0].runs[0].text, "Hello & goodbye");
   EXPECT_TRUE(result.cues[0].runs[0].bold);
+}
+
+TEST(WebVttTest, FindsTheFirstStrongCharacterInDecodedCueText) {
+  struct Case {
+    std::string_view text;
+    bool right_to_left;
+  };
+  constexpr auto kCases = std::to_array<Case>({
+      {.text = "<v Alice>123 <b>שלום</b> hello", .right_to_left = true},
+      {.text = "123 مرحبا", .right_to_left = true},
+      {.text = "123 世界 שלום", .right_to_left = false},
+      {.text = "&rlm;hello", .right_to_left = true},
+      {.text = "&lrm;שלום", .right_to_left = false},
+      {.text = "<ruby>123<rt>hello</rt></ruby> שלום", .right_to_left = true},
+      {.text = "&#x2067;<i>שלום</i>&#x2069;hello", .right_to_left = false},
+      {.text = "&#x2066;<b>hello</b>&#x2069;שלום", .right_to_left = true},
+      {.text = "&#x2066;hello\nשלום", .right_to_left = true},
+      {.text = "\xE2<b>שלום</b>", .right_to_left = true},
+      {.text = "123 !?", .right_to_left = false},
+  });
+  for (const Case& test : kCases) {
+    SCOPED_TRACE(test.text);
+    const std::string document =
+        "WEBVTT\n\n00:00.000 --> 00:01.000\n" + std::string(test.text) + "\n";
+    const WebVttResult result = WebVttParser::Parse(document);
+    ASSERT_EQ(result.cues.size(), 1U);
+    EXPECT_EQ(result.cues[0].right_to_left, test.right_to_left);
+  }
+}
+
+TEST(WebVttTest, DetectsRightToLeftTextInMp4CueSamples) {
+  const WebVttResult result = WebVttParser::ParseWvttSample(
+      Box("vttc", Box("sttg", "align:start") + Box("payl", "123 שלום")), 0.0,
+      1.0);
+  ASSERT_EQ(result.cues.size(), 1U);
+  EXPECT_TRUE(result.cues[0].right_to_left);
 }
 
 TEST(WebVttTest, LineIsAutomaticUntilACueSetsIt) {

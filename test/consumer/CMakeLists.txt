@@ -38,12 +38,15 @@ foreach(_target IN ITEMS umbra::base umbra::drm umbra::player umbra::ads umbra::
       message(FATAL_ERROR "${_target} must link penumbra::interface")
     endif()
     foreach(_dependency IN LISTS _dependencies)
+      if(_target STREQUAL "umbra::player" AND
+          _dependency STREQUAL "$<LINK_ONLY:SheenBidi::SheenBidi>")
+        continue()
+      endif()
       if(NOT _dependency MATCHES
           "^(penumbra::interface|umbra::base|\\$<LINK_ONLY:(absl::[a-z0-9_]+|Threads::Threads|penumbra::reference_player|umbra::(abr|base|codec|drm|fetch|manifest|observability|pipeline|settings|source))>)$")
         message(FATAL_ERROR
           "${_target} must link only penumbra::interface and umbra::base, "
-          "plus Abseil, Threads::Threads and Lux static libraries as "
-          "link-only dependencies, not ${_dependency}")
+          "plus approved link-only libraries, not ${_dependency}")
       endif()
     endforeach()
   endif()

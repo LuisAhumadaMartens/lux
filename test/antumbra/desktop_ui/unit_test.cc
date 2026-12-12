@@ -1195,12 +1195,32 @@ TEST_F(ComposeTest, FitsALowPositiveWebVttLineOnItsGrid) {
 TEST_F(ComposeTest, AlignsWebVttCuesByTheirAlignmentWhenPositionIsAutomatic) {
   const auto webvtt = umbra::player::WebVttParser::Parse(
       "WEBVTT\n\n00:00.000 --> 00:02.000 align:start line:0\nS\n\n"
-      "00:00.000 --> 00:02.000 align:end line:0\nE\n");
-  ASSERT_EQ(webvtt.cues.size(), 2U);
+      "00:00.000 --> 00:02.000 align:end line:2\nE\n\n"
+      "00:00.000 --> 00:02.000 align:left line:4\nL\n\n"
+      "00:00.000 --> 00:02.000 align:right line:6\nR\n");
+  ASSERT_EQ(webvtt.cues.size(), 4U);
   const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
-  ASSERT_EQ(boxes.size(), 2U);
-  EXPECT_FLOAT_EQ(boxes[0].x, 0.0F);
-  EXPECT_FLOAT_EQ(boxes[1].Right(), 480.0F);
+  ASSERT_EQ(boxes.size(), 4U);
+  EXPECT_FLOAT_EQ(boxes[0].x, 240.0F);
+  EXPECT_FLOAT_EQ(boxes[1].Right(), 240.0F);
+  EXPECT_FLOAT_EQ(boxes[2].x, 0.0F);
+  EXPECT_FLOAT_EQ(boxes[3].Right(), 480.0F);
+}
+
+TEST_F(ComposeTest, AnchorsRightToLeftWebVttCuesFromTheResolvedEdge) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000 align:start line:0\nשלום\n\n"
+      "00:00.000 --> 00:02.000 align:end position:25% line:2\nשלום\n\n"
+      "00:00.000 --> 00:02.000 align:start position:75% line:4\nשלום\n\n"
+      "00:00.000 --> 00:02.000 align:start position:75%,line-left "
+      "line:6\nשלום\n");
+  ASSERT_EQ(webvtt.cues.size(), 4U);
+  const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
+  ASSERT_EQ(boxes.size(), 4U);
+  EXPECT_FLOAT_EQ(boxes[0].Right(), 240.0F);
+  EXPECT_FLOAT_EQ(boxes[1].x, 120.0F);
+  EXPECT_FLOAT_EQ(boxes[2].Right(), 360.0F);
+  EXPECT_FLOAT_EQ(boxes[3].x, 360.0F);
 }
 
 TEST_F(ComposeTest, AnchorsExplicitWebVttMidpointsAtHalfTheViewport) {

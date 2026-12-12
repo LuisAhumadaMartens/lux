@@ -40,7 +40,8 @@ producer version and requires it with `find_dependency(absl <version> EXACT CONF
 an installed release, set `absl_DIR` to that exact release's CMake package directory or rebuild Lux with the
 consumer's Abseil release. Internal engine headers (for example the task runners in `umbra/base/internal_include/`) are visible
 inside the build but not installed. Abseil and `Threads::Threads` remain link-only dependencies of the installed
-static libraries. The installed-consumer test enforces the rule: it scans every installed header's includes and
+static libraries. The player also links to SheenBidi for WebVTT direction detection. The installed-consumer test
+enforces the header rule: it scans every installed header's includes and
 compiles each header alone at exactly C++20, and `lux_installed_consumer_rejects_abseil_header` proves that a
 header including Abseil is rejected. `lux_installed_consumer_rejects_abseil_version` proves that a
 mismatched library release is rejected during configuration, before compilation or linking.
