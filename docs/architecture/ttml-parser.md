@@ -59,10 +59,11 @@ inherits from content ancestors. Other nonempty values fall back to `ltr`. Indiv
 direction changes within a paragraph.
 Language and region references inherit from content ancestors. The model does not yet represent the complete
 IMSC style tree or decode embedded PNG images.
-Named regions under `layout` resolve inline and referenced `origin` and `writingMode` using the same style
-precedence. Paragraphs use their inherited region reference; an unknown region retains its identity but has
-no layout effect. A paragraph's own inline or referenced origin overrides its region origin. Writing mode on
-content inherits from ancestors and overrides the region's mode. Supported origins are pairs of percentage
+For `origin` and `writingMode`, named regions under `layout` apply style references first. Direct `style`
+children apply in document order, followed by the region's inline properties. Paragraphs use their inherited
+region reference. Unknown regions supply an ID only. A paragraph's own inline or referenced origin overrides
+its region origin. Writing mode on content inherits from ancestors and overrides the region's mode. Supported
+origins are pairs of percentage
 lengths separated by XML whitespace; finite values are clamped to 0–100. Unsupported or malformed origins
 leave the cue's default position unchanged. Supported vertical writing modes are `tb`, `tbrl`, `tblr`, `tb-rl`
 and `tb-lr`; other values fall back to horizontal. The percentage origin maps to `position` and `line` in the
@@ -71,7 +72,7 @@ vertical flag cannot distinguish the two vertical block directions.
 This mapping approximates a region by a cue position: region extent, display alignment, padding, and other
 region styling are not resolved, and the cue model cannot express a complete region rectangle. The desktop
 caption compositor does not yet apply these origin and writing-mode fields. Referenced styles do not yet apply
-to ruby or other unsupported properties; nested style elements and style animations are not resolved.
+to ruby or other unsupported properties. Style animations remain unsupported.
 Inherited `xml:space` controls paragraph whitespace: `default` collapses XML whitespace across inline spans and
 removes it at paragraph and explicit line boundaries, while `preserve` retains it, including line feeds. A nested
 `default` resets an inherited `preserve`. Literal XML line endings are normalised before text processing.
@@ -79,3 +80,27 @@ removes it at paragraph and explicit line boundaries, while `preserve` retains i
 The parser has unit tests for offset timing, frame and tick rates, sample offsets, document and depth limits, and
 external-entity and billion-laughs rejection. `ttml_parser_fuzzer` runs arbitrary byte inputs through the same
 limits and is registered for corpus replay and libFuzzer builds.
+
+## IMSC text reference tests
+
+The native text tests compare the cue timeline with projected intermediate synchronic documents from
+[imscJS 1.1.5](https://github.com/sandflow/imscJS/tree/1.1.5). Each snapshot records active paragraphs
+grouped by region ID, with their order within each region, orientation, line breaks, text, bold, italic,
+and underline. Both projections merge adjacent text runs with equal styling and record each change
+in the resulting structure. The tests cover frame and duration timing, overlapping paragraphs, style
+resets and a vertical writing mode supplied by a region's child style.
+
+The inputs under `test/umbra/text/imsc` are verbatim
+[W3C IMSC1 vectors](https://github.com/w3c/imsc-tests/tree/b7f88fee6a181126931a254408440f38d8985224/imsc1/ttml)
+from the `fontStyle`, `fontWeight`, `textDecoration`, `timing` and `writingMode` directories. The adjacent
+licence and original notices accompany the fixtures. CTest uses the checked-in snapshots offline.
+To regenerate them from the repository root, install imscJS into a temporary directory and pass its
+package path to the generator.
+
+```sh
+reference_dir=$(mktemp -d)
+npm install --prefix "$reference_dir" --ignore-scripts imsc@1.1.5
+node test/umbra/text/imsc/generate_isd.cjs "$reference_dir/node_modules/imsc"
+```
+
+Full IMSC structure, inline timing, region geometry, and the image profile remain open.
