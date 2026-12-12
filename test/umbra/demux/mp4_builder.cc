@@ -201,6 +201,11 @@ Bytes SampleEntry(const TrackSpec& track) {
   if (track.codec == TestCodec::kUnknown) {
     return Box("xxxx", Bytes(28, 0));
   }
+  if (track.codec == TestCodec::kWvtt) {
+    Writer entry;
+    entry.Zeros(6).U16(1).Add(Box("vttC", Writer().Text("WEBVTT\n").Data()));
+    return Box("wvtt", entry.Data());
+  }
   return Box("mp4a", AacSampleEntryPayload());
 }
 
@@ -338,7 +343,8 @@ Bytes Hdlr(const TrackSpec& track) {
   std::string_view handler = "soun";
   if (track.codec == TestCodec::kAvc || track.codec == TestCodec::kHevc) {
     handler = "vide";
-  } else if (track.codec == TestCodec::kUnknown) {
+  } else if (track.codec == TestCodec::kUnknown ||
+             track.codec == TestCodec::kWvtt) {
     handler = "text";
   }
   writer.U32(0).Text(handler).Zeros(12).U8(0);

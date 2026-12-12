@@ -59,21 +59,6 @@ std::vector<TextCue> ActiveAt(TextTrack& track, double seconds) {
   return track.active_cues();
 }
 
-std::vector<std::uint8_t> Box(std::string_view type,
-                              const std::vector<std::uint8_t>& payload) {
-  const auto size = static_cast<std::uint32_t>(payload.size() + 8);
-  std::vector<std::uint8_t> bytes = {static_cast<std::uint8_t>(size >> 24),
-                                     static_cast<std::uint8_t>(size >> 16),
-                                     static_cast<std::uint8_t>(size >> 8),
-                                     static_cast<std::uint8_t>(size),
-                                     static_cast<std::uint8_t>(type[0]),
-                                     static_cast<std::uint8_t>(type[1]),
-                                     static_cast<std::uint8_t>(type[2]),
-                                     static_cast<std::uint8_t>(type[3])};
-  bytes.insert(bytes.end(), payload.begin(), payload.end());
-  return bytes;
-}
-
 penumbra::EncodedSample Sample(std::vector<std::uint8_t> bytes,
                                std::int64_t start_ms,
                                std::int64_t duration_ms) {
@@ -288,15 +273,27 @@ TEST_P(CaptionGoldenTest, WebVttPlacement) {
   PayloadGolden("caption_webvtt_placement", "placement.vtt");
 }
 
-TEST_P(CaptionGoldenTest, WebVttInMp4Sample) {
-  auto track = NewTrack(TextTrackKind::kSubtitles);
-  penumbra::StreamInfo stream;
-  stream.codec_string = "wvtt";
-  const std::vector<std::uint8_t> sample =
-      Box("vttc", Box("payl", Ascii("MP4 WebVTT sample")));
-  ASSERT_TRUE(umbra::player::internal::LoadTextTrackSample(
-      *track, stream, Sample(sample, 2000, 2000)));
-  Golden("caption_mp4_webvtt", ActiveAt(*track, 2.5), 2.5);
+TEST_P(CaptionGoldenTest, WebVttFromMp4) {
+  for (const auto& [container, name] :
+       {std::pair{Container::kProgressiveMp4, "progressive MP4"},
+        std::pair{Container::kFragmentedMp4, "fragmented MP4"}}) {
+    SCOPED_TRACE(name);
+    auto tracks = umbra::player::internal::test::DecodeMp4WebVtt(container);
+    ASSERT_EQ(tracks.size(), 1U);
+    ASSERT_TRUE(tracks.contains("wvtt"));
+    auto& cues = tracks.at("wvtt");
+    ASSERT_EQ(cues.size(), 1U);
+    ASSERT_EQ(cues.front().runs.size(), 1U);
+    EXPECT_EQ(cues.front().runs.front().text, "WebVTT from MP4");
+    auto track = NewTrack(TextTrackKind::kSubtitles);
+    ASSERT_TRUE(track->AddCue(std::move(cues.front())));
+    EXPECT_TRUE(ActiveAt(*track, 0.999).empty());
+    constexpr double kStartSeconds = 1.0;
+    Golden("caption_mp4_webvtt", ActiveAt(*track, kStartSeconds),
+           kStartSeconds);
+    EXPECT_EQ(ActiveAt(*track, 1.999).size(), 1U);
+    EXPECT_TRUE(ActiveAt(*track, 2.0).empty());
+  }
 }
 
 TEST_P(CaptionGoldenTest, SubRipSidecar) {
