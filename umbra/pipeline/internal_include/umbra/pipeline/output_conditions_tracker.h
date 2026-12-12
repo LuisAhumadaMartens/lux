@@ -12,9 +12,12 @@ class OutputConditionsTracker {
   [[nodiscard]] const penumbra::OutputConditions& Current() const {
     return conditions_;
   }
+  [[nodiscard]] bool OverloadLowered() const { return overload_lowered_; }
+  void AcknowledgeOverload() { overload_lowered_ = false; }
 
  private:
   penumbra::OutputConditions conditions_;
+  bool overload_lowered_ = false;
 };
 
 }

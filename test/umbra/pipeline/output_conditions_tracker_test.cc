@@ -85,5 +85,32 @@ TEST(OutputConditionsTrackerTest, ResetForgetsEverything) {
   EXPECT_EQ(tracker.Current().overload_height, 2160);
 }
 
+TEST(OutputConditionsTrackerTest, FlagsOnlyALoweredOverload) {
+  OutputConditionsTracker tracker;
+  EXPECT_FALSE(tracker.OverloadLowered());
+  ASSERT_TRUE(tracker.Observe(Conditions(1280, 720, 0)));
+  EXPECT_FALSE(tracker.OverloadLowered());
+  ASSERT_TRUE(tracker.Observe(Conditions(0, 0, 1080)));
+  EXPECT_TRUE(tracker.OverloadLowered());
+  tracker.AcknowledgeOverload();
+  EXPECT_FALSE(tracker.OverloadLowered());
+  EXPECT_FALSE(tracker.Observe(Conditions(0, 0, 1080)));
+  EXPECT_FALSE(tracker.Observe(Conditions(0, 0, 2160)));
+  EXPECT_TRUE(tracker.Observe(Conditions(3840, 2160, 0)));
+  EXPECT_FALSE(tracker.OverloadLowered());
+  EXPECT_TRUE(tracker.Observe(Conditions(0, 0, 720)));
+  EXPECT_TRUE(tracker.OverloadLowered());
+}
+
+TEST(OutputConditionsTrackerTest,
+     TheLoweredFlagSurvivesFurtherReportsAndReset) {
+  OutputConditionsTracker tracker;
+  ASSERT_TRUE(tracker.Observe(Conditions(0, 0, 1080)));
+  EXPECT_FALSE(tracker.Observe(Conditions(0, 0, 1080)));
+  EXPECT_TRUE(tracker.OverloadLowered());
+  tracker.Reset();
+  EXPECT_FALSE(tracker.OverloadLowered());
+}
+
 }
 }

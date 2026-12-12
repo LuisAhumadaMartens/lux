@@ -253,6 +253,28 @@ the playhead when the byte budget is exhausted or a memory pressure signal is ac
 evicted. Memory pressure also lowers the forward goal and the byte budgets, which stops fetching without removing
 media ahead of the playhead.
 
+### Overload replacement
+
+When the port lowers its overload height (the dropped-frame trigger of ADR-0029), the tracker
+raises a flag that the machine acts on at its next time update, never inside a source callback. The machine asks the
+source `SampleSource::VideoReplacementBelow(overload)`, and the answer decides what happens to the flag:
+
+| Answer | Meaning | Flag |
+|--------|---------|------|
+| `kAvailable` | The source's automatic decision picks a rendition of its active switching set whose height is below the overload | Kept until the restart is not refused |
+| `kUnavailable` | The viewer chose a video track (`SelectVideoTrack` was accepted and the source has not cleared it), adaptation is off (`AdaptationLimits::automatic`), the active set has no rendition below the overload, or the source cannot restart one track | Cleared |
+| `kUndecided` | The source cannot decide now, for example while a seek is pending | Kept, asked again at the next update |
+
+The source owns the manual-selection state, so a selection that the source drops itself (a DASH seek into an audio-only
+period) hands the overload back without the machine knowing. With `kAvailable` the machine restarts the video track as
+for a manual choice, with one further condition: video of a coded height at or above the new overload must be buffered
+at or after the earliest splice point (`SampleStore::HasVideoHeightAtLeast`), or the restart is pointless. The restart
+picks no rendition itself: `AdaptiveSource::RestartTrack` runs its automatic decision, validates the restart window for the
+chosen track and only then installs the selection and the restart together. A source that refuses is asked again at the
+next time update. The flag is cleared by a restart, by any condition that makes one pointless, and by a new load. A
+display change and a repeated report of the same overload never set it.
+[Adaptation limits](adaptation-limits.md#what-a-source-does-with-the-limits) describes the cap.
+
 ## `readyState`
 
 `readyState` is the minimum over the selected audio and video tracks, as ADR-0023 decides. It is computed from the

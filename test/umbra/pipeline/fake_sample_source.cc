@@ -248,11 +248,13 @@ bool FakeSampleSource::SelectVideoTrack(std::string_view id) {
     track.selected = track.id == id;
   }
   control_->video_selections.emplace_back(id);
+  control_->video_selection_manual = true;
   return true;
 }
 
 bool FakeSampleSource::ClearVideoTrackSelection() {
   ++control_->video_selection_clears;
+  control_->video_selection_manual = false;
   const auto automatic = std::ranges::find_if(
       control_->description.video_tracks,
       [](const umbra::player::VideoTrack& track) {
@@ -263,6 +265,12 @@ bool FakeSampleSource::ClearVideoTrackSelection() {
                      track.id == automatic->id;
   }
   return true;
+}
+
+VideoReplacement FakeSampleSource::VideoReplacementBelow(int32_t height) {
+  control_->replacement_queries.push_back(height);
+  return control_->video_selection_manual ? VideoReplacement::kUnavailable
+                                          : control_->video_replacement;
 }
 
 std::string FakeSampleSource::SelectedAudioTrackId() const {

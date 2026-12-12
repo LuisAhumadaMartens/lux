@@ -1,6 +1,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
+#include <ios>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -8,14 +12,23 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "fake_network.h"
 #include "fake_port.h"
 #include "gtest/gtest.h"
 #include "ladder_fixture.h"
+#include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/shared_bytes.h"
+#include "penumbra/interface/stream_info.h"
 #include "player_fixture.h"
 #include "umbra/fetch/backoff.h"
+#include "umbra/manifest/ids.h"
+#include "umbra/manifest/presentation.h"
 #include "umbra/pipeline/adaptive_source.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/player.h"
@@ -199,6 +212,201 @@ TEST_F(AdaptationLimitsPlayerTest,
   const std::size_t before = Renditions().size();
   Steps(4);
   ExpectOnly(Settled(before), "p720");
+}
+
+std::vector<uint8_t> ReadFixture(const std::string& name) {
+  std::ifstream input(std::string(LUX_ADAPTIVE_FIXTURE_DIR) + "/" + name,
+                      std::ios::binary);
+  return {std::istreambuf_iterator<char>(input),
+          std::istreambuf_iterator<char>()};
+}
+
+class RenditionTransport final : public penumbra::HttpTransport {
+ public:
+  void Serve(std::string rendition, std::vector<uint8_t> body) {
+    bodies_[std::move(rendition)] = std::move(body);
+  }
+
+  absl::StatusOr<std::unique_ptr<penumbra::HttpRequestHandle>> Start(
+      penumbra::HttpRequest request,
+      std::shared_ptr<penumbra::HttpTransportCallbacks> callbacks) override {
+    urls_.push_back(request.url);
+    const std::string rendition =
+        pipeline::test::LadderRenditions({request.url}).front();
+    penumbra::test::HttpScript script;
+    script.request_start = absl::ZeroDuration();
+    script.response_start = absl::Milliseconds(1);
+    script.completion = absl::Milliseconds(2);
+    script.chunks.push_back(
+        {.data = penumbra::SharedBytes::Copy(bodies_.at(rendition)),
+         .arrival_time = absl::Milliseconds(2)});
+    auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+    absl::Status status = transport->SetScript(std::move(script));
+    if (!status.ok()) {
+      return status;
+    }
+    transports_.push_back(transport);
+    return transport->Start(std::move(request), std::move(callbacks));
+  }
+
+  absl::Status Stop() override { return absl::OkStatus(); }
+
+  void Pump() {
+    const auto snapshot = transports_;
+    for (const auto& transport : snapshot) {
+      transport->Pump();
+    }
+  }
+
+  [[nodiscard]] const std::vector<std::string>& Urls() const { return urls_; }
+
+ private:
+  std::map<std::string, std::vector<uint8_t>> bodies_;
+  std::vector<std::string> urls_;
+  std::vector<std::shared_ptr<penumbra::test::FakeHttpTransport>> transports_;
+};
+
+constexpr pipeline::test::LadderStep kSmall = {
+    .id = "p90", .width = 160, .height = 90, .bandwidth_bps = 400'000};
+constexpr pipeline::test::LadderStep kLarge = {
+    .id = "p180", .width = 320, .height = 180, .bandwidth_bps = 1'500'000};
+
+std::shared_ptr<const manifest::Presentation> MakeTwoRungPresentation() {
+  manifest::Presentation presentation;
+  presentation.protocol = manifest::Protocol::kDash;
+  presentation.type = manifest::PresentationType::kStatic;
+  presentation.duration =
+      penumbra::TimeDelta::FromSeconds(pipeline::test::kLadderSegmentCount * 4);
+  manifest::SwitchingSet set;
+  set.id = manifest::SwitchingSetId("video");
+  set.type = penumbra::StreamType::kVideo;
+  set.tracks.push_back(pipeline::test::MakeLadderTrack(kLarge, "avc1.64001f"));
+  set.tracks.push_back(pipeline::test::MakeLadderTrack(kSmall, "avc1.64001f"));
+  manifest::Period period;
+  period.id = manifest::PeriodId("period");
+  period.start = penumbra::MediaTime::Zero();
+  period.duration = presentation.duration;
+  period.switching_sets.push_back(manifest::Freeze(std::move(set)));
+  presentation.periods.push_back(manifest::Freeze(std::move(period)));
+  return std::make_shared<const manifest::Presentation>(
+      std::move(presentation));
+}
+
+class OverloadReplacementPlayerTest : public PlayerFixture {
+ protected:
+  void SetUp() override {
+    transport_ = std::make_shared<RenditionTransport>();
+    transport_->Serve("p90", ReadFixture("abr_baseline_160x90.mp4"));
+    transport_->Serve("p180", ReadFixture("abr_high_320x180.mp4"));
+    source_factory_ = [this](std::string_view) {
+      pipeline::AdaptiveSourceConfig config;
+      config.presentation = MakeTwoRungPresentation();
+      config.manifest_url = "https://cdn.example/manifest.mpd";
+      config.transport = transport_;
+      config.runner = sequence_runner_;
+      config.clock = &env_.clock();
+      config.jitter = std::make_shared<fetch::SeededJitter>(1);
+      config.fetch.max_concurrent_requests = 1;
+      config.buffer.forward_goal_ms = 60'000;
+      config.settings = resolved_settings_.back();
+      auto created = pipeline::AdaptiveSource::Create(std::move(config));
+      EXPECT_TRUE(created.ok());
+      return created.ok()
+                 ? std::unique_ptr<pipeline::SampleSource>(std::move(*created))
+                 : nullptr;
+    };
+    Create();
+    Do([this] {
+      ASSERT_FALSE(player_->settings()
+                       .Set("buffer.forward_goal_ms", std::int64_t{30'000})
+                       .has_value());
+      ASSERT_FALSE(
+          player_->settings()
+              .Set("abr.default_bandwidth_bps", std::int64_t{100'000'000})
+              .has_value());
+    });
+  }
+
+  void Start() {
+    SetSrc("https://cdn.example/manifest.mpd");
+    for (int attempt = 0; attempt < 3 && Fake() == nullptr; ++attempt) {
+      transport_->Pump();
+      env_.RunUntilIdle();
+    }
+    ASSERT_NE(Fake(), nullptr);
+    Preroll(1);
+    Do([this] { Fake()->SetMediaTime(penumbra::MediaTime::Zero()); });
+    StartPlayback();
+    PortState(penumbra::PlayerState::kPresenting);
+  }
+
+  void Step() {
+    Do([this] {
+      static_cast<void>(Fake()->RequestData(kLadderVideoTrack, 50));
+    });
+    transport_->Pump();
+    env_.RunUntilIdle();
+    env_.FastForwardBy(absl::Seconds(4));
+  }
+
+  void Steps(int count) {
+    for (int step = 0; step < count; ++step) {
+      Step();
+    }
+  }
+
+  [[nodiscard]] std::vector<std::string> Renditions() const {
+    return pipeline::test::LadderRenditions(transport_->Urls());
+  }
+
+  [[nodiscard]] std::vector<int32_t> AnnouncedHeights() {
+    std::vector<int32_t> heights;
+    for (const penumbra::EncodedSample& sample : Fake()->Samples()) {
+      if (sample.track_id == kLadderVideoTrack &&
+          sample.config_change != nullptr) {
+        heights.push_back(
+            std::get<penumbra::VideoInfo>(sample.config_change->format)
+                .coded_height);
+      }
+    }
+    return heights;
+  }
+
+  std::shared_ptr<RenditionTransport> transport_;
+};
+
+TEST_F(OverloadReplacementPlayerTest, AnOverloadReplacesTheBufferedRendition) {
+  Start();
+  Steps(1);
+  ASSERT_TRUE(AnnouncedHeights().empty());
+  const std::size_t before = Renditions().size();
+  ASSERT_GT(before, 0U);
+  for (const std::string& rendition : Renditions()) {
+    ASSERT_EQ(rendition, "p180");
+  }
+  Do([this] {
+    Fake()->SetOutputConditions(
+        {.display_width = 0, .display_height = 0, .overload_height = 180});
+  });
+  env_.FastForwardBy(absl::Seconds(1));
+  Steps(6);
+  const std::vector<std::string> renditions = Renditions();
+  ASSERT_GT(renditions.size(), before);
+  for (std::size_t index = before; index < renditions.size(); ++index) {
+    EXPECT_EQ(renditions[index], "p90");
+  }
+  EXPECT_EQ(AnnouncedHeights(), (std::vector<int32_t>{96}));
+  EXPECT_EQ(port_.PlayersCreated(), 1);
+}
+
+TEST_F(OverloadReplacementPlayerTest,
+       WithoutAnOverloadTheBufferedRenditionStays) {
+  Start();
+  Steps(7);
+  for (const std::string& rendition : Renditions()) {
+    EXPECT_EQ(rendition, "p180");
+  }
+  EXPECT_TRUE(AnnouncedHeights().empty());
 }
 
 class AdaptationLimitsHookTest : public PlayerFixture {

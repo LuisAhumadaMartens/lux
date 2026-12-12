@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -341,6 +342,25 @@ std::optional<SampleStore::TrackLevel> SampleStore::Level(
                     .bytes = track->bytes,
                     .ended = track->ended,
                     .replacing = track->replacing};
+}
+
+bool SampleStore::HasVideoHeightAtLeast(std::uint32_t track_id,
+                                        std::int32_t height,
+                                        penumbra::MediaTime from) const {
+  const Track* track = Find(track_id);
+  if (track == nullptr || track->type != penumbra::StreamType::kVideo ||
+      !from.is_finite()) {
+    return false;
+  }
+  return std::ranges::any_of(track->entries, [&](const Entry& entry) {
+    if (!entry.start.is_finite() || entry.start < from ||
+        entry.configuration == nullptr) {
+      return false;
+    }
+    const auto* video =
+        std::get_if<penumbra::VideoInfo>(&entry.configuration->format);
+    return video != nullptr && video->coded_height >= height;
+  });
 }
 
 penumbra::TimeDelta SampleStore::Ahead(penumbra::MediaTime position) const {

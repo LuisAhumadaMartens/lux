@@ -4406,6 +4406,233 @@ TEST_F(TrackSwitchTest, ASelectionAfterPlaybackEndedStartsNoRestart) {
   EXPECT_TRUE(source_->restarts.empty());
 }
 
+class OverloadRestartTest : public TrackSwitchTest {
+ protected:
+  void ShapeLadder(int32_t buffered_height) {
+    std::get<penumbra::VideoInfo>(source_->description.streams[0].info.format)
+        .coded_height = buffered_height;
+    source_->description.video_tracks = {
+        {.id = "v-low",
+         .kind = player::VideoTrackKind::kMain,
+         .label = "low",
+         .language = "",
+         .selected = true,
+         .height = 360,
+         .bitrate_bps = 500000,
+         .codec = "avc1"},
+        {.id = "v-high",
+         .kind = player::VideoTrackKind::kAlternative,
+         .label = "high",
+         .language = "",
+         .selected = false,
+         .height = 1080,
+         .bitrate_bps = 4000000,
+         .codec = "avc1"}};
+    source_->restartable = true;
+    source_->video_replacement = VideoReplacement::kAvailable;
+    source_->mark_access_points = true;
+    source_->keyframe_interval_ms = 500;
+  }
+
+  void DescribeLadder(int32_t buffered_height) {
+    config_.buffer.forward_goal_ms = 3000;
+    Describe(6000);
+    ShapeLadder(buffered_height);
+  }
+
+  void ToPlayingLadder(int32_t buffered_height) {
+    DescribeLadder(buffered_height);
+    Open();
+    Preroll();
+    StartPlayback();
+    PortState(PlayerState::kPresenting);
+    Pull();
+  }
+
+  static std::shared_ptr<const penumbra::StreamInfo> VideoHeight(
+      int32_t height) {
+    penumbra::StreamInfo info = VideoStream().info;
+    std::get<penumbra::VideoInfo>(info.format).coded_height = height;
+    return std::make_shared<const penumbra::StreamInfo>(info);
+  }
+
+  static int32_t HeightOf(const penumbra::EncodedSample& sample) {
+    return sample.config_change == nullptr
+               ? 0
+               : std::get<penumbra::VideoInfo>(sample.config_change->format)
+                     .coded_height;
+  }
+
+  void Tick(const penumbra::OutputConditions& conditions) {
+    Fake()->SetOutputConditions(conditions);
+    env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  }
+
+  void ReportOverload(int32_t height) {
+    Tick({.display_width = 0, .display_height = 0, .overload_height = height});
+  }
+};
+
+TEST_F(OverloadRestartTest, ALoweredOverloadReplacesTheBufferedVideoOnce) {
+  ToPlayingLadder(1080);
+  const size_t before = Fake()->Samples().size();
+  const std::vector<int64_t> old_audio = WrittenMs(kAudioTrack, 0);
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(1080);
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  EXPECT_EQ(source_->restarts[0].track_id, kVideoTrack);
+  EXPECT_EQ(source_->restarts[0].ticket, source_->seek_ticket);
+  EXPECT_EQ(source_->restarts[0].window.earliest,
+            MediaTime::FromMilliseconds(1600));
+  EXPECT_EQ(source_->restarts[0].start, MediaTime::FromMilliseconds(2000));
+  Grant(kVideoTrack, 30);
+  const std::vector<penumbra::EncodedSample> written =
+      Written(kVideoTrack, before);
+  size_t announced = 0;
+  for (const penumbra::EncodedSample& sample : written) {
+    if (sample.config_change != nullptr) {
+      ++announced;
+      EXPECT_EQ(sample.pts.value, 2000);
+      EXPECT_EQ(HeightOf(sample), 360);
+    }
+  }
+  EXPECT_EQ(announced, 1U);
+  EXPECT_EQ(WrittenMs(kAudioTrack, 0), old_audio);
+  EXPECT_TRUE(source_->seeks.empty());
+  EXPECT_EQ(port_.PlayersCreated(), 1);
+  EXPECT_TRUE(NoSwitchEvents(Pull()));
+}
+
+TEST_F(OverloadRestartTest, TheSameOverloadAgainRestartsNothing) {
+  ToPlayingLadder(1080);
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(1080);
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  ReportOverload(1080);
+  ReportOverload(2160);
+  ReportOverload(0);
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, ADisplayChangeRestartsNothing) {
+  ToPlayingLadder(1080);
+  Tick({.display_width = 1280, .display_height = 720, .overload_height = 0});
+  Tick({.display_width = 320, .display_height = 180, .overload_height = 0});
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+TEST_F(OverloadRestartTest, VideoBelowTheOverloadIsLeftToPlayOut) {
+  ToPlayingLadder(360);
+  ReportOverload(720);
+  EXPECT_TRUE(source_->restarts.empty());
+  ReportOverload(361);
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+TEST_F(OverloadRestartTest, TheSourceIsAskedForAReplacementBelowTheOverload) {
+  ToPlayingLadder(1080);
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(720);
+  ASSERT_EQ(source_->replacement_queries.size(), 1U);
+  EXPECT_EQ(source_->replacement_queries[0], 720);
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, AnUnavailableReplacementIsNotRetried) {
+  ToPlayingLadder(1080);
+  source_->video_replacement = VideoReplacement::kUnavailable;
+  ReportOverload(360);
+  EXPECT_TRUE(source_->restarts.empty());
+  EXPECT_EQ(source_->replacement_queries.size(), 1U);
+  source_->video_replacement = VideoReplacement::kAvailable;
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_TRUE(source_->restarts.empty());
+  EXPECT_EQ(source_->replacement_queries.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, AnUndecidedReplacementIsAskedAgainAtTheNextTick) {
+  ToPlayingLadder(1080);
+  source_->video_replacement = VideoReplacement::kUndecided;
+  ReportOverload(1080);
+  EXPECT_TRUE(source_->restarts.empty());
+  source_->video_replacement = VideoReplacement::kAvailable;
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(source_->restarts.size(), 1U);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, AManualVideoChoiceKeepsTheBufferedVideo) {
+  ToPlayingLadder(1080);
+  ASSERT_TRUE(SelectVideo("v-low"));
+  ReportOverload(1080);
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
+TEST_F(OverloadRestartTest, ClearingTheManualChoiceHandsTheOverloadBack) {
+  ToPlayingLadder(1080);
+  ASSERT_TRUE(SelectVideo("v-low"));
+  bool cleared = false;
+  Do([&] { cleared = machine_->ClearVideoTrackSelection(); });
+  ASSERT_TRUE(cleared);
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(1080);
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, AManualChoiceTheSourceDropsHandsTheOverloadBack) {
+  ToPlayingLadder(1080);
+  ASSERT_TRUE(SelectVideo("v-low"));
+  ReportOverload(1080);
+  EXPECT_TRUE(source_->restarts.empty());
+  source_->video_selection_manual = false;
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(720);
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, ARefusingSourceIsAskedAgainAtTheNextTick) {
+  ToPlayingLadder(1080);
+  source_->restartable = false;
+  ReportOverload(1080);
+  EXPECT_TRUE(source_->restarts.empty());
+  source_->restartable = true;
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, ALowerOverloadAfterTheSpliceFindsNothingToReplace) {
+  ToPlayingLadder(1080);
+  source_->pending_configuration[kVideoTrack] = VideoHeight(360);
+  ReportOverload(1080);
+  ASSERT_EQ(source_->restarts.size(), 1U);
+  Grant(kVideoTrack, 30);
+  ReportOverload(720);
+  EXPECT_EQ(source_->restarts.size(), 1U);
+}
+
+TEST_F(OverloadRestartTest, ANewLoadForgetsAnOverloadThatWasNotActedOn) {
+  ToPlayingLadder(1080);
+  source_->restartable = false;
+  ReportOverload(1080);
+  ASSERT_TRUE(source_->restarts.empty());
+  Load(6000);
+  ShapeLadder(1080);
+  Open();
+  Preroll();
+  StartPlayback();
+  PortState(PlayerState::kPresenting);
+  Pull();
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  env_.FastForwardBy(absl::Milliseconds(config_.timeupdate_interval_ms));
+  EXPECT_TRUE(source_->restarts.empty());
+}
+
 TEST(TrackSwitchConfigTest, TheVideoLeadIsValidated) {
   PlaybackStateMachine::Config config;
   EXPECT_TRUE(PlaybackStateMachine::ValidateConfig(config).ok());

@@ -39,6 +39,8 @@ struct TrackRestart {
   penumbra::MediaTime latest;
 };
 
+enum class VideoReplacement : uint8_t { kAvailable, kUnavailable, kUndecided };
+
 struct AdaptationLimits {
   bool automatic = true;
   bool cap_to_display = true;
@@ -148,6 +150,10 @@ class SampleSource {
     static_cast<void>(track_id);
     static_cast<void>(window);
     return false;
+  }
+  [[nodiscard]] virtual VideoReplacement VideoReplacementBelow(int32_t height) {
+    static_cast<void>(height);
+    return VideoReplacement::kUnavailable;
   }
   [[nodiscard]] virtual std::string SelectedAudioTrackId() const { return {}; }
   [[nodiscard]] virtual std::string SelectedVideoTrackId() const { return {}; }
