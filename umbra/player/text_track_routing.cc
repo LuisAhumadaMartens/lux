@@ -301,7 +301,9 @@ std::shared_ptr<TextTrack> CeaCaptionSelection::FindCandidate(
 bool CeaCaptionSelection::OtherTrackShowing(const TextTrack* current) const {
   for (size_t index = 0; index < tracks_->length(); ++index) {
     const std::shared_ptr<TextTrack> track = tracks_->item(index);
-    if (track.get() != current && track->mode() == TextTrackMode::kShowing) {
+    if (track.get() != current && track->mode() == TextTrackMode::kShowing &&
+        (track->kind() == TextTrackKind::kCaptions ||
+         track->kind() == TextTrackKind::kSubtitles)) {
       return true;
     }
   }
@@ -319,14 +321,13 @@ void CeaCaptionSelection::Select() {
     return;
   }
   std::shared_ptr<TextTrack> next;
-  if (enabled_) {
+  if (enabled_ && !OtherTrackShowing(previous.get())) {
     next = FindCandidate(prefer_digital_);
     if (next == nullptr) {
       next = FindCandidate(!prefer_digital_);
     }
   }
-  if (next == previous ||
-      (next != nullptr && OtherTrackShowing(previous.get()))) {
+  if (next == previous) {
     return;
   }
   automatic_.reset();

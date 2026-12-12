@@ -87,13 +87,35 @@ TEST(CeaCaptionSelectionTest, KeepsTheTrackChosenByTheViewer) {
                                             "English", "en", 4096);
   auto preferred = std::make_shared<TextTrack>(TextTrackKind::kCaptions,
                                                "SERVICE1", "", 4096);
+  auto fallback =
+      std::make_shared<TextTrack>(TextTrackKind::kCaptions, "CC1", "", 4096);
   tracks.Add(chosen);
   tracks.Add(preferred);
-  chosen->set_mode(TextTrackMode::kShowing);
+  tracks.Add(fallback);
   selection.SetPreferences(1, true, true);
+  selection.AddCandidate(false, 1, fallback);
+  ASSERT_EQ(fallback->mode(), TextTrackMode::kShowing);
+  chosen->set_mode(TextTrackMode::kShowing);
   selection.AddCandidate(true, 1, preferred);
   EXPECT_EQ(chosen->mode(), TextTrackMode::kShowing);
   EXPECT_EQ(preferred->mode(), TextTrackMode::kDisabled);
+  EXPECT_EQ(fallback->mode(), TextTrackMode::kDisabled);
+}
+
+TEST(CeaCaptionSelectionTest, ShowingMetadataDoesNotSuppressCaptions) {
+  TextTrackList tracks;
+  CeaCaptionSelection selection(tracks);
+  auto metadata = std::make_shared<TextTrack>(TextTrackKind::kMetadata,
+                                              "Markers", "", 4096);
+  auto caption =
+      std::make_shared<TextTrack>(TextTrackKind::kCaptions, "CC1", "", 4096);
+  tracks.Add(metadata);
+  tracks.Add(caption);
+  metadata->set_mode(TextTrackMode::kShowing);
+  selection.SetPreferences(1, true, true);
+  selection.AddCandidate(false, 1, caption);
+  EXPECT_EQ(metadata->mode(), TextTrackMode::kShowing);
+  EXPECT_EQ(caption->mode(), TextTrackMode::kShowing);
 }
 
 TEST(TextTrackRoutingTest, SniffsFormatsFromContent) {
