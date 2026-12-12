@@ -443,8 +443,16 @@ no audio sample carries a configuration change, because both language sets share
 one AAC configuration, and that the audio timeline stays contiguous. It also checks that the video samples keep their
 40 ms timeline with no configuration change, that no `waiting` event follows the
 first `playing` event, and that the video track selection is unchanged. This is
-the Umbra half of the audio-switch acceptance criterion of issue 125; the Apple
-`bipbop_16x9` stream and a desktop decoder run remain open.
+the Umbra half of the audio-switch acceptance criterion of issue 125.
+
+The desktop evidence test starts the synthetic DASH clip in English and selects
+Spanish at three seconds. The loopback server must receive requests for the
+opening English segment and the Spanish segment at the four-second splice.
+The evidence checker requires all 300 stamped video frames in order, with the
+expected media timestamps and within the frame lateness limit. It also checks
+the joins between recorded audio spans, normal playback completion and no
+`waiting` events after startup. Identifying the new language in the output
+records and verifying the switch on Apple's `bipbop_16x9` stream remain open.
 
 ## Restarting one track
 
