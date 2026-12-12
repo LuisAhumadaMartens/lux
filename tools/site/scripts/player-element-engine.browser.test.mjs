@@ -91,7 +91,7 @@ before(async () => {
     }
     if (path === "/") {
       response.writeHead(200, { "content-type": "text/html" }).end(
-        "<!doctype html><html lang=\"en\"><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>engine</title><link rel=\"stylesheet\" href=\"/tokens.css\"></head><body></body></html>");
+        "<!doctype html><html lang=\"en\"><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>engine</title><link rel=\"stylesheet\" href=\"/tokens.css\"></head><body><lux-player controls></lux-player></body></html>");
       return;
     }
     response.writeHead(404).end();
@@ -170,23 +170,25 @@ async function loadFixture(page, settings, source, width) {
     const { defineLuxPlayer } = await import("/web/lux_player_element.mjs");
     const { LuxPlayer } = await import("/web/lux.mjs");
     const { default: createModule } = await import("/engine/lux_web_bindings.mjs");
-    defineLuxPlayer();
-    const module = await createModule();
-    const element = document.createElement("lux-player");
-    element.setAttribute("controls", "");
+    const element = document.querySelector("lux-player");
+    element.setAttribute("src", new URL(src, location.href).href);
     element.style.display = "block";
     element.style.width = `${size}px`;
     element.style.maxWidth = "100%";
-    document.body.append(element);
+    defineLuxPlayer();
+    const module = await createModule();
     const player = LuxPlayer.create(module, { video: element.videoElement });
     for (const [key, value] of Object.entries(values)) {
       player.setSetting(key, value);
     }
-    globalThis.fixture = { element, player, effects: [], errors: [] };
-    element.addEventListener("uierror", (event) => globalThis.fixture.errors.push(String(event.detail.error)));
+    const errors = [];
+    const playbackEvents = [];
+    globalThis.fixture = { element, player, errors, playbackEvents };
+    element.addEventListener("uierror", (event) => errors.push(String(event.detail.error)));
+    for (const type of ["playing", "ended"]) {
+      element.addEventListener(type, (event) => playbackEvents.push(event.type), { once: true });
+    }
     element.player = player;
-    player.src = new URL(src, location.href).href;
-    player.load();
   }, { values: settings, src: source, size: width });
 }
 
@@ -262,11 +264,11 @@ async function playMseFromClick({ source, height, audio, sync }) {
       await play.click({ timeout: 15000 });
     }
     await page.waitForFunction(() => {
-      const { element, player } = globalThis.fixture;
-      return (element.videoElement.ended && player.ended) || element.videoElement.error || player.error;
+      const { element, player, playbackEvents } = globalThis.fixture;
+      return (element.videoElement.ended && player.ended && playbackEvents.includes("ended")) || element.videoElement.error || player.error;
     }, undefined, { timeout: 15000 });
     const result = await page.evaluate(() => {
-      const { element, player, errors } = globalThis.fixture;
+      const { element, player, errors, playbackEvents } = globalThis.fixture;
       const video = element.videoElement;
       const error = video.error?.message ?? player.error?.message ?? null;
       const quality = video.getVideoPlaybackQuality();
@@ -276,6 +278,7 @@ async function playMseFromClick({ source, height, audio, sync }) {
         height: video.videoHeight,
         error,
         playCalledDuringClick: globalThis.playCalls[0],
+        playbackEvents,
         multipleFrames: quality.totalVideoFrames - quality.droppedVideoFrames > 1,
         bufferedTracks: (error === null ? globalThis.sourceBuffers : []).map(({ type, buffer }) => ({
           kind: type.split("/")[0],
@@ -291,6 +294,7 @@ async function playMseFromClick({ source, height, audio, sync }) {
       height,
       error: null,
       playCalledDuringClick: true,
+      playbackEvents: ["playing", "ended"],
       multipleFrames: true,
       bufferedTracks: tracks.map((kind) => ({ kind, reachedEnd: true })),
       errors: [],
