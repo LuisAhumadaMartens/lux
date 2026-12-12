@@ -70,6 +70,17 @@ export enum LuxStatistic {
   RenditionSwitchCount = 7,
   DroppedFrames = 8,
   LiveLatency = 9,
+  DisplayWidth = 10,
+  DisplayHeight = 11,
+  OverloadHeight = 12,
+  RenditionCapHeight = 13,
+  RenditionCapReason = 14,
+}
+
+export enum LuxRenditionCapReason {
+  Display = 0,
+  Decode = 1,
+  Setting = 2,
 }
 
 export enum LuxUiLayout {

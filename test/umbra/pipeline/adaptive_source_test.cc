@@ -313,10 +313,25 @@ class RecordingSink : public SampleSink {
       on_end();
     }
   }
+  void OnMediaDelivered(penumbra::SeekTicket ticket, uint32_t track_id,
+                        const DeliveredMedia& value) override {
+    delivered.push_back({.ticket = ticket,
+                         .track_id = track_id,
+                         .samples_before = samples.size(),
+                         .media = value});
+  }
   void OnSourceError(base::ErrorDetail value) override {
     error = std::move(value);
   }
 
+  struct Delivery {
+    penumbra::SeekTicket ticket;
+    uint32_t track_id;
+    size_t samples_before;
+    DeliveredMedia media;
+  };
+
+  std::vector<Delivery> delivered;
   std::optional<penumbra::MediaTime> position;
   std::optional<double> rate;
   bool starved = false;
@@ -2062,6 +2077,114 @@ TEST(AdaptiveSourceTest, DemuxesAndDeliversFetchedDashSegment) {
   EXPECT_FALSE(sink->samples.empty());
   EXPECT_EQ(sink->samples.front().track_id, 1U);
   EXPECT_FALSE(sink->error.has_value());
+}
+
+TEST(AdaptiveSourceTest, ReportsEachFetchedSegmentBeforeItsFirstSample) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  ASSERT_FALSE(fixture.empty());
+  penumbra::test::HttpScript script;
+  script.request_start = absl::Milliseconds(0);
+  script.response_start = absl::Milliseconds(1);
+  script.completion = absl::Milliseconds(2);
+  penumbra::HttpChunk chunk;
+  chunk.data = penumbra::SharedBytes::Adopt(fixture);
+  chunk.arrival_time = absl::Milliseconds(2);
+  script.chunks.push_back(std::move(chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+  EXPECT_TRUE(sink->delivered.empty());
+
+  runner->PostTask([&source] {
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  for (int round = 0; round < 8; ++round) {
+    transport->Pump();
+    environment.RunUntilIdle();
+  }
+  ASSERT_FALSE(sink->samples.empty());
+  ASSERT_EQ(sink->delivered.size(), 3U);
+  for (size_t index = 0; index < sink->delivered.size(); ++index) {
+    SCOPED_TRACE(index);
+    const RecordingSink::Delivery& delivery = sink->delivered.at(index);
+    EXPECT_EQ(delivery.ticket, 1U);
+    EXPECT_EQ(delivery.track_id, 1U);
+    if (index == 0) {
+      EXPECT_EQ(delivery.samples_before, 0U);
+    } else {
+      EXPECT_GT(delivery.samples_before,
+                sink->delivered.at(index - 1).samples_before);
+    }
+    EXPECT_EQ(delivery.media.type, penumbra::StreamType::kVideo);
+    EXPECT_EQ(delivery.media.rendition_id, "video");
+    EXPECT_EQ(delivery.media.bitrate_bps, 1'000'000);
+    EXPECT_EQ(delivery.media.bytes, fixture.size());
+    EXPECT_EQ(delivery.media.start, penumbra::MediaTime::FromSeconds(
+                                        static_cast<int64_t>(index) * 4));
+    EXPECT_EQ(delivery.media.duration, penumbra::TimeDelta::FromSeconds(4));
+  }
+}
+
+TEST(AdaptiveSourceTest, ReportsASegmentWhenItsFirstSampleIsGranted) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  ASSERT_FALSE(fixture.empty());
+  penumbra::test::HttpScript script;
+  script.request_start = absl::Milliseconds(0);
+  script.response_start = absl::Milliseconds(1);
+  script.completion = absl::Milliseconds(2);
+  penumbra::HttpChunk chunk;
+  chunk.data = penumbra::SharedBytes::Adopt(fixture);
+  chunk.arrival_time = absl::Milliseconds(2);
+  script.chunks.push_back(std::move(chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+
+  for (size_t grants = 0; grants < 4000 && sink->delivered.size() < 3;
+       ++grants) {
+    runner->PostTask([&source] { source->RequestSamples(1, 1, 1); });
+    environment.RunUntilIdle();
+    transport->Pump();
+    environment.RunUntilIdle();
+  }
+  ASSERT_EQ(sink->delivered.size(), 3U);
+  EXPECT_EQ(sink->delivered.at(0).samples_before, 0U);
+  EXPECT_GT(sink->delivered.at(1).samples_before,
+            sink->delivered.at(0).samples_before);
+  EXPECT_GT(sink->delivered.at(2).samples_before,
+            sink->delivered.at(1).samples_before);
+  EXPECT_EQ(sink->delivered.at(2).samples_before + 1, sink->samples.size());
+  EXPECT_EQ(sink->delivered.at(1).media.start,
+            penumbra::MediaTime::FromSeconds(4));
+  EXPECT_EQ(sink->delivered.at(2).media.start,
+            penumbra::MediaTime::FromSeconds(8));
 }
 
 TEST(AdaptiveSourceTest, AutomaticRenditionIsDecidedWithoutAPlaybackPosition) {
