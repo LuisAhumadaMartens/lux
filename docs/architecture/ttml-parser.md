@@ -55,8 +55,9 @@ and cycles in style definitions are rejected as corrupt input. Definitions are r
 walk, bounded by the document and node limits. IDs and element names follow the parser's existing local-name
 handling rather than full XML namespace resolution.
 Paragraph direction also resolves inline and referenced `ltr` and `rtl` values with the same precedence and
-inherits from content ancestors. Other nonempty values fall back to `ltr`. Individual runs cannot represent
-direction changes within a paragraph.
+inherits from content ancestors. Without a direction on the content, the paragraph uses its region's direction.
+A region with `rltb` or `rl` writing mode defaults to right-to-left. Other nonempty direction values fall back to
+`ltr`. Individual runs cannot represent direction changes within a paragraph.
 Language and region references inherit from content ancestors. The model does not yet represent the complete
 IMSC style tree or decode embedded PNG images.
 For `origin` and `writingMode`, named regions under `layout` apply style references first. Direct `style`
@@ -85,14 +86,14 @@ limits and is registered for corpus replay and libFuzzer builds.
 
 The native text tests compare the cue timeline with projected intermediate synchronic documents from
 [imscJS 1.1.5](https://github.com/sandflow/imscJS/tree/1.1.5). Each snapshot records active paragraphs
-grouped by region ID, with their order within each region, orientation, line breaks, text, bold, italic,
+grouped by region ID, with their order within each region, orientation, direction, line breaks, text, bold, italic,
 and underline. Both projections merge adjacent text runs with equal styling and record each change
 in the resulting structure. The tests cover frame and duration timing, overlapping paragraphs, style
-resets and a vertical writing mode supplied by a region's child style.
+resets, explicit line breaks, and horizontal and vertical writing modes supplied by region child styles.
 
 The inputs under `test/umbra/text/imsc` are verbatim
 [W3C IMSC1 vectors](https://github.com/w3c/imsc-tests/tree/b7f88fee6a181126931a254408440f38d8985224/imsc1/ttml)
-from the `fontStyle`, `fontWeight`, `textDecoration`, `timing` and `writingMode` directories. The adjacent
+from the `br`, `direction`, `fontStyle`, `fontWeight`, `textDecoration`, `timing` and `writingMode` directories. The adjacent
 licence and original notices accompany the fixtures. CTest uses the checked-in snapshots offline.
 To regenerate them from the repository root, install imscJS into a temporary directory and pass its
 package path to the generator.
