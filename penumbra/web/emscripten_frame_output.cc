@@ -40,6 +40,12 @@ enum class Operation : int {
   kClearCanvas = 13,
   kStopCanvas = 14,
   kDestroyCanvas = 15,
+  kCreateAudio = 16,
+  kOpenAudio = 17,
+  kResumeAudio = 18,
+  kDiscardAudio = 19,
+  kCloseAudio = 20,
+  kDestroyAudio = 21,
 };
 
 EM_JS(int, FrameCall, (int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d),
@@ -70,6 +76,15 @@ EM_JS(int, DecodeChunk,
         return Module.LuxFrameOutputs.decodeRaw(core, timestamp_us, duration_us,
                                                 key, data, size);
       });
+
+EM_JS(int, WriteAudioSamples,
+      (uint32_t core, double epoch, const float* samples, size_t count), {
+        return Module.LuxFrameOutputs.writeAudioRaw(core >>> 0, epoch,
+                                                    samples >>> 0, count >>> 0);
+      });
+
+EM_JS(double, ReadAudioContextTime, (uint32_t core),
+      { return Module.LuxFrameOutputs.audioContextTime(core >>> 0); });
 
 int KindOf(StreamType type) { return type == StreamType::kVideo ? 0 : 1; }
 
@@ -295,6 +310,150 @@ class Canvas final : public CanvasDriver {
   Canvas* next_ = nullptr;
 };
 
+class AudioOutput final : public AudioOutputDriver {
+ public:
+  explicit AudioOutput(std::shared_ptr<FrameOutput> output)
+      : output_(std::move(output)) {
+    static thread_local uint32_t last_id = 0;
+    do {
+      ++last_id;
+    } while (last_id == 0 || Find(last_id) != nullptr);
+    core_ = last_id;
+    next_ = first;
+    first = this;
+  }
+
+  AudioOutput(const AudioOutput&) = delete;
+  AudioOutput& operator=(const AudioOutput&) = delete;
+
+  ~AudioOutput() override {
+    auto** entry = &first;
+    while (*entry != nullptr && *entry != this) {
+      entry = &(*entry)->next_;
+    }
+    if (*entry == this) {
+      *entry = next_;
+    }
+    Call(Operation::kDestroyAudio, core_);
+  }
+
+  [[nodiscard]] bool Create(uint32_t output) const {
+    return Call(Operation::kCreateAudio, output, core_) != 0;
+  }
+
+  absl::Status Open(const AudioOutputFormat& format,
+                    std::shared_ptr<AudioOutputSink> sink) override {
+    if (sink == nullptr || format.sample_rate <= 0 ||
+        format.channel_count <= 0) {
+      return absl::InvalidArgumentError(
+          "the audio output needs a valid format and an event sink");
+    }
+    if (sink_ != nullptr) {
+      return absl::FailedPreconditionError("the audio output is already open");
+    }
+    ++epoch_;
+    if (Call(Operation::kOpenAudio, core_,
+             static_cast<uint32_t>(format.sample_rate),
+             static_cast<uint32_t>(format.channel_count), epoch_) == 0) {
+      return absl::UnavailableError("the browser cannot open the audio output");
+    }
+    channels_ = static_cast<size_t>(format.channel_count);
+    sink_ = std::move(sink);
+    state_ = AudioOutputState::kSuspended;
+    return absl::OkStatus();
+  }
+
+  void Resume() override {
+    if (state_ == AudioOutputState::kClosed ||
+        state_ == AudioOutputState::kRunning) {
+      return;
+    }
+    if (Call(Operation::kResumeAudio, core_) != 0) {
+      NotifyState(
+          AudioOutputState::kNotAllowed,
+          "the browser did not allow audio to start without a user gesture");
+    }
+  }
+
+  absl::Status Write(uint64_t epoch,
+                     std::span<const float> interleaved) override {
+    if (state_ == AudioOutputState::kClosed) {
+      return absl::FailedPreconditionError("the audio output is closed");
+    }
+    if (epoch != epoch_) {
+      return absl::OkStatus();
+    }
+    if (interleaved.size() % channels_ != 0) {
+      return absl::InvalidArgumentError(
+          "the audio output needs whole interleaved frames");
+    }
+    if (WriteAudioSamples(core_, static_cast<double>(epoch_),
+                          interleaved.data(), interleaved.size()) == 0) {
+      return absl::UnavailableError(
+          "the browser cannot write the audio samples");
+    }
+    return absl::OkStatus();
+  }
+
+  uint64_t Discard() override {
+    if (state_ != AudioOutputState::kClosed) {
+      ++epoch_;
+      Call(Operation::kDiscardAudio, core_, epoch_);
+    }
+    return epoch_;
+  }
+
+  [[nodiscard]] double ContextTime() const override {
+    return state_ == AudioOutputState::kClosed ? 0.0
+                                               : ReadAudioContextTime(core_);
+  }
+
+  [[nodiscard]] AudioOutputState State() const override { return state_; }
+
+  void Close() override {
+    if (sink_ != nullptr) {
+      sink_.reset();
+      state_ = AudioOutputState::kClosed;
+      Call(Operation::kCloseAudio, core_);
+    }
+  }
+
+  void DeliverDemand(const AudioDemand& demand) const {
+    auto sink = sink_;
+    if (sink != nullptr && state_ != AudioOutputState::kClosed &&
+        demand.epoch == epoch_) {
+      sink->OnDemand(demand);
+    }
+  }
+
+  void NotifyState(AudioOutputState state, std::string_view message) {
+    auto sink = sink_;
+    if (sink != nullptr) {
+      state_ = state;
+      sink->OnStateChanged(state, message);
+    }
+  }
+
+  [[nodiscard]] static AudioOutput* Find(uint32_t core) {
+    for (auto* audio = first; audio != nullptr; audio = audio->next_) {
+      if (audio->core_ == core) {
+        return audio;
+      }
+    }
+    return nullptr;
+  }
+
+ private:
+  inline static thread_local AudioOutput* first = nullptr;
+  std::shared_ptr<FrameOutput> output_;
+  std::shared_ptr<AudioOutputSink> sink_;
+  AudioOutputState state_ = AudioOutputState::kClosed;
+  size_t channels_ = 0;
+  uint32_t epoch_ = 0;
+  uint32_t core_ = 0;
+  AudioOutput* next_ = nullptr;
+};
+
 class Output final : public FrameOutput,
                      public std::enable_shared_from_this<Output> {
  public:
@@ -341,7 +500,11 @@ class Output final : public FrameOutput,
 
   absl::StatusOr<std::unique_ptr<AudioOutputDriver>> CreateAudioOutputDriver()
       override {
-    return absl::UnimplementedError("the audio output driver is not available");
+    auto audio = std::make_unique<AudioOutput>(shared_from_this());
+    if (!audio->Create(output_)) {
+      return absl::UnavailableError("no browser audio output is available");
+    }
+    return audio;
   }
 
   void CloseFrame(uint32_t frame) noexcept override {
@@ -373,6 +536,10 @@ bool IsUint32(double value) {
 
 bool IsPositiveInt32(double value) {
   return IsInteger(value, 1.0, std::numeric_limits<int32_t>::max());
+}
+
+bool IsNonnegativeTime(double value) {
+  return std::isfinite(value) && value >= 0.0;
 }
 
 std::optional<int64_t> OptionalMicroseconds(bool has_value, double value) {
@@ -475,6 +642,43 @@ EMSCRIPTEN_KEEPALIVE void ReceiveCanvasEvent(uint32_t core, int event,
     case CanvasEvent::kContextRestored:
       sink->OnContextRestored();
       break;
+  }
+}
+
+void ReceiveAudioDemand(
+    uint32_t core, double epoch, double frames_wanted, double frames_queued,
+    double context_time_s, double base_latency_s,
+    double output_latency_s) __asm__("lux_web_audio_demand");
+
+EMSCRIPTEN_KEEPALIVE void ReceiveAudioDemand(
+    uint32_t core, double epoch, double frames_wanted, double frames_queued,
+    double context_time_s, double base_latency_s, double output_latency_s) {
+  const auto* audio = AudioOutput::Find(core);
+  if (audio == nullptr || !IsUint32(epoch) || !IsPositiveInt32(frames_wanted) ||
+      !IsUint32(frames_queued) || !IsNonnegativeTime(context_time_s) ||
+      !IsNonnegativeTime(base_latency_s) ||
+      !IsNonnegativeTime(output_latency_s)) {
+    return;
+  }
+  audio->DeliverDemand({.epoch = static_cast<uint64_t>(epoch),
+                        .frames_wanted = static_cast<int64_t>(frames_wanted),
+                        .frames_queued = static_cast<int64_t>(frames_queued),
+                        .context_time_s = context_time_s,
+                        .base_latency_s = base_latency_s,
+                        .output_latency_s = output_latency_s});
+}
+
+void ReceiveAudioState(uint32_t core, int state,
+                       const char* message) __asm__("lux_web_audio_state");
+
+EMSCRIPTEN_KEEPALIVE void ReceiveAudioState(uint32_t core, int state,
+                                            const char* message) {
+  auto* audio = AudioOutput::Find(core);
+  if (audio != nullptr &&
+      state >= static_cast<int>(AudioOutputState::kClosed) &&
+      state <= static_cast<int>(AudioOutputState::kNotAllowed)) {
+    audio->NotifyState(static_cast<AudioOutputState>(state),
+                       message == nullptr ? std::string_view() : message);
   }
 }
 

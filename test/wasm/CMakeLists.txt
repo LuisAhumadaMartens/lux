@@ -53,6 +53,10 @@ lux_add_test(NAME web_media_source_driver_test
   COMMAND "${LUX_NODE_EXECUTABLE}" --test
     "${PROJECT_SOURCE_DIR}/web/media_source_driver.test.mjs"
   LABELS unit)
+lux_add_test(NAME web_audio_output_test
+  COMMAND "${LUX_NODE_EXECUTABLE}" --test
+    "${PROJECT_SOURCE_DIR}/web/audio_output.test.mjs"
+  LABELS unit)
 lux_add_test(NAME web_canvas_presenter_test
   COMMAND "${LUX_NODE_EXECUTABLE}" --test
     "${PROJECT_SOURCE_DIR}/web/canvas_presenter.test.mjs"
