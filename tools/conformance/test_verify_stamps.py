@@ -226,7 +226,7 @@ class StampedEntries(unittest.TestCase):
             "stamped-vp9-opus-webm", "stamped-h264-aac-60fps-mp4", "stamped-h264-aac-bframes-mp4",
             "stamped-ladder-hls-ts", "stamped-ladder-hls-fmp4", "stamped-ladder-dash",
             "stamped-ladder-separate-hls-ts", "stamped-ladder-separate-hls-fmp4",
-            "stamped-rebase-hls-ts"})
+            "stamped-rebase-hls-ts", "stamped-audio-languages-dash"})
 
     def test_every_entry_is_generated_by_the_stamped_generator(self):
         for entry in self.entries:
