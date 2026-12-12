@@ -834,6 +834,11 @@ test(`${browserName} keeps TV remote focus visible in a compact settings menu`, 
     await waitForFocus(speed);
     await page.keyboard.press("ArrowRight");
     await waitForFocus(slowest);
+    await page.locator("lux-player").evaluate((node) => { node.style.width = "140px"; });
+    const menuBounds = await panel.boundingBox();
+    const playerBounds = await root.boundingBox();
+    assert.ok(menuBounds.x >= playerBounds.x && menuBounds.x + menuBounds.width <= playerBounds.x + playerBounds.width,
+      `Settings menu extends across the player edge: ${JSON.stringify({ menuBounds, playerBounds })}`);
     await page.keyboard.press("ArrowUp");
     await waitForFocus(fastest);
     await page.keyboard.press("Enter");

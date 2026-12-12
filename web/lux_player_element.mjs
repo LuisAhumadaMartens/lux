@@ -421,8 +421,10 @@ input[type="range"]::-moz-range-track {
   --menu-bottom: var(--lux-spacing-small);
 }
 .root:is([data-layout="mobile"], [data-layout="tv"]) .menu {
+  --menu-width: calc(100% - var(--lux-spacing-medium) * 2);
   max-height: calc(100% - var(--menu-bottom) - var(--lux-spacing-small));
-  max-width: calc(100% - var(--lux-spacing-medium) * 2);
+  min-width: min(calc(var(--lux-target-minimum) * 3), var(--menu-width));
+  max-width: var(--menu-width);
   box-sizing: border-box;
   overflow: auto;
   overscroll-behavior: contain;
