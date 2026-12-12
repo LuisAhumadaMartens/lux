@@ -272,10 +272,11 @@ Two integrator settings shape it, and `RefreshCaptionFrame` reads both on every 
 Every text cue is shaped, wrapped and placed the same way, whatever its format. The compositor reads the WebVTT
 cue-box fields of the cue model, and each format's adapter fills them:
 
-- **Box size.** The box is as wide as its longest line plus padding. For snapped cues, the compositor limits the
-  requested `size` to the space available at the horizontal anchor in the safe rectangle. A line that exceeds its
-  width breaks at a space, and a line break in the cue text starts a new line. The compositor gives an oversized
-  word its own line and clips it to the box.
+- **Box size.** The box is as wide as its longest line plus padding. The compositor limits the requested `size`
+  for snapped cues to the space available at the horizontal anchor in the safe rectangle. The WebVTT parser
+  applies the corresponding limit to percentage-line cues before they reach the compositor.
+  A line that exceeds its width breaks at a space, and a line break in the cue text starts a new line. The compositor
+  gives an oversized word its own line and clips it to the box.
 - **Vertical position.** A cue with `snap_to_lines` places its box on a line of one-line height. Line 0 is the top,
   and a negative line counts from the bottom to the first line of the cue. When a requested line would put the
   box outside the safe rectangle, the layout keeps the grid and uses the nearest row where the box fits, if
@@ -288,6 +289,8 @@ cue-box fields of the cue model, and each format's adapter fills them:
   to resolve an automatic `start` or `end` anchor. Ruby annotations and text inside bidirectional isolates do
   not contribute to that direction. With no explicit position, WebVTT uses 0 per cent for `left`, 100 per cent for
   `right`, and 50 per cent for `start`, `end` and `center`.
+- **Glyph direction.** HarfBuzz uses the script of each styled segment to shape it. Segments without a script use
+  the cue direction. The cue direction also resolves logical alignment for the whole line.
 - **Overlap.** Boxes that overlap in the same region move by one line at a time, towards the top for cues on a
   bottom line and towards the bottom otherwise. A snapped box reverses direction if the next full step would
   take it outside the available space. After checking every available row in both directions, the compositor

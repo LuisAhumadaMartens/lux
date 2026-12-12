@@ -78,6 +78,39 @@ TEST(WebVttTest, DetectsRightToLeftTextInMp4CueSamples) {
   EXPECT_TRUE(result.cues[0].right_to_left);
 }
 
+TEST(WebVttTest, LimitsPercentageLineSizesAtTheirInlineAnchors) {
+  struct Case {
+    std::string_view settings;
+    std::string_view text;
+    double size;
+  };
+  constexpr auto kCases = std::to_array<Case>({
+      {.settings = "align:start", .text = "Latin", .size = 50},
+      {.settings = "align:start position:20%",
+       .text = "&rlm;Latin",
+       .size = 20},
+      {.settings = "align:end position:20%,line-left",
+       .text = "&rlm;Latin",
+       .size = 80},
+      {.settings = "position:80%", .text = "Centre", .size = 40},
+      {.settings = "align:start size:30%", .text = "Latin", .size = 30},
+      {.settings = "align:right", .text = "Right", .size = 100},
+  });
+  for (const Case& test : kCases) {
+    SCOPED_TRACE(test.settings);
+    const std::string settings = "line:40% " + std::string(test.settings);
+    const auto result =
+        WebVttParser::Parse("WEBVTT\n\n00:00.000 --> 00:01.000 " + settings +
+                            "\n" + std::string(test.text) + "\n");
+    const auto sample = WebVttParser::ParseWvttSample(
+        Box("vttc", Box("sttg", settings) + Box("payl", test.text)), 0.0, 1.0);
+    ASSERT_EQ(result.cues.size(), 1U);
+    ASSERT_EQ(sample.cues.size(), 1U);
+    EXPECT_DOUBLE_EQ(result.cues[0].size, test.size);
+    EXPECT_DOUBLE_EQ(sample.cues[0].size, test.size);
+  }
+}
+
 TEST(WebVttTest, LineIsAutomaticUntilACueSetsIt) {
   const WebVttResult result = WebVttParser::Parse(
       "WEBVTT\n\n00:00.000 --> 00:01.000\nauto\n\n"

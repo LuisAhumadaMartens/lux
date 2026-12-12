@@ -242,7 +242,7 @@ struct WrapPiece {
 
 struct SegmentStyle {
   const TextShaper* shaper = nullptr;
-  TextDirection direction = TextDirection::kLeftToRight;
+  TextDirection base_direction = TextDirection::kLeftToRight;
   float size = 0;
   Rgba colour;
   float max_width = 0;
@@ -250,17 +250,19 @@ struct SegmentStyle {
 
 void AppendSegment(CaptionPaint& paint, std::string_view text,
                    const SegmentStyle& style) {
-  ShapedText whole = style.shaper->Shape(text, style.direction);
+  ShapedText whole =
+      style.shaper->ShapeWithScriptDirection(text, style.base_direction);
   if (paint.lines.back().width + (whole.advance * style.size) <=
       style.max_width) {
     AppendShaped(paint, std::move(whole), style.size, style.colour);
     return;
   }
   std::vector<WrapPiece> pending;
+  const TextDirection direction = whole.direction;
   float used = paint.lines.back().width;
   bool skip_spaces = false;
   const auto flush = [&] {
-    if (style.direction == TextDirection::kRightToLeft) {
+    if (direction == TextDirection::kRightToLeft) {
       std::ranges::reverse(pending);
     }
     for (WrapPiece& piece : pending) {
@@ -284,8 +286,8 @@ void AppendSegment(CaptionPaint& paint, std::string_view text,
     while (end < text.size() && IsCaptionSpace(text[end]) == space) {
       ++end;
     }
-    ShapedText piece = style.shaper->Shape(
-        text.substr(position, end - position), style.direction);
+    ShapedText piece = style.shaper->ShapeWithScriptDirection(
+        text.substr(position, end - position), direction);
     const float width = piece.advance * style.size;
     position = end;
     if (space) {
@@ -331,7 +333,7 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
     }
     const SegmentStyle style{
         .shaper = context.input->shaper,
-        .direction = direction,
+        .base_direction = direction,
         .size = static_cast<float>(requested_size),
         .colour = CaptionRunColour(run, *context.style,
                                    context.input->caption_preferences),

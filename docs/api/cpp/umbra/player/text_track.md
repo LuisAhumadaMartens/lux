@@ -129,7 +129,8 @@ Line position.
 Inline position as a percentage.
 
 \var umbra::player::TextCue::size
-Cue box size as a percentage.
+Cue box size as a percentage. For WebVTT percentage-line cues, the parser caps
+the size at the space available from the resolved inline anchor.
 
 \var umbra::player::TextCue::alignment
 Block alignment from WebVTT cue settings.
