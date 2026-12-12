@@ -67,12 +67,15 @@ JavaScript glue limits were left unchanged at that point, because both still pas
 
 The WebCodecs decoder bridge then added about 1.9 kB of Brotli to each module, and the Linux job measured 725264
 Brotli bytes for the single-threaded module and 725203 for the threaded one, just over the macOS-derived limit of
-725000. The Brotli limits were therefore rebased in the same way, about 2% above the Linux measurements. The glue
-limits still pass and are unchanged.
+725000. The Brotli limits were therefore rebased in the same way, about 2% above the Linux measurements.
+
+The AudioWorklet bridge (#1071) adds 3116 raw WASM bytes and 296 raw glue bytes to the single-threaded build
+in a same-toolchain comparison on macOS. Its raw limits increase by 3200 and 300 bytes respectively to cover
+the measured growth.
 
 | Build | Artefact | Linux CI measurement | Limit |
 |---|---|---:|---:|
-| Single-threaded | WASM raw | 2584594 | 2640000 |
+| Single-threaded | WASM raw | 2584594 | 2643200 |
 | Single-threaded | WASM gzip | 978375 | 1000000 |
 | Threaded | WASM raw | 2589517 | 2650000 |
 | Threaded | WASM gzip | 976494 | 1000000 |
