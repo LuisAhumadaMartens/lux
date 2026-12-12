@@ -599,16 +599,21 @@ test("automatic quality stays within the display box and rises when the element 
   try {
     await ready(page);
     await page.evaluate(observeTimeline);
-    await startPlayback(page, 4.1);
+    await startPlayback(page, 2.1);
+    await page.waitForFunction(() => globalThis.timeline.widths.at(-1)?.width === 320);
     assert.ok(requests.some(({ rendition, segment }) => rendition === "low" && segment >= 2), JSON.stringify(requests));
     assert.ok(requests.every(({ rendition, segment }) => rendition === "low" || segment === 0), JSON.stringify(requests));
     assert.equal(await fixture(page, "element.videoElement.videoHeight"), 180);
     assert.deepEqual(await fixture(page, "[element.videoElement.clientWidth, element.videoElement.clientHeight]"), [320, 180]);
+    const { renditionCapHeight, renditionCapReason } = await fixture(page, "player.getStatistics()");
+    assert.equal(renditionCapHeight, 180);
+    assert.equal(renditionCapReason, "display");
 
     await page.locator("lux-player").evaluate((element) => { element.style.width = "640px"; });
     await page.waitForFunction(() => globalThis.fixture.player.getStatistics().displayWidth === 640);
     resize.resolve();
     await page.waitForFunction(() => globalThis.timeline.widths.at(-1)?.width === 640, undefined, { timeout: 15000 });
+    assert.deepEqual(await page.evaluate(() => globalThis.timeline.widths.map(({ width }) => width)), [320, 640]);
     assert.ok(requests.some(({ rendition, segment }) => rendition === "high" && segment > 0), JSON.stringify(requests));
     assert.equal(await fixture(page, "element.videoElement.videoHeight"), 360);
     assert.deepEqual(await fixture(page, "[player.error, element.videoElement.error, ...globalThis.fixture.errors]"), [null, null]);
