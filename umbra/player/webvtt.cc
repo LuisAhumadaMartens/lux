@@ -782,7 +782,7 @@ class WebVttParser::Impl {
         cue->position_alignment = "line-left";
       } else if (cue->alignment == "right") {
         cue->position_alignment = "line-right";
-      } else {
+      } else if (cue->alignment == "start" || cue->alignment == "end") {
         cue->position_alignment = cue->alignment;
       }
     }

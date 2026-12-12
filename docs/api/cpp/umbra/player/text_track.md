@@ -136,8 +136,8 @@ Block alignment from WebVTT cue settings.
 
 \var umbra::player::TextCue::position_alignment
 Inline position alignment from WebVTT cue settings. For an explicit midpoint
-without an alignment suffix, the parser stores the anchor derived from the
-cue's text alignment. The values `start` and `end` follow the text direction.
+without an alignment suffix, the parser derives the anchor from the cue's text
+alignment when it specifies an edge.
 
 \var umbra::player::TextCue::line_alignment
 Line alignment from WebVTT cue settings.
