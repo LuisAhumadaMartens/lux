@@ -40,7 +40,7 @@ running. The element never creates or disposes a player.
 | `lang` | Selects the interface language from the shared UI string catalogue. Right-to-left locales mirror the menu. Changing the direction creates a new UI, because the machine reads it at creation. |
 | `cueMarkers` | Times in seconds drawn as markers on the seek bar. |
 | `statsExtras` | Extra rows for the statistics overlay, such as the output path and WASM variant. |
-| `labels` | Overrides the labels for the controls that the machine does not own yet (captions, speed, statistics and picture-in-picture) and the rotate hint. |
+| `labels` | Overrides the shared menu labels for captions, captions off and speed, as well as the statistics and picture-in-picture controls and the rotate hint. |
 | `fullscreenMode`, `requestFullscreen()`, `exitFullscreen()` | The fullscreen mode in use or about to be used, and the calls that enter and leave it. See Fullscreen and picture-in-picture below. |
 | `videoElement`, `canvasElement` | The media surfaces for an output path to attach to. |
 | `uiFactory` | The function that creates the UI from the player and `{ layout, rtl }`. It defaults to `LuxUi.create`. Tests replace it with a fake that serves recorded sections. |
@@ -101,17 +101,18 @@ The element translates input into intents and keys and does not decide what they
   The fraction is measured on the bar, which does not mirror in right-to-left locales.
 - Pointer movement sends `POINTER_ACTIVITY` at most every 100 ms. A mouse entering or leaving the control bar sends
   `POINTER_ENTERED` and `POINTER_LEFT`. Touch pointers send neither.
-- Picking a menu row sends `MENU_PICK` with its index, and the back button sends `MENU_BACK`.
+- Clicking a menu row or pressing Space or Enter on it sends `MENU_PICK` with its index. The back button sends
+  `MENU_BACK`.
 - A control that takes focus from the keyboard, with `:focus-visible`, sends `FOCUS_CONTROL` so the machine's focus
   follows. A click does not, so arrow keys keep seeking after a mouse click on a button.
 
 ### Keys
 
-When `ui.keyboard_shortcuts.enabled` is on, every key goes to `LuxUi.dispatchKey` and the element calls
-`preventDefault()` when the shared map handled it. The exceptions keep native behaviour: Space and Enter on a focused
-button press it once, Tab moves focus natively while the controls are visible (and goes to the machine, which wakes
-them, while they are hidden), and keys with Control, Alt or Meta held are not passed on. The seek bar also takes
-Page Up, Page Down, Home and End, which the shared map does not have.
+When `ui.keyboard_shortcuts.enabled` is on, the element sends shortcuts to `LuxUi.dispatchKey` and calls
+`preventDefault()` when the shared map handles them. Either `c` or `C` sends the caption shortcut. Space and Enter
+activate focused buttons and menu rows. Tab moves focus natively while the controls are visible and goes to the
+machine to wake hidden controls. The element leaves keys with Control, Alt or Meta held to the browser. The seek bar
+also handles Page Up, Page Down, Home and End.
 
 When the setting is off, native control keys still work: Space and Enter on a button, the arrow keys on the seek bar
 as `SEEK_STEPS` and on the volume slider as `VOLUME_STEPS`. On the `tv` layout the arrow keys and Enter still send

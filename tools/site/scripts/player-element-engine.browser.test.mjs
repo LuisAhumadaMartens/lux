@@ -370,7 +370,7 @@ test("the shared menu selects captions and speed, and c restores the selected tr
     await page.keyboard.press("c");
     await page.waitForFunction(() => globalThis.fixture.captions.mode === 0);
     await cue.waitFor({ state: "detached", timeout: 5000 });
-    await page.keyboard.press("c");
+    await page.keyboard.press("Shift+C");
     await page.waitForFunction(() => globalThis.fixture.captions.mode === 2);
     await cue.waitFor({ state: "attached", timeout: 5000 });
 
@@ -379,7 +379,7 @@ test("the shared menu selects captions and speed, and c restores the selected tr
     const normal = page.getByRole("menuitemradio", { name: "Normal" });
     await normal.waitFor();
     assert.equal(await normal.getAttribute("aria-checked"), "true");
-    await page.getByRole("menuitemradio", { name: "1.5×" }).click();
+    await page.getByRole("menuitemradio", { name: "1.5×" }).press("Space");
     await page.getByRole("menu").waitFor({ state: "detached" });
     await page.waitForFunction(() => globalThis.fixture.player.playbackRate === 1.5);
     await page.evaluate(() => globalThis.fixture.captions.dispose());

@@ -655,12 +655,14 @@ test("captions and speed choices come from the shared settings menu", async () =
     await update(page, { menu: { open: true, path: [1], highlighted: 0, root } });
     assert.equal(await page.getByRole("menu", { name: "Playback speed" }).count(), 1);
     assert.equal(await page.getByRole("menuitemradio", { name: "Normal" }).getAttribute("aria-checked"), "true");
-    await page.getByRole("menuitemradio", { name: "1.5×" }).click();
+    await page.getByRole("menuitemradio", { name: "1.5×" }).press("Space");
     assert.deepEqual((await intents(page)).at(-1), ["MENU_PICK", { argument: 1 }]);
     assert.equal(await fixture(page, "player.playbackRate"), 1);
 
-    await fixture(page, "(element.lang = 'ru', element.labels = {}, 0)");
+    await fixture(page, "(element.labels = {}, 0)");
     await update(page, { menu: { open: true, path: [0], highlighted: 0, root } });
+    assert.equal(await page.getByRole("menu", { name: "Captions" }).count(), 1);
+    await fixture(page, "(element.lang = 'ru', 0)");
     assert.equal(await page.getByRole("menu", { name: "Субтитры" }).count(), 1);
     await fixture(page, "(element.labels = { captions: 'Captions' }, 0)");
     assert.equal(await page.getByRole("menu", { name: "Captions" }).count(), 1);
@@ -672,7 +674,8 @@ test("the caption shortcut goes to the shared UI without changing track mode loc
     await fixture(page, "(player.tracks = [{ id: 'en', kind: 0, label: 'English', language: 'en', mode: 0 }], player.emit('loadedmetadata'), 0)");
     await page.locator("lux-player [part=root]").focus();
     await page.keyboard.press("c");
-    assert.deepEqual(await keys(page), ["c"]);
+    await page.keyboard.press("Shift+C");
+    assert.deepEqual(await keys(page), ["c", "Shift", "c"]);
     assert.equal(await fixture(page, "player.tracks[0].mode"), 0);
   });
 });

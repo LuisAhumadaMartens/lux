@@ -608,6 +608,8 @@ export class LuxPlayerElement extends HTMLElement {
       this.#applyLanguage();
       if (this.#ui !== null && this.#uiRtl !== (uiDirection(this.#locale()) === "rtl")) {
         this.#recreateUi();
+      } else {
+        this.#renderMenu();
       }
     } else if (name === "poster") {
       this.#updatePoster();
@@ -1731,8 +1733,15 @@ export class LuxPlayerElement extends HTMLElement {
     }
     const key = event.key;
     const target = event.composedPath()[0];
-    if (target instanceof HTMLButtonElement && (key === " " || key === "Enter")) {
-      return;
+    if (key === " " || key === "Enter") {
+      if (target instanceof HTMLButtonElement) {
+        return;
+      }
+      if (target?.matches?.("[role^=menuitem]") && this.#parts.menuList.contains(target)) {
+        this.#send("MENU_PICK", { argument: Number(target.getAttribute("data-index")) });
+        event.preventDefault();
+        return;
+      }
     }
     if (key === "Tab" && this.#chromeVisible()) {
       return;
@@ -1741,7 +1750,7 @@ export class LuxPlayerElement extends HTMLElement {
     const direction = ARROW_DIRECTIONS[key];
     let handled = false;
     if (this.#shortcutsEnabled()) {
-      handled = this.#sendKey(event);
+      handled = this.#sendKey(key === "C" ? "c" : event);
       if (!handled) {
         handled = this.#onSliderKey(event, target, key);
       }
