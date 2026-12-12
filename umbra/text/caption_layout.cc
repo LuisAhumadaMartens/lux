@@ -72,6 +72,22 @@ float PercentageOffset(float extent, float percent) {
   return (extent * Clamp(percent, 0.0F, 100.0F)) / 100.0F;
 }
 
+bool HasHorizontalSnapGrid(const CaptionCueLayout& cue) {
+  return cue.writing_mode == CaptionWritingMode::kHorizontal &&
+         cue.snap_line.has_value() && cue.line_height > 0;
+}
+
+bool FitsSnapGrid(const CaptionCueLayout& cue, const CaptionRect& safe) {
+  if (cue.grid_positioned || !HasHorizontalSnapGrid(cue)) {
+    return true;
+  }
+  if (cue.snap_line.value_or(0) >= 0) {
+    return cue.height <= safe.height;
+  }
+  return std::ceil(cue.height / cue.line_height) <=
+         std::floor(safe.height / cue.line_height);
+}
+
 CaptionRect HorizontalRect(const CaptionCueLayout& cue, const CaptionRect& safe,
                            float width, float height) {
   CaptionRect rect{.x = 0, .y = 0, .width = width, .height = height};
@@ -211,8 +227,7 @@ std::optional<CaptionRect> AvoidOverlaps(
     return rect;
   }
   const bool vertical = cue.writing_mode != CaptionWritingMode::kHorizontal;
-  const bool snapped =
-      !vertical && cue.snap_line.has_value() && cue.line_height > 0;
+  const bool snapped = HasHorizontalSnapGrid(cue);
   const bool shift_toward_start = cue.shift_toward_start.value_or(
       cue.region_scroll_up ||
       cue.writing_mode == CaptionWritingMode::kVerticalRl ||
@@ -307,6 +322,9 @@ std::vector<PositionedCaption> LayoutCaptions(const CaptionLayoutInput& input) {
       InitialRects(input, safe, controls_top);
   for (std::size_t index = 0; index < input.cues.size(); ++index) {
     const CaptionCueLayout& cue = input.cues[index];
+    if (!FitsSnapGrid(cue, safe)) {
+      continue;
+    }
     if (const auto rect = AvoidOverlaps(initial[index], cue, safe, controls_top,
                                         result, input.cues)) {
       result.push_back({.rect = *rect, .cue_index = index});
