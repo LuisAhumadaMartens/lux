@@ -1332,7 +1332,7 @@ entries:
     kind: generated
     generator: test/conformance/generators/stamped.sh
     file: stamped_ladder_separate_hls_fmp4.m3u8
-    provenance: The stamped ladder generator aligns three H.264 renditions of a moving FFmpeg test pattern at two-second boundaries. Each rendition references the same separate AAC stereo tone rendition.
+    provenance: The stamped ladder generator aligns three H.264 renditions of a moving FFmpeg test pattern at two-second boundaries. The first two renditions use the same dimensions and different profiles. Each rendition references the same separate AAC stereo tone rendition.
     licence:
       spdx: Apache-2.0
       url: https://www.apache.org/licenses/LICENSE-2.0
@@ -1340,7 +1340,7 @@ entries:
     redistributable: true
     protocol: hls
     container: hls
-    codecs: [avc1.64001e, mp4a.40.2]
+    codecs: [avc1.42c01e, avc1.64001e, mp4a.40.2]
     tags: [hls, fmp4, h264, aac, master-playlist, multi-variant, stamped, generated]
     platforms: [linux, macos]
     expected:
@@ -1354,15 +1354,15 @@ entries:
           sample_rate: 48000
           channels: 2
         - type: video
-          codec: avc1.64001e
+          codec: avc1.42c01e
           width: 320
           height: 180
           frame_rate: 30
           frames: 300
         - type: video
           codec: avc1.64001e
-          width: 480
-          height: 270
+          width: 320
+          height: 180
           frame_rate: 30
           frames: 300
         - type: video

@@ -65,26 +65,30 @@ progressive() {
     "${bitexact[@]}" "$@" "${output}"
 }
 
-widths=(320 480 640)
-heights=(180 270 360)
-bitrates=(400 900 1800)
-
 ladder() {
   local protocol="$1" segments="${2:-}" audio_layout="${3:-muxed}"
+  local widths=(320 480 640) heights=(180 270 360) bitrates=(400 900 1800)
+  local profiles=(high high high)
+  if [ "${segments}" = "fmp4" ] && [ "${audio_layout}" = "separate" ]; then
+    widths[1]="${widths[0]}"
+    heights[1]="${heights[0]}"
+    profiles[0]=baseline
+  fi
   local graph index map=() video_options=()
   graph="$(background 640 360 30 3)"
   for index in 0 1 2; do
     graph="${graph}[background${index}]scale=${widths[index]}:${heights[index]}:flags=bicubic[picture${index}];"
     graph="${graph}$(stamp "${index}" "${widths[index]}" "${heights[index]}" 30 "picture${index}" "v${index}")"
     map+=(-map "[v${index}]")
-    video_options+=("-c:v:${index}" libx264 "-b:v:${index}" "${bitrates[index]}k" "-maxrate:v:${index}" "${bitrates[index]}k"
+    video_options+=("-c:v:${index}" libx264 "-profile:v:${index}" "${profiles[index]}"
+      "-b:v:${index}" "${bitrates[index]}k" "-maxrate:v:${index}" "${bitrates[index]}k"
       "-bufsize:v:${index}" "$((bitrates[index] * 2))k")
   done
   graph="${graph%;}"
   local inputs=(-f lavfi -i "${audio}")
   if [ "${protocol}" = "dash" ]; then
     run -filter_complex "${graph}" "${inputs[@]}" "${map[@]}" -map 0:a \
-      -threads 1 -profile:v high -level:v 3.0 -preset medium -g 30 -keyint_min 30 -bf 0 \
+      -threads 1 -level:v 3.0 -preset medium -g 30 -keyint_min 30 -bf 0 \
       -x264-params scenecut=0:open-gop=0 "${video_options[@]}" -pix_fmt yuv420p -c:a aac -b:a 128k \
       "${bitexact[@]}" -f dash -seg_duration 2 -use_template 1 -use_timeline 1 \
       -adaptation_sets "id=0,streams=0,1,2 id=1,streams=3" "${output}"
@@ -109,7 +113,7 @@ ladder() {
     hls_options+=(-muxdelay 0 -muxpreload 0 -hls_segment_filename "${directory}/${base}_%v_%03d.ts")
   fi
   run -filter_complex "${graph}" "${inputs[@]}" "${map[@]}" "${audio_map[@]}" \
-    -threads 1 -profile:v high -level:v 3.0 -preset medium -g 30 -keyint_min 30 -bf 0 \
+    -threads 1 -level:v 3.0 -preset medium -g 30 -keyint_min 30 -bf 0 \
     -x264-params scenecut=0:open-gop=0 "${video_options[@]}" -pix_fmt yuv420p -c:a aac -b:a 128k \
     "${bitexact[@]}" "${hls_options[@]}" "${directory}/${base}_%v.m3u8"
 }
