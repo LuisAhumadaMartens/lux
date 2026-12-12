@@ -15,8 +15,13 @@ image. The sources are in `test/antumbra/desktop_ui/captions/`:
 - WebVTT sidecar, an HLS WebVTT segment with `X-TIMESTAMP-MAP`, a `wvtt` MP4
   sample, and a placement sidecar with a top line, a percentage line with a
   narrow size that wraps, and two competing bottom cues, one spanning two lines;
-- SubRip, ASS subset (a 240 by 150 script drawn at 480 by 300, so the golden covers script-resolution font scaling) and IMSC text sidecars, and an IMSC text `stpp` MP4
-  sample;
+- SubRip and IMSC text sidecars, and an IMSC text `stpp` MP4 sample;
+- ASS sidecars with script-resolution font scaling, event margins, explicit
+  positioning, inline colour and size changes, style reset, line breaks, and
+  hard spaces. An SSA sidecar covers legacy alignment at three points in a
+  fade. A fallback case checks that unsupported karaoke and transform tags
+  produce a parser warning and leave the caption visible in its original
+  style;
 - CEA-608 pop-on, roll-up and paint-on, and a CEA-708 window, decoded from
   `cc_data` bytes by `CeaDecoder` and `CaptionCueTimeline`, including a 608
   pop-on with two indented rows. The timed sequences cover a hidden pop-on
@@ -53,7 +58,7 @@ The desktop renderer does not yet draw these, so no golden claims them:
 - IMSC image profile: bitmap cues are not drawn.
 - Bold, italic and underline: the renderer paints one weight and one slope.
 - Right-to-left text in a multi-run cue: words reorder within one run only.
-- ASS from a Matroska track, and ASS karaoke, transforms, and embedded fonts.
+- ASS from a Matroska track, embedded fonts, and animated karaoke and transforms.
 
 Each gap needs a golden when the matching renderer feature lands.
 
