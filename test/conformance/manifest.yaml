@@ -1567,6 +1567,16 @@ text_golden_cases:
     source: elementary
     golden: caption_cea708_window.png
     style_keys: []
+  - id: text-golden-cea708-two-windows
+    format: cea-708
+    source: elementary
+    golden: caption_cea708_two_windows.png
+    style_keys: []
+  - id: text-golden-cea708-second-window
+    format: cea-708
+    source: elementary
+    golden: caption_cea708_second_window.png
+    style_keys: []
   - id: text-golden-right-to-left
     format: cue
     source: api

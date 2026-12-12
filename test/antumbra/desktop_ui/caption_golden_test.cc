@@ -97,14 +97,23 @@ std::vector<std::uint8_t> Cc608(const std::vector<std::uint8_t>& bytes) {
   return data;
 }
 
-std::vector<std::uint8_t> Cc708(std::vector<std::uint8_t> packet) {
+std::vector<std::uint8_t> Cc708(
+    std::uint8_t sequence,
+    std::initializer_list<std::vector<std::uint8_t>> parts) {
   constexpr std::uint8_t kPacketStart = 0xFF;
   constexpr std::uint8_t kPacketData = 0xFE;
+  constexpr std::uint8_t kServiceOne = 0x20;
+  std::vector<std::uint8_t> packet = {kServiceOne};
+  for (const auto& part : parts) {
+    packet.insert(packet.end(), part.begin(), part.end());
+  }
+  packet.front() |= static_cast<std::uint8_t>(packet.size() - 1);
   if (packet.size() % 2 == 0) {
     packet.push_back(0);
   }
   std::vector<std::uint8_t> data = {
-      kPacketStart, static_cast<std::uint8_t>((packet.size() + 1) / 2),
+      kPacketStart,
+      static_cast<std::uint8_t>((sequence << 6) | ((packet.size() + 1) / 2)),
       packet.front()};
   for (std::size_t index = 1; index < packet.size(); index += 2) {
     data.insert(data.end(), {kPacketData, packet[index], packet[index + 1]});
@@ -377,24 +386,37 @@ TEST_P(CaptionGoldenTest, Cea608PaintOn) {
   });
 }
 
-TEST_P(CaptionGoldenTest, Cea708Window) {
-  constexpr std::uint8_t kServiceOne = 0x20;
-  constexpr std::size_t kDefineWindowBytes = 7;
-  const std::vector<std::uint8_t> text = Ascii("708 WINDOW CAPTION");
-  std::vector<std::uint8_t> packet = {
-      static_cast<std::uint8_t>(kServiceOne |
-                                (kDefineWindowBytes + text.size())),
-      0x98,
-      0x20,
-      30,
-      209,
-      0x82,
-      0x03,
-      0x00};
-  packet.insert(packet.end(), text.begin(), text.end());
-  CeaGoldenSequence({{.golden = "caption_cea708_window",
-                      .visible_text = "708 WINDOW CAPTION",
-                      .data = Cc708(std::move(packet))}});
+TEST_P(CaptionGoldenTest, Cea708WindowVisibility) {
+  constexpr std::uint8_t kShowWindows = 0x89;
+  constexpr std::uint8_t kHideWindows = 0x8A;
+  constexpr std::uint8_t kDeleteWindows = 0x8C;
+  constexpr std::uint8_t kFirstWindow = 0x01;
+  constexpr std::uint8_t kSecondWindow = 0x02;
+  CeaGoldenSequence({
+      {.golden = "caption_cea708_window",
+       .visible_text = "708 WINDOW CAPTION",
+       .data = Cc708(0, {{0x98, 0x20, 30, 209, 0x82, 0x11, 0x00},
+                         Ascii("708 WINDOW CAPTION")})},
+      {.golden = "caption_cea708_window",
+       .visible_text = "708 WINDOW CAPTION",
+       .data = Cc708(1, {{0x99, 0x00, 59, 20, 0x60, 0x0F, 0x00},
+                         Ascii("SECOND WINDOW")})},
+      {.golden = "caption_cea708_two_windows",
+       .visible_text = "708 WINDOW CAPTIONSECOND WINDOW",
+       .data = Cc708(2, {{kShowWindows, kSecondWindow}})},
+      {.golden = "caption_cea708_window",
+       .visible_text = "708 WINDOW CAPTION",
+       .data = Cc708(3, {{kHideWindows, kSecondWindow}})},
+      {.golden = "caption_cea708_two_windows",
+       .visible_text = "708 WINDOW CAPTIONSECOND WINDOW",
+       .data = Cc708(0, {{kShowWindows, kSecondWindow}})},
+      {.golden = "caption_cea708_second_window",
+       .visible_text = "SECOND WINDOW",
+       .data = Cc708(1, {{kDeleteWindows, kFirstWindow}})},
+      {.golden = "caption_cea608_blank",
+       .visible_text = "",
+       .data = Cc708(2, {{kDeleteWindows, kSecondWindow}})},
+  });
 }
 
 TEST_P(CaptionGoldenTest, RightToLeftCue) {
