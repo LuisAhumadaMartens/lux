@@ -9,14 +9,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -72,6 +70,9 @@
 #include <CoreFoundation/CFNotificationCenter.h>
 #include <MacTypes.h>
 #include <MediaAccessibility/MACaptionAppearance.h>
+
+#include <atomic>
+#include <mutex>
 
 #include "penumbra/desktop/caption_preferences_mac.h"
 #include "penumbra/desktop/video/presenter.h"

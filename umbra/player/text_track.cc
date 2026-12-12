@@ -111,6 +111,7 @@ class TextTrack::Impl {
   size_t budget_bytes;
   size_t bytes = 0;
   double playhead = 0.0;
+  uint64_t mode_revision = 0;
   std::vector<TextCue> text;
   std::vector<BitmapCue> bitmaps;
   std::optional<uint64_t> next_generated_cue_id = 1;
@@ -136,8 +137,10 @@ const std::string& TextTrack::label() const { return impl_->label; }
 const std::string& TextTrack::language() const { return impl_->language; }
 const std::string& TextTrack::id() const { return impl_->id; }
 TextTrackMode TextTrack::mode() const { return impl_->mode; }
+uint64_t TextTrack::ModeRevision() const { return impl_->mode_revision; }
 
 void TextTrack::set_mode(TextTrackMode mode) {
+  ++impl_->mode_revision;
   if (impl_->mode == mode) {
     return;
   }
@@ -522,7 +525,7 @@ void TextTrackList::Add(std::shared_ptr<TextTrack> track) {
   }
   impl_->tracks.push_back(std::move(track));
   impl_->Notify(TextTrackListEventType::kAddTrack);
-  impl_->Notify(TextTrackListEventType::kChange);
+  NotifyChange();
 }
 bool TextTrackList::Remove(const std::string& id) {
   const auto found =
@@ -533,8 +536,11 @@ bool TextTrackList::Remove(const std::string& id) {
   }
   impl_->tracks.erase(found);
   impl_->Notify(TextTrackListEventType::kRemoveTrack);
-  impl_->Notify(TextTrackListEventType::kChange);
+  NotifyChange();
   return true;
+}
+void TextTrackList::NotifyChange() {
+  impl_->Notify(TextTrackListEventType::kChange);
 }
 Subscription TextTrackList::AddChangeListener(std::function<void()> listener) {
   auto entry = std::make_shared<Listener>();
