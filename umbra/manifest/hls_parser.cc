@@ -1676,8 +1676,61 @@ class HlsParser {
     return absl::OkStatus();
   }
 
+  struct EmbeddedAudioGroup {
+    std::vector<const HlsRendition*> declarations;
+    bool published = false;
+    bool is_default = false;
+    bool autoselect = false;
+  };
+
+  static std::string EmbeddedDeclarationKey(const HlsRendition& rendition) {
+    std::string key =
+        absl::StrCat(rendition.name, "\n", rendition.language.value_or(""),
+                     "\n", rendition.associated_language.value_or(""));
+    absl::StrAppend(&key, "\n", rendition.channels.value_or(""), "\n",
+                    rendition.in_stream_id.value_or(""));
+    auto characteristics = rendition.characteristics;
+    std::ranges::sort(characteristics);
+    for (const auto& characteristic : characteristics) {
+      absl::StrAppend(&key, "\n", characteristic);
+    }
+    return key;
+  }
+
+  static SwitchingSet AnonymousEmbeddedAudio(std::string_view group,
+                                             const EmbeddedAudioGroup& flags) {
+    HlsTrackExtension extension;
+    extension.audio_group = group;
+    extension.muxed_audio = true;
+    for (const HlsRendition* rendition : flags.declarations) {
+      extension.embedded_audio_declarations.push_back(
+          EmbeddedDeclarationKey(*rendition));
+    }
+    std::ranges::sort(extension.embedded_audio_declarations);
+    Track track;
+    track.id = HlsEmbeddedAudioTrackId(group);
+    track.extension = std::move(extension);
+    track.format = AudioTrackFormat{};
+    SwitchingSet set;
+    set.id = SwitchingSetId(track.id.Value());
+    set.type = penumbra::StreamType::kAudio;
+    set.label = "Embedded audio";
+    set.is_default = flags.is_default;
+    set.autoselect = flags.autoselect;
+    set.tracks.push_back(Freeze(std::move(track)));
+    return set;
+  }
+
   void BuildRenditionSets(Period& period) {
-    std::map<std::string, std::vector<SwitchingSetId>, std::less<>> audio;
+    std::map<std::string, EmbeddedAudioGroup, std::less<>> embedded;
+    for (const HlsRendition& rendition : hls_.renditions) {
+      if (rendition.type == RenditionType::kAudio && !rendition.uri) {
+        auto& group = embedded[rendition.group_id];
+        group.declarations.push_back(&rendition);
+        group.is_default = group.is_default || rendition.is_default;
+        group.autoselect = group.autoselect || rendition.autoselect;
+      }
+    }
     for (const PlaylistRendition& rendition : renditions_) {
       const auto type = Get(rendition.attributes, "TYPE");
       const auto group = Get(rendition.attributes, "GROUP-ID");
@@ -1689,9 +1742,22 @@ class HlsParser {
       if (!rendition_type || *rendition_type == RenditionType::kVideo) {
         continue;
       }
-      AddRenditionSet(period, rendition, *rendition_type, *group, *name, audio);
+      const auto embedded_group = embedded.find(*group);
+      if (*rendition_type == RenditionType::kAudio &&
+          !Get(rendition.attributes, "URI") &&
+          embedded_group != embedded.end() &&
+          embedded_group->second.declarations.size() > 1) {
+        auto& flags = embedded_group->second;
+        if (!flags.published) {
+          SwitchingSet set = AnonymousEmbeddedAudio(*group, flags);
+          audio_groups_[*group].push_back(set.id);
+          period.switching_sets.push_back(Freeze(std::move(set)));
+          flags.published = true;
+        }
+        continue;
+      }
+      AddRenditionSet(period, rendition, *rendition_type, *group, *name);
     }
-    audio_groups_ = std::move(audio);
   }
 
   [[nodiscard]] static std::optional<RenditionType> ParseRenditionType(
@@ -1711,10 +1777,9 @@ class HlsParser {
     return std::nullopt;
   }
 
-  void AddRenditionSet(
-      Period& period, const PlaylistRendition& rendition, RenditionType kind,
-      std::string_view group, std::string_view name,
-      std::map<std::string, std::vector<SwitchingSetId>, std::less<>>& audio) {
+  void AddRenditionSet(Period& period, const PlaylistRendition& rendition,
+                       RenditionType kind, std::string_view group,
+                       std::string_view name) {
     HlsRenditionKey const key{
         .type = kind,
         .group_id = std::string(group),
@@ -1749,28 +1814,46 @@ class HlsParser {
         location.uri = Resolve(options_.base_uri, *expanded);
         track.segments = SegmentIndexProvider::Deferred(std::move(location));
       }
-    }
-    if (!uri) {
+    } else if (kind != RenditionType::kAudio) {
       return;
     }
     set.tracks.push_back(Freeze(std::move(track)));
     if (kind == RenditionType::kAudio) {
-      auto& group_sets = audio[std::string(group)];
+      auto& group_sets = audio_groups_[std::string(group)];
       if (std::ranges::find(group_sets, set.id) == group_sets.end()) {
         group_sets.push_back(set.id);
       }
     }
+    MergeRenditionSet(period, std::move(set));
+  }
+
+  static void MergeRenditionSet(Period& period, SwitchingSet set) {
     const auto existing = std::ranges::find_if(
         period.switching_sets,
         [&](const auto& candidate) { return candidate->id == set.id; });
     if (existing == period.switching_sets.end()) {
       period.switching_sets.push_back(Freeze(std::move(set)));
-    } else {
-      SwitchingSet combined = **existing;
-      combined.tracks.insert(combined.tracks.end(), set.tracks.begin(),
-                             set.tracks.end());
-      *existing = Freeze(std::move(combined));
+      return;
     }
+    SwitchingSet combined = **existing;
+    const auto& track = set.tracks.front();
+    const auto duplicate = std::ranges::find_if(
+        combined.tracks,
+        [&](const auto& other) { return other->id == track->id; });
+    if (duplicate != combined.tracks.end() && track->IsMuxedAudio()) {
+      return;
+    }
+    if (duplicate != combined.tracks.end() && (*duplicate)->IsMuxedAudio()) {
+      *duplicate = track;
+      if (duplicate == combined.tracks.begin()) {
+        set.tracks = std::move(combined.tracks);
+        *existing = Freeze(std::move(set));
+        return;
+      }
+    } else {
+      combined.tracks.push_back(track);
+    }
+    *existing = Freeze(std::move(combined));
   }
 
   static void AddRoles(SwitchingSet& set, std::string_view characteristics) {
@@ -1819,6 +1902,10 @@ class HlsParser {
     track.bandwidth_bps.reset();
     track.extension = HlsTrackExtension{};
     auto* extension = std::get_if<HlsTrackExtension>(&track.extension);
+    if (key.type == RenditionType::kAudio) {
+      extension->audio_group = key.group_id;
+      extension->muxed_audio = !Get(rendition.attributes, "URI").has_value();
+    }
     extension->associated_language =
         Get(rendition.attributes, "ASSOC-LANGUAGE");
     extension->in_stream_id = Get(rendition.attributes, "INSTREAM-ID");

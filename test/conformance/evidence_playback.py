@@ -282,7 +282,27 @@ def seek_mismatch(log, expected, mode):
     return None
 
 
-def run_checker(directory, expectation, failure, expected_seeks=(), mode=None):
+def stream_mismatch(log, sequence, segment_frames):
+    covered = set()
+    for record in log.of_kind("video_presented"):
+        frame = record.get("frame")
+        stream = record.get("stream")
+        if frame is None or stream is None:
+            return "a presented frame has no stream stamp"
+        segment = frame // segment_frames
+        if not 0 <= segment < len(sequence):
+            return f"frame {frame} lies outside the expected segments"
+        if stream != sequence[segment]:
+            return (f"frame {frame} in segment {segment} expected stream "
+                    f"{sequence[segment]}, found {stream}")
+        covered.add(frame)
+    if len(covered) != len(sequence) * segment_frames:
+        return f"expected {len(sequence) * segment_frames} stamped frames, found {len(covered)}"
+    return None
+
+
+def run_checker(directory, expectation, failure, expected_seeks=(), mode=None,
+                stream_sequence=(), frames_per_segment=0):
     if failure is not None:
         results = evidence.unreadable(f"the run did not complete: {failure}")
     else:
@@ -293,6 +313,8 @@ def run_checker(directory, expectation, failure, expected_seeks=(), mode=None):
             results = evidence.unreadable(f"the log cannot be read: {error}")
         else:
             mismatch = seek_mismatch(log, expected_seeks, mode) if expected_seeks else None
+            if mismatch is None and stream_sequence:
+                mismatch = stream_mismatch(log, stream_sequence, frames_per_segment)
             results = (evidence.unreadable(mismatch) if mismatch else
                        evidence.evaluate(log, expectation, check.load_checks()))
     report = evidence.report(results, expectation)
@@ -317,7 +339,8 @@ def play_once(options, directory, expectation, media, server, expected_seeks):
         if missing:
             failure = f"missing HTTP GET for {', '.join(missing)}"
     return run_checker(directory, expectation, failure,
-                       expected_seeks, options.check_seeks)
+                       expected_seeks, options.check_seeks,
+                       options.stream_sequence, options.frames_per_segment)
 
 
 def keep_attempt(directory, number):
@@ -365,6 +388,8 @@ def run(options):
         raise HarnessError("--expect-failed is for a run with --fault")
     if options.check_seeks and options.from_run:
         raise HarnessError("--check-seeks needs a playback run")
+    if options.stream_sequence is not None and options.from_run:
+        raise HarnessError("--stream-sequence needs a playback run")
     if options.windowed and options.from_run:
         raise HarnessError("--windowed needs a playback run")
     if options.require_http_get and (options.from_run or options.transport == "file"):
@@ -448,6 +473,8 @@ def parse(arguments):
     parser.add_argument("--clock-rate-millionths", type=int)
     parser.add_argument("--no-end", action="store_true")
     parser.add_argument("--check-seeks", choices=("all", "last"))
+    parser.add_argument("--stream-sequence")
+    parser.add_argument("--frames-per-segment", type=int)
     parser.add_argument("--set", action="append", default=[])
     parser.add_argument("--scenario", type=pathlib.Path)
     parser.add_argument("--transport", choices=("file", "http", "http-plain"), default="file")
@@ -457,7 +484,15 @@ def parse(arguments):
     parser.add_argument("--from-run", type=pathlib.Path)
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--expect-failed", default="")
-    return parser.parse_args(arguments)
+    options = parser.parse_args(arguments)
+    if options.stream_sequence is not None:
+        try:
+            options.stream_sequence = tuple(map(int, options.stream_sequence.split(",")))
+        except ValueError:
+            parser.error("--stream-sequence needs comma-separated integers")
+        if not options.frames_per_segment or options.frames_per_segment < 0:
+            parser.error("--stream-sequence needs a positive --frames-per-segment")
+    return options
 
 
 def main(arguments=None):

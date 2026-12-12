@@ -11,6 +11,10 @@ add_library(umbra_manifest STATIC
   segment_index.cc
   url_template.cc
   validate.cc)
+if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+  set_property(SOURCE hls_parser.cc APPEND PROPERTY
+    COMPILE_OPTIONS "$<$<CONFIG:Release>:-Oz>")
+endif()
 add_library(umbra::manifest ALIAS umbra_manifest)
 set_target_properties(umbra_manifest PROPERTIES EXPORT_NAME "umbra::manifest")
 target_include_directories(umbra_manifest PUBLIC

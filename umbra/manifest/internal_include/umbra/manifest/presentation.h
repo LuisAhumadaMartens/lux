@@ -127,6 +127,8 @@ struct HlsTrackExtension {
   std::vector<std::string> channels;
   bool i_frames_only = false;
   HdcpLevel hdcp_level = HdcpLevel::kUnspecified;
+  bool muxed_audio = false;
+  std::vector<std::string> embedded_audio_declarations;
 
   friend bool operator==(const HlsTrackExtension&,
                          const HlsTrackExtension&) = default;
@@ -277,6 +279,7 @@ struct Track {
   TrackExtension extension;
 
   [[nodiscard]] penumbra::StreamType type() const;
+  [[nodiscard]] bool IsMuxedAudio() const;
 
   friend bool operator==(const Track&, const Track&) = default;
 };

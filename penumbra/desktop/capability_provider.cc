@@ -253,10 +253,16 @@ absl::StatusOr<DecodingCapability> DesktopCapabilityProvider::Evaluate(
 
 absl::StatusOr<bool> DesktopCapabilityProvider::CanChangeType(
     const StreamConfig& from, const StreamConfig& to) const {
-  if (from.info.track_id != to.info.track_id ||
-      from.info.codec != CodecId::kH264 || to.info.codec != CodecId::kH264 ||
-      from.info.type() != StreamType::kVideo ||
-      to.info.type() != StreamType::kVideo ||
+  const bool h264_video = from.info.codec == CodecId::kH264 &&
+                          from.info.type() == StreamType::kVideo;
+  const bool aac_audio = from.info.codec == CodecId::kAac &&
+                         from.info.type() == StreamType::kAudio &&
+                         from.info.aac_framing == to.info.aac_framing &&
+                         !from.info.codec_config.empty() &&
+                         std::ranges::equal(from.info.codec_config.span(),
+                                            to.info.codec_config.span());
+  if ((!h264_video && !aac_audio) || from.info.track_id != to.info.track_id ||
+      from.info.codec != to.info.codec || from.info.type() != to.info.type() ||
       from.encryption_scheme != to.encryption_scheme ||
       from.output_mode != OutputMode::kTexture ||
       to.output_mode != OutputMode::kTexture) {
