@@ -1,0 +1,12 @@
+at 0
+paragraph "right" v ltr
+origin 10.000000 10.000000
+text --- "first line"
+at 2
+paragraph "right" v ltr
+origin 10.000000 10.000000
+text --- "first line"
+paragraph "right" v ltr
+origin 10.000000 10.000000
+text --- "second line"
+at 4

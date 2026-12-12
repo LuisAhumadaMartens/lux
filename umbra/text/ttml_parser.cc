@@ -542,10 +542,15 @@ std::string Attribute(const Node& node, std::string_view name) {
   return found == node.attributes.end() ? std::string() : found->second;
 }
 
-std::optional<std::array<double, 2>> ParseOrigin(std::string_view value) {
-  std::array<double, 2> result{};
+struct Length {
+  double value = 0.0;
+  bool pixels = false;
+};
+
+std::optional<std::array<Length, 2>> ParseLengths(std::string_view value) {
+  std::array<Length, 2> result{};
   std::size_t position = 0;
-  for (double& coordinate : result) {
+  for (Length& length : result) {
     while (position < value.size() && IsXmlSpace(value[position])) {
       ++position;
     }
@@ -554,10 +559,11 @@ std::optional<std::array<double, 2>> ParseOrigin(std::string_view value) {
       ++position;
     }
     std::string_view token = value.substr(start, position - start);
-    if (!token.ends_with('%')) {
+    const bool pixels = token.ends_with("px");
+    if (!pixels && !token.ends_with('%')) {
       return std::nullopt;
     }
-    token.remove_suffix(1);
+    token.remove_suffix(pixels ? 2 : 1);
     std::string_view digits = token;
     if (digits.starts_with('-') || digits.starts_with('+')) {
       digits.remove_prefix(1);
@@ -570,12 +576,23 @@ std::optional<std::array<double, 2>> ParseOrigin(std::string_view value) {
     if (!parsed.has_value()) {
       return std::nullopt;
     }
-    coordinate = *parsed;
+    length = {.value = *parsed, .pixels = pixels};
   }
   while (position < value.size() && IsXmlSpace(value[position])) {
     ++position;
   }
   return position == value.size() ? std::optional(result) : std::nullopt;
+}
+
+std::optional<std::array<double, 2>> ParsePixelExtent(std::string_view value) {
+  const auto lengths = ParseLengths(value);
+  if (!lengths.has_value() ||
+      !std::ranges::all_of(*lengths, [](const Length& length) {
+        return length.pixels && length.value > 0.0;
+      })) {
+    return std::nullopt;
+  }
+  return std::array{(*lengths)[0].value, (*lengths)[1].value};
 }
 
 struct Timing {
@@ -815,11 +832,33 @@ std::vector<std::string_view> StyleReferences(const Node& node) {
 class StyleResolver {
  public:
   absl::Status Initialize(const Node& root) {
+    pixel_extent_ = ParsePixelExtent(Attribute(root, "extent"));
     absl::Status status = IndexDefinitions(root);
     if (!status.ok()) {
       return status;
     }
     return ResolveDefinitions();
+  }
+
+  [[nodiscard]] std::optional<std::array<double, 2>> ResolveOrigin(
+      std::string_view value) const {
+    const auto lengths = ParseLengths(value);
+    if (!lengths.has_value()) {
+      return std::nullopt;
+    }
+    const auto& [x, y] = *lengths;
+    if (!pixel_extent_.has_value() && (x.pixels || y.pixels)) {
+      return std::nullopt;
+    }
+    const auto [width, height] =
+        pixel_extent_.value_or(std::array{100.0, 100.0});
+    const auto percentage = [](const Length& length, double extent) {
+      if (length.pixels) {
+        return (std::clamp(length.value, 0.0, extent) / extent) * 100.0;
+      }
+      return std::clamp(length.value, 0.0, 100.0);
+    };
+    return std::array{percentage(x, width), percentage(y, height)};
   }
 
   absl::Status Resolve(const Node& node, RunStyle* resolved) const {
@@ -966,6 +1005,7 @@ class StyleResolver {
 
   std::map<std::string_view, std::size_t, std::less<>> index_;
   std::vector<Definition> definitions_;
+  std::optional<std::array<double, 2>> pixel_extent_;
 };
 
 using RegionMap = std::map<std::string_view, RunStyle, std::less<>>;
@@ -1145,12 +1185,11 @@ absl::Status EmitParagraph(const Node& node, const Timing& timing,
     cue.vertical = IsVertical(*layout.writing_mode);
   }
   if (layout.origin.has_value()) {
-    const auto parsed_origin = ParseOrigin(*layout.origin);
+    const auto parsed_origin = styles.ResolveOrigin(*layout.origin);
     if (parsed_origin.has_value()) {
-      cue.position = std::clamp(
-          cue.vertical ? (*parsed_origin)[1] : (*parsed_origin)[0], 0.0, 100.0);
-      cue.line = std::clamp(
-          cue.vertical ? (*parsed_origin)[0] : (*parsed_origin)[1], 0.0, 100.0);
+      const auto [x, y] = *parsed_origin;
+      cue.position = cue.vertical ? y : x;
+      cue.line = cue.vertical ? x : y;
       cue.position_alignment = "line-left";
       cue.line_alignment = "start";
       cue.snap_to_lines = false;
