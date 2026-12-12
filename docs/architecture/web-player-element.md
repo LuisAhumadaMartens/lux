@@ -65,6 +65,9 @@ The layout decides what the arrow keys mean inside the machine: on `desktop` and
 volume while nothing is focused; on `tv` they wake the controls and move focus. The `ui.*` settings are read by the
 machine when the UI is created, so a change to them reaches a running element only when it is attached again.
 
+On `mobile`, the control bar wraps so the buttons and sliders fit inside the player. Long settings menus scroll within
+the player, and the highlighted entry stays in view as focus moves.
+
 ## What the element draws
 
 Each frame the UI reports which sections changed. The element reads only those and updates the matching DOM.
