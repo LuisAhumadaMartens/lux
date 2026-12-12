@@ -1,6 +1,7 @@
 #include "umbra/abr/bandwidth_estimator.h"
 
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <variant>
@@ -10,6 +11,9 @@
 #include "absl/types/span.h"
 #include "gtest/gtest.h"
 #include "umbra/observability/metrics.h"
+#include "umbra/settings/platform.h"
+#include "umbra/settings/settings_keys.h"
+#include "umbra/settings/store.h"
 
 namespace umbra::abr {
 namespace {
@@ -256,6 +260,123 @@ TEST(BandwidthEstimatorTest, PublishesEstimateForQoeMetrics) {
       sink->records.front().event);
   EXPECT_EQ(metric.bandwidth_bps, 8000000);
   EXPECT_EQ(metric.sample_count, 1U);
+}
+
+settings::Snapshot SnapshotWith(
+    const std::function<void(settings::Store&)>& configure) {
+  settings::Store store(settings::GetRegistry(), settings::Platform::kLinux);
+  configure(store);
+  return store.TakeSnapshot();
+}
+
+TEST(BandwidthEstimatorSettingsTest, ReadsEveryKeyOfTheEstimatorConfiguration) {
+  const BandwidthEstimatorConfig defaults =
+      ReadBandwidthEstimatorConfig(SnapshotWith([](settings::Store&) {}));
+  EXPECT_EQ(defaults.default_bandwidth_bps, 1000000);
+  EXPECT_EQ(defaults.fast_half_life_ms, 2000);
+  EXPECT_EQ(defaults.slow_half_life_ms, 5000);
+  EXPECT_EQ(defaults.min_sample_bytes, 16384U);
+
+  const BandwidthEstimatorConfig configured =
+      ReadBandwidthEstimatorConfig(SnapshotWith([](settings::Store& store) {
+        EXPECT_TRUE(store
+                        .Set(settings::Layer::kIntegrator,
+                             settings::kAbrDefaultBandwidthBps,
+                             std::int64_t{10000000})
+                        .ok());
+        EXPECT_TRUE(store
+                        .Set(settings::Layer::kIntegrator,
+                             settings::kAbrEstimatorFastHalfLifeMs,
+                             absl::Milliseconds(500))
+                        .ok());
+        EXPECT_TRUE(store
+                        .Set(settings::Layer::kIntegrator,
+                             settings::kAbrEstimatorSlowHalfLifeMs,
+                             absl::Milliseconds(8000))
+                        .ok());
+        EXPECT_TRUE(store
+                        .Set(settings::Layer::kIntegrator,
+                             settings::kAbrBandwidthMinSampleBytes,
+                             std::uint64_t{4096})
+                        .ok());
+      }));
+  EXPECT_EQ(configured.default_bandwidth_bps, 10000000);
+  EXPECT_EQ(configured.fast_half_life_ms, 500);
+  EXPECT_EQ(configured.slow_half_life_ms, 8000);
+  EXPECT_EQ(configured.min_sample_bytes, 4096U);
+}
+
+TEST(BandwidthEstimatorSettingsTest, TheFastHalfLifeChangesTheResponseToADrop) {
+  const auto respond = [](absl::Duration fast_half_life) {
+    const BandwidthEstimatorConfig config =
+        ReadBandwidthEstimatorConfig(SnapshotWith([&](settings::Store& store) {
+          EXPECT_TRUE(store
+                          .Set(settings::Layer::kIntegrator,
+                               settings::kAbrEstimatorFastHalfLifeMs,
+                               fast_half_life)
+                          .ok());
+          EXPECT_TRUE(store
+                          .Set(settings::Layer::kIntegrator,
+                               settings::kAbrEstimatorSlowHalfLifeMs,
+                               absl::Seconds(600))
+                          .ok());
+        }));
+    const auto estimator = CreateBandwidthEstimator(config);
+    AddThroughput(*estimator, 16000000);
+    for (int sample = 0; sample < 4; ++sample) {
+      AddThroughput(*estimator, 2000000);
+    }
+    return estimator->GetEstimate().bandwidth_bps;
+  };
+  const std::int64_t quick = respond(absl::Milliseconds(100));
+  const std::int64_t slow = respond(absl::Seconds(60));
+  EXPECT_LT(quick, slow);
+  EXPECT_LT(quick, 2100000);
+}
+
+TEST(BandwidthEstimatorTest,
+     ReconfigureKeepsTheEstimateAndAppliesTheNewLimits) {
+  auto estimator = CreateBandwidthEstimator(TestConfig());
+  AddThroughput(*estimator, 8000000);
+  const BandwidthEstimate before = estimator->GetEstimate();
+  ASSERT_TRUE(before.has_samples);
+
+  BandwidthEstimatorConfig next = TestConfig();
+  next.default_bandwidth_bps = 100000;
+  next.min_sample_bytes = 2 * kSampleBytes;
+  estimator->Reconfigure(next);
+  EXPECT_EQ(estimator->GetEstimate().bandwidth_bps, before.bandwidth_bps);
+  EXPECT_EQ(estimator->GetEstimate().sample_count, before.sample_count);
+
+  AddThroughput(*estimator, 1000000);
+  EXPECT_EQ(estimator->GetEstimate().sample_count, before.sample_count);
+}
+
+TEST(BandwidthEstimatorTest, ReconfigureChangesTheEstimateBeforeAnySample) {
+  auto estimator = CreateBandwidthEstimator(TestConfig());
+  BandwidthEstimatorConfig next = TestConfig();
+  next.default_bandwidth_bps = 9000000;
+  estimator->Reconfigure(next);
+  EXPECT_EQ(estimator->GetEstimate().bandwidth_bps, 9000000);
+  EXPECT_FALSE(estimator->GetEstimate().has_samples);
+}
+
+TEST(BandwidthEstimatorTest, AShorterHalfLifeAfterReconfigureReactsFaster) {
+  const auto drop = [](bool shorten) {
+    BandwidthEstimatorConfig config = TestConfig();
+    config.fast_half_life_ms = 60000;
+    config.slow_half_life_ms = 600000;
+    auto estimator = CreateBandwidthEstimator(config);
+    AddThroughput(*estimator, 16000000);
+    if (shorten) {
+      config.fast_half_life_ms = 100;
+      config.slow_half_life_ms = 100;
+      estimator->Reconfigure(config);
+    }
+    AddThroughput(*estimator, 2000000);
+    return estimator->GetEstimate().bandwidth_bps;
+  };
+  EXPECT_LT(drop(true), drop(false));
 }
 
 }

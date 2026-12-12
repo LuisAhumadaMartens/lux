@@ -300,6 +300,30 @@ machine.
 The imported path's cost does not depend on the frame size, which is the evidence that nothing is copied. The mapped
 path grows with the bytes it moves. Run it with `build/release/test/penumbra_desktop/metal_import_benchmark`.
 
+#### Decoded frames on a window
+
+`VideoToolboxWindowTest.DecodedSurfacesReachTheDisplay` opens a window on the Metal presenter and presents frames
+from the `videotoolbox.h264` decoder. For each frame, it checks that the two bound textures are views of planes 0
+and 1 of the decoded buffer's `IOSurface`. It also checks that each present record carries the frame's presentation
+time and a non-empty video rectangle, and that display feedback includes a real display time for at least one
+submitted drawable. The test records the frame size, the imported and displayed frame counts, and the median
+duration of the present call.
+
+`LUX_DECODE_SPIKE_FIXTURE` accepts the absolute path of an H.264 file, so the same test runs on larger clips. These
+figures come from a debug build on an Apple M5 Max under macOS 27.2, with other builds sharing the machine. The
+inputs are two-second `testsrc2` clips encoded with `libx264`. The timings measure the import and present path.
+
+| Clip | Frames imported | Frames shown | Median present call, in microseconds |
+|------|-----------------|--------------|---------------------|
+| 160 x 96, the repository fixture | 24 | 19 | 178 |
+| 1920 x 1080, 60 frames per second | 120 | 115 | 146 |
+| 3840 x 2160, 30 frames per second | 60 | 57 | 151 |
+
+The median present calls at 2160p and 1080p are within five microseconds of each other, consistent with the pooled-buffer
+figures. The frames shown column counts positive display feedback observed by the end of the two-second drain after the
+last submission. These results confirm the native presenter decision for macOS and cover its portion of #328. The
+Linux spike remains #917.
+
 ## Choosing a presenter
 
 `DesktopPortOptions::presenter_preference` (default `kAuto`) is the only way to choose; there is no settings key. When the port creates the video sink for an attached window, `CreateDesktopPresenter` fills a `PresenterEnvironment` (platform, window or offscreen, and whether `CheckMetalAvailable` finds a Metal device) and `SelectPresenterBackend` takes the preference and those facts. If the Metal presenter cannot be created even though it was chosen, the factory falls back to SDL_GPU and marks the preference as not honoured. The port logs one warning per port with the reason whenever the preference is not honoured.

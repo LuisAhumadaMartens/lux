@@ -339,6 +339,19 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   lux_make_seek_scenario(storm-paused SEED 4 COUNT 100
     DURATION_US ${_seek_range_us} SETTLE_MS 400 STORM PAUSED
     OUT_VAR _storm_paused)
+  lux_make_seek_scenario(accurate-paced SEED 7 COUNT 12
+    DURATION_US ${_seek_range_us} SETTLE_MS 400
+    OUT_VAR _accurate_paced)
+  foreach(_id IN ITEMS
+      stamped-h264-aac-mp4
+      stamped-h264-aac-ts
+      stamped-ladder-hls-ts
+      stamped-ladder-hls-fmp4
+      stamped-ladder-dash)
+    lux_add_evidence_test(NAME seek_paced_accurate_frames CLIP "${_id}"
+      SCENARIO "${_accurate_paced}" CHECK_SEEKS all NO_END ATTEMPTS 1
+      REQUIRE C0 C3 C4 C10 C12)
+  endforeach()
   foreach(_id IN ITEMS stamped-h264-aac-mp4 stamped-vp9-opus-webm)
     lux_add_evidence_test(NAME seek_random_accurate_frames CLIP "${_id}"
       SCENARIO "${_accurate_paused}" CHECK_SEEKS all NO_END
