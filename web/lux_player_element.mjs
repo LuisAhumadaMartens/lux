@@ -178,6 +178,16 @@ const STYLE = `
   outline: var(--lux-spacing-tight) solid var(--lux-player-focus-ring);
   outline-offset: calc(var(--lux-spacing-tight) * -1);
 }
+.root[data-layout="tv"][data-presentation="inline"] {
+  display: grid;
+  align-items: end;
+  aspect-ratio: auto;
+}
+.root[data-layout="tv"][data-presentation="inline"]::before {
+  content: "";
+  grid-area: 1 / 1;
+  aspect-ratio: 16 / 9;
+}
 .surface {
   position: absolute;
   inset: 0;
@@ -250,6 +260,11 @@ video, canvas, .poster {
   opacity: 1;
   visibility: visible;
   transition: opacity var(--lux-motion-duration-medium) var(--lux-motion-easing-standard);
+}
+.root[data-layout="tv"][data-presentation="inline"] .controls {
+  position: relative;
+  grid-area: 1 / 1;
+  min-width: 0;
 }
 .root[data-pip-suspended] .captions {
   display: none;
@@ -395,13 +410,24 @@ input[type="range"]::-moz-range-track {
 .volume {
   width: calc(var(--lux-target-minimum) * 2);
 }
-.root[data-layout="mobile"] .bar,
-.root[data-layout="mobile"] .leading,
-.root[data-layout="mobile"] .trailing {
+.root[data-layout="mobile"] :is(.bar, .leading, .trailing),
+.root[data-layout="tv"] .bar {
   flex-wrap: wrap;
+}
+.root[data-layout="tv"] :is(.leading, .custom, .trailing) {
+  display: contents;
 }
 .root[data-layout="mobile"] input.volume {
   width: calc(var(--lux-target-minimum) * 2);
+}
+.root[data-layout="tv"] input.volume {
+  width: min(calc(var(--lux-target-minimum) * 2), 100%);
+  min-width: 0;
+}
+.root[data-layout="tv"] .time {
+  min-width: min(calc(var(--lux-target-minimum) * 2), 100%);
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 .menu {
   --menu-bottom: calc(var(--lux-target-minimum) * 2 + var(--lux-spacing-large));
