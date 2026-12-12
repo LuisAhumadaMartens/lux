@@ -99,7 +99,7 @@ const PART_NAMES = Object.freeze({
   skip_ad: "skip-ad-button",
 });
 
-const ARROW_DIRECTIONS = Object.freeze({ ArrowUp: 0, ArrowDown: 1, ArrowLeft: 2, ArrowRight: 3 });
+const ARROW_DIRECTIONS = new Map([["ArrowUp", 0], ["ArrowDown", 1], ["ArrowLeft", 2], ["ArrowRight", 3]]);
 const SCRUB_THRESHOLD_PX = 3;
 const ACTIVITY_INTERVAL_MS = 100;
 const SEEK_PAGE_STEPS = 6;
@@ -1770,7 +1770,19 @@ export class LuxPlayerElement extends HTMLElement {
       return;
     }
     const tv = this.#layout === "tv";
-    const direction = ARROW_DIRECTIONS[key];
+    const direction = ARROW_DIRECTIONS.get(key);
+    if (this.#sections.menu?.open && this.#parts.menu.contains(target)) {
+      if (direction !== undefined) {
+        this.#send("MENU_NAVIGATE", { argument: direction });
+        event.preventDefault();
+        return;
+      }
+      if (key === "Escape") {
+        this.#send("MENU_BACK");
+        event.preventDefault();
+        return;
+      }
+    }
     let handled = false;
     if (this.#shortcutsEnabled()) {
       handled = this.#sendKey(key === "C" ? "c" : event);
