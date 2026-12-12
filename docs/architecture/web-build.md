@@ -110,7 +110,9 @@ requires reviewed workloads, measured baselines and uncertainty under [ADR-0021]
 The byte limits in [ADR-0034](../adr/0034-buffer-model-and-memory-budgets.md) apply to media buffering. Desktop,
 mobile and TV memory and startup budgets remain open.
 
-The current release preset uses `-O3` with SIMD; Emscripten performs its standard optimisation at link time.
+The release presets use `-O3` with SIMD. Both compile `umbra/pipeline/adaptive_source.cc` with `-Os` to
+fit adaptive playback and rendition evidence within the bundle limits. Emscripten performs its standard
+optimisation at link time.
 On the same macOS toolchain, setting `CMAKE_CXX_FLAGS_RELEASE` and `CMAKE_C_FLAGS_RELEASE` to `-Oz -DNDEBUG` for
 the single-threaded build reduced WASM from 566656 to 431253 raw bytes and from 197318 to 171665 gzip bytes.
 The vcpkg dependencies remained at their release defaults. The preset remains at `-O3` until playback speed and
