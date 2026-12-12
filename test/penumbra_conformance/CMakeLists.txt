@@ -35,3 +35,13 @@ add_library(penumbra::conformance_main ALIAS penumbra_conformance_main)
 target_link_libraries(penumbra_conformance_main PUBLIC
   penumbra::conformance_kit GTest::gtest)
 lux_target_options(penumbra_conformance_main)
+
+add_library(penumbra_conformance_truncation OBJECT
+  conformance_fixture.cc
+  truncation_suite.cc)
+add_library(penumbra::conformance_truncation ALIAS
+  penumbra_conformance_truncation)
+target_link_libraries(penumbra_conformance_truncation PUBLIC
+  penumbra::conformance_support penumbra::interface umbra::base_test_support
+  umbra::observability GTest::gtest)
+lux_target_options(penumbra_conformance_truncation)
