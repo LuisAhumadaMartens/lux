@@ -52,6 +52,11 @@ each factory with its neighbouring `.wasm` file. The threaded build requires cro
 CI installs the tarball in an empty npm project, compiles a strict TypeScript consumer, and plays the
 progressive MP4 conformance fixture in Chromium with each engine.
 
+Each packaged engine has a neighbouring `lux_web_bindings.wasm.map`. The Wasm module stores the
+relative URL so developer tools can fetch the map on demand. The map includes Lux source text for
+offline inspection and uses virtual paths for external headers. The SDK's JavaScript modules ship
+as authored.
+
 After building `lux_web_bindings` with both `wasm-release` and `wasm-threaded`, create the tarball with
 `node tools/web/pack-sdk.mjs build <output directory>`. To rerun the smoke test, install the locked
 TypeScript and Playwright dependencies and set `LUX_WEB_SDK_TARBALL` to the path printed by the pack command:
