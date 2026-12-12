@@ -33,12 +33,15 @@ class SourceResolver;
 
 namespace umbra::player::internal {
 
+class CeaCaptionSelection;
+
 struct TextTrackRoutingOptions {
   size_t cue_memory_budget_bytes = 0;
   size_t max_payload_bytes = 0;
   std::string fallback_encoding;
   bool auto_detect_encoding = false;
   bool auto_discover_siblings = false;
+  std::shared_ptr<CeaCaptionSelection> cea_selection;
 };
 
 using TextPayloadCallback = std::function<void(absl::StatusOr<std::string>)>;
