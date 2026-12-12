@@ -320,7 +320,7 @@ export class PresentationController {
 
   #onNativeVideo(entered) {
     this.#nativeVideo = entered;
-    this.#host.dispatchEvent(new Event("fullscreenchange", { bubbles: true, composed: true }));
+    this.#notifyHostFullscreenChange();
   }
 
   #onFrameClose() {
@@ -328,6 +328,11 @@ export class PresentationController {
       return;
     }
     this.#leavePseudo();
+    this.#notifyHostFullscreenChange();
+  }
+
+  #notifyHostFullscreenChange() {
+    this.#onChange();
     this.#host.dispatchEvent(new Event("fullscreenchange", { bubbles: true, composed: true }));
   }
 
@@ -341,10 +346,19 @@ export class PresentationController {
 
   #enterPseudo() {
     const frame = this.#frame;
-    const root = this.#document.documentElement;
-    this.#scrollRestore = { overflow: root.style.overflow, overscroll: root.style.overscrollBehavior };
-    root.style.overflow = "hidden";
-    root.style.overscrollBehavior = "none";
+    const { style } = this.#document.documentElement;
+    const lock = [
+      ["overflow-x", "hidden"],
+      ["overflow-y", "hidden"],
+      ["overscroll-behavior-x", "none"],
+      ["overscroll-behavior-y", "none"],
+    ];
+    this.#scrollRestore = lock.map(([property]) => [
+      property, style.getPropertyValue(property), style.getPropertyPriority(property),
+    ]);
+    for (const [property, value] of lock) {
+      style.setProperty(property, value, "important");
+    }
     frame.setAttribute("data-fullscreen", FullscreenMode.PSEUDO);
     frame.setAttribute("role", "dialog");
     frame.setAttribute("aria-modal", "true");
@@ -357,7 +371,7 @@ export class PresentationController {
     this.#pseudo = true;
     this.#lockOrientation();
     this.#watchOrientation();
-    this.#host.dispatchEvent(new Event("fullscreenchange", { bubbles: true, composed: true }));
+    this.#notifyHostFullscreenChange();
   }
 
   #leavePseudo() {
@@ -381,9 +395,10 @@ export class PresentationController {
     const saved = this.#scrollRestore;
     this.#scrollRestore = null;
     if (saved !== null) {
-      const root = this.#document.documentElement;
-      root.style.overflow = saved.overflow;
-      root.style.overscrollBehavior = saved.overscroll;
+      const { style } = this.#document.documentElement;
+      for (const [property, value, priority] of saved) {
+        style.setProperty(property, value, priority);
+      }
     }
     this.#hint(false);
   }
