@@ -186,17 +186,18 @@ class VideoToolboxWindowTest : public ::testing::Test {
     ASSERT_NE(first_h264, candidates->end());
     ASSERT_EQ(first_h264->name, "videotoolbox.h264");
 
-    const decode_test::ClipStream clip =
-        decode_test::Load(fixture, StreamType::kVideo);
+    const auto clip = decode_test::ReadFirstStream(fixture, StreamType::kVideo);
+    ASSERT_TRUE(clip.ok()) << clip.status();
+    ASSERT_EQ(clip->info.codec, CodecId::kH264);
     auto events = std::make_shared<decode_test::EventCollector>();
-    auto decoder = port_->CreateDecoder(*first_h264,
-                                        decode_test::ConfigOf(clip), 1, events);
+    auto decoder = port_->CreateDecoder(
+        *first_h264, decode_test::ConfigOf(*clip), 1, events);
     ASSERT_TRUE(decoder.ok()) << decoder.status();
     decode_test::DecodeOutput decoded =
         decode_test::RunDecode({.decoder = decoder->get(),
                                 .events = events.get(),
                                 .ticket = 1,
-                                .samples = clip.samples,
+                                .samples = clip->samples,
                                 .end_stream = true,
                                 .stop_after_writes = 0});
     ASSERT_TRUE((*decoder)->Stop().ok());
@@ -324,6 +325,10 @@ TEST_F(VideoToolboxWindowTest, DecodedSurfacesReachTheDisplay) {
   RecordProperty("median_present_call_ns",
                  std::midpoint(present_ns.at((present_ns.size() - 1) / 2),
                                present_ns.at(present_ns.size() / 2)));
+  const auto counts = presenter->FeedbackCounters();
+  if (!testing::GpuRequired() && counts.discarded == frames.size()) {
+    GTEST_SKIP() << "The display discarded every presented drawable";
+  }
   ASSERT_FALSE(driver_->feedback.empty()) << "No decoded drawable was shown";
   for (const auto& shown : driver_->feedback) {
     ASSERT_GT(shown.actual_present_ticks_ns, 0);

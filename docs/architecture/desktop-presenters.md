@@ -302,29 +302,27 @@ path grows with the bytes it moves. Run it with `build/release/test/penumbra_des
 
 #### Decoded frames on a window
 
-`VideoToolboxWindowTest.DecodedSurfacesReachTheDisplay` closes the gap that the pooled-buffer measurement left: the
-frames come from the `videotoolbox.h264` candidate, not from `CVPixelBufferCreate`. The test opens a window on the Metal
-presenter and presents each decoded frame in turn. For every frame it checks that the presenter's two bound plane
-textures are views of the decoded buffer's own `IOSurface` (planes 0 and 1), that the present record carries the
-frame's presentation time and a non-empty video rectangle, and that present feedback arrives for the submitted
-drawables with a real display time. It records the frame size, the imported and displayed frame counts and the median
-duration of the present call as test properties.
+`VideoToolboxWindowTest.DecodedSurfacesReachTheDisplay` opens a window on the Metal presenter and presents frames
+from the `videotoolbox.h264` decoder. For each frame, it checks that the two bound textures are views of planes 0
+and 1 of the decoded buffer's `IOSurface`. It also checks that each present record carries the frame's presentation
+time and a non-empty video rectangle, and that display feedback includes a real display time for at least one
+submitted drawable. The test records the frame size, the imported and displayed frame counts, and the median
+duration of the present call.
 
-`LUX_DECODE_SPIKE_FIXTURE` names another H.264 file, as an absolute path, so the same test runs on larger clips. These
-figures come from a debug build on an Apple M5 Max under macOS 27.2, with other builds sharing the machine. The clips
-are two seconds of `testsrc2` encoded with `libx264`, so the figures describe the import and present path and not the
-decoder's throughput.
+`LUX_DECODE_SPIKE_FIXTURE` accepts the absolute path of an H.264 file, so the same test runs on larger clips. These
+figures come from a debug build on an Apple M5 Max under macOS 27.2, with other builds sharing the machine. The
+inputs are two-second `testsrc2` clips encoded with `libx264`. The timings measure the import and present path.
 
-| Clip | Frames imported | Frames shown | Median present call |
+| Clip | Frames imported | Frames shown | Median present call, in microseconds |
 |------|-----------------|--------------|---------------------|
-| 160 x 96, the repository fixture | 24 | 19 | 178 us |
-| 1920 x 1080, 60 frames per second | 120 | 115 | 146 us |
-| 3840 x 2160, 30 frames per second | 60 | 57 | 151 us |
+| 160 x 96, the repository fixture | 24 | 19 | 178 |
+| 1920 x 1080, 60 frames per second | 120 | 115 | 146 |
+| 3840 x 2160, 30 frames per second | 60 | 57 | 151 |
 
-The present call costs the same at 2160p as at 1080p, which agrees with the pooled-buffer figures above. The test
-presents faster than the display refreshes and requires only that feedback arrives, so it does not claim that every
-frame is shown. The platform decision in the table above therefore stands for macOS, and #328's spike
-criterion is met there. The Linux spike remains #917.
+The median present calls at 2160p and 1080p are within five microseconds of each other, consistent with the pooled-buffer
+figures. The frames shown column counts positive display feedback observed by the end of the two-second drain after the
+last submission. These results confirm the native presenter decision for macOS and cover its portion of #328. The
+Linux spike remains #917.
 
 ## Choosing a presenter
 
