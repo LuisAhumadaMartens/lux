@@ -21,6 +21,7 @@ add_executable(umbra_player_unittests
   player_evidence_test.cc
   player_test.cc
   srt_parser_test.cc
+  caption_conformance_test.cc
   source_router_capabilities_test.cc
   source_router_test.cc
   "${PROJECT_SOURCE_DIR}/test/umbra/demux/mkv_builder.cc"
