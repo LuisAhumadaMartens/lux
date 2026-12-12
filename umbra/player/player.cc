@@ -1442,6 +1442,7 @@ class Player::Impl {
   Settings settings_;
   std::shared_ptr<penumbra::ControlTaskRunner> control_;
   std::unique_ptr<EvidenceStream> evidence_;
+  TextTrackList tracks_;
   pipeline::PlaybackStateMachine machine_;
   std::atomic<LogLevel> log_level_;
   std::atomic<std::uint32_t> log_category_mask_;
@@ -1454,7 +1455,6 @@ class Player::Impl {
   std::shared_ptr<Registry> registry_ = std::make_shared<Registry>();
   std::shared_ptr<SettingsListeners> settings_listeners_ =
       std::make_shared<SettingsListeners>();
-  TextTrackList tracks_;
   std::shared_ptr<internal::CeaCaptionSelection> cea_selection_;
   Subscription text_track_events_;
   std::vector<AudioTrack> audio_tracks_;

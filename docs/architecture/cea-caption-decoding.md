@@ -79,3 +79,7 @@ matches, Lux shows that track. When no track matches, Lux shows no default capti
 Lux considers candidates as it decodes captions and updates the default when the settings change.
 It preserves a different track that the viewer is already showing. If the viewer turns off the
 automatic track, discovery of a preferred track leaves captions off for the current media load.
+
+In adaptive streams, each CEA channel or service keeps its track and cue timeline across video
+rendition changes, including changes to the demux track ID. Closing the source removes the text
+tracks it added to the player. Tracks added by the app stay in the list.
