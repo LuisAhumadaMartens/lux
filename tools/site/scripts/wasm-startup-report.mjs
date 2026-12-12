@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFile, mkdir, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { resolve } from "node:path";
@@ -6,6 +7,9 @@ import { fixture, heapSampleIntervalMs, measurePlayback, playbackFile, profiles 
 
 const sampleCount = 5;
 const variants = ["wasm-release", "wasm-threaded"];
+const sourceRoot = fileURLToPath(new URL("../../..", import.meta.url));
+const startupMetrics = ["moduleMs", "streamingMs"];
+const playbackMetrics = ["firstFrameMs", "peakWasmHeapBytes", "peakJsHeapBytes"];
 
 function variantOrder(round) {
   return round % 2 === 0 ? variants : [...variants].reverse();
@@ -15,6 +19,10 @@ export function summarise(samples) {
   if (!samples.length || samples.some((sample) => !Number.isFinite(sample) || sample < 0)) {
     throw new Error("Startup samples must be non-negative finite numbers");
   }
+  return sampleRange(samples);
+}
+
+function sampleRange(samples) {
   const sorted = [...samples].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   return {
@@ -24,16 +32,113 @@ export function summarise(samples) {
   };
 }
 
-export async function run(buildRoot, outputDir) {
+export function pairedSummary(base, head) {
+  if (base.length !== head.length) {
+    throw new Error("Paired samples must have equal lengths");
+  }
+  summarise(base);
+  summarise(head);
+  return sampleRange(head.map((value, index) => value - base[index]));
+}
+
+function measurements(samples, metrics) {
+  return Object.fromEntries(metrics.map((metric) => [metric, samples.map((sample) => sample[metric])]));
+}
+
+function summariseBuilds(samplesByBuild, metrics) {
+  return Object.fromEntries(Object.entries(samplesByBuild).map(([variant, samples]) => [
+    variant,
+    {
+      samples,
+      ...Object.fromEntries(Object.entries(measurements(samples, metrics))
+        .map(([metric, values]) => [metric, summarise(values)])),
+    },
+  ]));
+}
+
+function compareBuilds(base, head, metrics) {
+  return Object.fromEntries(variants.map((variant) => {
+    const baseValues = measurements(base[variant].samples, metrics);
+    const headValues = measurements(head[variant].samples, metrics);
+    return [variant, Object.fromEntries(metrics.map((metric) => [
+      metric, pairedSummary(baseValues[metric], headValues[metric]),
+    ]))];
+  }));
+}
+
+async function measureBuilds(revisions, metrics, measure) {
+  const samples = Object.fromEntries(revisions.map((revision) => [
+    revision, Object.fromEntries(variants.map((variant) => [variant, []])),
+  ]));
+  for (let round = 0; round < sampleCount; round++) {
+    const order = round % 2 === 0 ? revisions : [...revisions].reverse();
+    for (const variant of variantOrder(round)) {
+      for (const revision of order) {
+        try {
+          samples[revision][variant].push(await measure(revision, variant));
+        } catch (error) {
+          throw new Error(`${revision}, ${variant}, sample ${round + 1}: ${error.message}`, { cause: error });
+        }
+      }
+    }
+  }
+  return Object.fromEntries(revisions.map((revision) => [revision, summariseBuilds(samples[revision], metrics)]));
+}
+
+async function measureStartup(browser, url, bundle) {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(url);
+    return await page.evaluate(async (bundle) => {
+      if (!crossOriginIsolated) throw new Error("Cross-origin isolation is required");
+      const original = WebAssembly.instantiateStreaming;
+      let streamingMs;
+      let calls = 0;
+      WebAssembly.instantiateStreaming = async (...args) => {
+        calls++;
+        const start = performance.now();
+        const result = await original(...args);
+        streamingMs = performance.now() - start;
+        return result;
+      };
+      const { default: createModule } = await import(new URL(bundle, location.href).href);
+      const start = performance.now();
+      const module = await createModule();
+      const moduleMs = performance.now() - start;
+      if (calls !== 1 || !Number.isFinite(streamingMs) || !module.HEAPU8) {
+        throw new Error("Module did not initialise through streaming instantiation");
+      }
+      return { moduleMs, streamingMs };
+    }, bundle);
+  } finally {
+    await context.close();
+  }
+}
+
+function revisionOf(root) {
+  return execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+}
+
+export async function run(buildRoot, outputDir, baseCheckout) {
   const playwright = process.env.LUX_PLAYWRIGHT_PATH
     ? await import(pathToFileURL(resolve(process.env.LUX_PLAYWRIGHT_PATH)))
     : await import("playwright");
+  const sources = { head: sourceRoot };
+  const buildRoots = { head: buildRoot };
+  if (baseCheckout) {
+    sources.base = resolve(baseCheckout);
+    buildRoots.base = resolve(baseCheckout, "build");
+  }
+  const revisions = Object.keys(sources);
   const files = {};
-  for (const variant of variants) {
-    files[variant] = {
-      mjs: await readFile(resolve(buildRoot, variant, "web/lux_web_bindings.mjs")),
-      wasm: await readFile(resolve(buildRoot, variant, "web/lux_web_bindings.wasm")),
-    };
+  for (const [revision, root] of Object.entries(buildRoots)) {
+    for (const variant of variants) {
+      for (const extension of ["mjs", "wasm"]) {
+        files[`/${revision}/${variant}/lux_web_bindings.${extension}`] =
+          await readFile(resolve(root, variant, `web/lux_web_bindings.${extension}`));
+      }
+    }
   }
   const server = createServer(async (request, response) => {
     const headers = {
@@ -41,20 +146,23 @@ export async function run(buildRoot, outputDir) {
       "cross-origin-embedder-policy": "require-corp",
       "cache-control": "no-store",
     };
-    if (request.url === "/") {
+    const route = /^\/(head|base)(\/.*)$/.exec(request.url);
+    if (route && sources[route[1]] && route[2] === "/") {
       response.writeHead(200, { ...headers, "content-type": "text/html" }).end("");
       return;
     }
-    const match = /^\/(wasm-release|wasm-threaded)\/lux_web_bindings\.(mjs|wasm)$/.exec(request.url);
-    if (match) {
+    const bundle = Object.hasOwn(files, request.url) ? files[request.url] : null;
+    if (bundle) {
       response.writeHead(200, {
         ...headers,
-        "content-type": match[2] === "wasm" ? "application/wasm" : "text/javascript",
-      }).end(files[match[1]][match[2]]);
+        "content-type": request.url.endsWith(".wasm") ? "application/wasm" : "text/javascript",
+      }).end(bundle);
       return;
     }
     try {
-      const asset = await playbackFile(request.url);
+      const asset = route && sources[route[1]] && route[2].startsWith("/web/")
+        ? await playbackFile(route[2], sources[route[1]])
+        : request.url.startsWith("/hls/") && await playbackFile(request.url, sourceRoot);
       if (asset) {
         response.writeHead(200, { ...headers, "content-type": asset.type }).end(asset.body);
         return;
@@ -75,91 +183,56 @@ export async function run(buildRoot, outputDir) {
   try {
     browser = await playwright.chromium.launch({ headless: true });
     const origin = `http://127.0.0.1:${server.address().port}/`;
-    const samplesByVariant = Object.fromEntries(variants.map((variant) => [variant, []]));
-    for (let i = 0; i < sampleCount; i++) {
-      for (const variant of variantOrder(i)) {
-        const context = await browser.newContext();
-        try {
-          const page = await context.newPage();
-          await page.goto(origin);
-          samplesByVariant[variant].push(await page.evaluate(async (variant) => {
-            if (!crossOriginIsolated) throw new Error("Cross-origin isolation is required");
-            const original = WebAssembly.instantiateStreaming;
-            let streamingMs;
-            let calls = 0;
-            WebAssembly.instantiateStreaming = async (...args) => {
-              calls++;
-              const start = performance.now();
-              const result = await original(...args);
-              streamingMs = performance.now() - start;
-              return result;
-            };
-            const { default: createModule } = await import(`/${variant}/lux_web_bindings.mjs`);
-            const start = performance.now();
-            const module = await createModule();
-            const moduleMs = performance.now() - start;
-            if (calls !== 1 || !Number.isFinite(streamingMs) || !module.HEAPU8) {
-              throw new Error("Module did not initialise through streaming instantiation");
-            }
-            return { moduleMs, streamingMs };
-          }, variant));
-        } finally {
-          await context.close();
-        }
-      }
-    }
-    const results = {};
-    for (const variant of variants) {
-      const samples = samplesByVariant[variant];
-      results[variant] = {
-        samples,
-        moduleMs: summarise(samples.map((sample) => sample.moduleMs)),
-        streamingMs: summarise(samples.map((sample) => sample.streamingMs)),
-      };
-    }
+    const startup = await measureBuilds(revisions, startupMetrics, (revision, variant) =>
+      measureStartup(browser, `${origin}${revision}/`, `${variant}/lux_web_bindings.mjs`));
     const playbackProfiles = {};
     for (const [name, profile] of Object.entries(profiles)) {
-      const samplesByBuild = Object.fromEntries(variants.map((variant) => [variant, []]));
-      for (let i = 0; i < sampleCount; i++) {
-        for (const variant of variantOrder(i)) {
-          try {
-            samplesByBuild[variant].push(await measurePlayback(browser, origin, variant, profile));
-          } catch (error) {
-            throw new Error(`Playback failed for ${name}, ${variant}, sample ${i + 1}: ${error.message}`, { cause: error });
-          }
-        }
+      try {
+        playbackProfiles[name] = await measureBuilds(revisions, playbackMetrics, (revision, variant) =>
+          measurePlayback(browser, `${origin}${revision}/`, `${variant}/lux_web_bindings.mjs`, profile));
+      } catch (error) {
+        throw new Error(`Playback failed for ${name}: ${error.message}`, { cause: error });
       }
-      const results = {};
-      for (const [variant, samples] of Object.entries(samplesByBuild)) {
-        results[variant] = {
-          samples,
-          firstFrameMs: summarise(samples.map((sample) => sample.firstFrameMs)),
-          peakWasmHeapBytes: summarise(samples.map((sample) => sample.peakWasmHeapBytes)),
-          peakJsHeapBytes: summarise(samples.map((sample) => sample.peakJsHeapBytes)),
-        };
-      }
-      playbackProfiles[name] = { ...profile, results };
     }
+    const playbackFor = (revision) => Object.fromEntries(Object.entries(profiles).map(([name, profile]) => [
+      name, { ...profile, results: playbackProfiles[name][revision] },
+    ]));
+    const results = startup.head;
+    const headProfiles = playbackFor("head");
     const report = {
       browser: `Chromium ${browser.version()}`,
       host: { platform: process.platform, architecture: process.arch },
       samplesPerVariant: sampleCount,
       results,
-      playback: { fixture, heapSampleIntervalMs, profiles: playbackProfiles },
+      playback: { fixture, heapSampleIntervalMs, profiles: headProfiles },
     };
+    if (baseCheckout) {
+      report.baseline = {
+        testedRevision: revisionOf(sourceRoot),
+        baseRevision: revisionOf(sources.base),
+        results: startup.base,
+        playbackProfiles: playbackFor("base"),
+      };
+      report.pairedDeltas = {
+        results: compareBuilds(startup.base, results, startupMetrics),
+        playbackProfiles: Object.fromEntries(Object.entries(playbackProfiles).map(([name, builds]) => [
+          name, compareBuilds(builds.base, builds.head, playbackMetrics),
+        ])),
+      };
+    }
     await mkdir(outputDir, { recursive: true });
     await writeFile(resolve(outputDir, "startup.json"), JSON.stringify(report, null, 2) + "\n");
     const lines = [
       "# WASM startup report",
       "",
-      `${report.browser}; five fresh browser contexts per variant, alternating order, local HTTP, no cache.`,
+      `${report.browser} used five fresh browser contexts per variant and revision, alternating order over local HTTP with caching disabled.`,
       "Times are milliseconds; ranges show the minimum and maximum of the samples.",
       "",
       "| Build | Module median (range) | Streaming median (range) |",
       "|---|---:|---:|",
     ];
     const format = (value, scale = 1) =>
-      `${(value.median / scale).toFixed(2)} (${(value.min / scale).toFixed(2)}-${(value.max / scale).toFixed(2)})`;
+      `${(value.median / scale).toFixed(2)} (${(value.min / scale).toFixed(2)} to ${(value.max / scale).toFixed(2)})`;
     for (const variant of variants) {
       const { moduleMs, streamingMs } = results[variant];
       lines.push(`| ${variant} | ${format(moduleMs)} | ${format(streamingMs)} |`);
@@ -174,9 +247,35 @@ export async function run(buildRoot, outputDir) {
       "| Profile (viewport, CPU slowdown) | Build | First frame ms | WASM MiB | JavaScript MiB |",
       "|---|---|---:|---:|---:|",
     );
-    for (const [name, { viewport, cpuThrottleRate, results }] of Object.entries(playbackProfiles)) {
+    for (const [name, { viewport, cpuThrottleRate, results }] of Object.entries(headProfiles)) {
       for (const [variant, { firstFrameMs, peakWasmHeapBytes, peakJsHeapBytes }] of Object.entries(results)) {
         lines.push(`| ${name} (${viewport.width}×${viewport.height}, ${cpuThrottleRate}×) | ${variant} | ${format(firstFrameMs)} | ${format(peakWasmHeapBytes, 2 ** 20)} | ${format(peakJsHeapBytes, 2 ** 20)} |`);
+      }
+    }
+    if (report.baseline) {
+      const { testedRevision, baseRevision } = report.baseline;
+      lines.push(
+        "",
+        "## Paired change against the pull request base",
+        "",
+        `Tested revision \`${testedRevision}\`, base \`${baseRevision}\`.`,
+        "Each cell shows the median and range of the paired head minus base samples.",
+        "",
+        "| Build | Module delta ms | Streaming delta ms |",
+        "|---|---:|---:|",
+      );
+      for (const [variant, { moduleMs, streamingMs }] of Object.entries(report.pairedDeltas.results)) {
+        lines.push(`| ${variant} | ${format(moduleMs)} | ${format(streamingMs)} |`);
+      }
+      lines.push(
+        "",
+        "| Profile | Build | First frame delta ms | WASM delta MiB | JavaScript delta MiB |",
+        "|---|---|---:|---:|---:|",
+      );
+      for (const [name, builds] of Object.entries(report.pairedDeltas.playbackProfiles)) {
+        for (const [variant, { firstFrameMs, peakWasmHeapBytes, peakJsHeapBytes }] of Object.entries(builds)) {
+          lines.push(`| ${name} | ${variant} | ${format(firstFrameMs)} | ${format(peakWasmHeapBytes, 2 ** 20)} | ${format(peakJsHeapBytes, 2 ** 20)} |`);
+        }
       }
     }
     lines.push("", "These synthetic profiles provide informational measurements on the host running Chromium.", "");
@@ -192,9 +291,9 @@ export async function run(buildRoot, outputDir) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const [buildRoot, outputDir, ...extra] = process.argv.slice(2);
+  const [buildRoot, outputDir, baseCheckout, ...extra] = process.argv.slice(2);
   if (!buildRoot || !outputDir || extra.length) {
-    throw new Error("Usage: node tools/site/scripts/wasm-startup-report.mjs <build-root> <output-dir>");
+    throw new Error("Usage: node tools/site/scripts/wasm-startup-report.mjs <build-root> <output-dir> [base-checkout]");
   }
-  await run(buildRoot, outputDir);
+  await run(buildRoot, outputDir, baseCheckout);
 }
