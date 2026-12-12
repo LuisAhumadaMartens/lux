@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import functools
 import importlib
 import json
 import pathlib
@@ -16,7 +17,7 @@ EXIT_FAILED = 1
 EXIT_USAGE = 2
 
 
-def load_checks(directory=HERE):
+def load_checks(directory=HERE, *, audio_capture=None):
     checks = {}
     for path in sorted(pathlib.Path(directory).glob("rules_*.py")):
         module = importlib.import_module(path.stem)
@@ -28,6 +29,8 @@ def load_checks(directory=HERE):
                 raise evidence.EvidenceError(
                     f"{path.name} checks {identifier} a second time")
             checks[identifier] = check
+    if audio_capture is not None and "C16" in checks:
+        checks["C16"] = functools.partial(checks["C16"], capture=audio_capture)
     return checks
 
 
@@ -60,6 +63,7 @@ def main(arguments=None, output=sys.stdout, errors=sys.stderr):
     parser.add_argument("--log", required=True, type=pathlib.Path)
     parser.add_argument("--expect", required=True, type=pathlib.Path)
     parser.add_argument("--report", type=pathlib.Path)
+    parser.add_argument("--audio-capture", type=pathlib.Path)
     try:
         options = parser.parse_args(arguments)
     except SystemExit:
@@ -67,7 +71,7 @@ def main(arguments=None, output=sys.stdout, errors=sys.stderr):
     try:
         expectation = evidence.read_expectation(
             options.expect.read_text(encoding="utf-8"))
-        checks = load_checks()
+        checks = load_checks(audio_capture=options.audio_capture)
     except (OSError, UnicodeDecodeError, evidence.EvidenceError) as error:
         errors.write(f"check.py: {error}\n")
         return EXIT_USAGE

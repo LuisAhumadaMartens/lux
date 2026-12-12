@@ -700,6 +700,42 @@ TEST(TtmlParserTest, ValidatesSupportedRegionOriginsAndWritingModes) {
   EXPECT_DOUBLE_EQ(parsed->text_cues[0].line, 0);
 }
 
+TEST(TtmlParserTest, ResolvesMixedUnitOriginsAgainstRootPixelExtent) {
+  const auto parsed = ParseTtml(
+      "<tt tts:extent='400px 200px'><head><layout>"
+      "<region xml:id='r' tts:origin='100px 60%' tts:writingMode='tbrl' "
+      "tts:extent='20px 30px'/></layout></head><body region='r'>"
+      "<p dur='1s'>mixed</p><p dur='1s' tts:origin='-10px 300px'>clamped</p>"
+      "</body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 2U);
+  const auto& mixed = parsed->text_cues[0];
+  EXPECT_TRUE(mixed.vertical);
+  EXPECT_FALSE(mixed.snap_to_lines);
+  EXPECT_DOUBLE_EQ(mixed.position, 60);
+  EXPECT_DOUBLE_EQ(mixed.line, 25);
+  const auto& clamped = parsed->text_cues[1];
+  EXPECT_FALSE(clamped.snap_to_lines);
+  EXPECT_DOUBLE_EQ(clamped.position, 100);
+  EXPECT_DOUBLE_EQ(clamped.line, 0);
+}
+
+TEST(TtmlParserTest, RequiresPositivePixelExtentForPixelOrigins) {
+  for (const std::string_view extent :
+       {"auto", "400px 0px", "-400px 200px", "400px 100%", "400px 200px 1px"}) {
+    const auto parsed =
+        ParseTtml("<tt tts:extent='" + std::string(extent) +
+                  "'><body><p dur='1s' tts:origin='100px 10%'>pixel</p>"
+                  "<p dur='1s' tts:origin='0% 0%'>percentage</p></body></tt>");
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    ASSERT_EQ(parsed->text_cues.size(), 2U);
+    EXPECT_TRUE(parsed->text_cues[0].snap_to_lines) << extent;
+    EXPECT_FALSE(parsed->text_cues[1].snap_to_lines) << extent;
+    EXPECT_DOUBLE_EQ(parsed->text_cues[1].position, 0) << extent;
+    EXPECT_DOUBLE_EQ(parsed->text_cues[1].line, 0) << extent;
+  }
+}
+
 TEST(TtmlParserTest, RejectsInvalidRegionStyleReferencesAndDuplicateIds) {
   for (const std::string_view input :
        {"<tt><head><layout><region xml:id='r' style='missing'/></layout>"

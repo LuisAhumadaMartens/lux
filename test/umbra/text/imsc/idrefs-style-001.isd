@@ -1,0 +1,5 @@
+at 0
+paragraph "bottom" h ltr
+origin 10.000000 10.000000
+text bi- "Should be: background black, text: bold, italic, yellow color"
+at 10
