@@ -14,7 +14,7 @@ image. The sources are in `test/antumbra/desktop_ui/captions/`:
 
 - WebVTT sidecar, an HLS WebVTT segment with `X-TIMESTAMP-MAP`, a `wvtt` MP4
   sample, and a placement sidecar with a top line, a percentage line with a
-  narrow size that wraps, and a two-line bottom cue;
+  narrow size that wraps, and two competing bottom cues, one spanning two lines;
 - SubRip and IMSC text sidecars, and an IMSC text `stpp` MP4 sample;
 - ASS sidecars with script-resolution font scaling, event margins, explicit
   positioning, inline colour and size changes, style reset, line breaks, and
