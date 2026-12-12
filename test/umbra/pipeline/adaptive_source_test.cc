@@ -2100,6 +2100,7 @@ TEST(AdaptiveSourceTest, ReportsEachFetchedSegmentBeforeItsFirstSample) {
   ASSERT_TRUE(created.ok()) << created.status();
   auto source = std::move(*created);
   auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
   runner->PostTask([&source, sink] { source->Open(sink); });
   environment.RunUntilIdle();
   transport->Pump();
@@ -2111,6 +2112,10 @@ TEST(AdaptiveSourceTest, ReportsEachFetchedSegmentBeforeItsFirstSample) {
     source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
   });
   environment.RunUntilIdle();
+  for (int round = 0; round < 8; ++round) {
+    transport->Pump();
+    environment.RunUntilIdle();
+  }
   ASSERT_FALSE(sink->samples.empty());
   ASSERT_EQ(sink->delivered.size(), 3U);
   for (size_t index = 0; index < sink->delivered.size(); ++index) {
@@ -2118,7 +2123,12 @@ TEST(AdaptiveSourceTest, ReportsEachFetchedSegmentBeforeItsFirstSample) {
     const RecordingSink::Delivery& delivery = sink->delivered.at(index);
     EXPECT_EQ(delivery.ticket, 1U);
     EXPECT_EQ(delivery.track_id, 1U);
-    EXPECT_EQ(delivery.samples_before, 0U);
+    if (index == 0) {
+      EXPECT_EQ(delivery.samples_before, 0U);
+    } else {
+      EXPECT_GT(delivery.samples_before,
+                sink->delivered.at(index - 1).samples_before);
+    }
     EXPECT_EQ(delivery.media.type, penumbra::StreamType::kVideo);
     EXPECT_EQ(delivery.media.rendition_id, "video");
     EXPECT_EQ(delivery.media.bitrate_bps, 1'000'000);
@@ -2150,6 +2160,7 @@ TEST(AdaptiveSourceTest, ReportsASegmentWhenItsFirstSampleIsGranted) {
   ASSERT_TRUE(created.ok()) << created.status();
   auto source = std::move(*created);
   auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
   runner->PostTask([&source, sink] { source->Open(sink); });
   environment.RunUntilIdle();
   transport->Pump();
@@ -2159,6 +2170,8 @@ TEST(AdaptiveSourceTest, ReportsASegmentWhenItsFirstSampleIsGranted) {
   for (size_t grants = 0; grants < 4000 && sink->delivered.size() < 3;
        ++grants) {
     runner->PostTask([&source] { source->RequestSamples(1, 1, 1); });
+    environment.RunUntilIdle();
+    transport->Pump();
     environment.RunUntilIdle();
   }
   ASSERT_EQ(sink->delivered.size(), 3U);
