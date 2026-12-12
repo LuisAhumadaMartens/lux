@@ -665,6 +665,68 @@ test(`${browserName} operates the settings menu with keyboard shortcuts disabled
   }
 });
 
+test(`${browserName} dismisses settings menus when tabbing to another control`, { skip: skipDesktop }, async () => {
+  const { page, failures, close } = await openEngine({
+    "ui.keyboard_shortcuts.enabled": false,
+    "ui.pip.enabled": false,
+    "ui.spatial_navigation": "off",
+  }, "/hls/master.m3u8");
+  try {
+    await ready(page);
+    await page.evaluate(() => {
+      const { element } = globalThis.fixture;
+      for (const position of ["before", "after"]) {
+        const input = document.createElement("input");
+        input.id = `${position}-player`;
+        element[position](input);
+      }
+    });
+    const settings = page.getByRole("button", { name: "Settings" });
+    const menu = page.getByRole("menu");
+    const panel = page.locator("lux-player [part=menu]");
+    const focus = page.locator(":focus");
+    const expectFocused = (control) => control.and(focus).waitFor({ timeout: 3000 });
+    const focusTarget = () => page.evaluate(() => {
+      const active = globalThis.fixture.element.shadowRoot.activeElement ?? document.activeElement;
+      return active.dataset.control ?? active.dataset.chrome ?? active.getAttribute("part") ?? active.getAttribute("id") ?? active.localName;
+    });
+    const nativeDestination = async (key) => {
+      await settings.focus();
+      await page.keyboard.press(key);
+      const target = await focusTarget();
+      assert.ok(target && target !== "settings", `${key} did not move focus from Settings`);
+      return target;
+    };
+    const openSettings = async () => {
+      await settings.focus();
+      await page.keyboard.press("Enter");
+      await expectFocused(menu.getByRole("menuitem").first());
+    };
+
+    const next = await nativeDestination("Tab");
+    const previous = await nativeDestination("Shift+Tab");
+    await openSettings();
+    await page.keyboard.press("Tab");
+    await panel.waitFor({ state: "hidden", timeout: 3000 });
+    assert.equal(await focusTarget(), next);
+    assert.equal(await settings.getAttribute("aria-expanded"), "false");
+
+    await openSettings();
+    await page.keyboard.press("ArrowUp");
+    await expectFocused(menu.getByRole("menuitem", { name: "Speed" }));
+    await page.keyboard.press("Enter");
+    await expectFocused(menu.getByRole("menuitemradio", { name: "0.5×", exact: true }));
+    await page.keyboard.press("Shift+Tab");
+    await panel.waitFor({ state: "hidden", timeout: 3000 });
+    assert.equal(await focusTarget(), previous);
+    assert.equal(await settings.getAttribute("aria-expanded"), "false");
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
+  }
+});
+
 test("on the tv layout every control is reachable with the arrow keys and Enter alone", { skip: skipChromium }, async () => {
   const { context, page, failures } = await openEngine({ "ui.spatial_navigation": "on" }, "/hls/master.m3u8");
   try {
