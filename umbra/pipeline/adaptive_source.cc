@@ -4528,6 +4528,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         queue.samples.pop_front();
       }
       queue.grant -= count;
+      const std::vector<RenditionRun> runs = TakeRenditionRuns(queue, count);
       const auto sink = sink_;
       const penumbra::SeekTicket ticket = queue.ticket;
       for (const DeliveredMedia& media : delivered) {
@@ -4536,7 +4537,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           return;
         }
       }
-      DeliverSamples(*sink, ticket, track_id, queue, std::move(samples));
+      DeliverSamples(*sink, ticket, track_id, queue, std::move(samples), runs);
       if (closed_ || seek_epoch_ != epoch) {
         return;
       }
@@ -4548,16 +4549,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
   }
 
-  void DeliverSamples(SampleSink& sink, penumbra::SeekTicket ticket,
-                      uint32_t track_id, Queue& queue,
-                      std::vector<penumbra::EncodedSample> samples) const {
-    if (queue.runs.empty()) {
-      sink.OnSamples(ticket, track_id, std::move(samples));
-      return;
-    }
+  static std::vector<RenditionRun> TakeRenditionRuns(Queue& queue,
+                                                     size_t remaining) {
     std::vector<RenditionRun> runs;
-    for (size_t remaining = samples.size();
-         remaining > 0 && !queue.runs.empty();) {
+    while (remaining > 0 && !queue.runs.empty()) {
       RenditionRun& run = queue.runs.front();
       const size_t count = std::min(remaining, run.count);
       runs.push_back({.rendition = run.rendition, .count = count});
@@ -4566,6 +4561,17 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       if (run.count == 0) {
         queue.runs.pop_front();
       }
+    }
+    return runs;
+  }
+
+  void DeliverSamples(SampleSink& sink, penumbra::SeekTicket ticket,
+                      uint32_t track_id, Queue& queue,
+                      std::vector<penumbra::EncodedSample> samples,
+                      const std::vector<RenditionRun>& runs) const {
+    if (runs.empty()) {
+      sink.OnSamples(ticket, track_id, std::move(samples));
+      return;
     }
     if (deliver_rendition_provenance_) {
       std::vector<std::shared_ptr<const SampleRendition>> renditions;

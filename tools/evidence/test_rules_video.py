@@ -698,6 +698,11 @@ class RenditionOfEachFrameTest(unittest.TestCase):
         later += play(2) + play(2, first=2, start=1100, stream=1)
         self.assertEqual(self.check(later).status, evidence.FAILED)
 
+    def test_recalled_rendition_uses_log_order(self):
+        lines = [rendition(901, 1, 0), rendition(900, 1, 1)]
+        self.assertEqual(self.check(lines + play(2, stream=1)).status,
+                         evidence.PASSED)
+
     def test_each_ticket_has_its_own_renditions(self):
         lines = [rendition(900, 1, 0), rendition(901, 2, 1)]
         lines += play(2) + play(2, ticket=2, first=2, start=1100, stream=1)

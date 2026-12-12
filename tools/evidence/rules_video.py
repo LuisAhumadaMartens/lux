@@ -401,9 +401,8 @@ def rendition_of_each_frame(log, expectation):
             "the expectation names no rendition for any stream")
     track = frames[0].record.get("track")
     renditions = [
-        record for record in sorted(
-            log.of_kind("rendition"), key=lambda record: record.time)
-        if track is None or record.get("track") in (None, track)]
+        record for record in log.of_kind("rendition")
+        if record.get("track") == track]
     if not renditions:
         return evidence.not_evaluated("the log has no rendition record")
     problems = []
