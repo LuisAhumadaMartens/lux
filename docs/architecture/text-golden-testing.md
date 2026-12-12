@@ -24,7 +24,11 @@ image. The sources are in `test/antumbra/desktop_ui/captions/`:
   style;
 - CEA-608 pop-on, roll-up and paint-on, and a CEA-708 window, decoded from
   `cc_data` bytes by `CeaDecoder` and `CaptionCueTimeline`, including a 608
-  pop-on with two indented rows.
+  pop-on with two indented rows. The timed sequences cover a hidden pop-on
+  page before its reveal, a two-row roll-up that scrolls out its oldest line,
+  and paint-on text that grows until an erase command clears it. Each
+  checkpoint checks the active cue text exactly and compares the rendered
+  frame with a reference image.
 
 Style goldens draw one cue with one display preference at a time: text colour,
 text opacity, background colour, background opacity, window colour, window

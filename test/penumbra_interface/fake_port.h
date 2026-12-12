@@ -331,6 +331,8 @@ class FakePort final : public Port {
   absl::StatusOr<std::unique_ptr<AudioSink>> CreateAudioSink() override;
   absl::StatusOr<std::shared_ptr<ControlTaskRunner>> CreateTaskRunner(
       TaskPriority priority, BlockingPolicy blocking) override;
+  absl::Status SetControlTaskRunner(
+      const std::shared_ptr<ControlTaskRunner>& runner) override;
   absl::Status Log(LogLevel level, std::string_view redacted_message) override;
   absl::Status SetMemoryPressureObserver(
       std::shared_ptr<MemoryPressureObserver> observer) override;
