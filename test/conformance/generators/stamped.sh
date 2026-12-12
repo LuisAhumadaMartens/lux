@@ -95,6 +95,9 @@ ladder() {
   local stream_map="v:0,a:0 v:1,a:1 v:2,a:2"
   if [ "${audio_layout}" = "separate" ]; then
     audio_map=(-map 0:a)
+    if [ "${segments}" = "ts" ]; then
+      audio_map+=(-af 'asetpts=PTS+1024/SR/TB')
+    fi
     stream_map="v:0,agroup:audio v:1,agroup:audio v:2,agroup:audio a:0,agroup:audio,default:yes"
   fi
   local hls_options=(-f hls -hls_time 2 -hls_list_size 0 -hls_playlist_type vod -master_pl_name "${name}"
