@@ -152,9 +152,6 @@ bool AssColor(std::string_view value, uint32_t* output) {
   if (conversion.ec != std::errc() || conversion.ptr != value_end) {
     return false;
   }
-  if (value.size() <= 6) {
-    parsed |= 0xFF000000;
-  }
   const uint32_t alpha = (parsed >> 24) & 0xFF;
   const uint32_t blue = (parsed >> 16) & 0xFF;
   const uint32_t green = (parsed >> 8) & 0xFF;

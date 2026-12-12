@@ -60,6 +60,24 @@ TEST(AssParserTest, ParsesFadeAndDegradesUnsupportedTags) {
   ASSERT_FALSE(result.warnings.empty());
 }
 
+TEST(AssParserTest, SixDigitColourOverrideIsOpaque) {
+  constexpr std::string_view script =
+      "[Events]\n"
+      "Format: Start,End,Text\n"
+      "Dialogue: 0:00:00.00,0:00:02.00,{\\1c&H50FF70&}Opaque"
+      "{\\c&H8050FF70&}Translucent\n";
+  const AssResult result = AssParser::Parse(script);
+
+  ASSERT_TRUE(result.warnings.empty());
+  ASSERT_EQ(result.cues.size(), 1U);
+  const auto& runs = result.cues.front().runs;
+  ASSERT_EQ(runs.size(), 2U);
+  EXPECT_TRUE(runs[0].has_foreground_color);
+  EXPECT_EQ(runs[0].foreground_argb, 0xFF70FF50U);
+  EXPECT_TRUE(runs[1].has_foreground_color);
+  EXPECT_EQ(runs[1].foreground_argb, 0x7F70FF50U);
+}
+
 TEST(AssParserTest, AlignmentDoesNotReplaceExplicitPosition) {
   const AssResult result = AssParser::Parse(
       "[Script Info]\nPlayResX: 400\nPlayResY: 200\n"

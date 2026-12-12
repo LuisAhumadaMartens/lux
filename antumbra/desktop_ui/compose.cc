@@ -396,6 +396,20 @@ float CuePositionPercent(const umbra::player::TextCue& cue,
   return CuePercent(cue.position, kCentrePercent);
 }
 
+float CueMaximumSizePercent(float position,
+                            umbra::text::CaptionAlignment alignment) {
+  constexpr float kFullPercent = std::centi::den;
+  switch (alignment) {
+    case umbra::text::CaptionAlignment::kStart:
+      return kFullPercent - position;
+    case umbra::text::CaptionAlignment::kCentre:
+      return 2 * std::min(position, kFullPercent - position);
+    case umbra::text::CaptionAlignment::kEnd:
+      return position;
+  }
+  return kFullPercent;
+}
+
 int CueSnapLine(const umbra::player::TextCue& cue) {
   constexpr int kBottomLine = -1;
   constexpr double kMaxLine = std::kilo::num;
@@ -407,13 +421,10 @@ int CueSnapLine(const umbra::player::TextCue& cue) {
 }
 
 umbra::text::CaptionCueLayout CaptionLayoutOf(
-    const CaptionPaint& paint, const umbra::player::TextCue& cue,
-    const CaptionPaintContext& context) {
+    const umbra::player::TextCue& cue, const CaptionPaintContext& context) {
   const float padding = context.style->small * context.scale;
   const bool ass = cue.ass_placement != umbra::player::AssCuePlacement::kNotAss;
   umbra::text::CaptionCueLayout layout;
-  layout.width = paint.size.width + (2 * padding);
-  layout.height = paint.size.height + (2 * padding);
   layout.line_height = context.style->font_caption * context.scale;
   layout.size_percent = CuePercent(cue.size, std::centi::den);
   layout.line_alignment = CaptionAlignmentOf(cue.line_alignment, false);
@@ -439,6 +450,9 @@ umbra::text::CaptionCueLayout CaptionLayoutOf(
       (context.style->font_caption * context.scale) + (2 * padding);
   if (cue.snap_to_lines) {
     layout.snap_line = CueSnapLine(cue);
+    layout.size_percent = std::min(
+        layout.size_percent,
+        CueMaximumSizePercent(layout.position_percent, layout.alignment));
   } else {
     layout.line_percent = CuePercent(cue.line, 0.0F);
   }
@@ -690,15 +704,16 @@ void PaintCaptions(DrawList* list, const FrameInput& input,
     items[index].cue = &cue;
     const bool is_ass =
         cue.ass_placement != umbra::player::AssCuePlacement::kNotAss;
+    umbra::text::CaptionCueLayout layout = CaptionLayoutOf(cue, context);
     const float max_width =
         is_ass ? std::numeric_limits<float>::infinity()
-               : std::max(0.0F,
-                          (safe_width * CuePercent(cue.size, std::centi::den) /
-                           static_cast<float>(std::centi::den)) -
-                              (2 * padding));
+               : std::max(0.0F, (safe_width * layout.size_percent /
+                                 static_cast<float>(std::centi::den)) -
+                                    (2 * padding));
     CaptionPaint paint = ShapeCaption(cue, context, media_time, max_width,
                                       RunSizeFactor(cue, ass_area));
-    umbra::text::CaptionCueLayout layout = CaptionLayoutOf(paint, cue, context);
+    layout.width = paint.size.width + (2 * padding);
+    layout.height = paint.size.height + (2 * padding);
     layout.region_id = is_ass ? 0 : RegionId(cue.region, regions);
     CaptionGroup& group = is_ass ? ass : plain;
     group.layouts.push_back(layout);
