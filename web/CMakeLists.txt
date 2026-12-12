@@ -15,6 +15,18 @@ target_link_options(lux_web_bindings PRIVATE
   -sEXPORT_ES6
   -sNO_EXIT_RUNTIME=1)
 
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  find_program(LUX_NODE_EXECUTABLE NAMES node REQUIRED)
+  target_link_options(lux_web_bindings PRIVATE -gsource-map)
+  set(_lux_source_map "${CMAKE_CURRENT_BINARY_DIR}/lux_web_bindings.wasm.map")
+  set(_lux_prepare_source_map "${PROJECT_SOURCE_DIR}/tools/web/prepare-source-map.mjs")
+  set_property(TARGET lux_web_bindings APPEND PROPERTY LINK_DEPENDS "${_lux_prepare_source_map}")
+  add_custom_command(TARGET lux_web_bindings POST_BUILD
+    BYPRODUCTS "${_lux_source_map}"
+    COMMAND "${LUX_NODE_EXECUTABLE}" "${_lux_prepare_source_map}" "${_lux_source_map}"
+    VERBATIM)
+endif()
+
 set(_icon_source "${CMAKE_CURRENT_SOURCE_DIR}/generated/icons")
 set(_icon_output "${CMAKE_CURRENT_BINARY_DIR}/ui/icons")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_icon_source}/tokens.json")

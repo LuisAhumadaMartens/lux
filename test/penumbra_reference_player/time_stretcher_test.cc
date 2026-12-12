@@ -5,7 +5,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <numbers>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -255,6 +257,54 @@ TEST(TimeStretcherTest, FinishedStreamEndsAtTheInputEndWithinTheCrossfadeLag) {
 MediaTime FrameTime(int64_t frame) {
   return MediaTime::FromMicroseconds(static_cast<int64_t>(
       std::llround(static_cast<double>(frame) * 1e6 / kSampleRate)));
+}
+
+TEST(TimeStretcherTest, QuarterSpeedPreservesLowFrequencyPitch) {
+  const Stretched run = StretchChunks(0.25, 1024, 96000, 1, 100.0);
+  EXPECT_NEAR(EstimateFrequency(run.samples, 1, 4800, 4800), 100.0, 5.0);
+}
+
+TEST(TimeStretcherTest, HalfSpeedKeepsToneOnsetsCloseToTheirSourceTime) {
+  constexpr double rate = 0.5;
+  constexpr int64_t kChunkFrames = 1024;
+  constexpr int64_t kToneFrames = 4800;
+  constexpr double kOnsetToleranceWallUs = 8'000.0;
+  const auto tone = Tone(kToneFrames, 1, 1000.0);
+  for (const int64_t phase : {0, 60, 120, 180}) {
+    const int64_t onset = kSampleRate + phase;
+    TimeStretcher stretcher(kSampleRate, 1);
+    stretcher.SetRate(rate);
+    std::vector<float> input(static_cast<size_t>(onset + kToneFrames), 0.0F);
+    std::ranges::copy(tone, input.begin() + onset);
+    std::optional<MediaTime> audible_onset;
+    for (int64_t frame = 0; frame < std::ssize(input); frame += kChunkFrames) {
+      const auto count = std::min(kChunkFrames, std::ssize(input) - frame);
+      stretcher.Push(
+          std::span<const float>(input).subspan(static_cast<size_t>(frame),
+                                                static_cast<size_t>(count)),
+          FrameTime(frame));
+      const StretchedBlock block = stretcher.Pull();
+      const auto audible = std::ranges::find_if(
+          block.samples, [](float sample) { return std::abs(sample) >= 0.2F; });
+      if (audible != block.samples.end()) {
+        const auto offset =
+            static_cast<double>(audible - block.samples.begin()) /
+            static_cast<double>(block.samples.size());
+        const auto media_us =
+            std::llround(offset * static_cast<double>(
+                                      block.content_duration.InMicroseconds()));
+        audible_onset =
+            block.content_start + TimeDelta::FromMicroseconds(media_us);
+        break;
+      }
+    }
+    ASSERT_TRUE(audible_onset.has_value()) << onset;
+    EXPECT_NEAR(static_cast<double>(
+                    (*audible_onset - FrameTime(onset)).InMicroseconds()) /
+                    rate,
+                0.0, kOnsetToleranceWallUs)
+        << phase;
+  }
 }
 
 TEST(TimeStretcherTest, FastStreamPulledOnceThenFinishedCoversTheWholeSource) {

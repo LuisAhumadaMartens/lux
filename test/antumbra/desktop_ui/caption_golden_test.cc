@@ -5,12 +5,14 @@
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "caption_conformance_fixture.h"
 #include "golden_expect.h"
 #include "golden_image.h"
 #include "lux/desktop_ui/desktop_ui.h"
@@ -34,6 +36,7 @@ using umbra::player::TextCue;
 using umbra::player::TextTrack;
 using umbra::player::TextTrackKind;
 using umbra::player::TextTrackMode;
+using umbra::player::internal::test::Container;
 
 constexpr std::size_t kTrackBudgetBytes = 1U << 20;
 constexpr double kPresentationOffsetSeconds = 0.5;
@@ -97,14 +100,23 @@ std::vector<std::uint8_t> Cc608(const std::vector<std::uint8_t>& bytes) {
   return data;
 }
 
-std::vector<std::uint8_t> Cc708(std::vector<std::uint8_t> packet) {
+std::vector<std::uint8_t> Cc708(
+    std::uint8_t sequence,
+    std::initializer_list<std::vector<std::uint8_t>> parts) {
   constexpr std::uint8_t kPacketStart = 0xFF;
   constexpr std::uint8_t kPacketData = 0xFE;
+  constexpr std::uint8_t kServiceOne = 0x20;
+  std::vector<std::uint8_t> packet = {kServiceOne};
+  for (const auto& part : parts) {
+    packet.insert(packet.end(), part.begin(), part.end());
+  }
+  packet.front() |= static_cast<std::uint8_t>(packet.size() - 1);
   if (packet.size() % 2 == 0) {
     packet.push_back(0);
   }
   std::vector<std::uint8_t> data = {
-      kPacketStart, static_cast<std::uint8_t>((packet.size() + 1) / 2),
+      kPacketStart,
+      static_cast<std::uint8_t>((sequence << 6) | ((packet.size() + 1) / 2)),
       packet.front()};
   for (std::size_t index = 1; index < packet.size(); index += 2) {
     data.insert(data.end(), {kPacketData, packet[index], packet[index + 1]});
@@ -175,11 +187,11 @@ class CaptionGoldenTest : public UiGpuTest {
            kPresentationOffsetSeconds, preferences);
   }
 
-  static void PayloadGolden(const std::string& name, const std::string& fixture,
-                            double segment_start = 0.0) {
+  static void PayloadGolden(const std::string& name,
+                            const std::string& fixture) {
     auto track = NewTrack(TextTrackKind::kSubtitles);
     ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
-        *track, Fixture(fixture), "", false, segment_start))
+        *track, Fixture(fixture), "", false))
         << fixture;
     const std::vector<TextCue> all = track->cues();
     ASSERT_FALSE(all.empty());
@@ -222,6 +234,39 @@ class CaptionGoldenTest : public UiGpuTest {
       time += kStepSeconds;
     }
   }
+
+  static void CeaContainerGoldens(Container container,
+                                  const std::string& cea608_golden,
+                                  const std::string& cea708_golden) {
+    using umbra::player::internal::test::CaptionFrameSeconds;
+    using umbra::player::internal::test::DecodeScriptedCaptions;
+    using umbra::player::internal::test::VideoCodec;
+    auto tracks = DecodeScriptedCaptions(container, VideoCodec::kH264);
+    ASSERT_TRUE(tracks.contains("CC1"));
+    ASSERT_TRUE(tracks.contains("SERVICE1"));
+    const double seconds = std::midpoint(CaptionFrameSeconds(container, 4),
+                                         CaptionFrameSeconds(container, 5));
+    CeaTrackGolden(cea608_golden, std::move(tracks.at("CC1")), seconds, "HI");
+    CeaTrackGolden(cea708_golden, std::move(tracks.at("SERVICE1")), seconds,
+                   "OK");
+  }
+
+ private:
+  static void CeaTrackGolden(const std::string& name, std::vector<TextCue> cues,
+                             double seconds, std::string_view expected_text) {
+    SCOPED_TRACE(name);
+    auto track = NewTrack(TextTrackKind::kCaptions);
+    for (auto& cue : cues) {
+      ASSERT_TRUE(track->AddCue(std::move(cue)));
+    }
+    auto active = ActiveAt(*track, seconds);
+    ASSERT_EQ(active.size(), 1U);
+    ASSERT_EQ(active.front().runs.size(), 1U);
+    EXPECT_EQ(active.front().runs.front().text, expected_text);
+    penumbra::CaptionPreferences preferences;
+    preferences.font_size_scale = 2.5;
+    Golden(name, std::move(active), seconds, preferences);
+  }
 };
 
 TEST_P(CaptionGoldenTest, WebVttSidecar) {
@@ -229,7 +274,14 @@ TEST_P(CaptionGoldenTest, WebVttSidecar) {
 }
 
 TEST_P(CaptionGoldenTest, WebVttHlsSegmentWithTimestampMap) {
-  PayloadGolden("caption_hls_webvtt", "hls.vtt", 10.0);
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  constexpr double kPtsRolloverSeconds = (std::uint64_t{1} << 33) / 90000.0;
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
+      *track, Fixture("hls.vtt"), "", false, kPtsRolloverSeconds));
+  EXPECT_TRUE(ActiveAt(*track, kPtsRolloverSeconds + 1.5).empty());
+  const double seconds = kPtsRolloverSeconds + 2.5;
+  Golden("caption_hls_webvtt", ActiveAt(*track, seconds), seconds);
+  EXPECT_TRUE(ActiveAt(*track, kPtsRolloverSeconds + 4.5).empty());
 }
 
 TEST_P(CaptionGoldenTest, WebVttPlacement) {
@@ -253,6 +305,23 @@ TEST_P(CaptionGoldenTest, SubRipSidecar) {
 
 TEST_P(CaptionGoldenTest, ImscTextSidecar) {
   PayloadGolden("caption_imsc_text", "imsc_text.ttml");
+}
+
+TEST_P(CaptionGoldenTest, ImscTextRegionsAtFixedTimes) {
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
+      *track, Fixture("imsc_regions.ttml"), "", false));
+  constexpr double kBothRegionsSeconds = 1.5;
+  auto both = ActiveAt(*track, kBothRegionsSeconds);
+  ASSERT_EQ(both.size(), 2U);
+  Golden("caption_imsc_text_regions", std::move(both), kBothRegionsSeconds);
+  constexpr double kLowerRegionSeconds = 2.5;
+  auto lower = ActiveAt(*track, kLowerRegionSeconds);
+  ASSERT_EQ(lower.size(), 1U);
+  EXPECT_EQ(lower.front().region, "lower");
+  Golden("caption_imsc_text_lower_region", std::move(lower),
+         kLowerRegionSeconds);
+  EXPECT_TRUE(ActiveAt(*track, 3.5).empty());
 }
 
 TEST_P(CaptionGoldenTest, ImscTextInMp4Sample) {
@@ -377,24 +446,51 @@ TEST_P(CaptionGoldenTest, Cea608PaintOn) {
   });
 }
 
-TEST_P(CaptionGoldenTest, Cea708Window) {
-  constexpr std::uint8_t kServiceOne = 0x20;
-  constexpr std::size_t kDefineWindowBytes = 7;
-  const std::vector<std::uint8_t> text = Ascii("708 WINDOW CAPTION");
-  std::vector<std::uint8_t> packet = {
-      static_cast<std::uint8_t>(kServiceOne |
-                                (kDefineWindowBytes + text.size())),
-      0x98,
-      0x20,
-      30,
-      209,
-      0x82,
-      0x03,
-      0x00};
-  packet.insert(packet.end(), text.begin(), text.end());
-  CeaGoldenSequence({{.golden = "caption_cea708_window",
-                      .visible_text = "708 WINDOW CAPTION",
-                      .data = Cc708(std::move(packet))}});
+TEST_P(CaptionGoldenTest, Cea708WindowVisibility) {
+  constexpr std::uint8_t kShowWindows = 0x89;
+  constexpr std::uint8_t kHideWindows = 0x8A;
+  constexpr std::uint8_t kDeleteWindows = 0x8C;
+  constexpr std::uint8_t kFirstWindow = 0x01;
+  constexpr std::uint8_t kSecondWindow = 0x02;
+  CeaGoldenSequence({
+      {.golden = "caption_cea708_window",
+       .visible_text = "708 WINDOW CAPTION",
+       .data = Cc708(0, {{0x98, 0x20, 30, 209, 0x82, 0x11, 0x00},
+                         Ascii("708 WINDOW CAPTION")})},
+      {.golden = "caption_cea708_window",
+       .visible_text = "708 WINDOW CAPTION",
+       .data = Cc708(1, {{0x99, 0x00, 59, 20, 0x60, 0x0F, 0x00},
+                         Ascii("SECOND WINDOW")})},
+      {.golden = "caption_cea708_two_windows",
+       .visible_text = "708 WINDOW CAPTIONSECOND WINDOW",
+       .data = Cc708(2, {{kShowWindows, kSecondWindow}})},
+      {.golden = "caption_cea708_window",
+       .visible_text = "708 WINDOW CAPTION",
+       .data = Cc708(3, {{kHideWindows, kSecondWindow}})},
+      {.golden = "caption_cea708_two_windows",
+       .visible_text = "708 WINDOW CAPTIONSECOND WINDOW",
+       .data = Cc708(0, {{kShowWindows, kSecondWindow}})},
+      {.golden = "caption_cea708_second_window",
+       .visible_text = "SECOND WINDOW",
+       .data = Cc708(1, {{kDeleteWindows, kFirstWindow}})},
+      {.golden = "caption_cea608_blank",
+       .visible_text = "",
+       .data = Cc708(2, {{kDeleteWindows, kSecondWindow}})},
+  });
+}
+
+TEST_P(CaptionGoldenTest, CeaFromMpegTs) {
+  CeaContainerGoldens(Container::kTs, "caption_cea608_ts", "caption_cea708_ts");
+}
+
+TEST_P(CaptionGoldenTest, CeaFromProgressiveMp4) {
+  CeaContainerGoldens(Container::kProgressiveMp4, "caption_cea608_mp4",
+                      "caption_cea708_mp4");
+}
+
+TEST_P(CaptionGoldenTest, CeaFromFragmentedMp4) {
+  CeaContainerGoldens(Container::kFragmentedMp4, "caption_cea608_fmp4",
+                      "caption_cea708_fmp4");
 }
 
 TEST_P(CaptionGoldenTest, RightToLeftCue) {
