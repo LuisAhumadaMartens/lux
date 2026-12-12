@@ -213,6 +213,55 @@ TEST(TtmlParserTest, InheritsPropertiesAbsentFromReferencedStyles) {
   EXPECT_TRUE(runs[2].bold);
 }
 
+TEST(TtmlParserTest, OmitsHiddenContentBeforeCollapsingWhitespace) {
+  constexpr std::string_view kDocument = R"ttml(
+    <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
+      <head>
+        <styling>
+          <style xml:id="hidden" tts:display="none"/>
+          <style xml:id="chained" style="hidden"/>
+          <style xml:id="shown" tts:display="auto"/>
+        </styling>
+        <layout>
+          <region xml:id="hidden-region"><style style="chained"/></region>
+          <region xml:id="shown-region"/>
+        </layout>
+      </head>
+      <body dur="4s" region="shown-region">
+        <div style="chained"><p tts:display="auto">Hidden division</p></div>
+        <div>
+          <p region="hidden-region">Hidden region</p>
+          <p style="shown chained">Hidden by last reference</p>
+          <p style="chained" tts:display="auto">First <span style="chained">
+            <span tts:display="auto">Hidden span</span><br/>
+          </span> second</p>
+          <p style="chained shown">Third</p>
+        </div>
+      </body>
+    </tt>)ttml";
+  const auto parsed = ParseTtml(kDocument);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 2);
+  std::string text;
+  for (const auto& run : parsed->text_cues[0].runs) {
+    text += run.text;
+  }
+  EXPECT_EQ(text, "First second");
+  ASSERT_EQ(parsed->text_cues[1].runs.size(), 1);
+  EXPECT_EQ(parsed->text_cues[1].runs[0].text, "Third");
+}
+
+TEST(TtmlParserTest, OmitsHiddenBodyEvenWhenParagraphUsesAuto) {
+  const auto parsed = ParseTtml(R"ttml(
+    <tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling">
+      <body tts:display="none">
+        <div><p dur="1s" tts:display="auto">Hidden body</p></div>
+      </body>
+    </tt>)ttml");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  EXPECT_TRUE(parsed->text_cues.empty());
+}
+
 TEST(TtmlParserTest, ResolvesAndInheritsParagraphDirection) {
   const auto parsed = ParseTtml(
       "<tt xmlns:tts='http://www.w3.org/ns/ttml#styling'><head><styling>"

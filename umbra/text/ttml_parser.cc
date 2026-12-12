@@ -736,6 +736,7 @@ struct RunStyle {
   std::optional<bool> bold;
   std::optional<bool> italic;
   std::optional<bool> underline;
+  std::optional<bool> display_none;
   std::optional<bool> right_to_left;
   std::optional<std::string_view> origin;
   std::optional<std::string_view> writing_mode;
@@ -750,6 +751,9 @@ void MergeStyle(const RunStyle& source, RunStyle* target) {
   }
   if (source.underline.has_value()) {
     target->underline = source.underline;
+  }
+  if (source.display_none.has_value()) {
+    target->display_none = source.display_none;
   }
   if (source.right_to_left.has_value()) {
     target->right_to_left = source.right_to_left;
@@ -774,6 +778,10 @@ void ApplyInlineStyle(const Node& node, RunStyle* style) {
   const std::string direction = Attribute(node, "direction");
   if (!direction.empty()) {
     style->right_to_left = direction == "rtl";
+  }
+  const std::string display = Attribute(node, "display");
+  if (display == "none" || display == "auto") {
+    style->display_none = display == "none";
   }
   const std::string weight = Attribute(node, "fontWeight");
   if (weight == "bold" || weight == "normal") {
@@ -804,6 +812,14 @@ void ApplyInlineStyle(const Node& node, RunStyle* style) {
     }
     remaining.remove_prefix(end);
   }
+}
+
+void ApplyRunStyle(std::string_view name, const RunStyle& resolved,
+                   player::StyledTextRun* style) {
+  style->bold = resolved.bold.value_or(style->bold || name == "b");
+  style->italic = resolved.italic.value_or(style->italic || name == "i");
+  style->underline =
+      resolved.underline.value_or(style->underline || name == "u");
 }
 
 std::vector<std::string_view> StyleReferences(const Node& node) {
@@ -885,37 +901,6 @@ class StyleResolver {
       }
     }
     ApplyInlineStyle(node, resolved);
-    return absl::OkStatus();
-  }
-
-  absl::Status Apply(
-      const Node& node, player::StyledTextRun* style,
-      std::optional<bool>* right_to_left = nullptr,
-      std::optional<std::string_view>* writing_mode = nullptr) const {
-    const std::string_view name = LocalName(node.name);
-    style->bold = style->bold || name == "b";
-    style->italic = style->italic || name == "i";
-    style->underline = style->underline || name == "u";
-    RunStyle resolved;
-    absl::Status status = Resolve(node, &resolved);
-    if (!status.ok()) {
-      return status;
-    }
-    if (resolved.bold.has_value()) {
-      style->bold = *resolved.bold;
-    }
-    if (resolved.italic.has_value()) {
-      style->italic = *resolved.italic;
-    }
-    if (resolved.underline.has_value()) {
-      style->underline = *resolved.underline;
-    }
-    if (right_to_left != nullptr && resolved.right_to_left.has_value()) {
-      *right_to_left = resolved.right_to_left;
-    }
-    if (writing_mode != nullptr && resolved.writing_mode.has_value()) {
-      *writing_mode = resolved.writing_mode;
-    }
     return absl::OkStatus();
   }
 
@@ -1062,20 +1047,21 @@ absl::Status CollectText(const Node& node, std::vector<TextFragment>* fragments,
       break;
     }
     const Node& child = node.children[index];
-    if (LocalName(child.name) == "br") {
-      player::StyledTextRun newline = style;
-      absl::Status status = styles.Apply(child, &newline);
-      if (!status.ok()) {
-        return status;
-      }
-      newline.text = "\n";
-      fragments->push_back({std::move(newline), true, ruby_text, true});
+    const std::string_view name = LocalName(child.name);
+    RunStyle resolved;
+    absl::Status status = styles.Resolve(child, &resolved);
+    if (!status.ok()) {
+      return status;
+    }
+    if (name == "span" && resolved.display_none == true) {
       continue;
     }
     player::StyledTextRun child_style = style;
-    absl::Status status = styles.Apply(child, &child_style);
-    if (!status.ok()) {
-      return status;
+    ApplyRunStyle(name, resolved, &child_style);
+    if (name == "br") {
+      child_style.text = "\n";
+      fragments->push_back({std::move(child_style), true, ruby_text, true});
+      continue;
     }
     if (const auto language = child.attributes.find("lang");
         language != child.attributes.end()) {
@@ -1156,16 +1142,14 @@ void ApplyCueOrigin(const StyleResolver& styles,
   cue->snap_to_lines = false;
 }
 
-absl::Status EmitParagraph(const Node& node, const Timing& timing,
-                           TtmlDocument* document,
-                           const TtmlParserOptions& options,
-                           const StyleResolver& styles, std::size_t* next_id,
-                           const std::string& region,
-                           const std::string& language, bool preserve,
-                           player::StyledTextRun style,
-                           std::optional<bool> right_to_left,
-                           const std::optional<std::string_view>& writing_mode,
-                           const RegionMap& regions) {
+absl::Status EmitParagraph(
+    const Node& node, const Timing& timing, TtmlDocument* document,
+    const TtmlParserOptions& options, const StyleResolver& styles,
+    std::size_t* next_id, const std::string& region,
+    const std::string& language, bool preserve, player::StyledTextRun style,
+    std::optional<bool> right_to_left,
+    const std::optional<std::string_view>& writing_mode,
+    const std::optional<std::string_view>& origin, const RegionMap& regions) {
   if (timing.end.has_value() && *timing.end < timing.begin) {
     return Invalid("TTML paragraph ends before it begins");
   }
@@ -1175,6 +1159,9 @@ absl::Status EmitParagraph(const Node& node, const Timing& timing,
   const auto found = regions.find(region);
   if (found != regions.end()) {
     layout = found->second.style;
+    if (layout.display_none == true) {
+      return absl::OkStatus();
+    }
     const Timing& region_timing = found->second.timing;
     begin = std::max(begin, region_timing.begin);
     if (region_timing.end.has_value() &&
@@ -1206,13 +1193,8 @@ absl::Status EmitParagraph(const Node& node, const Timing& timing,
   if (writing_mode.has_value()) {
     layout.writing_mode = writing_mode;
   }
-  RunStyle paragraph;
-  absl::Status status = styles.Resolve(node, &paragraph);
-  if (!status.ok()) {
-    return status;
-  }
-  if (paragraph.origin.has_value()) {
-    layout.origin = paragraph.origin;
+  if (origin.has_value()) {
+    layout.origin = origin;
   }
   if (layout.writing_mode.has_value()) {
     cue.vertical = IsVertical(*layout.writing_mode);
@@ -1220,7 +1202,7 @@ absl::Status EmitParagraph(const Node& node, const Timing& timing,
   ApplyCueOrigin(styles, layout.origin, &cue);
   style.language = language;
   std::vector<TextFragment> fragments;
-  status =
+  absl::Status status =
       CollectText(node, &fragments, styles, std::move(style), preserve, false);
   if (!status.ok()) {
     return status;
@@ -1244,7 +1226,8 @@ absl::Status Walk(const Node& node, const Timing& parent,
   if (!ResolveTiming(node, parent, &timing)) {
     return Invalid("invalid TTML timing expression");
   }
-  if (LocalName(node.name) == "region") {
+  const std::string_view name = LocalName(node.name);
+  if (name == "region") {
     region = Attribute(node, "id");
   } else if (const auto region_attr = node.attributes.find("region");
              region_attr != node.attributes.end()) {
@@ -1255,15 +1238,26 @@ absl::Status Walk(const Node& node, const Timing& parent,
     language = language_attr->second;
   }
   preserve = PreserveSpace(node, preserve);
-  absl::Status style_status =
-      styles.Apply(node, &style, &right_to_left, &writing_mode);
+  RunStyle resolved;
+  absl::Status style_status = styles.Resolve(node, &resolved);
   if (!style_status.ok()) {
     return style_status;
   }
-  if (LocalName(node.name) == "p") {
+  if (resolved.display_none == true &&
+      (name == "body" || name == "div" || name == "p" || name == "span")) {
+    return absl::OkStatus();
+  }
+  ApplyRunStyle(name, resolved, &style);
+  if (resolved.right_to_left.has_value()) {
+    right_to_left = resolved.right_to_left;
+  }
+  if (resolved.writing_mode.has_value()) {
+    writing_mode = resolved.writing_mode;
+  }
+  if (name == "p") {
     return EmitParagraph(node, timing, document, options, styles, next_id,
                          region, language, preserve, std::move(style),
-                         right_to_left, writing_mode, regions);
+                         right_to_left, writing_mode, resolved.origin, regions);
   }
   for (const Node& child : node.children) {
     absl::Status status =
