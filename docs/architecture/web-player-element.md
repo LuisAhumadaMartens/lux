@@ -148,9 +148,9 @@ bubbles from the element in every mode, including `pseudo` and `native-video`.
 
 Pseudo-fullscreen fixes the frame to the viewport with `100dvh` (and `100vh` as the fallback) and pads it with
 `env(safe-area-inset-*)`. The host page needs `viewport-fit=cover` in its viewport meta tag for the insets to be
-non-zero, and the demo sets it. It also locks scrolling on the document element, restores the previous `overflow`
-and `overscroll-behavior` on exit, and exits when the browser closes the dialog, for instance with Escape. When the
-player is removed from the page while it is open, the lock is released and the machine hears `INLINE`.
+non-zero, and the demo sets it. The player locks scrolling on the document element and restores the previous
+`overflow` and `overscroll-behavior` on both axes, including inline declaration priorities. Closing the dialog
+with Escape or removing the player releases the scroll lock and reports `INLINE` to the UI machine.
 
 `ui.fullscreen.lock_orientation` set to `landscape` calls `screen.orientation.lock("landscape")` after entering
 element or pseudo-fullscreen and `unlock()` on exit, where the API exists. Where it is absent or refused, as in
@@ -259,6 +259,10 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
   overlay made transparent. On Android, it taps to enter element fullscreen, verifies the landscape lock, and taps
   Play/Pause before checking that exit restores portrait. The Chromium picture-in-picture case checks that the MSE
   video keeps playing in the browser's picture-in-picture window and that the inline controls return on exit.
+- The WebKit engine suite taps the fullscreen control in an iPhone emulation profile and checks the modal frame
+  against the viewport. The fixture supplies non-zero values for the four safe-area inputs because the emulator
+  reports zero. It then checks the player and control geometry, and verifies that exit restores the inline
+  presentation, scroll position, and scroll declarations.
 - `player-element.browser.test.mjs` also covers the caption layer in the element: cues are painted only while a track
   shows, sit above the controls while the chrome is visible, and stop with picture-in-picture suspension and detaching.
   The layer itself is tested in `caption-layer.browser.test.mjs`.
