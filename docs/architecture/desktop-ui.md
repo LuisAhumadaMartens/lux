@@ -288,7 +288,8 @@ cue-box fields of the cue model, and each format's adapter fills them:
   right-to-left cue, `start` and `end` swap.
 - **Overlap.** Boxes that overlap in the same region move by one line at a time, towards the top for cues on a
   bottom line and towards the bottom otherwise. A snapped box reverses direction if the next full step would
-  take it outside the available space.
+  take it outside the available space. After checking every available row in both directions, the compositor
+  omits the snapped box if it finds no room. It tries again when it next lays out the cues.
 - **CEA-608.** The decoder reports the first row that holds text and the smallest indent among its rows. The cue
   starts at that row of 15 and that column of 32, and each row keeps its indent relative to the smallest. Empty rows
   between text rows are not kept.
