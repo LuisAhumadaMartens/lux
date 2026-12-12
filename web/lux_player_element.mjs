@@ -404,9 +404,10 @@ input[type="range"]::-moz-range-track {
   width: calc(var(--lux-target-minimum) * 2);
 }
 .menu {
+  --menu-bottom: calc(var(--lux-target-minimum) * 2 + var(--lux-spacing-large));
   position: absolute;
   right: var(--lux-spacing-medium);
-  bottom: calc(var(--lux-target-minimum) * 2 + var(--lux-spacing-large));
+  bottom: var(--menu-bottom);
   z-index: var(--lux-layer-controls);
   min-width: calc(var(--lux-target-minimum) * 3);
   margin: 0;
@@ -417,9 +418,13 @@ input[type="range"]::-moz-range-track {
   box-shadow: var(--lux-elevation-panel);
 }
 .root[data-layout="mobile"] .menu {
-  bottom: var(--lux-spacing-small);
-  max-height: calc(100% - var(--lux-spacing-small) * 2);
-  max-width: calc(100% - var(--lux-spacing-medium) * 2);
+  --menu-bottom: var(--lux-spacing-small);
+}
+.root:is([data-layout="mobile"], [data-layout="tv"]) .menu {
+  --menu-width: calc(100% - var(--lux-spacing-medium) * 2);
+  max-height: calc(100% - var(--menu-bottom) - var(--lux-spacing-small));
+  min-width: min(calc(var(--lux-target-minimum) * 3), var(--menu-width));
+  max-width: var(--menu-width);
   box-sizing: border-box;
   overflow: auto;
   overscroll-behavior: contain;
@@ -1563,7 +1568,7 @@ export class LuxPlayerElement extends HTMLElement {
     if (moved || !this.#menuContainsFocus()) {
       const highlighted = items[level.highlighted];
       highlighted?.focus({ preventScroll: true });
-      if (highlighted !== undefined && this.#layout === "mobile") {
+      if (highlighted !== undefined && (this.#layout === "mobile" || this.#layout === "tv")) {
         const panel = container.getBoundingClientRect();
         const item = highlighted.getBoundingClientRect();
         container.scrollTop += Math.min(0, item.top - panel.top) + Math.max(0, item.bottom - panel.bottom);
