@@ -171,6 +171,12 @@ keeps the position used to start decoding separate from the verified position:
 - A Matroska file snaps to a cue of its video track, or of its first track when it has no video. Cluster timestamps
   found by scanning, and cues that only name audio in a file with video, are not verified. Decoding still starts
   early enough for the codec's seek pre-roll, but the pre-roll never moves the position.
+- For a progressive MPEG-TS stream, the state machine first looks for the required key frames in the sample store.
+  If it needs more data, the source seeks the demuxer and scans video samples around the target. The `previous`
+  policy chooses the last key frame at or before the target. The `nearest` policy also considers the next key
+  frame and compares the distances in microseconds. During the scan, the seek stays pending and the source
+  withholds samples. Once the source reports its choice, playback starts decoding from that key frame. A later
+  seek supersedes the pending scan. An accurate seek goes directly to the requested position.
 - An adaptive source resolves a fast seek to a segment boundary only when the boundary is known to be a keyframe: an
   HLS presentation that declares `EXT-X-INDEPENDENT-SEGMENTS`, or a DASH representation whose `startWithSAP` is 1 or
   2, set on the representation or inherited from its adaptation set. An explicit attribute on the representation
