@@ -1,0 +1,15 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 480
+PlayResY: 300
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, Alignment
+Style: Default,Missing Test Family,50,&H000000FF,5
+Style: Square,テスト角,50,&H000000FF,5
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:00.75,Square,,0,0,0,,X
+Dialogue: 0,0:00:00.75,0:00:01.75,Default,,0,0,0,,X
+Dialogue: 0,0:00:01.75,0:00:02.00,Square,,0,0,0,,بب

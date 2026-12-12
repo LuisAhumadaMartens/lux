@@ -34,6 +34,7 @@ struct GlyphCommand {
   Point origin;
   float font_size = 0;
   Rgba color;
+  std::size_t face_id = 0;
   friend bool operator==(const GlyphCommand&, const GlyphCommand&) = default;
 };
 
@@ -61,7 +62,7 @@ class DrawList {
                                 const Rgba& border);
   void DrawIcon(const Rect& rect, IconId icon, const Rgba& color);
   void DrawGlyph(std::uint32_t glyph, Point origin, float font_size,
-                 const Rgba& color);
+                 const Rgba& color, std::size_t face_id = 0);
   void PushClip(const Rect& rect);
   void PopClip();
 

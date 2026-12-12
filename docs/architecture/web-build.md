@@ -130,9 +130,8 @@ mobile and TV memory and startup budgets remain open.
 
 ## Release optimisation experiments
 
-The release presets use `-O3` with SIMD by default. Both compile `umbra/manifest/hls_parser.cc` with `-Oz`
-and `umbra/pipeline/adaptive_source.cc` with `-Os` to keep HLS rendition parsing, adaptive playback and
-rendition evidence within the bundle limits.
+The release presets use `-O3` with SIMD by default. Both compile the ASS, TTML and HLS parsers and text track
+routing with `-Oz`. Adaptive playback uses `-Os`. These settings keep the compressed modules within their byte limits.
 
 The experiment rebuilt the single-threaded `lux_web_bindings` target
 at `91e3932949b5` on macOS arm64 (Apple M5 Max) with Emscripten 6.0.13. Each candidate started from the same

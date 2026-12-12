@@ -6,6 +6,8 @@
 #include <cstdint>
 #include <optional>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "lux/desktop_ui/font_face.h"
 #include "lux/desktop_ui/structure.h"
 
@@ -66,18 +68,33 @@ bool GlyphAtlas::Reserve(int width, int height, int& x, int& y) {
   return true;
 }
 
-std::optional<AtlasGlyph> GlyphAtlas::Lookup(const FontFace& font,
-                                             std::uint32_t glyph,
-                                             float pixel_size) {
+absl::StatusOr<AtlasGlyph> GlyphAtlas::Lookup(const FontFace& font,
+                                              std::uint32_t glyph,
+                                              float pixel_size,
+                                              std::size_t face_id) {
+  if (!std::isfinite(pixel_size) || pixel_size <= 0 ||
+      pixel_size > kGlyphAtlasSize) {
+    return absl::InvalidArgumentError("Glyph size exceeds the raster limit");
+  }
   const Key key{
-      glyph, static_cast<std::int32_t>(std::lround(pixel_size * kSizeQuantum))};
+      face_id, glyph,
+      static_cast<std::int32_t>(std::lround(pixel_size * kSizeQuantum))};
   const auto found = glyphs_.find(key);
   if (found != glyphs_.end()) {
     return found->second;
   }
+  constexpr std::size_t kMaxCachedGlyphs = 16384;
+  if (glyphs_.size() >= kMaxCachedGlyphs) {
+    return absl::ResourceExhaustedError("Glyph cache is full");
+  }
   const std::optional<GlyphBitmap> bitmap = font.Rasterise(glyph, pixel_size);
-  if (!bitmap.has_value()) {
-    return std::nullopt;
+  if (!bitmap.has_value() || (bitmap->width > 0 && bitmap->height > 0 &&
+                              (bitmap->width + (2 * kGlyphPadding) > size_ ||
+                               bitmap->height + (2 * kGlyphPadding) > size_))) {
+    auto failure =
+        absl::InvalidArgumentError("Glyph cannot be drawn in the atlas");
+    glyphs_.emplace(key, failure);
+    return failure;
   }
   AtlasGlyph entry;
   entry.width = bitmap->width;
@@ -88,7 +105,7 @@ std::optional<AtlasGlyph> GlyphAtlas::Lookup(const FontFace& font,
     int x = 0;
     int y = 0;
     if (!Reserve(bitmap->width, bitmap->height, x, y)) {
-      return std::nullopt;
+      return absl::ResourceExhaustedError("Glyph atlas is full");
     }
     const auto atlas = static_cast<float>(size_);
     for (int row = 0; row < bitmap->height; ++row) {

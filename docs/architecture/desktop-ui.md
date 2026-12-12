@@ -56,11 +56,13 @@ Images are in ADR-0030's list of primitives but M1 draws none, so there is no im
   shapes and HarfBuzz advances agree.
 - `GlyphAtlas` packs those bitmaps into a 1024 by 1024 `R8` atlas on the CPU with shelf packing and tracks the dirty
   rectangle. The overlay builder sends that rectangle to the presenter as an atlas update, or the whole atlas after the
-  first frame and after a reset. A glyph is keyed by index and pixel size, where the pixel size is the
+  first frame and after a reset. A glyph is keyed by face, glyph index and pixel size, where the pixel size is the
   logical size times the pixel density. When the atlas is full the builder resets it and rebuilds the frame once.
 - Glyph origins are rounded to whole device pixels.
 
-The font is Inter Regular 4.1 under the SIL Open Font License, embedded at build time by
+ASS and SSA captions can use fonts attached to the playing Matroska file. The shaper and rasteriser use the same face for each glyph. Changing the attachment set resets the atlas. See [desktop font selection](ass-subset-renderer.md#desktop-font-selection).
+
+The interface font is Inter Regular 4.1 under the SIL Open Font License, embedded at build time by
 `cmake/LuxEmbedBlob.cmake`. The token `typography.font_family.ui` is `system-ui`, which the desktop renderer maps to
 the bundled font. All three weight tokens use the one regular file; a variable font is a follow-up.
 

@@ -224,11 +224,21 @@ Bytes TrackEntry(const MkvTrackSpec& track) {
   return Element(kIdTrackEntry, writer.Data());
 }
 
-Bytes SeekHeadElement(uint64_t cues_position) {
+Bytes SeekEntry(uint32_t id, uint64_t position) {
   Writer entry;
-  entry.Add(Element(kIdSeekId, EbmlId(kIdCues)));
-  entry.Add(UintFixed(kIdSeekPosition, cues_position, 8));
-  return Element(kIdSeekHead, Element(kIdSeek, entry.Data()));
+  entry.Add(Element(kIdSeekId, EbmlId(id)));
+  entry.Add(UintFixed(kIdSeekPosition, position, 8));
+  return Element(kIdSeek, entry.Data());
+}
+
+Bytes SeekHeadElement(uint64_t cues_position, bool has_attachments,
+                      uint64_t attachments_position) {
+  Writer entries;
+  entries.Add(SeekEntry(kIdCues, cues_position));
+  if (has_attachments) {
+    entries.Add(SeekEntry(kIdAttachments, attachments_position));
+  }
+  return Element(kIdSeekHead, entries.Data());
 }
 
 Bytes CuesElement(const MkvFileSpec& spec,
@@ -389,7 +399,9 @@ BuiltMkv BuildMkv(const MkvFileSpec& spec) {
   for (const MkvClusterSpec& cluster : spec.clusters) {
     clusters.push_back(ClusterElement(cluster));
   }
-  const size_t seek_head_size = spec.seek_head ? SeekHeadElement(0).size() : 0;
+  const bool has_attachments = !spec.trailing_attachments.empty();
+  const size_t seek_head_size =
+      spec.seek_head ? SeekHeadElement(0, has_attachments, 0).size() : 0;
   const size_t front = seek_head_size + info.size() + tracks.size() +
                        spec.junk_before_clusters.size();
   uint64_t cues_size = 0;
@@ -407,7 +419,8 @@ BuiltMkv BuildMkv(const MkvFileSpec& spec) {
       spec.cues_at_end ? position : static_cast<uint64_t>(front);
   Writer body;
   if (spec.seek_head) {
-    body.Add(SeekHeadElement(spec.cues ? cues_position : 0));
+    body.Add(SeekHeadElement(spec.cues ? cues_position : 0, has_attachments,
+                             position + (spec.cues_at_end ? cues_size : 0)));
   }
   if (spec.tracks_before_info) {
     body.Add(tracks);
@@ -426,6 +439,7 @@ BuiltMkv BuildMkv(const MkvFileSpec& spec) {
   if (spec.cues && spec.cues_at_end) {
     body.Add(CuesElement(spec, cluster_positions));
   }
+  body.Add(spec.trailing_attachments);
   BuiltMkv built;
   if (!spec.omit_header) {
     built.bytes = Element(kIdEbml, header.Data());

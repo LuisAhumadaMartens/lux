@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "lux/design_tokens/design_tokens.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/geometry.h"
 #include "lux/desktop_ui/layout.h"
@@ -43,6 +44,7 @@ struct FrameInput {
   Size viewport;
   Rect video_rect;
   float pixel_density = 1;
+  const CaptionFonts* caption_fonts = nullptr;
   const std::vector<umbra::player::TextCue>* captions = nullptr;
   std::int64_t media_time_us = 0;
   penumbra::CaptionPreferences caption_preferences;

@@ -24,6 +24,7 @@
 #include "test_support.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/demux/ebml.h"
+#include "umbra/demux/mkv_elements.h"
 
 namespace umbra::demux::test {
 namespace {
@@ -112,6 +113,143 @@ std::string Describe(const RecordingOutput& output) {
             sample.trim_end.ToString() + "\n";
   }
   return text;
+}
+
+Bytes AttachedFile(std::string_view type, std::string_view name,
+                   const Bytes& data) {
+  Writer entry;
+  entry.Add(Element(kIdFileData, data));
+  entry.Add(StringElement(kIdFileName, name));
+  entry.Add(StringElement(kIdFileMediaType, type));
+  return Element(kIdAttachedFile, entry.Data());
+}
+
+TEST(MatroskaDemuxerTest,
+     ExtractsOnlyBoundedFontsFromTheFirstAttachmentsElement) {
+  Writer entries;
+  entries.Add(AttachedFile("image/png", "not-a-font.ttf", {1}));
+  entries.Add(Element(kIdAttachedFile, {0}));
+  entries.Add(AttachedFile("font/ttf", "empty.ttf", {}));
+  entries.Add(AttachedFile("application/octet-stream", "unrelated.bin", {2}));
+  entries.Add(AttachedFile("application/octet-stream", "movie.TTC", {3, 4}));
+  for (size_t index = 0; index < kMaxFontAttachments; ++index) {
+    entries.Add(AttachedFile("application/x-truetype-font", "movie.ttf", {5}));
+  }
+  Writer masters;
+  masters.Add(Element(kIdAttachments, entries.Data()));
+  masters.Add(
+      Element(kIdAttachments, AttachedFile("font/otf", "other.otf", {6})));
+  MkvFileSpec spec = BasicSpec(1);
+  spec.junk_before_clusters = masters.Data();
+
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, 23).ok());
+  EXPECT_EQ(session.output.font_announcement_sample_counts,
+            std::vector<size_t>{0});
+  const auto& fonts = session.output.font_attachments;
+  ASSERT_EQ(fonts.size(), kMaxFontAttachments);
+  EXPECT_TRUE(std::ranges::equal(fonts.front().span(), Bytes{3, 4}));
+  EXPECT_TRUE(std::ranges::equal(fonts.back().span(), Bytes{5}));
+  EXPECT_EQ(session.output.samples.size(), 10U);
+}
+
+TEST(MatroskaDemuxerTest, SkipsAmbiguousFontEntriesAndKeepsReading) {
+  const Bytes name = StringElement(kIdFileName, "caption.ttf");
+  const Bytes type = StringElement(kIdFileMediaType, "font/ttf");
+  const Bytes data = Element(kIdFileData, {7});
+  Writer entries;
+  Writer missing_name;
+  missing_name.Add(type);
+  missing_name.Add(data);
+  entries.Add(Element(kIdAttachedFile, missing_name.Data()));
+  for (const auto& duplicate : {name, type, data}) {
+    Writer entry;
+    entry.Add(name);
+    entry.Add(type);
+    entry.Add(data);
+    entry.Add(duplicate);
+    entries.Add(Element(kIdAttachedFile, entry.Data()));
+  }
+  entries.Add(AttachedFile("font/ttf", "selected.ttf", {8}));
+  MkvFileSpec spec = BasicSpec(1);
+  spec.junk_before_clusters = Element(kIdAttachments, entries.Data());
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, 23).ok());
+  ASSERT_EQ(session.output.font_attachments.size(), 1U);
+  EXPECT_TRUE(std::ranges::equal(session.output.font_attachments.front().span(),
+                                 Bytes{8}));
+  EXPECT_EQ(session.output.samples.size(), 10U);
+}
+
+TEST(MatroskaDemuxerTest,
+     IndexedTrailingFontsArriveBeforeSamplesAndSurviveSeeking) {
+  MkvFileSpec spec = BasicSpec(2);
+  spec.cues = true;
+  spec.cues_at_end = true;
+  spec.trailing_attachments =
+      Element(kIdAttachments, AttachedFile("Font/OTF", "caption.otf", {7, 8}));
+  const auto built = BuildMkv(spec);
+
+  Session session;
+  ASSERT_TRUE(Feed(session, built.bytes, 37).ok());
+  EXPECT_EQ(session.output.font_announcement_sample_counts,
+            std::vector<size_t>{0});
+  ASSERT_EQ(session.output.font_attachments.size(), 1U);
+  EXPECT_EQ(session.output.samples.size(), 20U);
+  const auto seek =
+      session.output.seek_map->SeekPointFor(penumbra::MediaTime::Zero());
+  ASSERT_TRUE(seek.has_value());
+  ASSERT_TRUE(session.demuxer.Seek(*seek).ok());
+  ASSERT_TRUE(Feed(session, built.bytes, 19).ok());
+  EXPECT_EQ(session.output.font_announcement_sample_counts,
+            std::vector<size_t>{0});
+  EXPECT_TRUE(std::ranges::equal(session.output.font_attachments.front().span(),
+                                 Bytes{7, 8}));
+}
+
+TEST(MatroskaDemuxerTest, SeekingDuringAnIndexedFontReadRetriesTheProbe) {
+  MkvFileSpec spec = BasicSpec(2);
+  spec.doc_type = "matroska";
+  spec.trailing_attachments =
+      Element(kIdAttachments, AttachedFile("font/ttf", "caption.ttf", {7}));
+  const auto built = BuildMkv(spec);
+  Session session;
+  session.demuxer.SetSourceInfo(built.bytes.size(), true);
+  const auto first_prefix = static_cast<size_t>(built.cluster_offsets[1]);
+  ASSERT_TRUE(
+      session.demuxer
+          .Append(
+              0, penumbra::SharedBytes::Copy(
+                     std::span<const uint8_t>(built.bytes).first(first_prefix)))
+          .ok());
+  const auto step = session.demuxer.Step();
+  ASSERT_TRUE(step.ok());
+  EXPECT_EQ(step->kind, StepKind::kNeedMoreData);
+  EXPECT_TRUE(session.output.samples.empty());
+  ASSERT_TRUE(session.demuxer
+                  .Seek({.time = penumbra::MediaTime::FromSeconds(1),
+                         .byte_offset = built.cluster_offsets[1]})
+                  .ok());
+  ASSERT_TRUE(Feed(session, built.bytes, 29).ok());
+  EXPECT_EQ(session.output.font_announcement_sample_counts,
+            std::vector<size_t>{0});
+  EXPECT_EQ(session.output.samples.size(), 10U);
+}
+
+TEST(MatroskaDemuxerTest, UnindexedLateFontsClearAtTheNextSegment) {
+  MkvFileSpec spec = BasicSpec(1);
+  spec.seek_head = false;
+  spec.trailing_attachments =
+      Element(kIdAttachments, AttachedFile("font/sfnt", "late.ttf", {9}));
+  Bytes bytes = BuildMkv(spec).bytes;
+  const Bytes next = BuildMkv(BasicSpec(1)).bytes;
+  bytes.insert(bytes.end(), next.begin(), next.end());
+  Session session;
+  ASSERT_TRUE(Feed(session, bytes, 11).ok());
+  EXPECT_EQ(session.output.font_announcement_sample_counts,
+            (std::vector<size_t>{10, 10}));
+  EXPECT_TRUE(session.output.font_attachments.empty());
+  EXPECT_EQ(session.output.samples.size(), 20U);
 }
 
 TEST(MatroskaDemuxerTest, DescribesTheStreams) {
@@ -600,10 +738,14 @@ TEST(MatroskaDemuxerTest, CuesBeforeTheClustersNeedNoSeek) {
   EXPECT_EQ(point->byte_offset, built.cluster_offsets[1]);
 }
 
-TEST(MatroskaDemuxerTest, ASourceThatCannotSeekIgnoresTheCuesPosition) {
+TEST(MatroskaDemuxerTest, ASourceThatCannotSeekReadsIndexedMetadataInOrder) {
   MkvFileSpec spec = BasicSpec();
   spec.cues = true;
   spec.cues_at_end = true;
+  spec.trailing_attachments =
+      Element(kIdAttachments, AttachedFile("font/ttf", "caption.ttf", {21}));
+  spec.junk_before_clusters =
+      Element(0xEC, Bytes(kMatroskaMaxSkipBytes + 16384, 0));
   const BuiltMkv built = BuildMkv(spec);
   Session session;
   session.demuxer.SetSourceInfo(built.bytes.size(), false);
@@ -634,6 +776,8 @@ TEST(MatroskaDemuxerTest, ASourceThatCannotSeekIgnoresTheCuesPosition) {
       fed += count;
     }
   }
+  EXPECT_EQ(session.output.font_announcement_sample_counts,
+            std::vector<size_t>{30});
   EXPECT_EQ(seeks, 0U);
   EXPECT_EQ(fed, built.bytes.size());
   EXPECT_EQ(session.output.samples.size(), 30U);

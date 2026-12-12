@@ -13,6 +13,7 @@
 #include "penumbra/interface/task_runner.h"
 #include "umbra/observability/metrics.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/player/caption_fonts.h"
 #include "umbra/player/player.h"
 #include "umbra/player/source_router.h"
 
@@ -39,6 +40,7 @@ class PlayerAccess {
       PlayerDependencies dependencies);
   static void ReportMetric(Player& player,
                            const observability::MetricsEvent& event);
+  static CaptionFontSnapshot GetCaptionFonts(Player& player);
   static std::shared_ptr<penumbra::Port> GetPort(Player& player);
   static bool RunsOnControlSequence(Player& player);
   [[nodiscard]] static Subscription AddSettingsListener(

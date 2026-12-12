@@ -97,16 +97,21 @@ absl::StatusOr<StepResult> MatroskaDemuxer::Step() {
   return StepResult::Yield();
 }
 
-void MatroskaDemuxer::AbandonCues() {
-  fetching_cues_ = false;
+void MatroskaDemuxer::ResumeCluster() {
+  if (probing_element_ == kIdAttachments) {
+    attachments_position_.reset();
+  } else {
+    cues_position_.reset();
+  }
+  probing_element_.reset();
   ended_ = false;
   next_element_ = resume_offset_;
 }
 
 MatroskaDemuxer::Advance MatroskaDemuxer::NeedMore(size_t wanted) {
   if (ended_) {
-    if (fetching_cues_) {
-      AbandonCues();
+    if (probing_element_.has_value()) {
+      ResumeCluster();
       return Continue();
     }
     return Truncated();
@@ -125,16 +130,10 @@ MatroskaDemuxer::Advance MatroskaDemuxer::MoveTo(uint64_t target) {
     queue_.Discard(target - start);
     return Continue();
   }
-  if (target > end && target - end <= kMatroskaMaxSkipBytes) {
+  if (target > end && (!seekable_ || target - end <= kMatroskaMaxSkipBytes)) {
     queue_.Discard(queue_.size());
-    if (ended_) {
-      if (fetching_cues_) {
-        AbandonCues();
-        return Continue();
-      }
-      return Truncated();
-    }
-    return Return(StepResult::NeedMoreData(end, target - end));
+    return NeedMore(
+        static_cast<size_t>(std::min(target - end, kMatroskaMaxSkipBytes)));
   }
   queue_.Reset(target);
   ended_ = false;
@@ -142,8 +141,8 @@ MatroskaDemuxer::Advance MatroskaDemuxer::MoveTo(uint64_t target) {
 }
 
 MatroskaDemuxer::Advance MatroskaDemuxer::Malformed(const absl::Status& why) {
-  if (fetching_cues_) {
-    AbandonCues();
+  if (probing_element_.has_value()) {
+    ResumeCluster();
     return Continue();
   }
   if (!in_segment_) {
@@ -219,8 +218,8 @@ MatroskaDemuxer::Advance MatroskaDemuxer::AdvanceElements() {
     if (!ended_) {
       return NeedMore(1);
     }
-    if (fetching_cues_) {
-      AbandonCues();
+    if (probing_element_.has_value()) {
+      ResumeCluster();
       return Continue();
     }
     return FinishStream();
@@ -271,6 +270,10 @@ MatroskaDemuxer::Advance MatroskaDemuxer::HandleElement(
     const EbmlHeader& header) {
   const uint64_t start = queue_.StartOffset();
   const uint32_t id = header.id;
+  if (probing_element_.has_value() && id != *probing_element_) {
+    ResumeCluster();
+    return Continue();
+  }
   if (id == kIdEbml) {
     return Buffered(header, start, kMaxHeaderElementBytes,
                     &MatroskaDemuxer::OnEbmlHeader);
@@ -305,6 +308,12 @@ MatroskaDemuxer::Advance MatroskaDemuxer::EnterSegment(const EbmlHeader& header,
   }
   in_segment_ = true;
   in_cluster_ = false;
+  attachments_position_.reset();
+  attachments_seen_ = false;
+  if (fonts_published_) {
+    fonts_published_ = false;
+    output_.OnFontAttachments({});
+  }
   segment_data_start_ = start + header.header_size;
   segment_end_ =
       header.UnknownSize() ? kUnbounded : segment_data_start_ + header.size;
@@ -315,10 +324,6 @@ MatroskaDemuxer::Advance MatroskaDemuxer::EnterSegment(const EbmlHeader& header,
 MatroskaDemuxer::Advance MatroskaDemuxer::HandleSegmentChild(
     const EbmlHeader& header, uint64_t start) {
   const uint32_t id = header.id;
-  if (fetching_cues_ && id != kIdCues) {
-    AbandonCues();
-    return Continue();
-  }
   if (id == kIdCluster) {
     return EnterCluster(header, start);
   }
@@ -331,6 +336,17 @@ MatroskaDemuxer::Advance MatroskaDemuxer::HandleSegmentChild(
   }
   if (id == kIdTracks) {
     return Buffered(header, start, kMaxTracksBytes, &MatroskaDemuxer::OnTracks);
+  }
+  if (id == kIdAttachments) {
+    if (attachments_seen_ || header.size > kMaxAttachmentsBytes) {
+      if (probing_element_.has_value()) {
+        ResumeCluster();
+        return Continue();
+      }
+      return SkipElement(header, start);
+    }
+    return Buffered(header, start, kMaxAttachmentsBytes,
+                    &MatroskaDemuxer::OnAttachments);
   }
   if (id == kIdCues) {
     return Buffered(header, start, kMaxCuesBytes, &MatroskaDemuxer::OnCues);
@@ -376,16 +392,11 @@ MatroskaDemuxer::Advance MatroskaDemuxer::EnterCluster(const EbmlHeader& header,
       return Malformed(within);
     }
   }
-  if (!cues_seen_ && !cues_attempted_ && cues_position_.has_value() &&
-      seekable_) {
-    cues_attempted_ = true;
-    if (*cues_position_ <= kUnbounded - segment_data_start_ &&
-        segment_data_start_ + *cues_position_ > start) {
-      fetching_cues_ = true;
-      resume_offset_ = start;
-      next_element_ = segment_data_start_ + *cues_position_;
-      return Continue();
-    }
+  if (seekable_ &&
+      ((!attachments_seen_ &&
+        ProbeIndexedElement(kIdAttachments, attachments_position_, start)) ||
+       (!cues_seen_ && ProbeIndexedElement(kIdCues, cues_position_, start)))) {
+    return Continue();
   }
   in_cluster_ = true;
   cluster_start_ = start;
@@ -393,6 +404,25 @@ MatroskaDemuxer::Advance MatroskaDemuxer::EnterCluster(const EbmlHeader& header,
   cluster_ticks_.reset();
   next_element_ = start + header.header_size;
   return Continue();
+}
+
+bool MatroskaDemuxer::ProbeIndexedElement(uint32_t id,
+                                          std::optional<uint64_t>& position,
+                                          uint64_t cluster_start) {
+  if (!position || *position > kUnbounded - segment_data_start_) {
+    return false;
+  }
+  const uint64_t offset = segment_data_start_ + *position;
+  if (offset == cluster_start || (id == kIdCues && offset < cluster_start) ||
+      offset >= segment_end_ ||
+      (source_size_.has_value() && offset >= *source_size_)) {
+    position.reset();
+    return false;
+  }
+  probing_element_ = id;
+  resume_offset_ = cluster_start;
+  next_element_ = offset;
+  return true;
 }
 
 MatroskaDemuxer::Advance MatroskaDemuxer::SkipElement(const EbmlHeader& header,
@@ -461,6 +491,9 @@ absl::Status MatroskaDemuxer::OnSeekHead(const penumbra::SharedBytes& element,
   if (!cues_position_.has_value()) {
     cues_position_ = head.cues_position;
   }
+  if (!attachments_position_.has_value()) {
+    attachments_position_ = head.attachments_position;
+  }
   return absl::OkStatus();
 }
 
@@ -485,6 +518,24 @@ absl::Status MatroskaDemuxer::OnTracks(const penumbra::SharedBytes& element,
   return absl::OkStatus();
 }
 
+absl::Status MatroskaDemuxer::OnAttachments(
+    const penumbra::SharedBytes& element, size_t header_size) {
+  attachments_seen_ = true;
+  std::vector<penumbra::SharedBytes> fonts;
+  for (const auto bytes :
+       ParseFontAttachments(element.span().subspan(header_size))) {
+    fonts.push_back(penumbra::SharedBytes::Copy(bytes));
+  }
+  if (!fonts.empty()) {
+    fonts_published_ = true;
+    output_.OnFontAttachments(fonts);
+  }
+  if (probing_element_.has_value()) {
+    ResumeCluster();
+  }
+  return absl::OkStatus();
+}
+
 absl::Status MatroskaDemuxer::OnCues(const penumbra::SharedBytes& element,
                                      size_t header_size) {
   LUX_ASSIGN_OR_RETURN(cue_points_,
@@ -492,9 +543,8 @@ absl::Status MatroskaDemuxer::OnCues(const penumbra::SharedBytes& element,
   cues_seen_ = true;
   scan_points_.clear();
   scan_dirty_ = false;
-  if (fetching_cues_) {
-    fetching_cues_ = false;
-    next_element_ = resume_offset_;
+  if (probing_element_.has_value()) {
+    ResumeCluster();
   }
   if (announced_ && !tracks_pending_) {
     EmitCueMap();
@@ -682,8 +732,7 @@ void MatroskaDemuxer::ResetSegmentState() {
   cues_position_.reset();
   cue_points_.clear();
   cues_seen_ = false;
-  cues_attempted_ = false;
-  fetching_cues_ = false;
+  probing_element_.reset();
   scan_points_.clear();
   scan_dirty_ = false;
   segment_data_start_ = 0;
@@ -699,7 +748,7 @@ void MatroskaDemuxer::ResetState(uint64_t offset) {
   finished_ = false;
   failure_ = absl::OkStatus();
   in_cluster_ = false;
-  fetching_cues_ = false;
+  probing_element_.reset();
   resyncing_ = false;
   cluster_ticks_.reset();
   last_cluster_ticks_.reset();

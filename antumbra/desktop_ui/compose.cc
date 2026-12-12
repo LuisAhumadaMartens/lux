@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/generated/icon_ids.h"
 #include "lux/desktop_ui/geometry.h"
@@ -241,21 +242,28 @@ struct WrapPiece {
 };
 
 struct SegmentStyle {
+  const CaptionFonts::Face* face = nullptr;
   const TextShaper* shaper = nullptr;
   TextDirection direction = TextDirection::kLeftToRight;
   float size = 0;
   Rgba colour;
   float max_width = 0;
+
+  [[nodiscard]] ShapedText Shape(std::string_view text) const {
+    return face == nullptr ? shaper->Shape(text, direction)
+                           : face->Shape(text, direction, *shaper);
+  }
 };
 
 void AppendSegment(CaptionPaint& paint, std::string_view text,
-                   const SegmentStyle& style) {
-  ShapedText whole = style.shaper->Shape(text, style.direction);
+                   SegmentStyle style) {
+  ShapedText whole = style.Shape(text);
   if (paint.lines.back().width + (whole.advance * style.size) <=
       style.max_width) {
     AppendShaped(paint, std::move(whole), style.size, style.colour);
     return;
   }
+  style.direction = whole.direction;
   std::vector<WrapPiece> pending;
   float used = paint.lines.back().width;
   bool skip_spaces = false;
@@ -284,8 +292,7 @@ void AppendSegment(CaptionPaint& paint, std::string_view text,
     while (end < text.size() && IsCaptionSpace(text[end]) == space) {
       ++end;
     }
-    ShapedText piece = style.shaper->Shape(
-        text.substr(position, end - position), style.direction);
+    ShapedText piece = style.Shape(text.substr(position, end - position));
     const float width = piece.advance * style.size;
     position = end;
     if (space) {
@@ -308,13 +315,29 @@ void AppendSegment(CaptionPaint& paint, std::string_view text,
   flush();
 }
 
+const CaptionFonts::Face* AttachedFaceForRun(
+    const FrameInput& input, const umbra::player::StyledTextRun& run,
+    bool is_ass) {
+  if (!is_ass || input.caption_fonts == nullptr ||
+      input.caption_preferences.font_family.has_value()) {
+    return nullptr;
+  }
+  const auto* face =
+      input.caption_fonts->Match(run.font_family, run.bold, run.italic);
+  return face != nullptr && face->SupportsRun(run.text) ? face : nullptr;
+}
+
 CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
                           const CaptionPaintContext& context, double media_time,
                           float max_width, double run_size_factor) {
   const float minimum_height = context.style->font_caption * context.scale;
-  const TextDirection direction = cue.right_to_left
-                                      ? TextDirection::kRightToLeft
-                                      : TextDirection::kLeftToRight;
+  const bool is_ass =
+      cue.ass_placement != umbra::player::AssCuePlacement::kNotAss;
+  TextDirection direction =
+      is_ass ? TextDirection::kAuto : TextDirection::kLeftToRight;
+  if (cue.right_to_left) {
+    direction = TextDirection::kRightToLeft;
+  }
   CaptionPaint paint;
   paint.opacity = CaptionOpacity(cue, media_time);
   paint.lines.emplace_back();
@@ -330,6 +353,7 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
       continue;
     }
     const SegmentStyle style{
+        .face = AttachedFaceForRun(*context.input, run, is_ass),
         .shaper = context.input->shaper,
         .direction = direction,
         .size = static_cast<float>(requested_size),
@@ -540,7 +564,7 @@ void PaintCaptionGlyphs(DrawList* list, const CaptionItem& item,
         list->DrawGlyph(glyph.glyph,
                         Point{glyph_x + (glyph.x_offset * run.size) + shift.x,
                               baseline - (glyph.y_offset * run.size) + shift.y},
-                        run.size, Scaled(colour, paint.opacity));
+                        run.size, Scaled(colour, paint.opacity), glyph.face_id);
         glyph_x += glyph.x_advance * run.size;
       }
     }

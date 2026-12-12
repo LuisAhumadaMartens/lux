@@ -44,6 +44,7 @@
 #include "umbra/pipeline/playback_state_machine.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/can_play_type.h"
+#include "umbra/player/caption_fonts.h"
 #include "umbra/player/events.h"
 #include "umbra/player/media_error.h"
 #include "umbra/player/media_state.h"
@@ -739,6 +740,7 @@ class Player::Impl {
   }
 
   void Load() {
+    caption_fonts_ = std::make_shared<internal::CaptionFontResources>();
     Log(TraceCategory::kPlayer, LogLevel::kInfo, "load requested");
     Trace(TraceCategory::kPlayer, "player.load");
     const auto settings = settings_.impl_->Store().TakeSnapshot();
@@ -810,6 +812,7 @@ class Player::Impl {
 
   internal::TextTrackRoutingOptions TextTrackOptions() const {
     internal::TextTrackRoutingOptions options;
+    options.caption_fonts = caption_fonts_;
     options.cue_memory_budget_bytes =
         static_cast<size_t>(cue_budget_kb_) * 1024;
     const auto max_bytes = settings_.Get("text.sideload.max_bytes");
@@ -914,6 +917,10 @@ class Player::Impl {
       return std::nullopt;
     }
     return MediaError(ToPublic(error->code), error->detail);
+  }
+
+  internal::CaptionFontSnapshot CaptionFonts() const {
+    return caption_fonts_ == nullptr ? nullptr : caption_fonts_->attachments;
   }
 
   TextTrackList& Tracks() { return tracks_; }
@@ -1455,6 +1462,7 @@ class Player::Impl {
   std::shared_ptr<Registry> registry_ = std::make_shared<Registry>();
   std::shared_ptr<SettingsListeners> settings_listeners_ =
       std::make_shared<SettingsListeners>();
+  std::shared_ptr<internal::CaptionFontResources> caption_fonts_;
   std::shared_ptr<internal::CeaCaptionSelection> cea_selection_;
   Subscription text_track_events_;
   std::vector<AudioTrack> audio_tracks_;
@@ -1484,6 +1492,14 @@ std::unique_ptr<Player> PlayerAccess::Create(
 void PlayerAccess::ReportMetric(Player& player,
                                 const observability::MetricsEvent& event) {
   player.impl_->ReportMetric(event);
+}
+
+CaptionFontSnapshot PlayerAccess::GetCaptionFonts(Player& player) {
+  return player.impl_->CaptionFonts();
+}
+
+CaptionFontSnapshot GetCaptionFonts(Player& player) {
+  return PlayerAccess::GetCaptionFonts(player);
 }
 
 std::shared_ptr<penumbra::Port> PlayerAccess::GetPort(Player& player) {

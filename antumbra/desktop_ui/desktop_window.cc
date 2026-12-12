@@ -36,6 +36,7 @@
 #include "penumbra/interface/port_types.h"
 #include "umbra/base/tick_clock.h"
 #include "umbra/observability/log.h"
+#include "umbra/player/caption_fonts.h"
 #include "umbra/player/player.h"
 #include "umbra/player/port_access.h"
 #include "umbra/player/settings_access.h"
@@ -115,6 +116,7 @@ void RefreshCaptionFrame(umbra::player::Player& player, penumbra::Port& port,
   }
   const auto settings =
       umbra::player::internal::SettingsAccess::Snapshot(player.settings());
+  ui.SetCaptionFonts(umbra::player::internal::GetCaptionFonts(player));
   ui.SetCaptionPreferences(
       umbra::text::ResolveCaptionPreferences(settings, platform_preferences));
   ui.SetCaptionLayout(CaptionLayoutOptions{

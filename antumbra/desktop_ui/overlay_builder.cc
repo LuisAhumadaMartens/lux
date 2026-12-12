@@ -14,6 +14,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/font_face.h"
 #include "lux/desktop_ui/geometry.h"
@@ -21,6 +22,7 @@
 #include "lux/desktop_ui/icons.h"
 #include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/video_geometry.h"
+#include "umbra/observability/log.h"
 
 namespace lux::desktop_ui {
 namespace {
@@ -182,12 +184,37 @@ void UiOverlayBuilder::AppendIcon(const IconCommand& icon, float density) {
   AppendQuad(quad, prototype);
 }
 
+void UiOverlayBuilder::SetDrawList(DrawList list,
+                                   std::shared_ptr<const CaptionFonts> fonts) {
+  draw_list_ = std::move(list);
+  if (caption_fonts_ != fonts) {
+    atlas_.Reset();
+    caption_fonts_ = std::move(fonts);
+  }
+}
+
 bool UiOverlayBuilder::AppendGlyph(const GlyphCommand& glyph, float density,
                                    bool allow_failure) {
-  const std::optional<AtlasGlyph> found =
-      atlas_.Lookup(*font_, glyph.glyph, glyph.font_size * density);
-  if (!found.has_value()) {
-    return allow_failure;
+  const auto* face = glyph.face_id == 0 || caption_fonts_ == nullptr
+                         ? nullptr
+                         : caption_fonts_->Find(glyph.face_id);
+  if (glyph.face_id != 0 && face == nullptr) {
+    return true;
+  }
+  const float pixel_size = glyph.font_size * density;
+  auto found = atlas_.Lookup(face == nullptr ? *font_ : *face->rasteriser,
+                             glyph.glyph, pixel_size, glyph.face_id);
+  if (!found.ok() && face != nullptr &&
+      absl::IsInvalidArgument(found.status())) {
+    if (!face->reported_invalid_outline) {
+      face->reported_invalid_outline = true;
+      LUX_LOG(kText, kWarning) << "ASS caption glyph could not be drawn; using "
+                                  "the bundled missing glyph";
+    }
+    found = atlas_.Lookup(*font_, 0, pixel_size);
+  }
+  if (!found.ok()) {
+    return allow_failure || !absl::IsResourceExhausted(found.status());
   }
   if (found->width <= 0 || found->height <= 0) {
     return true;

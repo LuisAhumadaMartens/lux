@@ -153,6 +153,10 @@ class DemuxerOutput {
   DemuxerOutput& operator=(const DemuxerOutput&) = delete;
   virtual ~DemuxerOutput() = default;
 
+  virtual void OnFontAttachments(
+      const std::vector<penumbra::SharedBytes>& fonts) {
+    static_cast<void>(fonts);
+  }
   virtual void OnStreams(std::vector<penumbra::StreamInfo> streams) = 0;
   virtual void OnMetadataStream(const MetadataStreamInfo& stream) = 0;
   virtual void OnSeekMap(std::shared_ptr<const SeekMap> seek_map) = 0;

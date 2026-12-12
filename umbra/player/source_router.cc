@@ -380,6 +380,14 @@ class RoutedSource final : public pipeline::SampleSource {
       active_->Open(sink_);
     }
 
+    void OnFontAttachments(std::vector<penumbra::SharedBytes> fonts) override {
+      if (!closed_ && text_options_.caption_fonts != nullptr) {
+        text_options_.caption_fonts->attachments =
+            std::make_shared<const std::vector<penumbra::SharedBytes>>(
+                std::move(fonts));
+      }
+    }
+
     void OnTextStreams(std::vector<penumbra::StreamInfo> streams) override {
       if (text_tracks_ == nullptr) {
         for (const penumbra::StreamInfo& stream : streams) {

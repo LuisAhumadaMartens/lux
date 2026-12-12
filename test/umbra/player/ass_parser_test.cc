@@ -120,6 +120,37 @@ TEST(AssParserTest, ParsesMatroskaEventUsingCodecPrivateHeader) {
   EXPECT_DOUBLE_EQ(result.cues.front().ass_script_height, 360.0);
 }
 
+TEST(AssParserTest, MatroskaHeaderWithoutTimesPreservesNumericStyleAndCommas) {
+  constexpr std::string_view header =
+      "[V4+ Styles]\nFormat: Name, Fontname\n"
+      "Style: Default,Fallback\nStyle: 2,Attached Family\n"
+      "[Events]\nFormat: Layer, Style, Name, MarginL, MarginR, MarginV, "
+      "Effect, Text\n";
+  const AssResult result =
+      AssParser::ParseMatroskaEvent(header, "0,2,,0,0,0,,one, two", 1.0, 2.0);
+  ASSERT_EQ(result.cues.size(), 1U);
+  ASSERT_EQ(result.cues.front().runs.size(), 1U);
+  EXPECT_EQ(result.cues.front().runs.front().font_family, "Attached Family");
+  EXPECT_EQ(result.cues.front().runs.front().text, "one, two");
+}
+
+TEST(AssParserTest, MatroskaReadOrderPrecedesLayerAndNamedStyle) {
+  constexpr std::string_view header =
+      "[Script Info]\nPlayResX: 480\nPlayResY: 300\n"
+      "[V4+ Styles]\nFormat: Name, Fontname\n"
+      "Style: Default,Fallback\nStyle: Caption,Attached Family\n"
+      "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, "
+      "MarginV, Effect, Text\n";
+  const AssResult result = AssParser::ParseMatroskaEvent(
+      header, "42,2,Caption,,0,0,0,,one, two", 1.0, 2.0);
+  EXPECT_TRUE(result.warnings.empty());
+  ASSERT_EQ(result.cues.size(), 1U);
+  ASSERT_EQ(result.cues.front().runs.size(), 1U);
+  EXPECT_EQ(result.cues.front().id, 43U);
+  EXPECT_EQ(result.cues.front().runs.front().font_family, "Attached Family");
+  EXPECT_EQ(result.cues.front().runs.front().text, "one, two");
+}
+
 TEST(AssParserTest, RecordsTheScriptHeightOnEveryCue) {
   const AssResult result = AssParser::Parse(
       "[Script Info]\nPlayResX: 640\nPlayResY: 360\n"

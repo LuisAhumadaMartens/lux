@@ -7,6 +7,7 @@
 
 #include "absl/status/statusor.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/url_redactor.h"
@@ -21,6 +22,7 @@ namespace umbra::pipeline {
 class ProgressiveTextObserver {
  public:
   virtual ~ProgressiveTextObserver() = default;
+  virtual void OnFontAttachments(std::vector<penumbra::SharedBytes> fonts) = 0;
   virtual void OnTextStreams(std::vector<penumbra::StreamInfo> streams) = 0;
   virtual void OnTextSample(penumbra::StreamInfo stream,
                             penumbra::EncodedSample sample) = 0;

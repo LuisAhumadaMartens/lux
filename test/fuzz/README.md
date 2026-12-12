@@ -26,6 +26,7 @@ libFuzzer executable that CI runs with a fixed budget on every C++ pull request.
 | `vast_macro_fuzzer` | VAST macro expansion with known, unknown, repeated and malformed tokens |
 | `settings_value_parser_fuzzer` | The settings `key=value` parser and type-aware value parser ([settings runtime](../../docs/architecture/settings.md)): every outcome is `InvalidArgument` or a value that satisfies its metadata and round-trips through its text form |
 | `ass_parser_fuzzer` | The bounded ASS/SSA script, Matroska event-line glue and dialogue parser ([ASS subset](../../docs/architecture/ass-subset-renderer.md)): arbitrary script bytes produce only bounded cues with valid time intervals |
+| `caption_font_fuzzer` | Desktop Matroska font attachment loading, shaping and glyph rasterisation. The seeds use the original square from the [desktop caption fixture](../antumbra/desktop_ui/captions/attached_font.mkv) as a TrueType font and as a collection with CFF and TrueType faces. |
 
 | `cmsd_parser_fuzzer` | The CMSD-Dynamic response header parser ([segment fetching](../../docs/architecture/segment-fetching.md)): every outcome is an absent hint or a positive integer within the CTA-5004 integer range |
 | `url_parser_fuzzer` | The RFC 3986 [URL parser and reference resolver](../../docs/architecture/data-sources.md): parse/print stability, dot-segment removal and resolution of a base and a reference separated by a newline |

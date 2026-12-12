@@ -16,6 +16,7 @@
 #include "umbra/base/task_runner.h"
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/player/caption_fonts.h"
 #include "umbra/player/text_track.h"
 #include "umbra/settings/store.h"
 
@@ -41,6 +42,7 @@ struct TextTrackRoutingOptions {
   std::string fallback_encoding;
   bool auto_detect_encoding = false;
   bool auto_discover_siblings = false;
+  std::shared_ptr<CaptionFontResources> caption_fonts;
   std::shared_ptr<CeaCaptionSelection> cea_selection;
 };
 

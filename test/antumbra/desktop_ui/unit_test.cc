@@ -17,9 +17,11 @@
 #include <variant>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "harness.h"
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/compose.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/embedded_font.h"
@@ -38,6 +40,7 @@
 #include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/shared_bytes.h"
 #include "scenarios.h"
 #include "umbra/observability/log.h"
 #include "umbra/player/ass_parser.h"
@@ -105,6 +108,13 @@ TEST(TextShapingTest, EmptyTextShapesToNothing) {
   EXPECT_FLOAT_EQ(shaped.advance, 0.0F);
 }
 
+TEST(TextShapingTest, KeepsEveryGlyphInALongAsciiRun) {
+  const std::string text(4096, 'A');
+  const auto shaped = Shaper().Shape(text, TextDirection::kAuto);
+  EXPECT_EQ(shaped.direction, TextDirection::kLeftToRight);
+  EXPECT_EQ(shaped.glyphs.size(), text.size());
+}
+
 TEST(TextShapingTest, MetricsDescribeAnEmBox) {
   const FontMetrics metrics = Shaper().Metrics();
   EXPECT_GT(metrics.ascent, 0.5F);
@@ -112,22 +122,113 @@ TEST(TextShapingTest, MetricsDescribeAnEmBox) {
   EXPECT_LT(metrics.ascent + metrics.descent, 1.6F);
 }
 
+CaptionFontAttachments InterAttachment() {
+  return std::make_shared<const std::vector<penumbra::SharedBytes>>(
+      std::vector{penumbra::SharedBytes::Copy(EmbeddedFontData())});
+}
+
+TEST(CaptionFontsTest, MatchesFamilyAndUsesBundledGlyphsForMissingClusters) {
+  const CaptionFonts fonts(InterAttachment());
+  const auto* face = fonts.Match("iNtEr", false, false);
+  ASSERT_NE(face, nullptr);
+  EXPECT_EQ(fonts.Find(face->id), face);
+  for (const auto direction :
+       {TextDirection::kLeftToRight, TextDirection::kRightToLeft}) {
+    const auto shaped = face->Shape("A\U000F0000B", direction, Shaper());
+    ASSERT_EQ(shaped.glyphs.size(), 3U);
+    EXPECT_EQ(shaped.glyphs.front().face_id, face->id);
+    EXPECT_EQ(shaped.glyphs.at(1).face_id, 0U);
+    EXPECT_EQ(shaped.glyphs.at(1).cluster, 1U);
+    EXPECT_EQ(shaped.glyphs.back().face_id, face->id);
+  }
+}
+
+TEST(CaptionFontsTest, SkipsAnIncompleteFontAndUsesTheNextAttachment) {
+  const auto attachments =
+      std::make_shared<const std::vector<penumbra::SharedBytes>>(
+          std::vector{penumbra::SharedBytes::Copy(EmbeddedFontData().first(4)),
+                      penumbra::SharedBytes::Copy(EmbeddedFontData())});
+  const CaptionFonts fonts(attachments);
+  EXPECT_NE(fonts.Match("Inter", false, false), nullptr);
+  EXPECT_EQ(fonts.Find(2), nullptr);
+}
+
+TEST(CaptionFontsTest, InvalidCollectionDirectoriesLeaveTheNextFontItsBudget) {
+  const std::vector<std::uint8_t> header{'t', 't', 'c', 'f', 0, 1,
+                                         0,   0,   0,   0,   0, 64};
+  auto oversized = header;
+  oversized.back() = 65;
+  oversized.resize(header.size() + (65 * sizeof(std::uint32_t)));
+  auto missing_signature_fields = header;
+  missing_signature_fields.at(5) = 2;
+  missing_signature_fields.resize(header.size() + (64 * sizeof(std::uint32_t)));
+  for (const auto& directory : {header, oversized, missing_signature_fields}) {
+    const auto attachments =
+        std::make_shared<const std::vector<penumbra::SharedBytes>>(
+            std::vector{penumbra::SharedBytes::Copy(directory),
+                        penumbra::SharedBytes::Copy(EmbeddedFontData())});
+    const CaptionFonts fonts(attachments);
+    ASSERT_NE(fonts.Match("Inter", false, false), nullptr);
+    EXPECT_EQ(fonts.Find(2), nullptr);
+  }
+}
+
+TEST(CaptionFontsTest, ShapesLongRunsWithTheBundledFace) {
+  const CaptionFonts fonts(InterAttachment());
+  const auto* face = fonts.Match("Inter", false, false);
+  ASSERT_NE(face, nullptr);
+  std::string text(4096, 'A');
+  const auto attached = face->Shape(text, TextDirection::kAuto, Shaper());
+  ASSERT_EQ(attached.glyphs.size(), text.size());
+  EXPECT_EQ(attached.glyphs.back().face_id, face->id);
+  text += 'A';
+  const auto bundled = face->Shape(text, TextDirection::kRightToLeft, Shaper());
+  EXPECT_EQ(bundled.direction, TextDirection::kRightToLeft);
+  ASSERT_EQ(bundled.glyphs.size(), text.size());
+  EXPECT_EQ(bundled.glyphs.front().cluster, text.size() - 1);
+  EXPECT_TRUE(std::ranges::all_of(bundled.glyphs, [](const ShapedGlyph& glyph) {
+    return glyph.face_id == 0;
+  }));
+}
+
+TEST(CaptionFontsTest, UnavailableFamiliesReportFallbackOncePerCollection) {
+  class CapturingSink final : public umbra::observability::Sink {
+   public:
+    void Write(const umbra::observability::LogRecord& record) override {
+      if (record.message ==
+          "ASS caption font unavailable; using the bundled fallback") {
+        ++warnings;
+      }
+    }
+    int warnings = 0;
+  };
+  const auto sink = std::make_shared<CapturingSink>();
+  umbra::observability::SetSink(sink);
+  for (int playback = 0; playback < 2; ++playback) {
+    const CaptionFonts fonts(nullptr);
+    EXPECT_EQ(fonts.Match("Missing", false, false), nullptr);
+    EXPECT_EQ(fonts.Match("Missing", false, false), nullptr);
+  }
+  umbra::observability::SetSink(nullptr);
+  EXPECT_EQ(sink->warnings, 2);
+}
+
 TEST(GlyphAtlasTest, RasterisesOnceAndReusesTheEntry) {
   const std::unique_ptr<FontFace> face = *FontFace::Create(EmbeddedFontData());
   GlyphAtlas atlas(256);
   const ShapedText shaped = Shaper().Shape("H", TextDirection::kLeftToRight);
   const auto first = atlas.Lookup(*face, shaped.glyphs.front().glyph, 16.0F);
-  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(first.ok());
   EXPECT_GT(first->width, 0);
   EXPECT_TRUE(atlas.Dirty());
   atlas.ClearDirty();
   const auto second = atlas.Lookup(*face, shaped.glyphs.front().glyph, 16.0F);
-  ASSERT_TRUE(second.has_value());
+  ASSERT_TRUE(second.ok());
   EXPECT_EQ(first->u0, second->u0);
   EXPECT_FALSE(atlas.Dirty());
   EXPECT_EQ(atlas.GlyphCount(), 1U);
   const auto larger = atlas.Lookup(*face, shaped.glyphs.front().glyph, 32.0F);
-  ASSERT_TRUE(larger.has_value());
+  ASSERT_TRUE(larger.ok());
   EXPECT_GT(larger->width, first->width);
 }
 
@@ -135,14 +236,25 @@ TEST(GlyphAtlasTest, ReportsFullnessAndRecoversAfterReset) {
   const std::unique_ptr<FontFace> face = *FontFace::Create(EmbeddedFontData());
   GlyphAtlas atlas(32);
   const ShapedText shaped = Shaper().Shape("HW", TextDirection::kLeftToRight);
-  EXPECT_TRUE(
-      atlas.Lookup(*face, shaped.glyphs.at(0).glyph, 20.0F).has_value());
-  EXPECT_FALSE(
-      atlas.Lookup(*face, shaped.glyphs.at(1).glyph, 28.0F).has_value());
+  EXPECT_TRUE(atlas.Lookup(*face, shaped.glyphs.at(0).glyph, 20.0F).ok());
+  EXPECT_FALSE(atlas.Lookup(*face, shaped.glyphs.at(1).glyph, 28.0F).ok());
   atlas.Reset();
   EXPECT_EQ(atlas.GlyphCount(), 0U);
-  EXPECT_TRUE(
-      atlas.Lookup(*face, shaped.glyphs.at(1).glyph, 20.0F).has_value());
+  EXPECT_TRUE(atlas.Lookup(*face, shaped.glyphs.at(1).glyph, 20.0F).ok());
+}
+
+TEST(GlyphAtlasTest, RejectsInvalidSizesBeforeQuantisingOrRasterising) {
+  const auto face = FontFace::Create(EmbeddedFontData());
+  ASSERT_TRUE(face.ok());
+  GlyphAtlas atlas(32);
+  for (const float size : {0.0F, -1.0F, std::numeric_limits<float>::infinity(),
+                           std::numeric_limits<float>::quiet_NaN(),
+                           std::numeric_limits<float>::max()}) {
+    EXPECT_FALSE((*face)->Rasterise(0, size));
+    EXPECT_TRUE(
+        absl::IsInvalidArgument(atlas.Lookup(**face, 0, size).status()));
+  }
+  EXPECT_EQ(atlas.GlyphCount(), 0U);
 }
 
 TEST(IconTest, MapsTokensAndFallsBackToADot) {
@@ -792,7 +904,8 @@ class ComposeTest : public LayoutTest {
                        std::int64_t media_time_us, Size viewport,
                        penumbra::CaptionPreferences preferences = {},
                        Rect video_rect = {}, float chrome_alpha = 0,
-                       CaptionLayoutOptions caption_layout = {}) {
+                       CaptionLayoutOptions caption_layout = {},
+                       const CaptionFonts* fonts = nullptr) {
     layout_ = Compute(testing::Playing, viewport);
     FrameInput input;
     input.view_model = snapshot_.get();
@@ -803,6 +916,7 @@ class ComposeTest : public LayoutTest {
     input.chrome_alpha = chrome_alpha;
     input.viewport = viewport;
     input.video_rect = video_rect;
+    input.caption_fonts = fonts;
     input.captions = &cues;
     input.media_time_us = media_time_us;
     input.caption_preferences = preferences;
@@ -839,6 +953,42 @@ std::vector<Rect> CaptionBoxes(const DrawList& list) {
     }
   }
   return boxes;
+}
+
+TEST_F(ComposeTest, ExplicitFamilyPreferenceOverridesTheAttachedAuthorFont) {
+  const CaptionFonts fonts(InterAttachment());
+  auto cue = CaptionCue("A");
+  cue.ass_placement = umbra::player::AssCuePlacement::kAligned;
+  cue.runs.front().font_family = "Inter";
+  penumbra::CaptionPreferences preferences;
+  const auto render = [&] {
+    return RunCaptions({cue}, 500000, Size{480, 270}, preferences, {}, 0, {},
+                       &fonts);
+  };
+  const auto attached = render();
+  ASSERT_EQ(attached.Size(), 2U);
+  EXPECT_NE(std::get<GlyphCommand>(attached.Commands().back()).face_id, 0U);
+  preferences.font_family = penumbra::CaptionFontFamily::kMonospaceSans;
+  const auto preferred = render();
+  ASSERT_EQ(preferred.Size(), 2U);
+  EXPECT_EQ(std::get<GlyphCommand>(preferred.Commands().back()).face_id, 0U);
+}
+
+TEST_F(ComposeTest, ChecksAttachedRunLengthBeforeSplittingCaptionLines) {
+  const CaptionFonts fonts(InterAttachment());
+  auto cue = CaptionCue(std::string(2048, 'A') + '\n' + std::string(2048, 'B'));
+  cue.ass_placement = umbra::player::AssCuePlacement::kAligned;
+  cue.runs.front().font_family = "Inter";
+  const auto list =
+      RunCaptions({cue}, 500000, Size{480, 270}, {}, {}, 0, {}, &fonts);
+  std::size_t glyphs = 0;
+  for (const auto& command : list.Commands()) {
+    if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      ASSERT_EQ(glyph->face_id, 0U);
+      ++glyphs;
+    }
+  }
+  EXPECT_EQ(glyphs, 4096U);
 }
 
 TEST_F(ComposeTest, RendersParsedAssPositionAndFade) {
@@ -2450,6 +2600,40 @@ class OverlayBuilderTest : public ::testing::Test {
   }
 };
 
+TEST_F(OverlayBuilderTest,
+       KeepsFaceLocalGlyphIdsSeparateUntilTheSourceChanges) {
+  const auto fonts = std::make_shared<const CaptionFonts>(InterAttachment());
+  const auto* face = fonts->Match("Inter", false, false);
+  ASSERT_NE(face, nullptr);
+  auto builder = MakeBuilder();
+  DrawList list = TextList('A', 20.0F);
+  list.DrawGlyph(GlyphOf('A'), Point{50, 40}, 20, Rgba{1, 1, 1, 1}, face->id);
+  builder->SetDrawList(std::move(list), fonts);
+  ASSERT_TRUE(builder->BuildOverlay(Target()).ok());
+  EXPECT_EQ(builder->AtlasGlyphCount(), 2U);
+  builder->SetDrawList(TextList('A', 20.0F));
+  ASSERT_TRUE(builder->BuildOverlay(Target()).ok());
+  EXPECT_EQ(builder->AtlasGlyphCount(), 1U);
+}
+
+TEST_F(OverlayBuilderTest, UsesBundledMissingGlyphWhenAnAttachedOutlineFails) {
+  const auto fonts = std::make_shared<const CaptionFonts>(InterAttachment());
+  const auto* face = fonts->Match("Inter", false, false);
+  ASSERT_NE(face, nullptr);
+  auto builder = MakeBuilder();
+  DrawList list = TextList('H', 20.0F);
+  list.DrawGlyph(std::numeric_limits<std::uint32_t>::max(), Point{50, 40}, 20,
+                 Rgba{1, 1, 1, 1}, face->id);
+  builder->SetDrawList(std::move(list), fonts);
+  for (int frame = 0; frame < 2; ++frame) {
+    auto overlay = builder->BuildOverlay(Target());
+    ASSERT_TRUE(overlay.ok());
+    EXPECT_EQ(overlay->vertices.size(), 12U);
+    EXPECT_EQ(builder->AtlasGlyphCount(), 3U);
+  }
+  EXPECT_TRUE(face->reported_invalid_outline);
+}
+
 TEST_F(OverlayBuilderTest, RequiresAFontAndAPositiveAtlas) {
   EXPECT_FALSE(UiOverlayBuilder::Create(nullptr).ok());
   const std::shared_ptr<const FontFace> face =
@@ -2567,8 +2751,8 @@ TEST_F(OverlayBuilderTest, CopiesTheDirtyRegionRowByRow) {
   ASSERT_TRUE(builder->BuildOverlay(Target()).ok());
   GlyphAtlas reference(256);
   const std::unique_ptr<FontFace> face = *FontFace::Create(EmbeddedFontData());
-  ASSERT_TRUE(reference.Lookup(*face, GlyphOf('H'), 16.0F).has_value());
-  ASSERT_TRUE(reference.Lookup(*face, GlyphOf('W'), 16.0F).has_value());
+  ASSERT_TRUE(reference.Lookup(*face, GlyphOf('H'), 16.0F).ok());
+  ASSERT_TRUE(reference.Lookup(*face, GlyphOf('W'), 16.0F).ok());
   builder->SetDrawList(TextList('W', 16.0F));
   const auto frame = builder->BuildOverlay(Target());
   ASSERT_TRUE(frame.ok());

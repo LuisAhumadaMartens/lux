@@ -82,6 +82,7 @@ The demuxer reports through a `DemuxerOutput` that the caller supplies at constr
 | `OnSeekMap` | A `SeekMap`: `IsSeekable()`, `Duration()` and `SeekPointFor(time)`, which returns the time and byte offset of the nearest sync point at or before the target. A map is immutable; the demuxer emits a new one when it learns more (for example when a `sidx` box arrives). |
 | `OnSample` | A `penumbra::EncodedSample`, **unchanged from #51**: exact `Timestamp`s in the track's time base, key-frame and discontinuity flags, a `config_change` on the first sample of a new sample description, and `trim_start` and `trim_end`. |
 | `OnMetadataStream`, `OnTimedMetadata` | Timed metadata as separate streams, see below. |
+| `OnFontAttachments` | A replacement set of owned font payloads for the current Matroska segment. An empty set clears the previous fonts. |
 | `OnProducerReferenceTime` | A `prft` box: track, NTP timestamp and the matching media time. Nothing else produces live-latency references. |
 
 `codec_config` of a stream is the configuration record as the container stores it: the `avcC`, `hvcC`, `av1C`,

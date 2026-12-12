@@ -86,6 +86,11 @@ inline constexpr uint32_t kIdTags = 0x1254C367;
 inline constexpr uint32_t kIdChapters = 0x1043A770;
 inline constexpr uint32_t kIdAttachments = 0x1941A469;
 
+inline constexpr uint32_t kIdAttachedFile = 0x61A7;
+inline constexpr uint32_t kIdFileName = 0x466E;
+inline constexpr uint32_t kIdFileMediaType = 0x4660;
+inline constexpr uint32_t kIdFileData = 0x465C;
+
 inline constexpr uint32_t kIdTrackEntry = 0xAE;
 inline constexpr uint32_t kIdTrackNumber = 0xD7;
 inline constexpr uint32_t kIdTrackType = 0x83;

@@ -17,6 +17,12 @@
 
 namespace umbra::demux::test {
 
+void RecordingOutput::OnFontAttachments(
+    const std::vector<penumbra::SharedBytes>& fonts) {
+  font_attachments = fonts;
+  font_announcement_sample_counts.push_back(samples.size());
+}
+
 void RecordingOutput::OnStreams(std::vector<penumbra::StreamInfo> declared) {
   streams = std::move(declared);
   ++stream_announcements;

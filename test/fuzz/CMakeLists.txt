@@ -28,6 +28,14 @@ if(TARGET lux_cli_scenario)
     LIBRARIES lux_cli_scenario)
 endif()
 
+if(TARGET lux::desktop_ui)
+  lux_add_fuzz_target(
+    NAME caption_font_fuzzer
+    SOURCES caption_font_fuzzer/caption_font_fuzzer.cc
+    CORPUS caption_font_fuzzer/corpus
+    LIBRARIES lux::desktop_ui)
+endif()
+
 if(TARGET penumbra::desktop_http_range)
   lux_add_fuzz_target(
     NAME http_content_range_fuzzer
