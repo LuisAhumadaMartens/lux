@@ -20,6 +20,7 @@
 #include "penumbra/interface/stream_info.h"
 #include "scenarios.h"
 #include "ui_rig.h"
+#include "umbra/player/ass_parser.h"
 #include "umbra/player/text_track.h"
 #include "umbra/player/text_track_routing.h"
 #include "umbra/text/cea_decoder.h"
@@ -266,6 +267,53 @@ TEST_P(CaptionGoldenTest, ImscTextInMp4Sample) {
 
 TEST_P(CaptionGoldenTest, AssSubset) {
   PayloadGolden("caption_ass_subset", "subset.ass");
+}
+
+TEST_P(CaptionGoldenTest, AssPlacementAndOverrides) {
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
+      *track, Fixture("placement.ass"), "", false, 0.0));
+  auto active = ActiveAt(*track, kPresentationOffsetSeconds);
+  ASSERT_EQ(active.size(), 2U);
+  ASSERT_EQ(active.front().runs.size(), 1U);
+  EXPECT_EQ(active.front().runs.front().text,
+            "Event margin\nSecond\xC2\xA0line");
+  Golden("caption_ass_placement", std::move(active),
+         kPresentationOffsetSeconds);
+}
+
+TEST_P(CaptionGoldenTest, SsaLegacyAlignmentAndFade) {
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
+      *track, Fixture("fade.ssa"), "", false, 0.0));
+  constexpr double kFadeInSeconds = 1.25;
+  constexpr double kOpaqueSeconds = 2.5;
+  constexpr double kFadeOutSeconds = 4.0;
+  Golden("caption_ssa_fade_in", ActiveAt(*track, kFadeInSeconds),
+         kFadeInSeconds);
+  Golden("caption_ssa_opaque", ActiveAt(*track, kOpaqueSeconds),
+         kOpaqueSeconds);
+  Golden("caption_ssa_fade_out", ActiveAt(*track, kFadeOutSeconds),
+         kFadeOutSeconds);
+}
+
+TEST_P(CaptionGoldenTest, AssUnsupportedTagsRenderStyledFallback) {
+  const std::string script = Fixture("degraded.ass");
+  const auto parsed = umbra::player::AssParser::Parse(script);
+  ASSERT_EQ(parsed.warnings.size(), 1U);
+  EXPECT_EQ(parsed.warnings.front().reason,
+            "out-of-subset override tags degraded to styled text");
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(*track, script, "",
+                                                            false, 0.0));
+  auto active = ActiveAt(*track, kPresentationOffsetSeconds);
+  ASSERT_EQ(active.size(), 1U);
+  ASSERT_EQ(active.front().runs.size(), 1U);
+  const auto& run = active.front().runs.front();
+  EXPECT_EQ(run.text, "Styled fallback");
+  EXPECT_DOUBLE_EQ(run.font_size, 12.0);
+  EXPECT_EQ(run.foreground_argb, 0xFFFFD060U);
+  Golden("caption_ass_degraded", std::move(active), kPresentationOffsetSeconds);
 }
 
 TEST_P(CaptionGoldenTest, Cea608PopOn) {

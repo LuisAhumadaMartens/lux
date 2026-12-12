@@ -288,10 +288,13 @@ queue < low watermark ──demand{frames wanted, frames queued, context time, l
 
 - The worklet keeps at most one demand outstanding. Its low watermark is 100 ms and it asks for enough to reach
   200 ms. Both are constants of the worklet until measurement on devices (#143) says otherwise.
-- A demand that finds the ring empty answers with fewer frames, or none. The worklet plays silence for what it lacks
-  and counts it as an underrun, which reaches the reference player as a short read.
+- The sink can return fewer frames than requested. If the sink writes nothing, the driver posts an empty reply so the
+  worklet can ask again on the next render quantum. The worklet plays silence for missing frames and reports the
+  total underrun frames for the current epoch with each demand. The reference player observes short ring reads.
 - `Discard` (a seek or flush) empties the worklet's queue and starts a new demand epoch. Samples written for an old
   epoch are dropped by the worklet.
+- The worklet timestamps each demand at the end of the render quantum, when its reported queue depth applies.
+  The driver copies samples out of module memory before transferring the backing buffer to the worklet.
 
 ### Latency and the clock
 
@@ -329,6 +332,9 @@ Stopping the sink detaches the demand handler before closing the driver and rele
 `navigator.userActivation.hasBeenActive` decides synchronously where it exists; elsewhere the state follows the
 `resume()` promise. Not allowed reaches Umbra as `PortError{PermissionDenied, kPlatform, kTransient}`, and the next
 `Resume` tries again. The context is never suspended once running: a paused player reads silence from the ring.
+The browser starts the context during the resume call and reports it as running once the worklet node connects.
+If worklet setup fails, the driver reports an output error that requires recreating the output. The demo packages
+the worklet at the module-relative URL used by the controller.
 
 ## Threads and re-entry
 

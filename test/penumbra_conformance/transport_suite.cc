@@ -6,9 +6,14 @@
 #include <mutex>
 #include <optional>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten/em_js.h>
+#else
+#include <thread>
+#endif
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -23,8 +28,24 @@
 namespace penumbra::conformance {
 namespace {
 
+#ifdef __EMSCRIPTEN__
+EM_ASYNC_JS(void, YieldToBrowser, (), {
+  await new Promise(function(resolve) {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = function() {
+      channel.port1.close();
+      channel.port2.close();
+      resolve();
+    };
+    channel.port2.postMessage(null);
+  });
+});
+#endif
+
 constexpr std::chrono::seconds kWait{60};
+#ifndef __EMSCRIPTEN__
 constexpr std::chrono::milliseconds kSlice{5};
+#endif
 constexpr size_t kAllEvents = static_cast<size_t>(-1);
 constexpr size_t kChunkCount = 8;
 constexpr size_t kChunkSize = 4096;
@@ -99,11 +120,13 @@ class TransportRecorder final : public HttpTransportCallbacks {
     return record_;
   }
 
+#ifndef __EMSCRIPTEN__
   void WaitForChange(size_t seen) const {
     std::unique_lock lock(mutex_);
     changed_.wait_for(lock, kSlice,
                       [&] { return record_.order.size() != seen; });
   }
+#endif
 
  private:
   void Note(TransportEvent event) {
@@ -164,7 +187,11 @@ bool Drive(PortHarness& harness, bool stepped,
     if (stepped || std::chrono::steady_clock::now() >= deadline) {
       return false;
     }
+#ifdef __EMSCRIPTEN__
+    YieldToBrowser();
+#else
     recorder.WaitForChange(record.order.size());
+#endif
   }
 }
 
@@ -182,7 +209,11 @@ absl::Status StopTransport(HttpTransport& transport) {
         std::chrono::steady_clock::now() >= deadline) {
       return status;
     }
+#ifdef __EMSCRIPTEN__
+    YieldToBrowser();
+#else
     std::this_thread::yield();
+#endif
   }
 }
 
@@ -269,7 +300,11 @@ TEST_P(TransportConformance, HeadPrecedesTheBodyAndOneCompletionEndsIt) {
   EXPECT_EQ(metrics.status, 200);
   EXPECT_EQ(metrics.body_bytes, record.body.size());
   EXPECT_EQ(metrics.final_url, record.heads.front().final_url);
-  EXPECT_EQ(metrics.protocol, record.heads.front().protocol);
+  const HttpProtocol head_protocol = record.heads.front().protocol;
+  if (!Has(Capability::kCoarseHttpTiming) ||
+      head_protocol != HttpProtocol::kUnknown) {
+    EXPECT_EQ(metrics.protocol, head_protocol);
+  }
   if (Has(Capability::kTransportStep)) {
     EXPECT_EQ(record.arrivals.size(), fixture.chunks.size());
   }

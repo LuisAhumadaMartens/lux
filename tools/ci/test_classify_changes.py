@@ -156,6 +156,8 @@ class ClassifyChangesTest(unittest.TestCase):
 
     def test_wasm_classifier_selects_fetch_transport_inputs(self):
         for path in ("penumbra/web/fetch_http_transport.cc",
+                     "test/penumbra_conformance/transport_suite.cc",
+                     "test/penumbra_conformance/include/penumbra_conformance/port_harness.h",
                      "tools/site/scripts/fetch-transport.browser.test.mjs"):
             with self.subTest(path=path), mock.patch.object(
                     classify_changes, "changed_files", return_value=[path]):

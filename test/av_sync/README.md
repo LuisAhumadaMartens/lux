@@ -171,6 +171,15 @@ diagnostic when FFmpeg or an SDL GPU backend is unavailable.
 The CI workflows pass `--require-gpu` so GPU availability is a hard requirement
 there; their existing capture runs use the default rate.
 
+The capture metadata records the cost of the offscreen presenter. It polls the
+player's clock at 2 ms intervals and submits GPU work only when a new frame is
+due. `presenter_iterations` counts the polls that slept.
+`presenter_oversleep_p95_ms` and `presenter_oversleep_max_ms` measure how late
+those polls woke. `presenter_frames` counts completed frame captures.
+`presenter_cost_p95_ms` and `presenter_cost_max_ms` measure the time to prepare,
+submit, read back, and measure a frame. Compare both timings with the clip's
+frame interval when investigating missing flashes or late video.
+
 Run strict real-playback checks explicitly:
 
 ```sh

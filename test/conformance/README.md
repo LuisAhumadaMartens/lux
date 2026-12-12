@@ -199,6 +199,7 @@ The clips have closed GOPs and 48 kHz stereo audio. The short clips last 10 s.
 | `stamped-h264-aac-60fps-mp4` | H.264 High 3.1 and AAC in MP4, 60 fps, a key frame every 60 frames. |
 | `stamped-h264-aac-bframes-mp4` | H.264 High 3.0 with up to three consecutive B-frames, so that decode order differs from presentation order. |
 | `stamped-ladder-hls-ts`, `stamped-ladder-hls-fmp4`, `stamped-ladder-dash` | A ladder of three renditions for switch tests, as an HLS multivariant playlist with transport stream segments, one with fragmented MP4 segments, and a DASH presentation with a segment timeline. Rendition 0 is 320 by 180 at 400 kb/s, rendition 1 is 480 by 270 at 900 kb/s and rendition 2 is 640 by 360 at 1800 kb/s. Each frame carries its rendition number as the stream number. A key frame every 30 frames and two-second segments keep the segments of all renditions aligned. The audio is muxed into every HLS variant and is a separate adaptation set in the DASH presentation. |
+| `stamped-rebase-hls-ts` | A single HLS media playlist that joins two separate H.264 and AAC encodes of 6 s and 4 s with `EXT-X-DISCONTINUITY`. The second encode starts at transport stream time 3600 s, an hour after the first, and its frame stamps and tone continue where the first ended. The first encode's last AAC frames end 37 ms after the playlist boundary, so the player discards 1792 audio frames at the join and the play-through test allows exactly that many. |
 
 Each entry has an expectation for [`tools/evidence/check.py`](../../tools/evidence/check.py) in
 [`evidence/<id>.expect.json`](evidence/): the frame rate, the frame count, the key frame interval and, for every
@@ -268,6 +269,14 @@ This stream puts its period boundaries on whole minutes of the presentation time
 and video timestamps to meet within 1 ms at each of at least five shared boundaries. It also rejects playback
 errors, port starvation, `waiting` or `stalled` events after playback starts, and pauses of more than
 500 ms between consecutive outputs at either sink.
+
+The windowed `conformance.dash_playback.dashif-livesim2-testpic-2s-stpp` test
+downloads the first three segments of the [DASH-IF subtitle vector](https://livesim.dashif.org/vod/testpic_2s/Manifest_stpp.mpd)
+to a temporary directory and serves them over loopback. It keeps the original
+subtitle fragments and bounds the manifest to six seconds. The desktop player
+must complete playback and present video and the authored caption for each
+second at its corresponding media time. The test uses the same network
+opt-in as the other published DASH vectors and requires a desktop display.
 
 ## Apple HLS examples
 
@@ -366,9 +375,13 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
   result to the ones that file requires, and `ALLOW key=value` sets a field of the expectation's `allow` object
   (a pair is written `av_offset_us=-60000,40000`). The merged expectation is saved with the run.
 - `SCENARIO` is a scenario file that `lux-cli --scenario` applies, relative to this directory. `SET` passes a
-  setting with `--set`. Software decoding (`decode.prefer_hardware=never`) is always selected, so that stamps are
-  readable. A progressive clip plays from a file URL and any other clip from a loopback HTTP server that answers
-  range requests.
+  setting with `--set`. Headless playback selects software decoding (`decode.prefer_hardware=never`) so that
+  stamps are readable. A progressive clip plays from a file URL and any other clip from a loopback HTTP server
+  that answers range requests.
+- `WINDOWED` uses the desktop window and the default decoder preference. Set `LUX_RUN_WINDOWED_CONFORMANCE=1`
+  and keep the window visible. Hardware frames can lack readable stamps. The `windowed_plain` cases require
+  at least 298 of 300 frames to reach the sink, playback completion and zero `waiting` events after startup.
+  The two-frame allowance covers skips observed near startup when more than one frame is due for a refresh.
 - `PLAIN_MANIFEST` serves the entry manifest at the extensionless path `/manifest` with media type `text/plain`.
   The `headless_plain` cases use this transport for the stamped HLS MPEG-TS and DASH ladders and check that
   all frames reach the sink in order without playback stalling. The DASH case is registered when the configured

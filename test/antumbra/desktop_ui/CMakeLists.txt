@@ -16,7 +16,8 @@ gtest_discover_tests(desktop_ui_unit_test
 
 file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/actual")
 add_executable(desktop_ui_golden_test
-  gpu_test.cc caption_golden_test.cc presenter_window_test.cc window_test.cc
+  gpu_test.cc caption_golden_test.cc dash_stpp_window_test.cc
+  presenter_window_test.cc window_test.cc
   "${PROJECT_SOURCE_DIR}/test/penumbra_desktop/offscreen_presenter.cc")
 target_include_directories(desktop_ui_golden_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -52,7 +53,7 @@ gtest_discover_tests(desktop_ui_golden_test
   PROPERTIES ${_golden_properties})
 gtest_discover_tests(desktop_ui_golden_test
   TEST_PREFIX "desktop_ui_golden_test."
-  TEST_FILTER "*Window*"
+  TEST_FILTER "*Window*-DashStppWindowConformance.*"
   DISCOVERY_TIMEOUT 60
   PROPERTIES ${_golden_properties} RESOURCE_LOCK lux_display_link_window)
 

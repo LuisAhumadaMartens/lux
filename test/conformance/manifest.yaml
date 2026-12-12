@@ -1199,6 +1199,38 @@ entries:
           codec: mp4a.40.2
           sample_rate: 48000
           channels: 2
+  - id: stamped-rebase-hls-ts
+    title: Stamped HLS presentation joining two encodes whose transport stream timestamps are an hour apart
+    kind: generated
+    generator: test/conformance/generators/stamped.sh
+    file: stamped_rebase_hls_ts.m3u8
+    provenance: Every video frame carries a machine-readable frame stamp (stream number and frame index, read back by frame_stamp_tool) in its top-left quarter over a moving FFmpeg testsrc2 picture, with a continuous stereo tone at 1 kHz left and 2 kHz right, as two separate H.264 and AAC encodes of 6 s and 4 s at 30 fps joined by an EXT-X-DISCONTINUITY tag, the second starting at transport stream time 3600 s, with frame indices and the tone continuing across the join, and closed GOPs of 30 frames in two-second segments, written by the committed generator.
+    licence:
+      spdx: Apache-2.0
+      url: https://www.apache.org/licenses/LICENSE-2.0
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
+    redistributable: true
+    protocol: hls
+    container: hls
+    codecs: [avc1.64001e, mp4a.40.2]
+    tags: [hls, ts, h264, aac, discontinuities, media-playlist, stamped, generated]
+    platforms: [linux, macos]
+    expected:
+      outcome: plays
+      duration:
+        value: 10
+        timescale: 1
+      tracks:
+        - type: video
+          codec: avc1.64001e
+          width: 640
+          height: 360
+          frame_rate: 30
+          frames: 300
+        - type: audio
+          codec: mp4a.40.2
+          sample_rate: 48000
+          channels: 2
   - id: stamped-ladder-hls-fmp4
     title: Stamped HLS ladder of three H.264 and AAC renditions in fragmented MP4 segments
     kind: generated
@@ -1335,6 +1367,31 @@ text_golden_cases:
     format: ass
     source: sidecar
     golden: caption_ass_subset.png
+    style_keys: []
+  - id: text-golden-ass-placement
+    format: ass
+    source: sidecar
+    golden: caption_ass_placement.png
+    style_keys: []
+  - id: text-golden-ssa-fade-in
+    format: ass
+    source: sidecar
+    golden: caption_ssa_fade_in.png
+    style_keys: []
+  - id: text-golden-ssa-opaque
+    format: ass
+    source: sidecar
+    golden: caption_ssa_opaque.png
+    style_keys: []
+  - id: text-golden-ssa-fade-out
+    format: ass
+    source: sidecar
+    golden: caption_ssa_fade_out.png
+    style_keys: []
+  - id: text-golden-ass-degraded
+    format: ass
+    source: sidecar
+    golden: caption_ass_degraded.png
     style_keys: []
   - id: text-golden-cea608-blank
     format: cea-608

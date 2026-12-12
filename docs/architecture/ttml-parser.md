@@ -24,17 +24,22 @@ contain two positive integers separated by XML whitespace.
 When no tick rate is specified, the default is one tick per second without an explicit frame rate; otherwise it is
 the effective frame rate multiplied by the sub-frame rate.
 
-Text-track routing assigns `stpp` cue identifiers uniquely within the track across documents. Each document's
-sample-relative times are offset by the sample presentation time, including composition offsets. DASH text loading
-maps that time from the track media timeline to the presentation timeline using the period start and presentation
-time offset; timestamps are rounded to microseconds. Already-mapped in-band samples are not mapped a second time.
-Samples with unknown, unrepresentable or negative presentation times are not routed. Cue times are not clipped to
-sample or period boundaries.
+Text-track routing assigns `stpp` cue identifiers uniquely within the track across documents. In a dedicated DASH
+text track, TTML cue times follow the track composition timeline described in
+[ISO/IEC 14496-30, clause 5.3](https://cdn.standards.iteh.ai/samples/82615/e5c86c4bbf2b4232aa3a5675430c8d91/ISO-IEC-14496-30-2018-Amd-1-2022.pdf#page=3).
+The loader intersects cues with the sample's composition interval and the DASH period. It uses the end of that
+interval for a paragraph with no resolved end. The sample's MP4 edit-list shift, the period start, and the DASH
+presentation time offset then map the result onto the presentation timeline. The loader rounds sample timestamps
+to microseconds.
+
+The in-band MP4 path still adds the sample PTS to TTML cue times. It receives timestamps after edit-list
+adjustments or adaptive rebasing, so aligning that path with the track composition timeline requires preserving
+the original timing through demux and routing.
 
 This path is limited to resolved text indexes, the first representation and first initialisation section, up to 4096
-segments, and MP4 text signalled with the exact codec `stpp`. The text loader does not apply byte ranges or refresh
-live text indexes, and does not decrypt samples or extract image subsamples. Full `stpp` playback and verification
-against DASH conformance streams remain open.
+segments, and MP4 text signalled with the exact codec `stpp`.
+The subtitle loader resolves relative initialisation and segment URLs against the effective MPD URL.
+Byte ranges, live text index refreshes, encrypted samples, and image subsamples remain outside this path.
 
 Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` values. The current player cue model
 retains basic bold, italic, underline, language, direction, writing orientation, ruby text, region identity, and cue
