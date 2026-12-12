@@ -18,17 +18,24 @@ SPEC.loader.exec_module(integration)
 
 class CaptureIntegrationTest(unittest.TestCase):
     def invoke(self, rate=None, analyser_result=0, phases=None, container=None,
-               first_frame=None, long=False):
+               first_frame=None, long=False, presenter_frames=1):
         commands = []
 
         def run(command, cwd=integration.ROOT):
             commands.append(command)
             if len(commands) == 2:
                 self.assertEqual(cwd, pathlib.Path(command[-2]).parent)
-                if first_frame is not None:
-                    pathlib.Path(command[-1]).write_text(json.dumps({
-                        "frames": [first_frame],
-                    }), encoding="utf-8")
+                pathlib.Path(command[-1]).write_text(json.dumps({
+                    "frames": [first_frame or {"media_time_ms": 0, "luma": 1}],
+                    "metadata": {
+                        "presenter_iterations": 20,
+                        "presenter_frames": presenter_frames,
+                        "presenter_oversleep_p95_ms": 0.2,
+                        "presenter_oversleep_max_ms": 0.3,
+                        "presenter_cost_p95_ms": 2.4,
+                        "presenter_cost_max_ms": 2.4,
+                    },
+                }), encoding="utf-8")
             if len(commands) == 3 and rate is not None and analyser_result == 0:
                 report = pathlib.Path(command[command.index("--json") + 1])
                 report.write_text(json.dumps({
@@ -62,6 +69,14 @@ class CaptureIntegrationTest(unittest.TestCase):
         self.assertNotIn("--rate", commands[1])
         self.assertIn("--enforce", commands[2])
         self.assertNotIn("--require-steady-state", commands[2])
+
+    def test_presenter_frame_count_must_match_observations(self):
+        result, commands = self.invoke(presenter_frames=2)
+        self.assertEqual(result, 1)
+        self.assertEqual(len(commands), 2)
+
+    def test_missing_presenter_timing_is_rejected(self):
+        self.assertFalse(integration.presenter_timing_is_recorded({"metadata": {}}))
 
     def test_explicit_rates_require_complete_enforced_capture(self):
         for rate, duration in (("0.5", "12"), ("1.5", "18"), ("2.0", "24")):

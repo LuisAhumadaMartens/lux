@@ -134,5 +134,6 @@ jobs:
           name: av-sync-full-${{ matrix.runner }}-${{ matrix.container }}
           path: |
             ${{ runner.temp }}/av-sync/report
+            ${{ runner.temp }}/av-sync/capture.json
             ${{ runner.temp }}/av-sync/long-capture.json
           if-no-files-found: error
