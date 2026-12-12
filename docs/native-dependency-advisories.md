@@ -410,12 +410,13 @@ OSV does not provide a fixed commit; do not assume one.
 | [OSV-2022-679](https://osv.dev/vulnerability/OSV-2022-679) | Unknown | Heap-buffer-overflow in `udiv`; no fixed commit recorded. |
 | [OSV-2026-1220](https://osv.dev/vulnerability/OSV-2026-1220) | Unknown | Uninitialized value in `str_escape`; OSV records [fix commit](https://github.com/mruby/mruby/commit/cafbd6691d971b110dcaedf64b37833d7a4f34cf), but a fixed release was not verified. |
 
-### ALSA
+## ALSA
 
 The [scheduled Linux scan](https://github.com/LuisAhumadaMartens/lux/actions/runs/48937110530/artifacts/16604013895)
 matched three advisories against `a7babcb8e6361719bf18fa96f11354d125447500`, the commit tagged `v1.2.16.1`.
 The desktop SDL dependency now uses [ALSA prerelease `1.2.17pre1`](../cmake/ports/alsa/portfile.cmake).
-Its pinned commit includes all three upstream fixes and two follow-up corrections.
+The [upstream history from the tag to the pin](https://github.com/alsa-project/alsa-lib/compare/v1.2.16.1...36c34b261b80be2d97bc885fe8ad3894abd22337)
+includes all three fixes and both corrections for sparse PCM bindings.
 
 | Advisory | Upstream fix |
 |---|---|
@@ -427,6 +428,14 @@ On 12 December 2026, querying [OSV by commit](https://google.github.io/osv.dev/p
 returned all three advisories for the release tag's commit and zero advisories for
 `36c34b261b80be2d97bc885fe8ad3894abd22337`. OSV-Scanner 2.7.1 also reported zero
 findings for the source recovered from the installed Linux package's SPDX inventory.
+OSV records a fixed commit for CVE-2026-90781. Its ranges for CVE-2026-96674 and
+CVE-2026-96675 end at the last affected tag. The upstream commits above identify
+the fixes within the subsequent development history.
+
+The [Linux x64 build](https://github.com/LuisAhumadaMartens/lux/actions/runs/48992281225/job/150689570682)
+applied both overlay patches and built ALSA in debug and release configurations.
+Its [installed licence inventory](https://github.com/LuisAhumadaMartens/lux/actions/runs/48992281225/artifacts/16624393120)
+records `1.2.17pre1` as a dynamic desktop dependency under `LGPL-2.1-or-later`.
 
 ## Other dependency findings fixed by the resolved versions
 
