@@ -1577,6 +1577,36 @@ text_golden_cases:
     source: elementary
     golden: caption_cea708_second_window.png
     style_keys: []
+  - id: text-golden-cea608-ts
+    format: cea-608
+    source: ts
+    golden: caption_cea608_ts.png
+    style_keys: []
+  - id: text-golden-cea708-ts
+    format: cea-708
+    source: ts
+    golden: caption_cea708_ts.png
+    style_keys: []
+  - id: text-golden-cea608-mp4
+    format: cea-608
+    source: mp4
+    golden: caption_cea608_mp4.png
+    style_keys: []
+  - id: text-golden-cea708-mp4
+    format: cea-708
+    source: mp4
+    golden: caption_cea708_mp4.png
+    style_keys: []
+  - id: text-golden-cea608-fmp4
+    format: cea-608
+    source: fmp4
+    golden: caption_cea608_fmp4.png
+    style_keys: []
+  - id: text-golden-cea708-fmp4
+    format: cea-708
+    source: fmp4
+    golden: caption_cea708_fmp4.png
+    style_keys: []
   - id: text-golden-right-to-left
     format: cue
     source: api
