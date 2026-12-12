@@ -1,0 +1,13 @@
+[Script Info]
+PlayResX: 240
+PlayResY: 150
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, Bold, Italic, Underline, Alignment, MarginL, MarginR, MarginV
+Style: Default,Inter,9,&H0060D0FF,0,0,0,7,12,12,10
+Style: Alternate,Inter,9,&H00FFB070,0,0,0,7,12,12,10
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:03.00,Default,,28,0,18,,Event margin\NSecond\hline
+Dialogue: 0,0:00:00.00,0:00:03.00,Alternate,,0,0,0,,{\pos(115,65)}{\1c&H50FF70&\fs13}Large {\r}reset
