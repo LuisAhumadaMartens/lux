@@ -30,7 +30,7 @@ TimeDelta FrameLookahead(double interval_ms, double rate) {
       interval_ms <= 0.0 || rate <= 0.0) {
     return TimeDelta::Zero();
   }
-  const double micros = std::round(interval_ms * 1000.0 * rate);
+  const double micros = std::round((interval_ms * rate) * 1000.0);
   if (!(micros > 0.0)) {
     return TimeDelta::Zero();
   }
@@ -131,16 +131,14 @@ void CanvasVideoSink::Release() {
   stopped_ = true;
   if (loop_ != nullptr) {
     loop_->Detach();
-    loop_.reset();
-  }
-  frames_.reset();
-  if (driver_ != nullptr) {
     if (on_screen_.has_value()) {
       driver_->Clear();
     }
     driver_->Stop();
-    driver_.reset();
+    loop_.reset();
   }
+  frames_.reset();
+  driver_.reset();
   on_screen_.reset();
 }
 

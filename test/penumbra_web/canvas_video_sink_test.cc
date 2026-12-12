@@ -316,15 +316,21 @@ TEST(CanvasVideoSinkTest, StartRejectsMisuse) {
             absl::StatusCode::kFailedPrecondition);
 }
 
-TEST(CanvasVideoSinkTest, AFailedDriverStartLeavesTheSinkStopped) {
+TEST(CanvasVideoSinkTest, AFailedDriverStartLeavesTheActiveSinkRunning) {
   Fixture fixture;
-  CanvasVideoSink second(fixture.driver, nullptr);
   ASSERT_TRUE(fixture.sink->Start(fixture.frames).ok());
 
-  EXPECT_EQ(second.Start(fixture.frames).code(),
-            absl::StatusCode::kFailedPrecondition);
-  EXPECT_EQ(second.RunFrame(MediaTime::Zero()).code(),
-            absl::StatusCode::kFailedPrecondition);
+  {
+    CanvasVideoSink second(fixture.driver, nullptr);
+    EXPECT_EQ(second.Start(fixture.frames).code(),
+              absl::StatusCode::kFailedPrecondition);
+    EXPECT_EQ(second.RunFrame(MediaTime::Zero()).code(),
+              absl::StatusCode::kFailedPrecondition);
+  }
+
+  EXPECT_FALSE(fixture.canvas->stopped);
+  fixture.Tick();
+  EXPECT_EQ(fixture.frames->requested.size(), 1U);
 }
 
 TEST(CanvasVideoSinkTest, RunFrameBeforeStartIsRefused) {
@@ -463,6 +469,8 @@ TEST(FrameLookaheadTest, IsZeroWhenThereIsNothingToLookAheadTo) {
 TEST(FrameLookaheadTest, NeverLooksFurtherThanAQuarterOfASecond) {
   EXPECT_EQ(FrameLookahead(1000.0, 1.0), TimeDelta::FromMilliseconds(250));
   EXPECT_EQ(FrameLookahead(100.0, 16.0), TimeDelta::FromMilliseconds(250));
+  EXPECT_EQ(FrameLookahead(1.0e307, 1.0e-308),
+            TimeDelta::FromMicroseconds(100));
 }
 
 }
