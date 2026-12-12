@@ -11,6 +11,8 @@
 #include "absl/time/time.h"
 #include "absl/types/span.h"
 #include "umbra/observability/metrics.h"
+#include "umbra/settings/settings_keys.h"
+#include "umbra/settings/store.h"
 
 namespace umbra::abr {
 
@@ -113,6 +115,10 @@ class DualEwmaBandwidthEstimator final : public BandwidthEstimator {
     Add(bytes, ttfb, active_transfer_time, cache_hit);
   }
 
+  void Reconfigure(BandwidthEstimatorConfig config) override {
+    config_ = config;
+  }
+
   [[nodiscard]] BandwidthEstimate GetEstimate() const override {
     const double bandwidth =
         sample_count_ == 0 ? static_cast<double>(config_.default_bandwidth_bps)
@@ -170,6 +176,18 @@ class DualEwmaBandwidthEstimator final : public BandwidthEstimator {
 std::unique_ptr<BandwidthEstimator> CreateBandwidthEstimator(
     BandwidthEstimatorConfig config) {
   return std::make_unique<DualEwmaBandwidthEstimator>(config);
+}
+
+BandwidthEstimatorConfig ReadBandwidthEstimatorConfig(
+    const settings::Snapshot& load_settings) {
+  return {.default_bandwidth_bps =
+              load_settings.Get(settings::kAbrDefaultBandwidthBps),
+          .fast_half_life_ms = absl::ToInt64Milliseconds(
+              load_settings.Get(settings::kAbrEstimatorFastHalfLifeMs)),
+          .slow_half_life_ms = absl::ToInt64Milliseconds(
+              load_settings.Get(settings::kAbrEstimatorSlowHalfLifeMs)),
+          .min_sample_bytes =
+              load_settings.Get(settings::kAbrBandwidthMinSampleBytes)};
 }
 
 }

@@ -42,7 +42,7 @@ Limit video rendition height to the output viewport in device pixels.
 
 ## `abr.default_bandwidth_bps`
 
-Bandwidth estimate in bit/s used before any sample exists, unless the app supplies a persisted estimate. The 1000000 bit/s default is provisional, in line with common player defaults, until #119 and #122 tune it. Startup picks the highest rendition that fits a conservative fraction of it.
+Bandwidth estimate in bit/s used before any sample exists, unless the app supplies a persisted estimate. The 1000000 bit/s default is in line with common player defaults. Startup picks the highest rendition that fits 0.70 of the estimate, which is this value until the player has measured a sample.
 
 | Field | Value |
 |-------|-------|
@@ -76,7 +76,7 @@ Enables adaptive rendition selection. When disabled, the selected rendition is r
 
 ## `abr.estimator.fast_half_life_ms`
 
-Half-life of the fast exponentially weighted bandwidth estimate, which reacts quickly to drops. ADR-0033 fixes the key and unit. The 2000 ms default is provisional, taken from the Shaka Player estimator, until #119 and #122 tune it. #119 owns the estimator and its relationship to the slow half-life.
+Half-life of the fast exponentially weighted bandwidth estimate, which reacts quickly to drops. ADR-0033 fixes the key and unit. The 2000 ms default is taken from the Shaka Player estimator. A new load applies the value to the player's estimator and keeps what it has measured.
 
 | Field | Value |
 |-------|-------|
@@ -94,7 +94,7 @@ Half-life of the fast exponentially weighted bandwidth estimate, which reacts qu
 
 ## `abr.estimator.slow_half_life_ms`
 
-Half-life of the slow exponentially weighted bandwidth estimate, which smooths steady-state noise. ADR-0033 fixes the key and unit. The 5000 ms default is provisional, taken from the Shaka Player estimator, until #119 and #122 tune it. #119 validates that it is not shorter than the fast half-life.
+Half-life of the slow exponentially weighted bandwidth estimate, which smooths steady-state noise. ADR-0033 fixes the key and unit. The 5000 ms default is taken from the Shaka Player estimator.
 
 | Field | Value |
 |-------|-------|
@@ -165,7 +165,7 @@ Failed rendition exclusion duration. The 60 second default follows ADR-0018; #12
 
 ## `abr.switch_buffer_ms`
 
-Buffered media required before the selection logic may switch up to a higher rendition. ADR-0033 renames the issue's seconds key to milliseconds. The 8000 ms default is provisional until #120 and #122 tune it. Switching down is never gated by this value.
+Buffered media required before the selection logic may switch up to a higher rendition. ADR-0033 renames the issue's seconds key to milliseconds. The 8000 ms default applies from the next load. Switching down is never gated by this value.
 
 | Field | Value |
 |-------|-------|

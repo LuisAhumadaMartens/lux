@@ -109,11 +109,20 @@ class FrameQueue final : public VideoFrameSource {
     if (head_ - tail_ == kCapacity) {
       return false;
     }
+    if (first_position_.is_finite() && !first_queued_us_.has_value() &&
+        Covers(frame, first_position_)) {
+      first_queued_us_ = recording_.monotonic_micros();
+    }
     Slot& slot = slots_[head_ % kCapacity];
     slot.frame = std::move(frame);
     slot.ticket = ticket;
     ++head_;
     return true;
+  }
+
+  [[nodiscard]] bool IsHoldingFirstFrame(int64_t monotonic_us) const {
+    const std::scoped_lock lock(mutex_);
+    return HoldingFirstFrame(monotonic_us);
   }
 
   size_t ExpireLate(MediaTime time, int64_t monotonic_us) {
@@ -123,7 +132,9 @@ class FrameQueue final : public VideoFrameSource {
     size_t expired = 0;
     {
       const std::scoped_lock lock(mutex_);
-      while (tail_ < head_ && IsLate(slots_[tail_ % kCapacity].frame, time)) {
+      while (tail_ < head_ && IsLate(slots_[tail_ % kCapacity].frame, time) &&
+             !(HoldingFirstFrame(monotonic_us) &&
+               Covers(slots_[tail_ % kCapacity].frame, first_position_))) {
         Slot& slot = slots_[tail_ % kCapacity];
         RecordDropped(slot.frame, slot.ticket, VideoDropReason::kLate);
         Release(slot);
@@ -165,13 +176,15 @@ class FrameQueue final : public VideoFrameSource {
     return head_ - tail_;
   }
 
-  void Clear() {
+  void Clear(MediaTime first_position) {
     {
       const std::scoped_lock lock(mutex_);
       while (tail_ < head_) {
         Release(slots_[tail_ % kCapacity]);
         ++tail_;
       }
+      first_position_ = first_position;
+      first_queued_us_.reset();
     }
     dropped_frames_.store(0, std::memory_order_relaxed);
     expired_frames_.store(0, std::memory_order_relaxed);
@@ -209,14 +222,22 @@ class FrameQueue final : public VideoFrameSource {
       selection_frames_[index] = slot.frame;
       selection_tickets_[index] = slot.ticket;
     }
-    const VideoFrameSelection selection =
-        selector_.Select({selection_frames_.data(), count}, time);
+    VideoFrameSelection selection;
+    const std::optional<size_t> first = FirstFrameIndex(count, time);
+    if (first.has_value()) {
+      selection.frame_index = first;
+      selection.dropped_frames = *first;
+    } else {
+      selection = selector_.Select({selection_frames_.data(), count}, time);
+    }
     std::optional<DecodedVideoFrame> result;
     size_t leaving = selection.dropped_frames;
     if (selection.frame_index.has_value()) {
       const size_t selected = *selection.frame_index;
       result = std::move(selection_frames_[selected]);
       const SeekTicket ticket = selection_tickets_[selected];
+      first_position_ = MediaTime::Unknown();
+      first_queued_us_.reset();
       taken_ticket_.store(ticket, std::memory_order_relaxed);
       RecordTaken(*result);
       RecordPassedOver(selected);
@@ -246,6 +267,40 @@ class FrameQueue final : public VideoFrameSource {
         return;
       }
     }
+  }
+
+  [[nodiscard]] static bool Covers(const DecodedVideoFrame& frame,
+                                   MediaTime position) {
+    if (!frame.presentation_time.is_finite() ||
+        frame.presentation_time > position) {
+      return false;
+    }
+    if (frame.duration.is_finite() && frame.duration > TimeDelta::Zero()) {
+      return position < frame.presentation_time + frame.duration;
+    }
+    return true;
+  }
+
+  [[nodiscard]] std::optional<size_t> FirstFrameIndex(size_t count,
+                                                      MediaTime time) const {
+    if (!first_queued_us_.has_value() || !time.is_finite()) {
+      return std::nullopt;
+    }
+    std::optional<size_t> found;
+    for (size_t index = 0; index < count; ++index) {
+      const DecodedVideoFrame& frame = selection_frames_[index];
+      if (frame.presentation_time <= time && Covers(frame, first_position_) &&
+          (!found.has_value() || selection_frames_[*found].presentation_time <
+                                     frame.presentation_time)) {
+        found = index;
+      }
+    }
+    return found;
+  }
+
+  [[nodiscard]] bool HoldingFirstFrame(int64_t monotonic_us) const {
+    return first_queued_us_.has_value() &&
+           monotonic_us - *first_queued_us_ < kSinkSilenceMicros;
   }
 
   [[nodiscard]] bool SinkIsPolling(int64_t monotonic_us) const {
@@ -326,6 +381,8 @@ class FrameQueue final : public VideoFrameSource {
   std::vector<SeekTicket> selection_tickets_;
   size_t head_ = 0;
   size_t tail_ = 0;
+  MediaTime first_position_ = MediaTime::Unknown();
+  std::optional<int64_t> first_queued_us_;
   VideoFrameSelector selector_;
   int32_t lateness_percent_;
   Recording recording_;
@@ -462,8 +519,7 @@ class PlayerCore final : public Player,
   [[nodiscard]] StreamFlowLimits LimitsFor(StreamType type) const;
   absl::Status ValidateSample(const Track& track,
                               const EncodedSample& sample) const;
-  void ResetGeneration(SeekTicket ticket, bool reset_clock, MediaTime position,
-                       bool align_audio);
+  void ResetGeneration(SeekTicket ticket, MediaTime position, bool is_seek);
 
   PlayerConfig config_;
   std::shared_ptr<PlayerCallbacks> callbacks_;
@@ -692,8 +748,11 @@ void PlayerCore::Update() {
   }
   RefreshUnderrunRecording();
   ApplyDecision(controller_->Update(levels), now_us);
-  if (clock_running_ || std::ranges::any_of(tracks_, [](const Track& track) {
-        return HasStagedOutput(track);
+  if (clock_running_ ||
+      std::ranges::any_of(tracks_, [now_us](const Track& track) {
+        return HasStagedOutput(track) ||
+               (track.frames != nullptr &&
+                track.frames->IsHoldingFirstFrame(now_us));
       })) {
     SchedulePoll();
   }
@@ -1367,8 +1426,8 @@ absl::Status PlayerCore::EndOfStream(SeekTicket ticket, uint32_t track_id) {
   return absl::OkStatus();
 }
 
-void PlayerCore::ResetGeneration(SeekTicket ticket, bool reset_clock,
-                                 MediaTime position, bool align_audio) {
+void PlayerCore::ResetGeneration(SeekTicket ticket, MediaTime position,
+                                 bool is_seek) {
   ticket_ = ticket;
   audio_engaged_ = false;
   audio_stalled_ = false;
@@ -1391,17 +1450,16 @@ void PlayerCore::ResetGeneration(SeekTicket ticket, bool reset_clock,
     track.staged_frames.clear();
     track.staged_audio.clear();
     track.output_end = MediaTime::Unknown();
-    track.discard_before = track.frames != nullptr && reset_clock
-                               ? position
-                               : MediaTime::Unknown();
+    track.discard_before =
+        track.frames != nullptr ? position : MediaTime::Unknown();
     track.current_frame.reset();
     if (track.frames != nullptr) {
-      track.frames->Clear();
+      track.frames->Clear(is_seek ? position : MediaTime::Unknown());
     }
     if (track.audio != nullptr) {
       track.audio->Clear();
       track.audio->SetPaused(true);
-      track.continuity.Reset(align_audio ? position : MediaTime::Unknown());
+      track.continuity.Reset(is_seek ? position : MediaTime::Unknown());
       track.decoded_audio_end = MediaTime::Unknown();
       audio_record_sequence_ = track.audio->LatestRead().sequence;
     }
@@ -1410,9 +1468,7 @@ void PlayerCore::ResetGeneration(SeekTicket ticket, bool reset_clock,
     }
   }
   const int64_t now_us = monotonic_micros_();
-  if (reset_clock) {
-    clock_->Reset(position, now_us);
-  }
+  clock_->Reset(position, now_us);
   clock_->SetPaused(true, now_us);
   RecordClock(now_us);
   Update();
@@ -1427,7 +1483,7 @@ absl::Status PlayerCore::Seek(SeekTicket ticket, MediaTime position) {
   if (ticket == 0 || ticket <= ticket_ || !position.is_finite()) {
     return absl::InvalidArgumentError("invalid seek");
   }
-  ResetGeneration(ticket, true, position, true);
+  ResetGeneration(ticket, position, true);
   return absl::OkStatus();
 }
 
@@ -1441,7 +1497,7 @@ absl::Status PlayerCore::Flush(SeekTicket ticket) {
     return absl::InvalidArgumentError("invalid flush ticket");
   }
   const MediaTime position = clock_->Now(monotonic_micros_());
-  ResetGeneration(ticket, true, position, false);
+  ResetGeneration(ticket, position, false);
   return absl::OkStatus();
 }
 

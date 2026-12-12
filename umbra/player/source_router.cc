@@ -29,6 +29,7 @@
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/stream_provider.h"
+#include "umbra/abr/bandwidth_estimator.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
@@ -129,14 +130,15 @@ class RoutedSource final : public pipeline::SampleSource {
                bool prefer_descriptions, pipeline::CmcdOptions cmcd,
                std::size_t max_mpd_bytes,
                std::optional<settings::Snapshot> load_settings,
-               std::shared_ptr<const penumbra::CapabilityProvider> capabilities)
+               std::shared_ptr<const penumbra::CapabilityProvider> capabilities,
+               std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator)
       : impl_(std::make_shared<Impl>(
             std::move(resolved), text_tracks, std::move(text_options),
             std::move(text_track_loader), std::move(runner),
             std::move(transport), std::move(redactor),
             std::move(preferred_languages), prefer_descriptions,
             std::move(cmcd), max_mpd_bytes, std::move(load_settings),
-            std::move(capabilities))) {}
+            std::move(capabilities), std::move(bandwidth_estimator))) {}
 
   ~RoutedSource() override { Close(); }
   RoutedSource(const RoutedSource&) = delete;
@@ -207,7 +209,8 @@ class RoutedSource final : public pipeline::SampleSource {
          std::vector<std::string> preferred_languages, bool prefer_descriptions,
          pipeline::CmcdOptions cmcd, std::size_t max_mpd_bytes,
          std::optional<settings::Snapshot> load_settings,
-         std::shared_ptr<const penumbra::CapabilityProvider> capabilities)
+         std::shared_ptr<const penumbra::CapabilityProvider> capabilities,
+         std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator)
         : resolved_(std::move(resolved)),
           text_tracks_(text_tracks),
           text_options_(std::move(text_options)),
@@ -222,7 +225,8 @@ class RoutedSource final : public pipeline::SampleSource {
                                          : std::string()),
           max_mpd_bytes_(max_mpd_bytes),
           load_settings_(std::move(load_settings)),
-          capabilities_(std::move(capabilities)) {}
+          capabilities_(std::move(capabilities)),
+          bandwidth_estimator_(std::move(bandwidth_estimator)) {}
 
     void Open(std::shared_ptr<pipeline::SampleSink> sink) {
       sink_ = std::move(sink);
@@ -850,6 +854,7 @@ class RoutedSource final : public pipeline::SampleSource {
       config.max_mpd_bytes = max_mpd_bytes_;
       config.settings = load_settings_;
       config.capabilities = capabilities_;
+      config.bandwidth_estimator = bandwidth_estimator_;
       config.text_observer = shared_from_this();
       auto created = pipeline::AdaptiveSource::Create(std::move(config));
       if (!created.ok()) {
@@ -1419,6 +1424,7 @@ class RoutedSource final : public pipeline::SampleSource {
     std::size_t max_mpd_bytes_;
     std::optional<settings::Snapshot> load_settings_;
     std::shared_ptr<const penumbra::CapabilityProvider> capabilities_;
+    std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
     std::optional<manifest::TrackId> initial_audio_track_;
     std::shared_ptr<pipeline::SampleSink> sink_;
     std::shared_ptr<source::OpenRequest> open_request_;
@@ -1555,11 +1561,16 @@ SourceResolverCallback CreateSourceResolver(
     std::shared_ptr<penumbra::HttpTransport> transport,
     std::shared_ptr<const base::UrlRedactor> redactor,
     TextTrackUrlLoader text_track_loader,
-    std::shared_ptr<const penumbra::CapabilityProvider> capabilities) {
+    std::shared_ptr<const penumbra::CapabilityProvider> capabilities,
+    std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator) {
+  if (bandwidth_estimator == nullptr) {
+    bandwidth_estimator = abr::CreateBandwidthEstimator();
+  }
   return [resolver = std::move(resolver), runner = std::move(runner),
           transport = std::move(transport), redactor = std::move(redactor),
           text_track_loader = std::move(text_track_loader),
-          capabilities = std::move(capabilities)](
+          capabilities = std::move(capabilities),
+          bandwidth_estimator = std::move(bandwidth_estimator)](
              std::string_view url, TextTrackList* text_tracks,
              TextTrackRoutingOptions text_options,
              const std::vector<std::string>& preferred_languages,
@@ -1574,7 +1585,8 @@ SourceResolverCallback CreateSourceResolver(
     return std::make_unique<RoutedSource>(
         std::move(*result), text_tracks, std::move(text_options),
         text_track_loader, runner, transport, redactor, preferred_languages,
-        prefer_descriptions, cmcd, max_mpd_bytes, load_settings, capabilities);
+        prefer_descriptions, cmcd, max_mpd_bytes, load_settings, capabilities,
+        bandwidth_estimator);
   };
 }
 
