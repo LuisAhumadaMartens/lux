@@ -12,7 +12,10 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "umbra/abr/rendition_filter.h"
+#include "umbra/settings/settings_keys.h"
+#include "umbra/settings/store.h"
 
 namespace umbra::abr {
 namespace {
@@ -300,6 +303,13 @@ class HybridAbrPolicy final : public AbrPolicy {
 
 std::unique_ptr<AbrPolicy> CreateAbrPolicy(AbrPolicyConfig config) {
   return std::make_unique<HybridAbrPolicy>(config);
+}
+
+AbrPolicyConfig ReadAbrPolicyConfig(const settings::Snapshot& load_settings) {
+  AbrPolicyConfig config;
+  config.switch_buffer_ms = absl::ToInt64Milliseconds(
+      load_settings.Get(settings::kAbrSwitchBufferMs));
+  return config;
 }
 
 std::string_view ToString(AbrReason reason) {
