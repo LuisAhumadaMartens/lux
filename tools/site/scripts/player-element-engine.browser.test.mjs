@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, resolve, sep } from "node:path";
+import { basename, extname, resolve, sep } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -15,7 +15,15 @@ const repositoryRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url
 const bindingsDirectory = resolve(repositoryRoot, process.env.LUX_WASM_BINDINGS_DIR ?? "build/wasm-release/web");
 const selectedBrowser = process.env.LUX_BROWSER;
 const browserName = selectedBrowser ?? "chromium";
+const desktopBrowsers = new Map([
+  ["chromium", { engine: "chromium" }],
+  ["chrome", { engine: "chromium", channel: "chrome" }],
+  ["msedge", { engine: "chromium", channel: "msedge" }],
+  ["firefox", { engine: "firefox" }],
+  ["webkit", { engine: "webkit" }],
+]);
 const android = browserName === "android-chrome";
+const traceOutput = process.env.LUX_MSE_TRACE_DIR;
 const skip = process.env.LUX_TEST_WASM_BINDINGS !== "1" && "needs the wasm-release module; set LUX_TEST_WASM_BINDINGS=1";
 const skipChromium = skip || (browserName !== "chromium" && "Chromium player element test");
 const skipDesktop = skip || (android && "Desktop player element test");
@@ -60,7 +68,7 @@ before(async () => {
   if (skip) {
     return;
   }
-  assert.ok(["chromium", "firefox", "webkit", "android-chrome"].includes(browserName), `Unsupported browser: ${browserName}`);
+  assert.ok(android || desktopBrowsers.has(browserName), `Unsupported browser: ${browserName}`);
   server = createServer(async (request, response) => {
     const path = decodeURIComponent(request.url.split("?")[0]);
     for (const [prefix, target] of routes) {
@@ -114,7 +122,9 @@ before(async () => {
     reversePort = port;
     androidContext = await androidDevice.launchBrowser({ pkg: "com.android.chrome", viewport: null, hasTouch: true });
   } else {
-    browser = await playwright[browserName].launch();
+    const { engine, channel } = desktopBrowsers.get(browserName);
+    browser = await playwright[engine].launch({ channel });
+    console.log(`${browserName} ${browser.version()}`);
   }
 });
 
@@ -139,17 +149,28 @@ after(async () => {
   }
 });
 
-async function openEngine(settings, source, initScript, { width = 640, preparePage, contextOptions } = {}) {
+async function openEngine(settings, source, initScript, { width = 640, preparePage, contextOptions, tracePath } = {}) {
   const context = androidContext ?? await browser.newContext({ viewport: { width: 900, height: 600 }, ...contextOptions });
   let page;
-  const close = async () => {
-    if (android) {
-      await page?.close();
-    } else {
-      await context.close();
+  let tracing = false;
+  const close = async (failed = false) => {
+    try {
+      if (tracing) {
+        await context.tracing.stop(failed ? { path: tracePath } : undefined);
+      }
+    } finally {
+      if (android) {
+        await page?.close();
+      } else {
+        await context.close();
+      }
     }
   };
   try {
+    if (tracePath) {
+      await context.tracing.start({ screenshots: true, snapshots: true });
+      tracing = true;
+    }
     page = await context.newPage();
     const failures = [];
     page.on("pageerror", (error) => failures.push(error.message));
@@ -161,7 +182,7 @@ async function openEngine(settings, source, initScript, { width = 640, preparePa
     await loadFixture(page, settings, source, width);
     return { context, page, failures, close };
   } catch (error) {
-    await close().catch(() => {});
+    await close(true).catch((traceError) => console.error(traceError));
     throw error;
   }
 }
@@ -293,7 +314,13 @@ async function assertOutputPolicy(page, source, probe, context) {
 }
 
 async function playMseFromClick({ source, height, audio, sync, probe }, context) {
-  const { page, failures, close } = await openEngine({}, source, observeMsePlayback);
+  let tracePath;
+  if (traceOutput && !android) {
+    await mkdir(traceOutput, { recursive: true });
+    tracePath = resolve(traceOutput, `${browserName}-${basename(source)}.zip`);
+  }
+  const { page, failures, close } = await openEngine({}, source, observeMsePlayback, { tracePath });
+  let passed = false;
   try {
     await page.waitForFunction(() => {
       const { element, player } = globalThis.fixture;
@@ -355,8 +382,14 @@ async function playMseFromClick({ source, height, audio, sync, probe }, context)
       await assertOutputPolicy(page, source, probe, context);
     }
     assert.deepEqual(failures, []);
+    passed = true;
   } finally {
-    await close();
+    await close(!passed).catch((error) => {
+      if (passed) {
+        throw error;
+      }
+      console.error(error);
+    });
   }
 }
 
