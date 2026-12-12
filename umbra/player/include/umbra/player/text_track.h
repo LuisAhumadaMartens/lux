@@ -13,6 +13,7 @@
 namespace umbra::player {
 
 namespace internal {
+class CeaCaptionSelection;
 class TextTrackCueIdAllocator;
 }
 
@@ -113,7 +114,9 @@ class TextTrack {
   Subscription AddCueChangeListener(std::function<void()> listener);
 
  private:
+  friend class internal::CeaCaptionSelection;
   friend class internal::TextTrackCueIdAllocator;
+  [[nodiscard]] uint64_t ModeRevision() const;
   class Impl;
   std::unique_ptr<Impl> impl_;
 };
@@ -133,6 +136,8 @@ class TextTrackList {
       std::function<void(TextTrackListEventType)> listener);
 
  private:
+  friend class internal::CeaCaptionSelection;
+  void NotifyChange();
   class Impl;
   std::unique_ptr<Impl> impl_;
 };

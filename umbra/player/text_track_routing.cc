@@ -7,8 +7,10 @@
 #include <cstdint>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -255,6 +257,112 @@ bool ParseTimestampMapField(std::string_view field,
   return true;
 }
 
+}
+
+CeaCaptionSelection::CeaCaptionSelection(TextTrackList& tracks)
+    : tracks_(&tracks) {}
+
+void CeaCaptionSelection::SetPreferences(uint8_t channel, bool prefer_digital,
+                                         bool enabled) {
+  channel_ = channel;
+  prefer_digital_ = prefer_digital;
+  enabled_ = enabled;
+  Select();
+}
+
+void CeaCaptionSelection::Clear() {
+  ++selection_revision_;
+  candidates_.fill(nullptr);
+  enabled_ = false;
+  const auto previous = std::exchange(automatic_, nullptr);
+  if (previous != nullptr && previous->mode() == TextTrackMode::kShowing &&
+      previous->ModeRevision() == automatic_mode_revision_) {
+    previous->set_mode(TextTrackMode::kDisabled);
+  }
+}
+
+void CeaCaptionSelection::AddCandidate(
+    bool digital, uint8_t service, const std::shared_ptr<TextTrack>& track) {
+  const size_t index = service - 1U;
+  if (index >= (digital ? kPairedDigitalServices : kAnalogChannels)) {
+    return;
+  }
+  auto& candidate =
+      std::span(candidates_)[digital ? kAnalogChannels + index : index];
+  if (candidate == nullptr) {
+    candidate = track;
+    Select();
+  }
+}
+
+std::shared_ptr<TextTrack> CeaCaptionSelection::FindCandidate(
+    bool digital) const {
+  const size_t index = channel_ - 1U;
+  if (index >= kAnalogChannels) {
+    return nullptr;
+  }
+  const auto& candidate =
+      std::span(candidates_)[digital ? kAnalogChannels + (index / 2) : index];
+  return ContainsTrack(candidate.get()) ? candidate : nullptr;
+}
+
+bool CeaCaptionSelection::ContainsTrack(const TextTrack* candidate) const {
+  for (size_t index = 0; index < tracks_->length(); ++index) {
+    if (tracks_->item(index).get() == candidate) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool CeaCaptionSelection::OtherTrackShowing(const TextTrack* current) const {
+  for (size_t index = 0; index < tracks_->length(); ++index) {
+    const std::shared_ptr<TextTrack> track = tracks_->item(index);
+    if (track.get() != current && track->mode() == TextTrackMode::kShowing &&
+        (track->kind() == TextTrackKind::kCaptions ||
+         track->kind() == TextTrackKind::kSubtitles)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void CeaCaptionSelection::Select() {
+  const uint64_t revision = ++selection_revision_;
+  const auto previous = automatic_;
+  if (previous != nullptr &&
+      previous->ModeRevision() != automatic_mode_revision_) {
+    viewer_changed_mode_ = ContainsTrack(previous.get());
+    automatic_.reset();
+  }
+  if (viewer_changed_mode_) {
+    return;
+  }
+  std::shared_ptr<TextTrack> next;
+  if (enabled_ && !OtherTrackShowing(previous.get())) {
+    next = FindCandidate(prefer_digital_);
+    if (next == nullptr) {
+      next = FindCandidate(!prefer_digital_);
+    }
+  }
+  if (next == previous) {
+    return;
+  }
+  automatic_.reset();
+  if (previous != nullptr) {
+    previous->set_mode(TextTrackMode::kDisabled);
+  }
+  if (next != nullptr && revision == selection_revision_ &&
+      next->mode() == TextTrackMode::kDisabled && ContainsTrack(next.get()) &&
+      !OtherTrackShowing(nullptr)) {
+    automatic_ = next;
+    automatic_mode_revision_ = next->ModeRevision() + 1;
+    next->set_mode(TextTrackMode::kShowing);
+  }
+  if (revision == selection_revision_ &&
+      (previous != nullptr || automatic_ != nullptr)) {
+    tracks_->NotifyChange();
+  }
 }
 
 void CaptionCueTimeline::Apply(TextTrack& track,
