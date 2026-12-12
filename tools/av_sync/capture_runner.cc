@@ -280,7 +280,7 @@ int RunCapture(int argc, char** argv) {
          std::chrono::steady_clock::now() < deadline) {
     do {
       publish_time();
-    } while (tasks.RunReady());
+    } while (std::chrono::steady_clock::now() < deadline && tasks.RunReady());
     player->DispatchEvents();
     publish_time();
     tasks.Wait();

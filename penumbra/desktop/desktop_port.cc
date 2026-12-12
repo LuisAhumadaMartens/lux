@@ -234,18 +234,15 @@ class CapturingVideoSink final : public VideoSink {
  private:
   MediaTime DueTime(bool anchored, std::chrono::microseconds elapsed) const {
     if (!anchored) {
-      const std::optional<MediaTime> audio_time =
-          capture_->AudioStartMediaTime(capture_->CaptureTimeMilliseconds());
-      if (audio_time.has_value()) {
-        return *audio_time;
-      }
+      return capture_->AudioStartMediaTime(capture_->CaptureTimeMilliseconds())
+          .value_or(MediaTime::Unknown());
     }
     if (const std::optional<MediaTime> player_time =
             capture_->PlayerMediaTime();
         player_time.has_value()) {
       return *player_time;
     }
-    return anchored ? capture_->PlaybackMediaTime(elapsed) : MediaTime::Zero();
+    return capture_->PlaybackMediaTime(elapsed);
   }
 
   void Run() {

@@ -191,9 +191,9 @@ sink reads its first windows in a burst while it fills the ring, so the
 player's clock runs ahead of the capture clock by tens of milliseconds at that
 moment. A presenter that followed the player's clock found the second frame
 already due, dropped the opening flash and left 599 flashes against 600 beeps.
-Until the first frame is presented, the presenter therefore times frames from
-the capture time of the first audio window, which is when the clip starts to
-sound, and it follows the player's clock afterwards. The runner also publishes
+The presenter waits for the first audio window and times the opening frame
+from that window's capture time. After presenting the opening frame, it follows
+the player's clock when available. The runner also publishes
 the player's media time after every task it runs, because startup decoding
 posts tasks back to back. The variant fails when the first captured frame is
 not the opening flash or when the analyser does not find every marker.
