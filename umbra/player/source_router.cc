@@ -451,33 +451,25 @@ class RoutedSource final : public pipeline::SampleSource {
       if (closed_ || generation != caption_generation_) {
         return false;
       }
+      const uint64_t service_key =
+          CaptionServiceKey(snapshot.digital, snapshot.service);
       const uint64_t source_id = manifest_type_.has_value() ? 0 : source_track;
-      const uint64_t key = (source_id << 9) |
-                           (uint64_t{snapshot.digital} << 8) | snapshot.service;
+      const uint64_t key = (source_id << 9) | service_key;
       auto track = caption_tracks_.find(key);
       if (track == caption_tracks_.end()) {
-        const auto language = source_languages_.find(source_track);
-        const std::string language_value =
-            language == source_languages_.end() ? "" : language->second;
-        const std::string label =
-            snapshot.digital ? "SERVICE" + std::to_string(snapshot.service)
-                             : "CC" + std::to_string(snapshot.service);
-        std::shared_ptr<TextTrack> created;
-        const auto service_track =
-            caption_service_tracks_.find({snapshot.digital, snapshot.service});
-        if (service_track != caption_service_tracks_.end()) {
-          created = service_track->second.lock();
-        }
-        bool add_track = false;
-        if (created == nullptr) {
-          created = std::make_shared<TextTrack>(
-              TextTrackKind::kCaptions, label, language_value,
+        const auto declared = caption_service_tracks_.find(service_key);
+        if (declared == caption_service_tracks_.end()) {
+          const auto language = source_languages_.find(source_track);
+          const char* prefix = snapshot.digital ? "SERVICE" : "CC";
+          auto created = std::make_shared<TextTrack>(
+              TextTrackKind::kCaptions,
+              prefix + std::to_string(snapshot.service),
+              language == source_languages_.end() ? "" : language->second,
               text_options_.cue_memory_budget_bytes);
-          add_track = true;
-        }
-        track = caption_tracks_.emplace(key, std::move(created)).first;
-        if (add_track) {
+          track = caption_tracks_.emplace(key, std::move(created)).first;
           AddSourceTextTrack(track->second);
+        } else {
+          track = caption_tracks_.emplace(key, declared->second).first;
         }
         if (!closed_ && text_options_.cea_selection != nullptr) {
           text_options_.cea_selection->AddCandidate(
@@ -497,6 +489,10 @@ class RoutedSource final : public pipeline::SampleSource {
           penumbra::Rounding::kNearest);
       return micros.has_value() ? static_cast<double>(*micros) / 1000000.0
                                 : 0.0;
+    }
+
+    static uint64_t CaptionServiceKey(bool digital, uint8_t service) {
+      return (uint64_t{digital} << 8) | service;
     }
 
     static std::optional<uint8_t> CaptionService(std::string_view identifier,
@@ -1043,10 +1039,10 @@ class RoutedSource final : public pipeline::SampleSource {
         return;
       }
       if (const auto service = CaptionService(*rendition.in_stream_id, "CC")) {
-        caption_service_tracks_[{false, *service}] = track;
+        caption_service_tracks_[CaptionServiceKey(false, *service)] = track;
       } else if (const auto service =
                      CaptionService(*rendition.in_stream_id, "SERVICE")) {
-        caption_service_tracks_[{true, *service}] = track;
+        caption_service_tracks_[CaptionServiceKey(true, *service)] = track;
       }
     }
 
@@ -1081,7 +1077,7 @@ class RoutedSource final : public pipeline::SampleSource {
           TextTrackKind::kCaptions, descriptor.value, switching_set.language,
           text_options_.cue_memory_budget_bytes);
       AddSourceTextTrack(track);
-      caption_service_tracks_[{cea708, *service}] = track;
+      caption_service_tracks_[CaptionServiceKey(cea708, *service)] = track;
     }
 
     void AddDashTextRendition(const manifest::SwitchingSet& switching_set,
@@ -1110,11 +1106,11 @@ class RoutedSource final : public pipeline::SampleSource {
                                     const std::shared_ptr<TextTrack>& track) {
       if (descriptor.scheme_id_uri == "urn:scte:dash:cc:cea-608:2015") {
         if (const auto service = CaptionService(descriptor.value, "CC")) {
-          caption_service_tracks_[{false, *service}] = track;
+          caption_service_tracks_[CaptionServiceKey(false, *service)] = track;
         }
       } else if (descriptor.scheme_id_uri == "urn:scte:dash:cc:cea-708:2015") {
         if (const auto service = CaptionService(descriptor.value, "SERVICE")) {
-          caption_service_tracks_[{true, *service}] = track;
+          caption_service_tracks_[CaptionServiceKey(true, *service)] = track;
         }
       }
     }
@@ -1485,8 +1481,7 @@ class RoutedSource final : public pipeline::SampleSource {
     std::map<uint64_t, std::shared_ptr<TextTrack>> caption_tracks_;
     std::map<uint64_t, CaptionCueTimeline> caption_timelines_;
     uint64_t caption_generation_ = 0;
-    std::map<std::pair<bool, uint8_t>, std::weak_ptr<TextTrack>>
-        caption_service_tracks_;
+    std::map<uint64_t, std::shared_ptr<TextTrack>> caption_service_tracks_;
     std::optional<source::SourceType> manifest_type_;
     bool closed_ = false;
   };
