@@ -21,7 +21,9 @@
 #include "penumbra/interface/task_runner.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/sequence_checker.h"
+#include "umbra/observability/metrics.h"
 #include "umbra/pipeline/buffer_manager.h"
+#include "umbra/pipeline/delivery_accounting.h"
 #include "umbra/pipeline/event_queue.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/memory_profile.h"
@@ -68,6 +70,7 @@ class PlaybackStateMachine {
     std::function<bool()> allow_playback;
     StateTracker::Observer on_transition;
     std::function<void(uint64_t)> on_frames_dropped;
+    std::function<void(const observability::MetricsEvent&)> on_metric;
     std::function<AdaptationLimits()> adaptation_limits;
     std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   };
@@ -269,6 +272,8 @@ class PlaybackStateMachine {
   void PushTimeline();
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
+  void OnSourceMediaDelivered(penumbra::SeekTicket ticket, uint32_t track_id,
+                              const DeliveredMedia& media);
   bool ServeGrant(TrackState& track);
   void FillTracks();
   [[nodiscard]] std::int64_t FillGoalLimitMs() const;
@@ -312,6 +317,7 @@ class PlaybackStateMachine {
   penumbra::SeekTicket ticket_ = 0;
   penumbra::SeekTicket source_ticket_ = 0;
   SourceDescription description_;
+  DeliveryAccounting delivery_accounting_{false};
   std::vector<TrackState> tracks_;
   SampleStore store_;
   bool filling_ = false;
