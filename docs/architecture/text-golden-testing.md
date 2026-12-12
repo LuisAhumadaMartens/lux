@@ -13,10 +13,14 @@ before the renderer draws it. The text fixtures are in
 `test/antumbra/desktop_ui/captions/`.
 
 - WebVTT sidecar, an HLS WebVTT segment with `X-TIMESTAMP-MAP` after the
-  33-bit MPEG-TS timestamp rollover, a `wvtt` MP4 sample, and a placement
-  sidecar with a top line, a narrow cue that wraps at a percentage-based line
+  33-bit MPEG-TS timestamp rollover, `wvtt` tracks in progressive and
+  fragmented MP4, and a placement sidecar with a top line, a narrow cue that
+  wraps at a percentage-based line
   position, and two competing bottom cues, one spanning two lines. The HLS case
-  checks fixed media times before, during, and after the mapped cue.
+  checks fixed media times before, during, and after the mapped cue. Both
+  MP4 layouts use the production demuxer and source router. They share one
+  reference for the positioned cue and check its start and expiry between
+  empty samples.
 - SubRip and IMSC text sidecars, and an IMSC text `stpp` MP4 sample. The
   IMSC region goldens capture two simultaneous cues at origins set by named
   styles, then the lower cue alone after the upper cue expires.

@@ -70,6 +70,11 @@ class ManifestTest(unittest.TestCase):
                 with self.subTest(format_name=format_name, source=source):
                     self.assertIn((format_name, source), coverage)
 
+    def test_webvtt_goldens_cover_each_source(self):
+        sources = {case["source"] for case in DOCUMENT["text_golden_cases"]
+                   if case["format"] == "webvtt"}
+        self.assertTrue({"sidecar", "hls", "mp4", "fmp4"} <= sources)
+
     def test_text_golden_cases_must_cover_every_style_key(self):
         def mutate(document):
             document["text_golden_cases"] = [
