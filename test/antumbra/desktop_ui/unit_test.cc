@@ -1195,12 +1195,46 @@ TEST_F(ComposeTest, FitsALowPositiveWebVttLineOnItsGrid) {
 TEST_F(ComposeTest, AlignsWebVttCuesByTheirAlignmentWhenPositionIsAutomatic) {
   const auto webvtt = umbra::player::WebVttParser::Parse(
       "WEBVTT\n\n00:00.000 --> 00:02.000 align:start line:0\nS\n\n"
-      "00:00.000 --> 00:02.000 align:end line:0\nE\n");
-  ASSERT_EQ(webvtt.cues.size(), 2U);
+      "00:00.000 --> 00:02.000 align:end line:2\nE\n\n"
+      "00:00.000 --> 00:02.000 align:left line:4\nL\n\n"
+      "00:00.000 --> 00:02.000 align:right line:6\nR\n");
+  ASSERT_EQ(webvtt.cues.size(), 4U);
   const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
-  ASSERT_EQ(boxes.size(), 2U);
-  EXPECT_FLOAT_EQ(boxes[0].x, 0.0F);
-  EXPECT_FLOAT_EQ(boxes[1].Right(), 480.0F);
+  ASSERT_EQ(boxes.size(), 4U);
+  EXPECT_FLOAT_EQ(boxes[0].x, 240.0F);
+  EXPECT_FLOAT_EQ(boxes[1].Right(), 240.0F);
+  EXPECT_FLOAT_EQ(boxes[2].x, 0.0F);
+  EXPECT_FLOAT_EQ(boxes[3].Right(), 480.0F);
+}
+
+TEST_F(ComposeTest, AnchorsRightToLeftWebVttCuesFromTheResolvedEdge) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000 align:start line:0\nשלום\n\n"
+      "00:00.000 --> 00:02.000 align:end position:25% line:2\nשלום\n\n"
+      "00:00.000 --> 00:02.000 align:start position:75% line:4\nשלום\n\n"
+      "00:00.000 --> 00:02.000 align:start position:75%,line-left "
+      "line:6\nשלום\n");
+  ASSERT_EQ(webvtt.cues.size(), 4U);
+  const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
+  ASSERT_EQ(boxes.size(), 4U);
+  EXPECT_FLOAT_EQ(boxes[0].Right(), 240.0F);
+  EXPECT_FLOAT_EQ(boxes[1].x, 120.0F);
+  EXPECT_FLOAT_EQ(boxes[2].Right(), 360.0F);
+  EXPECT_FLOAT_EQ(boxes[3].x, 360.0F);
+}
+
+TEST_F(ComposeTest, KeepsNonSnappedWebVttBoxesAtTheLogicalMidpoint) {
+  const auto parsed = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000 align:start line:40%\n"
+      "This wide caption contains enough words to wrap at half the "
+      "viewport.\n");
+  ASSERT_EQ(parsed.cues.size(), 1U);
+  const auto boxes = CaptionBoxes(Captions(parsed.cues, 1000000));
+  ASSERT_EQ(boxes.size(), 1U);
+  EXPECT_FLOAT_EQ(boxes[0].x, 240.0F);
+  EXPECT_FLOAT_EQ(boxes[0].y, 108.0F);
+  EXPECT_LE(boxes[0].width, 240.0F);
+  EXPECT_GT(boxes[0].height, StyleOf(tokens_).font_caption * 2);
 }
 
 TEST_F(ComposeTest, AnchorsExplicitWebVttMidpointsAtHalfTheViewport) {
@@ -1773,6 +1807,29 @@ std::vector<GlyphCommand> GlyphsOf(const DrawList& list) {
     }
   }
   return glyphs;
+}
+
+TEST_F(ComposeTest, PreservesLatinGlyphOrderInRightToLeftWebVttCues) {
+  const ShapedText latin = Shaper().Shape("abc", TextDirection::kLeftToRight);
+  ASSERT_EQ(latin.glyphs.size(), 3U);
+  for (const std::string_view text : {"&rlm;<b>abc</b>", "&rlm;abc"}) {
+    SCOPED_TRACE(text);
+    std::string document = "WEBVTT\n\n00:00.000 --> 00:02.000 align:start\n";
+    document.append(text);
+    document += '\n';
+    const auto parsed = umbra::player::WebVttParser::Parse(document);
+    ASSERT_EQ(parsed.cues.size(), 1U);
+    const DrawList list = Captions(parsed.cues, 1000000);
+    const auto boxes = CaptionBoxes(list);
+    ASSERT_EQ(boxes.size(), 1U);
+    EXPECT_FLOAT_EQ(boxes[0].Right(), 240.0F);
+    const auto glyphs = GlyphsOf(list);
+    ASSERT_GE(glyphs.size(), latin.glyphs.size());
+    const std::size_t first = glyphs.size() - latin.glyphs.size();
+    for (std::size_t i = 0; i < latin.glyphs.size(); ++i) {
+      EXPECT_EQ(glyphs[first + i].glyph, latin.glyphs[i].glyph);
+    }
+  }
 }
 
 TEST_F(ComposeTest, EdgeStylesDrawOffsetCopiesBeforeTheGlyphs) {

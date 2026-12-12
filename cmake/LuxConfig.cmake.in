@@ -6,6 +6,7 @@ message(STATUS
   "Set absl_DIR to that release's package directory or rebuild Lux with your Abseil release.")
 find_dependency(absl @LUX_ABSL_VERSION@ EXACT CONFIG)
 find_dependency(Threads)
+find_dependency(SheenBidi CONFIG REQUIRED)
 if(@LUX_PORT_DESKTOP@)
   find_dependency(CURL CONFIG REQUIRED)
   find_dependency(SDL3 CONFIG REQUIRED)

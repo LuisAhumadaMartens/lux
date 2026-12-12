@@ -23,7 +23,7 @@ target_include_directories(umbra_player PRIVATE
   "${PROJECT_SOURCE_DIR}/umbra/text/internal_include")
 if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
   set(_lux_settings_platform 8)
-  set_source_files_properties(../text/ttml_parser.cc text_track_routing.cc PROPERTIES
+  set_source_files_properties(../text/ttml_parser.cc text_track_routing.cc webvtt.cc PROPERTIES
     COMPILE_OPTIONS "$<$<CONFIG:Release>:-Oz>")
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Android")
   set(_lux_settings_platform 3)
@@ -54,6 +54,7 @@ target_link_libraries(umbra_player
     umbra::fetch
     umbra::codec
     umbra::observability
+    SheenBidi::SheenBidi
     absl::status
     absl::statusor
     absl::strings

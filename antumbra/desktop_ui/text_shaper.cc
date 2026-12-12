@@ -70,16 +70,38 @@ TextShaper::~TextShaper() = default;
 
 ShapedText TextShaper::Shape(std::string_view utf8,
                              TextDirection direction) const {
-  ShapedText result;
-  result.direction = direction;
+  return ShapeImpl(utf8, direction, false);
+}
+
+ShapedText TextShaper::ShapeWithScriptDirection(
+    std::string_view utf8, TextDirection fallback_direction) const {
+  return ShapeImpl(utf8, fallback_direction, true);
+}
+
+ShapedText TextShaper::ShapeImpl(std::string_view utf8, TextDirection direction,
+                                 bool resolve_script) const {
   const std::unique_ptr<hb_buffer_t, BufferDeleter> buffer(hb_buffer_create());
   hb_buffer_add_utf8(buffer.get(), utf8.data(), static_cast<int>(utf8.size()),
                      0, static_cast<int>(utf8.size()));
+  hb_buffer_set_language(buffer.get(), hb_language_from_string("en", -1));
+  if (resolve_script) {
+    hb_buffer_guess_segment_properties(buffer.get());
+    const hb_script_t script = hb_buffer_get_script(buffer.get());
+    if (script != HB_SCRIPT_INVALID) {
+      const hb_direction_t script_direction =
+          hb_script_get_horizontal_direction(script);
+      if (HB_DIRECTION_IS_HORIZONTAL(script_direction)) {
+        direction = script_direction == HB_DIRECTION_RTL
+                        ? TextDirection::kRightToLeft
+                        : TextDirection::kLeftToRight;
+      }
+    }
+  } else {
+    hb_buffer_set_script(buffer.get(), HB_SCRIPT_LATIN);
+  }
   hb_buffer_set_direction(buffer.get(), direction == TextDirection::kLeftToRight
                                             ? HB_DIRECTION_LTR
                                             : HB_DIRECTION_RTL);
-  hb_buffer_set_script(buffer.get(), HB_SCRIPT_LATIN);
-  hb_buffer_set_language(buffer.get(), hb_language_from_string("en", -1));
   hb_feature_t tabular_numbers{};
   hb_feature_from_string("tnum", -1, &tabular_numbers);
   hb_shape(handles_->font, buffer.get(), &tabular_numbers, 1);
@@ -91,6 +113,8 @@ ShapedText TextShaper::Shape(std::string_view utf8,
   const std::span<const hb_glyph_info_t> info_span(infos, count);
   const std::span<const hb_glyph_position_t> position_span(positions, count);
   const float scale = 1.0F / handles_->units_per_em;
+  ShapedText result;
+  result.direction = direction;
   result.glyphs.reserve(count);
   for (std::size_t index = 0; index < count; ++index) {
     ShapedGlyph glyph;

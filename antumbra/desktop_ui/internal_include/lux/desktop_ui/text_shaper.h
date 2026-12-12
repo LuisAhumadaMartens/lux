@@ -44,12 +44,17 @@ class TextShaper {
 
   [[nodiscard]] ShapedText Shape(std::string_view utf8,
                                  TextDirection direction) const;
+  [[nodiscard]] ShapedText ShapeWithScriptDirection(
+      std::string_view utf8, TextDirection fallback_direction) const;
   [[nodiscard]] FontMetrics Metrics() const;
 
  private:
   struct Handles;
 
   explicit TextShaper(std::unique_ptr<Handles> handles);
+  [[nodiscard]] ShapedText ShapeImpl(std::string_view utf8,
+                                     TextDirection direction,
+                                     bool resolve_script) const;
 
   std::unique_ptr<Handles> handles_;
 };

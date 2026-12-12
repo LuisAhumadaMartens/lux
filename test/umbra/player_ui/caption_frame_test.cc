@@ -307,6 +307,18 @@ TEST_F(CaptionFrameTest, ExplicitWebVttMidpointKeepsItsInlineOffset) {
       << json;
 }
 
+TEST_F(CaptionFrameTest, ResolvesRightToLeftWebVttStartAtTheMidpoint) {
+  AddVtt("00:00.000 --> 00:05.000 align:start\n123 <b>שלום</b>", 1.0);
+  Take();
+  const std::string json = Json();
+  EXPECT_TRUE(Contains(json, R"("direction":"rtl","text_align":"right")"))
+      << json;
+  EXPECT_TRUE(Contains(
+      json,
+      R"("horizontal":{"from":"start","anchor":"end","unit":"percent","offset":50,"extent":50})"))
+      << json;
+}
+
 TEST_F(CaptionFrameTest, GoldenWebVttVerticalText) {
   AddVtt("00:00.000 --> 00:05.000 vertical:rl line:1 position:30%\nTall", 1.0);
   Take();

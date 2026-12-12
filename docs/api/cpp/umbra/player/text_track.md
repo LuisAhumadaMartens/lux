@@ -129,15 +129,17 @@ Line position.
 Inline position as a percentage.
 
 \var umbra::player::TextCue::size
-Cue box size as a percentage.
+Cue box size as a percentage. For WebVTT percentage-line cues, the parser caps
+the size at the space available from the resolved inline anchor.
 
 \var umbra::player::TextCue::alignment
 Block alignment from WebVTT cue settings.
 
 \var umbra::player::TextCue::position_alignment
-Inline position alignment from WebVTT cue settings. For an explicit midpoint
-without an alignment suffix, the parser derives the anchor from the cue's text
-alignment when it specifies an edge.
+Inline position alignment from WebVTT cue settings. For a midpoint without a
+position alignment suffix, the parser preserves the cue's edge alignment at
+that midpoint, including the automatic position with `align:start` or
+`align:end`.
 
 \var umbra::player::TextCue::line_alignment
 Line alignment from WebVTT cue settings.
@@ -164,7 +166,8 @@ Fade-out duration in seconds when supplied by the source format.
 Whether the cue uses vertical writing.
 
 \var umbra::player::TextCue::right_to_left
-Whether text direction is right to left.
+Whether text direction is right to left. WebVTT infers the cue's base
+direction from its parsed text.
 
 \var umbra::player::TextCue::ruby_annotation
 Ruby annotation associated with the cue.
