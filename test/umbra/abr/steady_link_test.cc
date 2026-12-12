@@ -132,6 +132,11 @@ RunResult RunSteadyLink(const std::vector<Rung>& ladder, std::int64_t link_bps,
         .rendition_capabilities = {},
         .force_frame_rate_change = true};
     const AbrDecision decision = policy->Decide(snapshot);
+    if (decision.rendition_id == 0 || decision.rendition_id > ladder.size()) {
+      ADD_FAILURE() << "invalid rendition " << decision.rendition_id
+                    << " at media time " << media_ms << " ms";
+      return result;
+    }
     if (current != 0 && decision.rendition_id > current) {
       last_switch_ms = wall_ms;
     }

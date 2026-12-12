@@ -495,7 +495,7 @@ for (const preset of ["big-buck-bunny-dash", "tears-of-steel-dash"]) {
         }, 1000);
       });
       await page.locator(`button[data-preset="${preset}"]`).click();
-      await page.waitForFunction(() => document.getElementById("player").currentTime >= 60, undefined, {
+      await page.waitForFunction(() => globalThis.heights.at(-1)?.time >= 60, undefined, {
         timeout: 200000,
         polling: 1000,
       });
@@ -503,14 +503,16 @@ for (const preset of ["big-buck-bunny-dash", "tears-of-steel-dash"]) {
         clearInterval(globalThis.heightTimer);
         return globalThis.heights;
       });
-      const settled = heights.filter((sample) => sample.time >= 15);
-      assert.ok(settled.length >= 30, `only ${settled.length} samples after 15 s`);
-      for (let index = 1; index < settled.length; index += 1) {
-        assert.ok(
-          settled[index].height >= settled[index - 1].height,
-          `the height fell from ${settled[index - 1].height} to ${settled[index].height} at ${settled[index].time} s: ${JSON.stringify(heights)}`,
-        );
+      let highest = 0;
+      let settledSamples = 0;
+      for (const { time, height } of heights) {
+        if (time >= 15) {
+          settledSamples += 1;
+          assert.ok(height >= highest, `the height fell from ${highest} to ${height} at ${time} s: ${JSON.stringify(heights)}`);
+        }
+        highest = Math.max(highest, height);
       }
+      assert.ok(settledSamples >= 30, `only ${settledSamples} samples after 15 s`);
       assert.ok(
         heights.some((sample) => sample.time <= 30 && sample.height >= 720),
         `no sample reached 720 within 30 s: ${JSON.stringify(heights)}`,
