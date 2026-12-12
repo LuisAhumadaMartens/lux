@@ -1,4 +1,5 @@
 add_library(penumbra_web_webcodecs STATIC
+  canvas_video_sink.cc
   codec_configuration.cc
   frame_output.cc
   output_path.cc
