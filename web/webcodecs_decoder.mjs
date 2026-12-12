@@ -658,12 +658,17 @@ export function createFrameOutputs(module, api = globalThis) {
     },
     createCanvas(id, core) {
       const entry = outputs.get(id);
+      const canvas = entry?.canvas;
       const event = module._lux_web_canvas_event;
-      if (!entry?.canvas || typeof event !== "function" || presenters.has(core)) {
+      if (typeof canvas?.getContext !== "function"
+          || typeof canvas.getBoundingClientRect !== "function"
+          || typeof canvas.addEventListener !== "function"
+          || typeof canvas.removeEventListener !== "function"
+          || typeof event !== "function" || presenters.has(core)) {
         return false;
       }
       presenters.set(core, new CanvasPresenter({
-        canvas: entry.canvas,
+        canvas,
         frameRegistry: entry.frames,
         onTick: (timestamp, interval) => event(core, CanvasEvent.tick, timestamp, interval),
         onRestored: () => event(core, CanvasEvent.contextRestored, 0, 0),
@@ -706,8 +711,8 @@ export function createFrameOutputs(module, api = globalThis) {
   return frameOutputs;
 }
 
-export function offerFrameOutput(module, api = globalThis, canvas = null) {
+export function offerFrameOutput(module, api = globalThis, canvas) {
   module.LuxFrameOutputs ??= createFrameOutputs(module, api);
-  module.LuxFrameOutputs.offerCanvas(canvas);
+  if (canvas !== undefined) module.LuxFrameOutputs.offerCanvas(canvas);
   return module.LuxFrameOutputs;
 }

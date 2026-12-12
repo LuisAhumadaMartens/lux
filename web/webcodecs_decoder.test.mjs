@@ -1021,11 +1021,15 @@ test("the canvas trampoline draws from its claimed frame registry and stops call
   });
 
   const outputs = offerFrameOutput(module, codec.api, canvas);
+  assert.equal(offerFrameOutput(module, codec.api), outputs);
   const op = FrameOutputOperation;
   const core = 172;
   const output = outputs.invoke(op.claim);
   const noCanvas = outputs.invoke(op.claim);
+  offerFrameOutput(module, codec.api, {});
+  const invalidCanvas = outputs.invoke(op.claim);
   assert.equal(outputs.invoke(op.createCanvas, noCanvas, core), false);
+  assert.equal(outputs.invoke(op.createCanvas, invalidCanvas, core), false);
   assert.equal(outputs.invoke(op.createCanvas, output, core), true);
   assert.equal(outputs.invoke(op.startCanvas, core), true);
   assert.equal(outputs.invoke(op.drawCanvas, core, 1, 1920, 1080), false);
@@ -1057,5 +1061,6 @@ test("the canvas trampoline draws from its claimed frame registry and stops call
   outputs.invoke(op.destroyCodec, 73);
   outputs.invoke(op.release, output);
   outputs.invoke(op.release, noCanvas);
+  outputs.invoke(op.release, invalidCanvas);
   assert.equal(frame.closes, 1);
 });
