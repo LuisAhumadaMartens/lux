@@ -35,7 +35,7 @@
 #include "umbra/base/task_runner.h"
 #include "umbra/base/url_redactor.h"
 #include "umbra/demux/demuxer.h"
-#include "umbra/demux/progressive_demuxer_registry.h"
+#include "umbra/demux/mp4_demuxer.h"
 #include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/manifest/hls_parser.h"
 #include "umbra/manifest/ids.h"
@@ -1229,24 +1229,19 @@ class RoutedSource final : public pipeline::SampleSource {
                                    const std::shared_ptr<TextTrack>& track,
                                    double segment_start,
                                    DashTextTiming timing) {
-      std::vector<uint8_t> bytes;
-      bytes.reserve(init_data.size() + media_data.size());
-      bytes.insert(bytes.end(), init_data.begin(), init_data.end());
-      bytes.insert(bytes.end(), media_data.begin(), media_data.end());
+      std::vector<uint8_t> bytes(init_data.size() + media_data.size());
+      const auto media_begin = std::ranges::copy(init_data, bytes.begin()).out;
+      std::ranges::copy(media_data, media_begin);
       TextSegmentOutput output;
-      auto created =
-          demux::CreateProgressiveDemuxer(source::SourceType::kMp4, output);
-      if (!created.ok()) {
+      demux::Mp4Demuxer demuxer(output);
+      demuxer.SetSourceInfo(bytes.size(), true);
+      if (!demuxer.Append(0, penumbra::SharedBytes::Adopt(std::move(bytes)))
+               .ok()) {
         return;
       }
-      std::unique_ptr<demux::Demuxer> demuxer = std::move(*created);
-      demuxer->SetSourceInfo(bytes.size(), true);
-      if (!demuxer->Append(0, penumbra::SharedBytes::Copy(bytes)).ok()) {
-        return;
-      }
-      demuxer->EndOfInput();
+      demuxer.EndOfInput();
       for (size_t step_count = 0; step_count < 10000; ++step_count) {
-        auto step = demuxer->Step();
+        auto step = demuxer.Step();
         if (!step.ok()) {
           return;
         }
@@ -1267,7 +1262,7 @@ class RoutedSource final : public pipeline::SampleSource {
           if (stream->codec_string == "stpp") {
             static_cast<void>(LoadDashStppSample(
                 *track, sample,
-                demuxer->ContainerTimestamp(sample.track_id, sample.pts),
+                demuxer.ContainerTimestamp(sample.track_id, sample.pts),
                 timing));
             continue;
           }
