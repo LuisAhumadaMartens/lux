@@ -158,12 +158,9 @@ The CTest `av_sync_capture_integration` exercises the capture runner at 1.0x.
 The same integration script accepts a final rate argument. CTest registers it
 at 0.5x, 1.5x and 2.0x as `av_sync_capture_integration_rate_0.5`,
 `av_sync_capture_integration_rate_1.5` and `av_sync_capture_integration_rate_2.0`. A rated run generates a clip whose
-length is twelve seconds multiplied by the larger of one and the rate, so that
-about twelve wall-clock seconds of playback remain, and a 100 ms beep. The
-default beep lasts 10 ms (`generate_clip.py --beep-ms`). The time-stretcher
-works on whole decoder buffers and can drop or repeat a 10 ms transient, so at
-2.0x a beep of that length can vanish and the analyser rejects the capture for
-having fewer beeps than flashes. A 100 ms beep survives. The runner accepts
+length is twelve seconds multiplied by the larger of one and the rate. It uses
+a 100 ms beep so the marker survives time stretching at 2.0x. The clip generator
+uses a 10 ms beep by default (`generate_clip.py --beep-ms`). The runner accepts
 `--rate <rate>` (default 1.0) and `--timeout <seconds>` (an integer from 1 to 7200, default 30, the wall-clock
 limit for the clip to reach its end) before the clip and capture paths and records the
 rate and the capture-clock time of the first presented frame in metadata. The
@@ -180,6 +177,20 @@ Run strict real-playback checks explicitly:
 TMPDIR="$PWD/build" python3 test/av_sync/capture_integration.py \
   "$PWD/build/debug/test/av_sync_capture_runner" "$PWD/tools/av_sync/av_sync.py" 0.5
 TMPDIR="$PWD/build" python3 test/av_sync/capture_integration.py \
+  "$PWD/build/debug/test/av_sync_capture_runner" "$PWD/tools/av_sync/av_sync.py" 2.0
+```
+
+For ten minutes of media, pass `--long` at either rate. The run requires an
+offscreen GPU backend and uses the paced audio sink. The analyser requires all
+600 flash and beep pairs and enforces the same startup and steady-state bounds
+as the short rated checks. Budget about 20 minutes for 0.5x and five minutes
+for 2.0x, plus clip generation.
+
+```sh
+cmake --build --preset debug --target av_sync_capture_runner
+TMPDIR="$PWD/build" python3 test/av_sync/capture_integration.py --long \
+  "$PWD/build/debug/test/av_sync_capture_runner" "$PWD/tools/av_sync/av_sync.py" 0.5
+TMPDIR="$PWD/build" python3 test/av_sync/capture_integration.py --long \
   "$PWD/build/debug/test/av_sync_capture_runner" "$PWD/tools/av_sync/av_sync.py" 2.0
 ```
 

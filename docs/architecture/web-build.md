@@ -3,8 +3,11 @@
 The WASM job builds both `wasm-release` and `wasm-threaded` and publishes `wasm-size-report`. It measures the
 production `lux_web_bindings.wasm` and its generated JavaScript glue, not the GoogleTest smoke binary. The report
 includes raw, gzip and Brotli bytes, and the 30 largest functions by binary bytes as reported by Binaryen
-`wasm-opt --func-metrics`. Release binaries do not retain function names, so these are generated indices rather
-than source symbols.
+`wasm-opt --func-metrics`. The release link emits an Emscripten `lux_web_bindings.mjs.symbols` sidecar for each
+variant. The report uses Binaryen's function map to match each code size to the compiled symbol at the same
+WebAssembly function index, including when the module imports functions. The published artefact includes
+tab-separated size and symbol lists and records the function indices in `sizes.json`. The sidecars stay in
+the build directory, and the shipped modules remain stripped.
 
 To reproduce the size check, source the Emscripten environment, configure and build both presets, then run:
 
@@ -19,8 +22,8 @@ artefact and encoding. The check fails with the measured size and limit for ever
 report before returning failure. Gzip uses level 9 and Brotli uses quality 11. The optional third argument is a
 baseline build root with the same artefact layout; missing baseline artefacts fail the check. The Markdown report
 shows signed current-minus-baseline byte deltas, and each variant in `sizes.json` adds `baseline` and `delta` objects
-alongside the existing `sizes` and `functions`. Baseline artefacts use the same compression settings. Budgets apply
-only to the current build; deltas are informational, not regression thresholds.
+alongside the existing `sizes` and `functions`. Both builds use the same compression settings. Only the current
+build supplies function symbols and is checked against the budgets.
 
 On pull requests, the existing WASM job checks out the target base SHA separately and builds both release variants
 using the same installed SDK and vcpkg toolchain as the current checkout. Other events produce the original

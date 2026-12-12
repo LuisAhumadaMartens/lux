@@ -32,14 +32,23 @@ export function checkBudget(variant, sizes, budget) {
   return failures;
 }
 
-export function largestFunctions(metrics, limit = 30) {
+export function largestFunctions(metrics, symbolMap, limit = 30) {
+  const indices = new Map(Array.from(metrics.matchAll(/^(\d+):(.+)$/gm),
+    ([, index, label]) => [label, Number(index)]));
+  const symbols = new Map(Array.from(symbolMap.matchAll(/^(\d+):(.+)$/gm),
+    ([, index, name]) => [Number(index), name]));
   const functions = [];
   for (const block of metrics.split(/(?=^func: )/m)) {
     const match = /^func: (.+)\n\s*\[binary-bytes\]\s*:\s*(\d+)/m.exec(block);
-    if (match) functions.push({ name: match[1], bytes: Number(match[2]) });
+    if (!match) continue;
+    const [, label, bytes] = match;
+    const index = indices.get(label);
+    const name = symbols.get(index);
+    if (name === undefined) throw new Error(`Missing symbol for function ${label} (WASM index ${index ?? "unknown"})`);
+    functions.push({ index, name, bytes: Number(bytes) });
   }
   if (functions.length === 0) throw new Error("wasm-opt returned no function metrics");
-  return functions.sort((a, b) => b.bytes - a.bytes || a.name.localeCompare(b.name)).slice(0, limit);
+  return functions.sort((a, b) => b.bytes - a.bytes || a.index - b.index).slice(0, limit);
 }
 
 export function report(buildRoot, outputDir, budgets, wasmOpt, baselineRoot) {
@@ -75,8 +84,11 @@ export function report(buildRoot, outputDir, budgets, wasmOpt, baselineRoot) {
         );
       }
     }
-    const metrics = execFileSync(wasmOpt, ["--all-features", "--func-metrics", `${base}.wasm`, "-o", "/dev/null"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-    const functions = largestFunctions(metrics);
+    const symbolMap = readFileSync(`${base}.mjs.symbols`, "utf8");
+    const metrics = execFileSync(wasmOpt,
+      ["--all-features", "--print-function-map", "--func-metrics", `${base}.wasm`, "-o", "/dev/null"],
+      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    const functions = largestFunctions(metrics, symbolMap);
     results[variant] = { sizes, functions };
     if (baselineRoot) Object.assign(results[variant], { baseline, delta });
     failures.push(...checkBudget(variant, sizes, budgets[variant]));
@@ -90,7 +102,7 @@ export function report(buildRoot, outputDir, budgets, wasmOpt, baselineRoot) {
       functions.map((entry) => `${entry.bytes}\t${entry.name}`).join("\n") + "\n");
   }
   if (baselineRoot) lines.push("", "Deltas are current minus baseline bytes.", "");
-  lines.push("", "Function names are generated indices when the release binary has no name section.", "");
+  lines.push("", "The function lists rank compiled symbols by code bytes in each current WASM build.", "");
   if (failures.length) lines.push("## Budget failures", "", ...failures.map((failure) => `- ${failure}`), "");
   writeFileSync(join(outputDir, "sizes.json"), JSON.stringify(results, null, 2) + "\n");
   writeFileSync(join(outputDir, "sizes.md"), lines.join("\n"));
