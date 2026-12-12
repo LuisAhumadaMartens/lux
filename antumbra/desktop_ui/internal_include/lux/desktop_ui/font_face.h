@@ -41,7 +41,6 @@ class FontFace {
   FontFace& operator=(const FontFace&) = delete;
 
   [[nodiscard]] std::vector<std::string> FamilyNames() const;
-  [[nodiscard]] std::size_t Count() const;
   [[nodiscard]] bool Scalable() const;
   [[nodiscard]] bool Bold() const;
   [[nodiscard]] bool Italic() const;

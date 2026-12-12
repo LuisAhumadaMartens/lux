@@ -15,6 +15,7 @@
 #include "lux/desktop_ui/font_memory.h"
 #include "lux/desktop_ui/text_shaper.h"
 #include "penumbra/interface/shared_bytes.h"
+#include "umbra/base/byte_reader.h"
 #include "umbra/observability/log.h"
 
 namespace lux::desktop_ui {
@@ -23,15 +24,31 @@ namespace {
 constexpr std::size_t kMaxAttachmentFaces = 64;
 constexpr std::size_t kMaxAttachedRunBytes = 4096;
 
-bool IsSfnt(const penumbra::SharedBytes& bytes) {
+std::size_t AttachmentFaceCount(const penumbra::SharedBytes& bytes) {
   constexpr std::size_t kTagLength = 4;
   if (bytes.size() < kTagLength) {
-    return false;
+    return 0;
   }
   const std::string_view tag(reinterpret_cast<const char*>(bytes.data()),
                              kTagLength);
-  return tag == std::string_view("\0\1\0\0", kTagLength) || tag == "OTTO" ||
-         tag == "true" || tag == "ttcf";
+  if (tag != "ttcf") {
+    const bool standalone = tag == std::string_view("\0\1\0\0", kTagLength) ||
+                            tag == "OTTO" || tag == "true";
+    return standalone ? 1 : 0;
+  }
+  umbra::base::ByteReader header(bytes.span().subspan(kTagLength));
+  const auto version = header.ReadU32();
+  const auto count = header.ReadU32();
+  constexpr std::uint32_t kVersion1 = 0x00010000;
+  constexpr std::uint32_t kVersion2 = 0x00020000;
+  if (!version.ok() || (*version != kVersion1 && *version != kVersion2) ||
+      !count.ok() || *count > kMaxAttachmentFaces) {
+    return 0;
+  }
+  constexpr std::size_t kSignatureFields = 3;
+  const std::size_t words =
+      *count + (*version == kVersion2 ? kSignatureFields : 0);
+  return words <= header.remaining() / sizeof(std::uint32_t) ? *count : 0;
 }
 
 std::vector<CaptionFonts::Face> OpenFaces(
@@ -45,10 +62,7 @@ std::vector<CaptionFonts::Face> OpenFaces(
   std::size_t remaining_bytes = kMaxFaceInputBytes;
   std::size_t attempts = 0;
   for (const auto& bytes : *attachments) {
-    if (!IsSfnt(bytes)) {
-      continue;
-    }
-    std::size_t count = 1;
+    const std::size_t count = AttachmentFaceCount(bytes);
     for (std::size_t index = 0; index < count; ++index) {
       if (attempts == kMaxAttachmentFaces) {
         return faces;
@@ -59,11 +73,7 @@ std::vector<CaptionFonts::Face> OpenFaces(
       remaining_bytes -= bytes.size();
       ++attempts;
       auto face = FontFace::Create(bytes.span(), index, memory);
-      if (!face.ok()) {
-        continue;
-      }
-      count = std::min((*face)->Count(), kMaxAttachmentFaces);
-      if (!(*face)->Scalable()) {
+      if (!face.ok() || !(*face)->Scalable()) {
         continue;
       }
       auto families = (*face)->FamilyNames();

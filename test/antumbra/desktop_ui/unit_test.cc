@@ -153,6 +153,26 @@ TEST(CaptionFontsTest, SkipsAnIncompleteFontAndUsesTheNextAttachment) {
   EXPECT_EQ(fonts.Find(2), nullptr);
 }
 
+TEST(CaptionFontsTest, InvalidCollectionDirectoriesLeaveTheNextFontItsBudget) {
+  const std::vector<std::uint8_t> header{'t', 't', 'c', 'f', 0, 1,
+                                         0,   0,   0,   0,   0, 64};
+  auto oversized = header;
+  oversized.back() = 65;
+  oversized.resize(header.size() + 65 * sizeof(std::uint32_t));
+  auto missing_signature_fields = header;
+  missing_signature_fields.at(5) = 2;
+  missing_signature_fields.resize(header.size() + 64 * sizeof(std::uint32_t));
+  for (const auto& directory : {header, oversized, missing_signature_fields}) {
+    const auto attachments =
+        std::make_shared<const std::vector<penumbra::SharedBytes>>(
+            std::vector{penumbra::SharedBytes::Copy(directory),
+                        penumbra::SharedBytes::Copy(EmbeddedFontData())});
+    const CaptionFonts fonts(attachments);
+    ASSERT_NE(fonts.Match("Inter", false, false), nullptr);
+    EXPECT_EQ(fonts.Find(2), nullptr);
+  }
+}
+
 TEST(CaptionFontsTest, ShapesLongRunsWithTheBundledFace) {
   const CaptionFonts fonts(InterAttachment());
   const auto* face = fonts.Match("Inter", false, false);

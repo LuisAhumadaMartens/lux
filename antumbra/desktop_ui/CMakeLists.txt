@@ -53,6 +53,7 @@ target_link_libraries(antumbra_desktop_ui
     absl::status
     absl::statusor
   PRIVATE
+    umbra::base
     umbra::caption_layout
     umbra::caption_preferences
     umbra::settings

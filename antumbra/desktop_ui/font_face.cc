@@ -173,10 +173,6 @@ std::vector<std::string> FontFace::FamilyNames() const {
   return names;
 }
 
-std::size_t FontFace::Count() const {
-  return static_cast<std::size_t>(handles_->face->num_faces);
-}
-
 bool FontFace::Scalable() const { return FT_IS_SCALABLE(handles_->face); }
 
 bool FontFace::Bold() const {

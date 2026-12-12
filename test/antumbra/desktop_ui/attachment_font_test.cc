@@ -161,6 +161,31 @@ TEST(CaptionFontCollectionTest, SelectsAndRasterisesBothOutlineFormats) {
   }
 }
 
+TEST(CaptionFontCollectionTest, KeepsTheSecondFaceWhenTheFirstCannotOpen) {
+  auto bytes = testing::ReadFile(LUX_UI_FONT_COLLECTION);
+  ASSERT_TRUE(bytes.has_value());
+  const auto cff = bytes->find("OTTO");
+  ASSERT_NE(cff, std::string::npos);
+  bytes->replace(cff, 4, "TEST");
+  const CaptionFonts fonts(
+      std::make_shared<const std::vector<penumbra::SharedBytes>>(std::vector{
+          penumbra::SharedBytes::Adopt({bytes->begin(), bytes->end()})}));
+  EXPECT_EQ(fonts.Match("Lux Test CFF Squares", false, false), nullptr);
+  const auto* face = fonts.Match("Lux Test Squares", false, false);
+  ASSERT_NE(face, nullptr);
+  EXPECT_EQ(fonts.Find(1), face);
+  EXPECT_EQ(fonts.Find(2), nullptr);
+  const auto fallback = TextShaper::Create(EmbeddedFontData());
+  ASSERT_TRUE(fallback.ok());
+  const auto shaped = face->Shape("X", TextDirection::kAuto, **fallback);
+  ASSERT_EQ(shaped.glyphs.size(), 1U);
+  ASSERT_EQ(shaped.glyphs.front().face_id, face->id);
+  const auto bitmap =
+      face->rasteriser->Rasterise(shaped.glyphs.front().glyph, 20.0F);
+  ASSERT_TRUE(bitmap.has_value());
+  EXPECT_GT(std::ranges::count(bitmap->pixels, 255), 0);
+}
+
 TEST(CaptionFontCollectionTest, ShapesAdjacentMissingClustersTogether) {
   const auto bytes = testing::ReadFile(LUX_UI_FONT_COLLECTION);
   ASSERT_TRUE(bytes.has_value());
