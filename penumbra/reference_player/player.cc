@@ -573,8 +573,8 @@ class PlayerCore final : public Player,
   void FlushVideoStaging(Track& track) const;
   static void FlushAudioStaging(Track& track);
   [[nodiscard]] static bool HasStagedOutput(const Track& track);
-  [[nodiscard]] static StreamOutputLevel LevelFor(const Track& track,
-                                                  MediaTime now, bool audible);
+  [[nodiscard]] StreamOutputLevel LevelFor(const Track& track, MediaTime now,
+                                           bool audible) const;
   [[nodiscard]] bool RateIsAudible() const;
   [[nodiscard]] bool Grantable(const Track& track) const;
   void TryGrant(Track& track);
@@ -793,7 +793,7 @@ bool PlayerCore::RateIsAudible() const {
 }
 
 StreamOutputLevel PlayerCore::LevelFor(const Track& track, MediaTime now,
-                                       bool audible) {
+                                       bool audible) const {
   StreamOutputLevel level;
   level.input_ended = track.ended;
   level.drained = track.drained;
@@ -805,6 +805,9 @@ StreamOutputLevel PlayerCore::LevelFor(const Track& track, MediaTime now,
     }
   } else if (track.audio != nullptr) {
     level.underrun = audible && track.audio->Starved();
+    if (level.drained && options_.has_pending_audio) {
+      level.units = options_.has_pending_audio() ? 1U : 0U;
+    }
   }
   if (track.output_end.is_finite() && now.is_finite() &&
       track.output_end > now) {

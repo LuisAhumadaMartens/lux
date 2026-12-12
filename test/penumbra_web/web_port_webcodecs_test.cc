@@ -406,6 +406,31 @@ TEST_F(WebCodecsPortTest,
   auto player = CreatePlayer({H264Video(), AacAudio()});
   ASSERT_TRUE(player.ok()) << player.status();
   EXPECT_EQ(output_->drivers, 1);
+  EXPECT_FALSE(HasWarning());
+}
+
+TEST_F(WebCodecsPortTest, AForcedWebCodecsPreferenceWarnsWithoutAFrameOutput) {
+  Build(false);
+  output_->preference = OutputPathPreference::kWebCodecs;
+  auto player = CreatePlayer({H264Video(), AacAudio()});
+  ASSERT_TRUE(player.ok()) << player.status();
+  EXPECT_EQ(output_->drivers, 1);
+  EXPECT_TRUE(HasWarning());
+}
+
+TEST_F(WebCodecsPortTest, RejectsDuplicateMediaTypesBeforeAllocatingSinks) {
+  EXPECT_EQ(
+      CreatePlayer({Vp8Video(), Vp8Video(31), VorbisAudio()}).status().code(),
+      absl::StatusCode::kUnimplemented);
+  EXPECT_EQ(CreatePlayer({Vp8Video(), VorbisAudio(), VorbisAudio(31)})
+                .status()
+                .code(),
+            absl::StatusCode::kUnimplemented);
+  EXPECT_EQ(output_->drivers, 0);
+  EXPECT_THAT(frame_output_->Canvases(), IsEmpty());
+  EXPECT_THAT(frame_output_->Audio(), IsEmpty());
+  EXPECT_THAT(frame_output_->Codecs(), IsEmpty());
+  EXPECT_TRUE(CreatePlayer({Vp8Video(), VorbisAudio()}).ok());
 }
 
 TEST_F(WebCodecsPortTest, ReportsTheDecodingPathOfEachStream) {
@@ -532,9 +557,11 @@ TEST_F(WebCodecsPortTest, ResumesAudioWhenTheRateFirstTurnsPositive) {
   EXPECT_EQ(audio->resumes, 0U);
   Run([&] { EXPECT_TRUE((*player)->SetPlaybackRate(0.0).ok()); });
   EXPECT_EQ(audio->resumes, 0U);
+  EXPECT_TRUE(audio->paused);
   Run([&] { EXPECT_TRUE((*player)->SetPlaybackRate(1.0).ok()); });
   EXPECT_EQ(audio->resumes, 1U);
   EXPECT_EQ(audio->state, AudioOutputState::kRunning);
+  EXPECT_FALSE(audio->paused);
   Run([&] { EXPECT_TRUE((*player)->SetPlaybackRate(2.0).ok()); });
   EXPECT_EQ(audio->resumes, 1U);
 }
@@ -688,6 +715,9 @@ TEST_F(WebCodecsPortTest, PlaysTimedFramesAndAudioThroughEndOfStream) {
     const auto& written = audio->writes.back().second;
     ASSERT_EQ(written.size(), pcm.size());
     EXPECT_FLOAT_EQ(written.back(), pcm.back());
+    if (i + 1 == kPacketCount) {
+      audio->has_pending_frames = true;
+    }
     clock_ += absl::Microseconds(kPacketMicros);
     environment_.FastForwardBy(absl::Microseconds(kPacketMicros));
     if (i + kVideoQueue < kPacketCount) {
@@ -703,6 +733,17 @@ TEST_F(WebCodecsPortTest, PlaysTimedFramesAndAudioThroughEndOfStream) {
 
   demand_audio();
   const auto drain_time = absl::Microseconds(2 * kPacketMicros);
+  clock_ += drain_time;
+  environment_.FastForwardBy(drain_time);
+  EXPECT_FALSE(recorder_->Ended());
+  Run([&] { EXPECT_TRUE((*player)->SetPlaybackRate(0.0).ok()); });
+  EXPECT_TRUE(audio->paused);
+  EXPECT_TRUE(audio->has_pending_frames);
+  EXPECT_FALSE(recorder_->Ended());
+  Run([&] { EXPECT_TRUE((*player)->SetPlaybackRate(1.0).ok()); });
+  EXPECT_FALSE(audio->paused);
+  EXPECT_FALSE(recorder_->Ended());
+  audio->has_pending_frames = false;
   clock_ += drain_time;
   environment_.FastForwardBy(drain_time);
   Run([&] {

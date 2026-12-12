@@ -1,5 +1,6 @@
 #include "penumbra/web/port/web_port.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -176,8 +177,12 @@ class LeasedPlayer final : public Player {
     const absl::Status status = player_->SetPlaybackRate(rate);
     if (status.ok() && session_ != nullptr) {
       session_->rate = rate;
-      if (rate > 0.0 && session_->audio != nullptr) {
-        session_->audio->Resume();
+      if (session_->audio != nullptr) {
+        if (rate > 0.0) {
+          session_->audio->Resume();
+        } else {
+          session_->audio->Pause();
+        }
       }
     }
     return status;
@@ -254,17 +259,21 @@ class WebPort final : public Port, public PortableAudioConverterProvider {
           "set a control task runner before creating a player");
     }
     OutputPath path = OutputPath::kMse;
+    bool preference_unavailable = options_.frame_output == nullptr &&
+                                  options_.output->PreferredOutputPath() ==
+                                      OutputPathPreference::kWebCodecs;
     if (options_.frame_output != nullptr) {
       auto choice = ChooseOutputPath(config);
       if (!choice.ok()) {
         return choice.status();
       }
       path = choice->path;
-      if (choice->preference_unavailable) {
-        static_cast<void>(
-            Log(LogLevel::kWarning,
-                "the preferred web output path cannot play this media"));
-      }
+      preference_unavailable = choice->preference_unavailable;
+    }
+    if (preference_unavailable) {
+      static_cast<void>(
+          Log(LogLevel::kWarning,
+              "the preferred web output path cannot play this media"));
     }
     return path == OutputPath::kMse
                ? CreateMediaSourcePlayer(std::move(config),
@@ -554,6 +563,16 @@ class WebPort final : public Port, public PortableAudioConverterProvider {
 
   absl::StatusOr<std::unique_ptr<Player>> CreateWebCodecsPlayer(
       PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks) {
+    const auto stream_type = [](const StreamConfig& stream) {
+      return stream.info.type();
+    };
+    if (std::ranges::count(config.streams, StreamType::kVideo, stream_type) >
+            1 ||
+        std::ranges::count(config.streams, StreamType::kAudio, stream_type) >
+            1) {
+      return absl::UnimplementedError(
+          "one video and one audio stream are supported");
+    }
     auto session = std::make_shared<WebCodecsSession>();
     session->callbacks = callbacks;
     session->ticket = config.initial_ticket;
@@ -580,7 +599,11 @@ class WebPort final : public Port, public PortableAudioConverterProvider {
         std::move(config), std::move(callbacks), *this, control_runner_,
         [now] { return absl::ToInt64Microseconds(now()); },
         ReferencePlayerOptions{.video_limits = video_limits,
-                               .audio_limits = std::nullopt});
+                               .audio_limits = std::nullopt,
+                               .has_pending_audio = [session] {
+                                 return session->audio != nullptr &&
+                                        session->audio->HasPendingFrames();
+                               }});
     if (!created.ok()) {
       session_.reset();
       return created.status();

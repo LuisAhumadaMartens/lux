@@ -158,7 +158,7 @@ const RenditionCapability* FindCapability(
 
 std::int32_t ViewportCap(std::span<const RenditionDescriptor> renditions,
                          std::span<const RenditionCapability> capabilities,
-                         const FilterPolicy& policy) {
+                         const FilterPolicy& policy, bool require_punch_out) {
   if (!policy.cap_to_viewport || policy.viewport_height_pixels == 0) {
     return 0;
   }
@@ -168,7 +168,10 @@ std::int32_t ViewportCap(std::span<const RenditionDescriptor> renditions,
     const RenditionCapability* capability =
         FindCapability(capabilities, rendition.id);
     if (capability == nullptr || !capability->supported ||
-        !capability->smooth || rendition.height <= 0) {
+        !capability->smooth ||
+        (require_punch_out &&
+         capability->output_mode == penumbra::OutputMode::kTexture) ||
+        rendition.height <= 0) {
       continue;
     }
     largest_available = std::max(largest_available, rendition.height);
@@ -182,9 +185,14 @@ std::int32_t ViewportCap(std::span<const RenditionDescriptor> renditions,
 
 std::optional<FilterReason> FindExclusionReason(
     const RenditionDescriptor& rendition, const RenditionCapability* capability,
-    std::int32_t viewport_cap, const FilterPolicy& policy) {
+    std::int32_t viewport_cap, const FilterPolicy& policy,
+    bool require_punch_out) {
   if (capability == nullptr || !capability->supported) {
     return FilterReason::kUnsupported;
+  }
+  if (require_punch_out &&
+      capability->output_mode == penumbra::OutputMode::kTexture) {
+    return FilterReason::kOutputMode;
   }
   if (!capability->smooth) {
     return FilterReason::kNotSmooth;
@@ -248,8 +256,10 @@ absl::StatusOr<std::vector<RenditionCapability>> QueryRenditionCapabilities(
     }
     auto request = MakeCapabilityRequest(*track);
     if (request.stream.codec == penumbra::CodecId::kUnknown) {
-      results.push_back(RenditionCapability{
-          .id = track->id.Value(), .supported = true, .smooth = true});
+      results.push_back(RenditionCapability{.id = track->id.Value(),
+                                            .supported = true,
+                                            .smooth = true,
+                                            .output_mode = std::nullopt});
       continue;
     }
     auto result = capabilities.QueryDecoding(request);
@@ -265,9 +275,11 @@ absl::StatusOr<std::vector<RenditionCapability>> QueryRenditionCapabilities(
         return result.status();
       }
     }
-    results.push_back(RenditionCapability{.id = track->id.Value(),
-                                          .supported = result->supported,
-                                          .smooth = result->smooth});
+    results.push_back(
+        RenditionCapability{.id = track->id.Value(),
+                            .supported = result->supported,
+                            .smooth = result->smooth,
+                            .output_mode = result->preferred_output_mode});
   }
   return results;
 }
@@ -292,8 +304,15 @@ absl::StatusOr<FilterResult> FilterRenditions(
     return absl::InvalidArgumentError("rendition caps must not be negative");
   }
 
+  const bool require_punch_out =
+      std::ranges::any_of(renditions, [capabilities](const auto& rendition) {
+        const RenditionCapability* capability =
+            FindCapability(capabilities, rendition.id);
+        return capability != nullptr && capability->supported &&
+               capability->output_mode == penumbra::OutputMode::kPunchOut;
+      });
   const std::int32_t viewport_cap =
-      ViewportCap(renditions, capabilities, policy);
+      ViewportCap(renditions, capabilities, policy, require_punch_out);
 
   FilterResult result;
   result.eligible_indices.reserve(renditions.size());
@@ -306,8 +325,8 @@ absl::StatusOr<FilterResult> FilterRenditions(
     }
     const RenditionCapability* capability =
         FindCapability(capabilities, rendition.id);
-    const std::optional<FilterReason> reason =
-        FindExclusionReason(rendition, capability, viewport_cap, policy);
+    const std::optional<FilterReason> reason = FindExclusionReason(
+        rendition, capability, viewport_cap, policy, require_punch_out);
     if (reason.has_value()) {
       result.excluded.push_back(
           ExcludedRendition{.id = rendition.id, .reason = *reason});

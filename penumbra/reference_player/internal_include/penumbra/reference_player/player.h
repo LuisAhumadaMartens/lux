@@ -24,6 +24,7 @@ class ReferencePlayerTestHooks {
 struct ReferencePlayerOptions {
   std::optional<StreamFlowLimits> video_limits;
   std::optional<StreamFlowLimits> audio_limits;
+  std::function<bool()> has_pending_audio;
 };
 
 absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(

@@ -68,7 +68,10 @@ class FakeCapabilityProvider : public penumbra::CapabilityProvider {
         .supported = supported,
         .smooth = supported,
         .power_efficient = false,
-        .preferred_output_mode = penumbra::OutputMode::kTexture,
+        .preferred_output_mode =
+            request.stream.codec == penumbra::CodecId::kH264
+                ? h264_output_mode
+                : penumbra::OutputMode::kTexture,
         .accepts_fragments = false};
   }
 
@@ -80,6 +83,7 @@ class FakeCapabilityProvider : public penumbra::CapabilityProvider {
     return false;
   }
 
+  penumbra::OutputMode h264_output_mode = penumbra::OutputMode::kTexture;
   mutable std::vector<penumbra::CapabilityRequest> requests;
 };
 
@@ -311,6 +315,38 @@ TEST(RenditionFilterTest, FiltersUnsupportedAndNotSmoothRenditions) {
   EXPECT_EQ(result->excluded[0].reason, FilterReason::kNotSmooth);
   EXPECT_EQ(result->excluded[1].id, "high");
   EXPECT_EQ(result->excluded[1].reason, FilterReason::kUnsupported);
+}
+
+TEST(RenditionFilterTest, MixedOutputSetKeepsPunchOutRenditions) {
+  const auto low = MakeTrack("h264-low", 360, 500'000, 66);
+  const auto high = MakeTrack("h264-high", 720, 1'500'000, 77);
+  auto vp8 = MakeTrack("vp8", 480, 900'000);
+  vp8.codecs.front() = codec::Vp8Codec{};
+  const std::vector<const manifest::Track*> tracks{&vp8, &low, &high};
+  const std::vector<RenditionDescriptor> renditions{
+      Describe(vp8), Describe(low), Describe(high)};
+
+  FakeCapabilityProvider provider;
+  provider.h264_output_mode = penumbra::OutputMode::kPunchOut;
+  const auto mixed = QueryRenditionCapabilities(tracks, provider);
+  ASSERT_TRUE(mixed.ok()) << mixed.status();
+  FilterPolicy policy;
+  policy.viewport_height_pixels = 480;
+  const auto filtered = FilterRenditions(renditions, *mixed, policy);
+  ASSERT_TRUE(filtered.ok()) << filtered.status();
+  EXPECT_EQ(filtered->eligible_indices, (std::vector<std::size_t>{1, 2}));
+  ASSERT_EQ(filtered->excluded.size(), 1);
+  EXPECT_EQ(filtered->excluded.front().id, "vp8");
+  EXPECT_EQ(filtered->excluded.front().reason, FilterReason::kOutputMode);
+
+  provider.h264_output_mode = penumbra::OutputMode::kTexture;
+  const auto texture_only = QueryRenditionCapabilities(tracks, provider);
+  ASSERT_TRUE(texture_only.ok()) << texture_only.status();
+  const auto unfiltered =
+      FilterRenditions(renditions, *texture_only, FilterPolicy{});
+  ASSERT_TRUE(unfiltered.ok()) << unfiltered.status();
+  EXPECT_EQ(unfiltered->eligible_indices, (std::vector<std::size_t>{0, 1, 2}));
+  EXPECT_TRUE(unfiltered->excluded.empty());
 }
 
 TEST(RenditionFilterTest, EmptyResultPreservesReasonsForSourceFailure) {

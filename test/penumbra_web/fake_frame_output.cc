@@ -115,7 +115,10 @@ class FakeAudioOutputDriver final : public AudioOutputDriver {
     ++state_->resumes;
     state_->state = state_->allow_resume ? AudioOutputState::kRunning
                                          : AudioOutputState::kNotAllowed;
+    state_->paused = !state_->allow_resume;
   }
+
+  void Pause() override { state_->paused = true; }
 
   absl::Status Write(uint64_t epoch,
                      std::span<const float> interleaved) override {
@@ -138,6 +141,10 @@ class FakeAudioOutputDriver final : public AudioOutputDriver {
 
   [[nodiscard]] AudioOutputState State() const override {
     return state_->state;
+  }
+
+  [[nodiscard]] bool HasPendingFrames() const override {
+    return state_->has_pending_frames;
   }
 
   void Close() override {

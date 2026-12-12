@@ -38,7 +38,9 @@ function render(processor, frames) {
 }
 
 function worklet(epoch = 1) {
-  return new Processor({ processorOptions: { channelCount: 2, epoch } });
+  const processor = new Processor({ processorOptions: { channelCount: 2, epoch } });
+  processor.port.receive({ type: "resume" });
+  return processor;
 }
 
 function supply(processor, samples, epoch = 1) {
@@ -217,6 +219,23 @@ test("a refused resume can retry and stale setup or resume cannot notify after r
   audio.close();
 });
 
+test("a pause during worklet startup holds the initial resume", async () => {
+  const { api, contexts, nodes, userActivation } = fakeBrowser();
+  userActivation.hasBeenActive = true;
+  const audio = new AudioOutput({ api, onState() {} });
+  audio.open(1000, 2, 1);
+  audio.resume();
+  audio.pause();
+  contexts[0].load.resolve();
+  contexts[0].start.resolve();
+  await tick();
+  assert.deepEqual(nodes[0].port.messages, []);
+  audio.resume();
+  assert.deepEqual(nodes[0].port.messages, [{ type: "resume" }]);
+  assert.equal(contexts[0].resumeCalls, 1);
+  audio.close();
+});
+
 test("worklet installation failure is reported even with a pending resume", async () => {
   const { api, contexts, userActivation } = fakeBrowser();
   userActivation.hasBeenActive = true;
@@ -264,13 +283,16 @@ test("frame output copies PCM, forwards latency, and acknowledges empty demands"
   contexts[0].start.resolve();
   await tick();
   assert.deepEqual(calls.shift(), [9, AudioOutputState.running, 64]);
+  assert.deepEqual(nodes[0].port.messages.shift(), { type: "resume" });
   assert.equal(output.audioContextTime(9), 2);
   nodes[0].port.receive(demand(1));
   assert.deepEqual(calls.shift(), [9, 1, 2, 1, 1.5, 0.012, 0]);
   assert.deepEqual(nodes[0].port.messages.shift().samples, floats);
+  assert.equal(invoke("hasPendingAudioFrames", 9), true);
   assert.equal(memory.byteLength, 128);
   invoke("discardAudio", 9, 2);
   assert.deepEqual(nodes[0].port.messages.shift(), { type: "discard", epoch: 2 });
+  assert.equal(invoke("hasPendingAudioFrames", 9), false);
   nodes[0].port.receive(demand(1));
   assert.deepEqual(calls, []);
   assert.equal(invoke("writeAudio", 9, 1, 8, 4), true);
@@ -282,4 +304,58 @@ test("frame output copies PCM, forwards latency, and acknowledges empty demands"
   invoke("destroyAudio", 9);
   assert.equal(contexts[0].closed, true);
   assert.equal(output.audioContextTime(9), 0);
+});
+
+test("pausing preserves queued PCM and resume renders the remaining tail once", async () => {
+  const { api, contexts, nodes, userActivation } = fakeBrowser();
+  userActivation.hasBeenActive = true;
+  let demandCount = 0;
+  const audio = new AudioOutput({
+    api,
+    onState() {},
+    onDemand({ epoch }) {
+      if (++demandCount === 1) {
+        assert.equal(audio.write(epoch, Float32Array.of(1, 2, 3, 4, 5, 6)), true);
+      }
+    },
+  });
+  audio.open(1000, 2, 1);
+  audio.resume();
+  contexts[0].load.resolve();
+  contexts[0].start.resolve();
+  await tick();
+  const browserPort = nodes[0].port;
+  const processor = new Processor(nodes[0].options);
+  const deliverAudio = () => {
+    for (const message of browserPort.messages.splice(0)) processor.port.receive(message);
+  };
+  const deliverDemands = () => {
+    for (const message of processor.port.messages.splice(0)) browserPort.receive(message);
+  };
+
+  deliverAudio();
+  render(processor, 1);
+  deliverDemands();
+  deliverAudio();
+  assert.equal(audio.hasPendingFrames, true);
+  assert.deepEqual(render(processor, 1), [[1], [2]]);
+  audio.pause();
+  deliverAudio();
+  deliverDemands();
+  deliverAudio();
+  assert.deepEqual(render(processor, 200), [Array(200).fill(0), Array(200).fill(0)]);
+  assert.deepEqual(processor.port.messages, []);
+  assert.equal(demandCount, 1);
+  assert.equal(audio.hasPendingFrames, true);
+
+  audio.resume();
+  deliverAudio();
+  assert.deepEqual(render(processor, 3), [[3, 5, 0], [4, 6, 0]]);
+  assert.equal(processor.port.messages[0].underrunFrames, 2);
+  deliverDemands();
+  deliverAudio();
+  assert.equal(audio.hasPendingFrames, false);
+  assert.equal(demandCount, 2);
+  assert.deepEqual(render(processor, 1), [[0], [0]]);
+  audio.close();
 });

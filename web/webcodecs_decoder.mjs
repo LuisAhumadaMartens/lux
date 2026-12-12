@@ -38,6 +38,8 @@ export const FrameOutputOperation = Object.freeze({
   closeAudio: 20,
   destroyAudio: 21,
   writeAudio: 22,
+  pauseAudio: 23,
+  hasPendingAudioFrames: 24,
 });
 
 export const DecodeStatus = Object.freeze({
@@ -718,6 +720,8 @@ export function createFrameOutputs(module, api = globalThis) {
     },
     openAudio: (core, rate, channels, epoch) => audioOutputs.get(core)?.open(rate, channels, epoch) ?? false,
     resumeAudio: (core) => audioOutputs.get(core)?.resume() ?? false,
+    pauseAudio: (core) => audioOutputs.get(core)?.pause(),
+    hasPendingAudioFrames: (core) => audioOutputs.get(core)?.hasPendingFrames ?? false,
     discardAudio: (core, epoch) => audioOutputs.get(core)?.discard(epoch),
     closeAudio: (core) => audioOutputs.get(core)?.close(),
     destroyAudio(core) {
@@ -756,6 +760,8 @@ export function createFrameOutputs(module, api = globalThis) {
     [FrameOutputOperation.createAudio]: (a, b) => frameOutputs.createAudio(a >>> 0, b >>> 0),
     [FrameOutputOperation.openAudio]: (a, b, c, d) => frameOutputs.openAudio(a >>> 0, b, c, d >>> 0),
     [FrameOutputOperation.resumeAudio]: (a) => frameOutputs.resumeAudio(a >>> 0),
+    [FrameOutputOperation.pauseAudio]: (a) => frameOutputs.pauseAudio(a >>> 0),
+    [FrameOutputOperation.hasPendingAudioFrames]: (a) => frameOutputs.hasPendingAudioFrames(a >>> 0),
     [FrameOutputOperation.discardAudio]: (a, b) => frameOutputs.discardAudio(a >>> 0, b >>> 0),
     [FrameOutputOperation.closeAudio]: (a) => frameOutputs.closeAudio(a >>> 0),
     [FrameOutputOperation.destroyAudio]: (a) => frameOutputs.destroyAudio(a >>> 0),

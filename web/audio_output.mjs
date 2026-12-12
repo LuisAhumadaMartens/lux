@@ -28,6 +28,10 @@ export class AudioOutput {
     return this.#session?.context.currentTime ?? 0;
   }
 
+  get hasPendingFrames() {
+    return this.#session?.hasPendingFrames ?? false;
+  }
+
   open(sampleRate, channelCount, epoch) {
     if (this.#session) return false;
     let context;
@@ -42,6 +46,8 @@ export class AudioOutput {
       epoch,
       node: null,
       demand: null,
+      hasPendingFrames: false,
+      paused: true,
       resuming: false,
       state: AudioOutputState.suspended,
       ready: null,
@@ -80,8 +86,14 @@ export class AudioOutput {
 
   resume() {
     const session = this.#session;
-    if (!session || session.resuming || session.state === AudioOutputState.running
-        || session.state === AudioOutputState.failed) return false;
+    if (!session || session.state === AudioOutputState.failed) return false;
+    if (session.state === AudioOutputState.running) {
+      if (session.paused) session.node.port.postMessage({ type: "resume" });
+      session.paused = false;
+      return false;
+    }
+    session.paused = false;
+    if (session.resuming) return false;
     if (this.#api.navigator?.userActivation?.hasBeenActive === false) {
       session.state = AudioOutputState.notAllowed;
       return true;
@@ -90,6 +102,13 @@ export class AudioOutput {
     session.resuming = true;
     void this.#resume(session);
     return false;
+  }
+
+  pause() {
+    const session = this.#session;
+    if (!session || session.paused) return;
+    session.paused = true;
+    session.node?.port.postMessage({ type: "pause" });
   }
 
   async #resume(session) {
@@ -102,20 +121,23 @@ export class AudioOutput {
     } catch (error) {
       await Promise.resolve();
       session.resuming = false;
-      if (session.state !== AudioOutputState.failed) {
+      if (!session.paused && session.state !== AudioOutputState.failed) {
         this.#setState(session, AudioOutputState.notAllowed, String(error));
       }
       return;
     }
     session.resuming = false;
+    if (this.#session !== session) return;
+    if (!session.paused) session.node.port.postMessage({ type: "resume" });
     this.#setState(session, AudioOutputState.running);
   }
 
   #receiveDemand(session, demand) {
     if (this.#session !== session || demand?.type !== "demand" || demand.epoch !== session.epoch) return;
+    session.hasPendingFrames = demand.framesQueued > 0;
     session.demand = demand;
     try {
-      if (session.state === AudioOutputState.running) {
+      if (!session.paused && session.state === AudioOutputState.running) {
         this.#onDemand({
           ...demand,
           baseLatency: latency(session.context.baseLatency),
@@ -138,6 +160,7 @@ export class AudioOutput {
         || samples.length / session.channelCount > demand.framesWanted) return false;
     const owned = samples.slice();
     session.node.port.postMessage({ type: "samples", epoch, samples: owned }, [owned.buffer]);
+    session.hasPendingFrames ||= samples.length > 0;
     session.demand = null;
     return true;
   }
@@ -147,6 +170,7 @@ export class AudioOutput {
     if (!session) return;
     session.epoch = epoch;
     session.demand = null;
+    session.hasPendingFrames = false;
     session.node?.port.postMessage({ type: "discard", epoch });
   }
 

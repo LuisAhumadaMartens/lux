@@ -293,6 +293,10 @@ queue < low watermark ──demand{frames wanted, frames queued, context time, l
   total underrun frames for the current epoch with each demand. The reference player observes short ring reads.
 - `Discard` (a seek or flush) empties the worklet's queue and starts a new demand epoch. Samples written for an old
   epoch are dropped by the worklet.
+- While paused, the worklet sends no new demands and fills its output with silence. It keeps queued samples and plays
+  them in order on resume. The main thread acknowledges an outstanding demand with an empty reply while paused.
+- The driver tracks queued PCM from demand reports and writes. At end of stream, the reference player waits for the
+  worklet to report an empty queue before emitting the end event.
 - The worklet timestamps each demand at the end of the render quantum, when its reported queue depth applies.
   The driver copies samples out of module memory before transferring the backing buffer to the worklet.
 
@@ -325,13 +329,14 @@ Stopping the sink detaches the demand handler before closing the driver and rele
 |-------|---------|------------|
 | closed | No context | creation, `Close` |
 | suspended | The context exists and does not run | `Open` |
-| running | The worklet plays and sends demands | `Resume` that the browser allows |
+| running | The context runs and the worklet can play when resumed | `Resume` that the browser allows |
 | not allowed | The browser refused to start the context | `Resume` without user activation |
 
 `Resume` is called when the port's rate first becomes positive, inside the call that carries the user's gesture.
 `navigator.userActivation.hasBeenActive` decides synchronously where it exists; elsewhere the state follows the
 `resume()` promise. Not allowed reaches Umbra as `PortError{PermissionDenied, kPlatform, kTransient}`, and the next
-`Resume` tries again. The context is never suspended once running: a paused player reads silence from the ring.
+`Resume` tries again. The context stays running when the player pauses. The port sends pause and resume messages to
+the worklet on playback rate changes.
 The browser starts the context during the resume call and reports it as running once the worklet node connects.
 If worklet setup fails, the driver reports an output error that requires recreating the output. The demo packages
 the worklet at the module-relative URL used by the controller.

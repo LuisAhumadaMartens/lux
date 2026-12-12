@@ -10,6 +10,7 @@
 
 #include "absl/status/statusor.h"
 #include "penumbra/interface/player.h"
+#include "penumbra/interface/port_types.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/settings/store.h"
 
@@ -25,6 +26,7 @@ enum class FilterReason {
   kCmsd,
   kDecodeDropCap,
   kViewport,
+  kOutputMode,
 };
 
 struct FilterPolicy {
@@ -48,6 +50,7 @@ struct RenditionCapability {
   std::string id;
   bool supported = false;
   bool smooth = false;
+  std::optional<penumbra::OutputMode> output_mode = std::nullopt;
 };
 
 struct ExcludedRendition {
