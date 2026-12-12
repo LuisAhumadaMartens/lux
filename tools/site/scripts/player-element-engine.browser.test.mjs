@@ -835,7 +835,9 @@ test("Chrome on Android locks landscape and keeps the controls visible in elemen
     await fullscreen.tap({ timeout: 15000 });
     await page.waitForFunction(() => document.fullscreenElement === globalThis.fixture.element &&
       screen.orientation.type.startsWith("landscape"), undefined, { timeout: 15000 });
-    await page.locator('lux-player .root[data-controls="visible"] [data-control=play_pause]').waitFor({ timeout: 15000 });
+    const playPause = page.locator('lux-player .root[data-controls="visible"] [data-control=play_pause]');
+    await playPause.tap({ timeout: 15000 });
+    await page.waitForFunction(() => globalThis.fixture.element.videoElement.paused, undefined, { timeout: 15000 });
 
     await fullscreen.tap({ timeout: 15000 });
     await page.waitForFunction(() => document.fullscreenElement === null &&

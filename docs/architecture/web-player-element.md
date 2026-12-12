@@ -248,9 +248,9 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
   in Chromium, Firefox, WebKit, and Chrome on Android. They check playback from the visible Play button and require
   the element to forward the SDK's `playing` and `ended` events.
 - The same engine suite compares screenshots of the fullscreen button and a WebVTT cue against captures with each
-  overlay made transparent. On Android it checks that a tap enters element fullscreen, locks the screen to landscape,
-  keeps the controls visible and restores portrait on exit. The Chromium picture-in-picture case checks that the
-  MSE video keeps playing in the browser's picture-in-picture window and that the inline controls return on exit.
+  overlay made transparent. On Android, it taps to enter element fullscreen, verifies the landscape lock, and taps
+  Play/Pause before checking that exit restores portrait. The Chromium picture-in-picture case checks that the MSE
+  video keeps playing in the browser's picture-in-picture window and that the inline controls return on exit.
 - `player-element.browser.test.mjs` also covers the caption layer in the element: cues are painted only while a track
   shows, sit above the controls while the chrome is visible, and stop with picture-in-picture suspension and detaching.
   The layer itself is tested in `caption-layer.browser.test.mjs`.
