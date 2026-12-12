@@ -101,6 +101,11 @@ and a first frame that starts after it can be preceded by silence. The reference
 that ends at or before the seek position, regardless of how far back decoding begins. The 10 ms jitter tolerance
 resumes once a buffer contributes audio.
 
+The first due-frame poll after a seek gives priority to the frame that covers the seek position, even if the media
+clock has passed its interval. During sink silence, the reference player exempts that frame from late-frame expiry
+for two seconds after it enters the queue. A slow fetch or decode therefore leaves the sink the same time to take
+the frame.
+
 `NeedsData{track_id,max_samples}` grants **one** write or EOS for that stream and ticket. The maximum is positive;
 there may be only one outstanding grant per stream. An accepted write of 1..max samples consumes the whole grant,
 even if smaller than the maximum. Invalid writes do not consume it. Reject unsolicited writes with

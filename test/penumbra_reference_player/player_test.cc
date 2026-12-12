@@ -1679,6 +1679,82 @@ TEST_F(ReferenceVideoPlayerTest,
 }
 
 TEST_F(ReferenceVideoPlayerTest,
+       ALateSinkPollAfterAnAccurateSeekStillTakesTheFrameHoldingTheTarget) {
+  Create();
+  ASSERT_GE(FeedVideo(0, 4), 4);
+  ASSERT_TRUE(port_.frames->TakeDueFrame(MediaTimeNow()).has_value());
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(20015)).ok());
+  });
+  EXPECT_FALSE(port_.frames->TakeDueFrame(MediaTimeNow()).has_value());
+  ASSERT_TRUE(TryWriteVideo(599, 2));
+  ASSERT_TRUE(TryWriteVideo(600, 2));
+  ASSERT_TRUE(TryWriteVideo(601, 2));
+  ASSERT_TRUE(TryWriteVideo(602, 2));
+  RunClock(60);
+  EXPECT_GT(MediaTimeNow(), MediaTime::FromMilliseconds(20067));
+  const auto first = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(first->presentation_time, MediaTime::FromSeconds(20));
+  const auto second = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(second.has_value());
+  EXPECT_EQ(second->presentation_time, MediaTime::FromMicroseconds(20'066'667));
+  EXPECT_EQ(DroppedFrames(), 1U);
+  Stop();
+}
+
+TEST_F(ReferenceVideoPlayerTest,
+       ASlowSeekStillOffersTheFrameHoldingTheTargetWhenDecodingFinishes) {
+  Create();
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(20015)).ok());
+  });
+  RunClock(3000);
+  ASSERT_TRUE(TryWriteVideo(600, 2));
+  ASSERT_TRUE(TryWriteVideo(601, 2));
+  ASSERT_TRUE(TryWriteVideo(602, 2));
+  RunClock(60);
+  EXPECT_FALSE(port_.frames->TakeDueFrame(MediaTime::Unknown()).has_value());
+  EXPECT_FALSE(port_.frames->TakeDueFrame(MediaTime::FromMilliseconds(19999))
+                   .has_value());
+  const auto first = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(first->presentation_time, MediaTime::FromSeconds(20));
+  Stop();
+}
+
+TEST_F(ReferenceVideoPlayerTest,
+       ASeekTargetBeforeEveryFrameLeavesTheOrdinaryLateRule) {
+  Create();
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(20000)).ok());
+  });
+  ASSERT_TRUE(TryWriteVideo(601, 2));
+  ASSERT_TRUE(TryWriteVideo(602, 2));
+  ASSERT_TRUE(TryWriteVideo(603, 2));
+  RunClock(80);
+  const auto frame = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_EQ(frame->presentation_time, MediaTime::FromMicroseconds(20'066'667));
+  Stop();
+}
+
+TEST_F(ReferenceVideoPlayerTest,
+       ASinkThatNeverReadsAfterASeekStillExpiresTheFrameHoldingTheTarget) {
+  Create();
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(20015)).ok());
+  });
+  ASSERT_TRUE(TryWriteVideo(600, 2));
+  ASSERT_TRUE(TryWriteVideo(601, 2));
+  Run([&] { ASSERT_TRUE(player_->EndOfStream(2, kVideoTrack).ok()); });
+  RunClock(3000);
+  EXPECT_EQ(CountEvents(PlayerState::kEndOfStream), 2U);
+  EXPECT_EQ(DroppedFrames(), 2U);
+  Stop();
+}
+
+TEST_F(ReferenceVideoPlayerTest,
        ReportsEndOfStreamOnlyAfterTheSinkTakesTheLastFrame) {
   Create();
   const VideoRun run = PlayFrames(0, 30, 800);
@@ -2731,8 +2807,10 @@ TEST_F(ReferenceEvidenceTest, ASinkAndThePollNeverRecordTheSameFrameTwice) {
     }
     stop.store(true);
     sink.join();
-    static_cast<void>(port_.frames->TakeDueFrame(
-        MediaTime::FromMicroseconds(sink_us.load() + 10'000'000)));
+    for (int drain = 0; drain < 2; ++drain) {
+      static_cast<void>(port_.frames->TakeDueFrame(
+          MediaTime::FromMicroseconds(sink_us.load() + 10'000'000)));
+    }
   }
   for (const EvidenceRecord& record : recorder_->Of(
            {EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped})) {
