@@ -1336,6 +1336,31 @@ text_golden_cases:
     source: sidecar
     golden: caption_ass_subset.png
     style_keys: []
+  - id: text-golden-ass-placement
+    format: ass
+    source: sidecar
+    golden: caption_ass_placement.png
+    style_keys: []
+  - id: text-golden-ssa-fade-in
+    format: ass
+    source: sidecar
+    golden: caption_ssa_fade_in.png
+    style_keys: []
+  - id: text-golden-ssa-opaque
+    format: ass
+    source: sidecar
+    golden: caption_ssa_opaque.png
+    style_keys: []
+  - id: text-golden-ssa-fade-out
+    format: ass
+    source: sidecar
+    golden: caption_ssa_fade_out.png
+    style_keys: []
+  - id: text-golden-ass-degraded
+    format: ass
+    source: sidecar
+    golden: caption_ass_degraded.png
+    style_keys: []
   - id: text-golden-cea608-pop-on
     format: cea-608
     source: elementary
