@@ -204,9 +204,10 @@ The clips have closed GOPs and 48 kHz stereo audio. The short clips last 10 s.
 Each entry has an expectation for [`tools/evidence/check.py`](../../tools/evidence/check.py) in
 [`evidence/<id>.expect.json`](evidence/): the frame rate, the frame count, the key frame interval and, for every
 stream, the presentation time of frame 0 (`first_pts_us`) and, for a ladder, the `rendition` index. The `require`
-list holds only `C0`; a test that plays the clip adds the rules it needs. The `first_pts_us` values are the start
-times that the files carry: 0 for MP4, WebM and DASH, 21 333 µs for transport stream and 21 354 µs for the
-fragmented MP4 HLS segments.
+list holds only `C0`; a test that plays the clip adds the rules it needs. The video starts at 0 for MP4, WebM
+and DASH. Video starts at 21 333 µs in both the standalone transport stream and the multiplexed HLS transport
+stream ladder, and at 21 354 µs in the multiplexed fragmented MP4 ladder. The separate-audio ladders start
+video at 0 in transport stream and 21 029 µs in fragmented MP4.
 
 ### Ten-minute playback at half and double speed
 
@@ -406,6 +407,8 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
 - `NO_END` states that the run stops at a `quit` step before the clip ends, so C10 does not ask for `ended`.
 - `CHECK_SEEKS all` requires logged seek targets and modes to match the scenario in order.
   `CHECK_SEEKS last` checks the final target and mode when a scenario intentionally coalesces seeks.
+- `STREAM_SEQUENCE` gives the expected stamp stream for each segment in order.
+  `FRAMES_PER_SEGMENT` gives the number of frames in each segment.
 - `CLOCK_RATE_MILLIONTHS` gives C13 the expected playback rate for a fixed-rate run. The half-speed and
   double-speed scenarios set the rate before play. C13 checks the running clock reports that rate and measures
   its slope against monotonic time.
@@ -421,6 +424,16 @@ audio span to start within one sample of the target. The
 [ladder scenario](scenarios/accurate-seek-mid-frame-ladder.json) seeks the two stamped HLS ladders
 (MPEG-TS and fMP4 segments, served over loopback HTTP) to 3 s, which falls inside a frame of every
 rendition. Reverting the accurate-seek rules of the reference player fails all three tests.
+
+The [switch scenario](scenarios/switch-at-every-boundary-ladder.json) cycles through the
+three qualities of the stamped DASH and separate-audio HLS ladders while each segment plays. The
+`switch_every_segment` tests require C0, C1, C2, C5, C11 and C14. Playback must reach the end with all
+300 frames presented and zero drops. Each stamp must match the expected stream for its 60-frame segment.
+Both HLS containers use the same scenario and share an AAC audio rendition, so the player can restart
+the video track independently. In the separate-audio
+transport stream, the generator delays the audio input by the encoder's 1024 priming samples. The first
+encoded audio and video packets then both start at zero, whichever playlist the player reads first. The original HLS
+ladders retain multiplexed audio and exercise the player's automatic choices in `rendition_records`.
 
 [`evidence_playback.py`](evidence_playback.py) is the driver. Its exit status is 0 for a pass, 1 for a failed
 check and 2 for a mistake in the test itself. A player that crashes, is killed by a signal, exits with a failure
