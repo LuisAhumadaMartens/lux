@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <ios>
 #include <iterator>
@@ -498,7 +499,7 @@ bool HandleEvent(const DecodeRequest& request, DecoderEvent& event,
 }
 
 std::string FixturePath(std::string_view name) {
-  return absl::StrCat(LUX_DECODE_FIXTURE_DIR, "/", name);
+  return (std::filesystem::path(LUX_DECODE_FIXTURE_DIR) / name).string();
 }
 
 absl::StatusOr<std::vector<uint8_t>> ReadFixture(std::string_view name) {
