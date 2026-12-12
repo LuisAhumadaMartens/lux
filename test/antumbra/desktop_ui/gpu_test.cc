@@ -736,6 +736,14 @@ class DesktopUiInputTest : public UiGpuTest {
     return modes;
   }
 
+  auto SkipRequests() {
+    DrainHostEffects();
+    return std::ranges::count_if(
+        host_effects_, [](const umbra::ui::Effect& effect) {
+          return std::holds_alternative<umbra::ui::SkipAdRequested>(effect);
+        });
+  }
+
   void Send(SDL_Event event) {
     SDL_PushEvent(&event);
     SDL_Event polled{};
@@ -761,6 +769,55 @@ TEST_P(DesktopUiInputTest, MouseClickOnPlayPauseSendsPause) {
   Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, centre.x, centre.y));
   Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP, centre.x, centre.y));
   EXPECT_EQ(CountCalls(Calls(), "pause"), 1U);
+}
+
+TEST_P(DesktopUiInputTest, MouseRequestsSkipOnlyAfterItBecomesAvailable) {
+  SetUpRig();
+  if (rig_ == nullptr) {
+    return;
+  }
+  rig_->harness.Send(umbra::ui::AdBreakStarted{.skippable = true});
+  static_cast<void>(rig_->Render());
+  const ControlLayout* skip =
+      rig_->ui->GetLayout().Find(umbra::ui::ControlId::kSkipAd);
+  ASSERT_NE(skip, nullptr);
+  const Point locked = skip->hit.Centre();
+  Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, locked.x, locked.y));
+  Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP, locked.x, locked.y));
+  EXPECT_EQ(SkipRequests(), 0);
+
+  rig_->harness.Send(umbra::ui::AdSkipAvailable{});
+  static_cast<void>(rig_->Render());
+  const Layout& layout = rig_->ui->GetLayout();
+  skip = layout.Find(umbra::ui::ControlId::kSkipAd);
+  ASSERT_NE(skip, nullptr);
+  const Point available = skip->hit.Centre();
+  const Point reserved = layout.provider_reserved.Centre();
+  Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, available.x, available.y));
+  Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP, reserved.x, reserved.y));
+  EXPECT_EQ(SkipRequests(), 0);
+
+  Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, available.x, available.y));
+  EXPECT_EQ(SkipRequests(), 0);
+  Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP, available.x, available.y));
+  EXPECT_EQ(SkipRequests(), 1);
+  EXPECT_TRUE(Calls().empty());
+}
+
+TEST_P(DesktopUiInputTest, KeyboardRequestsSkipWhenItGainsFocus) {
+  SetUpRig();
+  if (rig_ == nullptr) {
+    return;
+  }
+  rig_->harness.Send(umbra::ui::AdBreakStarted{.skippable = true});
+  static_cast<void>(rig_->Render());
+  Send(Key(SDLK_TAB));
+  rig_->harness.Send(umbra::ui::AdSkipAvailable{});
+  static_cast<void>(rig_->Render());
+  EXPECT_EQ(SkipRequests(), 0);
+  Send(Key(SDLK_RETURN));
+  EXPECT_EQ(SkipRequests(), 1);
+  EXPECT_TRUE(Calls().empty());
 }
 
 TEST_P(DesktopUiInputTest, SpaceTogglesPlayback) {

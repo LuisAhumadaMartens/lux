@@ -184,12 +184,12 @@ void InputTranslator::OnButtonUp(Point point, const Layout& layout,
 
 void InputTranslator::OnWheel(const SDL_MouseWheelEvent& wheel,
                               const Layout& layout, std::vector<Input>& out) {
-  if (wheel.y == 0) {
+  const Point point{wheel.mouse_x, wheel.mouse_y};
+  if (wheel.y == 0 || layout.provider_reserved.Contains(point)) {
     return;
   }
   const bool up = wheel.y > 0;
-  if (layout.menu.has_value() &&
-      layout.menu->panel.Contains(Point{wheel.mouse_x, wheel.mouse_y})) {
+  if (layout.menu.has_value() && layout.menu->panel.Contains(point)) {
     out.emplace_back(umbra::ui::Intent{umbra::ui::MenuNavigate{
         .direction =
             up ? umbra::ui::Direction::kUp : umbra::ui::Direction::kDown}});
