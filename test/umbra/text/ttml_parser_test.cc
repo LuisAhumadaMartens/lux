@@ -626,6 +626,30 @@ TEST(TtmlParserTest, ResolvesRegionLayoutAndContentOverrides) {
   EXPECT_DOUBLE_EQ(parsed->text_cues[6].line, 25);
 }
 
+TEST(TtmlParserTest, ResolvesNestedRegionStylesBeforeInlineStyles) {
+  const auto parsed = ParseTtml(
+      "<tt><head><styling>"
+      "<style xml:id='base' origin='10% 20%' writingMode='lrtb'/>"
+      "<style xml:id='nested' origin='30% 40%' writingMode='tbrl'/>"
+      "</styling><layout>"
+      "<region xml:id='r' style='base' writingMode='lrtb'>"
+      "<style style='nested'/><style origin='50% 60%'/>"
+      "</region><region xml:id='r2' style='base'>"
+      "<style style='nested'/></region></layout></head>"
+      "<body region='r'><p dur='1s'>x</p>"
+      "<p dur='1s' region='r2'>y</p></body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 2U);
+  const auto& cue = parsed->text_cues.front();
+  EXPECT_FALSE(cue.vertical);
+  EXPECT_DOUBLE_EQ(cue.position, 50);
+  EXPECT_DOUBLE_EQ(cue.line, 60);
+  const auto& nested = parsed->text_cues.back();
+  EXPECT_TRUE(nested.vertical);
+  EXPECT_DOUBLE_EQ(nested.position, 40);
+  EXPECT_DOUBLE_EQ(nested.line, 30);
+}
+
 TEST(TtmlParserTest, ValidatesSupportedRegionOriginsAndWritingModes) {
   for (const std::string_view origin :
        {"", "10px 20px", "10% 20px", "10% 20% 30%", "nan% 20%", "1e2% 20%",
@@ -655,6 +679,8 @@ TEST(TtmlParserTest, RejectsInvalidRegionStyleReferencesAndDuplicateIds) {
   for (const std::string_view input :
        {"<tt><head><layout><region xml:id='r' style='missing'/></layout>"
         "</head><body><p dur='1s'>x</p></body></tt>",
+        "<tt><head><layout><region xml:id='r'><style style='missing'/>"
+        "</region></layout></head><body><p dur='1s'>x</p></body></tt>",
         "<tt><head><layout><region xml:id='r'/><region xml:id='r'/>"
         "</layout></head><body><p dur='1s'>x</p></body></tt>"}) {
     const auto parsed = ParseTtml(input);

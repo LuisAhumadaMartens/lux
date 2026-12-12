@@ -14,8 +14,8 @@ On Alpine:
 vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO alsa-project/alsa-lib
-    REF "v${VERSION}"
-    SHA512 9de428db87d8706e89c3985f338d9cf306b91427402ca2e4154b2da334033dc8a3aa365d41b2d831a0d9cedda0d5f833b31699c23be685f0d5ca457328f1b2b1
+    REF 36c34b261b80be2d97bc885fe8ad3894abd22337
+    SHA512 c01213981ecf127841becc47dfc01c76b4b44b67a63c3d47fe816b2dfc7ab79a317b11159ce411b34360dc8bf6fe2614204d743c56a4f74c3594d4734445c63a
     HEAD_REF master
     PATCHES
         fix-plugin-dir.patch
