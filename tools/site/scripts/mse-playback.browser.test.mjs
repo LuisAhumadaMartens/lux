@@ -64,6 +64,7 @@ const fixtures = {
 };
 
 const sources = [
+  "canvas_presenter",
   "evidence",
   "frame_stamp",
   "lux",

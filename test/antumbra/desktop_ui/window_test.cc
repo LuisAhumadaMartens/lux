@@ -9,12 +9,14 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -33,6 +35,7 @@
 #include "lux/desktop_ui/desktop_window_access.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/layout.h"
+#include "penumbra/desktop/caption_preferences.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
 #include "penumbra/desktop/video/presenter_selection.h"
@@ -66,6 +69,11 @@
 #include "umbra/ui/view_model.h"
 
 #ifdef __APPLE__
+#include <CoreFoundation/CFNotificationCenter.h>
+#include <MacTypes.h>
+#include <MediaAccessibility/MACaptionAppearance.h>
+
+#include "penumbra/desktop/caption_preferences_mac.h"
 #include "penumbra/desktop/video/presenter.h"
 #endif
 
@@ -342,6 +350,30 @@ TEST_F(DesktopWindowLifetimeTest, KeyboardMuteControlsPlayer) {
   EXPECT_FALSE(player_->muted());
 }
 
+TEST_F(DesktopWindowLifetimeTest, KeyboardCCyclesCaptions) {
+  auto sink = CreateSink();
+  if (sink == nullptr) {
+    GTEST_SKIP() << "Windowed GPU presenter unavailable";
+  }
+  auto track = player_->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
+                                     "English captions", "en");
+  static_cast<void>(window_->RenderFrame());
+  using umbra::player::TextTrackMode;
+  ASSERT_EQ(track->mode(), TextTrackMode::kDisabled);
+
+  SDL_Event event{};
+  event.type = SDL_EVENT_KEY_DOWN;
+  event.key.key = SDLK_C;
+  event.key.down = true;
+  ASSERT_TRUE(SDL_PushEvent(&event));
+  ASSERT_TRUE(window_->PumpEvents());
+  EXPECT_EQ(track->mode(), TextTrackMode::kShowing);
+
+  ASSERT_TRUE(SDL_PushEvent(&event));
+  ASSERT_TRUE(window_->PumpEvents());
+  EXPECT_EQ(track->mode(), TextTrackMode::kDisabled);
+}
+
 TEST_F(DesktopWindowLifetimeTest, RefreshesShowingCuesAndUserPreferences) {
   auto sink = CreateSink();
   if (sink == nullptr) {
@@ -516,11 +548,14 @@ SDL_Event MouseMotion(float x, float y) {
 
 class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
  protected:
-  void SetUp() override {
+  void SetUp() override { SetUpWithCaptionAppearance(nullptr); }
+
+  void SetUpWithCaptionAppearance(
+      std::unique_ptr<penumbra::desktop::CaptionAppearanceSource> appearance) {
     if (std::string_view(SDL_GetPlatform()) == "Linux") {
       SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "offscreen");
     }
-    auto port = penumbra::desktop::CreatePort();
+    auto port = penumbra::desktop::CreatePort({}, std::move(appearance));
     ASSERT_TRUE(port.ok()) << port.status();
     desktop_port_ = std::move(*port);
     Do([this] { player_ = MakePlayer(); });
@@ -701,6 +736,128 @@ class DesktopWindowSeekTest : public umbra::player::test::PlayerFixture {
   std::unique_ptr<DesktopWindow> window_;
 };
 
+#ifdef __APPLE__
+class DesktopWindowMacCaptionTest : public DesktopWindowSeekTest {
+ protected:
+  void SetUp() override {
+    penumbra::desktop::CaptionAppearanceMacApi api;
+    api.display = [](MACaptionAppearanceDomain) {
+      return kMACaptionAppearanceDisplayTypeAlwaysOn;
+    };
+    api.size = [scale = platform_scale_](
+                   MACaptionAppearanceDomain domain,
+                   MACaptionAppearanceBehavior* behavior) {
+      EXPECT_EQ(domain, kMACaptionAppearanceDomainUser);
+      const double value = scale->load();
+      *behavior = value > 0 ? kMACaptionAppearanceBehaviorUseValue
+                            : kMACaptionAppearanceBehaviorUseContentIfAvailable;
+      return value > 0 ? value : 1;
+    };
+    SetUpWithCaptionAppearance(
+        penumbra::desktop::CreateCaptionAppearanceSource(std::move(api)));
+  }
+
+  void ChangePlatformScale(std::optional<double> scale) {
+    platform_scale_->store(scale.value_or(0));
+    CFNotificationCenterPostNotification(
+        CFNotificationCenterGetLocalCenter(),
+        kMACaptionAppearanceSettingsChangedNotification, nullptr, nullptr,
+        static_cast<Boolean>(1));
+    Frame();
+  }
+
+  bool HasGlyphAtSize(float size) const {
+    const auto* draw = internal::DesktopWindowAccess::DrawCommands(*window_);
+    return draw != nullptr &&
+           std::ranges::any_of(draw->Commands(), [size](const auto& command) {
+             const auto* glyph = std::get_if<GlyphCommand>(&command);
+             return glyph != nullptr && glyph->font_size == size;
+           });
+  }
+
+ private:
+  std::shared_ptr<std::atomic<double>> platform_scale_ =
+      std::make_shared<std::atomic<double>>(0);
+};
+
+class CaptionSizeObserver final : public penumbra::CaptionPreferencesObserver {
+ public:
+  void OnCaptionPreferencesChanged(
+      const penumbra::CaptionPreferences& preferences) override {
+    const std::scoped_lock lock(mutex_);
+    scales_.push_back(preferences.font_size_scale);
+  }
+
+  std::vector<std::optional<double>> Scales() const {
+    const std::scoped_lock lock(mutex_);
+    return scales_;
+  }
+
+ private:
+  mutable std::mutex mutex_;
+  std::vector<std::optional<double>> scales_;
+};
+
+TEST_F(DesktopWindowMacCaptionTest, PlatformChangesRestyleTheActiveCue) {
+  Prepare();
+  StartPlayback();
+  Dispatch();
+  std::shared_ptr<umbra::player::TextTrack> track;
+  Do([&] {
+    ASSERT_FALSE(player_->settings().SetUser("text.style_source",
+                                             std::string("platform")));
+    track = player_->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
+                                  "captions", "en");
+    umbra::player::TextCue cue;
+    cue.id = 1;
+    cue.end_time = 10;
+    umbra::player::StyledTextRun run;
+    run.text = "A";
+    run.font_size = 21;
+    cue.runs.push_back(std::move(run));
+    ASSERT_TRUE(track->AddCue(std::move(cue)));
+    track->set_mode(umbra::player::TextTrackMode::kShowing);
+  });
+  Frame();
+  ASSERT_EQ(Driver().TakeSnapshot()->modes.phase,
+            umbra::ui::PlaybackPhase::kPlaying);
+  ASSERT_TRUE(HasGlyphAtSize(21));
+  int cue_changes = 0;
+  const auto listener = track->AddCueChangeListener([&] { ++cue_changes; });
+  auto observer = std::make_shared<CaptionSizeObserver>();
+  ASSERT_TRUE(desktop_port_->SetCaptionPreferencesObserver(observer).ok());
+
+  ChangePlatformScale(2);
+  EXPECT_TRUE(HasGlyphAtSize(42));
+  EXPECT_FALSE(HasGlyphAtSize(21));
+  Do([&] {
+    ASSERT_FALSE(player_->settings().SetUser("text.font_size_percent",
+                                             std::int64_t{100}));
+  });
+  Frame();
+  EXPECT_TRUE(HasGlyphAtSize(21));
+  EXPECT_FALSE(HasGlyphAtSize(42));
+  Do([&] {
+    ASSERT_FALSE(player_->settings().ResetUser("text.font_size_percent"));
+  });
+  Frame();
+  EXPECT_TRUE(HasGlyphAtSize(42));
+  ChangePlatformScale(std::nullopt);
+  EXPECT_TRUE(HasGlyphAtSize(21));
+  EXPECT_FALSE(HasGlyphAtSize(42));
+
+  EXPECT_EQ(observer->Scales(),
+            (std::vector<std::optional<double>>{2, std::nullopt}));
+  ASSERT_EQ(track->active_cues().size(), 1U);
+  EXPECT_EQ(track->active_cues().front().id, 1U);
+  EXPECT_EQ(Driver().TakeSnapshot()->modes.phase,
+            umbra::ui::PlaybackPhase::kPlaying);
+  EXPECT_EQ(cue_changes, 0);
+  EXPECT_TRUE(listener.active());
+  EXPECT_TRUE(desktop_port_->SetCaptionPreferencesObserver(nullptr).ok());
+}
+#endif
+
 TEST_F(DesktopWindowSeekTest, ASeekBarClickFollowsTheDefaultSeekMode) {
   Prepare();
   SetDefaultMode("accurate");
@@ -817,6 +974,49 @@ TEST_F(DesktopWindowSeekTest, ChoosingAnAudioTrackFromTheMenuSwitchesIt) {
     EXPECT_FALSE(tracks.at(0).enabled);
     EXPECT_TRUE(tracks.at(1).enabled);
   });
+}
+
+TEST_F(DesktopWindowSeekTest, CaptionsAndSpeedAreSelectableInTheWindowMenu) {
+  Prepare();
+  std::shared_ptr<umbra::player::TextTrack> track;
+  Do([&] {
+    track = player_->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
+                                  "English captions", "en");
+  });
+  ASSERT_NE(track, nullptr);
+  Dispatch();
+
+  const auto open_settings = [this] {
+    Do([this] {
+      Driver().Dispatch(
+          umbra::ui::Activate{.id = umbra::ui::ControlId::kSettings});
+    });
+    Frame();
+  };
+  const auto click_row = [this](std::string_view label) {
+    const DesktopUi* ui = internal::DesktopWindowAccess::Ui(*window_);
+    ASSERT_NE(ui, nullptr);
+    const auto& menu = ui->GetLayout().menu;
+    ASSERT_TRUE(menu.has_value());
+    const auto row = std::ranges::find_if(menu->rows, [label](const auto& row) {
+      return !row.header && row.label.text == label;
+    });
+    ASSERT_NE(row, menu->rows.end()) << label;
+    const Point target = row->hit.Centre();
+    Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, target.x, target.y));
+    Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP, target.x, target.y));
+    Frame();
+  };
+
+  open_settings();
+  ASSERT_NO_FATAL_FAILURE(click_row("Captions"));
+  ASSERT_NO_FATAL_FAILURE(click_row("English captions"));
+  Do([&] { EXPECT_EQ(track->mode(), umbra::player::TextTrackMode::kShowing); });
+
+  open_settings();
+  ASSERT_NO_FATAL_FAILURE(click_row("Speed"));
+  ASSERT_NO_FATAL_FAILURE(click_row("1.5×"));
+  Do([this] { EXPECT_DOUBLE_EQ(player_->playback_rate(), 1.5); });
 }
 
 class CountingFrames final : public penumbra::VideoFrameSource {

@@ -1365,6 +1365,85 @@ class RestartStreamTest : public ::testing::Test {
   Fixture fixture;
 };
 
+TEST(SegmentFetcherTest, AHoldKeepsASelectionFromRequestingAnything) {
+  Fixture fixture;
+  fixture.Create();
+  std::optional<SegmentFetcher::Hold> hold;
+  fixture.Run([&] { hold.emplace(fixture.fetcher->HoldScheduling()); });
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  EXPECT_EQ(fixture.InFlight(), 0U);
+  EXPECT_TRUE(fixture.transport->Requests().empty());
+  fixture.Run([&] { hold.reset(); });
+  EXPECT_GT(fixture.InFlight(), 0U);
+}
+
+TEST(SegmentFetcherTest, SchedulingResumesWhenTheLastHoldIsReleased) {
+  Fixture fixture;
+  fixture.Create();
+  std::optional<SegmentFetcher::Hold> first;
+  std::optional<SegmentFetcher::Hold> second;
+  fixture.Run([&] {
+    first.emplace(fixture.fetcher->HoldScheduling());
+    second.emplace(fixture.fetcher->HoldScheduling());
+  });
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  fixture.Run([&] { first.reset(); });
+  EXPECT_EQ(fixture.InFlight(), 0U);
+  fixture.Run([&] { second.reset(); });
+  EXPECT_GT(fixture.InFlight(), 0U);
+}
+
+TEST(SegmentFetcherTest, AMovedHoldReleasesOnlyOnce) {
+  Fixture fixture;
+  fixture.Create();
+  std::optional<SegmentFetcher::Hold> original;
+  std::optional<SegmentFetcher::Hold> other;
+  fixture.Run([&] {
+    original.emplace(fixture.fetcher->HoldScheduling());
+    other.emplace(fixture.fetcher->HoldScheduling());
+  });
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  fixture.Run([&] {
+    const SegmentFetcher::Hold moved(std::move(*original));
+    original.reset();
+    EXPECT_EQ(fixture.InFlight(), 0U);
+  });
+  EXPECT_EQ(fixture.InFlight(), 0U);
+  fixture.Run([&] { other.reset(); });
+  EXPECT_GT(fixture.InFlight(), 0U);
+}
+
+TEST(SegmentFetcherTest,
+     ARestartInstalledUnderAHoldRequestsOnlyTheNewPosition) {
+  Fixture fixture;
+  fixture.Create();
+  fixture.policy->Set(Seconds(80), Seconds(80));
+  std::optional<SegmentFetcher::Hold> hold;
+  fixture.Run([&] { hold.emplace(fixture.fetcher->HoldScheduling()); });
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack("v1", StreamKind::kVideo, MakeIndex(IndexOptions().Count(10))));
+  const auto generation =
+      RestartStream(fixture, StreamKind::kVideo, 24, 40,
+                    RestartAlignment::kFirstSegmentAtOrAfterEarliest);
+  ASSERT_TRUE(generation.has_value());
+  EXPECT_TRUE(fixture.transport->Requests().empty());
+  fixture.Run([&] { hold.reset(); });
+  fixture.Settle();
+  const std::vector<int64_t> sequences =
+      MediaSequencesAfterRestart(fixture, StreamKind::kVideo, *generation);
+  ASSERT_FALSE(sequences.empty());
+  EXPECT_EQ(sequences.front(), 6);
+  EXPECT_TRUE(
+      MediaSequencesAfterRestart(fixture, StreamKind::kVideo, 0).empty());
+}
+
 TEST_F(RestartStreamTest, TheSegmentContainingTheEarliestTimeIsFetchedFirst) {
   SelectVideo();
   const auto generation =
@@ -3375,6 +3454,129 @@ TEST(SegmentFetcherTest, RelativeSegmentUrlsResolveAgainstTheBaseUrl) {
   });
   EXPECT_THAT(fixture.Log(),
               ElementsAre("media https://cdn.test/final/media/seg0.m4s"));
+}
+
+struct SegmentSpan {
+  std::int64_t start_seconds;
+  std::int64_t duration_seconds;
+  bool gap;
+};
+
+std::shared_ptr<const manifest::SegmentIndex> MakeSpanIndex(
+    const std::vector<SegmentSpan>& spans) {
+  manifest::ExplicitSegmentIndexParameters parameters;
+  parameters.first_sequence_number = 0;
+  std::int64_t sequence = 0;
+  for (const SegmentSpan& span : spans) {
+    manifest::Segment segment;
+    segment.sequence_number = sequence++;
+    segment.start = Seconds(span.start_seconds);
+    segment.duration = penumbra::TimeDelta::FromSeconds(span.duration_seconds);
+    segment.uri = absl::StrCat("https://cdn.test/v1/seg",
+                               segment.sequence_number, ".m4s");
+    segment.gap = span.gap;
+    parameters.segments.push_back(std::move(segment));
+  }
+  auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
+  EXPECT_TRUE(index.ok()) << index.status();
+  return index.ok() ? *index : nullptr;
+}
+
+std::optional<penumbra::TimeDelta> NextDuration(Fixture& fixture,
+                                                StreamKind kind) {
+  std::optional<penumbra::TimeDelta> result;
+  fixture.Run([&] { result = fixture.fetcher->NextSegmentDuration(kind); });
+  return result;
+}
+
+void FetchUpTo(Fixture& fixture, std::int64_t seconds) {
+  fixture.policy->Set(Seconds(seconds), Seconds(seconds));
+  fixture.Run([&] { fixture.fetcher->OnBufferChanged(); });
+}
+
+TEST(SegmentFetcherTest, NextSegmentDurationFollowsTheFrontier) {
+  Fixture fixture;
+  fixture.policy->Set(Seconds(0), Seconds(0));
+  fixture.Create();
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo), std::nullopt);
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack(
+          "v1", StreamKind::kVideo,
+          MakeSpanIndex(
+              {{.start_seconds = 0, .duration_seconds = 2, .gap = false},
+               {.start_seconds = 2, .duration_seconds = 3, .gap = false},
+               {.start_seconds = 5, .duration_seconds = 5, .gap = false}})));
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
+            penumbra::TimeDelta::FromSeconds(2));
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kAudio), std::nullopt);
+  FetchUpTo(fixture, 1);
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
+            penumbra::TimeDelta::FromSeconds(3));
+  fixture.Settle();
+  FetchUpTo(fixture, 3);
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
+            penumbra::TimeDelta::FromSeconds(5));
+  FetchUpTo(fixture, 10);
+  fixture.Settle();
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo), std::nullopt);
+}
+
+TEST(SegmentFetcherTest, NextSegmentDurationIncludesPlannedMedia) {
+  Fixture fixture;
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack(
+          "v1", StreamKind::kVideo,
+          MakeSpanIndex(
+              {{.start_seconds = 0, .duration_seconds = 2, .gap = false},
+               {.start_seconds = 2, .duration_seconds = 3, .gap = false},
+               {.start_seconds = 5, .duration_seconds = 5, .gap = false}})));
+  ASSERT_EQ(fixture.InFlight(), 1U);
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
+            penumbra::TimeDelta::FromSeconds(3));
+}
+
+TEST(SegmentFetcherTest, NextSegmentDurationSkipsGapsAndIndexHoles) {
+  Fixture fixture;
+  fixture.policy->Set(Seconds(0), Seconds(0));
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack(
+          "v1", StreamKind::kVideo,
+          MakeSpanIndex(
+              {{.start_seconds = 0, .duration_seconds = 2, .gap = false},
+               {.start_seconds = 2, .duration_seconds = 2, .gap = true},
+               {.start_seconds = 4, .duration_seconds = 1, .gap = false},
+               {.start_seconds = 9, .duration_seconds = 7, .gap = false},
+               {.start_seconds = 16, .duration_seconds = 1, .gap = false}})));
+  FetchUpTo(fixture, 1);
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
+            penumbra::TimeDelta::FromSeconds(1));
+  fixture.Settle();
+  FetchUpTo(fixture, 5);
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
+            penumbra::TimeDelta::FromSeconds(7));
+}
+
+TEST(SegmentFetcherTest, NextSegmentDurationWaitsForADeferredIndex) {
+  Fixture fixture;
+  fixture.policy->Set(Seconds(0), Seconds(0));
+  fixture.resolver->index = MakeSpanIndex(
+      {{.start_seconds = 0, .duration_seconds = 3, .gap = false},
+       {.start_seconds = 3, .duration_seconds = 6, .gap = false}});
+  fixture.Create();
+  fixture.Select(StreamKind::kVideo,
+                 MakeDeferredTrack("v1", "https://cdn.test/v1/media.m3u8"));
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo), std::nullopt);
+  fixture.Settle();
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
+            penumbra::TimeDelta::FromSeconds(3));
+  FetchUpTo(fixture, 1);
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
+            penumbra::TimeDelta::FromSeconds(6));
 }
 
 }

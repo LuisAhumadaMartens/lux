@@ -222,6 +222,9 @@ void FakeMediaSource::Record(FakeCommand command) {
     violations_.push_back(command.name + " after close");
   }
   commands_.push_back(std::move(command));
+  if (on_command_) {
+    on_command_();
+  }
 }
 
 void FakeMediaSource::Open(OpenRequest request, MediaSourceClient* client) {

@@ -11,6 +11,7 @@
 #include "penumbra/interface/port.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/task_runner.h"
+#include "penumbra/web/mse/fragment_muxer.h"
 #include "penumbra/web/mse/media_source_driver.h"
 #include "penumbra/web/mse/mse_player.h"
 #include "penumbra/web/port/http_byte_stream_provider.h"
@@ -36,6 +37,7 @@ struct WebPortOptions {
   BufferBudgets buffer_budgets;
   MsePlayerOptions mse;
   HttpByteStreamOptions http;
+  std::shared_ptr<FragmentMuxerFactory> muxers;
 };
 
 [[nodiscard]] absl::StatusOr<std::unique_ptr<Port>> CreateWebPort(

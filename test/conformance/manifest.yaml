@@ -993,6 +993,38 @@ entries:
           codec: mp4a.40.2
           sample_rate: 48000
           channels: 2
+  - id: stamped-h264-aac-10min-mp4
+    title: Ten-minute stamped 320x180 H.264 and AAC in MP4
+    kind: generated
+    generator: test/conformance/generators/stamped.sh
+    file: stamped_h264_aac_10min.mp4
+    provenance: Every video frame carries a machine-readable frame stamp (stream number and frame index, read back by frame_stamp_tool) in its top-left quarter over a moving FFmpeg testsrc2 picture, with a continuous stereo tone at 1 kHz left and 2 kHz right, 600 s at 25 fps with a closed GOP of 25 frames and no B-frames, 48 kHz stereo AAC, written by the committed generator.
+    licence:
+      spdx: Apache-2.0
+      url: https://www.apache.org/licenses/LICENSE-2.0
+      evidence: https://github.com/LuisAhumadaMartens/lux/blob/main/LICENSE
+    redistributable: true
+    protocol: progressive
+    container: mp4
+    codecs: [avc1.64001e, mp4a.40.2]
+    tags: [progressive, mp4, h264, aac, stamped, generated]
+    platforms: [linux, macos]
+    expected:
+      outcome: plays
+      duration:
+        value: 600
+        timescale: 1
+      tracks:
+        - type: video
+          codec: avc1.64001e
+          width: 320
+          height: 180
+          frame_rate: 25
+          frames: 15000
+        - type: audio
+          codec: mp4a.40.2
+          sample_rate: 48000
+          channels: 2
   - id: stamped-h264-aac-ts
     title: Stamped 640x360 H.264 and AAC in an MPEG transport stream
     kind: generated
@@ -1304,10 +1336,45 @@ text_golden_cases:
     source: sidecar
     golden: caption_ass_subset.png
     style_keys: []
+  - id: text-golden-ass-placement
+    format: ass
+    source: sidecar
+    golden: caption_ass_placement.png
+    style_keys: []
+  - id: text-golden-ssa-fade-in
+    format: ass
+    source: sidecar
+    golden: caption_ssa_fade_in.png
+    style_keys: []
+  - id: text-golden-ssa-opaque
+    format: ass
+    source: sidecar
+    golden: caption_ssa_opaque.png
+    style_keys: []
+  - id: text-golden-ssa-fade-out
+    format: ass
+    source: sidecar
+    golden: caption_ssa_fade_out.png
+    style_keys: []
+  - id: text-golden-ass-degraded
+    format: ass
+    source: sidecar
+    golden: caption_ass_degraded.png
+    style_keys: []
+  - id: text-golden-cea608-blank
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_blank.png
+    style_keys: []
   - id: text-golden-cea608-pop-on
     format: cea-608
     source: elementary
     golden: caption_cea608_pop_on.png
+    style_keys: []
+  - id: text-golden-cea608-pop-on-replaced
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_pop_on_replaced.png
     style_keys: []
   - id: text-golden-cea608-positioned
     format: cea-608
@@ -1319,10 +1386,25 @@ text_golden_cases:
     source: elementary
     golden: caption_cea608_roll_up.png
     style_keys: []
+  - id: text-golden-cea608-roll-up-two-rows
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_roll_up_two_rows.png
+    style_keys: []
+  - id: text-golden-cea608-roll-up-scrolled
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_roll_up_scrolled.png
+    style_keys: []
   - id: text-golden-cea608-paint-on
     format: cea-608
     source: elementary
     golden: caption_cea608_paint_on.png
+    style_keys: []
+  - id: text-golden-cea608-paint-on-partial
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_paint_on_partial.png
     style_keys: []
   - id: text-golden-cea708-window
     format: cea-708

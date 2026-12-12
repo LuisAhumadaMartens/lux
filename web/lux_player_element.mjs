@@ -22,6 +22,11 @@ export const DEFAULT_LABELS = Object.freeze({
   droppedFrames: "Dropped frames",
   bitrate: "Bitrate (kbit/s)",
   switches: "Rendition switches",
+  display: "Display",
+  cappedAt: "Capped at",
+  capDisplay: "display",
+  capDecode: "decode",
+  capSetting: "setting",
   player: "Media player",
   pictureInPicture: "Picture in picture",
   rotateHint: "Rotate your device to landscape for the full picture",
@@ -59,8 +64,13 @@ const ICON_FILES = Object.freeze({
   "icon.spinner": "spinner.svg",
 });
 
+const MENU_LABEL_OVERRIDES = Object.freeze({
+  "menu.captions": "captions",
+  "menu.captions.off": "captionsOff",
+  "menu.speed": "speed",
+});
+
 const CHROME_ICONS = Object.freeze({
-  captions: "icon.captions",
   stats: "icon.settings",
   pictureInPicture: "icon.pip",
 });
@@ -385,7 +395,7 @@ input[type="range"]::-moz-range-track {
 .volume {
   width: calc(var(--lux-target-minimum) * 2);
 }
-.menu, .chrome-menu {
+.menu {
   position: absolute;
   right: var(--lux-spacing-medium);
   bottom: calc(var(--lux-target-minimum) * 2 + var(--lux-spacing-large));
@@ -409,7 +419,7 @@ input[type="range"]::-moz-range-track {
   margin-bottom: var(--lux-spacing-tight);
   background: transparent;
 }
-.menu [role^="menuitem"], .chrome-menu [role^="menuitem"] {
+.menu [role^="menuitem"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -419,14 +429,14 @@ input[type="range"]::-moz-range-track {
   border-radius: var(--lux-radius-small);
   cursor: pointer;
 }
-.menu [role^="menuitem"]:hover, .chrome-menu [role^="menuitem"]:hover, .menu [data-highlighted] {
+.menu [role^="menuitem"]:hover, .menu [data-highlighted] {
   background: var(--lux-color-control-hover);
 }
-.menu [role^="menuitem"]:focus-visible, .chrome-menu [role^="menuitem"]:focus-visible {
+.menu [role^="menuitem"]:focus-visible {
   outline: var(--lux-spacing-tight) solid var(--lux-player-focus-ring);
   outline-offset: calc(var(--lux-spacing-tight) * -1);
 }
-.menu [aria-checked="true"], .chrome-menu [aria-checked="true"] {
+.menu [aria-checked="true"] {
   font-weight: var(--lux-typography-font_weight-bold);
 }
 .menu [aria-haspopup="menu"]::after {
@@ -499,18 +509,9 @@ function setIcon(node, token) {
 
 const CAPTION_KINDS = new Set([0, 1, "subtitles", "captions"]);
 const MODE_SHOWING = 2;
-const MODE_DISABLED = 0;
 
 function isShowing(track) {
   return track.mode === MODE_SHOWING || track.mode === "showing";
-}
-
-function setTrackMode(track, showing) {
-  if (typeof track.mode === "string") {
-    track.mode = showing ? "showing" : "disabled";
-  } else {
-    track.mode = showing ? MODE_SHOWING : MODE_DISABLED;
-  }
 }
 
 function errorCategory(code) {
@@ -554,8 +555,8 @@ export class LuxPlayerElement extends HTMLElement {
   #cueMarkers = [];
   #statsExtras = {};
   #labels = { ...DEFAULT_LABELS };
+  #configuredLabels = new Set();
   #statsOn = false;
-  #chromeMenu = null;
   #announced = 0;
   #playheadFrame = null;
   #pointer = null;
@@ -607,6 +608,8 @@ export class LuxPlayerElement extends HTMLElement {
       this.#applyLanguage();
       if (this.#ui !== null && this.#uiRtl !== (uiDirection(this.#locale()) === "rtl")) {
         this.#recreateUi();
+      } else {
+        this.#renderMenu();
       }
     } else if (name === "poster") {
       this.#updatePoster();
@@ -766,8 +769,12 @@ export class LuxPlayerElement extends HTMLElement {
   }
 
   set labels(value) {
+    this.#configuredLabels = new Set(Object.keys(value ?? {}));
     this.#labels = { ...DEFAULT_LABELS, ...(value ?? {}) };
     this.#render();
+    if (this.#root !== null) {
+      this.#renderMenu();
+    }
   }
 
   get statsVisible() {
@@ -826,7 +833,6 @@ export class LuxPlayerElement extends HTMLElement {
     this.#listeners = [];
     this.#player = null;
     this.#fault = null;
-    this.#chromeMenu = null;
     this.#render();
   }
 
@@ -1076,19 +1082,13 @@ export class LuxPlayerElement extends HTMLElement {
     const stats = element("dl", { part: "stats", class: "stats", hidden: "" });
 
     const time = element("span", { part: "time", class: "time" });
-    const captionsButton = element("button", {
-      part: "button captions-button", type: "button", "data-chrome": "captions", "aria-haspopup": "menu", "aria-expanded": "false", hidden: "",
-    }, [iconNode()]);
-    const speedButton = element("button", {
-      part: "button speed-button", type: "button", "data-chrome": "speed", "aria-haspopup": "menu", "aria-expanded": "false",
-    });
     const statsButton = element("button", {
       part: "button stats-button", type: "button", "data-chrome": "stats", "aria-pressed": "false",
     }, [iconNode()]);
     const pipButton = element("button", {
       part: "button pip-button", type: "button", "data-chrome": "pip", "aria-pressed": "false", hidden: "",
     }, [iconNode()]);
-    const custom = element("div", { class: "custom" }, [captionsButton, speedButton, statsButton, pipButton]);
+    const custom = element("div", { class: "custom" }, [statsButton, pipButton]);
 
     const buffered = element("div", { class: "buffers" });
     const played = element("div", { part: "seekbar-played", class: "played" });
@@ -1106,21 +1106,20 @@ export class LuxPlayerElement extends HTMLElement {
     const controls = element("div", { part: "controls", class: "controls", role: "group" }, [progress, bar]);
     const menuList = element("ul", { role: "menu" });
     const menu = element("div", { part: "menu", class: "menu", hidden: "" }, [menuList]);
-    const chromeMenu = element("ul", { part: "chrome-menu", class: "chrome-menu", role: "menu", hidden: "" });
     const politeLive = element("div", { class: "sr-only", role: "status", "aria-live": "polite" });
     const assertiveLive = element("div", { class: "sr-only", "aria-live": "assertive", "aria-atomic": "true" });
 
     const rotateHint = element("div", { part: "rotate-hint", class: "rotate-hint", role: "status", hidden: "" });
     const root = element("div", { part: "root", class: "root", tabindex: "0", role: "group", "data-controls": "visible" }, [
-      surface, captions, overlay, spinnerIcon, error, adBand, stats, rotateHint, controls, menu, chromeMenu, politeLive, assertiveLive,
+      surface, captions, overlay, spinnerIcon, error, adBand, stats, rotateHint, controls, menu, politeLive, assertiveLive,
     ]);
     const frame = element("dialog", { part: "frame", class: "frame", role: "presentation" }, [root]);
     shadow.append(sheet, frame);
     this.#root = root;
     this.#frame = frame;
     this.#parts = {
-      video, canvas, poster, captions, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, stats, statsButton, captionsButton,
-      speedButton, pipButton, rotateHint, buffered, played, markers, seek, seekbar, track, controls, menu, menuList, chromeMenu, politeLive,
+      video, canvas, poster, captions, spinner: spinnerIcon, error, errorTitle, errorMessage, adBand, stats, statsButton, pipButton,
+      rotateHint, buffered, played, markers, seek, seekbar, track, controls, menu, menuList, politeLive,
       assertiveLive, bar, progress, leading, trailing, time, custom,
     };
 
@@ -1151,21 +1150,13 @@ export class LuxPlayerElement extends HTMLElement {
         rotateHint.textContent = visible ? this.#labels.rotateHint : "";
       },
     });
-    captionsButton.addEventListener("click", () => this.#toggleChromeMenu("captions"));
     pipButton.addEventListener("click", () => this.#send("TOGGLE_PIP"));
-    speedButton.addEventListener("click", () => this.#toggleChromeMenu("speed"));
     statsButton.addEventListener("click", () => {
       this.#statsOn = !this.#statsOn;
       this.#renderStats();
       this.#renderChrome();
     });
     menu.addEventListener("click", (event) => this.#onMenuClick(event));
-    chromeMenu.addEventListener("click", (event) => {
-      const item = event.target.closest?.("[role='menuitemradio']");
-      if (item !== null && item !== undefined) {
-        this.#chooseChromeItem(item);
-      }
-    });
     this.#applyLanguage();
     this.#updatePoster();
     this.#renderChrome();
@@ -1208,7 +1199,6 @@ export class LuxPlayerElement extends HTMLElement {
     }
     if (dirty.has("modes")) {
       this.#renderModes();
-      this.#syncCaptions();
     }
     if (dirty.has("controls")) {
       this.#renderControls();
@@ -1218,6 +1208,9 @@ export class LuxPlayerElement extends HTMLElement {
     }
     if (dirty.has("menu") || dirty.has("controls")) {
       this.#renderMenu();
+    }
+    if (dirty.has("menu") || dirty.has("controls") || dirty.has("modes")) {
+      this.#syncCaptions();
     }
     if (dirty.has("focus") || dirty.has("menu") || dirty.has("controls")) {
       this.#applyFocus();
@@ -1247,9 +1240,6 @@ export class LuxPlayerElement extends HTMLElement {
     this.#root.setAttribute("data-presentation", modes.presentation);
     this.#root.toggleAttribute("data-pip-suspended", suspended);
     this.#root.toggleAttribute("data-ad", modes.ad.active);
-    if (!visible && this.#chromeMenu !== null) {
-      this.#closeChromeMenu(false);
-    }
     parts.spinner.hidden = !modes.spinner;
     parts.spinner.setAttribute("aria-busy", String(modes.spinner));
     this.#renderFailure(modes.error);
@@ -1507,7 +1497,14 @@ export class LuxPlayerElement extends HTMLElement {
       }
       return;
     }
-    const labelOf = (node) => this.#text(node.label_key, node.label_args ?? {});
+    const labelOf = (node) => {
+      const override = MENU_LABEL_OVERRIDES[node.label_key];
+      if (override !== undefined &&
+          (this.#configuredLabels.has(override) || this.#labels[override] !== DEFAULT_LABELS[override])) {
+        return this.#labels[override];
+      }
+      return this.#text(node.label_key, node.label_args ?? {});
+    };
     const entries = level.node.children.map((child) => ({
       kind: child.kind, label: labelOf(child), selected: child.selected,
     }));
@@ -1650,13 +1647,8 @@ export class LuxPlayerElement extends HTMLElement {
     if (this.#ui === null) {
       return;
     }
-    if (this.#sections.menu?.open === true || this.#chromeMenu !== null) {
-      if (this.#chromeMenu !== null) {
-        this.#closeChromeMenu(false);
-      }
-      if (this.#sections.menu?.open === true) {
-        this.#send("BACK");
-      }
+    if (this.#sections.menu?.open === true) {
+      this.#send("BACK");
       return;
     }
     this.#send(this.#layout === "mobile" ? "TOGGLE_CONTROLS" : "TOGGLE_PLAY");
@@ -1740,12 +1732,16 @@ export class LuxPlayerElement extends HTMLElement {
       return;
     }
     const key = event.key;
-    if (this.#chromeMenu !== null && this.#onChromeMenuKey(event, key)) {
-      return;
-    }
     const target = event.composedPath()[0];
-    if (target instanceof HTMLButtonElement && (key === " " || key === "Enter")) {
-      return;
+    if (key === " " || key === "Enter") {
+      if (target instanceof HTMLButtonElement) {
+        return;
+      }
+      if (target?.matches?.("[role^=menuitem]") && this.#parts.menuList.contains(target)) {
+        this.#send("MENU_PICK", { argument: Number(target.getAttribute("data-index")) });
+        event.preventDefault();
+        return;
+      }
     }
     if (key === "Tab" && this.#chromeVisible()) {
       return;
@@ -1754,10 +1750,7 @@ export class LuxPlayerElement extends HTMLElement {
     const direction = ARROW_DIRECTIONS[key];
     let handled = false;
     if (this.#shortcutsEnabled()) {
-      handled = this.#sendKey(event);
-      if (!handled && (key === "c" || key === "C") && this.#toggleCaptions()) {
-        handled = true;
-      }
+      handled = this.#sendKey(key === "C" ? "c" : event);
       if (!handled) {
         handled = this.#onSliderKey(event, target, key);
       }
@@ -1810,80 +1803,6 @@ export class LuxPlayerElement extends HTMLElement {
     }
   }
 
-  #toggleCaptions() {
-    const tracks = this.#textTracks();
-    if (tracks.length === 0) {
-      return false;
-    }
-    const showing = tracks.find(isShowing);
-    if (showing !== undefined) {
-      setTrackMode(showing, false);
-    } else {
-      setTrackMode(tracks[0], true);
-    }
-    this.#renderChrome();
-    return true;
-  }
-
-  #toggleChromeMenu(kind) {
-    this.#send("SHOW_CONTROLS");
-    this.#chromeMenu = this.#chromeMenu === kind ? null : kind;
-    this.#renderChrome();
-    if (this.#chromeMenu !== null) {
-      const menu = this.#parts.chromeMenu;
-      (menu.querySelector("[aria-checked='true']") ?? menu.querySelector("[role='menuitemradio']"))?.focus();
-    }
-  }
-
-  #closeChromeMenu(restoreFocus) {
-    const kind = this.#chromeMenu;
-    this.#chromeMenu = null;
-    this.#renderChrome();
-    if (restoreFocus) {
-      (kind === "captions" ? this.#parts.captionsButton : this.#parts.speedButton).focus();
-    }
-  }
-
-  #onChromeMenuKey(event, key) {
-    const items = [...this.#parts.chromeMenu.querySelectorAll("[role='menuitemradio']")];
-    const active = this.#root.getRootNode().activeElement;
-    const index = items.indexOf(active);
-    if (key === "Escape") {
-      this.#closeChromeMenu(true);
-    } else if (key === "ArrowDown" || key === "ArrowUp") {
-      const next = (index + (key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
-      items[next]?.focus();
-    } else if (key === "Home") {
-      items[0]?.focus();
-    } else if (key === "End") {
-      items[items.length - 1]?.focus();
-    } else if ((key === "Enter" || key === " ") && index >= 0) {
-      this.#chooseChromeItem(items[index]);
-    } else if (key === "Tab") {
-      this.#closeChromeMenu(false);
-      return false;
-    } else {
-      return false;
-    }
-    event.preventDefault();
-    return true;
-  }
-
-  #chooseChromeItem(item) {
-    const kind = this.#chromeMenu;
-    const value = item.getAttribute("data-value");
-    if (this.#player !== null) {
-      if (kind === "speed") {
-        this.#player.playbackRate = Number(value);
-      } else if (kind === "captions") {
-        for (const track of this.#textTracks()) {
-          setTrackMode(track, track.id === value);
-        }
-      }
-    }
-    this.#closeChromeMenu(true);
-  }
-
   #onMenuClick(event) {
     const target = event.target;
     if (target.closest?.(".menu-back") !== null && target.closest?.(".menu-back") !== undefined) {
@@ -1902,13 +1821,6 @@ export class LuxPlayerElement extends HTMLElement {
     parts.controls.hidden = !this.controls;
     parts.controls.setAttribute("aria-label", this.#labels.player);
     this.#root.setAttribute("aria-label", this.#labels.player);
-    const captionsAvailable = this.#textTracks().length > 0;
-    parts.captionsButton.hidden = !captionsAvailable || player === null;
-    setIcon(parts.captionsButton.firstChild, CHROME_ICONS.captions);
-    parts.captionsButton.setAttribute("aria-label", this.#labels.captions);
-    parts.speedButton.setAttribute("aria-label", this.#labels.speed);
-    parts.speedButton.textContent = `${player?.playbackRate ?? 1}×`;
-    parts.speedButton.disabled = player === null;
     const presentation = this.#presentationController;
     presentation.refresh();
     parts.pipButton.hidden = player === null || !presentation.pictureInPictureAvailable;
@@ -1918,50 +1830,7 @@ export class LuxPlayerElement extends HTMLElement {
     parts.statsButton.setAttribute("aria-label", this.#labels.stats);
     parts.statsButton.setAttribute("aria-pressed", String(this.#statsOn));
     setIcon(parts.statsButton.firstChild, CHROME_ICONS.stats);
-    this.#renderChromeMenu();
     this.#syncCaptions();
-  }
-
-  #renderChromeMenu() {
-    const menu = this.#parts.chromeMenu;
-    const kind = this.#chromeMenu;
-    menu.hidden = kind === null;
-    for (const [button, name] of [[this.#parts.captionsButton, "captions"], [this.#parts.speedButton, "speed"]]) {
-      button.setAttribute("aria-expanded", String(kind === name));
-    }
-    if (kind === null) {
-      menu.replaceChildren();
-      menu.removeAttribute("data-signature");
-      return;
-    }
-    const entries = [];
-    if (kind === "speed") {
-      const rate = this.#player?.playbackRate ?? 1;
-      menu.setAttribute("aria-label", this.#labels.speed);
-      for (const value of PLAYBACK_RATES) {
-        entries.push({ value: String(value), label: `${value}×`, checked: value === rate });
-      }
-    } else {
-      const tracks = this.#textTracks();
-      menu.setAttribute("aria-label", this.#labels.captions);
-      const showing = tracks.find(isShowing);
-      entries.push({ value: "", label: this.#labels.captionsOff, checked: showing === undefined });
-      for (const track of tracks) {
-        entries.push({ value: track.id, label: track.label || track.language || track.id, checked: track === showing });
-      }
-    }
-    const signature = JSON.stringify(entries);
-    if (menu.getAttribute("data-signature") === signature) {
-      return;
-    }
-    menu.setAttribute("data-signature", signature);
-    menu.replaceChildren(...entries.map((entry) => element("li", {
-      role: "menuitemradio",
-      tabindex: "-1",
-      "aria-checked": String(entry.checked),
-      "data-value": entry.value,
-      text: entry.label,
-    })));
   }
 
   #renderStats() {
@@ -1986,6 +1855,16 @@ export class LuxPlayerElement extends HTMLElement {
     rows.push([this.#labels.droppedFrames, value(snapshot?.droppedFrames)]);
     rows.push([this.#labels.bitrate, value(snapshot?.averagePlaybackBitrateKbps)]);
     rows.push([this.#labels.switches, value(snapshot?.renditionSwitchCount)]);
+    const displayWidth = snapshot?.displayWidth ?? null;
+    const displayHeight = snapshot?.displayHeight ?? null;
+    if (displayWidth !== null && displayHeight !== null) {
+      rows.push([this.#labels.display, `${displayWidth}×${displayHeight}`]);
+    }
+    const capHeight = snapshot?.renditionCapHeight ?? null;
+    if (capHeight !== null) {
+      const reason = { display: this.#labels.capDisplay, decode: this.#labels.capDecode, setting: this.#labels.capSetting }[snapshot.renditionCapReason];
+      rows.push([this.#labels.cappedAt, reason === undefined ? `${capHeight}p` : `${capHeight}p (${reason})`]);
+    }
     for (const [label, extra] of Object.entries(this.#statsExtras)) {
       rows.push([label, String(extra)]);
     }

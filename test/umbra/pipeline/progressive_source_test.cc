@@ -6,6 +6,7 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -56,6 +57,13 @@ class RecordingSink final : public SampleSink {
     static_cast<void>(ticket);
     static_cast<void>(track_id);
     samples += values.size();
+    for (const penumbra::EncodedSample& sample : values) {
+      const auto time =
+          penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kUp);
+      if (sample.key_frame && time.has_value()) {
+        key_times[sample.track_id].push_back(*time);
+      }
+    }
     if (!first_sample.has_value() && !values.empty()) {
       first_sample = std::move(values.front());
     }
@@ -73,6 +81,7 @@ class RecordingSink final : public SampleSink {
   std::optional<base::ErrorDetail> error;
   std::optional<penumbra::EncodedSample> first_sample;
   penumbra::MediaTime duration = penumbra::MediaTime::Unknown();
+  std::map<uint32_t, std::vector<penumbra::MediaTime>> key_times;
   size_t samples = 0;
   size_t eos = 0;
 };
@@ -278,6 +287,206 @@ TEST_F(ProgressiveSeekResolutionTest,
   ASSERT_TRUE(pts.has_value());
   EXPECT_LE(*pts, target);
   EXPECT_GE(*pts, target - penumbra::TimeDelta::FromSeconds(3));
+}
+
+class TransportStreamScanTest : public ProgressiveSeekResolutionTest {
+ protected:
+  void SetUp() override {
+    spec_.start = 0;
+    spec_.frames = 360;
+    spec_.video_bytes = 19000;
+    source_ = OpenBytes(
+        demux::test::Flatten(demux::test::BuildSynthetic(spec_).packets));
+    ASSERT_NE(source_, nullptr);
+    for (size_t attempt = 0; attempt < 8 && sink_->eos < 2; ++attempt) {
+      ASSERT_TRUE(runner_->PostTask([this] {
+        source_->RequestSamples(1, spec_.video_pid, 1000);
+        source_->RequestSamples(1, spec_.audio_pid, 1000);
+      }));
+      Run(200);
+    }
+    ASSERT_FALSE(sink_->error.has_value());
+    keys_ = sink_->key_times[spec_.video_pid];
+    ASSERT_GT(keys_.size(), 8U);
+    samples_before_ = sink_->samples;
+  }
+
+  void TearDown() override {
+    if (source_ != nullptr) {
+      ASSERT_TRUE(runner_->PostTask([this] { source_->Close(); }));
+      Run();
+    }
+  }
+
+  void Scan(penumbra::MediaTime target, FastSeekSnap snap) {
+    resolved_.reset();
+    ASSERT_TRUE(runner_->PostTask([this, target, snap] {
+      EXPECT_TRUE(source_->ResolveSeekByScanning(
+          target, snap, [this](SeekPoint point) { resolved_ = point; }));
+    }));
+    Run(200);
+  }
+
+  demux::test::SyntheticSpec spec_;
+  std::unique_ptr<ProgressiveSource> source_;
+  std::vector<penumbra::MediaTime> keys_;
+  std::optional<SeekPoint> resolved_;
+  size_t samples_before_ = 0;
+};
+
+TEST_F(TransportStreamScanTest, ScansToTheLastKeyFrameBeforeTheTarget) {
+  for (const size_t index : {size_t{3}, size_t{5}, size_t{8}}) {
+    Scan(keys_[index] + penumbra::TimeDelta::FromMilliseconds(370),
+         FastSeekSnap::kPrevious);
+    ASSERT_TRUE(resolved_.has_value()) << index;
+    EXPECT_EQ(resolved_->presentation_time, keys_[index]);
+    EXPECT_EQ(resolved_->decode_time, keys_[index]);
+  }
+  EXPECT_FALSE(sink_->error.has_value());
+}
+
+TEST_F(TransportStreamScanTest, ScansToTheNearestKeyFrameOnEitherSide) {
+  const int64_t gap = (keys_[5] - keys_[4]).InMicroseconds();
+  Scan(keys_[4] + penumbra::TimeDelta::FromMicroseconds(gap / 4),
+       FastSeekSnap::kNearest);
+  ASSERT_TRUE(resolved_.has_value());
+  EXPECT_EQ(resolved_->presentation_time, keys_[4]);
+  Scan(keys_[4] + penumbra::TimeDelta::FromMicroseconds(gap * 3 / 4),
+       FastSeekSnap::kNearest);
+  ASSERT_TRUE(resolved_.has_value());
+  EXPECT_EQ(resolved_->presentation_time, keys_[5]);
+}
+
+TEST_F(TransportStreamScanTest, ATargetOnAKeyFrameResolvesToThatKeyFrame) {
+  for (const FastSeekSnap snap :
+       {FastSeekSnap::kPrevious, FastSeekSnap::kNearest}) {
+    Scan(keys_[6], snap);
+    ASSERT_TRUE(resolved_.has_value());
+    EXPECT_EQ(resolved_->presentation_time, keys_[6]);
+  }
+}
+
+TEST_F(TransportStreamScanTest, ATargetAfterTheLastKeyFrameResolvesToIt) {
+  const auto target = keys_.back() + penumbra::TimeDelta::FromMilliseconds(300);
+  for (const FastSeekSnap snap :
+       {FastSeekSnap::kPrevious, FastSeekSnap::kNearest}) {
+    Scan(target, snap);
+    ASSERT_TRUE(resolved_.has_value());
+    EXPECT_EQ(resolved_->presentation_time, keys_.back());
+  }
+}
+
+TEST_F(TransportStreamScanTest, ATargetAtTheStartResolvesToTheFirstKeyFrame) {
+  Scan(keys_.front() + penumbra::TimeDelta::FromMilliseconds(100),
+       FastSeekSnap::kPrevious);
+  ASSERT_TRUE(resolved_.has_value());
+  EXPECT_EQ(resolved_->presentation_time, keys_.front());
+}
+
+TEST_F(TransportStreamScanTest, OnlyNearestCanSnapForwardBeforeTheFirstKey) {
+  const auto target = penumbra::MediaTime::Zero();
+  ASSERT_GT(keys_.front(), target);
+  Scan(target, FastSeekSnap::kPrevious);
+  ASSERT_TRUE(resolved_.has_value());
+  EXPECT_EQ(resolved_->presentation_time, target);
+  Scan(target, FastSeekSnap::kNearest);
+  ASSERT_TRUE(resolved_.has_value());
+  EXPECT_EQ(resolved_->presentation_time, keys_.front());
+}
+
+TEST_F(TransportStreamScanTest, ScanningDeliversNoSamplesAndNoEndOfStream) {
+  const size_t eos = sink_->eos;
+  ASSERT_TRUE(runner_->PostTask([this] {
+    EXPECT_TRUE(source_->ResolveSeekByScanning(
+        keys_[7], FastSeekSnap::kPrevious,
+        [this](SeekPoint point) { resolved_ = point; }));
+    source_->RequestSamples(1, spec_.video_pid, 32);
+  }));
+  Run(200);
+  ASSERT_TRUE(resolved_.has_value());
+  ASSERT_TRUE(runner_->PostTask(
+      [this] { source_->RequestSamples(1, spec_.video_pid, 32); }));
+  Run(200);
+  EXPECT_EQ(sink_->samples, samples_before_);
+  EXPECT_EQ(sink_->eos, eos);
+}
+
+TEST_F(TransportStreamScanTest, AFailedProbeReadReportsASourceError) {
+  source_data_->FailNext(absl::UnavailableError("test read failure"));
+  Scan(keys_[4], FastSeekSnap::kPrevious);
+  EXPECT_FALSE(resolved_.has_value());
+  EXPECT_TRUE(sink_->error.has_value());
+  EXPECT_TRUE(source_data_->Closed());
+  EXPECT_EQ(sink_->samples, samples_before_);
+}
+
+TEST_F(TransportStreamScanTest, ASeekAfterAScanStillDeliversFromTheKeyFrame) {
+  Scan(keys_[7] + penumbra::TimeDelta::FromMilliseconds(100),
+       FastSeekSnap::kPrevious);
+  ASSERT_TRUE(resolved_.has_value());
+  sink_->first_sample.reset();
+  const penumbra::MediaTime key = resolved_->decode_time;
+  ASSERT_TRUE(runner_->PostTask([this, key] {
+    source_->Seek(2, key);
+    source_->RequestSamples(2, spec_.video_pid, 400);
+  }));
+  Run(200);
+  ASSERT_FALSE(sink_->error.has_value());
+  ASSERT_TRUE(sink_->first_sample.has_value());
+  const auto pts =
+      penumbra::ToMediaTime(sink_->first_sample->pts, penumbra::Rounding::kUp);
+  ASSERT_TRUE(pts.has_value());
+  EXPECT_LE(*pts, key);
+  EXPECT_GE(sink_->samples, samples_before_ + 1);
+}
+
+TEST_F(TransportStreamScanTest, ASeekCancelsAScanInFlight) {
+  bool called = false;
+  ASSERT_TRUE(runner_->PostTask([this, &called] {
+    EXPECT_TRUE(source_->ResolveSeekByScanning(
+        keys_[7], FastSeekSnap::kPrevious,
+        [&called](SeekPoint) { called = true; }));
+    source_->Seek(2, keys_[2]);
+  }));
+  Run(200);
+  EXPECT_FALSE(called);
+}
+
+TEST_F(TransportStreamScanTest, ANewScanSupersedesTheEarlierOne) {
+  bool first_called = false;
+  std::optional<SeekPoint> second;
+  ASSERT_TRUE(runner_->PostTask([this, &first_called, &second] {
+    EXPECT_TRUE(source_->ResolveSeekByScanning(
+        keys_[7], FastSeekSnap::kPrevious,
+        [&first_called](SeekPoint) { first_called = true; }));
+    EXPECT_TRUE(source_->ResolveSeekByScanning(
+        keys_[4], FastSeekSnap::kPrevious,
+        [&second](SeekPoint point) { second = point; }));
+  }));
+  Run(200);
+  EXPECT_FALSE(first_called);
+  ASSERT_TRUE(second.has_value());
+  EXPECT_EQ(second->presentation_time, keys_[4]);
+}
+
+TEST_F(TransportStreamScanTest, ClosingTheSourceDropsAScanInFlight) {
+  bool called = false;
+  ASSERT_TRUE(runner_->PostTask([this, &called] {
+    EXPECT_TRUE(source_->ResolveSeekByScanning(
+        keys_[7], FastSeekSnap::kPrevious,
+        [&called](SeekPoint) { called = true; }));
+    source_->Close();
+  }));
+  Run(200);
+  EXPECT_FALSE(called);
+}
+
+TEST_F(ProgressiveSeekResolutionTest, OnlyAScanningSeekMapIsScanned) {
+  auto webm =
+      OpenBytes(demux::test::BuildMkv(Webm({Video(), Opus()}, true)).bytes);
+  ASSERT_NE(webm, nullptr);
+  EXPECT_FALSE(webm->ResolveSeekByScanning(
+      Millis(1500), FastSeekSnap::kPrevious, [](SeekPoint) {}));
 }
 
 TEST_F(ProgressiveSeekResolutionTest,

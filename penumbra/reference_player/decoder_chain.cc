@@ -75,6 +75,7 @@ class DecoderChainCore : public std::enable_shared_from_this<DecoderChainCore> {
   void RecordFrameDue(TimeDelta now);
   void RecordDroppedFrame(DropCause cause, TimeDelta now);
   void PollDropTrigger(TimeDelta now);
+  void RestartDropWindow();
   void UpdateDropThresholds(int32_t max_percent, TimeDelta window);
   DecoderChainStats GetStats() const;
   absl::Status GetDeliveryStatus() const;
@@ -94,6 +95,7 @@ class DecoderChainCore : public std::enable_shared_from_this<DecoderChainCore> {
   void RetireCurrent();
   void RetryRetired();
   void EmitFallback(DecoderFallbackEvent event);
+  void NotifyDropTrigger(DropTriggerEvent event);
   void Defer(absl::AnyInvocable<void(DecoderChainCore&) &&> task);
   void Deliver(DecoderEvent event);
   void DeliverError(absl::Status status, RecoveryHint hint);
@@ -696,32 +698,36 @@ absl::Status DecoderChainCore::SwitchToNextCandidate() {
   return absl::OkStatus();
 }
 
+void DecoderChainCore::NotifyDropTrigger(DropTriggerEvent event) {
+  ++stats_.drop_triggers;
+  if (config_.observer == nullptr) {
+    return;
+  }
+  if (const auto* video = std::get_if<VideoInfo>(&stream_config_.info.format)) {
+    event.coded_height = std::max(video->coded_height, 0);
+  }
+  config_.observer->OnDropTrigger(event);
+}
+
 void DecoderChainCore::RecordFrameDue(TimeDelta now) {
   if (auto event = drops_.RecordFrameDue(now)) {
-    ++stats_.drop_triggers;
-    if (config_.observer != nullptr) {
-      config_.observer->OnDropTrigger(*event);
-    }
+    NotifyDropTrigger(*event);
   }
 }
 
 void DecoderChainCore::RecordDroppedFrame(DropCause cause, TimeDelta now) {
   if (auto event = drops_.RecordDrop(cause, now)) {
-    ++stats_.drop_triggers;
-    if (config_.observer != nullptr) {
-      config_.observer->OnDropTrigger(*event);
-    }
+    NotifyDropTrigger(*event);
   }
 }
 
 void DecoderChainCore::PollDropTrigger(TimeDelta now) {
   if (auto event = drops_.Poll(now)) {
-    ++stats_.drop_triggers;
-    if (config_.observer != nullptr) {
-      config_.observer->OnDropTrigger(*event);
-    }
+    NotifyDropTrigger(*event);
   }
 }
+
+void DecoderChainCore::RestartDropWindow() { drops_.RestartWindow(); }
 
 void DecoderChainCore::UpdateDropThresholds(int32_t max_percent,
                                             TimeDelta window) {
@@ -788,6 +794,8 @@ void DecoderChain::RecordDroppedFrame(DropCause cause, TimeDelta now) {
 void DecoderChain::PollDropTrigger(TimeDelta now) {
   core_->PollDropTrigger(now);
 }
+
+void DecoderChain::RestartDropWindow() { core_->RestartDropWindow(); }
 
 void DecoderChain::UpdateDropThresholds(int32_t max_percent, TimeDelta window) {
   core_->UpdateDropThresholds(max_percent, window);

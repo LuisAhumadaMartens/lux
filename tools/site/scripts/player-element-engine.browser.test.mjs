@@ -28,16 +28,19 @@ const types = new Map([
   [".mpd", "application/dash+xml"],
   [".ts", "video/mp2t"],
   [".webm", "video/webm"],
+  [".vtt", "text/vtt"],
 ]);
 const routes = [
   ["/web/", resolve(repositoryRoot, "web")],
   ["/engine/", bindingsDirectory],
   ["/hls/", resolve(repositoryRoot, "test/fixtures/web/hls_menu")],
   ["/switch/", resolve(repositoryRoot, "test/fixtures/web/hls_switch")],
+  ["/viewport/", resolve(repositoryRoot, "test/fixtures/web/hls_two_heights")],
   ["/mse/", resolve(repositoryRoot, "test/fixtures/web/mse_conformance")],
   ["/av1.mp4", resolve(repositoryRoot, "test/fixtures/decode/av1_main.mp4")],
   ["/progressive.mp4", resolve(repositoryRoot, "test/umbra/demux/fixtures/progressive_faststart.mp4")],
   ["/unsupported.webm", resolve(repositoryRoot, "test/umbra/demux/fixtures/webm_vp8_vorbis.webm")],
+  ["/captions.vtt", resolve(repositoryRoot, "test/antumbra/desktop_ui/captions/sidecar.vtt")],
   ["/tokens.css", resolve(repositoryRoot, "antumbra/generated/design-tokens.css")],
 ];
 
@@ -102,16 +105,17 @@ after(async () => {
   }
 });
 
-async function openEngine(settings, source, initScript) {
+async function openEngine(settings, source, initScript, width = 640, preparePage) {
   const context = await browser.newContext({ viewport: { width: 900, height: 600 } });
   const page = await context.newPage();
   const failures = [];
   page.on("pageerror", (error) => failures.push(error.message));
+  await preparePage?.(page);
   if (initScript) {
     await page.addInitScript(initScript);
   }
   await page.goto(`${origin}/`);
-  await page.evaluate(async ({ values, src }) => {
+  await page.evaluate(async ({ values, src, size }) => {
     const { defineLuxPlayer } = await import("/web/lux_player_element.mjs");
     const { LuxPlayer } = await import("/web/lux.mjs");
     const { default: createModule } = await import("/engine/lux_web_bindings.mjs");
@@ -120,7 +124,7 @@ async function openEngine(settings, source, initScript) {
     const element = document.createElement("lux-player");
     element.setAttribute("controls", "");
     element.style.display = "block";
-    element.style.width = "640px";
+    element.style.width = `${size}px`;
     document.body.append(element);
     const player = LuxPlayer.create(module, { video: element.videoElement });
     for (const [key, value] of Object.entries(values)) {
@@ -131,7 +135,7 @@ async function openEngine(settings, source, initScript) {
     element.player = player;
     player.src = new URL(src, location.href).href;
     player.load();
-  }, { values: settings, src: source });
+  }, { values: settings, src: source, size: width });
   return { context, page, failures };
 }
 
@@ -336,6 +340,56 @@ test("a click and the shared keys play, pause and seek through the machine, and 
   }
 });
 
+test("the shared menu selects captions and speed, and c restores the selected track", { skip: skipChromium }, async () => {
+  const { context, page, failures } = await openEngine({}, "/hls/master.m3u8");
+  try {
+    await ready(page);
+    await page.evaluate(() => {
+      const { player } = globalThis.fixture;
+      player.addTextTrack(1, "English captions", "en").dispose();
+      const url = new URL("/captions.vtt", location.href).href;
+      globalThis.fixture.captions = player.addTextTrackFromUrl(url, 1, "French captions", "fr");
+    });
+
+    assert.equal(await page.getByRole("button", { name: "Captions" }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Speed" }).count(), 0);
+    const settings = page.locator("lux-player [data-control=settings]");
+    await openSettings(page);
+    await page.getByRole("menuitem", { name: "Captions" }).click();
+    const off = page.getByRole("menuitemradio", { name: "Off" });
+    await off.waitFor();
+    assert.equal(await off.getAttribute("aria-checked"), "true");
+    await page.getByRole("menuitemradio", { name: "French captions" }).click();
+    await page.getByRole("menu").waitFor({ state: "detached" });
+    await page.waitForFunction(() => globalThis.fixture.captions.mode === 2);
+    const cue = page.locator("lux-player [data-caption-cue]");
+    await cue.waitFor({ state: "attached", timeout: 5000 });
+    assert.equal(await cue.textContent(), "WebVTT sidecar caption");
+
+    await settings.focus();
+    await page.keyboard.press("c");
+    await page.waitForFunction(() => globalThis.fixture.captions.mode === 0);
+    await cue.waitFor({ state: "detached", timeout: 5000 });
+    await page.keyboard.press("Shift+C");
+    await page.waitForFunction(() => globalThis.fixture.captions.mode === 2);
+    await cue.waitFor({ state: "attached", timeout: 5000 });
+
+    await openSettings(page);
+    await page.getByRole("menuitem", { name: "Speed" }).click();
+    const normal = page.getByRole("menuitemradio", { name: "Normal" });
+    await normal.waitFor();
+    assert.equal(await normal.getAttribute("aria-checked"), "true");
+    await page.getByRole("menuitemradio", { name: "1.5×" }).press("Space");
+    await page.getByRole("menu").waitFor({ state: "detached" });
+    await page.waitForFunction(() => globalThis.fixture.player.playbackRate === 1.5);
+    await page.evaluate(() => globalThis.fixture.captions.dispose());
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+});
+
 test("on the tv layout every control is reachable with the arrow keys and Enter alone", { skip: skipChromium }, async () => {
   const { context, page, failures } = await openEngine({ "ui.spatial_navigation": "on" }, "/hls/master.m3u8");
   try {
@@ -518,6 +572,9 @@ test("a quality choice while playing reaches the picture within three seconds of
     const result = await settled(page, 1);
     assert.equal(result.choices.length, 1, JSON.stringify(result));
     assert.deepEqual(result.widths.map(({ width }) => width), [160, 320], JSON.stringify(result.widths));
+    const statistics = await fixture(page, "({ switches: Number(player.getStatistics().renditionSwitchCount), bitrate: Number(player.getStatistics().averagePlaybackBitrateKbps) })");
+    assert.ok(statistics.switches >= 1, JSON.stringify(statistics));
+    assert.ok(statistics.bitrate > 0, JSON.stringify(statistics));
     const [choiceTime] = result.choices;
     const switchTime = result.widths[1].at;
     const elapsed = switchTime - choiceTime;
@@ -551,6 +608,70 @@ test("an audio language choice while playing is heard within two seconds and the
     assertUninterrupted(result);
     assert.deepEqual(failures, []);
   } finally {
+    await context.close();
+  }
+});
+
+test("a small element shows its size and the cap it puts on the quality in the statistics panel", { skip: skipChromium }, async () => {
+  const { context, page, failures } = await openEngine({}, "/switch/master.m3u8", undefined, 160);
+  try {
+    await ready(page);
+    await page.getByRole("button", { name: "Statistics" }).click();
+    await startPlayback(page, 2.5);
+    await page.waitForFunction(() => /Capped at/.test(globalThis.fixture.element.shadowRoot.querySelector("[part=stats]").innerText), undefined, { timeout: 30000 });
+    const stats = await page.locator("lux-player [part=stats]").innerText();
+    assert.match(stats, /Display\s+160×\d+/, stats);
+    assert.match(stats, /Capped at\s+90p \(display\)/, stats);
+    assert.equal(await fixture(page, "element.videoElement.videoWidth"), 160);
+    assert.deepEqual(failures, []);
+  } finally {
+    await context.close();
+  }
+});
+
+test("automatic quality stays within the display box and rises when the element is enlarged", { skip: skipChromium }, async () => {
+  const requests = [];
+  const resize = Promise.withResolvers();
+  const preparePage = async (page) => {
+    await page.route("**/viewport/video_*/seg_*.m4s", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const [, rendition, index] = /^\/viewport\/video_(low|high)\/seg_(\d+)\.m4s$/.exec(path);
+      const segment = Number(index);
+      requests.push({ rendition, segment });
+      if (segment === 3) {
+        await resize.promise;
+      }
+      await route.continue();
+    });
+  };
+  const { context, page, failures } = await openEngine({
+    "abr.default_bandwidth_bps": 200000,
+    "abr.switch_buffer_ms": 2500,
+  }, "/viewport/master.m3u8", undefined, 320, preparePage);
+  try {
+    await ready(page);
+    await page.evaluate(observeTimeline);
+    await startPlayback(page, 2.1);
+    await page.waitForFunction(() => globalThis.timeline.widths.at(-1)?.width === 320);
+    assert.ok(requests.some(({ rendition, segment }) => rendition === "low" && segment >= 2), JSON.stringify(requests));
+    assert.ok(requests.every(({ rendition, segment }) => rendition === "low" || segment === 0), JSON.stringify(requests));
+    assert.equal(await fixture(page, "element.videoElement.videoHeight"), 180);
+    assert.deepEqual(await fixture(page, "[element.videoElement.clientWidth, element.videoElement.clientHeight]"), [320, 180]);
+    const { renditionCapHeight, renditionCapReason } = await fixture(page, "player.getStatistics()");
+    assert.equal(renditionCapHeight, 180);
+    assert.equal(renditionCapReason, "display");
+
+    await page.locator("lux-player").evaluate((element) => { element.style.width = "640px"; });
+    await page.waitForFunction(() => globalThis.fixture.player.getStatistics().displayWidth === 640);
+    resize.resolve();
+    await page.waitForFunction(() => globalThis.timeline.widths.at(-1)?.width === 640, undefined, { timeout: 15000 });
+    assert.deepEqual(await page.evaluate(() => globalThis.timeline.widths.map(({ width }) => width)), [320, 640]);
+    assert.ok(requests.some(({ rendition, segment }) => rendition === "high" && segment > 0), JSON.stringify(requests));
+    assert.equal(await fixture(page, "element.videoElement.videoHeight"), 360);
+    assert.deepEqual(await fixture(page, "[player.error, element.videoElement.error, ...globalThis.fixture.errors]"), [null, null]);
+    assert.deepEqual(failures, []);
+  } finally {
+    resize.resolve();
     await context.close();
   }
 });

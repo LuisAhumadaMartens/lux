@@ -27,8 +27,10 @@
 #include "gtest/gtest.h"
 #include "http_test_server.h"
 #include "penumbra/desktop/av_sync_capture.h"
+#include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
+#include "penumbra/interface/default_port.h"
 #include "penumbra/interface/interface.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
@@ -1089,6 +1091,35 @@ TEST(DesktopPortTest, OffersHardwareDecodingOnlyWhenTheSurfacePathAllowsIt) {
   EXPECT_FALSE(QueryUhdHevc(options).power_efficient);
   options.decoder_settings.prefer_hardware = HardwarePreference::kAlways;
   EXPECT_EQ(QueryUhdHevc(options).power_efficient, HardwareHevcAvailable());
+}
+
+TEST(DesktopPortTest, AHeadlessPortReportsTheDisplayItWasCreatedWith) {
+  DesktopPortOptions options = HeadlessOptions();
+  options.headless_display = DisplayBox{.width = 640, .height = 360};
+  auto port = CreatePort(options);
+  ASSERT_TRUE(port.ok());
+  auto sink = (*port)->CreateVideoSink(OutputMode::kTexture);
+  ASSERT_TRUE(sink.ok());
+  EXPECT_EQ((*sink)->GetDisplayBox(),
+            (DisplayBox{.width = 640, .height = 360}));
+}
+
+TEST(DesktopPortTest, AHeadlessPortWithoutADisplayReportsItAsUnknown) {
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok());
+  auto sink = (*port)->CreateVideoSink(OutputMode::kTexture);
+  ASSERT_TRUE(sink.ok());
+  EXPECT_EQ((*sink)->GetDisplayBox(), DisplayBox{});
+}
+
+TEST(DesktopPortTest, TheDefaultPortPassesTheHeadlessDisplayOn) {
+  auto port = penumbra::CreateDefaultPort(
+      true, std::nullopt, DisplayBox{.width = 640, .height = 360});
+  ASSERT_TRUE(port.ok());
+  auto sink = (*port)->CreateVideoSink(OutputMode::kTexture);
+  ASSERT_TRUE(sink.ok());
+  EXPECT_EQ((*sink)->GetDisplayBox(),
+            (DisplayBox{.width = 640, .height = 360}));
 }
 
 }

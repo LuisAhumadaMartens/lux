@@ -20,6 +20,7 @@ add_executable(desktop_ui_golden_test
   "${PROJECT_SOURCE_DIR}/test/penumbra_desktop/offscreen_presenter.cc")
 target_include_directories(desktop_ui_golden_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}"
+  "${PROJECT_SOURCE_DIR}"
   "${PROJECT_SOURCE_DIR}/test/umbra/ui"
   "${PROJECT_SOURCE_DIR}/test/penumbra_desktop")
 target_compile_definitions(desktop_ui_golden_test PRIVATE
@@ -30,6 +31,10 @@ target_link_libraries(desktop_ui_golden_test PRIVATE
   lux::desktop_ui umbra::observability umbra::pipeline umbra::text
   umbra::ui_test_support lux_test::fake_port lux_test::player_fixture
   GTest::gtest_main ZLIB::ZLIB)
+if(APPLE)
+  target_link_libraries(desktop_ui_golden_test PRIVATE
+    "-framework CoreFoundation" "-framework MediaAccessibility")
+endif()
 lux_target_options(desktop_ui_golden_test)
 set(_golden_properties LABELS golden)
 if(LUX_SANITIZER STREQUAL "thread")

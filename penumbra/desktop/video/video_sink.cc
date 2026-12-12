@@ -67,6 +67,20 @@ absl::Status DesktopVideoSink::Stop() {
   return absl::OkStatus();
 }
 
+DisplayBox DesktopVideoSink::GetDisplayBox() const {
+  if (presenter_ == nullptr) {
+    return DisplayBox{};
+  }
+  if (bounds_.has_value()) {
+    return DisplayBox{.width = bounds_->width, .height = bounds_->height};
+  }
+  const PixelSize pixels = presenter_->TargetPixels();
+  if (pixels.width <= 0 || pixels.height <= 0) {
+    return DisplayBox{};
+  }
+  return DisplayBox{.width = pixels.width, .height = pixels.height};
+}
+
 void DesktopVideoSink::Release() noexcept {
   frames_.reset();
   auto observer = observer_.lock();

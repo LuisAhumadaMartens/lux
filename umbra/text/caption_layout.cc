@@ -81,10 +81,15 @@ CaptionRect HorizontalRect(const CaptionCueLayout& cue, const CaptionRect& safe,
   rect.x = Clamp(rect.x, safe.x, safe.x + safe.width - width);
   if (cue.snap_line.has_value()) {
     const int line = *cue.snap_line;
-    const float offset =
-        static_cast<float>(SnapLineIndex(line)) * cue.line_height;
-    rect.y =
-        line < 0 ? safe.y + safe.height - offset - height : safe.y + offset;
+    if (line >= 0) {
+      rect.y = safe.y + (static_cast<float>(line) * cue.line_height);
+    } else if (cue.line_height > 0) {
+      const float lines_from_bottom = std::max(
+          -static_cast<float>(line), std::ceil(height / cue.line_height));
+      rect.y = safe.y + safe.height - (lines_from_bottom * cue.line_height);
+    } else {
+      rect.y = safe.y + safe.height - height;
+    }
   } else if (cue.line_percent.has_value()) {
     rect.y = safe.y + PercentageOffset(safe.height, *cue.line_percent);
     if (cue.bottom_anchored) {

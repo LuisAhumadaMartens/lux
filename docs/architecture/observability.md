@@ -107,6 +107,18 @@ statistics model read through `Player::Statistics`. Each player owns a separate 
 that player consume the same model without recomputing values. The player's `qoe.enabled` setting controls only
 that player's model.
 
+The playback state machine also produces `OutputConditionsUpdate` and `RenditionCapUpdate`, which fill the unstable
+debug statistics that answer "why is this 720p?" (see [adaptation limits](adaptation-limits.md#statistics)). The
+machine reports the output conditions of its tracker whenever they change and when a new load clears them, and it
+reports the cap that the source passes with `SampleSink::OnRenditionCap` when the cap differs from the one it reported
+last. A report for a stale ticket is dropped.
+
+The playback state machine also produces `RenditionUpdate` and `BitrateSample`. An adaptive source reports each
+media segment to the machine when its first sample reaches the sink, and the machine turns the reports into metrics
+with one `DeliveryAccounting` per load (see [ABR decisions](abr-decisions.md)). The "bits played" of a bitrate sample
+are the bits of the segment as fetched, so the average playback bitrate describes media delivered to the port, including
+media that a later seek discards.
+
 The playback state machine is the producer of `FramesDropped`. Each time it reads the port snapshot, which happens at
 every `timeupdate` tick, before a seek, before a port is stopped and before a source load, it reports the growth of
 `PlaybackSnapshot::frames.dropped` since the previous reading. The port counter restarts with each seek generation, so
