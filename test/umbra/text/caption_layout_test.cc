@@ -127,6 +127,60 @@ TEST(CaptionLayoutTest, KeepsAnOutOfRangeNegativeCueOnTheBottomGrid) {
   EXPECT_FLOAT_EQ(result[0].rect.y, 15.0F);
 }
 
+TEST(CaptionLayoutTest, OmitsOnlySnappedCuesWithoutAnAvailableRow) {
+  CaptionCueLayout centre;
+  centre.width = 80;
+  centre.height = 20;
+  centre.line_height = 20;
+  centre.snap_line = -1;
+  CaptionCueLayout side = centre;
+  side.position_percent = 10;
+  side.alignment = CaptionAlignment::kStart;
+  side.width = 20;
+  CaptionCueLayout unsnapped = centre;
+  unsnapped.snap_line.reset();
+  unsnapped.line_percent = 50;
+  const std::array cues = {centre, centre, centre, side, unsnapped};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 40;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 4U);
+  EXPECT_EQ(result[0].cue_index, 0U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 20.0F);
+  EXPECT_EQ(result[1].cue_index, 1U);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 0.0F);
+  EXPECT_EQ(result[2].cue_index, 3U);
+  EXPECT_FLOAT_EQ(result[2].rect.y, 20.0F);
+  EXPECT_EQ(result[3].cue_index, 4U);
+  EXPECT_FLOAT_EQ(result[3].rect.y, 20.0F);
+}
+
+TEST(CaptionLayoutTest, RetainsSnappedCueWhenItsSearchCannotReachTheEdge) {
+  CaptionCueLayout blocker;
+  blocker.width = 100;
+  blocker.height = 2600;
+  blocker.line_percent = 0;
+  blocker.fixed_position = true;
+  CaptionCueLayout cue;
+  cue.width = 100;
+  cue.height = 20;
+  cue.line_height = 20;
+  cue.snap_line = 0;
+  const std::array cues = {blocker, cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 2640;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_EQ(result[1].cue_index, 1U);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 0.0F);
+}
+
 TEST(CaptionLayoutTest, PrefersOriginalDirectionWhenBothHaveRoom) {
   CaptionCueLayout cue;
   cue.width = 100;
