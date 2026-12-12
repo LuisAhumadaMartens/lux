@@ -376,9 +376,13 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
   result to the ones that file requires, and `ALLOW key=value` sets a field of the expectation's `allow` object
   (a pair is written `av_offset_us=-60000,40000`). The merged expectation is saved with the run.
 - `SCENARIO` is a scenario file that `lux-cli --scenario` applies, relative to this directory. `SET` passes a
-  setting with `--set`. Software decoding (`decode.prefer_hardware=never`) is always selected, so that stamps are
-  readable. A progressive clip plays from a file URL and any other clip from a loopback HTTP server that answers
-  range requests.
+  setting with `--set`. Headless playback selects software decoding (`decode.prefer_hardware=never`) so that
+  stamps are readable. A progressive clip plays from a file URL and any other clip from a loopback HTTP server
+  that answers range requests.
+- `WINDOWED` uses the desktop window and the default decoder preference. Set `LUX_RUN_WINDOWED_CONFORMANCE=1`
+  and keep the window visible. Hardware frames can lack readable stamps. The `windowed_plain` cases require
+  at least 298 of 300 frames to reach the sink, playback completion and zero `waiting` events after startup.
+  The two-frame allowance covers skips observed near startup when more than one frame is due for a refresh.
 - `PLAIN_MANIFEST` serves the entry manifest at the extensionless path `/manifest` with media type `text/plain`.
   The `headless_plain` cases use this transport for the stamped HLS MPEG-TS and DASH ladders and check that
   all frames reach the sink in order without playback stalling. The DASH case is registered when the configured

@@ -201,11 +201,11 @@ struct OverlapSearch {
   }
 };
 
-CaptionRect AvoidOverlaps(CaptionRect rect, const CaptionCueLayout& cue,
-                          const CaptionRect& safe,
-                          std::optional<float> controls_top,
-                          const std::vector<PositionedCaption>& placed,
-                          std::span<const CaptionCueLayout> cues) {
+std::optional<CaptionRect> AvoidOverlaps(
+    CaptionRect rect, const CaptionCueLayout& cue, const CaptionRect& safe,
+    std::optional<float> controls_top,
+    const std::vector<PositionedCaption>& placed,
+    std::span<const CaptionCueLayout> cues) {
   if (cue.fixed_position || cue.grid_positioned || cue.width <= 0 ||
       cue.height <= 0) {
     return rect;
@@ -237,10 +237,16 @@ CaptionRect AvoidOverlaps(CaptionRect rect, const CaptionCueLayout& cue,
     return rect;
   }
   if (const auto preferred = search.Find(rect, shift_toward_start)) {
-    return *preferred;
+    return preferred;
   }
   if (const auto alternate = search.Find(rect, !shift_toward_start)) {
-    return *alternate;
+    return alternate;
+  }
+  const float first_unchecked_step =
+      static_cast<float>(kMaxAvoidanceSteps + 1) * search.step;
+  if (snapped && rect.y - first_unchecked_step < low &&
+      rect.y + first_unchecked_step > high) {
+    return std::nullopt;
   }
   return rect;
 }
@@ -301,9 +307,10 @@ std::vector<PositionedCaption> LayoutCaptions(const CaptionLayoutInput& input) {
       InitialRects(input, safe, controls_top);
   for (std::size_t index = 0; index < input.cues.size(); ++index) {
     const CaptionCueLayout& cue = input.cues[index];
-    const CaptionRect rect = AvoidOverlaps(initial[index], cue, safe,
-                                           controls_top, result, input.cues);
-    result.push_back({.rect = rect, .cue_index = index});
+    if (const auto rect = AvoidOverlaps(initial[index], cue, safe, controls_top,
+                                        result, input.cues)) {
+      result.push_back({.rect = *rect, .cue_index = index});
+    }
   }
   return result;
 }

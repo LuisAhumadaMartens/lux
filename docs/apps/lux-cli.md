@@ -25,11 +25,16 @@ The smoke test checks successful windowed playback and exit, not whether every f
 For extensionless HLS and DASH manifests served as `text/plain`, run
 `LUX_RUN_WINDOWED_CONFORMANCE=1 ctest --preset debug -R '^lux_cli_windowed_(hls|dash)_plain$' --output-on-failure`.
 These smoke tests run the CLI with the URL as its only argument and check the media requests and exit status.
-For frame presentation evidence, enable the conformance assets and run
+For windowed frame presentation evidence, enable the conformance assets, keep the desktop window
+visible and run `LUX_RUN_WINDOWED_CONFORMANCE=1 ctest --preset debug -R 'windowed_plain$' --output-on-failure`.
+These cases use default playback settings and require at least 298 of 300 frames to reach the video sink,
+an `ended` event and zero `waiting` events after playback starts. The two-frame allowance covers observed
+skips near startup when more than one frame is due for a display refresh.
+For headless presentation evidence, run
 `ctest --preset debug -R 'headless_plain$' --output-on-failure`.
 These cases play ten-second HLS and DASH ladders through the desktop headless player. Each check requires
 300 frames in order at the video sink, zero drops, an `ended` event and zero `waiting` events after playback starts.
-For DASH, use an `ffprobe` with the DASH demuxer when configuring and running the tests.
+For DASH presentation evidence, use an `ffprobe` with the DASH demuxer when configuring and running the tests.
 
 `--display-size <width>x<height>` gives a headless run a display of that many pixels, so that the player reports it as the video area in `PlaybackSnapshot::output` and rendition selection is capped as it would be in a window of that size ([adaptation limits](../architecture/adaptation-limits.md)). Both values must be positive integers, and the option requires `--headless`. Without it a headless run reports an unknown display and selection is not capped by display size. A windowed run reports its own drawable size.
 

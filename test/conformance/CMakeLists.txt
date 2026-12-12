@@ -194,7 +194,7 @@ endfunction()
 
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "NO_END;PLAIN_MANIFEST" "NAME;CLIP;SCENARIO;CHECK_SEEKS;STREAM_SEQUENCE;FRAMES_PER_SEGMENT;CLOCK_RATE_MILLIONTHS;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END;PLAIN_MANIFEST;WINDOWED" "NAME;CLIP;SCENARIO;CHECK_SEEKS;STREAM_SEQUENCE;FRAMES_PER_SEGMENT;CLOCK_RATE_MILLIONTHS;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -236,6 +236,9 @@ function(lux_add_evidence_test)
       message(FATAL_ERROR
         "lux_add_evidence_test(${_test}): STREAM_SEQUENCE needs a playback run")
     endif()
+    if(_evidence_WINDOWED)
+      message(FATAL_ERROR "lux_add_evidence_test(${_test}): WINDOWED needs playback")
+    endif()
     if(NOT _evidence_FROM OR NOT _evidence_EXPECT_FAILED)
       message(FATAL_ERROR
         "lux_add_evidence_test(${_test}): FAULT needs FROM and EXPECT_FAILED")
@@ -251,6 +254,9 @@ function(lux_add_evidence_test)
       --assets "${_assets}" --lux-cli "$<TARGET_FILE:lux-cli>"
       --clip "${_evidence_CLIP}" --timeout "${_player_timeout}"
       --attempts "${_evidence_ATTEMPTS}")
+    if(_evidence_WINDOWED)
+      list(APPEND _command --windowed)
+    endif()
     foreach(_setting IN LISTS _evidence_SET)
       list(APPEND _command --set "${_setting}")
     endforeach()
@@ -291,12 +297,22 @@ function(lux_add_evidence_test)
       FIXTURES_SETUP "${_test}"
       TIMEOUT "${_ctest_timeout}"
       ${_properties})
+  if(_evidence_WINDOWED)
+    set_property(TEST "${_test}" PROPERTY SKIP_RETURN_CODE 77)
+    set_property(TEST "${_test}" APPEND PROPERTY RESOURCE_LOCK lux_display_link_window)
+  endif()
 endfunction()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
   lux_add_evidence_test(NAME headless_plain CLIP stamped-ladder-hls-ts PLAIN_MANIFEST
     REQUIRE C0 C1 C2 C10 C11)
+  set(_windowed_plain_rules C0 C2 C10 C11)
+  set(_windowed_plain_drop_allowance dropped_frames=2)
+  if(LUX_BUILD_UI)
+    lux_add_evidence_test(NAME windowed_plain CLIP stamped-ladder-hls-ts PLAIN_MANIFEST
+      WINDOWED REQUIRE ${_windowed_plain_rules} ALLOW "${_windowed_plain_drop_allowance}")
+  endif()
   set(_ffprobe ffprobe)
   if(DEFINED ENV{FFPROBE})
     set(_ffprobe "$ENV{FFPROBE}")
@@ -306,6 +322,10 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   if(_ffprobe_demuxers MATCHES "[ \t]D[ \t]+dash[ \t]")
     lux_add_evidence_test(NAME headless_plain CLIP stamped-ladder-dash PLAIN_MANIFEST
       REQUIRE C0 C1 C2 C10 C11)
+    if(LUX_BUILD_UI)
+      lux_add_evidence_test(NAME windowed_plain CLIP stamped-ladder-dash PLAIN_MANIFEST
+        WINDOWED REQUIRE ${_windowed_plain_rules} ALLOW "${_windowed_plain_drop_allowance}")
+    endif()
   else()
     message(STATUS "DASH plain-manifest evidence requires an ffprobe with the DASH demuxer")
   endif()
