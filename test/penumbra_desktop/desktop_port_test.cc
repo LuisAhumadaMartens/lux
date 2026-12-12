@@ -773,6 +773,18 @@ TEST(DesktopPortTest, CapturePresentationClockUsesPlaybackRate) {
             MediaTime::FromSeconds(8));
 }
 
+TEST(DesktopPortTest, CaptureClockStartsWhenTheFirstAudioWindowIsRead) {
+  const std::vector<float> window(960, 0.25F);
+  AvSyncCapture capture(2.0);
+  EXPECT_EQ(capture.AudioStartMediaTime(500.0), std::nullopt);
+  capture.RecordAudio(0, window, 2, 120.0);
+  capture.RecordAudio(480, window, 2, 130.0);
+  EXPECT_EQ(capture.AudioStartMediaTime(120.0), MediaTime::Zero());
+  EXPECT_EQ(capture.AudioStartMediaTime(100.0), MediaTime::Zero());
+  EXPECT_EQ(capture.AudioStartMediaTime(170.0),
+            MediaTime::FromMilliseconds(100));
+}
+
 TEST(DesktopPortTest, PausingTheAudioRateKeepsTheStretchRateForNewConverters) {
   auto port = CreatePort(HeadlessOptions());
   ASSERT_TRUE(port.ok()) << port.status();
