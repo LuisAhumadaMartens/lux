@@ -319,7 +319,8 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
 C16 uses the stereo tones encoded in the two-language DASH fixture to identify the language at the audio sink.
 The evidence harness runs SDL's disk driver for this scenario and saves `audio.f32le` with the log. The capture is
 48 kHz little-endian float stereo in blocks of 1,024 frames. The checker uses the first non-silent device block to
-align PCM with the first `audio_rendered` span. It checks both channels in 10 ms windows. The selected pair must
+align PCM with the first `audio_rendered` span. It checks both channels in 10 ms windows and fails if two consecutive
+PCM frames within the rendered audio are silent in both channels. The selected pair must
 appear in three consecutive windows after the selection trigger, with a matching rendition splice on the same
 track and ticket. The deadline uses the monotonic time of the last confirming span plus one device block.
 C7 checks audio continuity. C1, C2, and C11 check continuous video through to normal completion with no waits.

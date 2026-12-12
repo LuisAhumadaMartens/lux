@@ -62,6 +62,16 @@ class ManualAudioSwitchTest(unittest.TestCase):
         self.assertEqual(outcome.status, evidence.FAILED)
         self.assertIn("limit 100000 us", outcome.message)
 
+    def test_silence_at_splice_fails_despite_continuous_logged_spans(self):
+        outcome = self.evaluate([(self.initial, 20), ((0, 0), 3), (self.selected, 27)])
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("consecutive silent PCM frames", outcome.message)
+
+    def test_silence_after_confirmation_fails(self):
+        outcome = self.evaluate([(self.initial, 20), (self.selected, 3), ((0, 0), 27)])
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("consecutive silent PCM frames", outcome.message)
+
     def test_tone_from_start_cannot_count_as_a_switch(self):
         outcome = self.evaluate([(self.selected, 50)])
         self.assertIn("initial language was never audible", outcome.message)

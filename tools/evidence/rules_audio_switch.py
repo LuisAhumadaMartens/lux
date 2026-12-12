@@ -56,6 +56,12 @@ def capture_windows(data, frames):
     if end * FRAME.size > len(samples) or any(
             frame != (0.0, 0.0) for frame in FRAME.iter_unpack(remainder)):
         raise ValueError("the PCM capture does not align with the rendered audio spans")
+    previous_silent = False
+    for frame in FRAME.iter_unpack(samples[first * FRAME.size:end * FRAME.size]):
+        silent = frame == (0.0, 0.0)
+        if silent and previous_silent:
+            raise ValueError("consecutive silent PCM frames inside the rendered audio")
+        previous_silent = silent
     window_bytes = WINDOW_FRAMES * FRAME.size
     return [tone(FRAME.iter_unpack(samples[offset:offset + window_bytes]))
             for offset in range(start * FRAME.size, end * FRAME.size - window_bytes + 1,
