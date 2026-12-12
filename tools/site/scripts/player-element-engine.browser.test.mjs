@@ -692,6 +692,7 @@ test(`${browserName} dismisses settings menus when tabbing to another control`, 
     });
     const nativeDestination = async (key) => {
       await settings.focus();
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
       await page.keyboard.press(key);
       const target = await focusTarget();
       assert.ok(target && target !== "settings", `${key} did not move focus from Settings`);
