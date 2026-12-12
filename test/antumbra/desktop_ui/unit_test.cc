@@ -152,6 +152,24 @@ TEST(CaptionFontsTest, SkipsAnIncompleteFontAndUsesTheNextAttachment) {
   EXPECT_EQ(fonts.Find(2), nullptr);
 }
 
+TEST(CaptionFontsTest, ShapesLongRunsWithTheBundledFace) {
+  const CaptionFonts fonts(InterAttachment());
+  const auto* face = fonts.Match("Inter", false, false);
+  ASSERT_NE(face, nullptr);
+  std::string text(4096, 'A');
+  const auto attached = face->Shape(text, TextDirection::kAuto, Shaper());
+  ASSERT_EQ(attached.glyphs.size(), text.size());
+  EXPECT_EQ(attached.glyphs.back().face_id, face->id);
+  text += 'A';
+  const auto bundled = face->Shape(text, TextDirection::kRightToLeft, Shaper());
+  EXPECT_EQ(bundled.direction, TextDirection::kRightToLeft);
+  ASSERT_EQ(bundled.glyphs.size(), text.size());
+  EXPECT_EQ(bundled.glyphs.front().cluster, text.size() - 1);
+  EXPECT_TRUE(std::ranges::all_of(bundled.glyphs, [](const ShapedGlyph& glyph) {
+    return glyph.face_id == 0;
+  }));
+}
+
 TEST(CaptionFontsTest, UnavailableFamiliesReportFallbackOncePerCollection) {
   class CapturingSink final : public umbra::observability::Sink {
    public:
@@ -933,6 +951,23 @@ TEST_F(ComposeTest, ExplicitFamilyPreferenceOverridesTheAttachedAuthorFont) {
   const auto preferred = render();
   ASSERT_EQ(preferred.Size(), 2U);
   EXPECT_EQ(std::get<GlyphCommand>(preferred.Commands().back()).face_id, 0U);
+}
+
+TEST_F(ComposeTest, ChecksAttachedRunLengthBeforeSplittingCaptionLines) {
+  const CaptionFonts fonts(InterAttachment());
+  auto cue = CaptionCue(std::string(2048, 'A') + '\n' + std::string(2048, 'B'));
+  cue.ass_placement = umbra::player::AssCuePlacement::kAligned;
+  cue.runs.front().font_family = "Inter";
+  const auto list =
+      RunCaptions({cue}, 500000, Size{480, 270}, {}, {}, 0, {}, &fonts);
+  std::size_t glyphs = 0;
+  for (const auto& command : list.Commands()) {
+    if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {
+      ASSERT_EQ(glyph->face_id, 0U);
+      ++glyphs;
+    }
+  }
+  EXPECT_EQ(glyphs, 4096U);
 }
 
 TEST_F(ComposeTest, RendersParsedAssPositionAndFade) {

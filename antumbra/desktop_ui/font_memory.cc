@@ -1,6 +1,5 @@
 #include "lux/desktop_ui/font_memory.h"
 
-#include <SDL3/SDL_stdinc.h>
 #include <freetype/ftsystem.h>
 #include <freetype/fttypes.h>
 
@@ -10,6 +9,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <utility>
 
 namespace lux::desktop_ui {
@@ -17,7 +17,6 @@ namespace {
 
 struct alignas(std::max_align_t) Allocation {
   std::size_t size;
-  std::size_t charged;
 };
 
 Allocation* Header(void* block) {
@@ -54,29 +53,25 @@ FontMemory::FontMemory(std::size_t limit)
 
 void* FontMemory::Allocate(std::size_t size) {
   const std::scoped_lock lock(mutex_);
-  constexpr auto kAlignment = alignof(Allocation);
-  const std::size_t padding = (kAlignment - size % kAlignment) % kAlignment;
-  const std::size_t overhead = sizeof(Allocation) + padding;
-  if (remaining_ < overhead || size > remaining_ - overhead) {
+  if (remaining_ < sizeof(Allocation) ||
+      size > remaining_ - sizeof(Allocation)) {
     return nullptr;
   }
-  const std::size_t total = overhead + size;
-  auto* storage =
-      static_cast<Allocation*>(SDL_aligned_alloc(alignof(Allocation), total));
+  const std::size_t total = sizeof(Allocation) + size;
+  auto* storage = static_cast<Allocation*>(::operator new(total, std::nothrow));
   if (storage == nullptr) {
     return nullptr;
   }
   remaining_ -= total;
-  return std::next(
-      std::construct_at(storage, Allocation{.size = size, .charged = total}));
+  return std::next(std::construct_at(storage, Allocation{.size = size}));
 }
 
 void FontMemory::Release(void* block) {
   if (block != nullptr) {
     const std::scoped_lock lock(mutex_);
     Allocation* storage = Header(block);
-    remaining_ += storage->charged;
-    SDL_aligned_free(storage);
+    remaining_ += sizeof(Allocation) + storage->size;
+    ::operator delete(storage);
   }
 }
 

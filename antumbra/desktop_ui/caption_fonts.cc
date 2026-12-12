@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <span>
@@ -20,6 +21,7 @@ namespace lux::desktop_ui {
 namespace {
 
 constexpr std::size_t kMaxAttachmentFaces = 64;
+constexpr std::size_t kMaxAttachedRunBytes = 4096;
 
 bool IsSfnt(const penumbra::SharedBytes& bytes) {
   constexpr std::size_t kTagLength = 4;
@@ -76,7 +78,7 @@ std::vector<CaptionFonts::Face> OpenFaces(
                        .families = std::move(families),
                        .rasteriser = *std::move(face),
                        .shaper = *std::move(shaper),
-                       .reported_missing_glyph = false,
+                       .reported_shaping_fallback = false,
                        .reported_invalid_outline = false});
     }
   }
@@ -95,9 +97,28 @@ const std::vector<CaptionFonts::Face>& CaptionFonts::Faces() const {
   return *faces_;
 }
 
+void CaptionFonts::Face::WarnShapingFallback() const {
+  if (!reported_shaping_fallback) {
+    reported_shaping_fallback = true;
+    LUX_LOG(kText, kWarning) << "ASS caption font could not shape all text; "
+                                "using the bundled fallback";
+  }
+}
+
+bool CaptionFonts::Face::SupportsRun(std::string_view text) const {
+  if (text.size() <= kMaxAttachedRunBytes) {
+    return true;
+  }
+  WarnShapingFallback();
+  return false;
+}
+
 ShapedText CaptionFonts::Face::Shape(std::string_view text,
                                      TextDirection direction,
                                      const TextShaper& fallback) const {
+  if (!SupportsRun(text)) {
+    return fallback.Shape(text, direction);
+  }
   ShapedText shaped = shaper->Shape(text, direction);
   bool missing = shaped.glyphs.empty() && !text.empty();
   for (auto& glyph : shaped.glyphs) {
@@ -107,18 +128,31 @@ ShapedText CaptionFonts::Face::Shape(std::string_view text,
   if (!missing) {
     return shaped;
   }
-  if (!reported_missing_glyph) {
-    reported_missing_glyph = true;
-    LUX_LOG(kText, kWarning)
-        << "ASS caption font lacks a glyph; using the bundled fallback";
-  }
+  WarnShapingFallback();
   if (shaped.glyphs.empty()) {
-    return fallback.Shape(text, shaped.direction);
+    return fallback.Shape(text, direction);
   }
   ShapedText result;
   result.direction = shaped.direction;
   std::span<const ShapedGlyph> remaining(shaped.glyphs);
   std::size_t previous = text.size();
+  std::size_t missing_start = text.size();
+  std::size_t missing_end = 0;
+  const auto append_missing = [&] {
+    if (missing_start >= missing_end) {
+      return;
+    }
+    const ShapedText substitute =
+        fallback.Shape(text.substr(missing_start, missing_end - missing_start),
+                       shaped.direction);
+    for (auto glyph : substitute.glyphs) {
+      glyph.cluster += static_cast<std::uint32_t>(missing_start);
+      result.glyphs.push_back(glyph);
+    }
+    result.advance += substitute.advance;
+    missing_start = text.size();
+    missing_end = 0;
+  };
   while (!remaining.empty()) {
     const auto cluster = remaining.front().cluster;
     const auto end =
@@ -134,15 +168,11 @@ ShapedText CaptionFonts::Face::Shape(std::string_view text,
           remaining.empty() ? text.size() : remaining.front().cluster;
       const auto limit =
           shaped.direction == TextDirection::kRightToLeft ? previous : next;
-      ShapedText substitute = fallback.Shape(
-          text.substr(cluster, limit - cluster), shaped.direction);
-      for (auto& glyph : substitute.glyphs) {
-        glyph.cluster += cluster;
-      }
-      result.advance += substitute.advance;
-      result.glyphs.insert(result.glyphs.end(), substitute.glyphs.begin(),
-                           substitute.glyphs.end());
+      missing_start =
+          std::min(missing_start, static_cast<std::size_t>(cluster));
+      missing_end = std::max(missing_end, limit);
     } else {
+      append_missing();
       for (const auto& glyph : group) {
         result.advance += glyph.x_advance;
         result.glyphs.push_back(glyph);
@@ -150,6 +180,7 @@ ShapedText CaptionFonts::Face::Shape(std::string_view text,
     }
     previous = cluster;
   }
+  append_missing();
   return result;
 }
 

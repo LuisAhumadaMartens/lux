@@ -118,7 +118,8 @@ mobile and TV memory and startup budgets remain open.
 
 ## Release optimisation experiments
 
-The release presets use `-O3` with SIMD. The experiment rebuilt the single-threaded `lux_web_bindings` target
+The release presets use `-O3` with SIMD by default. Both compile the ASS and TTML parsers with `-Oz` to
+keep the compressed modules within their byte limits. The experiment rebuilt the single-threaded `lux_web_bindings` target
 at `91e3932949b5` on macOS arm64 (Apple M5 Max) with Emscripten 6.0.13. Each candidate started from the same
 release configuration. The vcpkg dependencies kept their release defaults.
 

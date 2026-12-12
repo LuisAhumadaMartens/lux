@@ -315,6 +315,18 @@ void AppendSegment(CaptionPaint& paint, std::string_view text,
   flush();
 }
 
+const CaptionFonts::Face* AttachedFaceForRun(
+    const FrameInput& input, const umbra::player::StyledTextRun& run,
+    bool is_ass) {
+  if (!is_ass || input.caption_fonts == nullptr ||
+      input.caption_preferences.font_family.has_value()) {
+    return nullptr;
+  }
+  const auto* face =
+      input.caption_fonts->Match(run.font_family, run.bold, run.italic);
+  return face != nullptr && face->SupportsRun(run.text) ? face : nullptr;
+}
+
 CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
                           const CaptionPaintContext& context, double media_time,
                           float max_width, double run_size_factor) {
@@ -340,14 +352,8 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
           << "Invalid or unsupported caption glyph size";
       continue;
     }
-    const CaptionFonts::Face* face = nullptr;
-    if (context.input->caption_fonts != nullptr && is_ass &&
-        !context.input->caption_preferences.font_family.has_value()) {
-      face = context.input->caption_fonts->Match(run.font_family, run.bold,
-                                                 run.italic);
-    }
     const SegmentStyle style{
-        .face = face,
+        .face = AttachedFaceForRun(*context.input, run, is_ass),
         .shaper = context.input->shaper,
         .direction = direction,
         .size = static_cast<float>(requested_size),

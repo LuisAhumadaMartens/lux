@@ -15,6 +15,13 @@ namespace lux::desktop_ui {
 
 class FontMemory;
 
+constexpr bool FitsGlyphOutlineBudget(std::size_t points,
+                                      std::size_t contours) {
+  constexpr std::size_t kMaxPoints = 4096;
+  constexpr std::size_t kMaxContours = 512;
+  return points <= kMaxPoints && contours <= kMaxContours;
+}
+
 struct GlyphBitmap {
   int width = 0;
   int height = 0;

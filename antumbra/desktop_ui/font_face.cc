@@ -205,11 +205,16 @@ std::optional<GlyphBitmap> FontFace::Rasterise(std::uint32_t glyph,
   if (FT_Load_Glyph(face, glyph, kLoadOutline) != 0) {
     return std::nullopt;
   }
-  if (face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) {
+  const FT_Outline& outline = face->glyph->outline;
+  if (face->glyph->format != FT_GLYPH_FORMAT_OUTLINE ||
+      !FitsGlyphOutlineBudget(outline.n_points, outline.n_contours)) {
     return std::nullopt;
   }
+  if (outline.n_points == 0) {
+    return GlyphBitmap{};
+  }
   FT_BBox bounds{};
-  FT_Outline_Get_CBox(&face->glyph->outline, &bounds);
+  FT_Outline_Get_CBox(&outline, &bounds);
   const auto fits_atlas = [](FT_Pos low, FT_Pos high) {
     constexpr FT_Pos kMaxExtent = kGlyphAtlasSize * kSubpixelUnits;
     if (low < -kMaxExtent || high > kMaxExtent || high < low) {

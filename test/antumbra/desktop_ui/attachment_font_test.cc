@@ -161,6 +161,34 @@ TEST(CaptionFontCollectionTest, SelectsAndRasterisesBothOutlineFormats) {
   }
 }
 
+TEST(CaptionFontCollectionTest, ShapesAdjacentMissingClustersTogether) {
+  const auto bytes = testing::ReadFile(LUX_UI_FONT_COLLECTION);
+  ASSERT_TRUE(bytes.has_value());
+  const CaptionFonts fonts(
+      std::make_shared<const std::vector<penumbra::SharedBytes>>(std::vector{
+          penumbra::SharedBytes::Adopt({bytes->begin(), bytes->end()})}));
+  const auto* face = fonts.Match("Lux Test Squares", false, false);
+  ASSERT_NE(face, nullptr);
+  const auto fallback = TextShaper::Create(EmbeddedFontData());
+  ASSERT_TRUE(fallback.ok());
+  for (const auto direction :
+       {TextDirection::kLeftToRight, TextDirection::kRightToLeft}) {
+    const auto expected = (*fallback)->Shape("AV", direction);
+    const auto adjacent = face->Shape("XAVX", direction, **fallback);
+    ASSERT_EQ(expected.glyphs.size(), 2U);
+    ASSERT_EQ(adjacent.glyphs.size(), 4U);
+    EXPECT_EQ(adjacent.glyphs.front().face_id, face->id);
+    EXPECT_EQ(adjacent.glyphs.back().face_id, face->id);
+    for (std::size_t index = 0; index < expected.glyphs.size(); ++index) {
+      const auto& glyph = adjacent.glyphs.at(1 + index);
+      EXPECT_EQ(glyph.face_id, 0U);
+      EXPECT_EQ(glyph.glyph, expected.glyphs.at(index).glyph);
+      EXPECT_EQ(glyph.cluster, 1 + expected.glyphs.at(index).cluster);
+      EXPECT_FLOAT_EQ(glyph.x_advance, expected.glyphs.at(index).x_advance);
+    }
+  }
+}
+
 TEST_P(AttachmentFontTest, MatchesLocalisedNamesAndShapesJoinedArabic) {
   ASSERT_NO_FATAL_FAILURE(LoadFixture());
   OnControl([this] {

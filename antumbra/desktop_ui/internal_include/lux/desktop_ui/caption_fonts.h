@@ -24,12 +24,16 @@ class CaptionFonts {
     std::vector<std::string> families;
     std::unique_ptr<FontFace> rasteriser;
     std::unique_ptr<TextShaper> shaper;
-    mutable bool reported_missing_glyph = false;
+    mutable bool reported_shaping_fallback = false;
     mutable bool reported_invalid_outline = false;
 
+    [[nodiscard]] bool SupportsRun(std::string_view text) const;
     [[nodiscard]] ShapedText Shape(std::string_view text,
                                    TextDirection direction,
                                    const TextShaper& fallback) const;
+
+   private:
+    void WarnShapingFallback() const;
   };
 
   explicit CaptionFonts(CaptionFontAttachments attachments);
