@@ -146,6 +146,16 @@ class ClassifyChangesTest(unittest.TestCase):
                 self.compare(self.commit())
                 self.assertEqual(self.decisions()["wasm"], "true")
 
+    def test_wasm_classifier_selects_mse_seek_inputs(self):
+        for path in ("tools/site/scripts/mse-browser-fixture.mjs",
+                     "tools/site/scripts/mse-playback.browser.test.mjs",
+                     "tools/site/scripts/mse-seek-fault.browser.test.mjs",
+                     "tools/site/scripts/mse-seek-switch.browser.test.mjs",
+                     "test/fixtures/web/dash_seek/manifest.mpd"):
+            with self.subTest(path=path), mock.patch.object(
+                    classify_changes, "changed_files", return_value=[path]):
+                self.assertEqual(self.decisions()["wasm"], "true")
+
     def test_wasm_classifier_skips_unrelated_paths(self):
         for path in ("penumbra/desktop/example.cc", "umbra/README.md",
                      "penumbra/interface/README.md"):

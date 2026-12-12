@@ -101,10 +101,13 @@ budget at the new position.
 | Recreate budget refilled by progress | Implemented with ADR-0055 |
 | Contract version 18 and the state machine side of the timeline (`PlaybackStateMachine`, `FakePlayer`, conformance case) | Implemented with #1030 |
 | MSE port timeline and seek snapshot admission | Implemented with #1031 |
-| Browser tests for seeks into unbuffered media, bursts of seeks and seeks during a switch | Follow-up of #1019 |
+| Browser tests for seeks into unbuffered media, bursts of seeks, and seeks during a switch | Chromium and WebKit in the WebAssembly job |
 
 ## Tests
 
+- The Chromium and WebKit MSE tests use a local two-rendition DASH fixture with numbered frames. The evidence checker
+  checks the first frame presented after forward, backward, paused, burst, and near-end seeks. The suite also
+  checks playback after the end, seeking during a rendition switch, and the terminal error at a damaged keyframe.
 - `AdaptiveSourceTest.SamplesAfterASeekStateAnUnchangedConfiguration` and
   `SamplesAfterASeekStateTheConfigurationSoughtTo`: every sample after each of three seeks across two periods states
   the configuration of the period sought to.
