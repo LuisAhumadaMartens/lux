@@ -264,6 +264,7 @@ jobs:
         run: |
           source "$EMSDK/emsdk_env.sh"
           cmake --workflow --preset wasm-debug
+          cmake --build --preset wasm-debug --target web_fetch_transport_conformance
           cmake --workflow --preset wasm-release
           cmake --workflow --preset wasm-threaded
           test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.js
@@ -317,9 +318,9 @@ jobs:
       - name: Install locked Playwright dependency
         working-directory: src/tools/site
         run: pnpm install --frozen-lockfile
-      - name: Install headless Chromium
+      - name: Install headless Chromium, Firefox and WebKit
         working-directory: src/tools/site
-        run: pnpm exec playwright install --with-deps --only-shell chromium
+        run: pnpm exec playwright install --with-deps --only-shell chromium firefox webkit
       - name: Measure WASM startup and HLS playback
         working-directory: src
         run: |
@@ -340,11 +341,18 @@ jobs:
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/bindings.browser.test.mjs
-      - name: Test fetch transport in headless Chromium
+      - name: Test fetch transport in Chromium, Firefox and WebKit
         working-directory: src/tools/site
         env:
           LUX_TEST_WASM_FETCH_BRIDGE: "1"
-        run: node scripts/fetch-transport.browser.test.mjs
+        run: |
+          status=0
+          for browser in chromium firefox webkit; do
+            echo "::group::Fetch transport in $browser"
+            LUX_BROWSER="$browser" node --test scripts/fetch-transport.browser.test.mjs || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
       - name: Test MSE playback in headless Chromium
         working-directory: src/tools/site
         env:
@@ -1019,7 +1027,7 @@ jobs:
           cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON
           ctest --preset debug -R '^conformance\.evidence\.' --no-tests=error \
             --output-junit "$RUNNER_TEMP/reports/junit/evidence.xml"
-      - name: Play DASH addressing vectors
+      - name: Play DASH addressing and live period vectors
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.id == 'linux-gcc'
         env:
           LUX_ASSET_OFFLINE: "1"
@@ -1027,7 +1035,7 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends ffmpeg
           cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON
-          ctest --preset debug -R '^conformance\.dash_playback\.' --no-tests=error \
+          xvfb-run -a ctest --preset debug -R '^conformance\.dash_playback\.' --no-tests=error \
             --output-junit "$RUNNER_TEMP/reports/junit/dash-playback.xml"
       - name: Configure patent-free FFmpeg
         if: matrix.id == 'linux-gcc' && github.event_name == 'push' && github.ref == 'refs/heads/main'

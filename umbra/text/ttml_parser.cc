@@ -1073,19 +1073,23 @@ absl::Status EmitParagraph(const Node& node, const Timing& timing,
                            player::StyledTextRun style, bool right_to_left,
                            const std::optional<std::string_view>& writing_mode,
                            const RegionMap& regions) {
-  if (!timing.end.has_value()) {
+  const auto end = timing.end.has_value() ? timing.end : options.implicit_end;
+  if (!end.has_value()) {
     return Invalid("TTML paragraph has no resolved end time");
+  }
+  if (!timing.end.has_value() && timing.begin >= *end) {
+    return absl::OkStatus();
   }
   if (document->text_cues.size() >= options.max_cues) {
     return Invalid("TTML cue count limit exceeded");
   }
-  if (*timing.end < timing.begin) {
+  if (*end < timing.begin) {
     return Invalid("TTML paragraph ends before it begins");
   }
   player::TextCue cue;
   cue.id = ++*next_id;
   cue.start_time = timing.begin + options.sample_time_offset;
-  cue.end_time = *timing.end + options.sample_time_offset;
+  cue.end_time = *end + options.sample_time_offset;
   if (!std::isfinite(cue.start_time) || !std::isfinite(cue.end_time)) {
     return Invalid("invalid TTML timing expression");
   }
@@ -1190,6 +1194,10 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
       options.sample_time_offset < 0.0 || options.max_depth == 0 ||
       options.max_nodes == 0 || options.max_cues == 0) {
     return Invalid("invalid TTML parser limits");
+  }
+  if (options.implicit_end.has_value() &&
+      (!std::isfinite(*options.implicit_end) || *options.implicit_end < 0.0)) {
+    return Invalid("invalid TTML implicit end time");
   }
   XmlReader reader(document, options.max_depth, options.max_nodes);
   auto root = reader.Parse();

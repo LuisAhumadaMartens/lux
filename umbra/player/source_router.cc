@@ -36,7 +36,7 @@
 #include "umbra/base/task_runner.h"
 #include "umbra/base/url_redactor.h"
 #include "umbra/demux/demuxer.h"
-#include "umbra/demux/progressive_demuxer_registry.h"
+#include "umbra/demux/mp4_demuxer.h"
 #include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/manifest/hls_parser.h"
 #include "umbra/manifest/ids.h"
@@ -60,6 +60,7 @@
 #include "umbra/source/source_resolver.h"
 #include "umbra/source/source_type.h"
 #include "umbra/source/source_type_detector.h"
+#include "umbra/source/url.h"
 #include "umbra/text/cea_decoder.h"
 
 namespace umbra::player::internal {
@@ -803,7 +804,7 @@ class RoutedSource final : public pipeline::SampleSource {
         return;
       }
       pipeline::AdaptiveSourceConfig config;
-      AddManifestTextTracks(*presentation);
+      AddManifestTextTracks(*presentation, manifest_url);
       config.presentation =
           std::make_shared<manifest::Presentation>(std::move(*presentation));
       config.manifest_url = std::move(manifest_url);
@@ -937,7 +938,8 @@ class RoutedSource final : public pipeline::SampleSource {
       return sets;
     }
 
-    void AddManifestTextTracks(const manifest::Presentation& presentation) {
+    void AddManifestTextTracks(const manifest::Presentation& presentation,
+                               std::string_view manifest_url) {
       if (text_tracks_ == nullptr) {
         return;
       }
@@ -946,8 +948,9 @@ class RoutedSource final : public pipeline::SampleSource {
         return;
       }
       for (const auto& period : presentation.periods) {
+        const auto period_end = period->End();
         for (const auto& switching_set : period->switching_sets) {
-          AddDashTextTracks(*switching_set);
+          AddDashTextTracks(*switching_set, period_end, manifest_url);
         }
       }
     }
@@ -991,9 +994,11 @@ class RoutedSource final : public pipeline::SampleSource {
       }
     }
 
-    void AddDashTextTracks(const manifest::SwitchingSet& switching_set) {
+    void AddDashTextTracks(const manifest::SwitchingSet& switching_set,
+                           penumbra::MediaTime period_end,
+                           std::string_view manifest_url) {
       if (switching_set.type == penumbra::StreamType::kText) {
-        AddDashTextRendition(switching_set);
+        AddDashTextRendition(switching_set, period_end, manifest_url);
         return;
       }
       for (const manifest::DashDescriptor& descriptor :
@@ -1023,7 +1028,9 @@ class RoutedSource final : public pipeline::SampleSource {
       caption_service_tracks_[{cea708, *service}] = track;
     }
 
-    void AddDashTextRendition(const manifest::SwitchingSet& switching_set) {
+    void AddDashTextRendition(const manifest::SwitchingSet& switching_set,
+                              penumbra::MediaTime period_end,
+                              std::string_view manifest_url) {
       const TextTrackMetadata metadata =
           MetadataForManifestTextTrack(switching_set);
       auto track = std::make_shared<TextTrack>(
@@ -1031,7 +1038,7 @@ class RoutedSource final : public pipeline::SampleSource {
           text_options_.cue_memory_budget_bytes);
       text_tracks_->Add(track);
       RegisterDashCaptionServices(switching_set, track);
-      LoadDashTextSegments(switching_set, track);
+      LoadDashTextSegments(switching_set, track, period_end, manifest_url);
     }
 
     void RegisterDashCaptionServices(
@@ -1057,7 +1064,9 @@ class RoutedSource final : public pipeline::SampleSource {
     }
 
     void LoadDashTextSegments(const manifest::SwitchingSet& switching_set,
-                              const std::shared_ptr<TextTrack>& track) {
+                              const std::shared_ptr<TextTrack>& track,
+                              penumbra::MediaTime period_end,
+                              std::string_view manifest_url) {
       if (switching_set.tracks.empty() || text_track_loader_ == nullptr) {
         return;
       }
@@ -1073,7 +1082,10 @@ class RoutedSource final : public pipeline::SampleSource {
           extension != nullptr && extension->text_codec.has_value()) {
         codec = *extension->text_codec;
       }
-      LoadTextSegments(*index, track, codec, text_track->timeline);
+      LoadTextSegments(
+          *index, track, codec,
+          {.timeline = text_track->timeline, .period_end = period_end},
+          manifest_url);
     }
 
     void LoadHlsTextRendition(std::string url,
@@ -1113,24 +1125,43 @@ class RoutedSource final : public pipeline::SampleSource {
     void LoadTextSegments(const manifest::SegmentIndex& index,
                           const std::shared_ptr<TextTrack>& track,
                           const std::string& codec = {},
-                          manifest::TimelineMapping timeline = {}) {
+                          DashTextTiming timing = {},
+                          std::string_view manifest_url = {}) {
+      const auto resolve =
+          [manifest_url](const std::string& uri) -> std::optional<std::string> {
+        if (manifest_url.empty()) {
+          return uri;
+        }
+        const auto url = source::ResolveReference(manifest_url, uri);
+        if (!url.ok()) {
+          return std::nullopt;
+        }
+        return url->ToString();
+      };
       const size_t count = std::min(index.size(), size_t{4096});
       std::vector<manifest::Segment> segments;
       segments.reserve(count);
       for (size_t position = 0; position < count; ++position) {
-        const manifest::Segment segment = index.At(position);
+        manifest::Segment segment = index.At(position);
         if (!segment.uri.empty() && !segment.gap) {
-          segments.push_back(segment);
+          if (auto url = resolve(segment.uri)) {
+            segment.uri = std::move(*url);
+            segments.push_back(std::move(segment));
+          }
         }
       }
       const bool mp4_text = codec == "wvtt" || codec == "stpp";
       const std::vector<manifest::InitSection>& init_sections =
           index.InitSections();
       if (mp4_text && !init_sections.empty()) {
+        const auto init_url = resolve(init_sections.front().uri);
+        if (!init_url.has_value()) {
+          return;
+        }
         const std::weak_ptr<Impl> weak = shared_from_this();
         text_track_loader_(
-            init_sections.front().uri, text_options_.max_payload_bytes,
-            [weak, track, codec, timeline, segments = std::move(segments)](
+            *init_url, text_options_.max_payload_bytes,
+            [weak, track, codec, timing, segments = std::move(segments)](
                 absl::StatusOr<std::string> init_data) {
               const auto self = weak.lock();
               if (self == nullptr || self->closed_ || !init_data.ok()) {
@@ -1138,26 +1169,26 @@ class RoutedSource final : public pipeline::SampleSource {
               }
               for (const manifest::Segment& segment : segments) {
                 self->LoadTextSegment(segment, track, codec, *init_data,
-                                      timeline);
+                                      timing);
               }
             });
         return;
       }
       for (const manifest::Segment& segment : segments) {
-        LoadTextSegment(segment, track, codec, {}, timeline);
+        LoadTextSegment(segment, track, codec, {}, timing);
       }
     }
 
     void LoadTextSegment(const manifest::Segment& segment,
                          const std::shared_ptr<TextTrack>& track,
                          const std::string& codec, const std::string& init_data,
-                         manifest::TimelineMapping timeline) {
+                         DashTextTiming timing) {
       const double start =
           static_cast<double>(segment.start.InMicroseconds()) / 1000000.0;
       const std::weak_ptr<Impl> weak = shared_from_this();
       text_track_loader_(
           segment.uri, text_options_.max_payload_bytes,
-          [weak, track, codec, init_data, timeline,
+          [weak, track, codec, init_data, timing,
            start](absl::StatusOr<std::string> payload) {
             const auto self = weak.lock();
             if (self == nullptr || self->closed_ || !payload.ok()) {
@@ -1165,7 +1196,7 @@ class RoutedSource final : public pipeline::SampleSource {
             }
             if ((codec == "wvtt" || codec == "stpp") && !init_data.empty()) {
               Impl::LoadMp4TextSegment(*payload, init_data, track, start,
-                                       timeline);
+                                       timing);
               return;
             }
             static_cast<void>(LoadTextTrackPayload(
@@ -1178,25 +1209,20 @@ class RoutedSource final : public pipeline::SampleSource {
                                    std::string_view init_data,
                                    const std::shared_ptr<TextTrack>& track,
                                    double segment_start,
-                                   manifest::TimelineMapping timeline) {
-      std::vector<uint8_t> bytes;
-      bytes.reserve(init_data.size() + media_data.size());
-      bytes.insert(bytes.end(), init_data.begin(), init_data.end());
-      bytes.insert(bytes.end(), media_data.begin(), media_data.end());
+                                   DashTextTiming timing) {
+      std::vector<uint8_t> bytes(init_data.size() + media_data.size());
+      const auto media_begin = std::ranges::copy(init_data, bytes.begin()).out;
+      std::ranges::copy(media_data, media_begin);
       TextSegmentOutput output;
-      auto created =
-          demux::CreateProgressiveDemuxer(source::SourceType::kMp4, output);
-      if (!created.ok()) {
+      demux::Mp4Demuxer demuxer(output);
+      demuxer.SetSourceInfo(bytes.size(), true);
+      if (!demuxer.Append(0, penumbra::SharedBytes::Adopt(std::move(bytes)))
+               .ok()) {
         return;
       }
-      std::unique_ptr<demux::Demuxer> demuxer = std::move(*created);
-      demuxer->SetSourceInfo(bytes.size(), true);
-      if (!demuxer->Append(0, penumbra::SharedBytes::Copy(bytes)).ok()) {
-        return;
-      }
-      demuxer->EndOfInput();
+      demuxer.EndOfInput();
       for (size_t step_count = 0; step_count < 10000; ++step_count) {
-        auto step = demuxer->Step();
+        auto step = demuxer.Step();
         if (!step.ok()) {
           return;
         }
@@ -1207,7 +1233,7 @@ class RoutedSource final : public pipeline::SampleSource {
           return;
         }
       }
-      for (penumbra::EncodedSample& sample : output.samples) {
+      for (const penumbra::EncodedSample& sample : output.samples) {
         const auto stream = std::ranges::find_if(
             output.streams, [&sample](const penumbra::StreamInfo& candidate) {
               return candidate.track_id == sample.track_id &&
@@ -1215,19 +1241,10 @@ class RoutedSource final : public pipeline::SampleSource {
             });
         if (stream != output.streams.end()) {
           if (stream->codec_string == "stpp") {
-            const auto media =
-                penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
-            if (!media.has_value()) {
-              continue;
-            }
-            const auto presentation = timeline.ToPresentation(*media);
-            if (!presentation.is_finite()) {
-              continue;
-            }
-            sample.pts = penumbra::Timestamp{
-                .value = presentation.InMicroseconds(),
-                .time_base = penumbra::kMicrosecondTimeBase};
-            static_cast<void>(LoadTextTrackSample(*track, *stream, sample));
+            static_cast<void>(LoadDashStppSample(
+                *track, sample,
+                demuxer.ContainerTimestamp(sample.track_id, sample.pts),
+                timing));
             continue;
           }
           static_cast<void>(

@@ -124,14 +124,20 @@ def main():
         tokens = any(needs_tokens(path) for path in files)
         reference = any(is_reference_input(path) for path in files)
         site = any(is_site_input(path) for path in files)
-        wasm = any((not is_docs_only(path) or path.startswith(("tools/site/scripts/wasm-loader",
+        wasm = any(path == "tools/site/scripts/player-element-engine.browser.test.mjs"
+                   or path.startswith("test/fixtures/web/hls_two_heights/")
+                   or (not is_docs_only(path) or path.startswith(("tools/site/scripts/wasm-loader",
                                                                "tools/site/scripts/wasm-startup-report",
                                                                "tools/site/scripts/fetch-transport",
                                                                "tools/site/scripts/demo.browser",
                                                                "tools/site/demo/"))) and
                    (path in {"CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
-                             ".github/workflows/ci.yml"}
+                             ".github/workflows/ci.yml",
+                             "test/penumbra_conformance/transport_suite.cc",
+                             "test/penumbra_conformance/conformance_fixture.cc",
+                             "test/penumbra_conformance/control_runner_adapter.cc"}
                     or path.startswith(("cmake/", "settings/schema/", "test/wasm/", "tools/wasm/",
+                                        "test/penumbra_conformance/include/",
                                         "tools/web/", "web/", "tools/site/scripts/wasm-loader",
                                         "tools/site/scripts/wasm-startup-report", "umbra/",
                                         "penumbra/interface/", "penumbra/web/", "errors/",

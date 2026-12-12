@@ -16,7 +16,7 @@ test("browser bindings and payload forwarding", async () => {
   const source = await readFile(resolve(repositoryRoot, "web/lux.mjs"));
   const settings = await readFile(resolve(repositoryRoot, "web/generated/settings.mjs"));
   const modules = new Map();
-  for (const name of ["media_output", "media_source_driver", "source_buffer_queue", "webcodecs_decoder"]) {
+  for (const name of ["canvas_presenter", "media_output", "media_source_driver", "source_buffer_queue", "webcodecs_decoder"]) {
     modules.set(`/${name}.mjs`, await readFile(resolve(repositoryRoot, `web/${name}.mjs`)));
   }
   const testWasm = process.env.LUX_TEST_WASM_BINDINGS === "1";

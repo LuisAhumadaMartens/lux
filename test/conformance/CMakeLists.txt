@@ -107,6 +107,19 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   lux_add_remote_dash_test(dashif-testvector-segmenttemplate-number 586 594)
   lux_add_remote_dash_test(dashif-testvector-segmenttimeline 586 594)
   lux_add_remote_dash_test(dashif-testvector-multi-period 586 594)
+  set(_live_id dashif-livesim2-testpic-2s-multi-period-live)
+  lux_add_test(NAME "conformance.dash_playback.${_live_id}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/dash_playback.py"
+      "${_assets}" "$<TARGET_FILE:lux-cli>" "${_live_id}" --live-periods
+    LABELS conformance network
+    PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 460)
+  if(TARGET desktop_ui_golden_test)
+    lux_add_test(NAME conformance.dash_playback.dashif-livesim2-testpic-2s-stpp
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/dash_stpp_playback.py"
+        "$<TARGET_FILE:desktop_ui_golden_test>"
+      LABELS conformance network
+      PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180 RESOURCE_LOCK lux_display_link_window)
+  endif()
 endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
@@ -292,6 +305,7 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   set(_headless_clock_rate_ppm 70000)
   set(_headless_long_clock_rate_ppm 100000)
   set(_sixty_fps_lateness_us 33333)
+  set(_rebase_audio_overlap_frames 1792)
   foreach(_id IN ITEMS
       stamped-h264-aac-mp4
       stamped-h264-aac-ts
@@ -305,6 +319,10 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     REQUIRE ${_play_through_rules}
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
       lateness_us=${_sixty_fps_lateness_us})
+  lux_add_evidence_test(NAME play_through CLIP stamped-rebase-hls-ts
+    REQUIRE ${_play_through_rules}
+    ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
+      skipped_audio_frames=${_rebase_audio_overlap_frames})
   set(_rate_clips stamped-h264-aac-mp4)
   if(LUX_CONFORMANCE_LONG_TESTS)
     list(APPEND _rate_clips "${_long_rate_clip}")

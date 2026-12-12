@@ -1865,24 +1865,31 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
       "</AdaptationSet></Period></MPD>";
   const auto parsed = manifest::ParseDashMpd(mpd);
   ASSERT_TRUE(parsed.ok()) << parsed.status();
-  const std::string document =
-      "<tt><body><div><p begin=\"0.25s\" end=\"0.75s\">caption</p>"
+  const std::string first_document =
+      "<tt><body><div>"
+      "<p begin=\"7.5s\" end=\"9s\">first</p>"
+      "<p begin=\"8.95s\" end=\"10s\">outside</p>"
       "</div></body></tt>";
-  const demux::test::Bytes payload(document.begin(), document.end());
+  const std::string second_document =
+      "<tt><body><div><p begin=\"10.75s\">second</p></div></body></tt>";
+  const demux::test::Bytes first_payload(first_document.begin(),
+                                         first_document.end());
+  const demux::test::Bytes second_payload(second_document.begin(),
+                                          second_document.end());
   demux::test::TrackSpec text;
   text.codec = demux::test::TestCodec::kUnknown;
-  text.samples = {demux::test::MakeSample(static_cast<uint32_t>(payload.size()),
-                                          1000, 250, true),
-                  demux::test::MakeSample(static_cast<uint32_t>(payload.size()),
-                                          1000, 0, true),
-                  demux::test::MakeSample(static_cast<uint32_t>(payload.size()),
-                                          1000, 0, true)};
-  text.data_override = {{0, payload}, {1, payload}, {2, payload}};
+  text.edits = {demux::test::MakeEdit(2000, -1), demux::test::MakeEdit(0, 0)};
+  text.samples = {
+      demux::test::MakeSample(static_cast<uint32_t>(first_payload.size()), 1000,
+                              250, true),
+      demux::test::MakeSample(static_cast<uint32_t>(second_payload.size()),
+                              2000, 0, true)};
+  text.data_override = {{0, first_payload}, {1, second_payload}};
   demux::test::FragmentedSpec spec;
   spec.tracks = {text};
   spec.fragments = 2;
-  spec.samples_per_fragment = 2;
-  spec.tfdt_override = {{0, 10200}, {1, 12200}};
+  spec.samples_per_fragment = 1;
+  spec.tfdt_override = {{0, 7700}, {1, 10200}};
   auto file = demux::test::BuildFragmented(spec);
   constexpr std::string_view marker = "xxxx";
   std::string bytes(file.bytes.begin(), file.bytes.end());
@@ -1898,6 +1905,9 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
 
   provider_ = std::make_shared<source::test::FakeStreamProvider>(
       std::vector<uint8_t>(mpd.begin(), mpd.end()), true, true, 4096);
+  provider_->SetFinalUrlTransform([](const std::string&) {
+    return "fake://example.test/stream/manifest.mpd";
+  });
   transport_ = std::make_shared<source::test::FakeHttpTransport>();
   auto registry = std::make_shared<source::SchemeRegistry>();
   ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
@@ -1905,12 +1915,14 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
   const TextTrackUrlLoader loader = [init, first, second](
                                         const std::string& url, size_t,
                                         const TextPayloadCallback& callback) {
-    if (url.ends_with("init.mp4")) {
+    if (url == "fake://example.test/stream/init.mp4") {
       callback(init);
-    } else if (url.ends_with("sub-1.m4s")) {
+    } else if (url == "fake://example.test/stream/sub-1.m4s") {
       callback(first);
-    } else if (url.ends_with("sub-2.m4s")) {
+    } else if (url == "fake://example.test/stream/sub-2.m4s") {
       callback(second);
+    } else {
+      ADD_FAILURE() << "Unexpected subtitle URL " << url;
     }
   };
   auto create = CreateSourceResolver(
@@ -1918,9 +1930,9 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_,
       loader);
   TextTrackList tracks;
-  auto routed =
-      create("fake://example.test/manifest.mpd", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
+  auto routed = create("fake://origin.test/old/manifest.mpd", &tracks,
+                       DefaultTextOptions(), {}, false, {},
+                       manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   auto sink = std::make_shared<RecordingSink>();
   ASSERT_TRUE(
@@ -1929,13 +1941,27 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
   provider_->StepAll();
   environment_.RunUntilIdle();
   ASSERT_EQ(tracks.length(), 1U);
-  ASSERT_EQ(tracks.item(0)->cues().size(), 3U);
-  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[0].start_time, 5.7);
-  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[0].end_time, 6.2);
-  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[1].start_time, 6.45);
-  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[1].end_time, 6.95);
-  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[2].start_time, 7.45);
-  EXPECT_DOUBLE_EQ(tracks.item(0)->cues()[2].end_time, 7.95);
+  const auto track = tracks.item(0);
+  const auto cues = track->cues();
+  ASSERT_EQ(cues.size(), 2U);
+  EXPECT_DOUBLE_EQ(cues[0].start_time, 5.0);
+  EXPECT_DOUBLE_EQ(cues[0].end_time, 5.95);
+  EXPECT_DOUBLE_EQ(cues[1].start_time, 7.75);
+  EXPECT_DOUBLE_EQ(cues[1].end_time, 9.0);
+  EXPECT_NE(cues[0].id, cues[1].id);
+  track->set_mode(TextTrackMode::kShowing);
+  track->Update(4.95);
+  EXPECT_TRUE(track->active_cues().empty());
+  track->Update(5.5);
+  ASSERT_EQ(track->active_cues().size(), 1U);
+  EXPECT_EQ(track->active_cues().front().runs.front().text, "first");
+  track->Update(6.0);
+  EXPECT_TRUE(track->active_cues().empty());
+  track->Update(8.0);
+  ASSERT_EQ(track->active_cues().size(), 1U);
+  EXPECT_EQ(track->active_cues().front().runs.front().text, "second");
+  track->Update(9.0);
+  EXPECT_TRUE(track->active_cues().empty());
   ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
   environment_.RunUntilIdle();
 }

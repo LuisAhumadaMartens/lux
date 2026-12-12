@@ -53,6 +53,11 @@ lux_add_test(NAME web_media_source_driver_test
   COMMAND "${LUX_NODE_EXECUTABLE}" --test
     "${PROJECT_SOURCE_DIR}/web/media_source_driver.test.mjs"
   LABELS unit)
+lux_add_test(NAME web_canvas_presenter_test
+  COMMAND "${LUX_NODE_EXECUTABLE}" --test
+    "${PROJECT_SOURCE_DIR}/web/canvas_presenter.test.mjs"
+    "${PROJECT_SOURCE_DIR}/web/webcodecs_decoder.test.mjs"
+  LABELS unit)
 add_executable(web_fetch_http_bridge fetch_http_bridge.cc)
 target_link_libraries(web_fetch_http_bridge PRIVATE penumbra::web_http)
 target_compile_options(web_fetch_http_bridge PRIVATE -fno-exceptions)
@@ -68,6 +73,27 @@ lux_add_test(NAME web_fetch_http_bridge_test
     "${LUX_NODE_EXECUTABLE}" --test
     "${CMAKE_CURRENT_SOURCE_DIR}/fetch_http_bridge.test.mjs"
   LABELS unit)
+
+set(_conformance "${CMAKE_CURRENT_SOURCE_DIR}/../penumbra_conformance")
+add_executable(web_fetch_transport_conformance EXCLUDE_FROM_ALL
+  fetch_transport_conformance.cc
+  "${_conformance}/conformance_fixture.cc"
+  "${_conformance}/control_runner_adapter.cc"
+  "${_conformance}/transport_suite.cc")
+target_include_directories(web_fetch_transport_conformance PRIVATE
+  "${_conformance}/include")
+target_link_libraries(web_fetch_transport_conformance PRIVATE
+  penumbra::web_http penumbra::web_port umbra::base_test_support GTest::gtest)
+target_link_options(web_fetch_transport_conformance PRIVATE
+  --no-entry
+  -sASYNCIFY
+  -sASYNCIFY_STACK_SIZE=65536
+  "-sEXPORTED_FUNCTIONS=['_malloc','_free']"
+  "-sEXPORTED_RUNTIME_METHODS=['ccall','stringToNewUTF8','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8']"
+  -sNO_EXIT_RUNTIME=1)
+set_target_properties(web_fetch_transport_conformance PROPERTIES SUFFIX ".mjs")
+lux_target_options(web_fetch_transport_conformance)
+
 lux_add_test(NAME web_bindings_copy_benchmark
   COMMAND "${LUX_NODE_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/web/bindings.copy-benchmark.mjs"

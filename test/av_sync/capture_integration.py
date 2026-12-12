@@ -1,3 +1,4 @@
+import argparse
 import json
 import pathlib
 import shutil
@@ -19,32 +20,27 @@ def clip_seconds(rate):
     return int(round(12 * max(1.0, float(rate))))
 
 
-def split_container(arguments):
-    if "--container" not in arguments:
-        return arguments, "mp4"
-    index = arguments.index("--container")
-    if index + 1 >= len(arguments):
-        return None, None
-    return arguments[:index] + arguments[index + 2:], arguments[index + 1]
-
-
 def opening_flash_is_captured(capture):
     frames = json.loads(capture.read_text(encoding="utf-8"))["frames"]
     return bool(frames) and frames[0]["media_time_ms"] < 40.0 and frames[0]["luma"] >= 0.8
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Capture and check desktop A/V sync")
+    parser.add_argument("--container", choices=("mp4", "ts"), default="mp4")
+    parser.add_argument("--long", action="store_true", help="Check a ten-minute clip")
+    parser.add_argument("runner")
+    parser.add_argument("analyser")
+    parser.add_argument("rate", nargs="?")
+    args = parser.parse_intermixed_args()
+    if args.long and args.rate not in ("0.5", "2.0"):
+        parser.error("--long requires a playback rate of 0.5 or 2.0")
     if shutil.which("ffmpeg") is None:
         print("SKIP: ffmpeg is unavailable for A/V capture generation")
         return 77
-    arguments, container = split_container(sys.argv)
-    if arguments is None or container not in ("mp4", "ts") or len(arguments) not in (3, 4):
-        print("usage: capture_integration.py [--container mp4|ts] <runner> <analyser> [rate]",
-              file=sys.stderr)
-        return 2
-    runner, analyser = arguments[1:3]
-    rate = arguments[3] if len(arguments) == 4 else None
-    runner = str(pathlib.Path(runner).resolve())
+    container, rate = args.container, args.rate
+    duration = 600 if args.long else clip_seconds(rate)
+    runner = str(pathlib.Path(args.runner).resolve())
     with tempfile.TemporaryDirectory(prefix="lux-av-sync-") as directory:
         root = pathlib.Path(directory)
         clip = root / f"capture.{container}"
@@ -57,7 +53,7 @@ def main():
             "--container", container,
             "--fps", "25",
             "--sample-rate", "48000",
-            "--duration", str(clip_seconds(rate)),
+            "--duration", str(duration),
             *(["--beep-ms", "100"] if rate is not None else []),
         ])
         if result != 0:
@@ -65,6 +61,8 @@ def main():
         invocation = [runner]
         if rate is not None:
             invocation += ["--rate", rate]
+        if args.long:
+            invocation += ["--require-gpu", "--timeout", "1440"]
         result = run([*invocation, str(clip), str(capture)], cwd=root)
         if result != 0:
             return result
@@ -73,14 +71,14 @@ def main():
             return 1
         invocation = [
             sys.executable,
-            analyser,
+            args.analyser,
             "analyse", str(capture), "--json", str(report),
             "--plot", str(root / "report.svg"), "--enforce",
         ]
         if rate is not None:
             invocation.append("--require-steady-state")
-        if container == "ts":
-            invocation += ["--expected-markers", str(clip_seconds(rate))]
+        if args.long or container == "ts":
+            invocation += ["--expected-markers", str(duration)]
         result = run(invocation)
         if result != 0 or rate is None:
             return result
