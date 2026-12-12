@@ -74,15 +74,10 @@ fast stretch plays the held-back audio in those steps, so it lasts up to one
 overlap (10 ms at 48 kHz, scaled by the rate) longer than the source duration
 divided by the rate. A slow stretch lasts exactly that long. The reference player
 stages the audio ring on this timeline, so the ring's media clock stays correct
-at any rate. A capture at 0.5x (`av_sync_capture_runner --rate 0.5`) places the beeps exactly
-2000 ms apart in the output, so the stream does not drift, but the offset
-detector reads each beep 15 to 19 ms before its flash. Slowing audio with
-overlap-add plays each window's content ahead of its nominal position by up to
-half the distance into the window, so a loud transient appears as a quiet
-pre-echo about 9 ms early, and the detector's 10 ms windows add up to another
-10 ms. The offset sits near the 20 ms tolerance and the drift fit over nine
-events is too noisy for the 50 ppm gate, so no 0.5x capture runs in CTest; the
-1.5x and 2.0x captures do.
+at any rate. The [desktop A/V capture](../../test/av_sync/README.md) compares
+flash and beep onsets in wall-clock time. At 0.5x the one-second spacing in
+the source corresponds to two seconds of playback, and at 2.0x it corresponds
+to half a second.
 
 When the rate returns to 1.0, the stretcher hands over at the media time its last
 span reached. It fades its pending window into the received waveform over one

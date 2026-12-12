@@ -165,7 +165,7 @@ committed. CI installs the Ubuntu `ffmpeg` package for this.
 | [`tone.sh`](generators/tone.sh) | `tone-1khz-2khz-aac-m4a` | 10 s of 48 kHz stereo at -20 dBFS, 1 kHz on the left and 2 kHz on the right, in AAC-LC. |
 | [`av_sync.sh`](generators/av_sync.sh) | `av-sync-flash-beep-h264-aac-mp4` | The frame counter with a full white frame on every 30th frame, and a one-frame (1600-sample) 1 kHz beep that starts at the same instant, for 10 s. |
 | [`hls_fixtures.sh`](generators/hls_fixtures.sh) | `hls-aes128-generated`, `hls-discontinuity-generated`, `hls-timestamp-rebase-generated`, `hls-packed-audio-generated`, `hls-gap-generated`, `hls-byte-range-generated`, `hls-live-simulator-generated` | Short H.264/AAC HLS playlists with AES-128 encryption, discontinuities, a discontinuity between two encodes whose timestamps are an hour apart, packed AAC audio, a gap marker, single-file byte ranges and a bounded sliding-window simulator state. The playlist, key and media segments are generated into the local cache and are never committed. |
-| [`stamped.sh`](generators/stamped.sh) | the eight `stamped-*` entries | Clips whose pictures carry a machine-readable frame stamp. See [Stamped clips](#stamped-clips). |
+| [`stamped.sh`](generators/stamped.sh) | the `stamped-*` entries | Clips whose pictures carry a machine-readable frame stamp. See [Stamped clips](#stamped-clips). |
 
 `testsrc` draws its counter with built-in segments, so no font is involved.
 
@@ -188,12 +188,13 @@ on the left and 2 kHz on the right, whose first sample belongs to the first fram
 [`stamped.sh`](generators/stamped.sh) draws the stamp with FFmpeg's `geq` filter on an 8 by 8 picture that it scales
 to the grid with nearest-neighbour sampling and overlays, and it decides the clip from the output file name.
 
-Every clip lasts 10 s at 640 by 360 with 48 kHz stereo audio and has closed GOPs.
+The clips have closed GOPs and 48 kHz stereo audio. The short clips last 10 s.
 
 | Entry | Content |
 |-------|---------|
 | `stamped-h264-aac-mp4` | H.264 High 3.0 and AAC in MP4, 30 fps, a key frame every 30 frames, no B-frames. |
 | `stamped-h264-aac-ts` | The same in an MPEG transport stream. The video starts at 1920 ticks (21 333 µs), one AAC frame after zero, because the muxer cannot start the audio before zero. |
+| `stamped-h264-aac-10min-mp4` | Ten minutes of 320 by 180 video at 25 fps in MP4, with 15 000 numbered frames and a key frame every second. |
 | `stamped-vp9-opus-webm` | VP9 and Opus in WebM, 30 fps, a key frame every 30 frames. |
 | `stamped-h264-aac-60fps-mp4` | H.264 High 3.1 and AAC in MP4, 60 fps, a key frame every 60 frames. |
 | `stamped-h264-aac-bframes-mp4` | H.264 High 3.0 with up to three consecutive B-frames, so that decode order differs from presentation order. |
@@ -205,6 +206,17 @@ stream, the presentation time of frame 0 (`first_pts_us`) and, for a ladder, the
 list holds only `C0`; a test that plays the clip adds the rules it needs. The `first_pts_us` values are the start
 times that the files carry: 0 for MP4, WebM and DASH, 21 333 µs for transport stream and 21 354 µs for the
 fragmented MP4 HLS segments.
+
+### Ten-minute playback at half and double speed
+
+The long runs play the complete ten-minute MP4 at each rate. At half speed playback takes about 20 minutes
+and at double speed it takes about five minutes. Enable the long conformance tests before running them.
+
+```sh
+cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON -DLUX_CONFORMANCE_LONG_TESTS=ON
+cmake --build --preset debug --target lux-cli
+ctest --preset debug -R '^conformance[.]evidence[.]stamped-h264-aac-10min-mp4[.]'
+```
 
 ### Reading the stamps back
 
@@ -362,6 +374,9 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
 - `NO_END` states that the run stops at a `quit` step before the clip ends, so C10 does not ask for `ended`.
 - `CHECK_SEEKS all` requires logged seek targets and modes to match the scenario in order.
   `CHECK_SEEKS last` checks the final target and mode when a scenario intentionally coalesces seeks.
+- `CLOCK_RATE_MILLIONTHS` gives C13 the expected playback rate for a fixed-rate run. The half-speed and
+  double-speed scenarios set the rate before play. C13 checks the running clock reports that rate and measures
+  its slope against monotonic time.
 - `lux_make_seek_scenario(<name> SEED <n> COUNT <n> DURATION_US <us> OUT_VAR <variable> [SETTLE_MS <ms>] [PAUSED] [STORM] [MODE fast])`
   writes a scenario of seeks to pseudo-random positions at configure time with
   [`make_seek_scenario.py`](../../tools/evidence/make_seek_scenario.py), so the same seed gives the same seeks on
@@ -409,11 +424,14 @@ rules that read seeks.
   4 % slow against the monotonic clock on macOS (-13 800 to -37 600 ppm per presenting stretch measured on arm64),
   so the allowance leaves room for a slower machine. A windowed run with real audio keeps the clock within 300 ppm
   over a long clip, so a windowed test would keep the default.
+- `clock_rate_ppm=100000` (10 %) for C13 in the ten-minute rate tests. Over ten minutes under load the dummy driver
+  had a stretch 7.0 % slow at half speed (-70 018 ppm), 18 ppm outside the allowance for the short clips.
 - `lateness_us=33333` for the 60 frames per second clip. The headless sink takes due frames on a 60 Hz timer, so a
   frame is taken up to one timer period after its time: the largest lateness measured was 20 600 µs, more than one
   frame at 60 frames per second.
-- C9 is not required, because the dummy device gives no real output latency. Require it only where the audio clock
-  is real.
+- C9 reports the offset at the last software hop using the SDL dummy device's buffer latency. A delayed headless
+  presentation can put an individual frame outside the −60 to +40 ms bounds. The [flash and beep capture
+  tests](../av_sync/README.md) gate the measured marker offsets, including the ±20 ms steady-state target.
 
 ### Reading a failing run
 

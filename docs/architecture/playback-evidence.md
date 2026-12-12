@@ -398,6 +398,7 @@ because an expectation that is misread could let a run pass.
 | `schema` | 1 | Required |
 | `require` | The rules that decide the result, by identifier | Required |
 | `ends` | The run plays to `ended` | `true` |
+| `clock_rate_millionths` | The positive rate every running clock anchor must report in a fixed-rate run (C13). A value of 500000 means half speed. | Follow the rate of each anchor |
 | `video.frame_rate` | A pair, numerator and denominator | Required with `video` |
 | `video.frames` | Frames in each stream of the clip | Required with `video` |
 | `video.track` | The track that the video rules read | The only video track in the log |

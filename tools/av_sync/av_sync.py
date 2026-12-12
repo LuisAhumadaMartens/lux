@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import itertools
 import json
 import math
 import pathlib
@@ -51,6 +52,41 @@ def linear_slope(points):
     return math.fsum((x - x_mean) * (y - y_mean) for x, y in zip(xs, ys)) / denominator
 
 
+def level_windows(windows, sample_rate, first_sample, first_time):
+    previous_position = None
+    for index, window in enumerate(windows):
+        if not isinstance(window, dict):
+            raise CaptureError(f"audio.windows[{index}] must be an object")
+        position = number(window.get("sample_position"), f"audio.windows[{index}].sample_position")
+        level = number(window.get("level"), f"audio.windows[{index}].level")
+        if position < first_sample or not position.is_integer():
+            raise CaptureError(f"audio.windows[{index}].sample_position must be a valid integer")
+        if previous_position is not None and position <= previous_position:
+            raise CaptureError("audio windows must have strictly increasing sample positions")
+        if not 0 <= level <= 1:
+            raise CaptureError(f"audio.windows[{index}].level must be between zero and one")
+        frames = window.get("frames")
+        if "frames" in window:
+            if type(frames) is not int or frames <= 0:
+                raise CaptureError(f"audio.windows[{index}].frames must be a positive integer")
+        else:
+            frames = sample_rate / 100
+        time = first_time + (position - first_sample) * 1000.0 / sample_rate
+        yield time, level, frames
+        previous_position = position
+
+
+def beep_onsets(levels, threshold, sample_rate):
+    minimum_energy = threshold ** 2 * (sample_rate / 100)
+    for loud, run in itertools.groupby(levels, key=lambda sample: sample[1] >= threshold):
+        if loud:
+            onset, first_level, first_frames = next(run)
+            energy = first_level ** 2 * first_frames
+            energy += sum(level ** 2 * frames for _, level, frames in run)
+            if energy >= minimum_energy:
+                yield onset
+
+
 def signal_events(capture, flash_threshold, beep_threshold):
     frames = capture.get("frames")
     audio = capture.get("audio")
@@ -92,25 +128,8 @@ def signal_events(capture, flash_threshold, beep_threshold):
                 phase,
             ))
         previous_bright = bright
-    audio_onsets = []
-    previous_loud = False
-    previous_position = None
-    for index, window in enumerate(windows):
-        if not isinstance(window, dict):
-            raise CaptureError(f"audio.windows[{index}] must be an object")
-        position = number(window.get("sample_position"), f"audio.windows[{index}].sample_position")
-        level = number(window.get("level"), f"audio.windows[{index}].level")
-        if position < first_sample or not position.is_integer():
-            raise CaptureError(f"audio.windows[{index}].sample_position must be a valid integer")
-        if previous_position is not None and position <= previous_position:
-            raise CaptureError("audio windows must have strictly increasing sample positions")
-        if not 0 <= level <= 1:
-            raise CaptureError(f"audio.windows[{index}].level must be between zero and one")
-        loud = level >= beep_threshold
-        if loud and not previous_loud:
-            audio_onsets.append(first_time + (position - first_sample) * 1000.0 / sample_rate)
-        previous_loud = loud
-        previous_position = position
+    levels = level_windows(windows, sample_rate, first_sample, first_time)
+    audio_onsets = list(beep_onsets(levels, beep_threshold, sample_rate))
     if not video_onsets or len(video_onsets) != len(audio_onsets):
         raise CaptureError(
             f"detected {len(video_onsets)} flashes and {len(audio_onsets)} beeps; counts must match"

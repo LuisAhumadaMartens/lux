@@ -14,9 +14,9 @@ def run(command, cwd=ROOT):
 
 
 def clip_seconds(rate):
-    if rate is None:
+    if rate is None or float(rate) < 1.0:
         return 8
-    return int(round(12 * max(1.0, float(rate))))
+    return int(round(12 * float(rate)))
 
 
 def main():
@@ -28,6 +28,7 @@ def main():
         return 2
     runner, analyser = sys.argv[1:3]
     rate = sys.argv[3] if len(sys.argv) == 4 else None
+    duration = clip_seconds(rate)
     runner = str(pathlib.Path(runner).resolve())
     with tempfile.TemporaryDirectory(prefix="lux-av-sync-") as directory:
         root = pathlib.Path(directory)
@@ -41,7 +42,7 @@ def main():
             "--container", "mp4",
             "--fps", "25",
             "--sample-rate", "48000",
-            "--duration", str(clip_seconds(rate)),
+            "--duration", str(duration),
             *(["--beep-ms", "100"] if rate is not None else []),
         ])
         if result != 0:
@@ -64,6 +65,10 @@ def main():
         if result != 0 or rate is None:
             return result
         data = json.loads(report.read_text(encoding="utf-8"))
+        if data["event_count"] != duration:
+            print(f"capture at {rate}x detected {data['event_count']} of {duration} marker pairs",
+                  file=sys.stderr)
+            return 1
         if (data["metadata"].get("playback_rate") != float(rate)
                 or not {"startup", "steady_state"} <= data["phases"].keys()):
             print(f"capture at {rate}x lacks rate metadata or both phases", file=sys.stderr)

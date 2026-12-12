@@ -233,61 +233,52 @@ class CapturingVideoSink final : public VideoSink {
 
  private:
   void Run() {
-    constexpr auto kInterval = std::chrono::milliseconds(8);
-    auto deadline = std::chrono::steady_clock::now();
-    auto playback_anchor = deadline;
-    bool anchored = false;
-    MediaTime media_time = MediaTime::Zero();
+    constexpr auto kPollInterval = std::chrono::milliseconds(1);
+    std::optional<std::chrono::steady_clock::time_point> playback_anchor;
     while (!stopping_.load(std::memory_order_acquire)) {
       const auto now = std::chrono::steady_clock::now();
-      const auto elapsed =
-          std::chrono::duration_cast<std::chrono::microseconds>(
-              now - playback_anchor);
       MediaTime due_time = MediaTime::Zero();
-      if (const std::optional<MediaTime> player_time =
-              capture_->PlayerMediaTime();
+      if (const auto player_time = capture_->PlayerMediaTime();
           player_time.has_value()) {
         due_time = *player_time;
-      } else if (anchored) {
-        due_time = capture_->PlaybackMediaTime(elapsed);
+      } else if (playback_anchor.has_value()) {
+        due_time = capture_->PlaybackMediaTime(
+            std::chrono::duration_cast<std::chrono::microseconds>(
+                now - *playback_anchor));
       }
-      std::optional<DecodedVideoFrame> due = frames_->TakeDueFrame(due_time);
-      if (due.has_value()) {
-        absl::StatusOr<PresentableFrame> prepared =
-            PrepareFrameForPresenter(*due, presenter_->Capabilities());
-        if (!prepared.ok()) {
-          capture_->SetFailure(prepared.status().ToString());
-          return;
-        }
-        due = std::move(prepared->frame);
+      const auto due = frames_->TakeDueFrame(due_time);
+      if (!due.has_value()) {
+        std::this_thread::sleep_for(kPollInterval);
+        continue;
+      }
+      auto prepared =
+          PrepareFrameForPresenter(*due, presenter_->Capabilities());
+      if (!prepared.ok()) {
+        capture_->SetFailure(prepared.status().ToString());
+        return;
+      }
+      if (!playback_anchor.has_value()) {
+        playback_anchor = now;
       }
       PresentRequest request;
-      request.frame = due.has_value() ? &*due : nullptr;
+      request.frame = &prepared->frame;
       request.bounds = PixelRect{.x = 0, .y = 0, .width = 640, .height = 360};
-      if (due.has_value()) {
-        if (!anchored) {
-          playback_anchor = now;
-          anchored = true;
-        }
-        media_time = due->presentation_time;
-      }
       const absl::Status presented = presenter_->Present(request);
       if (!presented.ok()) {
         capture_->SetFailure(presented.ToString());
         return;
       }
-      if (due.has_value() && media_time.is_finite()) {
+      if (due->presentation_time.is_finite()) {
         const double present_ms = capture_->CaptureTimeMilliseconds();
         auto image = presenter_->ReadbackTarget();
         if (!image.ok()) {
           capture_->SetFailure(image.status().ToString());
           return;
         }
-        capture_->RecordVideo(media_time, image->pixels, image->size.width,
-                              image->size.height, present_ms);
+        capture_->RecordVideo(due->presentation_time, image->pixels,
+                              image->size.width, image->size.height,
+                              present_ms);
       }
-      deadline += kInterval;
-      std::this_thread::sleep_until(deadline);
     }
   }
 
@@ -340,9 +331,12 @@ class CapturingAudioSink final : public AudioSink {
  private:
   void Run() {
     const auto channels = static_cast<size_t>(format_.channel_count);
-    const size_t window_frames =
+    const size_t callback_frames =
         std::max(static_cast<size_t>(format_.sample_rate / 100), size_t{1});
-    std::vector<float> samples(window_frames * channels);
+    const size_t level_frames =
+        std::max(static_cast<size_t>(format_.sample_rate / 1000), size_t{1});
+    const double milliseconds_per_frame = 1000.0 / format_.sample_rate;
+    std::vector<float> samples(callback_frames * channels);
     int64_t sample_position = 0;
     auto deadline = std::chrono::steady_clock::now();
     while (!stopping_.load(std::memory_order_acquire)) {
@@ -354,10 +348,17 @@ class CapturingAudioSink final : public AudioSink {
       const size_t count = std::min(bytes / sizeof(float), samples.size());
       if (count > 0) {
         const size_t frames = count / channels;
-        capture_->RecordAudio(
-            sample_position,
-            std::span<const float>(samples.data(), frames * channels),
-            format_.channel_count, capture_ms);
+        const size_t windows = std::max(frames / level_frames, size_t{1});
+        for (size_t window = 0; window < windows; ++window) {
+          const size_t begin = window * frames / windows;
+          const size_t end = (window + 1) * frames / windows;
+          const auto block = std::span<const float>(samples).subspan(
+              begin * channels, (end - begin) * channels);
+          const double window_ms = capture_ms + (static_cast<double>(begin) *
+                                                 milliseconds_per_frame);
+          capture_->RecordAudio(sample_position + static_cast<int64_t>(begin),
+                                block, format_.channel_count, window_ms);
+        }
         sample_position += static_cast<int64_t>(frames);
         deadline +=
             std::chrono::duration_cast<std::chrono::steady_clock::duration>(

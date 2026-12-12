@@ -17,7 +17,7 @@ SPEC.loader.exec_module(integration)
 
 
 class CaptureIntegrationTest(unittest.TestCase):
-    def invoke(self, rate=None, analyser_result=0, phases=None):
+    def invoke(self, rate=None, analyser_result=0, phases=None, pair_count=None):
         commands = []
 
         def run(command, cwd=integration.ROOT):
@@ -27,6 +27,7 @@ class CaptureIntegrationTest(unittest.TestCase):
             if len(commands) == 3 and rate is not None and analyser_result == 0:
                 report = pathlib.Path(command[command.index("--json") + 1])
                 report.write_text(json.dumps({
+                    "event_count": integration.clip_seconds(rate) if pair_count is None else pair_count,
                     "metadata": {"playback_rate": float(rate)},
                     "phases": phases if phases is not None else {
                         "startup": {}, "steady_state": {},
@@ -54,7 +55,7 @@ class CaptureIntegrationTest(unittest.TestCase):
         self.assertNotIn("--require-steady-state", commands[2])
 
     def test_explicit_rates_require_complete_enforced_capture(self):
-        for rate, duration in (("0.5", "12"), ("1.5", "18"), ("2.0", "24")):
+        for rate, duration in (("0.5", "8"), ("1.5", "18"), ("2.0", "24")):
             with self.subTest(rate=rate):
                 result, commands = self.invoke(rate)
                 self.assertEqual(result, 0)
@@ -66,6 +67,12 @@ class CaptureIntegrationTest(unittest.TestCase):
                 self.assertIn("--require-steady-state", commands[2])
                 self.assertEqual(self.invoke(rate, analyser_result=1)[0], 1)
                 self.assertEqual(self.invoke(rate, phases={"startup": {}})[0], 1)
+
+    def test_rejects_a_missing_flash_and_its_matching_beep(self):
+        self.assertEqual(self.invoke("0.5", pair_count=7)[0], 1)
+
+    def test_rejects_spurious_marker_pairs(self):
+        self.assertEqual(self.invoke("2.0", pair_count=25)[0], 1)
 
 
 if __name__ == "__main__":

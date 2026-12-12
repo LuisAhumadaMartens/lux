@@ -93,7 +93,10 @@ void AvSyncCapture::RecordAudio(int64_t sample_position,
   if (audio_.empty()) {
     first_audio_capture_ms_ = capture_ms;
   }
-  audio_.push_back({.sample_position = sample_position, .level = level});
+  audio_.push_back({.sample_position = sample_position,
+                    .frames = static_cast<int64_t>(
+                        samples.size() / static_cast<size_t>(channels)),
+                    .level = level});
 }
 
 std::vector<AvSyncVideoObservation> AvSyncCapture::Video() const {

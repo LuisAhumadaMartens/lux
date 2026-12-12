@@ -160,8 +160,8 @@ bool WriteCapture(const std::filesystem::path& path,
   for (size_t index = 0; index < audio.size(); ++index) {
     const auto& window = audio[index];
     output << R"(      {"sample_position": )" << window.sample_position
-           << R"(, "level": )" << window.level << "}"
-           << (index + 1 == audio.size() ? "\n" : ",\n");
+           << R"(, "frames": )" << window.frames << R"(, "level": )"
+           << window.level << "}" << (index + 1 == audio.size() ? "\n" : ",\n");
   }
   output << R"(    ]
   }

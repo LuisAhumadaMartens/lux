@@ -23,6 +23,7 @@ struct AvSyncVideoObservation {
 
 struct AvSyncAudioObservation {
   int64_t sample_position = 0;
+  int64_t frames = 0;
   double level = 0;
 };
 

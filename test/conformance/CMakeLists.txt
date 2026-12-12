@@ -19,6 +19,7 @@ if(NOT _assets_result EQUAL 0)
 endif()
 include("${_assets_data}")
 
+set(_long_rate_clip stamped-h264-aac-10min-mp4)
 foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
   set(_test "conformance.asset.${_id}")
   if(LUX_CONFORMANCE_ASSET_KIND_${_id} STREQUAL "remote")
@@ -32,7 +33,8 @@ foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
   set_tests_properties("${_test}" PROPERTIES
     LABELS "conformance;${LUX_CONFORMANCE_ASSET_TAGS_${_id}}"
     FIXTURES_SETUP "${_test}")
-  if(NOT LUX_CONFORMANCE_ASSETS)
+  if(NOT LUX_CONFORMANCE_ASSETS
+      OR (_id STREQUAL _long_rate_clip AND NOT LUX_CONFORMANCE_LONG_TESTS))
     set_tests_properties("${_test}" PROPERTIES DISABLED TRUE)
   endif()
 endforeach()
@@ -110,7 +112,8 @@ endif()
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
   foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
-    if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
+    if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id}
+        OR _id STREQUAL _long_rate_clip)
       continue()
     endif()
     if("progressive" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
@@ -178,7 +181,7 @@ endfunction()
 
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "NO_END" "NAME;CLIP;SCENARIO;CHECK_SEEKS;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END" "NAME;CLIP;SCENARIO;CHECK_SEEKS;CLOCK_RATE_MILLIONTHS;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -212,6 +215,9 @@ function(lux_add_evidence_test)
   foreach(_allow IN LISTS _evidence_ALLOW)
     list(APPEND _command --allow "${_allow}")
   endforeach()
+  if(DEFINED _evidence_CLOCK_RATE_MILLIONTHS)
+    list(APPEND _command --clock-rate-millionths "${_evidence_CLOCK_RATE_MILLIONTHS}")
+  endif()
   if(_evidence_FAULT)
     if(NOT _evidence_FROM OR NOT _evidence_EXPECT_FAILED)
       message(FATAL_ERROR
@@ -268,6 +274,7 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
   set(_play_through_rules C0 C1 C2 C4 C5 C6 C7 C10 C11 C12 C13)
   set(_headless_clock_rate_ppm 70000)
+  set(_headless_long_clock_rate_ppm 100000)
   set(_sixty_fps_lateness_us 33333)
   foreach(_id IN ITEMS
       stamped-h264-aac-mp4
@@ -282,6 +289,26 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     REQUIRE ${_play_through_rules}
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
       lateness_us=${_sixty_fps_lateness_us})
+  set(_rate_clips stamped-h264-aac-mp4)
+  if(LUX_CONFORMANCE_LONG_TESTS)
+    list(APPEND _rate_clips "${_long_rate_clip}")
+  endif()
+  foreach(_id IN LISTS _rate_clips)
+    set(_clock_rate_ppm ${_headless_clock_rate_ppm})
+    set(_timing "")
+    if(_id STREQUAL _long_rate_clip)
+      set(_clock_rate_ppm ${_headless_long_clock_rate_ppm})
+      set(_timing TIMEOUT 1500 ATTEMPTS 1)
+    endif()
+    lux_add_evidence_test(NAME half_speed CLIP "${_id}"
+      SCENARIO scenarios/half-speed.json CLOCK_RATE_MILLIONTHS 500000
+      REQUIRE C0 C5 C7 C10 C12 C13
+      ALLOW clock_rate_ppm=${_clock_rate_ppm} ${_timing})
+    lux_add_evidence_test(NAME double_speed CLIP "${_id}"
+      SCENARIO scenarios/double-speed.json CLOCK_RATE_MILLIONTHS 2000000
+      REQUIRE C0 C5 C7 C10 C12 C13
+      ALLOW clock_rate_ppm=${_clock_rate_ppm} ${_timing})
+  endforeach()
   lux_add_evidence_test(NAME accurate_seek_mid_frame CLIP stamped-h264-aac-mp4
     SCENARIO scenarios/accurate-seek-mid-frame.json CHECK_SEEKS all
     REQUIRE C0 C3 C8)
@@ -372,7 +399,8 @@ endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET frame_stamp_tool)
   foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
-    if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
+    if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id}
+        OR (_id STREQUAL _long_rate_clip AND NOT LUX_CONFORMANCE_LONG_TESTS))
       continue()
     endif()
     lux_add_test(NAME "conformance.stamps.${_id}"

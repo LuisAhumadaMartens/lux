@@ -323,6 +323,42 @@ class AvSyncTest(unittest.TestCase):
         self.assertEqual([event["video_present_ms"] for event in events], [100, 200])
         self.assertEqual([event["audio_audible_ms"] for event in events], [100, 200])
 
+    def test_explicit_frames_locate_short_windows_and_weight_the_final_window(self):
+        samples = [
+            {"sample_position": 48, "frames": 48, "level": 0.35},
+            {"sample_position": 96, "frames": 48, "level": 0.0},
+            {"sample_position": 144, "frames": 1, "level": 0.35},
+        ]
+        levels = av_sync.level_windows(samples, 48000, 0, 20)
+        self.assertEqual(list(av_sync.beep_onsets(levels, 0.1, 48000)), [21])
+
+    def test_legacy_windows_still_count_a_single_above_threshold_bin(self):
+        samples = [{"sample_position": 0, "level": 0.1},
+                   {"sample_position": 1, "level": 0}]
+        levels = av_sync.level_windows(samples, 48000, 0, 0)
+        self.assertEqual(list(av_sync.beep_onsets(levels, 0.1, 48000)), [0])
+
+    def test_invalid_window_frame_counts_fail(self):
+        for frames in (None, False, 0, -1, 1.2):
+            with self.subTest(frames=frames), self.assertRaises(av_sync.CaptureError):
+                list(av_sync.level_windows(
+                    [{"sample_position": 0, "frames": frames, "level": 0.1}],
+                    48000, 0, 0))
+
+    def test_fine_windows_locate_the_beep_and_reject_weak_tail_crossings(self):
+        levels = [0.0] * 7 + [0.15] * 15 + [0.0] * 8 + [0.16, 0.16, 0.0]
+        windows = [(index, level, 48) for index, level in enumerate(levels)]
+        self.assertEqual(list(av_sync.beep_onsets(windows, 0.1, 48000)), [7])
+
+    def test_separate_beeps_remain_distinct_after_a_short_quiet_interval(self):
+        levels = [0.0] * 3 + [0.35] * 10 + [0.0] + [0.35] * 10
+        windows = [(index, level, 48) for index, level in enumerate(levels)]
+        self.assertEqual(list(av_sync.beep_onsets(windows, 0.1, 48000)), [3, 14])
+
+    def test_pulse_energy_is_weighted_by_each_windows_sample_count(self):
+        windows = [(0, 0.2, 100), (2.27, 0.0, 50), (3.4, 0.2, 120)]
+        self.assertEqual(list(av_sync.beep_onsets(windows, 0.1, 44100)), [3.4])
+
     def test_startup_phase_uses_elapsed_wall_time_at_each_rate(self):
         for rate in (0.5, 2.0):
             with self.subTest(rate=rate):
