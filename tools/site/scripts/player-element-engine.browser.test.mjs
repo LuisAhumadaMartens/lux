@@ -686,14 +686,17 @@ test(`${browserName} dismisses settings menus when tabbing to another control`, 
     const panel = page.locator("lux-player [part=menu]");
     const focus = page.locator(":focus");
     const expectFocused = (control) => control.and(focus).waitFor({ timeout: 3000 });
+    const settleFocus = () => page.evaluate(() =>
+      new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     const focusTarget = () => page.evaluate(() => {
       const active = globalThis.fixture.element.shadowRoot.activeElement ?? document.activeElement;
       return active.dataset.control ?? active.dataset.chrome ?? active.getAttribute("part") ?? active.getAttribute("id") ?? active.localName;
     });
     const nativeDestination = async (key) => {
       await settings.focus();
-      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await settleFocus();
       await page.keyboard.press(key);
+      await settleFocus();
       const target = await focusTarget();
       assert.ok(target && target !== "settings", `${key} did not move focus from Settings`);
       return target;
@@ -709,6 +712,7 @@ test(`${browserName} dismisses settings menus when tabbing to another control`, 
     await openSettings();
     await page.keyboard.press("Tab");
     await panel.waitFor({ state: "hidden", timeout: 3000 });
+    await settleFocus();
     assert.equal(await focusTarget(), next);
     assert.equal(await settings.getAttribute("aria-expanded"), "false");
 
@@ -719,6 +723,7 @@ test(`${browserName} dismisses settings menus when tabbing to another control`, 
     await expectFocused(menu.getByRole("menuitemradio", { name: "0.5×", exact: true }));
     await page.keyboard.press("Shift+Tab");
     await panel.waitFor({ state: "hidden", timeout: 3000 });
+    await settleFocus();
     assert.equal(await focusTarget(), previous);
     assert.equal(await settings.getAttribute("aria-expanded"), "false");
 
