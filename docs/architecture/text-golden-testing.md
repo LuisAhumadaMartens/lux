@@ -29,7 +29,8 @@ image. The sources are in `test/antumbra/desktop_ui/captions/`:
   and paint-on text that grows until an erase command clears it. The 708
   sequence places two windows at different anchors. It checks that a hidden
   window stays invisible until shown, that hiding and showing it preserves its
-  text, and that deleting either window clears only that window. Each
+  text, and that deleting the first window leaves the second visible until
+  it too is deleted. Each
   checkpoint checks the active cue text exactly and compares the rendered
   frame with a reference image.
 
