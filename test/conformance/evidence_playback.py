@@ -201,7 +201,7 @@ def resolve_clip(assets, clip):
     return path
 
 
-def player_command(player, log, scenario, settings, source, *, windowed):
+def player_command(player, log, scenario, settings, source, *, windowed=False):
     command = [str(player), "--evidence", str(log)]
     if not windowed:
         command.insert(1, "--headless")

@@ -258,6 +258,13 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual(response, [
             "text/plain", "#EXTM3U\nsegment.ts\n", "application/octet-stream", "segment"])
 
+    def test_player_command_defaults_to_headless_software_decoding(self):
+        command = evidence_playback.player_command(
+            "lux-cli", "evidence.jsonl", None, (), "http://localhost/manifest")
+        self.assertEqual(command, [
+            "lux-cli", "--headless", "--evidence", "evidence.jsonl",
+            "--set", "decode.prefer_hardware=never", "http://localhost/manifest"])
+
     def test_windowed_playback_opts_in_and_preserves_cli_defaults(self):
         record = self.workspace.directory / "arguments.json"
         player = self.workspace.player(
