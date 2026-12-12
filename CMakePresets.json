@@ -196,6 +196,8 @@
         "VCPKG_MANIFEST_MODE": true,
         "VCPKG_TARGET_TRIPLET": "wasm32-emscripten",
         "CMAKE_CXX_FLAGS": "-msimd128 -fexceptions",
+        "CMAKE_C_FLAGS_RELEASE": "-Oz -DNDEBUG",
+        "CMAKE_CXX_FLAGS_RELEASE": "-Oz -DNDEBUG",
         "CMAKE_EXE_LINKER_FLAGS": "-msimd128 -fexceptions -sMODULARIZE -sEXPORT_ES6 -sINITIAL_MEMORY=67108864 -sMAXIMUM_MEMORY=536870912 -sALLOW_MEMORY_GROWTH=1"
       }
     },

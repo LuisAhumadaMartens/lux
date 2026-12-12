@@ -60,10 +60,17 @@ test("uses absolute WASM indices to rank symbols when imports precede definition
   assert.equal(largestFunctions(metrics, symbols, 1).length, 1);
 });
 
-test("rejects missing symbol data and missing function metrics", () => {
+test("uses the WASM index when the symbol map omits a function", () => {
   const metrics = "3:0\nMetrics\nfunc: 0\n [binary-bytes] : 12\n";
-  assert.throws(() => largestFunctions(metrics, "0:fetch\n"), /Missing symbol for function 0 \(WASM index 3\)/);
-  assert.throws(() => largestFunctions(metrics.slice(4), "3:render\n"), /WASM index unknown/);
+  assert.deepEqual(largestFunctions(metrics, "0:fetch\n"), [
+    { index: 3, name: "<WASM function 3>", bytes: 12 },
+  ]);
+});
+
+test("rejects incomplete function metrics and an empty symbol map", () => {
+  const metrics = "3:0\nMetrics\nfunc: 0\n [binary-bytes] : 12\n";
+  assert.throws(() => largestFunctions(metrics, ""), /symbol map is empty/);
+  assert.throws(() => largestFunctions(metrics.slice(4), "3:render\n"), /Missing WASM index for function 0/);
   assert.throws(() => largestFunctions("Metrics", ""), /no function metrics/);
 });
 

@@ -2,13 +2,13 @@
 
 The web port is the Penumbra port of the browser build. It plays through Media Source Extensions: Umbra demuxes in
 WebAssembly, the [MSE player](web-mse-player.md) remuxes the samples to fragmented MP4, and the page's `<video>`
-element decodes and presents them. The port declares punch-out video and has no decoders and no audio or video sinks.
+element decodes and presents them.
 
-A stream that MSE cannot play is to take the [WebCodecs path](web-webcodecs-path.md) instead
+A supported configuration can also take the [WebCodecs path](web-webcodecs-path.md)
 ([ADR-0057](../adr/0057-play-the-webcodecs-path-through-the-reference-player.md)): the port builds the reference player
 with WebCodecs decoders, a canvas sink and an `AudioWorklet` sink, and `SelectOutputPath`
-(`penumbra/web/webcodecs/output_path.cc`) chooses between the two players for each configuration. Until that path is
-wired into `CreatePlayer`, everything below describes the only player the port builds.
+(`penumbra/web/webcodecs/output_path.cc`) chooses between the two players for each configuration. The remainder of
+this page describes the media element integration and the MSE controller.
 
 ## Layout
 
@@ -33,24 +33,23 @@ player.load();
 ```
 
 `LuxPlayer.create` offers the element to the module just before it creates the engine player, and the port claims it
-while it is built. A module can serve several players, each with its own element. Without `video`, the port reports
-that nothing is decodable, the engine reports the usual decoder error on load and every other property works as
-before. The `<lux-player>` element exposes its own `videoElement`, which is the element to pass here.
+while it is built. A module can serve several players, each with its own element. Without `video`, a load reports a
+decoder error. Pass the `videoElement` of `<lux-player>` to offer both its video and its canvas. The canvas presenter
+shows the canvas and hides the video while its frame loop runs. Closing the canvas presenter restores the video for
+the next load.
 
-`player.setSetting` forwards `engine.mse.managed_media_source` and `engine.mse.airplay_alternate_source.enabled` to
-the output. Both take effect on the next load, as the schema says.
+`player.setSetting` forwards `engine.output_path`, `engine.mse.managed_media_source` and
+`engine.mse.airplay_alternate_source.enabled` to the output. These settings take effect on the next load.
 
 ## Capabilities
 
-`QueryDecoding` builds the MIME type that the fragmented MP4 muxer would use (`video/mp4` or `audio/mp4` with the
+`QueryDecoding` first builds the MIME type that the fragmented MP4 muxer would use (`video/mp4` or `audio/mp4` with the
 codec string) and asks `MediaSource.isTypeSupported`, or `ManagedMediaSource.isTypeSupported` when the preference or
-the browser requires it. A codec the muxer cannot carry (MP3, VP8, Vorbis and Theora), a key system, an encryption
-scheme or a text stream is unsupported. `CanChangeType` is true for an identical type, and otherwise needs
-`SourceBuffer.prototype.changeType` and support for the new type.
+the browser requires it. MSE support reports punch-out output. For streams that can use WebCodecs, the port checks
+the codec and the available browser output and reports texture output when supported.
 
-Umbra's sources ask for texture output on every video stream. The port declares punch-out, because the element is
-the only video output it has, so `CreatePlayer` sets that mode on each video stream before it creates the MSE
-player.
+`CanChangeType` follows the current player. On MSE, it is true for an identical type, and otherwise needs
+`SourceBuffer.prototype.changeType` and support for the new type. On WebCodecs, it checks support for the new codec.
 
 ## Media source selection
 

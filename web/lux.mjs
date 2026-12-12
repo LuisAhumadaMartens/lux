@@ -286,11 +286,12 @@ export class LuxPlayer extends EventTarget {
   static nextToken = 1;
   static create(module, options = {}) {
     const mediaOutput = options.video ? offerMediaOutput(module, options.video) : null;
-    const version = allocate(module, 12);
+    let version = 0;
     let config = 0;
     let handlePointer = 0;
     let notifyPointer = 0;
     try {
+      version = allocate(module, 12);
       config = allocate(module, 12);
       handlePointer = allocate(module, 8);
       if (module._lux_c_api_version() !== 1) {
@@ -325,7 +326,10 @@ export class LuxPlayer extends EventTarget {
       }
       throw error;
     } finally {
-      module.LuxMediaOutputs?.discard();
+      if (mediaOutput !== null) {
+        module.LuxMediaOutputs.discard();
+        module.LuxFrameOutputs.discardCanvas();
+      }
       module._free(version);
       module._free(config);
       module._free(handlePointer);

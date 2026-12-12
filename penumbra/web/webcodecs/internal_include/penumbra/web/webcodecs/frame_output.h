@@ -160,11 +160,13 @@ class AudioOutputDriver {
   virtual absl::Status Open(const AudioOutputFormat& format,
                             std::shared_ptr<AudioOutputSink> sink) = 0;
   virtual void Resume() = 0;
+  virtual void Pause() = 0;
   virtual absl::Status Write(uint64_t epoch,
                              std::span<const float> interleaved) = 0;
   virtual uint64_t Discard() = 0;
   [[nodiscard]] virtual double ContextTime() const = 0;
   [[nodiscard]] virtual AudioOutputState State() const = 0;
+  [[nodiscard]] virtual bool HasPendingFrames() const = 0;
   virtual void Close() = 0;
 };
 

@@ -2,10 +2,10 @@
 
 `umbra::abr` applies rendition filtering before the hybrid ABR rules choose a
 candidate. `QueryRenditionCapabilities` translates manifest video tracks into
-`CapabilityRequest` values and asks Penumbra's `CapabilityProvider` whether each
-track is supported and smooth. It passes the video codec string, dimensions,
-frame rate, bitrate, MIME type and HDR range. Query errors propagate to the
-caller.
+`CapabilityRequest` values. Penumbra's `CapabilityProvider` reports support,
+smoothness, and preferred output mode for each track. The request includes the
+video codec string, dimensions, frame rate, bitrate, MIME type, and HDR range.
+Query errors propagate to the caller.
 
 ## When the source asks
 
@@ -36,9 +36,15 @@ every rendition as eligible.
 descriptors, capability results and a value policy. Its eligible indices
 identify the only descriptors the ABR policy may consider. Its excluded entries
 carry the descriptor identifier and one reason: unsupported, not smooth, manual
-selection, maximum height, maximum bitrate, data saver, CMSD, decode-drop cap or
-viewport. If all descriptors are excluded, the policy returns those reasons
-alongside its `kNoCandidates` decision.
+selection, maximum height, maximum bitrate, data saver, CMSD, decode-drop cap,
+viewport, or output mode. If the filter excludes every descriptor, the policy
+returns those reasons alongside its `kNoCandidates` decision.
+
+If a supported rendition in the switching set uses punch-out output, the
+filter excludes texture renditions before applying the viewport cap. On the web,
+this gives Media Source Extensions priority and limits automatic switches to its
+renditions.
+Renditions whose output mode is unknown remain eligible under the other checks.
 
 The policy converts its candidates to descriptors and passes the filter result
 to its selection rules. CMSD and decode-drop limits are part of the filter

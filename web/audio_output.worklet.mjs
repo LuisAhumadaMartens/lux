@@ -8,6 +8,7 @@ class LuxAudioOutputProcessor extends AudioWorkletProcessor {
   #framesQueued = 0;
   #framesWanted = 0;
   #underrunFrames = 0;
+  #paused = true;
 
   constructor({ processorOptions: { channelCount, epoch = 0 } }) {
     super();
@@ -18,6 +19,10 @@ class LuxAudioOutputProcessor extends AudioWorkletProcessor {
   }
 
   #receive({ type, epoch, samples }) {
+    if (type === "pause" || type === "resume") {
+      this.#paused = type === "pause";
+      return;
+    }
     if (type === "discard" && epoch > this.#epoch) {
       this.#epoch = epoch;
       this.#readOffset = 0;
@@ -48,7 +53,7 @@ class LuxAudioOutputProcessor extends AudioWorkletProcessor {
     }
 
     const quantum = output[0].length;
-    const frames = Math.min(quantum, this.#framesQueued);
+    const frames = this.#paused ? 0 : Math.min(quantum, this.#framesQueued);
     const channels = Math.min(output.length, this.#channelCount);
     let readOffset = this.#readOffset;
     for (let frame = 0; frame < frames; ++frame) {
@@ -63,6 +68,7 @@ class LuxAudioOutputProcessor extends AudioWorkletProcessor {
     for (let channel = 0; channel < output.length; ++channel) {
       output[channel].fill(0, channel < channels ? frames : 0);
     }
+    if (this.#paused) return true;
     this.#readOffset = readOffset;
     this.#framesQueued -= frames;
     this.#underrunFrames += quantum - frames;

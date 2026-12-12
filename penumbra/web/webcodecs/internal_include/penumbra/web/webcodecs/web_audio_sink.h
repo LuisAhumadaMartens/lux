@@ -34,7 +34,9 @@ class WebAudioSink final : public AudioSink {
   absl::Status Stop() override;
 
   void Resume();
+  void Pause();
   void Flush();
+  [[nodiscard]] bool HasPendingFrames() const;
 
  private:
   class DemandHandler;
@@ -52,6 +54,7 @@ class WebAudioSink final : public AudioSink {
   std::vector<float> scratch_;
   uint64_t epoch_ = 0;
   TimeDelta latency_ = TimeDelta::Unknown();
+  bool paused_ = true;
 };
 
 }

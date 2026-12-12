@@ -47,6 +47,8 @@ enum class Operation : int {
   kCloseAudio = 20,
   kDestroyAudio = 21,
   kWriteAudio = 22,
+  kPauseAudio = 23,
+  kHasPendingAudioFrames = 24,
 };
 
 EM_JS(int, FrameCall, (int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d),
@@ -359,8 +361,7 @@ class AudioOutput final : public AudioOutputDriver {
   }
 
   void Resume() override {
-    if (state_ == AudioOutputState::kClosed ||
-        state_ == AudioOutputState::kRunning) {
+    if (state_ == AudioOutputState::kClosed) {
       return;
     }
     if (Call(Operation::kResumeAudio, core_) != 0) {
@@ -369,6 +370,8 @@ class AudioOutput final : public AudioOutputDriver {
           "the browser did not allow audio to start without a user gesture");
     }
   }
+
+  void Pause() override { Call(Operation::kPauseAudio, core_); }
 
   absl::Status Write(uint64_t epoch,
                      std::span<const float> interleaved) override {
@@ -405,6 +408,10 @@ class AudioOutput final : public AudioOutputDriver {
   }
 
   [[nodiscard]] AudioOutputState State() const override { return state_; }
+
+  [[nodiscard]] bool HasPendingFrames() const override {
+    return Call(Operation::kHasPendingAudioFrames, core_) != 0;
+  }
 
   void Close() override {
     if (sink_ != nullptr) {

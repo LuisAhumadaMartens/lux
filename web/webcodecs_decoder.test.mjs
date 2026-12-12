@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { offerMediaOutput } from "./media_output.mjs";
 import { test } from "node:test";
 import {
   CodecController,
@@ -147,6 +148,15 @@ function fakeCodec(kind) {
     ? { VideoDecoder: Decoder, EncodedVideoChunk: Chunk }
     : { AudioDecoder: Decoder, EncodedAudioChunk: Chunk };
   return { api, created, probes, state, Decoder };
+}
+
+function offerTestCanvas(outputs, api) {
+  api.requestAnimationFrame = () => 1;
+  api.cancelAnimationFrame = () => {};
+  const canvas = new EventTarget();
+  canvas.getContext = () => null;
+  canvas.getBoundingClientRect = () => ({ width: 320, height: 180 });
+  outputs.offerCanvas(canvas);
 }
 
 function recordingSink() {
@@ -833,7 +843,9 @@ test("claim needs WebCodecs and each claim has its own frame registry", async ()
   assert.equal(bare.claim(), 0);
   const codec = fakeCodec(StreamKind.video);
   const outputs = createFrameOutputs(fakeModule(), codec.api);
+  offerTestCanvas(outputs, codec.api);
   const first = outputs.claim();
+  offerTestCanvas(outputs, codec.api);
   const second = outputs.claim();
   assert.notEqual(first, 0);
   assert.notEqual(first, second);
@@ -955,6 +967,7 @@ test("the trampoline reaches every operation the module bridge uses", async () =
   const codec = fakeCodec(StreamKind.video);
   const module = fakeModule();
   const outputs = createFrameOutputs(module, codec.api);
+  offerTestCanvas(outputs, codec.api);
   const output = outputs.invoke(FrameOutputOperation.claim);
   assert.ok(output > 0);
   const name = place(module, Buffer.from("avc1.64001f"));
@@ -1012,6 +1025,7 @@ test("the canvas trampoline draws from its claimed frame registry and stops call
   };
   const canvas = new EventTarget();
   Object.assign(canvas, {
+    hidden: true,
     clientWidth: 640,
     clientHeight: 360,
     width: 640,
@@ -1020,7 +1034,11 @@ test("the canvas trampoline draws from its claimed frame registry and stops call
     getContext: (type) => type === "2d" ? context : null,
   });
 
-  const outputs = offerFrameOutput(module, codec.api, canvas);
+  const video = new EventTarget();
+  video.hidden = false;
+  video.getRootNode = () => ({ host: { videoElement: video, canvasElement: canvas } });
+  offerMediaOutput(module, video, codec.api);
+  const outputs = module.LuxFrameOutputs;
   assert.equal(offerFrameOutput(module, codec.api), outputs);
   const op = FrameOutputOperation;
   const core = 172;
@@ -1028,10 +1046,13 @@ test("the canvas trampoline draws from its claimed frame registry and stops call
   const noCanvas = outputs.invoke(op.claim);
   offerFrameOutput(module, codec.api, {});
   const invalidCanvas = outputs.invoke(op.claim);
+  assert.equal(outputs.supportsCodec(noCanvas, StreamKind.video, "avc1.64001f"), CodecSupport.unsupported);
   assert.equal(outputs.invoke(op.createCanvas, noCanvas, core), false);
   assert.equal(outputs.invoke(op.createCanvas, invalidCanvas, core), false);
   assert.equal(outputs.invoke(op.createCanvas, output, core), true);
   assert.equal(outputs.invoke(op.startCanvas, core), true);
+  assert.equal(canvas.hidden, false);
+  assert.equal(video.hidden, true);
   assert.equal(outputs.invoke(op.drawCanvas, core, 1, 1920, 1080), false);
 
   outputs.invoke(op.createCodec, output, StreamKind.video, 73);
@@ -1053,9 +1074,13 @@ test("the canvas trampoline draws from its claimed frame registry and stops call
   outputs.invoke(op.clearCanvas, core);
   outputs.invoke(op.stopCanvas, core);
   assert.equal(callbacks.size, 0);
+  assert.equal(canvas.hidden, true);
+  assert.equal(video.hidden, false);
   assert.equal(outputs.invoke(op.startCanvas, core), true);
   outputs.invoke(op.destroyCanvas, core);
   assert.equal(callbacks.size, 0);
+  assert.equal(canvas.hidden, true);
+  assert.equal(video.hidden, false);
   assert.equal(outputs.invoke(op.startCanvas, core), false);
 
   outputs.invoke(op.destroyCodec, 73);

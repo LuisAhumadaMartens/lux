@@ -58,6 +58,8 @@ struct FakeAudioState {
   double context_time_s = 0.0;
   std::vector<std::pair<uint64_t, std::vector<float>>> writes;
   size_t resumes = 0;
+  bool paused = true;
+  bool has_pending_frames = false;
 };
 
 class FakeFrameOutput final : public FrameOutput {

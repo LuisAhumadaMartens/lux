@@ -145,10 +145,24 @@ void WebAudioSink::Release() {
 }
 
 void WebAudioSink::Resume() {
-  if (source_ == nullptr || driver_->State() == AudioOutputState::kRunning) {
+  if (source_ == nullptr ||
+      (!paused_ && driver_->State() == AudioOutputState::kRunning)) {
     return;
   }
+  paused_ = false;
   driver_->Resume();
+}
+
+void WebAudioSink::Pause() {
+  if (source_ == nullptr || paused_) {
+    return;
+  }
+  paused_ = true;
+  driver_->Pause();
+}
+
+bool WebAudioSink::HasPendingFrames() const {
+  return source_ != nullptr && driver_->HasPendingFrames();
 }
 
 void WebAudioSink::Flush() {

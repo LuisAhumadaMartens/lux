@@ -83,6 +83,9 @@ class PortableAudioConverterProvider : public ReferenceAudioConverterProvider {
                                        double maximum_rate) override;
   void ResetAudioConverters() override;
 
+ protected:
+  void ClearAudioConverters() { converters_.clear(); }
+
  private:
   std::map<uint32_t, std::unique_ptr<PortableAudioConverter>> converters_;
   double volume_ = 1.0;
