@@ -127,6 +127,40 @@ TEST(CaptionLayoutTest, KeepsAnOutOfRangeNegativeCueOnTheBottomGrid) {
   EXPECT_FLOAT_EQ(result[0].rect.y, 15.0F);
 }
 
+TEST(CaptionLayoutTest, RequiresAWholeCueToFitOnItsSnapGrid) {
+  CaptionCueLayout top;
+  top.width = 80;
+  top.height = 45;
+  top.line_height = 20;
+  top.snap_line = 0;
+  top.position_percent = 25;
+  CaptionCueLayout bottom = top;
+  bottom.snap_line = -1;
+  bottom.position_percent = 75;
+  const std::array cues = {top, bottom};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.safe_area = {.top = 5, .bottom = 5};
+  input.cues = cues;
+
+  input.viewport_height = 50;
+  EXPECT_TRUE(LayoutCaptions(input).empty());
+
+  input.viewport_height = 55;
+  const auto top_only = LayoutCaptions(input);
+  ASSERT_EQ(top_only.size(), 1U);
+  EXPECT_EQ(top_only.front().cue_index, 0U);
+  EXPECT_FLOAT_EQ(top_only.front().rect.y, 5.0F);
+  EXPECT_FLOAT_EQ(top_only.front().rect.height, 45.0F);
+
+  input.viewport_height = 70;
+  const auto both = LayoutCaptions(input);
+  ASSERT_EQ(both.size(), 2U);
+  EXPECT_EQ(both.back().cue_index, 1U);
+  EXPECT_FLOAT_EQ(both.back().rect.y, 5.0F);
+  EXPECT_FLOAT_EQ(both.back().rect.height, 45.0F);
+}
+
 TEST(CaptionLayoutTest, OmitsOnlySnappedCuesWithoutAnAvailableRow) {
   CaptionCueLayout centre;
   centre.width = 80;
