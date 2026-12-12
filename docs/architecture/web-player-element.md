@@ -117,9 +117,12 @@ activate focused buttons and menu rows. Tab moves focus natively while the contr
 machine to wake hidden controls. The element leaves keys with Control, Alt or Meta held to the browser. The seek bar
 also handles Page Up, Page Down, Home and End.
 
-When the setting is off, native control keys still work: Space and Enter on a button, the arrow keys on the seek bar
-as `SEEK_STEPS` and on the volume slider as `VOLUME_STEPS`. On the `tv` layout the arrow keys and Enter still send
-`NAVIGATE` and `ACTIVATE_FOCUSED`, so a remote works whatever the setting says.
+When the setting is off, Space and Enter still activate buttons. The arrow keys send `SEEK_STEPS` on the seek bar
+and `VOLUME_STEPS` on the volume slider. Use the arrow keys to navigate inside the settings menu. Escape returns to the
+parent level or closes the menu at its root. Closing a menu opened from the keyboard restores focus to the settings
+control. Tab and Shift+Tab dismiss the entire menu and continue in the browser's tab order from the settings control.
+On the `tv` layout the arrow keys and Enter still send `NAVIGATE` and `ACTIVATE_FOCUSED`, so a remote works whatever
+the setting says.
 
 ## Fullscreen and picture-in-picture
 
@@ -243,7 +246,8 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
   an HLS stream with two audio tracks and two renditions (`test/fixtures/web/hls_menu/`): the settings menu lists audio
   and quality and a choice changes the selection, clicks and keys play, pause, mute and seek, the seek bar follows,
   every control is reachable with the arrow keys and Enter on the `tv` layout, a failing stream shows the error panel,
-  and a long spinner delay keeps the spinner away. Two more cases run on `test/fixtures/web/hls_switch` (one-second
+  and a long spinner delay keeps the spinner away. The desktop browsers also test both directions of tabbing out of
+  settings against the browser's native focus order. Two more cases run on `test/fixtures/web/hls_switch` (one-second
   segments) and judge a quality or language chosen in the menu while playing by what the element shows and plays, see
   [the web port tests](web-port.md#tests). It needs `LUX_TEST_WASM_BINDINGS=1`.
 - The Web MSE conformance matrix starts with a `<lux-player>` with `src` and `controls` before custom element

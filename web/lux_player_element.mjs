@@ -99,7 +99,7 @@ const PART_NAMES = Object.freeze({
   skip_ad: "skip-ad-button",
 });
 
-const ARROW_DIRECTIONS = Object.freeze({ ArrowUp: 0, ArrowDown: 1, ArrowLeft: 2, ArrowRight: 3 });
+const ARROW_DIRECTIONS = new Map([["ArrowUp", 0], ["ArrowDown", 1], ["ArrowLeft", 2], ["ArrowRight", 3]]);
 const SCRUB_THRESHOLD_PX = 3;
 const ACTIVITY_INTERVAL_MS = 100;
 const SEEK_PAGE_STEPS = 6;
@@ -1213,6 +1213,7 @@ export class LuxPlayerElement extends HTMLElement {
     if (dirty.size === 0) {
       return;
     }
+    const tabbingFromMenu = this.#parts.menu.inert;
     if (dirty.has("modes")) {
       this.#renderModes();
     }
@@ -1228,7 +1229,7 @@ export class LuxPlayerElement extends HTMLElement {
     if (dirty.has("menu") || dirty.has("controls") || dirty.has("modes")) {
       this.#syncCaptions();
     }
-    if (dirty.has("focus") || dirty.has("menu") || dirty.has("controls")) {
+    if (!tabbingFromMenu && (dirty.has("focus") || dirty.has("menu") || dirty.has("controls"))) {
       this.#applyFocus();
     }
     if (dirty.has("announcements")) {
@@ -1509,10 +1510,14 @@ export class LuxPlayerElement extends HTMLElement {
       this.#menuHighlight = -1;
       if (this.#menuWasOpen) {
         this.#menuWasOpen = false;
-        this.#restoreFocusAfterMenu();
+        if (!container.inert) {
+          this.#restoreFocusAfterMenu();
+        }
       }
+      container.inert = false;
       return;
     }
+    container.inert = false;
     const labelOf = (node) => {
       const override = MENU_LABEL_OVERRIDES[node.label_key];
       if (override !== undefined &&
@@ -1766,11 +1771,35 @@ export class LuxPlayerElement extends HTMLElement {
         return;
       }
     }
+    const tv = this.#layout === "tv";
+    const direction = ARROW_DIRECTIONS.get(key);
+    if (this.#sections.menu?.open && this.#parts.menu.contains(target)) {
+      if (key === "Tab") {
+        const menu = this.#parts.menu;
+        menu.inert = true;
+        (this.#controlNodes.get("settings")?.node ?? this.#root).focus({ preventScroll: true });
+        this.#send("OPEN_MENU");
+        globalThis.requestAnimationFrame(() => {
+          if (menu.inert) {
+            this.#renderMenu();
+          }
+        });
+        return;
+      }
+      if (direction !== undefined) {
+        this.#send("MENU_NAVIGATE", { argument: direction });
+        event.preventDefault();
+        return;
+      }
+      if (key === "Escape") {
+        this.#send("MENU_BACK");
+        event.preventDefault();
+        return;
+      }
+    }
     if (key === "Tab" && this.#chromeVisible()) {
       return;
     }
-    const tv = this.#layout === "tv";
-    const direction = ARROW_DIRECTIONS[key];
     let handled = false;
     if (this.#shortcutsEnabled()) {
       handled = this.#sendKey(key === "C" ? "c" : event);

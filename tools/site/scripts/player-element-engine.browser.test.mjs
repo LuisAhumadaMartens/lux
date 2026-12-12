@@ -216,16 +216,31 @@ async function loadFixture(page, settings, source, width) {
 
 const fixture = (page, expression) => page.evaluate(`(() => { const { element, player } = globalThis.fixture; return (${expression}); })()`);
 
+const adaptiveProbe = {
+  video: { frameRate: 25, bitrate: 32072 },
+  audio: { channels: "2", sampleRate: 48000, bitrate: 47441 },
+};
+
 const mseClips = selectedBrowser ? [
-  { format: "H.264/AAC progressive MP4", source: "/progressive.mp4", height: 90, audio: true },
-  { format: "H.264/AAC HLS TS", source: "/mse/hls-ts.m3u8", height: 90, audio: true, sync: { videoStartsLater: 1920 / 90000, audioEndsLater: 480 / 90000 } },
-  { format: "H.264/AAC HLS fMP4", source: "/mse/hls-fmp4.m3u8", height: 90, audio: true },
-  { format: "H.264/AAC DASH", source: "/mse/dash.mpd", height: 90, audio: true },
+  {
+    format: "H.264/AAC progressive MP4", source: "/progressive.mp4", height: 90, audio: true,
+    probe: {
+      video: { frameRate: 25, bitrate: 34848 },
+      audio: { channels: "1", sampleRate: 44100, bitrate: 65009 },
+    },
+  },
+  {
+    format: "H.264/AAC HLS TS", source: "/mse/hls-ts.m3u8", height: 90, audio: true,
+    sync: { videoStartsLater: 1920 / 90000, audioEndsLater: 480 / 90000 },
+    probe: { ...adaptiveProbe, inputMimeType: "video/mp2t" },
+  },
+  { format: "H.264/AAC HLS fMP4", source: "/mse/hls-fmp4.m3u8", height: 90, audio: true, probe: adaptiveProbe },
+  { format: "H.264/AAC DASH", source: "/mse/dash.mpd", height: 90, audio: true, probe: adaptiveProbe },
 ] : [{ format: "AV1 progressive MP4", source: "/av1.mp4", height: 96, audio: false }];
 
 for (const clip of mseClips) {
-  test(`${browserName} plays ${clip.format} through MSE from a trusted click`, { skip }, async () => {
-    await playMseFromClick(clip);
+  test(`${browserName} plays ${clip.format} through MSE from a trusted click`, { skip }, async (context) => {
+    await playMseFromClick(clip, context);
   });
 }
 
@@ -265,7 +280,40 @@ async function assertSourceSync(page, { videoStartsLater, audioEndsLater }) {
   assert.ok(Math.abs(audio[0].end - video[0].end - audioEndsLater) < tolerance, JSON.stringify(ranges));
 }
 
-async function playMseFromClick({ source, height, audio, sync }) {
+async function assertOutputPolicy(page, source, probe, context) {
+  const decisions = await page.evaluate(async ({ src, metadata }) => {
+    const { CapabilitySession, SelectOutputPath } = await import("/web/output_selection.mjs");
+    const { element } = globalThis.fixture;
+    const streams = globalThis.sourceBuffers.map(({ type: outputMimeType }) => {
+      const [kind] = outputMimeType.split("/");
+      const codec = /; codecs="([^"]+)"$/.exec(outputMimeType)?.[1];
+      if (!codec) {
+        throw new Error(`Missing codec in SourceBuffer MIME type: ${outputMimeType}`);
+      }
+      return {
+        id: kind,
+        type: kind,
+        codec,
+        mimeType: metadata.inputMimeType ?? outputMimeType,
+        ...(metadata.inputMimeType && { mseMimeType: outputMimeType }),
+        ...metadata[kind],
+        ...(kind === "video" && {
+          width: element.videoElement.videoWidth,
+          height: element.videoElement.videoHeight,
+        }),
+      };
+    });
+    const decisions = [];
+    await SelectOutputPath({ renditions: [{ id: src, streams }] }, new CapabilitySession(), {
+      log: ({ event, path, reason }) => decisions.push({ event, path, reason }),
+    });
+    return decisions;
+  }, { src: source, metadata: probe });
+  assert.deepEqual(decisions, [{ event: "web_output_selected", path: "mse", reason: "mse_supports_rendition" }]);
+  context.diagnostic(JSON.stringify(decisions[0]));
+}
+
+async function playMseFromClick({ source, height, audio, sync, probe }, context) {
   let tracePath;
   if (traceOutput && !android) {
     await mkdir(traceOutput, { recursive: true });
@@ -329,6 +377,9 @@ async function playMseFromClick({ source, height, audio, sync }) {
     });
     if (sync) {
       await assertSourceSync(page, sync);
+    }
+    if (probe && !android) {
+      await assertOutputPolicy(page, source, probe, context);
     }
     assert.deepEqual(failures, []);
     passed = true;
@@ -562,6 +613,133 @@ test("the shared menu selects captions and speed, and c restores the selected tr
     assert.deepEqual(failures, []);
   } finally {
     await context.close();
+  }
+});
+
+test(`${browserName} operates the settings menu with keyboard shortcuts disabled`, { skip: skipDesktop }, async () => {
+  const { page, failures, close } = await openEngine({
+    "ui.keyboard_shortcuts.enabled": false,
+    "ui.spatial_navigation": "off",
+  }, "/hls/master.m3u8");
+  try {
+    page.setDefaultTimeout(5000);
+    await ready(page);
+    const settings = page.getByRole("button", { name: "Settings" });
+    const waitForFocus = (control) => control.and(page.locator(":focus")).waitFor({ timeout: 3000 });
+    await settings.focus();
+    await page.keyboard.press("Enter");
+    const rootMenu = page.getByRole("menu", { name: "Settings" });
+    const speed = rootMenu.getByRole("menuitem", { name: "Speed" });
+    await speed.waitFor();
+    await page.keyboard.press("ArrowUp");
+    await waitForFocus(speed);
+    await page.keyboard.press("ArrowRight");
+    const speedMenu = page.getByRole("menu", { name: "Speed" });
+    const slowest = speedMenu.getByRole("menuitemradio", { name: "0.5×", exact: true });
+    await slowest.waitFor({ timeout: 3000 });
+    await waitForFocus(slowest);
+    await page.keyboard.press("ArrowDown");
+    const slower = speedMenu.getByRole("menuitemradio", { name: "0.75×", exact: true });
+    await waitForFocus(slower);
+    await page.keyboard.press("Space");
+    await speedMenu.waitFor({ state: "detached" });
+    assert.equal(await fixture(page, "player.playbackRate"), 0.75);
+    await waitForFocus(settings);
+
+    await page.keyboard.press("Enter");
+    await rootMenu.waitFor();
+    await page.keyboard.press("ArrowUp");
+    await waitForFocus(speed);
+    await page.keyboard.press("Enter");
+    await speedMenu.waitFor();
+    await page.keyboard.press("Escape");
+    await rootMenu.waitFor();
+    await waitForFocus(speed);
+    await page.keyboard.press("Escape");
+    await rootMenu.waitFor({ state: "detached" });
+    await waitForFocus(settings);
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
+  }
+});
+
+test(`${browserName} dismisses settings menus when tabbing to another control`, { skip: skipDesktop }, async () => {
+  const { page, failures, close } = await openEngine({
+    "ui.keyboard_shortcuts.enabled": false,
+    "ui.pip.enabled": false,
+    "ui.spatial_navigation": "off",
+  }, "/hls/master.m3u8");
+  try {
+    await ready(page);
+    await page.evaluate(() => {
+      const { element } = globalThis.fixture;
+      for (const position of ["before", "after"]) {
+        const input = document.createElement("input");
+        input.id = `${position}-player`;
+        element[position](input);
+      }
+    });
+    const settings = page.getByRole("button", { name: "Settings" });
+    const menu = page.getByRole("menu");
+    const panel = page.locator("lux-player [part=menu]");
+    const focus = page.locator(":focus");
+    const expectFocused = (control) => control.and(focus).waitFor({ timeout: 3000 });
+    const settleFocus = () => page.evaluate(() =>
+      new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const focusTarget = () => page.evaluate(() => {
+      const active = globalThis.fixture.element.shadowRoot.activeElement ?? document.activeElement;
+      return active.dataset.control ?? active.dataset.chrome ?? active.getAttribute("part") ?? active.getAttribute("id") ?? active.localName;
+    });
+    const nativeDestination = async (key) => {
+      await settings.focus();
+      await settleFocus();
+      await page.keyboard.press(key);
+      await settleFocus();
+      const target = await focusTarget();
+      assert.ok(target && target !== "settings", `${key} did not move focus from Settings`);
+      return target;
+    };
+    const openSettings = async () => {
+      await settings.focus();
+      await page.keyboard.press("Enter");
+      await expectFocused(menu.getByRole("menuitem").first());
+    };
+
+    const next = await nativeDestination("Tab");
+    const previous = await nativeDestination("Shift+Tab");
+    await openSettings();
+    await page.keyboard.press("Tab");
+    await panel.waitFor({ state: "hidden", timeout: 3000 });
+    await settleFocus();
+    assert.equal(await focusTarget(), next);
+    assert.equal(await settings.getAttribute("aria-expanded"), "false");
+
+    await openSettings();
+    await page.keyboard.press("ArrowUp");
+    await expectFocused(menu.getByRole("menuitem", { name: "Speed" }));
+    await page.keyboard.press("Enter");
+    await expectFocused(menu.getByRole("menuitemradio", { name: "0.5×", exact: true }));
+    await page.keyboard.press("Shift+Tab");
+    await panel.waitFor({ state: "hidden", timeout: 3000 });
+    await settleFocus();
+    assert.equal(await focusTarget(), previous);
+    assert.equal(await settings.getAttribute("aria-expanded"), "false");
+
+    await openSettings();
+    await settings.evaluate((button) => {
+      button.getRootNode().activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Tab", bubbles: true, composed: true,
+      }));
+      button.click();
+    });
+    await expectFocused(menu.getByRole("menuitem").first());
+    assert.equal(await settings.getAttribute("aria-expanded"), "true");
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
   }
 });
 

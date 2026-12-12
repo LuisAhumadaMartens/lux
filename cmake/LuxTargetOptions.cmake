@@ -7,7 +7,8 @@ function(lux_target_options target)
     else()
       target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
       if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-        target_compile_options(${target} PRIVATE -Wno-counter-extension)
+        target_compile_options(${target} PRIVATE
+          -Wno-counter-extension "$<$<CONFIG:Release>:-gline-tables-only>")
       endif()
       if(CMAKE_CXX_COMPILER_ID MATCHES "Clang$")
         target_compile_options(${target} PRIVATE

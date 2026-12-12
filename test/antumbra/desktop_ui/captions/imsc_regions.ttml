@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:tts="http://www.w3.org/ns/ttml#styling" xml:lang="en">
+  <head>
+    <styling>
+      <style xml:id="upperOrigin" tts:origin="12% 18%" />
+      <style xml:id="lowerOrigin" tts:origin="46% 52%" />
+    </styling>
+    <layout>
+      <region xml:id="upper" style="upperOrigin" tts:extent="42% 20%" />
+      <region xml:id="lower" style="lowerOrigin" tts:extent="42% 20%" />
+    </layout>
+  </head>
+  <body>
+    <div>
+      <p begin="0s" end="2s" region="upper">Ada: Ready</p>
+      <p begin="1s" end="3s" region="lower">Bea: Go</p>
+    </div>
+  </body>
+</tt>
