@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <map>
@@ -1569,6 +1570,30 @@ void PlaybackStateMachine::RestartForSelection(penumbra::StreamType type) {
   static_cast<void>(RestartTrack(type, 0));
 }
 
+bool PlaybackStateMachine::FinishQueuedVideoGroup(TrackState& track) {
+  std::size_t remaining = source_->QueuedVideoContinuation();
+  const auto generation = source_generation_;
+  const auto ticket = ticket_;
+  while (remaining != 0) {
+    if (track.requested != 0 || !AcceptsSamples(track) ||
+        !buffer_manager_.WithinBudget(track.type, store_.Bytes(track.type))) {
+      return false;
+    }
+    const std::size_t count = std::min(remaining, config_.fetch_batch_samples);
+    track.requested = count;
+    source_->RequestSamples(source_ticket_, track.track_id, count);
+    if (generation != source_generation_ || ticket != ticket_ || shut_down_ ||
+        error_.has_value() || source_ == nullptr) {
+      return false;
+    }
+    if (track.requested != 0) {
+      return false;
+    }
+    remaining -= count;
+  }
+  return source_->QueuedVideoContinuation() == 0;
+}
+
 PlaybackStateMachine::RestartOutcome PlaybackStateMachine::RestartTrack(
     penumbra::StreamType type, int32_t replaced_height) {
   if (shut_down_ || error_.has_value() || playback_ended_) {
@@ -1603,6 +1628,16 @@ PlaybackStateMachine::RestartOutcome PlaybackStateMachine::RestartTrack(
       !store_.HasVideoHeightAtLeast(track.track_id, replaced_height,
                                     plan->earliest)) {
     return RestartOutcome::kUnnecessary;
+  }
+  if (type == penumbra::StreamType::kVideo) {
+    if (!FinishQueuedVideoGroup(track)) {
+      return RestartOutcome::kRefused;
+    }
+    if (playback_ended_ ||
+        (track.eos_written &&
+         !CurrentSwitchPolicy().truncation_guard.has_value())) {
+      return RestartOutcome::kUnnecessary;
+    }
   }
   const uint64_t generation = source_generation_;
   if (!source_->RestartTrack(source_ticket_, track.track_id, *plan)) {

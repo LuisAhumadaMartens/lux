@@ -2671,6 +2671,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
            window.latest <= presentation.live->window_end;
   }
 
+  size_t QueuedVideoContinuation() const {
+    const auto& samples = video_queue_.samples;
+    const auto next =
+        std::ranges::find(samples, true, &penumbra::EncodedSample::key_frame);
+    return static_cast<size_t>(next - samples.begin());
+  }
+
   bool RestartTrack(penumbra::SeekTicket ticket, uint32_t track_id,
                     const TrackRestart& window) {
     if (closed_ || sink_ == nullptr || fetcher_ == nullptr || !opened_ ||
@@ -5201,6 +5208,10 @@ void AdaptiveSource::Seek(penumbra::SeekTicket ticket,
   if (impl != nullptr) {
     impl->DoSeek(ticket, decode_position);
   }
+}
+
+size_t AdaptiveSource::QueuedVideoContinuation() const {
+  return impl_ == nullptr ? 0 : impl_->QueuedVideoContinuation();
 }
 
 bool AdaptiveSource::RestartTrack(penumbra::SeekTicket ticket,

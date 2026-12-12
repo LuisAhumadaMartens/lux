@@ -316,6 +316,24 @@ The `conformance.apple_hls.<id>` tests carry the `conformance`, `network`, and `
 eight minutes. The tests skip with exit status 77 in offline mode or when the master playlist fetch exhausts its
 network retries. Playback failures include the variant and its audio group in the report.
 
+## Quality switches on published vectors
+
+The two `quality_switch` cases stream a bounded prefix of each vector in the scheduled Apple HLS and DASH jobs.
+Each case compares every presented timestamp with the decoded frame times from FFprobe. It checks the rendition
+record in effect for that frame and rejects a missing, repeated, or dropped frame, a seek, or a wait after startup.
+
+| Vector | Segment boundaries tested | Golden video timeline |
+| --- | --- | --- |
+| Apple advanced fMP4 (AVC v2 and v3 with aud1) | 6, 12, and 18 s | 180 frames per segment at 30 fps. The first video PTS is 10.033333 s. The first stream to arrive sets the common decode origin, 9.956 s for audio or 10 s for video. |
+| DASH-IF SegmentTemplate Number | 2, 4, 6, and 8 s | 48 frames per segment at 24 fps. Subtracting the MPD presentation time offset of 1024 ticks at 12288 Hz places frame zero at 0 s. |
+
+The C9 evidence check compares the presented video with the audio sink's reported timing. ADR-0024 also
+requires a calibrated measurement at the physical outputs for D-02 acceptance.
+
+```sh
+LUX_RUN_REMOTE_DASH_PLAYBACK=1 ctest --preset release -R '[.]quality_switch$' --output-on-failure
+```
+
 ## CTest labels
 
 Every entry is registered as the CTest test `conformance.asset.<id>`, labelled

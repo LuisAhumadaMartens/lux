@@ -10023,6 +10023,30 @@ class ForcedSwitchHarness {
 
   void KeepSelectedRendition() { switching_ = false; }
 
+  void SwitchWhileFirstGroupIsPartlyBuffered() {
+    ReleaseInits();
+    ASSERT_EQ(transport_->ReleaseNext(), "https://cdn.example/low/0.m4s");
+    environment_.RunUntilIdle();
+    StartPlayback();
+    ASSERT_GT(Samples().size(), 0U);
+    ASSERT_LT(Samples().size(), kSwitchFramesPerSegment);
+    runner_->PostTask([&] {
+      ASSERT_TRUE(machine_->SelectVideoTrack(
+          manifest::DashTrackId("v", renditions_.at(1).id).Value()));
+    });
+    environment_.RunUntilIdle();
+    Grant(PositionBefore(1));
+    ASSERT_EQ(Samples().size(), kSwitchFramesPerSegment);
+    const std::string next_segment = "https://cdn.example/high/1.m4s";
+    while (transport_->NextUrl() != next_segment) {
+      ASSERT_FALSE(transport_->ReleaseNext().empty());
+      environment_.RunUntilIdle();
+    }
+    transport_->ReleaseNext();
+    environment_.RunUntilIdle();
+    Grant(PositionBefore(2));
+  }
+
   bool PlayAllSegments() {
     for (size_t segment = 0; segment < kSwitchSegments; ++segment) {
       if (segment > 0) {
@@ -10250,6 +10274,24 @@ void ExpectForcedSwitchKeepsTheTimeline(
   EXPECT_EQ(std::count(events.begin(), events.end(), "error"), 0);
   EXPECT_EQ(std::count(events.begin(), events.end(), "stalled"), 0);
   ExpectSwitchedSamples(harness.Samples(), renditions);
+}
+
+TEST(AdaptiveSourceTest, VideoRestartPreservesTheUndeliveredEndOfTheOldGroup) {
+  auto transport = std::make_shared<RoutingTransport>();
+  const auto renditions = LoadSwitchRenditions(*transport);
+  ASSERT_EQ(renditions.size(), 2U);
+  ForcedSwitchHarness harness(transport, renditions, manifest::Protocol::kDash,
+                              SwitchContainer::kFmp4);
+  ASSERT_TRUE(harness.Start());
+  ASSERT_NO_FATAL_FAILURE(harness.SwitchWhileFirstGroupIsPartlyBuffered());
+  const auto samples = harness.Samples();
+  ASSERT_EQ(samples.size(), 2 * kSwitchFramesPerSegment);
+  for (size_t index = 0; index < samples.size(); ++index) {
+    SCOPED_TRACE(index);
+    const auto& rendition = renditions.at(index / kSwitchFramesPerSegment);
+    EXPECT_EQ(samples[index].pts.value, rendition.golden.at(index).pts);
+    EXPECT_EQ(samples[index].data.size(), rendition.golden.at(index).size);
+  }
 }
 
 TEST(AdaptiveSourceTest, ForcedSwitchAtEverySegmentBoundaryKeepsTheTimeline) {

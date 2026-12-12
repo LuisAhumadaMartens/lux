@@ -99,6 +99,12 @@ virtual bool RestartTrack(penumbra::SeekTicket ticket, uint32_t track_id, const 
 | Isolation | The other tracks keep their position, their requests and their configuration. The source ticket does not change |
 | Supersession | A later restart of the same track replaces an earlier one. A `Seek` replaces every restart |
 
+A source can hold part of a video group after it has delivered its access point to the store.
+Before restarting the fetch, the state machine asks `QueuedVideoContinuation()` how many queued samples
+precede the next access point. It requests that tail under the usual batch and byte limits. The old frames
+then remain available if the port passes the first replacement access point while the request is in flight.
+If the tail cannot be retained, the source keeps its queue and the selection applies to the next fetch.
+
 `SampleSource::VideoReplacementBelow(height)` answers, without changing anything, whether a restart of the video track
 would resume with a rendition below `height` (`kAvailable`), cannot (`kUnavailable`) or cannot tell yet (`kUndecided`).
 The default answer is `kUnavailable`, and the source router forwards the call.
