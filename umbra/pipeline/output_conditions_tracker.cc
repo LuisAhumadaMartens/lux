@@ -4,7 +4,10 @@
 
 namespace umbra::pipeline {
 
-void OutputConditionsTracker::Reset() { conditions_ = {}; }
+void OutputConditionsTracker::Reset() {
+  conditions_ = {};
+  overload_lowered_ = false;
+}
 
 bool OutputConditionsTracker::Observe(
     const penumbra::OutputConditions& reported) {
@@ -17,6 +20,7 @@ bool OutputConditionsTracker::Observe(
       (conditions_.overload_height == 0 ||
        reported.overload_height < conditions_.overload_height)) {
     conditions_.overload_height = reported.overload_height;
+    overload_lowered_ = true;
   }
   return conditions_ != previous;
 }

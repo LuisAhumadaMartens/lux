@@ -193,6 +193,7 @@ class PlaybackStateMachine {
   friend class SourceReceiver;
 
   enum class TimerKind : uint8_t { kTimeUpdate, kProgress, kStalled };
+  enum class RestartOutcome : uint8_t { kRestarted, kUnnecessary, kRefused };
 
   void Fire(MediaEventType type,
             std::optional<base::ErrorDetail> detail = std::nullopt);
@@ -245,6 +246,9 @@ class PlaybackStateMachine {
   void ResetTracks();
   void RestartTracks();
   void RestartForSelection(penumbra::StreamType type);
+  void RestartForOverload();
+  [[nodiscard]] RestartOutcome RestartTrack(penumbra::StreamType type,
+                                            int32_t replaced_height);
   [[nodiscard]] SwitchPolicy CurrentSwitchPolicy() const;
   [[nodiscard]] bool AcceptsSamples(const TrackState& track) const;
   [[nodiscard]] bool AppendReplacement(

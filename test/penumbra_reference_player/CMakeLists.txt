@@ -17,6 +17,7 @@ add_executable(penumbra_reference_player_test
   player_test.cc
   portable_audio_converter_test.cc
   presentation_controller_test.cc
+  time_stretcher_test.cc
   video_cadence_test.cc
   video_frame_selector_test.cc
   scripted_decoder.cc)

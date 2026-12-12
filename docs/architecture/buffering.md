@@ -29,6 +29,10 @@ starting points; constrained ports can supply lower values through `BufferBudget
   the element is paused, has not been played and has `preload` other than `auto`, so that `preload="metadata"`
   does not download the whole forward goal.
 
+For adaptive playback, the source uses the same playhead and forward goal to limit segment requests. Delivering a
+batch to the store does not advance that window. The [adaptive source](adaptive-source.md) describes how an
+outstanding request resumes as playback advances or a DASH stream crosses a period gap.
+
 When the byte cap is exhausted, the machine first removes the read samples behind the playhead and asks again, so a
 back buffer can never starve the forward buffer. Unread samples are never evicted. If they alone exceed the cap,
 fetching waits until the port drains them.

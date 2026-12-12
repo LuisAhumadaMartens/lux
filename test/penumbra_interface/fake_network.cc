@@ -195,6 +195,12 @@ void FakeHttpTransport::SetFaults(FakeHttpFaults faults) {
   faults_ = faults;
 }
 
+void FakeHttpTransport::SetSerialTimeline(bool enabled) {
+  std::scoped_lock const lock(mutex_);
+  serial_timeline_ = enabled;
+  timeline_end_ = absl::ZeroDuration();
+}
+
 absl::StatusOr<std::unique_ptr<HttpRequestHandle>> FakeHttpTransport::Start(
     HttpRequest request, std::shared_ptr<HttpTransportCallbacks> callbacks) {
   PortCallScope const scope;
@@ -212,6 +218,16 @@ absl::StatusOr<std::unique_ptr<HttpRequestHandle>> FakeHttpTransport::Start(
       return absl::FailedPreconditionError("transport is stopped");
     }
     script = script_;
+    if (serial_timeline_) {
+      const absl::Duration shift = timeline_end_;
+      script.request_start += shift;
+      script.response_start += shift;
+      for (HttpChunk& chunk : script.chunks) {
+        chunk.arrival_time += shift;
+      }
+      script.completion += shift;
+      timeline_end_ = script.completion;
+    }
     regress_arrival_times = faults_.regress_arrival_times;
     requests_.push_back(request);
   }
@@ -255,6 +271,7 @@ absl::StatusOr<std::unique_ptr<HttpRequestHandle>> FakeHttpTransport::Start(
     metrics.completion = script.completion;
     metrics.body_bytes = body_bytes;
     metrics.coarse_timing = script.coarse_timing;
+    metrics.cache_hit = script.cache_hit;
     delivery->Enqueue([callbacks, metrics = std::move(metrics)]() mutable {
       return callbacks->OnComplete(std::move(metrics));
     });

@@ -6,10 +6,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
+#include "penumbra/interface/media_time.h"
+#include "penumbra/reference_player/time_stretcher.h"
 
 namespace penumbra {
 namespace {
@@ -234,6 +237,13 @@ void AudioRateGain::Reset() {
   last_output_samples_.fill(0.0F);
   has_last_output_ = false;
   boundary_smoothing_pending_ = false;
+  if (stretcher_ != nullptr) {
+    stretcher_->Reset();
+  }
+}
+
+bool AudioRateGain::HoldsAudio() const {
+  return stretcher_ != nullptr && stretcher_->Active();
 }
 
 void AudioRateGain::Process(std::vector<float>& samples, int32_t& frame_count,
@@ -258,6 +268,57 @@ void AudioRateGain::ApplyRate(std::vector<float>& samples, int32_t& frame_count,
     ApplyResampling(samples, frame_count, channel_count,
                     time_stretch_ratio_ * display_resample_ratio_);
   }
+}
+
+AudioCoverage AudioRateGain::ProcessStream(
+    std::vector<float>& samples, int32_t& frame_count, int32_t channel_count,
+    int32_t sample_rate, MediaTime input_time, bool end_of_stream) {
+  const AudioCoverage coverage =
+      ApplyStreamRate(samples, frame_count, channel_count, sample_rate,
+                      input_time, end_of_stream);
+  ApplyGain(samples, frame_count, channel_count);
+  return coverage;
+}
+
+AudioCoverage AudioRateGain::ApplyStreamRate(
+    std::vector<float>& samples, int32_t& frame_count, int32_t channel_count,
+    int32_t sample_rate, MediaTime input_time, bool end_of_stream) {
+  AudioCoverage coverage;
+  const bool audible = time_stretch_ratio_ >= config_.minimum_audible_rate &&
+                       time_stretch_ratio_ <= config_.maximum_audible_rate;
+  const bool stretching =
+      config_.preserves_pitch && audible && time_stretch_ratio_ != 1.0;
+  if (stretching || HoldsAudio()) {
+    if (stretcher_ == nullptr || stretcher_rate_ != sample_rate ||
+        stretcher_channels_ != channel_count) {
+      stretcher_ = std::make_unique<TimeStretcher>(sample_rate, channel_count);
+      stretcher_rate_ = sample_rate;
+      stretcher_channels_ = channel_count;
+    }
+    stretcher_->SetRate(time_stretch_ratio_);
+    stretcher_->Push(samples, input_time);
+    StretchedBlock block;
+    if (!stretching) {
+      block = stretcher_->Finish(StretchFinish::kContinueRaw);
+    } else if (end_of_stream) {
+      block = stretcher_->Finish(StretchFinish::kZeroPad);
+    } else {
+      block = stretcher_->Pull();
+    }
+    samples = std::move(block.samples);
+    frame_count = static_cast<int32_t>(samples.size() /
+                                       static_cast<size_t>(channel_count));
+    coverage.start = block.content_start;
+    coverage.duration = block.content_duration;
+  }
+  if (config_.preserves_pitch && audible) {
+    ApplyResampling(samples, frame_count, channel_count,
+                    display_resample_ratio_);
+  } else if (audible) {
+    ApplyResampling(samples, frame_count, channel_count,
+                    time_stretch_ratio_ * display_resample_ratio_);
+  }
+  return coverage;
 }
 
 void AudioRateGain::ApplyGain(std::vector<float>& samples, int32_t frame_count,

@@ -56,6 +56,10 @@ class LadderPlayerTest : public PlayerFixture {
   }
 
   void Start() {
+    Do([this] {
+      ASSERT_FALSE(player_->settings().Set("abr.default_bandwidth_bps",
+                                           std::int64_t{1'000'000'000}));
+    });
     SetSrc("https://cdn.example/manifest.mpd");
     for (int attempt = 0; attempt < 3 && Fake() == nullptr; ++attempt) {
       transport_->Pump();

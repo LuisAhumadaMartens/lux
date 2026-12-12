@@ -31,7 +31,8 @@ Umbra ──CreatePlayer▶│ SelectOutputPath ─┬─ MSE: CreateMsePlayer  
 | `CodecDriver` | same header | One `VideoDecoder` or `AudioDecoder`. |
 | `CanvasDriver` | same header | The canvas, its WebGL2 (or 2D) context, and the frame loop. |
 | `AudioOutputDriver` | same header | One `AudioContext` with the Lux worklet processor. |
-| `WebCodecsDecoder` | `penumbra/web/webcodecs/` | The `penumbra::Decoder` over a `CodecDriver`. |
+| `WebCodecsDecoder` | `penumbra/web/webcodecs/webcodecs_decoder.cc` | The `penumbra::Decoder` over a `CodecDriver`, made by `CreateWebCodecsDecoder`, with the candidates from `GetWebCodecsCandidates`. |
+| `WebCodecsCodecString`, `MakeCodecConfiguration` | `penumbra/web/webcodecs/codec_configuration.cc` | Derive the WebCodecs codec string and any required `description` from the stream and its codec record. |
 | `CanvasVideoSink` | `penumbra/web/webcodecs/` | The `penumbra::VideoSink` over a `CanvasDriver`. |
 | `WebAudioSink` | `penumbra/web/webcodecs/` | The `penumbra::AudioSink` over an `AudioOutputDriver`. |
 | `VideoFrameHandle` | `frame_output.h` | The storage of a `kOpaque` frame. Closes the frame when the last reference goes. |
@@ -95,10 +96,30 @@ it after every phase of a play-seek-play run.
 
 ### Timestamps
 
-A chunk's timestamp is the sample's presentation time in whole microseconds, and its duration likewise. The decoder
-keeps a map from that timestamp to the sample's exact `MediaTime` and duration until the frame comes out, because
-outputs come back in presentation order and `MediaTime` can be finer than a microsecond. An output with no entry in
-the map (the browser changed its timestamp) keeps the microsecond value.
+A chunk carries the sample's presentation time and duration in whole microseconds. For video, the decoder
+keeps a map from that timestamp to the sample timing so it can associate frames returned in presentation order
+with the samples submitted in decode order. A frame with no matching entry keeps its browser timestamp.
+
+Chromium derives audio timestamps from the first chunk's time and the number of frames it has decoded, so they drift
+from the demuxer's millisecond-rounded packet times and do not reproduce a gap in the packet timeline. In Chromium 159,
+the last packet of a 48 kHz Opus WebM came back at 113000 µs after submission at 114000 µs, and when the demuxer left a
+50 ms gap before the fourth packet the outputs after it continued from the previous output without the gap.
+
+The decoder queues the audio packet timings in decode order and gives each output to one packet:
+
+1. It looks for the queued packet closest to the output's time shifted by the offset of the previous match (the
+   difference between the browser's time and the packet's time), within half the longer duration of the two. The first
+   output after a start, seek or replacement uses no offset.
+2. Failing that, an output that starts where the previous output ended (within the same half duration) is the next
+   output of the browser's own timeline. It belongs to the first queued packet, which is how a gap in the packet
+   timeline is preserved.
+3. An output that fits neither keeps the browser's time and all of its samples, and the queue is left alone.
+
+An output that matches a packet drops every earlier queue entry, because those packets produced no output. The packet's
+presentation time, duration and trim are applied to the output, and the offset follows the latest match so a drift of
+one millisecond does not accumulate. A seek or codec replacement clears the queue, the offset and the expected next
+output time. This association assumes at most one output per input chunk, and it cannot tell a skipped packet from
+a gap when both occur between two outputs.
 
 ## The decoder
 
@@ -125,16 +146,25 @@ controller holds chunks while it probes. A key frame must follow `Configure` and
 | `WriteSamples` | `Decode` for each sample | none |
 | driver `OnDequeue` | none | `NeedsData` for `4 − decodeQueueSize` samples, when positive and no grant is outstanding |
 | driver output | none | `DecodedVideoFrame` or `DecodedAudioBuffer` |
-| `EndOfStream` | `Flush` | `StateChanged{kEndOfStream, track}` after `OnFlushed` |
+| `EndOfStream` | `Flush` once the current configuration is ready | `StateChanged{kEndOfStream, track}` after `OnFlushed` |
 | `Flush` (a seek) | `Reset`, then `Configure` with the same configuration | `NeedsData` once configured |
 | `Stop` | `Close` | none |
-| driver fault `kDecode` on a sample | none | `PortError{kDataLoss, kDecode, kTransient}`; decoding continues from the next key frame |
+| driver fault `kDecode` on a sample | `Reset`, then `Configure` | `PortError{kDataLoss, kDecode, kTransient}` and decoding resumes from the next key frame |
 | driver fault before the first output | none | `PortError{kDecode, kRecreate}`; the decoder chain moves to its next candidate |
 | driver fault `kNotSupported` | none | `PortError{kCapability, kFatal}` once no candidate is left |
 | driver fault `kReclaimed` (the browser reclaimed an idle codec, as Chromium does in background tabs) or `kInternal` | none | `PortError{kDecode, kRecreate}`; the chain recreates the candidate and replays its retained samples from the last key frame |
 
 Audio outputs are copied out of `AudioData` as 32-bit float planes into module memory by the controller and closed at
-once. The decoder hands them on as `DecodedAudioBuffer` with `SampleFormat::kF32Planar`.
+once. The decoder applies the demuxer's packet trim to every plane, advances the presentation time by the leading
+frames removed and hands the remaining frames on as `DecodedAudioBuffer` with `SampleFormat::kF32Planar`.
+The decoder clears Opus header pre-skip in the browser configuration because the demuxer supplies trim on the media
+timeline. This keeps a browser reset or reconfiguration from applying the startup trim again midstream.
+
+A write that changes the stream configuration returns `kUnimplemented`. The reference player's decoder chain recreates
+the decoder and replays the sample when the change leads the write and the decoder has already produced output.
+Before the first output, the chain handles it as a write error. WebCodecs port wiring is in [#1073][web-port-wiring].
+
+[web-port-wiring]: https://github.com/LuisAhumadaMartens/lux/issues/1073
 
 The candidate list follows `decode.prefer_hardware` as ADR-0057 sets out. Candidates are named `webcodecs`,
 `webcodecs-hardware` and `webcodecs-software`, of kind `kPlatformSoftware`, `kHardware` and `kPlatformSoftware`,

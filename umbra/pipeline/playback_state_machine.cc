@@ -561,6 +561,7 @@ void PlaybackStateMachine::OnTimer(TimerKind kind, uint64_t epoch) {
       timeupdate_armed_ = false;
       if (PotentiallyPlaying() && !seeking_) {
         RefreshPosition();
+        RestartForOverload();
         if (!events_.HasPending(MediaEventType::kTimeUpdate)) {
           Fire(MediaEventType::kTimeUpdate);
         }
@@ -1471,19 +1472,26 @@ bool PlaybackStateMachine::AcceptsSamples(const TrackState& track) const {
 }
 
 void PlaybackStateMachine::RestartForSelection(penumbra::StreamType type) {
-  if (shut_down_ || !opened_ || error_.has_value() || player_ == nullptr ||
-      playback_ended_) {
-    return;
+  static_cast<void>(RestartTrack(type, 0));
+}
+
+PlaybackStateMachine::RestartOutcome PlaybackStateMachine::RestartTrack(
+    penumbra::StreamType type, int32_t replaced_height) {
+  if (shut_down_ || error_.has_value() || playback_ended_) {
+    return RestartOutcome::kUnnecessary;
+  }
+  if (!opened_ || player_ == nullptr || source_ == nullptr) {
+    return RestartOutcome::kRefused;
   }
   const auto found = std::ranges::find(tracks_, type, &TrackState::type);
   if (found == tracks_.end()) {
-    return;
+    return RestartOutcome::kUnnecessary;
   }
   TrackState& track = *found;
   const std::optional<SampleStore::TrackLevel> level =
       store_.Level(track.track_id);
   if (!level.has_value()) {
-    return;
+    return RestartOutcome::kUnnecessary;
   }
   RefreshPosition();
   const SwitchTrackState state{.type = type,
@@ -1494,11 +1502,20 @@ void PlaybackStateMachine::RestartForSelection(penumbra::StreamType type) {
                                .end_written = track.eos_written};
   const std::optional<TrackRestart> plan =
       PlanTrackRestart(state, CurrentSwitchPolicy());
+  if (!plan.has_value()) {
+    return RestartOutcome::kUnnecessary;
+  }
+  if (replaced_height > 0 &&
+      !store_.HasVideoHeightAtLeast(track.track_id, replaced_height,
+                                    plan->earliest)) {
+    return RestartOutcome::kUnnecessary;
+  }
   const uint64_t generation = source_generation_;
-  if (!plan.has_value() ||
-      !source_->RestartTrack(source_ticket_, track.track_id, *plan) ||
-      source_generation_ != generation) {
-    return;
+  if (!source_->RestartTrack(source_ticket_, track.track_id, *plan)) {
+    return RestartOutcome::kRefused;
+  }
+  if (source_generation_ != generation) {
+    return RestartOutcome::kUnnecessary;
   }
   static_cast<void>(store_.BeginReplacement(track.track_id));
   track.requested = 0;
@@ -1509,6 +1526,25 @@ void PlaybackStateMachine::RestartForSelection(penumbra::StreamType type) {
     }
   }
   FillTracks();
+  return RestartOutcome::kRestarted;
+}
+
+void PlaybackStateMachine::RestartForOverload() {
+  if (!output_conditions_.OverloadLowered()) {
+    return;
+  }
+  const int32_t overload_height = output_conditions_.Current().overload_height;
+  const VideoReplacement replacement =
+      source_ == nullptr ? VideoReplacement::kUnavailable
+                         : source_->VideoReplacementBelow(overload_height);
+  if (replacement == VideoReplacement::kUndecided) {
+    return;
+  }
+  if (replacement == VideoReplacement::kUnavailable ||
+      RestartTrack(penumbra::StreamType::kVideo, overload_height) !=
+          RestartOutcome::kRefused) {
+    output_conditions_.AcknowledgeOverload();
+  }
 }
 
 void PlaybackStateMachine::RefetchAtPosition() {
