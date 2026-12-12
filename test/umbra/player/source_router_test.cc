@@ -691,6 +691,32 @@ TEST_F(SourceRouterTest, HlsDefaultRenditionWithoutUriKeepsTheMuxedAudio) {
   VerifyHlsAudioSelection(playlist, {"es"}, false, spanish_id.Value(), false);
 }
 
+TEST_F(SourceRouterTest, HlsMultipleEmbeddedRenditionsSelectOneAudioStream) {
+  const std::string playlist =
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Spanish\",LANGUAGE="
+      "\"es\","
+      "URI=\"https://media.test/es.m3u8\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",LANGUAGE="
+      "\"en\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"French\",LANGUAGE="
+      "\"fr\","
+      "DEFAULT=YES,AUTOSELECT=YES\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,"
+      "CODECS=\"avc1.64001f,mp4a.40.2\",AUDIO=\"aud\"\n"
+      "https://media.test/video.m3u8\n";
+  const auto embedded = manifest::HlsEmbeddedAudioTrackId("aud");
+  VerifyHlsAudioSelection(playlist, {"en"}, false, embedded.Value(), false);
+  VerifyHlsAudioSelection(playlist, {"fr"}, false, embedded.Value(), false);
+  const auto spanish =
+      manifest::HlsRenditionTrackId({.type = manifest::RenditionType::kAudio,
+                                     .group_id = "aud",
+                                     .name = "Spanish",
+                                     .language = "es",
+                                     .characteristics = ""});
+  VerifyHlsAudioSelection(playlist, {"es"}, false, spanish.Value(), false);
+}
+
 TEST_F(SourceRouterTest, HlsUnconstrainedSharedSetKeepsFirstTrackMetadata) {
   const std::string playlist =
       "#EXTM3U\n#EXT-X-VERSION:7\n"

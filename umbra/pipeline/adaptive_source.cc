@@ -231,13 +231,28 @@ bool IsHlsAudioSelectionAllowed(
              video->allowed_audio.end();
 }
 
-bool IsAutomaticVideoCandidate(
-    const manifest::Presentation& presentation,
-    const std::shared_ptr<const manifest::Track>& video,
+std::shared_ptr<const manifest::Track> AudioForVideo(
+    const manifest::Presentation& presentation, const manifest::Track& video,
     const std::shared_ptr<const manifest::Track>& audio) {
-  return video != nullptr && video->type() == penumbra::StreamType::kVideo &&
-         (audio == nullptr ||
-          IsHlsAudioSelectionAllowed(presentation, video.get(), audio));
+  if (audio == nullptr ||
+      IsHlsAudioSelectionAllowed(presentation, &video, audio)) {
+    return audio;
+  }
+  if (audio->IsMuxedAudio()) {
+    for (const auto& period : presentation.periods) {
+      const auto* set = period->FindSwitchingSetOf(audio->id);
+      if (set == nullptr) {
+        continue;
+      }
+      for (const auto& candidate : set->tracks) {
+        if (candidate->IsMuxedAudio() &&
+            HlsAudioGroup(*candidate) == HlsAudioGroup(video)) {
+          return candidate;
+        }
+      }
+    }
+  }
+  return nullptr;
 }
 
 std::shared_ptr<const manifest::Track> FindSwitchingSetRendition(
@@ -853,27 +868,17 @@ class PresentationRecovery final : public fetch::RedundancyProvider,
 
 class AdaptiveRecoveryTarget final : public fetch::RecoveryTarget {
  public:
-  using SelectionCallback =
-      std::function<void(fetch::StreamKind, const fetch::StreamSelection&)>;
-  using EpochCallback = std::function<uint64_t()>;
+  using SelectionCallback = std::function<absl::Status(
+      fetch::StreamKind, const fetch::StreamSelection&, fetch::SwitchMode)>;
 
   AdaptiveRecoveryTarget(fetch::SegmentFetcher* fetcher,
-                         SelectionCallback selection_callback,
-                         EpochCallback epoch_callback)
-      : fetcher_(fetcher),
-        selection_callback_(std::move(selection_callback)),
-        epoch_callback_(std::move(epoch_callback)) {}
+                         SelectionCallback select)
+      : fetcher_(fetcher), select_(std::move(select)) {}
 
   absl::Status SelectTrack(fetch::StreamKind kind,
                            fetch::StreamSelection selection,
                            fetch::SwitchMode mode) override {
-    const uint64_t epoch = epoch_callback_();
-    const absl::Status status = fetcher_->SelectTrack(kind, selection, mode);
-    if (status.ok() && epoch == epoch_callback_()) {
-      selection_callback_(kind, selection);
-      fetcher_->Retry(kind);
-    }
-    return status;
+    return select_(kind, selection, mode);
   }
 
   void Retry(fetch::StreamKind kind) override { fetcher_->Retry(kind); }
@@ -884,8 +889,7 @@ class AdaptiveRecoveryTarget final : public fetch::RecoveryTarget {
 
  private:
   fetch::SegmentFetcher* fetcher_;
-  SelectionCallback selection_callback_;
-  EpochCallback epoch_callback_;
+  SelectionCallback select_;
 };
 
 }
@@ -1442,19 +1446,51 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     fetch_generation_floor_.fill(fetcher_->Seek(fetch_position));
     recovery_target_ = std::make_unique<AdaptiveRecoveryTarget>(
         fetcher_.get(),
-        [this](fetch::StreamKind kind,
-               const fetch::StreamSelection& selection) {
-          std::shared_ptr<const manifest::Track>& current =
-              kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
-          current = selection.track;
-          RefreshHlsSelection();
-        },
-        [this] { return seek_epoch_; });
+        [this](fetch::StreamKind kind, const fetch::StreamSelection& selection,
+               fetch::SwitchMode mode) {
+          return InstallSelection(kind, selection, mode);
+        });
     recovery_->SetTarget(recovery_target_.get());
     if (auto status = StartSteering(); !status.ok()) {
       return status;
     }
     return SelectInitialStreams();
+  }
+
+  absl::Status InstallSelection(fetch::StreamKind kind,
+                                const fetch::StreamSelection& selection,
+                                fetch::SwitchMode mode) {
+    const bool video = kind == fetch::StreamKind::kVideo;
+    auto audio = audio_track_;
+    if (video && audio != nullptr && audio->IsMuxedAudio()) {
+      audio = AudioForVideo(*config_.presentation, *selection.track, audio);
+      if (audio == nullptr) {
+        return absl::InvalidArgumentError("video has no matching muxed audio");
+      }
+    }
+    const auto epoch = seek_epoch_;
+    const auto fetcher = fetcher_;
+    const auto hold = fetcher->HoldScheduling();
+    const auto status = fetcher->SelectTrack(kind, selection, mode);
+    if (status.ok() && !closed_ && epoch == seek_epoch_) {
+      const bool group_changed =
+          video && video_track_ != nullptr &&
+          HlsAudioGroup(*video_track_) != HlsAudioGroup(*selection.track);
+      if (video) {
+        video_track_ = selection.track;
+        audio_track_ = std::move(audio);
+      } else {
+        audio_track_ = selection.track;
+      }
+      RefreshHlsSelection();
+      if (group_changed) {
+        PublishTrackList();
+      }
+      if (!closed_ && epoch == seek_epoch_) {
+        fetcher->Retry(kind);
+      }
+    }
+    return status;
   }
 
   absl::Status StartSteering() {
@@ -1715,11 +1751,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         update.presentation->type == manifest::PresentationType::kStatic;
     config_.presentation = update.presentation;
     config_.manifest_url = update.manifest_url;
-    if (recovery_provider_ != nullptr &&
-        config_.presentation->protocol == manifest::Protocol::kDash) {
+    if (recovery_provider_ != nullptr) {
       recovery_provider_->SetPresentation(config_.presentation,
                                           config_.manifest_url);
-      RefreshRecoveryPeriods();
+      if (config_.presentation->protocol == manifest::Protocol::kDash) {
+        RefreshRecoveryPeriods();
+      }
     }
     if (video_track_ != nullptr) {
       PublishSuccessor(fetch::StreamKind::kVideo, video_track_);
@@ -2136,7 +2173,10 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         current == nullptr && audio == nullptr &&
         config_.presentation->protocol == manifest::Protocol::kHls;
     for (const auto& candidate : set.tracks) {
-      if (!IsAutomaticVideoCandidate(*config_.presentation, candidate, audio) ||
+      if (candidate == nullptr ||
+          candidate->type() != penumbra::StreamType::kVideo ||
+          (audio != nullptr && AudioForVideo(*config_.presentation, *candidate,
+                                             audio) == nullptr) ||
           (keep_muxed_audio_group &&
            HlsAudioGroup(*candidate) != HlsAudioGroup(*video_track_))) {
         continue;
@@ -2206,6 +2246,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     video_track_ = found.tracks[decision.rendition_id - 1];
+    audio_track_ =
+        AudioForVideo(*config_.presentation, *video_track_, audio_track_);
     automatic_video_track_ = video_track_;
   }
 
@@ -2282,7 +2324,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     const uint64_t epoch = seek_epoch_;
     const absl::Status status = Select(fetch::StreamKind::kVideo, choice.track);
     if (status.ok() && !closed_ && seek_epoch_ == epoch) {
-      video_track_ = choice.track;
       automatic_video_track_ = video_track_;
       last_video_switch_ms_ = choice.now_ms;
       RefreshHlsSelection();
@@ -2376,8 +2417,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           "audio rendition is not allowed by the selected video");
     }
     if (kind == fetch::StreamKind::kVideo && audio_track_ != nullptr &&
-        !IsHlsAudioSelectionAllowed(*config_.presentation, selected.get(),
-                                    audio_track_)) {
+        AudioForVideo(*config_.presentation, *selected, audio_track_) ==
+            nullptr) {
       return absl::InvalidArgumentError(
           "video rendition does not allow the selected audio");
     }
@@ -2394,8 +2435,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (!status.ok() || closed_ || seek_epoch_ != epoch) {
       return status;
     }
-    current = std::move(selected);
     if (kind == fetch::StreamKind::kAudio) {
+      current = std::move(selected);
       RememberAudioPreference(current);
     } else {
       manual_video_selection_ = true;
@@ -2463,13 +2504,18 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           "video rendition is not manually selected");
     }
     const uint64_t epoch = seek_epoch_;
-    const absl::Status status =
-        Select(fetch::StreamKind::kVideo, automatic_video_track_);
+    const auto target =
+        audio_track_ != nullptr &&
+                AudioForVideo(*config_.presentation, *automatic_video_track_,
+                              audio_track_) == nullptr
+            ? video_track_
+            : automatic_video_track_;
+    const absl::Status status = Select(fetch::StreamKind::kVideo, target);
     if (closed_ || seek_epoch_ != epoch) {
       return status;
     }
     if (status.ok()) {
-      video_track_ = automatic_video_track_;
+      automatic_video_track_ = video_track_;
       manual_video_selection_ = false;
       last_video_switch_ms_ = -1;
       RefreshHlsSelection();
@@ -2647,8 +2693,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       if (closed_ || seek_epoch_ != epoch || !status.ok()) {
         return false;
       }
-      video_track_ = track;
-      automatic_video_track_ = track;
+      track = video_track_;
+      automatic_video_track_ = video_track_;
       last_video_switch_ms_ = switched_ms;
       RefreshHlsSelection();
       if (closed_ || seek_epoch_ != epoch) {
@@ -3309,8 +3355,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   void PublishTrackList() {
     if (closed_ || sink_ == nullptr || !tracks_announced_ ||
-        config_.presentation->protocol != manifest::Protocol::kDash ||
-        HandoverPending()) {
+        (config_.presentation->protocol == manifest::Protocol::kDash &&
+         HandoverPending())) {
       return;
     }
     SourceDescription description;
@@ -3435,17 +3481,19 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         PipelineTrack(kind) == kVideoPipelineTrack
             ? penumbra::StreamType::kVideo
             : penumbra::StreamType::kAudio;
-    if (stream.type() != expected) {
-      if (kind != fetch::StreamKind::kVideo || muxed_demux_id_.has_value() ||
-          stream.type() != penumbra::StreamType::kAudio ||
-          (!WantsMuxedAudio() && !retain_muxed_audio_)) {
+    const penumbra::StreamType type = stream.type();
+    demux_tracks_.at(static_cast<size_t>(kind))[demux_track_id] = type;
+    if (kind == fetch::StreamKind::kVideo &&
+        type == penumbra::StreamType::kAudio) {
+      if (muxed_demux_id_.has_value() ||
+          (type != expected && !WantsMuxedAudio() && !retain_muxed_audio_)) {
         return;
       }
       muxed_demux_id_ = demux_track_id;
-      muxed_audio_ = WantsMuxedAudio();
+      muxed_audio_ = type != expected && WantsMuxedAudio();
+    } else if (type != expected) {
+      return;
     }
-    const penumbra::StreamType type = stream.type();
-    demux_tracks_.at(static_cast<size_t>(kind))[demux_track_id] = type;
     stream.track_id = PipelineTrack(type);
     if (type == penumbra::StreamType::kAudio && retain_muxed_audio_) {
       demux_announced_.at(static_cast<size_t>(kind))[demux_track_id] =
@@ -3479,9 +3527,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     } else if (found != track_map.end()) {
       type = found->second;
     }
-    const bool muxed = PipelineTrack(kind) == kVideoPipelineTrack &&
-                       type == penumbra::StreamType::kAudio;
-    if ((muxed && demux_track_id != muxed_demux_id_) ||
+    const bool embedded_audio = kind == fetch::StreamKind::kVideo &&
+                                type == penumbra::StreamType::kAudio;
+    if ((embedded_audio && demux_track_id != muxed_demux_id_) ||
         (kind == fetch::StreamKind::kAudio &&
          (WantsMuxedAudio() || type == penumbra::StreamType::kVideo))) {
       return;
@@ -3501,6 +3549,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
       return;
     }
+    const bool muxed =
+        embedded_audio && PipelineTrack(kind) == kVideoPipelineTrack;
     QueueDemuxSample(kind, type, muxed, announced, std::move(sample));
   }
 
@@ -4485,14 +4535,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return std::ranges::any_of(retained_muxed_audio_, [&](const auto& sample) {
       const auto start =
           penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
-      return start.has_value() && *start <= window.latest &&
-             SampleEnd(sample) > window.earliest;
+      return start.has_value() && *start >= window.earliest &&
+             *start <= window.latest;
     });
   }
 
   void AppendRetainedMuxedAudio(penumbra::MediaTime from) {
     for (const auto& sample : retained_muxed_audio_) {
-      if (SampleEnd(sample) > from) {
+      if (AudioStartsAtOrAfter(sample, from)) {
         Enqueue(audio_queue_, sample);
       }
     }

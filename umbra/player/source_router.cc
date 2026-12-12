@@ -862,6 +862,14 @@ class RoutedSource final : public pipeline::SampleSource {
       }
       const auto& extension =
           std::get<manifest::HlsTrackExtension>((*track)->extension);
+      if (extension.muxed_audio && extension.audio_group &&
+          (*track)->id ==
+              manifest::HlsEmbeddedAudioTrackId(*extension.audio_group)) {
+        return AudioCandidate{.set = set,
+                              .track = *track,
+                              .is_default = set->is_default,
+                              .autoselect = set->autoselect};
+      }
       const auto matches = [&](const auto& rendition) {
         return MatchesRendition(rendition, *set, extension);
       };

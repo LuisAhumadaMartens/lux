@@ -441,6 +441,50 @@ TEST(HlsParserTest, KeepsRenditionMetadataAndUnifiesSetsAcrossGroups) {
             std::vector<SwitchingSetId>{muxed_id});
 }
 
+TEST(HlsParserTest, SeveralEmbeddedRenditionsShareOneAnonymousAudioTrack) {
+  const std::string english =
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\","
+      "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES\n";
+  const std::string french =
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"French\","
+      "LANGUAGE=\"fr\",CHARACTERISTICS=\"public.accessibility.describes-"
+      "video\"\n";
+  for (const auto& declarations : {english + french, french + english}) {
+    SCOPED_TRACE(declarations);
+    auto parsed = ParseHlsPlaylist(
+        "#EXTM3U\n" + declarations +
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Spanish\","
+        "LANGUAGE=\"es\",URI=\"es.m3u8\"\n"
+        "#EXT-X-STREAM-INF:BANDWIDTH=300000,AUDIO=\"aud\"\nvideo.m3u8\n");
+    ASSERT_TRUE(parsed.ok()) << parsed.status();
+    ASSERT_TRUE(parsed->hls.has_value());
+    EXPECT_EQ(parsed->hls->renditions.size(), 3U);
+    const Period& period = *parsed->periods.front();
+    const SwitchingSet* video =
+        period.FindSwitchingSet(HlsVideoSwitchingSetId());
+    ASSERT_NE(video, nullptr);
+    ASSERT_EQ(video->tracks.size(), 1U);
+    const auto& allowed = video->tracks.front()->allowed_audio;
+    ASSERT_EQ(allowed.size(), 2U);
+    const SwitchingSet* embedded = period.FindSwitchingSet(allowed[0]);
+    ASSERT_NE(embedded, nullptr);
+    ASSERT_EQ(embedded->tracks.size(), 1U);
+    EXPECT_TRUE(embedded->tracks.front()->IsMuxedAudio());
+    EXPECT_EQ(embedded->tracks.front()->id, HlsEmbeddedAudioTrackId("aud"));
+    EXPECT_TRUE(embedded->is_default);
+    EXPECT_TRUE(embedded->autoselect);
+    EXPECT_EQ(embedded->label, "Embedded audio");
+    EXPECT_TRUE(embedded->language.empty());
+    EXPECT_TRUE(embedded->roles.empty());
+    const SwitchingSet* external = period.FindSwitchingSet(allowed[1]);
+    ASSERT_NE(external, nullptr);
+    ASSERT_EQ(external->tracks.size(), 1U);
+    EXPECT_FALSE(external->tracks.front()->IsMuxedAudio());
+    EXPECT_EQ(external->language, "es");
+    EXPECT_EQ(period.switching_sets.size(), 3U);
+  }
+}
+
 TEST(HlsParserTest, KeepsTheExternalAudioWhenAMuxedDeclarationRepeatsItsId) {
   const std::string tag =
       R"(#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Main")";

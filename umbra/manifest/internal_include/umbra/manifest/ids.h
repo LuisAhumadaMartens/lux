@@ -81,6 +81,7 @@ struct HlsVariantKey {
 [[nodiscard]] SwitchingSetId HlsRenditionSwitchingSetId(
     const HlsRenditionKey& key);
 [[nodiscard]] TrackId HlsRenditionTrackId(const HlsRenditionKey& key);
+[[nodiscard]] TrackId HlsEmbeddedAudioTrackId(std::string_view group);
 [[nodiscard]] TrackId HlsTrickPlayTrackId(const HlsVariantKey& key);
 
 }

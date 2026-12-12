@@ -149,7 +149,10 @@ discover session protection before loading a media playlist.
 
 HLS `EXT-X-MEDIA` attributes are retained in typed rendition records, including muxed renditions without a URI.
 Video rendition records and the variant's `VIDEO` group are retained as metadata; alternate video selection is not
-wired into playback. Each audio rendition has a track, including those carried in the variant's segments.
+wired into playback. Each URI-backed audio rendition has a track. A single URI-less audio rendition in a group
+names the embedded audio track. When several declarations share the embedded delivery, the source routes the
+first audio stream exposed by the demuxer. The player offers one group-specific track labelled ‘Embedded audio’ with an empty language
+and no accessibility roles. Each original declaration remains available in the rendition metadata.
 Renditions with the same type, name, language and characteristics share a switching set across groups. Each
 audio track retains its group ID so the source can identify its delivery in each variant. A variant's `AUDIO`
 group limits its audio selection. `EXT-X-DATERANGE` retains every attribute by ID, including extension and SCTE-35 values. A refresh

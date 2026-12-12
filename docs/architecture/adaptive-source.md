@@ -47,25 +47,25 @@ asked to reconfigure only when something changed.
 
 HLS audio recovery retains the selected track identity, including for
 content-steering clones when a pathway ID and resolved index are available.
-Manual audio selection rejects switching sets outside the selected HLS video
-track's nonempty allowed-audio list. Manual video selection likewise rejects
-tracks whose nonempty allowed-audio list excludes the current audio switching
-set. Automatic video selection filters candidates by the same compatibility
-check when audio is selected, preserving the selected audio. These checks do
-not distinguish renditions from different groups within the same switching
-set, nor reconcile audio across groups. Empty lists are not restricted by
-these checks. If the current video is incompatible, automatic selection can
-switch to an eligible compatible candidate; if none is eligible, it retains
-the current video and audio.
-For a muxed-only HLS audio group, the source does not select an unrelated
-audio rendition. Muxed audio plays instead (see below). Changing video between
-muxed-only and external-audio groups does not reconcile audio.
-A declared audio rendition without a `URI` appears in the audio track list with
-its name, language and enabled state. Its audio comes from the selected video
-variant. When it is the group default, a matching language preference chooses
-it ahead of an alternate in the same language. A preference that matches only
-an external rendition selects that rendition. Apple's Bip Bop 16:9 playlist
-has both forms in one group.
+Manual audio selection checks the selected video's allowed audio switching
+sets. A muxed track also belongs to a specific audio group. When a manual or
+automatic quality switch changes groups, the source looks for a muxed track
+in the same switching set in the destination group. The parser groups named
+renditions by name, language and characteristics. A match keeps audio on the
+video fetch and updates the enabled track ID. A quality without a matching
+muxed track is ineligible. For external audio, the source checks the video's
+allowed switching sets and keeps the current audio fetch.
+
+A single URI-less audio rendition in a group supplies the name and language
+of the embedded audio track. When several renditions in the group lack a URI,
+the menu offers one entry labelled ‘Embedded audio’. The source routes the
+first audio stream exposed by the demuxer, including in an audio-only
+variant. The manifest supplies no mapping from its stream ID to the rendition
+names. Each group has its own ID for this unnamed selection.
+When the embedded rendition is the group default, a matching language
+preference chooses it ahead of an alternate in the same language. A
+preference that matches only an external rendition selects that rendition.
+Apple's Bip Bop 16:9 playlist has both forms in one group.
 
 ### Muxed audio in HLS segments
 
@@ -78,8 +78,9 @@ When a group offers a choice between muxed and external audio, the source
 retains encoded muxed audio ahead of the playhead, bounded by the audio byte
 budget. Choosing external audio starts the audio fetcher at the handover.
 Choosing the muxed rendition again takes audio from the video segments
-already fetched and continues with incoming segments. Both use the audio
-track's replacement window and the normal sample-store splice. Video keeps
+already fetched and continues with incoming segments. In both paths the first
+packet must start at or after the audio handover time. The normal sample-store
+splice uses the audio track's replacement window. Video keeps
 its position, buffered samples and outstanding requests.
 
 Audio recovery uses the first track with the selected ID and does not add other
