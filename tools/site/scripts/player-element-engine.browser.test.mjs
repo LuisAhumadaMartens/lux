@@ -195,16 +195,31 @@ async function loadFixture(page, settings, source, width) {
 
 const fixture = (page, expression) => page.evaluate(`(() => { const { element, player } = globalThis.fixture; return (${expression}); })()`);
 
+const adaptiveProbe = {
+  video: { frameRate: 25, bitrate: 32072 },
+  audio: { channels: "2", sampleRate: 48000, bitrate: 47441 },
+};
+
 const mseClips = selectedBrowser ? [
-  { format: "H.264/AAC progressive MP4", source: "/progressive.mp4", height: 90, audio: true },
-  { format: "H.264/AAC HLS TS", source: "/mse/hls-ts.m3u8", height: 90, audio: true, sync: { videoStartsLater: 1920 / 90000, audioEndsLater: 480 / 90000 } },
-  { format: "H.264/AAC HLS fMP4", source: "/mse/hls-fmp4.m3u8", height: 90, audio: true },
-  { format: "H.264/AAC DASH", source: "/mse/dash.mpd", height: 90, audio: true },
+  {
+    format: "H.264/AAC progressive MP4", source: "/progressive.mp4", height: 90, audio: true,
+    probe: {
+      video: { frameRate: 25, bitrate: 34848 },
+      audio: { channels: "1", sampleRate: 44100, bitrate: 65009 },
+    },
+  },
+  {
+    format: "H.264/AAC HLS TS", source: "/mse/hls-ts.m3u8", height: 90, audio: true,
+    sync: { videoStartsLater: 1920 / 90000, audioEndsLater: 480 / 90000 },
+    probe: { ...adaptiveProbe, inputMimeType: "video/mp2t" },
+  },
+  { format: "H.264/AAC HLS fMP4", source: "/mse/hls-fmp4.m3u8", height: 90, audio: true, probe: adaptiveProbe },
+  { format: "H.264/AAC DASH", source: "/mse/dash.mpd", height: 90, audio: true, probe: adaptiveProbe },
 ] : [{ format: "AV1 progressive MP4", source: "/av1.mp4", height: 96, audio: false }];
 
 for (const clip of mseClips) {
-  test(`${browserName} plays ${clip.format} through MSE from a trusted click`, { skip }, async () => {
-    await playMseFromClick(clip);
+  test(`${browserName} plays ${clip.format} through MSE from a trusted click`, { skip }, async (context) => {
+    await playMseFromClick(clip, context);
   });
 }
 
@@ -244,7 +259,40 @@ async function assertSourceSync(page, { videoStartsLater, audioEndsLater }) {
   assert.ok(Math.abs(audio[0].end - video[0].end - audioEndsLater) < tolerance, JSON.stringify(ranges));
 }
 
-async function playMseFromClick({ source, height, audio, sync }) {
+async function assertOutputPolicy(page, source, probe, context) {
+  const decisions = await page.evaluate(async ({ src, metadata }) => {
+    const { CapabilitySession, SelectOutputPath } = await import("/web/output_selection.mjs");
+    const { element } = globalThis.fixture;
+    const streams = globalThis.sourceBuffers.map(({ type: outputMimeType }) => {
+      const [kind] = outputMimeType.split("/");
+      const codec = /; codecs="([^"]+)"$/.exec(outputMimeType)?.[1];
+      if (!codec) {
+        throw new Error(`Missing codec in SourceBuffer MIME type: ${outputMimeType}`);
+      }
+      return {
+        id: kind,
+        type: kind,
+        codec,
+        mimeType: metadata.inputMimeType ?? outputMimeType,
+        ...(metadata.inputMimeType && { mseMimeType: outputMimeType }),
+        ...metadata[kind],
+        ...(kind === "video" && {
+          width: element.videoElement.videoWidth,
+          height: element.videoElement.videoHeight,
+        }),
+      };
+    });
+    const decisions = [];
+    await SelectOutputPath({ renditions: [{ id: src, streams }] }, new CapabilitySession(), {
+      log: ({ event, path, reason }) => decisions.push({ event, path, reason }),
+    });
+    return decisions;
+  }, { src: source, metadata: probe });
+  assert.deepEqual(decisions, [{ event: "web_output_selected", path: "mse", reason: "mse_supports_rendition" }]);
+  context.diagnostic(JSON.stringify(decisions[0]));
+}
+
+async function playMseFromClick({ source, height, audio, sync, probe }, context) {
   const { page, failures, close } = await openEngine({}, source, observeMsePlayback);
   try {
     await page.waitForFunction(() => {
@@ -302,6 +350,9 @@ async function playMseFromClick({ source, height, audio, sync }) {
     });
     if (sync) {
       await assertSourceSync(page, sync);
+    }
+    if (probe && !android) {
+      await assertOutputPolicy(page, source, probe, context);
     }
     assert.deepEqual(failures, []);
   } finally {
