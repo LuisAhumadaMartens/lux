@@ -563,7 +563,7 @@ class WebPort final : public Port, public PortableAudioConverterProvider {
 
   absl::StatusOr<std::unique_ptr<Player>> CreateWebCodecsPlayer(
       PlayerConfig config, std::shared_ptr<PlayerCallbacks> callbacks) {
-    const auto stream_type = [](const StreamConfig& stream) {
+    const auto stream_type = [](const StreamConfig& stream) noexcept {
       return stream.info.type();
     };
     if (std::ranges::count(config.streams, StreamType::kVideo, stream_type) >

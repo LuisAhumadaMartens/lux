@@ -486,7 +486,7 @@ class PlayerCore final : public Player,
         ticket_(config_.initial_ticket),
         monotonic_micros_(monotonic_micros ? std::move(monotonic_micros)
                                            : MonotonicMicros),
-        options_(options) {}
+        options_(std::move(options)) {}
 
   absl::Status Initialise();
   absl::Status WriteSamples(SeekTicket ticket, uint32_t track_id,
@@ -1836,7 +1836,7 @@ absl::StatusOr<std::unique_ptr<Player>> CreateReferencePlayer(
   }
   auto player = std::make_shared<PlayerCore>(
       std::move(config), std::move(callbacks), port, std::move(control),
-      std::move(monotonic_micros), options);
+      std::move(monotonic_micros), std::move(options));
   auto status = player->Initialise();
   if (!status.ok()) {
     static_cast<void>(player->Stop());
