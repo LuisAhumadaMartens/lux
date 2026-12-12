@@ -1472,6 +1472,11 @@ text_golden_cases:
     source: mp4
     golden: caption_mp4_webvtt.png
     style_keys: []
+  - id: text-golden-webvtt-fmp4
+    format: webvtt
+    source: fmp4
+    golden: caption_mp4_webvtt.png
+    style_keys: []
   - id: text-golden-subrip
     format: subrip
     source: sidecar

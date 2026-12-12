@@ -856,6 +856,74 @@ test("on the tv layout every control is reachable with the arrow keys and Enter 
   }
 });
 
+test(`${browserName} keeps TV remote focus visible in a compact settings menu`, { skip: skipDesktop }, async () => {
+  const { page, failures, close } = await openEngine({
+    "ui.keyboard_shortcuts.enabled": false,
+    "ui.spatial_navigation": "on",
+  }, "/hls/master.m3u8");
+  try {
+    await page.evaluate(() => { document.documentElement.dataset.luxDensity = "tv"; });
+    await ready(page);
+    const root = page.locator("lux-player [part=root]");
+    const settings = page.getByRole("button", { name: "Settings" });
+    const focus = page.locator(":focus");
+    const waitForFocus = (control) => control.and(focus).waitFor({ timeout: 3000 });
+    const panel = page.locator("lux-player [part=menu]");
+    const rootMenu = page.getByRole("menu", { name: "Settings" });
+    const speed = rootMenu.getByRole("menuitem", { name: "Speed" });
+    const speedMenu = page.getByRole("menu", { name: "Speed" });
+    const slowest = speedMenu.getByRole("menuitemradio", { name: "0.5×", exact: true });
+    const fastest = speedMenu.getByRole("menuitemradio", { name: "2×", exact: true });
+    const assertVisibleInPlayer = async (control) => {
+      await waitForFocus(control);
+      const bounds = await control.boundingBox();
+      const menuBounds = await panel.boundingBox();
+      const playerBounds = await root.boundingBox();
+      assert.ok(menuBounds.y >= playerBounds.y && menuBounds.y + menuBounds.height <= playerBounds.y + playerBounds.height,
+        `Settings menu extends outside the player: ${JSON.stringify({ menuBounds, playerBounds })}`);
+      assert.ok(bounds.y >= menuBounds.y && bounds.y + bounds.height <= menuBounds.y + menuBounds.height,
+        `Focused settings item is clipped: ${JSON.stringify({ bounds, menuBounds })}`);
+    };
+
+    await root.focus();
+    for (let step = 0; step < 8 && await settings.and(focus).count() === 0; step += 1) {
+      await page.keyboard.press("ArrowRight");
+      await page.evaluate(() => new Promise((resolveFrame) => requestAnimationFrame(resolveFrame)));
+    }
+    await waitForFocus(settings);
+    await page.keyboard.press("Enter");
+    await waitForFocus(rootMenu.getByRole("menuitem").first());
+    await page.keyboard.press("ArrowUp");
+    await waitForFocus(speed);
+    await page.keyboard.press("Enter");
+    await assertVisibleInPlayer(slowest);
+    await page.keyboard.press("ArrowUp");
+    await assertVisibleInPlayer(fastest);
+    await page.keyboard.press("ArrowDown");
+    await assertVisibleInPlayer(slowest);
+    await page.keyboard.press("ArrowLeft");
+    await waitForFocus(speed);
+    await page.keyboard.press("ArrowRight");
+    await waitForFocus(slowest);
+    await page.locator("lux-player").evaluate((node) => { node.style.width = "140px"; });
+    const menuBounds = await panel.boundingBox();
+    const playerBounds = await root.boundingBox();
+    assert.ok(menuBounds.x >= playerBounds.x && menuBounds.x + menuBounds.width <= playerBounds.x + playerBounds.width,
+      `Settings menu extends across the player edge: ${JSON.stringify({ menuBounds, playerBounds })}`);
+    await page.keyboard.press("ArrowUp");
+    await waitForFocus(fastest);
+    await page.keyboard.press("Enter");
+    await panel.waitFor({ state: "hidden", timeout: 3000 });
+    await waitForFocus(settings);
+    assert.equal(await fixture(page, "player.playbackRate"), 2);
+    assert.deepEqual(await root.evaluate((node) => [node.scrollLeft, node.scrollTop]), [0, 0]);
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
+  }
+});
+
 test("phone touch targets stay inside the player and operate the playback controls", { skip: skipChromium }, async () => {
   const { context, page, failures, close } = await openEngine({}, "/switch/master.m3u8", undefined, {
     contextOptions: { viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true, reducedMotion: "reduce" },

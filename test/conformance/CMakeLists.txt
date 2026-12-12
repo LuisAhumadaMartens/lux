@@ -333,8 +333,8 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     lux_add_evidence_test(NAME headless_plain CLIP stamped-ladder-dash PLAIN_MANIFEST
       REQUIRE C0 C1 C2 C10 C11)
     lux_add_evidence_test(NAME select_audio CLIP stamped-audio-languages-dash
-      SCENARIO scenarios/select-spanish-audio.json
-      REQUIRE C0 C1 C2 C5 C6 C7 C10 C11
+      SCENARIO scenarios/select-spanish-audio.json ATTEMPTS 1
+      REQUIRE C0 C1 C2 C5 C6 C7 C10 C11 C16
       SET tracks.audio.preferred_languages=en
       REQUIRE_HTTP_GET chunk-stream1-00001.m4s chunk-stream2-00003.m4s)
     if(LUX_BUILD_UI)

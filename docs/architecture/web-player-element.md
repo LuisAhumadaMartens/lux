@@ -66,7 +66,7 @@ volume while nothing is focused; on `tv` they wake the controls and move focus. 
 machine when the UI is created, so a change to them reaches a running element only when it is attached again.
 
 On `mobile`, the control bar wraps so the buttons and sliders fit inside the player. Long settings menus scroll within
-the player, and the highlighted entry stays in view as focus moves.
+the player on `mobile` and `tv`. As focus moves, the menu scrolls to keep the highlighted entry in view.
 
 ## What the element draws
 
@@ -245,9 +245,10 @@ outputs. The element chooses the locale from `lang`, then the browser language, 
 - `tools/site/scripts/player-element-engine.browser.test.mjs` runs the element on the real `wasm-release` module and
   an HLS stream with two audio tracks and two renditions (`test/fixtures/web/hls_menu/`): the settings menu lists audio
   and quality and a choice changes the selection, clicks and keys play, pause, mute and seek, the seek bar follows,
-  every control is reachable with the arrow keys and Enter on the `tv` layout, a failing stream shows the error panel,
-  and a long spinner delay keeps the spinner away. The desktop browsers also test both directions of tabbing out of
-  settings against the browser's native focus order. Two more cases run on `test/fixtures/web/hls_switch` (one-second
+  arrow keys reach the six shared playback controls on the `tv` layout, a failing stream shows the error panel,
+  and a long spinner delay keeps the spinner away. The desktop browser cases also check that a compact player with TV
+  density keeps the focused Speed option visible as remote navigation wraps through the menu. They test both directions
+  of tabbing out of settings against the browser's native focus order. Two more cases run on `test/fixtures/web/hls_switch` (one-second
   segments) and judge a quality or language chosen in the menu while playing by what the element shows and plays, see
   [the web port tests](web-port.md#tests). It needs `LUX_TEST_WASM_BINDINGS=1`.
 - The Web MSE conformance matrix starts with a `<lux-player>` with `src` and `controls` before custom element
