@@ -123,10 +123,23 @@ endpoint samples. The report captures WASM linear memory capacity and
 WASM capacity can stay at its starting allocation for this fixture. The heap measurements exclude decoder,
 MSE and worker memory.
 
-The synthetic profiles provide informational measurements on the Chromium host. Device budget enforcement
-requires reviewed workloads, measured baselines and uncertainty under [ADR-0021](../adr/0021-testing-strategy.md).
-The byte limits in [ADR-0034](../adr/0034-buffer-model-and-memory-budgets.md) apply to media buffering. Desktop,
-mobile and TV memory and startup budgets remain open.
+The HLS fixture checks both builds against a 64 MiB WASM linear memory limit in each synthetic profile.
+The four hosted Linux baseline runs used Chromium 159.0.8154.6. All 120 samples started at 64 MiB and
+stayed there through playback. The ceiling catches growth during playback and increases in the starting
+capacity. The check uses the largest sampled capacity across all five repetitions.
+See the baseline runs [48995944524](https://github.com/LuisAhumadaMartens/lux/actions/runs/48995944524),
+[48964154432](https://github.com/LuisAhumadaMartens/lux/actions/runs/48964154432),
+[48930393584](https://github.com/LuisAhumadaMartens/lux/actions/runs/48930393584), and
+[48924307579](https://github.com/LuisAhumadaMartens/lux/actions/runs/48924307579).
+
+The Wasm CI job publishes the JSON and Markdown reports even when the check fails. Both record the
+measured peak and limit for each profile and build. The [budget file](../../tools/site/scripts/wasm-playback-heap-budgets.json)
+lives alongside the report script. Include fresh hosted measurements in any change to the limits or workload.
+
+Timing and JavaScript heap measurements remain informational. Desktop, mobile, and TV device budgets
+require reviewed workloads, measured baselines and uncertainty under [ADR-0021](../adr/0021-testing-strategy.md)
+and [#263](https://github.com/LuisAhumadaMartens/lux/issues/263). The byte limits in
+[ADR-0034](../adr/0034-buffer-model-and-memory-budgets.md) apply to media buffering.
 
 ## Release optimisation experiments
 

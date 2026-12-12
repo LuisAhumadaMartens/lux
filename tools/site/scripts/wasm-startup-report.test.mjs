@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { pairedSummary, run, summarise } from "./wasm-startup-report.mjs";
+import { pairedSummary, playbackHeapResults, run, summarise } from "./wasm-startup-report.mjs";
 
 test("summarises samples without changing their order", () => {
   const samples = [4, 1, 3, 2, 5];
@@ -23,6 +23,28 @@ test("summarises signed differences within each measurement pair", () => {
   assert.deepEqual(pairedSummary([1, 100, 101], [11, 1, 102]), { median: 1, min: -99, max: 10 });
   assert.throws(() => pairedSummary([1], [1, 2]), /equal lengths/);
   assert.throws(() => pairedSummary([], []), /non-negative finite/);
+});
+
+test("checks peak linear memory for each profile and both builds", () => {
+  const initialBytes = 64 * 2 ** 20;
+  const peakBytes = initialBytes + 64 * 2 ** 10;
+  const profiles = Object.fromEntries(["desktop", "mobile", "tv"].map((profile) => [
+    profile, { results: Object.fromEntries(["wasm-release", "wasm-threaded"].map((variant) => {
+      const peaks = [initialBytes, initialBytes, initialBytes, initialBytes, initialBytes];
+      if (profile === "mobile" && variant === "wasm-threaded") {
+        peaks[4] = peakBytes;
+      }
+      return [variant, {
+        samples: peaks.map((peakWasmHeapBytes) => ({ initialWasmHeapBytes: initialBytes, peakWasmHeapBytes })),
+        peakWasmHeapBytes: summarise(peaks),
+      }];
+    })) },
+  ]));
+  const results = playbackHeapResults(profiles);
+  assert.equal(results.length, 6);
+  assert.deepEqual(results.filter(({ passed }) => !passed), [
+    { profile: "mobile", variant: "wasm-threaded", initialBytes, peakBytes, limitBytes: initialBytes, passed: false },
+  ]);
 });
 
 const reportDir = process.env.LUX_WASM_STARTUP_REPORT_DIR;
@@ -72,6 +94,8 @@ test("reports real streaming instantiation and HLS playback for both bundles", {
       }
     }
   }
+  assert.deepEqual(playback.wasmHeapBudgets, playbackHeapResults(playback.profiles));
+  assert.ok(playback.wasmHeapBudgets.every(({ passed }) => passed));
   if (process.env.LUX_WASM_STARTUP_EXPECT_BASE === "1") {
     assert.ok(report.baseline);
   }
@@ -100,6 +124,7 @@ test("reports real streaming instantiation and HLS playback for both bundles", {
   }
   const markdown = await readFile(join(output, "startup.md"), "utf8");
   assert.match(markdown, /## HLS playback/);
+  assert.match(markdown, /## HLS fixture WASM linear memory budget/);
   assert.equal(markdown.includes("## Paired change against the pull request base"), Boolean(report.baseline));
   assert.equal(markdown.split("\n").filter((line) => /^\| (desktop|mobile|tv) \(/.test(line)).length, 6);
 });
