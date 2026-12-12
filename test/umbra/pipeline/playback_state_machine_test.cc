@@ -1351,6 +1351,259 @@ TEST_F(MachineTest, FastSeekCanUseNearestKeyframe) {
   EXPECT_EQ(current_time, MediaTime::FromMilliseconds(2000));
 }
 
+TEST_F(MachineTest, FastSeekWaitsForASourceThatScansForTheKeyFrame) {
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 1000;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  Pull();
+  const size_t port_seeks = Fake()->Seeks().size();
+  FastSeek(1600);
+  EXPECT_EQ(source_->scans,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(1600)}));
+  EXPECT_EQ(Fake()->Seeks().size(), port_seeks);
+  EXPECT_TRUE(source_->seeks.empty());
+  EXPECT_EQ(machine_->GetState(), S::kSeeking);
+  EXPECT_EQ(Pull(), (Names{"seeking"}));
+  const auto samples = Fake()->Samples().size();
+  Grant(kVideoTrack);
+  PortState(PlayerState::kReady);
+  PortState(PlayerState::kEndOfStream);
+  EXPECT_EQ(Fake()->Samples().size(), samples);
+  EXPECT_EQ(machine_->GetReadyState(), ReadyState::kHaveMetadata);
+  EXPECT_EQ(machine_->GetState(), S::kSeeking);
+  EXPECT_EQ(Pull(), Names{});
+
+  Do([this] {
+    source_->scan_resolved(
+        {.presentation_time = MediaTime::FromMilliseconds(900),
+         .decode_time = MediaTime::FromMilliseconds(900)});
+  });
+  ASSERT_EQ(Fake()->Seeks().size(), port_seeks + 1);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(900));
+  EXPECT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(900)}));
+  EXPECT_EQ(source_->seek_ticket, Fake()->Ticket());
+  MediaTime current_time;
+  Do([this, &current_time] { current_time = machine_->CurrentTime(); });
+  EXPECT_EQ(current_time, MediaTime::FromMilliseconds(900));
+  Feed(2);
+  PortState(PlayerState::kReady);
+  EXPECT_EQ(Pull(),
+            (Names{"timeupdate", "seeked", "canplay", "canplaythrough"}));
+}
+
+TEST_F(MachineTest, AScannedResolutionIsRecordedAsTheFastSeekResolution) {
+  const auto recorder = std::make_shared<CollectingRecorder>();
+  config_.evidence = recorder;
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 1000;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  FastSeek(2600);
+  EXPECT_TRUE(recorder->Records().empty());
+  Do([this] {
+    source_->scan_resolved(
+        {.presentation_time = MediaTime::FromMilliseconds(2000),
+         .decode_time = MediaTime::FromMilliseconds(2000)});
+  });
+  ASSERT_EQ(recorder->Records().size(), 1U);
+  const penumbra::EvidenceRecord fast = recorder->Records()[0];
+  EXPECT_EQ(fast.detail,
+            static_cast<uint8_t>(penumbra::EvidenceSeekMode::kFast));
+  EXPECT_EQ(fast.ticket, Fake()->Ticket());
+  EXPECT_EQ(fast.media_time_us, 2'600'000);
+  EXPECT_EQ(fast.value, 2'000'000);
+}
+
+TEST_F(MachineTest, ASeekThatReplacesAPendingResolutionIgnoresItsAnswer) {
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 1000;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  FastSeek(1600);
+  const auto stale = source_->scan_resolved;
+  ASSERT_TRUE(stale);
+  Seek(3000);
+  ASSERT_EQ(source_->seeks.size(), 1U);
+  const size_t port_seeks = Fake()->Seeks().size();
+  Do([&stale] {
+    stale({.presentation_time = MediaTime::FromMilliseconds(1000),
+           .decode_time = MediaTime::FromMilliseconds(1000)});
+  });
+  EXPECT_EQ(Fake()->Seeks().size(), port_seeks);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(3000));
+  EXPECT_EQ(source_->seeks.size(), 1U);
+}
+
+TEST_F(MachineTest, ReplacingAScanWithABufferedSeekRestartsTheSource) {
+  ToBuffered();
+  source_->scans_for_access_points = true;
+  FastSeek(2000);
+  const auto stale = source_->scan_resolved;
+  ASSERT_TRUE(stale);
+  Seek(300);
+  ASSERT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(300)}));
+  const auto ticket = Fake()->Ticket();
+  EXPECT_EQ(source_->seek_ticket, ticket);
+  Do([&stale] {
+    stale({.presentation_time = MediaTime::Zero(),
+           .decode_time = MediaTime::Zero()});
+  });
+  EXPECT_EQ(Fake()->Ticket(), ticket);
+  DeliverQueued();
+  Grant(kVideoTrack, 2);
+  EXPECT_EQ(WrittenMs(kVideoTrack, 0), (std::vector<int64_t>{300, 400}));
+}
+
+TEST_F(MachineTest, AnInlineScanCanLandInsideTheRetainedWindow) {
+  ToBuffered();
+  source_->scans_for_access_points = true;
+  source_->inline_scan_result =
+      SeekPoint{.presentation_time = MediaTime::FromMilliseconds(500),
+                .decode_time = MediaTime::FromMilliseconds(500)};
+  FastSeek(1100);
+  ASSERT_EQ(source_->scans.size(), 1U);
+  ASSERT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(500)}));
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(500));
+  DeliverAndReady();
+  EXPECT_NE(machine_->GetState(), S::kSeeking);
+  Grant(kVideoTrack, 2);
+  EXPECT_EQ(WrittenMs(kVideoTrack, 0), (std::vector<int64_t>{500, 600}));
+}
+
+TEST_F(MachineTest, LoadingAnotherSourceDiscardsAnUnfinishedScan) {
+  ToBuffered();
+  source_->scans_for_access_points = true;
+  FastSeek(2000);
+  const auto stale = source_->scan_resolved;
+  ASSERT_TRUE(stale);
+  Load();
+  Open();
+  const auto ticket = Fake()->Ticket();
+  Do([&stale] {
+    stale({.presentation_time = MediaTime::Zero(),
+           .decode_time = MediaTime::Zero()});
+  });
+  EXPECT_EQ(Fake()->Ticket(), ticket);
+  Preroll();
+  EXPECT_EQ(machine_->GetState(), S::kReady);
+}
+
+TEST_F(MachineTest, AFastSeekReplacingAFastSeekUsesOnlyTheLatestAnswer) {
+  Create();
+  Load(5000);
+  source_->keyframe_interval_ms = 1000;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  FastSeek(1600);
+  const auto first = source_->scan_resolved;
+  FastSeek(4200);
+  ASSERT_EQ(source_->scans.size(), 2U);
+  const size_t port_seeks = Fake()->Seeks().size();
+  Do([&first] {
+    first({.presentation_time = MediaTime::FromMilliseconds(1000),
+           .decode_time = MediaTime::FromMilliseconds(1000)});
+  });
+  EXPECT_EQ(Fake()->Seeks().size(), port_seeks);
+  Do([this] {
+    source_->scan_resolved(
+        {.presentation_time = MediaTime::FromMilliseconds(4000),
+         .decode_time = MediaTime::FromMilliseconds(4000)});
+  });
+  ASSERT_EQ(Fake()->Seeks().size(), port_seeks + 1);
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(4000));
+  EXPECT_EQ(source_->seeks,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(4000)}));
+}
+
+TEST_F(MachineTest, AnAccurateSeekNeverAsksTheSourceToScan) {
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 1000;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  Seek(1600);
+  EXPECT_TRUE(source_->scans.empty());
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(1600));
+}
+
+TEST_F(MachineTest, AFastSeekInsideTheStoreUsesItsKeyFramesInsteadOfScanning) {
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 300;
+  source_->mark_access_points = true;
+  source_->scans_for_access_points = true;
+  source_->Hold();
+  Open();
+  for (int i = 0; i < 3; ++i) {
+    DeliverQueued();
+  }
+  Feed(3);
+  PortState(PlayerState::kReady);
+  FastSeek(450);
+  EXPECT_TRUE(source_->scans.empty());
+  EXPECT_TRUE(source_->seeks.empty());
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(300));
+  Grant(kVideoTrack, 2);
+  EXPECT_EQ(WrittenMs(kVideoTrack, 0), (std::vector<int64_t>{300, 400}));
+}
+
+TEST_F(MachineTest, ANearestFastSeekInsideTheStoreUsesTheCloserKeyFrame) {
+  config_.fast_seek_snap = FastSeekSnap::kNearest;
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 300;
+  source_->mark_access_points = true;
+  source_->scans_for_access_points = true;
+  source_->Hold();
+  Open();
+  for (int i = 0; i < 3; ++i) {
+    DeliverQueued();
+  }
+  Feed(3);
+  PortState(PlayerState::kReady);
+  FastSeek(200);
+  EXPECT_TRUE(source_->scans.empty());
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(300));
+}
+
+TEST_F(MachineTest, AFastSeekOutsideTheStoreScansEvenWhenSomethingIsBuffered) {
+  Create();
+  Load();
+  source_->keyframe_interval_ms = 300;
+  source_->mark_access_points = true;
+  source_->scans_for_access_points = true;
+  Open();
+  Preroll();
+  FastSeek(2500);
+  EXPECT_EQ(source_->scans,
+            (std::vector<MediaTime>{MediaTime::FromMilliseconds(2500)}));
+}
+
+TEST_F(MachineTest, AFastSeekFallsBackWhenTheSourceDeclinesToScan) {
+  Create();
+  Load();
+  source_->scans_for_access_points = true;
+  source_->decline_scan = true;
+  source_->keyframe_interval_ms = 1000;
+  Open();
+  Preroll();
+  FastSeek(1600);
+  EXPECT_TRUE(source_->scans.empty());
+  EXPECT_EQ(Fake()->Seeks().back(), MediaTime::FromMilliseconds(1000));
+}
+
 TEST_F(MachineTest, SeekWhilePlayingWaitsThenPlaysAgain) {
   ToPlaying();
   source_->Hold();

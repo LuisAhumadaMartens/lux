@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -146,6 +147,26 @@ SeekPoint FakeSampleSource::ResolveSeek(penumbra::MediaTime position,
               penumbra::MediaTime::FromMilliseconds(presentation_ms),
           .decode_time = penumbra::MediaTime::FromMilliseconds(
               mode == SeekMode::kFast ? presentation_ms : previous_ms)};
+}
+
+bool FakeSampleSource::ScansForAccessPoints() const {
+  return control_->scans_for_access_points;
+}
+
+bool FakeSampleSource::ResolveSeekByScanning(
+    penumbra::MediaTime position, FastSeekSnap snap,
+    std::function<void(SeekPoint)> resolved) {
+  static_cast<void>(snap);
+  if (control_->decline_scan || !control_->scans_for_access_points) {
+    return false;
+  }
+  control_->scans.push_back(position);
+  if (control_->inline_scan_result.has_value()) {
+    resolved(*control_->inline_scan_result);
+  } else {
+    control_->scan_resolved = std::move(resolved);
+  }
+  return true;
 }
 
 void FakeSampleSource::Seek(penumbra::SeekTicket ticket,

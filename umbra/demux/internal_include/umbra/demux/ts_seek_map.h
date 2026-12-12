@@ -24,6 +24,9 @@ class TsSeekMap final : public SeekMap {
   [[nodiscard]] penumbra::TimeDelta Duration() const override;
   [[nodiscard]] std::optional<SeekPoint> SeekPointFor(
       penumbra::MediaTime target) const override;
+  [[nodiscard]] bool LocatesAccessPointsByScanning() const override {
+    return seekable_;
+  }
 
  private:
   bool seekable_ = false;

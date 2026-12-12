@@ -29,6 +29,15 @@ penumbra::MediaTime StartTime(const penumbra::EncodedSample& sample) {
   return *start;
 }
 
+std::optional<penumbra::MediaTime> AccessPointTime(
+    const penumbra::EncodedSample& sample) {
+  if (!sample.key_frame) {
+    return std::nullopt;
+  }
+  const auto time = penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kUp);
+  return time.has_value() && time->is_finite() ? time : std::nullopt;
+}
+
 penumbra::MediaTime EndTime(const penumbra::EncodedSample& sample,
                             penumbra::MediaTime start) {
   if (!start.is_finite()) {
@@ -425,10 +434,12 @@ std::optional<std::size_t> SampleStore::RestartIndex(
     return std::nullopt;
   }
   std::optional<std::size_t> restart;
+  std::optional<penumbra::MediaTime> latest;
   for (std::size_t index = 0; index < track.entries.size(); ++index) {
-    const Entry& entry = track.entries[index];
-    if (entry.sample.key_frame && entry.start.is_finite() &&
-        entry.start <= position) {
+    const auto time = AccessPointTime(track.entries[index].sample);
+    if (time.has_value() && *time <= position &&
+        (!latest.has_value() || *time >= *latest)) {
+      latest = time;
       restart = index;
     }
   }
@@ -449,6 +460,42 @@ bool SampleStore::Covers(penumbra::MediaTime position) const {
            start <= position && position <= track.buffered_end &&
            (position < track.buffered_end || track.ended);
   });
+}
+
+std::optional<SampleStore::AccessPoints> SampleStore::VideoAccessPointsAround(
+    penumbra::MediaTime position) const {
+  if (!Covers(position) || std::ranges::any_of(tracks_, &Track::replacing)) {
+    return std::nullopt;
+  }
+  const auto video =
+      std::ranges::find(tracks_, penumbra::StreamType::kVideo, &Track::type);
+  if (video == tracks_.end()) {
+    return std::nullopt;
+  }
+  AccessPoints points;
+  bool covered = video->ended && position == video->buffered_end;
+  for (const Entry& entry : video->entries) {
+    covered = covered || (entry.start.is_finite() && entry.start <= position &&
+                          (entry.start == position ||
+                           (entry.end.is_finite() && position < entry.end)));
+    const auto time = AccessPointTime(entry.sample);
+    if (!time.has_value()) {
+      continue;
+    }
+    if (*time <= position &&
+        (!points.before.has_value() || *time > *points.before)) {
+      points.before = *time;
+    } else if (*time > position &&
+               (!points.after.has_value() || *time < *points.after)) {
+      points.after = *time;
+    }
+  }
+  if (!covered ||
+      (points.before.has_value() && video->rewind_floor.is_finite() &&
+       *points.before < video->rewind_floor)) {
+    return std::nullopt;
+  }
+  return points;
 }
 
 bool SampleStore::Rewind(penumbra::MediaTime position) {

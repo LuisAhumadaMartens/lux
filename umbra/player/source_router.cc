@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -178,6 +179,14 @@ class RoutedSource final : public pipeline::SampleSource {
       penumbra::MediaTime position, pipeline::SeekMode mode,
       pipeline::FastSeekSnap snap) const override {
     return impl_->ResolveSeek(position, mode, snap);
+  }
+  [[nodiscard]] bool ScansForAccessPoints() const override {
+    return impl_->ScansForAccessPoints();
+  }
+  [[nodiscard]] bool ResolveSeekByScanning(
+      penumbra::MediaTime position, pipeline::FastSeekSnap snap,
+      std::function<void(pipeline::SeekPoint)> resolved) override {
+    return impl_->ResolveSeekByScanning(position, snap, std::move(resolved));
   }
   void Seek(penumbra::SeekTicket ticket,
             penumbra::MediaTime decode_position) override {
@@ -1312,6 +1321,18 @@ class RoutedSource final : public pipeline::SampleSource {
         return active_->ResolveSeek(position, mode, snap);
       }
       return {.presentation_time = position, .decode_time = position};
+    }
+
+    bool ScansForAccessPoints() const {
+      return !closed_ && active_ != nullptr && active_->ScansForAccessPoints();
+    }
+
+    bool ResolveSeekByScanning(
+        penumbra::MediaTime position, pipeline::FastSeekSnap snap,
+        std::function<void(pipeline::SeekPoint)> resolved) const {
+      return !closed_ && active_ != nullptr &&
+             active_->ResolveSeekByScanning(position, snap,
+                                            std::move(resolved));
     }
 
     void Seek(penumbra::SeekTicket ticket,

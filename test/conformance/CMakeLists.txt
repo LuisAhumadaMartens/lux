@@ -320,6 +320,9 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   lux_make_seek_scenario(fast-paused SEED 3 COUNT 100
     DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms} MODE fast PAUSED
     OUT_VAR _fast_paused)
+  lux_make_seek_scenario(fast-paused-ts SEED 3 COUNT 100
+    DURATION_US ${_seek_range_us} SETTLE_MS 200 MODE fast PAUSED
+    OUT_VAR _fast_paused_ts)
   lux_make_seek_scenario(storm-paused SEED 4 COUNT 100
     DURATION_US ${_seek_range_us} SETTLE_MS 400 STORM PAUSED
     OUT_VAR _storm_paused)
@@ -339,6 +342,15 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   endforeach()
   lux_add_evidence_test(NAME seek_random_accurate_frames CLIP stamped-h264-aac-ts
     SCENARIO "${_accurate_paused_ts}" CHECK_SEEKS all NO_END
+    REQUIRE C0 C3 C4 C10 C12
+    ALLOW replaced_seeks=0)
+  lux_add_evidence_test(NAME seek_random_fast_frames CLIP stamped-h264-aac-ts
+    SCENARIO "${_fast_paused_ts}" CHECK_SEEKS all NO_END
+    REQUIRE C0 C3 C4 C10 C12
+    ALLOW replaced_seeks=0)
+  lux_add_evidence_test(NAME seek_random_fast_nearest_frames CLIP stamped-h264-aac-ts
+    SCENARIO "${_fast_paused_ts}" CHECK_SEEKS all NO_END
+    SET playback.seek.fast_mode_snap=nearest
     REQUIRE C0 C3 C4 C10 C12
     ALLOW replaced_seeks=0)
   lux_add_evidence_test(NAME seek_storm_frames CLIP stamped-h264-aac-ts
