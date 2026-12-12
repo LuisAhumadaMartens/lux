@@ -134,8 +134,9 @@ release configuration. The vcpkg dependencies kept their release defaults.
 - **Filesystem off.** Set `CMAKE_EXE_LINKER_FLAGS_RELEASE` to `-sFILESYSTEM=0`, keeping the preset's
   common linker flags.
 
-Use a separate CMake build directory for each candidate and the report's `measure()` function for the same
-gzip and Brotli settings used in CI. See the compiler and link flag definitions in the
+Use a separate CMake build directory for each candidate. Pass the contents of the `.wasm` and `.mjs` files
+as buffers to `measure()` in `tools/wasm/size-report.mjs` to use the same gzip and Brotli settings as CI.
+See the compiler and link flag definitions in the
 [Emscripten optimisation guide](https://emscripten.org/docs/optimizing/Optimizing-Code.html).
 
 ```sh
@@ -157,8 +158,8 @@ cmake --build build/wasm-oz --target lux_web_bindings
 module and the glue. The extra Binaryen pass saves 43,996 raw bytes and 234 Brotli bytes. Turning off the
 filesystem leaves the glue size unchanged and adds 268 Brotli bytes to the module.
 
-The binding already uses a C ABI. TTML remains part of the core module. The FFmpeg add-on has its own scope
-and budget in #358.
+The binding already uses a C ABI. Reducing RTTI and splitting TTML out of the core module remain
+unmeasured. The FFmpeg add-on has its own scope and budget in #358.
 
 ### Chromium playback comparison
 
