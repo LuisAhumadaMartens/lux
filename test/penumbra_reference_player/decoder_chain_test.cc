@@ -709,6 +709,67 @@ TEST_F(ChainTest, AttributedDropsAreRecordedAndTheTriggerIsReported) {
   EXPECT_EQ(factory_.CreationAttempts("a"), 1U);
 }
 
+TEST_F(ChainTest, TheTriggerCarriesTheCodedHeightOfTheConfigurationInForce) {
+  settings_.dropped_frames_max_percent = 10;
+  settings_.dropped_frames_window_ms = 1000;
+  factory_.AddCandidate(Candidate("a"));
+  Create();
+  const auto fire = [this](int64_t start_ms) {
+    Run([this, start_ms] {
+      chain_->RecordFrameDue(TimeDelta::FromMilliseconds(start_ms));
+      chain_->RecordDroppedFrame(DropCause::kDecodeLate,
+                                 TimeDelta::FromMilliseconds(start_ms));
+      chain_->PollDropTrigger(TimeDelta::FromMilliseconds(start_ms + 1000));
+    });
+  };
+  fire(0);
+  ASSERT_EQ(observer_->triggers.size(), 1U);
+  EXPECT_EQ(observer_->triggers[0].coded_height, 360);
+  Grant("a", 2);
+  Write({Sample(0, true)});
+  Grant("a", 2);
+  Write({ChangeSample(1000, 1280)});
+  fire(10000);
+  ASSERT_EQ(observer_->triggers.size(), 2U);
+  EXPECT_EQ(observer_->triggers[1].coded_height, 720);
+}
+
+TEST_F(ChainTest, TheTriggerSeesTheConfigurationOfTheRecreatedDecoder) {
+  settings_.dropped_frames_max_percent = 10;
+  settings_.dropped_frames_window_ms = 1000;
+  factory_.AddCandidate(Candidate("a"), RejectsChanges());
+  Create();
+  Grant("a", 2);
+  Write({Sample(0, true)});
+  Grant("a", 2);
+  Write({ChangeSample(1000, 1920), Sample(2000)});
+  Run([this] {
+    chain_->RecordFrameDue(TimeDelta::FromMilliseconds(0));
+    chain_->RecordDroppedFrame(DropCause::kDecodeLate,
+                               TimeDelta::FromMilliseconds(0));
+    chain_->PollDropTrigger(TimeDelta::FromMilliseconds(1000));
+  });
+  ASSERT_EQ(observer_->triggers.size(), 1U);
+  EXPECT_EQ(observer_->triggers[0].coded_height, 1080);
+}
+
+TEST_F(ChainTest, RestartingTheDropWindowDiscardsTheCountsSoFar) {
+  settings_.dropped_frames_max_percent = 10;
+  settings_.dropped_frames_window_ms = 1000;
+  factory_.AddCandidate(Candidate("a"));
+  Create();
+  Run([this] {
+    chain_->RecordFrameDue(TimeDelta::FromMilliseconds(0));
+    chain_->RecordDroppedFrame(DropCause::kDecodeLate,
+                               TimeDelta::FromMilliseconds(0));
+    chain_->RestartDropWindow();
+    chain_->PollDropTrigger(TimeDelta::FromMilliseconds(500));
+    chain_->PollDropTrigger(TimeDelta::FromMilliseconds(2000));
+  });
+  EXPECT_TRUE(observer_->triggers.empty());
+  EXPECT_EQ(chain_->GetStats().drop_triggers, 0U);
+}
+
 TEST_F(ChainTest, StatisticsNameTheDecoderAndCountOutput) {
   factory_.AddCandidate(Candidate("gpu", DecoderKind::kHardware));
   Create();

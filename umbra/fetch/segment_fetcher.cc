@@ -640,7 +640,11 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
                                         const StreamRestart& restart);
   void OnBufferChanged();
   void Retry(StreamKind kind);
+  void AddScheduleHold();
+  void ReleaseScheduleHold();
   [[nodiscard]] LoaderState State(StreamKind kind) const;
+  [[nodiscard]] std::optional<penumbra::TimeDelta> NextSegmentDuration(
+      StreamKind kind) const;
   [[nodiscard]] size_t InFlightRequests() const { return requests_.size(); }
   [[nodiscard]] size_t InitCacheSize() const { return cache_.size(); }
 
@@ -722,6 +726,7 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
   MediaTime position_;
   bool scheduling_ = false;
   bool dirty_ = false;
+  size_t schedule_holds_ = 0;
   base::SequenceChecker sequence_;
 };
 
@@ -987,6 +992,19 @@ void SegmentFetcher::Impl::OnBufferChanged() {
   Schedule();
 }
 
+void SegmentFetcher::Impl::AddScheduleHold() {
+  assert(sequence_.CalledOnValidSequence());
+  ++schedule_holds_;
+}
+
+void SegmentFetcher::Impl::ReleaseScheduleHold() {
+  assert(sequence_.CalledOnValidSequence());
+  assert(schedule_holds_ != 0);
+  if (--schedule_holds_ == 0) {
+    Schedule();
+  }
+}
+
 void SegmentFetcher::Impl::Retry(StreamKind kind) {
   assert(sequence_.CalledOnValidSequence());
   Stream& stream = StreamOf(kind);
@@ -1023,8 +1041,43 @@ LoaderState SegmentFetcher::Impl::State(StreamKind kind) const {
   return LoaderState::kIdle;
 }
 
+std::optional<penumbra::TimeDelta> SegmentFetcher::Impl::NextSegmentDuration(
+    StreamKind kind) const {
+  const Stream& stream = StreamOf(kind);
+  if (!stream.selected || !stream.error.ok() || stream.end_reported) {
+    return std::nullopt;
+  }
+  const auto queued = std::ranges::find_if(stream.queue, [](const Item& item) {
+    return item.kind == ItemKind::kMedia && item.state == ItemState::kQueued;
+  });
+  if (queued != stream.queue.end()) {
+    return queued->segment.duration;
+  }
+  const manifest::SegmentIndex* index = stream.provider.Index();
+  if (index == nullptr) {
+    return std::nullopt;
+  }
+  MediaTime frontier = stream.restart.has_value()
+                           ? RestartStart(*index, *stream.restart)
+                           : stream.frontier;
+  for (;;) {
+    const auto position = LocateNext(*index, frontier);
+    if (!position.has_value()) {
+      return std::nullopt;
+    }
+    const manifest::Segment segment = index->At(*position);
+    if (segment.End() <= frontier) {
+      return std::nullopt;
+    }
+    if (!segment.gap) {
+      return segment.duration;
+    }
+    frontier = segment.End();
+  }
+}
+
 void SegmentFetcher::Impl::Schedule() {
-  if (scheduling_) {
+  if (scheduling_ || schedule_holds_ != 0) {
     dirty_ = true;
     return;
   }
@@ -2099,10 +2152,43 @@ std::optional<uint64_t> SegmentFetcher::RestartStream(
 
 void SegmentFetcher::OnBufferChanged() { impl_->OnBufferChanged(); }
 
+SegmentFetcher::Hold SegmentFetcher::HoldScheduling() {
+  impl_->AddScheduleHold();
+  return Hold(impl_);
+}
+
+SegmentFetcher::Hold::Hold(std::shared_ptr<Impl> impl)
+    : impl_(std::move(impl)) {}
+
+SegmentFetcher::Hold::Hold(Hold&& other) noexcept
+    : impl_(std::move(other.impl_)) {}
+
+SegmentFetcher::Hold& SegmentFetcher::Hold::operator=(Hold&& other) noexcept {
+  if (this != &other) {
+    Release();
+    impl_ = std::move(other.impl_);
+  }
+  return *this;
+}
+
+SegmentFetcher::Hold::~Hold() { Release(); }
+
+void SegmentFetcher::Hold::Release() {
+  if (impl_ != nullptr) {
+    const std::shared_ptr<Impl> impl = std::move(impl_);
+    impl->ReleaseScheduleHold();
+  }
+}
+
 void SegmentFetcher::Retry(StreamKind kind) { impl_->Retry(kind); }
 
 LoaderState SegmentFetcher::State(StreamKind kind) const {
   return impl_->State(kind);
+}
+
+std::optional<penumbra::TimeDelta> SegmentFetcher::NextSegmentDuration(
+    StreamKind kind) const {
+  return impl_->NextSegmentDuration(kind);
 }
 
 size_t SegmentFetcher::InFlightRequests() const {

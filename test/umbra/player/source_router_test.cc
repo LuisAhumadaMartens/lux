@@ -405,16 +405,22 @@ TEST_F(SourceRouterTest, ForwardsTrackRestartsToTheAdaptiveSource) {
   bool unseeked = true;
   bool selected = false;
   bool restarted = false;
+  bool cleared = false;
+  pipeline::VideoReplacement automatic =
+      pipeline::VideoReplacement::kUnavailable;
+  pipeline::VideoReplacement manual = pipeline::VideoReplacement::kAvailable;
   ASSERT_TRUE(runner_->PostTask([&] {
     unseeked = routed->RestartTrack(ticket, kVideoTrack, window);
     selected = routed->SelectVideoTrack(high->id);
     routed->Seek(ticket, penumbra::MediaTime::Zero());
+    manual = routed->VideoReplacementBelow(1000);
     restarted = routed->RestartTrack(ticket, kVideoTrack, window);
   }));
   environment_.RunUntilIdle();
   EXPECT_FALSE(unseeked);
   EXPECT_TRUE(selected);
   EXPECT_TRUE(restarted);
+  EXPECT_EQ(manual, pipeline::VideoReplacement::kUnavailable);
   ASSERT_TRUE(runner_->PostTask(
       [&] { routed->RequestSamples(ticket, kVideoTrack, 4); }));
   serve();
@@ -425,6 +431,13 @@ TEST_F(SourceRouterTest, ForwardsTrackRestartsToTheAdaptiveSource) {
   EXPECT_NE(std::ranges::find(urls, "https://media.test/high_1.ts"),
             urls.end());
   EXPECT_EQ(std::ranges::find(urls, "https://media.test/low_1.ts"), urls.end());
+  ASSERT_TRUE(runner_->PostTask([&] {
+    cleared = routed->ClearVideoTrackSelection();
+    automatic = routed->VideoReplacementBelow(1000);
+  }));
+  environment_.RunUntilIdle();
+  EXPECT_TRUE(cleared);
+  EXPECT_NE(automatic, pipeline::VideoReplacement::kUnavailable);
   ASSERT_TRUE(runner_->PostTask([&] { routed->Close(); }));
   environment_.RunUntilIdle();
 }

@@ -9,6 +9,11 @@
 
 namespace lux::cli {
 
+struct DisplaySize {
+  std::int32_t width = 0;
+  std::int32_t height = 0;
+};
+
 struct Options {
   std::string source;
   std::vector<std::string> assignments;
@@ -18,6 +23,7 @@ struct Options {
   std::optional<std::string> trace_categories;
   std::optional<std::string> evidence_path;
   std::optional<std::string> scenario_path;
+  std::optional<DisplaySize> display_size;
   bool headless = false;
   bool list_settings = false;
   bool stats = false;

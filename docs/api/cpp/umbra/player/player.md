@@ -86,6 +86,17 @@ Creates the build's default port without a visible window or audio device where 
 With the desktop port and `headless = false`, create a `lux::desktop_ui::DesktopWindow` before loading video.
 Without an attached window, desktop video sink creation fails.
 
+\var umbra::player::PlayerOptions::headless_display_width
+Width in pixels of the display that a headless desktop port reports as the video area. Together with
+`headless_display_height` it lets a test or a batch run choose the rendition cap that a window of that size would
+give. Both values must be positive for the size to apply. When either is zero or negative, the headless port reports
+an unknown display and selection is not capped by display size. A port that is not headless ignores the values.
+Defaults to 0.
+
+\var umbra::player::PlayerOptions::headless_display_height
+Height in pixels of the display that a headless desktop port reports as the video area. See
+`headless_display_width`. Defaults to 0.
+
 \var umbra::player::PlayerOptions::ca_bundle_path
 Optional path to a PEM CA bundle for the default desktop port's HTTPS transport. It replaces the default trust
 bundle for this player; certificate chain and hostname verification remain enabled. When unset, the default trust

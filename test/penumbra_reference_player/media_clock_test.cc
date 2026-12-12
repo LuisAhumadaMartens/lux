@@ -545,6 +545,51 @@ TEST(MediaClockTest, ResetRejectsObservationsFromBeforeSeek) {
   EXPECT_EQ(clock.Now(6'100'000), MediaTime::FromMilliseconds(200));
 }
 
+TEST(MediaClockTest, ResyncBoundsAreWallTimeAtTheAudibleRate) {
+  for (const double rate : {0.5, 1.0, 2.0}) {
+    for (const int lag_ms : {-41, -40, 60, 61}) {
+      SCOPED_TRACE(::testing::Message()
+                   << "rate " << rate << " lag " << lag_ms);
+      MediaClock clock;
+      clock.Reset(MediaTime::FromSeconds(1), 0);
+      clock.SetRate(1.0, 0);
+      clock.SetPaused(false, 0);
+      const MediaTime audio = MediaTime::FromMicroseconds(
+          1'000'000 - static_cast<int64_t>(lag_ms * 1000 * rate));
+      EXPECT_EQ(clock.UpdateAudio({.media_time = audio,
+                                   .output_latency = TimeDelta::Zero(),
+                                   .audio_offset = TimeDelta::Zero(),
+                                   .observed_at_us = 0},
+                                  0, rate),
+                lag_ms < -40 || lag_ms > 60);
+    }
+  }
+}
+
+TEST(MediaClockTest, ResyncUsesTheQueuedRateAcrossAnAudioRateChange) {
+  for (const int latency_ms : {50, 70}) {
+    SCOPED_TRACE(latency_ms);
+    MediaClock clock;
+    clock.Reset(MediaTime::FromSeconds(1), 0);
+    clock.SetRate(0.5, 0);
+    clock.SetPaused(false, 0);
+    EXPECT_FALSE(
+        clock.UpdateAudio({.media_time = MediaTime::FromMilliseconds(995),
+                           .output_latency = TimeDelta::Zero(),
+                           .audio_offset = TimeDelta::Zero(),
+                           .observed_at_us = 0},
+                          0, 0.5));
+    clock.SetRate(2.0, 10'000);
+    EXPECT_EQ(clock.UpdateAudio(
+                  {.media_time = MediaTime::FromSeconds(1),
+                   .output_latency = TimeDelta::FromMilliseconds(latency_ms),
+                   .audio_offset = TimeDelta::Zero(),
+                   .observed_at_us = 10'000},
+                  10'000, 2.0),
+              latency_ms == 70);
+  }
+}
+
 TEST(MediaClockTest, BackwardAudioResyncHoldsUntilAudioCatchesUp) {
   MediaClock clock;
   clock.Reset(MediaTime::Zero(), 0);
@@ -737,7 +782,7 @@ TEST(MediaClockTest, CompletedLatencySlewAcrossSignedTimestampRange) {
   clock.Reset(MediaTime::FromSeconds(1), kStart);
   clock.SetRate(1e-18, kStart);
   clock.SetPaused(false, kStart);
-  clock.UpdateAudio({.media_time = MediaTime::FromMicroseconds(1'000'004),
+  clock.UpdateAudio({.media_time = MediaTime::FromSeconds(1),
                      .output_latency = TimeDelta::FromMicroseconds(4),
                      .audio_offset = TimeDelta::Zero(),
                      .observed_at_us = kStart},

@@ -95,6 +95,12 @@ foreach(_case IN ITEMS mp4 ts webm mkv)
     LABELS "cli_integration")
 endforeach()
 
+add_test(NAME lux_cli_headless_display_size
+  COMMAND $<TARGET_FILE:lux-cli> --headless --display-size 640x360
+    "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures/progressive_faststart.mp4")
+set_tests_properties(lux_cli_headless_display_size PROPERTIES
+  LABELS "cli_integration")
+
 if(APPLE)
   foreach(_codec IN ITEMS h264 hevc)
     add_test(NAME lux_cli_headless_videotoolbox_${_codec}

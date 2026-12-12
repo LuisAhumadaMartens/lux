@@ -156,8 +156,8 @@ acceptance criterion requires a calibrated built-in or wired output.
 
 The CTest `av_sync_capture_integration` exercises the capture runner at 1.0x.
 The same integration script accepts a final rate argument. CTest registers it
-at 1.5x and 2.0x as `av_sync_capture_integration_rate_1.5` and
-`av_sync_capture_integration_rate_2.0`. A rated run generates a clip whose
+at 0.5x, 1.5x and 2.0x as `av_sync_capture_integration_rate_0.5`,
+`av_sync_capture_integration_rate_1.5` and `av_sync_capture_integration_rate_2.0`. A rated run generates a clip whose
 length is twelve seconds multiplied by the larger of one and the rate, so that
 about twelve wall-clock seconds of playback remain, and a 100 ms beep. The
 default beep lasts 10 ms (`generate_clip.py --beep-ms`). The time-stretcher
@@ -208,20 +208,18 @@ during preroll stretch at the requested rate. Before that fix the first second
 of a 0.5x capture played unstretched and the clock and audio then disagreed by
 up to 90 ms for the rest of the run.
 
-At 1.0x, 1.5x and 2.0x the strict check passes with steady-state offsets under
-about 15 ms. At 0.5x the flashes and beeps keep the correct 2 s spacing and the
-offsets are stable from run to run, but the audio lags the video by about 13 ms
-at the median and up to 35 ms for single beeps, which exceeds the 20 ms target.
-The desktop audio converter stretches each decoder buffer on its own, so the
-window of its overlap search covers most of a 1024-frame buffer and the onset of
-a transient moves within the buffer. A streaming stretcher that carries state
-across buffers is the remaining work for 0.5x, and the strict 0.5x check is not
-registered as a CTest until it passes.
+At 0.5x, 1.0x, 1.5x and 2.0x the strict check passes with steady-state offsets
+inside the ADR-0024 bounds. At 0.5x the flashes and beeps keep the correct 2 s
+spacing, because the desktop audio converter stretches the decoded audio as one
+stream across buffers.
 
 The capture presenter takes frames at the player's media time, which the runner
 publishes from the main loop with `AvSyncCapture::SetPlayerMediaTime`. A port
 without a published time falls back to a fixed-rate monotonic clock that starts
-at the first frame. The capture proves startup and steady-state alignment of
-twelve-second clips at 1.0x, 1.5x and 2.0x. It cannot prove #92 clock-sync
-acceptance at 0.5x, across a ten-minute clip, or across buffering, pause, seek
-or rate changes until those captures pass.
+at the first frame. The short captures prove startup and steady-state alignment of twelve-second
+clips at 0.5x, 1.0x, 1.5x and 2.0x. The conformance evidence tests
+`half_speed` and `double_speed` play a whole clip at each rate and check the
+presented frames, audio continuity and the clock rate; the
+[conformance README](../conformance/README.md#ten-minute-playback-at-half-and-double-speed)
+describes their ten-minute variants. A capture across buffering, pause, seek or
+rate changes does not exist yet.

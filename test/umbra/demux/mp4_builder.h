@@ -37,7 +37,7 @@ Bytes FullBox(std::string_view type, uint8_t version, uint32_t flags,
 Bytes Concat(const std::vector<Bytes>& parts);
 Bytes FromHex(std::string_view hex);
 
-enum class TestCodec : uint8_t { kAvc, kAac, kUnknown };
+enum class TestCodec : uint8_t { kAvc, kAac, kUnknown, kHevc };
 
 struct SampleSpec {
   uint32_t size = 100;

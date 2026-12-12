@@ -1,6 +1,7 @@
 #ifndef PENUMBRA_INTERFACE_COMPONENTS_H_
 #define PENUMBRA_INTERFACE_COMPONENTS_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
@@ -44,12 +45,23 @@ class VideoFrameSource {
   }
 };
 
+struct DisplayBox {
+  int32_t width = 0;
+  int32_t height = 0;
+
+  friend constexpr bool operator==(const DisplayBox&,
+                                   const DisplayBox&) = default;
+};
+
 class VideoSink {
  public:
   virtual ~VideoSink() = default;
   virtual absl::Status Start(std::shared_ptr<VideoFrameSource> frames) = 0;
   virtual absl::Status SetBounds(OutputBounds bounds) = 0;
   virtual absl::Status Stop() = 0;
+  [[nodiscard]] virtual DisplayBox GetDisplayBox() const {
+    return DisplayBox{};
+  }
 };
 
 class AudioSource {

@@ -26,7 +26,8 @@ class HeadlessVideoSink final : public VideoSink {
 
   HeadlessVideoSink(std::shared_ptr<ControlTaskRunner> control,
                     ClockSource clock,
-                    std::shared_ptr<SurfacePathTally> paths = nullptr);
+                    std::shared_ptr<SurfacePathTally> paths = nullptr,
+                    DisplayBox display = DisplayBox{});
   HeadlessVideoSink(const HeadlessVideoSink&) = delete;
   HeadlessVideoSink& operator=(const HeadlessVideoSink&) = delete;
   ~HeadlessVideoSink() override;
@@ -34,6 +35,7 @@ class HeadlessVideoSink final : public VideoSink {
   absl::Status Start(std::shared_ptr<VideoFrameSource> frames) override;
   absl::Status SetBounds(OutputBounds bounds) override;
   absl::Status Stop() override;
+  [[nodiscard]] DisplayBox GetDisplayBox() const override { return display_; }
 
  private:
   struct State {
@@ -56,6 +58,7 @@ class HeadlessVideoSink final : public VideoSink {
                       const std::optional<DecodedVideoFrame>& frame);
 
   std::shared_ptr<State> state_;
+  DisplayBox display_;
   bool started_ = false;
   bool stopped_ = false;
 };

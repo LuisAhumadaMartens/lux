@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "require": ["C0"],
+  "ends": true,
+  "video": {
+    "frame_rate": [25, 1],
+    "frames": 15000,
+    "key_frame_interval": 25,
+    "streams": {
+      "0": {"first_pts_us": 0}
+    }
+  },
+  "audio": {}
+}

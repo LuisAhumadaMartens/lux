@@ -1,6 +1,7 @@
 #ifndef UMBRA_PIPELINE_PROGRESSIVE_SOURCE_H_
 #define UMBRA_PIPELINE_PROGRESSIVE_SOURCE_H_
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -47,6 +48,10 @@ class ProgressiveSource final : public SampleSource {
   [[nodiscard]] SeekPoint ResolveSeek(penumbra::MediaTime position,
                                       SeekMode mode,
                                       FastSeekSnap snap) const override;
+  [[nodiscard]] bool ScansForAccessPoints() const override;
+  [[nodiscard]] bool ResolveSeekByScanning(
+      penumbra::MediaTime position, FastSeekSnap snap,
+      std::function<void(SeekPoint)> resolved) override;
   void Seek(penumbra::SeekTicket ticket,
             penumbra::MediaTime decode_position) override;
   void Close() override;

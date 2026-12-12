@@ -11,7 +11,8 @@
 namespace penumbra {
 namespace {
 
-constexpr int64_t kResyncThresholdUs = 60'000;
+constexpr int64_t kMaxAudioLeadUs = 40'000;
+constexpr int64_t kMaxAudioLagUs = 60'000;
 constexpr double kMaxCorrectionRate = 0.0025;
 constexpr int64_t kMin = std::numeric_limits<int64_t>::min() + 2;
 constexpr int64_t kMax = std::numeric_limits<int64_t>::max() - 1;
@@ -84,6 +85,8 @@ struct MediaClock::State {
   void Observe(int64_t media_us, int64_t observed_us, double rate);
   [[nodiscard]] double LatestRate() const;
   [[nodiscard]] int64_t AudiblePosition(absl::int128 read_us) const;
+  [[nodiscard]] bool OutsideResyncBounds(int64_t current, int64_t audible,
+                                         absl::int128 heard_at) const;
   [[nodiscard]] int64_t AdvanceAnchor(absl::int128 wall_elapsed_us,
                                       absl::int128 compensation) const;
 
@@ -135,6 +138,15 @@ int64_t MediaClock::State::AudiblePosition(absl::int128 read_us) const {
     return Advance(prior_media_us, read_us - prior_observed_us, prior_rate);
   }
   return Advance(audio_media_us, read_us - audio_observed_us, LatestRate());
+}
+
+bool MediaClock::State::OutsideResyncBounds(int64_t current, int64_t audible,
+                                            absl::int128 heard_at) const {
+  if (current < audible) {
+    return current < AudiblePosition(heard_at - kMaxAudioLeadUs);
+  }
+  return current > audible &&
+         current > AudiblePosition(heard_at + kMaxAudioLagUs);
 }
 
 int64_t MediaClock::State::AdvanceAnchor(absl::int128 wall_elapsed_us,
@@ -349,8 +361,8 @@ bool MediaClock::UpdateAudio(const AudioClockUpdate& update,
   const auto compensation = (slewing || stale_slew_update)
                                 ? state.WallCompensationAt(monotonic_us)
                                 : absl::int128{latency} + offset;
-  const int64_t raw =
-      state.AudiblePosition(absl::int128{reference_us} - compensation);
+  const absl::int128 heard_at = absl::int128{reference_us} - compensation;
+  const int64_t raw = state.AudiblePosition(heard_at);
   const int64_t current = Now(monotonic_us).InMicroseconds();
   const uint64_t elapsed = Elapsed(monotonic_us, state.anchor_monotonic_us);
   const int64_t difference = SaturatingDifference(raw, current);
@@ -365,8 +377,7 @@ bool MediaClock::UpdateAudio(const AudioClockUpdate& update,
     state.anchor_media_us = current;
     state.anchor_monotonic_us = monotonic_us;
   } else if (!state.paused && state.playback_rate > 0.0 && !slewing &&
-             (difference > kResyncThresholdUs ||
-              difference < -kResyncThresholdUs)) {
+             state.OutsideResyncBounds(current, raw, heard_at)) {
     jumped = true;
     if (difference > 0) {
       state.anchor_media_us = raw;
@@ -406,9 +417,8 @@ void MediaClock::SlewAudioLatency(TimeDelta latency, TimeDelta audio_offset,
   const auto compensation = state.WallCompensationAt(monotonic_us);
   if (state.audio_active && !state.paused &&
       monotonic_us >= state.audio_observed_us) {
-    const int64_t audible =
-        state.AudiblePosition(absl::int128{monotonic_us} - compensation);
-    if (SaturatingDifference(now_us, audible) > kResyncThresholdUs) {
+    const absl::int128 heard_at = absl::int128{monotonic_us} - compensation;
+    if (now_us > state.AudiblePosition(heard_at + kMaxAudioLagUs)) {
       state.holding_for_audio = true;
     }
   }

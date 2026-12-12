@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -148,6 +149,26 @@ SeekPoint FakeSampleSource::ResolveSeek(penumbra::MediaTime position,
               mode == SeekMode::kFast ? presentation_ms : previous_ms)};
 }
 
+bool FakeSampleSource::ScansForAccessPoints() const {
+  return control_->scans_for_access_points;
+}
+
+bool FakeSampleSource::ResolveSeekByScanning(
+    penumbra::MediaTime position, FastSeekSnap snap,
+    std::function<void(SeekPoint)> resolved) {
+  static_cast<void>(snap);
+  if (control_->decline_scan || !control_->scans_for_access_points) {
+    return false;
+  }
+  control_->scans.push_back(position);
+  if (control_->inline_scan_result.has_value()) {
+    resolved(*control_->inline_scan_result);
+  } else {
+    control_->scan_resolved = std::move(resolved);
+  }
+  return true;
+}
+
 void FakeSampleSource::Seek(penumbra::SeekTicket ticket,
                             penumbra::MediaTime decode_position) {
   control_->seek_ticket = ticket;
@@ -227,11 +248,13 @@ bool FakeSampleSource::SelectVideoTrack(std::string_view id) {
     track.selected = track.id == id;
   }
   control_->video_selections.emplace_back(id);
+  control_->video_selection_manual = true;
   return true;
 }
 
 bool FakeSampleSource::ClearVideoTrackSelection() {
   ++control_->video_selection_clears;
+  control_->video_selection_manual = false;
   const auto automatic = std::ranges::find_if(
       control_->description.video_tracks,
       [](const umbra::player::VideoTrack& track) {
@@ -242,6 +265,12 @@ bool FakeSampleSource::ClearVideoTrackSelection() {
                      track.id == automatic->id;
   }
   return true;
+}
+
+VideoReplacement FakeSampleSource::VideoReplacementBelow(int32_t height) {
+  control_->replacement_queries.push_back(height);
+  return control_->video_selection_manual ? VideoReplacement::kUnavailable
+                                          : control_->video_replacement;
 }
 
 std::string FakeSampleSource::SelectedAudioTrackId() const {
