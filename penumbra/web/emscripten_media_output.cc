@@ -1,6 +1,7 @@
 #include "penumbra/web/emscripten_media_output.h"
 
-#include <emscripten.h>
+#include <emscripten/em_js.h>
+#include <emscripten/em_macros.h>
 
 #include <cmath>
 #include <cstddef>
@@ -11,7 +12,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include "absl/time/time.h"
@@ -20,6 +20,7 @@
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/web/mse/media_source_driver.h"
 #include "penumbra/web/port/web_port.h"
+#include "penumbra/web/webcodecs/output_path.h"
 
 namespace penumbra::web {
 namespace {
@@ -40,6 +41,12 @@ EM_JS(int, MediaOutputSupportsType, (int output, const char* mime_type), {
 
 EM_JS(int, MediaOutputSupportsChangeType, (int output),
       { return Module.LuxMediaOutputs.supportsChangeType(output) ? 1 : 0; });
+
+EM_JS(int, MediaOutputPreferredPath, (int output),
+      { return Module.LuxMediaOutputs.preferredOutputPath(output); });
+
+EM_JS(int, MediaOutputDeviceRequiresMse, (int output),
+      { return Module.LuxMediaOutputs.deviceRequiresMse(output) ? 1 : 0; });
 
 EM_JS(void, CreateMediaSourceController, (int output, uintptr_t core),
       { Module.LuxMediaOutputs.createController(output, core); });
@@ -241,6 +248,21 @@ class Output final : public MediaOutput {
 
   [[nodiscard]] bool SupportsChangeType() const override {
     return MediaOutputSupportsChangeType(output_) != 0;
+  }
+
+  [[nodiscard]] OutputPathPreference PreferredOutputPath() const override {
+    switch (MediaOutputPreferredPath(output_)) {
+      case static_cast<int>(OutputPathPreference::kMse):
+        return OutputPathPreference::kMse;
+      case static_cast<int>(OutputPathPreference::kWebCodecs):
+        return OutputPathPreference::kWebCodecs;
+      default:
+        return OutputPathPreference::kAuto;
+    }
+  }
+
+  [[nodiscard]] bool DeviceRequiresMse() const override {
+    return MediaOutputDeviceRequiresMse(output_) != 0;
   }
 
   std::unique_ptr<MediaSourceDriver> CreateDriver() override {

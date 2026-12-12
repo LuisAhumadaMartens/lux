@@ -16,6 +16,7 @@
 #include "penumbra/web/mse/mse_player.h"
 #include "penumbra/web/port/http_byte_stream_provider.h"
 #include "penumbra/web/webcodecs/frame_output.h"
+#include "penumbra/web/webcodecs/output_path.h"
 
 namespace penumbra::web {
 
@@ -26,6 +27,10 @@ class MediaOutput {
       std::string_view mime_type) const = 0;
   [[nodiscard]] virtual bool SupportsChangeType() const = 0;
   virtual std::unique_ptr<MediaSourceDriver> CreateDriver() = 0;
+  [[nodiscard]] virtual OutputPathPreference PreferredOutputPath() const {
+    return OutputPathPreference::kAuto;
+  }
+  [[nodiscard]] virtual bool DeviceRequiresMse() const { return false; }
 };
 
 struct WebPortOptions {

@@ -10,6 +10,7 @@ import {
   setRequestHook
 } from "./lux.mjs";
 import { settingKinds } from "./generated/settings.mjs";
+import { createMediaOutputs } from "./media_output.mjs";
 
 const errorCatalogue = JSON.parse(
   readFileSync(new URL("./generated/error_catalogue.json", import.meta.url), "utf8"));
@@ -1209,6 +1210,37 @@ test("typed settings reject values of the wrong type before calling the module",
   assert.throws(() => player.setSetting("network.cmcd.mode", 3), TypeError);
   assert.equal(module.stored.size, 0);
   player.dispose();
+});
+
+test("output path preferences are forwarded only to the player's claimed output", () => {
+  const module = createSettingsModule();
+  const create = module._lux_player_create;
+  const outputs = [];
+  module._lux_player_create = function (config, output) {
+    outputs.push(this.LuxMediaOutputs.claim());
+    return create.call(this, config, output);
+  };
+  const first = LuxPlayer.create(module, { video: new EventTarget() });
+  const second = LuxPlayer.create(module, { video: new EventTarget() });
+  const path = (index) => module.LuxMediaOutputs.preferredOutputPath(outputs[index]);
+  assert.deepEqual([path(0), path(1)], [0, 0]);
+  first.setSetting("engine.output_path", "webcodecs");
+  second.setSetting("engine.output_path", "mse");
+  assert.deepEqual([path(0), path(1)], [2, 1]);
+  module._lux_settings_set = () => 1;
+  assert.throws(() => first.setSetting("engine.output_path", "invalid"));
+  assert.equal(path(0), 2);
+  first.dispose();
+  second.dispose();
+});
+
+test("ManagedMediaSource requires MSE only when standard MediaSource is absent", () => {
+  const standard = { MediaSource: class {} };
+  const managed = { ManagedMediaSource: class {} };
+  const requiresMse = (api) => createMediaOutputs({}, api).deviceRequiresMse();
+  assert.deepEqual(
+    [requiresMse({}), requiresMse(standard), requiresMse(managed), requiresMse({ ...standard, ...managed })],
+    [false, false, true, false]);
 });
 
 test("list, double and duration settings round trip", () => {

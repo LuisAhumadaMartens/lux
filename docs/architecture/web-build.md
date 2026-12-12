@@ -118,7 +118,11 @@ mobile and TV memory and startup budgets remain open.
 
 ## Release optimisation experiments
 
-The release presets use `-O3` with SIMD. The experiment rebuilt the single-threaded `lux_web_bindings` target
+The release presets use `-Oz` with SIMD to keep the WebCodecs reference player within the module size
+budgets. Wiring in the player also increased the size of the generated WebAssembly export bindings.
+The single-threaded raw JavaScript limit is 47,000 bytes. The compressed JavaScript limits still apply.
+
+The experiment below rebuilt the single-threaded `lux_web_bindings` target from an `-O3` baseline
 at `91e3932949b5` on macOS arm64 (Apple M5 Max) with Emscripten 6.0.13. Each candidate started from the same
 release configuration. The vcpkg dependencies kept their release defaults.
 

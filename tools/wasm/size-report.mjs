@@ -43,11 +43,12 @@ export function largestFunctions(metrics, symbolMap, limit = 30) {
     if (!match) continue;
     const [, label, bytes] = match;
     const index = indices.get(label);
-    const name = symbols.get(index);
-    if (name === undefined) throw new Error(`Missing symbol for function ${label} (WASM index ${index ?? "unknown"})`);
+    if (index === undefined) throw new Error(`Missing WASM index for function ${label}`);
+    const name = symbols.get(index) ?? `<WASM function ${index}>`;
     functions.push({ index, name, bytes: Number(bytes) });
   }
   if (functions.length === 0) throw new Error("wasm-opt returned no function metrics");
+  if (symbols.size === 0) throw new Error("WASM symbol map is empty");
   return functions.sort((a, b) => b.bytes - a.bytes || a.index - b.index).slice(0, limit);
 }
 
@@ -102,7 +103,7 @@ export function report(buildRoot, outputDir, budgets, wasmOpt, baselineRoot) {
       functions.map((entry) => `${entry.bytes}\t${entry.name}`).join("\n") + "\n");
   }
   if (baselineRoot) lines.push("", "Deltas are current minus baseline bytes.", "");
-  lines.push("", "The function lists rank compiled symbols by code bytes in each current WASM build.", "");
+  lines.push("", "The function lists rank functions by code bytes and use indices for unnamed functions.", "");
   if (failures.length) lines.push("## Budget failures", "", ...failures.map((failure) => `- ${failure}`), "");
   writeFileSync(join(outputDir, "sizes.json"), JSON.stringify(results, null, 2) + "\n");
   writeFileSync(join(outputDir, "sizes.md"), lines.join("\n"));

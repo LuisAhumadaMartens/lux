@@ -77,6 +77,8 @@ function median(intervals) {
 
 export class CanvasPresenter {
   #canvas;
+  #video;
+  #previousVisibility = null;
   #frameRegistry;
   #onTick;
   #onRestored;
@@ -95,13 +97,14 @@ export class CanvasPresenter {
   #intervals = [];
 
   constructor({
-    canvas, frameRegistry, onTick, onRestored,
+    canvas, video, frameRegistry, onTick, onRestored,
     requestAnimationFrame = globalThis.requestAnimationFrame?.bind(globalThis),
     cancelAnimationFrame = globalThis.cancelAnimationFrame?.bind(globalThis),
     ResizeObserver = globalThis.ResizeObserver,
     devicePixelRatio = () => globalThis.devicePixelRatio,
   }) {
     this.#canvas = canvas;
+    this.#video = video;
     this.#frameRegistry = frameRegistry;
     this.#onTick = onTick;
     this.#onRestored = onRestored;
@@ -124,6 +127,11 @@ export class CanvasPresenter {
     } else {
       this.#context2d = this.#canvas.getContext("2d", { alpha: false });
       if (!this.#context2d) return false;
+    }
+    if (this.#video) {
+      this.#previousVisibility = { canvas: this.#canvas.hidden, video: this.#video.hidden };
+      this.#canvas.hidden = false;
+      this.#video.hidden = true;
     }
     this.#running = true;
     if (this.#ResizeObserver) {
@@ -158,6 +166,11 @@ export class CanvasPresenter {
     this.#resources = null;
     this.#context2d = null;
     this.#gl = null;
+    if (this.#previousVisibility !== null) {
+      this.#canvas.hidden = this.#previousVisibility.canvas;
+      this.#video.hidden = this.#previousVisibility.video;
+      this.#previousVisibility = null;
+    }
   }
 
   displayBox() {

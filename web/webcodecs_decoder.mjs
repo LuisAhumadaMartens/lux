@@ -571,13 +571,21 @@ export function moduleMemory(module) {
 
 export function createFrameOutputs(module, api = globalThis) {
   let nextOutput = 1;
-  let pendingCanvas = null;
+  let pending = null;
   const outputs = new Map();
   const controllers = new Map();
   const presenters = new Map();
   const audioOutputs = new Map();
   const support = new CodecSupportRegistry(api);
   const memory = moduleMemory(module);
+  const canUseAudio = typeof api.AudioContext === "function" && typeof api.AudioWorkletNode === "function";
+
+  const canUseCanvas = (canvas) => typeof canvas?.getContext === "function"
+    && typeof canvas.getBoundingClientRect === "function"
+    && typeof canvas.addEventListener === "function"
+    && typeof canvas.removeEventListener === "function"
+    && typeof api.requestAnimationFrame === "function"
+    && typeof api.cancelAnimationFrame === "function";
 
   const output = (id) => {
     const entry = outputs.get(id);
@@ -599,17 +607,20 @@ export function createFrameOutputs(module, api = globalThis) {
     attachSession(session) {
       support.attachSession(session);
     },
-    offerCanvas(canvas) {
-      pendingCanvas = canvas;
+    offerCanvas(canvas, video) {
+      pending = { canvas, video };
+    },
+    discardCanvas() {
+      pending = null;
     },
     claim() {
-      const canvas = pendingCanvas;
-      pendingCanvas = null;
+      const { canvas, video } = pending ?? {};
+      pending = null;
       if (!hasWebCodecs(api)) {
         return 0;
       }
       const id = nextOutput++;
-      outputs.set(id, { frames: new FrameRegistry(), canvas });
+      outputs.set(id, { frames: new FrameRegistry(), canvas, video });
       return id;
     },
     release(id) {
@@ -617,7 +628,9 @@ export function createFrameOutputs(module, api = globalThis) {
       outputs.delete(id);
     },
     supportsCodec: (id, kind, codec) => {
-      output(id);
+      const { canvas } = output(id);
+      if (kind === StreamKind.video && !canUseCanvas(canvas)) return CodecSupport.unsupported;
+      if (kind === StreamKind.audio && !canUseAudio) return CodecSupport.unsupported;
       return support.lookup(kind, codec);
     },
     closeFrame(id, frame) {
@@ -669,15 +682,12 @@ export function createFrameOutputs(module, api = globalThis) {
       const entry = outputs.get(id);
       const canvas = entry?.canvas;
       const event = module._lux_web_canvas_event;
-      if (typeof canvas?.getContext !== "function"
-          || typeof canvas.getBoundingClientRect !== "function"
-          || typeof canvas.addEventListener !== "function"
-          || typeof canvas.removeEventListener !== "function"
-          || typeof event !== "function" || presenters.has(core)) {
+      if (!canUseCanvas(canvas) || typeof event !== "function" || presenters.has(core)) {
         return false;
       }
       presenters.set(core, new CanvasPresenter({
         canvas,
+        video: entry.video,
         frameRegistry: entry.frames,
         onTick: (timestamp, interval) => event(core, CanvasEvent.tick, timestamp, interval),
         onRestored: () => event(core, CanvasEvent.contextRestored, 0, 0),
@@ -696,7 +706,7 @@ export function createFrameOutputs(module, api = globalThis) {
       const demand = module._lux_web_audio_demand;
       const state = module._lux_web_audio_state;
       if (!outputs.has(id) || audioOutputs.has(core)
-          || typeof api.AudioContext !== "function" || typeof api.AudioWorkletNode !== "function"
+          || !canUseAudio
           || typeof demand !== "function" || typeof state !== "function") return false;
       audioOutputs.set(core, new AudioOutput({
         api,
@@ -755,8 +765,8 @@ export function createFrameOutputs(module, api = globalThis) {
   return frameOutputs;
 }
 
-export function offerFrameOutput(module, api = globalThis, canvas) {
+export function offerFrameOutput(module, api = globalThis, canvas, video) {
   module.LuxFrameOutputs ??= createFrameOutputs(module, api);
-  if (canvas !== undefined) module.LuxFrameOutputs.offerCanvas(canvas);
+  if (canvas !== undefined) module.LuxFrameOutputs.offerCanvas(canvas, video);
   return module.LuxFrameOutputs;
 }

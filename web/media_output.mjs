@@ -101,6 +101,12 @@ export function createMediaOutputs(module, api = globalThis) {
     supportsChangeType() {
       return sourceBufferSupportsChangeType(api);
     },
+    preferredOutputPath(id) {
+      return output(id).preferredOutputPath;
+    },
+    deviceRequiresMse() {
+      return typeof api.MediaSource !== "function" && typeof api.ManagedMediaSource === "function";
+    },
     createController(id, core) {
       const options = output(id);
       controllers.set(core, new MediaSourceController({
@@ -148,18 +154,26 @@ export function offerMediaOutput(module, element, api = globalThis) {
     throw new TypeError("video must be a media element");
   }
   module.LuxMediaOutputs ??= createMediaOutputs(module, api);
-  offerFrameOutput(module, api);
+  const host = element.getRootNode?.()?.host;
+  const canvas = host?.videoElement === element ? host.canvasElement : undefined;
+  offerFrameOutput(module, api, canvas, element);
   const options = {
     element,
     mediaSource: "auto",
     airplayAlternateSource: true,
     alternateSourceUrl: "",
+    preferredOutputPath: outputPath.auto,
   };
   module.LuxMediaOutputs.offer(options);
   return options;
 }
 
+const outputPath = Object.freeze({ auto: 0, mse: 1, webcodecs: 2 });
+
 const preferenceKeys = Object.freeze({
+  "engine.output_path": (options, value) => {
+    options.preferredOutputPath = outputPath[value];
+  },
   "engine.mse.managed_media_source": (options, value) => {
     options.mediaSource = value;
   },
