@@ -89,6 +89,44 @@ TEST(CaptionLayoutTest, MovesUpWhenTopAnchoredCuesOverlapAtBottomEdge) {
   EXPECT_FLOAT_EQ(result[1].rect.y, 50.0F);
 }
 
+TEST(CaptionLayoutTest, KeepsSnappedCuesOnTheirGridWhenReversing) {
+  CaptionCueLayout bottom;
+  bottom.width = 100;
+  bottom.height = 20;
+  bottom.line_height = 20;
+  bottom.snap_line = -2;
+  CaptionCueLayout top = bottom;
+  top.snap_line = 3;
+  const std::array cues = {bottom, top};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 102;
+  input.safe_area.top = 7;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 62.0F);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 27.0F);
+}
+
+TEST(CaptionLayoutTest, KeepsAnOutOfRangeNegativeCueOnTheBottomGrid) {
+  CaptionCueLayout cue;
+  cue.width = 100;
+  cue.height = 20;
+  cue.line_height = 20;
+  cue.snap_line = -100;
+  const std::array cues = {cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 95;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 1U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 15.0F);
+}
+
 TEST(CaptionLayoutTest, PrefersOriginalDirectionWhenBothHaveRoom) {
   CaptionCueLayout cue;
   cue.width = 100;
