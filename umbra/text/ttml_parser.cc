@@ -823,12 +823,27 @@ class StyleResolver {
   }
 
   absl::Status Resolve(const Node& node, RunStyle* resolved) const {
-    for (const std::string_view reference : StyleReferences(node)) {
-      const auto found = index_.find(reference);
-      if (found == index_.end()) {
-        return Invalid("unknown TTML style reference");
+    absl::Status status = ResolveReferences(node, resolved);
+    if (!status.ok()) {
+      return status;
+    }
+    ApplyInlineStyle(node, resolved);
+    return absl::OkStatus();
+  }
+
+  absl::Status ResolveRegion(const Node& node, RunStyle* resolved) const {
+    absl::Status status = ResolveReferences(node, resolved);
+    if (!status.ok()) {
+      return status;
+    }
+    for (const Node& child : node.children) {
+      if (LocalName(child.name) != "style") {
+        continue;
       }
-      MergeStyle(definitions_[found->second].style, resolved);
+      status = Resolve(child, resolved);
+      if (!status.ok()) {
+        return status;
+      }
     }
     ApplyInlineStyle(node, resolved);
     return absl::OkStatus();
@@ -866,6 +881,17 @@ class StyleResolver {
   }
 
  private:
+  absl::Status ResolveReferences(const Node& node, RunStyle* resolved) const {
+    for (const std::string_view reference : StyleReferences(node)) {
+      const auto found = index_.find(reference);
+      if (found == index_.end()) {
+        return Invalid("unknown TTML style reference");
+      }
+      MergeStyle(definitions_[found->second].style, resolved);
+    }
+    return absl::OkStatus();
+  }
+
   struct Definition {
     const Node* node;
     std::vector<std::string_view> references;
@@ -954,7 +980,7 @@ absl::Status IndexRegions(const Node& root, const StyleResolver& styles,
       const auto id = node->attributes.find("id");
       if (id != node->attributes.end() && !id->second.empty()) {
         RunStyle resolved;
-        absl::Status status = styles.Resolve(*node, &resolved);
+        absl::Status status = styles.ResolveRegion(*node, &resolved);
         if (!status.ok()) {
           return status;
         }
