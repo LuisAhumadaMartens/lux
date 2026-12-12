@@ -19,13 +19,18 @@ test("rejects empty or invalid timing samples", () => {
   }
 });
 
-test("reports real streaming instantiation for both bundles", {
-  skip: process.env.LUX_TEST_WASM_STARTUP !== "1",
+const reportDir = process.env.LUX_WASM_STARTUP_REPORT_DIR;
+
+test("reports real streaming instantiation and HLS playback for both bundles", {
+  skip: !reportDir && process.env.LUX_TEST_WASM_STARTUP !== "1",
 }, async (t) => {
-  const output = await mkdtemp(join(tmpdir(), "lux-wasm-startup-"));
-  t.after(() => rm(output, { recursive: true, force: true }));
-  const root = resolve(fileURLToPath(new URL("../../..", import.meta.url)), "build");
-  await run(root, output);
+  let output = reportDir;
+  if (!output) {
+    output = await mkdtemp(join(tmpdir(), "lux-wasm-startup-"));
+    t.after(() => rm(output, { recursive: true, force: true }));
+    const root = resolve(fileURLToPath(new URL("../../..", import.meta.url)), "build");
+    await run(root, output);
+  }
   const report = JSON.parse(await readFile(join(output, "startup.json"), "utf8"));
   assert.match(report.browser, /^Chromium /);
   assert.equal(report.samplesPerVariant, 5);
@@ -39,5 +44,29 @@ test("reports real streaming instantiation for both bundles", {
     assert.deepEqual(result.moduleMs, summarise(result.samples.map((sample) => sample.moduleMs)));
     assert.deepEqual(result.streamingMs, summarise(result.samples.map((sample) => sample.streamingMs)));
   }
-  assert.match(await readFile(join(output, "startup.md"), "utf8"), /not playback/);
+  const { playback } = report;
+  assert.equal(playback.fixture, "/hls/master.m3u8");
+  assert.equal(playback.heapSampleIntervalMs, 100);
+  assert.deepEqual(Object.keys(playback.profiles), ["desktop", "mobile", "tv"]);
+  for (const [name, rate] of [["desktop", 1], ["mobile", 4], ["tv", 6]]) {
+    const profile = playback.profiles[name];
+    assert.equal(profile.cpuThrottleRate, rate);
+    for (const variant of ["wasm-release", "wasm-threaded"]) {
+      const result = profile.results[variant];
+      assert.equal(result.samples.length, 5);
+      for (const sample of result.samples) {
+        assert.ok(sample.firstFrameMs > 0);
+        assert.ok(sample.initialWasmHeapBytes > 0);
+        assert.ok(sample.peakWasmHeapBytes >= sample.initialWasmHeapBytes);
+        assert.ok(sample.initialJsHeapBytes > 0);
+        assert.ok(sample.peakJsHeapBytes > sample.initialJsHeapBytes);
+      }
+      for (const metric of ["firstFrameMs", "peakWasmHeapBytes", "peakJsHeapBytes"]) {
+        assert.deepEqual(result[metric], summarise(result.samples.map((sample) => sample[metric])));
+      }
+    }
+  }
+  const markdown = await readFile(join(output, "startup.md"), "utf8");
+  assert.match(markdown, /## HLS playback/);
+  assert.equal(markdown.split("\n").filter((line) => /^\| (desktop|mobile|tv) \(/.test(line)).length, 6);
 });
