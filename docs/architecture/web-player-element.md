@@ -117,9 +117,11 @@ activate focused buttons and menu rows. Tab moves focus natively while the contr
 machine to wake hidden controls. The element leaves keys with Control, Alt or Meta held to the browser. The seek bar
 also handles Page Up, Page Down, Home and End.
 
-When the setting is off, native control keys still work: Space and Enter on a button, the arrow keys on the seek bar
-as `SEEK_STEPS` and on the volume slider as `VOLUME_STEPS`. On the `tv` layout the arrow keys and Enter still send
-`NAVIGATE` and `ACTIVATE_FOCUSED`, so a remote works whatever the setting says.
+When the setting is off, Space and Enter still activate buttons. The arrow keys send `SEEK_STEPS` on the seek bar
+and `VOLUME_STEPS` on the volume slider. Inside the settings menu, arrow keys navigate and Escape returns to the
+parent level or closes the menu at its root. Closing a menu opened from the keyboard restores focus to the settings
+control. On the `tv` layout the arrow keys and Enter still send `NAVIGATE` and `ACTIVATE_FOCUSED`, so a remote works
+whatever the setting says.
 
 ## Fullscreen and picture-in-picture
 

@@ -1771,6 +1771,18 @@ export class LuxPlayerElement extends HTMLElement {
     }
     const tv = this.#layout === "tv";
     const direction = ARROW_DIRECTIONS[key];
+    if (this.#sections.menu?.open && this.#parts.menu.contains(target)) {
+      if (direction !== undefined) {
+        this.#send("MENU_NAVIGATE", { argument: direction });
+        event.preventDefault();
+        return;
+      }
+      if (key === "Escape") {
+        this.#send("MENU_BACK");
+        event.preventDefault();
+        return;
+      }
+    }
     let handled = false;
     if (this.#shortcutsEnabled()) {
       handled = this.#sendKey(key === "C" ? "c" : event);

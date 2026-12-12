@@ -565,6 +565,55 @@ test("the shared menu selects captions and speed, and c restores the selected tr
   }
 });
 
+test(`${browserName} operates the settings menu with keyboard shortcuts disabled`, { skip: skipDesktop }, async () => {
+  const { page, failures, close } = await openEngine({
+    "ui.keyboard_shortcuts.enabled": false,
+    "ui.spatial_navigation": "off",
+  }, "/hls/master.m3u8");
+  try {
+    page.setDefaultTimeout(5000);
+    await ready(page);
+    const settings = page.getByRole("button", { name: "Settings" });
+    const waitForFocus = (control) => control.and(page.locator(":focus")).waitFor({ timeout: 3000 });
+    await settings.focus();
+    await page.keyboard.press("Enter");
+    const rootMenu = page.getByRole("menu", { name: "Settings" });
+    const speed = rootMenu.getByRole("menuitem", { name: "Speed" });
+    await speed.waitFor();
+    await page.keyboard.press("ArrowUp");
+    await waitForFocus(speed);
+    await page.keyboard.press("ArrowRight");
+    const speedMenu = page.getByRole("menu", { name: "Speed" });
+    const slowest = speedMenu.getByRole("menuitemradio", { name: "0.5×", exact: true });
+    await slowest.waitFor({ timeout: 3000 });
+    await waitForFocus(slowest);
+    await page.keyboard.press("ArrowDown");
+    const slower = speedMenu.getByRole("menuitemradio", { name: "0.75×", exact: true });
+    await waitForFocus(slower);
+    await page.keyboard.press("Space");
+    await speedMenu.waitFor({ state: "detached" });
+    assert.equal(await fixture(page, "player.playbackRate"), 0.75);
+    await waitForFocus(settings);
+
+    await page.keyboard.press("Enter");
+    await rootMenu.waitFor();
+    await page.keyboard.press("ArrowUp");
+    await waitForFocus(speed);
+    await page.keyboard.press("Enter");
+    await speedMenu.waitFor();
+    await page.keyboard.press("Escape");
+    await rootMenu.waitFor();
+    await waitForFocus(speed);
+    await page.keyboard.press("Escape");
+    await rootMenu.waitFor({ state: "detached" });
+    await waitForFocus(settings);
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
+  }
+});
+
 test("on the tv layout every control is reachable with the arrow keys and Enter alone", { skip: skipChromium }, async () => {
   const { context, page, failures } = await openEngine({ "ui.spatial_navigation": "on" }, "/hls/master.m3u8");
   try {
