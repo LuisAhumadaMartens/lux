@@ -107,9 +107,10 @@ workflow edits start it only when they change `dependency-scan.yml`; the daily a
 The Web MSE conformance workflow ([`web-conformance.yml`](../.github/workflows/web-conformance.yml)) builds the
 WebAssembly engine on macOS and plays the [MSE conformance streams](architecture/web-port.md#tests) in Chromium,
 Google Chrome, Microsoft Edge, Firefox, and WebKit. The desktop job logs the browser versions and uploads
-Playwright traces with screenshots and DOM snapshots when a stream fails. A Linux job downloads the engine
-and plays the same streams in Chrome on an Android emulator. The workflow runs on relevant pushes
-to `main`, on relevant pull requests with `full-ci`, and nightly at 03:41 UTC. It also supports manual dispatch.
+Playwright traces with screenshots and DOM snapshots when a stream fails. The desktop job runs on
+pull requests and pushes to `main` that match the workflow's path filters, nightly at 03:41 UTC, and
+on manual dispatch. A Linux job downloads the engine and plays the same streams in Chrome on an
+Android emulator. On pull requests, the Android job also requires the `full-ci` label.
 
 [ADR-0021](adr/0021-testing-strategy.md) defines the testing strategy and the merge/release evidence
 boundary. The table below describes implemented jobs, not its staged future gates. Missing assets,
