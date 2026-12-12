@@ -1008,10 +1008,15 @@ class StyleResolver {
   std::optional<std::array<double, 2>> pixel_extent_;
 };
 
-using RegionMap = std::map<std::string_view, RunStyle, std::less<>>;
+struct Region {
+  RunStyle style;
+  Timing timing;
+};
+
+using RegionMap = std::map<std::string_view, Region, std::less<>>;
 
 absl::Status IndexRegions(const Node& root, const StyleResolver& styles,
-                          RegionMap* regions) {
+                          const Timing& document_timing, RegionMap* regions) {
   std::vector<std::pair<const Node*, bool>> nodes{{&root, false}};
   while (!nodes.empty()) {
     const auto [node, in_layout] = nodes.back();
@@ -1019,10 +1024,13 @@ absl::Status IndexRegions(const Node& root, const StyleResolver& styles,
     if (in_layout && LocalName(node->name) == "region") {
       const auto id = node->attributes.find("id");
       if (id != node->attributes.end() && !id->second.empty()) {
-        RunStyle resolved;
-        absl::Status status = styles.ResolveRegion(*node, &resolved);
+        Region resolved;
+        absl::Status status = styles.ResolveRegion(*node, &resolved.style);
         if (!status.ok()) {
           return status;
+        }
+        if (!ResolveTiming(*node, document_timing, &resolved.timing)) {
+          return Invalid("invalid TTML region timing expression");
         }
         regions->emplace(id->second, resolved);
       }
@@ -1130,6 +1138,24 @@ void NormalizeText(std::vector<TextFragment>* fragments, player::TextCue* cue) {
   AppendTextFragments(fragments, cue);
 }
 
+void ApplyCueOrigin(const StyleResolver& styles,
+                    const std::optional<std::string_view>& origin,
+                    player::TextCue* cue) {
+  if (!origin.has_value()) {
+    return;
+  }
+  const auto parsed_origin = styles.ResolveOrigin(*origin);
+  if (!parsed_origin.has_value()) {
+    return;
+  }
+  const auto [x, y] = *parsed_origin;
+  cue->position = cue->vertical ? y : x;
+  cue->line = cue->vertical ? x : y;
+  cue->position_alignment = "line-left";
+  cue->line_alignment = "start";
+  cue->snap_to_lines = false;
+}
+
 absl::Status EmitParagraph(const Node& node, const Timing& timing,
                            TtmlDocument* document,
                            const TtmlParserOptions& options,
@@ -1140,32 +1166,39 @@ absl::Status EmitParagraph(const Node& node, const Timing& timing,
                            std::optional<bool> right_to_left,
                            const std::optional<std::string_view>& writing_mode,
                            const RegionMap& regions) {
-  const auto end = timing.end.has_value() ? timing.end : options.implicit_end;
+  if (timing.end.has_value() && *timing.end < timing.begin) {
+    return Invalid("TTML paragraph ends before it begins");
+  }
+  double begin = timing.begin;
+  auto end = timing.end.has_value() ? timing.end : options.implicit_end;
+  RunStyle layout;
+  const auto found = regions.find(region);
+  if (found != regions.end()) {
+    layout = found->second.style;
+    const Timing& region_timing = found->second.timing;
+    begin = std::max(begin, region_timing.begin);
+    if (region_timing.end.has_value() &&
+        (!end.has_value() || *region_timing.end < *end)) {
+      end = region_timing.end;
+    }
+  }
   if (!end.has_value()) {
     return Invalid("TTML paragraph has no resolved end time");
   }
-  if (!timing.end.has_value() && timing.begin >= *end) {
+  if (begin >= *end && (found != regions.end() || !timing.end.has_value())) {
     return absl::OkStatus();
   }
   if (document->text_cues.size() >= options.max_cues) {
     return Invalid("TTML cue count limit exceeded");
   }
-  if (*end < timing.begin) {
-    return Invalid("TTML paragraph ends before it begins");
-  }
   player::TextCue cue;
   cue.id = ++*next_id;
-  cue.start_time = timing.begin + options.sample_time_offset;
+  cue.start_time = begin + options.sample_time_offset;
   cue.end_time = *end + options.sample_time_offset;
   if (!std::isfinite(cue.start_time) || !std::isfinite(cue.end_time)) {
     return Invalid("invalid TTML timing expression");
   }
   cue.region = region;
-  RunStyle layout;
-  const auto found = regions.find(region);
-  if (found != regions.end()) {
-    layout = found->second;
-  }
   const bool region_writes_right_to_left =
       layout.writing_mode == "rltb" || layout.writing_mode == "rl";
   cue.right_to_left = right_to_left.value_or(
@@ -1184,17 +1217,7 @@ absl::Status EmitParagraph(const Node& node, const Timing& timing,
   if (layout.writing_mode.has_value()) {
     cue.vertical = IsVertical(*layout.writing_mode);
   }
-  if (layout.origin.has_value()) {
-    const auto parsed_origin = styles.ResolveOrigin(*layout.origin);
-    if (parsed_origin.has_value()) {
-      const auto [x, y] = *parsed_origin;
-      cue.position = cue.vertical ? y : x;
-      cue.line = cue.vertical ? x : y;
-      cue.position_alignment = "line-left";
-      cue.line_alignment = "start";
-      cue.snap_to_lines = false;
-    }
-  }
+  ApplyCueOrigin(styles, layout.origin, &cue);
   style.language = language;
   std::vector<TextFragment> fragments;
   status =
@@ -1292,7 +1315,7 @@ absl::StatusOr<TtmlDocument> ParseTtml(std::string_view document,
     return status;
   }
   RegionMap regions;
-  status = IndexRegions(*root, styles, &regions);
+  status = IndexRegions(*root, styles, *timing, &regions);
   if (!status.ok()) {
     return status;
   }
