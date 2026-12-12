@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <mutex>
@@ -27,6 +28,15 @@ struct AvSyncAudioObservation {
   double level = 0;
 };
 
+struct AvSyncPresenterTiming {
+  size_t iterations = 0;
+  size_t presented = 0;
+  double oversleep_p95_ms = 0;
+  double oversleep_max_ms = 0;
+  double present_cost_p95_ms = 0;
+  double present_cost_max_ms = 0;
+};
+
 class AvSyncCapture final {
  public:
   explicit AvSyncCapture(double playback_rate = 1.0);
@@ -35,6 +45,9 @@ class AvSyncCapture final {
                    int32_t width, int32_t height, double present_ms);
   void RecordAudio(int64_t sample_position, std::span<const float> samples,
                    int32_t channels, double capture_ms);
+  void RecordPresenterIteration(double oversleep_ms);
+  void RecordPresenterCost(double cost_ms);
+  [[nodiscard]] AvSyncPresenterTiming PresenterTiming() const;
   [[nodiscard]] double CaptureTimeMilliseconds() const;
   [[nodiscard]] MediaTime PlaybackMediaTime(
       std::chrono::microseconds elapsed) const;
@@ -64,6 +77,9 @@ class AvSyncCapture final {
   std::vector<AvSyncAudioObservation> audio_;
   int32_t sample_rate_ = 0;
   std::string failure_;
+  mutable std::mutex timing_mutex_;
+  std::vector<double> oversleeps_ms_;
+  std::vector<double> present_costs_ms_;
 };
 
 }
