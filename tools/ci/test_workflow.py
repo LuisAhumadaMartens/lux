@@ -217,12 +217,14 @@ class WorkflowTest(unittest.TestCase):
         _, workflow = load("av-sync-full.yml")
         self.assertEqual(set(workflow["on"]), {"schedule", "workflow_dispatch"})
         job = workflow["jobs"]["matrix"]
-        matrix = job["strategy"]["matrix"]["include"]
-        self.assertCountEqual(
-            [(entry["runner"], entry["container"]) for entry in matrix],
-            [(runner, container)
-             for runner in ("ubuntu-26.04", "macos-26")
-             for container in ("mp4", "ts", "webm")])
+        matrix = job["strategy"]["matrix"]
+        self.assertCountEqual(matrix["runner"], ["ubuntu-26.04", "macos-26"])
+        self.assertEqual(
+            matrix["container"],
+            """${{ fromJSON(inputs.playback_rates && '["mp4"]' || '["mp4","ts","webm"]') }}""")
+        self.assertEqual(
+            matrix["rate"],
+            """${{ fromJSON(inputs.playback_rates && '["0.5","2.0"]' || '["1.0"]') }}""")
         commands = "\n".join(step.get("run", "") for step in job["steps"])
         self.assertIn(
             '(cd "$RUNNER_TEMP/av-sync" && "$GITHUB_WORKSPACE/build/debug/test/av_sync_capture_runner"',
@@ -237,7 +239,10 @@ class WorkflowTest(unittest.TestCase):
         for sample_rate in ("44100", "48000"):
             self.assertIn(sample_rate, commands)
         steps = {step["name"]: step for step in job["steps"]}
+        self.assertEqual(steps["Test analyser, generate full variants and capture playback"]["if"],
+                         "${{ !inputs.playback_rates }}")
         long_capture = steps["Capture ten minutes of playback"]
+        self.assertIn("!inputs.playback_rates", long_capture["if"])
         self.assertIn("!cancelled()", long_capture["if"])
         self.assertIn("steps.capture_runner.outcome == 'success'", long_capture["if"])
         long_run = long_capture["run"].replace("\\\n", " ")
@@ -254,6 +259,23 @@ class WorkflowTest(unittest.TestCase):
             action = step.get("uses", "")
             if action.startswith("actions/"):
                 self.assertRegex(action, r"\Aactions/[^@]+@[0-9a-f]{40}\Z")
+
+    def test_av_sync_playback_rates_use_the_strict_capture_and_save_evidence(self):
+        _, workflow = load("av-sync-full.yml")
+        rate_input = workflow["on"]["workflow_dispatch"]["inputs"]["playback_rates"]
+        self.assertEqual(rate_input["type"], "boolean")
+        self.assertEqual(rate_input["default"], "false")
+        steps = {step["name"]: step for step in workflow["jobs"]["matrix"]["steps"]}
+        rated = steps["Capture ten minutes at the selected playback rate"]
+        self.assertEqual(rated["if"], "${{ inputs.playback_rates }}")
+        self.assertEqual(rated["env"]["RATE"], "${{ matrix.rate }}")
+        self.assertIn("test/av_sync/capture_integration.py --long", rated["run"])
+        self.assertIn('--output-dir "$RUNNER_TEMP/av-sync/rate"', rated["run"])
+        self.assertIn('"$RATE"', rated["run"])
+        upload = steps["Upload real playback analyser report"]
+        self.assertEqual(upload["if"], "always()")
+        self.assertIn("matrix.rate", upload["with"]["name"])
+        self.assertIn("${{ runner.temp }}/av-sync/rate", upload["with"]["path"].splitlines())
 
     def test_evidence_playback_is_schedule_and_dispatch_only(self):
         steps = self.workflow["jobs"]["build"]["steps"]
