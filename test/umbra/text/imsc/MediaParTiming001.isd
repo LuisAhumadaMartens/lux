@@ -1,0 +1,25 @@
+at 0
+at 5
+paragraph "" h ltr
+text --- "This text must appear at 5 seconds"
+break
+text --- "and be remain visible to 15 seconds,"
+break
+at 10
+paragraph "" h ltr
+text --- "This text must appear at 10 seconds"
+break
+text --- "and be remain visible to 20 seconds,"
+break
+paragraph "" h ltr
+text --- "This text must appear at 5 seconds"
+break
+text --- "and be remain visible to 15 seconds,"
+break
+at 15
+paragraph "" h ltr
+text --- "This text must appear at 10 seconds"
+break
+text --- "and be remain visible to 20 seconds,"
+break
+at 20

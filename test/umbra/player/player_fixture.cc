@@ -131,7 +131,7 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
   dependencies.capabilities = BorrowCapabilities(port_);
   dependencies.resolve_source =
       [this](std::string_view url, TextTrackList*,
-             const internal::TextTrackRoutingOptions&,
+             const internal::TextTrackRoutingOptions& text_options,
              const std::vector<std::string>& preferred_languages,
              bool prefer_descriptions, const pipeline::CmcdOptions& cmcd,
              std::size_t max_mpd_bytes,
@@ -141,6 +141,7 @@ std::unique_ptr<Player> PlayerFixture::CreateWithSettings(
     resolved_audio_languages_ = preferred_languages;
     resolved_prefer_descriptions_ = prefer_descriptions;
     resolved_cmcd_.push_back(cmcd);
+    resolved_text_options_.push_back(text_options);
     resolved_mpd_limits_.push_back(max_mpd_bytes);
     resolved_settings_.push_back(load_settings);
     if (source_factory_) {

@@ -768,6 +768,7 @@ class Player::Impl {
   std::unique_ptr<pipeline::SampleSource> ResolveSource(
       std::size_t max_mpd_bytes) {
     if (src_.empty() || !resolve_source_) {
+      cea_selection_.reset();
       return nullptr;
     }
     const auto languages = settings_.Get("tracks.audio.preferred_languages");
@@ -798,6 +799,8 @@ class Player::Impl {
         .query = snapshot.Get(settings::kNetworkCmcdMode) ==
                  settings::NetworkCmcdMode::kQuery,
         .content_id = snapshot.Get(settings::kNetworkCmcdContentId)};
+    cea_selection_ = std::make_shared<internal::CeaCaptionSelection>(tracks_);
+    ApplyCeaCaptionPreferences(snapshot);
     return resolve_source_(src_, &tracks_, TextTrackOptions(),
                            preferred_languages, prefer_descriptions, cmcd,
                            max_mpd_bytes, snapshot);
@@ -829,7 +832,21 @@ class Player::Impl {
     if (auto_discover.has_value()) {
       options.auto_discover_siblings = std::get<bool>(*auto_discover);
     }
+    options.cea_selection = cea_selection_;
     return options;
+  }
+
+  void ApplyCeaCaptionPreferences(const settings::Snapshot& snapshot) {
+    if (const auto selection = cea_selection_) {
+      const auto channel = snapshot.Get(settings::kTextCea608DefaultChannel);
+      selection->SetPreferences(
+          static_cast<uint8_t>(static_cast<int>(channel) + 1),
+          snapshot.Get(settings::kTextCea708PreferOver608),
+          snapshot.IsExplicitlySet(settings::kTextEnabled) &&
+              snapshot.Get(settings::kTextEnabled) &&
+              snapshot.Get(settings::kTextAutoSelect) !=
+                  settings::TextAutoSelect::kNone);
+    }
   }
 
   bool SeekTo(double seconds, bool fast = false) {
@@ -1249,6 +1266,12 @@ class Player::Impl {
   }
 
   void ApplySetting(std::string_view key, const SettingValue& value) {
+    if (key == "text.enabled" || key == "text.auto_select" ||
+        key == "text.cea608.default_channel" ||
+        key == "text.cea708.prefer_over_608") {
+      ApplyCeaCaptionPreferences(settings_.impl_->Store().TakeSnapshot());
+      return;
+    }
     if (key == "observability.log.level" &&
         std::holds_alternative<std::string>(value)) {
       log_level_.store(ParseLogLevel(std::get<std::string>(value)),
@@ -1426,6 +1449,7 @@ class Player::Impl {
   Settings settings_;
   std::shared_ptr<penumbra::ControlTaskRunner> control_;
   std::unique_ptr<EvidenceStream> evidence_;
+  TextTrackList tracks_;
   pipeline::PlaybackStateMachine machine_;
   std::atomic<LogLevel> log_level_;
   std::atomic<std::uint32_t> log_category_mask_;
@@ -1438,8 +1462,8 @@ class Player::Impl {
   std::shared_ptr<Registry> registry_ = std::make_shared<Registry>();
   std::shared_ptr<SettingsListeners> settings_listeners_ =
       std::make_shared<SettingsListeners>();
-  TextTrackList tracks_;
   std::shared_ptr<internal::CaptionFontResources> caption_fonts_;
+  std::shared_ptr<internal::CeaCaptionSelection> cea_selection_;
   Subscription text_track_events_;
   std::vector<AudioTrack> audio_tracks_;
   std::vector<VideoTrack> video_tracks_;

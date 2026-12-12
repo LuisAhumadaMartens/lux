@@ -526,6 +526,29 @@ TEST(CapabilityProviderTest, SupportsH264ResolutionAndProfileChanges) {
   EXPECT_TRUE(*result);
 }
 
+TEST(CapabilityProviderTest,
+     AllowsAacRenditionChangesWithTheSameDecoderConfig) {
+  const DesktopCapabilityProvider provider = MakeProvider();
+  StreamConfig from;
+  from.info = Audio(CodecId::kAac, "mp4a.40.2").stream;
+  from.info.track_id = 2;
+  from.info.aac_framing = AacFraming::kAdts;
+  from.info.codec_config =
+      SharedBytes::Copy(std::array<uint8_t, 2>{0x12, 0x10});
+  from.info.time_base = Rational::Of(1, 90000);
+  StreamConfig to = from;
+  to.info.language = "en";
+  to.info.time_base = Rational::Of(1, 44100);
+  const auto result = provider.CanChangeType(from, to);
+  ASSERT_TRUE(result.ok()) << result.status();
+  EXPECT_TRUE(*result);
+  to.info.codec_config = SharedBytes::Copy(std::array<uint8_t, 2>{0x11, 0x90});
+  EXPECT_FALSE(*provider.CanChangeType(from, to));
+  to = from;
+  to.info.aac_framing = AacFraming::kUnspecified;
+  EXPECT_FALSE(*provider.CanChangeType(from, to));
+}
+
 TEST(CapabilityProviderTest, RejectsUnsupportedH264Changes) {
   auto probe = FakeProbe::WithEveryTableDecoder();
   const DesktopCapabilityProvider provider = MakeProvider({}, probe);

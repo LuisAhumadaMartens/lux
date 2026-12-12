@@ -114,6 +114,14 @@ absl::Status ValidateCodecs(const Track& track) {
 
 absl::Status ValidateIndex(const Track& track) {
   const SegmentIndex* index = track.segments.Index();
+  if (track.IsMuxedAudio()) {
+    if (track.type() != StreamType::kAudio || index != nullptr ||
+        track.segments.Location().has_value()) {
+      return InvalidManifest(
+          "a muxed HLS audio rendition must use its variant's segments");
+    }
+    return absl::OkStatus();
+  }
   if (index == nullptr) {
     if (!track.segments.Location().has_value()) {
       return InvalidManifest(

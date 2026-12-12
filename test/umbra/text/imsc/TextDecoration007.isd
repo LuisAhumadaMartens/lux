@@ -1,0 +1,7 @@
+at 0
+paragraph "" h ltr
+text --u "The last two words in this caption are"
+break
+text --- "not underlined"
+text --u "."
+at 10

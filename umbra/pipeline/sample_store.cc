@@ -16,10 +16,16 @@
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/pipeline/sample_rendition.h"
 #include "umbra/pipeline/stream_configuration.h"
 
 namespace umbra::pipeline {
 namespace {
+
+std::shared_ptr<const SampleRendition> RenditionAt(SampleRenditions renditions,
+                                                   std::size_t index) {
+  return renditions.empty() ? nullptr : renditions[index];
+}
 
 penumbra::MediaTime StartTime(const penumbra::EncodedSample& sample) {
   const auto start =
@@ -84,16 +90,19 @@ void SampleStore::Clear() {
     track.replacing = false;
     track.replacement_announced = false;
     track.announced = nullptr;
+    track.delivered_rendition.reset();
   }
 }
 
 void SampleStore::ResetDeliveredConfigurations() {
   for (Track& track : tracks_) {
     track.delivered = track.initial;
+    track.delivered_rendition.reset();
   }
 }
 
-void SampleStore::Store(Track& track, penumbra::EncodedSample sample) {
+void SampleStore::Store(Track& track, penumbra::EncodedSample sample,
+                        std::shared_ptr<const SampleRendition> rendition) {
   if (sample.config_change != nullptr) {
     track.announced = sample.config_change;
   }
@@ -101,6 +110,7 @@ void SampleStore::Store(Track& track, penumbra::EncodedSample sample) {
   entry.start = StartTime(sample);
   entry.end = EndTime(sample, entry.start);
   entry.configuration = track.announced;
+  entry.rendition = std::move(rendition);
   track.bytes += sample.data.size();
   if (entry.end.is_finite() &&
       (!track.buffered_end.is_finite() || entry.end > track.buffered_end)) {
@@ -154,7 +164,8 @@ const SampleStore::Track* SampleStore::Find(std::uint32_t track_id) const {
 }
 
 absl::Status SampleStore::Append(std::uint32_t track_id,
-                                 std::vector<penumbra::EncodedSample> samples) {
+                                 std::vector<penumbra::EncodedSample> samples,
+                                 SampleRenditions renditions) {
   Track* track = Find(track_id);
   if (track == nullptr) {
     return absl::InvalidArgumentError("unknown track");
@@ -164,6 +175,10 @@ absl::Status SampleStore::Append(std::uint32_t track_id,
   }
   if (track->ended) {
     return absl::FailedPreconditionError("track has ended");
+  }
+  if (!renditions.empty() && renditions.size() != samples.size()) {
+    return absl::InvalidArgumentError(
+        "rendition provenance must match samples");
   }
   if (std::ranges::any_of(samples,
                           [track_id](const penumbra::EncodedSample& sample) {
@@ -175,8 +190,8 @@ absl::Status SampleStore::Append(std::uint32_t track_id,
       samples.front().config_change == nullptr) {
     return absl::InvalidArgumentError("sample states no configuration");
   }
-  for (penumbra::EncodedSample& sample : samples) {
-    Store(*track, std::move(sample));
+  for (std::size_t index = 0; index < samples.size(); ++index) {
+    Store(*track, std::move(samples[index]), RenditionAt(renditions, index));
   }
   return absl::OkStatus();
 }
@@ -198,7 +213,8 @@ bool SampleStore::Replacing(std::uint32_t track_id) const {
 
 absl::StatusOr<SampleStore::Splice> SampleStore::AppendReplacement(
     std::uint32_t track_id, std::vector<penumbra::EncodedSample> samples,
-    std::optional<penumbra::MediaTime> recall_from) {
+    std::optional<penumbra::MediaTime> recall_from,
+    SampleRenditions renditions) {
   Track* track = Find(track_id);
   if (track == nullptr) {
     return absl::InvalidArgumentError("unknown track");
@@ -208,6 +224,10 @@ absl::StatusOr<SampleStore::Splice> SampleStore::AppendReplacement(
   }
   if (recall_from.has_value() && !recall_from->is_finite()) {
     return absl::InvalidArgumentError("recall position is not finite");
+  }
+  if (!renditions.empty() && renditions.size() != samples.size()) {
+    return absl::InvalidArgumentError(
+        "rendition provenance must match samples");
   }
   if (std::ranges::any_of(samples,
                           [track_id](const penumbra::EncodedSample& sample) {
@@ -244,6 +264,7 @@ absl::StatusOr<SampleStore::Splice> SampleStore::AppendReplacement(
     track->cursor = std::min(track->cursor, cut);
     if (recalled) {
       track->delivered = nullptr;
+      track->delivered_rendition.reset();
     }
     Recompute(*track);
     track->ended = false;
@@ -251,7 +272,7 @@ absl::StatusOr<SampleStore::Splice> SampleStore::AppendReplacement(
     track->replacement_announced = false;
     track->rewind_floor = start;
     for (std::size_t rest = index; rest < samples.size(); ++rest) {
-      Store(*track, std::move(samples[rest]));
+      Store(*track, std::move(samples[rest]), RenditionAt(renditions, rest));
     }
     return Splice{
         .joined = true, .recalled = recalled, .at = start, .dropped = index};
@@ -280,7 +301,8 @@ absl::Status SampleStore::MarkEnded(std::uint32_t track_id) {
 }
 
 std::vector<penumbra::EncodedSample> SampleStore::Read(
-    std::uint32_t track_id, std::size_t max_samples) {
+    std::uint32_t track_id, std::size_t max_samples,
+    std::vector<SampleRenditionChange>* changes) {
   std::vector<penumbra::EncodedSample> samples;
   Track* track = Find(track_id);
   if (track == nullptr) {
@@ -298,6 +320,19 @@ std::vector<penumbra::EncodedSample> SampleStore::Read(
          !SameStreamConfiguration(*entry.configuration, *track->delivered));
     sample.config_change = reconfigure ? entry.configuration : nullptr;
     track->delivered = entry.configuration;
+    if (changes != nullptr && entry.rendition != nullptr &&
+        track->delivered_rendition != entry.rendition &&
+        (track->delivered_rendition == nullptr ||
+         *track->delivered_rendition != *entry.rendition)) {
+      const auto time =
+          penumbra::ToMediaTime(sample.pts.is_known() ? sample.pts : sample.dts,
+                                penumbra::Rounding::kNearest);
+      const SampleRendition& rendition = *entry.rendition;
+      changes->push_back({.time = time.value_or(penumbra::MediaTime::Unknown()),
+                          .index = rendition.index,
+                          .bitrate = rendition.bitrate});
+    }
+    track->delivered_rendition = entry.rendition;
     if (entry.end.is_finite() &&
         (!track->read_end.is_finite() || entry.end > track->read_end)) {
       track->read_end = entry.end;
@@ -534,6 +569,7 @@ bool SampleStore::Rewind(penumbra::MediaTime position) {
   }
   for (std::size_t index = 0; index < tracks_.size(); ++index) {
     tracks_[index].cursor = cursors[index];
+    tracks_[index].delivered_rendition.reset();
     Recompute(tracks_[index]);
   }
   return true;

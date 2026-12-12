@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import functools
 import http.server
 import json
@@ -104,9 +105,10 @@ def apply_fault(fault, log_text):
 
 
 class RangeHandler(http.server.BaseHTTPRequestHandler):
-    def __init__(self, *args, root, manifest, **kwargs):
+    def __init__(self, *args, root, manifest, record_get, **kwargs):
         self.manifest = manifest
         self.root = root
+        self.record_get = record_get
         super().__init__(*args, **kwargs)
 
     def log_message(self, format, *arguments):
@@ -143,6 +145,8 @@ class RangeHandler(http.server.BaseHTTPRequestHandler):
                 self.send_error(416)
                 return
             status = 206
+        if with_body:
+            self.record_get(path.relative_to(self.root).as_posix())
         self.send_response(status)
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
@@ -170,7 +174,10 @@ class RangeHandler(http.server.BaseHTTPRequestHandler):
 
 class LoopbackServer:
     def __init__(self, root, manifest=None):
-        handler = functools.partial(RangeHandler, root=root.resolve(), manifest=manifest)
+        self._gets = set()
+        self._lock = threading.Lock()
+        handler = functools.partial(
+            RangeHandler, root=root.resolve(), manifest=manifest, record_get=self._record_get)
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
         self.thread = threading.Thread(target=self.server.serve_forever)
 
@@ -186,6 +193,14 @@ class LoopbackServer:
     def url(self, name):
         host, port = self.server.server_address
         return f"http://{host}:{port}/{urllib.parse.quote(name)}"
+
+    def _record_get(self, path):
+        with self._lock:
+            self._gets.add(path)
+
+    def missing_gets(self, required):
+        with self._lock:
+            return sorted(set(required) - self._gets)
 
 
 def resolve_clip(assets, clip):
@@ -267,7 +282,27 @@ def seek_mismatch(log, expected, mode):
     return None
 
 
-def run_checker(directory, expectation, failure, expected_seeks=(), mode=None):
+def stream_mismatch(log, sequence, segment_frames):
+    covered = set()
+    for record in log.of_kind("video_presented"):
+        frame = record.get("frame")
+        stream = record.get("stream")
+        if frame is None or stream is None:
+            return "a presented frame has no stream stamp"
+        segment = frame // segment_frames
+        if not 0 <= segment < len(sequence):
+            return f"frame {frame} lies outside the expected segments"
+        if stream != sequence[segment]:
+            return (f"frame {frame} in segment {segment} expected stream "
+                    f"{sequence[segment]}, found {stream}")
+        covered.add(frame)
+    if len(covered) != len(sequence) * segment_frames:
+        return f"expected {len(sequence) * segment_frames} stamped frames, found {len(covered)}"
+    return None
+
+
+def run_checker(directory, expectation, failure, expected_seeks=(), mode=None,
+                stream_sequence=(), frames_per_segment=0):
     if failure is not None:
         results = evidence.unreadable(f"the run did not complete: {failure}")
     else:
@@ -278,6 +313,8 @@ def run_checker(directory, expectation, failure, expected_seeks=(), mode=None):
             results = evidence.unreadable(f"the log cannot be read: {error}")
         else:
             mismatch = seek_mismatch(log, expected_seeks, mode) if expected_seeks else None
+            if mismatch is None and stream_sequence:
+                mismatch = stream_mismatch(log, stream_sequence, frames_per_segment)
             results = (evidence.unreadable(mismatch) if mismatch else
                        evidence.evaluate(log, expectation, check.load_checks()))
     report = evidence.report(results, expectation)
@@ -297,8 +334,13 @@ def play_once(options, directory, expectation, media, server, expected_seeks):
         options.lux_cli, log, options.scenario, options.set, source,
         windowed=options.windowed)
     failure = run_player(command, output, options.timeout)
+    if failure is None and options.require_http_get:
+        missing = server.missing_gets(options.require_http_get)
+        if missing:
+            failure = f"missing HTTP GET for {', '.join(missing)}"
     return run_checker(directory, expectation, failure,
-                       expected_seeks, options.check_seeks)
+                       expected_seeks, options.check_seeks,
+                       options.stream_sequence, options.frames_per_segment)
 
 
 def keep_attempt(directory, number):
@@ -311,23 +353,17 @@ def keep_attempt(directory, number):
 
 
 def play_with_attempts(options, directory, expectation, media, expected_seeks):
-    server = None
-    if options.transport != "file":
-        manifest = media.name if options.transport == "http-plain" else None
-        server = LoopbackServer(media.parent, manifest)
-    if server is not None:
-        server.__enter__()
-    try:
-        for number in range(1, options.attempts + 1):
+    manifest = media.name if options.transport == "http-plain" else None
+    for number in range(1, options.attempts + 1):
+        connection = (contextlib.nullcontext() if options.transport == "file" else
+                      LoopbackServer(media.parent, manifest))
+        with connection as server:
             report, summary = play_once(
                 options, directory, expectation, media, server, expected_seeks)
-            if report["result"] == evidence.PASSED or number == options.attempts:
-                return report, summary
-            sys.stdout.write(f"attempt {number} of {options.attempts} failed:\n{summary}")
-            keep_attempt(directory, number)
-    finally:
-        if server is not None:
-            server.__exit__(None, None, None)
+        if report["result"] == evidence.PASSED or number == options.attempts:
+            return report, summary
+        sys.stdout.write(f"attempt {number} of {options.attempts} failed:\n{summary}")
+        keep_attempt(directory, number)
 
 
 def prepare_directory(path):
@@ -352,8 +388,12 @@ def run(options):
         raise HarnessError("--expect-failed is for a run with --fault")
     if options.check_seeks and options.from_run:
         raise HarnessError("--check-seeks needs a playback run")
+    if options.stream_sequence is not None and options.from_run:
+        raise HarnessError("--stream-sequence needs a playback run")
     if options.windowed and options.from_run:
         raise HarnessError("--windowed needs a playback run")
+    if options.require_http_get and (options.from_run or options.transport == "file"):
+        raise HarnessError("--require-http-get needs an HTTP playback run")
     expected_seeks = (scenario_seeks(options.scenario, options.check_seeks)
                       if options.check_seeks else ())
     if options.timeout < 1:
@@ -433,15 +473,26 @@ def parse(arguments):
     parser.add_argument("--clock-rate-millionths", type=int)
     parser.add_argument("--no-end", action="store_true")
     parser.add_argument("--check-seeks", choices=("all", "last"))
+    parser.add_argument("--stream-sequence")
+    parser.add_argument("--frames-per-segment", type=int)
     parser.add_argument("--set", action="append", default=[])
     parser.add_argument("--scenario", type=pathlib.Path)
     parser.add_argument("--transport", choices=("file", "http", "http-plain"), default="file")
+    parser.add_argument("--require-http-get", action="append", default=[])
     parser.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT_SECONDS)
     parser.add_argument("--attempts", type=int, default=1)
     parser.add_argument("--from-run", type=pathlib.Path)
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--expect-failed", default="")
-    return parser.parse_args(arguments)
+    options = parser.parse_args(arguments)
+    if options.stream_sequence is not None:
+        try:
+            options.stream_sequence = tuple(map(int, options.stream_sequence.split(",")))
+        except ValueError:
+            parser.error("--stream-sequence needs comma-separated integers")
+        if not options.frames_per_segment or options.frames_per_segment < 0:
+            parser.error("--stream-sequence needs a positive --frames-per-segment")
+    return options
 
 
 def main(arguments=None):

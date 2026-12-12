@@ -182,7 +182,7 @@ absl::StatusOr<std::shared_ptr<const Track>> ShareTrack(
       }
       candidate.segments = next->segments.WithIndex(*std::move(merged));
     }
-  } else if (before.is_resolved() &&
+  } else if (!next->IsMuxedAudio() && before.is_resolved() &&
              before.Location() == next->segments.Location()) {
     candidate.segments = next->segments.WithIndex(before.SharedIndex());
   }

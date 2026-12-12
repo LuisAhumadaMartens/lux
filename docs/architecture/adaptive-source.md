@@ -47,44 +47,46 @@ asked to reconfigure only when something changed.
 
 HLS audio recovery retains the selected track identity, including for
 content-steering clones when a pathway ID and resolved index are available.
-Manual audio selection rejects switching sets outside the selected HLS video
-track's nonempty allowed-audio list. Manual video selection likewise rejects
-tracks whose nonempty allowed-audio list excludes the current audio switching
-set. Automatic video selection filters candidates by the same compatibility
-check when audio is selected, preserving the selected audio. These checks do
-not distinguish renditions from different groups within the same switching
-set, nor reconcile audio across groups. Empty lists are not restricted by
-these checks. If the current video is incompatible, automatic selection can
-switch to an eligible compatible candidate; if none is eligible, it retains
-the current video and audio.
-For a muxed-only HLS audio group, the source does not select an unrelated
-audio rendition. Muxed audio plays instead (see below). Changing video between
-muxed-only and external-audio groups does not reconcile audio.
-When a group mixes a `DEFAULT=YES` rendition that has no `URI` with renditions
-that have one, the `DEFAULT=YES` rendition is the audio in the video segments,
-and the muxed audio plays by default. The renditions with a `URI` stay in the
-audio track list and can be selected. The viewer's language preferences count
-the muxed default as a candidate, listed ahead of the others, so a preference
-that matches only an alternate rendition selects that rendition, and a tie
-goes to the muxed default. The Apple Bip Bop 16:9 vector is laid out this way.
+Manual audio selection checks the selected video's allowed audio switching
+sets. A muxed track also belongs to a specific audio group. When a manual or
+automatic quality switch changes groups, the source looks for a muxed track
+with matching declarations in the destination group. The parser groups named
+renditions by name, language and characteristics. A match keeps audio on the
+video fetch and updates the enabled track ID. A quality without a matching
+muxed track is ineligible. For external audio, the source checks the video's
+allowed switching sets and keeps the current audio fetch.
+
+A single URI-less audio rendition in a group supplies the name and language
+of the embedded audio track. When several renditions in the group lack a URI,
+the menu offers one entry labelled ‘Embedded audio’. The source routes the
+first audio stream exposed by the demuxer, including in an audio-only
+variant. The manifest supplies no mapping from its stream ID to the rendition
+names. Each group has its own track ID and switching set for this unnamed
+selection. Two such tracks match when their URI-less declarations agree on
+name, language, associated language, channels, in-stream ID and
+characteristics, in any declaration order. Each group keeps its own default
+and autoselect flags. A quality switch enables the destination track ID.
+When the embedded rendition is the group default, a matching language
+preference chooses it ahead of an alternate in the same language. A
+preference that matches only an external rendition selects that rendition.
+Apple's Bip Bop 16:9 playlist has both forms in one group.
 
 ### Muxed audio in HLS segments
 
-An HLS media playlist, or a variant whose audio group has no `URI`, carries its
-audio in the video segments. When no audio rendition is selected, the source
-accepts the first audio stream that the demuxer announces for the video
-segments and delivers it as pipeline track 2, next to the video on track 1.
-The description lists the audio stream, so the player opens an audio output and
-the audio becomes the media clock master. Without this the stream has no audio
-clock and drains at decode speed, because video alone is not paced yet.
+The first audio stream in a muxed video segment supplies pipeline track 2.
+A standalone media playlist can carry audio this way without declaring an
+audio menu entry. The audio follows video fetches through seeks and ends
+with the video stream.
 
-The muxed audio shares the video fetcher, so it follows the video through seeks
-and rendition switches. A seek keeps its stream information when the video
-demuxer keeps its own (transport streams); otherwise the next segment announces
-it again. When the video stream ends, the audio stream ends with it. The audio
-stream is not listed as an audio track, because the manifest declares no audio
-rendition for it, so it cannot be selected or disabled. When an audio rendition
-is selected, the source ignores any audio in the video segments.
+When a group offers a choice between muxed and external audio, the source
+retains encoded muxed audio ahead of the playhead, bounded by the audio byte
+budget. Choosing external audio starts the audio fetcher at the handover.
+Choosing the muxed rendition again takes audio from the video segments
+already fetched and continues with incoming segments. In both paths the first
+packet must start at or after the audio handover time. The normal sample-store
+splice uses the audio track's replacement window. Video keeps
+its position, buffered samples and outstanding requests.
+
 Audio recovery uses the first track with the selected ID and does not add other
 same-ID period tracks as alternatives; lookup itself is not period-scoped. It
 does not switch to a corresponding rendition in another audio group because
@@ -443,8 +445,21 @@ no audio sample carries a configuration change, because both language sets share
 one AAC configuration, and that the audio timeline stays contiguous. It also checks that the video samples keep their
 40 ms timeline with no configuration change, that no `waiting` event follows the
 first `playing` event, and that the video track selection is unchanged. This is
-the Umbra half of the audio-switch acceptance criterion of issue 125; the Apple
-`bipbop_16x9` stream and a desktop decoder run remain open.
+the Umbra half of the audio-switch acceptance criterion of issue 125.
+
+The desktop evidence test starts the synthetic DASH clip in English and selects
+Spanish at three seconds. The loopback server must receive requests for the
+opening English segment and the Spanish segment at the four-second splice.
+The evidence checker requires all 300 stamped video frames in order, with the
+expected media timestamps and within the frame lateness limit. It also checks
+the joins between recorded audio spans, normal playback completion and no
+`waiting` events after startup. Identifying the new language at the DASH audio
+sink remains open under issue 980.
+
+The Apple `bipbop_16x9` conformance run switches from muxed tones to alternate
+speech, changes video quality while retaining the speech, then switches back to
+tones. The run checks the decoded audio and requires continuous video with no
+playback restart. The local verification recorded zero dropped frames.
 
 ## Restarting one track
 
@@ -481,8 +496,8 @@ The source refuses, so the selection applies to the next fetch, when:
 - The ticket is not the source's current one, the source is not open, a seek is pending, or the call comes from inside
   a delivery of samples or a presentation update.
 - The track is unknown, has no selected rendition, or the window is reversed or not finite.
-- The video kind carries muxed audio, or an audio-only video-kind playlist supplies track 2. Track 2 then comes
-  from the video segments and cannot be repositioned alone.
+- An audio-only video-kind playlist supplies track 2, or restarting video would also reposition muxed audio.
+  A declared muxed audio rendition can restart on its own when a retained audio access point lies in the window.
 - A DASH window starts before the period of the selected rendition or ends after it, so a window never crosses a
   period boundary.
 - The presentation is dynamic and the window is not inside the available range: the DASH availability window at the
