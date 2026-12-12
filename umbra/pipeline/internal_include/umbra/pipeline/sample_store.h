@@ -42,6 +42,11 @@ class SampleStore {
     penumbra::MediaTime end;
   };
 
+  struct AccessPoints {
+    std::optional<penumbra::MediaTime> before;
+    std::optional<penumbra::MediaTime> after;
+  };
+
   void SetTracks(const std::vector<penumbra::StreamConfig>& streams);
   void Clear();
 
@@ -61,6 +66,9 @@ class SampleStore {
   [[nodiscard]] bool HasUnread(std::uint32_t track_id) const;
   [[nodiscard]] bool AtEnd(std::uint32_t track_id) const;
   [[nodiscard]] std::optional<TrackLevel> Level(std::uint32_t track_id) const;
+  [[nodiscard]] bool HasVideoHeightAtLeast(std::uint32_t track_id,
+                                           std::int32_t height,
+                                           penumbra::MediaTime from) const;
   [[nodiscard]] penumbra::TimeDelta Ahead(penumbra::MediaTime position) const;
   [[nodiscard]] std::optional<Range> BufferedRange() const;
   [[nodiscard]] std::uint64_t Bytes(penumbra::StreamType type) const;
@@ -68,6 +76,8 @@ class SampleStore {
   [[nodiscard]] std::uint64_t EvictBefore(penumbra::MediaTime cutoff);
   [[nodiscard]] bool Covers(penumbra::MediaTime position) const;
   [[nodiscard]] bool Rewind(penumbra::MediaTime position);
+  [[nodiscard]] std::optional<AccessPoints> VideoAccessPointsAround(
+      penumbra::MediaTime position) const;
 
  private:
   struct Entry {

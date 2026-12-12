@@ -37,10 +37,12 @@ class HarnessError(Exception):
     pass
 
 
-def merge_expectation(clip, require, allow, ends=None):
+def merge_expectation(clip, require, allow, ends=None, clock_rate_millionths=None):
     merged = dict(clip)
     if ends is not None:
         merged["ends"] = ends
+    if clock_rate_millionths is not None:
+        merged["clock_rate_millionths"] = clock_rate_millionths
     merged["require"] = list(
         dict.fromkeys([*clip.get("require", []), *require]))
     if allow:
@@ -386,7 +388,8 @@ def run(options):
     evidence.read_expectation(clip_text)
     expectation = merge_expectation(
         json.loads(clip_text), split_rules(options.require),
-        parse_allow(options.allow), False if options.no_end else None)
+        parse_allow(options.allow), False if options.no_end else None,
+        options.clock_rate_millionths)
     expectation_text = json.dumps(expectation, indent=2) + "\n"
     expectation = evidence.read_expectation(expectation_text)
     directory = prepare_directory(options.output)
@@ -438,6 +441,7 @@ def parse(arguments):
     parser.add_argument("--expectations", type=pathlib.Path, default=DEFAULT_EXPECTATIONS)
     parser.add_argument("--require", default="")
     parser.add_argument("--allow", action="append", default=[])
+    parser.add_argument("--clock-rate-millionths", type=int)
     parser.add_argument("--no-end", action="store_true")
     parser.add_argument("--check-seeks", choices=("all", "last"))
     parser.add_argument("--stream-sequence")

@@ -3,6 +3,7 @@
 
 #include <MediaAccessibility/MediaAccessibility.h>
 
+#include <functional>
 #include <memory>
 
 #include "penumbra/desktop/caption_preferences.h"
@@ -10,9 +11,8 @@
 namespace penumbra::desktop {
 
 struct CaptionAppearanceMacApi {
-  decltype(&MACaptionAppearanceGetDisplayType) display =
-      MACaptionAppearanceGetDisplayType;
-  decltype(&MACaptionAppearanceGetRelativeCharacterSize) size =
+  decltype(&MACaptionAppearanceGetDisplayType) display = MACaptionAppearanceGetDisplayType;
+  std::function<CGFloat(MACaptionAppearanceDomain, MACaptionAppearanceBehavior*)> size =
       MACaptionAppearanceGetRelativeCharacterSize;
   decltype(&MACaptionAppearanceCopyForegroundColor) foreground =
       MACaptionAppearanceCopyForegroundColor;
@@ -22,16 +22,13 @@ struct CaptionAppearanceMacApi {
       MACaptionAppearanceCopyBackgroundColor;
   decltype(&MACaptionAppearanceGetBackgroundOpacity) background_opacity =
       MACaptionAppearanceGetBackgroundOpacity;
-  decltype(&MACaptionAppearanceCopyWindowColor) window =
-      MACaptionAppearanceCopyWindowColor;
+  decltype(&MACaptionAppearanceCopyWindowColor) window = MACaptionAppearanceCopyWindowColor;
   decltype(&MACaptionAppearanceGetWindowOpacity) window_opacity =
       MACaptionAppearanceGetWindowOpacity;
-  decltype(&MACaptionAppearanceGetTextEdgeStyle) edge =
-      MACaptionAppearanceGetTextEdgeStyle;
+  decltype(&MACaptionAppearanceGetTextEdgeStyle) edge = MACaptionAppearanceGetTextEdgeStyle;
 };
 
-std::unique_ptr<CaptionAppearanceSource> CreateCaptionAppearanceSource(
-    CaptionAppearanceMacApi api);
+std::unique_ptr<CaptionAppearanceSource> CreateCaptionAppearanceSource(CaptionAppearanceMacApi api);
 
 }
 

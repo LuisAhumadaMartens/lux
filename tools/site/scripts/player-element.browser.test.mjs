@@ -771,6 +771,8 @@ test("the statistics overlay lists engine statistics and integrator extras", asy
     assert.match(stats, /Dropped frames\s+3/);
     assert.match(stats, /Bitrate \(kbit\/s\)\s+1200/);
     assert.match(stats, /Rendition switches\s+2/);
+    assert.match(stats, /Display\s+1280×720/);
+    assert.match(stats, /Capped at\s+720p \(display\)/);
     assert.match(stats, /Output path\s+mse/);
     assert.match(stats, /WASM variant\s+single/);
     await page.getByRole("button", { name: "Statistics" }).click();

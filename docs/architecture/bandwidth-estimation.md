@@ -59,8 +59,10 @@ capability results. DASH uses the initial playback period's ladder, and HLS reta
 Manifest order only breaks ties. With the default 1 Mbit/s, a ladder listed highest first starts on the highest
 rung at or below 700 kbit/s. With `abr.default_bandwidth_bps` at 10 Mbit/s it starts at or below 7 Mbit/s.
 
-The output caps of ADR-0054 come from the port through a seek ticket, which exists only after the first request.
-The startup decision therefore does not apply them; the first automatic decision after a delivered segment does.
+The startup decision also applies the output caps of ADR-0054. The source has no seek ticket before its first
+request, so it pulls the limits through `SampleSink::StartupAdaptationLimits`, which answers with the display box
+and overload height that the port reports at that moment. A port that has not reported a display yet imposes no
+display cap, and the first automatic decision after a delivered segment applies the caps then known.
 
 Tests use synthetic durations and do not wait on a clock. `ctest --preset debug -R umbra_abr_unittests` runs the
 estimator suite.

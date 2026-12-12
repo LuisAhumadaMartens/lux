@@ -7,6 +7,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
+#include "penumbra/interface/components.h"
 #include "penumbra/interface/default_port.h"
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port.h"
@@ -81,8 +82,10 @@ std::unique_ptr<Player> Player::Create(PlayerOptions options) {
     return nullptr;
   }
 #if defined(LUX_DEFAULT_DESKTOP_PORT) || defined(LUX_DEFAULT_WEB_PORT)
-  auto created =
-      penumbra::CreateDefaultPort(options.headless, options.ca_bundle_path);
+  auto created = penumbra::CreateDefaultPort(
+      options.headless, options.ca_bundle_path,
+      penumbra::DisplayBox{.width = options.headless_display_width,
+                           .height = options.headless_display_height});
   if (!created.ok()) {
     return nullptr;
   }

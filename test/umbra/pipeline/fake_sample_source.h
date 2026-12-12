@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -55,9 +56,17 @@ struct SourceControl {
   std::vector<std::string> audio_selections;
   std::vector<std::string> video_selections;
   size_t video_selection_clears = 0;
+  bool video_selection_manual = false;
+  VideoReplacement video_replacement = VideoReplacement::kUnavailable;
+  std::vector<int32_t> replacement_queries;
   std::optional<absl::Time> timeline_start;
   std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   std::map<uint32_t, int64_t> cursor_ms;
+  bool scans_for_access_points = false;
+  bool decline_scan = false;
+  std::optional<SeekPoint> inline_scan_result;
+  std::vector<penumbra::MediaTime> scans;
+  std::function<void(SeekPoint)> scan_resolved;
 
   void CompleteOpen();
   void FailOpen(base::ErrorDetail detail) const;
@@ -82,6 +91,10 @@ class FakeSampleSource final : public SampleSource {
   [[nodiscard]] SeekPoint ResolveSeek(penumbra::MediaTime position,
                                       SeekMode mode,
                                       FastSeekSnap snap) const override;
+  [[nodiscard]] bool ScansForAccessPoints() const override;
+  [[nodiscard]] bool ResolveSeekByScanning(
+      penumbra::MediaTime position, FastSeekSnap snap,
+      std::function<void(SeekPoint)> resolved) override;
   void Seek(penumbra::SeekTicket ticket,
             penumbra::MediaTime decode_position) override;
   [[nodiscard]] bool SelectAudioTrack(std::string_view id) override;
@@ -90,6 +103,7 @@ class FakeSampleSource final : public SampleSource {
   [[nodiscard]] bool RestartTrack(penumbra::SeekTicket ticket,
                                   uint32_t track_id,
                                   const TrackRestart& window) override;
+  [[nodiscard]] VideoReplacement VideoReplacementBelow(int32_t height) override;
   [[nodiscard]] std::string SelectedAudioTrackId() const override;
   [[nodiscard]] std::string SelectedVideoTrackId() const override;
   [[nodiscard]] std::optional<absl::Time> DateAt(

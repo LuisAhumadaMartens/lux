@@ -137,7 +137,9 @@ Bytes Ftyp() {
 
 namespace {
 
-Bytes AvcSampleEntryPayload(const std::vector<Bytes>& extra_video_boxes) {
+Bytes VisualSampleEntryPayload(std::string_view configuration_box,
+                               std::string_view configuration,
+                               const std::vector<Bytes>& extra_video_boxes) {
   Writer writer;
   writer.Zeros(6)
       .U16(1)
@@ -151,11 +153,21 @@ Bytes AvcSampleEntryPayload(const std::vector<Bytes>& extra_video_boxes) {
       .Zeros(32)
       .U16(0x18)
       .U16(0xFFFF);
-  writer.Add(Box("avcC", FromHex(codec::test_data::kAvcC1080)));
+  writer.Add(Box(configuration_box, FromHex(configuration)));
   for (const Bytes& box : extra_video_boxes) {
     writer.Add(box);
   }
   return writer.Data();
+}
+
+Bytes AvcSampleEntryPayload(const std::vector<Bytes>& extra_video_boxes) {
+  return VisualSampleEntryPayload("avcC", codec::test_data::kAvcC1080,
+                                  extra_video_boxes);
+}
+
+Bytes HevcSampleEntryPayload(const std::vector<Bytes>& extra_video_boxes) {
+  return VisualSampleEntryPayload("hvcC", codec::test_data::kHvcC1080Main,
+                                  extra_video_boxes);
 }
 
 Bytes DataFor(const TrackSpec& track, size_t index) {
@@ -182,6 +194,9 @@ Bytes AacSampleEntryPayload() {
 Bytes SampleEntry(const TrackSpec& track) {
   if (track.codec == TestCodec::kAvc) {
     return Box("avc1", AvcSampleEntryPayload(track.extra_video_boxes));
+  }
+  if (track.codec == TestCodec::kHevc) {
+    return Box("hvc1", HevcSampleEntryPayload(track.extra_video_boxes));
   }
   if (track.codec == TestCodec::kUnknown) {
     return Box("xxxx", Bytes(28, 0));
@@ -321,7 +336,7 @@ Bytes Mdhd(const TrackSpec& track) {
 Bytes Hdlr(const TrackSpec& track) {
   Writer writer;
   std::string_view handler = "soun";
-  if (track.codec == TestCodec::kAvc) {
+  if (track.codec == TestCodec::kAvc || track.codec == TestCodec::kHevc) {
     handler = "vide";
   } else if (track.codec == TestCodec::kUnknown) {
     handler = "text";

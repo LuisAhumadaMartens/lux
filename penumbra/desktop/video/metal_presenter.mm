@@ -624,7 +624,7 @@ class MetalPresenter::Impl {
       const DecodedVideoFrame& frame);
 
   [[nodiscard]] std::shared_ptr<MetalResourceCounters> Counters() const { return counters_; }
-  [[nodiscard]] PixelSize TargetPixels() const { return target_pixels_; }
+  [[nodiscard]] PixelSize TargetPixels() const { return published_target_.Load(); }
   [[nodiscard]] float PixelDensity() const { return pixel_density_; }
   [[nodiscard]] PixelRect VideoRect() const;
   [[nodiscard]] std::string DeviceName() const;
@@ -646,6 +646,10 @@ class MetalPresenter::Impl {
   void NoteLinkInterval(int64_t target_ns);
   void ApplyRateMatch();
   void RefreshWindowState();
+  void SetTargetPixels(PixelSize size) {
+    target_pixels_ = size;
+    published_target_.Store(size);
+  }
   absl::Status SyncDrawableSize();
   absl::StatusOr<bool> SyncPresentTarget();
   absl::Status CreateSamplers();
@@ -697,6 +701,7 @@ class MetalPresenter::Impl {
   std::shared_ptr<SamplerRef> chroma_sampler_;
   std::shared_ptr<TextureRef> target_;
   PixelSize target_pixels_;
+  PublishedPixelSize published_target_;
   float pixel_density_ = 1.0F;
   CVMetalTextureCacheRef texture_cache_ = nullptr;
   std::vector<PlaneSet> pool_;
@@ -1032,7 +1037,7 @@ absl::Status MetalPresenter::Impl::ResizeOffscreen(PixelSize logical_size, float
     target_ = *std::move(target);
     FlushTextureCache();
   }
-  target_pixels_ = pixels;
+  SetTargetPixels(pixels);
   pixel_density_ = pixel_density;
   return absl::OkStatus();
 }
@@ -1153,7 +1158,7 @@ absl::Status MetalPresenter::Impl::SyncDrawableSize() {
   if (width > 0 && height > 0 && (drawable.width != width || drawable.height != height)) {
     layer_.drawableSize = CGSizeMake(width, height);
   }
-  target_pixels_ = PixelSize{.width = width, .height = height};
+  SetTargetPixels(PixelSize{.width = width, .height = height});
   return absl::OkStatus();
 }
 
@@ -1581,8 +1586,8 @@ absl::StatusOr<bool> MetalPresenter::Impl::SyncPresentTarget() {
     return status;
   }
   if (open_drawable_ != nil) {
-    target_pixels_ = PixelSize{.width = static_cast<int32_t>(open_drawable_.texture.width),
-                               .height = static_cast<int32_t>(open_drawable_.texture.height)};
+    SetTargetPixels(PixelSize{.width = static_cast<int32_t>(open_drawable_.texture.width),
+                              .height = static_cast<int32_t>(open_drawable_.texture.height)});
   }
   return target_pixels_.width > 0 && target_pixels_.height > 0;
 }

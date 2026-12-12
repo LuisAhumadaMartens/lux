@@ -18,6 +18,18 @@ Event-derived statistics owned by one Player and shared by that player's API con
 
 The statistics model is owned for the lifetime of its Player and is destroyed with that Player.
 
+\enum umbra::player::RenditionCapReason
+The limit behind the rendition height cap in force at the last automatic decision.
+
+\var umbra::player::RenditionCapReason::kDisplay
+The size of the box that shows the video, when `abr.cap_to_viewport` is on.
+
+\var umbra::player::RenditionCapReason::kDecode
+A decoder overload during this load.
+
+\var umbra::player::RenditionCapReason::kSetting
+The `abr.max_height` setting of the load.
+
 \struct umbra::player::UnstableDebugStatistics
 Explicitly unstable diagnostics returned only when the owning Player caller opts in through Statistics(true).
 
@@ -26,6 +38,21 @@ Number of metric events accepted by the current model; unstable diagnostic value
 
 \var umbra::player::UnstableDebugStatistics::last_event_timestamp_ms
 Timestamp of the latest accepted metric event in milliseconds; unstable diagnostic value.
+
+\var umbra::player::UnstableDebugStatistics::display_width
+Width in pixels of the box that shows the video. Absent until the port reports a display box and after a new load; unstable diagnostic value.
+
+\var umbra::player::UnstableDebugStatistics::display_height
+Height in pixels of the box that shows the video. Absent whenever `display_width` is absent; unstable diagnostic value.
+
+\var umbra::player::UnstableDebugStatistics::overload_height
+Lowest video height at which the decoder chain overloaded during this load. Absent when no overload was reported; unstable diagnostic value.
+
+\var umbra::player::UnstableDebugStatistics::rendition_cap_height
+Height of the tallest rendition that the lowest height limit admits at the last automatic decision. Absent when no limit excludes a rendition, when selection is manual, and after a new load; unstable diagnostic value.
+
+\var umbra::player::UnstableDebugStatistics::rendition_cap_reason
+The limit that sets `rendition_cap_height`: the display box, a decoder overload or `abr.max_height`. Equal heights are attributed to the display first, then the overload. Absent with `rendition_cap_height`; unstable diagnostic value.
 
 \var umbra::player::StatisticsSnapshot::unstable_debug
 Absent unless a caller explicitly requests the unstable debug extension.
@@ -46,7 +73,7 @@ CTA-2066 Average Initial Startup Time: arithmetic mean of successful initial sta
 `average_stalled_time_percentage` is CTA-2066 Average Stalled Time Percentage: total stall duration divided by total watched time across playback sessions, expressed as a percentage. Startup buffering and seeking duration are excluded by the event producer.
 
 \var umbra::player::StatisticsSnapshot::average_playback_bitrate_kbps
-`average_playback_bitrate_kbps` is CTA-2066 Average Playback Bitrate in kbit/s: total `bitsPlayed` divided by total session media time.
+`average_playback_bitrate_kbps` is CTA-2066 Average Playback Bitrate in kbit/s: total `bitsPlayed` divided by total session media time. Bits are counted for media delivered to the port, including media that a later seek discards. The value is absent for a source that fetches no media segments, such as a progressive file.
 
 \var umbra::player::StatisticsSnapshot::average_segment_bitrate_bps
 `average_segment_bitrate_bps` is the Lux-specific unweighted arithmetic mean in bit/s of one bitrate sample per successfully completed media segment. Failed, retried and initialisation segments are excluded. This metric is not CTA-2066 Average Playback Bitrate.

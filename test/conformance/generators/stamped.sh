@@ -11,6 +11,13 @@ directory="$(dirname "$output")"
 name="$(basename "$output")"
 ffmpeg_bin="${FFMPEG:-ffmpeg}"
 seconds=10
+progressive_width=640
+progressive_height=360
+if [ "${name}" = stamped_h264_aac_10min.mp4 ]; then
+  seconds=600
+  progressive_width=320
+  progressive_height=180
+fi
 audio="aevalsrc=exprs=0.1*sin(2*PI*1000*t)|0.1*sin(2*PI*2000*t):sample_rate=48000:duration=${seconds}:channel_layout=stereo"
 bitexact=(-fflags +bitexact -flags:v +bitexact -flags:a +bitexact -map_metadata -1)
 
@@ -42,7 +49,7 @@ progressive() {
   local rate="$1" gop="$2" bframes="$3" codec="$4" level="$5"
   shift 5
   local graph video_options audio_options
-  graph="$(background 640 360 "${rate}" 1)$(stamp 0 640 360 "${rate}" background0 v)"
+  graph="$(background "${progressive_width}" "${progressive_height}" "${rate}" 1)$(stamp 0 "${progressive_width}" "${progressive_height}" "${rate}" background0 v)"
   graph="${graph%;}"
   if [ "${codec}" = "h264" ]; then
     video_options=(-c:v libx264 -threads 1 -profile:v high -level:v "${level}" -preset medium -crf 18
@@ -107,6 +114,8 @@ ladder() {
 case "${name}" in
   stamped_h264_aac.mp4)
     progressive 30 30 0 h264 3.0 -movflags +faststart ;;
+  stamped_h264_aac_10min.mp4)
+    progressive 25 25 0 h264 3.0 -movflags +faststart ;;
   stamped_h264_aac.ts)
     progressive 30 30 0 h264 3.0 -f mpegts -muxdelay 0 -muxpreload 0 ;;
   stamped_vp9_opus.webm)

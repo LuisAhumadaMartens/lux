@@ -222,9 +222,10 @@ class StampedEntries(unittest.TestCase):
     def test_the_stamped_clips_cover_the_formats_the_conformance_set_needs(self):
         names = {entry["id"] for entry in self.entries}
         self.assertEqual(names, {
-            "stamped-h264-aac-mp4", "stamped-h264-aac-ts", "stamped-vp9-opus-webm",
-            "stamped-h264-aac-60fps-mp4", "stamped-h264-aac-bframes-mp4",
-            "stamped-ladder-hls-ts", "stamped-ladder-hls-fmp4", "stamped-ladder-dash"})
+            "stamped-h264-aac-mp4", "stamped-h264-aac-10min-mp4", "stamped-h264-aac-ts",
+            "stamped-vp9-opus-webm", "stamped-h264-aac-60fps-mp4", "stamped-h264-aac-bframes-mp4",
+            "stamped-ladder-hls-ts", "stamped-ladder-hls-fmp4", "stamped-ladder-dash",
+            "stamped-ladder-separate-hls-ts", "stamped-ladder-separate-hls-fmp4"})
 
     def test_every_entry_is_generated_by_the_stamped_generator(self):
         for entry in self.entries:

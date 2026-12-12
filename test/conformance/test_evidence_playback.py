@@ -134,6 +134,12 @@ class ExpectationTest(unittest.TestCase):
         self.assertTrue(
             evidence_playback.merge_expectation(clip, [], {})["ends"])
 
+    def test_the_merged_expectation_records_the_requested_clock_rate(self):
+        merged = evidence_playback.merge_expectation(
+            {"schema": 1}, ["C13"], {}, clock_rate_millionths=500_000)
+        self.assertEqual(evidence.read_expectation(
+            json.dumps(merged)).clock_rate_millionths, 500_000)
+
     def test_allowances_are_integers_or_pairs(self):
         self.assertEqual(
             evidence_playback.parse_allow(

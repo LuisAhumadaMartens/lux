@@ -272,6 +272,10 @@ are not used, and no CMSD data is ever sent upstream.
   failed, and for a window that is reversed or not finite. It does not schedule: the caller prepares its own state for
   the new generation and then calls `OnBufferChanged`, because scheduling can deliver a cached initialisation
   segment at once.
+- `HoldScheduling()` returns a move-only `SegmentFetcher::Hold`. While any hold exists, a call that would schedule
+  only records that scheduling is due, so nothing is planned, dispatched or delivered. Releasing the last hold
+  schedules once. `AdaptiveSource::RestartTrack` takes a hold so that a rendition switch and the restart of the stream
+  take effect together, and the request that follows is for the new position only.
 - `ClearTrack` cancels and deselects.
 
 Segments are delivered strictly in order per stream, even when concurrent requests finish out of order.
