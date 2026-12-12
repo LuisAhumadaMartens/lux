@@ -1873,6 +1873,9 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
 
   provider_ = std::make_shared<source::test::FakeStreamProvider>(
       std::vector<uint8_t>(mpd.begin(), mpd.end()), true, true, 4096);
+  provider_->SetFinalUrlTransform([](const std::string&) {
+    return "fake://example.test/stream/manifest.mpd";
+  });
   transport_ = std::make_shared<source::test::FakeHttpTransport>();
   auto registry = std::make_shared<source::SchemeRegistry>();
   ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
@@ -1895,7 +1898,7 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_,
       loader);
   TextTrackList tracks;
-  auto routed = create("fake://example.test/stream/manifest.mpd", &tracks,
+  auto routed = create("fake://origin.test/old/manifest.mpd", &tracks,
                        DefaultTextOptions(), {}, false, {},
                        manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);

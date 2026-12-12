@@ -46,7 +46,8 @@ def main(test_binary):
             if sys.platform == "linux":
                 environment.setdefault("SDL_AUDIO_DRIVER", "dummy")
             return subprocess.run(
-                [test_binary, f"--gtest_filter={TEST_FILTER}"],
+                [test_binary, f"--gtest_filter={TEST_FILTER}",
+                 "--gtest_fail_if_no_test_selected"],
                 env=environment, timeout=35, check=False).returncode
 
 
