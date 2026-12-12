@@ -270,7 +270,16 @@ TEST_P(CaptionGoldenTest, AssSubset) {
 }
 
 TEST_P(CaptionGoldenTest, AssPlacementAndOverrides) {
-  PayloadGolden("caption_ass_placement", "placement.ass");
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
+      *track, Fixture("placement.ass"), "", false, 0.0));
+  auto active = ActiveAt(*track, kPresentationOffsetSeconds);
+  ASSERT_EQ(active.size(), 2U);
+  ASSERT_EQ(active.front().runs.size(), 1U);
+  EXPECT_EQ(active.front().runs.front().text,
+            "Event margin\nSecond\xC2\xA0line");
+  Golden("caption_ass_placement", std::move(active),
+         kPresentationOffsetSeconds);
 }
 
 TEST_P(CaptionGoldenTest, SsaLegacyAlignmentAndFade) {
