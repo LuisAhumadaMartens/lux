@@ -165,7 +165,8 @@ class ClassifyChangesTest(unittest.TestCase):
 
     def test_wasm_classifier_selects_startup_report_inputs(self):
         for path in ("tools/site/scripts/wasm-startup-report.mjs",
-                     "tools/site/scripts/wasm-startup-report.test.mjs"):
+                     "tools/site/scripts/wasm-startup-report.test.mjs",
+                     "tools/site/scripts/wasm-startup-report-budgets.json"):
             with self.subTest(path=path), mock.patch.object(
                     classify_changes, "changed_files", return_value=[path]):
                 self.assertEqual(self.decisions()["wasm"], "true")

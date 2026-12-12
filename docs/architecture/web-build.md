@@ -133,7 +133,7 @@ See the baseline runs [48995944524](https://github.com/LuisAhumadaMartens/lux/ac
 [48924307579](https://github.com/LuisAhumadaMartens/lux/actions/runs/48924307579).
 
 The Wasm CI job publishes the JSON and Markdown reports even when the check fails. Both record the
-measured peak and limit for each profile and build. The [budget file](../../tools/site/scripts/wasm-playback-heap-budgets.json)
+measured peak and limit for each profile and build. The [budget file](../../tools/site/scripts/wasm-startup-report-budgets.json)
 lives alongside the report script. Include fresh hosted measurements in any change to the limits or workload.
 
 Timing and JavaScript heap measurements remain informational. Desktop, mobile, and TV device budgets

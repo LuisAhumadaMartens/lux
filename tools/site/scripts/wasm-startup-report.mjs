@@ -10,7 +10,7 @@ const variants = ["wasm-release", "wasm-threaded"];
 const sourceRoot = fileURLToPath(new URL("../../..", import.meta.url));
 const startupMetrics = ["moduleMs", "streamingMs"];
 const playbackMetrics = ["firstFrameMs", "peakWasmHeapBytes", "peakJsHeapBytes"];
-const wasmHeapBudgets = JSON.parse(await readFile(new URL("./wasm-playback-heap-budgets.json", import.meta.url), "utf8"));
+const wasmHeapBudgets = JSON.parse(await readFile(new URL("./wasm-startup-report-budgets.json", import.meta.url), "utf8"));
 
 export function playbackHeapResults(playbackProfiles) {
   return Object.keys(profiles).flatMap((profile) => variants.map((variant) => {

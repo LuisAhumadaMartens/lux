@@ -25,14 +25,14 @@ test("summarises signed differences within each measurement pair", () => {
   assert.throws(() => pairedSummary([], []), /non-negative finite/);
 });
 
-test("checks peak linear memory for each profile and both builds", () => {
-  const initialBytes = 64 * 2 ** 20;
-  const peakBytes = initialBytes + 64 * 2 ** 10;
+test("checks peak linear memory for each profile and both builds", async () => {
+  const budgets = JSON.parse(await readFile(new URL("./wasm-startup-report-budgets.json", import.meta.url), "utf8"));
   const profiles = Object.fromEntries(["desktop", "mobile", "tv"].map((profile) => [
     profile, { results: Object.fromEntries(["wasm-release", "wasm-threaded"].map((variant) => {
-      const peaks = [initialBytes, initialBytes, initialBytes, initialBytes, initialBytes];
+      const initialBytes = budgets[variant];
+      const peaks = Array(5).fill(initialBytes);
       if (profile === "mobile" && variant === "wasm-threaded") {
-        peaks[4] = peakBytes;
+        peaks[4] += 64 * 2 ** 10;
       }
       return [variant, {
         samples: peaks.map((peakWasmHeapBytes) => ({ initialWasmHeapBytes: initialBytes, peakWasmHeapBytes })),
@@ -42,8 +42,10 @@ test("checks peak linear memory for each profile and both builds", () => {
   ]));
   const results = playbackHeapResults(profiles);
   assert.equal(results.length, 6);
+  const limitBytes = budgets["wasm-threaded"];
   assert.deepEqual(results.filter(({ passed }) => !passed), [
-    { profile: "mobile", variant: "wasm-threaded", initialBytes, peakBytes, limitBytes: initialBytes, passed: false },
+    { profile: "mobile", variant: "wasm-threaded", initialBytes: limitBytes,
+      peakBytes: limitBytes + 64 * 2 ** 10, limitBytes, passed: false },
   ]);
 });
 
