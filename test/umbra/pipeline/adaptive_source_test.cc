@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <sstream>
@@ -38,6 +39,7 @@
 #include "penumbra/interface/stream_info.h"
 #include "ts_builder.h"
 #include "umbra/abr/bandwidth_estimator.h"
+#include "umbra/abr/policy.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
@@ -405,8 +407,8 @@ std::shared_ptr<const manifest::Track> MakeVideoTrack(
     segment.start =
         penumbra::MediaTime::FromSeconds(sequence * segment_seconds);
     segment.duration = penumbra::TimeDelta::FromSeconds(segment_seconds);
-    segment.uri = "https://cdn.example/" + name + std::to_string(sequence) +
-                  "." + extension;
+    segment.uri =
+        absl::StrCat("https://cdn.example/", name, sequence, ".", extension);
     parameters.segments.push_back(std::move(segment));
   }
   auto index = manifest::ExplicitSegmentIndex::Create(std::move(parameters));
@@ -3673,10 +3675,12 @@ struct SegmentSpan {
   int64_t seconds;
 };
 
-std::vector<SegmentSpan> UniformSpans(int64_t count, int64_t seconds) {
+std::vector<SegmentSpan> UniformSpans(size_t count, int64_t seconds) {
   std::vector<SegmentSpan> spans;
-  for (int64_t index = 0; index < count; ++index) {
-    spans.push_back({.start_seconds = index * seconds, .seconds = seconds});
+  spans.reserve(count);
+  for (size_t index = 0; index < count; ++index) {
+    spans.push_back({.start_seconds = static_cast<int64_t>(index) * seconds,
+                     .seconds = seconds});
   }
   return spans;
 }
@@ -3815,11 +3819,46 @@ TEST(AdaptiveSourceTest, BufferLevelStopsAtAHoleInTheBufferedMedia) {
     int64_t highest_ms;
   };
   constexpr size_t all = std::numeric_limits<size_t>::max();
-  for (const Case& test :
-       {Case{0, all, false, 4000, 4200}, Case{1, all, false, 3000, 3200},
-        Case{5, all, false, 0, 0}, Case{9, all, false, 3000, 3200},
-        Case{5, all, true, 0, 0}, Case{1, all, true, 3000, 3200},
-        Case{9, all, true, 1000, 3200}, Case{3, 1, true, 0, 0}}) {
+  for (const Case& test : {Case{.playhead_seconds = 0,
+                                .grant = all,
+                                .restart = false,
+                                .lowest_ms = 4000,
+                                .highest_ms = 4200},
+                           Case{.playhead_seconds = 1,
+                                .grant = all,
+                                .restart = false,
+                                .lowest_ms = 3000,
+                                .highest_ms = 3200},
+                           Case{.playhead_seconds = 5,
+                                .grant = all,
+                                .restart = false,
+                                .lowest_ms = 0,
+                                .highest_ms = 0},
+                           Case{.playhead_seconds = 9,
+                                .grant = all,
+                                .restart = false,
+                                .lowest_ms = 3000,
+                                .highest_ms = 3200},
+                           Case{.playhead_seconds = 5,
+                                .grant = all,
+                                .restart = true,
+                                .lowest_ms = 0,
+                                .highest_ms = 0},
+                           Case{.playhead_seconds = 1,
+                                .grant = all,
+                                .restart = true,
+                                .lowest_ms = 3000,
+                                .highest_ms = 3200},
+                           Case{.playhead_seconds = 9,
+                                .grant = all,
+                                .restart = true,
+                                .lowest_ms = 1000,
+                                .highest_ms = 3200},
+                           Case{.playhead_seconds = 3,
+                                .grant = 1,
+                                .restart = true,
+                                .lowest_ms = 0,
+                                .highest_ms = 0}}) {
     SCOPED_TRACE(test.playhead_seconds);
     SCOPED_TRACE(test.grant);
     SCOPED_TRACE(test.restart);
