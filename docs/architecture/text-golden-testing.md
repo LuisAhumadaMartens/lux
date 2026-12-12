@@ -8,9 +8,9 @@ next to the font. Each test fixes its viewport, media time and cue data.
 
 ## Corpus
 
-Format goldens run real input through the production parsers and routing code
-before the renderer draws it, so a parser or routing regression changes the
-image. The sources are in `test/antumbra/desktop_ui/captions/`:
+Format goldens run input through the production parsers and routing code
+before the renderer draws it. The text fixtures are in
+`test/antumbra/desktop_ui/captions/`.
 
 - WebVTT sidecar, an HLS WebVTT segment with `X-TIMESTAMP-MAP`, a `wvtt` MP4
   sample, and a placement sidecar with a top line, a percentage line with a
@@ -30,9 +30,14 @@ image. The sources are in `test/antumbra/desktop_ui/captions/`:
   sequence places two windows at different anchors. It checks that a hidden
   window stays invisible until shown, that hiding and showing it preserves its
   text, and that deleting the first window leaves the second visible until
-  it too is deleted. Each
-  checkpoint checks the active cue text exactly and compares the rendered
-  frame with a reference image.
+  it too is deleted. Each checkpoint checks the active cue text exactly and
+  compares the rendered frame with a reference image.
+- CEA-608 and CEA-708 carried in H.264 SEI messages in MPEG-TS, progressive
+  MP4, and fragmented MP4. The goldens reuse the player conformance fixture
+  in `test/umbra/player/`. The production source router demuxes the media
+  and builds the `CC1` and `SERVICE1` tracks. The renderer captures each
+  track separately at a fixed time when both are active. The enlarged text
+  ensures the image comparison detects a missing two-letter caption.
 
 Style goldens draw one cue with one display preference at a time: text colour,
 text opacity, background colour, background opacity, window colour, window

@@ -5,12 +5,14 @@
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
+#include <numeric>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "caption_conformance_fixture.h"
 #include "golden_expect.h"
 #include "golden_image.h"
 #include "lux/desktop_ui/desktop_ui.h"
@@ -34,6 +36,7 @@ using umbra::player::TextCue;
 using umbra::player::TextTrack;
 using umbra::player::TextTrackKind;
 using umbra::player::TextTrackMode;
+using umbra::player::internal::test::Container;
 
 constexpr std::size_t kTrackBudgetBytes = 1U << 20;
 constexpr double kPresentationOffsetSeconds = 0.5;
@@ -231,6 +234,39 @@ class CaptionGoldenTest : public UiGpuTest {
       time += kStepSeconds;
     }
   }
+
+  static void CeaContainerGoldens(Container container,
+                                  const std::string& cea608_golden,
+                                  const std::string& cea708_golden) {
+    using umbra::player::internal::test::CaptionFrameSeconds;
+    using umbra::player::internal::test::DecodeScriptedCaptions;
+    using umbra::player::internal::test::VideoCodec;
+    auto tracks = DecodeScriptedCaptions(container, VideoCodec::kH264);
+    ASSERT_TRUE(tracks.contains("CC1"));
+    ASSERT_TRUE(tracks.contains("SERVICE1"));
+    const double seconds = std::midpoint(CaptionFrameSeconds(container, 4),
+                                         CaptionFrameSeconds(container, 5));
+    CeaTrackGolden(cea608_golden, std::move(tracks.at("CC1")), seconds, "HI");
+    CeaTrackGolden(cea708_golden, std::move(tracks.at("SERVICE1")), seconds,
+                   "OK");
+  }
+
+ private:
+  static void CeaTrackGolden(const std::string& name, std::vector<TextCue> cues,
+                             double seconds, std::string_view expected_text) {
+    SCOPED_TRACE(name);
+    auto track = NewTrack(TextTrackKind::kCaptions);
+    for (auto& cue : cues) {
+      ASSERT_TRUE(track->AddCue(std::move(cue)));
+    }
+    auto active = ActiveAt(*track, seconds);
+    ASSERT_EQ(active.size(), 1U);
+    ASSERT_EQ(active.front().runs.size(), 1U);
+    EXPECT_EQ(active.front().runs.front().text, expected_text);
+    penumbra::CaptionPreferences preferences;
+    preferences.font_size_scale = 2.5;
+    Golden(name, std::move(active), seconds, preferences);
+  }
 };
 
 TEST_P(CaptionGoldenTest, WebVttSidecar) {
@@ -417,6 +453,20 @@ TEST_P(CaptionGoldenTest, Cea708WindowVisibility) {
        .visible_text = "",
        .data = Cc708(2, {{kDeleteWindows, kSecondWindow}})},
   });
+}
+
+TEST_P(CaptionGoldenTest, CeaFromMpegTs) {
+  CeaContainerGoldens(Container::kTs, "caption_cea608_ts", "caption_cea708_ts");
+}
+
+TEST_P(CaptionGoldenTest, CeaFromProgressiveMp4) {
+  CeaContainerGoldens(Container::kProgressiveMp4, "caption_cea608_mp4",
+                      "caption_cea708_mp4");
+}
+
+TEST_P(CaptionGoldenTest, CeaFromFragmentedMp4) {
+  CeaContainerGoldens(Container::kFragmentedMp4, "caption_cea608_fmp4",
+                      "caption_cea708_fmp4");
 }
 
 TEST_P(CaptionGoldenTest, RightToLeftCue) {
