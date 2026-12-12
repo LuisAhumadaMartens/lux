@@ -99,6 +99,10 @@ class SampleSink {
     static_cast<void>(ticket);
     return std::nullopt;
   }
+  [[nodiscard]] virtual std::optional<AdaptationLimits>
+  StartupAdaptationLimits() {
+    return std::nullopt;
+  }
   virtual void OnOpened(SourceDescription description) = 0;
   virtual void OnOpenFailed(base::ErrorDetail detail) = 0;
   virtual void OnTracksChanged(

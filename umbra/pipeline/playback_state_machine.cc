@@ -218,6 +218,15 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
     return machine->CurrentAdaptationLimits();
   }
 
+  [[nodiscard]] std::optional<AdaptationLimits> StartupAdaptationLimits()
+      override {
+    PlaybackStateMachine* machine = Live();
+    if (machine == nullptr || machine->shut_down_) {
+      return std::nullopt;
+    }
+    return machine->CurrentAdaptationLimits();
+  }
+
   void OnOpened(SourceDescription description) override {
     if (PlaybackStateMachine* machine = Live()) {
       machine->OnSourceOpened(std::move(description));
