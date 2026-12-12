@@ -7,6 +7,8 @@ import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
+import { contextOptions as demoContextOptions } from "../demo/profiles.mjs";
+
 const playwright = process.env.LUX_PLAYWRIGHT_PATH
   ? await import(pathToFileURL(resolve(process.env.LUX_PLAYWRIGHT_PATH)))
   : await import("playwright");
@@ -100,7 +102,7 @@ before(async () => {
     }
     if (path === "/") {
       response.writeHead(200, { "content-type": "text/html" }).end(
-        "<!doctype html><html lang=\"en\"><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>engine</title><link rel=\"stylesheet\" href=\"/tokens.css\"></head><body><lux-player controls></lux-player></body></html>");
+        "<!doctype html><html lang=\"en\"><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\"><title>engine</title><link rel=\"stylesheet\" href=\"/tokens.css\"></head><body><lux-player controls></lux-player></body></html>");
       return;
     }
     response.writeHead(404).end();
@@ -440,6 +442,75 @@ test(`${browserName} paints the controls and captions in element fullscreen`, { 
     }
     await page.locator(`lux-player ${fullscreen}`).click();
     await page.waitForFunction(() => document.fullscreenElement === null);
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
+  }
+});
+
+test("iPhone WebKit pseudo-fullscreen respects safe areas and restores the host page", {
+  skip: skip || (browserName !== "webkit" && "WebKit iPhone emulation"),
+}, async () => {
+  const profile = demoContextOptions("iphone");
+  const { page, failures, close } = await openEngine({}, "/mse/hls-fmp4.m3u8", () => {
+    for (const property of ["fullscreenEnabled", "webkitFullscreenEnabled"]) {
+      Object.defineProperty(document, property, { value: false });
+    }
+    HTMLVideoElement.prototype.webkitEnterFullscreen = () => {
+      throw new Error("Automatic fullscreen chose the native video surface");
+    };
+  }, { width: 320, contextOptions: profile });
+  try {
+    await ready(page);
+    const insets = { top: 47, right: 13, bottom: 34, left: 21 };
+    await page.evaluate((insets) => {
+      const { element } = globalThis.fixture;
+      const sheet = element.shadowRoot.querySelector("style");
+      sheet.textContent = sheet.textContent.replace(/env\(safe-area-inset-(top|right|bottom|left)\)/g,
+        (_, side) => `${insets[side]}px`);
+      document.body.style.cssText = "margin: 0; padding: 400px 0 1000px";
+      document.documentElement.style.cssText =
+        "overflow-x: clip !important; overflow-y: scroll; overscroll-behavior-y: contain !important";
+      window.scrollTo(0, 280);
+    }, insets);
+    await page.waitForFunction(() => window.scrollY === 280);
+    const frame = page.locator("lux-player .frame");
+    const root = page.locator("lux-player .root");
+    const fullscreen = page.locator("lux-player [data-control=fullscreen]");
+    const scrollStyles = () => page.evaluate(() => {
+      const { style } = document.documentElement;
+      return ["overflow-x", "overflow-y", "overscroll-behavior-x", "overscroll-behavior-y"].map((property) =>
+        [style.getPropertyValue(property), style.getPropertyPriority(property)]);
+    });
+    const inlineBox = await root.boundingBox();
+    const inlineStyles = await scrollStyles();
+    const { width, height } = profile.viewport;
+
+    assert.equal(await fixture(page, "element.fullscreenMode"), "pseudo");
+    await fullscreen.tap();
+    await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector(".root").dataset.presentation === "fullscreen");
+    assert.equal(await frame.evaluate((node) => node.matches(":modal")), true);
+    assert.deepEqual(await frame.boundingBox(), { x: 0, y: 0, width, height });
+    const safeBox = {
+      x: insets.left, y: insets.top,
+      width: width - insets.left - insets.right, height: height - insets.top - insets.bottom,
+    };
+    assert.deepEqual(await root.boundingBox(), safeBox);
+    const button = await fullscreen.boundingBox();
+    assert.ok(button.x >= safeBox.x && button.x + button.width <= safeBox.x + safeBox.width);
+    assert.ok(button.y >= safeBox.y && button.y + button.height <= safeBox.y + safeBox.height);
+    assert.deepEqual(await page.evaluate(() => {
+      const style = getComputedStyle(document.documentElement);
+      return [style.overflow, style.overscrollBehavior];
+    }), ["hidden", "none"]);
+
+    await fullscreen.tap();
+    await page.waitForFunction(() => globalThis.fixture.element.shadowRoot.querySelector(".root").dataset.presentation === "inline");
+    assert.equal(await frame.evaluate((node) => node.open), false);
+    assert.equal(await page.evaluate(() => window.scrollY), 280);
+    assert.deepEqual(await root.boundingBox(), inlineBox);
+    assert.deepEqual(await scrollStyles(), inlineStyles);
     assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
     assert.deepEqual(failures, []);
   } finally {

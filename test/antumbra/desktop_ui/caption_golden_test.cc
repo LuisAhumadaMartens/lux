@@ -17,9 +17,7 @@
 #include "golden_image.h"
 #include "lux/desktop_ui/desktop_ui.h"
 #include "offscreen_presenter.h"
-#include "penumbra/interface/encoded_sample.h"
 #include "penumbra/interface/port_types.h"
-#include "penumbra/interface/stream_info.h"
 #include "scenarios.h"
 #include "ui_rig.h"
 #include "umbra/player/ass_parser.h"
@@ -57,19 +55,6 @@ std::unique_ptr<TextTrack> NewTrack(TextTrackKind kind) {
 std::vector<TextCue> ActiveAt(TextTrack& track, double seconds) {
   track.Update(seconds);
   return track.active_cues();
-}
-
-penumbra::EncodedSample Sample(std::vector<std::uint8_t> bytes,
-                               std::int64_t start_ms,
-                               std::int64_t duration_ms) {
-  penumbra::EncodedSample sample;
-  sample.track_id = 1;
-  sample.data = penumbra::SharedBytes::Copy(bytes);
-  sample.pts.value = start_ms;
-  sample.pts.time_base = penumbra::Rational::Of(1, 1000);
-  sample.duration.value = duration_ms;
-  sample.duration.time_base = penumbra::Rational::Of(1, 1000);
-  return sample;
 }
 
 std::vector<std::uint8_t> Cc608(const std::vector<std::uint8_t>& bytes) {
@@ -321,14 +306,38 @@ TEST_P(CaptionGoldenTest, ImscTextRegionsAtFixedTimes) {
   EXPECT_TRUE(ActiveAt(*track, 3.5).empty());
 }
 
-TEST_P(CaptionGoldenTest, ImscTextInMp4Sample) {
-  auto track = NewTrack(TextTrackKind::kSubtitles);
-  penumbra::StreamInfo stream;
-  stream.codec_string = "stpp";
+TEST_P(CaptionGoldenTest, ImscTextFromMp4) {
   const std::string document = Fixture("imsc_text.ttml");
-  ASSERT_TRUE(umbra::player::internal::LoadTextTrackSample(
-      *track, stream, Sample(Ascii(document), 10000, 4000)));
-  Golden("caption_imsc_text_mp4", ActiveAt(*track, 10.5), 10.5);
+  for (const auto& [container, name] :
+       {std::pair{Container::kProgressiveMp4, "progressive MP4"},
+        std::pair{Container::kFragmentedMp4, "fragmented MP4"}}) {
+    SCOPED_TRACE(name);
+    auto tracks =
+        umbra::player::internal::test::DecodeMp4Imsc(container, document);
+    ASSERT_EQ(tracks.size(), 1U);
+    ASSERT_TRUE(tracks.contains("stpp"));
+    auto& cues = tracks.at("stpp");
+    ASSERT_EQ(cues.size(), 2U);
+    auto track = NewTrack(TextTrackKind::kSubtitles);
+    for (auto& cue : cues) {
+      ASSERT_TRUE(track->AddCue(std::move(cue)));
+    }
+    auto first = ActiveAt(*track, 0.0);
+    ASSERT_EQ(first.size(), 1U);
+    ASSERT_EQ(first.front().runs.size(), 1U);
+    EXPECT_EQ(first.front().runs.front().text, "IMSC text profile");
+    Golden("caption_imsc_text_mp4", std::move(first), 0.0);
+    EXPECT_EQ(ActiveAt(*track, 1.999).size(), 1U);
+    EXPECT_TRUE(ActiveAt(*track, 2.0).empty());
+    EXPECT_TRUE(ActiveAt(*track, 2.999).empty());
+    auto second = ActiveAt(*track, 3.0);
+    ASSERT_EQ(second.size(), 1U);
+    ASSERT_EQ(second.front().runs.size(), 1U);
+    EXPECT_EQ(second.front().runs.front().text, "Second cue");
+    Golden("caption_imsc_text_mp4_second", std::move(second), 3.0);
+    EXPECT_EQ(ActiveAt(*track, 3.999).size(), 1U);
+    EXPECT_TRUE(ActiveAt(*track, 4.0).empty());
+  }
 }
 
 TEST_P(CaptionGoldenTest, AssSubset) {

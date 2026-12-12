@@ -21,9 +21,12 @@ before the renderer draws it. The text fixtures are in
   MP4 layouts use the production demuxer and source router. They share one
   reference for the positioned cue and check its start and expiry between
   empty samples.
-- SubRip and IMSC text sidecars, and an IMSC text `stpp` MP4 sample. The
-  IMSC region goldens capture two simultaneous cues at origins set by named
-  styles, then the lower cue alone after the upper cue expires.
+- SubRip and IMSC text sidecars, and IMSC text `stpp` tracks in progressive
+  and fragmented MP4. Both MP4 layouts route the opening sample through the
+  production demuxer. They share images for two cue starts and check the
+  gap between the cues and the expiry of both cues. The sidecar region
+  goldens capture two simultaneous cues at origins set by named styles,
+  then the lower cue alone after the upper cue expires.
 - ASS sidecars with script-resolution font scaling, event margins, explicit
   positioning, inline colour and size changes, style reset, line breaks, and
   hard spaces. An SSA sidecar covers legacy alignment at three points in a

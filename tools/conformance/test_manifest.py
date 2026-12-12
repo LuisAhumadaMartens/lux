@@ -75,6 +75,11 @@ class ManifestTest(unittest.TestCase):
                    if case["format"] == "webvtt"}
         self.assertTrue({"sidecar", "hls", "mp4", "fmp4"} <= sources)
 
+    def test_imsc_text_goldens_cover_each_source(self):
+        sources = {case["source"] for case in DOCUMENT["text_golden_cases"]
+                   if case["format"] == "imsc-text"}
+        self.assertTrue({"sidecar", "mp4", "fmp4"} <= sources)
+
     def test_text_golden_cases_must_cover_every_style_key(self):
         def mutate(document):
             document["text_golden_cases"] = [
