@@ -21,7 +21,7 @@ export interface LuxPlayerLike extends EventTarget {
   play(): Promise<void>;
   pause(): void;
   getSetting?(key: string): unknown;
-  getStatistics?(): { readonly droppedFrames: number | bigint | null; readonly averagePlaybackBitrateKbps: number | null; readonly renditionSwitchCount: number | bigint | null } | null;
+  getStatistics?(): { readonly droppedFrames: number | bigint | null; readonly averagePlaybackBitrateKbps: number | null; readonly renditionSwitchCount: number | bigint | null; readonly displayWidth?: number | null; readonly displayHeight?: number | null; readonly renditionCapHeight?: number | null; readonly renditionCapReason?: "display" | "decode" | "setting" | null } | null;
   getTextTracks?(): ReadonlyArray<{ readonly id: string; readonly kind: number | string; readonly label: string; readonly language: string; mode: number | string }>;
 }
 
@@ -35,6 +35,11 @@ export interface LuxPlayerLabels {
   droppedFrames: string;
   bitrate: string;
   switches: string;
+  display: string;
+  cappedAt: string;
+  capDisplay: string;
+  capDecode: string;
+  capSetting: string;
   player: string;
   pictureInPicture: string;
   rotateHint: string;

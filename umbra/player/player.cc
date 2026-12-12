@@ -656,6 +656,10 @@ class Player::Impl {
               config.on_frames_dropped = [this](std::uint64_t count) {
                 ReportMetric(observability::FramesDropped{count});
               };
+              config.on_metric =
+                  [this](const observability::MetricsEvent& event) {
+                    ReportMetric(event);
+                  };
               config.adaptation_limits = [this] {
                 const settings::Store& store = settings_.impl_->Store();
                 return pipeline::AdaptationLimits{

@@ -278,6 +278,10 @@ int Run(const lux::cli::Options& options) {
 #endif
   umbra::player::PlayerOptions player_options;
   player_options.headless = options.headless;
+  if (options.display_size.has_value()) {
+    player_options.headless_display_width = options.display_size->width;
+    player_options.headless_display_height = options.display_size->height;
+  }
   player_options.ca_bundle_path = options.ca_bundle_path;
   player_options.log_sink = [](const umbra::player::LogRecord& record) {
     std::cerr << record.message << '\n';

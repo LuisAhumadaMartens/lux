@@ -57,6 +57,11 @@ successful snapshot, or uses an empty one until the first success. The window dr
 sequence, including repeated frames while paused. The player and window must remain on that sequence, and the player
 must outlive calls on the window.
 
+The macOS desktop window regression test changes the value and override behaviour returned by the native
+character-size getter and posts the caption appearance notification during playback. The port publishes the new
+scale and the next frame restyles the active cue. An explicit app setting takes precedence, and clearing both
+overrides restores the authored size.
+
 The compositor applies enabled, size scale, foreground, background and window colour and opacity, and edge style.
 Unset fields preserve the existing cue or renderer style. Size scales authored or default glyph sizes, padding and
 caption box height. Invalid opacities and scales, and scales that would produce a box or glyph larger than one quarter
