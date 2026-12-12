@@ -1,0 +1,5 @@
+at 0
+paragraph "r1" h ltr
+origin 10.000000 15.000000
+text --- "This region originates at X=30px and Y=30px."
+at 10

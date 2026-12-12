@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <fstream>
 #include <iomanip>
 #include <ios>
@@ -31,6 +32,12 @@ void WriteParagraph(const player::TextCue& cue, std::ostream& output) {
   output << "paragraph " << std::quoted(cue.region) << ' '
          << (cue.vertical ? 'v' : 'h') << ' '
          << (cue.right_to_left ? "rtl" : "ltr") << '\n';
+  if (!cue.snap_to_lines && (cue.position != 0.0 || cue.line != 0.0)) {
+    const double x = cue.vertical ? cue.line : cue.position;
+    const double y = cue.vertical ? cue.position : cue.line;
+    output << "origin " << std::fixed << std::setprecision(6) << x << ' ' << y
+           << '\n';
+  }
   std::string text;
   std::string flags;
   const auto flush = [&] {
@@ -71,6 +78,7 @@ std::string ProjectCues(const std::vector<player::TextCue>& cues) {
   std::string previous;
   for (const double time : events) {
     std::ostringstream snapshot;
+    snapshot.imbue(std::locale::classic());
     for (const auto& [region, cue] : ordered) {
       if (cue->start_time <= time && time < cue->end_time) {
         WriteParagraph(*cue, snapshot);
@@ -102,10 +110,15 @@ INSTANTIATE_TEST_SUITE_P(
     W3cImsc1, ImscIsdTest,
     testing::Values("BasicTiming001", "BeginDur001", "Br001", "Direction001",
                     "Direction003", "Direction005", "FontStyle001",
-                    "FontWeight001", "MediaParTiming001", "TextDecoration007",
-                    "WritingMode002", "WritingMode003", "WritingMode007",
-                    "WritingMode009"),
-    [](const testing::TestParamInfo<std::string>& info) { return info.param; });
+                    "FontWeight001", "MediaParTiming001", "Origin002",
+                    "TextDecoration007", "idrefs-style-001", "WritingMode002",
+                    "WritingMode003", "WritingMode007", "WritingMode009",
+                    "writing-mode-tbrl-001"),
+    [](const testing::TestParamInfo<std::string>& info) {
+      std::string name = info.param;
+      std::ranges::replace(name, '-', '_');
+      return name;
+    });
 
 }
 }
