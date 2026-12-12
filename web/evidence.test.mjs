@@ -8,6 +8,7 @@ import {
   evidenceMediaEvents,
   formatEvidenceHeader,
   formatEvidenceRecord,
+  staleFrame,
 } from "./evidence.mjs";
 
 const golden = readFileSync(
@@ -152,6 +153,22 @@ test("writes a frame without a readable stamp with no stream or frame", () => {
   recorder.stop();
 });
 
+test("writes no record for a frame whose stamp was read from a newer frame", () => {
+  const video = new FakeVideo();
+  const reads = [staleFrame, stampWord(3, 26)];
+  const recorder = createEvidenceRecorder(video, {
+    now: () => 0,
+    readStamp: () => reads.shift(),
+  });
+  video.present({ mediaTime: 1, expectedDisplayTime: 10, presentedFrames: 26 });
+  video.present({ mediaTime: 1.04, expectedDisplayTime: 50, presentedFrames: 27 });
+  assert.deepEqual(recorder.lines().slice(1), [
+    '{"t":50000000,"kind":"video_presented","ticket":1,"pts_us":1040000,"stream":3,"frame":26,"presented_frames":27}',
+  ]);
+  assert.equal(video.callbacks.size, 1);
+  recorder.stop();
+});
+
 test("falls back to the callback time when the browser gives no display time", () => {
   const video = new FakeVideo();
   const recorder = createEvidenceRecorder(video, { now: () => 0, readStamp: () => null });
@@ -206,6 +223,28 @@ test("each seek starts a ticket and frames carry the ticket current when they we
     .filter((record) => record.kind === "video_presented")
     .map((record) => record.ticket);
   assert.deepEqual(tickets, [1, 2, 3]);
+  recorder.stop();
+});
+
+test("a frame composited before a seek keeps the ticket it was composited under", () => {
+  const video = new FakeVideo();
+  const recorder = createEvidenceRecorder(video, {
+    now: clockAt([100, 200]),
+    readStamp: () => null,
+  });
+  video.emit("seeking");
+  video.present({ mediaTime: 0.52, expectedDisplayTime: 210, presentationTime: 90, presentedFrames: 13 });
+  video.present({ mediaTime: 0.2, expectedDisplayTime: 230, presentationTime: 150, presentedFrames: 14 });
+  video.emit("seeking");
+  video.present({ mediaTime: 0.24, expectedDisplayTime: 260, presentationTime: 160, presentedFrames: 15 });
+  video.present({ mediaTime: 0.28, expectedDisplayTime: 280, presentedFrames: 16 });
+  const tickets = recorder
+    .lines()
+    .slice(1)
+    .map((line) => JSON.parse(line))
+    .filter((record) => record.kind === "video_presented")
+    .map((record) => record.ticket);
+  assert.deepEqual(tickets, [1, 2, 2, 3]);
   recorder.stop();
 });
 
@@ -324,4 +363,50 @@ test("the default reader draws the top-left quarter and reads the stamp from its
   assert.equal(read({ videoWidth: 63, videoHeight: 128 }), null);
   assert.equal(read({ videoWidth: 0, videoHeight: 0 }), null);
   assert.equal(draws.length, 1);
+});
+
+test("the default reader refuses a frame that is not the one the callback describes", async () => {
+  const { createCanvasStampReader } = await import("./evidence.mjs");
+  const word = stampWord(2, 9);
+  const size = 128;
+  const draws = [];
+  const createCanvas = () => ({
+    getContext() {
+      return {
+        drawImage(...args) {
+          draws.push(args);
+        },
+        getImageData() {
+          const data = new Uint8ClampedArray(size * size * 4);
+          for (let y = 0; y < size; y += 1) {
+            for (let x = 0; x < size; x += 1) {
+              const cell = Math.floor(y / 16) * 8 + Math.floor(x / 16);
+              const light =
+                cell < 32 ? (word >>> (31 - cell)) & 1 : 1 - ((word >>> (63 - cell)) & 1);
+              data.fill(light ? 255 : 0, (y * size + x) * 4, (y * size + x) * 4 + 3);
+              data[(y * size + x) * 4 + 3] = 255;
+            }
+          }
+          return { data };
+        },
+      };
+    },
+  });
+  const closed = [];
+  const capture = (timestamp) => () => ({ timestamp, close: () => closed.push(timestamp) });
+  const video = { videoWidth: 192, videoHeight: 128 };
+  const matching = createCanvasStampReader({ createCanvas, captureFrame: capture(1000000) });
+  assert.equal(matching(video, { mediaTime: 1 }), word);
+  assert.equal(draws.length, 1);
+  assert.equal(draws[0][0].timestamp, 1000000);
+  assert.deepEqual(closed, [1000000]);
+  const late = createCanvasStampReader({ createCanvas, captureFrame: capture(1040000) });
+  assert.equal(late(video, { mediaTime: 1 }), staleFrame);
+  assert.equal(draws.length, 1);
+  assert.deepEqual(closed, [1000000, 1040000]);
+  const withoutCapture = createCanvasStampReader({ createCanvas, captureFrame: () => null });
+  assert.equal(withoutCapture(video, { mediaTime: 1 }), word);
+  assert.equal(draws[1][0], video);
+  assert.equal(withoutCapture(video), word);
+  assert.equal(draws[2][0], video);
 });

@@ -31,6 +31,7 @@ namespace penumbra::desktop {
 namespace {
 
 constexpr int32_t kMaxAudioChannels = 8;
+constexpr int64_t kTimelineSlackMicroseconds = 1000;
 
 struct SwrDeleter {
   void operator()(SwrContext* context) const { swr_free(&context); }
@@ -250,7 +251,7 @@ struct AudioConverter::State {
   int32_t input_rate = 0;
   int32_t resampler_channels = 0;
   MediaTime time_anchor = MediaTime::Unknown();
-  int64_t total_output_frames = 0;
+  int64_t resampled_frames = 0;
   MediaTime next_time = MediaTime::Unknown();
 };
 
@@ -352,19 +353,37 @@ absl::Status AudioConverter::ConfigureResampler(const DecodedAudioBuffer& input,
   state_->input_rate = input.sample_rate;
   state_->input_format = input_format;
   state_->time_anchor = input.presentation_time;
-  state_->total_output_frames = 0;
+  state_->resampled_frames = 0;
   state_->next_time = input.presentation_time;
   return absl::OkStatus();
 }
 
-void AudioConverter::PostProcess(ConvertedAudio& output) {
+void AudioConverter::SetContentSpan(ConvertedAudio& output) {
+  const AVRational samples{1, output.sample_rate};
+  const AVRational microseconds{1, 1'000'000};
+  const int64_t start =
+      av_rescale_q(state_->resampled_frames, samples, microseconds);
+  state_->resampled_frames += output.frame_count;
+  const int64_t end =
+      av_rescale_q(state_->resampled_frames, samples, microseconds);
+  output.presentation_time = state_->next_time;
+  output.content_duration = TimeDelta::FromMicroseconds(end - start);
+  state_->next_time = state_->time_anchor + TimeDelta::FromMicroseconds(end);
+}
+
+void AudioConverter::PostProcess(ConvertedAudio& output, bool end_of_stream) {
   if (state_->downmix.has_value()) {
     std::vector<float> stereo(static_cast<size_t>(output.frame_count) * 2U);
     state_->downmix->Apply(output.samples, output.frame_count, stereo);
     output.samples = std::move(stereo);
   }
-  state_->rate_gain.Process(output.samples, output.frame_count,
-                            output.channel_count, output.sample_rate);
+  const AudioCoverage coverage = state_->rate_gain.ProcessStream(
+      output.samples, output.frame_count, output.channel_count,
+      output.sample_rate, output.presentation_time, end_of_stream);
+  if (coverage.duration > TimeDelta::Zero()) {
+    output.presentation_time = coverage.start;
+    output.content_duration = coverage.duration;
+  }
 }
 
 absl::StatusOr<ConvertedAudio> AudioConverter::Convert(
@@ -379,7 +398,8 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Convert(
                           .frame_count = 0,
                           .sample_rate = state_->config.output_sample_rate,
                           .channel_count = state_->config.output_channel_count,
-                          .samples = {}};
+                          .samples = {},
+                          .content_duration = TimeDelta::Zero()};
   }
   auto input_layout = MakeLayout(input.channel_count, input_channel_mask,
                                  &input.channel_layout);
@@ -409,10 +429,24 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Convert(
     state_->next_time =
         input.presentation_time - TimeDelta::FromMicroseconds(delay_us);
     state_->time_anchor = state_->next_time;
-    state_->total_output_frames = 0;
+    state_->resampled_frames = 0;
   }
   const int64_t delay =
       swr_get_delay(state_->resampler.get(), input.sample_rate);
+  if (state_->next_time.is_finite() && input.presentation_time.is_finite()) {
+    const int64_t delay_us =
+        av_rescale_rnd(delay, 1'000'000, input.sample_rate, AV_ROUND_NEAR_INF);
+    const MediaTime source_time =
+        input.presentation_time - TimeDelta::FromMicroseconds(delay_us);
+    const int64_t divergence =
+        (source_time - state_->next_time).InMicroseconds();
+    if (divergence > kTimelineSlackMicroseconds ||
+        divergence < -kTimelineSlackMicroseconds) {
+      state_->time_anchor = source_time;
+      state_->next_time = source_time;
+      state_->resampled_frames = 0;
+    }
+  }
   const int64_t capacity = av_rescale_rnd(delay + input.frame_count,
                                           state_->config.output_sample_rate,
                                           input.sample_rate, AV_ROUND_UP);
@@ -425,7 +459,8 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Convert(
                         .channel_count = state_->config.output_channel_count,
                         .samples = std::vector<float>(
                             static_cast<size_t>(capacity) *
-                            static_cast<size_t>(state_->resampler_channels))};
+                            static_cast<size_t>(state_->resampler_channels)),
+                        .content_duration = TimeDelta::Zero()};
   std::array<const uint8_t*, DecodedAudioBuffer::kMaxPlanes> input_planes{};
   const bool planar = av_sample_fmt_is_planar(input_format) != 0;
   const size_t plane_count =
@@ -447,13 +482,8 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Convert(
   output.frame_count = converted;
   output.samples.resize(static_cast<size_t>(converted) *
                         static_cast<size_t>(state_->resampler_channels));
-  PostProcess(output);
-  state_->total_output_frames += output.frame_count;
-  const int64_t output_duration =
-      av_rescale_q(state_->total_output_frames,
-                   AVRational{1, output.sample_rate}, AVRational{1, 1'000'000});
-  state_->next_time =
-      state_->time_anchor + TimeDelta::FromMicroseconds(output_duration);
+  SetContentSpan(output);
+  PostProcess(output, false);
   return output;
 }
 
@@ -462,39 +492,36 @@ absl::StatusOr<ConvertedAudio> AudioConverter::Drain() {
                         .frame_count = 0,
                         .sample_rate = state_->config.output_sample_rate,
                         .channel_count = state_->config.output_channel_count,
-                        .samples = {}};
+                        .samples = {},
+                        .content_duration = TimeDelta::Zero()};
   if (state_->resampler == nullptr) {
     return output;
   }
   const int64_t delay =
       swr_get_delay(state_->resampler.get(), state_->config.output_sample_rate);
-  if (delay <= 0) {
-    return output;
-  }
   if (delay > std::numeric_limits<int32_t>::max()) {
     return absl::ResourceExhaustedError("Audio drain buffer is too large");
   }
-  output.samples.resize(static_cast<size_t>(delay) *
-                        static_cast<size_t>(state_->resampler_channels));
-  std::array<uint8_t*, 1> output_planes = {
-      {reinterpret_cast<uint8_t*>(output.samples.data())}};
-  const int converted =
-      swr_convert(state_->resampler.get(), output_planes.data(),
-                  static_cast<int>(delay), nullptr, 0);
-  if (converted < 0) {
-    return absl::InternalError("Audio resampler drain failed");
+  if (delay > 0) {
+    output.samples.resize(static_cast<size_t>(delay) *
+                          static_cast<size_t>(state_->resampler_channels));
+    std::array<uint8_t*, 1> output_planes = {
+        {reinterpret_cast<uint8_t*>(output.samples.data())}};
+    const int converted =
+        swr_convert(state_->resampler.get(), output_planes.data(),
+                    static_cast<int>(delay), nullptr, 0);
+    if (converted < 0) {
+      return absl::InternalError("Audio resampler drain failed");
+    }
+    output.frame_count = converted;
+    output.samples.resize(static_cast<size_t>(converted) *
+                          static_cast<size_t>(state_->resampler_channels));
   }
-  output.frame_count = converted;
-  output.samples.resize(static_cast<size_t>(converted) *
-                        static_cast<size_t>(state_->resampler_channels));
-  PostProcess(output);
-  state_->total_output_frames += output.frame_count;
-  const int64_t output_duration =
-      av_rescale_q(state_->total_output_frames,
-                   AVRational{1, state_->config.output_sample_rate},
-                   AVRational{1, 1'000'000});
-  state_->next_time =
-      state_->time_anchor + TimeDelta::FromMicroseconds(output_duration);
+  if (output.frame_count == 0 && !state_->rate_gain.HoldsAudio()) {
+    return output;
+  }
+  SetContentSpan(output);
+  PostProcess(output, true);
   return output;
 }
 
@@ -523,7 +550,7 @@ void AudioConverter::Reset() {
   }
   state_->next_time = MediaTime::Unknown();
   state_->time_anchor = MediaTime::Unknown();
-  state_->total_output_frames = 0;
+  state_->resampled_frames = 0;
   state_->rate_gain.Reset();
 }
 

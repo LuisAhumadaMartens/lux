@@ -39,7 +39,7 @@ foreach(_target IN ITEMS umbra::base umbra::drm umbra::player umbra::ads umbra::
     endif()
     foreach(_dependency IN LISTS _dependencies)
       if(NOT _dependency MATCHES
-          "^(penumbra::interface|umbra::base|\\$<LINK_ONLY:(absl::[a-z0-9_]+|Threads::Threads|penumbra::reference_player|umbra::(base|codec|drm|fetch|manifest|observability|pipeline|settings|source))>)$")
+          "^(penumbra::interface|umbra::base|\\$<LINK_ONLY:(absl::[a-z0-9_]+|Threads::Threads|penumbra::reference_player|umbra::(abr|base|codec|drm|fetch|manifest|observability|pipeline|settings|source))>)$")
         message(FATAL_ERROR
           "${_target} must link only penumbra::interface and umbra::base, "
           "plus Abseil, Threads::Threads and Lux static libraries as "

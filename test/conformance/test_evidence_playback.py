@@ -226,6 +226,30 @@ class PlaybackTest(unittest.TestCase):
             arguments[arguments.index("--scenario") + 1], str(scenario))
         self.assertEqual(arguments[-1], self.workspace.media.as_uri())
 
+    def test_plain_manifest_has_no_extension_and_keeps_segment_urls_relative(self):
+        record = self.workspace.directory / "arguments.json"
+        self.workspace.media.write_text("#EXTM3U\nsegment.ts\n", encoding="utf-8")
+        (self.workspace.media.parent / "segment.ts").write_bytes(b"segment")
+        player = self.workspace.player(
+            "import json, sys, urllib.parse, urllib.request\n"
+            "url = sys.argv[-1]\n"
+            "with urllib.request.urlopen(url) as manifest:\n"
+            "    response = [manifest.headers['Content-Type'], manifest.read().decode()]\n"
+            "segment_url = urllib.parse.urljoin(url, response[1].splitlines()[-1])\n"
+            "with urllib.request.urlopen(segment_url) as segment:\n"
+            "    response += [segment.headers['Content-Type'], segment.read().decode()]\n"
+            f"with open({str(record)!r}, 'w') as output:\n"
+            "    json.dump([url, response], output)\n"
+            "with open(sys.argv[sys.argv.index('--evidence') + 1], 'w') as log:\n"
+            f"    log.write({synthetic_log()!r})\n")
+        status, output, errors = self.workspace.play(
+            player, "--transport", "http-plain", "--require", "C2")
+        self.assertEqual((status, errors), (0, ""), output)
+        url, response = json.loads(record.read_text(encoding="utf-8"))
+        self.assertRegex(url, r"^http://127\.0\.0\.1:\d+/manifest$")
+        self.assertEqual(response, [
+            "text/plain", "#EXTM3U\nsegment.ts\n", "application/octet-stream", "segment"])
+
     def test_scenario_seek_validation_rejects_missing_or_wrong_seeks(self):
         scenario = self.workspace.directory / "scenario.json"
         scenario.write_text(json.dumps({

@@ -232,6 +232,19 @@ class CapturingVideoSink final : public VideoSink {
   }
 
  private:
+  MediaTime DueTime(bool anchored, std::chrono::microseconds elapsed) const {
+    if (!anchored) {
+      return capture_->AudioStartMediaTime(capture_->CaptureTimeMilliseconds())
+          .value_or(MediaTime::Unknown());
+    }
+    if (const std::optional<MediaTime> player_time =
+            capture_->PlayerMediaTime();
+        player_time.has_value()) {
+      return *player_time;
+    }
+    return capture_->PlaybackMediaTime(elapsed);
+  }
+
   void Run() {
     constexpr auto kInterval = std::chrono::milliseconds(8);
     auto deadline = std::chrono::steady_clock::now();
@@ -243,14 +256,7 @@ class CapturingVideoSink final : public VideoSink {
       const auto elapsed =
           std::chrono::duration_cast<std::chrono::microseconds>(
               now - playback_anchor);
-      MediaTime due_time = MediaTime::Zero();
-      if (const std::optional<MediaTime> player_time =
-              capture_->PlayerMediaTime();
-          player_time.has_value()) {
-        due_time = *player_time;
-      } else if (anchored) {
-        due_time = capture_->PlaybackMediaTime(elapsed);
-      }
+      const MediaTime due_time = DueTime(anchored, elapsed);
       std::optional<DecodedVideoFrame> due = frames_->TakeDueFrame(due_time);
       if (due.has_value()) {
         absl::StatusOr<PresentableFrame> prepared =
@@ -366,6 +372,7 @@ class CapturingAudioSink final : public AudioSink {
         std::this_thread::sleep_until(deadline);
       } else {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        deadline = std::chrono::steady_clock::now();
       }
     }
   }
@@ -938,6 +945,7 @@ class DesktopPort final : public Port,
         config.decoder.blocklist_ignored_entries.end());
     config.decoder = decoder;
     decoder_settings_ = std::move(decoder);
+    audio_converters_.clear();
     decode_report_ = std::make_shared<DecodeReport>();
     ApplyDecodePolicy();
     auto probe = std::make_shared<PlayerClockProbe>();
@@ -1142,43 +1150,47 @@ class DesktopPort final : public Port,
 
   absl::StatusOr<std::vector<float>> ConvertAudio(
       const StreamConfig& stream, const DecodedAudioBuffer& buffer) override {
+    auto block = ConvertAudioBlock(stream, buffer);
+    if (!block.ok()) {
+      return block.status();
+    }
+    return std::move(block->samples);
+  }
+
+  absl::StatusOr<ConvertedAudioBlock> ConvertAudioBlock(
+      const StreamConfig& stream, const DecodedAudioBuffer& buffer) override {
+    auto converter = AudioConverterFor(stream);
+    if (!converter.ok()) {
+      return converter.status();
+    }
     const auto* format = std::get_if<AudioInfo>(&stream.info.format);
-    if (format == nullptr) {
-      return absl::InvalidArgumentError(
-          "audio conversion needs an audio track");
-    }
-    auto found = audio_converters_.find(stream.info.track_id);
-    if (found == audio_converters_.end()) {
-      AudioConversionConfig conversion;
-      conversion.output_sample_rate = format->sample_rate;
-      conversion.output_channel_count = format->channel_count;
-      conversion.output_channel_mask = format->channel_mask;
-      conversion.preserves_pitch = audio_preserves_pitch_;
-      conversion.minimum_audible_rate = minimum_audible_rate_;
-      conversion.maximum_audible_rate = maximum_audible_rate_;
-      auto converter = AudioConverter::Create(conversion);
-      if (!converter.ok()) {
-        return converter.status();
-      }
-      auto status = (*converter)->SetVolume(static_cast<float>(audio_volume_));
-      if (!status.ok()) {
-        return status;
-      }
-      if (audio_rate_ > 0) {
-        status = (*converter)->SetTimeStretchRatio(audio_rate_);
-        if (!status.ok()) {
-          return status;
-        }
-      }
-      found =
-          audio_converters_.emplace(stream.info.track_id, std::move(*converter))
-              .first;
-    }
-    auto converted = found->second->Convert(buffer, format->channel_mask);
+    auto converted = (*converter)->Convert(buffer, format->channel_mask);
     if (!converted.ok()) {
       return converted.status();
     }
-    return std::move(converted->samples);
+    return ConvertedAudioBlock{.samples = std::move(converted->samples),
+                               .content_start = converted->presentation_time,
+                               .content_duration = converted->content_duration};
+  }
+
+  absl::StatusOr<ConvertedAudioBlock> DrainAudio(const StreamConfig& stream,
+                                                 AudioDrainMode mode) override {
+    const auto found = audio_converters_.find(stream.info.track_id);
+    if (found == audio_converters_.end()) {
+      return ConvertedAudioBlock{.samples = {},
+                                 .content_start = MediaTime::Unknown(),
+                                 .content_duration = TimeDelta::Zero()};
+    }
+    auto drained = found->second->Drain();
+    if (!drained.ok()) {
+      return drained.status();
+    }
+    if (mode == AudioDrainMode::kDiscontinuity) {
+      found->second->Reset();
+    }
+    return ConvertedAudioBlock{.samples = std::move(drained->samples),
+                               .content_start = drained->presentation_time,
+                               .content_duration = drained->content_duration};
   }
 
   absl::Status SetAudioVolume(double volume) override {
@@ -1237,6 +1249,43 @@ class DesktopPort final : public Port,
   }
 
  private:
+  absl::StatusOr<AudioConverter*> AudioConverterFor(
+      const StreamConfig& stream) {
+    const auto* format = std::get_if<AudioInfo>(&stream.info.format);
+    if (format == nullptr) {
+      return absl::InvalidArgumentError(
+          "audio conversion needs an audio track");
+    }
+    auto found = audio_converters_.find(stream.info.track_id);
+    if (found != audio_converters_.end()) {
+      return found->second.get();
+    }
+    AudioConversionConfig conversion;
+    conversion.output_sample_rate = format->sample_rate;
+    conversion.output_channel_count = format->channel_count;
+    conversion.output_channel_mask = format->channel_mask;
+    conversion.preserves_pitch = audio_preserves_pitch_;
+    conversion.minimum_audible_rate = minimum_audible_rate_;
+    conversion.maximum_audible_rate = maximum_audible_rate_;
+    auto converter = AudioConverter::Create(conversion);
+    if (!converter.ok()) {
+      return converter.status();
+    }
+    auto status = (*converter)->SetVolume(static_cast<float>(audio_volume_));
+    if (!status.ok()) {
+      return status;
+    }
+    if (audio_rate_ > 0) {
+      status = (*converter)->SetTimeStretchRatio(audio_rate_);
+      if (!status.ok()) {
+        return status;
+      }
+    }
+    return audio_converters_
+        .emplace(stream.info.track_id, std::move(*converter))
+        .first->second.get();
+  }
+
   class LeasedPlayer final : public Player, public ReferencePlayerTestHooks {
    public:
     LeasedPlayer(std::unique_ptr<Player> player, std::shared_ptr<int> lease,
@@ -1414,10 +1463,10 @@ absl::Status PresentDesktopWindowFrame(Port& port, SDL_Window* window,
 namespace penumbra {
 
 absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(
-    bool headless, std::optional<std::string> ca_bundle_path) {
+    bool headless, const std::optional<std::string>& ca_bundle_path) {
   desktop::DesktopPortOptions options;
   options.headless = headless;
-  options.ca_bundle_path = std::move(ca_bundle_path);
+  options.ca_bundle_path = ca_bundle_path;
   {
     auto& factories = desktop::DefaultSinkFactoriesState();
     const std::scoped_lock lock(factories.mutex);

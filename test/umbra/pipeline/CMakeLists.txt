@@ -12,6 +12,7 @@ add_executable(umbra_pipeline_unittests
   dash_index_resolver_test.cc
   delivery_accounting_test.cc
   hls_index_resolver_test.cc
+  adaptive_source_link_test.cc
   adaptive_source_test.cc
   memory_profile_test.cc
   event_queue_test.cc

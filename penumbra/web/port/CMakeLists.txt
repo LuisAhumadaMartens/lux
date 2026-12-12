@@ -3,6 +3,6 @@ add_library(penumbra::web_port ALIAS penumbra_web_port)
 target_include_directories(penumbra_web_port PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/internal_include>")
 target_link_libraries(penumbra_web_port
-  PUBLIC penumbra::interface penumbra::web_mse
+  PUBLIC penumbra::interface penumbra::web_mse penumbra::web_webcodecs
   PRIVATE absl::status absl::statusor absl::strings absl::time)
 lux_target_options(penumbra_web_port)

@@ -95,6 +95,9 @@ def signal_events(capture, flash_threshold, beep_threshold):
     audio_onsets = []
     previous_loud = False
     previous_position = None
+    previous_capture_time = None
+    measured_audio = bool(windows and isinstance(windows[0], dict)
+                          and "capture_ms" in windows[0])
     for index, window in enumerate(windows):
         if not isinstance(window, dict):
             raise CaptureError(f"audio.windows[{index}] must be an object")
@@ -106,9 +109,18 @@ def signal_events(capture, flash_threshold, beep_threshold):
             raise CaptureError("audio windows must have strictly increasing sample positions")
         if not 0 <= level <= 1:
             raise CaptureError(f"audio.windows[{index}].level must be between zero and one")
+        if ("capture_ms" in window) != measured_audio:
+            raise CaptureError("audio windows must consistently include or omit capture times")
+        if measured_audio:
+            capture_time = number(window["capture_ms"], f"audio.windows[{index}].capture_ms")
+            if previous_capture_time is not None and capture_time <= previous_capture_time:
+                raise CaptureError("audio windows must have strictly increasing capture times")
+            previous_capture_time = capture_time
+        else:
+            capture_time = first_time + (position - first_sample) * 1000.0 / sample_rate
         loud = level >= beep_threshold
         if loud and not previous_loud:
-            audio_onsets.append(first_time + (position - first_sample) * 1000.0 / sample_rate)
+            audio_onsets.append(capture_time)
         previous_loud = loud
         previous_position = position
     if not video_onsets or len(video_onsets) != len(audio_onsets):
@@ -226,6 +238,7 @@ def summarise(events, uncertainty, drift_threshold_ppm):
     return {
         "schema": SCHEMA,
         "event_count": len(events),
+        "capture_span_ms": events[-1]["capture_time_ms"] - events[0]["capture_time_ms"],
         "mean_offset_ms": statistics.fmean(all_offsets),
         "median_offset_ms": statistics.median(all_offsets),
         "maximum_offset_ms": max(all_offsets),
@@ -298,6 +311,10 @@ def analyse(args):
     ) or (
         args.require_steady_state and report["steady_state_missing"]
     )
+    if args.expected_markers is not None:
+        report["expected_markers"] = args.expected_markers
+        report["marker_count_mismatch"] = report["event_count"] != args.expected_markers
+        report["gating_failure"] |= report["marker_count_mismatch"]
     report["metadata"] = metadata
     report["calibration"] = capture.get("calibration", {})
     destination = pathlib.Path(args.json)
@@ -308,8 +325,9 @@ def analyse(args):
         plot.parent.mkdir(parents=True, exist_ok=True)
         svg_plot(events, plot)
     print(json.dumps(report, sort_keys=True))
-    return 1 if ((args.enforce and report["gating_failure"])
-                 or (args.require_steady_state and report["steady_state_missing"])) else 0
+    return int((args.enforce and report["gating_failure"])
+               or (args.require_steady_state and report["steady_state_missing"])
+               or report.get("marker_count_mismatch", False))
 
 
 def parser():
@@ -324,12 +342,16 @@ def parser():
     command.add_argument("--beep-threshold", type=float, default=DEFAULT_BEEP_THRESHOLD)
     command.add_argument("--enforce", action="store_true")
     command.add_argument("--require-steady-state", action="store_true")
+    command.add_argument("--expected-markers", type=int)
     command.set_defaults(handler=analyse)
     return result
 
 
 def main(argv=None):
     args = parser().parse_args(argv)
+    if args.expected_markers is not None and args.expected_markers < 1:
+        print("expected marker count must be positive", file=sys.stderr)
+        return 2
     if (args.drift_threshold_ppm < 0 or not math.isfinite(args.drift_threshold_ppm)
             or not 0 <= args.flash_threshold <= 1
             or not 0 <= args.beep_threshold <= 1):

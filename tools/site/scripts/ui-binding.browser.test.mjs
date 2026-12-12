@@ -23,6 +23,7 @@ const sources = [
   "media_output.mjs",
   "media_source_driver.mjs",
   "source_buffer_queue.mjs",
+  "webcodecs_decoder.mjs",
   "generated/settings.mjs",
 ];
 
