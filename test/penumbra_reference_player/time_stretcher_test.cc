@@ -259,6 +259,11 @@ MediaTime FrameTime(int64_t frame) {
       std::llround(static_cast<double>(frame) * 1e6 / kSampleRate)));
 }
 
+TEST(TimeStretcherTest, QuarterSpeedPreservesLowFrequencyPitch) {
+  const Stretched run = StretchChunks(0.25, 1024, 96000, 1, 100.0);
+  EXPECT_NEAR(EstimateFrequency(run.samples, 1, 4800, 4800), 100.0, 5.0);
+}
+
 TEST(TimeStretcherTest, HalfSpeedKeepsToneOnsetsCloseToTheirSourceTime) {
   constexpr double rate = 0.5;
   constexpr int64_t kChunkFrames = 1024;

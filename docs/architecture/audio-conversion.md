@@ -51,11 +51,14 @@ keeps the input it has not yet consumed and the tail of the last window between
 buffers. The output therefore does not depend on how the decoder chunked the
 stream, and no seam appears at a buffer boundary, which at 0.5x would otherwise
 drift the audio away from the clock because a 1024-frame decoder buffer is
-nearly as long as the WSOLA window. Below 1.0x, the alignment search narrows
-with the playback rate to limit how far the search alone can shift a sound in
-wall time. At 0.5x, the search spans 2.5 ms on either side in the source,
-equivalent to 5 ms on either side at the output. The crossfade length stays
-fixed. The stretcher holds back at most two windows plus its search range.
+nearly as long as the WSOLA window. Below 1.0x, the search narrows with the
+playback rate when the first half of the outgoing overlap has at most one
+sixteenth of the second half's energy. This limits how far the search can
+advance a sound that follows quiet audio. At 0.5x, the narrower search spans
+2.5 ms on either side in the source, equivalent to 5 ms at the output.
+Sustained signals such as a 100 Hz tone keep the full search so the windows
+can align in phase. The crossfade length stays fixed. The stretcher holds
+back at most two windows plus its search range.
 `AudioConverter::Drain` flushes that remainder, with the
 resampler's delay, at end of stream, and a discontinuity in decoded timestamps
 drains and resets the converter so the reference player's audio continuity
