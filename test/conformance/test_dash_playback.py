@@ -100,6 +100,12 @@ class VerifyLivePlaybackTest(unittest.TestCase):
         with self.assertRaisesRegex(evidence_playback.HarnessError, "jumped .* across boundary"):
             self.verify(video_edit=lambda video: video.pop(1))
 
+    def test_rejects_incomplete_sink_timing(self):
+        for field in ("pts_us", "duration_us"):
+            with self.subTest(field=field):
+                with self.assertRaisesRegex(evidence_playback.HarnessError, "lacks a timestamp"):
+                    self.verify(video_edit=lambda video: video[-1].pop(field))
+
     def test_rejects_a_frozen_picture(self):
         def delay_video(video):
             for record in video[1:]:

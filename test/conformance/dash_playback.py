@@ -51,6 +51,10 @@ def verify_playback(log, start_us, end_us, audio_only):
 def live_boundaries(records, kind):
     if not records:
         raise HarnessError(f"live playback produced no {kind} records")
+    for record in records:
+        duration = record.get("duration_us")
+        if record.get("pts_us") is None or duration is None or duration <= 0:
+            raise HarnessError(f"{kind} record lacks a timestamp or positive duration")
     boundaries = set()
     for previous, following in zip(records, records[1:]):
         before = previous.get("pts_us")
