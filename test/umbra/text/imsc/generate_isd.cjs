@@ -62,7 +62,8 @@ function snapshot(isd) {
       if (runs.length === 0) {
         continue;
       }
-      lines.push(`paragraph ${quote(region.id ?? "")} ${orientation}\n`);
+      const direction = style(paragraph, "direction") === "rtl" ? "rtl" : "ltr";
+      lines.push(`paragraph ${quote(region.id ?? "")} ${orientation} ${direction}\n`);
       for (const { key, text } of runs) {
         lines.push(key === "break" ? "break\n" : `${key} ${quote(text)}\n`);
       }

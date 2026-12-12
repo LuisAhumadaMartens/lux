@@ -1,0 +1,11 @@
+at 0
+paragraph "r1" h rtl
+text --- "This text is displayed right to left"
+break
+text --- "and top to bottom,"
+at 5
+paragraph "r1" h rtl
+text --- "with the words displayed"
+break
+text --- "in the right-to-left direction."
+at 10
