@@ -149,13 +149,14 @@ class SegmentBodyTransport final : public penumbra::HttpTransport {
       return absl::NotFoundError("no scripted body");
     }
     penumbra::test::HttpScript script;
-    script.request_start = absl::Milliseconds(0);
-    script.response_start = absl::Milliseconds(1);
-    script.completion = absl::Milliseconds(2);
+    script.request_start = timeline_end_;
+    script.response_start = timeline_end_ + absl::Milliseconds(1);
+    script.completion = timeline_end_ + absl::Milliseconds(2);
     penumbra::HttpChunk chunk;
     chunk.data = penumbra::SharedBytes::Copy(body->second);
-    chunk.arrival_time = absl::Milliseconds(2);
+    chunk.arrival_time = script.completion;
     script.chunks.push_back(std::move(chunk));
+    timeline_end_ = script.completion;
     auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
     absl::Status status = transport->SetScript(std::move(script));
     if (!status.ok()) {
@@ -176,6 +177,7 @@ class SegmentBodyTransport final : public penumbra::HttpTransport {
 
  private:
   std::vector<std::shared_ptr<penumbra::test::FakeHttpTransport>> transports_;
+  absl::Duration timeline_end_ = absl::ZeroDuration();
 };
 
 class RangedBodyTransport final : public penumbra::HttpTransport {
@@ -3610,6 +3612,7 @@ TEST(AdaptiveSourceTest, BufferLevelStopsAtAHoleInTheBufferedMedia) {
                  {MakeSpanTrack("high", "high", spans, 1'000'000),
                   MakeSpanTrack("low", "low", spans, 100'000)});
     config.buffer.forward_goal_ms = 60'000;
+    config.fetch.link_min_sample_bytes = 1;
     config.fetch.max_concurrent_requests = 1;
     config.fetch.max_queued_segments_per_stream = 1;
     auto sink = std::make_shared<RecordingSink>();
@@ -3657,6 +3660,7 @@ TEST(AdaptiveSourceTest, PolicySeesTheDurationOfTheNextSegmentInTheIndex) {
                {MakeSpanTrack("high", "high", spans, 1'000'000),
                 MakeSpanTrack("low", "low", spans, 100'000)});
   config.buffer.forward_goal_ms = 60'000;
+  config.fetch.link_min_sample_bytes = 1;
   config.fetch.max_concurrent_requests = 1;
   config.fetch.max_queued_segments_per_stream = 1;
   auto sink = std::make_shared<RecordingSink>();
@@ -3686,7 +3690,7 @@ TEST(AdaptiveSourceTest, PolicySeesTheDurationOfTheNextSegmentInTheIndex) {
       durations.push_back(snapshot.segment_duration_ms);
     }
   }
-  EXPECT_EQ(durations, (std::vector<int64_t>{5000, 1000, 4000}));
+  EXPECT_EQ(durations, (std::vector<int64_t>{2000, 5000, 1000, 4000}));
   runner->PostTask([&source] { source->Close(); });
   environment.RunUntilIdle();
 }
@@ -3708,6 +3712,7 @@ TEST(AdaptiveSourceTest, PolicySeesTheSegmentBaseSegmentDuration) {
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(*presentation));
   config.buffer.forward_goal_ms = 1000;
+  config.fetch.link_min_sample_bytes = 1;
   config.fetch.max_concurrent_requests = 1;
   config.fetch.max_queued_segments_per_stream = 1;
   auto sink = std::make_shared<RecordingSink>();
@@ -3755,6 +3760,7 @@ TEST(AdaptiveSourceTest, AutomaticDownSwitchReachesTheSinkWithinTheGoal) {
                {MakeSpanTrack("high", "high", spans, 1'000'000),
                 MakeSpanTrack("low", "low", spans, 100'000)});
   config.buffer.forward_goal_ms = kGoalSeconds * 1000;
+  config.fetch.link_min_sample_bytes = 1;
   auto sink = std::make_shared<RecordingSink>();
   auto policy = std::make_shared<ScriptedAbrPolicy>(sink.get());
   config.abr_policy = policy;
@@ -8589,6 +8595,35 @@ TEST(AdaptiveSourceTest, StaticDashPlaysConsecutivePeriodsBeforeEnding) {
   EXPECT_LT(first, second);
   EXPECT_TRUE(sink->ended);
   EXPECT_EQ(sink->ended_tracks.size(), 1U);
+  EXPECT_FALSE(sink->error.has_value());
+  source->Close();
+}
+
+TEST(AdaptiveSourceTest, StaticDashLoadsTheNextPeriodAcrossAPlaybackGap) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeGappedDashConfig(environment);
+  config.buffer.forward_goal_ms = 2000;
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  ASSERT_TRUE(transport->SetScript(RepeatingFixtureScript()).ok());
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  const auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::FromSeconds(4);
+  runner->PostTask([&source, sink] {
+    source->Open(sink);
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  DrainAndRequest(environment, *transport, runner, *source, *sink, 12);
+  environment.FastForwardBy(absl::Seconds(2));
+  const auto urls = RequestedUrls(*transport);
+  EXPECT_NE(std::ranges::find(urls, "https://cdn.example/period0.m4s"),
+            urls.end());
+  EXPECT_NE(std::ranges::find(urls, "https://cdn.example/period1.m4s"),
+            urls.end());
   EXPECT_FALSE(sink->error.has_value());
   source->Close();
 }

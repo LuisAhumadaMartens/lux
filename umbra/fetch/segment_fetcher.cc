@@ -1031,6 +1031,12 @@ std::optional<penumbra::TimeDelta> SegmentFetcher::Impl::NextSegmentDuration(
   if (!stream.selected || !stream.error.ok() || stream.end_reported) {
     return std::nullopt;
   }
+  const auto queued = std::ranges::find_if(stream.queue, [](const Item& item) {
+    return item.kind == ItemKind::kMedia && item.state == ItemState::kQueued;
+  });
+  if (queued != stream.queue.end()) {
+    return queued->segment.duration;
+  }
   const manifest::SegmentIndex* index = stream.provider.Index();
   if (index == nullptr) {
     return std::nullopt;

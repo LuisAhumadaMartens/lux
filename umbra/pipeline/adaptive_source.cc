@@ -1775,8 +1775,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           AwaitingMedia(fetch::StreamKind::kAudio))) {
       return;
     }
-    playhead_poll_armed_ = true;
-    config_.runner->PostDelayedTask(
+    playhead_poll_armed_ = config_.runner->PostDelayedTask(
         [weak = weak_from_this()] {
           if (const std::shared_ptr<Impl> owner = weak.lock();
               owner != nullptr) {

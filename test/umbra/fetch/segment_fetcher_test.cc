@@ -3434,12 +3434,29 @@ TEST(SegmentFetcherTest, NextSegmentDurationFollowsTheFrontier) {
   FetchUpTo(fixture, 1);
   EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
             penumbra::TimeDelta::FromSeconds(3));
+  fixture.Settle();
   FetchUpTo(fixture, 3);
   EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
             penumbra::TimeDelta::FromSeconds(5));
   FetchUpTo(fixture, 10);
   fixture.Settle();
   EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo), std::nullopt);
+}
+
+TEST(SegmentFetcherTest, NextSegmentDurationIncludesPlannedMedia) {
+  Fixture fixture;
+  fixture.Create();
+  fixture.Select(
+      StreamKind::kVideo,
+      MakeTrack(
+          "v1", StreamKind::kVideo,
+          MakeSpanIndex(
+              {{.start_seconds = 0, .duration_seconds = 2, .gap = false},
+               {.start_seconds = 2, .duration_seconds = 3, .gap = false},
+               {.start_seconds = 5, .duration_seconds = 5, .gap = false}})));
+  ASSERT_EQ(fixture.InFlight(), 1U);
+  EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
+            penumbra::TimeDelta::FromSeconds(3));
 }
 
 TEST(SegmentFetcherTest, NextSegmentDurationSkipsGapsAndIndexHoles) {
@@ -3459,6 +3476,7 @@ TEST(SegmentFetcherTest, NextSegmentDurationSkipsGapsAndIndexHoles) {
   FetchUpTo(fixture, 1);
   EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
             penumbra::TimeDelta::FromSeconds(1));
+  fixture.Settle();
   FetchUpTo(fixture, 5);
   EXPECT_EQ(NextDuration(fixture, StreamKind::kVideo),
             penumbra::TimeDelta::FromSeconds(7));
