@@ -33,6 +33,7 @@
 #include "umbra/base/status.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/observability/evidence_format.h"
+#include "umbra/observability/metrics.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/memory_profile.h"
@@ -258,6 +259,13 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
   void OnEndOfStream(penumbra::SeekTicket ticket, uint32_t track_id) override {
     if (PlaybackStateMachine* machine = Live()) {
       machine->OnSourceEndOfStream(ticket, track_id);
+    }
+  }
+
+  void OnMediaDelivered(penumbra::SeekTicket ticket, uint32_t track_id,
+                        const DeliveredMedia& media) override {
+    if (PlaybackStateMachine* machine = Live()) {
+      machine->OnSourceMediaDelivered(ticket, track_id, media);
     }
   }
 
@@ -1711,6 +1719,10 @@ void PlaybackStateMachine::OnSourceOpened(SourceDescription description) {
     return;
   }
   description_.streams = std::move(usable);
+  delivery_accounting_.Reset(std::ranges::any_of(
+      description_.streams, [](const penumbra::StreamConfig& stream) {
+        return stream.info.type() == penumbra::StreamType::kVideo;
+      }));
   description_.audio_tracks = std::move(description.audio_tracks);
   description_.video_tracks = std::move(description.video_tracks);
   description_.duration = description.duration;
@@ -1850,6 +1862,20 @@ void PlaybackStateMachine::OnSourceSamples(
     return;
   }
   Reevaluate();
+}
+
+void PlaybackStateMachine::OnSourceMediaDelivered(penumbra::SeekTicket ticket,
+                                                  uint32_t track_id,
+                                                  const DeliveredMedia& media) {
+  assert(sequence_.CalledOnValidSequence());
+  if (ticket != source_ticket_ || !opened_ || !config_.on_metric ||
+      shut_down_) {
+    return;
+  }
+  for (const observability::MetricsEvent& event :
+       delivery_accounting_.Account(track_id, media)) {
+    config_.on_metric(event);
+  }
 }
 
 bool PlaybackStateMachine::AppendReplacement(

@@ -121,6 +121,25 @@ turns the reports into metrics:
 - **R3.** `StatisticsModel` counts a switch only when the bit rate changes, so two renditions with equal declared
   bit rates do not add to `renditionSwitchCount`.
 
+## Where deliveries come from
+
+`AdaptiveSource` marks each fetched media segment when it demuxes it and queues the mark with the segment's first
+sample that survives trimming. When that sample is handed to the sink, the source calls `OnMediaDelivered` first and
+`OnSamples` second, so a batch that spans several segments reports each of them before the samples. A segment whose
+samples are all trimmed or dropped reports nothing, and a seek or a track restart discards the marks of the samples it
+discards.
+
+- **S1.** `DeliveredMedia` carries the stream type of the track's queue, the track identifier as `rendition_id`, the
+  declared bit rate (`Track::bandwidth_bps`, else the average, else 0), the size of the fetched segment in bytes, and
+  the segment's start and duration on the presentation timeline, clipped to the end of the period.
+- **S2.** Muxed audio inside a video segment is not reported; the video segment carries the report.
+- **S3.** `PlaybackStateMachine` owns one `DeliveryAccounting` per load, reset when the source opens with `has_video`
+  taken from the opened streams. It ignores reports whose ticket is not the current source ticket and passes each
+  metric through `Config::on_metric`, which the player routes to its statistics model. A seek that resumes in another
+  rendition therefore counts one switch, and the bit rate statistics include media that a later seek discards.
+- **S4.** A progressive source never reports, so `renditionSwitchCount` stays 0 and both bit rate statistics stay
+  absent.
+
 ## Status
 
 | Part | State | Work item |
@@ -131,7 +150,7 @@ turns the reports into metrics:
 | The estimator is per player and configured from settings; startup decision | On `main` apart from the display cap at startup | #1041 |
 | Calibrated BOLA, the throughput floor and an unknown buffer level | On `main`; the simulator baseline moved (see "Simulator effect") | #1042 |
 | Fetch window at the playhead plus the forward goal; buffer level as defined | On `main` | #1043 |
-| The source reports deliveries; the state machine accounts them into the player's statistics | Not started | #1044 |
+| The source reports deliveries; the state machine accounts them into the player's statistics | On `main` (see "Where deliveries come from") | #1044 |
 | Web transport timing from Resource Timing | Not started | #1045 |
 | ABR simulator scenarios and a browser check of the demo presets | Not started | #1046 |
 
