@@ -393,18 +393,19 @@ rules that read seeks.
 | Test | Clips | Scenario | Rules |
 |------|-------|----------|-------|
 | `seek_random_accurate_frames` | MP4, MPEG-TS, WebM | 200 accurate seeks while paused, 75 ms apart for MP4 and WebM and 200 ms apart for MPEG-TS | C3: the first frame is the one that holds the target |
-| `seek_random_fast_frames` | MP4, WebM | 100 fast seeks while paused | C3: the first frame is the key frame at `resolved_us`, at most one group of pictures from the target; C12 |
+| `seek_random_fast_frames` | MP4, MPEG-TS, WebM | 100 fast seeks while paused, 75 ms apart for MP4 and WebM and 200 ms apart for MPEG-TS | C3: the first frame is the key frame at `resolved_us`, at most one group of pictures from the target; C12 |
+| `seek_random_fast_nearest_frames` | MPEG-TS | The same 100 targets with the nearest-key-frame setting | C3, C12 |
 | `seek_storm_frames` | MP4, MPEG-TS, WebM | 100 accurate seeks with no wait, while paused | C3 for the last seek, C4: no frame of an old ticket after the new one |
 | `seek_random_accurate_audio` | MP4, MPEG-TS, WebM | 200 accurate seeks while playing, 75 ms apart | C8: the first audio span starts within one sample of the target |
 
 - Outside the storm, the scenario waits a fixed time on the monotonic clock after each seek. The first frame
   can arrive after `seeked`, and the next seek can replace it before it presents. `ALLOW replaced_seeks=<n>`
-  bounds those replacements. The MPEG-TS paused test gives timestamp bisection more time and requires a frame
-  for every seek. C3 and C8 report how many of the requested seeks produced output they could check.
+  bounds those replacements. The MPEG-TS random paused tests give timestamp bisection more time and require a
+  frame for every seek. C3 and C8 report how many of the requested seeks produced output they could check.
 - The seeks are made while paused for the frame tests, because a paused seek presents its frame when the player is
   ready, whereas a playing seek takes its first frame from a 60 Hz sink that can pass over a frame with less than
-  one period left. The playing test requires C8. Fast seek on the progressive MPEG-TS clip falls back to accurate
-  seek because the stream has no key frame index.
+  one period left. The playing test requires C8. For a fast seek on MPEG-TS, the source can read buffered key
+  frames or scan the stream for them before the port seeks.
 - The positions stay below 9 s of the 10 s clips, so that no seek lands at the end.
 
 ### Values measured for the headless run

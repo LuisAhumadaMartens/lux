@@ -236,7 +236,11 @@ class PlaybackStateMachine {
 
   absl::Status CreatePort();
   absl::Status IssueSeek(penumbra::MediaTime position,
-                         SeekMode mode = SeekMode::kAccurate);
+                         SeekMode mode = SeekMode::kAccurate,
+                         std::optional<SeekPoint> resolved = std::nullopt);
+  bool BeginSeekResolution(penumbra::MediaTime target, SeekMode mode,
+                           std::optional<SeekPoint>& resolved);
+  void CompleteSeekResolution(penumbra::MediaTime target, SeekPoint point);
   void RebuildPort();
   void StopPort();
   void TearDownPipeline();
@@ -318,6 +322,8 @@ class PlaybackStateMachine {
   PortState port_state_ = PortState::kNone;
   bool paused_ = true;
   bool seeking_ = false;
+  bool resolving_seek_ = false;
+  uint64_t seek_resolution_ = 0;
   bool playback_ended_ = false;
   bool opened_ = false;
   bool prerolled_ = false;

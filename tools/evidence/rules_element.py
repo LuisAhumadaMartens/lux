@@ -171,6 +171,12 @@ def _snapped_back(seek):
             and resolved is not None and resolved < target)
 
 
+def _at_pending_target(event, seek):
+    return (seek is not None and event is not None
+            and event.get("event") in ("seeking", "progress")
+            and event.get("current_time_us") == seek.get("target_us"))
+
+
 def current_time_never_decreases(log, expectation):
     walk = _ordered(log.of_kind("media_event", "seek"))
     if not any(record.kind == "media_event" for record in walk):
@@ -181,8 +187,7 @@ def current_time_never_decreases(log, expectation):
     for record in walk:
         if record.kind == "seek":
             fast_seek = record if _snapped_back(record) else None
-            if (fast_seek is None or last is None or last.get("event") != "seeking"
-                    or last.get("current_time_us") != fast_seek.get("target_us")):
+            if not _at_pending_target(last, fast_seek):
                 last = None
             continue
         name = record.get("event")
@@ -194,15 +199,14 @@ def current_time_never_decreases(log, expectation):
         if current is None:
             continue
         if last is not None and current < last.get("current_time_us"):
-            snapped = (fast_seek is not None and last.get("event") == "seeking"
-                       and last.get("current_time_us") == fast_seek.get("target_us")
+            snapped = (_at_pending_target(last, fast_seek)
                        and current >= fast_seek.get("resolved_us"))
             if not snapped:
                 problems.append((
                     f"currentTime went back from {last.get('current_time_us')} us "
                     f"to {current} us at {name} with no seek between",
                     (last.line, record.line)))
-        if name != "seeking":
+        if not _at_pending_target(record, fast_seek):
             fast_seek = None
         last = record
     if problems:
