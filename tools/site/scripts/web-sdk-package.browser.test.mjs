@@ -112,6 +112,36 @@ export { cmcdEnabled, defineLuxPlayer, SettingsModel };
   }));
   const files = new Map();
   const variants = ["single", "threaded"];
+  await t.test("the installed engines reference their own source maps", async () => {
+    const source = "umbra/c_api/c_api.cc";
+    const sourceContent = await readFile(join(root, source), "utf8");
+    const filename = "lux_web_bindings.wasm.map";
+    const mappings = [];
+    for (const variant of variants) {
+      const engine = join(installed, "engine", variant);
+      const module = await WebAssembly.compile(await readFile(join(engine, "lux_web_bindings.wasm")));
+      const urls = WebAssembly.Module.customSections(module, "sourceMappingURL");
+      assert.deepEqual(urls.map((url) => Buffer.from(url)), [
+        Buffer.concat([Buffer.of(filename.length), Buffer.from(filename)]),
+      ]);
+
+      const map = JSON.parse(await readFile(join(engine, filename), "utf8"));
+      assert.equal(map.version, 3);
+      assert.ok(map.mappings.length > 0);
+      assert.equal(map.sourcesContent.length, map.sources.length);
+      const index = map.sources.indexOf(`lux://source/${source}`);
+      assert.notEqual(index, -1);
+      assert.equal(map.sourcesContent[index], sourceContent);
+      for (const [sourceIndex, url] of map.sources.entries()) {
+        assert.match(url, /^lux:\/\/(source|external)\//);
+        if (url.startsWith("lux://external/")) {
+          assert.equal(map.sourcesContent[sourceIndex], null);
+        }
+      }
+      mappings.push(map.mappings);
+    }
+    assert.notEqual(mappings[0], mappings[1]);
+  });
   for await (const file of glob("**/*", { cwd: installed })) {
     const type = types[extname(file)];
     if (type) {
@@ -181,6 +211,7 @@ export { cmcdEnabled, defineLuxPlayer, SettingsModel };
         assert.deepEqual(result.events, ["playing", "ended"]);
         assert.ok(result.presented > 1, JSON.stringify(result));
         assert.ok(requests.includes(`/${packagePath}/engine/${variant}/lux_web_bindings.wasm`));
+        assert.ok(requests.every((path) => !path.endsWith(".wasm.map")));
         assert.ok(!requests.includes(imports["@lux.cat/player/ui"]));
         assert.ok(!requests.includes(imports["@lux.cat/player/settings-panel"]));
 

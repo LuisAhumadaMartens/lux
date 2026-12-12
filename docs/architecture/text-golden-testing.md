@@ -12,10 +12,14 @@ Format goldens run input through the production parsers and routing code
 before the renderer draws it. The text fixtures are in
 `test/antumbra/desktop_ui/captions/`.
 
-- WebVTT sidecar, an HLS WebVTT segment with `X-TIMESTAMP-MAP`, a `wvtt` MP4
-  sample, and a placement sidecar with a top line, a percentage line with a
-  narrow size that wraps, and two competing bottom cues, one spanning two lines;
-- SubRip and IMSC text sidecars, and an IMSC text `stpp` MP4 sample;
+- WebVTT sidecar, an HLS WebVTT segment with `X-TIMESTAMP-MAP` after the
+  33-bit MPEG-TS timestamp rollover, a `wvtt` MP4 sample, and a placement
+  sidecar with a top line, a narrow cue that wraps at a percentage-based line
+  position, and two competing bottom cues, one spanning two lines. The HLS case
+  checks fixed media times before, during, and after the mapped cue.
+- SubRip and IMSC text sidecars, and an IMSC text `stpp` MP4 sample. The
+  IMSC region goldens capture two simultaneous cues at origins set by named
+  styles, then the lower cue alone after the upper cue expires.
 - ASS sidecars with script-resolution font scaling, event margins, explicit
   positioning, inline colour and size changes, style reset, line breaks, and
   hard spaces. An SSA sidecar covers legacy alignment at three points in a

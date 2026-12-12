@@ -187,11 +187,11 @@ class CaptionGoldenTest : public UiGpuTest {
            kPresentationOffsetSeconds, preferences);
   }
 
-  static void PayloadGolden(const std::string& name, const std::string& fixture,
-                            double segment_start = 0.0) {
+  static void PayloadGolden(const std::string& name,
+                            const std::string& fixture) {
     auto track = NewTrack(TextTrackKind::kSubtitles);
     ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
-        *track, Fixture(fixture), "", false, segment_start))
+        *track, Fixture(fixture), "", false))
         << fixture;
     const std::vector<TextCue> all = track->cues();
     ASSERT_FALSE(all.empty());
@@ -274,7 +274,14 @@ TEST_P(CaptionGoldenTest, WebVttSidecar) {
 }
 
 TEST_P(CaptionGoldenTest, WebVttHlsSegmentWithTimestampMap) {
-  PayloadGolden("caption_hls_webvtt", "hls.vtt", 10.0);
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  constexpr double kPtsRolloverSeconds = (std::uint64_t{1} << 33) / 90000.0;
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
+      *track, Fixture("hls.vtt"), "", false, kPtsRolloverSeconds));
+  EXPECT_TRUE(ActiveAt(*track, kPtsRolloverSeconds + 1.5).empty());
+  const double seconds = kPtsRolloverSeconds + 2.5;
+  Golden("caption_hls_webvtt", ActiveAt(*track, seconds), seconds);
+  EXPECT_TRUE(ActiveAt(*track, kPtsRolloverSeconds + 4.5).empty());
 }
 
 TEST_P(CaptionGoldenTest, WebVttPlacement) {
@@ -298,6 +305,23 @@ TEST_P(CaptionGoldenTest, SubRipSidecar) {
 
 TEST_P(CaptionGoldenTest, ImscTextSidecar) {
   PayloadGolden("caption_imsc_text", "imsc_text.ttml");
+}
+
+TEST_P(CaptionGoldenTest, ImscTextRegionsAtFixedTimes) {
+  auto track = NewTrack(TextTrackKind::kSubtitles);
+  ASSERT_TRUE(umbra::player::internal::LoadTextTrackPayload(
+      *track, Fixture("imsc_regions.ttml"), "", false));
+  constexpr double kBothRegionsSeconds = 1.5;
+  auto both = ActiveAt(*track, kBothRegionsSeconds);
+  ASSERT_EQ(both.size(), 2U);
+  Golden("caption_imsc_text_regions", std::move(both), kBothRegionsSeconds);
+  constexpr double kLowerRegionSeconds = 2.5;
+  auto lower = ActiveAt(*track, kLowerRegionSeconds);
+  ASSERT_EQ(lower.size(), 1U);
+  EXPECT_EQ(lower.front().region, "lower");
+  Golden("caption_imsc_text_lower_region", std::move(lower),
+         kLowerRegionSeconds);
+  EXPECT_TRUE(ActiveAt(*track, 3.5).empty());
 }
 
 TEST_P(CaptionGoldenTest, ImscTextInMp4Sample) {
