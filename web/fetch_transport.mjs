@@ -181,17 +181,11 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       if (transfer.terminal || transfer.cancelled) {
         return;
       }
-      let completion = performance.now();
-      let responseStart = transfer.responseStart ?? completion;
+      const completion = performance.now();
+      const responseStart = transfer.responseStart ?? completion;
       const timing = await transfer.timing?.complete(responseStart, completion);
       if (transfer.cancelled) return;
       transfer.terminal = true;
-      let cacheHit = false;
-      if (timing) {
-        responseStart = timing.responseStart > 0 ? timing.responseStart : timing.startTime;
-        completion = Math.max(timing.responseEnd, responseStart);
-        cacheHit = timing.transferSize === 0 && timing.decodedBodySize > 0;
-      }
       callbacks.complete({
         status: transfer.status ?? 0,
         requestStart: transfer.requestStart,
@@ -200,7 +194,9 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
         bodyBytes: transfer.bodyBytes,
         protocol: timing?.nextHopProtocol ? protocolFromName(timing.nextHopProtocol) : "unknown",
         coarseTiming: true,
-        cacheHit
+        cacheHit: timing?.transferSize === 0 && timing.decodedBodySize > 0,
+        networkStart: timing ? timing.responseStart || timing.startTime : null,
+        networkEnd: timing?.responseEnd ?? null
       });
     };
 
@@ -315,7 +311,8 @@ function start(module, core, identifier, requestPointer, bodyPointer, bodySize) 
       core, identifier, metrics.status, metrics.requestStart, metrics.responseStart,
       metrics.completion, BigInt(metrics.bodyBytes),
       ["unknown", "http1_0", "http1_1", "http2", "http3"].indexOf(metrics.protocol),
-      metrics.coarseTiming ? 1 : 0, metrics.cacheHit ? 1 : 0),
+      metrics.coarseTiming ? 1 : 0, metrics.cacheHit ? 1 : 0,
+      metrics.networkStart ?? -1, metrics.networkEnd ?? -1),
     error: (code, detail) => module._lux_web_http_error(
       core, identifier,
       code === "DEADLINE_EXCEEDED" ? 1 : code === "FAILED_PRECONDITION" ? 2 : 0,
@@ -384,8 +381,11 @@ function trackResourceTiming(url) {
   requests.add(request);
   return {
     async complete(head, end) {
-      recordResourceTimings(state, state.observer?.takeRecords() ?? []);
-      recordResourceTimings(state, target.getEntriesByName?.(url, "resource") ?? []);
+      const collect = () => {
+        recordResourceTimings(state, state.observer?.takeRecords() ?? []);
+        recordResourceTimings(state, target.getEntriesByName?.(url, "resource") ?? []);
+      };
+      collect();
       if (state.observer && !request.entry && !request.ambiguous) {
         await new Promise(resolve => {
           const timeout = setTimeout(resolve, 16);
@@ -395,10 +395,11 @@ function trackResourceTiming(url) {
           };
         });
         request.ready = null;
+        collect();
       }
       const entry = request.entry;
       if (request.ambiguous || !entry || (entry.responseStart || entry.startTime) > head ||
-          entry.responseEnd > end) {
+          entry.responseEnd < (entry.responseStart || entry.startTime) || entry.responseEnd > end) {
         return undefined;
       }
       state.consumed.add(entry);

@@ -341,8 +341,10 @@ test("reports the browser's responseEnd when the stream read finishes later", as
                 decodedBodySize: 3000, nextHopProtocol: "h2" }]
   });
   const metrics = await withPerformance(fake, () => timedTransfer());
-  assert.equal(metrics.responseStart, 120);
-  assert.equal(metrics.completion, 250);
+  assert.equal(metrics.responseStart, 150);
+  assert.equal(metrics.completion, 450);
+  assert.equal(metrics.networkStart, 120);
+  assert.equal(metrics.networkEnd, 250);
   assert.equal(metrics.requestStart, 100);
   assert.equal(metrics.protocol, "http2");
   assert.equal(metrics.cacheHit, false);
@@ -355,8 +357,8 @@ test("a cross-origin entry without Timing-Allow-Origin still bounds the busy int
                 decodedBodySize: 0, nextHopProtocol: "" }]
   });
   const metrics = await withPerformance(fake, () => timedTransfer());
-  assert.equal(metrics.responseStart, 110);
-  assert.equal(metrics.completion, 260);
+  assert.equal(metrics.networkStart, 110);
+  assert.equal(metrics.networkEnd, 260);
   assert.equal(metrics.cacheHit, false);
 });
 
@@ -379,13 +381,15 @@ test("keeps the stream timestamps when no entry exists or the entry is older tha
     assert.equal(metrics.responseStart, 150);
     assert.equal(metrics.completion, 450);
     assert.equal(metrics.cacheHit, false);
+    assert.equal(metrics.networkStart, null);
+    assert.equal(metrics.networkEnd, null);
   }
 });
 
 test("does not give one entry to two transfers", async () => {
-  const entry = { name: SEGMENT, startTime: 100, responseStart: 110, responseEnd: 200, transferSize: 5,
+  const entry = { name: SEGMENT, startTime: 100, responseStart: 100, responseEnd: 100, transferSize: 5,
                   decodedBodySize: 5, nextHopProtocol: "h2" };
-  const fake = fakePerformance({ clock: [100, 100, 150, 450, 450], entries: [entry] });
+  const fake = fakePerformance({ clock: [100], entries: [entry] });
   await withPerformance(fake, async () => {
     const reads = () => [{ done: true }];
     const transport = createFetchTransport(async () => response({
@@ -399,8 +403,9 @@ test("does not give one entry to two transfers", async () => {
       completions.push(result.events.find(event => event[0] === "complete")[1]);
     }
     transport.stop();
-    assert.equal(completions[0].completion, 200);
-    assert.equal(completions[1].completion, 450);
+    assert.equal(completions[0].networkEnd, 100);
+    assert.equal(completions[1].networkEnd, null);
+    assert.equal(completions[1].completion, 100);
   });
 });
 
@@ -424,6 +429,8 @@ test("overlapping byte ranges from separate transports keep their stream timesta
       assert.equal(metrics.completion, 450);
       assert.equal(metrics.responseStart, 150);
       assert.equal(metrics.cacheHit, false);
+      assert.equal(metrics.networkStart, null);
+      assert.equal(metrics.networkEnd, null);
     }
     first.stop();
     second.stop();

@@ -248,7 +248,11 @@ async function startBridge(path) {
     const { default: createModule } = await import("/web_fetch_http_bridge.mjs");
     const module = await createModule();
     globalThis.bridgeNotifications = 0;
-    module.onTransportTestEvent = () => { ++globalThis.bridgeNotifications; };
+    globalThis.bridgeInterval = null;
+    module.onTransportTestEvent = (start, end) => {
+      ++globalThis.bridgeNotifications;
+      if (start !== undefined) globalThis.bridgeInterval = [start, end];
+    };
     globalThis.bridgeReleased = false;
     module.onTransportTestDestroyed = () => { globalThis.bridgeReleased = true; };
     const size = module.lengthBytesUTF8(url) + 1;
@@ -289,6 +293,12 @@ test("browser fetch delivers streaming bytes through the real WASM transport", {
     return result;
   });
   assert.deepEqual(result, [1, 4, 4, 1, 0]);
+  const { interval, expected } = await page.evaluate(url => {
+    const entry = performance.getEntriesByName(url, "resource").at(-1);
+    return { interval: globalThis.bridgeInterval, expected: [entry.responseStart || entry.startTime, entry.responseEnd] };
+  }, `${mediaOrigin}/stream`);
+  assert.ok(interval && interval.every((value, i) => Math.abs(value - expected[i]) < 0.001),
+            JSON.stringify({ interval, expected }));
   await page.waitForFunction(() => globalThis.bridgeReleased === true);
 });
 
@@ -359,19 +369,25 @@ test("a throttled 2 MB transfer is timed within 15 per cent while the page is bu
   } finally {
     await page.evaluate(() => clearInterval(globalThis.busyTimer));
   }
-  const result = await events();
-  const complete = result.find(event => event[0] === "complete")[1];
+  const { complete, firstChunk, lastChunk, entry } = await page.evaluate(url => {
+    const events = globalThis.fetchTest.events;
+    const chunks = events.filter(event => event[0] === "chunk");
+    const [resource] = performance.getEntriesByName(url, "resource");
+    return {
+      complete: events.find(event => event[0] === "complete")[1],
+      firstChunk: chunks[0][2],
+      lastChunk: chunks.at(-1)[2],
+      entry: { startTime: resource.startTime, responseStart: resource.responseStart, responseEnd: resource.responseEnd }
+    };
+  }, `${mediaOrigin}/throttled`);
   assert.equal(complete.bodyBytes, 20 * 100 * 1024);
-  const reported = complete.completion - complete.responseStart;
+  assert.ok(complete.responseStart <= firstChunk);
+  assert.ok(complete.completion >= lastChunk);
+  const reported = complete.networkEnd - complete.networkStart;
+  assert.equal(complete.networkEnd, entry.responseEnd, JSON.stringify({ complete, entry }));
+  assert.equal(complete.networkStart, entry.responseStart || entry.startTime);
   assert.ok(Math.abs(reported - throttled.duration) <= throttled.duration * 0.15,
             `reported ${reported} ms against ${throttled.duration} ms at the server`);
-  const entry = await page.evaluate(url => {
-    const [last] = performance.getEntriesByName(url, "resource").slice(-1);
-    return { startTime: last.startTime, responseStart: last.responseStart, responseEnd: last.responseEnd,
-             initiatorType: last.initiatorType };
-  }, `${mediaOrigin}/throttled`);
-  assert.equal(complete.completion, entry.responseEnd, JSON.stringify({ complete, entry }));
-  assert.equal(complete.responseStart, entry.responseStart);
 });
 
 test("times a redirected fetch when the page resource timeline is full", { timeout: 30000 }, async () => {
@@ -397,8 +413,8 @@ test("times a redirected fetch when the page resource timeline is full", { timeo
     const complete = result.find(event => event[0] === "complete")[1];
     const entry = await page.evaluate(() => globalThis.redirectEntry);
     assert.equal(result[0][1].finalUrl, `${mediaOrigin}/timing-final`);
-    assert.equal(complete.completion, entry.responseEnd, JSON.stringify({ complete, entry }));
-    assert.equal(complete.responseStart, entry.responseStart);
+    assert.equal(complete.networkEnd, entry.responseEnd, JSON.stringify({ complete, entry }));
+    assert.equal(complete.networkStart, entry.responseStart || entry.startTime);
     assert.equal(await page.evaluate(requestUrl => performance.getEntriesByName(requestUrl).length, url), 0);
   } finally {
     await page.evaluate(() => performance.setResourceTimingBufferSize(250));

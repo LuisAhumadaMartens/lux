@@ -63,6 +63,11 @@ struct HttpChunk {
   absl::Duration arrival_time;
 };
 
+struct HttpNetworkInterval {
+  absl::Duration start;
+  absl::Duration end;
+};
+
 struct HttpMetrics {
   int status = 0;
   HttpProtocol protocol = HttpProtocol::kUnknown;
@@ -78,6 +83,7 @@ struct HttpMetrics {
   std::optional<absl::Duration> tls;
   bool coarse_timing = false;
   bool cache_hit = false;
+  std::optional<HttpNetworkInterval> network_interval = std::nullopt;
 };
 
 class HttpTransportCallbacks {

@@ -56,6 +56,7 @@ struct HttpScript {
   bool coarse_timing = false;
   bool cache_hit = false;
   std::optional<absl::Status> failure;
+  std::optional<HttpNetworkInterval> network_interval = std::nullopt;
 };
 
 struct FakeHttpFaults {

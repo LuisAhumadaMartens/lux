@@ -17,7 +17,11 @@ test("C++ transport receives streaming bytes and 64-bit completion metrics", { t
     const { default: createModule } = await import(pathToFileURL(modulePath));
     const module = await createModule();
     let wake;
-    module.onTransportTestEvent = () => wake?.();
+    let completionInterval;
+    module.onTransportTestEvent = (...times) => {
+      if (times.length) completionInterval = times;
+      wake?.();
+    };
     module.onTransportTestDestroyed = () => {};
     const waitFor = async predicate => {
       while (!predicate()) {
@@ -42,6 +46,7 @@ test("C++ transport receives streaming bytes and 64-bit completion metrics", { t
         module._FetchTestErrors(request) !== 0);
       assert.equal(module._FetchTestErrors(request), 0);
       assert.equal(module._FetchTestCompletedBytes(request), 3);
+      assert.deepEqual(completionInterval, [-1, -1]);
     } finally {
       module._FetchTestDestroy(request);
     }

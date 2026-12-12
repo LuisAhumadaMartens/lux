@@ -41,7 +41,7 @@ a source. It keeps one open window, which starts where the previous sample ended
 | Call | Effect |
 |---|---|
 | `OnBytes(transfer, bytes, arrival)` | Adds the bytes to the window. A transfer seen for the first time is busy from `arrival`. |
-| `OnComplete(transfer, timing)` | The transfer is busy from the earlier of its response start and its first chunk, never before the window start, until its completion. When the window holds at least the minimum, it closes. A closed window becomes a sample once every transfer that had delivered bytes into it has completed or been abandoned. |
+| `OnComplete(transfer, timing)` | A measured network interval supplies the transfer's busy time. Without one, the interval runs from the earlier of the response start and first chunk to delivery completion. The window counts the union of its transfers' intervals. Once the window holds the minimum bytes, a measured completion waits for the other requests that have already contributed bytes before choosing the window end. This includes the last network bytes even when delivery order differs from network order. A closed window becomes a sample once every transfer that had delivered bytes into it has completed or been abandoned. |
 | `OnComplete` with `cache_hit` | The transfer's bytes leave the open window and every closed window that holds them, and it adds no busy time to any of them. |
 | `OnAbandoned(transfer, at)` | The transfer is busy until `at`. Its bytes stay, because they crossed the link. It no longer holds a closed window back. |
 | `Reset()` | A new load. |
@@ -151,7 +151,7 @@ discards.
 | Calibrated BOLA, the throughput floor and an unknown buffer level | On `main`; the simulator baseline moved (see "Simulator effect") | #1042 |
 | Fetch window at the playhead plus the forward goal; buffer level as defined | On `main` | #1043 |
 | The source reports deliveries; the state machine accounts them into the player's statistics | On `main` (see "Where deliveries come from") | #1044 |
-| Web transport timing from Resource Timing | On `main` (see [web networking](web-networking.md)) | #1045 |
+| Web transport timing from Resource Timing | The link meter uses the network interval when available (see [web networking](web-networking.md)) | #1045 |
 | ABR simulator scenarios and a browser check of the demo presets | Not started | #1046 |
 
 Two defects found by the same browser runs are tracked separately: an automatic switch that leaves a hole of one or

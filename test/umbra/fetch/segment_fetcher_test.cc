@@ -1874,6 +1874,35 @@ penumbra::test::HttpScript LinkScript(size_t body_bytes, absl::Duration end) {
   return script;
 }
 
+TEST(SegmentFetcherTest, NetworkIntervalExcludesDelayedBodyDelivery) {
+  Fixture fixture;
+  auto script = LinkScript(1000, absl::Milliseconds(500));
+  script.response_start = absl::Milliseconds(250);
+  script.network_interval = penumbra::HttpNetworkInterval{
+      .start = absl::Milliseconds(40), .end = absl::Milliseconds(300)};
+  ASSERT_TRUE(fixture.transport->SetScript(std::move(script)).ok());
+  FetchConfig config;
+  config.link_min_sample_bytes = 1;
+  fixture.Create(config);
+  fixture.Select(StreamKind::kVideo,
+                 MakeTrack("v1", StreamKind::kVideo,
+                           MakeIndex(IndexOptions().Count(1).NoInit())));
+  fixture.Run([&] { EXPECT_EQ(fixture.transport->Pump(2), 2U); });
+  fixture.Select(
+      StreamKind::kAudio,
+      MakeTrack(
+          "a1", StreamKind::kAudio,
+          MakeIndex(
+              IndexOptions().Base("https://cdn.test/a1").Count(1).NoInit())));
+  EXPECT_EQ(fixture.InFlight(), 2U);
+  fixture.Run([&] { EXPECT_EQ(fixture.transport->Pump(1), 1U); });
+  ASSERT_THAT(fixture.timing->samples, SizeIs(1));
+  const TransferSample& sample = fixture.timing->samples.front();
+  EXPECT_EQ(sample.bytes, 1000U);
+  EXPECT_EQ(sample.time_to_first_byte, absl::Milliseconds(40));
+  EXPECT_EQ(sample.transfer_time, absl::Milliseconds(260));
+}
+
 TEST(SegmentFetcherTest, OverlappingRequestsGiveOneSampleOfTheSharedLink) {
   Fixture fixture;
   ASSERT_TRUE(

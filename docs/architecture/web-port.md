@@ -135,6 +135,8 @@ posts.
 - One engine player for each `<video>` element, and one video and one audio track.
 - No encrypted media (it needs the media key path), no text tracks (the UI renders them) and no live seekable range
   yet.
+- The [web transport](web-networking.md) reports when it delivers each chunk. Where the browser exposes a
+  Resource Timing entry for the request, it also reports the network interval used to estimate bandwidth.
 - Sources load through `fetch`, so cross-origin media needs CORS. Most servers do not expose `Content-Range` or
   `Accept-Ranges` to scripts, so the provider treats a response with a known length and no visible `Accept-Ranges` as
   seekable, and trusts a 206 response to a range request that carries no visible `Content-Range`. The total size of

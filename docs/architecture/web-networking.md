@@ -30,21 +30,23 @@ browser exposes it. A Resource Timing entry can arrive after the response
 head, so completion metrics can report a protocol when the head reports
 `unknown`.
 
-After a body completes, the transport looks up the request's Resource Timing
-entry by the URL that fetch received before redirects. It uses an unconsumed
-entry that starts at or after fetch was called. The entry's `responseEnd` is the reported
-completion and its `responseStart` is the reported response start, so the
-transfer is timed by the browser's network stack and not by when the page's
-main thread reads the stream. The engine's task pump runs on that thread, and
-demuxing would otherwise stretch every transfer that overlaps it. A
-cross-origin response without `Timing-Allow-Origin` reports a zero
-`responseStart`; the transport then uses the entry's `startTime`, which still
-bounds the busy interval. A response is a cache hit when its `transferSize` is
-0 and its `decodedBodySize` is not, and the flag reaches `HttpMetrics`. Without
-a usable entry, or when overlapping requests for the same URL make attribution
-ambiguous, the transport keeps the timestamps of the stream reads. Timing stays
-marked coarse in both cases. A performance observer receives resource entries
-even when the page's Resource Timing buffer is full.
+Fetch stamps the response head, each chunk and delivery completion on the
+page's monotonic clock. Completion follows the last chunk even when the main
+thread was busy and the browser finished receiving the body earlier.
+
+After the body completes, the transport looks for a Resource Timing entry for
+the URL passed to fetch, before redirects. An entry attributable to this request
+supplies a separate `HttpMetrics.network_interval`. Its start is
+`responseStart`, or `startTime` when a cross-origin response hides
+`responseStart`. Its end is `responseEnd`. Umbra's link meter uses this
+interval to measure bandwidth without charging time spent waiting for the page
+to read buffered bytes. A zero `transferSize` and positive `decodedBodySize`
+identify a cache hit, which the meter excludes.
+
+When the entry is missing or overlapping fetches for the same URL make it
+ambiguous, the port leaves the interval absent and the meter uses delivery
+timing. Chunk timing remains coarse. A performance observer can receive entries
+after the page's Resource Timing buffer fills.
 
 ## CORS and exposed headers
 
