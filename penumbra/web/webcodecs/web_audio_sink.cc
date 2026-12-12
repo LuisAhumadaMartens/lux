@@ -200,8 +200,16 @@ void WebAudioSink::OnDemand(const AudioDemand& demand) {
 
 void WebAudioSink::OnStateChanged(AudioOutputState state,
                                   std::string_view message) {
-  if (state != AudioOutputState::kNotAllowed || on_error_ == nullptr ||
-      source_ == nullptr) {
+  if (on_error_ == nullptr || source_ == nullptr) {
+    return;
+  }
+  if (state == AudioOutputState::kFailed) {
+    on_error_(PortError{.status = absl::UnavailableError(message),
+                        .category = PortErrorCategory::kOutput,
+                        .recovery = RecoveryHint::kRecreate});
+    return;
+  }
+  if (state != AudioOutputState::kNotAllowed) {
     return;
   }
   on_error_(PortError{

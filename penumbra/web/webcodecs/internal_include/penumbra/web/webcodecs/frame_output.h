@@ -143,6 +143,7 @@ enum class AudioOutputState : uint8_t {
   kSuspended,
   kRunning,
   kNotAllowed,
+  kFailed,
 };
 
 class AudioOutputSink {

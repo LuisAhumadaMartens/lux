@@ -64,6 +64,7 @@ const fixtures = {
 };
 
 const sources = [
+  "audio_output",
   "canvas_presenter",
   "evidence",
   "frame_stamp",
