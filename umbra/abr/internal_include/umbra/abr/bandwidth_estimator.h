@@ -7,6 +7,7 @@
 
 #include "absl/time/time.h"
 #include "absl/types/span.h"
+#include "umbra/settings/store.h"
 
 namespace umbra::abr {
 
@@ -59,10 +60,14 @@ class BandwidthEstimator {
     AddChunkSample(bytes, ttfb, active_transfer_time, false);
   }
   [[nodiscard]] virtual BandwidthEstimate GetEstimate() const = 0;
+  virtual void Reconfigure(BandwidthEstimatorConfig config) = 0;
 };
 
 std::unique_ptr<BandwidthEstimator> CreateBandwidthEstimator(
     BandwidthEstimatorConfig config = {});
+
+[[nodiscard]] BandwidthEstimatorConfig ReadBandwidthEstimatorConfig(
+    const settings::Snapshot& load_settings);
 
 }
 

@@ -19,6 +19,10 @@
 #include "umbra/player/text_track.h"
 #include "umbra/settings/store.h"
 
+namespace umbra::abr {
+class BandwidthEstimator;
+}
+
 namespace umbra::base {
 class UrlRedactor;
 }
@@ -52,7 +56,8 @@ SourceResolverCallback CreateSourceResolver(
     std::shared_ptr<penumbra::HttpTransport> transport,
     std::shared_ptr<const base::UrlRedactor> redactor,
     TextTrackUrlLoader text_track_loader = {},
-    std::shared_ptr<const penumbra::CapabilityProvider> capabilities = {});
+    std::shared_ptr<const penumbra::CapabilityProvider> capabilities = {},
+    std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator = {});
 TextTrackUrlLoader CreateTextTrackUrlLoader(
     std::shared_ptr<const source::SourceResolver> resolver,
     std::shared_ptr<base::SequencedTaskRunner> runner,
