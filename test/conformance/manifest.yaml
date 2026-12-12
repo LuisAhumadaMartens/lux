@@ -1424,10 +1424,45 @@ text_golden_cases:
     source: sidecar
     golden: caption_ass_subset.png
     style_keys: []
+  - id: text-golden-ass-placement
+    format: ass
+    source: sidecar
+    golden: caption_ass_placement.png
+    style_keys: []
+  - id: text-golden-ssa-fade-in
+    format: ass
+    source: sidecar
+    golden: caption_ssa_fade_in.png
+    style_keys: []
+  - id: text-golden-ssa-opaque
+    format: ass
+    source: sidecar
+    golden: caption_ssa_opaque.png
+    style_keys: []
+  - id: text-golden-ssa-fade-out
+    format: ass
+    source: sidecar
+    golden: caption_ssa_fade_out.png
+    style_keys: []
+  - id: text-golden-ass-degraded
+    format: ass
+    source: sidecar
+    golden: caption_ass_degraded.png
+    style_keys: []
+  - id: text-golden-cea608-blank
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_blank.png
+    style_keys: []
   - id: text-golden-cea608-pop-on
     format: cea-608
     source: elementary
     golden: caption_cea608_pop_on.png
+    style_keys: []
+  - id: text-golden-cea608-pop-on-replaced
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_pop_on_replaced.png
     style_keys: []
   - id: text-golden-cea608-positioned
     format: cea-608
@@ -1439,10 +1474,25 @@ text_golden_cases:
     source: elementary
     golden: caption_cea608_roll_up.png
     style_keys: []
+  - id: text-golden-cea608-roll-up-two-rows
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_roll_up_two_rows.png
+    style_keys: []
+  - id: text-golden-cea608-roll-up-scrolled
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_roll_up_scrolled.png
+    style_keys: []
   - id: text-golden-cea608-paint-on
     format: cea-608
     source: elementary
     golden: caption_cea608_paint_on.png
+    style_keys: []
+  - id: text-golden-cea608-paint-on-partial
+    format: cea-608
+    source: elementary
+    golden: caption_cea608_paint_on_partial.png
     style_keys: []
   - id: text-golden-cea708-window
     format: cea-708

@@ -151,9 +151,10 @@ posts.
 - `penumbra_web_mse_test` covers the port (`WebPortTest`) and the byte stream provider
   (`HttpByteStreamProviderTest`, `ContentRangeTest`) against fakes.
 - `penumbra_web_mse_conformance_test` runs the shared
-  [truncation suite](porting-guide.md#suites) against the web port's MSE player. It uses synthetic samples,
-  a fake media source, and a stepped clock. Each grant holds one sample, so the fake source buffer can
-  remove whole fragments at the requested access point.
+  [output and truncation suites](porting-guide.md#suites) against the web port's MSE player.
+  The output suite checks that the display box is well formed and overload starts at zero, including after a flush.
+  The harness uses synthetic samples, a fake media source, and a stepped clock. Each grant holds one sample, so the
+  fake source buffer can remove whole fragments at the requested access point.
 - `node --test web/media_source_driver.test.mjs` runs the controller against fake `MediaSource`, `SourceBuffer`,
   element, `ResizeObserver`, `matchMedia` and picture-in-picture objects, including quota failures, stale completions
   after a seek, `ManagedMediaSource`, the alternate source and the display box (resize, pixel ratio, picture in

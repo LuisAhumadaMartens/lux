@@ -2,6 +2,7 @@
 #define UMBRA_TEXT_TTML_PARSER_H_
 
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +18,7 @@ struct TtmlParserOptions {
   std::size_t max_nodes = 100000;
   std::size_t max_cues = 10000;
   double sample_time_offset = 0.0;
+  std::optional<double> implicit_end;
 };
 
 struct TtmlDocument {

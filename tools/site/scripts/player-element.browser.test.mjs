@@ -619,45 +619,63 @@ test("a click on the surface closes an open menu instead of toggling playback", 
   });
 });
 
-test("the captions and speed menus are keyboard operable and restore focus", async () => {
+test("captions and speed choices come from the shared settings menu", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
-    await fixture(page, "(player.tracks = [{ id: 'en', kind: 0, label: 'English', language: 'en', mode: 0 }, { id: 'de', kind: 1, label: 'Deutsch', language: 'de', mode: 0 }, { id: 'meta', kind: 4, label: 'Data', language: '', mode: 0 }], player.emit('loadedmetadata'), 0)");
-    const captions = page.getByRole("button", { name: "Captions" });
-    await captions.focus();
-    await page.keyboard.press("Enter");
-    const items = page.getByRole("menuitemradio");
-    assert.deepEqual(await items.allTextContents(), ["Off", "English", "Deutsch"]);
-    assert.equal(await page.getByRole("menuitemradio", { name: "Off" }).getAttribute("aria-checked"), "true");
-    assert.equal(await captions.getAttribute("aria-expanded"), "true");
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("ArrowDown");
-    await page.keyboard.press("Enter");
-    assert.deepEqual(await fixture(page, "player.tracks.map((track) => track.mode)"), [0, 2, 0]);
-    assert.equal(await page.getByRole("menu").count(), 0);
-    assert.equal(await captions.evaluate((node) => node.getRootNode().activeElement === node), true);
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Escape");
-    assert.equal(await page.getByRole("menu").count(), 0);
-    assert.equal(await captions.evaluate((node) => node.getRootNode().activeElement === node), true);
-    assert.deepEqual(await keys(page), []);
+    const root = {
+      id: "", label_key: "", kind: "choice", selected: false, children: [
+        {
+          id: "captions", label_key: "menu.captions", kind: "submenu", selected: false, children: [
+            { id: "captions:off", label_key: "menu.captions.off", kind: "choice", selected: true, children: [] },
+            { id: "captions:track:en", label_key: "menu.literal", label_args: { text: "English" }, kind: "choice", selected: false, children: [] },
+          ],
+        },
+        {
+          id: "speed", label_key: "menu.speed", kind: "submenu", selected: false, children: [
+            { id: "speed:1", label_key: "menu.speed.normal", kind: "choice", selected: true, children: [] },
+            { id: "speed:1.5", label_key: "menu.literal", label_args: { text: "1.5×" }, kind: "choice", selected: false, children: [] },
+          ],
+        },
+      ],
+    };
+    assert.equal(await page.locator("[part~=captions-button], [part~=speed-button], [part~=chrome-menu]").count(), 0);
 
-    await page.getByRole("button", { name: "Speed" }).click();
-    assert.deepEqual(await page.getByRole("menuitemradio").allTextContents(), ["0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×"]);
-    await page.getByRole("menuitemradio", { name: "1.5×" }).click();
-    assert.equal(await fixture(page, "player.playbackRate"), 1.5);
-    assert.equal(await page.getByRole("button", { name: "Speed" }).textContent(), "1.5×");
+    await update(page, { menu: { open: true, path: [], highlighted: 0, root } });
+    assert.deepEqual(await page.getByRole("menuitem").allTextContents(), ["Captions", "Speed"]);
+    await page.getByRole("menuitem", { name: "Captions" }).click();
+    assert.deepEqual((await intents(page)).at(-1), ["MENU_PICK", { argument: 0 }]);
+
+    await update(page, { menu: { open: true, path: [0], highlighted: 0, root } });
+    assert.equal(await page.getByRole("menuitemradio", { name: "Off" }).getAttribute("aria-checked"), "true");
+    await fixture(page, "(element.labels = { captions: 'Subtitles', captionsOff: 'None', speed: 'Playback speed' }, 0)");
+    assert.equal(await page.getByRole("menu", { name: "Subtitles" }).count(), 1);
+    assert.equal(await page.getByRole("menuitemradio", { name: "None" }).getAttribute("aria-checked"), "true");
+    await page.getByRole("menuitemradio", { name: "English" }).click();
+    assert.deepEqual((await intents(page)).at(-1), ["MENU_PICK", { argument: 1 }]);
+
+    await update(page, { menu: { open: true, path: [1], highlighted: 0, root } });
+    assert.equal(await page.getByRole("menu", { name: "Playback speed" }).count(), 1);
+    assert.equal(await page.getByRole("menuitemradio", { name: "Normal" }).getAttribute("aria-checked"), "true");
+    await page.getByRole("menuitemradio", { name: "1.5×" }).press("Space");
+    assert.deepEqual((await intents(page)).at(-1), ["MENU_PICK", { argument: 1 }]);
+    assert.equal(await fixture(page, "player.playbackRate"), 1);
+
+    await fixture(page, "(element.labels = {}, 0)");
+    await update(page, { menu: { open: true, path: [0], highlighted: 0, root } });
+    assert.equal(await page.getByRole("menu", { name: "Captions" }).count(), 1);
+    await fixture(page, "(element.lang = 'ru', 0)");
+    assert.equal(await page.getByRole("menu", { name: "Субтитры" }).count(), 1);
+    await fixture(page, "(element.labels = { captions: 'Captions' }, 0)");
+    assert.equal(await page.getByRole("menu", { name: "Captions" }).count(), 1);
   });
 });
 
-test("the captions button appears only when text tracks exist and c toggles them", async () => {
+test("the caption shortcut goes to the shared UI without changing track mode locally", async () => {
   await withPlayer({}, { settings: defaults, state: playing }, async (page) => {
-    assert.equal(await page.getByRole("button", { name: "Captions" }).count(), 0);
     await fixture(page, "(player.tracks = [{ id: 'en', kind: 0, label: 'English', language: 'en', mode: 0 }], player.emit('loadedmetadata'), 0)");
-    assert.equal(await page.getByRole("button", { name: "Captions" }).isVisible(), true);
     await page.locator("lux-player [part=root]").focus();
     await page.keyboard.press("c");
-    assert.equal(await fixture(page, "player.tracks[0].mode"), 2);
-    await page.keyboard.press("c");
+    await page.keyboard.press("Shift+C");
+    assert.deepEqual(await keys(page), ["c", "Shift", "c"]);
     assert.equal(await fixture(page, "player.tracks[0].mode"), 0);
   });
 });
@@ -705,8 +723,8 @@ test("the captions layer paints cues only while a text track is showing and keep
     const cue = page.locator("lux-player [data-caption-cue]");
     assert.equal(await cue.count(), 0);
     assert.deepEqual(await page.evaluate(() => globalThis.captionCalls), { take: 0, read: 0 });
-    await page.locator("lux-player [part=root]").focus();
-    await page.keyboard.press("c");
+    await fixture(page, "(player.tracks[0].mode = 2)");
+    await update(page, { menu: {} });
     await cue.waitFor({ state: "attached" });
     assert.equal(await cue.textContent(), "Hello");
     const geometry = () => page.evaluate(() => {
@@ -731,7 +749,8 @@ test("the captions layer paints cues only while a text track is showing and keep
       const cue = root.querySelector("[data-caption-cue]").getBoundingClientRect().bottom;
       return Math.abs(cue - root.querySelector("[part=captions]").getBoundingClientRect().bottom) <= 1;
     });
-    await page.keyboard.press("c");
+    await fixture(page, "(player.tracks[0].mode = 0)");
+    await update(page, { menu: {} });
     await cue.waitFor({ state: "detached" });
     const idle = await page.evaluate(() => ({ ...globalThis.captionCalls }));
     await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
