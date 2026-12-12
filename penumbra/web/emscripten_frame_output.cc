@@ -34,15 +34,23 @@ enum class Operation : int {
   kQueueSize = 7,
   kDestroyCodec = 8,
   kSupportsCodec = 9,
+  kCreateCanvas = 10,
+  kStartCanvas = 11,
+  kDrawCanvas = 12,
+  kClearCanvas = 13,
+  kStopCanvas = 14,
+  kDestroyCanvas = 15,
 };
 
-EM_JS(int, FrameCall, (int op, uint32_t a, uint32_t b, uint32_t c), {
-  const r = Module.LuxFrameOutputs;
-  return r ? r.invoke(op, a, b, c) : 0;
-});
+EM_JS(int, FrameCall, (int op, uint32_t a, uint32_t b, uint32_t c, uint32_t d),
+      {
+        const r = Module.LuxFrameOutputs;
+        return r ? r.invoke(op, a, b, c, d) : 0;
+      });
 
-int Call(Operation operation, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0) {
-  return FrameCall(static_cast<int>(operation), a, b, c);
+int Call(Operation operation, uint32_t a = 0, uint32_t b = 0, uint32_t c = 0,
+         uint32_t d = 0) {
+  return FrameCall(static_cast<int>(operation), a, b, c, d);
 }
 
 EM_JS(double, ConfigureCodec,
@@ -97,7 +105,6 @@ class Codec final : public CodecDriver {
       ++last_id;
     } while (last_id == 0 || Find(last_id) != nullptr);
     core_ = last_id;
-    auto& first = First();
     next_ = first;
     first = this;
     Call(Operation::kCreateCodec, output_id,
@@ -165,11 +172,13 @@ class Codec final : public CodecDriver {
       return;
     }
     closed_ = true;
-    auto** entry = &First();
-    while (*entry != this) {
+    auto** entry = &first;
+    while (*entry != nullptr && *entry != this) {
       entry = &(*entry)->next_;
     }
-    *entry = next_;
+    if (*entry == this) {
+      *entry = next_;
+    }
     Call(Operation::kDestroyCodec, core_);
     output_ = nullptr;
     sink_ = nullptr;
@@ -178,8 +187,8 @@ class Codec final : public CodecDriver {
   [[nodiscard]] std::shared_ptr<CodecDriverSink> Sink() const { return sink_; }
   [[nodiscard]] FrameOutput& Owner() const { return *output_; }
 
-  [[nodiscard]] static Codec* Find(uint32_t core) {
-    for (auto* codec = First(); codec != nullptr; codec = codec->next_) {
+  [[nodiscard]] static const Codec* Find(uint32_t core) {
+    for (const auto* codec = first; codec != nullptr; codec = codec->next_) {
       if (codec->core_ == core) {
         return codec;
       }
@@ -188,16 +197,102 @@ class Codec final : public CodecDriver {
   }
 
  private:
-  static Codec*& First() {
-    static thread_local Codec* first = nullptr;
-    return first;
-  }
-
+  inline static thread_local Codec* first = nullptr;
   std::shared_ptr<FrameOutput> output_;
   bool closed_ = false;
   std::shared_ptr<CodecDriverSink> sink_;
   uint32_t core_ = 0;
   Codec* next_ = nullptr;
+};
+
+enum class CanvasEvent : int { kTick = 0, kContextRestored = 1 };
+
+class Canvas final : public CanvasDriver {
+ public:
+  explicit Canvas(std::shared_ptr<FrameOutput> output)
+      : output_(std::move(output)) {
+    static thread_local uint32_t last_id = 0;
+    do {
+      ++last_id;
+    } while (last_id == 0 || Find(last_id) != nullptr);
+    core_ = last_id;
+    next_ = first;
+    first = this;
+  }
+
+  Canvas(const Canvas&) = delete;
+  Canvas& operator=(const Canvas&) = delete;
+
+  ~Canvas() override {
+    auto** entry = &first;
+    while (*entry != nullptr && *entry != this) {
+      entry = &(*entry)->next_;
+    }
+    if (*entry == this) {
+      *entry = next_;
+    }
+    Call(Operation::kDestroyCanvas, core_);
+  }
+
+  [[nodiscard]] bool Create(uint32_t output_id) const {
+    return Call(Operation::kCreateCanvas, output_id, core_) != 0;
+  }
+
+  absl::Status Start(std::shared_ptr<CanvasDriverSink> sink) override {
+    if (sink == nullptr) {
+      return absl::InvalidArgumentError("the canvas needs an event sink");
+    }
+    if (sink_ != nullptr) {
+      return absl::FailedPreconditionError("the canvas is already started");
+    }
+    if (Call(Operation::kStartCanvas, core_) == 0) {
+      return absl::UnavailableError("the browser cannot start the canvas");
+    }
+    sink_ = std::move(sink);
+    return absl::OkStatus();
+  }
+
+  absl::Status Draw(const DrawRequest& request) override {
+    if (sink_ == nullptr) {
+      return absl::FailedPreconditionError("the canvas is stopped");
+    }
+    if (request.frame == 0 || request.display_width <= 0 ||
+        request.display_height <= 0) {
+      return absl::InvalidArgumentError("the canvas draw request is invalid");
+    }
+    if (Call(Operation::kDrawCanvas, core_, request.frame,
+             static_cast<uint32_t>(request.display_width),
+             static_cast<uint32_t>(request.display_height)) == 0) {
+      return absl::UnavailableError("the browser cannot draw the frame");
+    }
+    return absl::OkStatus();
+  }
+
+  void Clear() override { Call(Operation::kClearCanvas, core_); }
+
+  void Stop() override {
+    sink_.reset();
+    Call(Operation::kStopCanvas, core_);
+  }
+
+  [[nodiscard]] std::shared_ptr<CanvasDriverSink> Sink() const { return sink_; }
+
+  [[nodiscard]] static const Canvas* Find(uint32_t core) {
+    for (const auto* canvas = first; canvas != nullptr;
+         canvas = canvas->next_) {
+      if (canvas->core_ == core) {
+        return canvas;
+      }
+    }
+    return nullptr;
+  }
+
+ private:
+  inline static thread_local Canvas* first = nullptr;
+  std::shared_ptr<FrameOutput> output_;
+  std::shared_ptr<CanvasDriverSink> sink_;
+  uint32_t core_ = 0;
+  Canvas* next_ = nullptr;
 };
 
 class Output final : public FrameOutput,
@@ -237,7 +332,11 @@ class Output final : public FrameOutput,
   }
 
   absl::StatusOr<std::unique_ptr<CanvasDriver>> CreateCanvasDriver() override {
-    return absl::UnimplementedError("the canvas driver is not available");
+    auto canvas = std::make_unique<Canvas>(shared_from_this());
+    if (!canvas->Create(output_)) {
+      return absl::UnavailableError("no browser canvas was offered");
+    }
+    return canvas;
   }
 
   absl::StatusOr<std::unique_ptr<AudioOutputDriver>> CreateAudioOutputDriver()
@@ -353,6 +452,31 @@ std::shared_ptr<FrameOutput> ClaimEmscriptenFrameOutput() {
 }
 
 extern "C" {
+
+void ReceiveCanvasEvent(uint32_t core, int event, double timestamp_ms,
+                        double interval_ms) __asm__("lux_web_canvas_event");
+
+EMSCRIPTEN_KEEPALIVE void ReceiveCanvasEvent(uint32_t core, int event,
+                                             double timestamp_ms,
+                                             double interval_ms) {
+  const Canvas* canvas = Canvas::Find(core);
+  auto sink = canvas != nullptr ? canvas->Sink() : nullptr;
+  if (sink == nullptr) {
+    return;
+  }
+  switch (static_cast<CanvasEvent>(event)) {
+    case CanvasEvent::kTick:
+      if (std::isfinite(timestamp_ms) && timestamp_ms >= 0.0 &&
+          std::isfinite(interval_ms) && interval_ms >= 0.0) {
+        sink->OnTick(
+            {.timestamp_ms = timestamp_ms, .interval_ms = interval_ms});
+      }
+      break;
+    case CanvasEvent::kContextRestored:
+      sink->OnContextRestored();
+      break;
+  }
+}
 
 void ReceiveCodecEvent(uint32_t core, int event, double configuration, double a,
                        double b, double c, double d, double e, double f,

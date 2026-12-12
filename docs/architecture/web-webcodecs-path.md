@@ -214,9 +214,8 @@ claim returns no `FrameOutput` and the port can play only through MSE.
 
 ### The boundary
 
-To keep the loader small, the C++ side calls JavaScript through one trampoline with an operation number and three
-unsigned arguments (`FrameOutputOperation`: claim, release, close a frame, count open frames, create a codec, flush,
-reset, read the decode queue size, destroy a codec and ask for codec support), and two typed calls for the operations
+To keep the loader small, the C++ side calls JavaScript through one trampoline with an operation number and four
+unsigned arguments (`FrameOutputOperation` covers frame registry, codec and canvas operations), and two typed calls for the operations
 that carry more data: configuring a codec (the codec string, the description bytes and the dimensions are read from
 module memory) and decoding a chunk. A `Codec` registers a numeric controller identifier and keeps the frame output
 alive until it closes. Callbacks come back through
@@ -224,6 +223,10 @@ one export, `lux_web_codec_event(core, event, configuration, a … h, payload)`,
 frame, audio data, dequeue, flushed or fault. The `a … h` arguments carry the event's numbers and `payload` points to
 audio samples or a fault message. Closing the driver revokes the
 identifier before destroying the controller. The export ignores unknown identifiers.
+
+An offered canvas belongs to the next frame output that the port claims. The canvas driver uses that output's frame
+registry and calls back through `lux_web_canvas_event(core, event, timestamp_ms, interval_ms)` for animation ticks and
+context restoration. Destroying the driver revokes its identifier and stops the presenter.
 
 `penumbra_web_port` carries the claimed `FrameOutput` in `WebPortOptions::frame_output`. The port holds it for the
 WebCodecs path and does not use it yet.
@@ -238,6 +241,23 @@ the median of the last eight intervals. The port answers each tick on the contro
 3. The sink takes the due frame from the queue. With one, it asks the driver to draw it scaled to fit the canvas,
    honouring the stream's sample aspect ratio. With none, it draws nothing.
 
+### `CanvasVideoSink` and `WebCodecsFrameLoop`
+
+`CanvasVideoSink` is the `penumbra::VideoSink` over a `CanvasDriver`. `Start` hands the driver a `WebCodecsFrameLoop`,
+so the driver ticks only while the sink is started. After a successful start, `Stop` (or destroying the sink) detaches
+the loop, clears the canvas when a frame is held and stops the driver. A sink starts once. Everything runs on the
+control sequence.
+
+| Rule | Behaviour |
+|------|-----------|
+| Target time | The loop reads (media time, rate) from the supplied clock and runs the sink at `t + interval × rate`. A rate at or below zero, or an interval that is zero or not finite, adds nothing. The lead is capped at 250 ms, so a throttled tab cannot pull frames far ahead. A tick without a clock reading or with an unknown media time does nothing. |
+| One frame per tick | `RunFrame` calls `TakeDueFrame` once. With no due frame it draws nothing and the frame on screen stays. |
+| Draw request | The frame's identifier from its `VideoFrameHandle`, and a display size whose width is the frame width times the sample aspect ratio (set with `SetVideoInfo`) and whose height is the frame height. An unusable ratio leaves the frame size. |
+| Refusal | A frame without opaque storage, or a draw that fails, calls `OnFrameRefused` and counts as a dropped frame. The sink keeps drawing on later ticks. Opaque storage on this output path holds a `VideoFrameHandle` from the WebCodecs decoder. |
+| Frame on screen | The sink holds the newest frame it was given to draw, whether or not the draw succeeded, so one frame is open beyond the queue. A frame that cannot be named does not replace it. |
+| Context restored | The loop passes `OnContextRestored` to the sink, which draws the frame on screen again. A failed redraw is not a dropped frame, because the viewer was never owed a new frame. |
+| Quality | `PlaybackQuality` reports presented frames (successful draws) and dropped frames (refusals). |
+
 | Canvas event | Effect |
 |--------------|--------|
 | page hidden | no ticks; the reference player expires late frames itself, and audio continues |
@@ -245,6 +265,11 @@ the median of the last eight intervals. The port answers each tick on the contro
 | `webglcontextrestored` | the driver rebuilds its resources and redraws the frame on screen |
 | WebGL2 unavailable | a 2D context draws the same frames |
 | size or device pixel ratio change | the backing store follows the element's box in device pixels before the next draw |
+
+`CanvasPresenter` looks up each frame in the session registry and draws it into a centred rectangle based on the
+requested display size. WebGL2 uploads the frame to a single reusable texture. If WebGL2 is unavailable, the 2D
+context draws the same rectangle. Both fill the surrounding area with black. The presenter borrows frames from the
+registry for each draw, and the sink retains the frame needed for redraw after context restoration.
 
 The canvas sits in the same box as the `<video>` element of `<lux-player>`. The element shows the canvas and hides the
 video while a WebCodecs player exists, so fullscreen and the caption layer, which work on the element's box, need no
@@ -280,6 +305,16 @@ latency      = max(queued_now, 0) / sample_rate + base_latency + output_latency
 `output_latency` is the context's `outputLatency` where the browser reports it, and zero otherwise. The reference
 player feeds the latency to its clock with the read time the ring recorded, as on the desktop, and slews changes
 larger than its threshold.
+
+The sink reads whole frames of interleaved 32-bit float audio. Each demand can read at most one second of
+audio and transfer at most 1 MiB. It samples the context time just before the read. A successful write records
+the latency for that read. An empty ring or a demand for zero frames leaves the previous latency in place,
+because the reference player still has the previous read time. Latency is unknown before the first write,
+after a flush or stop, or when the timing cannot be represented.
+
+On a flush the sink calls `Discard` and remembers the new epoch. An outstanding demand from an earlier epoch
+is dropped before it can read the ring. A failed write reports an output error with the recreate recovery hint.
+Stopping the sink detaches the demand handler before closing the driver and releasing the source.
 
 ### States of an `AudioOutputDriver`
 

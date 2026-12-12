@@ -5,7 +5,6 @@
     - button "Mute" [pressed]
     - slider "Volume": "0"
     - text: 0:00 / 10:00
-    - button "Speed": 1×
     - button "Statistics"
     - button "Full screen"
   - status: Playing
