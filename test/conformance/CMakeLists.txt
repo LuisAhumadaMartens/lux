@@ -107,6 +107,12 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   lux_add_remote_dash_test(dashif-testvector-segmenttemplate-number 586 594)
   lux_add_remote_dash_test(dashif-testvector-segmenttimeline 586 594)
   lux_add_remote_dash_test(dashif-testvector-multi-period 586 594)
+  set(_live_id dashif-livesim2-testpic-2s-multi-period-live)
+  lux_add_test(NAME "conformance.dash_playback.${_live_id}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/dash_playback.py"
+      "${_assets}" "$<TARGET_FILE:lux-cli>" "${_live_id}" --live-periods
+    LABELS conformance network
+    PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 460)
 endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"

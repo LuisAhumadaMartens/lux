@@ -262,6 +262,13 @@ by tests of the same name. They stream from the publisher, carry the `network` l
 `LUX_RUN_REMOTE_DASH_PLAYBACK=1` is set. DASH-IF publishes no `SegmentList` vector in the manifest, so the generated
 presentation is the only `SegmentList` check.
 
+The same scheduled desktop conformance step plays
+`conformance.dash_playback.dashif-livesim2-testpic-2s-multi-period-live` for just over six minutes.
+This stream puts its period boundaries on whole minutes of the presentation timeline. The test requires audio
+and video timestamps to meet within 1 ms at each of at least five shared boundaries. It also rejects playback
+errors, port starvation, `waiting` or `stalled` events after playback starts, and pauses of more than
+500 ms between consecutive outputs at either sink.
+
 ## Apple HLS examples
 
 [`tools/conformance/apple_hls_playback.py`](../../tools/conformance/apple_hls_playback.py) plays every variant of

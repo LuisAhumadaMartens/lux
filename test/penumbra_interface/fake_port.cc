@@ -1399,6 +1399,16 @@ absl::StatusOr<std::shared_ptr<HttpTransport>> FakePort::GetHttpTransport() {
   return http_;
 }
 
+absl::Status FakePort::SetControlTaskRunner(
+    const std::shared_ptr<ControlTaskRunner>& runner) {
+  PortCallScope const scope;
+  if (runner == nullptr) {
+    return absl::InvalidArgumentError("a control task runner is required");
+  }
+  runner_ = runner;
+  return absl::OkStatus();
+}
+
 std::vector<std::shared_ptr<ByteStreamProvider>> FakePort::ByteStreamProviders()
     const {
   PortCallScope const scope;
