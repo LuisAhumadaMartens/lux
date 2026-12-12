@@ -214,9 +214,8 @@ claim returns no `FrameOutput` and the port can play only through MSE.
 
 ### The boundary
 
-To keep the loader small, the C++ side calls JavaScript through one trampoline with an operation number and three
-unsigned arguments (`FrameOutputOperation`: claim, release, close a frame, count open frames, create a codec, flush,
-reset, read the decode queue size, destroy a codec and ask for codec support), and two typed calls for the operations
+To keep the loader small, the C++ side calls JavaScript through one trampoline with an operation number and four
+unsigned arguments (`FrameOutputOperation` covers frame registry, codec and canvas operations), and two typed calls for the operations
 that carry more data: configuring a codec (the codec string, the description bytes and the dimensions are read from
 module memory) and decoding a chunk. A `Codec` registers a numeric controller identifier and keeps the frame output
 alive until it closes. Callbacks come back through
@@ -224,6 +223,10 @@ one export, `lux_web_codec_event(core, event, configuration, a … h, payload)`,
 frame, audio data, dequeue, flushed or fault. The `a … h` arguments carry the event's numbers and `payload` points to
 audio samples or a fault message. Closing the driver revokes the
 identifier before destroying the controller. The export ignores unknown identifiers.
+
+An offered canvas belongs to the next frame output that the port claims. The canvas driver uses that output's frame
+registry and calls back through `lux_web_canvas_event(core, event, timestamp_ms, interval_ms)` for animation ticks and
+context restoration. Destroying the driver revokes its identifier and stops the presenter.
 
 `penumbra_web_port` carries the claimed `FrameOutput` in `WebPortOptions::frame_output`. The port holds it for the
 WebCodecs path and does not use it yet.
@@ -262,6 +265,11 @@ control sequence.
 | `webglcontextrestored` | the driver rebuilds its resources and redraws the frame on screen |
 | WebGL2 unavailable | a 2D context draws the same frames |
 | size or device pixel ratio change | the backing store follows the element's box in device pixels before the next draw |
+
+`CanvasPresenter` looks up each frame in the session registry and draws it into a centred rectangle based on the
+requested display size. WebGL2 uploads the frame to a single reusable texture. If WebGL2 is unavailable, the 2D
+context draws the same rectangle. Both fill the surrounding area with black. The presenter borrows frames from the
+registry for each draw, and the sink retains the frame needed for redraw after context restoration.
 
 The canvas sits in the same box as the `<video>` element of `<lux-player>`. The element shows the canvas and hides the
 video while a WebCodecs player exists, so fullscreen and the caption layer, which work on the element's box, need no
