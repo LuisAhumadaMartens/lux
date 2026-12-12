@@ -258,9 +258,16 @@ def clock_rate(log, expectation):
     if not log.of_kind("clock"):
         return evidence.not_evaluated("the log has no clock record")
     tolerance = expectation.allow.clock_rate_ppm
+    requested = expectation.clock_rate_millionths
     measured = 0
     problems = []
     for ticket, anchor, rate, points in _segments(log):
+        if requested is not None and anchor.get("rate_millionths") != requested:
+            problems.append((
+                f"ticket {ticket}: the running clock reports "
+                f"{anchor.get('rate_millionths')} millionths and the run "
+                f"requires {requested}", (anchor.line,)))
+            continue
         if len(points) < 2:
             continue
         if points[-1].time - points[0].time < MIN_BASELINE_NS:
