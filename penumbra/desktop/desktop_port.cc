@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ratio>
 #include <span>
 #include <string>
 #include <string_view>
@@ -232,7 +233,8 @@ class CapturingVideoSink final : public VideoSink {
   }
 
  private:
-  MediaTime DueTime(bool anchored, std::chrono::microseconds elapsed) const {
+  [[nodiscard]] MediaTime DueTime(bool anchored,
+                                  std::chrono::microseconds elapsed) const {
     if (!anchored) {
       return capture_->AudioStartMediaTime(capture_->CaptureTimeMilliseconds())
           .value_or(MediaTime::Unknown());
@@ -245,55 +247,66 @@ class CapturingVideoSink final : public VideoSink {
     return capture_->PlaybackMediaTime(elapsed);
   }
 
+  absl::Status CaptureFrame(const DecodedVideoFrame& frame) {
+    const double started_ms = capture_->CaptureTimeMilliseconds();
+    const absl::StatusOr<PresentableFrame> prepared =
+        PrepareFrameForPresenter(frame, presenter_->Capabilities());
+    if (!prepared.ok()) {
+      return prepared.status();
+    }
+    PresentRequest request;
+    request.frame = &prepared->frame;
+    request.bounds = PixelRect{.x = 0, .y = 0, .width = 640, .height = 360};
+    absl::Status status = presenter_->Present(request);
+    if (!status.ok() || !frame.presentation_time.is_finite()) {
+      return status;
+    }
+    const double present_ms = capture_->CaptureTimeMilliseconds();
+    const auto image = presenter_->ReadbackTarget();
+    if (!image.ok()) {
+      return image.status();
+    }
+    capture_->RecordVideo(frame.presentation_time, image->pixels,
+                          image->size.width, image->size.height, present_ms);
+    capture_->RecordPresenterCost(capture_->CaptureTimeMilliseconds() -
+                                  started_ms);
+    return absl::OkStatus();
+  }
+
   void Run() {
-    constexpr auto kInterval = std::chrono::milliseconds(8);
+    constexpr auto kInterval = std::chrono::milliseconds(2);
     auto deadline = std::chrono::steady_clock::now();
     auto playback_anchor = deadline;
     bool anchored = false;
-    MediaTime media_time = MediaTime::Zero();
     while (!stopping_.load(std::memory_order_acquire)) {
       const auto now = std::chrono::steady_clock::now();
       const auto elapsed =
           std::chrono::duration_cast<std::chrono::microseconds>(
               now - playback_anchor);
       const MediaTime due_time = DueTime(anchored, elapsed);
-      std::optional<DecodedVideoFrame> due = frames_->TakeDueFrame(due_time);
-      if (due.has_value()) {
-        absl::StatusOr<PresentableFrame> prepared =
-            PrepareFrameForPresenter(*due, presenter_->Capabilities());
-        if (!prepared.ok()) {
-          capture_->SetFailure(prepared.status().ToString());
-          return;
-        }
-        due = std::move(prepared->frame);
-      }
-      PresentRequest request;
-      request.frame = due.has_value() ? &*due : nullptr;
-      request.bounds = PixelRect{.x = 0, .y = 0, .width = 640, .height = 360};
+      const std::optional<DecodedVideoFrame> due =
+          frames_->TakeDueFrame(due_time);
       if (due.has_value()) {
         if (!anchored) {
           playback_anchor = now;
           anchored = true;
         }
-        media_time = due->presentation_time;
-      }
-      const absl::Status presented = presenter_->Present(request);
-      if (!presented.ok()) {
-        capture_->SetFailure(presented.ToString());
-        return;
-      }
-      if (due.has_value() && media_time.is_finite()) {
-        const double present_ms = capture_->CaptureTimeMilliseconds();
-        auto image = presenter_->ReadbackTarget();
-        if (!image.ok()) {
-          capture_->SetFailure(image.status().ToString());
+        if (const absl::Status status = CaptureFrame(*due); !status.ok()) {
+          capture_->SetFailure(status.ToString());
           return;
         }
-        capture_->RecordVideo(media_time, image->pixels, image->size.width,
-                              image->size.height, present_ms);
       }
       deadline += kInterval;
-      std::this_thread::sleep_until(deadline);
+      const auto before_sleep = std::chrono::steady_clock::now();
+      if (before_sleep < deadline) {
+        std::this_thread::sleep_until(deadline);
+        capture_->RecordPresenterIteration(
+            std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - deadline)
+                .count());
+      } else {
+        deadline = before_sleep;
+      }
     }
   }
 
