@@ -1835,17 +1835,18 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
   ASSERT_TRUE(parsed.ok()) << parsed.status();
   const std::string first_document =
       "<tt><body><div>"
-      "<p begin=\"9.5s\" end=\"11s\">first</p>"
-      "<p begin=\"10.95s\" end=\"12s\">outside</p>"
+      "<p begin=\"7.5s\" end=\"9s\">first</p>"
+      "<p begin=\"8.95s\" end=\"10s\">outside</p>"
       "</div></body></tt>";
   const std::string second_document =
-      "<tt><body><div><p begin=\"12.75s\">second</p></div></body></tt>";
+      "<tt><body><div><p begin=\"10.75s\">second</p></div></body></tt>";
   const demux::test::Bytes first_payload(first_document.begin(),
                                          first_document.end());
   const demux::test::Bytes second_payload(second_document.begin(),
                                           second_document.end());
   demux::test::TrackSpec text;
   text.codec = demux::test::TestCodec::kUnknown;
+  text.edits = {demux::test::MakeEdit(2000, -1), demux::test::MakeEdit(0, 0)};
   text.samples = {
       demux::test::MakeSample(static_cast<uint32_t>(first_payload.size()), 1000,
                               250, true),
@@ -1856,7 +1857,7 @@ TEST_F(SourceRouterTest, MapsDashStppSamplePresentationTimes) {
   spec.tracks = {text};
   spec.fragments = 2;
   spec.samples_per_fragment = 1;
-  spec.tfdt_override = {{0, 9700}, {1, 12200}};
+  spec.tfdt_override = {{0, 7700}, {1, 10200}};
   auto file = demux::test::BuildFragmented(spec);
   constexpr std::string_view marker = "xxxx";
   std::string bytes(file.bytes.begin(), file.bytes.end());

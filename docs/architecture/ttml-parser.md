@@ -28,15 +28,16 @@ Text-track routing assigns `stpp` cue identifiers uniquely within the track acro
 text track, TTML cue times follow the track composition timeline described in
 [ISO/IEC 14496-30, clause 5.3](https://cdn.standards.iteh.ai/samples/82615/e5c86c4bbf2b4232aa3a5675430c8d91/ISO-IEC-14496-30-2018-Amd-1-2022.pdf#page=3).
 The loader intersects cues with the sample's composition interval and the DASH period. It uses the end of that
-interval for a paragraph with no resolved end. The period start and DASH presentation time offset then map the
-result onto the presentation timeline. The loader rounds sample timestamps to microseconds.
+interval for a paragraph with no resolved end. The sample's MP4 edit-list shift, the period start, and the DASH
+presentation time offset then map the result onto the presentation timeline. The loader rounds sample timestamps
+to microseconds.
 
 The in-band MP4 path still adds the sample PTS to TTML cue times. It receives timestamps after edit-list
 adjustments or adaptive rebasing, so aligning that path with the track composition timeline requires preserving
 the original timing through demux and routing.
 
 This path is limited to resolved text indexes, the first representation and first initialisation section, up to 4096
-segments, and MP4 text signalled with the exact codec `stpp`. Timing with MP4 edit lists remains unverified.
+segments, and MP4 text signalled with the exact codec `stpp`.
 Byte ranges, live text index refreshes, encrypted samples, and image subsamples remain outside this path.
 
 Text paragraphs become `TextCue` values and inline spans become `StyledTextRun` values. The current player cue model

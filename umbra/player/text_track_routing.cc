@@ -489,11 +489,14 @@ bool AddStppCues(TextTrack& track, std::vector<TextCue>& cues) {
 }
 
 bool LoadDashStppSample(TextTrack& track, const penumbra::EncodedSample& sample,
+                        penumbra::Timestamp composition_pts,
                         DashTextTiming timing) {
   constexpr auto kRounding = penumbra::Rounding::kNearest;
   const auto pts = penumbra::ToMediaTime(sample.pts, kRounding);
+  const auto composition = penumbra::ToMediaTime(composition_pts, kRounding);
   const auto duration = penumbra::ToTimeDelta(sample.duration, kRounding);
-  if (!pts.has_value() || !pts->is_finite() || !duration.has_value() ||
+  if (!pts.has_value() || !pts->is_finite() || !composition.has_value() ||
+      !composition->is_finite() || !duration.has_value() ||
       !duration->is_finite() || *duration <= penumbra::TimeDelta::Zero()) {
     return false;
   }
@@ -503,16 +506,22 @@ bool LoadDashStppSample(TextTrack& track, const penumbra::EncodedSample& sample,
   if (timing.period_end.is_finite()) {
     end = std::min(end, timeline.ToMedia(timing.period_end));
   }
-  const auto presentation_origin = timeline.ToPresentation(start);
-  if (!end.is_finite() || end <= start || !presentation_origin.is_finite() ||
-      presentation_origin < penumbra::MediaTime::Zero()) {
+  const auto edit_shift = *pts - *composition;
+  const auto composition_start = start - edit_shift;
+  const auto composition_end = end - edit_shift;
+  const auto presentation_start = timeline.ToPresentation(start);
+  const auto offset = presentation_start - composition_start;
+  if (!composition_start.is_finite() || !composition_end.is_finite() ||
+      composition_end <= composition_start || !presentation_start.is_finite() ||
+      presentation_start < penumbra::MediaTime::Zero() || !offset.is_finite()) {
     return false;
   }
   const double start_seconds =
-      static_cast<double>(start.InMicroseconds()) / 1e6;
-  const double end_seconds = static_cast<double>(end.InMicroseconds()) / 1e6;
+      static_cast<double>(composition_start.InMicroseconds()) / 1e6;
+  const double end_seconds =
+      static_cast<double>(composition_end.InMicroseconds()) / 1e6;
   const double offset_seconds =
-      static_cast<double>((presentation_origin - start).InMicroseconds()) / 1e6;
+      static_cast<double>(offset.InMicroseconds()) / 1e6;
   text::TtmlParserOptions options;
   options.implicit_end = end_seconds;
   const std::string_view bytes(

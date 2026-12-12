@@ -1265,7 +1265,10 @@ class RoutedSource final : public pipeline::SampleSource {
             });
         if (stream != output.streams.end()) {
           if (stream->codec_string == "stpp") {
-            static_cast<void>(LoadDashStppSample(*track, sample, timing));
+            static_cast<void>(LoadDashStppSample(
+                *track, sample,
+                demuxer->ContainerTimestamp(sample.track_id, sample.pts),
+                timing));
             continue;
           }
           static_cast<void>(

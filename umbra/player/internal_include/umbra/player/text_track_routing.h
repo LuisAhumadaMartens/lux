@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/media_time.h"
 #include "penumbra/interface/stream_info.h"
 #include "umbra/manifest/presentation.h"
 #include "umbra/player/text_track.h"
@@ -79,6 +80,7 @@ struct DashTextTiming {
                                        double segment_start_seconds = 0.0);
 [[nodiscard]] bool LoadDashStppSample(TextTrack& track,
                                       const penumbra::EncodedSample& sample,
+                                      penumbra::Timestamp composition_pts,
                                       DashTextTiming timing);
 [[nodiscard]] TextTrackMetadata MetadataForManifestTextTrack(
     const manifest::SwitchingSet& switching_set);
