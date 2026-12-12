@@ -1,3 +1,4 @@
+import dataclasses
 import json
 import pathlib
 import unittest
@@ -697,6 +698,24 @@ class RenditionOfEachFrameTest(unittest.TestCase):
         later += play(2) + play(2, first=2, start=1100, stream=1)
         self.assertEqual(self.check(later).status, evidence.FAILED)
 
+    def test_recalled_rendition_uses_log_order(self):
+        lines = [rendition(901, 1, 0), rendition(900, 1, 1)]
+        self.assertEqual(self.check(lines + play(2, stream=1)).status,
+                         evidence.PASSED)
+
+    def test_recalled_rendition_only_applies_to_subsequent_presentations(self):
+        lines = [rendition(900, 1, 0), presented(1000, 1, 0),
+                 rendition(990, 1, 1), presented(1100, 1, 0, stream=1)]
+        self.assertEqual(self.check(lines).status, evidence.PASSED)
+
+    def test_future_announcement_cannot_validate_an_earlier_presentation(self):
+        lines = [presented(1000, 1, 0), rendition(990, 1, 0)]
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
+    def test_rendition_with_unknown_media_time_cannot_validate_a_frame(self):
+        lines = [line("rendition", 900, ticket=1, track=1, index=0)] + play(1)
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
     def test_each_ticket_has_its_own_renditions(self):
         lines = [rendition(900, 1, 0), rendition(901, 2, 1)]
         lines += play(2) + play(2, ticket=2, first=2, start=1100, stream=1)
@@ -716,8 +735,15 @@ class RenditionOfEachFrameTest(unittest.TestCase):
         self.assertIn("names no rendition", outcome.message)
 
     def test_another_tracks_rendition_is_not_this_tracks(self):
-        lines = [rendition(900, 1, 1, track=2), rendition(901, 1, 0)] + play(2)
+        lines = [rendition(900, 1, 0), rendition(901, 1, 1, track=2)] + play(2)
         self.assertEqual(self.check(lines).status, evidence.PASSED)
+
+    def test_the_default_video_track_excludes_audio_renditions(self):
+        lines = [rendition(900, 1, 0), rendition(901, 1, 1, track=2)] + play(2)
+        expected = expectation(video={"streams": self.STREAMS})
+        expected = dataclasses.replace(expected, video=dataclasses.replace(expected.video, track=None))
+        self.assertEqual(run(rules_video.rendition_of_each_frame, lines, expected).status,
+                         evidence.PASSED)
 
     def test_a_log_without_rendition_records_is_not_evaluated(self):
         outcome = self.check(play(2))

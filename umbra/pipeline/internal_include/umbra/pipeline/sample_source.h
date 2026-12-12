@@ -16,6 +16,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "umbra/base/error_detail.h"
+#include "umbra/pipeline/sample_rendition.h"
 #include "umbra/player/statistics.h"
 #include "umbra/player/tracks.h"
 
@@ -117,6 +118,14 @@ class SampleSink {
   }
   virtual void OnSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                          std::vector<penumbra::EncodedSample> samples) = 0;
+  [[nodiscard]] virtual bool WantsRenditionProvenance() const { return false; }
+  virtual void OnSamplesWithRenditions(
+      penumbra::SeekTicket ticket, uint32_t track_id,
+      std::vector<penumbra::EncodedSample> samples,
+      SampleRenditions renditions) {
+    static_cast<void>(renditions);
+    OnSamples(ticket, track_id, std::move(samples));
+  }
   virtual void OnEndOfStream(penumbra::SeekTicket ticket,
                              uint32_t track_id) = 0;
   virtual void OnMediaDelivered(penumbra::SeekTicket ticket, uint32_t track_id,

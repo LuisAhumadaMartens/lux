@@ -382,9 +382,10 @@ def frames_taken_on_time(log, expectation):
 def _rendition_for(renditions, frame):
     found = None
     for record in renditions:
-        if record.ticket != frame.ticket:
-            continue
-        if record.get("pts_us", 0) <= frame.pts_us:
+        if record.line >= frame.presented.line:
+            break
+        pts = record.get("pts_us")
+        if record.ticket == frame.ticket and pts is not None and pts <= frame.pts_us:
             found = record
     return found
 
@@ -399,11 +400,10 @@ def rendition_of_each_frame(log, expectation):
     if not names:
         return evidence.not_evaluated(
             "the expectation names no rendition for any stream")
-    track = expectation.video.track
+    track = frames[0].record.get("track")
     renditions = [
-        record for record in sorted(
-            log.of_kind("rendition"), key=lambda record: record.time)
-        if track is None or record.get("track") in (None, track)]
+        record for record in log.of_kind("rendition")
+        if record.get("track") == track]
     if not renditions:
         return evidence.not_evaluated("the log has no rendition record")
     problems = []
