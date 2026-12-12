@@ -605,6 +605,21 @@ test("phone touch targets stay inside the player and operate the playback contro
     await page.touchscreen.tap(choiceBox.x + choiceBox.width / 2, tapY);
     await menu.waitFor({ state: "detached" });
     assert.equal(await fixture(page, "player.playbackRate"), 2);
+
+    await openGroup("Speed");
+    await page.keyboard.press("ArrowUp");
+    await page.waitForFunction(() => {
+      const { shadowRoot } = globalThis.fixture.element;
+      const item = shadowRoot.activeElement;
+      if (!item?.matches('[role="menuitemradio"][data-highlighted]') || item.textContent !== "2×") {
+        return false;
+      }
+      const panel = shadowRoot.querySelector("[part=menu]").getBoundingClientRect();
+      const bounds = item.getBoundingClientRect();
+      return bounds.top >= panel.top && bounds.bottom <= panel.bottom;
+    });
+    await page.keyboard.press("Enter");
+    await menu.waitFor({ state: "detached" });
     assert.deepEqual(await root.evaluate((node) => [node.scrollLeft, node.scrollTop]), [0, 0]);
     await fullscreen.tap();
     await page.waitForFunction(() => document.fullscreenElement === globalThis.fixture.element);
