@@ -857,7 +857,8 @@ TEST_F(PlayerTest, AppliesLiveCeaDefaultsOnlyForExplicitUserOptIn) {
   Create();
   SetSrc("https://example.test/a.m3u8");
   ASSERT_EQ(resolved_text_options_.size(), 1U);
-  const auto selection = resolved_text_options_[0].cea_selection;
+  const std::shared_ptr<internal::CeaCaptionSelection> selection =
+      resolved_text_options_[0].cea_selection;
   ASSERT_NE(selection, nullptr);
   std::shared_ptr<TextTrack> cc1;
   std::shared_ptr<TextTrack> cc3;

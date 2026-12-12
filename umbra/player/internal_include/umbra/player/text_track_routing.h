@@ -45,7 +45,7 @@ class CeaCaptionSelection {
   [[nodiscard]] bool OtherTrackShowing(const TextTrack* current) const;
   [[nodiscard]] std::shared_ptr<TextTrack> FindCandidate(bool digital) const;
 
-  TextTrackList& tracks_;
+  TextTrackList* tracks_;
   std::array<std::weak_ptr<TextTrack>, 4> analog_;
   std::array<std::weak_ptr<TextTrack>, 2> digital_;
   std::weak_ptr<TextTrack> automatic_;

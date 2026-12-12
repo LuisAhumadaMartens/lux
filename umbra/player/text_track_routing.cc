@@ -260,7 +260,7 @@ bool ParseTimestampMapField(std::string_view field,
 }
 
 CeaCaptionSelection::CeaCaptionSelection(TextTrackList& tracks)
-    : tracks_(tracks) {}
+    : tracks_(&tracks) {}
 
 void CeaCaptionSelection::SetPreferences(uint8_t channel, bool prefer_digital,
                                          bool enabled) {
@@ -299,8 +299,8 @@ std::shared_ptr<TextTrack> CeaCaptionSelection::FindCandidate(
 }
 
 bool CeaCaptionSelection::OtherTrackShowing(const TextTrack* current) const {
-  for (size_t index = 0; index < tracks_.length(); ++index) {
-    const std::shared_ptr<TextTrack> track = tracks_.item(index);
+  for (size_t index = 0; index < tracks_->length(); ++index) {
+    const std::shared_ptr<TextTrack> track = tracks_->item(index);
     if (track.get() != current && track->mode() == TextTrackMode::kShowing) {
       return true;
     }
