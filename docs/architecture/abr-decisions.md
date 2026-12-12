@@ -41,9 +41,9 @@ a source. It keeps one open window, which starts where the previous sample ended
 | Call | Effect |
 |---|---|
 | `OnBytes(transfer, bytes, arrival)` | Adds the bytes to the window. A transfer seen for the first time is busy from `arrival`. |
-| `OnComplete(transfer, timing)` | The transfer is busy from the earlier of its response start and its first chunk, never before the window start, until its completion. A sample is returned when the window holds at least the minimum. |
-| `OnComplete` with `cache_hit` | The transfer's bytes leave the window, and it adds no busy time. |
-| `OnAbandoned(transfer, at)` | The transfer is busy until `at`. Its bytes stay, because they crossed the link. |
+| `OnComplete(transfer, timing)` | The transfer is busy from the earlier of its response start and its first chunk, never before the window start, until its completion. When the window holds at least the minimum, it closes. A closed window becomes a sample once every transfer that had delivered bytes into it has completed or been abandoned. |
+| `OnComplete` with `cache_hit` | The transfer's bytes leave the open window and every closed window that holds them, and it adds no busy time to any of them. |
+| `OnAbandoned(transfer, at)` | The transfer is busy until `at`. Its bytes stay, because they crossed the link. It no longer holds a closed window back. |
 | `Reset()` | A new load. |
 
 Invariants:
@@ -51,7 +51,10 @@ Invariants:
 - **M1.** Busy time is the length of the union of the transfers' busy intervals inside the window. Overlap is
   counted once.
 - **M2.** Every byte reported by `OnBytes` is in exactly one sample or still pending, unless its transfer was a
-  cache hit or the meter was reset.
+  cache hit or the meter was reset. The transport reports a cache hit only when the transfer completes, so a sample
+  is released only when no transfer that contributed bytes to it is still active. A cache hit that completes
+  late takes its bytes and its busy time out of the window that held them, and a window that falls below the
+  minimum after that joins the next one.
 - **M3.** A sample has at least the minimum number of bytes and a positive busy time. A smaller window stays open.
 - **M4.** No interval reaches before the end of the previous sample, so no time is counted twice.
 - **M5.** The meter has no clock of its own. Every time comes from the transport, so tests are exact.
@@ -123,7 +126,7 @@ turns the reports into metrics:
 |---|---|---|
 | `LinkMeter` with tests | On `main` with this design | #1036 |
 | `SampleSink::OnMediaDelivered`, `DeliveredMedia`, `DeliveryAccounting` with tests | On `main` with this design | #1036 |
-| The fetcher feeds the meter; the source estimates from link samples; one media request per stream | Not started | #1040 |
+| The fetcher feeds the meter; the source estimates from link samples; one media request per stream | Done, with the meter holding a sample until its transfers are classified and the fetcher holding a stream's next media slot until the decision applies | #1040 |
 | The estimator is per player and configured from settings; startup decision | Not started | #1041 |
 | Calibrated BOLA, the throughput floor and an unknown buffer level | On `main`; the simulator baseline moved (see "Simulator effect") | #1042 |
 | Fetch window at the playhead plus the forward goal; buffer level as defined | On `main` | #1043 |

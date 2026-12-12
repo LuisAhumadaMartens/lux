@@ -174,9 +174,18 @@ class RecordingTiming final : public TransferTimingSink {
  public:
   void OnTransferSample(const TransferSample& sample) override {
     samples.push_back(sample);
+    if (on_sample) {
+      on_sample(sample);
+    }
+  }
+
+  void OnResponseHints(const ResponseHints& hint) override {
+    hints.push_back(hint);
   }
 
   std::vector<TransferSample> samples;
+  std::vector<ResponseHints> hints;
+  std::function<void(const TransferSample&)> on_sample;
 };
 
 class FakeResolver final : public IndexResolver {

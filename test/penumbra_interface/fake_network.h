@@ -54,6 +54,7 @@ struct HttpScript {
   absl::Duration response_start;
   absl::Duration completion;
   bool coarse_timing = false;
+  bool cache_hit = false;
   std::optional<absl::Status> failure;
 };
 
@@ -77,6 +78,7 @@ class FakeHttpTransport final : public HttpTransport {
 
   absl::Status SetScript(HttpScript script);
   void SetFaults(FakeHttpFaults faults);
+  void SetSerialTimeline(bool enabled);
   size_t Pump(size_t max_events = static_cast<size_t>(-1));
   [[nodiscard]] std::vector<HttpRequest> Requests() const;
   [[nodiscard]] TlsPostQuantumMode GetTlsPostQuantumMode() const {
@@ -89,6 +91,8 @@ class FakeHttpTransport final : public HttpTransport {
   TlsPostQuantumMode tls_post_quantum_mode_ = TlsPostQuantumMode::kPrefer;
   HttpScript script_;
   FakeHttpFaults faults_;
+  bool serial_timeline_ = false;
+  absl::Duration timeline_end_ = absl::ZeroDuration();
   std::vector<HttpRequest> requests_;
   std::vector<std::shared_ptr<ScriptedDelivery>> deliveries_;
   bool stopped_ = false;

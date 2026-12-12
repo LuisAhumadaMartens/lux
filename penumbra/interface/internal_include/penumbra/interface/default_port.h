@@ -11,7 +11,7 @@
 namespace penumbra {
 
 [[nodiscard]] absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(
-    bool headless, std::optional<std::string> ca_bundle_path);
+    bool headless, const std::optional<std::string>& ca_bundle_path);
 
 }
 

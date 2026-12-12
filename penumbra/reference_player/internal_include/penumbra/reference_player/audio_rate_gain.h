@@ -3,9 +3,12 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "absl/status/status.h"
+#include "penumbra/interface/media_time.h"
+#include "penumbra/reference_player/time_stretcher.h"
 
 namespace penumbra {
 
@@ -16,6 +19,11 @@ struct AudioRateGainConfig {
   double minimum_audible_rate = 0.25;
   double maximum_audible_rate = 4.0;
   int32_t gain_ramp_frames = 128;
+};
+
+struct AudioCoverage {
+  MediaTime start = MediaTime::Unknown();
+  TimeDelta duration = TimeDelta::Zero();
 };
 
 class AudioRateGain final {
@@ -36,12 +44,21 @@ class AudioRateGain final {
   void Process(std::vector<float>& samples, int32_t& frame_count,
                int32_t channel_count, int32_t sample_rate);
 
+  AudioCoverage ProcessStream(std::vector<float>& samples, int32_t& frame_count,
+                              int32_t channel_count, int32_t sample_rate,
+                              MediaTime input_time, bool end_of_stream);
+
+  [[nodiscard]] bool HoldsAudio() const;
   [[nodiscard]] const AudioRateGainConfig& Config() const { return config_; }
   [[nodiscard]] double TimeStretchRatio() const { return time_stretch_ratio_; }
 
  private:
   void ApplyRate(std::vector<float>& samples, int32_t& frame_count,
                  int32_t channel_count, int32_t sample_rate) const;
+  AudioCoverage ApplyStreamRate(std::vector<float>& samples,
+                                int32_t& frame_count, int32_t channel_count,
+                                int32_t sample_rate, MediaTime input_time,
+                                bool end_of_stream);
   void ApplyGain(std::vector<float>& samples, int32_t frame_count,
                  int32_t channel_count);
   void ApplyGainRamp(std::vector<float>& samples, int32_t frame_count,
@@ -58,6 +75,9 @@ class AudioRateGain final {
   std::array<float, kMaxChannels> last_output_samples_{};
   bool has_last_output_ = false;
   bool boundary_smoothing_pending_ = false;
+  std::unique_ptr<TimeStretcher> stretcher_;
+  int32_t stretcher_rate_ = 0;
+  int32_t stretcher_channels_ = 0;
 };
 
 }
