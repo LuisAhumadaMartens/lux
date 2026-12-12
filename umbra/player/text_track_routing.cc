@@ -477,15 +477,8 @@ bool LoadTextTrackPayload(TextTrack& track, std::string_view bytes,
 
 namespace {
 
-bool LoadStppSample(TextTrack& track, std::string_view bytes,
-                    double sample_start_seconds) {
-  text::TtmlParserOptions options;
-  options.sample_time_offset = sample_start_seconds;
-  auto parsed = text::ParseTtml(bytes, options);
-  if (!parsed.ok()) {
-    return false;
-  }
-  for (TextCue& cue : parsed->text_cues) {
+bool AddStppCues(TextTrack& track, std::vector<TextCue>& cues) {
+  for (TextCue& cue : cues) {
     if (!TextTrackCueIdAllocator::Add(track, std::move(cue))) {
       return false;
     }
@@ -493,6 +486,50 @@ bool LoadStppSample(TextTrack& track, std::string_view bytes,
   return true;
 }
 
+}
+
+bool LoadDashStppSample(TextTrack& track, const penumbra::EncodedSample& sample,
+                        DashTextTiming timing) {
+  constexpr auto kRounding = penumbra::Rounding::kNearest;
+  const auto pts = penumbra::ToMediaTime(sample.pts, kRounding);
+  const auto duration = penumbra::ToTimeDelta(sample.duration, kRounding);
+  if (!pts.has_value() || !pts->is_finite() || !duration.has_value() ||
+      !duration->is_finite() || *duration <= penumbra::TimeDelta::Zero()) {
+    return false;
+  }
+  const auto& timeline = timing.timeline;
+  const auto start = std::max(*pts, timeline.media_origin);
+  auto end = *pts + *duration;
+  if (timing.period_end.is_finite()) {
+    end = std::min(end, timeline.ToMedia(timing.period_end));
+  }
+  const auto presentation_origin = timeline.ToPresentation(start);
+  if (!end.is_finite() || end <= start || !presentation_origin.is_finite() ||
+      presentation_origin < penumbra::MediaTime::Zero()) {
+    return false;
+  }
+  const double start_seconds =
+      static_cast<double>(start.InMicroseconds()) / 1e6;
+  const double end_seconds = static_cast<double>(end.InMicroseconds()) / 1e6;
+  const double offset_seconds =
+      static_cast<double>((presentation_origin - start).InMicroseconds()) / 1e6;
+  text::TtmlParserOptions options;
+  options.implicit_end = end_seconds;
+  const std::string_view bytes(
+      reinterpret_cast<const char*>(sample.data.data()), sample.data.size());
+  auto parsed = text::ParseTtml(bytes, options);
+  if (!parsed.ok()) {
+    return false;
+  }
+  std::erase_if(parsed->text_cues, [&](const TextCue& cue) {
+    return std::max(cue.start_time, start_seconds) >=
+           std::min(cue.end_time, end_seconds);
+  });
+  for (TextCue& cue : parsed->text_cues) {
+    cue.start_time = std::max(cue.start_time, start_seconds) + offset_seconds;
+    cue.end_time = std::min(cue.end_time, end_seconds) + offset_seconds;
+  }
+  return AddStppCues(track, parsed->text_cues);
 }
 
 bool LoadTextTrackSample(TextTrack& track, const penumbra::StreamInfo& stream,
@@ -512,7 +549,10 @@ bool LoadTextTrackSample(TextTrack& track, const penumbra::StreamInfo& stream,
   const std::string_view bytes(
       reinterpret_cast<const char*>(sample.data.data()), sample.data.size());
   if (stream.codec_string == "stpp") {
-    return LoadStppSample(track, bytes, start);
+    text::TtmlParserOptions options;
+    options.sample_time_offset = start;
+    auto parsed = text::ParseTtml(bytes, options);
+    return parsed.ok() && AddStppCues(track, parsed->text_cues);
   }
   const auto duration_micros = penumbra::Rescale(
       sample.duration.value, sample.duration.time_base,

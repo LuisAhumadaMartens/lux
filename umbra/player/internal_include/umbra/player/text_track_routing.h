@@ -57,6 +57,11 @@ struct TextTrackMetadata {
   std::string language;
 };
 
+struct DashTextTiming {
+  manifest::TimelineMapping timeline;
+  penumbra::MediaTime period_end = penumbra::MediaTime::Infinite();
+};
+
 [[nodiscard]] std::optional<TextFormat> SniffTextFormat(std::string_view bytes);
 [[nodiscard]] std::optional<WebVttTimestampMap> ParseWebVttTimestampMap(
     std::string_view bytes);
@@ -72,6 +77,9 @@ struct TextTrackMetadata {
                                        const penumbra::StreamInfo& stream,
                                        const penumbra::EncodedSample& sample,
                                        double segment_start_seconds = 0.0);
+[[nodiscard]] bool LoadDashStppSample(TextTrack& track,
+                                      const penumbra::EncodedSample& sample,
+                                      DashTextTiming timing);
 [[nodiscard]] TextTrackMetadata MetadataForManifestTextTrack(
     const manifest::SwitchingSet& switching_set);
 [[nodiscard]] TextTrackMetadata MetadataForHlsTextRendition(
