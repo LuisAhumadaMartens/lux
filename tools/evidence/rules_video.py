@@ -399,7 +399,7 @@ def rendition_of_each_frame(log, expectation):
     if not names:
         return evidence.not_evaluated(
             "the expectation names no rendition for any stream")
-    track = expectation.video.track
+    track = frames[0].record.get("track")
     renditions = [
         record for record in sorted(
             log.of_kind("rendition"), key=lambda record: record.time)
