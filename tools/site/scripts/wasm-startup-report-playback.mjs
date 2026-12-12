@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { extname } from "node:path";
+import { extname, resolve } from "node:path";
 import { setInterval } from "node:timers/promises";
 
 export const fixture = "/hls/master.m3u8";
@@ -10,10 +10,10 @@ export const profiles = {
   tv: { cpuThrottleRate: 6, viewport: { width: 1920, height: 1080 } },
 };
 
-export async function playbackFile(path) {
+export async function playbackFile(path, sourceRoot) {
   let file;
   if (/^\/web\/(?:generated\/)?[a-z_]+\.mjs$/.test(path)) {
-    file = new URL(`../../../${path.slice(1)}`, import.meta.url);
+    file = resolve(sourceRoot, path.slice(1));
   } else if (/^\/hls\/(?:master\.m3u8|(?:audio_en|video_low)\/(?:index\.m3u8|init\.mp4|seg_0\.m4s))$/.test(path)) {
     file = new URL(`../../../test/fixtures/web/hls_menu/${path.slice("/hls/".length)}`, import.meta.url);
   } else {
@@ -28,7 +28,7 @@ export async function playbackFile(path) {
   return { type: types[extname(path)], body: await readFile(file) };
 }
 
-export async function measurePlayback(browser, origin, variant, { viewport, cpuThrottleRate }) {
+export async function measurePlayback(browser, origin, bundle, { viewport, cpuThrottleRate }) {
   const context = await browser.newContext({ viewport, locale: "en-US" });
   try {
     const page = await context.newPage();
@@ -49,12 +49,12 @@ export async function measurePlayback(browser, origin, variant, { viewport, cpuT
     })().catch((error) => {
       if (error.name !== "AbortError") throw error;
     });
-    const playback = page.evaluate(async ({ variant, fixture, heapSampleIntervalMs }) => {
+    const playback = page.evaluate(async ({ bundle, fixture, heapSampleIntervalMs }) => {
       if (!crossOriginIsolated) throw new Error("Cross-origin isolation is required");
       const start = performance.now();
       const [{ LuxPlayer }, { default: createModule }] = await Promise.all([
-        import("/web/lux.mjs"),
-        import(`/${variant}/lux_web_bindings.mjs`),
+        import(new URL("web/lux.mjs", location.href).href),
+        import(new URL(bundle, location.href).href),
       ]);
       const module = await createModule();
       const initialWasmHeapBytes = module.HEAPU8.byteLength;
@@ -102,7 +102,7 @@ export async function measurePlayback(browser, origin, variant, { viewport, cpuT
         events.abort();
         if (frameRequest !== undefined) video.cancelVideoFrameCallback(frameRequest);
       }
-    }, { variant, fixture, heapSampleIntervalMs });
+    }, { bundle, fixture, heapSampleIntervalMs });
     let deadline;
     const timeout = new Promise((_, reject) => {
       deadline = globalThis.setTimeout(() => reject(new Error("HLS playback benchmark timed out")), 30_000);

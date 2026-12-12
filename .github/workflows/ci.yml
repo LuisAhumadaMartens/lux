@@ -258,6 +258,7 @@ jobs:
         run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
         working-directory: src
       - name: Configure, build and test every WASM variant
+        id: wasm_build
         env:
           EMSDK: ${{ runner.temp }}/emsdk
         working-directory: src
@@ -271,6 +272,7 @@ jobs:
           test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.wasm
           test -f build/wasm-threaded/test/wasm/umbra_wasm_smoke_test.wasm
       - name: Configure, build and test base WASM variants
+        id: wasm_base
         if: github.event_name == 'pull_request'
         env:
           EMSDK: ${{ runner.temp }}/emsdk
@@ -279,25 +281,6 @@ jobs:
           source "$EMSDK/emsdk_env.sh"
           cmake --workflow --preset wasm-release
           cmake --workflow --preset wasm-threaded
-      - name: Measure and check WASM bundle sizes
-        env:
-          EMSDK: ${{ runner.temp }}/emsdk
-          EVENT_NAME: ${{ github.event_name }}
-        working-directory: src
-        run: |
-          node --test tools/wasm/size-report.test.mjs
-          if [ "$EVENT_NAME" = pull_request ]; then
-            node tools/wasm/size-report.mjs build "$RUNNER_TEMP/wasm-size-report" ../base/build
-          else
-            node tools/wasm/size-report.mjs build "$RUNNER_TEMP/wasm-size-report"
-          fi
-      - name: Publish WASM size report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: wasm-size-report
-          path: ${{ runner.temp }}/wasm-size-report
-          if-no-files-found: warn
       - name: Install pinned pnpm
         env:
           PNPM_VERSION: 12.16.1
@@ -322,9 +305,16 @@ jobs:
         working-directory: src/tools/site
         run: pnpm exec playwright install --with-deps --only-shell chromium firefox webkit
       - name: Measure WASM startup and HLS playback
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         working-directory: src
         run: |
-          node tools/site/scripts/wasm-startup-report.mjs build "$RUNNER_TEMP/wasm-startup-report"
+          base=()
+          if [ "$EVENT_NAME" = pull_request ]; then
+            base+=(../base)
+            export LUX_WASM_STARTUP_EXPECT_BASE=1
+          fi
+          node tools/site/scripts/wasm-startup-report.mjs build "$RUNNER_TEMP/wasm-startup-report" "${base[@]}"
           LUX_WASM_STARTUP_REPORT_DIR="$RUNNER_TEMP/wasm-startup-report" node --test tools/site/scripts/wasm-startup-report.test.mjs
       - name: Publish WASM startup report
         if: always()
@@ -332,6 +322,29 @@ jobs:
         with:
           name: wasm-startup-report
           path: ${{ runner.temp }}/wasm-startup-report
+          if-no-files-found: warn
+      - name: Measure and check WASM bundle sizes
+        if: >-
+          ${{ !cancelled() && steps.wasm_build.outcome == 'success' &&
+          (steps.wasm_base.outcome == 'success' || steps.wasm_base.outcome == 'skipped') }}
+        env:
+          EMSDK: ${{ runner.temp }}/emsdk
+          EVENT_NAME: ${{ github.event_name }}
+        working-directory: src
+        run: |
+          source "$EMSDK/emsdk_env.sh"
+          "$EMSDK_NODE" --test tools/wasm/size-report.test.mjs
+          if [ "$EVENT_NAME" = pull_request ]; then
+            "$EMSDK_NODE" tools/wasm/size-report.mjs build "$RUNNER_TEMP/wasm-size-report" ../base/build
+          else
+            "$EMSDK_NODE" tools/wasm/size-report.mjs build "$RUNNER_TEMP/wasm-size-report"
+          fi
+      - name: Publish WASM size report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: wasm-size-report
+          path: ${{ runner.temp }}/wasm-size-report
           if-no-files-found: warn
       - name: Test loader settings in Node.js
         working-directory: src/tools/site

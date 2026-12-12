@@ -68,6 +68,8 @@ workflow changes. The full Linux/macOS container and rate matrix runs weekly and
 steady-state markers. A separate step per container plays a ten-minute clip at 25 frames per second and 48 kHz through
 the desktop port's offscreen GPU and paced audio sinks. The step allows 15 minutes for playback, requires all 600
 flash and beep pairs, and enforces the same tolerance and steady-state requirement on the whole capture.
+The generated 640 × 360 clips use full-frame white flashes as markers. The offscreen GPU renders to a 160 × 90
+target for the luminance check, reducing the number of pixels transferred and scanned per observation by a factor of 16.
 Clip verification compares the reported frame rates with the exact intended rational rate, allowing a relative
 error of at most one part per million. WebM timestamp and frame-duration rounding can make FFprobe report a nearby
 rational instead of the source rate. This tolerance still distinguishes 60000/1001 fps from 60 fps.
