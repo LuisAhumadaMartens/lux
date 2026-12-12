@@ -99,5 +99,51 @@ the climb bound is then missed.
 The browser counterpart is in `tools/site/scripts/demo.browser.test.mjs`. With
 `LUX_TEST_WASM_BINDINGS=1` it plays both DASH presets for 60 s in a 1280 by 720
 element, samples `videoHeight` every second, and requires that the height never
-falls after 15 s and reaches 720 within 30 s, or 750 on the Tears of Steel
-ladder, whose rungs are 100, 200, 350 and 750 pixels high.
+falls after 15 s and reaches at least 720 pixels within 30 s. Tears of Steel
+must reach its 750-pixel rung to meet that threshold.
+
+### Replaying the former buffer policy
+
+The steady-link checks landed after the policy correction in PR #1090. To
+isolate the earlier buffer policy, start from `0c2ac018` and replace
+`BolaChoice` with the version from `5a9a209^:umbra/abr/policy.cc`. Inside the
+`if (buffer_based)` block in `SteadyDecision`, replace the block's contents
+with this assignment:
+
+```cpp
+proposed = BolaChoice(eligible, snapshot.buffer_ms, config.target_buffer_ms);
+```
+
+Keep the subsequent switch interval and buffer checks, and the current logic
+for startup, unknown buffers, link measurement, and forward depth. The design
+record traces the demo's down-switch to this policy.
+[Link measurement and policy design](../adr/0056-measure-the-link-calibrate-the-policy-and-let-one-window-own-forward-depth.md#context)
+
+Run the simulator with `ctest --preset debug -R 'SteadyLinkTest\.'` after
+building `umbra_abr_unittests`. The simulator needs `LinkMeter`, which arrived
+after the historical revision. With the former policy on `0c2ac018`, all five
+positive scenarios reached the highest allowed rung at 36 s, beyond the 16 s
+bound. In the 720-pixel Big Buck Bunny scenario the policy also dropped from
+rung 1 to rung 0 at 12 s, with an estimate of about 49.5 Mbit/s.
+
+With the same policy replay in Chromium, Tears of Steel reached only 200
+pixels by 30 s and first showed 750 pixels at 40.72 s. Big Buck Bunny passed
+its browser check. Both presets passed on `0c2ac018`.
+
+To check the engine from when issue #1046 opened, check out `f132acd5` in a
+separate worktree and copy the two steady-link tests into that revision's
+`tools/site/scripts/demo.browser.test.mjs`. Use the demo and browser harness
+from that revision. Build `lux_web_bindings` with the `wasm-release` preset.
+The tests need Chromium through Playwright and network access to the DASH
+sources. Set `LUX_PLAYWRIGHT_PATH` to Playwright's module entry point if it
+is installed outside the worktree. Run the copied tests from the root of
+that worktree:
+
+```sh
+LUX_TEST_WASM_BINDINGS=1 node --test \
+  --test-name-pattern='climbs and never presents' \
+  tools/site/scripts/demo.browser.test.mjs
+```
+
+On `f132acd5`, Tears of Steel peaked at 200 pixels over the full 60 s and
+failed the climb check. Big Buck Bunny passed.
