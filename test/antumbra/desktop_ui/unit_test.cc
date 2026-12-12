@@ -518,6 +518,25 @@ TEST_F(LayoutTest, PointerInputInsideTheProviderRegionIsNotForwarded) {
   EXPECT_TRUE(translator.Translate(event, layout, true).empty());
   event.type = SDL_EVENT_MOUSE_BUTTON_UP;
   EXPECT_TRUE(translator.Translate(event, layout, true).empty());
+
+  SDL_Event wheel{};
+  wheel.type = SDL_EVENT_MOUSE_WHEEL;
+  wheel.wheel.y = -1;
+  const Point reserved = layout.provider_reserved.Centre();
+  wheel.wheel.mouse_x = reserved.x;
+  wheel.wheel.mouse_y = reserved.y;
+  EXPECT_TRUE(translator.Translate(wheel, layout, true).empty());
+
+  const Point band = layout.band.Centre();
+  wheel.wheel.mouse_x = band.x;
+  wheel.wheel.mouse_y = band.y;
+  const auto inputs = translator.Translate(wheel, layout, true);
+  ASSERT_EQ(inputs.size(), 1U);
+  const auto* intent = std::get_if<umbra::ui::Intent>(&inputs.front());
+  ASSERT_NE(intent, nullptr);
+  const auto* steps = std::get_if<umbra::ui::VolumeSteps>(intent);
+  ASSERT_NE(steps, nullptr);
+  EXPECT_EQ(steps->steps, -1);
 }
 
 TEST(InputTranslatorTest, EscapeLeavesFullscreenDuringAnAdBreak) {
