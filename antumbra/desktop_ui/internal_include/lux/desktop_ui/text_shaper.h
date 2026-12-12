@@ -1,6 +1,7 @@
 #ifndef LUX_DESKTOP_UI_TEXT_SHAPER_H_
 #define LUX_DESKTOP_UI_TEXT_SHAPER_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -16,6 +17,7 @@ enum class TextDirection { kLeftToRight, kRightToLeft };
 struct ShapedGlyph {
   std::uint32_t glyph = 0;
   std::uint32_t cluster = 0;
+  std::size_t face_id = 0;
   float x_offset = 0;
   float y_offset = 0;
   float x_advance = 0;
@@ -36,7 +38,7 @@ struct FontMetrics {
 class TextShaper {
  public:
   static absl::StatusOr<std::unique_ptr<TextShaper>> Create(
-      std::span<const std::uint8_t> data);
+      std::span<const std::uint8_t> data, std::size_t index = 0);
 
   ~TextShaper();
   TextShaper(const TextShaper&) = delete;

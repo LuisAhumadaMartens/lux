@@ -1,10 +1,12 @@
 #ifndef LUX_DESKTOP_UI_FONT_FACE_H_
 #define LUX_DESKTOP_UI_FONT_FACE_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -22,12 +24,17 @@ struct GlyphBitmap {
 class FontFace {
  public:
   static absl::StatusOr<std::unique_ptr<FontFace>> Create(
-      std::span<const std::uint8_t> data);
+      std::span<const std::uint8_t> data, std::size_t index = 0);
 
   ~FontFace();
   FontFace(const FontFace&) = delete;
   FontFace& operator=(const FontFace&) = delete;
 
+  [[nodiscard]] std::string_view Family() const;
+  [[nodiscard]] std::size_t Count() const;
+  [[nodiscard]] bool Scalable() const;
+  [[nodiscard]] bool Bold() const;
+  [[nodiscard]] bool Italic() const;
   [[nodiscard]] std::optional<GlyphBitmap> Rasterise(std::uint32_t glyph,
                                                      float pixel_size) const;
 

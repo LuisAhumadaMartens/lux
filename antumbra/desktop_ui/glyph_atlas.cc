@@ -68,9 +68,11 @@ bool GlyphAtlas::Reserve(int width, int height, int& x, int& y) {
 
 std::optional<AtlasGlyph> GlyphAtlas::Lookup(const FontFace& font,
                                              std::uint32_t glyph,
-                                             float pixel_size) {
+                                             float pixel_size,
+                                             std::size_t face_id) {
   const Key key{
-      glyph, static_cast<std::int32_t>(std::lround(pixel_size * kSizeQuantum))};
+      face_id, glyph,
+      static_cast<std::int32_t>(std::lround(pixel_size * kSizeQuantum))};
   const auto found = glyphs_.find(key);
   if (found != glyphs_.end()) {
     return found->second;

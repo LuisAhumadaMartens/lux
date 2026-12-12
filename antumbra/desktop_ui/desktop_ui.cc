@@ -12,6 +12,7 @@
 #include "absl/status/statusor.h"
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/compose.h"
 #include "lux/desktop_ui/embedded_font.h"
 #include "lux/desktop_ui/font_face.h"
@@ -84,6 +85,12 @@ void DesktopUi::SetTokens(const design_tokens::Context& context,
   options_.context = context;
   options_.overrides = overrides;
   tokens_ = design_tokens::Resolve(context, overrides);
+}
+
+void DesktopUi::SetCaptionFonts(CaptionFontAttachments attachments) {
+  if (caption_fonts_->Attachments() != attachments) {
+    caption_fonts_ = std::make_shared<CaptionFonts>(std::move(attachments));
+  }
 }
 
 void DesktopUi::SetCaptionCues(std::vector<umbra::player::TextCue> cues,
@@ -171,12 +178,13 @@ bool DesktopUi::ComposeFrame(const PresentationGeometry& geometry) {
                           static_cast<float>(video.width) / density,
                           static_cast<float>(video.height) / density};
   input.pixel_density = density;
+  input.caption_fonts = caption_fonts_.get();
   input.captions = &caption_cues_;
   input.media_time_us = caption_media_time_us_;
   input.caption_preferences = caption_preferences_;
   input.caption_layout = caption_layout_;
   draw_list_ = Compose(input);
-  overlay_->SetDrawList(draw_list_);
+  overlay_->SetDrawList(draw_list_, caption_fonts_);
   return true;
 }
 

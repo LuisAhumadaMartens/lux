@@ -7,11 +7,13 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/ascii.h"
 #include "absl/strings/str_cat.h"
 #include "umbra/base/status.h"
 #include "umbra/codec/reader_util.h"
@@ -27,6 +29,53 @@ constexpr uint64_t kEncodingTypeEncryption = 1;
 constexpr uint64_t kMaxChannels = 255;
 constexpr double kMaxSamplingFrequency = 1000000.0;
 constexpr uint64_t kMaxHeaderStripBytes = 1024;
+
+constexpr size_t kMaxAttachmentElements = 4096;
+
+bool IsFontAttachment(std::string_view type, std::string_view filename) {
+  if (type == "application/octet-stream") {
+    return filename.ends_with(".ttf") || filename.ends_with(".otf") ||
+           filename.ends_with(".ttc");
+  }
+  return type == "font/ttf" || type == "font/otf" || type == "font/sfnt" ||
+         type == "font/collection" || type == "font/woff" ||
+         type == "font/woff2" || type == "application/x-truetype-font" ||
+         type == "application/x-font-ttf" ||
+         type == "application/vnd.ms-opentype" ||
+         type == "application/font-sfnt" || type == "application/font-woff";
+}
+
+EbmlBytes FontPayload(EbmlBytes payload, size_t& remaining_elements) {
+  std::string type;
+  std::string filename;
+  EbmlBytes data;
+  EbmlReader reader(payload);
+  while (!reader.AtEnd()) {
+    if (remaining_elements == 0) {
+      return {};
+    }
+    --remaining_elements;
+    const auto element = reader.Next();
+    if (!element.ok()) {
+      return {};
+    }
+    if (element->id == kIdFileMediaType || element->id == kIdFileName) {
+      auto value = ReadEbmlString(element->payload);
+      if (!value.ok()) {
+        return {};
+      }
+      absl::AsciiStrToLower(&*value);
+      (element->id == kIdFileMediaType ? type : filename) = std::move(*value);
+    } else if (element->id == kIdFileData) {
+      data = element->payload;
+    }
+  }
+  if (data.size() > kMaxFontAttachmentBytes ||
+      !IsFontAttachment(type, filename)) {
+    return {};
+  }
+  return data;
+}
 
 bool IsMatroskaDocType(const std::string& doc_type) {
   return doc_type == "webm" || doc_type == "matroska";
@@ -366,9 +415,33 @@ absl::StatusOr<MkvSeekHead> ParseSeekHead(EbmlBytes payload) {
     if (entry.first == kIdCues && entry.second.has_value() &&
         !head.cues_position.has_value()) {
       head.cues_position = entry.second;
+    } else if (entry.first == kIdAttachments &&
+               !head.attachments_position.has_value()) {
+      head.attachments_position = entry.second;
     }
   }
   return head;
+}
+
+std::vector<EbmlBytes> ParseFontAttachments(EbmlBytes payload) {
+  std::vector<EbmlBytes> fonts;
+  size_t remaining_elements = kMaxAttachmentElements;
+  EbmlReader reader(payload);
+  while (!reader.AtEnd() && remaining_elements > 0 &&
+         fonts.size() < kMaxFontAttachments) {
+    --remaining_elements;
+    const auto element = reader.Next();
+    if (!element.ok()) {
+      break;
+    }
+    if (element->id == kIdAttachedFile) {
+      const auto data = FontPayload(element->payload, remaining_elements);
+      if (!data.empty()) {
+        fonts.push_back(data);
+      }
+    }
+  }
+  return fonts;
 }
 
 absl::StatusOr<MkvInfo> ParseInfo(EbmlBytes payload) {

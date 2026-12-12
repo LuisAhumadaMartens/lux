@@ -95,7 +95,9 @@ class MatroskaDemuxer final : public Demuxer {
   Advance Buffered(const EbmlHeader& header, uint64_t start, uint64_t limit,
                    Handler handler);
   [[nodiscard]] absl::Status CheckWithinParents(uint64_t end) const;
-  void AbandonCues();
+  bool ProbeIndexedElement(uint32_t id, std::optional<uint64_t>& position,
+                           uint64_t cluster_start);
+  void ResumeCluster();
 
   absl::Status OnEbmlHeader(const penumbra::SharedBytes& element,
                             size_t header_size);
@@ -104,6 +106,8 @@ class MatroskaDemuxer final : public Demuxer {
   absl::Status OnInfo(const penumbra::SharedBytes& element, size_t header_size);
   absl::Status OnTracks(const penumbra::SharedBytes& element,
                         size_t header_size);
+  absl::Status OnAttachments(const penumbra::SharedBytes& element,
+                             size_t header_size);
   absl::Status OnCues(const penumbra::SharedBytes& element, size_t header_size);
   absl::Status OnClusterTimestamp(const penumbra::SharedBytes& element,
                                   size_t header_size);
@@ -157,8 +161,10 @@ class MatroskaDemuxer final : public Demuxer {
   std::optional<uint64_t> cues_position_;
   std::vector<MkvCuePoint> cue_points_;
   bool cues_seen_ = false;
-  bool cues_attempted_ = false;
-  bool fetching_cues_ = false;
+  std::optional<uint64_t> attachments_position_;
+  bool attachments_seen_ = false;
+  bool fonts_published_ = false;
+  std::optional<uint32_t> probing_element_;
   uint64_t resume_offset_ = 0;
   std::map<int64_t, SeekPoint> scan_points_;
   bool scan_dirty_ = false;

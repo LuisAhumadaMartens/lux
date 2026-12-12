@@ -778,6 +778,28 @@ void AddEventTimes(std::vector<std::string>* fields) {
   fields->insert(std::next(insertion), "end");
 }
 
+std::map<std::string, std::string> MatroskaBlockFields(
+    const std::vector<std::string>& event_fields, std::string_view event,
+    uint64_t* cue_id) {
+  const std::vector<std::string_view> wire = SplitEventFields(event, 9);
+  int read_order = 0;
+  int layer = 0;
+  if (!wire.empty() && Integer(wire[0], &read_order) && read_order >= 0 &&
+      Integer(wire[1], &layer)) {
+    *cue_id = static_cast<uint64_t>(read_order) + 1;
+    return Fields({"readorder", "layer", "style", "name", "marginl", "marginr",
+                   "marginv", "effect", "text"},
+                  wire);
+  }
+  std::vector<std::string> fields;
+  for (const std::string& name : event_fields) {
+    if (name != "start" && name != "end") {
+      fields.push_back(name);
+    }
+  }
+  return Fields(fields, SplitEventFields(event, fields.size()));
+}
+
 void AppendMatroskaHeader(std::string* assembled,
                           std::string_view codec_private,
                           const std::vector<std::string>& event_fields) {
@@ -917,23 +939,20 @@ AssResult AssParser::ParseMatroskaEvent(std::string_view codec_private,
     return result;
   }
   AddEventTimes(&event_fields);
-  std::vector<std::string> block_fields;
-  for (const std::string& name : event_fields) {
-    if (name != "start" && name != "end") {
-      block_fields.push_back(name);
-    }
-  }
-  const std::vector<std::string_view> values =
-      SplitEventFields(event, block_fields.size());
-  if (values.size() != block_fields.size()) {
+  uint64_t cue_id = 1;
+  const auto supplied = MatroskaBlockFields(event_fields, event, &cue_id);
+  if (supplied.empty()) {
     AssResult result = Parse(codec_private, options);
     AddWarning(&result, 0, "Matroska ASS event has too few fields");
     return result;
   }
-  const auto supplied = Fields(block_fields, values);
   const std::string assembled = AssembleMatroskaEvent(
       codec_private, event_fields, supplied, start_time, end_time);
-  return Parse(assembled, options);
+  AssResult result = Parse(assembled, options);
+  if (result.cues.size() == 1) {
+    result.cues.front().id = cue_id;
+  }
+  return result;
 }
 
 }

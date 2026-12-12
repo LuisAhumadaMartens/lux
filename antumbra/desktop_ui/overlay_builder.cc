@@ -14,6 +14,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/font_face.h"
 #include "lux/desktop_ui/geometry.h"
@@ -182,10 +183,29 @@ void UiOverlayBuilder::AppendIcon(const IconCommand& icon, float density) {
   AppendQuad(quad, prototype);
 }
 
+void UiOverlayBuilder::SetDrawList(DrawList list,
+                                   std::shared_ptr<const CaptionFonts> fonts) {
+  draw_list_ = std::move(list);
+  if (caption_fonts_ != fonts) {
+    atlas_.Reset();
+    caption_fonts_ = std::move(fonts);
+  }
+}
+
 bool UiOverlayBuilder::AppendGlyph(const GlyphCommand& glyph, float density,
                                    bool allow_failure) {
-  const std::optional<AtlasGlyph> found =
-      atlas_.Lookup(*font_, glyph.glyph, glyph.font_size * density);
+  const FontFace* font = font_.get();
+  if (glyph.face_id != 0) {
+    const auto* face = caption_fonts_ == nullptr
+                           ? nullptr
+                           : caption_fonts_->Find(glyph.face_id);
+    if (face == nullptr) {
+      return allow_failure;
+    }
+    font = face->rasteriser.get();
+  }
+  const std::optional<AtlasGlyph> found = atlas_.Lookup(
+      *font, glyph.glyph, glyph.font_size * density, glyph.face_id);
   if (!found.has_value()) {
     return allow_failure;
   }

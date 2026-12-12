@@ -15,7 +15,7 @@ down to one byte.
 | Part | Behaviour |
 |------|-----------|
 | EBML header | Buffered whole (at most 64 KiB). `DocType` must be `webm` or `matroska`, `EBMLReadVersion` must be 1, `EBMLMaxIDLength` at most 4, `EBMLMaxSizeLength` at most 8 and `DocTypeReadVersion` at most 4. Another `DocType` or a newer version fails with `Unimplemented`, and a file that does not start with an EBML header fails with `DataLoss`. Both are rejections before the first sample, so the desktop libavformat fallback of ADR-0025 can take over. |
-| Segment | The size may be unknown. Its children are `SeekHead`, `Info`, `Tracks`, `Cues` and `Cluster`; `Tags`, `Chapters`, `Attachments`, `Void`, `CRC-32` and unknown elements are skipped by size. |
+| Segment | The size may be unknown. Its children are `SeekHead`, `Info`, `Tracks`, `Cues`, `Attachments` and `Cluster`; `Tags`, `Chapters`, `Void`, `CRC-32` and unknown elements are skipped by size. |
 | Buffered elements | `SeekHead` (1 MiB), `Info` (1 MiB), `Tracks` (16 MiB), `Cues` (32 MiB) and every block element (256 MiB) are read whole and parsed through the bounds-checked `EbmlReader`. An element whose size exceeds its limit, or lies outside its parent, is treated as unreadable data (see [resynchronisation](#resynchronisation)). |
 | Clusters | Entered, not buffered. A cluster of known size ends at its size. A cluster of **unknown size** (live WebM) ends at the next level-one element (`Cluster`, `Cues`, `Tags` and so on) or at the end of the input. A segment of unknown size ends at the end of the input. |
 | Limits | 32 tracks, 1 Mi cue points, 64 Ki scanned cluster points, 256 frames per laced block and a 16 MiB resynchronisation scan. No recursion is used: every parser handles a fixed set of element identifiers, so nesting is bounded by the format and unknown masters are skipped. |
@@ -32,6 +32,20 @@ first cluster. A position within `kMatroskaMaxSkipBytes` (256 KiB) of the buffer
 farther one is a `kSeek` to the `Cues`, followed by a second `kSeek` back to the first cluster. A source that is not
 seekable, a position that is not a `Cues` element and a position beyond the end of the input all fall back to reading
 on without cues. A `Cues` element that arrives in file order is used as it comes.
+
+## Font attachments
+
+The demuxer sends the font bytes from the segment's first supported `Attachments` element through
+`DemuxerOutput::OnFontAttachments`. It recognises Matroska's current and legacy font media types. For
+`application/octet-stream`, it checks for a `.ttf`, `.otf` or `.ttc` extension without regard to case. It reads
+the `FileData` into owned memory and never opens an attachment by its filename.
+See the [Matroska attachment rules](https://www.matroska.org/technical/attachments.html).
+
+A seekable source with a `SeekHead` entry for trailing attachments reads them before the first cluster. Other
+sources report fonts when the element arrives. A cluster seek keeps the fonts, and a new segment clears any
+previously published fonts. The reader accepts an attachment element of up to 32 MiB, inspects at most 4096
+child elements, and returns up to 32 font files of at most 16 MiB each. It skips oversized elements, incomplete
+file entries, and unrelated files. A malformed child header ends the scan of its parent.
 
 ## Tracks and codecs
 
@@ -156,7 +170,7 @@ forward for the next four-byte level-one identifier. The scan is bounded to 16 M
 | VP8, Vorbis, Theora and other codecs without a `CodecId` | The track is skipped. A file with only such tracks fails with `Unimplemented`, which is the fallback trigger. | Extend `penumbra::CodecId`, which changes the port contract and `kApiVersion`. |
 | Microsoft MPEG-4 Part 2 (`V_MS/VFW/FOURCC`, `MP42` in [Matroska test 6](https://www.matroska.org/downloads/test_suite.html); FFmpeg identifies it as `msmpeg4v2`) | The track is skipped. If no other audio or video track is supported, the `Unimplemented` error names the unsupported codec identifier. The bundled decoder set does not include `msmpeg4v2`. | Add a reviewed decoder and capability mapping if this codec enters the supported set. |
 | Subtitle codecs other than SubRip, WebVTT, ASS and SSA | Skipped. | Later format work |
-| Font attachments, chapters and tags | Skipped by size. | Font attachments are required by the ASS font-provider follow-up; chapters and tags remain deferred. |
+| Chapters and tags | Skipped by size. | |
 | Ordered chapters and linked segments | The physical segment plays in storage order. | ADR-0025 |
 | Encryption | The track is not offered. | #236 |
 | `BlockAdditions`, `EncryptedBlock`, `SilentTracks`, `Position` | Ignored. | |

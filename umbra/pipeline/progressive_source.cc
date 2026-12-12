@@ -20,6 +20,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
+#include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
@@ -67,6 +68,12 @@ class StreamOutput final : public demux::DemuxerOutput {
 
   void OnStreams(std::vector<penumbra::StreamInfo> streams) override {
     on_streams_(std::move(streams));
+  }
+  void OnFontAttachments(
+      const std::vector<penumbra::SharedBytes>& fonts) override {
+    if (text_observer_ != nullptr) {
+      text_observer_->OnFontAttachments(fonts);
+    }
   }
   void OnMetadataStream(const demux::MetadataStreamInfo& stream) override {
     if (text_observer_ != nullptr) {

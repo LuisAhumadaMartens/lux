@@ -45,12 +45,13 @@ struct TextShaper::Handles {
 };
 
 absl::StatusOr<std::unique_ptr<TextShaper>> TextShaper::Create(
-    std::span<const std::uint8_t> data) {
+    std::span<const std::uint8_t> data, std::size_t index) {
   auto handles = std::make_unique<Handles>();
   handles->blob = hb_blob_create(reinterpret_cast<const char*>(data.data()),
                                  static_cast<unsigned int>(data.size()),
                                  HB_MEMORY_MODE_READONLY, nullptr, nullptr);
-  handles->face = hb_face_create(handles->blob, 0);
+  handles->face =
+      hb_face_create(handles->blob, static_cast<unsigned int>(index));
   const unsigned int units = hb_face_get_upem(handles->face);
   if (units == 0 || hb_face_get_glyph_count(handles->face) == 0) {
     return absl::InvalidArgumentError("HarfBuzz could not read the font");

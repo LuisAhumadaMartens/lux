@@ -10,6 +10,7 @@
 #include "absl/status/statusor.h"
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/compose.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/font_face.h"
@@ -51,6 +52,7 @@ class DesktopUi {
   [[nodiscard]] const design_tokens::Tokens& Tokens() const { return tokens_; }
   void SetTokens(const design_tokens::Context& context,
                  const design_tokens::Overrides& overrides);
+  void SetCaptionFonts(CaptionFontAttachments attachments);
   void SetCaptionCues(std::vector<umbra::player::TextCue> cues,
                       std::int64_t media_time_us);
   void SetCaptionPreferences(penumbra::CaptionPreferences preferences);
@@ -87,6 +89,8 @@ class DesktopUi {
   DrawList draw_list_;
   PresentationGeometry geometry_;
   std::int64_t frame_time_us_ = 0;
+  std::shared_ptr<CaptionFonts> caption_fonts_ =
+      std::make_shared<CaptionFonts>(nullptr);
   std::vector<umbra::player::TextCue> caption_cues_;
   std::int64_t caption_media_time_us_ = 0;
   penumbra::CaptionPreferences caption_preferences_;

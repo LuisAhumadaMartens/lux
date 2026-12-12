@@ -10,7 +10,7 @@ Style names match without regard to case, and a leading `*` on an event's style 
 
 Margins place a cue that has no `\pos`. A non-zero event margin replaces the style's margin of the same side. The horizontal margins narrow the cue box (`TextCue::size`) and move its anchor with the alignment: a left aligned cue starts at the left margin, a right aligned cue ends at the right margin and a centred cue is centred between them. Margins that leave no width are ignored. The vertical margin moves the line of a top or bottom aligned cue away from the edge and does not affect a cue aligned to the middle. Margins are script units, so they scale with the video like font sizes do. A style that gives no margin has margins of zero.
 
-Matroska `S_TEXT/ASS` supplies the script header as codec private data and event fields in each block. `AssParser::ParseMatroskaEvent` combines those inputs and uses the block's sample interval as dialogue timing. Embedded-font extraction and font registration are not part of this parser API; the caption renderer receives the requested font family and integrator-provided font resources through its own font provider.
+Matroska `S_TEXT/ASS` supplies the script header as codec private data and event fields in each block. `AssParser::ParseMatroskaEvent` combines those inputs and uses the block's sample interval as dialogue timing. The block starts with `ReadOrder` and `Layer`. Lux uses the read order to give each cue a stable ID within the track. Each styled run carries its requested font family. The Matroska demuxer delivers the segment's font attachments separately from the cues.
 
 Karaoke tags, transforms, vector drawings, movement, secondary and outline styling, and effects outside the subset are not interpreted. The parser retains visible event text as styled text, strips override blocks, and returns a capability warning. These warnings let playback continue while exposing the fidelity loss.
 
@@ -24,4 +24,10 @@ The desktop window refreshes active cues from showing caption and subtitle track
 
 The desktop renderer scales each ASS run's font size by the height of the rectangle it fits the cue to (the presented video, or the window before the first frame) divided by the cue's script height, so a script that targets 288 lines keeps the same proportions on a 1080-line video. The caption size preference multiplies the result. Run sizes of other caption formats are renderer pixels and are not scaled. The scaled size is used as the em size. Other ASS players treat the size as the height of the whole line cell, so glyph size differs slightly from theirs until the renderer matches that sizing.
 
-The desktop renderer draws with the bundled font. Embedded fonts, font-family selection, bold, italic, underline and complete ASS collision handling remain follow-up work.
+## Desktop font selection
+
+The player owns an immutable snapshot of the active segment's font attachments. Each load starts with an empty snapshot. Seeking within the segment keeps its fonts, and a new snapshot makes late attachments available on the next caption refresh.
+
+For ASS and SSA, the desktop renderer matches the requested family against the names inside attached TrueType and OpenType faces, including faces in collections. It uses the matching face for both shaping and rasterisation and prefers a face with the requested weight and slant. If the family exists but the style is missing, the renderer uses the closest attached style. A missing family uses the bundled Inter font. When an attached face lacks a glyph, Inter supplies the missing text cluster. The renderer logs these fallbacks without repeating a warning on every frame. An explicit caption font preference takes precedence over the author's family. Interface labels use Inter.
+
+System font lookup, synthetic bold and italic, underline and complete ASS collision handling remain follow-up work.

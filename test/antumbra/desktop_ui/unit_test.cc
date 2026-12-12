@@ -18,6 +18,7 @@
 #include "harness.h"
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/compose.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/embedded_font.h"
@@ -36,6 +37,7 @@
 #include "penumbra/desktop/video/overlay_frame.h"
 #include "penumbra/desktop/video/video_geometry.h"
 #include "penumbra/interface/port_types.h"
+#include "penumbra/interface/shared_bytes.h"
 #include "scenarios.h"
 #include "umbra/observability/log.h"
 #include "umbra/player/ass_parser.h"
@@ -108,6 +110,49 @@ TEST(TextShapingTest, MetricsDescribeAnEmBox) {
   EXPECT_GT(metrics.ascent, 0.5F);
   EXPECT_GT(metrics.descent, 0.0F);
   EXPECT_LT(metrics.ascent + metrics.descent, 1.6F);
+}
+
+CaptionFontAttachments InterAttachment() {
+  return std::make_shared<const std::vector<penumbra::SharedBytes>>(
+      std::vector{penumbra::SharedBytes::Copy(EmbeddedFontData())});
+}
+
+TEST(CaptionFontsTest, MatchesFamilyAndUsesBundledGlyphsForMissingClusters) {
+  const CaptionFonts fonts(InterAttachment());
+  const auto* face = fonts.Match("iNtEr", false, false);
+  ASSERT_NE(face, nullptr);
+  EXPECT_EQ(fonts.Find(face->id), face);
+  for (const auto direction :
+       {TextDirection::kLeftToRight, TextDirection::kRightToLeft}) {
+    const auto shaped = face->Shape("A\U000F0000B", direction, Shaper());
+    ASSERT_EQ(shaped.glyphs.size(), 3U);
+    EXPECT_EQ(shaped.glyphs.front().face_id, face->id);
+    EXPECT_EQ(shaped.glyphs.at(1).face_id, 0U);
+    EXPECT_EQ(shaped.glyphs.at(1).cluster, 1U);
+    EXPECT_EQ(shaped.glyphs.back().face_id, face->id);
+  }
+}
+
+TEST(CaptionFontsTest, UnavailableFamiliesReportFallbackOncePerCollection) {
+  class CapturingSink final : public umbra::observability::Sink {
+   public:
+    void Write(const umbra::observability::LogRecord& record) override {
+      if (record.message ==
+          "ASS caption font unavailable; using the bundled fallback") {
+        ++warnings;
+      }
+    }
+    int warnings = 0;
+  };
+  const auto sink = std::make_shared<CapturingSink>();
+  umbra::observability::SetSink(sink);
+  for (int playback = 0; playback < 2; ++playback) {
+    const CaptionFonts fonts(nullptr);
+    EXPECT_EQ(fonts.Match("Missing", false, false), nullptr);
+    EXPECT_EQ(fonts.Match("Missing", false, false), nullptr);
+  }
+  umbra::observability::SetSink(nullptr);
+  EXPECT_EQ(sink->warnings, 2);
 }
 
 TEST(GlyphAtlasTest, RasterisesOnceAndReusesTheEntry) {
@@ -790,7 +835,8 @@ class ComposeTest : public LayoutTest {
                        std::int64_t media_time_us, Size viewport,
                        penumbra::CaptionPreferences preferences = {},
                        Rect video_rect = {}, float chrome_alpha = 0,
-                       CaptionLayoutOptions caption_layout = {}) {
+                       CaptionLayoutOptions caption_layout = {},
+                       const CaptionFonts* fonts = nullptr) {
     layout_ = Compute(testing::Playing, viewport);
     FrameInput input;
     input.view_model = snapshot_.get();
@@ -801,6 +847,7 @@ class ComposeTest : public LayoutTest {
     input.chrome_alpha = chrome_alpha;
     input.viewport = viewport;
     input.video_rect = video_rect;
+    input.caption_fonts = fonts;
     input.captions = &cues;
     input.media_time_us = media_time_us;
     input.caption_preferences = preferences;
@@ -837,6 +884,25 @@ std::vector<Rect> CaptionBoxes(const DrawList& list) {
     }
   }
   return boxes;
+}
+
+TEST_F(ComposeTest, ExplicitFamilyPreferenceOverridesTheAttachedAuthorFont) {
+  const CaptionFonts fonts(InterAttachment());
+  auto cue = CaptionCue("A");
+  cue.ass_placement = umbra::player::AssCuePlacement::kAligned;
+  cue.runs.front().font_family = "Inter";
+  penumbra::CaptionPreferences preferences;
+  const auto render = [&] {
+    return RunCaptions({cue}, 500000, Size{480, 270}, preferences, {}, 0, {},
+                       &fonts);
+  };
+  const auto attached = render();
+  ASSERT_EQ(attached.Size(), 2U);
+  EXPECT_NE(std::get<GlyphCommand>(attached.Commands().back()).face_id, 0U);
+  preferences.font_family = penumbra::CaptionFontFamily::kMonospaceSans;
+  const auto preferred = render();
+  ASSERT_EQ(preferred.Size(), 2U);
+  EXPECT_EQ(std::get<GlyphCommand>(preferred.Commands().back()).face_id, 0U);
 }
 
 TEST_F(ComposeTest, RendersParsedAssPositionAndFade) {
@@ -2300,6 +2366,22 @@ class OverlayBuilderTest : public ::testing::Test {
     return nullptr;
   }
 };
+
+TEST_F(OverlayBuilderTest,
+       KeepsFaceLocalGlyphIdsSeparateUntilTheSourceChanges) {
+  const auto fonts = std::make_shared<const CaptionFonts>(InterAttachment());
+  const auto* face = fonts->Match("Inter", false, false);
+  ASSERT_NE(face, nullptr);
+  auto builder = MakeBuilder();
+  DrawList list = TextList('A', 20.0F);
+  list.DrawGlyph(GlyphOf('A'), Point{50, 40}, 20, Rgba{1, 1, 1, 1}, face->id);
+  builder->SetDrawList(std::move(list), fonts);
+  ASSERT_TRUE(builder->BuildOverlay(Target()).ok());
+  EXPECT_EQ(builder->AtlasGlyphCount(), 2U);
+  builder->SetDrawList(TextList('A', 20.0F));
+  ASSERT_TRUE(builder->BuildOverlay(Target()).ok());
+  EXPECT_EQ(builder->AtlasGlyphCount(), 1U);
+}
 
 TEST_F(OverlayBuilderTest, RequiresAFontAndAPositiveAtlas) {
   EXPECT_FALSE(UiOverlayBuilder::Create(nullptr).ok());

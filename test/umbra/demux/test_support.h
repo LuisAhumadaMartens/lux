@@ -15,6 +15,8 @@ namespace umbra::demux::test {
 
 class RecordingOutput final : public DemuxerOutput {
  public:
+  void OnFontAttachments(
+      const std::vector<penumbra::SharedBytes>& fonts) override;
   void OnStreams(std::vector<penumbra::StreamInfo> declared) override;
   void OnMetadataStream(const MetadataStreamInfo& stream) override;
   void OnSeekMap(std::shared_ptr<const SeekMap> map) override;
@@ -26,6 +28,8 @@ class RecordingOutput final : public DemuxerOutput {
       uint32_t track_id) const;
 
   std::vector<penumbra::StreamInfo> streams;
+  std::vector<penumbra::SharedBytes> font_attachments;
+  std::vector<size_t> font_announcement_sample_counts;
   size_t stream_announcements = 0;
   std::vector<MetadataStreamInfo> metadata_streams;
   std::vector<TimedMetadataItem> items;

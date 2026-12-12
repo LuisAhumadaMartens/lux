@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
-#include <utility>
+#include <tuple>
 #include <vector>
 
 #include "lux/desktop_ui/font_face.h"
@@ -38,7 +38,8 @@ class GlyphAtlas {
 
   [[nodiscard]] std::optional<AtlasGlyph> Lookup(const FontFace& font,
                                                  std::uint32_t glyph,
-                                                 float pixel_size);
+                                                 float pixel_size,
+                                                 std::size_t face_id = 0);
   void Reset();
 
   [[nodiscard]] int Size() const { return size_; }
@@ -53,7 +54,7 @@ class GlyphAtlas {
   [[nodiscard]] std::size_t GlyphCount() const { return glyphs_.size(); }
 
  private:
-  using Key = std::pair<std::uint32_t, std::int32_t>;
+  using Key = std::tuple<std::size_t, std::uint32_t, std::int32_t>;
 
   bool Reserve(int width, int height, int& x, int& y);
   void MarkDirty(const AtlasRegion& region);

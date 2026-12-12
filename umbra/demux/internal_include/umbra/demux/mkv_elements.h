@@ -21,6 +21,9 @@ inline constexpr uint64_t kMaxHeaderElementBytes = uint64_t{1} << 16;
 inline constexpr uint64_t kMaxSeekHeadBytes = uint64_t{1} << 20;
 inline constexpr uint64_t kMaxInfoBytes = uint64_t{1} << 20;
 inline constexpr uint64_t kMaxTracksBytes = uint64_t{16} << 20;
+inline constexpr size_t kMaxFontAttachments = 32;
+inline constexpr size_t kMaxFontAttachmentBytes = size_t{16} << 20;
+inline constexpr uint64_t kMaxAttachmentsBytes = uint64_t{32} << 20;
 inline constexpr uint64_t kMaxCuesBytes = uint64_t{32} << 20;
 inline constexpr uint64_t kMaxBlockElementBytes = (uint64_t{256} << 20) + 1024;
 
@@ -73,6 +76,7 @@ struct MkvInfo {
 
 struct MkvSeekHead {
   std::optional<uint64_t> cues_position;
+  std::optional<uint64_t> attachments_position;
 };
 
 struct MkvCuePoint {
@@ -91,6 +95,7 @@ struct MkvBlockGroup {
 
 [[nodiscard]] absl::Status ParseEbmlHeaderElement(EbmlBytes payload);
 [[nodiscard]] absl::StatusOr<MkvSeekHead> ParseSeekHead(EbmlBytes payload);
+[[nodiscard]] std::vector<EbmlBytes> ParseFontAttachments(EbmlBytes payload);
 [[nodiscard]] absl::StatusOr<MkvInfo> ParseInfo(EbmlBytes payload);
 [[nodiscard]] absl::StatusOr<std::vector<MkvTrack>> ParseTracks(
     EbmlBytes payload);

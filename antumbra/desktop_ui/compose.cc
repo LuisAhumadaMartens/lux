@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "lux/desktop_ui/animation.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/generated/icon_ids.h"
 #include "lux/desktop_ui/geometry.h"
@@ -241,16 +242,22 @@ struct WrapPiece {
 };
 
 struct SegmentStyle {
+  const CaptionFonts::Face* face = nullptr;
   const TextShaper* shaper = nullptr;
   TextDirection direction = TextDirection::kLeftToRight;
   float size = 0;
   Rgba colour;
   float max_width = 0;
+
+  [[nodiscard]] ShapedText Shape(std::string_view text) const {
+    return face == nullptr ? shaper->Shape(text, direction)
+                           : face->Shape(text, direction, *shaper);
+  }
 };
 
 void AppendSegment(CaptionPaint& paint, std::string_view text,
                    const SegmentStyle& style) {
-  ShapedText whole = style.shaper->Shape(text, style.direction);
+  ShapedText whole = style.Shape(text);
   if (paint.lines.back().width + (whole.advance * style.size) <=
       style.max_width) {
     AppendShaped(paint, std::move(whole), style.size, style.colour);
@@ -284,8 +291,7 @@ void AppendSegment(CaptionPaint& paint, std::string_view text,
     while (end < text.size() && IsCaptionSpace(text[end]) == space) {
       ++end;
     }
-    ShapedText piece = style.shaper->Shape(
-        text.substr(position, end - position), style.direction);
+    ShapedText piece = style.Shape(text.substr(position, end - position));
     const float width = piece.advance * style.size;
     position = end;
     if (space) {
@@ -329,7 +335,15 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
           << "Invalid or unsupported caption glyph size";
       continue;
     }
+    const CaptionFonts::Face* face = nullptr;
+    if (context.input->caption_fonts != nullptr &&
+        cue.ass_placement != umbra::player::AssCuePlacement::kNotAss &&
+        !context.input->caption_preferences.font_family.has_value()) {
+      face = context.input->caption_fonts->Match(run.font_family, run.bold,
+                                                 run.italic);
+    }
     const SegmentStyle style{
+        .face = face,
         .shaper = context.input->shaper,
         .direction = direction,
         .size = static_cast<float>(requested_size),
@@ -526,7 +540,7 @@ void PaintCaptionGlyphs(DrawList* list, const CaptionItem& item,
         list->DrawGlyph(glyph.glyph,
                         Point{glyph_x + (glyph.x_offset * run.size) + shift.x,
                               baseline - (glyph.y_offset * run.size) + shift.y},
-                        run.size, Scaled(colour, paint.opacity));
+                        run.size, Scaled(colour, paint.opacity), glyph.face_id);
         glyph_x += glyph.x_advance * run.size;
       }
     }

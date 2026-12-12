@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/draw_list.h"
 #include "lux/desktop_ui/font_face.h"
 #include "lux/desktop_ui/glyph_atlas.h"
@@ -28,7 +29,8 @@ class UiOverlayBuilder final : public penumbra::desktop::OverlaySource {
   UiOverlayBuilder(const UiOverlayBuilder&) = delete;
   UiOverlayBuilder& operator=(const UiOverlayBuilder&) = delete;
 
-  void SetDrawList(DrawList list) { draw_list_ = std::move(list); }
+  void SetDrawList(DrawList list,
+                   std::shared_ptr<const CaptionFonts> fonts = nullptr);
   void SetBeforeBuild(std::function<void()> before_build) {
     before_build_ = std::move(before_build);
   }
@@ -70,6 +72,7 @@ class UiOverlayBuilder final : public penumbra::desktop::OverlaySource {
   void CollectAtlasUpdates();
 
   std::shared_ptr<const FontFace> font_;
+  std::shared_ptr<const CaptionFonts> caption_fonts_;
   GlyphAtlas atlas_;
   IconSdfAtlas icons_;
   DrawList draw_list_;
