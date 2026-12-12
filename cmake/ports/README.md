@@ -45,9 +45,9 @@ Remove the overlay when a baseline bump brings curl 8.24.0 or later.
 
 ## alsa
 
-The baseline recipe now pins [alsa-lib 1.2.16.1](https://github.com/alsa-project/alsa-lib/releases/tag/v1.2.16.1),
-which fixes [CVE-2026-56109](https://security-tracker.debian.org/tracker/CVE-2026-56109).
-The overlay retains the baseline patches and Linux plug-in paths. Remove it once the baseline includes the fix.
+The `1.2.17pre1` overlay pins [alsa-lib commit `36c34b2`](https://github.com/alsa-project/alsa-lib/commit/36c34b261b80be2d97bc885fe8ad3894abd22337).
+It includes the control, topology and PCM fixes in the [advisory review](../../docs/native-dependency-advisories.md#alsa).
+The overlay retains the baseline patches and Linux plug-in paths. Remove it once the baseline includes these fixes.
 
 ## directx-dxc
 

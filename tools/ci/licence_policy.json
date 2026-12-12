@@ -92,7 +92,7 @@
         "x64-linux"
       ],
       "upstream": "https://www.alsa-project.org/",
-      "version": "1.2.16.1",
+      "version": "1.2.17pre1",
       "evidence": [
         "The overlay manifest cmake/ports/alsa/vcpkg.json declares license LGPL-2.1-or-later and supports linux and android.",
         "The installed copyright is alsa-lib's COPYING, the GNU Lesser General Public License, Version 2.1, February 1999.",
