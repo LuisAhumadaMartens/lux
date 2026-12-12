@@ -60,6 +60,9 @@ A region with `rltb` or `rl` writing mode defaults to right-to-left. Other nonem
 `ltr`. Individual runs cannot represent direction changes within a paragraph.
 Language and region references inherit from content ancestors. The model does not yet represent the complete
 IMSC style tree or decode embedded PNG images.
+A named region's media interval intersects each paragraph assigned to it. A finite region end can bound
+a paragraph with no content or sample end. Empty intersections produce no cue.
+The parser applies the sample time offset after clipping.
 For `origin` and `writingMode`, named regions under `layout` apply style references first. Direct `style`
 children apply in document order, followed by the region's inline properties. Paragraphs use their inherited
 region reference. Unknown regions supply an ID only. A paragraph's own inline or referenced origin overrides
@@ -91,12 +94,12 @@ grouped by region ID, with their order within each region, orientation, directio
 root-relative percentages, line breaks, text, bold, italic, and underline. Both projections merge adjacent text
 runs with equal styling and record each change in the resulting structure.
 The tests cover frame and duration timing, overlapping paragraphs, style
-resets, explicit line breaks, horizontal and vertical writing modes supplied by region child styles, and
-pixel and percentage origins.
+resets, explicit line breaks, horizontal and vertical writing modes supplied by region child styles,
+pixel and percentage origins, and timed region activation.
 
 The inputs under `test/umbra/text/imsc` are verbatim
 [W3C IMSC1 vectors](https://github.com/w3c/imsc-tests/tree/b7f88fee6a181126931a254408440f38d8985224/imsc1/ttml)
-from the `br`, `direction`, `fontStyle`, `fontWeight`, `origin`, `styling`, `textDecoration`, `timing` and
+from the `br`, `direction`, `fontStyle`, `fontWeight`, `origin`, `region`, `styling`, `textDecoration`, `timing` and
 `writingMode` directories. The adjacent W3C licence and original notices accompany the fixtures.
 `idrefs-style-001.ttml` and `writing-mode-tbrl-001.ttml` also carry Apache 2.0 notices. The
 [repository licence](../../LICENSE) includes the full Apache 2.0 text. CTest uses the checked-in snapshots offline.

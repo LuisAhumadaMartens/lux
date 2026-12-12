@@ -455,6 +455,28 @@ TEST(TtmlParserTest, RejectsInvalidEndOrDurationWhenBothSpecified) {
                    .ok());
 }
 
+TEST(TtmlParserTest, IntersectsRegionAndImplicitEndBeforeAddingSampleOffset) {
+  constexpr std::string_view input =
+      "<tt tickRate='10'><head><layout>"
+      "<region xml:id='r' begin='20t' dur='5s'/>"
+      "</layout></head><body region='r'>"
+      "<p end='2s'>before</p>"
+      "<p begin='7s' dur='1s'>after</p>"
+      "<p>visible</p>"
+      "</body></tt>";
+  TtmlParserOptions options;
+  options.implicit_end = 5.0;
+  options.sample_time_offset = 10.0;
+  options.max_cues = 1;
+  const auto parsed = ParseTtml(input, options);
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 1U);
+  EXPECT_DOUBLE_EQ(parsed->text_cues.front().start_time, 12.0);
+  EXPECT_DOUBLE_EQ(parsed->text_cues.front().end_time, 15.0);
+  ASSERT_EQ(parsed->text_cues.front().runs.size(), 1U);
+  EXPECT_EQ(parsed->text_cues.front().runs.front().text, "visible");
+}
+
 TEST(TtmlParserTest, AppliesFrameAndTickRates) {
   constexpr std::string_view input =
       "<tt ttp:frameRate='25' ttp:tickRate='100'>"
