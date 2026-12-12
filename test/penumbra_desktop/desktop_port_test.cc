@@ -787,6 +787,24 @@ TEST(DesktopPortTest, CaptureClockStartsWhenTheFirstAudioWindowIsRead) {
             MediaTime::FromMilliseconds(100));
 }
 
+TEST(DesktopPortTest, CapturePresenterTimingSummarisesIterationsAndCosts) {
+  AvSyncCapture capture;
+  EXPECT_EQ(capture.PresenterTiming().iterations, 0U);
+  for (int index = 1; index <= 100; ++index) {
+    capture.RecordPresenterIteration(static_cast<double>(index));
+  }
+  capture.RecordPresenterIteration(-3.0);
+  capture.RecordPresenterCost(4.0);
+  capture.RecordPresenterCost(30.0);
+  const AvSyncPresenterTiming timing = capture.PresenterTiming();
+  EXPECT_EQ(timing.iterations, 101U);
+  EXPECT_EQ(timing.presented, 2U);
+  EXPECT_DOUBLE_EQ(timing.oversleep_p95_ms, 95.0);
+  EXPECT_DOUBLE_EQ(timing.oversleep_max_ms, 100.0);
+  EXPECT_DOUBLE_EQ(timing.present_cost_p95_ms, 30.0);
+  EXPECT_DOUBLE_EQ(timing.present_cost_max_ms, 30.0);
+}
+
 TEST(DesktopPortTest, PausingTheAudioRateKeepsTheStretchRateForNewConverters) {
   auto port = CreatePort(HeadlessOptions());
   ASSERT_TRUE(port.ok()) << port.status();
