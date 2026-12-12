@@ -232,6 +232,19 @@ class CapturingVideoSink final : public VideoSink {
   }
 
  private:
+  MediaTime DueTime(bool anchored, std::chrono::microseconds elapsed) const {
+    if (!anchored) {
+      return capture_->AudioStartMediaTime(capture_->CaptureTimeMilliseconds())
+          .value_or(MediaTime::Unknown());
+    }
+    if (const std::optional<MediaTime> player_time =
+            capture_->PlayerMediaTime();
+        player_time.has_value()) {
+      return *player_time;
+    }
+    return capture_->PlaybackMediaTime(elapsed);
+  }
+
   void Run() {
     constexpr auto kInterval = std::chrono::milliseconds(8);
     auto deadline = std::chrono::steady_clock::now();
@@ -243,14 +256,7 @@ class CapturingVideoSink final : public VideoSink {
       const auto elapsed =
           std::chrono::duration_cast<std::chrono::microseconds>(
               now - playback_anchor);
-      MediaTime due_time = MediaTime::Zero();
-      if (const std::optional<MediaTime> player_time =
-              capture_->PlayerMediaTime();
-          player_time.has_value()) {
-        due_time = *player_time;
-      } else if (anchored) {
-        due_time = capture_->PlaybackMediaTime(elapsed);
-      }
+      const MediaTime due_time = DueTime(anchored, elapsed);
       std::optional<DecodedVideoFrame> due = frames_->TakeDueFrame(due_time);
       if (due.has_value()) {
         absl::StatusOr<PresentableFrame> prepared =
