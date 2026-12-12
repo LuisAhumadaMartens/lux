@@ -11,6 +11,7 @@ add_library(penumbra_reference_player STATIC
   player.cc
   portable_audio_converter.cc
   presentation_controller.cc
+  time_stretcher.cc
   video_cadence.cc
   video_frame_selector.cc)
 add_library(penumbra::reference_player ALIAS penumbra_reference_player)
