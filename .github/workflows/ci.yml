@@ -417,6 +417,17 @@ jobs:
       - name: Check the typed SDK declarations
         working-directory: src/tools/web/types
         run: node --test check.test.mjs
+      - name: Pack and test the installed web SDK
+        working-directory: src
+        run: |
+          tarball="$(node tools/web/pack-sdk.mjs build "$RUNNER_TEMP/web-sdk")"
+          LUX_WEB_SDK_TARBALL="$tarball" node --test tools/site/scripts/web-sdk-package.browser.test.mjs
+      - name: Upload the tested web SDK tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: web-sdk
+          path: ${{ runner.temp }}/web-sdk/*.tgz
+          if-no-files-found: error
       - name: Test the bindings generator
         working-directory: src
         run: python3 -m unittest discover -s tools/web -p 'test_*.py'
