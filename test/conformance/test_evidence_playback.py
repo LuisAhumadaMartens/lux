@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import pathlib
 import shutil
 import signal
@@ -8,6 +9,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -255,6 +257,26 @@ class PlaybackTest(unittest.TestCase):
         self.assertRegex(url, r"^http://127\.0\.0\.1:\d+/manifest$")
         self.assertEqual(response, [
             "text/plain", "#EXTM3U\nsegment.ts\n", "application/octet-stream", "segment"])
+
+    def test_windowed_playback_opts_in_and_preserves_cli_defaults(self):
+        record = self.workspace.directory / "arguments.json"
+        player = self.workspace.player(
+            "import json, sys\n"
+            f"with open({str(record)!r}, 'w') as output:\n"
+            "    json.dump(sys.argv[1:], output)\n"
+            "with open(sys.argv[sys.argv.index('--evidence') + 1], 'w') as log:\n"
+            f"    log.write({synthetic_log()!r})\n")
+        with patch.dict(os.environ, {"LUX_RUN_WINDOWED_CONFORMANCE": "0"}):
+            status, output, errors = self.workspace.play(player, "--windowed")
+        self.assertEqual((status, errors), (77, ""), output)
+        self.assertFalse(record.exists())
+        with patch.dict(os.environ, {"LUX_RUN_WINDOWED_CONFORMANCE": "1"}):
+            status, output, errors = self.workspace.play(player, "--windowed")
+        self.assertEqual((status, errors), (0, ""), output)
+        arguments = json.loads(record.read_text(encoding="utf-8"))
+        self.assertEqual(arguments, ["--evidence",
+                                    str(self.workspace.output / "log.jsonl"),
+                                    self.workspace.media.as_uri()])
 
     def test_scenario_seek_validation_rejects_missing_or_wrong_seeks(self):
         scenario = self.workspace.directory / "scenario.json"
