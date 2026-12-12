@@ -195,7 +195,7 @@ endfunction()
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
     "NO_END;PLAIN_MANIFEST;WINDOWED" "NAME;CLIP;SCENARIO;CHECK_SEEKS;STREAM_SEQUENCE;FRAMES_PER_SEGMENT;VIDEO_SWITCH_MAX_US;CLOCK_RATE_MILLIONTHS;FAULT;FROM;TIMEOUT;ATTEMPTS"
-    "REQUIRE;ALLOW;SET;EXPECT_FAILED")
+    "REQUIRE;ALLOW;SET;EXPECT_FAILED;REQUIRE_HTTP_GET")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
     message(FATAL_ERROR
@@ -227,6 +227,9 @@ function(lux_add_evidence_test)
     --output "${_output}" --require "${_require}")
   foreach(_allow IN LISTS _evidence_ALLOW)
     list(APPEND _command --allow "${_allow}")
+  endforeach()
+  foreach(_resource IN LISTS _evidence_REQUIRE_HTTP_GET)
+    list(APPEND _command --require-http-get "${_resource}")
   endforeach()
   if(DEFINED _evidence_CLOCK_RATE_MILLIONTHS)
     list(APPEND _command --clock-rate-millionths "${_evidence_CLOCK_RATE_MILLIONTHS}")
@@ -329,6 +332,11 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   if(_ffprobe_demuxers MATCHES "[ \t]D[ \t]+dash[ \t]")
     lux_add_evidence_test(NAME headless_plain CLIP stamped-ladder-dash PLAIN_MANIFEST
       REQUIRE C0 C1 C2 C10 C11)
+    lux_add_evidence_test(NAME select_audio CLIP stamped-audio-languages-dash
+      SCENARIO scenarios/select-spanish-audio.json
+      REQUIRE C0 C1 C2 C5 C6 C7 C10 C11
+      SET tracks.audio.preferred_languages=en
+      REQUIRE_HTTP_GET chunk-stream1-00001.m4s chunk-stream2-00003.m4s)
     if(LUX_BUILD_UI)
       lux_add_evidence_test(NAME windowed_plain CLIP stamped-ladder-dash PLAIN_MANIFEST
         WINDOWED REQUIRE ${_windowed_plain_rules} ALLOW "${_windowed_plain_drop_allowance}")

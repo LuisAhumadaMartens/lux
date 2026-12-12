@@ -76,6 +76,17 @@ rational instead of the source rate. This tolerance still distinguishes 60000/10
 WebM generation defaults to `libvorbis`. When FFmpeg lacks that encoder, pass `--vorbis-encoder vorbis` to use its
 experimental native Vorbis encoder. The weekly macOS job uses this option because Homebrew FFmpeg omits `libvorbis`.
 
+To check playback at 0.5× and 2×, dispatch the MP4 playback-rate matrix on Linux and macOS.
+
+```sh
+gh workflow run av-sync-full.yml --ref main -f playback_rates=true
+```
+
+Each rate uses the ten-minute capture with an offscreen GPU, the paced audio sink, and all 600 marker
+pairs. The rate-specific artefacts retain the raw capture and the analyser's JSON and SVG when available,
+including when the timing gate fails. The release check for built-in or wired output uses a calibrated
+physical capture.
+
 Fake ports are test tools, not evidence that a real port conforms. A claimed platform needs the kit run against that
 port.
 

@@ -82,7 +82,7 @@ async function open(options = {}, { settings = {}, attributes = "src=\"https://m
     const { FakeMediaPlayer } = await import("/fake.mjs");
     const { FakeLuxUi, defaultSections } = await import("/fake-ui.mjs");
     defineLuxPlayer();
-    document.body.innerHTML = `<lux-player id="p" style="display:block;width:640px" ${markup}></lux-player>`;
+    document.body.innerHTML = `<lux-player id="p" style="display:block;width:640px;max-width:100%" ${markup}></lux-player>`;
     const player = new FakeMediaPlayer(initial);
     Object.assign(player, patch);
     const element = document.getElementById("p");
@@ -900,14 +900,15 @@ test("a click on the surface toggles playback with a fine pointer and the contro
     await page.locator("lux-player [part=surface]").click({ position: { x: 20, y: 20 } });
     assert.ok((await intents(page)).some(([kind]) => kind === "TOGGLE_PLAY"));
   });
-  await withPlayer({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: true }, { settings: defaults, state: playing }, async (page) => {
-    await page.getByRole("button", { name: "Play" }).tap();
+  await withPlayer({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }, { settings: defaults, state: playing }, async (page) => {
+    await page.evaluate(() => document.documentElement.setAttribute("data-lux-density", "phone"));
+    const play = page.getByRole("button", { name: "Play" });
+    await play.tap();
     assert.deepEqual(await intents(page), [["ACTIVATE", { argument: 1 }]]);
     await clearCalls(page);
-    await page.locator("lux-player [part=surface]").tap({ position: { x: 100, y: 60 } });
+    await page.locator("lux-player [part=surface]").tap({ position: { x: 12, y: 12 } });
     assert.deepEqual(await intents(page), [["TOGGLE_CONTROLS", {}]]);
-    await page.evaluate(() => document.documentElement.setAttribute("data-lux-density", "phone"));
-    const box = await page.getByRole("button", { name: "Play" }).boundingBox();
+    const box = await play.boundingBox();
     assert.ok(box.width >= 47.9 && box.height >= 47.9, JSON.stringify(box));
   });
 });

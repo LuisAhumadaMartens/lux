@@ -272,12 +272,26 @@ class PlaybackTest(unittest.TestCase):
             "with open(sys.argv[sys.argv.index('--evidence') + 1], 'w') as log:\n"
             f"    log.write({synthetic_log()!r})\n")
         status, output, errors = self.workspace.play(
-            player, "--transport", "http-plain", "--require", "C2")
+            player, "--transport", "http-plain", "--require", "C2",
+            "--require-http-get", "segment.ts")
         self.assertEqual((status, errors), (0, ""), output)
         url, response = json.loads(record.read_text(encoding="utf-8"))
         self.assertRegex(url, r"^http://127\.0\.0\.1:\d+/manifest$")
         self.assertEqual(response, [
             "text/plain", "#EXTM3U\nsegment.ts\n", "application/octet-stream", "segment"])
+
+    def test_head_does_not_satisfy_a_required_get(self):
+        player = self.workspace.player(
+            "import sys, urllib.request\n"
+            "request = urllib.request.Request(sys.argv[-1], method='HEAD')\n"
+            "with urllib.request.urlopen(request) as response:\n"
+            "    assert response.status == 200\n"
+            "with open(sys.argv[sys.argv.index('--evidence') + 1], 'w') as log:\n"
+            f"    log.write({synthetic_log()!r})\n")
+        status, output, errors = self.workspace.play(
+            player, "--transport", "http", "--require-http-get", "clip.mp4")
+        self.assertEqual((status, errors), (1, ""))
+        self.assertIn("missing HTTP GET for clip.mp4", output)
 
     def test_player_command_defaults_to_headless_software_decoding(self):
         command = evidence_playback.player_command(
