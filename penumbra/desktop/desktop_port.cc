@@ -198,7 +198,7 @@ class CapturingVideoSink final : public VideoSink {
     session_ = std::move(*session);
     auto presenter = GpuPresenter::Create(
         {.window = nullptr,
-         .offscreen_logical_size = {.width = 640, .height = 360},
+         .offscreen_logical_size = {.width = 160, .height = 90},
          .offscreen_pixel_density = 1.0F,
          .scaling_filter = ScalingFilter::kLinear,
          .frames_in_flight = 1,
@@ -256,7 +256,6 @@ class CapturingVideoSink final : public VideoSink {
     }
     PresentRequest request;
     request.frame = &prepared->frame;
-    request.bounds = PixelRect{.x = 0, .y = 0, .width = 640, .height = 360};
     absl::Status status = presenter_->Present(request);
     if (!status.ok() || !frame.presentation_time.is_finite()) {
       return status;
