@@ -19,6 +19,7 @@
 #include "penumbra/interface/player.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/abr/bandwidth_estimator.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/test_support/test_task_environment.h"
@@ -26,6 +27,9 @@
 #include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/source_router.h"
+#include "umbra/settings/platform.h"
+#include "umbra/settings/settings_keys.h"
+#include "umbra/settings/store.h"
 #include "umbra/source/scheme_registry.h"
 #include "umbra/source/source_resolver.h"
 
@@ -133,7 +137,13 @@ class SourceRouterCapabilitiesTest : public ::testing::Test {
             pipeline::test::ReadLadderSegmentFixture())),
         sink_(std::make_shared<PositionedSink>()) {}
 
-  void Play(std::shared_ptr<const penumbra::CapabilityProvider> capabilities) {
+  void Play(
+      std::shared_ptr<const penumbra::CapabilityProvider> capabilities,
+      std::shared_ptr<abr::BandwidthEstimator> estimator = nullptr,
+      const std::optional<settings::Snapshot>& load_settings = std::nullopt) {
+    transport_ = std::make_shared<pipeline::test::LadderTransport>(
+        pipeline::test::ReadLadderSegmentFixture());
+    sink_ = std::make_shared<PositionedSink>();
     const std::string text(kManifest);
     provider_ = std::make_shared<source::test::FakeStreamProvider>(
         std::vector<uint8_t>(text.begin(), text.end()), true, true, 4096);
@@ -141,11 +151,12 @@ class SourceRouterCapabilitiesTest : public ::testing::Test {
     ASSERT_TRUE(registry->RegisterByteStream(provider_).ok());
     auto resolver =
         std::make_shared<source::SourceResolver>(registry, redactor_);
-    auto create = CreateSourceResolver(resolver, runner_, transport_, redactor_,
-                                       {}, std::move(capabilities));
+    auto create =
+        CreateSourceResolver(resolver, runner_, transport_, redactor_, {},
+                             std::move(capabilities), std::move(estimator));
     routed_ = create("fake://example.test/manifest.mpd", nullptr,
                      TextTrackRoutingOptions{}, {}, false, {},
-                     manifest::kDefaultDashMpdMaxBytes, {});
+                     manifest::kDefaultDashMpdMaxBytes, load_settings);
     ASSERT_NE(routed_, nullptr);
     ASSERT_TRUE(runner_->PostTask([this] { routed_->Open(sink_); }));
     environment_.RunUntilIdle();
@@ -212,6 +223,42 @@ TEST_F(SourceRouterCapabilitiesTest, ARefusedCodecKeepsTheLoadOnTheOthers) {
   ASSERT_FALSE(renditions.empty());
   EXPECT_EQ(std::ranges::count(renditions, "p360"),
             static_cast<std::ptrdiff_t>(renditions.size()));
+}
+
+TEST_F(SourceRouterCapabilitiesTest,
+       ANewEstimatorStartsFromTheDefaultBandwidth) {
+  Play(nullptr);
+  ASSERT_FALSE(Renditions().empty());
+  EXPECT_EQ(Renditions().front(), "p360");
+}
+
+TEST_F(SourceRouterCapabilitiesTest, TheSettingMovesTheFirstRenditionOfALoad) {
+  settings::Store store(settings::GetRegistry(), settings::Platform::kLinux);
+  ASSERT_TRUE(store
+                  .Set(settings::Layer::kIntegrator,
+                       settings::kAbrDefaultBandwidthBps,
+                       std::int64_t{4'000'000})
+                  .ok());
+  Play(nullptr, nullptr, store.TakeSnapshot());
+  ASSERT_FALSE(Renditions().empty());
+  EXPECT_EQ(Renditions().front(), "p720");
+}
+
+TEST_F(SourceRouterCapabilitiesTest,
+       ASecondLoadStartsFromWhatTheFirstMeasured) {
+  const std::shared_ptr<abr::BandwidthEstimator> estimator =
+      abr::CreateBandwidthEstimator();
+  Play(nullptr, estimator);
+  ASSERT_FALSE(Renditions().empty());
+  EXPECT_EQ(Renditions().front(), "p360");
+  const abr::BandwidthEstimate measured = estimator->GetEstimate();
+  ASSERT_TRUE(measured.has_samples);
+  Play(nullptr, estimator);
+  ASSERT_FALSE(Renditions().empty());
+  EXPECT_NE(Renditions().front(), "p360");
+  Play(nullptr);
+  ASSERT_FALSE(Renditions().empty());
+  EXPECT_EQ(Renditions().front(), "p360");
 }
 
 }

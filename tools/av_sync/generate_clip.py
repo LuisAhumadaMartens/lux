@@ -53,6 +53,8 @@ def command(args):
         result[-1:-1] = ["-strict", "experimental"]
     if args.container == "mp4":
         result[-1:-1] = ["-movflags", "+faststart"]
+    if args.container == "ts":
+        result[-1:-1] = ["-muxdelay", "0", "-muxpreload", "0"]
     return result
 
 

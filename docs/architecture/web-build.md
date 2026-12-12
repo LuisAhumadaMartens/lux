@@ -63,7 +63,12 @@ build is larger. On 10 December 2026 the job reported 2575166 raw and 975493 gzi
 module, which already exceeded the limits, and 2584594 raw and 978375 gzip bytes for the later `main` build
 recorded below. The raw and gzip limits for the WASM modules were therefore reset about 2% above the later Linux
 measurements, which makes the Linux runner the baseline the original text promised. The Brotli limits and the
-JavaScript glue limits are unchanged, because both still pass.
+JavaScript glue limits were left unchanged at that point, because both still passed.
+
+The WebCodecs decoder bridge then added about 1.9 kB of Brotli to each module, and the Linux job measured 725264
+Brotli bytes for the single-threaded module and 725203 for the threaded one, just over the macOS-derived limit of
+725000. The Brotli limits were therefore rebased in the same way, about 2% above the Linux measurements. The glue
+limits still pass and are unchanged.
 
 | Build | Artefact | Linux CI measurement | Limit |
 |---|---|---:|---:|
@@ -71,6 +76,8 @@ JavaScript glue limits are unchanged, because both still pass.
 | Single-threaded | WASM gzip | 978375 | 1000000 |
 | Threaded | WASM raw | 2589517 | 2650000 |
 | Threaded | WASM gzip | 976494 | 1000000 |
+| Single-threaded | WASM Brotli | 725264 | 740000 |
+| Threaded | WASM Brotli | 725203 | 740000 |
 
 The existing WASM job is path-gated, not run on every pull request. It also publishes `wasm-startup-report`,
 which measures both bundles in headless Chromium. Each sample uses a fresh browser context, a local HTTP server
@@ -81,14 +88,27 @@ Cross-origin isolation is enabled for both builds. To
 reproduce the report after building both variants and installing the locked site dependencies and Chromium:
 
 ```sh
-LUX_TEST_WASM_STARTUP=1 node --test tools/site/scripts/wasm-startup-report.test.mjs
 node tools/site/scripts/wasm-startup-report.mjs build build/wasm-startup-report
+LUX_WASM_STARTUP_REPORT_DIR=build/wasm-startup-report node --test tools/site/scripts/wasm-startup-report.test.mjs
 ```
 
-These are informational local-server measurements, not controlled device benchmarks or budget gates; shared
-runner timing is not a stable budget under [ADR-0021](../adr/0021-testing-strategy.md). They do not measure first
-frame or peak memory. Playback measurements require a working web playback path and a controlled reference
-workload. Desktop, mobile and TV memory and startup budgets remain open.
+The report also plays the checked-in VP9/Opus HLS fixture to completion through Lux and MSE. Each build has
+five samples per profile, with a fresh context for each sample. Every profile plays the same 160 × 90
+rendition and default English audio. The desktop, mobile and TV profiles vary the viewport and use
+[Chromium CPU slowdown factors](https://chromedevtools.github.io/devtools-protocol/tot/Emulation/#method-setCPUThrottlingRate)
+of 1, 4 and 6 respectively.
+
+First-frame time runs from before importing the bindings through the first video frame callback. It includes
+module creation, fixture requests and decoding. Heap sampling runs every 100 ms through playback and includes
+endpoint samples. The report captures WASM linear memory capacity and
+[used JavaScript heap for the page's V8 isolate](https://chromedevtools.github.io/devtools-protocol/tot/Runtime/#method-getHeapUsage).
+WASM capacity can stay at its starting allocation for this fixture. The heap measurements exclude decoder,
+MSE and worker memory.
+
+The synthetic profiles provide informational measurements on the Chromium host. Device budget enforcement
+requires reviewed workloads, measured baselines and uncertainty under [ADR-0021](../adr/0021-testing-strategy.md).
+The byte limits in [ADR-0034](../adr/0034-buffer-model-and-memory-budgets.md) apply to media buffering. Desktop,
+mobile and TV memory and startup budgets remain open.
 
 The current release preset uses `-O3` with SIMD; Emscripten performs its standard optimisation at link time.
 On the same macOS toolchain, setting `CMAKE_CXX_FLAGS_RELEASE` and `CMAKE_C_FLAGS_RELEASE` to `-Oz -DNDEBUG` for

@@ -355,8 +355,9 @@ element and clock rules live in `tools/evidence/rules_element.py`.
 - **C12** reads `current_time_us` of `media_event` records in time order, and a decrease fails. A `seek` record and
   the events `seeking`, `emptied` and `loadstart` start a new run of positions, because a seek or a new load moves
   `currentTime` and the event can come before or after the record. A fast seek whose `resolved_us` is below its
-  `target_us` may move `currentTime` back once from a `seeking` event at the target to a position at or after
-  the resolved key frame. The next event establishes the position for subsequent comparisons.
+  `target_us` may move `currentTime` back once from the target to a position at or after the resolved key frame.
+  Both `seeking` and `progress` can carry the target while the source scans. The next event of another type or at
+  a different position ends this allowance.
 - **C13** takes the `clock` records of each ticket, in time order. A record with a positive `rate_millionths` opens a
   stretch of presenting and the next `clock` record, a held clock or the end of the ticket's records closes it. The
   stretch is every `clock`, `video_presented` and `player_state` record in it that carries `clock_us`. The slope of a
@@ -557,7 +558,9 @@ without a recorder the element carries no listener and no callback, and `stop()`
 | `lost` | The next `lines()` after the bound was reached | `count` |
 
 - **Ticket.** The recorder starts at ticket 1 and adds one at every `seeking` event. A frame carries the ticket that
-  was current when its callback ran.
+  was current when the browser composited it, which it takes from `presentationTime` and compares with the time of
+  each `seeking` event. A callback that runs after a seek therefore still files the last frame of the old position
+  under the old ticket. Without `presentationTime` the frame carries the ticket current when its callback ran.
 - **Bound.** `lines()` returns what was written since the last call. The recorder keeps 4096 lines between calls,
   refuses the rest and reports the number in one `lost` line, so C0 fails for a run that read too late.
 - **No port records.** A browser cannot observe the port, so the recorder writes no `port_attached`,
@@ -567,10 +570,14 @@ without a recorder the element carries no listener and no callback, and `stop()`
 - **Stamp.** The recorder draws the top-left quarter of the element to a 128 by 128 canvas and reads it with
   `readQuarterStamp` of `web/frame_stamp.mjs`, which applies the reading of [Frame stamp](#frame-stamp) to a quarter
   that is already cut out. `readFrameStamp` in the same module reads a full luma plane exactly as the C++ reader
-  does. A frame below 64 by 64 has no stamp.
+  does. A frame below 64 by 64 has no stamp. Where the browser has `VideoFrame`, the recorder captures the element's
+  current frame first and draws that capture, and it writes no record when the capture's timestamp is more than a
+  millisecond from the callback's `mediaTime`. A callback that runs late finds a newer frame than the one it
+  describes, and a stamp read from that frame would be logged against the wrong time.
 - **Frames the callback misses.** A browser calls the callback at most once for each rendering step, so a frame that
   was composited between two steps is never reported. `presented_frames` counts every frame that was composited,
-  and C1 and C3 use its growth to tell a missed callback from a missing frame.
+  and C1 and C3 use its growth to tell a missed callback from a missing frame. A callback whose frame was replaced
+  before it read the stamp is handled the same way, because it writes no record.
 
 `web/evidence.test.mjs` compares the lines with the golden log byte for byte and covers the ticket, the bound, the
 listeners and the canvas reader. `web/frame_stamp.test.mjs` and
@@ -621,7 +628,7 @@ counts a drop and returns OK (no swapchain texture) is treated as a refusal.
 | Checker rules C1 to C6 and C14 | Done |
 | Checker rules C7 to C13 | Done (#963) |
 | `lux-cli --scenario` and `tools/evidence/make_seek_scenario.py` | Done (#964) |
-| Seek evidence tests: 200 random accurate seeks while paused (C3), a storm of 100 seeks (C3, C4), and 200 random accurate seeks while playing to check audio onset (C8) on MP4, MPEG-TS and WebM. The MP4 and WebM clips also exercise 100 random fast seeks (C3 with the key frame interval). | #91 remains open for progressive MPEG-TS fast seek. During playing seeks, the first presented frame can still follow the target (#1050). |
+| Seek evidence tests: 200 random accurate seeks while paused (C3), a storm of 100 seeks (C3, C4), and 200 random accurate seeks while playing to check audio onset (C8) on MP4, MPEG-TS and WebM. The three clips also exercise 100 random fast seeks (C3 with the key frame interval). MPEG-TS runs with both snap policies. | During playing seeks, the first presented frame can still follow the target (#1050). |
 | The evidence test harness (`test/conformance/evidence_playback.py`, `lux_add_evidence_test`) and the play-through tests of the MP4, MPEG-TS, WebM, 60 frames per second and B-frame clips, with three negative tests | Done (#965); [how to add one](../../test/conformance/README.md#evidence-tests) |
 | Accurate seek inside a stamped video frame and AAC packet (progressive MP4 and the two HLS ladders), requiring C3 and C8 | Tested; [scenario](../../test/conformance/scenarios/accurate-seek-mid-frame.json). Timing-dependent late drops remain open (#1050). |
 | `rendition` records | Open (#966) |

@@ -70,6 +70,7 @@ const sources = [
   "media_output",
   "media_source_driver",
   "source_buffer_queue",
+  "webcodecs_decoder",
 ];
 
 async function readText(path) {

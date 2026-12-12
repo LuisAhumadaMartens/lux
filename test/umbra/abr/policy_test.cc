@@ -7,6 +7,9 @@
 #include "gtest/gtest.h"
 #include "umbra/abr/rendition_filter.h"
 #include "umbra/base/test_support/fake_tick_clock.h"
+#include "umbra/settings/platform.h"
+#include "umbra/settings/settings_keys.h"
+#include "umbra/settings/store.h"
 
 namespace umbra::abr {
 namespace {
@@ -425,6 +428,16 @@ TEST(AbrPolicyTest, SwitchHistoryBoundsBoundaryOscillation) {
 
 TEST(AbrPolicyTest, ReasonCodeHasStableText) {
   EXPECT_EQ(ToString(AbrReason::kEmergencyDownSwitch), "emergency_down_switch");
+}
+
+TEST(AbrPolicyTest, SwitchBufferComesFromTheSettingsSnapshot) {
+  settings::Store store(settings::GetRegistry(), settings::Platform::kLinux);
+  EXPECT_EQ(ReadAbrPolicyConfig(store.TakeSnapshot()).switch_buffer_ms, 8000);
+  ASSERT_TRUE(store
+                  .Set(settings::Layer::kIntegrator,
+                       settings::kAbrSwitchBufferMs, absl::Milliseconds(15000))
+                  .ok());
+  EXPECT_EQ(ReadAbrPolicyConfig(store.TakeSnapshot()).switch_buffer_ms, 15000);
 }
 
 }

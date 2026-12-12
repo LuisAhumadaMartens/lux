@@ -409,6 +409,43 @@ class SyntheticPort final : public Port,
             2U,
         0.25F);
   }
+  absl::StatusOr<ConvertedAudioBlock> ConvertAudioBlock(
+      const StreamConfig& stream, const DecodedAudioBuffer& buffer) override {
+    if (!hold_back_audio) {
+      return ReferenceAudioConverterProvider::ConvertAudioBlock(stream, buffer);
+    }
+    auto samples = ConvertAudio(stream, buffer);
+    if (!samples.ok()) {
+      return samples.status();
+    }
+    const TimeDelta duration = TimeDelta::FromMicroseconds(
+        static_cast<int64_t>(buffer.frame_count) * 1'000'000 / 48000);
+    if (!held_audio.has_value()) {
+      held_audio =
+          ConvertedAudioBlock{.samples = std::move(*samples),
+                              .content_start = buffer.presentation_time,
+                              .content_duration = duration};
+      return ConvertedAudioBlock{.samples = {},
+                                 .content_start = MediaTime::Unknown(),
+                                 .content_duration = TimeDelta::Zero()};
+    }
+    ConvertedAudioBlock block = std::move(*held_audio);
+    held_audio.reset();
+    block.samples.insert(block.samples.end(), samples->begin(), samples->end());
+    block.content_duration = block.content_duration + duration;
+    return block;
+  }
+  absl::StatusOr<ConvertedAudioBlock> DrainAudio(const StreamConfig& stream,
+                                                 AudioDrainMode mode) override {
+    static_cast<void>(stream);
+    static_cast<void>(mode);
+    ConvertedAudioBlock block = held_audio.value_or(
+        ConvertedAudioBlock{.samples = {},
+                            .content_start = MediaTime::Unknown(),
+                            .content_duration = TimeDelta::Zero()});
+    held_audio.reset();
+    return block;
+  }
   absl::Status SetAudioVolume(double volume) override {
     static_cast<void>(volume);
     return absl::OkStatus();
@@ -475,6 +512,8 @@ class SyntheticPort final : public Port,
   bool stamped_frames = false;
   std::shared_ptr<LiveFrames> live_frames;
   bool stretch_audio = false;
+  bool hold_back_audio = false;
+  std::optional<ConvertedAudioBlock> held_audio;
   double audio_rate = 1.0;
   TimeDelta latency = TimeDelta::FromMilliseconds(25);
 
@@ -1935,6 +1974,82 @@ TEST_F(ReferenceVideoPlayerTest,
 }
 
 TEST_F(ReferenceVideoPlayerTest,
+       ALateSinkPollAfterAnAccurateSeekStillTakesTheFrameHoldingTheTarget) {
+  Create();
+  ASSERT_GE(FeedVideo(0, 4), 4);
+  ASSERT_TRUE(port_.frames->TakeDueFrame(MediaTimeNow()).has_value());
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(20015)).ok());
+  });
+  EXPECT_FALSE(port_.frames->TakeDueFrame(MediaTimeNow()).has_value());
+  ASSERT_TRUE(TryWriteVideo(599, 2));
+  ASSERT_TRUE(TryWriteVideo(600, 2));
+  ASSERT_TRUE(TryWriteVideo(601, 2));
+  ASSERT_TRUE(TryWriteVideo(602, 2));
+  RunClock(60);
+  EXPECT_GT(MediaTimeNow(), MediaTime::FromMilliseconds(20067));
+  const auto first = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(first->presentation_time, MediaTime::FromSeconds(20));
+  const auto second = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(second.has_value());
+  EXPECT_EQ(second->presentation_time, MediaTime::FromMicroseconds(20'066'667));
+  EXPECT_EQ(DroppedFrames(), 1U);
+  Stop();
+}
+
+TEST_F(ReferenceVideoPlayerTest,
+       ASlowSeekStillOffersTheFrameHoldingTheTargetWhenDecodingFinishes) {
+  Create();
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(20015)).ok());
+  });
+  RunClock(3000);
+  ASSERT_TRUE(TryWriteVideo(600, 2));
+  ASSERT_TRUE(TryWriteVideo(601, 2));
+  ASSERT_TRUE(TryWriteVideo(602, 2));
+  RunClock(60);
+  EXPECT_FALSE(port_.frames->TakeDueFrame(MediaTime::Unknown()).has_value());
+  EXPECT_FALSE(port_.frames->TakeDueFrame(MediaTime::FromMilliseconds(19999))
+                   .has_value());
+  const auto first = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(first->presentation_time, MediaTime::FromSeconds(20));
+  Stop();
+}
+
+TEST_F(ReferenceVideoPlayerTest,
+       ASeekTargetBeforeEveryFrameLeavesTheOrdinaryLateRule) {
+  Create();
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(20000)).ok());
+  });
+  ASSERT_TRUE(TryWriteVideo(601, 2));
+  ASSERT_TRUE(TryWriteVideo(602, 2));
+  ASSERT_TRUE(TryWriteVideo(603, 2));
+  RunClock(80);
+  const auto frame = port_.frames->TakeDueFrame(MediaTimeNow());
+  ASSERT_TRUE(frame.has_value());
+  EXPECT_EQ(frame->presentation_time, MediaTime::FromMicroseconds(20'066'667));
+  Stop();
+}
+
+TEST_F(ReferenceVideoPlayerTest,
+       ASinkThatNeverReadsAfterASeekStillExpiresTheFrameHoldingTheTarget) {
+  Create();
+  Run([&] {
+    ASSERT_TRUE(player_->Seek(2, MediaTime::FromMilliseconds(20015)).ok());
+  });
+  ASSERT_TRUE(TryWriteVideo(600, 2));
+  ASSERT_TRUE(TryWriteVideo(601, 2));
+  Run([&] { ASSERT_TRUE(player_->EndOfStream(2, kVideoTrack).ok()); });
+  RunClock(3000);
+  EXPECT_EQ(CountEvents(PlayerState::kEndOfStream), 2U);
+  EXPECT_EQ(DroppedFrames(), 2U);
+  Stop();
+}
+
+TEST_F(ReferenceVideoPlayerTest,
        ReportsEndOfStreamOnlyAfterTheSinkTakesTheLastFrame) {
   Create();
   const VideoRun run = PlayFrames(0, 30, 800);
@@ -2987,8 +3102,10 @@ TEST_F(ReferenceEvidenceTest, ASinkAndThePollNeverRecordTheSameFrameTwice) {
     }
     stop.store(true);
     sink.join();
-    static_cast<void>(port_.frames->TakeDueFrame(
-        MediaTime::FromMicroseconds(sink_us.load() + 10'000'000)));
+    for (int drain = 0; drain < 2; ++drain) {
+      static_cast<void>(port_.frames->TakeDueFrame(
+          MediaTime::FromMicroseconds(sink_us.load() + 10'000'000)));
+    }
   }
   for (const EvidenceRecord& record : recorder_->Of(
            {EvidenceKind::kVideoPresented, EvidenceKind::kVideoDropped})) {
@@ -3065,6 +3182,109 @@ TEST_P(StretchedAudioEvidenceTest, ASpanLastsAsLongAsTheMediaItCarries) {
     }
   }
   EXPECT_NEAR(static_cast<double>(duration_us), 400'000.0, 50.0);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
+       ABufferingConverterKeepsSpansOnTheContentTimeline) {
+  streams_ = {AudioConfig()};
+  port_.hold_back_audio = true;
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 4), 4);
+  size_t total = 0;
+  while (const size_t frames = ReadFrames(960)) {
+    total += frames;
+  }
+  EXPECT_EQ(total, 4U * 4800U);
+  for (const EvidenceRecord& silence :
+       recorder_->Of({EvidenceKind::kAudioSilence})) {
+    EXPECT_GE(silence.media_time_us, 400'000);
+  }
+  EXPECT_TRUE(recorder_->Of({EvidenceKind::kAudioSkipped}).empty());
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  ASSERT_GE(spans.size(), 2U);
+  EXPECT_EQ(spans.front().media_time_us, 0);
+  int64_t duration_us = 0;
+  for (size_t index = 0; index < spans.size(); ++index) {
+    duration_us += spans[index].duration_us;
+    if (index > 0) {
+      EXPECT_NEAR(static_cast<double>(spans[index - 1].media_time_us +
+                                      spans[index - 1].duration_us),
+                  static_cast<double>(spans[index].media_time_us), 2.0)
+          << index;
+    }
+  }
+  EXPECT_EQ(duration_us, 400'000);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest,
+       AudioStaysOnTheDecodedTimelineWhenStampsDriftApart) {
+  streams_ = {AudioConfig()};
+  Create(1.0);
+  constexpr int kBuffers = 12;
+  size_t total = 0;
+  for (int buffer = 0; buffer < kBuffers; ++buffer) {
+    ASSERT_EQ(FeedAudio(int64_t{buffer} * 105, 1), 1);
+    while (const size_t frames = ReadFrames(960)) {
+      total += frames;
+    }
+  }
+  EXPECT_EQ(total, static_cast<size_t>(kBuffers) * 4800U);
+  EXPECT_TRUE(recorder_->Of({EvidenceKind::kAudioSkipped}).empty());
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  ASSERT_FALSE(spans.empty());
+  EXPECT_EQ(spans.front().media_time_us, 0);
+  const EvidenceRecord& last = spans.back();
+  EXPECT_NEAR(static_cast<double>(last.media_time_us + last.duration_us),
+              static_cast<double>(((kBuffers - 1) * 105 + 100) * 1000), 2000.0);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, EndOfStreamPlaysTheAudioTheConverterHeldBack) {
+  streams_ = {AudioConfig()};
+  port_.hold_back_audio = true;
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 3), 3);
+  size_t total = 0;
+  while (const size_t frames = ReadFrames(960)) {
+    total += frames;
+  }
+  EXPECT_EQ(total, 2U * 4800U);
+  ASSERT_TRUE(TryEnd(kAudioTrack));
+  while (const size_t frames = ReadFrames(960)) {
+    total += frames;
+  }
+  EXPECT_EQ(total, 3U * 4800U);
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  ASSERT_FALSE(spans.empty());
+  const EvidenceRecord& last = spans.back();
+  EXPECT_EQ(last.media_time_us + last.duration_us, 300'000);
+  Stop();
+}
+
+TEST_F(ReferenceEvidenceTest, DrainsBufferedAudioBeforeATimestampGap) {
+  streams_ = {AudioConfig()};
+  port_.hold_back_audio = true;
+  Create(1.0);
+  ASSERT_EQ(FeedAudio(0, 3), 3);
+  ASSERT_EQ(FeedAudio(360, 1), 1);
+  EXPECT_EQ(ReadFrames(14400), 14400U);
+  ASSERT_TRUE(TryEnd(kAudioTrack));
+  EXPECT_EQ(ReadFrames(7680), 7680U);
+  const std::vector<EvidenceRecord> silence =
+      recorder_->Of({EvidenceKind::kAudioSilence});
+  ASSERT_EQ(silence.size(), 1U);
+  EXPECT_EQ(silence.front().media_time_us, 300'000);
+  EXPECT_EQ(silence.front().count, 2880);
+  const std::vector<EvidenceRecord> spans =
+      recorder_->Of({EvidenceKind::kAudioRendered});
+  ASSERT_FALSE(spans.empty());
+  EXPECT_EQ(spans.front().media_time_us, 0);
+  EXPECT_EQ(spans.back().media_time_us, 360'000);
   Stop();
 }
 

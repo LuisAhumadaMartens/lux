@@ -90,8 +90,15 @@ init, media, prefetch), then by segment start time, then by stream. A request st
 | Total requests in flight | 6 | 1 to 16 |
 | Requests per host (authority of the URL) | 6 | 1 to 8 |
 | Per class: manifest, init, media, prefetch | 2, 2, 4, 2 | at least 1 |
+| Media requests per stream (`max_media_requests_per_stream`) | 1 | at least 1 |
 
-A request that is blocked by a cap stays queued while a lower-ranked candidate of another class may start. Priority
+A request that is blocked by a cap stays queued while a lower-ranked candidate of another class may start. The per-stream
+limit counts only `kMedia` requests, so the next segment of a stream starts when the previous one completes, an ABR decision
+applies to the next segment, and audio and video still fetch in parallel. Initialisation segments, keys, indexes and
+prefetches do not count against it ([ABR decisions](abr-decisions.md)). When a media request completes and the fetcher has a
+timing sink, the stream's next media request waits for one task on the fetcher's runner. The sink posts its rendition
+decision from the completion callbacks, which run first, so the decision applies before the next segment is committed
+to a rendition. Delivery to the sink, other streams and the other classes do not wait. Priority
 hints follow the class: prefetch is `kLow`, media `kNormal`, the rest `kHigh`. `ValidateFetchConfig` checks the
 ranges. The defaults are starting values. The settings keys `streaming.fetch.max_concurrent_requests`,
 `streaming.fetch.max_concurrent_requests_per_host` and `streaming.init_cache.max_entries` map onto `FetchConfig`
@@ -223,7 +230,7 @@ header mode.
 The fetcher reads the `CMSD-Dynamic` response header of every successful init,
 media and prefetch response and attaches the two hints that
 [ADR-0020](../adr/0020-observability-logging-tracing-qoe-metrics.md) allows to
-the request's `TransferSample`: estimated throughput (`etp`) and maximum
+the `ResponseHints` that it reports to the `TransferTimingSink` for every media request: estimated throughput (`etp`) and maximum
 suggested bitrate (`mb`), both integers in kilobits per second. Other CMSD keys,
 and `CMSD-Static`, are ignored. A header such as
 `"CDNA-312.663";etp=11500;rtt=16;mb=5000` is a list whose members each start
@@ -233,8 +240,9 @@ lowest wins. A value that is not a positive integer of at most fifteen digits is
 dropped, and the other key in the same header is still read.
 
 The adaptive source consumes the hints only when `network.cmsd.enabled` is true,
-which is off by default, and only from video media samples. Each such sample
-replaces the stored hint, so a response without CMSD data clears it. The
+which is off by default, and only from the hints of video media responses. Each such report
+replaces the stored hint, so a response without CMSD data clears it. Hints do not depend on link samples, so a
+response too small to complete a sample still reports its hints. The
 automatic rendition decision converts the lower of the two values to bits per
 second and passes it to the rendition filter as `cmsd_max_bitrate_bps`. The cap
 is raised to the lowest known rendition bitrate, so a hint can lower the choice
@@ -264,6 +272,10 @@ are not used, and no CMSD data is ever sent upstream.
   failed, and for a window that is reversed or not finite. It does not schedule: the caller prepares its own state for
   the new generation and then calls `OnBufferChanged`, because scheduling can deliver a cached initialisation
   segment at once.
+- `HoldScheduling()` returns a move-only `SegmentFetcher::Hold`. While any hold exists, a call that would schedule
+  only records that scheduling is due, so nothing is planned, dispatched or delivered. Releasing the last hold
+  schedules once. `AdaptiveSource::RestartTrack` takes a hold so that a rendition switch and the restart of the stream
+  take effect together, and the request that follows is for the new position only.
 - `ClearTrack` cancels and deselects.
 
 Segments are delivered strictly in order per stream, even when concurrent requests finish out of order.
@@ -273,7 +285,7 @@ Segments are delivered strictly in order per stream, even when concurrent reques
 The init cache is keyed by URL and byte range, holds `init_cache_max_entries` entries (default 16, range 1 to 256) and
 evicts the least recently used. When an init segment is cached, a seek or switch back to a
 track delivers it again with `from_cache` set, because a reset demuxer needs it. A cached delivery makes no request
-and no timing sample. A combined DASH index and init response retains its init slice until delivery even if its cache
+and no link bytes. A combined DASH index and init response retains its init slice until delivery even if its cache
 entry is evicted.
 
 A caller can name the track that follows the selected one with `SetSuccessor(kind, successor)`, giving the track, its base
@@ -376,21 +388,38 @@ source](adaptive-source.md)). The fetcher does not depend on `umbra::demux`.
 
 ## Timing for ABR
 
-Every completed init, media or prefetch request produces one `TransferSample` for the `TransferTimingSink`: the
-request class, the body bytes, the time to first byte (response start minus request start), the transfer time
-(completion minus response start), the coarse-timing flag, the arrival time of each chunk and the CMSD hints of the response
-([ADR-0026](../adr/0026-network-stack-and-http-transport.md), [ADR-0033](../adr/0033-abr-algorithm-and-bandwidth-estimation.md)).
-Cancelled and failed requests give no sample. The bandwidth estimator (#119) is not merged at the time of writing.
-Its interface takes `AddSample(bytes, ttfb, transfer_time, cache_hit)` and
-`AddChunkSample(bytes, ttfb, active_transfer_time, cache_hit)`, so an adapter that implements
-`TransferTimingSink` forwards one or the other, and ignores the request classes it does not want. The `chunks` list is
-there for the active-transfer computation.
+The fetcher owns one `umbra::abr::LinkMeter`, constructed with `FetchConfig::link_min_sample_bytes` (the setting
+`abr.bandwidth.min_sample_bytes`, default 16 KiB), and feeds it every request except the index and playlist loads, which are manifests: init, key,
+media and prefetch requests of both streams share one link. The request identifier is the transfer identifier.
+
+| Event | Call |
+|-------|------|
+| A body chunk arrives | `OnBytes(id, bytes, chunk.arrival_time)` |
+| The response is complete and valid | `OnComplete(id, request start, response start, completion, cache_hit)` |
+| The request is cancelled or fails after its first chunk | `OnAbandoned(id, arrival of its last chunk)` |
+
+The meter returns a `LinkSample` when a completion leaves at least the minimum number of bytes in its window and every
+transfer that delivered bytes into that window has completed, because the transport reports a cache hit only at
+completion. The adaptive source gives its bandwidth estimator the same minimum, so a window is never discarded a second
+time. The fetcher reports it to the `TransferTimingSink` as a `TransferSample`: the kind and request class of the completing request,
+the bytes of the window, the busy time of the link as `transfer_time`, the time to first byte of the completing request
+and the coarse-timing flag. Four media requests that overlap for four seconds give one sample of their combined bytes
+over four seconds, not four samples that each read a quarter of the link. A cancelled request's bytes stay in the window and
+appear in the next sample. A cache hit's bytes appear in none. A completion that leaves the window below the minimum
+gives no sample, and its bytes join the next one. An index or playlist request gives none.
+
+`ResponseHints` carries the CMSD values of a completed media response ([CMSD hints](#cmsd-hints)) and is
+reported whether or not the completion produced a sample.
+Timing for ABR follows [ADR-0026](../adr/0026-network-stack-and-http-transport.md),
+[ADR-0033](../adr/0033-abr-algorithm-and-bandwidth-estimation.md) and
+[ADR-0056](../adr/0056-measure-the-link-calibrate-the-policy-and-let-one-window-own-forward-depth.md). The adaptive
+source adds each sample to its bandwidth estimator whatever the stream kind and request class.
 
 ## Tests
 
 `test/umbra/fetch/` runs the fetcher on `TestTaskEnvironment` (the fake clock and a deterministic sequence) and the
 scripted `FakeHttpTransport`. The tests compare the request log with golden sequences for VOD, seeks and switches,
-and cover the concurrency caps (the maximum observed in flight), the init cache, cancel on seek, byte ranges, error
+and cover the concurrency caps (the maximum observed in flight), one media request per stream, link samples for overlapping, cancelled and cached transfers, the init cache, cancel on seek, byte ranges, error
 mapping, goals and budgets, deferred indexes, live waiting and restarting one stream (`RestartStreamTest`). Integration tests against the in-tree HTTP server join
 once the libcurl transport (#75) is in the tree.
 

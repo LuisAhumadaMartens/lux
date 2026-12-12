@@ -19,26 +19,42 @@ def clip_seconds(rate):
     return int(round(12 * max(1.0, float(rate))))
 
 
+def split_container(arguments):
+    if "--container" not in arguments:
+        return arguments, "mp4"
+    index = arguments.index("--container")
+    if index + 1 >= len(arguments):
+        return None, None
+    return arguments[:index] + arguments[index + 2:], arguments[index + 1]
+
+
+def opening_flash_is_captured(capture):
+    frames = json.loads(capture.read_text(encoding="utf-8"))["frames"]
+    return bool(frames) and frames[0]["media_time_ms"] < 40.0 and frames[0]["luma"] >= 0.8
+
+
 def main():
     if shutil.which("ffmpeg") is None:
         print("SKIP: ffmpeg is unavailable for A/V capture generation")
         return 77
-    if len(sys.argv) not in (3, 4):
-        print("usage: capture_integration.py <runner> <analyser> [rate]", file=sys.stderr)
+    arguments, container = split_container(sys.argv)
+    if arguments is None or container not in ("mp4", "ts") or len(arguments) not in (3, 4):
+        print("usage: capture_integration.py [--container mp4|ts] <runner> <analyser> [rate]",
+              file=sys.stderr)
         return 2
-    runner, analyser = sys.argv[1:3]
-    rate = sys.argv[3] if len(sys.argv) == 4 else None
+    runner, analyser = arguments[1:3]
+    rate = arguments[3] if len(arguments) == 4 else None
     runner = str(pathlib.Path(runner).resolve())
     with tempfile.TemporaryDirectory(prefix="lux-av-sync-") as directory:
         root = pathlib.Path(directory)
-        clip = root / "capture.mp4"
+        clip = root / f"capture.{container}"
         capture = root / "capture.json"
         report = root / "report.json"
         result = run([
             sys.executable,
             str(ROOT / "tools/av_sync/generate_clip.py"),
             str(clip),
-            "--container", "mp4",
+            "--container", container,
             "--fps", "25",
             "--sample-rate", "48000",
             "--duration", str(clip_seconds(rate)),
@@ -52,6 +68,9 @@ def main():
         result = run([*invocation, str(clip), str(capture)], cwd=root)
         if result != 0:
             return result
+        if container == "ts" and not opening_flash_is_captured(capture):
+            print("the capture lacks the opening flash of the clip", file=sys.stderr)
+            return 1
         invocation = [
             sys.executable,
             analyser,
@@ -60,6 +79,8 @@ def main():
         ]
         if rate is not None:
             invocation.append("--require-steady-state")
+        if container == "ts":
+            invocation += ["--expected-markers", str(clip_seconds(rate))]
         result = run(invocation)
         if result != 0 or rate is None:
             return result

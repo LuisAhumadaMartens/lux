@@ -178,7 +178,7 @@ endfunction()
 
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "NO_END" "NAME;CLIP;SCENARIO;CHECK_SEEKS;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END;PLAIN_MANIFEST" "NAME;CLIP;SCENARIO;CHECK_SEEKS;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -245,7 +245,9 @@ function(lux_add_evidence_test)
           "${CMAKE_CURRENT_SOURCE_DIR}/${_evidence_SCENARIO}")
       endif()
     endif()
-    if("progressive" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_evidence_CLIP})
+    if(_evidence_PLAIN_MANIFEST)
+      list(APPEND _command --transport http-plain)
+    elseif("progressive" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_evidence_CLIP})
       list(APPEND _command --transport file)
     else()
       list(APPEND _command --transport http)
@@ -266,6 +268,20 @@ endfunction()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  lux_add_evidence_test(NAME headless_plain CLIP stamped-ladder-hls-ts PLAIN_MANIFEST
+    REQUIRE C0 C1 C2 C10 C11)
+  set(_ffprobe ffprobe)
+  if(DEFINED ENV{FFPROBE})
+    set(_ffprobe "$ENV{FFPROBE}")
+  endif()
+  execute_process(COMMAND "${_ffprobe}" -hide_banner -demuxers
+    OUTPUT_VARIABLE _ffprobe_demuxers ERROR_QUIET)
+  if(_ffprobe_demuxers MATCHES "[ \t]D[ \t]+dash[ \t]")
+    lux_add_evidence_test(NAME headless_plain CLIP stamped-ladder-dash PLAIN_MANIFEST
+      REQUIRE C0 C1 C2 C10 C11)
+  else()
+    message(STATUS "DASH plain-manifest evidence requires an ffprobe with the DASH demuxer")
+  endif()
   set(_play_through_rules C0 C1 C2 C4 C5 C6 C7 C10 C11 C12 C13)
   set(_headless_clock_rate_ppm 70000)
   set(_sixty_fps_lateness_us 33333)
@@ -320,9 +336,25 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   lux_make_seek_scenario(fast-paused SEED 3 COUNT 100
     DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms} MODE fast PAUSED
     OUT_VAR _fast_paused)
+  lux_make_seek_scenario(fast-paused-ts SEED 3 COUNT 100
+    DURATION_US ${_seek_range_us} SETTLE_MS 200 MODE fast PAUSED
+    OUT_VAR _fast_paused_ts)
   lux_make_seek_scenario(storm-paused SEED 4 COUNT 100
     DURATION_US ${_seek_range_us} SETTLE_MS 400 STORM PAUSED
     OUT_VAR _storm_paused)
+  lux_make_seek_scenario(accurate-paced SEED 7 COUNT 12
+    DURATION_US ${_seek_range_us} SETTLE_MS 400
+    OUT_VAR _accurate_paced)
+  foreach(_id IN ITEMS
+      stamped-h264-aac-mp4
+      stamped-h264-aac-ts
+      stamped-ladder-hls-ts
+      stamped-ladder-hls-fmp4
+      stamped-ladder-dash)
+    lux_add_evidence_test(NAME seek_paced_accurate_frames CLIP "${_id}"
+      SCENARIO "${_accurate_paced}" CHECK_SEEKS all NO_END ATTEMPTS 1
+      REQUIRE C0 C3 C4 C10 C12)
+  endforeach()
   foreach(_id IN ITEMS stamped-h264-aac-mp4 stamped-vp9-opus-webm)
     lux_add_evidence_test(NAME seek_random_accurate_frames CLIP "${_id}"
       SCENARIO "${_accurate_paused}" CHECK_SEEKS all NO_END
@@ -339,6 +371,15 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   endforeach()
   lux_add_evidence_test(NAME seek_random_accurate_frames CLIP stamped-h264-aac-ts
     SCENARIO "${_accurate_paused_ts}" CHECK_SEEKS all NO_END
+    REQUIRE C0 C3 C4 C10 C12
+    ALLOW replaced_seeks=0)
+  lux_add_evidence_test(NAME seek_random_fast_frames CLIP stamped-h264-aac-ts
+    SCENARIO "${_fast_paused_ts}" CHECK_SEEKS all NO_END
+    REQUIRE C0 C3 C4 C10 C12
+    ALLOW replaced_seeks=0)
+  lux_add_evidence_test(NAME seek_random_fast_nearest_frames CLIP stamped-h264-aac-ts
+    SCENARIO "${_fast_paused_ts}" CHECK_SEEKS all NO_END
+    SET playback.seek.fast_mode_snap=nearest
     REQUIRE C0 C3 C4 C10 C12
     ALLOW replaced_seeks=0)
   lux_add_evidence_test(NAME seek_storm_frames CLIP stamped-h264-aac-ts

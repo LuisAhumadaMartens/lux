@@ -64,11 +64,13 @@ struct FetchConfig {
   int max_manifest_requests = 2;
   int max_init_requests = 2;
   int max_media_requests = 4;
+  int max_media_requests_per_stream = 1;
   int max_prefetch_requests = 2;
   int max_queued_segments_per_stream = 8;
   size_t init_cache_max_entries = 16;
   bool include_credentials = false;
   bool allow_insecure_key_uri = false;
+  uint64_t link_min_sample_bytes = 16384;
   absl::Duration connect_timeout = absl::Seconds(10);
   std::optional<CmcdConfig> cmcd;
 };
@@ -147,11 +149,6 @@ class SegmentSink {
       const manifest::SegmentIndexProvider& provider) = 0;
 };
 
-struct ChunkTiming {
-  uint64_t bytes = 0;
-  absl::Duration arrival_time;
-};
-
 struct TransferSample {
   StreamKind kind = StreamKind::kVideo;
   penumbra::RequestClass request_class = penumbra::RequestClass::kMedia;
@@ -159,7 +156,11 @@ struct TransferSample {
   absl::Duration time_to_first_byte;
   absl::Duration transfer_time;
   bool coarse_timing = false;
-  std::vector<ChunkTiming> chunks;
+};
+
+struct ResponseHints {
+  StreamKind kind = StreamKind::kVideo;
+  penumbra::RequestClass request_class = penumbra::RequestClass::kMedia;
   std::optional<std::int64_t> cmsd_estimated_throughput_kbps;
   std::optional<std::int64_t> cmsd_max_bitrate_kbps;
 };
@@ -172,6 +173,9 @@ class TransferTimingSink {
   virtual ~TransferTimingSink() = default;
 
   virtual void OnTransferSample(const TransferSample& sample) = 0;
+  virtual void OnResponseHints(const ResponseHints& hints) {
+    static_cast<void>(hints);
+  }
 };
 
 class IndexResolver {

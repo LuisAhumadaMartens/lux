@@ -46,6 +46,19 @@ std::optional<MediaTime> AvSyncCapture::PlayerMediaTime() const {
   return MediaTime::FromMicroseconds(value);
 }
 
+std::optional<MediaTime> AvSyncCapture::AudioStartMediaTime(
+    double capture_ms) const {
+  const int64_t first_us =
+      first_audio_capture_us_.load(std::memory_order_acquire);
+  if (first_us == kNoAudioCapture) {
+    return std::nullopt;
+  }
+  const double elapsed_us =
+      std::max((capture_ms * 1000.0) - static_cast<double>(first_us), 0.0);
+  return PlaybackMediaTime(
+      std::chrono::microseconds(static_cast<int64_t>(elapsed_us)));
+}
+
 double AvSyncCapture::CaptureTimeMilliseconds() const {
   return std::chrono::duration<double, std::milli>(
              std::chrono::steady_clock::now() - start_)
@@ -91,9 +104,12 @@ void AvSyncCapture::RecordAudio(int64_t sample_position,
   const double level = std::sqrt(sum / static_cast<double>(samples.size()));
   const std::scoped_lock lock(mutex_);
   if (audio_.empty()) {
-    first_audio_capture_ms_ = capture_ms;
+    first_audio_capture_us_.store(std::llround(capture_ms * 1000.0),
+                                  std::memory_order_release);
   }
-  audio_.push_back({.sample_position = sample_position, .level = level});
+  audio_.push_back({.sample_position = sample_position,
+                    .capture_ms = capture_ms,
+                    .level = level});
 }
 
 std::vector<AvSyncVideoObservation> AvSyncCapture::Video() const {
@@ -104,11 +120,6 @@ std::vector<AvSyncVideoObservation> AvSyncCapture::Video() const {
 std::vector<AvSyncAudioObservation> AvSyncCapture::Audio() const {
   const std::scoped_lock lock(mutex_);
   return audio_;
-}
-
-double AvSyncCapture::FirstAudioCaptureMs() const {
-  const std::scoped_lock lock(mutex_);
-  return first_audio_capture_ms_;
 }
 
 int32_t AvSyncCapture::SampleRate() const {
