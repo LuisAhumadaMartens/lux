@@ -75,6 +75,12 @@ typedef struct lux_statistics {
   uint64_t rendition_switch_count;
   uint64_t dropped_frames;
   double live_latency_ms;
+  uint32_t display_width;
+  uint32_t display_height;
+  uint32_t overload_height;
+  uint32_t rendition_cap_height;
+  uint32_t rendition_cap_reason;
+  uint32_t reserved_limits;
 } lux_statistics;
 
 typedef struct lux_ui_config {

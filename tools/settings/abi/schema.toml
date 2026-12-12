@@ -107,6 +107,22 @@ values = [
   { name = "RenditionSwitchCount", c_name = "RENDITION_SWITCH_COUNT", value = 7 },
   { name = "DroppedFrames", c_name = "DROPPED_FRAMES", value = 8 },
   { name = "LiveLatency", c_name = "LIVE_LATENCY", value = 9 },
+  { name = "DisplayWidth", c_name = "DISPLAY_WIDTH", value = 10 },
+  { name = "DisplayHeight", c_name = "DISPLAY_HEIGHT", value = 11 },
+  { name = "OverloadHeight", c_name = "OVERLOAD_HEIGHT", value = 12 },
+  { name = "RenditionCapHeight", c_name = "RENDITION_CAP_HEIGHT", value = 13 },
+  { name = "RenditionCapReason", c_name = "RENDITION_CAP_REASON", value = 14 },
+]
+
+[[enums]]
+name = "LuxRenditionCapReason"
+c_prefix = "LUX_RENDITION_CAP_REASON_"
+c_type = ""
+swift_type = "UInt32"
+values = [
+  { name = "Display", c_name = "DISPLAY", value = 0 },
+  { name = "Decode", c_name = "DECODE", value = 1 },
+  { name = "Setting", c_name = "SETTING", value = 2 },
 ]
 
 [[enums]]

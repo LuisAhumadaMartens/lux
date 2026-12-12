@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 
 #include "penumbra/interface/port_types.h"
@@ -19,6 +20,47 @@ RenditionShape TallestShape(std::span<const RenditionShape> renditions) {
     }
   }
   return tallest;
+}
+
+std::int32_t TallestHeight(std::span<const RenditionShape> renditions) {
+  std::int32_t tallest = 0;
+  for (const RenditionShape& rendition : renditions) {
+    tallest = std::max(tallest, rendition.height);
+  }
+  return tallest;
+}
+
+std::int32_t LowestHeight(std::span<const RenditionShape> renditions) {
+  std::int32_t lowest = 0;
+  for (const RenditionShape& rendition : renditions) {
+    if (rendition.height > 0 && (lowest == 0 || rendition.height < lowest)) {
+      lowest = rendition.height;
+    }
+  }
+  return lowest;
+}
+
+std::int32_t DisplayCapHeight(std::int32_t viewport_height,
+                              std::span<const RenditionShape> renditions) {
+  std::int32_t smallest_sufficient = 0;
+  for (const RenditionShape& rendition : renditions) {
+    if (rendition.height >= viewport_height && rendition.height > 0 &&
+        (smallest_sufficient == 0 || rendition.height < smallest_sufficient)) {
+      smallest_sufficient = rendition.height;
+    }
+  }
+  return smallest_sufficient;
+}
+
+std::int32_t SettingCapHeight(std::int32_t max_height,
+                              std::span<const RenditionShape> renditions) {
+  std::int32_t below = 0;
+  for (const RenditionShape& rendition : renditions) {
+    if (rendition.height <= max_height) {
+      below = std::max(below, rendition.height);
+    }
+  }
+  return below > 0 ? below : LowestHeight(renditions);
 }
 
 }
@@ -58,6 +100,30 @@ std::int32_t OverloadCap(std::int32_t overload_height,
     return below;
   }
   return lowest == std::numeric_limits<std::int32_t>::max() ? 0 : lowest;
+}
+
+std::optional<HeightCap> LowestHeightCap(
+    const FilterPolicy& policy, std::span<const RenditionShape> renditions) {
+  const std::int32_t tallest = TallestHeight(renditions);
+  std::optional<HeightCap> lowest;
+  const auto consider = [&](std::int32_t height, FilterReason reason) {
+    if (height > 0 && height < tallest &&
+        (!lowest.has_value() || height < lowest->height)) {
+      lowest = HeightCap{.height = height, .reason = reason};
+    }
+  };
+  if (policy.cap_to_viewport && policy.viewport_height_pixels > 0) {
+    consider(DisplayCapHeight(policy.viewport_height_pixels, renditions),
+             FilterReason::kViewport);
+  }
+  if (policy.decode_drop_max_height > 0) {
+    consider(policy.decode_drop_max_height, FilterReason::kDecodeDropCap);
+  }
+  if (policy.max_height > 0) {
+    consider(SettingCapHeight(policy.max_height, renditions),
+             FilterReason::kMaximumHeight);
+  }
+  return lowest;
 }
 
 void ApplyOutputCaps(const penumbra::OutputConditions& output,

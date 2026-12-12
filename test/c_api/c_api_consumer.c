@@ -143,6 +143,30 @@ int RunCConsumerBegin(void) {
       lux_player_get_statistics(player_handle, &statistics) != LUX_STATUS_OK) {
     return 1;
   }
+  const uint64_t limit_bits =
+      (UINT64_C(1) << LUX_STATISTIC_DISPLAY_WIDTH) |
+      (UINT64_C(1) << LUX_STATISTIC_DISPLAY_HEIGHT) |
+      (UINT64_C(1) << LUX_STATISTIC_OVERLOAD_HEIGHT) |
+      (UINT64_C(1) << LUX_STATISTIC_RENDITION_CAP_HEIGHT) |
+      (UINT64_C(1) << LUX_STATISTIC_RENDITION_CAP_REASON);
+  if (statistics.struct_size != sizeof(lux_statistics) ||
+      (statistics.present_mask & limit_bits) != 0) {
+    return 1;
+  }
+  lux_statistics earlier = {
+      .struct_size = (uint32_t)offsetof(lux_statistics, display_width),
+      .rendition_cap_height = 77};
+  if (lux_player_get_statistics(player_handle, &earlier) != LUX_STATUS_OK ||
+      earlier.struct_size != offsetof(lux_statistics, display_width) ||
+      earlier.rendition_cap_height != 77) {
+    return 1;
+  }
+  lux_statistics too_small = {
+      .struct_size = (uint32_t)offsetof(lux_statistics, display_width) - 1};
+  if (lux_player_get_statistics(player_handle, &too_small) !=
+      LUX_STATUS_INVALID_ARGUMENT) {
+    return 1;
+  }
 
   double volume = 0.0;
   uint8_t muted = 0;

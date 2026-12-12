@@ -26,6 +26,7 @@
 #include "umbra/manifest/presentation.h"
 #include "umbra/pipeline/adaptive_source.h"
 #include "umbra/pipeline/sample_source.h"
+#include "umbra/player/statistics.h"
 #include "umbra/settings/platform.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
@@ -76,7 +77,15 @@ class LimitsSink final : public SampleSink {
     error = std::move(detail);
   }
 
+  void OnRenditionCap(penumbra::SeekTicket ticket,
+                      const std::optional<RenditionCap>& cap) override {
+    caps.emplace_back(ticket, cap);
+  }
+
   static constexpr penumbra::SeekTicket kTicket = 7;
+
+  std::vector<std::pair<penumbra::SeekTicket, std::optional<RenditionCap>>>
+      caps;
 
   std::optional<AdaptationLimits> limits = AdaptationLimits{};
   bool opened = false;
@@ -371,6 +380,50 @@ TEST(AdaptationLimitsTest, AnOverloadStillAppliesWithTheDisplayCapOff) {
   harness.Start();
   harness.Steps(8);
   ExpectSettledOn(harness, "p720");
+}
+
+TEST(AdaptationLimitsTest, TheDisplayCapIsReportedToTheSink) {
+  LadderHarness harness;
+  harness.Sink().limits = Limits(1280, 720);
+  harness.Start();
+  harness.Steps(6);
+  ASSERT_FALSE(harness.Sink().caps.empty());
+  for (const auto& [ticket, cap] : harness.Sink().caps) {
+    EXPECT_EQ(ticket, LimitsSink::kTicket);
+    ASSERT_TRUE(cap.has_value());
+    EXPECT_EQ(cap->height, 720);
+    EXPECT_EQ(cap->reason, player::RenditionCapReason::kDisplay);
+  }
+}
+
+TEST(AdaptationLimitsTest, AnOverloadBelowTheDisplayIsReportedAsDecode) {
+  LadderHarness harness;
+  harness.Sink().limits = Limits(1920, 1080, 720);
+  harness.Start();
+  harness.Steps(6);
+  ASSERT_FALSE(harness.Sink().caps.empty());
+  const auto& cap = harness.Sink().caps.back().second;
+  ASSERT_TRUE(cap.has_value());
+  EXPECT_EQ(cap->height, 360);
+  EXPECT_EQ(cap->reason, player::RenditionCapReason::kDecode);
+}
+
+TEST(AdaptationLimitsTest, NoLimitReportsNoCap) {
+  LadderHarness harness;
+  harness.Start();
+  harness.Steps(6);
+  ASSERT_FALSE(harness.Sink().caps.empty());
+  for (const auto& entry : harness.Sink().caps) {
+    EXPECT_FALSE(entry.second.has_value());
+  }
+}
+
+TEST(AdaptationLimitsTest, AManualSelectionReportsNothing) {
+  LadderHarness harness(std::nullopt, 60'000);
+  harness.Sink().limits = Limits(1280, 720, 0, true, false);
+  harness.Start();
+  harness.Steps(6);
+  EXPECT_TRUE(harness.Sink().caps.empty());
 }
 
 TEST(AdaptationLimitsTest, ManualSelectionIsKeptThroughTenTransfers) {
