@@ -122,6 +122,9 @@ class FakeAudioOutputDriver final : public AudioOutputDriver {
     if (!state_->format.has_value()) {
       return absl::FailedPreconditionError("the audio output is not open");
     }
+    if (!state_->write_status.ok()) {
+      return state_->write_status;
+    }
     state_->writes.emplace_back(
         epoch, std::vector<float>(interleaved.begin(), interleaved.end()));
     return absl::OkStatus();

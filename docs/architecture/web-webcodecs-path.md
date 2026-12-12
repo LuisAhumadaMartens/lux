@@ -251,6 +251,16 @@ latency      = max(queued_now, 0) / sample_rate + base_latency + output_latency
 player feeds the latency to its clock with the read time the ring recorded, as on the desktop, and slews changes
 larger than its threshold.
 
+The sink reads whole frames of interleaved 32-bit float audio. Each demand can read at most one second of
+audio and transfer at most 1 MiB. It samples the context time just before the read. A successful write records
+the latency for that read. An empty ring or a demand for zero frames leaves the previous latency in place,
+because the reference player still has the previous read time. Latency is unknown before the first write,
+after a flush or stop, or when the timing cannot be represented.
+
+On a flush the sink calls `Discard` and remembers the new epoch. An outstanding demand from an earlier epoch
+is dropped before it can read the ring. A failed write reports an output error with the recreate recovery hint.
+Stopping the sink detaches the demand handler before closing the driver and releasing the source.
+
 ### States of an `AudioOutputDriver`
 
 | State | Meaning | Reached by |
