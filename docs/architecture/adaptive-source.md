@@ -453,8 +453,13 @@ opening English segment and the Spanish segment at the four-second splice.
 The evidence checker requires all 300 stamped video frames in order, with the
 expected media timestamps and within the frame lateness limit. It also checks
 the joins between recorded audio spans, normal playback completion and no
-`waiting` events after startup. Identifying the new language in the output
-records and verifying the switch on Apple's `bipbop_16x9` stream remain open.
+`waiting` events after startup. Identifying the new language at the DASH audio
+sink remains open under issue 980.
+
+The Apple `bipbop_16x9` conformance run switches from muxed tones to alternate
+speech, changes video quality while retaining the speech, then switches back to
+tones. The run checks the decoded audio and requires continuous video with no
+playback restart. The local verification recorded zero dropped frames.
 
 ## Restarting one track
 
