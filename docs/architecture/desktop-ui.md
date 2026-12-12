@@ -276,8 +276,9 @@ cue-box fields of the cue model, and each format's adapter fills them:
   safe rectangle breaks at a space, and a line break in the cue text starts a new line. A word wider than the box
   keeps its own line and is clipped by the frame.
 - **Vertical position.** A cue with `snap_to_lines` places its box on a line of one-line height. Line 0 is the top,
-  and a negative line counts from the bottom to the first line of the cue. If the box would extend below the
-  viewport, it moves up in whole line steps until it fits. A cue with `line_auto` starts at line −1.
+  and a negative line counts from the bottom to the first line of the cue. When a requested line would put the
+  box outside the safe rectangle, the layout keeps the grid and uses the nearest row where the box fits, if
+  there is one. A cue with `line_auto` starts at line −1.
   Otherwise `line` is a per cent of the frame height, and `line_alignment` says whether the box starts at,
   is centred on or ends at that point. See the [WebVTT cue settings algorithm](https://w3c.github.io/webvtt/#apply-webvtt-cue-settings).
 - **Horizontal position.** `position` is a per cent of the frame width and `position_alignment` says whether the box
@@ -285,7 +286,8 @@ cue-box fields of the cue model, and each format's adapter fills them:
   cue that kept the default position of 50 per cent sits at the start, centre or end of the frame to match. For a
   right-to-left cue, `start` and `end` swap.
 - **Overlap.** Boxes that overlap in the same region move by one line at a time, towards the top for cues on a
-  bottom line and towards the bottom otherwise.
+  bottom line and towards the bottom otherwise. A snapped box reverses direction if the next full step would
+  take it outside the available space.
 - **CEA-608.** The decoder reports the first row that holds text and the smallest indent among its rows. The cue
   starts at that row of 15 and that column of 32, and each row keeps its indent relative to the smallest. Empty rows
   between text rows are not kept.
