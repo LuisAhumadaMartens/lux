@@ -17,7 +17,7 @@ export class FakeMediaPlayer extends EventTarget {
     this.error = null;
     this.autoplay = false;
     this.tracks = [];
-    this.statistics = { droppedFrames: 3, averagePlaybackBitrateKbps: 1200, renditionSwitchCount: 2 };
+    this.statistics = { droppedFrames: 3, averagePlaybackBitrateKbps: 1200, renditionSwitchCount: 2, displayWidth: 1280, displayHeight: 720, renditionCapHeight: 720, renditionCapReason: "display" };
     this.calls = [];
   }
 

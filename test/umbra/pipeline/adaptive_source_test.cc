@@ -313,10 +313,25 @@ class RecordingSink : public SampleSink {
       on_end();
     }
   }
+  void OnMediaDelivered(penumbra::SeekTicket ticket, uint32_t track_id,
+                        const DeliveredMedia& value) override {
+    delivered.push_back({.ticket = ticket,
+                         .track_id = track_id,
+                         .samples_before = samples.size(),
+                         .media = value});
+  }
   void OnSourceError(base::ErrorDetail value) override {
     error = std::move(value);
   }
 
+  struct Delivery {
+    penumbra::SeekTicket ticket;
+    uint32_t track_id;
+    size_t samples_before;
+    DeliveredMedia media;
+  };
+
+  std::vector<Delivery> delivered;
   std::optional<penumbra::MediaTime> position;
   std::optional<double> rate;
   bool starved = false;
@@ -2064,6 +2079,114 @@ TEST(AdaptiveSourceTest, DemuxesAndDeliversFetchedDashSegment) {
   EXPECT_FALSE(sink->error.has_value());
 }
 
+TEST(AdaptiveSourceTest, ReportsEachFetchedSegmentBeforeItsFirstSample) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  ASSERT_FALSE(fixture.empty());
+  penumbra::test::HttpScript script;
+  script.request_start = absl::Milliseconds(0);
+  script.response_start = absl::Milliseconds(1);
+  script.completion = absl::Milliseconds(2);
+  penumbra::HttpChunk chunk;
+  chunk.data = penumbra::SharedBytes::Adopt(fixture);
+  chunk.arrival_time = absl::Milliseconds(2);
+  script.chunks.push_back(std::move(chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+  EXPECT_TRUE(sink->delivered.empty());
+
+  runner->PostTask([&source] {
+    source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+  });
+  environment.RunUntilIdle();
+  for (int round = 0; round < 8; ++round) {
+    transport->Pump();
+    environment.RunUntilIdle();
+  }
+  ASSERT_FALSE(sink->samples.empty());
+  ASSERT_EQ(sink->delivered.size(), 3U);
+  for (size_t index = 0; index < sink->delivered.size(); ++index) {
+    SCOPED_TRACE(index);
+    const RecordingSink::Delivery& delivery = sink->delivered.at(index);
+    EXPECT_EQ(delivery.ticket, 1U);
+    EXPECT_EQ(delivery.track_id, 1U);
+    if (index == 0) {
+      EXPECT_EQ(delivery.samples_before, 0U);
+    } else {
+      EXPECT_GT(delivery.samples_before,
+                sink->delivered.at(index - 1).samples_before);
+    }
+    EXPECT_EQ(delivery.media.type, penumbra::StreamType::kVideo);
+    EXPECT_EQ(delivery.media.rendition_id, "video");
+    EXPECT_EQ(delivery.media.bitrate_bps, 1'000'000);
+    EXPECT_EQ(delivery.media.bytes, fixture.size());
+    EXPECT_EQ(delivery.media.start, penumbra::MediaTime::FromSeconds(
+                                        static_cast<int64_t>(index) * 4));
+    EXPECT_EQ(delivery.media.duration, penumbra::TimeDelta::FromSeconds(4));
+  }
+}
+
+TEST(AdaptiveSourceTest, ReportsASegmentWhenItsFirstSampleIsGranted) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeConfig(environment);
+  auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  const std::vector<uint8_t> fixture = ReadFixture("fragmented_sidx.mp4");
+  ASSERT_FALSE(fixture.empty());
+  penumbra::test::HttpScript script;
+  script.request_start = absl::Milliseconds(0);
+  script.response_start = absl::Milliseconds(1);
+  script.completion = absl::Milliseconds(2);
+  penumbra::HttpChunk chunk;
+  chunk.data = penumbra::SharedBytes::Adopt(fixture);
+  chunk.arrival_time = absl::Milliseconds(2);
+  script.chunks.push_back(std::move(chunk));
+  ASSERT_TRUE(transport->SetScript(std::move(script)).ok());
+  config.transport = transport;
+  auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  auto sink = std::make_shared<RecordingSink>();
+  sink->position = penumbra::MediaTime::Zero();
+  runner->PostTask([&source, sink] { source->Open(sink); });
+  environment.RunUntilIdle();
+  transport->Pump();
+  environment.RunUntilIdle();
+  ASSERT_TRUE(sink->opened);
+
+  for (size_t grants = 0; grants < 4000 && sink->delivered.size() < 3;
+       ++grants) {
+    runner->PostTask([&source] { source->RequestSamples(1, 1, 1); });
+    environment.RunUntilIdle();
+    transport->Pump();
+    environment.RunUntilIdle();
+  }
+  ASSERT_EQ(sink->delivered.size(), 3U);
+  EXPECT_EQ(sink->delivered.at(0).samples_before, 0U);
+  EXPECT_GT(sink->delivered.at(1).samples_before,
+            sink->delivered.at(0).samples_before);
+  EXPECT_GT(sink->delivered.at(2).samples_before,
+            sink->delivered.at(1).samples_before);
+  EXPECT_EQ(sink->delivered.at(2).samples_before + 1, sink->samples.size());
+  EXPECT_EQ(sink->delivered.at(1).media.start,
+            penumbra::MediaTime::FromSeconds(4));
+  EXPECT_EQ(sink->delivered.at(2).media.start,
+            penumbra::MediaTime::FromSeconds(8));
+}
+
 TEST(AdaptiveSourceTest, AutomaticRenditionIsDecidedWithoutAPlaybackPosition) {
   for (const auto& [known_position, bind_ticket] :
        {std::pair{false, true}, std::pair{true, false},
@@ -2979,12 +3102,63 @@ settings::Snapshot StartupSnapshot(std::int64_t default_bandwidth_bps,
   return store.TakeSnapshot();
 }
 
+class StartupLimitsSink final : public RecordingSink {
+ public:
+  explicit StartupLimitsSink(std::optional<AdaptationLimits> limits)
+      : limits_(limits) {}
+
+  [[nodiscard]] std::optional<AdaptationLimits> StartupAdaptationLimits()
+      override {
+    ++startup_pulls;
+    return limits_;
+  }
+
+  int startup_pulls = 0;
+
+ private:
+  std::optional<AdaptationLimits> limits_;
+};
+
+void SetLadderHeights(AdaptiveSourceConfig& config,
+                      const std::map<std::string, std::int32_t>& heights) {
+  manifest::Presentation presentation = *config.presentation;
+  manifest::Period period = *presentation.periods.front();
+  manifest::SwitchingSet video = *period.switching_sets.front();
+  for (auto& track : video.tracks) {
+    manifest::Track edited = *track;
+    const std::int32_t height = heights.at(edited.id.Value());
+    edited.format =
+        manifest::VideoTrackFormat{.width = height * 16 / 9,
+                                   .height = height,
+                                   .frame_rate = std::nullopt,
+                                   .bit_depth = 0,
+                                   .range = manifest::VideoRange::kUnspecified,
+                                   .color = {},
+                                   .dolby_vision = std::nullopt};
+    track = manifest::Freeze(std::move(edited));
+  }
+  period.switching_sets.front() = manifest::Freeze(std::move(video));
+  presentation.periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+}
+
+const std::map<std::string, std::int32_t> kLadderHeights = {{"r8000", 1080},
+                                                            {"r5000", 720},
+                                                            {"r1500", 540},
+                                                            {"r600", 360},
+                                                            {"r300", 240}};
+
 std::string FirstVideoRenditionOf(
     const std::vector<std::pair<std::string, std::int64_t>>& ladder,
     const std::optional<settings::Snapshot>& snapshot,
-    const std::shared_ptr<abr::BandwidthEstimator>& estimator = nullptr) {
+    const std::shared_ptr<abr::BandwidthEstimator>& estimator = nullptr,
+    const std::optional<AdaptationLimits>& limits = std::nullopt) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeLadderConfig(environment, ladder);
+  if (limits.has_value()) {
+    SetLadderHeights(config, kLadderHeights);
+  }
   config.settings = snapshot;
   config.bandwidth_estimator = estimator;
   const auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
@@ -2996,8 +3170,12 @@ std::string FirstVideoRenditionOf(
     return {};
   }
   auto source = std::move(*created);
-  runner->PostTask([&] { source->Open(std::make_shared<RecordingSink>()); });
+  const auto sink = std::make_shared<StartupLimitsSink>(limits);
+  runner->PostTask([&] { source->Open(sink); });
   environment.RunUntilIdle();
+  if (limits.has_value()) {
+    EXPECT_EQ(sink->startup_pulls, 1);
+  }
   const std::string selected = source->SelectedVideoTrackId();
   EXPECT_FALSE(transport->Requests().empty());
   if (!transport->Requests().empty()) {
@@ -3028,6 +3206,45 @@ TEST(AdaptiveSourceStartupTest, ConfiguredDefaultBandwidthMovesTheStartRung) {
   EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder,
                                   StartupSnapshot(100'000, true)),
             "r300");
+}
+
+AdaptationLimits SmallDisplayLimits(bool cap_to_display) {
+  return {
+      .automatic = true,
+      .cap_to_display = cap_to_display,
+      .output = {
+          .display_width = 640, .display_height = 360, .overload_height = 0}};
+}
+
+TEST(AdaptiveSourceStartupTest, DisplayCapBoundsTheFirstRendition) {
+  const auto ten_megabits = StartupSnapshot(10'000'000, true);
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder, ten_megabits, nullptr,
+                                  SmallDisplayLimits(true)),
+            "r600");
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder, ten_megabits, nullptr,
+                                  SmallDisplayLimits(false)),
+            "r5000");
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder, ten_megabits, nullptr,
+                                  AdaptationLimits{}),
+            "r5000");
+}
+
+TEST(AdaptiveSourceStartupTest, DisplayCapAppliesWhateverTheManifestOrder) {
+  const std::vector<std::pair<std::string, std::int64_t>> lowest_first(
+      kHighestFirstLadder.rbegin(), kHighestFirstLadder.rend());
+  EXPECT_EQ(
+      FirstVideoRenditionOf(lowest_first, StartupSnapshot(10'000'000, true),
+                            nullptr, SmallDisplayLimits(true)),
+      "r600");
+}
+
+TEST(AdaptiveSourceStartupTest, OverloadHeightBoundsTheFirstRendition) {
+  AdaptationLimits limits;
+  limits.output.overload_height = 720;
+  EXPECT_EQ(
+      FirstVideoRenditionOf(kHighestFirstLadder,
+                            StartupSnapshot(10'000'000, true), nullptr, limits),
+      "r1500");
 }
 
 TEST(AdaptiveSourceStartupTest, ManifestOrderDoesNotChangeTheStartRung) {

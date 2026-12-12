@@ -504,6 +504,21 @@ class ClockRateTest(unittest.TestCase):
         slow[0] = clock_record(SECOND, 1, 0, 2_000_000)
         self.assertEqual(self.check(slow).status, evidence.FAILED)
 
+    def test_a_fixed_rate_run_must_measure_the_requested_rate(self):
+        for rate in (500_000, 2_000_000):
+            with self.subTest(rate=rate):
+                self.assertEqual(self.check(
+                    running(rate=rate), clock_rate_millionths=rate
+                ).status, evidence.PASSED)
+                outcome = self.check(running(), clock_rate_millionths=rate)
+                self.assertEqual(outcome.status, evidence.FAILED)
+                self.assertIn(f"requires {rate}", outcome.message)
+
+    def test_a_fixed_rate_run_must_still_have_a_measurable_stretch(self):
+        outcome = self.check(
+            [clock_record(SECOND, 1, 0, 500_000)], clock_rate_millionths=500_000)
+        self.assertEqual(outcome.status, evidence.NOT_EVALUATED)
+
     def test_a_held_clock_is_not_measured(self):
         lines = [clock_record(SECOND, 1, 0, 0)] + [
             presented(SECOND + number * 100 * MS, 1, number, clock=0)

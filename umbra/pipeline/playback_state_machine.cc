@@ -33,6 +33,7 @@
 #include "umbra/base/status.h"
 #include "umbra/demux/demuxer.h"
 #include "umbra/observability/evidence_format.h"
+#include "umbra/observability/metrics.h"
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/memory_profile.h"
@@ -42,6 +43,7 @@
 #include "umbra/pipeline/track_switch.h"
 #include "umbra/player/media_error.h"
 #include "umbra/player/media_state.h"
+#include "umbra/player/statistics.h"
 #include "umbra/player/tracks.h"
 
 namespace umbra::pipeline {
@@ -216,6 +218,15 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
     return machine->CurrentAdaptationLimits();
   }
 
+  [[nodiscard]] std::optional<AdaptationLimits> StartupAdaptationLimits()
+      override {
+    PlaybackStateMachine* machine = Live();
+    if (machine == nullptr || machine->shut_down_) {
+      return std::nullopt;
+    }
+    return machine->CurrentAdaptationLimits();
+  }
+
   void OnOpened(SourceDescription description) override {
     if (PlaybackStateMachine* machine = Live()) {
       machine->OnSourceOpened(std::move(description));
@@ -258,6 +269,20 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
   void OnEndOfStream(penumbra::SeekTicket ticket, uint32_t track_id) override {
     if (PlaybackStateMachine* machine = Live()) {
       machine->OnSourceEndOfStream(ticket, track_id);
+    }
+  }
+
+  void OnRenditionCap(penumbra::SeekTicket ticket,
+                      const std::optional<RenditionCap>& cap) override {
+    if (PlaybackStateMachine* machine = Live()) {
+      machine->OnSourceRenditionCap(ticket, cap);
+    }
+  }
+
+  void OnMediaDelivered(penumbra::SeekTicket ticket, uint32_t track_id,
+                        const DeliveredMedia& media) override {
+    if (PlaybackStateMachine* machine = Live()) {
+      machine->OnSourceMediaDelivered(ticket, track_id, media);
     }
   }
 
@@ -768,6 +793,8 @@ void PlaybackStateMachine::AbortAndReset() {
   const penumbra::MediaTime previous_position = position_;
   TearDownPipeline();
   output_conditions_.Reset();
+  ReportOutputConditions();
+  ReportRenditionCap(std::nullopt);
   error_.reset();
   ready_ = ReadyState::kHaveNothing;
   opened_ = false;
@@ -1217,7 +1244,7 @@ void PlaybackStateMachine::RefreshPosition() {
     return;
   }
   AccountDroppedFrames(*snapshot);
-  output_conditions_.Observe(snapshot->output);
+  ObserveOutputConditions(snapshot->output);
   if (playback_ended_ || seeking_ || error_.has_value()) {
     return;
   }
@@ -1242,7 +1269,7 @@ AdaptationLimits PlaybackStateMachine::CurrentAdaptationLimits() {
   if (player_ != nullptr) {
     const auto snapshot = player_->GetSnapshot();
     if (snapshot.ok()) {
-      output_conditions_.Observe(snapshot->output);
+      ObserveOutputConditions(snapshot->output);
     }
   }
   AdaptationLimits limits = config_.adaptation_limits
@@ -1711,6 +1738,10 @@ void PlaybackStateMachine::OnSourceOpened(SourceDescription description) {
     return;
   }
   description_.streams = std::move(usable);
+  delivery_accounting_.Reset(std::ranges::any_of(
+      description_.streams, [](const penumbra::StreamConfig& stream) {
+        return stream.info.type() == penumbra::StreamType::kVideo;
+      }));
   description_.audio_tracks = std::move(description.audio_tracks);
   description_.video_tracks = std::move(description.video_tracks);
   description_.duration = description.duration;
@@ -1850,6 +1881,64 @@ void PlaybackStateMachine::OnSourceSamples(
     return;
   }
   Reevaluate();
+}
+
+void PlaybackStateMachine::OnSourceRenditionCap(
+    penumbra::SeekTicket ticket, const std::optional<RenditionCap>& cap) {
+  assert(sequence_.CalledOnValidSequence());
+  if (ticket != source_ticket_ || !opened_ || shut_down_) {
+    return;
+  }
+  ReportRenditionCap(cap);
+}
+
+void PlaybackStateMachine::ObserveOutputConditions(
+    const penumbra::OutputConditions& reported) {
+  if (output_conditions_.Observe(reported)) {
+    ReportOutputConditions();
+  }
+}
+
+void PlaybackStateMachine::ReportOutputConditions() {
+  const penumbra::OutputConditions& current = output_conditions_.Current();
+  if (current == reported_output_conditions_) {
+    return;
+  }
+  reported_output_conditions_ = current;
+  if (config_.on_metric) {
+    config_.on_metric(observability::OutputConditionsUpdate{
+        .display_width = current.display_width,
+        .display_height = current.display_height,
+        .overload_height = current.overload_height});
+  }
+}
+
+void PlaybackStateMachine::ReportRenditionCap(
+    const std::optional<RenditionCap>& cap) {
+  if (cap == reported_rendition_cap_) {
+    return;
+  }
+  reported_rendition_cap_ = cap;
+  if (config_.on_metric) {
+    config_.on_metric(observability::RenditionCapUpdate{
+        .cap_height = cap.has_value() ? cap->height : 0,
+        .reason = cap.has_value() ? cap->reason
+                                  : player::RenditionCapReason::kDisplay});
+  }
+}
+
+void PlaybackStateMachine::OnSourceMediaDelivered(penumbra::SeekTicket ticket,
+                                                  uint32_t track_id,
+                                                  const DeliveredMedia& media) {
+  assert(sequence_.CalledOnValidSequence());
+  if (ticket != source_ticket_ || !opened_ || !config_.on_metric ||
+      shut_down_) {
+    return;
+  }
+  for (const observability::MetricsEvent& event :
+       delivery_accounting_.Account(track_id, media)) {
+    config_.on_metric(event);
+  }
 }
 
 bool PlaybackStateMachine::AppendReplacement(

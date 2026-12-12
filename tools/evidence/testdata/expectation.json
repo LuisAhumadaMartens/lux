@@ -2,6 +2,7 @@
   "schema": 1,
   "require": ["C1", "C2", "C5", "C7", "C10", "C11", "C12"],
   "ends": true,
+  "clock_rate_millionths": 1000000,
   "video": {
     "track": 1,
     "frame_rate": [30000, 1001],

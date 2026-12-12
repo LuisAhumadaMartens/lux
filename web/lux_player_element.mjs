@@ -22,6 +22,11 @@ export const DEFAULT_LABELS = Object.freeze({
   droppedFrames: "Dropped frames",
   bitrate: "Bitrate (kbit/s)",
   switches: "Rendition switches",
+  display: "Display",
+  cappedAt: "Capped at",
+  capDisplay: "display",
+  capDecode: "decode",
+  capSetting: "setting",
   player: "Media player",
   pictureInPicture: "Picture in picture",
   rotateHint: "Rotate your device to landscape for the full picture",
@@ -1986,6 +1991,16 @@ export class LuxPlayerElement extends HTMLElement {
     rows.push([this.#labels.droppedFrames, value(snapshot?.droppedFrames)]);
     rows.push([this.#labels.bitrate, value(snapshot?.averagePlaybackBitrateKbps)]);
     rows.push([this.#labels.switches, value(snapshot?.renditionSwitchCount)]);
+    const displayWidth = snapshot?.displayWidth ?? null;
+    const displayHeight = snapshot?.displayHeight ?? null;
+    if (displayWidth !== null && displayHeight !== null) {
+      rows.push([this.#labels.display, `${displayWidth}×${displayHeight}`]);
+    }
+    const capHeight = snapshot?.renditionCapHeight ?? null;
+    if (capHeight !== null) {
+      const reason = { display: this.#labels.capDisplay, decode: this.#labels.capDecode, setting: this.#labels.capSetting }[snapshot.renditionCapReason];
+      rows.push([this.#labels.cappedAt, reason === undefined ? `${capHeight}p` : `${capHeight}p (${reason})`]);
+    }
     for (const [label, extra] of Object.entries(this.#statsExtras)) {
       rows.push([label, String(extra)]);
     }

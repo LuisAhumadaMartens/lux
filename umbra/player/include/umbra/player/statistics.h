@@ -17,10 +17,26 @@ struct Statistic {
   MetricStability stability = MetricStability::kStable;
 };
 
+enum class RenditionCapReason {
+  kDisplay,
+  kDecode,
+  kSetting,
+};
+
 struct UnstableDebugStatistics {
   Statistic<std::uint64_t> events_received{
       .value = std::nullopt, .stability = MetricStability::kUnstable};
   Statistic<std::int64_t> last_event_timestamp_ms{
+      .value = std::nullopt, .stability = MetricStability::kUnstable};
+  Statistic<std::int32_t> display_width{
+      .value = std::nullopt, .stability = MetricStability::kUnstable};
+  Statistic<std::int32_t> display_height{
+      .value = std::nullopt, .stability = MetricStability::kUnstable};
+  Statistic<std::int32_t> overload_height{
+      .value = std::nullopt, .stability = MetricStability::kUnstable};
+  Statistic<std::int32_t> rendition_cap_height{
+      .value = std::nullopt, .stability = MetricStability::kUnstable};
+  Statistic<RenditionCapReason> rendition_cap_reason{
       .value = std::nullopt, .stability = MetricStability::kUnstable};
 };
 
