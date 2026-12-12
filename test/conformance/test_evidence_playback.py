@@ -281,6 +281,7 @@ class PlaybackTest(unittest.TestCase):
 
     def test_every_presented_stamp_must_match_the_stream_at_its_segment(self):
         for sequence, expected, detail in (
+                ("0", 1, f"frame {FRAMES // 2} lies outside the expected segments"),
                 ("0,0", 0, "evidence: passed"),
                 ("0,1", 1, f"frame {FRAMES // 2} in segment 1 expected stream 1, found 0"),
                 ("0,0,0", 1, f"expected {FRAMES * 3 // 2} stamped frames, found {FRAMES}")):
@@ -438,12 +439,12 @@ class FromRunTest(unittest.TestCase):
         self.workspace.output.rename(self.first)
         self.workspace.output = self.workspace.directory / "second"
 
-    def run_fault(self, fault, expected):
+    def run_fault(self, fault, expected, *arguments):
         return invoke([
             "--from-run", str(self.first),
             "--output", str(self.workspace.output),
             "--require", REQUIRED, "--fault", fault,
-            "--expect-failed", expected])
+            "--expect-failed", expected, *arguments])
 
     def test_each_fault_passes_when_the_named_rule_fails(self):
         for fault, expected in (
@@ -456,6 +457,12 @@ class FromRunTest(unittest.TestCase):
         status, output, _ = self.run_fault("audio-gap", "C1")
         self.assertEqual(status, 1)
         self.assertIn("expected to fail C1 but failed C7", output)
+
+    def test_a_fault_rejects_a_playback_stream_sequence(self):
+        status, _, errors = self.run_fault(
+            "drop-frame", "C1,C2", "--stream-sequence", "0", "--frames-per-segment", str(FRAMES))
+        self.assertEqual(status, 2)
+        self.assertIn("--stream-sequence needs a playback run", errors)
 
     def test_a_fault_the_checker_misses_does_not_pass(self):
         lenient = Workspace(self)
