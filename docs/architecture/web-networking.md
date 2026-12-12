@@ -31,8 +31,8 @@ head, so completion metrics can report a protocol when the head reports
 `unknown`.
 
 After a body completes, the transport looks up the request's Resource Timing
-entry by the URL that fetch received, taking the last unconsumed entry that
-starts at or after the request. The entry's `responseEnd` is the reported
+entry by the URL that fetch received before redirects. It uses an unconsumed
+entry that starts at or after fetch was called. The entry's `responseEnd` is the reported
 completion and its `responseStart` is the reported response start, so the
 transfer is timed by the browser's network stack and not by when the page's
 main thread reads the stream. The engine's task pump runs on that thread, and
@@ -41,10 +41,10 @@ cross-origin response without `Timing-Allow-Origin` reports a zero
 `responseStart`; the transport then uses the entry's `startTime`, which still
 bounds the busy interval. A response is a cache hit when its `transferSize` is
 0 and its `decodedBodySize` is not, and the flag reaches `HttpMetrics`. Without
-an entry the transport keeps the timestamps of the stream reads. Timing stays
-marked coarse in both cases. The transport raises the page's Resource Timing
-buffer to 1,000 entries while a transport exists and doubles it each time the
-browser reports it full, clearing the buffer when it reaches 8,000 entries.
+a usable entry, or when overlapping requests for the same URL make attribution
+ambiguous, the transport keeps the timestamps of the stream reads. Timing stays
+marked coarse in both cases. A performance observer receives resource entries
+even when the page's Resource Timing buffer is full.
 
 ## CORS and exposed headers
 

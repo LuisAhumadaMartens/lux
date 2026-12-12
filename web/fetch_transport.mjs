@@ -19,10 +19,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
     throw new TypeError("invalid fetch credentials mode");
   }
   const transfers = new Set();
-  const consumed = new WeakSet();
   let stopped = false;
-  const timingFor = (url, notBefore) => lastResourceTiming(url, notBefore, consumed);
-  const releaseBuffer = keepResourceTimingBuffer();
 
   function start(request, callbacks) {
     if (stopped) {
@@ -57,7 +54,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       resume: null,
       timeout: null,
       requestStart: performance.now(),
-      timingUrl: absoluteUrl(request.url),
+      timing: null,
       responseStart: null,
       bodyBytes: 0
     };
@@ -109,8 +106,8 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
         }
         init.signal = controller.signal;
         init.redirect = "follow";
-        transfer.timingUrl = absoluteUrl(url);
         transfer.timeout = setTimeout(() => controller.abort("connect timeout"), request.connectTimeoutMs);
+        transfer.timing = trackResourceTiming(absoluteUrl(url));
         response = await fetchFunction(url, init);
       } catch (error) {
         if (transfer.cancelled || controller.signal.aborted) {
@@ -149,7 +146,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
         protocol: protocolFor(finalUrl)
       });
       if (!response.body || request.method === "HEAD") {
-        finish();
+        await finish();
         return;
       }
       transfer.reader = response.body.getReader();
@@ -168,7 +165,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
           return;
         }
         if (result.done) {
-          finish();
+          await finish();
           return;
         }
         if (transfer.cancelled) {
@@ -180,17 +177,17 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       }
     };
 
-    const finish = () => {
+    const finish = async () => {
       if (transfer.terminal || transfer.cancelled) {
         return;
       }
-      transfer.terminal = true;
       let completion = performance.now();
       let responseStart = transfer.responseStart ?? completion;
-      const timing = timingFor(transfer.timingUrl, transfer.requestStart);
+      const timing = await transfer.timing?.complete(responseStart, completion);
+      if (transfer.cancelled) return;
+      transfer.terminal = true;
       let cacheHit = false;
       if (timing) {
-        consumed.add(timing);
         responseStart = timing.responseStart > 0 ? timing.responseStart : timing.startTime;
         completion = Math.max(timing.responseEnd, responseStart);
         cacheHit = timing.transferSize === 0 && timing.decodedBodySize > 0;
@@ -212,6 +209,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       fail("UNAVAILABLE", `fetch transport failure: ${String(error)}`);
     }).finally(() => {
       transfer.terminal = true;
+      transfer.timing?.release();
       transfers.delete(transfer);
       callbacks.ended?.();
     });
@@ -247,7 +245,6 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
 
   function finish() {
     stopped = true;
-    releaseBuffer();
     for (const transfer of transfers) {
       transfer.cancelled = true;
       transfer.controller.abort();
@@ -360,66 +357,75 @@ function absoluteUrl(url) {
 }
 
 function protocolFor(url) {
-  const timing = lastResourceTiming(url, 0, null);
+  const timing = performance.getEntriesByName?.(url, "resource").at(-1);
   return timing?.nextHopProtocol ? protocolFromName(timing.nextHopProtocol) : "unknown";
 }
 
-function lastResourceTiming(url, notBefore, consumed) {
-  if (typeof performance === "undefined" || typeof performance.getEntriesByName !== "function") {
-    return undefined;
-  }
-  const entries = performance.getEntriesByName(url, "resource");
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index];
-    if (entry.startTime < notBefore) {
-      return undefined;
-    }
-    if (!consumed?.has(entry) && entry.responseEnd > 0) {
-      return entry;
-    }
-  }
-  return undefined;
-}
+const timingStates = new WeakMap();
 
-const RESOURCE_TIMING_BUFFER_START = 1000;
-const RESOURCE_TIMING_BUFFER_LIMIT = 8000;
-const bufferStates = new WeakMap();
-
-function keepResourceTimingBuffer() {
-  if (typeof performance === "undefined" || typeof performance.setResourceTimingBufferSize !== "function" ||
-      typeof performance.addEventListener !== "function") {
-    return () => {};
-  }
+function trackResourceTiming(url) {
   const target = performance;
-  let state = bufferStates.get(target);
+  let state = timingStates.get(target);
   if (!state) {
-    state = { count: 0, size: RESOURCE_TIMING_BUFFER_START, listener: null };
-    bufferStates.set(target, state);
+    state = { active: new Map(), consumed: new WeakSet(), observer: null };
+    timingStates.set(target, state);
   }
-  if (state.count === 0) {
-    state.size = RESOURCE_TIMING_BUFFER_START;
-    target.setResourceTimingBufferSize(state.size);
-    state.listener = () => {
-      if (state.size >= RESOURCE_TIMING_BUFFER_LIMIT) {
-        target.clearResourceTimings();
-      } else {
-        state.size *= 2;
+  if (state.active.size === 0 && globalThis.PerformanceObserver?.supportedEntryTypes?.includes("resource")) {
+    state.observer = new PerformanceObserver(list => recordResourceTimings(state, list.getEntries()));
+    state.observer.observe({ type: "resource" });
+  }
+  let requests = state.active.get(url);
+  if (!requests) {
+    requests = new Set();
+    state.active.set(url, requests);
+  }
+  const request = { start: target.now(), entry: null, ambiguous: requests.size > 0, ready: null };
+  for (const other of requests) other.ambiguous = true;
+  requests.add(request);
+  return {
+    async complete(head, end) {
+      recordResourceTimings(state, state.observer?.takeRecords() ?? []);
+      recordResourceTimings(state, target.getEntriesByName?.(url, "resource") ?? []);
+      if (state.observer && !request.entry && !request.ambiguous) {
+        await new Promise(resolve => {
+          const timeout = setTimeout(resolve, 16);
+          request.ready = () => {
+            clearTimeout(timeout);
+            resolve();
+          };
+        });
+        request.ready = null;
       }
-      target.setResourceTimingBufferSize(state.size);
-    };
-    target.addEventListener("resourcetimingbufferfull", state.listener);
-  }
-  state.count += 1;
-  let released = false;
-  return () => {
-    if (released) return;
-    released = true;
-    state.count -= 1;
-    if (state.count === 0) {
-      target.removeEventListener("resourcetimingbufferfull", state.listener);
-      state.listener = null;
+      const entry = request.entry;
+      if (request.ambiguous || !entry || (entry.responseStart || entry.startTime) > head ||
+          entry.responseEnd > end) {
+        return undefined;
+      }
+      state.consumed.add(entry);
+      return entry;
+    },
+    release() {
+      requests.delete(request);
+      if (requests.size === 0) state.active.delete(url);
+      if (state.active.size === 0) {
+        state.observer?.disconnect();
+        state.observer = null;
+      }
     }
   };
+}
+
+function recordResourceTimings(state, entries) {
+  for (const entry of entries) {
+    const request = state.active.get(entry.name)?.values().next().value;
+    if (!request || request.ambiguous || entry.initiatorType !== "fetch" || entry.startTime < request.start ||
+        entry.responseEnd <= 0 || state.consumed.has(entry)) {
+      continue;
+    }
+    if (request.entry && request.entry !== entry) request.ambiguous = true;
+    request.entry = entry;
+    request.ready?.();
+  }
 }
 
 function protocolFromName(value) {

@@ -84,6 +84,22 @@ before(async () => {
       }).end(request.headers.range || "missing");
       return;
     }
+    if (request.url === "/timing-redirect") {
+      response.writeHead(302, {
+        "access-control-allow-origin": "*",
+        "timing-allow-origin": "*",
+        location: "/timing-final"
+      }).end();
+      return;
+    }
+    if (request.url === "/timing-final") {
+      response.writeHead(200, {
+        "access-control-allow-origin": "*",
+        "timing-allow-origin": "*",
+        "cache-control": "no-store"
+      }).end("ok");
+      return;
+    }
     if (request.url === "/throttled") {
       const chunk = Buffer.alloc(100 * 1024, 7);
       response.writeHead(200, {
@@ -351,8 +367,40 @@ test("a throttled 2 MB transfer is timed within 15 per cent while the page is bu
             `reported ${reported} ms against ${throttled.duration} ms at the server`);
   const entry = await page.evaluate(url => {
     const [last] = performance.getEntriesByName(url, "resource").slice(-1);
-    return { responseStart: last.responseStart, responseEnd: last.responseEnd };
+    return { startTime: last.startTime, responseStart: last.responseStart, responseEnd: last.responseEnd,
+             initiatorType: last.initiatorType };
   }, `${mediaOrigin}/throttled`);
-  assert.equal(complete.completion, entry.responseEnd);
+  assert.equal(complete.completion, entry.responseEnd, JSON.stringify({ complete, entry }));
   assert.equal(complete.responseStart, entry.responseStart);
+});
+
+test("times a redirected fetch when the page resource timeline is full", { timeout: 30000 }, async () => {
+  const url = `${mediaOrigin}/timing-redirect`;
+  await page.evaluate(requestUrl => {
+    performance.setResourceTimingBufferSize(1);
+    globalThis.redirectEntry = new Promise(resolve => {
+      const observer = new PerformanceObserver(list => {
+        const entry = list.getEntries().find(item => item.name === requestUrl);
+        if (entry) {
+          observer.disconnect();
+          resolve({ startTime: entry.startTime, responseStart: entry.responseStart, responseEnd: entry.responseEnd,
+                    initiatorType: entry.initiatorType });
+        }
+      });
+      observer.observe({ type: "resource" });
+    });
+  }, url);
+  try {
+    await start("/timing-redirect");
+    await waitForEvent("ended");
+    const result = await events();
+    const complete = result.find(event => event[0] === "complete")[1];
+    const entry = await page.evaluate(() => globalThis.redirectEntry);
+    assert.equal(result[0][1].finalUrl, `${mediaOrigin}/timing-final`);
+    assert.equal(complete.completion, entry.responseEnd, JSON.stringify({ complete, entry }));
+    assert.equal(complete.responseStart, entry.responseStart);
+    assert.equal(await page.evaluate(requestUrl => performance.getEntriesByName(requestUrl).length, url), 0);
+  } finally {
+    await page.evaluate(() => performance.setResourceTimingBufferSize(250));
+  }
 });
