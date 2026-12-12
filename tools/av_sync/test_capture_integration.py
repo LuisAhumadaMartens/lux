@@ -75,6 +75,9 @@ class CaptureIntegrationTest(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertEqual(len(commands), 2)
 
+    def test_missing_presenter_timing_is_rejected(self):
+        self.assertFalse(integration.presenter_timing_is_recorded({"metadata": {}}))
+
     def test_explicit_rates_require_complete_enforced_capture(self):
         for rate, duration in (("0.5", "12"), ("1.5", "18"), ("2.0", "24")):
             with self.subTest(rate=rate):

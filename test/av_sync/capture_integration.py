@@ -25,13 +25,16 @@ def opening_flash_is_captured(frames):
 
 
 def presenter_timing_is_recorded(capture):
-    metadata = capture["metadata"]
-    return (
-        metadata["presenter_iterations"] > 0
-        and metadata["presenter_frames"] == len(capture["frames"]) > 0
-        and 0 <= metadata["presenter_oversleep_p95_ms"] <= metadata["presenter_oversleep_max_ms"]
-        and 0 < metadata["presenter_cost_p95_ms"] <= metadata["presenter_cost_max_ms"]
-    )
+    try:
+        metadata = capture["metadata"]
+        return (
+            metadata["presenter_iterations"] > 0
+            and metadata["presenter_frames"] == len(capture["frames"]) > 0
+            and 0 <= metadata["presenter_oversleep_p95_ms"] <= metadata["presenter_oversleep_max_ms"]
+            and 0 < metadata["presenter_cost_p95_ms"] <= metadata["presenter_cost_max_ms"]
+        )
+    except (KeyError, TypeError):
+        return False
 
 
 def main():
