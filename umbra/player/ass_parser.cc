@@ -781,6 +781,11 @@ void AddEventTimes(std::vector<std::string>* fields) {
 std::map<std::string, std::string> MatroskaBlockFields(
     const std::vector<std::string>& event_fields, std::string_view event,
     uint64_t* cue_id) {
+  if (std::ranges::find(event_fields, "start") == event_fields.end() &&
+      std::ranges::find(event_fields, "end") == event_fields.end() &&
+      std::ranges::find(event_fields, "readorder") == event_fields.end()) {
+    return Fields(event_fields, SplitEventFields(event, event_fields.size()));
+  }
   const std::vector<std::string_view> wire = SplitEventFields(event, 9);
   int read_order = 0;
   int layer = 0;
@@ -938,7 +943,6 @@ AssResult AssParser::ParseMatroskaEvent(std::string_view codec_private,
     AddWarning(&result, 0, "Matroska ASS header has no event format");
     return result;
   }
-  AddEventTimes(&event_fields);
   uint64_t cue_id = 1;
   const auto supplied = MatroskaBlockFields(event_fields, event, &cue_id);
   if (supplied.empty()) {
@@ -946,6 +950,7 @@ AssResult AssParser::ParseMatroskaEvent(std::string_view codec_private,
     AddWarning(&result, 0, "Matroska ASS event has too few fields");
     return result;
   }
+  AddEventTimes(&event_fields);
   const std::string assembled = AssembleMatroskaEvent(
       codec_private, event_fields, supplied, start_time, end_time);
   AssResult result = Parse(assembled, options);

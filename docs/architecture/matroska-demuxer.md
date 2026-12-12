@@ -45,7 +45,7 @@ A seekable source with a `SeekHead` entry for trailing attachments reads them be
 sources report fonts when the element arrives. A cluster seek keeps the fonts, and a new segment clears any
 previously published fonts. The reader accepts an attachment element of up to 32 MiB, inspects at most 4096
 child elements, and returns up to 32 font files of at most 16 MiB each. It skips oversized elements, incomplete
-file entries, and unrelated files. A malformed child header ends the scan of its parent.
+file entries, duplicate filename, media type or data fields, and unrelated files. A malformed child header ends the scan of its parent.
 
 ## Tracks and codecs
 

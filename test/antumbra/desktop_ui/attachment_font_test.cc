@@ -1,19 +1,26 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/time/time.h"
 #include "fake_network.h"
 #include "fake_port.h"
 #include "golden_image.h"
+#include "lux/desktop_ui/caption_fonts.h"
 #include "lux/desktop_ui/caption_frame.h"
+#include "lux/desktop_ui/draw_list.h"
+#include "lux/desktop_ui/embedded_font.h"
+#include "lux/desktop_ui/text_shaper.h"
 #include "offscreen_presenter.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/interface/port_types.h"
@@ -131,6 +138,70 @@ class AttachmentFontTest : public testing::UiGpuTest {
   penumbra::test::FakePort* port_ = nullptr;
   std::unique_ptr<umbra::player::Player> player_;
 };
+
+TEST(CaptionFontCollectionTest, SelectsAndRasterisesBothOutlineFormats) {
+  const auto bytes = testing::ReadFile(LUX_UI_FONT_COLLECTION);
+  ASSERT_TRUE(bytes.has_value());
+  const CaptionFonts fonts(
+      std::make_shared<const std::vector<penumbra::SharedBytes>>(std::vector{
+          penumbra::SharedBytes::Adopt({bytes->begin(), bytes->end()})}));
+  const auto* cff = fonts.Match("Lux Test CFF Squares", false, false);
+  const auto* truetype = fonts.Match("Lux Test Squares", false, false);
+  ASSERT_NE(cff, nullptr);
+  ASSERT_NE(truetype, nullptr);
+  EXPECT_EQ(fonts.Find(1), cff);
+  EXPECT_EQ(fonts.Find(2), truetype);
+  for (const auto* face : {cff, truetype}) {
+    const auto shaped = face->shaper->Shape("X", TextDirection::kLeftToRight);
+    ASSERT_EQ(shaped.glyphs.size(), 1U);
+    const auto bitmap =
+        face->rasteriser->Rasterise(shaped.glyphs.front().glyph, 20.0F);
+    ASSERT_TRUE(bitmap.has_value());
+    EXPECT_GT(std::ranges::count(bitmap->pixels, 255), 0);
+  }
+}
+
+TEST_P(AttachmentFontTest, MatchesLocalisedNamesAndShapesJoinedArabic) {
+  ASSERT_NO_FATAL_FAILURE(LoadFixture());
+  OnControl([this] {
+    const CaptionFonts fonts(
+        umbra::player::internal::GetCaptionFonts(*player_));
+    const auto* face = fonts.Match("テスト角", false, false);
+    ASSERT_NE(face, nullptr);
+    EXPECT_EQ(fonts.Match("Lux Test Squares", false, false), face);
+    const auto isolated = face->shaper->Shape("ب", TextDirection::kRightToLeft);
+    const auto joined = face->shaper->Shape("بب", TextDirection::kRightToLeft);
+    ASSERT_EQ(isolated.glyphs.size(), 1U);
+    ASSERT_EQ(joined.glyphs.size(), 2U);
+    EXPECT_EQ(isolated.glyphs.front().glyph, 2U);
+    EXPECT_EQ(joined.glyphs.front().glyph, 4U);
+    EXPECT_EQ(joined.glyphs.back().glyph, 3U);
+    auto fallback = TextShaper::Create(EmbeddedFontData());
+    ASSERT_TRUE(fallback.ok());
+    const auto mixed = face->Shape("بYب", TextDirection::kAuto, **fallback);
+    ASSERT_EQ(mixed.direction, TextDirection::kRightToLeft);
+    ASSERT_EQ(mixed.glyphs.size(), 3U);
+    EXPECT_EQ(mixed.glyphs.front().cluster, 3U);
+    EXPECT_EQ(mixed.glyphs.at(1).cluster, 2U);
+    EXPECT_EQ(mixed.glyphs.at(1).face_id, 0U);
+    EXPECT_EQ(mixed.glyphs.back().cluster, 0U);
+  });
+  auto rig = MakeRig({});
+  if (rig == nullptr) {
+    return;
+  }
+  testing::ControlsHidden(rig->harness);
+  ASSERT_NO_FATAL_FAILURE(ShowAt(1.875, *rig));
+  rig->ui->Frame(rig->harness.NowMicros());
+  std::vector<std::uint32_t> attached_glyphs;
+  for (const auto& command : rig->ui->GetDrawList().Commands()) {
+    const auto* glyph = std::get_if<GlyphCommand>(&command);
+    if (glyph != nullptr && glyph->face_id != 0) {
+      attached_glyphs.push_back(glyph->glyph);
+    }
+  }
+  EXPECT_EQ(attached_glyphs, (std::vector<std::uint32_t>{4, 3}));
+}
 
 TEST_P(AttachmentFontTest, RendersTheAttachedFaceAndLogsTheMissingFamily) {
   ASSERT_NO_FATAL_FAILURE(LoadFixture());

@@ -15,6 +15,7 @@
 #include <variant>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "harness.h"
 #include "lux/design_tokens/design_tokens.h"
 #include "lux/desktop_ui/animation.h"
@@ -105,6 +106,13 @@ TEST(TextShapingTest, EmptyTextShapesToNothing) {
   EXPECT_FLOAT_EQ(shaped.advance, 0.0F);
 }
 
+TEST(TextShapingTest, KeepsEveryGlyphInALongAsciiRun) {
+  const std::string text(4096, 'A');
+  const auto shaped = Shaper().Shape(text, TextDirection::kAuto);
+  EXPECT_EQ(shaped.direction, TextDirection::kLeftToRight);
+  EXPECT_EQ(shaped.glyphs.size(), text.size());
+}
+
 TEST(TextShapingTest, MetricsDescribeAnEmBox) {
   const FontMetrics metrics = Shaper().Metrics();
   EXPECT_GT(metrics.ascent, 0.5F);
@@ -131,6 +139,16 @@ TEST(CaptionFontsTest, MatchesFamilyAndUsesBundledGlyphsForMissingClusters) {
     EXPECT_EQ(shaped.glyphs.at(1).cluster, 1U);
     EXPECT_EQ(shaped.glyphs.back().face_id, face->id);
   }
+}
+
+TEST(CaptionFontsTest, SkipsAnIncompleteFontAndUsesTheNextAttachment) {
+  const auto attachments =
+      std::make_shared<const std::vector<penumbra::SharedBytes>>(
+          std::vector{penumbra::SharedBytes::Copy(EmbeddedFontData().first(4)),
+                      penumbra::SharedBytes::Copy(EmbeddedFontData())});
+  const CaptionFonts fonts(attachments);
+  EXPECT_NE(fonts.Match("Inter", false, false), nullptr);
+  EXPECT_EQ(fonts.Find(2), nullptr);
 }
 
 TEST(CaptionFontsTest, UnavailableFamiliesReportFallbackOncePerCollection) {
@@ -160,17 +178,17 @@ TEST(GlyphAtlasTest, RasterisesOnceAndReusesTheEntry) {
   GlyphAtlas atlas(256);
   const ShapedText shaped = Shaper().Shape("H", TextDirection::kLeftToRight);
   const auto first = atlas.Lookup(*face, shaped.glyphs.front().glyph, 16.0F);
-  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(first.ok());
   EXPECT_GT(first->width, 0);
   EXPECT_TRUE(atlas.Dirty());
   atlas.ClearDirty();
   const auto second = atlas.Lookup(*face, shaped.glyphs.front().glyph, 16.0F);
-  ASSERT_TRUE(second.has_value());
+  ASSERT_TRUE(second.ok());
   EXPECT_EQ(first->u0, second->u0);
   EXPECT_FALSE(atlas.Dirty());
   EXPECT_EQ(atlas.GlyphCount(), 1U);
   const auto larger = atlas.Lookup(*face, shaped.glyphs.front().glyph, 32.0F);
-  ASSERT_TRUE(larger.has_value());
+  ASSERT_TRUE(larger.ok());
   EXPECT_GT(larger->width, first->width);
 }
 
@@ -178,14 +196,25 @@ TEST(GlyphAtlasTest, ReportsFullnessAndRecoversAfterReset) {
   const std::unique_ptr<FontFace> face = *FontFace::Create(EmbeddedFontData());
   GlyphAtlas atlas(32);
   const ShapedText shaped = Shaper().Shape("HW", TextDirection::kLeftToRight);
-  EXPECT_TRUE(
-      atlas.Lookup(*face, shaped.glyphs.at(0).glyph, 20.0F).has_value());
-  EXPECT_FALSE(
-      atlas.Lookup(*face, shaped.glyphs.at(1).glyph, 28.0F).has_value());
+  EXPECT_TRUE(atlas.Lookup(*face, shaped.glyphs.at(0).glyph, 20.0F).ok());
+  EXPECT_FALSE(atlas.Lookup(*face, shaped.glyphs.at(1).glyph, 28.0F).ok());
   atlas.Reset();
   EXPECT_EQ(atlas.GlyphCount(), 0U);
-  EXPECT_TRUE(
-      atlas.Lookup(*face, shaped.glyphs.at(1).glyph, 20.0F).has_value());
+  EXPECT_TRUE(atlas.Lookup(*face, shaped.glyphs.at(1).glyph, 20.0F).ok());
+}
+
+TEST(GlyphAtlasTest, RejectsInvalidSizesBeforeQuantisingOrRasterising) {
+  const auto face = FontFace::Create(EmbeddedFontData());
+  ASSERT_TRUE(face.ok());
+  GlyphAtlas atlas(32);
+  for (const float size : {0.0F, -1.0F, std::numeric_limits<float>::infinity(),
+                           std::numeric_limits<float>::quiet_NaN(),
+                           std::numeric_limits<float>::max()}) {
+    EXPECT_FALSE((*face)->Rasterise(0, size));
+    EXPECT_TRUE(
+        absl::IsInvalidArgument(atlas.Lookup(**face, 0, size).status()));
+  }
+  EXPECT_EQ(atlas.GlyphCount(), 0U);
 }
 
 TEST(IconTest, MapsTokensAndFallsBackToADot) {
@@ -2423,6 +2452,24 @@ TEST_F(OverlayBuilderTest,
   EXPECT_EQ(builder->AtlasGlyphCount(), 1U);
 }
 
+TEST_F(OverlayBuilderTest, UsesBundledMissingGlyphWhenAnAttachedOutlineFails) {
+  const auto fonts = std::make_shared<const CaptionFonts>(InterAttachment());
+  const auto* face = fonts->Match("Inter", false, false);
+  ASSERT_NE(face, nullptr);
+  auto builder = MakeBuilder();
+  DrawList list = TextList('H', 20.0F);
+  list.DrawGlyph(std::numeric_limits<std::uint32_t>::max(), Point{50, 40}, 20,
+                 Rgba{1, 1, 1, 1}, face->id);
+  builder->SetDrawList(std::move(list), fonts);
+  for (int frame = 0; frame < 2; ++frame) {
+    auto overlay = builder->BuildOverlay(Target());
+    ASSERT_TRUE(overlay.ok());
+    EXPECT_EQ(overlay->vertices.size(), 12U);
+    EXPECT_EQ(builder->AtlasGlyphCount(), 3U);
+  }
+  EXPECT_TRUE(face->reported_invalid_outline);
+}
+
 TEST_F(OverlayBuilderTest, RequiresAFontAndAPositiveAtlas) {
   EXPECT_FALSE(UiOverlayBuilder::Create(nullptr).ok());
   const std::shared_ptr<const FontFace> face =
@@ -2540,8 +2587,8 @@ TEST_F(OverlayBuilderTest, CopiesTheDirtyRegionRowByRow) {
   ASSERT_TRUE(builder->BuildOverlay(Target()).ok());
   GlyphAtlas reference(256);
   const std::unique_ptr<FontFace> face = *FontFace::Create(EmbeddedFontData());
-  ASSERT_TRUE(reference.Lookup(*face, GlyphOf('H'), 16.0F).has_value());
-  ASSERT_TRUE(reference.Lookup(*face, GlyphOf('W'), 16.0F).has_value());
+  ASSERT_TRUE(reference.Lookup(*face, GlyphOf('H'), 16.0F).ok());
+  ASSERT_TRUE(reference.Lookup(*face, GlyphOf('W'), 16.0F).ok());
   builder->SetDrawList(TextList('W', 16.0F));
   const auto frame = builder->BuildOverlay(Target());
   ASSERT_TRUE(frame.ok());

@@ -3,6 +3,8 @@
 #include <hb-ot.h>
 #include <hb.h>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -46,6 +48,10 @@ struct TextShaper::Handles {
 
 absl::StatusOr<std::unique_ptr<TextShaper>> TextShaper::Create(
     std::span<const std::uint8_t> data, std::size_t index) {
+  if (data.empty() || !std::in_range<unsigned int>(data.size()) ||
+      !std::in_range<unsigned int>(index)) {
+    return absl::InvalidArgumentError("Invalid font size or face index");
+  }
   auto handles = std::make_unique<Handles>();
   handles->blob = hb_blob_create(reinterpret_cast<const char*>(data.data()),
                                  static_cast<unsigned int>(data.size()),
@@ -58,6 +64,9 @@ absl::StatusOr<std::unique_ptr<TextShaper>> TextShaper::Create(
   }
   handles->units_per_em = static_cast<float>(units);
   handles->font = hb_font_create(handles->face);
+  if (handles->font == hb_font_get_empty()) {
+    return absl::ResourceExhaustedError("HarfBuzz could not allocate the font");
+  }
   hb_ot_font_set_funcs(handles->font);
   hb_font_set_scale(handles->font, static_cast<int>(units),
                     static_cast<int>(units));
@@ -72,23 +81,57 @@ TextShaper::~TextShaper() = default;
 ShapedText TextShaper::Shape(std::string_view utf8,
                              TextDirection direction) const {
   ShapedText result;
-  result.direction = direction;
+  if (direction == TextDirection::kRightToLeft) {
+    result.direction = direction;
+  }
+  if (utf8.empty() || !std::in_range<int>(utf8.size())) {
+    return result;
+  }
   const std::unique_ptr<hb_buffer_t, BufferDeleter> buffer(hb_buffer_create());
   hb_buffer_add_utf8(buffer.get(), utf8.data(), static_cast<int>(utf8.size()),
                      0, static_cast<int>(utf8.size()));
-  hb_buffer_set_direction(buffer.get(), direction == TextDirection::kLeftToRight
-                                            ? HB_DIRECTION_LTR
-                                            : HB_DIRECTION_RTL);
-  hb_buffer_set_script(buffer.get(), HB_SCRIPT_LATIN);
+  if (direction != TextDirection::kAuto) {
+    hb_buffer_set_direction(buffer.get(),
+                            direction == TextDirection::kRightToLeft
+                                ? HB_DIRECTION_RTL
+                                : HB_DIRECTION_LTR);
+  }
   hb_buffer_set_language(buffer.get(), hb_language_from_string("en", -1));
+  hb_buffer_guess_segment_properties(buffer.get());
+  result.direction = hb_buffer_get_direction(buffer.get()) == HB_DIRECTION_RTL
+                         ? TextDirection::kRightToLeft
+                         : TextDirection::kLeftToRight;
+  if (hb_buffer_get_script(buffer.get()) == HB_SCRIPT_INVALID) {
+    hb_buffer_set_script(buffer.get(), HB_SCRIPT_LATIN);
+  }
   hb_feature_t tabular_numbers{};
   hb_feature_from_string("tnum", -1, &tabular_numbers);
-  hb_shape(handles_->font, buffer.get(), &tabular_numbers, 1);
+  constexpr std::array<const char*, 2> kShapers{"ot", nullptr};
+  if (hb_buffer_allocation_successful(buffer.get()) == 0 ||
+      hb_shape_full(handles_->font, buffer.get(), &tabular_numbers, 1,
+                    kShapers.data()) == 0 ||
+      hb_buffer_allocation_successful(buffer.get()) == 0) {
+    return result;
+  }
   unsigned int count = 0;
   const hb_glyph_info_t* infos =
       hb_buffer_get_glyph_infos(buffer.get(), &count);
+  constexpr std::uint64_t kGlyphsPerInputByte = 16;
+  constexpr std::uint64_t kExtraGlyphs = 32;
+  constexpr std::uint64_t kMaxExtraGlyphs = 1024;
+  const auto glyph_limit =
+      std::min((kGlyphsPerInputByte * utf8.size()) + kExtraGlyphs,
+               utf8.size() + kMaxExtraGlyphs);
+  if (infos == nullptr || count == 0 || count > glyph_limit) {
+    return result;
+  }
+  unsigned int position_count = 0;
   const hb_glyph_position_t* positions =
-      hb_buffer_get_glyph_positions(buffer.get(), &count);
+      hb_buffer_get_glyph_positions(buffer.get(), &position_count);
+  if (positions == nullptr || position_count != count ||
+      hb_buffer_allocation_successful(buffer.get()) == 0) {
+    return result;
+  }
   const std::span<const hb_glyph_info_t> info_span(infos, count);
   const std::span<const hb_glyph_position_t> position_span(positions, count);
   const float scale = 1.0F / handles_->units_per_em;

@@ -153,6 +153,34 @@ TEST(MatroskaDemuxerTest,
   EXPECT_EQ(session.output.samples.size(), 10U);
 }
 
+TEST(MatroskaDemuxerTest, SkipsAmbiguousFontEntriesAndKeepsReading) {
+  const Bytes name = StringElement(kIdFileName, "caption.ttf");
+  const Bytes type = StringElement(kIdFileMediaType, "font/ttf");
+  const Bytes data = Element(kIdFileData, {7});
+  Writer entries;
+  Writer missing_name;
+  missing_name.Add(type);
+  missing_name.Add(data);
+  entries.Add(Element(kIdAttachedFile, missing_name.Data()));
+  for (const auto& duplicate : {name, type, data}) {
+    Writer entry;
+    entry.Add(name);
+    entry.Add(type);
+    entry.Add(data);
+    entry.Add(duplicate);
+    entries.Add(Element(kIdAttachedFile, entry.Data()));
+  }
+  entries.Add(AttachedFile("font/ttf", "selected.ttf", {8}));
+  MkvFileSpec spec = BasicSpec(1);
+  spec.junk_before_clusters = Element(kIdAttachments, entries.Data());
+  Session session;
+  ASSERT_TRUE(Feed(session, BuildMkv(spec).bytes, 23).ok());
+  ASSERT_EQ(session.output.font_attachments.size(), 1U);
+  EXPECT_TRUE(std::ranges::equal(session.output.font_attachments.front().span(),
+                                 Bytes{8}));
+  EXPECT_EQ(session.output.samples.size(), 10U);
+}
+
 TEST(MatroskaDemuxerTest,
      IndexedTrailingFontsArriveBeforeSamplesAndSurviveSeeking) {
   MkvFileSpec spec = BasicSpec(2);

@@ -3,6 +3,8 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -19,9 +21,11 @@ class CaptionFonts {
  public:
   struct Face {
     std::size_t id;
+    std::vector<std::string> families;
     std::unique_ptr<FontFace> rasteriser;
     std::unique_ptr<TextShaper> shaper;
     mutable bool reported_missing_glyph = false;
+    mutable bool reported_invalid_outline = false;
 
     [[nodiscard]] ShapedText Shape(std::string_view text,
                                    TextDirection direction,
@@ -38,8 +42,9 @@ class CaptionFonts {
   [[nodiscard]] const Face* Find(std::size_t id) const;
 
  private:
+  [[nodiscard]] const std::vector<Face>& Faces() const;
   CaptionFontAttachments attachments_;
-  std::vector<Face> faces_;
+  mutable std::optional<std::vector<Face>> faces_;
   mutable bool reported_fallback_ = false;
   mutable bool reported_style_fallback_ = false;
 };

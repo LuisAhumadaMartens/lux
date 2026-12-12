@@ -6,12 +6,14 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <string_view>
+#include <string>
 #include <vector>
 
 #include "absl/status/statusor.h"
 
 namespace lux::desktop_ui {
+
+class FontMemory;
 
 struct GlyphBitmap {
   int width = 0;
@@ -24,13 +26,14 @@ struct GlyphBitmap {
 class FontFace {
  public:
   static absl::StatusOr<std::unique_ptr<FontFace>> Create(
-      std::span<const std::uint8_t> data, std::size_t index = 0);
+      std::span<const std::uint8_t> data, std::size_t index = 0,
+      std::shared_ptr<FontMemory> memory = nullptr);
 
   ~FontFace();
   FontFace(const FontFace&) = delete;
   FontFace& operator=(const FontFace&) = delete;
 
-  [[nodiscard]] std::string_view Family() const;
+  [[nodiscard]] std::vector<std::string> FamilyNames() const;
   [[nodiscard]] std::size_t Count() const;
   [[nodiscard]] bool Scalable() const;
   [[nodiscard]] bool Bold() const;

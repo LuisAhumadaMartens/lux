@@ -256,13 +256,14 @@ struct SegmentStyle {
 };
 
 void AppendSegment(CaptionPaint& paint, std::string_view text,
-                   const SegmentStyle& style) {
+                   SegmentStyle style) {
   ShapedText whole = style.Shape(text);
   if (paint.lines.back().width + (whole.advance * style.size) <=
       style.max_width) {
     AppendShaped(paint, std::move(whole), style.size, style.colour);
     return;
   }
+  style.direction = whole.direction;
   std::vector<WrapPiece> pending;
   float used = paint.lines.back().width;
   bool skip_spaces = false;
@@ -318,9 +319,13 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
                           const CaptionPaintContext& context, double media_time,
                           float max_width, double run_size_factor) {
   const float minimum_height = context.style->font_caption * context.scale;
-  const TextDirection direction = cue.right_to_left
-                                      ? TextDirection::kRightToLeft
-                                      : TextDirection::kLeftToRight;
+  const bool is_ass =
+      cue.ass_placement != umbra::player::AssCuePlacement::kNotAss;
+  TextDirection direction =
+      is_ass ? TextDirection::kAuto : TextDirection::kLeftToRight;
+  if (cue.right_to_left) {
+    direction = TextDirection::kRightToLeft;
+  }
   CaptionPaint paint;
   paint.opacity = CaptionOpacity(cue, media_time);
   paint.lines.emplace_back();
@@ -336,8 +341,7 @@ CaptionPaint ShapeCaption(const umbra::player::TextCue& cue,
       continue;
     }
     const CaptionFonts::Face* face = nullptr;
-    if (context.input->caption_fonts != nullptr &&
-        cue.ass_placement != umbra::player::AssCuePlacement::kNotAss &&
+    if (context.input->caption_fonts != nullptr && is_ass &&
         !context.input->caption_preferences.font_family.has_value()) {
       face = context.input->caption_fonts->Match(run.font_family, run.bold,
                                                  run.italic);

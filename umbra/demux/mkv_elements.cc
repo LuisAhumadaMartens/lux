@@ -60,18 +60,22 @@ EbmlBytes FontPayload(EbmlBytes payload, size_t& remaining_elements) {
       return {};
     }
     if (element->id == kIdFileMediaType || element->id == kIdFileName) {
+      auto& field = element->id == kIdFileMediaType ? type : filename;
       auto value = ReadEbmlString(element->payload);
-      if (!value.ok()) {
+      if (!field.empty() || !value.ok() || value->empty()) {
         return {};
       }
       absl::AsciiStrToLower(&*value);
-      (element->id == kIdFileMediaType ? type : filename) = std::move(*value);
+      field = std::move(*value);
     } else if (element->id == kIdFileData) {
+      if (!data.empty() || element->payload.empty() ||
+          element->payload.size() > kMaxFontAttachmentBytes) {
+        return {};
+      }
       data = element->payload;
     }
   }
-  if (data.size() > kMaxFontAttachmentBytes ||
-      !IsFontAttachment(type, filename)) {
+  if (filename.empty() || !IsFontAttachment(type, filename)) {
     return {};
   }
   return data;
