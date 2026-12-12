@@ -275,7 +275,8 @@ void CeaCaptionSelection::Clear() {
   candidates_.fill(nullptr);
   enabled_ = false;
   const auto previous = std::exchange(automatic_, nullptr);
-  if (previous != nullptr && previous->mode() == TextTrackMode::kShowing) {
+  if (previous != nullptr && previous->mode() == TextTrackMode::kShowing &&
+      previous->ModeRevision() == automatic_mode_revision_) {
     previous->set_mode(TextTrackMode::kDisabled);
   }
 }
@@ -300,8 +301,18 @@ std::shared_ptr<TextTrack> CeaCaptionSelection::FindCandidate(
   if (index >= kAnalogChannels) {
     return nullptr;
   }
-  return std::span(
-      candidates_)[digital ? kAnalogChannels + (index / 2) : index];
+  const auto& candidate =
+      std::span(candidates_)[digital ? kAnalogChannels + (index / 2) : index];
+  return ContainsTrack(candidate.get()) ? candidate : nullptr;
+}
+
+bool CeaCaptionSelection::ContainsTrack(const TextTrack* candidate) const {
+  for (size_t index = 0; index < tracks_->length(); ++index) {
+    if (tracks_->item(index).get() == candidate) {
+      return true;
+    }
+  }
+  return false;
 }
 
 bool CeaCaptionSelection::OtherTrackShowing(const TextTrack* current) const {
@@ -319,8 +330,9 @@ bool CeaCaptionSelection::OtherTrackShowing(const TextTrack* current) const {
 void CeaCaptionSelection::Select() {
   const uint64_t revision = ++selection_revision_;
   const auto previous = automatic_;
-  if (previous != nullptr && previous->mode() != TextTrackMode::kShowing) {
-    viewer_changed_mode_ = true;
+  if (previous != nullptr &&
+      previous->ModeRevision() != automatic_mode_revision_) {
+    viewer_changed_mode_ = ContainsTrack(previous.get());
     automatic_.reset();
   }
   if (viewer_changed_mode_) {
@@ -341,9 +353,15 @@ void CeaCaptionSelection::Select() {
     previous->set_mode(TextTrackMode::kDisabled);
   }
   if (next != nullptr && revision == selection_revision_ &&
-      next->mode() == TextTrackMode::kDisabled && !OtherTrackShowing(nullptr)) {
+      next->mode() == TextTrackMode::kDisabled && ContainsTrack(next.get()) &&
+      !OtherTrackShowing(nullptr)) {
     automatic_ = next;
+    automatic_mode_revision_ = next->ModeRevision() + 1;
     next->set_mode(TextTrackMode::kShowing);
+  }
+  if (revision == selection_revision_ &&
+      (previous != nullptr || automatic_ != nullptr)) {
+    tracks_->NotifyChange();
   }
 }
 

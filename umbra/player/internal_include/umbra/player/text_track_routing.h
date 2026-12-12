@@ -44,6 +44,7 @@ class CeaCaptionSelection {
 
  private:
   void Select();
+  [[nodiscard]] bool ContainsTrack(const TextTrack* candidate) const;
   [[nodiscard]] bool OtherTrackShowing(const TextTrack* current) const;
   [[nodiscard]] std::shared_ptr<TextTrack> FindCandidate(bool digital) const;
 
@@ -54,6 +55,7 @@ class CeaCaptionSelection {
              kAnalogChannels + kPairedDigitalServices>
       candidates_;
   std::shared_ptr<TextTrack> automatic_;
+  uint64_t automatic_mode_revision_ = 0;
   uint64_t selection_revision_ = 0;
   uint8_t channel_ = 1;
   bool prefer_digital_ = true;
