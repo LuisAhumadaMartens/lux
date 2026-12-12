@@ -305,6 +305,7 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   set(_headless_clock_rate_ppm 70000)
   set(_headless_long_clock_rate_ppm 100000)
   set(_sixty_fps_lateness_us 33333)
+  set(_rebase_audio_overlap_frames 1792)
   foreach(_id IN ITEMS
       stamped-h264-aac-mp4
       stamped-h264-aac-ts
@@ -318,6 +319,10 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     REQUIRE ${_play_through_rules}
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
       lateness_us=${_sixty_fps_lateness_us})
+  lux_add_evidence_test(NAME play_through CLIP stamped-rebase-hls-ts
+    REQUIRE ${_play_through_rules}
+    ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
+      skipped_audio_frames=${_rebase_audio_overlap_frames})
   set(_rate_clips stamped-h264-aac-mp4)
   if(LUX_CONFORMANCE_LONG_TESTS)
     list(APPEND _rate_clips "${_long_rate_clip}")
