@@ -1482,6 +1482,16 @@ text_golden_cases:
     source: sidecar
     golden: caption_imsc_text.png
     style_keys: []
+  - id: text-golden-imsc-text-regions
+    format: imsc-text
+    source: sidecar
+    golden: caption_imsc_text_regions.png
+    style_keys: []
+  - id: text-golden-imsc-text-lower-region
+    format: imsc-text
+    source: sidecar
+    golden: caption_imsc_text_lower_region.png
+    style_keys: []
   - id: text-golden-imsc-text-mp4
     format: imsc-text
     source: mp4
