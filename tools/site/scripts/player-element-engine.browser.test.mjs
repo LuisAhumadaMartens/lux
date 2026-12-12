@@ -720,6 +720,16 @@ test(`${browserName} dismisses settings menus when tabbing to another control`, 
     await panel.waitFor({ state: "hidden", timeout: 3000 });
     assert.equal(await focusTarget(), previous);
     assert.equal(await settings.getAttribute("aria-expanded"), "false");
+
+    await openSettings();
+    await settings.evaluate((button) => {
+      button.getRootNode().activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Tab", bubbles: true, composed: true,
+      }));
+      button.click();
+    });
+    await expectFocused(menu.getByRole("menuitem").first());
+    assert.equal(await settings.getAttribute("aria-expanded"), "true");
     assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
     assert.deepEqual(failures, []);
   } finally {

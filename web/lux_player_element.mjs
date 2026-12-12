@@ -1517,6 +1517,7 @@ export class LuxPlayerElement extends HTMLElement {
       container.inert = false;
       return;
     }
+    container.inert = false;
     const labelOf = (node) => {
       const override = MENU_LABEL_OVERRIDES[node.label_key];
       if (override !== undefined &&
@@ -1774,9 +1775,15 @@ export class LuxPlayerElement extends HTMLElement {
     const direction = ARROW_DIRECTIONS.get(key);
     if (this.#sections.menu?.open && this.#parts.menu.contains(target)) {
       if (key === "Tab") {
-        this.#parts.menu.inert = true;
+        const menu = this.#parts.menu;
+        menu.inert = true;
         (this.#controlNodes.get("settings")?.node ?? this.#root).focus({ preventScroll: true });
         this.#send("OPEN_MENU");
+        globalThis.requestAnimationFrame(() => {
+          if (menu.inert) {
+            this.#renderMenu();
+          }
+        });
         return;
       }
       if (direction !== undefined) {
