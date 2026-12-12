@@ -2173,7 +2173,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     snapshot.current_rendition_id = 0;
     snapshot.candidates = std::move(found.renditions);
     snapshot.rendition_capabilities = RenditionCapabilitiesFor(found.tracks);
-    ApplyFilterPolicy(snapshot, AdaptationLimits{}, found.shapes);
+    const AdaptationLimits limits =
+        sink_ == nullptr
+            ? AdaptationLimits{}
+            : sink_->StartupAdaptationLimits().value_or(AdaptationLimits{});
+    ApplyFilterPolicy(snapshot, limits, found.shapes);
     const abr::AbrDecision decision = abr_policy_->Decide(snapshot);
     if (decision.rendition_id == 0 ||
         decision.rendition_id > found.tracks.size()) {

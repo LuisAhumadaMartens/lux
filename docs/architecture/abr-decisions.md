@@ -147,7 +147,7 @@ discards.
 | `LinkMeter` with tests | On `main` with this design | #1036 |
 | `SampleSink::OnMediaDelivered`, `DeliveredMedia`, `DeliveryAccounting` with tests | On `main` with this design | #1036 |
 | The fetcher feeds the meter; the source estimates from link samples; one media request per stream | Done, with the meter holding a sample until its transfers are classified and the fetcher holding a stream's next media slot until the decision applies | #1040 |
-| The estimator is per player and configured from settings; startup decision | On `main` apart from the display cap at startup | #1041 |
+| The estimator is per player and configured from settings; startup decision | On `main` | #1041 |
 | Calibrated BOLA, the throughput floor and an unknown buffer level | On `main`; the simulator baseline moved (see "Simulator effect") | #1042 |
 | Fetch window at the playhead plus the forward goal; buffer level as defined | On `main` | #1043 |
 | The source reports deliveries; the state machine accounts them into the player's statistics | On `main` (see "Where deliveries come from") | #1044 |
