@@ -21,11 +21,12 @@ function fixture(t) {
       mkdirSync(base, { recursive: true });
       writeFileSync(join(base, "lux_web_bindings.wasm"), artifacts[0]);
       writeFileSync(join(base, "lux_web_bindings.mjs"), artifacts[1]);
+      if (dir === build) writeFileSync(join(base, "lux_web_bindings.mjs.symbols"), "0:imported\n1:lux::render()\n");
     }
   }
   const wasmOpt = join(root, "sdk", "upstream", "bin", "wasm-opt");
   mkdirSync(join(root, "sdk", "upstream", "bin"), { recursive: true });
-  writeFileSync(wasmOpt, "#!/usr/bin/env node\nprocess.stdout.write('func: 1\\n [binary-bytes] : 42\\n');\n");
+  writeFileSync(wasmOpt, "#!/usr/bin/env node\nprocess.stdout.write('0:fimport$0\\n1:0\\nMetrics\\nfunc: 0\\n [binary-bytes] : 42\\n');\n");
   chmodSync(wasmOpt, 0o755);
   const sizes = { wasm: { raw: 1000, gzip: 1000, brotli: 1000 }, mjs: { raw: 1000, gzip: 1000, brotli: 1000 } };
   return { root, build, baseline, wasmOpt, budgets: { "wasm-release": sizes, "wasm-threaded": sizes } };
@@ -49,13 +50,24 @@ test("reports each exceeded budget and rejects missing limits", () => {
   assert.throws(() => checkBudget("single", sizes, {}), /Invalid single wasm raw/);
 });
 
-test("ranks binary function sizes and fails on missing metrics", () => {
-  const metrics = "Metrics\nglobal\n [funcs] : 2\nfunc: 7\n [binary-bytes] : 4\nfunc: 9\n [binary-bytes] : 12\n";
-  assert.deepEqual(largestFunctions(metrics), [{ name: "9", bytes: 12 }, { name: "7", bytes: 4 }]);
-  assert.throws(() => largestFunctions("Metrics"), /no function metrics/);
+test("uses absolute WASM indices to rank symbols when imports precede definitions", () => {
+  const metrics = "0:fimport$0\n1:fimport$1\n2:0\n3:1\nMetrics\nglobal\n [funcs] : 2\nfunc: 0\n [binary-bytes] : 4\nfunc: 1\n [binary-bytes] : 12\n";
+  const symbols = "0:fetch\n1:clock\n2:umbra::parse()\n3:penumbra::render()\n";
+  assert.deepEqual(largestFunctions(metrics, symbols), [
+    { index: 3, name: "penumbra::render()", bytes: 12 },
+    { index: 2, name: "umbra::parse()", bytes: 4 },
+  ]);
+  assert.equal(largestFunctions(metrics, symbols, 1).length, 1);
 });
 
-test("reports measured baseline and signed deltas without changing the existing result shape", (t) => {
+test("rejects missing symbol data and missing function metrics", () => {
+  const metrics = "3:0\nMetrics\nfunc: 0\n [binary-bytes] : 12\n";
+  assert.throws(() => largestFunctions(metrics, "0:fetch\n"), /Missing symbol for function 0 \(WASM index 3\)/);
+  assert.throws(() => largestFunctions(metrics.slice(4), "3:render\n"), /WASM index unknown/);
+  assert.throws(() => largestFunctions("Metrics", ""), /no function metrics/);
+});
+
+test("reports measured baselines and signed deltas alongside symbol attribution", (t) => {
   const { root, build, baseline, wasmOpt, budgets } = fixture(t);
   const output = join(root, "report");
   assert.deepEqual(report(build, output, budgets, wasmOpt, baseline), []);
@@ -77,7 +89,8 @@ test("reports measured baseline and signed deltas without changing the existing 
   assert.match(markdown, /\| wasm-release \| mjs \|.*\| -199 \|/);
   assert.match(markdown, /\| wasm-threaded \| wasm \|.*\| \+0 \|/);
   assert.match(markdown, /current minus baseline bytes/);
-  assert.match(readFileSync(join(output, "wasm-release-functions.txt"), "utf8"), /^42\t1\n$/);
+  assert.match(readFileSync(join(output, "wasm-release-functions.txt"), "utf8"), /^42\tlux::render\(\)\n$/);
+  assert.deepEqual(json["wasm-threaded"].functions, [{ index: 1, name: "lux::render()", bytes: 42 }]);
 
   assert.deepEqual(report(build, output, budgets, wasmOpt), []);
   const withoutBaseline = JSON.parse(readFileSync(join(output, "sizes.json"), "utf8"));

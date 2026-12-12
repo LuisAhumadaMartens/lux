@@ -23,6 +23,7 @@
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/play_result.h"
 #include "umbra/player/player.h"
+#include "umbra/player/source_router.h"
 #include "umbra/settings/platform.h"
 #include "umbra/settings/settings_keys.h"
 #include "umbra/settings/store.h"
@@ -68,6 +69,7 @@ class PlayerFixture : public ::testing::Test {
   std::vector<std::string> resolved_audio_languages_;
   bool resolved_prefer_descriptions_ = false;
   std::vector<pipeline::CmcdOptions> resolved_cmcd_;
+  std::vector<internal::TextTrackRoutingOptions> resolved_text_options_;
   std::vector<std::size_t> resolved_mpd_limits_;
   std::vector<std::optional<settings::Snapshot>> resolved_settings_;
   std::function<std::unique_ptr<pipeline::SampleSource>(std::string_view)>

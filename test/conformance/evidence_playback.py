@@ -2,6 +2,7 @@ import argparse
 import functools
 import http.server
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ DEFAULT_TIMEOUT_SECONDS = 120
 EXIT_PASSED = 0
 EXIT_FAILED = 1
 EXIT_HARNESS = 2
+EXIT_SKIPPED = 77
 MANIFEST_ALIAS = "manifest"
 SOFTWARE_DECODING = "decode.prefer_hardware=never"
 FAULTS = ("drop-frame", "duplicate-frame", "audio-gap")
@@ -199,11 +201,14 @@ def resolve_clip(assets, clip):
     return path
 
 
-def player_command(player, log, scenario, settings, source):
-    command = [str(player), "--headless", "--evidence", str(log)]
+def player_command(player, log, scenario, settings, source, *, windowed=False):
+    command = [str(player), "--evidence", str(log)]
+    if not windowed:
+        command.insert(1, "--headless")
     for setting in settings:
         command += ["--set", setting]
-    command += ["--set", SOFTWARE_DECODING]
+    if not windowed:
+        command += ["--set", SOFTWARE_DECODING]
     if scenario is not None:
         command += ["--scenario", str(scenario)]
     return [*command, source]
@@ -262,7 +267,27 @@ def seek_mismatch(log, expected, mode):
     return None
 
 
-def run_checker(directory, expectation, failure, expected_seeks=(), mode=None):
+def stream_mismatch(log, sequence, segment_frames):
+    covered = set()
+    for record in log.of_kind("video_presented"):
+        frame = record.get("frame")
+        stream = record.get("stream")
+        if frame is None or stream is None:
+            return "a presented frame has no stream stamp"
+        segment = frame // segment_frames
+        if not 0 <= segment < len(sequence):
+            return f"frame {frame} lies outside the expected segments"
+        if stream != sequence[segment]:
+            return (f"frame {frame} in segment {segment} expected stream "
+                    f"{sequence[segment]}, found {stream}")
+        covered.add(frame)
+    if len(covered) != len(sequence) * segment_frames:
+        return f"expected {len(sequence) * segment_frames} stamped frames, found {len(covered)}"
+    return None
+
+
+def run_checker(directory, expectation, failure, expected_seeks=(), mode=None,
+                stream_sequence=(), frames_per_segment=0):
     if failure is not None:
         results = evidence.unreadable(f"the run did not complete: {failure}")
     else:
@@ -273,6 +298,8 @@ def run_checker(directory, expectation, failure, expected_seeks=(), mode=None):
             results = evidence.unreadable(f"the log cannot be read: {error}")
         else:
             mismatch = seek_mismatch(log, expected_seeks, mode) if expected_seeks else None
+            if mismatch is None and stream_sequence:
+                mismatch = stream_mismatch(log, stream_sequence, frames_per_segment)
             results = (evidence.unreadable(mismatch) if mismatch else
                        evidence.evaluate(log, expectation, check.load_checks()))
     report = evidence.report(results, expectation)
@@ -289,10 +316,12 @@ def play_once(options, directory, expectation, media, server, expected_seeks):
     name = MANIFEST_ALIAS if options.transport == "http-plain" else media.name
     source = server.url(name) if server is not None else media.as_uri()
     command = player_command(
-        options.lux_cli, log, options.scenario, options.set, source)
+        options.lux_cli, log, options.scenario, options.set, source,
+        windowed=options.windowed)
     failure = run_player(command, output, options.timeout)
     return run_checker(directory, expectation, failure,
-                       expected_seeks, options.check_seeks)
+                       expected_seeks, options.check_seeks,
+                       options.stream_sequence, options.frames_per_segment)
 
 
 def keep_attempt(directory, number):
@@ -346,12 +375,19 @@ def run(options):
         raise HarnessError("--expect-failed is for a run with --fault")
     if options.check_seeks and options.from_run:
         raise HarnessError("--check-seeks needs a playback run")
+    if options.stream_sequence is not None and options.from_run:
+        raise HarnessError("--stream-sequence needs a playback run")
+    if options.windowed and options.from_run:
+        raise HarnessError("--windowed needs a playback run")
     expected_seeks = (scenario_seeks(options.scenario, options.check_seeks)
                       if options.check_seeks else ())
     if options.timeout < 1:
         raise HarnessError("--timeout must be positive")
     if options.attempts < 1:
         raise HarnessError("--attempts must be at least 1")
+    if options.windowed and os.environ.get("LUX_RUN_WINDOWED_CONFORMANCE") != "1":
+        print("Set LUX_RUN_WINDOWED_CONFORMANCE=1 to run the windowed playback test")
+        return EXIT_SKIPPED
     if options.from_run:
         if options.from_run.resolve() == options.output.resolve():
             raise HarnessError("--from-run and --output must be different directories")
@@ -413,6 +449,7 @@ def parse(arguments):
         description="Play a stamped clip with lux-cli and check the evidence log.")
     parser.add_argument("--assets", type=pathlib.Path)
     parser.add_argument("--lux-cli", type=pathlib.Path)
+    parser.add_argument("--windowed", action="store_true")
     parser.add_argument("--clip")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--expectations", type=pathlib.Path, default=DEFAULT_EXPECTATIONS)
@@ -421,6 +458,8 @@ def parse(arguments):
     parser.add_argument("--clock-rate-millionths", type=int)
     parser.add_argument("--no-end", action="store_true")
     parser.add_argument("--check-seeks", choices=("all", "last"))
+    parser.add_argument("--stream-sequence")
+    parser.add_argument("--frames-per-segment", type=int)
     parser.add_argument("--set", action="append", default=[])
     parser.add_argument("--scenario", type=pathlib.Path)
     parser.add_argument("--transport", choices=("file", "http", "http-plain"), default="file")
@@ -429,7 +468,15 @@ def parse(arguments):
     parser.add_argument("--from-run", type=pathlib.Path)
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--expect-failed", default="")
-    return parser.parse_args(arguments)
+    options = parser.parse_args(arguments)
+    if options.stream_sequence is not None:
+        try:
+            options.stream_sequence = tuple(map(int, options.stream_sequence.split(",")))
+        except ValueError:
+            parser.error("--stream-sequence needs comma-separated integers")
+        if not options.frames_per_segment or options.frames_per_segment < 0:
+            parser.error("--stream-sequence needs a positive --frames-per-segment")
+    return options
 
 
 def main(arguments=None):

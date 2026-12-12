@@ -194,7 +194,7 @@ endfunction()
 
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "NO_END;PLAIN_MANIFEST" "NAME;CLIP;SCENARIO;CHECK_SEEKS;CLOCK_RATE_MILLIONTHS;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END;PLAIN_MANIFEST;WINDOWED" "NAME;CLIP;SCENARIO;CHECK_SEEKS;STREAM_SEQUENCE;FRAMES_PER_SEGMENT;CLOCK_RATE_MILLIONTHS;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -232,6 +232,13 @@ function(lux_add_evidence_test)
     list(APPEND _command --clock-rate-millionths "${_evidence_CLOCK_RATE_MILLIONTHS}")
   endif()
   if(_evidence_FAULT)
+    if(DEFINED _evidence_STREAM_SEQUENCE)
+      message(FATAL_ERROR
+        "lux_add_evidence_test(${_test}): STREAM_SEQUENCE needs a playback run")
+    endif()
+    if(_evidence_WINDOWED)
+      message(FATAL_ERROR "lux_add_evidence_test(${_test}): WINDOWED needs playback")
+    endif()
     if(NOT _evidence_FROM OR NOT _evidence_EXPECT_FAILED)
       message(FATAL_ERROR
         "lux_add_evidence_test(${_test}): FAULT needs FROM and EXPECT_FAILED")
@@ -247,6 +254,9 @@ function(lux_add_evidence_test)
       --assets "${_assets}" --lux-cli "$<TARGET_FILE:lux-cli>"
       --clip "${_evidence_CLIP}" --timeout "${_player_timeout}"
       --attempts "${_evidence_ATTEMPTS}")
+    if(_evidence_WINDOWED)
+      list(APPEND _command --windowed)
+    endif()
     foreach(_setting IN LISTS _evidence_SET)
       list(APPEND _command --set "${_setting}")
     endforeach()
@@ -255,6 +265,10 @@ function(lux_add_evidence_test)
     endif()
     if(_evidence_CHECK_SEEKS)
       list(APPEND _command --check-seeks "${_evidence_CHECK_SEEKS}")
+    endif()
+    if(DEFINED _evidence_STREAM_SEQUENCE)
+      list(APPEND _command --stream-sequence "${_evidence_STREAM_SEQUENCE}"
+        --frames-per-segment "${_evidence_FRAMES_PER_SEGMENT}")
     endif()
     if(_evidence_SCENARIO)
       if(IS_ABSOLUTE "${_evidence_SCENARIO}")
@@ -283,12 +297,22 @@ function(lux_add_evidence_test)
       FIXTURES_SETUP "${_test}"
       TIMEOUT "${_ctest_timeout}"
       ${_properties})
+  if(_evidence_WINDOWED)
+    set_property(TEST "${_test}" PROPERTY SKIP_RETURN_CODE 77)
+    set_property(TEST "${_test}" APPEND PROPERTY RESOURCE_LOCK lux_display_link_window)
+  endif()
 endfunction()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
   lux_add_evidence_test(NAME headless_plain CLIP stamped-ladder-hls-ts PLAIN_MANIFEST
     REQUIRE C0 C1 C2 C10 C11)
+  set(_windowed_plain_rules C0 C2 C10 C11)
+  set(_windowed_plain_drop_allowance dropped_frames=2)
+  if(LUX_BUILD_UI)
+    lux_add_evidence_test(NAME windowed_plain CLIP stamped-ladder-hls-ts PLAIN_MANIFEST
+      WINDOWED REQUIRE ${_windowed_plain_rules} ALLOW "${_windowed_plain_drop_allowance}")
+  endif()
   set(_ffprobe ffprobe)
   if(DEFINED ENV{FFPROBE})
     set(_ffprobe "$ENV{FFPROBE}")
@@ -298,6 +322,10 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   if(_ffprobe_demuxers MATCHES "[ \t]D[ \t]+dash[ \t]")
     lux_add_evidence_test(NAME headless_plain CLIP stamped-ladder-dash PLAIN_MANIFEST
       REQUIRE C0 C1 C2 C10 C11)
+    if(LUX_BUILD_UI)
+      lux_add_evidence_test(NAME windowed_plain CLIP stamped-ladder-dash PLAIN_MANIFEST
+        WINDOWED REQUIRE ${_windowed_plain_rules} ALLOW "${_windowed_plain_drop_allowance}")
+    endif()
   else()
     message(STATUS "DASH plain-manifest evidence requires an ffprobe with the DASH demuxer")
   endif()
@@ -305,6 +333,7 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   set(_headless_clock_rate_ppm 70000)
   set(_headless_long_clock_rate_ppm 100000)
   set(_sixty_fps_lateness_us 33333)
+  set(_rebase_audio_overlap_frames 1792)
   foreach(_id IN ITEMS
       stamped-h264-aac-mp4
       stamped-h264-aac-ts
@@ -318,6 +347,10 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     REQUIRE ${_play_through_rules}
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
       lateness_us=${_sixty_fps_lateness_us})
+  lux_add_evidence_test(NAME play_through CLIP stamped-rebase-hls-ts
+    REQUIRE ${_play_through_rules}
+    ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
+      skipped_audio_frames=${_rebase_audio_overlap_frames})
   set(_rate_clips stamped-h264-aac-mp4)
   if(LUX_CONFORMANCE_LONG_TESTS)
     list(APPEND _rate_clips "${_long_rate_clip}")
@@ -345,6 +378,20 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     lux_add_evidence_test(NAME accurate_seek_mid_frame CLIP "${_id}"
       SCENARIO scenarios/accurate-seek-mid-frame-ladder.json CHECK_SEEKS all
       REQUIRE C0 C3 C8)
+  endforeach()
+  foreach(_id IN ITEMS stamped-ladder-dash
+      stamped-ladder-separate-hls-ts stamped-ladder-separate-hls-fmp4)
+    lux_add_evidence_test(NAME switch_every_segment CLIP "${_id}"
+      SCENARIO scenarios/switch-at-every-boundary-ladder.json
+      STREAM_SEQUENCE 0,1,2,0,1 FRAMES_PER_SEGMENT 60
+      SET abr.enabled=false buffer.forward_goal_ms=1000 buffer.start_threshold_ms=250
+      REQUIRE C0 C1 C2 C5 C11 C14
+      ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
+  endforeach()
+  foreach(_id IN ITEMS stamped-ladder-hls-ts stamped-ladder-hls-fmp4)
+    lux_add_evidence_test(NAME rendition_records CLIP "${_id}"
+      REQUIRE C0 C1 C5 C11 C14
+      ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
   endforeach()
   lux_add_evidence_test(NAME dropped_frame CLIP stamped-h264-aac-mp4
     FROM play_through FAULT drop-frame EXPECT_FAILED C1 C2
@@ -439,7 +486,7 @@ endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
-  foreach(_id IN ITEMS apple-bipbop-advanced-ts-hls apple-bipbop-advanced-fmp4-hls)
+  foreach(_id IN ITEMS apple-bipbop-advanced-ts-hls apple-bipbop-advanced-fmp4-hls apple-bipbop-basic-16x9-hls)
     lux_add_test(NAME "conformance.apple_hls.${_id}"
       COMMAND "${Python3_EXECUTABLE}" "${_conformance_tools}/apple_hls_playback.py"
         "$<TARGET_FILE:lux-cli>" "${_id}"

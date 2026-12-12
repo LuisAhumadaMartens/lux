@@ -144,6 +144,11 @@ penumbra::StreamType Track::type() const {
   return penumbra::StreamType::kVideo;
 }
 
+bool Track::IsMuxedAudio() const {
+  const auto* hls = std::get_if<HlsTrackExtension>(&extension);
+  return hls != nullptr && hls->muxed_audio;
+}
+
 std::vector<penumbra::CodecId> SwitchingSet::CodecIds() const {
   std::vector<penumbra::CodecId> ids;
   for (const std::shared_ptr<const Track>& track : tracks) {

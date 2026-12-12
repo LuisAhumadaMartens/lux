@@ -44,6 +44,7 @@
 #include "umbra/player/settings_access.h"
 #include "umbra/player/statistics.h"
 #include "umbra/player/text_track.h"
+#include "umbra/player/text_track_routing.h"
 #include "umbra/player/tracks.h"
 #include "umbra/settings/platform.h"
 #include "umbra/settings/settings_keys.h"
@@ -850,6 +851,60 @@ TEST_F(PlayerTest, LoadPassesCmcdOptionsToResolver) {
   });
   ASSERT_EQ(resolved_cmcd_.size(), 3U);
   EXPECT_FALSE(resolved_cmcd_[2].enabled);
+}
+
+TEST_F(PlayerTest, AppliesLiveCeaDefaultsOnlyForExplicitUserOptIn) {
+  Create();
+  SetSrc("https://example.test/a.m3u8");
+  ASSERT_EQ(resolved_text_options_.size(), 1U);
+  const std::shared_ptr<internal::CeaCaptionSelection> selection =
+      resolved_text_options_[0].cea_selection;
+  ASSERT_NE(selection, nullptr);
+  std::shared_ptr<TextTrack> cc1;
+  std::shared_ptr<TextTrack> cc3;
+  std::shared_ptr<TextTrack> service2;
+  Do([&] {
+    cc1 = player_->AddTextTrack(TextTrackKind::kCaptions, "CC1", "");
+    cc3 = player_->AddTextTrack(TextTrackKind::kCaptions, "CC3", "");
+    service2 = player_->AddTextTrack(TextTrackKind::kCaptions, "SERVICE2", "");
+    selection->AddCandidate(false, 1, cc1);
+    selection->AddCandidate(false, 3, cc3);
+    selection->AddCandidate(true, 2, service2);
+    ASSERT_FALSE(player_->settings().Set("text.enabled", true));
+  });
+  EXPECT_EQ(cc1->mode(), TextTrackMode::kDisabled);
+
+  Do([&] { ASSERT_FALSE(player_->settings().SetUser("text.enabled", true)); });
+  EXPECT_EQ(cc1->mode(), TextTrackMode::kShowing);
+
+  Do([&] {
+    ASSERT_FALSE(player_->settings().Set("text.cea608.default_channel",
+                                         std::string("cc3")));
+  });
+  EXPECT_EQ(cc1->mode(), TextTrackMode::kDisabled);
+  EXPECT_EQ(service2->mode(), TextTrackMode::kShowing);
+  EXPECT_EQ(cc3->mode(), TextTrackMode::kDisabled);
+
+  Do([&] {
+    ASSERT_FALSE(player_->settings().Set("text.cea708.prefer_over_608", false));
+  });
+  EXPECT_EQ(service2->mode(), TextTrackMode::kDisabled);
+  EXPECT_EQ(cc3->mode(), TextTrackMode::kShowing);
+
+  Do([&] {
+    ASSERT_FALSE(
+        player_->settings().Set("text.auto_select", std::string("none")));
+  });
+  EXPECT_EQ(cc3->mode(), TextTrackMode::kDisabled);
+
+  Do([&] {
+    ASSERT_FALSE(
+        player_->settings().Set("text.auto_select", std::string("forced")));
+  });
+  EXPECT_EQ(cc3->mode(), TextTrackMode::kShowing);
+  Do([&] { ASSERT_FALSE(player_->settings().ResetUser("text.enabled")); });
+  EXPECT_EQ(cc3->mode(), TextTrackMode::kDisabled);
+  EXPECT_EQ(resolved_text_options_.size(), 1U);
 }
 
 TEST_F(PlayerTest, LoadPassesCmcdContentIdToResolver) {

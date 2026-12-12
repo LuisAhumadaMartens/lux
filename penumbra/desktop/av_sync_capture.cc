@@ -112,6 +112,48 @@ void AvSyncCapture::RecordAudio(int64_t sample_position,
                     .level = level});
 }
 
+void AvSyncCapture::RecordPresenterIteration(double oversleep_ms) {
+  const std::scoped_lock lock(timing_mutex_);
+  oversleeps_ms_.push_back(std::max(oversleep_ms, 0.0));
+}
+
+void AvSyncCapture::RecordPresenterCost(double cost_ms) {
+  const std::scoped_lock lock(timing_mutex_);
+  present_costs_ms_.push_back(std::max(cost_ms, 0.0));
+}
+
+namespace {
+
+void Summarise(std::vector<double> values, double& p95, double& maximum) {
+  if (values.empty()) {
+    return;
+  }
+  std::ranges::sort(values);
+  const size_t rank = (values.size() * 95 + 99) / 100;
+  p95 = values[rank - 1];
+  maximum = values.back();
+}
+
+}
+
+AvSyncPresenterTiming AvSyncCapture::PresenterTiming() const {
+  std::vector<double> oversleeps;
+  std::vector<double> costs;
+  {
+    const std::scoped_lock lock(timing_mutex_);
+    oversleeps = oversleeps_ms_;
+    costs = present_costs_ms_;
+  }
+  AvSyncPresenterTiming timing;
+  timing.iterations = oversleeps.size();
+  timing.presented = costs.size();
+  Summarise(std::move(oversleeps), timing.oversleep_p95_ms,
+            timing.oversleep_max_ms);
+  Summarise(std::move(costs), timing.present_cost_p95_ms,
+            timing.present_cost_max_ms);
+  return timing;
+}
+
 std::vector<AvSyncVideoObservation> AvSyncCapture::Video() const {
   const std::scoped_lock lock(mutex_);
   return video_;

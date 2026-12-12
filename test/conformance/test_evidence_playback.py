@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import pathlib
 import shutil
 import signal
@@ -8,6 +9,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import urllib.error
 import urllib.request
 
@@ -256,6 +258,33 @@ class PlaybackTest(unittest.TestCase):
         self.assertEqual(response, [
             "text/plain", "#EXTM3U\nsegment.ts\n", "application/octet-stream", "segment"])
 
+    def test_player_command_defaults_to_headless_software_decoding(self):
+        command = evidence_playback.player_command(
+            "lux-cli", "evidence.jsonl", None, (), "http://localhost/manifest")
+        self.assertEqual(command, [
+            "lux-cli", "--headless", "--evidence", "evidence.jsonl",
+            "--set", "decode.prefer_hardware=never", "http://localhost/manifest"])
+
+    def test_windowed_playback_opts_in_and_preserves_cli_defaults(self):
+        record = self.workspace.directory / "arguments.json"
+        player = self.workspace.player(
+            "import json, sys\n"
+            f"with open({str(record)!r}, 'w') as output:\n"
+            "    json.dump(sys.argv[1:], output)\n"
+            "with open(sys.argv[sys.argv.index('--evidence') + 1], 'w') as log:\n"
+            f"    log.write({synthetic_log()!r})\n")
+        with patch.dict(os.environ, {"LUX_RUN_WINDOWED_CONFORMANCE": "0"}):
+            status, output, errors = self.workspace.play(player, "--windowed")
+        self.assertEqual((status, errors), (77, ""), output)
+        self.assertFalse(record.exists())
+        with patch.dict(os.environ, {"LUX_RUN_WINDOWED_CONFORMANCE": "1"}):
+            status, output, errors = self.workspace.play(player, "--windowed")
+        self.assertEqual((status, errors), (0, ""), output)
+        arguments = json.loads(record.read_text(encoding="utf-8"))
+        self.assertEqual(arguments, ["--evidence",
+                                    str(self.workspace.output / "log.jsonl"),
+                                    self.workspace.media.as_uri()])
+
     def test_scenario_seek_validation_rejects_missing_or_wrong_seeks(self):
         scenario = self.workspace.directory / "scenario.json"
         scenario.write_text(json.dumps({
@@ -276,6 +305,20 @@ class PlaybackTest(unittest.TestCase):
                 status, output, errors = self.workspace.play(
                     player, "--require", "C0", "--scenario", str(scenario),
                     "--check-seeks", mode)
+                self.assertEqual((status, errors), (expected, ""), output)
+                self.assertIn(detail, output)
+
+    def test_every_presented_stamp_must_match_the_stream_at_its_segment(self):
+        for sequence, expected, detail in (
+                ("0", 1, f"frame {FRAMES // 2} lies outside the expected segments"),
+                ("0,0", 0, "evidence: passed"),
+                ("0,1", 1, f"frame {FRAMES // 2} in segment 1 expected stream 1, found 0"),
+                ("0,0,0", 1, f"expected {FRAMES * 3 // 2} stamped frames, found {FRAMES}")):
+            with self.subTest(sequence=sequence):
+                player = self.workspace.copying_player(synthetic_log())
+                status, output, errors = self.workspace.play(
+                    player, "--require", "C0", "--stream-sequence", sequence,
+                    "--frames-per-segment", str(FRAMES // 2))
                 self.assertEqual((status, errors), (expected, ""), output)
                 self.assertIn(detail, output)
 
@@ -425,12 +468,12 @@ class FromRunTest(unittest.TestCase):
         self.workspace.output.rename(self.first)
         self.workspace.output = self.workspace.directory / "second"
 
-    def run_fault(self, fault, expected):
+    def run_fault(self, fault, expected, *arguments):
         return invoke([
             "--from-run", str(self.first),
             "--output", str(self.workspace.output),
             "--require", REQUIRED, "--fault", fault,
-            "--expect-failed", expected])
+            "--expect-failed", expected, *arguments])
 
     def test_each_fault_passes_when_the_named_rule_fails(self):
         for fault, expected in (
@@ -443,6 +486,12 @@ class FromRunTest(unittest.TestCase):
         status, output, _ = self.run_fault("audio-gap", "C1")
         self.assertEqual(status, 1)
         self.assertIn("expected to fail C1 but failed C7", output)
+
+    def test_a_fault_rejects_a_playback_stream_sequence(self):
+        status, _, errors = self.run_fault(
+            "drop-frame", "C1,C2", "--stream-sequence", "0", "--frames-per-segment", str(FRAMES))
+        self.assertEqual(status, 2)
+        self.assertIn("--stream-sequence needs a playback run", errors)
 
     def test_a_fault_the_checker_misses_does_not_pass(self):
         lenient = Workspace(self)

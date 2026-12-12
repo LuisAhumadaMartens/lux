@@ -63,6 +63,8 @@ jobs:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: macos-26
     timeout-minutes: 90
+    outputs:
+      engine-uploaded: ${{ steps.engine.outcome == 'success' }}
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
@@ -114,6 +116,16 @@ jobs:
           ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
           cmake --preset wasm-release
           cmake --build --preset wasm-release --target lux_web_bindings
+      - name: Upload the engine for Android
+        id: engine
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: mse-engine
+          path: |
+            src/build/wasm-release/web/lux_web_bindings.mjs
+            src/build/wasm-release/web/lux_web_bindings.wasm
+          if-no-files-found: error
+          retention-days: 3
       - name: Install pinned pnpm
         env:
           PNPM_VERSION: 12.16.1
@@ -145,7 +157,6 @@ jobs:
         run: node --test scripts/player-element-engine.browser.test.mjs
       - name: Play the conformance streams in Firefox
         if: "!cancelled() && steps.browsers.outcome == 'success'"
-        continue-on-error: true
         working-directory: src/tools/site
         env:
           LUX_TEST_WASM_BINDINGS: "1"
@@ -158,3 +169,72 @@ jobs:
           LUX_TEST_WASM_BINDINGS: "1"
           LUX_BROWSER: webkit
         run: node --test scripts/player-element-engine.browser.test.mjs
+
+  android:
+    name: Chrome on Android
+    needs: browsers
+    if: "!cancelled() && needs.browsers.outputs.engine-uploaded == 'true'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out Lux
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Download the WebAssembly engine
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: mse-engine
+          path: build/wasm-release/web
+      - name: Install pinned pnpm
+        env:
+          PNPM_VERSION: 12.16.1
+          PNPM_SHA256: 565ff81174a14f6f7bd5d84c1b17e51031a80230d370a1fe24be5d16bd02a825
+        run: |
+          archive="$RUNNER_TEMP/pnpm.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-x64.tar.gz" -o "$archive"
+          echo "${PNPM_SHA256}  $archive" | sha256sum --check --strict
+          mkdir -p "$RUNNER_TEMP/pnpm"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/pnpm"
+          echo "$RUNNER_TEMP/pnpm" >> "$GITHUB_PATH"
+      - name: Set up the site Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: tools/site/.nvmrc
+          package-manager-cache: false
+      - name: Install the locked Playwright dependency
+        working-directory: tools/site
+        run: pnpm install --frozen-lockfile
+      - name: Enable KVM and install the emulator image
+        env:
+          SYSTEM_IMAGE: system-images;android-36;google_apis;x86_64
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo udevadm settle
+          test -w /dev/kvm
+          sdkmanager emulator "$SYSTEM_IMAGE"
+          avdmanager create avd --name lux-mse --package "$SYSTEM_IMAGE" --device pixel_6 <<< no
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+      - name: Play the conformance streams in Chrome on Android
+        working-directory: tools/site
+        env:
+          LUX_TEST_WASM_BINDINGS: "1"
+          LUX_BROWSER: android-chrome
+        run: |
+          adb start-server
+          emulator -avd lux-mse -no-window -no-snapshot -no-boot-anim -memory 4096 -gpu swiftshader > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
+          trap 'kill "$emulator_pid" 2>/dev/null || true; tail -40 "$RUNNER_TEMP/emulator.log"' EXIT
+          timeout 300 bash -c 'adb wait-for-device; until [[ $(adb shell getprop sys.boot_completed 2>/dev/null) == 1 ]]; do sleep 2; done'
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell pm path com.android.chrome
+          adb shell dumpsys package com.android.chrome | awk '/versionName=/ && !found++ { print }'
+          if timeout --kill-after=10 180 node --test scripts/player-element-engine.browser.test.mjs; then
+            exit 0
+          fi
+          timeout 10 adb logcat -d -t 60 -s chromium || true
+          exit 1

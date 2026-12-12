@@ -1,3 +1,4 @@
+import { AudioOutput } from "./audio_output.mjs";
 import { CanvasPresenter } from "./canvas_presenter.mjs";
 
 export const CodecSupport = Object.freeze({
@@ -30,6 +31,13 @@ export const FrameOutputOperation = Object.freeze({
   clearCanvas: 13,
   stopCanvas: 14,
   destroyCanvas: 15,
+  createAudio: 16,
+  openAudio: 17,
+  resumeAudio: 18,
+  discardAudio: 19,
+  closeAudio: 20,
+  destroyAudio: 21,
+  writeAudio: 22,
 });
 
 export const DecodeStatus = Object.freeze({
@@ -567,6 +575,7 @@ export function createFrameOutputs(module, api = globalThis) {
   const outputs = new Map();
   const controllers = new Map();
   const presenters = new Map();
+  const audioOutputs = new Map();
   const support = new CodecSupportRegistry(api);
   const memory = moduleMemory(module);
 
@@ -683,6 +692,34 @@ export function createFrameOutputs(module, api = globalThis) {
     drawCanvas: (core, frame, width, height) => presenters.get(core)?.draw(frame, width, height) ?? false,
     clearCanvas: (core) => presenters.get(core)?.clear(),
     stopCanvas: (core) => presenters.get(core)?.stop(),
+    createAudio(id, core) {
+      const demand = module._lux_web_audio_demand;
+      const state = module._lux_web_audio_state;
+      if (!outputs.has(id) || audioOutputs.has(core)
+          || typeof api.AudioContext !== "function" || typeof api.AudioWorkletNode !== "function"
+          || typeof demand !== "function" || typeof state !== "function") return false;
+      audioOutputs.set(core, new AudioOutput({
+        api,
+        onDemand: ({ epoch, framesWanted, framesQueued, contextTime, baseLatency, outputLatency }) =>
+          demand(core, epoch, framesWanted, framesQueued, contextTime, baseLatency, outputLatency),
+        onState: (value, message) => withString(module, message, (pointer) => state(core, value, pointer)),
+      }));
+      return true;
+    },
+    openAudio: (core, rate, channels, epoch) => audioOutputs.get(core)?.open(rate, channels, epoch) ?? false,
+    resumeAudio: (core) => audioOutputs.get(core)?.resume() ?? false,
+    discardAudio: (core, epoch) => audioOutputs.get(core)?.discard(epoch),
+    closeAudio: (core) => audioOutputs.get(core)?.close(),
+    destroyAudio(core) {
+      const audio = audioOutputs.get(core);
+      audioOutputs.delete(core);
+      audio?.close();
+    },
+    audioContextTime: (core) => audioOutputs.get(core)?.contextTime ?? 0,
+    writeAudio(core, epoch, data, length) {
+      const audio = audioOutputs.get(core);
+      return audio?.write(epoch, new Float32Array(module.HEAPU8.buffer, data, length)) ?? false;
+    },
     destroyCanvas(core) {
       const presenter = presenters.get(core);
       presenters.delete(core);
@@ -706,6 +743,13 @@ export function createFrameOutputs(module, api = globalThis) {
     [FrameOutputOperation.clearCanvas]: (a) => frameOutputs.clearCanvas(a >>> 0),
     [FrameOutputOperation.stopCanvas]: (a) => frameOutputs.stopCanvas(a >>> 0),
     [FrameOutputOperation.destroyCanvas]: (a) => frameOutputs.destroyCanvas(a >>> 0),
+    [FrameOutputOperation.createAudio]: (a, b) => frameOutputs.createAudio(a >>> 0, b >>> 0),
+    [FrameOutputOperation.openAudio]: (a, b, c, d) => frameOutputs.openAudio(a >>> 0, b, c, d >>> 0),
+    [FrameOutputOperation.resumeAudio]: (a) => frameOutputs.resumeAudio(a >>> 0),
+    [FrameOutputOperation.discardAudio]: (a, b) => frameOutputs.discardAudio(a >>> 0, b >>> 0),
+    [FrameOutputOperation.closeAudio]: (a) => frameOutputs.closeAudio(a >>> 0),
+    [FrameOutputOperation.destroyAudio]: (a) => frameOutputs.destroyAudio(a >>> 0),
+    [FrameOutputOperation.writeAudio]: (a, b, c, d) => frameOutputs.writeAudio(a >>> 0, b >>> 0, c >>> 0, d >>> 0),
   };
   frameOutputs.invoke = (operation, a, b, c, d) => operations[operation]?.(a, b, c, d) ?? 0;
   return frameOutputs;

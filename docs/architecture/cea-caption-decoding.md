@@ -64,3 +64,22 @@ For 608 snapshots, `row` is the first screen row that holds text and `column` is
 rows that hold text. The snapshot text drops that common indent, keeps each row's extra indent as leading
 spaces, and omits empty rows. The adapter places the cue at that row of 15 and that column of 32. Full edit-based
 layout and styling remain to be implemented.
+
+## Default caption selection
+
+Lux selects one default in-band caption track after the viewer explicitly enables `text.enabled` in
+the user layer. An integrator default or a platform preference alone does not select a track.
+`text.auto_select=none` turns off automatic selection.
+
+A 608 track matches when its channel equals `text.cea608.default_channel`. A 708 service matches
+when it pairs with that channel. Service 1 pairs with CC1 and CC2, and service 2 pairs with CC3 and CC4.
+When both formats match, `text.cea708.prefer_over_608` chooses which one to show. If only one format
+matches, Lux shows that track. When no track matches, Lux shows no default captions.
+
+Lux considers candidates as it decodes captions and updates the default when the settings change.
+It preserves a different track that the viewer is already showing. If the viewer turns off the
+automatic track, discovery of a preferred track leaves captions off for the current media load.
+
+In adaptive streams, each CEA channel or service keeps its track and cue timeline across video
+rendition changes, including changes to the demux track ID. Closing the source removes the text
+tracks it added to the player. Tracks added by the app stay in the list.

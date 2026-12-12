@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { run, summarise } from "./wasm-startup-report.mjs";
+import { pairedSummary, run, summarise } from "./wasm-startup-report.mjs";
 
 test("summarises samples without changing their order", () => {
   const samples = [4, 1, 3, 2, 5];
@@ -17,6 +17,12 @@ test("rejects empty or invalid timing samples", () => {
   for (const samples of [[], [-1], [NaN], [Infinity]]) {
     assert.throws(() => summarise(samples), /non-negative finite/);
   }
+});
+
+test("summarises signed differences within each measurement pair", () => {
+  assert.deepEqual(pairedSummary([1, 100, 101], [11, 1, 102]), { median: 1, min: -99, max: 10 });
+  assert.throws(() => pairedSummary([1], [1, 2]), /equal lengths/);
+  assert.throws(() => pairedSummary([], []), /non-negative finite/);
 });
 
 const reportDir = process.env.LUX_WASM_STARTUP_REPORT_DIR;
@@ -66,7 +72,34 @@ test("reports real streaming instantiation and HLS playback for both bundles", {
       }
     }
   }
+  if (process.env.LUX_WASM_STARTUP_EXPECT_BASE === "1") {
+    assert.ok(report.baseline);
+  }
+  if (report.baseline) {
+    assert.match(report.baseline.testedRevision, /^[0-9a-f]{40}$/);
+    assert.match(report.baseline.baseRevision, /^[0-9a-f]{40}$/);
+    for (const variant of ["wasm-release", "wasm-threaded"]) {
+      const checkDeltas = (base, head, deltas, metrics) => {
+        assert.equal(base.samples.length, 5);
+        for (const metric of metrics) {
+          const differences = head.samples.map((sample, i) => sample[metric] - base.samples[i][metric]);
+          differences.sort((a, b) => a - b);
+          assert.deepEqual(deltas[metric], {
+            median: differences[2], min: differences[0], max: differences[4],
+          });
+        }
+      };
+      checkDeltas(report.baseline.results[variant], report.results[variant],
+        report.pairedDeltas.results[variant], ["moduleMs", "streamingMs"]);
+      for (const [name, profile] of Object.entries(playback.profiles)) {
+        checkDeltas(report.baseline.playbackProfiles[name].results[variant], profile.results[variant],
+          report.pairedDeltas.playbackProfiles[name][variant],
+          ["firstFrameMs", "peakWasmHeapBytes", "peakJsHeapBytes"]);
+      }
+    }
+  }
   const markdown = await readFile(join(output, "startup.md"), "utf8");
   assert.match(markdown, /## HLS playback/);
+  assert.equal(markdown.includes("## Paired change against the pull request base"), Boolean(report.baseline));
   assert.equal(markdown.split("\n").filter((line) => /^\| (desktop|mobile|tv) \(/.test(line)).length, 6);
 });

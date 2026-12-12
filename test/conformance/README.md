@@ -199,13 +199,15 @@ The clips have closed GOPs and 48 kHz stereo audio. The short clips last 10 s.
 | `stamped-h264-aac-60fps-mp4` | H.264 High 3.1 and AAC in MP4, 60 fps, a key frame every 60 frames. |
 | `stamped-h264-aac-bframes-mp4` | H.264 High 3.0 with up to three consecutive B-frames, so that decode order differs from presentation order. |
 | `stamped-ladder-hls-ts`, `stamped-ladder-hls-fmp4`, `stamped-ladder-dash` | A ladder of three renditions for switch tests, as an HLS multivariant playlist with transport stream segments, one with fragmented MP4 segments, and a DASH presentation with a segment timeline. Rendition 0 is 320 by 180 at 400 kb/s, rendition 1 is 480 by 270 at 900 kb/s and rendition 2 is 640 by 360 at 1800 kb/s. Each frame carries its rendition number as the stream number. A key frame every 30 frames and two-second segments keep the segments of all renditions aligned. The audio is muxed into every HLS variant and is a separate adaptation set in the DASH presentation. |
+| `stamped-rebase-hls-ts` | A single HLS media playlist that joins two separate H.264 and AAC encodes of 6 s and 4 s with `EXT-X-DISCONTINUITY`. The second encode starts at transport stream time 3600 s, an hour after the first, and its frame stamps and tone continue where the first ended. The first encode's last AAC frames end 37 ms after the playlist boundary, so the player discards 1792 audio frames at the join and the play-through test allows exactly that many. |
 
 Each entry has an expectation for [`tools/evidence/check.py`](../../tools/evidence/check.py) in
 [`evidence/<id>.expect.json`](evidence/): the frame rate, the frame count, the key frame interval and, for every
 stream, the presentation time of frame 0 (`first_pts_us`) and, for a ladder, the `rendition` index. The `require`
-list holds only `C0`; a test that plays the clip adds the rules it needs. The `first_pts_us` values are the start
-times that the files carry: 0 for MP4, WebM and DASH, 21 333 µs for transport stream and 21 354 µs for the
-fragmented MP4 HLS segments.
+list holds only `C0`; a test that plays the clip adds the rules it needs. The video starts at 0 for MP4, WebM
+and DASH. Video starts at 21 333 µs in both the standalone transport stream and the multiplexed HLS transport
+stream ladder, and at 21 354 µs in the multiplexed fragmented MP4 ladder. The separate-audio ladders start
+video at 0 in transport stream and 21 029 µs in fragmented MP4.
 
 ### Ten-minute playback at half and double speed
 
@@ -296,6 +298,14 @@ The output reports frame counts, audio continuity (C7), and rebuffering (C11) fo
 the runner's decode capacity affect those results. The [A/V synchronisation harness](../av_sync/README.md) measures
 synchronisation.
 
+The basic 16:9 example uses the original master and a
+[track selection scenario](scenarios/bipbop-audio-switch.json). It requests the first video quality before playback,
+selects the alternate audio at 4 s, requests the second video quality at 15 s and returns to muxed audio at 26 s. SDL sends the
+decoded stereo samples through a pipe. The test measures how often a 20 ms block contains sound. The muxed audio
+contains a short tone each second. The alternate audio contains speech during the first few seconds of each ten-second
+interval. The test checks for speech before and after the video selection and for the return of the tones. It also checks
+that video output changes from rendition 0 to rendition 1 during the alternate audio and advances through both audio switches.
+
 ```sh
 cmake --preset release -DLUX_CONFORMANCE_ASSETS=ON
 cmake --build --preset release --target lux-cli
@@ -341,7 +351,7 @@ fails unless the CTest label selection equals `assets.py list --tags`.
   `http.server` fixture, no real network) with PyYAML parity required, and
   generates and verifies every synthetic clip with `LUX_ASSET_OFFLINE=1`,
   then fails unless a second run serves every clip from the cache.
-- **Apple HLS playback** builds the player on Linux and runs the two `conformance.apple_hls` tests weekly and on demand.
+- **Apple HLS playback** builds the player on Linux and runs the `conformance.apple_hls` tests weekly and on demand.
 - **Probe remote conformance vectors** runs on full CI and probes the remote streams and every download URL, then
   downloads and probes the downloads of up to 16 MiB. A failure reports an outage or link rot and fails `ci-ok`.
 
@@ -374,9 +384,13 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
   result to the ones that file requires, and `ALLOW key=value` sets a field of the expectation's `allow` object
   (a pair is written `av_offset_us=-60000,40000`). The merged expectation is saved with the run.
 - `SCENARIO` is a scenario file that `lux-cli --scenario` applies, relative to this directory. `SET` passes a
-  setting with `--set`. Software decoding (`decode.prefer_hardware=never`) is always selected, so that stamps are
-  readable. A progressive clip plays from a file URL and any other clip from a loopback HTTP server that answers
-  range requests.
+  setting with `--set`. Headless playback selects software decoding (`decode.prefer_hardware=never`) so that
+  stamps are readable. A progressive clip plays from a file URL and any other clip from a loopback HTTP server
+  that answers range requests.
+- `WINDOWED` uses the desktop window and the default decoder preference. Set `LUX_RUN_WINDOWED_CONFORMANCE=1`
+  and keep the window visible. Hardware frames can lack readable stamps. The `windowed_plain` cases require
+  at least 298 of 300 frames to reach the sink, playback completion and zero `waiting` events after startup.
+  The two-frame allowance covers skips observed near startup when more than one frame is due for a refresh.
 - `PLAIN_MANIFEST` serves the entry manifest at the extensionless path `/manifest` with media type `text/plain`.
   The `headless_plain` cases use this transport for the stamped HLS MPEG-TS and DASH ladders and check that
   all frames reach the sink in order without playback stalling. The DASH case is registered when the configured
@@ -393,6 +407,8 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
 - `NO_END` states that the run stops at a `quit` step before the clip ends, so C10 does not ask for `ended`.
 - `CHECK_SEEKS all` requires logged seek targets and modes to match the scenario in order.
   `CHECK_SEEKS last` checks the final target and mode when a scenario intentionally coalesces seeks.
+- `STREAM_SEQUENCE` gives the expected stamp stream for each segment in order.
+  `FRAMES_PER_SEGMENT` gives the number of frames in each segment.
 - `CLOCK_RATE_MILLIONTHS` gives C13 the expected playback rate for a fixed-rate run. The half-speed and
   double-speed scenarios set the rate before play. C13 checks the running clock reports that rate and measures
   its slope against monotonic time.
@@ -408,6 +424,20 @@ audio span to start within one sample of the target. The
 [ladder scenario](scenarios/accurate-seek-mid-frame-ladder.json) seeks the two stamped HLS ladders
 (MPEG-TS and fMP4 segments, served over loopback HTTP) to 3 s, which falls inside a frame of every
 rendition. Reverting the accurate-seek rules of the reference player fails all three tests.
+
+The [switch scenario](scenarios/switch-at-every-boundary-ladder.json) cycles through the
+three qualities of the stamped DASH and separate-audio HLS ladders while each segment plays. The
+`switch_every_segment` tests require C0, C1, C2, C5, C11 and C14. Playback must reach the end with all
+300 frames presented and zero drops. Each stamp must match the expected stream for its 60-frame segment.
+Both HLS containers use the same scenario and share an AAC audio rendition, so the player can restart
+the video track independently. The separate-audio fMP4 ladder uses Constrained Baseline and High at
+320 by 180 for renditions 0 and 1, and High at 640 by 360 for rendition 2. The 0-to-1 transitions
+exercise a profile change at fixed dimensions, and the 1-to-2 transition exercises a resolution
+change within High. The asset check verifies the profiles and dimensions with ffprobe before playback.
+In the separate-audio transport stream, the generator delays the audio input by the encoder's 1024
+priming samples. The first encoded audio and video packets then both start at zero, whichever playlist
+the player reads first. The original HLS ladders retain multiplexed audio and exercise the player's
+automatic choices in `rendition_records`.
 
 [`evidence_playback.py`](evidence_playback.py) is the driver. Its exit status is 0 for a pass, 1 for a failed
 check and 2 for a mistake in the test itself. A player that crashes, is killed by a signal, exits with a failure

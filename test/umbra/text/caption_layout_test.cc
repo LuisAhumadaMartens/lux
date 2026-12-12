@@ -89,6 +89,132 @@ TEST(CaptionLayoutTest, MovesUpWhenTopAnchoredCuesOverlapAtBottomEdge) {
   EXPECT_FLOAT_EQ(result[1].rect.y, 50.0F);
 }
 
+TEST(CaptionLayoutTest, KeepsSnappedCuesOnTheirGridWhenReversing) {
+  CaptionCueLayout bottom;
+  bottom.width = 100;
+  bottom.height = 20;
+  bottom.line_height = 20;
+  bottom.snap_line = -2;
+  CaptionCueLayout top = bottom;
+  top.snap_line = 3;
+  const std::array cues = {bottom, top};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 102;
+  input.safe_area.top = 7;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 62.0F);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 27.0F);
+}
+
+TEST(CaptionLayoutTest, KeepsAnOutOfRangeNegativeCueOnTheBottomGrid) {
+  CaptionCueLayout cue;
+  cue.width = 100;
+  cue.height = 20;
+  cue.line_height = 20;
+  cue.snap_line = -100;
+  const std::array cues = {cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 95;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 1U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 15.0F);
+}
+
+TEST(CaptionLayoutTest, RequiresAWholeCueToFitOnItsSnapGrid) {
+  CaptionCueLayout top;
+  top.width = 80;
+  top.height = 45;
+  top.line_height = 20;
+  top.snap_line = 0;
+  top.position_percent = 25;
+  CaptionCueLayout bottom = top;
+  bottom.snap_line = -1;
+  bottom.position_percent = 75;
+  const std::array cues = {top, bottom};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.safe_area = {.top = 5, .bottom = 5};
+  input.cues = cues;
+
+  input.viewport_height = 50;
+  EXPECT_TRUE(LayoutCaptions(input).empty());
+
+  input.viewport_height = 55;
+  const auto top_only = LayoutCaptions(input);
+  ASSERT_EQ(top_only.size(), 1U);
+  EXPECT_EQ(top_only.front().cue_index, 0U);
+  EXPECT_FLOAT_EQ(top_only.front().rect.y, 5.0F);
+  EXPECT_FLOAT_EQ(top_only.front().rect.height, 45.0F);
+
+  input.viewport_height = 70;
+  const auto both = LayoutCaptions(input);
+  ASSERT_EQ(both.size(), 2U);
+  EXPECT_EQ(both.back().cue_index, 1U);
+  EXPECT_FLOAT_EQ(both.back().rect.y, 5.0F);
+  EXPECT_FLOAT_EQ(both.back().rect.height, 45.0F);
+}
+
+TEST(CaptionLayoutTest, OmitsOnlySnappedCuesWithoutAnAvailableRow) {
+  CaptionCueLayout centre;
+  centre.width = 80;
+  centre.height = 20;
+  centre.line_height = 20;
+  centre.snap_line = -1;
+  CaptionCueLayout side = centre;
+  side.position_percent = 10;
+  side.alignment = CaptionAlignment::kStart;
+  side.width = 20;
+  CaptionCueLayout unsnapped = centre;
+  unsnapped.snap_line.reset();
+  unsnapped.line_percent = 50;
+  const std::array cues = {centre, centre, centre, side, unsnapped};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 40;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 4U);
+  EXPECT_EQ(result[0].cue_index, 0U);
+  EXPECT_FLOAT_EQ(result[0].rect.y, 20.0F);
+  EXPECT_EQ(result[1].cue_index, 1U);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 0.0F);
+  EXPECT_EQ(result[2].cue_index, 3U);
+  EXPECT_FLOAT_EQ(result[2].rect.y, 20.0F);
+  EXPECT_EQ(result[3].cue_index, 4U);
+  EXPECT_FLOAT_EQ(result[3].rect.y, 20.0F);
+}
+
+TEST(CaptionLayoutTest, RetainsSnappedCueWhenItsSearchCannotReachTheEdge) {
+  CaptionCueLayout blocker;
+  blocker.width = 100;
+  blocker.height = 2600;
+  blocker.line_percent = 0;
+  blocker.fixed_position = true;
+  CaptionCueLayout cue;
+  cue.width = 100;
+  cue.height = 20;
+  cue.line_height = 20;
+  cue.snap_line = 0;
+  const std::array cues = {blocker, cue};
+  CaptionLayoutInput input;
+  input.viewport_width = 200;
+  input.viewport_height = 2640;
+  input.cues = cues;
+  const auto result = LayoutCaptions(input);
+
+  ASSERT_EQ(result.size(), 2U);
+  EXPECT_EQ(result[1].cue_index, 1U);
+  EXPECT_FLOAT_EQ(result[1].rect.y, 0.0F);
+}
+
 TEST(CaptionLayoutTest, PrefersOriginalDirectionWhenBothHaveRoom) {
   CaptionCueLayout cue;
   cue.width = 100;

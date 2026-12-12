@@ -14,6 +14,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/pipeline/sample_rendition.h"
 
 namespace umbra::pipeline {
 
@@ -51,16 +52,19 @@ class SampleStore {
   void Clear();
 
   absl::Status Append(std::uint32_t track_id,
-                      std::vector<penumbra::EncodedSample> samples);
+                      std::vector<penumbra::EncodedSample> samples,
+                      SampleRenditions renditions = {});
   absl::Status MarkEnded(std::uint32_t track_id);
   [[nodiscard]] std::vector<penumbra::EncodedSample> Read(
-      std::uint32_t track_id, std::size_t max_samples);
+      std::uint32_t track_id, std::size_t max_samples,
+      std::vector<SampleRenditionChange>* changes = nullptr);
 
   absl::Status BeginReplacement(std::uint32_t track_id);
   [[nodiscard]] bool Replacing(std::uint32_t track_id) const;
   [[nodiscard]] absl::StatusOr<Splice> AppendReplacement(
       std::uint32_t track_id, std::vector<penumbra::EncodedSample> samples,
-      std::optional<penumbra::MediaTime> recall_from);
+      std::optional<penumbra::MediaTime> recall_from,
+      SampleRenditions renditions = {});
   void ResetDeliveredConfigurations();
 
   [[nodiscard]] bool HasUnread(std::uint32_t track_id) const;
@@ -85,6 +89,7 @@ class SampleStore {
     penumbra::MediaTime start = penumbra::MediaTime::Unknown();
     penumbra::MediaTime end = penumbra::MediaTime::Unknown();
     std::shared_ptr<const penumbra::StreamInfo> configuration;
+    std::shared_ptr<const SampleRendition> rendition;
   };
 
   struct Track {
@@ -102,6 +107,7 @@ class SampleStore {
     std::shared_ptr<const penumbra::StreamInfo> initial;
     std::shared_ptr<const penumbra::StreamInfo> announced;
     std::shared_ptr<const penumbra::StreamInfo> delivered;
+    std::shared_ptr<const SampleRendition> delivered_rendition;
   };
 
   [[nodiscard]] Track* Find(std::uint32_t track_id);
@@ -111,7 +117,8 @@ class SampleStore {
       const Track& track, penumbra::MediaTime position);
   [[nodiscard]] static std::size_t FirstAtOrAfter(const Track& track,
                                                   penumbra::MediaTime time);
-  static void Store(Track& track, penumbra::EncodedSample sample);
+  static void Store(Track& track, penumbra::EncodedSample sample,
+                    std::shared_ptr<const SampleRendition> rendition);
   static void Recompute(Track& track);
 
   std::vector<Track> tracks_;
