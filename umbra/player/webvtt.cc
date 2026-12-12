@@ -33,6 +33,7 @@ constexpr size_t kMaximumCueCount = 100000;
 constexpr size_t kMaximumNestingDepth = 256;
 constexpr size_t kMaximumWvttSampleBytes =
     size_t{16} * size_t{1024} * size_t{1024};
+constexpr double kMidpointPercent = 50.0;
 
 std::vector<std::string_view> Split(std::string_view input, char delimiter) {
   std::vector<std::string_view> result;
@@ -761,12 +762,29 @@ class WebVttParser::Impl {
   }
 
   static void ParseCueSettings(std::string_view settings, TextCue* cue) {
+    bool has_position = false;
     for (std::string_view const setting : SplitWhitespace(settings)) {
       const size_t colon = setting.find(':');
       if (colon == std::string_view::npos) {
         continue;
       }
-      ApplyCueSetting(setting.substr(0, colon), setting.substr(colon + 1), cue);
+      const std::string_view key = setting.substr(0, colon);
+      const std::string_view value = setting.substr(colon + 1);
+      if (key == "position") {
+        has_position = ParsePositionSetting(value, cue) || has_position;
+      } else {
+        ApplyCueSetting(key, value, cue);
+      }
+    }
+    if (has_position && cue->position == kMidpointPercent &&
+        cue->position_alignment == "auto") {
+      if (cue->alignment == "left") {
+        cue->position_alignment = "line-left";
+      } else if (cue->alignment == "right") {
+        cue->position_alignment = "line-right";
+      } else {
+        cue->position_alignment = cue->alignment;
+      }
     }
   }
 
@@ -779,9 +797,6 @@ class WebVttParser::Impl {
     if (key == "size" && Percentage(value, &number)) {
       cue->size = number;
     }
-    if (key == "position") {
-      ParsePositionSetting(value, cue);
-    }
     if (key == "line") {
       ParseLineSetting(value, cue);
     }
@@ -793,21 +808,21 @@ class WebVttParser::Impl {
     }
   }
 
-  static void ParsePositionSetting(std::string_view value, TextCue* cue) {
+  static bool ParsePositionSetting(std::string_view value, TextCue* cue) {
     const size_t comma = value.find(',');
     double number = 0.0;
     if (!Percentage(value.substr(0, comma), &number)) {
-      return;
+      return false;
     }
-    if (comma == std::string_view::npos) {
-      cue->position = number;
-      return;
-    }
-    const std::string_view alignment = value.substr(comma + 1);
-    if (IsPositionAlignment(alignment)) {
-      cue->position = number;
+    if (comma != std::string_view::npos) {
+      const std::string_view alignment = value.substr(comma + 1);
+      if (!IsPositionAlignment(alignment)) {
+        return false;
+      }
       cue->position_alignment = std::string(alignment);
     }
+    cue->position = number;
+    return true;
   }
 
   [[nodiscard]] static bool IsCueAlignment(std::string_view value) {

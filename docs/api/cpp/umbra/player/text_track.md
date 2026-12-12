@@ -135,7 +135,9 @@ Cue box size as a percentage.
 Block alignment from WebVTT cue settings.
 
 \var umbra::player::TextCue::position_alignment
-Inline position alignment from WebVTT cue settings.
+Inline position alignment from WebVTT cue settings. For an explicit midpoint
+without an alignment suffix, the parser stores the anchor derived from the
+cue's text alignment. The values `start` and `end` follow the text direction.
 
 \var umbra::player::TextCue::line_alignment
 Line alignment from WebVTT cue settings.

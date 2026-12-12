@@ -294,6 +294,19 @@ TEST_F(CaptionFrameTest, GoldenWebVttCentredAndEndAligned) {
   CheckGolden("webvtt_alignments");
 }
 
+TEST_F(CaptionFrameTest, ExplicitWebVttMidpointKeepsItsInlineOffset) {
+  AddVtt(
+      "00:00.000 --> 00:05.000 position:50% align:right\n"
+      "Midpoint",
+      1.0);
+  Take();
+  const std::string json = Json();
+  EXPECT_TRUE(Contains(
+      json,
+      R"("horizontal":{"from":"start","anchor":"end","unit":"percent","offset":50,"extent":50})"))
+      << json;
+}
+
 TEST_F(CaptionFrameTest, GoldenWebVttVerticalText) {
   AddVtt("00:00.000 --> 00:05.000 vertical:rl line:1 position:30%\nTall", 1.0);
   Take();
