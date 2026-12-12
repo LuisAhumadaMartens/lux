@@ -1,5 +1,5 @@
 at 0
-paragraph "" h
+paragraph "" h ltr
 text -i- "The last words must "
 text --- "not be italic"
 text -i- "."
