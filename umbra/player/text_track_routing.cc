@@ -271,22 +271,24 @@ void CeaCaptionSelection::SetPreferences(uint8_t channel, bool prefer_digital,
 }
 
 void CeaCaptionSelection::Clear() {
-  analog_ = {};
-  digital_ = {};
+  ++selection_revision_;
+  candidates_.fill(nullptr);
   enabled_ = false;
-  Select();
+  const auto previous = std::exchange(automatic_, nullptr);
+  if (previous != nullptr && previous->mode() == TextTrackMode::kShowing) {
+    previous->set_mode(TextTrackMode::kDisabled);
+  }
 }
 
 void CeaCaptionSelection::AddCandidate(
     bool digital, uint8_t service, const std::shared_ptr<TextTrack>& track) {
-  const auto candidates = digital
-                              ? std::span<std::weak_ptr<TextTrack>>(digital_)
-                              : std::span<std::weak_ptr<TextTrack>>(analog_);
-  if (service == 0 || service > candidates.size()) {
+  const size_t index = service - 1U;
+  if (index >= (digital ? kPairedDigitalServices : kAnalogChannels)) {
     return;
   }
-  auto& candidate = candidates[service - 1];
-  if (candidate.expired()) {
+  auto& candidate =
+      std::span(candidates_)[digital ? kAnalogChannels + index : index];
+  if (candidate == nullptr) {
     candidate = track;
     Select();
   }
@@ -294,8 +296,12 @@ void CeaCaptionSelection::AddCandidate(
 
 std::shared_ptr<TextTrack> CeaCaptionSelection::FindCandidate(
     bool digital) const {
-  const size_t index = channel_ - 1;
-  return digital ? digital_.at(index / 2).lock() : analog_.at(index).lock();
+  const size_t index = channel_ - 1U;
+  if (index >= kAnalogChannels) {
+    return nullptr;
+  }
+  return std::span(
+      candidates_)[digital ? kAnalogChannels + (index / 2) : index];
 }
 
 bool CeaCaptionSelection::OtherTrackShowing(const TextTrack* current) const {
@@ -312,7 +318,7 @@ bool CeaCaptionSelection::OtherTrackShowing(const TextTrack* current) const {
 
 void CeaCaptionSelection::Select() {
   const uint64_t revision = ++selection_revision_;
-  const std::shared_ptr<TextTrack> previous = automatic_.lock();
+  const auto previous = automatic_;
   if (previous != nullptr && previous->mode() != TextTrackMode::kShowing) {
     viewer_changed_mode_ = true;
     automatic_.reset();

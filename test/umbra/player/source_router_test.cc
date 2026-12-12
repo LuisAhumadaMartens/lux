@@ -1892,9 +1892,11 @@ TEST_F(SourceRouterTest, TrackListenerCanSeekWhenCaptionTrackIsAdded) {
       resolver, runner_,
       std::static_pointer_cast<penumbra::HttpTransport>(transport_), redactor_);
   TextTrackList tracks;
-  auto routed =
-      create("fake://example.test/captions.ts", &tracks, DefaultTextOptions(),
-             {}, false, {}, manifest::kDefaultDashMpdMaxBytes, {});
+  TextTrackRoutingOptions options = DefaultTextOptions();
+  options.cea_selection = std::make_shared<CeaCaptionSelection>(tracks);
+  options.cea_selection->SetPreferences(1, true, true);
+  auto routed = create("fake://example.test/captions.ts", &tracks, options, {},
+                       false, {}, manifest::kDefaultDashMpdMaxBytes, {});
   ASSERT_NE(routed, nullptr);
   bool sought = false;
   auto subscription = tracks.AddChangeListener([&] {
@@ -1926,6 +1928,7 @@ TEST_F(SourceRouterTest, TrackListenerCanSeekWhenCaptionTrackIsAdded) {
   }
   ASSERT_EQ(tracks.length(), 1U);
   EXPECT_FALSE(tracks.item(0)->cues().empty());
+  EXPECT_EQ(tracks.item(0)->mode(), TextTrackMode::kShowing);
   ASSERT_TRUE(runner_->PostTask([source = routed.get()] { source->Close(); }));
   environment_.RunUntilIdle();
 }

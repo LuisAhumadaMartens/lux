@@ -12,7 +12,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -452,11 +451,9 @@ class RoutedSource final : public pipeline::SampleSource {
       if (closed_ || generation != caption_generation_) {
         return false;
       }
-      const auto source_id = manifest_type_.has_value()
-                                 ? std::nullopt
-                                 : std::optional{source_track};
-      const auto key =
-          std::make_tuple(source_id, snapshot.digital, snapshot.service);
+      const uint64_t source_id = manifest_type_.has_value() ? 0 : source_track;
+      const uint64_t key = (source_id << 9) |
+                           (uint64_t{snapshot.digital} << 8) | snapshot.service;
       auto track = caption_tracks_.find(key);
       if (track == caption_tracks_.end()) {
         const auto language = source_languages_.find(source_track);
@@ -481,19 +478,16 @@ class RoutedSource final : public pipeline::SampleSource {
         track = caption_tracks_.emplace(key, std::move(created)).first;
         if (add_track) {
           AddSourceTextTrack(track->second);
-          if (closed_ || generation != caption_generation_) {
-            return false;
-          }
         }
-      }
-      const auto candidate = track->second;
-      if (const auto selection = text_options_.cea_selection) {
-        selection->AddCandidate(snapshot.digital, snapshot.service, candidate);
+        if (!closed_ && text_options_.cea_selection != nullptr) {
+          text_options_.cea_selection->AddCandidate(
+              snapshot.digital, snapshot.service, track->second);
+        }
         if (closed_ || generation != caption_generation_) {
           return false;
         }
       }
-      caption_timelines_[key].Apply(*candidate, snapshot);
+      caption_timelines_[key].Apply(*track->second, snapshot);
       return true;
     }
 
@@ -610,7 +604,7 @@ class RoutedSource final : public pipeline::SampleSource {
       if (closed_) {
         return;
       }
-      source_text_track_ids_.push_back(track->id());
+      source_text_tracks_.push_back(track);
       text_tracks_->Add(track);
     }
 
@@ -1429,8 +1423,8 @@ class RoutedSource final : public pipeline::SampleSource {
       if (const auto selection = text_options_.cea_selection) {
         selection->Clear();
       }
-      for (const std::string& id : source_text_track_ids_) {
-        text_tracks_->Remove(id);
+      for (const auto& track : source_text_tracks_) {
+        text_tracks_->Remove(track->id());
       }
       if (open_request_ != nullptr) {
         open_request_->Cancel();
@@ -1487,10 +1481,9 @@ class RoutedSource final : public pipeline::SampleSource {
     std::map<uint32_t, std::string> source_languages_;
     std::map<uint32_t, uint32_t> caption_streams_;
     std::map<uint32_t, std::unique_ptr<text::CeaDecoder>> caption_decoders_;
-    std::vector<std::string> source_text_track_ids_;
-    using CaptionTrackKey = std::tuple<std::optional<uint32_t>, bool, uint8_t>;
-    std::map<CaptionTrackKey, std::shared_ptr<TextTrack>> caption_tracks_;
-    std::map<CaptionTrackKey, CaptionCueTimeline> caption_timelines_;
+    std::vector<std::shared_ptr<TextTrack>> source_text_tracks_;
+    std::map<uint64_t, std::shared_ptr<TextTrack>> caption_tracks_;
+    std::map<uint64_t, CaptionCueTimeline> caption_timelines_;
     uint64_t caption_generation_ = 0;
     std::map<std::pair<bool, uint8_t>, std::weak_ptr<TextTrack>>
         caption_service_tracks_;

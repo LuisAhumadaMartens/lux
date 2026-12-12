@@ -2,6 +2,7 @@
 #define UMBRA_PLAYER_INTERNAL_TEXT_TRACK_ROUTING_H_
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -47,9 +48,12 @@ class CeaCaptionSelection {
   [[nodiscard]] std::shared_ptr<TextTrack> FindCandidate(bool digital) const;
 
   TextTrackList* tracks_;
-  std::array<std::weak_ptr<TextTrack>, 4> analog_;
-  std::array<std::weak_ptr<TextTrack>, 2> digital_;
-  std::weak_ptr<TextTrack> automatic_;
+  static constexpr size_t kAnalogChannels = 4;
+  static constexpr size_t kPairedDigitalServices = 2;
+  std::array<std::shared_ptr<TextTrack>,
+             kAnalogChannels + kPairedDigitalServices>
+      candidates_;
+  std::shared_ptr<TextTrack> automatic_;
   uint64_t selection_revision_ = 0;
   uint8_t channel_ = 1;
   bool prefer_digital_ = true;
