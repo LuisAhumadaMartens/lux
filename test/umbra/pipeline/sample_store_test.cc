@@ -436,5 +436,54 @@ TEST(SampleStoreTracksTest, SetTracksReplacesTheTrackSetAndIgnoresDuplicates) {
   EXPECT_EQ(store.Bytes(penumbra::StreamType::kVideo), 0U);
 }
 
+std::shared_ptr<const penumbra::StreamInfo> VideoOfHeight(
+    std::uint32_t track_id, std::int32_t height) {
+  auto info = std::make_shared<penumbra::StreamInfo>();
+  info->track_id = track_id;
+  info->time_base = penumbra::Rational::Of(1, 1000);
+  penumbra::VideoInfo video;
+  video.coded_width = video.display_width = height * 16 / 9;
+  video.coded_height = video.display_height = height;
+  info->format = video;
+  return info;
+}
+
+TEST(SampleStoreHeightTest, FindsVideoOfAtLeastAHeightFromAPosition) {
+  SampleStore store;
+  store.SetTracks({Stream(kVideo, penumbra::StreamType::kVideo),
+                   Stream(kAudio, penumbra::StreamType::kAudio)});
+  std::vector<penumbra::EncodedSample> low = Gop(kVideo, 0);
+  low.front().config_change = VideoOfHeight(kVideo, 360);
+  ASSERT_TRUE(store.Append(kVideo, std::move(low)).ok());
+  std::vector<penumbra::EncodedSample> high = Gop(kVideo, 1000);
+  high.front().config_change = VideoOfHeight(kVideo, 1080);
+  ASSERT_TRUE(store.Append(kVideo, std::move(high)).ok());
+  EXPECT_TRUE(
+      store.HasVideoHeightAtLeast(kVideo, 720, MediaTime::FromMilliseconds(0)));
+  EXPECT_TRUE(store.HasVideoHeightAtLeast(kVideo, 1080,
+                                          MediaTime::FromMilliseconds(1750)));
+  EXPECT_FALSE(store.HasVideoHeightAtLeast(kVideo, 1081,
+                                           MediaTime::FromMilliseconds(0)));
+  EXPECT_FALSE(store.HasVideoHeightAtLeast(kVideo, 720,
+                                           MediaTime::FromMilliseconds(2000)));
+  EXPECT_TRUE(store.HasVideoHeightAtLeast(kVideo, 360,
+                                          MediaTime::FromMilliseconds(500)));
+}
+
+TEST(SampleStoreHeightTest, OnlyLooksAtVideoOfAKnownTrackAtAKnownPosition) {
+  SampleStore store;
+  store.SetTracks({Stream(kVideo, penumbra::StreamType::kVideo),
+                   Stream(kAudio, penumbra::StreamType::kAudio)});
+  std::vector<penumbra::EncodedSample> video = Gop(kVideo, 0);
+  video.front().config_change = VideoOfHeight(kVideo, 1080);
+  ASSERT_TRUE(store.Append(kVideo, std::move(video)).ok());
+  ASSERT_TRUE(store.Append(kAudio, {Sample(kAudio, 0, 500, 10, true)}).ok());
+  EXPECT_FALSE(
+      store.HasVideoHeightAtLeast(kAudio, 1, MediaTime::FromMilliseconds(0)));
+  EXPECT_FALSE(
+      store.HasVideoHeightAtLeast(99, 1, MediaTime::FromMilliseconds(0)));
+  EXPECT_FALSE(store.HasVideoHeightAtLeast(kVideo, 1, MediaTime::Unknown()));
+}
+
 }
 }

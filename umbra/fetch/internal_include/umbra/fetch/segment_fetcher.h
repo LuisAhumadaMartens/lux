@@ -54,7 +54,25 @@ struct FetcherDependencies {
 };
 
 class SegmentFetcher {
+  class Impl;
+
  public:
+  class Hold {
+   public:
+    Hold(Hold&& other) noexcept;
+    Hold& operator=(Hold&& other) noexcept;
+    Hold(const Hold&) = delete;
+    Hold& operator=(const Hold&) = delete;
+    ~Hold();
+
+   private:
+    friend class SegmentFetcher;
+    explicit Hold(std::shared_ptr<Impl> impl);
+    void Release();
+
+    std::shared_ptr<Impl> impl_;
+  };
+
   static absl::StatusOr<std::unique_ptr<SegmentFetcher>> Create(
       FetcherDependencies dependencies, const FetchConfig& config);
 
@@ -76,6 +94,7 @@ class SegmentFetcher {
       StreamKind kind, const StreamRestart& restart);
   void OnBufferChanged();
   void Retry(StreamKind kind);
+  [[nodiscard]] Hold HoldScheduling();
 
   [[nodiscard]] LoaderState State(StreamKind kind) const;
   [[nodiscard]] std::optional<penumbra::TimeDelta> NextSegmentDuration(
@@ -84,8 +103,6 @@ class SegmentFetcher {
   [[nodiscard]] size_t InitCacheSize() const;
 
  private:
-  class Impl;
-
   explicit SegmentFetcher(std::shared_ptr<Impl> impl);
 
   std::shared_ptr<Impl> impl_;

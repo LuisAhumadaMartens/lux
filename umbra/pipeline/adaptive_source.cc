@@ -2156,21 +2156,31 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     automatic_video_track_ = video_track_;
   }
 
-  void ApplyAutomaticRendition() {
-    if (closed_ || pending_seek_.has_value() || !ticket_.has_value() ||
-        fetcher_ == nullptr || sink_ == nullptr || video_track_ == nullptr ||
-        dash_at_end_) {
-      return;
+  enum class ChoiceKind : uint8_t { kChosen, kKeepCurrent, kUndecided };
+
+  struct AutomaticChoice {
+    ChoiceKind kind = ChoiceKind::kKeepCurrent;
+    std::shared_ptr<const manifest::Track> track;
+    std::int64_t now_ms = 0;
+  };
+
+  AutomaticChoice ChooseAutomaticRendition() {
+    if (closed_ || !ticket_.has_value() || fetcher_ == nullptr ||
+        sink_ == nullptr || video_track_ == nullptr) {
+      return {};
+    }
+    if (pending_seek_.has_value() || dash_at_end_) {
+      return {.kind = ChoiceKind::kUndecided, .track = nullptr, .now_ms = 0};
     }
     const manifest::SwitchingSet* active_set =
         ActiveSwitchingSet(*video_track_);
     if (active_set == nullptr || active_set->tracks.size() < 2) {
-      return;
+      return {};
     }
     const AdaptationLimits limits =
         sink_->AdaptationLimitsFor(*ticket_).value_or(AdaptationLimits{});
     if (!limits.automatic) {
-      return;
+      return {};
     }
     abr::AbrSnapshot snapshot;
     snapshot.bandwidth_estimate_bps =
@@ -2190,7 +2200,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     snapshot.candidates = std::move(found.renditions);
     if (snapshot.candidates.empty() ||
         (snapshot.candidates.size() == 1 && current_id != 0)) {
-      return;
+      return {};
     }
     snapshot.current_rendition_id = current_id;
     snapshot.rendition_capabilities = RenditionCapabilitiesFor(candidates);
@@ -2201,17 +2211,26 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         decision.rendition_id == 0
             ? candidates.size()
             : static_cast<std::size_t>(decision.rendition_id - 1);
-    if (selected_index >= candidates.size() ||
-        candidates[selected_index]->id == video_track_->id) {
+    if (selected_index >= candidates.size()) {
+      return {};
+    }
+    return {.kind = ChoiceKind::kChosen,
+            .track = candidates[selected_index],
+            .now_ms = snapshot.now_ms};
+  }
+
+  void ApplyAutomaticRendition() {
+    const AutomaticChoice choice = ChooseAutomaticRendition();
+    if (choice.kind != ChoiceKind::kChosen ||
+        choice.track->id == video_track_->id) {
       return;
     }
     const uint64_t epoch = seek_epoch_;
-    const absl::Status status =
-        Select(fetch::StreamKind::kVideo, candidates[selected_index]);
+    const absl::Status status = Select(fetch::StreamKind::kVideo, choice.track);
     if (status.ok() && !closed_ && seek_epoch_ == epoch) {
-      video_track_ = candidates[selected_index];
+      video_track_ = choice.track;
       automatic_video_track_ = video_track_;
-      last_video_switch_ms_ = snapshot.now_ms;
+      last_video_switch_ms_ = choice.now_ms;
       RefreshHlsSelection();
     }
   }
@@ -2491,16 +2510,39 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (track_id != kVideoPipelineTrack && track_id != kAudioPipelineTrack) {
       return false;
     }
+    const auto keep_alive = shared_from_this();
     const fetch::StreamKind kind = track_id == kVideoPipelineTrack
                                        ? fetch::StreamKind::kVideo
                                        : fetch::StreamKind::kAudio;
-    const std::shared_ptr<const manifest::Track> track =
+    std::shared_ptr<const manifest::Track> track =
         kind == fetch::StreamKind::kVideo ? video_track_ : audio_track_;
+    std::int64_t switched_ms = last_video_switch_ms_;
+    if (kind == fetch::StreamKind::kVideo && !manual_video_selection_) {
+      const AutomaticChoice choice = ChooseAutomaticRendition();
+      if (choice.kind == ChoiceKind::kChosen) {
+        track = choice.track;
+        switched_ms = choice.now_ms;
+      }
+    }
     if (track == nullptr || !RestartWindowIsAvailable(track, window)) {
       return false;
     }
-    const auto keep_alive = shared_from_this();
     const auto fetcher = fetcher_;
+    const fetch::SegmentFetcher::Hold hold = fetcher->HoldScheduling();
+    if (kind == fetch::StreamKind::kVideo && track != video_track_) {
+      const uint64_t epoch = seek_epoch_;
+      const absl::Status status = Select(kind, track);
+      if (closed_ || seek_epoch_ != epoch || !status.ok()) {
+        return false;
+      }
+      video_track_ = track;
+      automatic_video_track_ = track;
+      last_video_switch_ms_ = switched_ms;
+      RefreshHlsSelection();
+      if (closed_ || seek_epoch_ != epoch) {
+        return false;
+      }
+    }
     const std::optional<uint64_t> floor = fetcher->RestartStream(
         kind, {.earliest = window.earliest,
                .latest = window.latest,
@@ -2530,8 +2572,26 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     if (demuxers_.at(slot) != nullptr) {
       demuxers_.at(slot)->Reset(0);
     }
-    fetcher->OnBufferChanged();
     return true;
+  }
+
+  VideoReplacement VideoReplacementBelow(int32_t height) {
+    if (closed_ || video_track_ == nullptr || !ticket_.has_value() ||
+        sink_ == nullptr || muxed_audio_ || video_kind_audio_only_ ||
+        manual_video_selection_ || height <= 0) {
+      return VideoReplacement::kUnavailable;
+    }
+    const AutomaticChoice choice = ChooseAutomaticRendition();
+    if (choice.kind == ChoiceKind::kUndecided) {
+      return VideoReplacement::kUndecided;
+    }
+    const std::shared_ptr<const manifest::Track>& target =
+        choice.kind == ChoiceKind::kChosen ? choice.track : video_track_;
+    const auto* format =
+        std::get_if<manifest::VideoTrackFormat>(&target->format);
+    return format != nullptr && format->height > 0 && format->height < height
+               ? VideoReplacement::kAvailable
+               : VideoReplacement::kUnavailable;
   }
 
   void DoSeek(penumbra::SeekTicket ticket,
@@ -4593,6 +4653,11 @@ bool AdaptiveSource::RestartTrack(penumbra::SeekTicket ticket,
                                   uint32_t track_id,
                                   const TrackRestart& window) {
   return impl_ != nullptr && impl_->RestartTrack(ticket, track_id, window);
+}
+
+VideoReplacement AdaptiveSource::VideoReplacementBelow(int32_t height) {
+  return impl_ == nullptr ? VideoReplacement::kUnavailable
+                          : impl_->VideoReplacementBelow(height);
 }
 
 void AdaptiveSource::Close() {

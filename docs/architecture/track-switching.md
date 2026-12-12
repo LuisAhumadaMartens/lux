@@ -99,6 +99,10 @@ virtual bool RestartTrack(penumbra::SeekTicket ticket, uint32_t track_id, const 
 | Isolation | The other tracks keep their position, their requests and their configuration. The source ticket does not change |
 | Supersession | A later restart of the same track replaces an earlier one. A `Seek` replaces every restart |
 
+`SampleSource::VideoReplacementBelow(height)` answers, without changing anything, whether a restart of the video track
+would resume with a rendition below `height` (`kAvailable`), cannot (`kUnavailable`) or cannot tell yet (`kUndecided`).
+The default answer is `kUnavailable`, and the source router forwards the call.
+
 `FakeSampleSource` (`test/umbra/pipeline/fake_sample_source.h`) implements the contract when `restartable` is set,
 with sparse video access points when `mark_access_points` is set. `RestartContractTest` states each row as a test,
 and the adaptive source must pass the same statements. The source router wraps the adaptive source that every

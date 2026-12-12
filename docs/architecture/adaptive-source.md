@@ -456,6 +456,7 @@ restarts second.
 | Step | What the source does |
 |------|----------------------|
 | Check | Returns false and changes nothing when the checks under "Limits" fail |
+| Rendition | For video without a manual choice the source runs its automatic decision and validates the restart window for the chosen rendition before it changes anything. When the rendition changes, the selection and the restart are installed under one `SegmentFetcher::HoldScheduling` hold, so no request is planned between them |
 | Fetcher | Cancels every request of the kind, discards its queue, chooses the first segment from the window and returns a new generation. The other kind keeps its requests, its generation, the initialisation cache and the recovery state |
 | Floor | The source keeps one generation floor per stream kind. Callbacks of the kind with an older generation are ignored, so no segment fetched for the earlier position is demuxed. A seek raises both floors |
 | Queue | The kind's sample queue and its outstanding grant are dropped and its demuxer is reset, as a seek does. The ticket does not change. The caller requests samples again |
