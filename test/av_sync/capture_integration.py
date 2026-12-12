@@ -32,7 +32,7 @@ def main():
     parser.add_argument("runner")
     parser.add_argument("analyser")
     parser.add_argument("rate", nargs="?")
-    args = parser.parse_args()
+    args = parser.parse_intermixed_args()
     if args.long and args.rate not in ("0.5", "2.0"):
         parser.error("--long requires a playback rate of 0.5 or 2.0")
     if shutil.which("ffmpeg") is None:

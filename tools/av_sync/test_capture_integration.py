@@ -42,9 +42,9 @@ class CaptureIntegrationTest(unittest.TestCase):
         arguments = ["capture_integration.py"]
         if long:
             arguments.append("--long")
+        arguments += ["runner", "analyser"]
         if container is not None:
             arguments += ["--container", container]
-        arguments += ["runner", "analyser"]
         if rate is not None:
             arguments.append(rate)
         with (mock.patch.object(sys, "argv", arguments),
@@ -79,11 +79,11 @@ class CaptureIntegrationTest(unittest.TestCase):
 
     def test_mpeg_ts_requires_the_opening_flash_and_every_marker(self):
         opening = {"media_time_ms": 21.333, "luma": 1.0}
-        result, commands = self.invoke(container="ts", first_frame=opening)
+        result, commands = self.invoke("2.0", container="ts", first_frame=opening)
         self.assertEqual(result, 0)
         self.assertEqual(commands[0][commands[0].index("--container") + 1], "ts")
         self.assertTrue(commands[0][2].endswith(".ts"))
-        self.assertEqual(commands[2][commands[2].index("--expected-markers") + 1], "8")
+        self.assertEqual(commands[2][commands[2].index("--expected-markers") + 1], "24")
         for lost in ({"media_time_ms": 61.333, "luma": 0.5},
                      {"media_time_ms": 1021.333, "luma": 1.0}):
             with self.subTest(first_frame=lost):
