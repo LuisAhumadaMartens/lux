@@ -3846,6 +3846,32 @@ TEST_F(MachineTest, AdaptationLimitsTakeThePreferencesFromTheHook) {
   });
 }
 
+TEST_F(MachineTest, StartupAdaptationLimitsNeedNoTicket) {
+  Create();
+  Load();
+  const auto sink = source_->sink;
+  ASSERT_NE(sink, nullptr);
+  Do([&] {
+    const auto before = sink->StartupAdaptationLimits();
+    ASSERT_TRUE(before.has_value());
+    EXPECT_EQ(*before, AdaptationLimits{});
+  });
+  Open();
+  Do([&] {
+    Fake()->SetOutputConditions(
+        {.display_width = 640, .display_height = 360, .overload_height = 0});
+    const auto sized = sink->StartupAdaptationLimits();
+    ASSERT_TRUE(sized.has_value());
+    EXPECT_TRUE(sized->cap_to_display);
+    EXPECT_EQ(sized->output,
+              (penumbra::OutputConditions{.display_width = 640,
+                                          .display_height = 360,
+                                          .overload_height = 0}));
+  });
+  Do([this] { machine_->Shutdown(); });
+  Do([&] { EXPECT_FALSE(sink->StartupAdaptationLimits().has_value()); });
+}
+
 TEST_F(MachineTest, AdaptationLimitsAreWithheldAfterShutdown) {
   ToBuffered();
   const auto sink = source_->sink;

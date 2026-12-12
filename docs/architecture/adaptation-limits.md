@@ -32,6 +32,7 @@ and the source asks when it is about to decide.
 | `OutputConditionsTracker` | `umbra/pipeline/output_conditions_tracker.h` | The same two facts for one presentation, across seeks and recreated port players. |
 | `PlaybackStateMachine::Config::adaptation_limits` | `umbra/pipeline/playback_state_machine.h` | A hook that returns the live preferences. The machine overwrites `output` in what it returns. |
 | `SampleSink::AdaptationLimitsFor` | `umbra/pipeline/sample_source.h` | The pull. No value for a stale ticket, after shutdown or without a machine. |
+| `SampleSink::StartupAdaptationLimits` | `umbra/pipeline/sample_source.h` | The same limits without a ticket, for the startup decision made before the first request. No value after shutdown or without a machine. |
 | `pipeline::AdaptationLimits` | `umbra/pipeline/sample_source.h` | `automatic`, `cap_to_display` and `output`. |
 | `abr::FittedHeight`, `abr::OverloadCap`, `abr::ApplyOutputCaps` | `umbra/abr/output_caps.h` | From the output conditions and rendition shapes to the three output-dependent fields of `FilterPolicy`. |
 
@@ -105,6 +106,8 @@ The two caps are independent, and the filter applies the lower. The overload cap
 At each automatic decision a source that selects renditions:
 
 1. calls `sink->AdaptationLimitsFor(ticket)`; without a value it decides as if the limits were the defaults;
+   The startup decision before the first request has no ticket yet, so it calls `sink->StartupAdaptationLimits()`
+   and applies the same caps;
 2. keeps the selected rendition when `automatic` is false;
 3. builds its `FilterPolicy` from the load snapshot (`abr.max_height`, `abr.max_bitrate_bps`) and its own state
    (CMSD, a manual selection), then calls `ApplyOutputCaps` with `output`, `cap_to_display` and the shapes of its candidates;

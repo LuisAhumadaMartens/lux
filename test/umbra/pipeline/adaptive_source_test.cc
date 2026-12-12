@@ -2979,12 +2979,63 @@ settings::Snapshot StartupSnapshot(std::int64_t default_bandwidth_bps,
   return store.TakeSnapshot();
 }
 
+class StartupLimitsSink final : public RecordingSink {
+ public:
+  explicit StartupLimitsSink(std::optional<AdaptationLimits> limits)
+      : limits_(limits) {}
+
+  [[nodiscard]] std::optional<AdaptationLimits> StartupAdaptationLimits()
+      override {
+    ++startup_pulls;
+    return limits_;
+  }
+
+  int startup_pulls = 0;
+
+ private:
+  std::optional<AdaptationLimits> limits_;
+};
+
+void SetLadderHeights(AdaptiveSourceConfig& config,
+                      const std::map<std::string, std::int32_t>& heights) {
+  manifest::Presentation presentation = *config.presentation;
+  manifest::Period period = *presentation.periods.front();
+  manifest::SwitchingSet video = *period.switching_sets.front();
+  for (auto& track : video.tracks) {
+    manifest::Track edited = *track;
+    const std::int32_t height = heights.at(edited.id.Value());
+    edited.format =
+        manifest::VideoTrackFormat{.width = height * 16 / 9,
+                                   .height = height,
+                                   .frame_rate = std::nullopt,
+                                   .bit_depth = 0,
+                                   .range = manifest::VideoRange::kUnspecified,
+                                   .color = {},
+                                   .dolby_vision = std::nullopt};
+    track = manifest::Freeze(std::move(edited));
+  }
+  period.switching_sets.front() = manifest::Freeze(std::move(video));
+  presentation.periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+}
+
+const std::map<std::string, std::int32_t> kLadderHeights = {{"r8000", 1080},
+                                                            {"r5000", 720},
+                                                            {"r1500", 540},
+                                                            {"r600", 360},
+                                                            {"r300", 240}};
+
 std::string FirstVideoRenditionOf(
     const std::vector<std::pair<std::string, std::int64_t>>& ladder,
     const std::optional<settings::Snapshot>& snapshot,
-    const std::shared_ptr<abr::BandwidthEstimator>& estimator = nullptr) {
+    const std::shared_ptr<abr::BandwidthEstimator>& estimator = nullptr,
+    const std::optional<AdaptationLimits>& limits = std::nullopt) {
   base::TestTaskEnvironment environment;
   AdaptiveSourceConfig config = MakeLadderConfig(environment, ladder);
+  if (limits.has_value()) {
+    SetLadderHeights(config, kLadderHeights);
+  }
   config.settings = snapshot;
   config.bandwidth_estimator = estimator;
   const auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
@@ -2996,8 +3047,12 @@ std::string FirstVideoRenditionOf(
     return {};
   }
   auto source = std::move(*created);
-  runner->PostTask([&] { source->Open(std::make_shared<RecordingSink>()); });
+  const auto sink = std::make_shared<StartupLimitsSink>(limits);
+  runner->PostTask([&] { source->Open(sink); });
   environment.RunUntilIdle();
+  if (limits.has_value()) {
+    EXPECT_EQ(sink->startup_pulls, 1);
+  }
   const std::string selected = source->SelectedVideoTrackId();
   EXPECT_FALSE(transport->Requests().empty());
   if (!transport->Requests().empty()) {
@@ -3028,6 +3083,45 @@ TEST(AdaptiveSourceStartupTest, ConfiguredDefaultBandwidthMovesTheStartRung) {
   EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder,
                                   StartupSnapshot(100'000, true)),
             "r300");
+}
+
+AdaptationLimits SmallDisplayLimits(bool cap_to_display) {
+  return {
+      .automatic = true,
+      .cap_to_display = cap_to_display,
+      .output = {
+          .display_width = 640, .display_height = 360, .overload_height = 0}};
+}
+
+TEST(AdaptiveSourceStartupTest, DisplayCapBoundsTheFirstRendition) {
+  const auto ten_megabits = StartupSnapshot(10'000'000, true);
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder, ten_megabits, nullptr,
+                                  SmallDisplayLimits(true)),
+            "r600");
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder, ten_megabits, nullptr,
+                                  SmallDisplayLimits(false)),
+            "r5000");
+  EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder, ten_megabits, nullptr,
+                                  AdaptationLimits{}),
+            "r5000");
+}
+
+TEST(AdaptiveSourceStartupTest, DisplayCapAppliesWhateverTheManifestOrder) {
+  const std::vector<std::pair<std::string, std::int64_t>> lowest_first(
+      kHighestFirstLadder.rbegin(), kHighestFirstLadder.rend());
+  EXPECT_EQ(
+      FirstVideoRenditionOf(lowest_first, StartupSnapshot(10'000'000, true),
+                            nullptr, SmallDisplayLimits(true)),
+      "r600");
+}
+
+TEST(AdaptiveSourceStartupTest, OverloadHeightBoundsTheFirstRendition) {
+  AdaptationLimits limits;
+  limits.output.overload_height = 720;
+  EXPECT_EQ(
+      FirstVideoRenditionOf(kHighestFirstLadder,
+                            StartupSnapshot(10'000'000, true), nullptr, limits),
+      "r1500");
 }
 
 TEST(AdaptiveSourceStartupTest, ManifestOrderDoesNotChangeTheStartRung) {
