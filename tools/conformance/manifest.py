@@ -45,7 +45,7 @@ TEXT_GOLDEN_CASE_FIELDS = {"id", "format", "source", "golden", "style_keys"}
 TEXT_GOLDEN_FORMATS = {
     "webvtt", "subrip", "imsc-text", "ass", "cea-608", "cea-708", "cue"
 }
-TEXT_GOLDEN_SOURCES = {"sidecar", "hls", "mp4", "elementary", "api"}
+TEXT_GOLDEN_SOURCES = {"sidecar", "hls", "mp4", "fmp4", "ts", "elementary", "api"}
 TEXT_STYLE_KEYS = {
     "text.background_colour", "text.background_opacity_percent",
     "text.edge", "text.font_size_percent", "text.position_offset_percent",
