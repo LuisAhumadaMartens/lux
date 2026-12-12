@@ -24,6 +24,94 @@ def play(count, ticket=1, first=0, start=1000, stream=0):
         for number in range(count)]
 
 
+class ManualVideoSwitchLatencyTest(unittest.TestCase):
+    TRIGGER_NS = 3_000_000_000
+    LIMIT_US = 4_000_000
+    STREAMS = {"0": {"rendition": 0}, "6": {"rendition": 1}}
+
+    def expected(self):
+        return expectation(
+            require=["C15"], video={"frame_rate": [30, 1], "frames": 300,
+                                    "streams": self.STREAMS},
+            video_switch={"position_us": 3_000_000, "rendition": 1,
+                          "max_latency_us": self.LIMIT_US})
+
+    def check(self, *after):
+        lines = [attached(), rendition(1, 1, 0), presented(2, 1, 0),
+                 event(self.TRIGGER_NS - 1, "timeupdate", 2_999_999),
+                 event(self.TRIGGER_NS, "timeupdate", 3_000_000),
+                 *after]
+        return run(rules_video.manual_video_switch_latency, lines, self.expected())
+
+    def test_exact_limit_passes(self):
+        deadline = self.TRIGGER_NS + self.LIMIT_US * 1000
+        outcome = self.check(rendition(deadline - 1, 1, 1, pts=6_000_000),
+                             presented(deadline, 1, 180, stream=6, pts=6_000_000))
+        self.assertEqual(outcome.status, evidence.PASSED)
+
+    def test_presentation_one_nanosecond_after_limit_fails(self):
+        deadline = self.TRIGGER_NS + self.LIMIT_US * 1000
+        outcome = self.check(rendition(deadline - 1, 1, 1),
+                             presented(deadline + 1, 1, 180, stream=6))
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("limit", outcome.message)
+
+    def test_delivery_and_a_refused_frame_do_not_count_as_presentation(self):
+        first = self.TRIGGER_NS + 10
+        outcome = self.check(rendition(first, 1, 1),
+                             presented(first + 1, 1, 120, stream=6),
+                             dropped(first + 2, 1, 120, "refused", stream=6))
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("never presented", outcome.message)
+
+    def test_target_on_another_ticket_does_not_count(self):
+        first = self.TRIGGER_NS + 10
+        outcome = self.check(rendition(first, 2, 1),
+                             presented(first + 1, 2, 120, stream=6))
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("same ticket", outcome.message)
+
+    def test_a_stream_number_without_a_frame_index_does_not_count(self):
+        first = self.TRIGGER_NS + 10
+        outcome = self.check(rendition(first, 1, 1),
+                             line("video_presented", first + 1, ticket=1, track=1,
+                                  stream=6, pts_us=4_000_000))
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("never presented", outcome.message)
+
+    def test_stamped_frame_needs_a_matching_rendition(self):
+        outcome = self.check(presented(self.TRIGGER_NS + 10, 1, 120, stream=6))
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("no matching rendition record", outcome.message)
+
+    def test_a_rendition_delivered_before_the_trigger_does_not_count(self):
+        outcome = self.check(rendition(self.TRIGGER_NS - 10, 1, 1, pts=4_000_000),
+                             presented(self.TRIGGER_NS + 10, 1, 120, stream=6,
+                                       pts=4_000_000))
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("delivered before the switch", outcome.message)
+
+    def test_rendition_already_presented_before_trigger_fails(self):
+        outcome = self.check(presented(self.TRIGGER_NS - 10, 1, 89, stream=6))
+        self.assertEqual(outcome.status, evidence.FAILED)
+        self.assertIn("already presented", outcome.message)
+
+    def test_recorded_selection_without_immediate_restart_fails(self):
+        recorded = GOLDEN.with_name("manual-video-switch-without-restart.jsonl")
+        expected = expectation(
+            require=["C15"], video={"frame_rate": [30, 1], "frames": 300,
+                                    "streams": {"0": {"rendition": 0},
+                                                "1": {"rendition": 1}}},
+            video_switch={"position_us": 3_000_000, "rendition": 1,
+                          "max_latency_us": self.LIMIT_US})
+        results = check.check_text(recorded.read_text(encoding="utf-8"),
+                                   expected, check.load_checks())
+        outcomes = {info.identifier: outcome for info, outcome in results}
+        self.assertEqual(outcomes["C0"].status, evidence.PASSED)
+        self.assertEqual(outcomes["C15"].status, evidence.FAILED)
+        self.assertIn("never presented", outcomes["C15"].message)
+
+
 class EveryFrameOnceTest(unittest.TestCase):
     def check(self, lines, **fields):
         return run(rules_video.every_frame_once, lines, expectation(**fields))
@@ -770,7 +858,7 @@ class RenditionOfEachFrameTest(unittest.TestCase):
 class RuleTableTest(unittest.TestCase):
     def test_the_module_checks_exactly_the_video_rules(self):
         self.assertEqual(set(rules_video.CHECKS),
-                         {"C1", "C2", "C3", "C4", "C5", "C6", "C14"})
+                         {"C1", "C2", "C3", "C4", "C5", "C6", "C14", "C15"})
         self.assertLessEqual(set(rules_video.CHECKS), set(evidence.RULE_IDS))
 
     def test_the_checker_loads_the_module(self):

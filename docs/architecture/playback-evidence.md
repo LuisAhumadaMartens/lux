@@ -249,6 +249,7 @@ not evaluated fails.
 | C12 | `current_time_us` never decreases between two seeks | `media_event` | #90 |
 | C13 | While presenting, the media clock advances at the rate of the last `clock` record against monotonic time, within a tolerance | `clock` | #99, #92 |
 | C14 | The stream number of each presented frame is the one that the `rendition` records of its ticket give for its media time (V3) | Stamps, `rendition` | #104 |
+| C15 | The first presented frame of a manually selected video rendition reaches the same ticket within the configured time | Stamps, `media_event`, `rendition` | #980 |
 
 C9 measures synchronisation at the last software hop. It does not replace the capture of real outputs that
 ADR-0021 requires for a claim about a route.
@@ -302,6 +303,15 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
   `index` with `video.streams[n].rendition` for the stream of the stamp. A
   stream without a rendition in the expectation fails, and a frame with no earlier `rendition` record of its ticket
   fails.
+- **C15** starts the monotonic timer at the first `timeupdate` that meets the scenario's position condition.
+  `lux-cli` logs this event before it dispatches the selection, so the measured latency includes dispatch time.
+  The previous presentation must carry a stamp, and the selected rendition must first appear after that
+  trigger. The checker excludes refused frames. The first presentation must also match a `rendition` record
+  written after the trigger for its ticket and track at its media time. Use C1, C2, C7, and C11 alongside C15 to
+  check continuity and stalls.
+  The checker regression uses a [recorded excerpt](../../tools/evidence/testdata/manual-video-switch-without-restart.jsonl)
+  from the same scenario with the immediate video restart turned off. The sink kept presenting the old
+  rendition through the deadline and final frame.
 
 ### How the audio and element rules read a log
 
@@ -406,6 +416,7 @@ because an expectation that is misread could let a run pass.
 | `video.track` | The track that the video rules read | The only video track in the log |
 | `video.key_frame_interval` | Frames between key frames, for a fast seek in C3 | None: C3 is not evaluated for fast seeks |
 | `video.streams` | An object keyed by stream number. `first_pts_us` is the presentation time of frame 0 (C5), `rendition` the index that `rendition` records use for this stream (C14) | Every stream starts at 0 and C14 is not evaluated |
+| `video_switch` | A single position-triggered manual video selection. `position_us` is the scenario trigger, `rendition` the selected index, and `max_latency_us` the maximum elapsed time on the monotonic clock (C15) | C15 is not evaluated |
 | `audio.track` | The track that the audio rules read. Naming `audio` at all states that the run has audio | The only audio track in the log |
 | `allow.dropped_frames` | Frames that may be dropped (C1, C2) | 0 |
 | `allow.waiting_events` | `waiting` events that may occur (C11) | 0 |
@@ -416,7 +427,7 @@ because an expectation that is misread could let a run pass.
 | `allow.clock_rate_ppm` | Tolerance of the clock rate against monotonic time (C13) | 2000 |
 | `allow.av_offset_us` | The lowest and highest offset of audio against video (C9) | −60000 and 40000, the failure bounds of ADR-0024 |
 
-`tools/evidence/testdata/expectation.json` is an example with every field.
+`tools/evidence/testdata/expectation.json` is an example expectation.
 
 ### Scenario
 

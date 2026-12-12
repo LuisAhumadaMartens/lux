@@ -153,6 +153,27 @@ class ExpectationTest(unittest.TestCase):
             with self.assertRaises(evidence_playback.HarnessError, msg=item):
                 evidence_playback.parse_allow([item])
 
+    def test_the_manual_switch_expectation_uses_the_scenario_position_and_index(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scenario = pathlib.Path(directory) / "switch.json"
+            scenario.write_text(json.dumps({"schema": 1, "steps": [
+                {"do": "play"},
+                {"do": "select_quality", "index": 2, "after": {"position_us": 3000000}},
+            ]}), encoding="utf-8")
+            self.assertEqual(evidence_playback.scenario_video_switch(scenario, 4000000),
+                             {"position_us": 3000000, "rendition": 2,
+                              "max_latency_us": 4000000})
+
+    def test_a_switch_without_a_position_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scenario = pathlib.Path(directory) / "switch.json"
+            scenario.write_text(json.dumps({"schema": 1, "steps": [
+                {"do": "play"},
+                {"do": "select_quality", "index": 2, "after": {"event": "playing"}},
+            ]}), encoding="utf-8")
+            with self.assertRaisesRegex(evidence_playback.HarnessError, "invalid video switch"):
+                evidence_playback.scenario_video_switch(scenario, 4000000)
+
 
 class FaultTest(unittest.TestCase):
     def failed_rules(self, text):
