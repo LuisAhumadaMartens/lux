@@ -141,6 +141,18 @@ TEST_F(WebAudioSinkTest, StartsOnlyOnce) {
             absl::StatusCode::kFailedPrecondition);
 }
 
+TEST_F(WebAudioSinkTest, AFailedOpenClosesTheDriverBeforeRetry) {
+  state_->open_status = absl::UnavailableError("the context could not open");
+  EXPECT_EQ(sink_->Start(Format(), source_).code(),
+            absl::StatusCode::kUnavailable);
+  EXPECT_EQ(state_->state, AudioOutputState::kClosed);
+  EXPECT_EQ(state_->sink, nullptr);
+
+  state_->open_status = absl::OkStatus();
+  StartSink();
+  EXPECT_EQ(state_->state, AudioOutputState::kSuspended);
+}
+
 TEST_F(WebAudioSinkTest, CannotStartAfterStop) {
   ASSERT_TRUE(sink_->Stop().ok());
   EXPECT_EQ(sink_->Start(Format(), source_).code(),

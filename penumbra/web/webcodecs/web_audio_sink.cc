@@ -112,6 +112,7 @@ absl::Status WebAudioSink::Start(AudioInfo format,
                     handler);
   if (!opened.ok()) {
     handler->Detach();
+    driver_->Close();
     return opened;
   }
   handler_ = std::move(handler);

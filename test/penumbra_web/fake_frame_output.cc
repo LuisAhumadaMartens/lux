@@ -108,7 +108,7 @@ class FakeAudioOutputDriver final : public AudioOutputDriver {
     state_->format = format;
     state_->sink = std::move(sink);
     state_->state = AudioOutputState::kSuspended;
-    return absl::OkStatus();
+    return state_->open_status;
   }
 
   void Resume() override {
@@ -142,6 +142,7 @@ class FakeAudioOutputDriver final : public AudioOutputDriver {
 
   void Close() override {
     state_->state = AudioOutputState::kClosed;
+    state_->format.reset();
     state_->sink.reset();
   }
 
