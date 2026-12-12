@@ -109,7 +109,7 @@ Umbra follows three rules of its own on the control sequence:
 |-|------|
 | V1 | `media_event` is written when an element event is delivered to the embedder, with the `currentTime` that the event carries. An event that was queued and then discarded by a new load was never seen and leaves no record |
 | V2 | `seek` is written when a seek is sent to the port, with the new ticket, the mode, the position that was asked for and the position that was sent. The seek that follows the recreation of a port player is written like any other |
-| V3 | For tracks with known renditions, Umbra writes `rendition` when it sends the first sample for each presentation ticket and when the rendition changes. If a splice recalls samples already sent to the port, its first replacement sample starts a new record. For each frame use the last record in log order on the same track and ticket at or before the frame’s presentation time |
+| V3 | For tracks with known renditions, Umbra writes `rendition` when it sends the first sample for each presentation ticket and when the rendition changes. If a splice recalls samples already sent to the port, its first replacement sample starts a new record. Each frame uses the last matching rendition that precedes its `video_presented` line, as defined by C14 |
 | V4 | Umbra drains the log on a timer of the player's sequence, every 100 ms for as long as the player exists, whatever the playback state. It drains a last time when the player is destroyed, after the port player is gone, so that no producer is still writing |
 
 ## The log
@@ -297,8 +297,9 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
   A difference of half a frame passes.
 - **C6** compares `clock_us` with `pts_us` for every `video_presented` record, including a refused frame. A frame
   taken before its time fails, and so does one that is later than `allow.lateness_us`, or one frame duration.
-- **C14** looks for the last `rendition` record of the frame's ticket, for the same track, with `pts_us` at or
-  before the frame's, and compares its `index` with `video.streams[n].rendition` for the stream of the stamp. A
+- **C14** reads the log lines before each `video_presented` record. It takes the last `rendition` on the same
+  ticket and track with a known `pts_us` at or before the frame's media time. It compares the rendition's
+  `index` with `video.streams[n].rendition` for the stream of the stamp. A
   stream without a rendition in the expectation fails, and a frame with no earlier `rendition` record of its ticket
   fails.
 

@@ -703,6 +703,19 @@ class RenditionOfEachFrameTest(unittest.TestCase):
         self.assertEqual(self.check(lines + play(2, stream=1)).status,
                          evidence.PASSED)
 
+    def test_recalled_rendition_only_applies_to_subsequent_presentations(self):
+        lines = [rendition(900, 1, 0), presented(1000, 1, 0),
+                 rendition(990, 1, 1), presented(1100, 1, 0, stream=1)]
+        self.assertEqual(self.check(lines).status, evidence.PASSED)
+
+    def test_future_announcement_cannot_validate_an_earlier_presentation(self):
+        lines = [presented(1000, 1, 0), rendition(990, 1, 0)]
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
+    def test_rendition_with_unknown_media_time_cannot_validate_a_frame(self):
+        lines = [line("rendition", 900, ticket=1, track=1, index=0)] + play(1)
+        self.assertEqual(self.check(lines).status, evidence.FAILED)
+
     def test_each_ticket_has_its_own_renditions(self):
         lines = [rendition(900, 1, 0), rendition(901, 2, 1)]
         lines += play(2) + play(2, ticket=2, first=2, start=1100, stream=1)

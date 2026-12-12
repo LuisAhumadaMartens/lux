@@ -382,9 +382,10 @@ def frames_taken_on_time(log, expectation):
 def _rendition_for(renditions, frame):
     found = None
     for record in renditions:
-        if record.ticket != frame.ticket:
-            continue
-        if record.get("pts_us", 0) <= frame.pts_us:
+        if record.line >= frame.presented.line:
+            break
+        pts = record.get("pts_us")
+        if record.ticket == frame.ticket and pts is not None and pts <= frame.pts_us:
             found = record
     return found
 
