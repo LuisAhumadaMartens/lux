@@ -270,6 +270,14 @@ and video timestamps to meet within 1 ms at each of at least five shared boundar
 errors, port starvation, `waiting` or `stalled` events after playback starts, and pauses of more than
 500 ms between consecutive outputs at either sink.
 
+The windowed `conformance.dash_playback.dashif-livesim2-testpic-2s-stpp` test
+downloads the first three segments of the [DASH-IF subtitle vector](https://livesim.dashif.org/vod/testpic_2s/Manifest_stpp.mpd)
+to a temporary directory and serves them over loopback. It keeps the original
+subtitle fragments and bounds the manifest to six seconds. The desktop player
+must complete playback and present video and the authored caption for each
+second at its corresponding media time. The test uses the same network
+opt-in as the other published DASH vectors and requires a desktop display.
+
 ## Apple HLS examples
 
 [`tools/conformance/apple_hls_playback.py`](../../tools/conformance/apple_hls_playback.py) plays every variant of

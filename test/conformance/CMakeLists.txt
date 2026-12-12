@@ -113,6 +113,13 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
       "${_assets}" "$<TARGET_FILE:lux-cli>" "${_live_id}" --live-periods
     LABELS conformance network
     PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 460)
+  if(TARGET desktop_ui_golden_test)
+    lux_add_test(NAME conformance.dash_playback.dashif-livesim2-testpic-2s-stpp
+      COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/dash_stpp_playback.py"
+        "$<TARGET_FILE:desktop_ui_golden_test>"
+      LABELS conformance network
+      PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180 RESOURCE_LOCK lux_display_link_window)
+  endif()
 endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
