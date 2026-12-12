@@ -41,10 +41,16 @@ a source. It keeps one open window, which starts where the previous sample ended
 | Call | Effect |
 |---|---|
 | `OnBytes(transfer, bytes, arrival)` | Adds the bytes to the window. A transfer seen for the first time is busy from `arrival`. |
-| `OnComplete(transfer, timing)` | A measured network interval supplies the transfer's busy time. Without one, the interval runs from the earlier of the response start and first chunk to delivery completion. The window counts the union of its transfers' intervals. Once the window holds the minimum bytes, a measured completion waits for the other requests that have already contributed bytes before choosing the window end. This includes the last network bytes even when delivery order differs from network order. A closed window becomes a sample once every transfer that had delivered bytes into it has completed or been abandoned. |
+| `OnComplete(transfer, timing)` | Measures busy time using the network interval when available. Delivery timing runs from the earlier of the response start and first chunk to completion. The window counts the union of the intervals. |
 | `OnComplete` with `cache_hit` | The transfer's bytes leave the open window and every closed window that holds them, and it adds no busy time to any of them. |
 | `OnAbandoned(transfer, at)` | The transfer is busy until `at`. Its bytes stay, because they crossed the link. It no longer holds a closed window back. |
 | `Reset()` | A new load. |
+
+Once a window reaches the minimum byte count, a completion with a measured interval or coarse chunk timing waits
+for the other transfers that have already contributed bytes. This lets the meter include their final network
+times. A request that first delivers bytes during the wait can join the sample if it finishes in time.
+An unfinished request keeps its bytes for the next window. If a pending body's measured interval starts before
+that window, the meter uses delivery timing for its busy time and retains its measured time to first byte.
 
 Invariants:
 

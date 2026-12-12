@@ -1944,6 +1944,7 @@ void SegmentFetcher::Impl::RecordTransferSample(
                               .response_start = metrics.response_start,
                               .completion = metrics.completion,
                               .cache_hit = metrics.cache_hit,
+                              .coarse_timing = metrics.coarse_timing,
                               .network_interval = metrics.network_interval});
   if (deps_.timing == nullptr || !link.has_value()) {
     return;

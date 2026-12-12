@@ -43,7 +43,8 @@ interval to measure bandwidth without charging time spent waiting for the page
 to read buffered bytes. A zero `transferSize` and positive `decodedBodySize`
 identify a cache hit, which the meter excludes.
 
-When the entry is missing or overlapping fetches for the same URL make it
+The port excludes entries already buffered before fetch, even when two requests
+share a clock tick. When the entry is missing or overlapping fetches for the same URL make it
 ambiguous, the port leaves the interval absent and the meter uses delivery
 timing. Chunk timing remains coarse. A performance observer can receive entries
 after the page's Resource Timing buffer fills.

@@ -143,7 +143,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
         status: response.status,
         headers: Array.from(response.headers.entries()),
         finalUrl,
-        protocol: protocolFor(finalUrl)
+        protocol: transfer.timing.protocolAt(transfer.responseStart)
       });
       if (!response.body || request.method === "HEAD") {
         await finish();
@@ -353,38 +353,48 @@ function absoluteUrl(url) {
   }
 }
 
-function protocolFor(url) {
-  const timing = performance.getEntriesByName?.(url, "resource").at(-1);
-  return timing?.nextHopProtocol ? protocolFromName(timing.nextHopProtocol) : "unknown";
-}
-
 const timingStates = new WeakMap();
 
 function trackResourceTiming(url) {
   const target = performance;
   let state = timingStates.get(target);
   if (!state) {
-    state = { active: new Map(), consumed: new WeakSet(), observer: null };
+    state = { active: new Map(), observer: null };
     timingStates.set(target, state);
   }
   if (state.active.size === 0 && globalThis.PerformanceObserver?.supportedEntryTypes?.includes("resource")) {
     state.observer = new PerformanceObserver(list => recordResourceTimings(state, list.getEntries()));
     state.observer.observe({ type: "resource" });
   }
+  recordResourceTimings(state, state.observer?.takeRecords() ?? []);
+  const buffered = () => target.getEntriesByName?.(url, "resource") ?? [];
+  const priorEntries = new Set(buffered());
   let requests = state.active.get(url);
   if (!requests) {
     requests = new Set();
     state.active.set(url, requests);
   }
-  const request = { start: target.now(), entry: null, ambiguous: requests.size > 0, ready: null };
+  const request = { start: target.now(), priorEntries, entry: null, ambiguous: requests.size > 0, ready: null };
   for (const other of requests) other.ambiguous = true;
   requests.add(request);
+  const collect = () => {
+    recordResourceTimings(state, state.observer?.takeRecords() ?? []);
+    recordResourceTimings(state, buffered());
+  };
+  const entryFor = (head, end) => {
+    const entry = request.entry;
+    if (request.ambiguous || !entry || (entry.responseStart || entry.startTime) > head ||
+        entry.responseEnd < (entry.responseStart || entry.startTime) || entry.responseEnd > end) {
+      return undefined;
+    }
+    return entry;
+  };
   return {
+    protocolAt(head) {
+      collect();
+      return protocolFromName(entryFor(head, head)?.nextHopProtocol);
+    },
     async complete(head, end) {
-      const collect = () => {
-        recordResourceTimings(state, state.observer?.takeRecords() ?? []);
-        recordResourceTimings(state, target.getEntriesByName?.(url, "resource") ?? []);
-      };
       collect();
       if (state.observer && !request.entry && !request.ambiguous) {
         await new Promise(resolve => {
@@ -397,13 +407,7 @@ function trackResourceTiming(url) {
         request.ready = null;
         collect();
       }
-      const entry = request.entry;
-      if (request.ambiguous || !entry || (entry.responseStart || entry.startTime) > head ||
-          entry.responseEnd < (entry.responseStart || entry.startTime) || entry.responseEnd > end) {
-        return undefined;
-      }
-      state.consumed.add(entry);
-      return entry;
+      return entryFor(head, end);
     },
     release() {
       requests.delete(request);
@@ -420,7 +424,7 @@ function recordResourceTimings(state, entries) {
   for (const entry of entries) {
     const request = state.active.get(entry.name)?.values().next().value;
     if (!request || request.ambiguous || entry.initiatorType !== "fetch" || entry.startTime < request.start ||
-        entry.responseEnd <= 0 || state.consumed.has(entry)) {
+        entry.responseEnd <= 0 || request.priorEntries.has(entry)) {
       continue;
     }
     if (request.entry && request.entry !== entry) request.ambiguous = true;

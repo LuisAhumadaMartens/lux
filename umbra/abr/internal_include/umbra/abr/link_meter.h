@@ -25,6 +25,7 @@ struct LinkTransferTiming {
   absl::Duration response_start = absl::ZeroDuration();
   absl::Duration completion = absl::ZeroDuration();
   bool cache_hit = false;
+  bool coarse_timing = false;
   std::optional<penumbra::HttpNetworkInterval> network_interval = std::nullopt;
 };
 
@@ -71,10 +72,8 @@ class LinkMeter {
   [[nodiscard]] absl::Duration Clip(absl::Duration at) const;
   [[nodiscard]] std::vector<Interval> OpenIntervals(absl::Duration now) const;
   bool WaitForNetworkIntervals(absl::Duration time_to_first_byte);
-  void FinishWindow(absl::Duration time_to_first_byte);
+  void FinishWindow(absl::Duration time_to_first_byte, bool completed_only);
   void FinishNetworkTransfer(std::uint64_t transfer);
-  void CloseWindow(absl::Duration at, absl::Duration time_to_first_byte,
-                   std::vector<Interval> intervals);
   [[nodiscard]] static absl::Duration UnionLength(
       std::vector<Interval> intervals);
   void Classify(std::uint64_t transfer, bool cache_hit,
