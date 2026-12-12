@@ -70,6 +70,17 @@ public enum LuxStatistic: UInt32 {
   case renditionSwitchCount = 7
   case droppedFrames = 8
   case liveLatency = 9
+  case displayWidth = 10
+  case displayHeight = 11
+  case overloadHeight = 12
+  case renditionCapHeight = 13
+  case renditionCapReason = 14
+}
+
+public enum LuxRenditionCapReason: UInt32 {
+  case display = 0
+  case decode = 1
+  case setting = 2
 }
 
 public enum LuxUiLayout: UInt32 {

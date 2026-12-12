@@ -19,6 +19,7 @@ if(NOT _assets_result EQUAL 0)
 endif()
 include("${_assets_data}")
 
+set(_long_rate_clip stamped-h264-aac-10min-mp4)
 foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
   set(_test "conformance.asset.${_id}")
   if(LUX_CONFORMANCE_ASSET_KIND_${_id} STREQUAL "remote")
@@ -32,7 +33,8 @@ foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
   set_tests_properties("${_test}" PROPERTIES
     LABELS "conformance;${LUX_CONFORMANCE_ASSET_TAGS_${_id}}"
     FIXTURES_SETUP "${_test}")
-  if(NOT LUX_CONFORMANCE_ASSETS)
+  if(NOT LUX_CONFORMANCE_ASSETS
+      OR (_id STREQUAL _long_rate_clip AND NOT LUX_CONFORMANCE_LONG_TESTS))
     set_tests_properties("${_test}" PROPERTIES DISABLED TRUE)
   endif()
 endforeach()
@@ -105,12 +107,19 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   lux_add_remote_dash_test(dashif-testvector-segmenttemplate-number 586 594)
   lux_add_remote_dash_test(dashif-testvector-segmenttimeline 586 594)
   lux_add_remote_dash_test(dashif-testvector-multi-period 586 594)
+  set(_live_id dashif-livesim2-testpic-2s-multi-period-live)
+  lux_add_test(NAME "conformance.dash_playback.${_live_id}"
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/dash_playback.py"
+      "${_assets}" "$<TARGET_FILE:lux-cli>" "${_live_id}" --live-periods
+    LABELS conformance network
+    PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 460)
 endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
   foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
-    if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
+    if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id}
+        OR _id STREQUAL _long_rate_clip)
       continue()
     endif()
     if("progressive" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
@@ -178,7 +187,7 @@ endfunction()
 
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "NO_END" "NAME;CLIP;SCENARIO;CHECK_SEEKS;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END;PLAIN_MANIFEST" "NAME;CLIP;SCENARIO;CHECK_SEEKS;CLOCK_RATE_MILLIONTHS;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -212,6 +221,9 @@ function(lux_add_evidence_test)
   foreach(_allow IN LISTS _evidence_ALLOW)
     list(APPEND _command --allow "${_allow}")
   endforeach()
+  if(DEFINED _evidence_CLOCK_RATE_MILLIONTHS)
+    list(APPEND _command --clock-rate-millionths "${_evidence_CLOCK_RATE_MILLIONTHS}")
+  endif()
   if(_evidence_FAULT)
     if(NOT _evidence_FROM OR NOT _evidence_EXPECT_FAILED)
       message(FATAL_ERROR
@@ -245,7 +257,9 @@ function(lux_add_evidence_test)
           "${CMAKE_CURRENT_SOURCE_DIR}/${_evidence_SCENARIO}")
       endif()
     endif()
-    if("progressive" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_evidence_CLIP})
+    if(_evidence_PLAIN_MANIFEST)
+      list(APPEND _command --transport http-plain)
+    elseif("progressive" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_evidence_CLIP})
       list(APPEND _command --transport file)
     else()
       list(APPEND _command --transport http)
@@ -266,8 +280,23 @@ endfunction()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     AND CMAKE_SYSTEM_NAME MATCHES "^(Linux|Darwin)$")
+  lux_add_evidence_test(NAME headless_plain CLIP stamped-ladder-hls-ts PLAIN_MANIFEST
+    REQUIRE C0 C1 C2 C10 C11)
+  set(_ffprobe ffprobe)
+  if(DEFINED ENV{FFPROBE})
+    set(_ffprobe "$ENV{FFPROBE}")
+  endif()
+  execute_process(COMMAND "${_ffprobe}" -hide_banner -demuxers
+    OUTPUT_VARIABLE _ffprobe_demuxers ERROR_QUIET)
+  if(_ffprobe_demuxers MATCHES "[ \t]D[ \t]+dash[ \t]")
+    lux_add_evidence_test(NAME headless_plain CLIP stamped-ladder-dash PLAIN_MANIFEST
+      REQUIRE C0 C1 C2 C10 C11)
+  else()
+    message(STATUS "DASH plain-manifest evidence requires an ffprobe with the DASH demuxer")
+  endif()
   set(_play_through_rules C0 C1 C2 C4 C5 C6 C7 C10 C11 C12 C13)
   set(_headless_clock_rate_ppm 70000)
+  set(_headless_long_clock_rate_ppm 100000)
   set(_sixty_fps_lateness_us 33333)
   set(_rebase_audio_overlap_frames 1792)
   foreach(_id IN ITEMS
@@ -287,6 +316,26 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
     REQUIRE ${_play_through_rules}
     ALLOW clock_rate_ppm=${_headless_clock_rate_ppm}
       skipped_audio_frames=${_rebase_audio_overlap_frames})
+  set(_rate_clips stamped-h264-aac-mp4)
+  if(LUX_CONFORMANCE_LONG_TESTS)
+    list(APPEND _rate_clips "${_long_rate_clip}")
+  endif()
+  foreach(_id IN LISTS _rate_clips)
+    set(_clock_rate_ppm ${_headless_clock_rate_ppm})
+    set(_timing "")
+    if(_id STREQUAL _long_rate_clip)
+      set(_clock_rate_ppm ${_headless_long_clock_rate_ppm})
+      set(_timing TIMEOUT 1500 ATTEMPTS 1)
+    endif()
+    lux_add_evidence_test(NAME half_speed CLIP "${_id}"
+      SCENARIO scenarios/half-speed.json CLOCK_RATE_MILLIONTHS 500000
+      REQUIRE C0 C5 C7 C10 C12 C13
+      ALLOW clock_rate_ppm=${_clock_rate_ppm} ${_timing})
+    lux_add_evidence_test(NAME double_speed CLIP "${_id}"
+      SCENARIO scenarios/double-speed.json CLOCK_RATE_MILLIONTHS 2000000
+      REQUIRE C0 C5 C7 C10 C12 C13
+      ALLOW clock_rate_ppm=${_clock_rate_ppm} ${_timing})
+  endforeach()
   lux_add_evidence_test(NAME accurate_seek_mid_frame CLIP stamped-h264-aac-mp4
     SCENARIO scenarios/accurate-seek-mid-frame.json CHECK_SEEKS all
     REQUIRE C0 C3 C8)
@@ -325,9 +374,25 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   lux_make_seek_scenario(fast-paused SEED 3 COUNT 100
     DURATION_US ${_seek_range_us} SETTLE_MS ${_seek_settle_ms} MODE fast PAUSED
     OUT_VAR _fast_paused)
+  lux_make_seek_scenario(fast-paused-ts SEED 3 COUNT 100
+    DURATION_US ${_seek_range_us} SETTLE_MS 200 MODE fast PAUSED
+    OUT_VAR _fast_paused_ts)
   lux_make_seek_scenario(storm-paused SEED 4 COUNT 100
     DURATION_US ${_seek_range_us} SETTLE_MS 400 STORM PAUSED
     OUT_VAR _storm_paused)
+  lux_make_seek_scenario(accurate-paced SEED 7 COUNT 12
+    DURATION_US ${_seek_range_us} SETTLE_MS 400
+    OUT_VAR _accurate_paced)
+  foreach(_id IN ITEMS
+      stamped-h264-aac-mp4
+      stamped-h264-aac-ts
+      stamped-ladder-hls-ts
+      stamped-ladder-hls-fmp4
+      stamped-ladder-dash)
+    lux_add_evidence_test(NAME seek_paced_accurate_frames CLIP "${_id}"
+      SCENARIO "${_accurate_paced}" CHECK_SEEKS all NO_END ATTEMPTS 1
+      REQUIRE C0 C3 C4 C10 C12)
+  endforeach()
   foreach(_id IN ITEMS stamped-h264-aac-mp4 stamped-vp9-opus-webm)
     lux_add_evidence_test(NAME seek_random_accurate_frames CLIP "${_id}"
       SCENARIO "${_accurate_paused}" CHECK_SEEKS all NO_END
@@ -344,6 +409,15 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   endforeach()
   lux_add_evidence_test(NAME seek_random_accurate_frames CLIP stamped-h264-aac-ts
     SCENARIO "${_accurate_paused_ts}" CHECK_SEEKS all NO_END
+    REQUIRE C0 C3 C4 C10 C12
+    ALLOW replaced_seeks=0)
+  lux_add_evidence_test(NAME seek_random_fast_frames CLIP stamped-h264-aac-ts
+    SCENARIO "${_fast_paused_ts}" CHECK_SEEKS all NO_END
+    REQUIRE C0 C3 C4 C10 C12
+    ALLOW replaced_seeks=0)
+  lux_add_evidence_test(NAME seek_random_fast_nearest_frames CLIP stamped-h264-aac-ts
+    SCENARIO "${_fast_paused_ts}" CHECK_SEEKS all NO_END
+    SET playback.seek.fast_mode_snap=nearest
     REQUIRE C0 C3 C4 C10 C12
     ALLOW replaced_seeks=0)
   lux_add_evidence_test(NAME seek_storm_frames CLIP stamped-h264-aac-ts
@@ -377,7 +451,8 @@ endif()
 
 if(LUX_CONFORMANCE_ASSETS AND TARGET frame_stamp_tool)
   foreach(_id IN LISTS LUX_CONFORMANCE_ASSET_IDS)
-    if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id})
+    if(NOT "stamped" IN_LIST LUX_CONFORMANCE_ASSET_TAGS_${_id}
+        OR (_id STREQUAL _long_rate_clip AND NOT LUX_CONFORMANCE_LONG_TESTS))
       continue()
     endif()
     lux_add_test(NAME "conformance.stamps.${_id}"

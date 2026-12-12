@@ -51,6 +51,8 @@ option(LUX_SANITIZER_CANARIES
   "Build deliberate sanitizer-failure canaries for CI validation" OFF)
 option(LUX_CONFORMANCE_ASSETS
   "Run the conformance asset checks, which fetch or generate media on demand" OFF)
+option(LUX_CONFORMANCE_LONG_TESTS
+  "Run the ten-minute playback evidence tests with conformance assets enabled" OFF)
 option(LUX_FUZZ_CANARIES
   "Build deliberate fuzzing-failure canaries for CI validation" OFF)
 set(LUX_FUZZ_RUNS 100000 CACHE STRING

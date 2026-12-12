@@ -320,11 +320,11 @@ jobs:
       - name: Install headless Chromium
         working-directory: src/tools/site
         run: pnpm exec playwright install --with-deps --only-shell chromium
-      - name: Measure WASM startup
+      - name: Measure WASM startup and HLS playback
         working-directory: src
         run: |
-          LUX_TEST_WASM_STARTUP=1 node --test tools/site/scripts/wasm-startup-report.test.mjs
           node tools/site/scripts/wasm-startup-report.mjs build "$RUNNER_TEMP/wasm-startup-report"
+          LUX_WASM_STARTUP_REPORT_DIR="$RUNNER_TEMP/wasm-startup-report" node --test tools/site/scripts/wasm-startup-report.test.mjs
       - name: Publish WASM startup report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -1019,7 +1019,7 @@ jobs:
           cmake --preset debug -DLUX_CONFORMANCE_ASSETS=ON
           ctest --preset debug -R '^conformance\.evidence\.' --no-tests=error \
             --output-junit "$RUNNER_TEMP/reports/junit/evidence.xml"
-      - name: Play DASH addressing vectors
+      - name: Play DASH addressing and live period vectors
         if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.id == 'linux-gcc'
         env:
           LUX_ASSET_OFFLINE: "1"

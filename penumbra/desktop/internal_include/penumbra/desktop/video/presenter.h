@@ -2,6 +2,7 @@
 #define PENUMBRA_DESKTOP_VIDEO_PRESENTER_H_
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -64,6 +65,25 @@ inline const GpuSurfaceHandle* SurfaceOf(const DecodedVideoFrame& frame) {
   }
   return static_cast<const GpuSurfaceHandle*>(frame.storage.get());
 }
+
+class PublishedPixelSize {
+ public:
+  void Store(PixelSize size) {
+    packed_.store(
+        (static_cast<uint64_t>(static_cast<uint32_t>(size.width)) << 32U) |
+            static_cast<uint32_t>(size.height),
+        std::memory_order_relaxed);
+  }
+
+  [[nodiscard]] PixelSize Load() const {
+    const uint64_t packed = packed_.load(std::memory_order_relaxed);
+    return PixelSize{.width = static_cast<int32_t>(packed >> 32U),
+                     .height = static_cast<int32_t>(packed & 0xFFFFFFFFU)};
+  }
+
+ private:
+  std::atomic<uint64_t> packed_{0};
+};
 
 struct RefreshRate {
   Rational hertz;
@@ -171,6 +191,7 @@ class Presenter {
   virtual void SetContentFrameRate(Rational frame_rate) = 0;
   virtual void RequestRefresh(RefreshDemand demand) = 0;
   [[nodiscard]] virtual bool CanPresent() const { return true; }
+  [[nodiscard]] virtual PixelSize TargetPixels() const { return PixelSize{}; }
   virtual void SetOverlaySource(std::shared_ptr<OverlaySource> source) = 0;
   [[nodiscard]] virtual RefreshRate CurrentRefreshRate() const = 0;
   [[nodiscard]] virtual PresenterStats Stats() const = 0;

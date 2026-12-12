@@ -108,7 +108,7 @@ class FakeAudioOutputDriver final : public AudioOutputDriver {
     state_->format = format;
     state_->sink = std::move(sink);
     state_->state = AudioOutputState::kSuspended;
-    return absl::OkStatus();
+    return state_->open_status;
   }
 
   void Resume() override {
@@ -121,6 +121,9 @@ class FakeAudioOutputDriver final : public AudioOutputDriver {
                      std::span<const float> interleaved) override {
     if (!state_->format.has_value()) {
       return absl::FailedPreconditionError("the audio output is not open");
+    }
+    if (!state_->write_status.ok()) {
+      return state_->write_status;
     }
     state_->writes.emplace_back(
         epoch, std::vector<float>(interleaved.begin(), interleaved.end()));
@@ -139,6 +142,7 @@ class FakeAudioOutputDriver final : public AudioOutputDriver {
 
   void Close() override {
     state_->state = AudioOutputState::kClosed;
+    state_->format.reset();
     state_->sink.reset();
   }
 

@@ -480,6 +480,47 @@ test("with the built engine Big Buck Bunny over DASH plays for a minute without 
   });
 });
 
+for (const preset of ["big-buck-bunny-dash", "tears-of-steel-dash"]) {
+  test(`with the built engine ${preset} in a 1280 by 720 element climbs and never presents a lower height`, { skip: !withWasm, timeout: 240000 }, async () => {
+    await withDemo("", { engine: "real", options: { viewport: { width: 1280, height: 900 } } }, async ({ page }) => {
+      assert.equal(await page.locator("html").getAttribute("data-engine"), "ready");
+      await page.evaluate(() => {
+        const element = document.getElementById("player");
+        element.style.width = "1280px";
+        element.style.height = "720px";
+        globalThis.heights = [];
+        globalThis.heightTimer = setInterval(() => {
+          const video = element.videoElement;
+          globalThis.heights.push({ time: video.currentTime, height: video.videoHeight });
+        }, 1000);
+      });
+      await page.locator(`button[data-preset="${preset}"]`).click();
+      await page.waitForFunction(() => globalThis.heights.at(-1)?.time >= 60, undefined, {
+        timeout: 200000,
+        polling: 1000,
+      });
+      const heights = await page.evaluate(() => {
+        clearInterval(globalThis.heightTimer);
+        return globalThis.heights;
+      });
+      let highest = 0;
+      let settledSamples = 0;
+      for (const { time, height } of heights) {
+        if (time >= 15) {
+          settledSamples += 1;
+          assert.ok(height >= highest, `the height fell from ${highest} to ${height} at ${time} s: ${JSON.stringify(heights)}`);
+        }
+        highest = Math.max(highest, height);
+      }
+      assert.ok(settledSamples >= 30, `only ${settledSamples} samples after 15 s`);
+      assert.ok(
+        heights.some((sample) => sample.time <= 30 && sample.height >= 720),
+        `no sample reached 720 within 30 s: ${JSON.stringify(heights)}`,
+      );
+    });
+  });
+}
+
 for (const [name, profile] of phones) {
   test(`the page works on ${name}`, async () => {
     await withDemo("", { options: contextOptions(profile) }, async ({ page }) => {

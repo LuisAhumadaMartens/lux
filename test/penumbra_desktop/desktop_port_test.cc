@@ -27,8 +27,10 @@
 #include "gtest/gtest.h"
 #include "http_test_server.h"
 #include "penumbra/desktop/av_sync_capture.h"
+#include "penumbra/interface/components.h"
 #include "penumbra/interface/decoded_frame.h"
 #include "penumbra/interface/decoder_types.h"
+#include "penumbra/interface/default_port.h"
 #include "penumbra/interface/interface.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
@@ -773,6 +775,18 @@ TEST(DesktopPortTest, CapturePresentationClockUsesPlaybackRate) {
             MediaTime::FromSeconds(8));
 }
 
+TEST(DesktopPortTest, CaptureClockStartsWhenTheFirstAudioWindowIsRead) {
+  const std::vector<float> window(960, 0.25F);
+  AvSyncCapture capture(2.0);
+  EXPECT_EQ(capture.AudioStartMediaTime(500.0), std::nullopt);
+  capture.RecordAudio(0, window, 2, 120.0);
+  capture.RecordAudio(480, window, 2, 130.0);
+  EXPECT_EQ(capture.AudioStartMediaTime(120.0), MediaTime::Zero());
+  EXPECT_EQ(capture.AudioStartMediaTime(100.0), MediaTime::Zero());
+  EXPECT_EQ(capture.AudioStartMediaTime(170.0),
+            MediaTime::FromMilliseconds(100));
+}
+
 TEST(DesktopPortTest, PausingTheAudioRateKeepsTheStretchRateForNewConverters) {
   auto port = CreatePort(HeadlessOptions());
   ASSERT_TRUE(port.ok()) << port.status();
@@ -800,9 +814,102 @@ TEST(DesktopPortTest, PausingTheAudioRateKeepsTheStretchRateForNewConverters) {
                                  .channel_mask = 0,
                                  .sample_format = SampleFormat::kF32};
 
-  const auto converted = provider->ConvertAudio(stream, buffer);
+  auto converted = provider->ConvertAudioBlock(stream, buffer);
   ASSERT_TRUE(converted.ok()) << converted.status();
-  EXPECT_EQ(converted->size(), static_cast<size_t>(kFrames) * 2U * 2U);
+  auto drained = provider->DrainAudio(stream, AudioDrainMode::kEndOfStream);
+  ASSERT_TRUE(drained.ok()) << drained.status();
+  const size_t frames =
+      (converted->samples.size() + drained->samples.size()) / 2U;
+  EXPECT_NEAR(static_cast<double>(frames), kFrames * 2.0, 2.0);
+}
+
+absl::Status CreateAndReleasePlayer(Port& port, ControlTaskRunner& runner) {
+  StreamConfig stream;
+  stream.info.track_id = 2;
+  stream.info.codec = CodecId::kH264;
+  stream.info.codec_string = "avc1.64001e";
+  stream.info.time_base = Rational::Of(1, 90000);
+  VideoInfo video;
+  video.coded_width = 16;
+  video.coded_height = 16;
+  video.display_width = 16;
+  video.display_height = 16;
+  stream.info.format = video;
+  PlayerConfig config;
+  config.streams = {stream};
+  std::promise<absl::Status> result;
+  auto future = result.get_future();
+  absl::Status posted = runner.PostTask(
+      [&port, config = std::move(config),
+       result = std::move(result)]() mutable {
+        auto player = port.CreatePlayer(
+            std::move(config), std::make_shared<TestPlayerCallbacks>());
+        if (!player.ok()) {
+          result.set_value(player.status());
+          return;
+        }
+        auto status = (*player)->Stop();
+        player->reset();
+        result.set_value(std::move(status));
+      },
+      absl::ZeroDuration());
+  if (!posted.ok()) {
+    return posted;
+  }
+  return future.get();
+}
+
+TEST(DesktopPortTest, ANewPlayerDoesNotInheritAudioStateOfThePreviousOne) {
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok()) << port.status();
+  auto runner = (*port)->CreateTaskRunner(TaskPriority::kControl,
+                                          BlockingPolicy::kNonBlocking);
+  ASSERT_TRUE(runner.ok()) << runner.status();
+  auto* const provider =
+      dynamic_cast<ReferenceAudioConverterProvider*>(port->get());
+  ASSERT_NE(provider, nullptr);
+
+  constexpr int32_t kFrames = 4800;
+  const std::vector<float> samples(static_cast<size_t>(kFrames) * 2U, 0.25F);
+  DecodedAudioBuffer buffer;
+  buffer.frame_count = kFrames;
+  buffer.sample_rate = 48000;
+  buffer.channel_count = 2;
+  buffer.format = SampleFormat::kF32;
+  buffer.planes[0] = reinterpret_cast<const uint8_t*>(samples.data());
+  StreamConfig stream;
+  stream.info.track_id = 1;
+  stream.info.codec = CodecId::kAac;
+  stream.info.format = AudioInfo{.sample_rate = 48000,
+                                 .channel_count = 2,
+                                 .channel_mask = 0,
+                                 .sample_format = SampleFormat::kF32};
+
+  ASSERT_TRUE(CreateAndReleasePlayer(**port, **runner).ok());
+  ASSERT_TRUE(provider->SetAudioRate(0.5).ok());
+  buffer.presentation_time = MediaTime::Zero();
+  auto first = provider->ConvertAudioBlock(stream, buffer);
+  ASSERT_TRUE(first.ok()) << first.status();
+  ASSERT_GT(first->samples.size(), 0U);
+
+  ASSERT_TRUE(CreateAndReleasePlayer(**port, **runner).ok());
+  ASSERT_TRUE(provider->SetAudioRate(0.5).ok());
+  buffer.presentation_time = MediaTime::FromSeconds(30);
+  auto second = provider->ConvertAudioBlock(stream, buffer);
+  ASSERT_TRUE(second.ok()) << second.status();
+  ASSERT_GT(second->samples.size(), 0U);
+  EXPECT_EQ(second->content_start, MediaTime::FromSeconds(30));
+  auto drained = provider->DrainAudio(stream, AudioDrainMode::kEndOfStream);
+  ASSERT_TRUE(drained.ok()) << drained.status();
+  const MediaTime end =
+      drained->samples.empty()
+          ? second->content_start + second->content_duration
+          : drained->content_start + drained->content_duration;
+  EXPECT_EQ(end, MediaTime::FromSeconds(30) + TimeDelta::FromMilliseconds(100));
+  EXPECT_NEAR(
+      static_cast<double>(second->samples.size() + drained->samples.size()) /
+          2.0,
+      kFrames * 2.0, 2.0);
 }
 
 TEST(DesktopPortTest, ExposesFileAndHttpByteStreamProviders) {
@@ -984,6 +1091,35 @@ TEST(DesktopPortTest, OffersHardwareDecodingOnlyWhenTheSurfacePathAllowsIt) {
   EXPECT_FALSE(QueryUhdHevc(options).power_efficient);
   options.decoder_settings.prefer_hardware = HardwarePreference::kAlways;
   EXPECT_EQ(QueryUhdHevc(options).power_efficient, HardwareHevcAvailable());
+}
+
+TEST(DesktopPortTest, AHeadlessPortReportsTheDisplayItWasCreatedWith) {
+  DesktopPortOptions options = HeadlessOptions();
+  options.headless_display = DisplayBox{.width = 640, .height = 360};
+  auto port = CreatePort(options);
+  ASSERT_TRUE(port.ok());
+  auto sink = (*port)->CreateVideoSink(OutputMode::kTexture);
+  ASSERT_TRUE(sink.ok());
+  EXPECT_EQ((*sink)->GetDisplayBox(),
+            (DisplayBox{.width = 640, .height = 360}));
+}
+
+TEST(DesktopPortTest, AHeadlessPortWithoutADisplayReportsItAsUnknown) {
+  auto port = CreatePort(HeadlessOptions());
+  ASSERT_TRUE(port.ok());
+  auto sink = (*port)->CreateVideoSink(OutputMode::kTexture);
+  ASSERT_TRUE(sink.ok());
+  EXPECT_EQ((*sink)->GetDisplayBox(), DisplayBox{});
+}
+
+TEST(DesktopPortTest, TheDefaultPortPassesTheHeadlessDisplayOn) {
+  auto port = penumbra::CreateDefaultPort(
+      true, std::nullopt, DisplayBox{.width = 640, .height = 360});
+  ASSERT_TRUE(port.ok());
+  auto sink = (*port)->CreateVideoSink(OutputMode::kTexture);
+  ASSERT_TRUE(sink.ok());
+  EXPECT_EQ((*sink)->GetDisplayBox(),
+            (DisplayBox{.width = 640, .height = 360}));
 }
 
 }

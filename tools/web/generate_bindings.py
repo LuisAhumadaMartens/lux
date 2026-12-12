@@ -39,6 +39,11 @@ export interface LuxStatistics {
   readonly renditionSwitchCount: bigint | null;
   readonly droppedFrames: bigint | null;
   readonly liveLatencyMs: number | null;
+  readonly displayWidth: number | null;
+  readonly displayHeight: number | null;
+  readonly overloadHeight: number | null;
+  readonly renditionCapHeight: number | null;
+  readonly renditionCapReason: "display" | "decode" | "setting" | null;
 }
 
 export interface LuxEventData<T extends string = string> {

@@ -20,8 +20,11 @@ namespace penumbra::desktop {
 
 HeadlessVideoSink::HeadlessVideoSink(std::shared_ptr<ControlTaskRunner> control,
                                      ClockSource clock,
-                                     std::shared_ptr<SurfacePathTally> paths)
-    : state_(std::make_shared<State>()) {
+                                     std::shared_ptr<SurfacePathTally> paths,
+                                     DisplayBox display)
+    : state_(std::make_shared<State>()),
+      display_(display.width > 0 && display.height > 0 ? display
+                                                       : DisplayBox{}) {
   state_->control = std::move(control);
   state_->clock = std::move(clock);
   state_->paths = std::move(paths);

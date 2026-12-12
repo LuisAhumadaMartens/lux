@@ -125,6 +125,7 @@ class Expectation:
     video: Video | None = None
     audio: Audio | None = None
     allow: Allow = Allow()
+    clock_rate_millionths: int | None = None
 
     def needs_port(self):
         return any(info.port for info in RULES if info.identifier in self.require)
@@ -307,7 +308,8 @@ def read_expectation(text):
     except json.JSONDecodeError as error:
         raise EvidenceError(f"the expectation is not JSON ({error.msg})") from error
     value = _object(value, "the expectation", {
-        "schema", "require", "ends", "video", "audio", "allow"})
+        "schema", "require", "ends", "video", "audio", "allow",
+        "clock_rate_millionths"})
     if value.get("schema") != SCHEMA or not _is_integer(value.get("schema")):
         raise EvidenceError("the expectation has no known schema number")
     if "require" not in value:
@@ -320,7 +322,9 @@ def read_expectation(text):
         ends=ends,
         video=_video(value["video"]) if "video" in value else None,
         audio=_audio(value["audio"]) if "audio" in value else None,
-        allow=_allow(value.get("allow", {})))
+        allow=_allow(value.get("allow", {})),
+        clock_rate_millionths=_optional_count(
+            value, "clock_rate_millionths", "expectation", 1))
 
 
 def evaluate(log, expectation, checks):

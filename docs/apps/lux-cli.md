@@ -24,8 +24,14 @@ The smoke test checks successful windowed playback and exit, not whether every f
 
 For extensionless HLS and DASH manifests served as `text/plain`, run
 `LUX_RUN_WINDOWED_CONFORMANCE=1 ctest --preset debug -R '^lux_cli_windowed_(hls|dash)_plain$' --output-on-failure`.
-These smoke tests invoke the command-line tool without flags and check media requests and successful exit;
-they do not verify frame presentation.
+These smoke tests run the CLI with the URL as its only argument and check the media requests and exit status.
+For frame presentation evidence, enable the conformance assets and run
+`ctest --preset debug -R 'headless_plain$' --output-on-failure`.
+These cases play ten-second HLS and DASH ladders through the desktop headless player. Each check requires
+300 frames in order at the video sink, zero drops, an `ended` event and zero `waiting` events after playback starts.
+For DASH, use an `ffprobe` with the DASH demuxer when configuring and running the tests.
+
+`--display-size <width>x<height>` gives a headless run a display of that many pixels, so that the player reports it as the video area in `PlaybackSnapshot::output` and rendition selection is capped as it would be in a window of that size ([adaptation limits](../architecture/adaptation-limits.md)). Both values must be positive integers, and the option requires `--headless`. Without it a headless run reports an unknown display and selection is not capped by display size. A windowed run reports its own drawable size.
 
 `--ca-bundle <path>` selects a PEM CA bundle for this player's HTTPS requests, replacing the default trust bundle. On macOS it bypasses SecTrust and the Keychain trust store. Certificate chain and hostname verification remain enabled. This creation-time transport option is not a runtime setting and has no effect on file or HTTP sources.
 

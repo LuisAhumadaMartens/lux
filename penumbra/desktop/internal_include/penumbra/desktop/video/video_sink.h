@@ -40,6 +40,7 @@ class DesktopVideoSink final : public VideoSink {
   absl::Status Start(std::shared_ptr<VideoFrameSource> frames) override;
   absl::Status SetBounds(OutputBounds bounds) override;
   absl::Status Stop() override;
+  [[nodiscard]] DisplayBox GetDisplayBox() const override;
 
   void SetVideoInfo(const VideoInfo& info);
   absl::Status RunFrame(MediaTime media_time);

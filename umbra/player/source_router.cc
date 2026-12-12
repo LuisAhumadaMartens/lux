@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -28,12 +29,13 @@
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
 #include "penumbra/interface/stream_provider.h"
+#include "umbra/abr/bandwidth_estimator.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/error_detail.h"
 #include "umbra/base/task_runner.h"
 #include "umbra/base/url_redactor.h"
 #include "umbra/demux/demuxer.h"
-#include "umbra/demux/progressive_demuxer_registry.h"
+#include "umbra/demux/mp4_demuxer.h"
 #include "umbra/manifest/dash_mpd_parser.h"
 #include "umbra/manifest/hls_parser.h"
 #include "umbra/manifest/ids.h"
@@ -128,14 +130,15 @@ class RoutedSource final : public pipeline::SampleSource {
                bool prefer_descriptions, pipeline::CmcdOptions cmcd,
                std::size_t max_mpd_bytes,
                std::optional<settings::Snapshot> load_settings,
-               std::shared_ptr<const penumbra::CapabilityProvider> capabilities)
+               std::shared_ptr<const penumbra::CapabilityProvider> capabilities,
+               std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator)
       : impl_(std::make_shared<Impl>(
             std::move(resolved), text_tracks, std::move(text_options),
             std::move(text_track_loader), std::move(runner),
             std::move(transport), std::move(redactor),
             std::move(preferred_languages), prefer_descriptions,
             std::move(cmcd), max_mpd_bytes, std::move(load_settings),
-            std::move(capabilities))) {}
+            std::move(capabilities), std::move(bandwidth_estimator))) {}
 
   ~RoutedSource() override { Close(); }
   RoutedSource(const RoutedSource&) = delete;
@@ -161,6 +164,10 @@ class RoutedSource final : public pipeline::SampleSource {
       const pipeline::TrackRestart& window) override {
     return impl_->RestartTrack(ticket, track_id, window);
   }
+  [[nodiscard]] pipeline::VideoReplacement VideoReplacementBelow(
+      int32_t height) override {
+    return impl_->VideoReplacementBelow(height);
+  }
   [[nodiscard]] std::string SelectedAudioTrackId() const override {
     return impl_->SelectedAudioTrackId();
   }
@@ -178,6 +185,14 @@ class RoutedSource final : public pipeline::SampleSource {
       penumbra::MediaTime position, pipeline::SeekMode mode,
       pipeline::FastSeekSnap snap) const override {
     return impl_->ResolveSeek(position, mode, snap);
+  }
+  [[nodiscard]] bool ScansForAccessPoints() const override {
+    return impl_->ScansForAccessPoints();
+  }
+  [[nodiscard]] bool ResolveSeekByScanning(
+      penumbra::MediaTime position, pipeline::FastSeekSnap snap,
+      std::function<void(pipeline::SeekPoint)> resolved) override {
+    return impl_->ResolveSeekByScanning(position, snap, std::move(resolved));
   }
   void Seek(penumbra::SeekTicket ticket,
             penumbra::MediaTime decode_position) override {
@@ -198,7 +213,8 @@ class RoutedSource final : public pipeline::SampleSource {
          std::vector<std::string> preferred_languages, bool prefer_descriptions,
          pipeline::CmcdOptions cmcd, std::size_t max_mpd_bytes,
          std::optional<settings::Snapshot> load_settings,
-         std::shared_ptr<const penumbra::CapabilityProvider> capabilities)
+         std::shared_ptr<const penumbra::CapabilityProvider> capabilities,
+         std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator)
         : resolved_(std::move(resolved)),
           text_tracks_(text_tracks),
           text_options_(std::move(text_options)),
@@ -213,7 +229,8 @@ class RoutedSource final : public pipeline::SampleSource {
                                          : std::string()),
           max_mpd_bytes_(max_mpd_bytes),
           load_settings_(std::move(load_settings)),
-          capabilities_(std::move(capabilities)) {}
+          capabilities_(std::move(capabilities)),
+          bandwidth_estimator_(std::move(bandwidth_estimator)) {}
 
     void Open(std::shared_ptr<pipeline::SampleSink> sink) {
       sink_ = std::move(sink);
@@ -841,6 +858,7 @@ class RoutedSource final : public pipeline::SampleSource {
       config.max_mpd_bytes = max_mpd_bytes_;
       config.settings = load_settings_;
       config.capabilities = capabilities_;
+      config.bandwidth_estimator = bandwidth_estimator_;
       config.text_observer = shared_from_this();
       auto created = pipeline::AdaptiveSource::Create(std::move(config));
       if (!created.ok()) {
@@ -972,8 +990,9 @@ class RoutedSource final : public pipeline::SampleSource {
         return;
       }
       for (const auto& period : presentation.periods) {
+        const auto period_end = period->End();
         for (const auto& switching_set : period->switching_sets) {
-          AddDashTextTracks(*switching_set);
+          AddDashTextTracks(*switching_set, period_end);
         }
       }
     }
@@ -1017,9 +1036,10 @@ class RoutedSource final : public pipeline::SampleSource {
       }
     }
 
-    void AddDashTextTracks(const manifest::SwitchingSet& switching_set) {
+    void AddDashTextTracks(const manifest::SwitchingSet& switching_set,
+                           penumbra::MediaTime period_end) {
       if (switching_set.type == penumbra::StreamType::kText) {
-        AddDashTextRendition(switching_set);
+        AddDashTextRendition(switching_set, period_end);
         return;
       }
       for (const manifest::DashDescriptor& descriptor :
@@ -1049,7 +1069,8 @@ class RoutedSource final : public pipeline::SampleSource {
       caption_service_tracks_[{cea708, *service}] = track;
     }
 
-    void AddDashTextRendition(const manifest::SwitchingSet& switching_set) {
+    void AddDashTextRendition(const manifest::SwitchingSet& switching_set,
+                              penumbra::MediaTime period_end) {
       const TextTrackMetadata metadata =
           MetadataForManifestTextTrack(switching_set);
       auto track = std::make_shared<TextTrack>(
@@ -1057,7 +1078,7 @@ class RoutedSource final : public pipeline::SampleSource {
           text_options_.cue_memory_budget_bytes);
       text_tracks_->Add(track);
       RegisterDashCaptionServices(switching_set, track);
-      LoadDashTextSegments(switching_set, track);
+      LoadDashTextSegments(switching_set, track, period_end);
     }
 
     void RegisterDashCaptionServices(
@@ -1083,7 +1104,8 @@ class RoutedSource final : public pipeline::SampleSource {
     }
 
     void LoadDashTextSegments(const manifest::SwitchingSet& switching_set,
-                              const std::shared_ptr<TextTrack>& track) {
+                              const std::shared_ptr<TextTrack>& track,
+                              penumbra::MediaTime period_end) {
       if (switching_set.tracks.empty() || text_track_loader_ == nullptr) {
         return;
       }
@@ -1099,7 +1121,9 @@ class RoutedSource final : public pipeline::SampleSource {
           extension != nullptr && extension->text_codec.has_value()) {
         codec = *extension->text_codec;
       }
-      LoadTextSegments(*index, track, codec, text_track->timeline);
+      LoadTextSegments(
+          *index, track, codec,
+          {.timeline = text_track->timeline, .period_end = period_end});
     }
 
     void LoadHlsTextRendition(std::string url,
@@ -1139,7 +1163,7 @@ class RoutedSource final : public pipeline::SampleSource {
     void LoadTextSegments(const manifest::SegmentIndex& index,
                           const std::shared_ptr<TextTrack>& track,
                           const std::string& codec = {},
-                          manifest::TimelineMapping timeline = {}) {
+                          DashTextTiming timing = {}) {
       const size_t count = std::min(index.size(), size_t{4096});
       std::vector<manifest::Segment> segments;
       segments.reserve(count);
@@ -1156,7 +1180,7 @@ class RoutedSource final : public pipeline::SampleSource {
         const std::weak_ptr<Impl> weak = shared_from_this();
         text_track_loader_(
             init_sections.front().uri, text_options_.max_payload_bytes,
-            [weak, track, codec, timeline, segments = std::move(segments)](
+            [weak, track, codec, timing, segments = std::move(segments)](
                 absl::StatusOr<std::string> init_data) {
               const auto self = weak.lock();
               if (self == nullptr || self->closed_ || !init_data.ok()) {
@@ -1164,26 +1188,26 @@ class RoutedSource final : public pipeline::SampleSource {
               }
               for (const manifest::Segment& segment : segments) {
                 self->LoadTextSegment(segment, track, codec, *init_data,
-                                      timeline);
+                                      timing);
               }
             });
         return;
       }
       for (const manifest::Segment& segment : segments) {
-        LoadTextSegment(segment, track, codec, {}, timeline);
+        LoadTextSegment(segment, track, codec, {}, timing);
       }
     }
 
     void LoadTextSegment(const manifest::Segment& segment,
                          const std::shared_ptr<TextTrack>& track,
                          const std::string& codec, const std::string& init_data,
-                         manifest::TimelineMapping timeline) {
+                         DashTextTiming timing) {
       const double start =
           static_cast<double>(segment.start.InMicroseconds()) / 1000000.0;
       const std::weak_ptr<Impl> weak = shared_from_this();
       text_track_loader_(
           segment.uri, text_options_.max_payload_bytes,
-          [weak, track, codec, init_data, timeline,
+          [weak, track, codec, init_data, timing,
            start](absl::StatusOr<std::string> payload) {
             const auto self = weak.lock();
             if (self == nullptr || self->closed_ || !payload.ok()) {
@@ -1191,7 +1215,7 @@ class RoutedSource final : public pipeline::SampleSource {
             }
             if ((codec == "wvtt" || codec == "stpp") && !init_data.empty()) {
               Impl::LoadMp4TextSegment(*payload, init_data, track, start,
-                                       timeline);
+                                       timing);
               return;
             }
             static_cast<void>(LoadTextTrackPayload(
@@ -1204,25 +1228,20 @@ class RoutedSource final : public pipeline::SampleSource {
                                    std::string_view init_data,
                                    const std::shared_ptr<TextTrack>& track,
                                    double segment_start,
-                                   manifest::TimelineMapping timeline) {
-      std::vector<uint8_t> bytes;
-      bytes.reserve(init_data.size() + media_data.size());
-      bytes.insert(bytes.end(), init_data.begin(), init_data.end());
-      bytes.insert(bytes.end(), media_data.begin(), media_data.end());
+                                   DashTextTiming timing) {
+      std::vector<uint8_t> bytes(init_data.size() + media_data.size());
+      const auto media_begin = std::ranges::copy(init_data, bytes.begin()).out;
+      std::ranges::copy(media_data, media_begin);
       TextSegmentOutput output;
-      auto created =
-          demux::CreateProgressiveDemuxer(source::SourceType::kMp4, output);
-      if (!created.ok()) {
+      demux::Mp4Demuxer demuxer(output);
+      demuxer.SetSourceInfo(bytes.size(), true);
+      if (!demuxer.Append(0, penumbra::SharedBytes::Adopt(std::move(bytes)))
+               .ok()) {
         return;
       }
-      std::unique_ptr<demux::Demuxer> demuxer = std::move(*created);
-      demuxer->SetSourceInfo(bytes.size(), true);
-      if (!demuxer->Append(0, penumbra::SharedBytes::Copy(bytes)).ok()) {
-        return;
-      }
-      demuxer->EndOfInput();
+      demuxer.EndOfInput();
       for (size_t step_count = 0; step_count < 10000; ++step_count) {
-        auto step = demuxer->Step();
+        auto step = demuxer.Step();
         if (!step.ok()) {
           return;
         }
@@ -1233,7 +1252,7 @@ class RoutedSource final : public pipeline::SampleSource {
           return;
         }
       }
-      for (penumbra::EncodedSample& sample : output.samples) {
+      for (const penumbra::EncodedSample& sample : output.samples) {
         const auto stream = std::ranges::find_if(
             output.streams, [&sample](const penumbra::StreamInfo& candidate) {
               return candidate.track_id == sample.track_id &&
@@ -1241,19 +1260,10 @@ class RoutedSource final : public pipeline::SampleSource {
             });
         if (stream != output.streams.end()) {
           if (stream->codec_string == "stpp") {
-            const auto media =
-                penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
-            if (!media.has_value()) {
-              continue;
-            }
-            const auto presentation = timeline.ToPresentation(*media);
-            if (!presentation.is_finite()) {
-              continue;
-            }
-            sample.pts = penumbra::Timestamp{
-                .value = presentation.InMicroseconds(),
-                .time_base = penumbra::kMicrosecondTimeBase};
-            static_cast<void>(LoadTextTrackSample(*track, *stream, sample));
+            static_cast<void>(LoadDashStppSample(
+                *track, sample,
+                demuxer.ContainerTimestamp(sample.track_id, sample.pts),
+                timing));
             continue;
           }
           static_cast<void>(
@@ -1287,6 +1297,11 @@ class RoutedSource final : public pipeline::SampleSource {
              active_->RestartTrack(ticket, track_id, window);
     }
 
+    pipeline::VideoReplacement VideoReplacementBelow(int32_t height) const {
+      return active_ == nullptr ? pipeline::VideoReplacement::kUnavailable
+                                : active_->VideoReplacementBelow(height);
+    }
+
     std::string SelectedAudioTrackId() const {
       return active_ == nullptr ? std::string{}
                                 : active_->SelectedAudioTrackId();
@@ -1312,6 +1327,18 @@ class RoutedSource final : public pipeline::SampleSource {
         return active_->ResolveSeek(position, mode, snap);
       }
       return {.presentation_time = position, .decode_time = position};
+    }
+
+    bool ScansForAccessPoints() const {
+      return !closed_ && active_ != nullptr && active_->ScansForAccessPoints();
+    }
+
+    bool ResolveSeekByScanning(
+        penumbra::MediaTime position, pipeline::FastSeekSnap snap,
+        std::function<void(pipeline::SeekPoint)> resolved) const {
+      return !closed_ && active_ != nullptr &&
+             active_->ResolveSeekByScanning(position, snap,
+                                            std::move(resolved));
     }
 
     void Seek(penumbra::SeekTicket ticket,
@@ -1398,6 +1425,7 @@ class RoutedSource final : public pipeline::SampleSource {
     std::size_t max_mpd_bytes_;
     std::optional<settings::Snapshot> load_settings_;
     std::shared_ptr<const penumbra::CapabilityProvider> capabilities_;
+    std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
     std::optional<manifest::TrackId> initial_audio_track_;
     std::shared_ptr<pipeline::SampleSink> sink_;
     std::shared_ptr<source::OpenRequest> open_request_;
@@ -1534,11 +1562,16 @@ SourceResolverCallback CreateSourceResolver(
     std::shared_ptr<penumbra::HttpTransport> transport,
     std::shared_ptr<const base::UrlRedactor> redactor,
     TextTrackUrlLoader text_track_loader,
-    std::shared_ptr<const penumbra::CapabilityProvider> capabilities) {
+    std::shared_ptr<const penumbra::CapabilityProvider> capabilities,
+    std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator) {
+  if (bandwidth_estimator == nullptr) {
+    bandwidth_estimator = abr::CreateBandwidthEstimator();
+  }
   return [resolver = std::move(resolver), runner = std::move(runner),
           transport = std::move(transport), redactor = std::move(redactor),
           text_track_loader = std::move(text_track_loader),
-          capabilities = std::move(capabilities)](
+          capabilities = std::move(capabilities),
+          bandwidth_estimator = std::move(bandwidth_estimator)](
              std::string_view url, TextTrackList* text_tracks,
              TextTrackRoutingOptions text_options,
              const std::vector<std::string>& preferred_languages,
@@ -1553,7 +1586,8 @@ SourceResolverCallback CreateSourceResolver(
     return std::make_unique<RoutedSource>(
         std::move(*result), text_tracks, std::move(text_options),
         text_track_loader, runner, transport, redactor, preferred_languages,
-        prefer_descriptions, cmcd, max_mpd_bytes, load_settings, capabilities);
+        prefer_descriptions, cmcd, max_mpd_bytes, load_settings, capabilities,
+        bandwidth_estimator);
   };
 }
 

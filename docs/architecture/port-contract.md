@@ -101,6 +101,11 @@ and a first frame that starts after it can be preceded by silence. The reference
 that ends at or before the seek position, regardless of how far back decoding begins. The 10 ms jitter tolerance
 resumes once a buffer contributes audio.
 
+The first due-frame poll after a seek gives priority to the frame that covers the seek position, even if the media
+clock has passed its interval. During sink silence, the reference player exempts that frame from late-frame expiry
+for two seconds after it enters the queue. A slow fetch or decode therefore leaves the sink the same time to take
+the frame.
+
 `NeedsData{track_id,max_samples}` grants **one** write or EOS for that stream and ticket. The maximum is positive;
 there may be only one outstanding grant per stream. An accepted write of 1..max samples consumes the whole grant,
 even if smaller than the maximum. Invalid writes do not consume it. Reject unsolicited writes with
@@ -293,6 +298,7 @@ presentation. Direct players are allowed to return `kUnimplemented` from all com
 | `VideoFrameSource::TakeDueFrame` | Platform vsync thread; `noexcept` pull of at most one due frame for the supplied media time. Moves descriptor ownership, never pixels; empty means no frame due. No engine/port calls or task posting; the reference queue takes only its own short mutex, held to move descriptors. Generation filtering belongs to the source/reference player. |
 | `VideoFrameSource::OnFrameRefused` | Optional, platform vsync thread, `noexcept`. A sink calls it for a frame that it took with `TakeDueFrame` and then could not present. The reference player's source records the frame as dropped (`refused`) for [playback evidence](playback-evidence.md) and otherwise ignores it. The default does nothing, so a source and a sink that do not record need no change, and the contract version stays the same. |
 | `VideoSink::SetBounds` | Control; value bounds/z-order applied in presentation order, nonnegative extent. Same extent errors as Player; composition policy is D-19/D-23. |
+| `VideoSink::GetDisplayBox` | Optional, defaulted to a zero box, so the contract version stays the same. Control; answered from atomics and never blocks. The box in pixels that the sink's video is fitted into (the drawable or the bounds of `SetBounds`, not the letterboxed rectangle), or zero by zero while unknown. The reference player copies it into `OutputConditions::display_width` and `display_height`. |
 | `VideoSink::Stop` | Control; common terminal barrier, including all source invocations; release source only after quiescence. |
 | `AudioSink::Start` | Control; valid positive sample rate/channel count and supported sample format; retains shared preallocated SPSC source. Invalid/null gives `kInvalidArgument`, unsupported gives `kUnimplemented`, started/stopped gives `kFailedPrecondition`. |
 | `AudioSource::Read` | Real-time audio thread; `noexcept`, nonblocking, allocation/lock/task-free. Borrowed writable span is a whole number of interleaved frames in Start's format; returns bytes actually read, at most span size and whole frames. Sink fills any shortfall with silence. No ownership escapes the call. Planar formats need an adapter before this sink. |

@@ -4,12 +4,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -63,7 +65,9 @@ struct FakeCommand {
 
 class FakeMediaSource {
  public:
-  explicit FakeMediaSource(absl::Duration* clock) : clock_(clock) {}
+  explicit FakeMediaSource(absl::Duration* clock,
+                           std::function<void()> on_command = {})
+      : clock_(clock), on_command_(std::move(on_command)) {}
 
   [[nodiscard]] std::unique_ptr<MediaSourceDriver> CreateDriver();
 
@@ -136,6 +140,7 @@ class FakeMediaSource {
   [[nodiscard]] bool Ended() const;
 
   absl::Duration* clock_;
+  std::function<void()> on_command_;
   MediaSourceClient* client_ = nullptr;
   OpenRequest request_;
   Timeline timeline_;
