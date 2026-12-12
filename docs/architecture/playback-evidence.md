@@ -307,7 +307,7 @@ The video rules live in `tools/evidence/rules_video.py` and share the reader of 
   `lux-cli` logs this event before it dispatches the selection, so the measured latency includes dispatch time.
   The previous presentation must carry a stamp, and the selected rendition must first appear after that
   trigger. The checker excludes refused frames. The first presentation must also match a `rendition` record
-  written after the trigger for its ticket and track at its media time. Use C1, C2, C7 and C11 alongside C15 to
+  written after the trigger for its ticket and track at its media time. Use C1, C2, C7, and C11 alongside C15 to
   check continuity and stalls.
   The checker regression uses a [recorded excerpt](../../tools/evidence/testdata/manual-video-switch-without-restart.jsonl)
   from the same scenario with the immediate video restart turned off. The sink kept presenting the old
