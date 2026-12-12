@@ -399,12 +399,10 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
   set(_manual_switch_rules C0 C1 C2 C5 C7 C10 C11 C14)
   lux_add_evidence_test(NAME manual_quality_switch CLIP stamped-ladder-separate-hls-fmp4
     SCENARIO scenarios/manual-quality-switch.json VIDEO_SWITCH_MAX_US 4000000
-    SET ${_manual_switch_settings} REQUIRE ${_manual_switch_rules} C15
-    ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
+    SET ${_manual_switch_settings} REQUIRE ${_manual_switch_rules} C15)
   lux_add_evidence_test(NAME manual_quality_switch_near_end CLIP stamped-ladder-separate-hls-fmp4
     SCENARIO scenarios/manual-quality-switch-near-end.json
-    SET ${_manual_switch_settings} REQUIRE ${_manual_switch_rules}
-    ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
+    SET ${_manual_switch_settings} REQUIRE ${_manual_switch_rules})
   foreach(_id IN ITEMS stamped-ladder-dash
       stamped-ladder-separate-hls-ts stamped-ladder-separate-hls-fmp4)
     lux_add_evidence_test(NAME switch_every_segment CLIP "${_id}"
