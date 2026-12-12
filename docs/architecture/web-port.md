@@ -161,7 +161,9 @@ posts.
   picture, hidden and empty boxes, release on close).
 - `LUX_TEST_WASM_BINDINGS=1 node --test scripts/player-element-engine.browser.test.mjs` in `tools/site` runs
   the Chromium tests used by the WebAssembly CI job, including a trusted click on Play with a progressive AV1 MP4.
-  For the desktop H.264/AAC cases, run the same command with `LUX_BROWSER` set to `chromium`, `firefox` or `webkit`.
+  For the desktop H.264/AAC cases, run the same command with `LUX_BROWSER` set to `chromium`, `chrome`, `msedge`,
+  `firefox` or `webkit`. Install the selected browser with `pnpm exec playwright install <browser>`.
+  Set `LUX_MSE_TRACE_DIR` to retain a Playwright trace for each failing desktop MSE fixture.
   The selected Playwright browser needs H.264/AAC MSE support. The four cases cover progressive MP4, HLS TS,
   HLS fMP4, and DASH. Each checks that the unmuted element calls `play()` during the trusted click, plays multiple
   frames, buffers the expected tracks and reaches `ended` in both the element and Lux. The HLS TS case also checks
@@ -169,7 +171,7 @@ posts.
   synthetic test patterns and a tone, with B-frames and the AAC priming frame ahead of the first picture. To
   regenerate them, run
   `bash test/fixtures/web/mse_conformance/generate.sh test/fixtures/web/mse_conformance` from the repository root.
-  The [Web MSE conformance workflow](../process.md#continuous-integration) runs these cases in all three desktop
+  The [Web MSE conformance workflow](../process.md#continuous-integration) runs these cases in all five desktop
   browsers and in Chrome on an API 36 Google APIs Android emulator. To run the Android cases locally, boot a
   Google APIs emulator with Chrome installed, unlock its screen, and make it the only device listed by `adb devices`.
   With `adb` on `PATH`, run the same command with `LUX_BROWSER=android-chrome`. The test forwards its fixture

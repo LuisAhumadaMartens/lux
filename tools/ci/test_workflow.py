@@ -817,6 +817,25 @@ class WorkflowQueuePolicyTest(unittest.TestCase):
         self.assertTrue(workflow["on"]["schedule"])
 
 
+class WebConformanceWorkflowTest(unittest.TestCase):
+    def test_desktop_browsers_run_the_same_suite_and_upload_failure_traces(self):
+        _, workflow = load("web-conformance.yml")
+        job = workflow["jobs"]["browsers"]
+        steps = job["steps"]
+        playback = {step["env"]["LUX_BROWSER"]: step["run"] for step in steps
+                    if "LUX_BROWSER" in step.get("env", {})}
+        self.assertEqual(set(playback), {"chromium", "chrome", "msedge", "firefox", "webkit"})
+        self.assertEqual(set(playback.values()), {"node --test scripts/player-element-engine.browser.test.mjs"})
+        install = {step["id"]: step["run"] for step in steps if step.get("id") in {"chrome", "edge"}}
+        self.assertEqual(install, {"chrome": "pnpm exec playwright install chrome",
+                                  "edge": "pnpm exec playwright install msedge"})
+        trace_upload = next(step for step in steps if step.get("with", {}).get("name") == "mse-desktop-traces")
+        self.assertEqual(trace_upload["if"], "failure()")
+        self.assertEqual(trace_upload["with"]["path"], "${{ env.LUX_MSE_TRACE_DIR }}")
+        self.assertIn("LUX_MSE_TRACE_DIR", job["env"])
+        self.assertEqual(workflow["on"]["schedule"], [{"cron": "41 3 * * *"}])
+
+
 class PagesWorkflowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
