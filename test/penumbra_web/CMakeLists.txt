@@ -20,6 +20,7 @@ gtest_discover_tests(penumbra_web_mse_test
   TEST_PREFIX "penumbra_web_mse_test.")
 
 add_executable(penumbra_web_webcodecs_test
+  canvas_video_sink_test.cc
   codec_configuration_test.cc
   fake_frame_output.cc
   frame_output_test.cc
