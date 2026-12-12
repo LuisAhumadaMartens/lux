@@ -430,10 +430,14 @@ three qualities of the stamped DASH and separate-audio HLS ladders while each se
 `switch_every_segment` tests require C0, C1, C2, C5, C11 and C14. Playback must reach the end with all
 300 frames presented and zero drops. Each stamp must match the expected stream for its 60-frame segment.
 Both HLS containers use the same scenario and share an AAC audio rendition, so the player can restart
-the video track independently. In the separate-audio
-transport stream, the generator delays the audio input by the encoder's 1024 priming samples. The first
-encoded audio and video packets then both start at zero, whichever playlist the player reads first. The original HLS
-ladders retain multiplexed audio and exercise the player's automatic choices in `rendition_records`.
+the video track independently. The separate-audio fMP4 ladder uses Constrained Baseline and High at
+320 by 180 for renditions 0 and 1, and High at 640 by 360 for rendition 2. The 0-to-1 transitions
+exercise a profile change at fixed dimensions, and the 1-to-2 transition exercises a resolution
+change within High. The asset check verifies the profiles and dimensions with ffprobe before playback.
+In the separate-audio transport stream, the generator delays the audio input by the encoder's 1024
+priming samples. The first encoded audio and video packets then both start at zero, whichever playlist
+the player reads first. The original HLS ladders retain multiplexed audio and exercise the player's
+automatic choices in `rendition_records`.
 
 [`evidence_playback.py`](evidence_playback.py) is the driver. Its exit status is 0 for a pass, 1 for a failed
 check and 2 for a mistake in the test itself. A player that crashes, is killed by a signal, exits with a failure
