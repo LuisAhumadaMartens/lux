@@ -132,8 +132,12 @@ def main():
                                                                "tools/site/scripts/demo.browser",
                                                                "tools/site/demo/"))) and
                    (path in {"CMakeLists.txt", "CMakePresets.json", "vcpkg.json",
-                             ".github/workflows/ci.yml"}
+                             ".github/workflows/ci.yml",
+                             "test/penumbra_conformance/transport_suite.cc",
+                             "test/penumbra_conformance/conformance_fixture.cc",
+                             "test/penumbra_conformance/control_runner_adapter.cc"}
                     or path.startswith(("cmake/", "settings/schema/", "test/wasm/", "tools/wasm/",
+                                        "test/penumbra_conformance/include/",
                                         "tools/web/", "web/", "tools/site/scripts/wasm-loader",
                                         "tools/site/scripts/wasm-startup-report", "umbra/",
                                         "penumbra/interface/", "penumbra/web/", "errors/",
