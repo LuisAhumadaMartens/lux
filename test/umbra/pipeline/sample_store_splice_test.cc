@@ -15,6 +15,7 @@
 #include "penumbra/interface/rational.h"
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/pipeline/sample_rendition.h"
 #include "umbra/pipeline/sample_store.h"
 
 namespace umbra::pipeline {
@@ -342,6 +343,43 @@ TEST_F(SampleStoreSpliceTest, RecallRemovesReadSamplesFromTheSplice) {
             (std::vector<std::int64_t>{3000, 3250, 3500, 3750}));
   EXPECT_EQ(AnnouncedWidths(read),
             (std::vector<std::int32_t>{kHighWidth, 0, 0, 0}));
+}
+
+TEST_F(SampleStoreSpliceTest, RecallRecordsTheRenditionAtTheAcceptedSplice) {
+  const auto low = std::make_shared<const SampleRendition>(
+      SampleRendition{.id = "low", .index = 0, .bitrate = 200'000});
+  const auto high = std::make_shared<const SampleRendition>(
+      SampleRendition{.id = "high", .index = 1, .bitrate = 800'000});
+  const std::vector<std::shared_ptr<const SampleRendition>> low_gop(4, low);
+  const std::vector<std::shared_ptr<const SampleRendition>> high_gop(4, high);
+  ASSERT_TRUE(store_.Append(kVideo, Gop(0), low_gop).ok());
+  ASSERT_TRUE(store_.Append(kVideo, Gop(1000), low_gop).ok());
+  ASSERT_TRUE(store_.Append(kVideo, Gop(2000), high_gop).ok());
+  std::vector<SampleRenditionChange> changes;
+  ASSERT_EQ(store_.Read(kVideo, 12, &changes).size(), 12U);
+  ASSERT_EQ(changes.size(), 2U);
+  EXPECT_EQ(changes.back().index, high->index);
+  EXPECT_EQ(changes.back().time, MediaTime::FromMilliseconds(2000));
+
+  ASSERT_TRUE(store_.BeginReplacement(kVideo).ok());
+  auto replacement = Replacement(1000, kHighWidth);
+  replacement[2].key_frame = true;
+  const std::vector<std::shared_ptr<const SampleRendition>> renditions{
+      low, low, high, high};
+  const auto splice =
+      store_.AppendReplacement(kVideo, std::move(replacement),
+                               MediaTime::FromMilliseconds(1500), renditions);
+  ASSERT_TRUE(splice.ok()) << splice.status();
+  EXPECT_TRUE(splice->recalled);
+  EXPECT_EQ(splice->dropped, 2U);
+
+  changes.clear();
+  EXPECT_EQ(StartsMs(store_.Read(kVideo, 4, &changes)),
+            (std::vector<std::int64_t>{1500, 1750}));
+  ASSERT_EQ(changes.size(), 1U);
+  EXPECT_EQ(changes.front().time, MediaTime::FromMilliseconds(1500));
+  EXPECT_EQ(changes.front().index, high->index);
+  EXPECT_EQ(changes.front().bitrate, high->bitrate);
 }
 
 TEST_F(SampleStoreSpliceTest, ARecalledTrackIsAlwaysToldItsConfiguration) {

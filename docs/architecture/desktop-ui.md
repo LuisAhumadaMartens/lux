@@ -279,7 +279,8 @@ cue-box fields of the cue model, and each format's adapter fills them:
 - **Vertical position.** A cue with `snap_to_lines` places its box on a line of one-line height. Line 0 is the top,
   and a negative line counts from the bottom to the first line of the cue. When a requested line would put the
   box outside the safe rectangle, the layout keeps the grid and uses the nearest row where the box fits, if
-  there is one. A cue with `line_auto` starts at line −1.
+  there is one. If no row fits the whole box, the compositor omits the cue until there is room. A cue with
+  `line_auto` starts at line −1.
   Otherwise `line` is a per cent of the frame height, and `line_alignment` says whether the box starts at,
   is centred on or ends at that point. See the [WebVTT cue settings algorithm](https://w3c.github.io/webvtt/#apply-webvtt-cue-settings).
 - **Horizontal position.** `position` is a per cent of the frame width and `position_alignment` says whether the box

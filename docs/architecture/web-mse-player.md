@@ -178,7 +178,7 @@ The [browser tests](web-port.md#tests) also check the relative timing of the buf
 
 - Remuxing MPEG-TS, Matroska video that is not yet carried, and packed audio (the Layer 2 task, #345) beyond the
   codecs listed earlier. The Opus and FLAC records of Matroska are already normalised.
-- Browser conformance on Chrome on Android and the iPhone device check. The [web port tests](web-port.md#tests)
-  cover progressive MP4, HLS TS, HLS fMP4 and DASH in desktop Chromium, Firefox, and WebKit.
+- The iPhone device check. The [web port tests](web-port.md#tests) cover progressive MP4, HLS TS, HLS fMP4 and DASH
+  in desktop Chromium, Firefox and WebKit, and in Chrome on an Android emulator.
 - Picture and sound capture against the [ADR-0024 tolerance](../adr/0024-media-clock-and-av-sync.md#sync-tolerance-and-measurement),
   and the `MediaCapabilities.decodingInfo` probe results in stats.

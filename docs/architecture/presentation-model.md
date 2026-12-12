@@ -149,9 +149,13 @@ discover session protection before loading a media playlist.
 
 HLS `EXT-X-MEDIA` attributes are retained in typed rendition records, including muxed renditions without a URI.
 Video rendition records and the variant's `VIDEO` group are retained as metadata; alternate video selection is not
-wired into playback. Other renditions with media playlists become switching sets and tracks; renditions with the same type, name, language and
-characteristics share a switching set across groups. Audio tracks on each variant remain constrained by its
-`AUDIO` group. `EXT-X-DATERANGE` retains every attribute by ID, including extension and SCTE-35 values. A refresh
+wired into playback. Each URI-backed audio rendition has a track. A single URI-less audio rendition in a group
+names the embedded audio track. When several declarations share the embedded delivery, the source routes the
+first audio stream exposed by the demuxer. The player offers one group-specific track labelled ‘Embedded audio’ with an empty language
+and no accessibility roles. Each original declaration remains available in the rendition metadata.
+Renditions with the same type, name, language and characteristics share a switching set across groups. Each
+audio track retains its group ID so the source can identify its delivery in each variant. A variant's `AUDIO`
+group limits its audio selection. `EXT-X-DATERANGE` retains every attribute by ID, including extension and SCTE-35 values. A refresh
 adds new attributes to the prior record; repeated tags in one playlist are merged by the same rule. Conflicting
 values fail when strict HLS parsing is enabled and otherwise use the update value while reporting a warning through
 the parser or refresh warning sink. Date ranges without the optional `CLASS` are retained in strict mode as well,
@@ -192,7 +196,7 @@ A `SegmentIndexProvider` is either resolved (it holds a `SegmentIndex`) or defer
 a URI, an optional byte range and the kind of resource). An HLS master playlist produces deferred providers because
 the media playlists load later. A DASH `sidx` reference is deferred too. The segment fetcher (#103) resolves a
 provider and publishes a new snapshot. A provider can keep its location after resolution. `WithIndex` returns the
-resolved copy.
+resolved copy. A muxed HLS audio track has an empty provider because its samples arrive in the video segments.
 
 ### Timelines
 
@@ -223,7 +227,8 @@ produce any shape, and every size has a limit in `validate.h`. A validated prese
   both positive, frame rate is positive and at most 1000 times its denominator, and bit depth is 0 or 8 to 16.
 - An audio or text track lists no codec of another type. A video track may list audio codecs, because an HLS
   variant lists the codecs of its muxed audio.
-- Tracks carry the extension of their protocol only, and a track has a resolved index or an index location.
+- Tracks carry the extension of their protocol only. Each independently loaded track has a resolved index or an
+  index location. A muxed HLS audio track has neither.
 - Protection entries are unique and bounded. Ad-break ids are unique.
 
 An index validates itself in `Create`: contiguous sequence numbers, finite non-overlapping segments, valid byte
