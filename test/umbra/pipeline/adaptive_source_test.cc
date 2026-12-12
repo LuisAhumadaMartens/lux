@@ -2016,7 +2016,6 @@ TEST(AdaptiveSourceTest, AutomaticRenditionRequiresPlaybackPosition) {
     const auto estimator = StartOnTheFirstRendition(config);
     auto created = AdaptiveSource::Create(std::move(config));
     ASSERT_TRUE(created.ok()) << created.status();
-    SlowTheLinkToTheDefaultEstimate(*estimator);
     auto source = std::move(*created);
     auto sink = std::make_shared<RecordingSink>();
     if (known_position) {
@@ -2026,7 +2025,10 @@ TEST(AdaptiveSourceTest, AutomaticRenditionRequiresPlaybackPosition) {
     if (bind_ticket) {
       sink->on_open = [&] { source->RequestSamples(7, 1, 1); };
     }
-    runner->PostTask([&] { source->Open(sink); });
+    runner->PostTask([&] {
+      source->Open(sink);
+      SlowTheLinkToTheDefaultEstimate(*estimator);
+    });
     environment.RunUntilIdle();
     transport->Pump();
     environment.RunUntilIdle();
@@ -2859,7 +2861,8 @@ AdaptiveSourceConfig MakeLadderConfig(
   manifest::SwitchingSet video = *period.switching_sets.front();
   video.tracks.clear();
   for (const auto& [id, bandwidth] : ladder) {
-    manifest::Track track = *MakeVideoTrack("m4s", 1, id);
+    manifest::Track track = *MakeTrackAt(id, penumbra::StreamType::kVideo, 0,
+                                         "https://cdn.example/" + id + ".m4s");
     track.bandwidth_bps = bandwidth;
     video.tracks.push_back(manifest::Freeze(std::move(track)));
   }
@@ -2867,7 +2870,6 @@ AdaptiveSourceConfig MakeLadderConfig(
   presentation.periods.front() = manifest::Freeze(std::move(period));
   config.presentation =
       std::make_shared<const manifest::Presentation>(std::move(presentation));
-  config.transport = std::make_shared<penumbra::test::FakeHttpTransport>();
   return config;
 }
 
@@ -2893,9 +2895,24 @@ std::string FirstVideoRenditionOf(
   AdaptiveSourceConfig config = MakeLadderConfig(environment, ladder);
   config.settings = snapshot;
   config.bandwidth_estimator = estimator;
+  const auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  config.transport = transport;
+  const auto runner = config.runner;
   auto created = AdaptiveSource::Create(std::move(config));
   EXPECT_TRUE(created.ok()) << created.status();
-  return created.ok() ? (*created)->SelectedVideoTrackId() : std::string();
+  if (!created.ok()) {
+    return {};
+  }
+  auto source = std::move(*created);
+  runner->PostTask([&] { source->Open(std::make_shared<RecordingSink>()); });
+  environment.RunUntilIdle();
+  const std::string selected = source->SelectedVideoTrackId();
+  EXPECT_FALSE(transport->Requests().empty());
+  if (!transport->Requests().empty()) {
+    EXPECT_EQ(transport->Requests().front().url,
+              "https://cdn.example/" + selected + ".m4s");
+  }
+  return selected;
 }
 
 const std::vector<std::pair<std::string, std::int64_t>> kHighestFirstLadder = {
@@ -2952,6 +2969,78 @@ TEST(AdaptiveSourceStartupTest, SharedEstimatorStartsFromItsMeasurement) {
   EXPECT_EQ(FirstVideoRenditionOf(kHighestFirstLadder,
                                   StartupSnapshot(1'000'000, true), estimator),
             "r1500");
+}
+
+TEST(AdaptiveSourceStartupTest, DashUsesTheLadderInTheInitialPeriod) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config = MakeTwoPeriodVideoConfig(environment);
+  manifest::Presentation presentation = *config.presentation;
+  manifest::Period period = *presentation.periods.back();
+  manifest::SwitchingSet video = *period.switching_sets.front();
+  manifest::Track lower = *MakeTrackAt("lower", penumbra::StreamType::kVideo, 4,
+                                       "https://cdn.example/lower.m4s");
+  lower.bandwidth_bps = 600'000;
+  video.tracks.push_back(manifest::Freeze(std::move(lower)));
+  period.switching_sets.front() = manifest::Freeze(std::move(video));
+  presentation.periods.back() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  config.initial_position = penumbra::MediaTime::FromSeconds(4);
+  const auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  runner->PostTask([&] { source->Open(std::make_shared<RecordingSink>()); });
+  environment.RunUntilIdle();
+  ASSERT_FALSE(transport->Requests().empty());
+  EXPECT_EQ(transport->Requests().front().url, "https://cdn.example/lower.m4s");
+}
+
+TEST(AdaptiveSourceStartupTest, HlsKeepsTheSelectedMuxedAudioGroup) {
+  base::TestTaskEnvironment environment;
+  AdaptiveSourceConfig config =
+      MakeLadderConfig(environment, {{"high", 5'000'000}, {"low", 500'000}});
+  manifest::Presentation presentation = *config.presentation;
+  presentation.protocol = manifest::Protocol::kHls;
+  presentation.hls.emplace();
+  manifest::HlsRendition muxed;
+  muxed.type = manifest::RenditionType::kAudio;
+  muxed.group_id = "muxed";
+  presentation.hls->renditions.push_back(std::move(muxed));
+  manifest::Period period = *presentation.periods.front();
+  manifest::SwitchingSet video = *period.switching_sets.front();
+  manifest::Track high = *video.tracks.front();
+  manifest::HlsTrackExtension high_extension;
+  high_extension.audio_group = "muxed";
+  high.extension = std::move(high_extension);
+  video.tracks.front() = manifest::Freeze(std::move(high));
+  manifest::Track low = *video.tracks.back();
+  manifest::HlsTrackExtension low_extension;
+  low_extension.audio_group = "external";
+  low.extension = std::move(low_extension);
+  video.tracks.back() = manifest::Freeze(std::move(low));
+  period.switching_sets.front() = manifest::Freeze(std::move(video));
+  manifest::SwitchingSet audio;
+  audio.type = penumbra::StreamType::kAudio;
+  audio.id = manifest::SwitchingSetId("external");
+  audio.tracks.push_back(MakeAudioTrack("audio"));
+  period.switching_sets.push_back(manifest::Freeze(std::move(audio)));
+  presentation.periods.front() = manifest::Freeze(std::move(period));
+  config.presentation =
+      std::make_shared<const manifest::Presentation>(std::move(presentation));
+  const auto transport = std::make_shared<penumbra::test::FakeHttpTransport>();
+  config.transport = transport;
+  const auto runner = config.runner;
+  auto created = AdaptiveSource::Create(std::move(config));
+  ASSERT_TRUE(created.ok()) << created.status();
+  auto source = std::move(*created);
+  runner->PostTask([&] { source->Open(std::make_shared<RecordingSink>()); });
+  environment.RunUntilIdle();
+  ASSERT_FALSE(transport->Requests().empty());
+  EXPECT_EQ(transport->Requests().front().url, "https://cdn.example/high.m4s");
+  EXPECT_TRUE(source->SelectedAudioTrackId().empty());
 }
 
 TEST(AdaptiveSourceTest, CmsdHintsCapAutomaticVideoRendition) {
@@ -9680,13 +9769,15 @@ void ExpectAutomaticSwitchPreservesSampleTimeline(
   const auto estimator = StartOnTheFirstRendition(config);
   auto source = AdaptiveSource::Create(std::move(config));
   ASSERT_TRUE(source.ok()) << source.status();
-  SlowTheLinkToTheDefaultEstimate(*estimator);
   auto sink = std::make_shared<RecordingSink>();
   sink->position = penumbra::MediaTime::Zero();
   sink->on_open = [&] {
     (*source)->RequestSamples(1, 1, kAutomaticSwitchSegments);
   };
-  runner->PostTask([&] { (*source)->Open(sink); });
+  runner->PostTask([&] {
+    (*source)->Open(sink);
+    SlowTheLinkToTheDefaultEstimate(*estimator);
+  });
   environment.RunUntilIdle();
 
   for (int attempt = 0; attempt < 2; ++attempt) {

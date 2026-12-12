@@ -221,6 +221,15 @@ bool IsAutomaticVideoCandidate(
           IsHlsAudioSelectionAllowed(presentation, video.get(), audio));
 }
 
+std::optional<std::string_view> HlsAudioGroup(const manifest::Track& track) {
+  const auto* extension =
+      std::get_if<manifest::HlsTrackExtension>(&track.extension);
+  if (extension == nullptr || !extension->audio_group.has_value()) {
+    return std::nullopt;
+  }
+  return *extension->audio_group;
+}
+
 std::shared_ptr<const manifest::Track> FindSwitchingSetRendition(
     const manifest::Presentation& presentation, const manifest::Track& current,
     const manifest::TrackId& track_id) {
@@ -895,9 +904,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         hls_live_timeline_(config_.presentation->protocol ==
                                manifest::Protocol::kHls &&
                            config_.presentation->type ==
-                               manifest::PresentationType::kDynamic) {
-    ChooseStartupRendition();
-  }
+                               manifest::PresentationType::kDynamic) {}
 
   absl::Status Start(std::shared_ptr<SampleSink> sink) {
     sink_ = std::move(sink);
@@ -949,6 +956,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
   absl::Status StartPlayback() {
+    if (config_.presentation->protocol == manifest::Protocol::kHls) {
+      ChooseStartupRendition();
+    }
     absl::Status started = absl::OkStatus();
     if (!hls_live_timeline_) {
       started = StartFetcher();
@@ -1289,6 +1299,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       RememberAudioPreference(audio_track_);
     }
     automatic_video_track_ = video_track_;
+    ChooseStartupRendition();
     recovery_provider_->SetActivePeriods(period);
     if (video_track_ == nullptr && audio_track_ == nullptr) {
       return absl::InvalidArgumentError(
@@ -1973,8 +1984,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       const manifest::SwitchingSet& set, const manifest::Track* current,
       const std::shared_ptr<const manifest::Track>& audio) const {
     AbrCandidates found;
+    const bool keep_muxed_audio_group =
+        current == nullptr && audio == nullptr &&
+        config_.presentation->protocol == manifest::Protocol::kHls;
     for (const auto& candidate : set.tracks) {
-      if (!IsAutomaticVideoCandidate(*config_.presentation, candidate, audio)) {
+      if (!IsAutomaticVideoCandidate(*config_.presentation, candidate, audio) ||
+          (keep_muxed_audio_group &&
+           HlsAudioGroup(*candidate) != HlsAudioGroup(*video_track_))) {
         continue;
       }
       const auto id = static_cast<std::uint64_t>(found.tracks.size()) + 1;
@@ -2037,13 +2053,8 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         decision.rendition_id > found.tracks.size()) {
       return;
     }
-    const auto& chosen = found.tracks[decision.rendition_id - 1];
-    if (chosen == video_track_) {
-      return;
-    }
-    video_track_ = chosen;
-    automatic_video_track_ = chosen;
-    audio_track_ = InitialAudioTrack(config_, video_track_.get());
+    video_track_ = found.tracks[decision.rendition_id - 1];
+    automatic_video_track_ = video_track_;
   }
 
   void ApplyAutomaticRendition() {
