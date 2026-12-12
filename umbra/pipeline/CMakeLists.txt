@@ -14,6 +14,10 @@ add_library(umbra_pipeline STATIC
   sample_store.cc
   stream_configuration.cc
   track_switch.cc)
+if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+  set_property(SOURCE adaptive_source.cc APPEND PROPERTY
+    COMPILE_OPTIONS "$<$<CONFIG:Release>:-Os>")
+endif()
 add_library(umbra::pipeline ALIAS umbra_pipeline)
 set_target_properties(umbra_pipeline PROPERTIES EXPORT_NAME "umbra::pipeline")
 target_include_directories(umbra_pipeline PUBLIC

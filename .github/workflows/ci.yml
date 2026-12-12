@@ -198,10 +198,11 @@ jobs:
   wasm:
     name: WebAssembly builds and loader smoke
     needs: changes
-    if: needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.wasm == 'true'
+    if: github.event_name == 'pull_request' || (needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.wasm == 'true')
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
+      WASM_CONFORMANCE: ${{ needs.changes.outputs.full_ci == 'true' && needs.changes.outputs.wasm == 'true' }}
       VCPKG_ROOT: ${{ github.workspace }}/vcpkg
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       VCPKG_DISABLE_METRICS: "1"
@@ -257,21 +258,18 @@ jobs:
       - name: Bootstrap vcpkg
         run: ../vcpkg/bootstrap-vcpkg.sh -disableMetrics
         working-directory: src
-      - name: Configure, build and test every WASM variant
+      - name: Build current WASM release bundles
         id: wasm_build
         env:
           EMSDK: ${{ runner.temp }}/emsdk
         working-directory: src
         run: |
           source "$EMSDK/emsdk_env.sh"
-          cmake --workflow --preset wasm-debug
-          cmake --build --preset wasm-debug --target web_fetch_transport_conformance
-          cmake --workflow --preset wasm-release
-          cmake --workflow --preset wasm-threaded
-          test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.js
-          test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.wasm
-          test -f build/wasm-threaded/test/wasm/umbra_wasm_smoke_test.wasm
-      - name: Configure, build and test base WASM variants
+          for preset in wasm-release wasm-threaded; do
+            cmake --preset "$preset"
+            cmake --build --preset "$preset" --target lux_web_bindings
+          done
+      - name: Build base WASM release bundles
         id: wasm_base
         if: github.event_name == 'pull_request'
         env:
@@ -279,8 +277,10 @@ jobs:
         working-directory: base
         run: |
           source "$EMSDK/emsdk_env.sh"
-          cmake --workflow --preset wasm-release
-          cmake --workflow --preset wasm-threaded
+          for preset in wasm-release wasm-threaded; do
+            cmake --preset "$preset"
+            cmake --build --preset "$preset" --target lux_web_bindings
+          done
       - name: Install pinned pnpm
         env:
           PNPM_VERSION: 12.16.1
@@ -301,9 +301,9 @@ jobs:
       - name: Install locked Playwright dependency
         working-directory: src/tools/site
         run: pnpm install --frozen-lockfile
-      - name: Install headless Chromium, Firefox and WebKit
+      - name: Install headless Chromium
         working-directory: src/tools/site
-        run: pnpm exec playwright install --with-deps --only-shell chromium firefox webkit
+        run: pnpm exec playwright install --with-deps --only-shell chromium
       - name: Measure WASM startup and HLS playback
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -346,15 +346,37 @@ jobs:
           name: wasm-size-report
           path: ${{ runner.temp }}/wasm-size-report
           if-no-files-found: warn
+      - name: Build and test every WASM variant
+        if: ${{ !cancelled() && env.WASM_CONFORMANCE == 'true' && steps.wasm_build.outcome == 'success' }}
+        env:
+          EMSDK: ${{ runner.temp }}/emsdk
+        working-directory: src
+        run: |
+          source "$EMSDK/emsdk_env.sh"
+          cmake --workflow --preset wasm-debug
+          cmake --build --preset wasm-debug --target web_fetch_transport_conformance
+          for preset in wasm-release wasm-threaded; do
+            cmake --build --preset "$preset"
+            ctest --preset "$preset"
+            test -f "build/$preset/test/wasm/umbra_wasm_smoke_test.wasm"
+          done
+          test -f build/wasm-release/test/wasm/umbra_wasm_smoke_test.js
+      - name: Install Firefox and WebKit
+        if: env.WASM_CONFORMANCE == 'true'
+        working-directory: src/tools/site
+        run: pnpm exec playwright install --with-deps firefox webkit
       - name: Test loader settings in Node.js
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         run: node scripts/wasm-loader.unit.test.mjs
       - name: Test media bindings in headless Chromium
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/bindings.browser.test.mjs
       - name: Test fetch transport in Chromium, Firefox and WebKit
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         env:
           LUX_TEST_WASM_FETCH_BRIDGE: "1"
@@ -367,41 +389,51 @@ jobs:
           done
           exit "$status"
       - name: Test MSE playback in headless Chromium
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/mse-playback.browser.test.mjs
       - name: Test the UI binding in headless Chromium
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/ui-binding.browser.test.mjs
       - name: Test the settings panel in headless Chromium
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         run: node scripts/settings-panel.browser.test.mjs
       - name: Test the player element in headless Chromium
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         run: node scripts/player-element.browser.test.mjs
       - name: Test the caption layer in headless Chromium
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         run: node scripts/caption-layer.browser.test.mjs
       - name: Test the player element against the golden UI scenarios in headless Chromium
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         run: node scripts/player-element-golden.browser.test.mjs
       - name: Test the player element on the built engine in headless Chromium
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/player-element-engine.browser.test.mjs
       - name: Test the demo with the built engine in headless Chromium
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         env:
           LUX_TEST_WASM_BINDINGS: "1"
         run: node scripts/demo.browser.test.mjs
       - name: Build the demo preview with the engine
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         run: node demo/build.mjs --output "$RUNNER_TEMP/demo-preview" --engine ../../build/wasm-release/web
       - name: Publish the demo preview
+        if: env.WASM_CONFORMANCE == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: demo-preview
@@ -409,15 +441,19 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Test the isolation-aware loader
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/site
         run: node scripts/wasm-loader.test.mjs
       - name: Install the locked TypeScript compiler
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/web/types
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Check the typed SDK declarations
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src/tools/web/types
         run: node --test check.test.mjs
       - name: Test the bindings generator
+        if: env.WASM_CONFORMANCE == 'true'
         working-directory: src
         run: python3 -m unittest discover -s tools/web -p 'test_*.py'
 

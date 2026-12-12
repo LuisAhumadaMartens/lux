@@ -25,7 +25,7 @@ shows signed current-minus-baseline byte deltas, and each variant in `sizes.json
 alongside the existing `sizes` and `functions`. Both builds use the same compression settings. Only the current
 build supplies function symbols and is checked against the budgets.
 
-On pull requests, the existing WASM job checks out the target base SHA separately and builds both release variants
+On every pull request, the WASM job checks out the target base SHA separately and builds both release variants
 using the same installed SDK and vcpkg toolchain as the current checkout. Other events produce the original
 standalone report. Comparison requires the base revision to support those presets and produce the same artefacts;
 an incompatible or missing base build fails rather than silently omitting the comparison. Differences in source,
@@ -85,8 +85,9 @@ the measured growth.
 | Single-threaded | WASM Brotli | 725264 | 740000 |
 | Threaded | WASM Brotli | 725203 | 740000 |
 
-The existing WASM job is path-gated, not run on every pull request. It also publishes `wasm-startup-report`,
-which measures both bundles in headless Chromium. Each sample uses a fresh browser context, a local HTTP server
+The WASM job also publishes `wasm-startup-report`, which measures both bundles in headless Chromium.
+On pull requests, the debug build and conformance suites run when the changed paths select WASM and the
+pull request carries `full-ci`. Each startup sample uses a fresh browser context, a local HTTP server
 with caching disabled and an `application/wasm` response. The builds are sampled in alternating order. The
 report records five samples, their median and range for streaming instantiation and for the complete module
 factory call. The latter excludes importing the JavaScript glue and includes the streaming operation.
@@ -129,7 +130,11 @@ mobile and TV memory and startup budgets remain open.
 
 ## Release optimisation experiments
 
-The release presets use `-O3` with SIMD. The experiment rebuilt the single-threaded `lux_web_bindings` target
+The release presets use `-O3` with SIMD by default. Both compile `umbra/manifest/hls_parser.cc` with `-Oz`
+and `umbra/pipeline/adaptive_source.cc` with `-Os` to keep HLS rendition parsing, adaptive playback and
+rendition evidence within the bundle limits.
+
+The experiment rebuilt the single-threaded `lux_web_bindings` target
 at `91e3932949b5` on macOS arm64 (Apple M5 Max) with Emscripten 6.0.13. Each candidate started from the same
 release configuration. The vcpkg dependencies kept their release defaults.
 
