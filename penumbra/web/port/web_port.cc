@@ -130,7 +130,8 @@ class WebPort final : public Port {
  public:
   explicit WebPort(WebPortOptions options)
       : options_(std::move(options)),
-        muxers_(CreateMp4FragmentMuxerFactory()),
+        muxers_(options_.muxers ? std::move(options_.muxers)
+                                : CreateMp4FragmentMuxerFactory()),
         lease_(std::make_shared<bool>(false)),
         http_provider_(std::make_shared<HttpByteStreamProvider>(
             options_.transport, options_.http)) {}
