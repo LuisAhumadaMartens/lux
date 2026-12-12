@@ -22,11 +22,14 @@ image. The sources are in `test/antumbra/desktop_ui/captions/`:
   fade. A fallback case checks that unsupported karaoke and transform tags
   produce a parser warning and leave the caption visible in its original
   style;
-- CEA-608 pop-on, roll-up and paint-on, and a CEA-708 window, decoded from
+- CEA-608 pop-on, roll-up and paint-on, and CEA-708 windows, decoded from
   `cc_data` bytes by `CeaDecoder` and `CaptionCueTimeline`, including a 608
   pop-on with two indented rows. The timed sequences cover a hidden pop-on
   page before its reveal, a two-row roll-up that scrolls out its oldest line,
-  and paint-on text that grows until an erase command clears it. Each
+  and paint-on text that grows until an erase command clears it. The 708
+  sequence places two windows at different anchors. It checks that a hidden
+  window stays invisible until shown, that hiding and showing it preserves its
+  text, and that deleting either window clears only that window. Each
   checkpoint checks the active cue text exactly and compares the rendered
   frame with a reference image.
 
