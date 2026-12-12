@@ -45,11 +45,12 @@ diff and logs. Never post DRM licence URLs, tokens or ad unit credentials.
 ### Continuous integration
 
 Pull requests run change classification, workflow lint, settings, compatibility and conformance manifest checks,
-and the aggregate check `ci-ok`. The changed paths select C++ formatting, design token checks, documentation prose and the site build.
+WebAssembly size and startup reporting, and the aggregate check `ci-ok`. The changed paths select C++ formatting,
+design token checks, documentation prose and the site build.
 Editing the pull request description does not restart CI.
 
 Apply the `full-ci` label to run the native licence inventories and remote conformance probe. It also enables
-clang-tidy, the platform builds, sanitizers, libFuzzer, WebAssembly, A/V synchronisation, the C++ API reference
+clang-tidy, the platform builds, sanitizers, libFuzzer, WebAssembly conformance, A/V synchronisation, the C++ API reference
 for the affected paths. Every push to `main` selects the full suite and CodeQL analysis, including for
 documentation changes. See the [CI job descriptions](docs/process.md#continuous-integration).
 
