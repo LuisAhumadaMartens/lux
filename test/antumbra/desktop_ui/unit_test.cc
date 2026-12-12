@@ -4,6 +4,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -1102,6 +1103,22 @@ TEST_F(ComposeTest, SnapsTheFirstLineOfMultilineWebVttCues) {
   EXPECT_NEAR(boxes[0].y, 270.0F - (3 * step), kTolerance);
   EXPECT_NEAR(boxes[1].y, 270.0F - (2 * step), kTolerance);
   EXPECT_LE(boxes[1].Bottom(), 270.0F);
+}
+
+TEST_F(ComposeTest, FitsALowPositiveWebVttLineOnItsGrid) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n00:00.000 --> 00:02.000 line:100\nA\nB\n");
+  ASSERT_EQ(webvtt.cues.size(), 1U);
+  const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
+  ASSERT_EQ(boxes.size(), 1U);
+  const Style style = StyleOf(tokens_);
+  const float step = style.font_caption + (2 * style.small);
+  constexpr float kViewportHeight = 270.0F;
+  constexpr float kTolerance = 1.0F;
+  const float last_row = std::floor((kViewportHeight - boxes[0].height) / step);
+  const float last_row_y = last_row * step;
+  EXPECT_NEAR(boxes[0].y, last_row_y, kTolerance);
+  EXPECT_LE(boxes[0].Bottom(), kViewportHeight);
 }
 
 TEST_F(ComposeTest, AlignsWebVttCuesByTheirAlignmentWhenPositionIsAutomatic) {

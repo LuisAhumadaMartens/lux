@@ -199,6 +199,7 @@ The clips have closed GOPs and 48 kHz stereo audio. The short clips last 10 s.
 | `stamped-h264-aac-60fps-mp4` | H.264 High 3.1 and AAC in MP4, 60 fps, a key frame every 60 frames. |
 | `stamped-h264-aac-bframes-mp4` | H.264 High 3.0 with up to three consecutive B-frames, so that decode order differs from presentation order. |
 | `stamped-ladder-hls-ts`, `stamped-ladder-hls-fmp4`, `stamped-ladder-dash` | A ladder of three renditions for switch tests, as an HLS multivariant playlist with transport stream segments, one with fragmented MP4 segments, and a DASH presentation with a segment timeline. Rendition 0 is 320 by 180 at 400 kb/s, rendition 1 is 480 by 270 at 900 kb/s and rendition 2 is 640 by 360 at 1800 kb/s. Each frame carries its rendition number as the stream number. A key frame every 30 frames and two-second segments keep the segments of all renditions aligned. The audio is muxed into every HLS variant and is a separate adaptation set in the DASH presentation. |
+| `stamped-rebase-hls-ts` | A single HLS media playlist that joins two separate H.264 and AAC encodes of 6 s and 4 s with `EXT-X-DISCONTINUITY`. The second encode starts at transport stream time 3600 s, an hour after the first, and its frame stamps and tone continue where the first ended. The first encode's last AAC frames end 37 ms after the playlist boundary, so the player discards 1792 audio frames at the join and the play-through test allows exactly that many. |
 
 Each entry has an expectation for [`tools/evidence/check.py`](../../tools/evidence/check.py) in
 [`evidence/<id>.expect.json`](evidence/): the frame rate, the frame count, the key frame interval and, for every
@@ -269,6 +270,14 @@ This stream puts its period boundaries on whole minutes of the presentation time
 and video timestamps to meet within 1 ms at each of at least five shared boundaries. It also rejects playback
 errors, port starvation, `waiting` or `stalled` events after playback starts, and pauses of more than
 500 ms between consecutive outputs at either sink.
+
+The windowed `conformance.dash_playback.dashif-livesim2-testpic-2s-stpp` test
+downloads the first three segments of the [DASH-IF subtitle vector](https://livesim.dashif.org/vod/testpic_2s/Manifest_stpp.mpd)
+to a temporary directory and serves them over loopback. It keeps the original
+subtitle fragments and bounds the manifest to six seconds. The desktop player
+must complete playback and present video and the authored caption for each
+second at its corresponding media time. The test uses the same network
+opt-in as the other published DASH vectors and requires a desktop display.
 
 ## Apple HLS examples
 

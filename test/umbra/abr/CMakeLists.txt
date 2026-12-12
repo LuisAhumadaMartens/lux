@@ -5,6 +5,7 @@ add_executable(umbra_abr_unittests
   path_validation_test.cc
   simulation_test.cc
   simulator.cc
+  steady_link_test.cc
   policy_test.cc
   rendition_filter_test.cc)
 target_link_libraries(umbra_abr_unittests PRIVATE

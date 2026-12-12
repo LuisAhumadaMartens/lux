@@ -26,8 +26,9 @@ downgrade checks use the hook-resolved request URL and run after fetch returns;
 they can reject delivery but cannot prevent the redirected request. Fetch also
 does not expose a reliable negotiated protocol or exact network arrival time for each
 stream chunk. The transport uses Resource Timing's `nextHopProtocol` where the
-browser exposes it and marks timing as coarse, so bandwidth estimation uses
-whole-request timing.
+browser exposes it. A Resource Timing entry can arrive after the response
+head, so completion metrics can report a protocol when the head reports
+`unknown`. Timing is coarse, so bandwidth estimation uses whole-request timing.
 
 ## CORS and exposed headers
 
@@ -63,7 +64,22 @@ origin to check incremental delivery, cancellation, CORS, and exposed headers.
 With `LUX_TEST_WASM_FETCH_BRIDGE=1`, they also exercise the compiled WASM
 transport against the streaming server in the browser, checking that C++
 callbacks receive bytes before completion and are released after cancellation.
-Build the `wasm-debug` preset first. The WASM CI job runs these browser tests in
-Chromium. The same tests can run in Firefox and WebKit by setting `LUX_BROWSER`.
-Full Penumbra conformance and player integration remain part of the web
-conformance work.
+The same run executes the shared Penumbra transport suite against the web port
+and its Fetch transport. The Wasm test yields to the browser event loop while
+waiting for Fetch callbacks and the stop barrier. The suite skips two cases
+that require a manually stepped transport. The browser bridge test covers
+destruction during a real body read.
+
+Configure the `wasm-debug` preset, then build both browser test modules.
+
+```sh
+cmake --build --preset wasm-debug --target web_fetch_http_bridge web_fetch_transport_conformance
+```
+
+The WASM CI job runs these tests in Chromium, Firefox, and WebKit. With the
+locked Playwright dependency and browser installed, run the same tests locally
+from the repository root.
+
+```sh
+LUX_TEST_WASM_FETCH_BRIDGE=1 LUX_BROWSER=chromium node --test tools/site/scripts/fetch-transport.browser.test.mjs
+```

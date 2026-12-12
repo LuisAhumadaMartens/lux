@@ -219,7 +219,7 @@ const fixtureEntries = {
   "wasm-loader.mjs": "export const d = 1;\n",
 };
 
-test("collectSdkFiles follows static imports, re-exports and literal dynamic imports", () => {
+test("collectSdkFiles follows imports, re-exports and module-relative assets", () => {
   const root = fixtureRoot({
     ...fixtureEntries,
     "lux_player_element.mjs": [
@@ -231,6 +231,7 @@ test("collectSdkFiles follows static imports, re-exports and literal dynamic imp
       'import "./effect.mjs";',
       'const lazy = () => import("./lazy.mjs");',
       'import { external } from "lux";',
+      'const worklet = new URL("./worklet.mjs", import.meta.url);',
       "",
     ].join("\n"),
     "one.mjs": 'import { shared } from "./nested/shared.mjs";\n',
@@ -240,6 +241,7 @@ test("collectSdkFiles follows static imports, re-exports and literal dynamic imp
     "reexported.mjs": "export const r = 1;\n",
     "effect.mjs": "export const e = 1;\n",
     "lazy.mjs": "export const l = 1;\n",
+    "worklet.mjs": "export const processor = 1;\n",
     "unrelated.mjs": "export const u = 1;\n",
   });
   try {
@@ -257,6 +259,7 @@ test("collectSdkFiles follows static imports, re-exports and literal dynamic imp
       "settings_panel.mjs",
       "up.mjs",
       "wasm-loader.mjs",
+      "worklet.mjs",
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
