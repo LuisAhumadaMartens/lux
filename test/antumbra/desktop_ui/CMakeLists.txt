@@ -31,7 +31,7 @@ target_compile_definitions(desktop_ui_golden_test PRIVATE
 target_link_libraries(desktop_ui_golden_test PRIVATE
   lux::desktop_ui umbra::observability umbra::pipeline umbra::text
   umbra::ui_test_support lux_test::fake_port lux_test::player_fixture
-  GTest::gtest_main ZLIB::ZLIB)
+  umbra_caption_conformance_fixture GTest::gtest_main ZLIB::ZLIB)
 if(APPLE)
   target_link_libraries(desktop_ui_golden_test PRIVATE
     "-framework CoreFoundation" "-framework MediaAccessibility")

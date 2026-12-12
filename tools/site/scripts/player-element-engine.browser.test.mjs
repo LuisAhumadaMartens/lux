@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, resolve, sep } from "node:path";
+import { basename, extname, resolve, sep } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -15,7 +15,15 @@ const repositoryRoot = resolve(fileURLToPath(new URL("../../..", import.meta.url
 const bindingsDirectory = resolve(repositoryRoot, process.env.LUX_WASM_BINDINGS_DIR ?? "build/wasm-release/web");
 const selectedBrowser = process.env.LUX_BROWSER;
 const browserName = selectedBrowser ?? "chromium";
+const desktopBrowsers = new Map([
+  ["chromium", { engine: "chromium" }],
+  ["chrome", { engine: "chromium", channel: "chrome" }],
+  ["msedge", { engine: "chromium", channel: "msedge" }],
+  ["firefox", { engine: "firefox" }],
+  ["webkit", { engine: "webkit" }],
+]);
 const android = browserName === "android-chrome";
+const traceOutput = process.env.LUX_MSE_TRACE_DIR;
 const skip = process.env.LUX_TEST_WASM_BINDINGS !== "1" && "needs the wasm-release module; set LUX_TEST_WASM_BINDINGS=1";
 const skipChromium = skip || (browserName !== "chromium" && "Chromium player element test");
 const skipDesktop = skip || (android && "Desktop player element test");
@@ -60,7 +68,7 @@ before(async () => {
   if (skip) {
     return;
   }
-  assert.ok(["chromium", "firefox", "webkit", "android-chrome"].includes(browserName), `Unsupported browser: ${browserName}`);
+  assert.ok(android || desktopBrowsers.has(browserName), `Unsupported browser: ${browserName}`);
   server = createServer(async (request, response) => {
     const path = decodeURIComponent(request.url.split("?")[0]);
     for (const [prefix, target] of routes) {
@@ -114,7 +122,9 @@ before(async () => {
     reversePort = port;
     androidContext = await androidDevice.launchBrowser({ pkg: "com.android.chrome", viewport: null, hasTouch: true });
   } else {
-    browser = await playwright[browserName].launch();
+    const { engine, channel } = desktopBrowsers.get(browserName);
+    browser = await playwright[engine].launch({ channel });
+    console.log(`${browserName} ${browser.version()}`);
   }
 });
 
@@ -139,17 +149,28 @@ after(async () => {
   }
 });
 
-async function openEngine(settings, source, initScript, { width = 640, preparePage, contextOptions } = {}) {
+async function openEngine(settings, source, initScript, { width = 640, preparePage, contextOptions, tracePath } = {}) {
   const context = androidContext ?? await browser.newContext({ viewport: { width: 900, height: 600 }, ...contextOptions });
   let page;
-  const close = async () => {
-    if (android) {
-      await page?.close();
-    } else {
-      await context.close();
+  let tracing = false;
+  const close = async (failed = false) => {
+    try {
+      if (tracing) {
+        await context.tracing.stop(failed ? { path: tracePath } : undefined);
+      }
+    } finally {
+      if (android) {
+        await page?.close();
+      } else {
+        await context.close();
+      }
     }
   };
   try {
+    if (tracePath) {
+      await context.tracing.start({ screenshots: true, snapshots: true });
+      tracing = true;
+    }
     page = await context.newPage();
     const failures = [];
     page.on("pageerror", (error) => failures.push(error.message));
@@ -161,7 +182,7 @@ async function openEngine(settings, source, initScript, { width = 640, preparePa
     await loadFixture(page, settings, source, width);
     return { context, page, failures, close };
   } catch (error) {
-    await close().catch(() => {});
+    await close(true).catch((traceError) => console.error(traceError));
     throw error;
   }
 }
@@ -195,16 +216,31 @@ async function loadFixture(page, settings, source, width) {
 
 const fixture = (page, expression) => page.evaluate(`(() => { const { element, player } = globalThis.fixture; return (${expression}); })()`);
 
+const adaptiveProbe = {
+  video: { frameRate: 25, bitrate: 32072 },
+  audio: { channels: "2", sampleRate: 48000, bitrate: 47441 },
+};
+
 const mseClips = selectedBrowser ? [
-  { format: "H.264/AAC progressive MP4", source: "/progressive.mp4", height: 90, audio: true },
-  { format: "H.264/AAC HLS TS", source: "/mse/hls-ts.m3u8", height: 90, audio: true, sync: { videoStartsLater: 1920 / 90000, audioEndsLater: 480 / 90000 } },
-  { format: "H.264/AAC HLS fMP4", source: "/mse/hls-fmp4.m3u8", height: 90, audio: true },
-  { format: "H.264/AAC DASH", source: "/mse/dash.mpd", height: 90, audio: true },
+  {
+    format: "H.264/AAC progressive MP4", source: "/progressive.mp4", height: 90, audio: true,
+    probe: {
+      video: { frameRate: 25, bitrate: 34848 },
+      audio: { channels: "1", sampleRate: 44100, bitrate: 65009 },
+    },
+  },
+  {
+    format: "H.264/AAC HLS TS", source: "/mse/hls-ts.m3u8", height: 90, audio: true,
+    sync: { videoStartsLater: 1920 / 90000, audioEndsLater: 480 / 90000 },
+    probe: { ...adaptiveProbe, inputMimeType: "video/mp2t" },
+  },
+  { format: "H.264/AAC HLS fMP4", source: "/mse/hls-fmp4.m3u8", height: 90, audio: true, probe: adaptiveProbe },
+  { format: "H.264/AAC DASH", source: "/mse/dash.mpd", height: 90, audio: true, probe: adaptiveProbe },
 ] : [{ format: "AV1 progressive MP4", source: "/av1.mp4", height: 96, audio: false }];
 
 for (const clip of mseClips) {
-  test(`${browserName} plays ${clip.format} through MSE from a trusted click`, { skip }, async () => {
-    await playMseFromClick(clip);
+  test(`${browserName} plays ${clip.format} through MSE from a trusted click`, { skip }, async (context) => {
+    await playMseFromClick(clip, context);
   });
 }
 
@@ -244,8 +280,47 @@ async function assertSourceSync(page, { videoStartsLater, audioEndsLater }) {
   assert.ok(Math.abs(audio[0].end - video[0].end - audioEndsLater) < tolerance, JSON.stringify(ranges));
 }
 
-async function playMseFromClick({ source, height, audio, sync }) {
-  const { page, failures, close } = await openEngine({}, source, observeMsePlayback);
+async function assertOutputPolicy(page, source, probe, context) {
+  const decisions = await page.evaluate(async ({ src, metadata }) => {
+    const { CapabilitySession, SelectOutputPath } = await import("/web/output_selection.mjs");
+    const { element } = globalThis.fixture;
+    const streams = globalThis.sourceBuffers.map(({ type: outputMimeType }) => {
+      const [kind] = outputMimeType.split("/");
+      const codec = /; codecs="([^"]+)"$/.exec(outputMimeType)?.[1];
+      if (!codec) {
+        throw new Error(`Missing codec in SourceBuffer MIME type: ${outputMimeType}`);
+      }
+      return {
+        id: kind,
+        type: kind,
+        codec,
+        mimeType: metadata.inputMimeType ?? outputMimeType,
+        ...(metadata.inputMimeType && { mseMimeType: outputMimeType }),
+        ...metadata[kind],
+        ...(kind === "video" && {
+          width: element.videoElement.videoWidth,
+          height: element.videoElement.videoHeight,
+        }),
+      };
+    });
+    const decisions = [];
+    await SelectOutputPath({ renditions: [{ id: src, streams }] }, new CapabilitySession(), {
+      log: ({ event, path, reason }) => decisions.push({ event, path, reason }),
+    });
+    return decisions;
+  }, { src: source, metadata: probe });
+  assert.deepEqual(decisions, [{ event: "web_output_selected", path: "mse", reason: "mse_supports_rendition" }]);
+  context.diagnostic(JSON.stringify(decisions[0]));
+}
+
+async function playMseFromClick({ source, height, audio, sync, probe }, context) {
+  let tracePath;
+  if (traceOutput && !android) {
+    await mkdir(traceOutput, { recursive: true });
+    tracePath = resolve(traceOutput, `${browserName}-${basename(source)}.zip`);
+  }
+  const { page, failures, close } = await openEngine({}, source, observeMsePlayback, { tracePath });
+  let passed = false;
   try {
     await page.waitForFunction(() => {
       const { element, player } = globalThis.fixture;
@@ -303,9 +378,18 @@ async function playMseFromClick({ source, height, audio, sync }) {
     if (sync) {
       await assertSourceSync(page, sync);
     }
+    if (probe && !android) {
+      await assertOutputPolicy(page, source, probe, context);
+    }
     assert.deepEqual(failures, []);
+    passed = true;
   } finally {
-    await close();
+    await close(!passed).catch((error) => {
+      if (passed) {
+        throw error;
+      }
+      console.error(error);
+    });
   }
 }
 
@@ -529,6 +613,55 @@ test("the shared menu selects captions and speed, and c restores the selected tr
     assert.deepEqual(failures, []);
   } finally {
     await context.close();
+  }
+});
+
+test(`${browserName} operates the settings menu with keyboard shortcuts disabled`, { skip: skipDesktop }, async () => {
+  const { page, failures, close } = await openEngine({
+    "ui.keyboard_shortcuts.enabled": false,
+    "ui.spatial_navigation": "off",
+  }, "/hls/master.m3u8");
+  try {
+    page.setDefaultTimeout(5000);
+    await ready(page);
+    const settings = page.getByRole("button", { name: "Settings" });
+    const waitForFocus = (control) => control.and(page.locator(":focus")).waitFor({ timeout: 3000 });
+    await settings.focus();
+    await page.keyboard.press("Enter");
+    const rootMenu = page.getByRole("menu", { name: "Settings" });
+    const speed = rootMenu.getByRole("menuitem", { name: "Speed" });
+    await speed.waitFor();
+    await page.keyboard.press("ArrowUp");
+    await waitForFocus(speed);
+    await page.keyboard.press("ArrowRight");
+    const speedMenu = page.getByRole("menu", { name: "Speed" });
+    const slowest = speedMenu.getByRole("menuitemradio", { name: "0.5×", exact: true });
+    await slowest.waitFor({ timeout: 3000 });
+    await waitForFocus(slowest);
+    await page.keyboard.press("ArrowDown");
+    const slower = speedMenu.getByRole("menuitemradio", { name: "0.75×", exact: true });
+    await waitForFocus(slower);
+    await page.keyboard.press("Space");
+    await speedMenu.waitFor({ state: "detached" });
+    assert.equal(await fixture(page, "player.playbackRate"), 0.75);
+    await waitForFocus(settings);
+
+    await page.keyboard.press("Enter");
+    await rootMenu.waitFor();
+    await page.keyboard.press("ArrowUp");
+    await waitForFocus(speed);
+    await page.keyboard.press("Enter");
+    await speedMenu.waitFor();
+    await page.keyboard.press("Escape");
+    await rootMenu.waitFor();
+    await waitForFocus(speed);
+    await page.keyboard.press("Escape");
+    await rootMenu.waitFor({ state: "detached" });
+    await waitForFocus(settings);
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
   }
 });
 
