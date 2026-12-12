@@ -34,6 +34,7 @@ add_executable(penumbra_web_webcodecs_test
   fake_frame_output.cc
   frame_output_test.cc
   output_path_test.cc
+  web_audio_sink_test.cc
   webcodecs_decoder_test.cc)
 target_include_directories(penumbra_web_webcodecs_test PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}")

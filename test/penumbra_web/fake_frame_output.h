@@ -52,6 +52,8 @@ struct FakeAudioState {
   std::optional<AudioOutputFormat> format;
   AudioOutputState state = AudioOutputState::kClosed;
   bool allow_resume = true;
+  absl::Status open_status = absl::OkStatus();
+  absl::Status write_status = absl::OkStatus();
   uint64_t epoch = 0;
   double context_time_s = 0.0;
   std::vector<std::pair<uint64_t, std::vector<float>>> writes;
