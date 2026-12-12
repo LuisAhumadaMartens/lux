@@ -65,6 +65,18 @@ progressive() {
     "${bitexact[@]}" "$@" "${output}"
 }
 
+audio_languages() {
+  local graph alternate
+  graph="$(background 320 180 30 1)$(stamp 0 320 180 30 background0 v)"
+  alternate="aevalsrc=exprs=0.1*sin(2*PI*1500*t)|0.1*sin(2*PI*2500*t):sample_rate=48000:duration=${seconds}:channel_layout=stereo"
+  run -filter_complex "${graph%;}" -f lavfi -i "${audio}" -f lavfi -i "${alternate}" \
+    -map '[v]' -map 0:a -map 1:a -metadata:s:a:0 language=en -metadata:s:a:1 language=es \
+    -c:v libx264 -threads 1 -profile:v high -level:v 3.0 -preset medium \
+    -g 30 -keyint_min 30 -bf 0 -x264-params scenecut=0:open-gop=0 -pix_fmt yuv420p \
+    -c:a aac -b:a 128k "${bitexact[@]}" -f dash -seg_duration 2 -use_template 1 -use_timeline 1 \
+    -adaptation_sets "id=0,streams=0 id=1,streams=1 id=2,streams=2" "${output}"
+}
+
 ladder() {
   local protocol="$1" segments="${2:-}" audio_layout="${3:-muxed}"
   local widths=(320 480 640) heights=(180 270 360) bitrates=(400 900 1800)
@@ -168,6 +180,8 @@ case "${name}" in
     ladder hls fmp4 separate ;;
   stamped_ladder_dash.mpd)
     ladder dash ;;
+  stamped_audio_languages_dash.mpd)
+    audio_languages ;;
   *)
     echo "unknown stamped clip: ${name}" >&2
     exit 2 ;;
