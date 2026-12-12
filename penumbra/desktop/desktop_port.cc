@@ -1031,7 +1031,7 @@ class DesktopPort final : public Port,
             }
             return snapshot->media_time;
           },
-          decode_report_->Paths()));
+          decode_report_->Paths(), options_.headless_display));
     }
     if (binding_ == nullptr) {
       return absl::FailedPreconditionError(
@@ -1475,9 +1475,11 @@ absl::Status PresentDesktopWindowFrame(Port& port, SDL_Window* window,
 namespace penumbra {
 
 absl::StatusOr<std::unique_ptr<Port>> CreateDefaultPort(
-    bool headless, const std::optional<std::string>& ca_bundle_path) {
+    bool headless, const std::optional<std::string>& ca_bundle_path,
+    DisplayBox headless_display) {
   desktop::DesktopPortOptions options;
   options.headless = headless;
+  options.headless_display = headless_display;
   options.ca_bundle_path = ca_bundle_path;
   {
     auto& factories = desktop::DefaultSinkFactoriesState();

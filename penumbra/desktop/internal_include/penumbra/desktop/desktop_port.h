@@ -27,6 +27,7 @@ class CaptionAppearanceSource;
 
 struct DesktopPortOptions {
   bool headless = false;
+  DisplayBox headless_display = DisplayBox{};
   std::shared_ptr<AvSyncCapture> av_sync_capture;
   DisplayRateMatch display_rate_match = DisplayRateMatch::kSeamless;
   PresenterPreference presenter_preference = PresenterPreference::kAuto;

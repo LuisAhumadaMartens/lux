@@ -366,6 +366,9 @@ TEST_F(PresenterWindowTest, ResizingAndFullscreenKeepThePictureFitted) {
     ASSERT_TRUE(SDL_GetWindowSizeInPixels(Window(), &width, &height));
     EXPECT_EQ(presenter->TargetPixels().width, width) << when;
     EXPECT_EQ(presenter->TargetPixels().height, height) << when;
+    EXPECT_EQ(sink_->GetDisplayBox(),
+              (penumbra::DisplayBox{.width = width, .height = height}))
+        << when;
     EXPECT_EQ(presenter->PixelDensity(), SDL_GetWindowPixelDensity(Window()))
         << when;
     const PixelRect video = presenter->VideoRect();
