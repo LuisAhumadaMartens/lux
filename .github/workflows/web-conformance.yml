@@ -16,9 +16,13 @@ on:
       - test/umbra/demux/fixtures/progressive_faststart.mp4
       - test/umbra/demux/fixtures/webm_vp8_vorbis.webm
       - tools/site/.nvmrc
+      - tools/site/demo/**
       - tools/site/package.json
       - tools/site/pnpm-lock.yaml
+      - tools/site/pnpm-workspace.yaml
       - tools/site/scripts/player-element-engine.browser.test.mjs
+      - tools/web/prepare-source-map.mjs
+      - umbra/c_api/**
       - umbra/pipeline/playback_state_machine.cc
       - umbra/player/source_router.cc
       - vcpkg.json
@@ -39,9 +43,13 @@ on:
       - test/umbra/demux/fixtures/progressive_faststart.mp4
       - test/umbra/demux/fixtures/webm_vp8_vorbis.webm
       - tools/site/.nvmrc
+      - tools/site/demo/**
       - tools/site/package.json
       - tools/site/pnpm-lock.yaml
+      - tools/site/pnpm-workspace.yaml
       - tools/site/scripts/player-element-engine.browser.test.mjs
+      - tools/web/prepare-source-map.mjs
+      - umbra/c_api/**
       - umbra/pipeline/playback_state_machine.cc
       - umbra/player/source_router.cc
       - vcpkg.json
@@ -60,7 +68,6 @@ concurrency:
 jobs:
   browsers:
     name: Desktop browser playback
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: macos-26
     timeout-minutes: 90
     outputs:
@@ -119,6 +126,7 @@ jobs:
           cmake --build --preset wasm-release --target lux_web_bindings
       - name: Upload the engine for Android
         id: engine
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: mse-engine
