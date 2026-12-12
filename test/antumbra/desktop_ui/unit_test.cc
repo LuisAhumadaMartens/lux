@@ -1203,6 +1203,24 @@ TEST_F(ComposeTest, AlignsWebVttCuesByTheirAlignmentWhenPositionIsAutomatic) {
   EXPECT_FLOAT_EQ(boxes[1].Right(), 480.0F);
 }
 
+TEST_F(ComposeTest, AnchorsExplicitWebVttMidpointsAtHalfTheViewport) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n"
+      "00:00.000 --> 00:02.000 position:50% align:left line:0\nL\n\n"
+      "00:00.000 --> 00:02.000 align:right position:50% line:2\nR\n\n"
+      "00:00.000 --> 00:02.000 align:start position:50% line:4\nS\n\n"
+      "00:00.000 --> 00:02.000 position:50% align:end line:6\nE\n");
+  ASSERT_EQ(webvtt.cues.size(), 4U);
+  const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
+  ASSERT_EQ(boxes.size(), 4U);
+  constexpr float kMidpoint = 240.0F;
+  constexpr float kTolerance = 1.0F;
+  EXPECT_NEAR(boxes[0].x, kMidpoint, kTolerance);
+  EXPECT_NEAR(boxes[1].Right(), kMidpoint, kTolerance);
+  EXPECT_NEAR(boxes[2].x, kMidpoint, kTolerance);
+  EXPECT_NEAR(boxes[3].Right(), kMidpoint, kTolerance);
+}
+
 TEST_F(ComposeTest, AWordWiderThanTheCueSizeKeepsItsOwnLine) {
   auto cue = CaptionCue("Short Supercalifragilisticexpialidocious end");
   cue.size = 20;

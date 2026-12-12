@@ -100,6 +100,10 @@ TrackId HlsRenditionTrackId(const HlsRenditionKey& key) {
       EncodeKeyPart(key.characteristics)));
 }
 
+TrackId HlsEmbeddedAudioTrackId(std::string_view group) {
+  return TrackId(absl::StrCat("hls/embedded/", EncodeKeyPart(group)));
+}
+
 TrackId HlsTrickPlayTrackId(const HlsVariantKey& key) {
   return TrackId(absl::StrCat("hls/t/", VariantKey(key)));
 }

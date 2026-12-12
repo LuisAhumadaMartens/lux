@@ -298,6 +298,14 @@ The output reports frame counts, audio continuity (C7), and rebuffering (C11) fo
 the runner's decode capacity affect those results. The [A/V synchronisation harness](../av_sync/README.md) measures
 synchronisation.
 
+The basic 16:9 example uses the original master and a
+[track selection scenario](scenarios/bipbop-audio-switch.json). It requests the first video quality before playback,
+selects the alternate audio at 4 s, requests the second video quality at 15 s and returns to muxed audio at 26 s. SDL sends the
+decoded stereo samples through a pipe. The test measures how often a 20 ms block contains sound. The muxed audio
+contains a short tone each second. The alternate audio contains speech during the first few seconds of each ten-second
+interval. The test checks for speech before and after the video selection and for the return of the tones. It also checks
+that video output changes from rendition 0 to rendition 1 during the alternate audio and advances through both audio switches.
+
 ```sh
 cmake --preset release -DLUX_CONFORMANCE_ASSETS=ON
 cmake --build --preset release --target lux-cli
@@ -343,7 +351,7 @@ fails unless the CTest label selection equals `assets.py list --tags`.
   `http.server` fixture, no real network) with PyYAML parity required, and
   generates and verifies every synthetic clip with `LUX_ASSET_OFFLINE=1`,
   then fails unless a second run serves every clip from the cache.
-- **Apple HLS playback** builds the player on Linux and runs the two `conformance.apple_hls` tests weekly and on demand.
+- **Apple HLS playback** builds the player on Linux and runs the `conformance.apple_hls` tests weekly and on demand.
 - **Probe remote conformance vectors** runs on full CI and probes the remote streams and every download URL, then
   downloads and probes the downloads of up to 16 MiB. A failure reports an outage or link rot and fails `ci-ok`.
 
@@ -422,10 +430,14 @@ three qualities of the stamped DASH and separate-audio HLS ladders while each se
 `switch_every_segment` tests require C0, C1, C2, C5, C11 and C14. Playback must reach the end with all
 300 frames presented and zero drops. Each stamp must match the expected stream for its 60-frame segment.
 Both HLS containers use the same scenario and share an AAC audio rendition, so the player can restart
-the video track independently. In the separate-audio
-transport stream, the generator delays the audio input by the encoder's 1024 priming samples. The first
-encoded audio and video packets then both start at zero, whichever playlist the player reads first. The original HLS
-ladders retain multiplexed audio and exercise the player's automatic choices in `rendition_records`.
+the video track independently. The separate-audio fMP4 ladder uses Constrained Baseline and High at
+320 by 180 for renditions 0 and 1, and High at 640 by 360 for rendition 2. The 0-to-1 transitions
+exercise a profile change at fixed dimensions, and the 1-to-2 transition exercises a resolution
+change within High. The asset check verifies the profiles and dimensions with ffprobe before playback.
+In the separate-audio transport stream, the generator delays the audio input by the encoder's 1024
+priming samples. The first encoded audio and video packets then both start at zero, whichever playlist
+the player reads first. The original HLS ladders retain multiplexed audio and exercise the player's
+automatic choices in `rendition_records`.
 
 [`evidence_playback.py`](evidence_playback.py) is the driver. Its exit status is 0 for a pass, 1 for a failed
 check and 2 for a mistake in the test itself. A player that crashes, is killed by a signal, exits with a failure

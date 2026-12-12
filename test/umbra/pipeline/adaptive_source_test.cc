@@ -1976,9 +1976,10 @@ TEST(AdaptiveSourceTest, HlsLiveSeekableRangeRequiresValidBounds) {
 }
 
 TEST(AdaptiveSourceTest, HlsMuxedAudioGroupPlaysItsAudioWithoutUnrelatedAudio) {
-  for (const int mode : {0, 1, 2}) {
+  for (const int mode : {0, 1, 2, 3}) {
     const bool unrelated_audio = mode == 1;
     const bool alternate_audio = mode == 2;
+    const bool several_embedded = mode == 3;
     SCOPED_TRACE(mode);
     base::TestTaskEnvironment environment;
     AdaptiveSourceConfig config = MakeConfig(environment);
@@ -1986,6 +1987,10 @@ TEST(AdaptiveSourceTest, HlsMuxedAudioGroupPlaysItsAudioWithoutUnrelatedAudio) {
         std::string("#EXTM3U\n#EXT-X-VERSION:7\n") +
         "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"muxed\",NAME=\"English\","
         "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES\n" +
+        (several_embedded
+             ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"muxed\",NAME=\"French\","
+               "LANGUAGE=\"fr\"\n"
+             : "") +
         (unrelated_audio
              ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"other\",NAME=\"Spanish\","
                "LANGUAGE=\"es\",DEFAULT=YES,"
@@ -2049,11 +2054,20 @@ TEST(AdaptiveSourceTest, HlsMuxedAudioGroupPlaysItsAudioWithoutUnrelatedAudio) {
     EXPECT_EQ(sink->description.streams.back().info.type(),
               penumbra::StreamType::kAudio);
     EXPECT_EQ(sink->description.streams.back().info.track_id, 2U);
-    EXPECT_TRUE(source->SelectedAudioTrackId().empty());
+    const auto selected =
+        std::ranges::find(sink->description.audio_tracks, true,
+                          &umbra::player::AudioTrack::enabled);
+    ASSERT_NE(selected, sink->description.audio_tracks.end());
+    EXPECT_EQ(selected->label, several_embedded ? "Embedded audio" : "English");
+    if (several_embedded) {
+      EXPECT_EQ(sink->description.audio_tracks.size(), 1U);
+      EXPECT_TRUE(selected->language.empty());
+    }
+    EXPECT_EQ(selected->id, source->SelectedAudioTrackId());
     ASSERT_EQ(transport->Requests().size(), 1U);
     EXPECT_EQ(transport->Requests().front().url,
               "https://cdn.example/segment0.ts");
-    runner->PostTask([&source, unrelated_audio] {
+    runner->PostTask([&source, unrelated_audio, several_embedded] {
       if (unrelated_audio) {
         const auto id = manifest::HlsRenditionTrackId(
             {.type = manifest::RenditionType::kAudio,
@@ -2062,6 +2076,15 @@ TEST(AdaptiveSourceTest, HlsMuxedAudioGroupPlaysItsAudioWithoutUnrelatedAudio) {
              .language = "es",
              .characteristics = ""});
         EXPECT_FALSE(source->SelectAudioTrack(id.Value()));
+      }
+      if (several_embedded) {
+        const auto named = manifest::HlsRenditionTrackId(
+            {.type = manifest::RenditionType::kAudio,
+             .group_id = "muxed",
+             .name = "French",
+             .language = "fr",
+             .characteristics = ""});
+        EXPECT_FALSE(source->SelectAudioTrack(named.Value()));
       }
       source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
       source->RequestSamples(1, 2, std::numeric_limits<size_t>::max());
@@ -3423,6 +3446,145 @@ TEST(AdaptiveSourceStartupTest, HlsKeepsTheSelectedMuxedAudioGroup) {
   ASSERT_FALSE(transport->Requests().empty());
   EXPECT_EQ(transport->Requests().front().url, "https://cdn.example/high.m4s");
   EXPECT_TRUE(source->SelectedAudioTrackId().empty());
+}
+
+void CheckMuxedAudioQualitySwitches(bool anonymous) {
+  const std::string url = "https://cdn.example/master.m3u8";
+  manifest::HlsParserOptions options;
+  options.base_uri = url;
+  const std::string high_spanish =
+      anonymous ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"high\",NAME=\"Spanish\","
+                  "LANGUAGE=\"es\"\n"
+                : "";
+  const std::string other_spanish =
+      anonymous
+          ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"low\",NAME=\"Spanish\","
+            "LANGUAGE=\"es\"\n"
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"described\",NAME=\"Spanish\","
+            "LANGUAGE=\"es\"\n"
+          : "";
+  auto presentation = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n" + high_spanish +
+          "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"low\",NAME=\"English\","
+          "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES\n"
+          "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"high\",NAME=\"English\","
+          "LANGUAGE=\"en\",DEFAULT=NO,AUTOSELECT=NO\n"
+          "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"described\",NAME=\"English\","
+          "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,CHARACTERISTICS=\"public."
+          "accessibility.describes-"
+          "video\"\n" +
+          other_spanish +
+          "#EXT-X-STREAM-INF:BANDWIDTH=400000,CODECS=\"avc1.64001f,mp4a.40.2\","
+          "AUDIO=\"low\"\nlow.m3u8\n"
+          "#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS=\"avc1.64001f,mp4a.40."
+          "2\","
+          "AUDIO=\"high\"\nhigh.m3u8\n"
+          "#EXT-X-STREAM-INF:BANDWIDTH=4000000,CODECS=\"avc1.64001f,mp4a.40."
+          "2\","
+          "AUDIO=\"described\"\ndescribed.m3u8\n",
+      options);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  const auto audio_id = [anonymous](std::string group) {
+    if (anonymous) {
+      return manifest::HlsEmbeddedAudioTrackId(group).Value();
+    }
+    return manifest::HlsRenditionTrackId(
+               {.type = manifest::RenditionType::kAudio,
+                .group_id = std::move(group),
+                .name = "English",
+                .language = "en",
+                .characteristics = ""})
+        .Value();
+  };
+  for (const bool automatic : {false, true}) {
+    SCOPED_TRACE(automatic);
+    base::TestTaskEnvironment environment;
+    AdaptiveSourceConfig config = MakeConfig(environment);
+    config.presentation =
+        std::make_shared<const manifest::Presentation>(*presentation);
+    config.manifest_url = url;
+    config.fetch.link_min_sample_bytes = 1;
+    const auto sink = std::make_shared<RecordingSink>();
+    const auto policy = std::make_shared<ScriptedAbrPolicy>(sink.get());
+    policy->choice = 2;
+    config.abr_policy = policy;
+    const auto transport = std::make_shared<SegmentBodyTransport>();
+    const std::string playlist =
+        "#EXTM3U\n#EXT-X-TARGETDURATION:2\n"
+        "#EXTINF:2,\nclip.ts\n#EXT-X-ENDLIST\n";
+    transport->bodies["https://cdn.example/low.m3u8"] = {playlist.begin(),
+                                                         playlist.end()};
+    transport->bodies["https://cdn.example/high.m3u8"] = {playlist.begin(),
+                                                          playlist.end()};
+    transport->bodies["https://cdn.example/clip.ts"] =
+        ReadFixture("h264_aac.ts");
+    config.transport = transport;
+    const auto runner = config.runner;
+    auto source = AdaptiveSource::Create(std::move(config));
+    ASSERT_TRUE(source.ok()) << source.status();
+    if (automatic) {
+      sink->on_open = [&] { (*source)->RequestSamples(1, 1, 1); };
+    }
+    runner->PostTask([&] { (*source)->Open(sink); });
+    environment.RunUntilIdle();
+    for (int round = 0; round < 8 && !sink->opened; ++round) {
+      transport->Pump();
+      environment.RunUntilIdle();
+    }
+    ASSERT_TRUE(sink->opened);
+    const auto& initial_audio = sink->description.audio_tracks;
+    const auto enabled = std::ranges::find(initial_audio, true,
+                                           &umbra::player::AudioTrack::enabled);
+    ASSERT_NE(enabled, initial_audio.end());
+    EXPECT_EQ(enabled->id, audio_id("low"));
+    const auto& video = sink->description.video_tracks;
+    const auto high = std::ranges::find(
+        video, 2'500'000, &umbra::player::VideoTrack::bitrate_bps);
+    ASSERT_NE(high, video.end());
+    EXPECT_FALSE(high->selected);
+    if (automatic) {
+      ASSERT_FALSE(policy->snapshots.empty());
+      EXPECT_EQ(policy->snapshots.back().candidates.size(), 2U);
+    } else {
+      const auto described = std::ranges::find(
+          video, 4'000'000, &umbra::player::VideoTrack::bitrate_bps);
+      ASSERT_NE(described, video.end());
+      runner->PostTask([&] {
+        EXPECT_FALSE((*source)->SelectVideoTrack(described->id));
+        EXPECT_EQ((*source)->SelectedAudioTrackId(), audio_id("low"));
+        EXPECT_TRUE((*source)->SelectVideoTrack(high->id));
+      });
+      environment.RunUntilIdle();
+    }
+    EXPECT_EQ((*source)->SelectedVideoTrackId(), high->id);
+    EXPECT_EQ((*source)->SelectedAudioTrackId(), audio_id("high"));
+    ASSERT_FALSE(sink->track_updates.empty());
+    const auto& updated = sink->track_updates.back().audio;
+    const auto remapped =
+        std::ranges::find(updated, true, &umbra::player::AudioTrack::enabled);
+    ASSERT_NE(remapped, updated.end());
+    EXPECT_EQ(remapped->id, audio_id("high"));
+    EXPECT_EQ(remapped->language, anonymous ? "" : "en");
+    EXPECT_EQ(remapped->label, anonymous ? "Embedded audio" : "English");
+    if (!automatic) {
+      runner->PostTask(
+          [&] { EXPECT_TRUE((*source)->ClearVideoTrackSelection()); });
+      environment.RunUntilIdle();
+      EXPECT_EQ((*source)->SelectedAudioTrackId(), audio_id("low"));
+    }
+    EXPECT_FALSE(sink->error.has_value());
+    runner->PostTask([&] { (*source)->Close(); });
+    environment.RunUntilIdle();
+  }
+}
+
+TEST(AdaptiveSourceTest, ManualAndAutomaticVideoSwitchesRemapMuxedAudio) {
+  CheckMuxedAudioQualitySwitches(false);
+}
+
+TEST(AdaptiveSourceTest,
+     ManualAndAutomaticVideoSwitchesRemapAnonymousMuxedAudio) {
+  CheckMuxedAudioQualitySwitches(true);
 }
 
 TEST(AdaptiveSourceTest, CmsdHintsCapAutomaticVideoRendition) {
@@ -11049,6 +11211,263 @@ class RestartFixture {
   std::shared_ptr<base::SequencedTaskRunner> runner_;
   std::unique_ptr<AdaptiveSource> source_;
 };
+
+void OpenMuxedAudioFixture(RestartFixture& fixture) {
+  const std::string url = "https://cdn.example/master.m3u8";
+  manifest::HlsParserOptions options;
+  options.base_uri = url;
+  auto presentation = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Muxed\",DEFAULT=YES,"
+      "AUTOSELECT=YES\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Other\",URI=\"other."
+      "m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=400000,CODECS=\"avc1.64001f,mp4a.40.2\","
+      "AUDIO=\"audio\"\n"
+      "video.m3u8\n",
+      options);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  const std::string header =
+      "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-PLAYLIST-TYPE:VOD\n";
+  fixture.transport->Add(
+      "https://cdn.example/video.m3u8",
+      ToBytes(header + "#EXTINF:2,\nclip.ts\n#EXT-X-ENDLIST\n"));
+  fixture.transport->Add(
+      "https://cdn.example/other.m3u8",
+      ToBytes(header + "#EXTINF:0.64,\nclip.aac\n#EXT-X-ENDLIST\n"));
+  fixture.transport->Add("https://cdn.example/clip.ts",
+                         ReadFixture("h264_aac.ts"));
+  constexpr uint64_t kMuxedAudioStartTicks = 131280;
+  constexpr uint64_t kHalfFrameTicks = 960;
+  auto packed = PackedTimestampTag(kMuxedAudioStartTicks + kHalfFrameTicks);
+  Append(packed, ReadFixture("hls_packed_audio_0.aac"));
+  fixture.transport->Add("https://cdn.example/clip.aac", std::move(packed));
+  ASSERT_TRUE(fixture.Open(std::move(*presentation), url));
+  ASSERT_TRUE(fixture.ReleaseUntilOpened());
+}
+
+TEST(AdaptiveSourceRestartTest,
+     SwitchesBetweenMuxedAndPackedAudioWhileVideoContinues) {
+  RestartFixture fixture;
+  ASSERT_NO_FATAL_FAILURE(OpenMuxedAudioFixture(fixture));
+  const auto& tracks = fixture.sink->description.audio_tracks;
+  ASSERT_EQ(tracks.size(), 2U);
+  const auto muxed =
+      std::ranges::find(tracks, "Muxed", &umbra::player::AudioTrack::label);
+  const auto other =
+      std::ranges::find(tracks, "Other", &umbra::player::AudioTrack::label);
+  ASSERT_NE(muxed, tracks.end());
+  ASSERT_NE(other, tracks.end());
+  EXPECT_TRUE(muxed->enabled);
+  EXPECT_FALSE(other->enabled);
+  fixture.Request(1, 1);
+  const auto first_video = fixture.Take(1);
+  ASSERT_EQ(first_video.size(), 1U);
+  fixture.Request(2, 30);
+  const auto original = fixture.Take(2);
+  ASSERT_EQ(original.size(), 30U);
+  EXPECT_TRUE(fixture.DeliveredMatching(".aac").empty());
+  ASSERT_TRUE(fixture.SelectAudio(other->id));
+  ASSERT_TRUE(fixture.Restart(2, 100, 500));
+  fixture.Request(2, 29);
+  fixture.ReleaseAll();
+  const auto external = fixture.Take(2);
+  ASSERT_EQ(external.size(), 29U);
+  ASSERT_NE(external.front().config_change, nullptr);
+  EXPECT_EQ(fixture.DeliveredMatching("clip.aac").size(), 1U);
+  ASSERT_TRUE(fixture.SelectAudio(muxed->id));
+  fixture.Request(2, 2);
+  const auto join = fixture.Take(2);
+  ASSERT_EQ(join.size(), 2U);
+  const auto last_external =
+      penumbra::ToMediaTime(join.front().pts, penumbra::Rounding::kNearest);
+  const auto duration = penumbra::ToTimeDelta(join.front().duration,
+                                              penumbra::Rounding::kNearest);
+  const auto first_muxed =
+      penumbra::ToMediaTime(join.back().pts, penumbra::Rounding::kNearest);
+  ASSERT_TRUE(last_external.has_value());
+  ASSERT_TRUE(duration.has_value());
+  ASSERT_TRUE(first_muxed.has_value());
+  const auto frontier = *last_external + *duration;
+  EXPECT_GT(*first_muxed, frontier);
+  EXPECT_LT(*first_muxed - frontier, *duration);
+  EXPECT_FALSE(fixture.Restart(2, 200, 200));
+  ASSERT_TRUE(fixture.Restart(2, 200, 500));
+  fixture.Request(2, 1);
+  const auto returned = fixture.Take(2);
+  ASSERT_EQ(returned.size(), 1U);
+  const auto& sample = returned.front();
+  EXPECT_GE(penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest),
+            Ms(200));
+  ASSERT_NE(sample.config_change, nullptr);
+  const auto same =
+      std::ranges::find(original, sample.pts, &penumbra::EncodedSample::pts);
+  ASSERT_NE(same, original.end());
+  EXPECT_TRUE(std::ranges::equal(sample.data.span(), same->data.span()));
+  EXPECT_FALSE(
+      std::ranges::equal(sample.data.span(), external.front().data.span()));
+  fixture.Request(1, 1);
+  const auto next_video = fixture.Take(1);
+  ASSERT_EQ(next_video.size(), 1U);
+  EXPECT_EQ(next_video.front().dts.value,
+            first_video.front().dts.value + first_video.front().duration.value);
+  EXPECT_EQ(fixture.DeliveredMatching("clip.ts").size(), 1U);
+  EXPECT_FALSE(fixture.sink->error.has_value());
+}
+
+TEST(AdaptiveSourceRestartTest, RetainsMuxedAudioAfterSwitchingToAMixedGroup) {
+  const std::string url = "https://cdn.example/master.m3u8";
+  manifest::HlsParserOptions options;
+  options.base_uri = url;
+  auto presentation = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"low\",NAME=\"Muxed\",DEFAULT=YES\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"high\",NAME=\"Muxed\",DEFAULT=YES\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"high\",NAME=\"Other\",URI=\"other."
+      "m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=400000,CODECS=\"avc1.64001f,mp4a.40.2\","
+      "AUDIO=\"low\"\nlow.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS=\"avc1.64001f,mp4a.40.2\","
+      "AUDIO=\"high\"\nhigh.m3u8\n",
+      options);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  RestartFixture fixture;
+  const auto playlist = ToBytes(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nclip.ts\n"
+      "#EXTINF:2,\nclip.ts\n#EXT-X-ENDLIST\n");
+  fixture.transport->Add("https://cdn.example/low.m3u8", playlist);
+  fixture.transport->Add("https://cdn.example/high.m3u8", playlist);
+  fixture.transport->Add("https://cdn.example/clip.ts",
+                         ReadFixture("h264_aac.ts"));
+  ASSERT_TRUE(fixture.Open(std::move(*presentation), url));
+  ASSERT_TRUE(fixture.ReleaseUntilOpened());
+  fixture.Request(1, 1);
+  ASSERT_EQ(fixture.Take(1).size(), 1U);
+  const auto& variants = fixture.sink->description.video_tracks;
+  const auto high = std::ranges::find(variants, 2'500'000,
+                                      &umbra::player::VideoTrack::bitrate_bps);
+  ASSERT_NE(high, variants.end());
+  ASSERT_TRUE(fixture.SelectVideo(high->id));
+  fixture.ReleaseAll();
+  EXPECT_FALSE(fixture.sink->error.has_value());
+  EXPECT_TRUE(fixture.Restart(2, 2000, 2400));
+}
+
+TEST(AdaptiveSourceRestartTest, AudioOnlyVariantRoutesOneEmbeddedStream) {
+  const std::string url = "https://cdn.example/master.m3u8";
+  manifest::HlsParserOptions options;
+  options.base_uri = url;
+  auto presentation = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"English\",LANGUAGE="
+      "\"en\"\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"g\",NAME=\"French\",LANGUAGE=\"fr\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"mp4a.40.2\",AUDIO=\"g\"\n"
+      "audio.m3u8\n",
+      options);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  demux::test::TsWriter writer;
+  auto segment = demux::test::Flatten(writer.Pat({{1, 0x100}}));
+  Append(segment,
+         demux::test::Flatten(writer.Pmt(
+             0x100, 1, 0x101, {{0x0F, 0x101, {}}, {0x0F, 0x102, {}}})));
+  demux::test::PesOptions pes;
+  pes.pts = 90000;
+  pes.stream_id = 0xC0;
+  pes.bounded = true;
+  const auto first_stream = demux::test::AdtsFrames(3, 32);
+  Append(segment, demux::test::Flatten(writer.Pes(0x101, first_stream, pes)));
+  Append(segment, demux::test::Flatten(
+                      writer.Pes(0x102, demux::test::AdtsFrames(3, 64), pes)));
+
+  RestartFixture fixture;
+  fixture.transport->Add("https://cdn.example/audio.m3u8",
+                         ToBytes("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,"
+                                 "\naudio.ts\n#EXT-X-ENDLIST\n"));
+  fixture.transport->Add("https://cdn.example/audio.ts", std::move(segment));
+  ASSERT_TRUE(fixture.Open(std::move(*presentation), url));
+  ASSERT_TRUE(fixture.ReleaseUntilOpened());
+  ASSERT_EQ(fixture.sink->description.audio_tracks.size(), 1U);
+  EXPECT_EQ(fixture.sink->description.audio_tracks.front().id,
+            manifest::HlsEmbeddedAudioTrackId("g").Value());
+  fixture.Request(2, std::numeric_limits<size_t>::max());
+  fixture.ReleaseAll();
+  const auto samples = fixture.Take(2);
+  ASSERT_EQ(samples.size(), 3U);
+  std::vector<uint8_t> delivered;
+  for (const auto& sample : samples) {
+    const auto bytes = sample.data.span();
+    delivered.insert(delivered.end(), bytes.begin(), bytes.end());
+  }
+  EXPECT_EQ(delivered, first_stream);
+}
+
+TEST(AdaptiveSourceRestartTest,
+     DeclaredMuxedAudioOnlyVariantKeepsAudioAcrossSeek) {
+  const std::string url = "https://cdn.example/master.m3u8";
+  manifest::HlsParserOptions options;
+  options.base_uri = url;
+  auto presentation = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Muxed\",DEFAULT=YES,"
+      "AUTOSELECT=YES\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"Other\",URI=\"other."
+      "m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\",AUDIO=\"audio\"\n"
+      "primary.m3u8\n",
+      options);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  RestartFixture fixture;
+  fixture.transport->Add("https://cdn.example/primary.m3u8",
+                         ToBytes("#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,"
+                                 "\ninband.aac\n#EXT-X-ENDLIST\n"));
+  fixture.transport->Add("https://cdn.example/inband.aac",
+                         PackedAdtsSegment(0, 6));
+  ASSERT_TRUE(fixture.Open(std::move(*presentation), url));
+  ASSERT_TRUE(fixture.ReleaseUntilOpened());
+  ASSERT_EQ(fixture.sink->description.streams.size(), 1U);
+  EXPECT_EQ(fixture.sink->description.streams.front().info.track_id, 2U);
+  ASSERT_EQ(fixture.sink->description.audio_tracks.size(), 2U);
+  EXPECT_TRUE(fixture.sink->description.audio_tracks.front().enabled);
+  fixture.Request(2, 1);
+  const auto first = fixture.Take(2);
+  ASSERT_EQ(first.size(), 1U);
+  fixture.Seek(2, 0);
+  fixture.ReleaseAll();
+  fixture.Request(2, std::numeric_limits<size_t>::max(), 2);
+  const auto replay = fixture.Take(2);
+  ASSERT_EQ(replay.size(), 6U);
+  EXPECT_EQ(replay.front().pts, first.front().pts);
+  EXPECT_EQ(std::ranges::count(fixture.sink->ended_tracks, 2U), 1);
+  EXPECT_TRUE(fixture.DeliveredMatching("other.m3u8").empty());
+}
+
+TEST(AdaptiveSourceRestartTest,
+     ReturningToMuxedFulfilsPendingGrantAfterVideoEnds) {
+  RestartFixture fixture;
+  ASSERT_NO_FATAL_FAILURE(OpenMuxedAudioFixture(fixture));
+  const auto& tracks = fixture.sink->description.audio_tracks;
+  ASSERT_EQ(tracks.size(), 2U);
+  const auto muxed =
+      std::ranges::find(tracks, "Muxed", &umbra::player::AudioTrack::label);
+  const auto other =
+      std::ranges::find(tracks, "Other", &umbra::player::AudioTrack::label);
+  ASSERT_NE(muxed, tracks.end());
+  ASSERT_NE(other, tracks.end());
+  fixture.Request(1, std::numeric_limits<size_t>::max());
+  ASSERT_EQ(std::ranges::count(fixture.sink->ended_tracks, 1U), 1);
+  fixture.Request(2, 8);
+  ASSERT_EQ(fixture.Take(2).size(), 8U);
+  ASSERT_TRUE(fixture.SelectAudio(other->id));
+  ASSERT_TRUE(fixture.Restart(2, 100, 500));
+  fixture.Request(2, std::numeric_limits<size_t>::max());
+  ASSERT_TRUE(fixture.Take(2).empty());
+  ASSERT_TRUE(fixture.SelectAudio(muxed->id));
+  EXPECT_FALSE(fixture.Take(2).empty());
+  EXPECT_EQ(std::ranges::count(fixture.sink->ended_tracks, 2U), 1);
+  EXPECT_TRUE(fixture.DeliveredMatching("clip.aac").empty());
+  EXPECT_EQ(fixture.DeliveredMatching("clip.ts").size(), 1U);
+}
 
 std::optional<manifest::Presentation> ParseSwitchPresentation(
     manifest::Protocol protocol, const std::vector<std::string>& ids,

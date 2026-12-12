@@ -31,6 +31,8 @@ def validation_error(needs, event="", ref=""):
         selected.update(dict.fromkeys(jobs, outputs[flag] == "true"))
     for flag, jobs in FULL_PATH_JOBS.items():
         selected.update(dict.fromkeys(jobs, full and outputs[flag] == "true"))
+    if event == "pull_request":
+        selected["wasm"] = True
 
     for name in needs.keys() - selected.keys():
         return f"Missing CI policy for {name}."

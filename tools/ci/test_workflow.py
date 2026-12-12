@@ -80,6 +80,7 @@ class WorkflowTest(unittest.TestCase):
                                  f"${{{{ steps.classify.outputs.{flag} }}}}")
                 condition = f"{prefix}needs.changes.outputs.{flag} == 'true'"
                 conditions.update(dict.fromkeys(names, condition))
+        conditions["wasm"] = f"github.event_name == 'pull_request' || ({conditions['wasm']})"
         self.assertEqual(set(conditions), set(gate["needs"]))
         for name, condition in conditions.items():
             with self.subTest(job=name):
@@ -596,7 +597,7 @@ class WorkflowTest(unittest.TestCase):
             self.assertEqual(jobs[name]["needs"], "changes")
             self.assertIn(name, jobs["ci-ok"]["needs"])
 
-    def test_wasm_job_is_classified_linux_only_and_required_by_ci_ok(self):
+    def test_wasm_reports_run_on_pull_requests_and_conformance_is_classified(self):
         jobs = self.workflow["jobs"]
         self.assertEqual(jobs["changes"]["outputs"]["wasm"],
                          "${{ steps.classify.outputs.wasm }}")
@@ -604,10 +605,32 @@ class WorkflowTest(unittest.TestCase):
         self.assertEqual(job["needs"], "changes")
         self.assertEqual(job["runs-on"], "ubuntu-26.04")
         self.assertIn("wasm", jobs["ci-ok"]["needs"])
-        commands = "\n".join(step.get("run", "") for step in job["steps"])
-        for preset in ("wasm-debug", "wasm-release", "wasm-threaded"):
-            self.assertIn(f"cmake --workflow --preset {preset}", commands)
-        self.assertIn("wasm-loader.test.mjs", commands)
+        self.assertEqual(job["env"]["WASM_CONFORMANCE"],
+                         "${{ needs.changes.outputs.full_ci == 'true' && "
+                         "needs.changes.outputs.wasm == 'true' }}")
+        steps = {step["name"]: step for step in job["steps"]}
+        current = steps["Build current WASM release bundles"]
+        base = steps["Build base WASM release bundles"]
+        self.assertEqual(current["working-directory"], "src")
+        self.assertNotIn("if", current)
+        self.assertEqual(base["working-directory"], "base")
+        self.assertEqual(base["if"], "github.event_name == 'pull_request'")
+        self.assertEqual(base["run"], current["run"])
+        self.assertIn("for preset in wasm-release wasm-threaded;", current["run"])
+        self.assertIn("--target lux_web_bindings", current["run"])
+        self.assertNotIn("if", steps["Measure WASM startup and HLS playback"])
+        self.assertIn("steps.wasm_build.outcome", steps["Measure and check WASM bundle sizes"]["if"])
+        conformance = "Build and test every WASM variant"
+        self.assertIn("cmake --workflow --preset wasm-debug", steps[conformance]["run"])
+        self.assertIn('ctest --preset "$preset"', steps[conformance]["run"])
+        self.assertEqual(steps[conformance]["if"],
+                         "${{ !cancelled() && env.WASM_CONFORMANCE == 'true' && "
+                         "steps.wasm_build.outcome == 'success' }}")
+        names = list(steps)
+        self.assertLess(names.index("Publish WASM startup report"), names.index(conformance))
+        self.assertLess(names.index("Publish WASM size report"), names.index(conformance))
+        for name in names[names.index(conformance) + 1:]:
+            self.assertEqual(steps[name]["if"], "env.WASM_CONFORMANCE == 'true'")
 
     def test_pages_workflow_is_called_with_only_the_tokens_it_needs(self):
         jobs = self.workflow["jobs"]

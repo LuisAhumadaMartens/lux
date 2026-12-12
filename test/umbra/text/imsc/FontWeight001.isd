@@ -1,5 +1,5 @@
 at 0
-paragraph "" h
+paragraph "" h ltr
 text b-- "The last words must "
 text --- "not be bold"
 text b-- "."
