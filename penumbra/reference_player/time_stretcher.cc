@@ -21,6 +21,20 @@ constexpr double kMicrosecondsPerSecond = 1'000'000.0;
 constexpr double kLeadSlewPerFrame = 0.25;
 constexpr int32_t kHandOverRampDivisor = 1000;
 constexpr int64_t kMaximumLeadSteps = 3;
+constexpr double kQuietStartEnergyRatio = 1.0 / 16.0;
+
+double Energy(std::span<const float> samples) {
+  double energy = 0.0;
+  for (const double sample : samples) {
+    energy += sample * sample;
+  }
+  return energy;
+}
+
+bool HasQuietStart(std::span<const float> samples, size_t half) {
+  return Energy(samples.first(half)) <=
+         kQuietStartEnergyRatio * Energy(samples.last(half));
+}
 
 }
 
@@ -176,10 +190,16 @@ void TimeStretcher::AppendCrossfade(std::vector<float>& out, int64_t candidate,
 
 void TimeStretcher::EmitStep(Cursor& cursor, int64_t frames) {
   const auto expected = static_cast<int64_t>(std::llround(ideal_));
+  int64_t search = search_;
+  if (rate_ < 1.0 &&
+      HasQuietStart(tail_, static_cast<size_t>(overlap_ / 2) * channels_)) {
+    search = std::max<int64_t>(
+        1, std::llround(static_cast<double>(search_) * rate_));
+  }
   const int64_t highest =
-      std::min<int64_t>(expected + search_, Total() - window_);
-  const int64_t lowest = std::min<int64_t>(
-      std::max<int64_t>(expected - search_, origin_), highest);
+      std::min<int64_t>(expected + search, Total() - window_);
+  const int64_t lowest =
+      std::min<int64_t>(std::max<int64_t>(expected - search, origin_), highest);
   const int64_t candidate = BestCandidate(lowest, highest);
   if (!cursor.started) {
     Begin(cursor, label_position_);
