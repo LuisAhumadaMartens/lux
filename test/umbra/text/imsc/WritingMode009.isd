@@ -1,5 +1,5 @@
 at 0
-paragraph "r1" v
+paragraph "r1" v ltr
 text --- "This text is displayed top to bottom in the inline progression direction"
 break
 text --- "and right to left in the block progression direction."

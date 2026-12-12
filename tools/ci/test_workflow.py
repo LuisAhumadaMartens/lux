@@ -629,6 +629,15 @@ class WorkflowTest(unittest.TestCase):
         names = list(steps)
         self.assertLess(names.index("Publish WASM startup report"), names.index(conformance))
         self.assertLess(names.index("Publish WASM size report"), names.index(conformance))
+        sdk_steps = (
+            "Install the locked TypeScript compiler",
+            "Pack and test the installed web SDK",
+            "Upload the tested web SDK tarball",
+            conformance,
+        )
+        self.assertEqual(list(map(names.index, sdk_steps)), sorted(map(names.index, sdk_steps)))
+        for name in sdk_steps[:-1]:
+            self.assertNotIn("if", steps[name])
         for name in names[names.index(conformance) + 1:]:
             self.assertEqual(steps[name]["if"], "env.WASM_CONFORMANCE == 'true'")
 

@@ -254,6 +254,31 @@ TEST(TtmlParserTest, ParagraphDirectionDefaultsAndDoesNotLeakAcrossSiblings) {
   EXPECT_FALSE(parsed->text_cues[4].right_to_left);
 }
 
+TEST(TtmlParserTest, ContentDirectionOverridesRegionDirection) {
+  const auto parsed = ParseTtml(
+      "<tt><head><layout>"
+      "<region xml:id='rtl' writingMode='rltb'/>"
+      "<region xml:id='ltr' writingMode='rl' direction='ltr'/>"
+      "</layout></head><body>"
+      "<div region='rtl'>"
+      "<p dur='1s'>regional default</p>"
+      "<p dur='1s' direction='ltr'>paragraph override</p>"
+      "</div>"
+      "<div region='rtl' direction='ltr'>"
+      "<p dur='1s'>ancestor override</p>"
+      "</div>"
+      "<p dur='1s' region='ltr'>explicit region direction</p>"
+      "<p dur='1s'>default direction</p>"
+      "</body></tt>");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_EQ(parsed->text_cues.size(), 5U);
+  EXPECT_TRUE(parsed->text_cues[0].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[1].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[2].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[3].right_to_left);
+  EXPECT_FALSE(parsed->text_cues[4].right_to_left);
+}
+
 TEST(TtmlParserTest, RejectsInvalidStyleReferenceGraphs) {
   constexpr std::array<std::string_view, 7> invalid = {
       "<tt><head><styling><style xml:id='a' style='a'/></styling></head></tt>",

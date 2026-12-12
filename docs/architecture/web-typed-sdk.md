@@ -40,6 +40,24 @@ as text for the native registry to accept or reject, so a newer module can still
 expected code in that fixture. Run `npm ci --ignore-scripts` in that directory first; without it the compiler tests
 are skipped. The CI web job runs them when `web/`, `tools/web/` or the settings schema change.
 
-## Not yet covered
+## Installed package
 
-The packaged-tarball smoke test in headless Chromium and the published TypeDoc reference remain open under #153.
+The WebAssembly CI job creates the `web-sdk` artefact with `npm pack`. The tarball uses the provisional
+`@lux.cat/player` name and takes its version from the Lux CMake project. The root export provides the
+headless SDK. The `/ui` and `/settings-panel` subpaths provide the optional UI modules. Applications
+can use `/design-tokens.css` with the player element.
+
+The `/engine/single` and `/engine/threaded` subpaths provide the Emscripten module factories. Serve
+each factory with its neighbouring `.wasm` file. The threaded build requires cross-origin isolation.
+CI installs the tarball in an empty npm project, compiles a strict TypeScript consumer, and plays the
+progressive MP4 conformance fixture in Chromium with each engine.
+
+After building `lux_web_bindings` with both `wasm-release` and `wasm-threaded`, create the tarball with
+`node tools/web/pack-sdk.mjs build <output directory>`. To rerun the smoke test, install the locked
+TypeScript and Playwright dependencies and set `LUX_WEB_SDK_TARBALL` to the path printed by the pack command:
+
+```sh
+node --test tools/site/scripts/web-sdk-package.browser.test.mjs
+```
+
+The published TypeDoc reference remains open under #153.
