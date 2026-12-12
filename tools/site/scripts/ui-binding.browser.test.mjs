@@ -18,6 +18,7 @@ const bindingsDirectory = resolve(
 const testWasm = process.env.LUX_TEST_WASM_BINDINGS === "1";
 
 const sources = [
+  "canvas_presenter.mjs",
   "lux.mjs",
   "lux_ui.mjs",
   "media_output.mjs",

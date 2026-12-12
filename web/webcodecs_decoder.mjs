@@ -1,3 +1,5 @@
+import { CanvasPresenter } from "./canvas_presenter.mjs";
+
 export const CodecSupport = Object.freeze({
   unsupported: 0,
   supported: 1,
@@ -22,6 +24,12 @@ export const FrameOutputOperation = Object.freeze({
   decodeQueueSize: 7,
   destroyCodec: 8,
   supportsCodec: 9,
+  createCanvas: 10,
+  startCanvas: 11,
+  drawCanvas: 12,
+  clearCanvas: 13,
+  stopCanvas: 14,
+  destroyCanvas: 15,
 });
 
 export const DecodeStatus = Object.freeze({
@@ -510,6 +518,11 @@ const CodecEvent = Object.freeze({
   fault: 5,
 });
 
+const CanvasEvent = Object.freeze({
+  tick: 0,
+  contextRestored: 1,
+});
+
 function createCodecSink(module, core) {
   const event = module._lux_web_codec_event;
   return {
@@ -550,8 +563,10 @@ export function moduleMemory(module) {
 
 export function createFrameOutputs(module, api = globalThis) {
   let nextOutput = 1;
+  let pendingCanvas = null;
   const outputs = new Map();
   const controllers = new Map();
+  const presenters = new Map();
   const support = new CodecSupportRegistry(api);
   const memory = moduleMemory(module);
 
@@ -575,12 +590,17 @@ export function createFrameOutputs(module, api = globalThis) {
     attachSession(session) {
       support.attachSession(session);
     },
+    offerCanvas(canvas) {
+      pendingCanvas = canvas;
+    },
     claim() {
+      const canvas = pendingCanvas;
+      pendingCanvas = null;
       if (!hasWebCodecs(api)) {
         return 0;
       }
       const id = nextOutput++;
-      outputs.set(id, { frames: new FrameRegistry() });
+      outputs.set(id, { frames: new FrameRegistry(), canvas });
       return id;
     },
     release(id) {
@@ -636,6 +656,33 @@ export function createFrameOutputs(module, api = globalThis) {
       controllers.get(core)?.close();
       controllers.delete(core);
     },
+    createCanvas(id, core) {
+      const entry = outputs.get(id);
+      const event = module._lux_web_canvas_event;
+      if (!entry?.canvas || typeof event !== "function" || presenters.has(core)) {
+        return false;
+      }
+      presenters.set(core, new CanvasPresenter({
+        canvas: entry.canvas,
+        frameRegistry: entry.frames,
+        onTick: (timestamp, interval) => event(core, CanvasEvent.tick, timestamp, interval),
+        onRestored: () => event(core, CanvasEvent.contextRestored, 0, 0),
+        requestAnimationFrame: api.requestAnimationFrame?.bind(api),
+        cancelAnimationFrame: api.cancelAnimationFrame?.bind(api),
+        ResizeObserver: api.ResizeObserver,
+        devicePixelRatio: () => api.devicePixelRatio ?? 1,
+      }));
+      return true;
+    },
+    startCanvas: (core) => presenters.get(core)?.start() ?? false,
+    drawCanvas: (core, frame, width, height) => presenters.get(core)?.draw(frame, width, height) ?? false,
+    clearCanvas: (core) => presenters.get(core)?.clear(),
+    stopCanvas: (core) => presenters.get(core)?.stop(),
+    destroyCanvas(core) {
+      const presenter = presenters.get(core);
+      presenters.delete(core);
+      presenter?.stop();
+    },
   };
   const operations = {
     [FrameOutputOperation.claim]: () => frameOutputs.claim(),
@@ -648,12 +695,19 @@ export function createFrameOutputs(module, api = globalThis) {
     [FrameOutputOperation.decodeQueueSize]: (a) => frameOutputs.decodeQueueSize(a),
     [FrameOutputOperation.destroyCodec]: (a) => frameOutputs.destroyCodec(a),
     [FrameOutputOperation.supportsCodec]: (a, b, c) => frameOutputs.supportsCodec(a, b, module.UTF8ToString(c)),
+    [FrameOutputOperation.createCanvas]: (a, b) => frameOutputs.createCanvas(a >>> 0, b >>> 0),
+    [FrameOutputOperation.startCanvas]: (a) => frameOutputs.startCanvas(a >>> 0),
+    [FrameOutputOperation.drawCanvas]: (a, b, c, d) => frameOutputs.drawCanvas(a >>> 0, b >>> 0, c, d),
+    [FrameOutputOperation.clearCanvas]: (a) => frameOutputs.clearCanvas(a >>> 0),
+    [FrameOutputOperation.stopCanvas]: (a) => frameOutputs.stopCanvas(a >>> 0),
+    [FrameOutputOperation.destroyCanvas]: (a) => frameOutputs.destroyCanvas(a >>> 0),
   };
-  frameOutputs.invoke = (operation, a, b, c) => operations[operation]?.(a, b, c) ?? 0;
+  frameOutputs.invoke = (operation, a, b, c, d) => operations[operation]?.(a, b, c, d) ?? 0;
   return frameOutputs;
 }
 
-export function offerFrameOutput(module, api = globalThis) {
+export function offerFrameOutput(module, api = globalThis, canvas = null) {
   module.LuxFrameOutputs ??= createFrameOutputs(module, api);
+  module.LuxFrameOutputs.offerCanvas(canvas);
   return module.LuxFrameOutputs;
 }
