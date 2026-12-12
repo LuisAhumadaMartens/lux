@@ -23,7 +23,7 @@ add_executable(penumbra_web_mse_conformance_test
   fake_media_source.cc
   mse_conformance_test.cc)
 target_link_libraries(penumbra_web_mse_conformance_test PRIVATE
-  penumbra::conformance_truncation penumbra::web_port GTest::gtest_main)
+  penumbra::conformance_mse penumbra::web_port GTest::gtest_main)
 lux_target_options(penumbra_web_mse_conformance_test)
 gtest_discover_tests(penumbra_web_mse_conformance_test
   TEST_PREFIX "penumbra_web_mse_conformance." PROPERTIES TIMEOUT 15)

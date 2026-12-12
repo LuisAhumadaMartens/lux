@@ -1,0 +1,12 @@
+[Script Info]
+ScriptType: v4.00
+PlayResX: 240
+PlayResY: 150
+
+[V4 Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, Bold, Italic, Underline, Alignment, MarginL, MarginR, MarginV
+Style: Default,Inter,13,&H00FFA050,0,0,0,7,14,14,13
+
+[Events]
+Format: Marked, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: Marked=0,0:00:01.00,0:00:05.00,Default,,0,0,0,,{\fad(1000,2000)}Legacy alignment fade

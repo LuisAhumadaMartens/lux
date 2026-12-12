@@ -169,11 +169,13 @@ const std::vector<conformance::PortCase>& Cases() {
   static const std::vector<conformance::PortCase> cases = {
       {.name = "WebMse",
        .factory = CreateHarness,
-       .capabilities = {Capability::kAsyncGrants,
+       .capabilities = {Capability::kAsyncGrants, Capability::kPunchOutOutput,
                         Capability::kPresentationFixture}}};
   return cases;
 }
 
+LUX_PORT_CONFORMANCE_INSTANTIATE_ONE(OutputConformance, WebMseConformance,
+                                     Cases());
 LUX_PORT_CONFORMANCE_INSTANTIATE_ONE(TruncationConformance, WebMseConformance,
                                      Cases());
 
