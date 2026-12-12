@@ -206,6 +206,11 @@ Bytes SampleEntry(const TrackSpec& track) {
     entry.Zeros(6).U16(1).Add(Box("vttC", Writer().Text("WEBVTT\n").Data()));
     return Box("wvtt", entry.Data());
   }
+  if (track.codec == TestCodec::kStpp) {
+    Writer entry;
+    entry.Zeros(6).U16(1).Text("http://www.w3.org/ns/ttml").Zeros(3);
+    return Box("stpp", entry.Data());
+  }
   return Box("mp4a", AacSampleEntryPayload());
 }
 
@@ -344,7 +349,8 @@ Bytes Hdlr(const TrackSpec& track) {
   if (track.codec == TestCodec::kAvc || track.codec == TestCodec::kHevc) {
     handler = "vide";
   } else if (track.codec == TestCodec::kUnknown ||
-             track.codec == TestCodec::kWvtt) {
+             track.codec == TestCodec::kWvtt ||
+             track.codec == TestCodec::kStpp) {
     handler = "text";
   }
   writer.U32(0).Text(handler).Zeros(12).U8(0);
