@@ -2,6 +2,7 @@ import argparse
 import functools
 import http.server
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ DEFAULT_TIMEOUT_SECONDS = 120
 EXIT_PASSED = 0
 EXIT_FAILED = 1
 EXIT_HARNESS = 2
+EXIT_SKIPPED = 77
 MANIFEST_ALIAS = "manifest"
 SOFTWARE_DECODING = "decode.prefer_hardware=never"
 FAULTS = ("drop-frame", "duplicate-frame", "audio-gap")
@@ -199,11 +201,14 @@ def resolve_clip(assets, clip):
     return path
 
 
-def player_command(player, log, scenario, settings, source):
-    command = [str(player), "--headless", "--evidence", str(log)]
+def player_command(player, log, scenario, settings, source, *, windowed=False):
+    command = [str(player), "--evidence", str(log)]
+    if not windowed:
+        command.insert(1, "--headless")
     for setting in settings:
         command += ["--set", setting]
-    command += ["--set", SOFTWARE_DECODING]
+    if not windowed:
+        command += ["--set", SOFTWARE_DECODING]
     if scenario is not None:
         command += ["--scenario", str(scenario)]
     return [*command, source]
@@ -289,7 +294,8 @@ def play_once(options, directory, expectation, media, server, expected_seeks):
     name = MANIFEST_ALIAS if options.transport == "http-plain" else media.name
     source = server.url(name) if server is not None else media.as_uri()
     command = player_command(
-        options.lux_cli, log, options.scenario, options.set, source)
+        options.lux_cli, log, options.scenario, options.set, source,
+        windowed=options.windowed)
     failure = run_player(command, output, options.timeout)
     return run_checker(directory, expectation, failure,
                        expected_seeks, options.check_seeks)
@@ -346,12 +352,17 @@ def run(options):
         raise HarnessError("--expect-failed is for a run with --fault")
     if options.check_seeks and options.from_run:
         raise HarnessError("--check-seeks needs a playback run")
+    if options.windowed and options.from_run:
+        raise HarnessError("--windowed needs a playback run")
     expected_seeks = (scenario_seeks(options.scenario, options.check_seeks)
                       if options.check_seeks else ())
     if options.timeout < 1:
         raise HarnessError("--timeout must be positive")
     if options.attempts < 1:
         raise HarnessError("--attempts must be at least 1")
+    if options.windowed and os.environ.get("LUX_RUN_WINDOWED_CONFORMANCE") != "1":
+        print("Set LUX_RUN_WINDOWED_CONFORMANCE=1 to run the windowed playback test")
+        return EXIT_SKIPPED
     if options.from_run:
         if options.from_run.resolve() == options.output.resolve():
             raise HarnessError("--from-run and --output must be different directories")
@@ -413,6 +424,7 @@ def parse(arguments):
         description="Play a stamped clip with lux-cli and check the evidence log.")
     parser.add_argument("--assets", type=pathlib.Path)
     parser.add_argument("--lux-cli", type=pathlib.Path)
+    parser.add_argument("--windowed", action="store_true")
     parser.add_argument("--clip")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--expectations", type=pathlib.Path, default=DEFAULT_EXPECTATIONS)

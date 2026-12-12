@@ -203,6 +203,7 @@ foreach(_format IN ITEMS hls dash)
         "${PROJECT_SOURCE_DIR}/test/umbra/demux/fixtures" "${_format}-plain-windowed")
     set_tests_properties(lux_cli_windowed_${_format}_plain PROPERTIES
       LABELS "cli_integration"
+      RESOURCE_LOCK lux_display_link_window
       SKIP_RETURN_CODE 77
       TIMEOUT 75)
   endif()

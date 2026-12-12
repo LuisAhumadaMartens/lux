@@ -145,7 +145,6 @@ jobs:
         run: node --test scripts/player-element-engine.browser.test.mjs
       - name: Play the conformance streams in Firefox
         if: "!cancelled() && steps.browsers.outcome == 'success'"
-        continue-on-error: true
         working-directory: src/tools/site
         env:
           LUX_TEST_WASM_BINDINGS: "1"
