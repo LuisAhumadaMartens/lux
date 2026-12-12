@@ -1,4 +1,7 @@
+#include <CoreVideo/CVPixelBuffer.h>
+#include <CoreVideo/CVPixelBufferIOSurface.h>
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_timer.h>
 #include <SDL3/SDL_video.h>
 
@@ -6,7 +9,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <numeric>
 #include <optional>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -17,6 +22,8 @@
 #include "penumbra/desktop/decode_test_util.h"
 #include "penumbra/desktop/desktop_port.h"
 #include "penumbra/desktop/desktop_window_control.h"
+#include "penumbra/desktop/video/core_video_surface.h"
+#include "penumbra/desktop/video/metal_presenter.h"
 #include "penumbra/desktop/video/presenter.h"
 #include "penumbra/desktop/video/presenter_selection.h"
 #include "penumbra/desktop/video/sdl_session.h"
@@ -59,14 +66,27 @@ class LinkDriver final : public PresenterObserver {
   LinkDriver(Port* port, SDL_Window* window) : port_(port), window_(window) {}
 
   void OnRefreshRateChanged(const RefreshRate& /*rate*/) override {}
-  void OnPresented(const PresentRecord& /*record*/) override {}
+  void OnPresented(const PresentRecord& record) override {
+    records.push_back(record);
+  }
+  void OnPresentFeedback(const PresentFeedback& shown) override {
+    feedback.push_back(shown);
+  }
   void OnRefreshDue(const RefreshDeadline& /*deadline*/) override {
-    status = PresentDesktopWindowFrame(*port_, window_, MediaTime::Zero());
+    if (submit) {
+      const uint64_t start = SDL_GetTicksNS();
+      status = PresentDesktopWindowFrame(*port_, window_, MediaTime::Zero());
+      present_ns = SDL_GetTicksNS() - start;
+    }
     ran = true;
   }
 
   absl::Status status;
   bool ran = false;
+  bool submit = true;
+  uint64_t present_ns = 0;
+  std::vector<PresentRecord> records;
+  std::vector<PresentFeedback> feedback;
 
  private:
   Port* port_;
@@ -150,7 +170,44 @@ class VideoToolboxWindowTest : public ::testing::Test {
     return true;
   }
 
-  absl::Status PresentNext() {
+  void DecodeH264(std::string_view fixture,
+                  std::vector<DecodedVideoFrame>& frames) {
+    const auto statistics = control_->GetPresenterStatistics();
+    ASSERT_TRUE(statistics.has_value());
+    ASSERT_EQ(statistics->choice.backend, PresenterBackend::kMetal);
+
+    const auto candidates = port_->GetDecoderCandidates(StreamType::kVideo);
+    ASSERT_TRUE(candidates.ok()) << candidates.status();
+    const auto first_h264 = std::ranges::find_if(
+        *candidates, [](const DecoderCandidate& candidate) {
+          return std::ranges::find(candidate.codecs, CodecId::kH264) !=
+                 candidate.codecs.end();
+        });
+    ASSERT_NE(first_h264, candidates->end());
+    ASSERT_EQ(first_h264->name, "videotoolbox.h264");
+
+    const decode_test::ClipStream clip =
+        decode_test::Load(fixture, StreamType::kVideo);
+    auto events = std::make_shared<decode_test::EventCollector>();
+    auto decoder = port_->CreateDecoder(*first_h264,
+                                        decode_test::ConfigOf(clip), 1, events);
+    ASSERT_TRUE(decoder.ok()) << decoder.status();
+    decode_test::DecodeOutput decoded =
+        decode_test::RunDecode({.decoder = decoder->get(),
+                                .events = events.get(),
+                                .ticket = 1,
+                                .samples = clip.samples,
+                                .end_stream = true,
+                                .stop_after_writes = 0});
+    ASSERT_TRUE((*decoder)->Stop().ok());
+    ASSERT_FALSE(decoded.timed_out);
+    ASSERT_TRUE(decoded.end_of_stream);
+    ASSERT_TRUE(decoded.errors.empty());
+    ASSERT_FALSE(decoded.video.empty());
+    frames = std::move(decoded.video);
+  }
+
+  absl::Status Refresh(bool submit) {
     WindowPresenter* const presenter = observer_.Attached();
     SDL_Window* const window = lifetime_->window->get();
     if (driver_ == nullptr) {
@@ -159,6 +216,7 @@ class VideoToolboxWindowTest : public ::testing::Test {
       driver_ = std::make_shared<LinkDriver>(port_.get(), window);
       presenter->SetObserver(driver_);
     }
+    driver_->submit = submit;
     driver_->ran = false;
     presenter->RequestRefresh(RefreshDemand::kSingle);
     const uint64_t deadline = SDL_GetTicksNS() + kLinkTimeoutNs;
@@ -187,42 +245,14 @@ TEST_F(VideoToolboxWindowTest, AutoOnTheMetalPresenterImportsHardwareFrames) {
   if (!Open(HardwarePreference::kAuto)) {
     return;
   }
-  const auto statistics = control_->GetPresenterStatistics();
-  ASSERT_TRUE(statistics.has_value());
-  ASSERT_EQ(statistics->choice.backend, PresenterBackend::kMetal);
-
-  const auto candidates = port_->GetDecoderCandidates(StreamType::kVideo);
-  ASSERT_TRUE(candidates.ok()) << candidates.status();
-  const auto first_h264 =
-      std::ranges::find_if(*candidates, [](const DecoderCandidate& candidate) {
-        return std::ranges::find(candidate.codecs, CodecId::kH264) !=
-               candidate.codecs.end();
-      });
-  ASSERT_NE(first_h264, candidates->end());
-  ASSERT_EQ(first_h264->name, "videotoolbox.h264");
-
-  const decode_test::ClipStream clip =
-      decode_test::Load("h264_high_bframes.mp4", StreamType::kVideo);
-  auto events = std::make_shared<decode_test::EventCollector>();
-  auto decoder =
-      port_->CreateDecoder(*first_h264, decode_test::ConfigOf(clip), 1, events);
-  ASSERT_TRUE(decoder.ok()) << decoder.status();
-  decode_test::DecodeOutput decoded =
-      decode_test::RunDecode({.decoder = decoder->get(),
-                              .events = events.get(),
-                              .ticket = 1,
-                              .samples = clip.samples,
-                              .end_stream = true,
-                              .stop_after_writes = 0});
-  ASSERT_TRUE((*decoder)->Stop().ok());
-  ASSERT_FALSE(decoded.video.empty());
-  const size_t frames = decoded.video.size();
+  std::vector<DecodedVideoFrame> decoded;
+  ASSERT_NO_FATAL_FAILURE(DecodeH264("h264_high_bframes.mp4", decoded));
+  const size_t frames = decoded.size();
 
   ASSERT_TRUE(
-      sink_->Start(std::make_shared<QueuedFrames>(std::move(decoded.video)))
-          .ok());
+      sink_->Start(std::make_shared<QueuedFrames>(std::move(decoded))).ok());
   for (size_t frame = 0; frame < frames; ++frame) {
-    const absl::Status presented = PresentNext();
+    const absl::Status presented = Refresh(true);
     ASSERT_TRUE(presented.ok()) << presented;
   }
 
@@ -233,6 +263,75 @@ TEST_F(VideoToolboxWindowTest, AutoOnTheMetalPresenterImportsHardwareFrames) {
   EXPECT_EQ(decode->surface_paths.imported_frames, frames);
   EXPECT_EQ(decode->surface_paths.mapped_frames, 0U);
   EXPECT_EQ(decode->surface_paths.refused_frames, 0U);
+}
+
+TEST_F(VideoToolboxWindowTest, DecodedSurfacesReachTheDisplay) {
+  if (!VideoToolboxProbe().IsHardwareDecodeSupported(CodecId::kH264)) {
+    GTEST_SKIP() << "No hardware H.264 decoding on this machine";
+  }
+  if (!Open(HardwarePreference::kAuto)) {
+    return;
+  }
+  const auto* presenter =
+      dynamic_cast<const MetalPresenter*>(observer_.Attached());
+  ASSERT_NE(presenter, nullptr);
+  const char* fixture = SDL_getenv("LUX_DECODE_SPIKE_FIXTURE");
+  std::vector<DecodedVideoFrame> frames;
+  ASSERT_NO_FATAL_FAILURE(DecodeH264(
+      fixture != nullptr ? fixture : "h264_high_bframes.mp4", frames));
+  ASSERT_TRUE(sink_->Start(std::make_shared<QueuedFrames>(frames)).ok());
+
+  std::vector<uint64_t> present_ns;
+  for (const auto& frame : frames) {
+    SCOPED_TRACE(frame.presentation_time.InMicroseconds());
+    const auto* surface =
+        dynamic_cast<const CoreVideoSurface*>(SurfaceOf(frame));
+    ASSERT_NE(surface, nullptr);
+    const void* const io_surface =
+        static_cast<const void*>(CVPixelBufferGetIOSurface(
+            static_cast<CVPixelBufferRef>(surface->PixelBuffer())));
+    ASSERT_NE(io_surface, nullptr);
+    const absl::Status presented = Refresh(true);
+    ASSERT_TRUE(presented.ok()) << presented;
+    ASSERT_EQ(driver_->records.size(), present_ns.size() + 1);
+    ASSERT_TRUE(driver_->records.back().new_frame);
+    ASSERT_EQ(driver_->records.back().media_time, frame.presentation_time);
+    ASSERT_GT(driver_->records.back().video_rect.width, 0);
+    ASSERT_GT(driver_->records.back().video_rect.height, 0);
+    const auto planes = presenter->BoundPlanes();
+    ASSERT_EQ(planes.size(), 2U);
+    for (size_t index = 0; index < planes.size(); ++index) {
+      ASSERT_EQ(planes.at(index).io_surface, io_surface);
+      ASSERT_EQ(planes.at(index).io_surface_plane, index);
+    }
+    present_ns.push_back(driver_->present_ns);
+  }
+  const uint64_t deadline = SDL_GetTicksNS() + kLinkTimeoutNs;
+  while (SDL_GetTicksNS() < deadline) {
+    const auto counts = presenter->FeedbackCounters();
+    if (counts.delivered + counts.discarded + counts.abandoned >=
+        frames.size()) {
+      break;
+    }
+    const absl::Status polled = Refresh(false);
+    ASSERT_TRUE(polled.ok()) << polled;
+  }
+  std::ranges::sort(present_ns);
+  RecordProperty("width", frames.front().width);
+  RecordProperty("height", frames.front().height);
+  RecordProperty("imported_frames", frames.size());
+  RecordProperty("displayed_frames", driver_->feedback.size());
+  RecordProperty("median_present_call_ns",
+                 std::midpoint(present_ns.at((present_ns.size() - 1) / 2),
+                               present_ns.at(present_ns.size() / 2)));
+  ASSERT_FALSE(driver_->feedback.empty()) << "No decoded drawable was shown";
+  for (const auto& shown : driver_->feedback) {
+    ASSERT_GT(shown.actual_present_ticks_ns, 0);
+    const auto record =
+        std::ranges::find(driver_->records, shown.refresh_sequence,
+                          &PresentRecord::refresh_sequence);
+    ASSERT_NE(record, driver_->records.end());
+  }
 }
 
 TEST_F(VideoToolboxWindowTest, NeverOnTheMetalPresenterOffersNoHardware) {
