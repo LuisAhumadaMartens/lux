@@ -111,9 +111,9 @@ INSTANTIATE_TEST_SUITE_P(
     testing::Values("BasicTiming001", "BeginDur001", "Br001", "Direction001",
                     "Direction003", "Direction005", "FontStyle001",
                     "FontWeight001", "MediaParTiming001", "Origin002",
-                    "TextDecoration007", "idrefs-style-001", "WritingMode002",
-                    "WritingMode003", "WritingMode007", "WritingMode009",
-                    "writing-mode-tbrl-001"),
+                    "TextDecoration007", "idrefs-style-001", "region-timing",
+                    "WritingMode002", "WritingMode003", "WritingMode007",
+                    "WritingMode009", "writing-mode-tbrl-001"),
     [](const testing::TestParamInfo<std::string>& info) {
       std::string name = info.param;
       std::ranges::replace(name, '-', '_');
