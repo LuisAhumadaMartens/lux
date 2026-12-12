@@ -1,0 +1,9 @@
+{"schema":1,"kind":"header","producer":"umbra"}
+{"t":24795417,"kind":"port_attached","ticket":1,"port_api":18}
+{"t":27510792,"kind":"rendition","ticket":1,"track":1,"pts_us":21029,"index":0,"bitrate":441328}
+{"t":27527375,"kind":"rendition","ticket":1,"track":2,"pts_us":0,"index":0,"bitrate":0}
+{"t":3281846458,"kind":"video_presented","ticket":1,"track":1,"pts_us":3154362,"clock_us":3168304,"duration_us":33333,"stream":0,"frame":94}
+{"t":3297205792,"kind":"media_event","event":"timeupdate","current_time_us":3183534}
+{"t":7325735542,"kind":"video_presented","ticket":1,"track":1,"pts_us":7054362,"clock_us":7069740,"duration_us":33333,"stream":0,"frame":211}
+{"t":10322996333,"kind":"video_presented","ticket":1,"track":1,"pts_us":9987695,"clock_us":9990739,"duration_us":33333,"stream":0,"frame":299}
+{"t":10365938958,"kind":"media_event","event":"ended","current_time_us":10026661}

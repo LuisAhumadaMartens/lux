@@ -250,6 +250,22 @@ def scenario_seeks(path, mode):
     return seeks[-1:] if mode == "last" else seeks
 
 
+def scenario_video_switch(path, max_latency_us):
+    if path is None:
+        raise HarnessError("--video-switch-max-us needs --scenario")
+    try:
+        steps = json.loads(path.read_text(encoding="utf-8"))["steps"]
+        if len(steps) != 2 or steps[0] != {"do": "play"}:
+            raise ValueError("expected play followed by one position-triggered select_quality")
+        selection = steps[1]
+        if selection["do"] != "select_quality":
+            raise ValueError("expected select_quality")
+        return {"position_us": selection["after"]["position_us"],
+                "rendition": selection["index"], "max_latency_us": max_latency_us}
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise HarnessError(f"invalid video switch scenario at {path}: {error}") from error
+
+
 def seek_mismatch(log, expected, mode):
     actual = sorted(log.of_kind("seek"), key=lambda record: record.time)
     if mode == "last":
@@ -377,6 +393,8 @@ def run(options):
         raise HarnessError("--check-seeks needs a playback run")
     if options.stream_sequence is not None and options.from_run:
         raise HarnessError("--stream-sequence needs a playback run")
+    if options.video_switch_max_us is not None and options.from_run:
+        raise HarnessError("--video-switch-max-us needs a playback run")
     if options.windowed and options.from_run:
         raise HarnessError("--windowed needs a playback run")
     expected_seeks = (scenario_seeks(options.scenario, options.check_seeks)
@@ -403,6 +421,9 @@ def run(options):
         json.loads(clip_text), split_rules(options.require),
         parse_allow(options.allow), False if options.no_end else None,
         options.clock_rate_millionths)
+    if options.video_switch_max_us is not None:
+        expectation["video_switch"] = scenario_video_switch(
+            options.scenario, options.video_switch_max_us)
     expectation_text = json.dumps(expectation, indent=2) + "\n"
     expectation = evidence.read_expectation(expectation_text)
     directory = prepare_directory(options.output)
@@ -460,6 +481,7 @@ def parse(arguments):
     parser.add_argument("--check-seeks", choices=("all", "last"))
     parser.add_argument("--stream-sequence")
     parser.add_argument("--frames-per-segment", type=int)
+    parser.add_argument("--video-switch-max-us", type=int)
     parser.add_argument("--set", action="append", default=[])
     parser.add_argument("--scenario", type=pathlib.Path)
     parser.add_argument("--transport", choices=("file", "http", "http-plain"), default="file")
