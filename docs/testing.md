@@ -65,7 +65,9 @@ calibration, output fields and synthetic-CI boundary are documented in [`test/av
 The short Linux smoke job runs on pull requests and pushes only when the classifier detects A/V analyser, fixture or
 workflow changes. The full Linux/macOS container and rate matrix runs weekly and on manual dispatch through
 [`av-sync-full.yml`](../.github/workflows/av-sync-full.yml). Its eight-second playback captures must contain
-steady-state markers; they are not evidence of ten-minute playback.
+steady-state markers. A separate step per container plays a ten-minute clip at 25 frames per second and 48 kHz through
+the desktop port's offscreen GPU and paced audio sinks. The step allows 15 minutes for playback, requires all 600
+flash and beep pairs, and enforces the same tolerance and steady-state requirement on the whole capture.
 Clip verification compares the reported frame rates with the exact intended rational rate, allowing a relative
 error of at most one part per million. WebM timestamp and frame-duration rounding can make FFprobe report a nearby
 rational instead of the source rate. This tolerance still distinguishes 60000/1001 fps from 60 fps.

@@ -27,6 +27,7 @@
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/shared_bytes.h"
 #include "penumbra/interface/stream_info.h"
+#include "umbra/abr/link_meter.h"
 #include "umbra/base/error_catalogue.h"
 #include "umbra/base/sequence_checker.h"
 #include "umbra/base/status.h"
@@ -57,7 +58,9 @@ absl::Status ValidateFetchConfig(const FetchConfig& config) {
         "max_concurrent_requests_per_host must be between 1 and 8");
   }
   if (config.max_manifest_requests < 1 || config.max_init_requests < 1 ||
-      config.max_media_requests < 1 || config.max_prefetch_requests < 1 ||
+      config.max_media_requests < 1 ||
+      config.max_media_requests_per_stream < 1 ||
+      config.max_prefetch_requests < 1 ||
       config.max_queued_segments_per_stream < 1) {
     return absl::InvalidArgumentError("every request cap must be positive");
   }
@@ -143,6 +146,7 @@ struct Stream {
   absl::Status error;
   bool end_reported = false;
   bool waiting = false;
+  bool awaiting_decision = false;
   std::optional<StreamRestart> restart;
 };
 
@@ -159,7 +163,9 @@ struct Request {
   std::optional<uint64_t> expected_length;
   bool expect_partial = false;
   std::vector<penumbra::SharedBytes> parts;
-  std::vector<ChunkTiming> chunks;
+  absl::Duration last_arrival = absl::ZeroDuration();
+  bool link_measured = false;
+  bool metered = false;
   std::unique_ptr<penumbra::Aes128CbcDecryptor> decryptor;
   std::vector<std::uint8_t> plaintext;
   bool decrypting = false;
@@ -608,7 +614,8 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
   Impl(FetcherDependencies dependencies, const FetchConfig& config)
       : deps_(std::move(dependencies)),
         config_(config),
-        cache_(config.init_cache_max_entries) {}
+        cache_(config.init_cache_max_entries),
+        link_meter_(config.link_min_sample_bytes) {}
 
   ~Impl() {
     for (auto& entry : requests_) {
@@ -687,8 +694,12 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
   Item* FindItem(StreamKind kind, uint64_t request_id);
   void EmitMediaChunk(StreamKind kind, const Item& item,
                       penumbra::SharedBytes bytes);
-  void RecordTransferSample(StreamKind kind, const Request& request,
-                            const penumbra::HttpMetrics& metrics) const;
+  void RecordTransferSample(uint64_t id, StreamKind kind, Request& request,
+                            const penumbra::HttpMetrics& metrics);
+  void ReportResponseHints(StreamKind kind, const Request& request) const;
+  [[nodiscard]] bool MediaSlotFree(StreamKind kind,
+                                   RequestClass request_class) const;
+  void HoldMediaSlotForDecision(StreamKind kind);
   absl::Status FinishBody(StreamKind kind, Request& request, Item& item);
   void CacheCompletedItem(const Item& item);
   absl::StatusOr<KeyTarget> QueueKey(Stream& stream,
@@ -707,6 +718,7 @@ class SegmentFetcher::Impl : public std::enable_shared_from_this<Impl> {
   std::map<std::string, uint64_t> pending_key_requests_;
   std::map<std::string, int> host_counts_;
   std::array<int, 5> class_counts_{};
+  abr::LinkMeter link_meter_;
   uint64_t next_request_id_ = 0;
   uint64_t generation_ = 0;
   MediaTime position_;
@@ -1536,7 +1548,8 @@ void SegmentFetcher::Impl::DispatchAll() {
         continue;
       }
     }
-    if (!CanStart(candidate.request_class, HostOf(item.url))) {
+    if (!MediaSlotFree(kind, candidate.request_class) ||
+        !CanStart(candidate.request_class, HostOf(item.url))) {
       continue;
     }
     const absl::Status started = StartItem(kind, item, candidate.request_class);
@@ -1636,6 +1649,7 @@ absl::Status SegmentFetcher::Impl::StartItem(StreamKind kind, Item& item,
   }
   tracked.kind = kind;
   tracked.request_class = request_class;
+  tracked.link_measured = item.kind != ItemKind::kIndex;
   tracked.host = HostOf(item.url);
   tracked.url = item.url;
   tracked.wire_url = request.url;
@@ -1685,6 +1699,9 @@ void SegmentFetcher::Impl::ReleaseRequest(uint64_t id, bool cancel) {
   }
   if (cancel) {
     found->second.handle->Cancel();
+  }
+  if (found->second.metered) {
+    link_meter_.OnAbandoned(id, found->second.last_arrival);
   }
   if (!found->second.key_uri.empty()) {
     const auto pending = pending_key_requests_.find(found->second.key_uri);
@@ -1819,8 +1836,11 @@ void SegmentFetcher::Impl::HandleChunk(uint64_t id, penumbra::HttpChunk chunk) {
     return;
   }
   request.bytes += chunk.data.size();
-  request.chunks.push_back(ChunkTiming{.bytes = chunk.data.size(),
-                                       .arrival_time = chunk.arrival_time});
+  if (request.link_measured) {
+    request.metered = true;
+    request.last_arrival = chunk.arrival_time;
+    link_meter_.OnBytes(id, chunk.data.size(), chunk.arrival_time);
+  }
   if (request.decrypting) {
     const penumbra::CryptoResult result =
         request.decryptor->Update(chunk.data.span());
@@ -1860,27 +1880,73 @@ void SegmentFetcher::Impl::EmitMediaChunk(StreamKind kind, const Item& item,
                             .bytes = std::move(bytes)});
 }
 
-void SegmentFetcher::Impl::RecordTransferSample(
-    StreamKind kind, const Request& request,
-    const penumbra::HttpMetrics& metrics) const {
+void SegmentFetcher::Impl::ReportResponseHints(StreamKind kind,
+                                               const Request& request) const {
   if (deps_.timing == nullptr ||
-      request.request_class == RequestClass::kManifest) {
+      request.request_class != RequestClass::kMedia) {
     return;
   }
-  TransferSample sample;
-  sample.kind = kind;
-  sample.request_class = request.request_class;
-  sample.bytes = request.bytes;
-  sample.time_to_first_byte = std::max(
-      metrics.response_start - metrics.request_start, absl::ZeroDuration());
-  sample.transfer_time = std::max(metrics.completion - metrics.response_start,
-                                  absl::ZeroDuration());
-  sample.coarse_timing = metrics.coarse_timing;
-  sample.chunks = request.chunks;
-  sample.cmsd_estimated_throughput_kbps =
-      request.cmsd_estimated_throughput_kbps;
-  sample.cmsd_max_bitrate_kbps = request.cmsd_max_bitrate_kbps;
-  deps_.timing->OnTransferSample(sample);
+  deps_.timing->OnResponseHints(ResponseHints{
+      .kind = kind,
+      .request_class = request.request_class,
+      .cmsd_estimated_throughput_kbps = request.cmsd_estimated_throughput_kbps,
+      .cmsd_max_bitrate_kbps = request.cmsd_max_bitrate_kbps});
+}
+
+void SegmentFetcher::Impl::RecordTransferSample(
+    uint64_t id, StreamKind kind, Request& request,
+    const penumbra::HttpMetrics& metrics) {
+  if (!request.link_measured) {
+    return;
+  }
+  ReportResponseHints(kind, request);
+  request.metered = false;
+  const std::optional<abr::LinkSample> link = link_meter_.OnComplete(
+      id, abr::LinkTransferTiming{.request_start = metrics.request_start,
+                                  .response_start = metrics.response_start,
+                                  .completion = metrics.completion,
+                                  .cache_hit = metrics.cache_hit});
+  if (deps_.timing == nullptr || !link.has_value()) {
+    return;
+  }
+  deps_.timing->OnTransferSample(
+      TransferSample{.kind = kind,
+                     .request_class = request.request_class,
+                     .bytes = link->bytes,
+                     .time_to_first_byte = link->time_to_first_byte,
+                     .transfer_time = link->busy_time,
+                     .coarse_timing = metrics.coarse_timing});
+}
+
+bool SegmentFetcher::Impl::MediaSlotFree(StreamKind kind,
+                                         RequestClass request_class) const {
+  if (request_class != RequestClass::kMedia) {
+    return true;
+  }
+  if (StreamOf(kind).awaiting_decision) {
+    return false;
+  }
+  const auto in_flight =
+      std::ranges::count_if(requests_, [&](const auto& entry) {
+        return entry.second.kind == kind &&
+               entry.second.request_class == RequestClass::kMedia;
+      });
+  return std::cmp_less(in_flight, config_.max_media_requests_per_stream);
+}
+
+void SegmentFetcher::Impl::HoldMediaSlotForDecision(StreamKind kind) {
+  Stream& stream = StreamOf(kind);
+  if (stream.awaiting_decision) {
+    return;
+  }
+  stream.awaiting_decision = true;
+  const std::weak_ptr<Impl> weak = weak_from_this();
+  static_cast<void>(deps_.runner->PostTask([weak, kind] {
+    if (const std::shared_ptr<Impl> self = weak.lock()) {
+      self->StreamOf(kind).awaiting_decision = false;
+      self->Schedule();
+    }
+  }));
 }
 
 absl::Status SegmentFetcher::Impl::FinishBody(StreamKind kind, Request& request,
@@ -1968,7 +2034,7 @@ void SegmentFetcher::Impl::HandleComplete(
     }
     item->index_base_url = std::move(*index_base_url);
   }
-  RecordTransferSample(kind, request, metrics);
+  RecordTransferSample(id, kind, request, metrics);
   const absl::Status finish_status = FinishBody(kind, request, *item);
   if (!finish_status.ok()) {
     FailRequest(id, finish_status);
@@ -1984,7 +2050,12 @@ void SegmentFetcher::Impl::HandleComplete(
   }
   item->state = ItemState::kDone;
   CacheCompletedItem(*item);
+  const bool reports_to_timing =
+      request.request_class == RequestClass::kMedia && deps_.timing != nullptr;
   ReleaseRequest(id, false);
+  if (reports_to_timing) {
+    HoldMediaSlotForDecision(kind);
+  }
   Schedule();
 }
 

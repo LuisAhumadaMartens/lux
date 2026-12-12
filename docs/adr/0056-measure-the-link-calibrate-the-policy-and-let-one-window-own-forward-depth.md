@@ -106,8 +106,10 @@ its first chunk. The window's busy time is the length of the union of those inte
 one second count as one second, not four. When a transfer completes and the window holds at least
 `abr.bandwidth.min_sample_bytes`, the meter returns a `LinkSample` (bytes, busy time, and that transfer's time to
 first byte) and opens a new window at the completion time. A smaller window stays open, so short segments merge
-into one sample instead of being dropped. Bytes from a transfer the transport marks as a cache hit are removed
-from the window. Timestamps that go backwards are clamped to the window start, and a window with no busy time
+into one sample instead of being dropped. The transport reports a cache hit only when the transfer completes, so
+the meter releases a closed window as a sample once every transfer that delivered bytes into it has completed or
+been abandoned. Bytes and busy time of a transfer the transport marks as a cache hit are removed from the window
+that holds them, whenever it completes. Timestamps that go backwards are clamped to the window start, and a window with no busy time
 yields no sample.
 
 The estimator keeps its dual EWMA, its time-to-first-byte estimate and its weighting by sample duration. Busy time

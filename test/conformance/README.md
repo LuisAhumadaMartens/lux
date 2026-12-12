@@ -350,6 +350,10 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
   setting with `--set`. Software decoding (`decode.prefer_hardware=never`) is always selected, so that stamps are
   readable. A progressive clip plays from a file URL and any other clip from a loopback HTTP server that answers
   range requests.
+- `PLAIN_MANIFEST` serves the entry manifest at the extensionless path `/manifest` with media type `text/plain`.
+  The `headless_plain` cases use this transport for the stamped HLS MPEG-TS and DASH ladders and check that
+  all frames reach the sink in order without playback stalling. The DASH case is registered when the configured
+  `ffprobe` supports the DASH demuxer. Set `FFPROBE` before configuring and running the tests if needed.
 - `ATTEMPTS <n>` (default 3) repeats a run whose check fails, up to n times, and passes when one attempt passes: the
   rules measure real time, which a busy machine disturbs. A fault that is really there fails every attempt, and the
   earlier attempts stay in `attempt-<n>/` next to the last one. Playing tests take a lock, so that they do not

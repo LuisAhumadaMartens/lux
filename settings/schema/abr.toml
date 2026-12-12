@@ -12,7 +12,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "next_load"
 since = "0.1.0"
-description = "Minimum body size for a bandwidth sample, filtering manifests, keys and likely cache hits. The default is 16 KiB; #119 consumes this value."
+description = "Minimum bytes the link must carry before the fetcher reports a bandwidth sample, and the smallest sample the bandwidth estimator accepts; a smaller window joins the next sample. Manifests and cache hits add no bytes. The default is 16 KiB."
 
 [[settings]]
 key = "abr.rendition_exclusion_ms"
@@ -38,7 +38,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "next_load"
 since = "0.1.0"
-description = "Half-life of the fast exponentially weighted bandwidth estimate, which reacts quickly to drops. ADR-0033 fixes the key and unit. The 2000 ms default is provisional, taken from the Shaka Player estimator, until #119 and #122 tune it. #119 owns the estimator and its relationship to the slow half-life."
+description = "Half-life of the fast exponentially weighted bandwidth estimate, which reacts quickly to drops. ADR-0033 fixes the key and unit. The 2000 ms default is taken from the Shaka Player estimator. A new load applies the value to the player's estimator and keeps what it has measured."
 
 [[settings]]
 key = "abr.estimator.slow_half_life_ms"
@@ -51,7 +51,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "next_load"
 since = "0.1.0"
-description = "Half-life of the slow exponentially weighted bandwidth estimate, which smooths steady-state noise. ADR-0033 fixes the key and unit. The 5000 ms default is provisional, taken from the Shaka Player estimator, until #119 and #122 tune it. #119 validates that it is not shorter than the fast half-life."
+description = "Half-life of the slow exponentially weighted bandwidth estimate, which smooths steady-state noise. ADR-0033 fixes the key and unit. The 5000 ms default is taken from the Shaka Player estimator."
 
 [[settings]]
 key = "abr.switch_buffer_ms"
@@ -64,7 +64,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "next_load"
 since = "0.1.0"
-description = "Buffered media required before the selection logic may switch up to a higher rendition. ADR-0033 renames the issue's seconds key to milliseconds. The 8000 ms default is provisional until #120 and #122 tune it. Switching down is never gated by this value."
+description = "Buffered media required before the selection logic may switch up to a higher rendition. ADR-0033 renames the issue's seconds key to milliseconds. The 8000 ms default applies from the next load. Switching down is never gated by this value."
 
 [[settings]]
 key = "abr.max_height"
@@ -103,7 +103,7 @@ audience = "integrator"
 stability = "experimental"
 apply = "next_load"
 since = "0.1.0"
-description = "Bandwidth estimate in bit/s used before any sample exists, unless the app supplies a persisted estimate. The 1000000 bit/s default is provisional, in line with common player defaults, until #119 and #122 tune it. Startup picks the highest rendition that fits a conservative fraction of it."
+description = "Bandwidth estimate in bit/s used before any sample exists, unless the app supplies a persisted estimate. The 1000000 bit/s default is in line with common player defaults. Startup picks the highest rendition that fits 0.70 of the estimate, which is this value until the player has measured a sample."
 
 [[settings]]
 key = "abr.enabled"

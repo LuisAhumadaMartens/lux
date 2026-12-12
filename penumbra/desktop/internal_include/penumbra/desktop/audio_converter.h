@@ -45,6 +45,7 @@ struct ConvertedAudio {
   int32_t sample_rate = 0;
   int32_t channel_count = 0;
   std::vector<float> samples;
+  TimeDelta content_duration = TimeDelta::Zero();
 };
 
 class AudioConverter final {
@@ -72,7 +73,8 @@ class AudioConverter final {
   absl::Status ValidateInput(const DecodedAudioBuffer& input) const;
   absl::Status ConfigureResampler(const DecodedAudioBuffer& input,
                                   uint64_t input_channel_mask);
-  void PostProcess(ConvertedAudio& output);
+  void SetContentSpan(ConvertedAudio& output);
+  void PostProcess(ConvertedAudio& output, bool end_of_stream);
   std::unique_ptr<State> state_;
 };
 
