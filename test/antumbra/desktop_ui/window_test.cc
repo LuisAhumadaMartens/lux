@@ -350,6 +350,30 @@ TEST_F(DesktopWindowLifetimeTest, KeyboardMuteControlsPlayer) {
   EXPECT_FALSE(player_->muted());
 }
 
+TEST_F(DesktopWindowLifetimeTest, KeyboardCCyclesCaptions) {
+  auto sink = CreateSink();
+  if (sink == nullptr) {
+    GTEST_SKIP() << "Windowed GPU presenter unavailable";
+  }
+  auto track = player_->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
+                                     "English captions", "en");
+  static_cast<void>(window_->RenderFrame());
+  using umbra::player::TextTrackMode;
+  ASSERT_EQ(track->mode(), TextTrackMode::kDisabled);
+
+  SDL_Event event{};
+  event.type = SDL_EVENT_KEY_DOWN;
+  event.key.key = SDLK_C;
+  event.key.down = true;
+  ASSERT_TRUE(SDL_PushEvent(&event));
+  ASSERT_TRUE(window_->PumpEvents());
+  EXPECT_EQ(track->mode(), TextTrackMode::kShowing);
+
+  ASSERT_TRUE(SDL_PushEvent(&event));
+  ASSERT_TRUE(window_->PumpEvents());
+  EXPECT_EQ(track->mode(), TextTrackMode::kDisabled);
+}
+
 TEST_F(DesktopWindowLifetimeTest, RefreshesShowingCuesAndUserPreferences) {
   auto sink = CreateSink();
   if (sink == nullptr) {
@@ -950,6 +974,49 @@ TEST_F(DesktopWindowSeekTest, ChoosingAnAudioTrackFromTheMenuSwitchesIt) {
     EXPECT_FALSE(tracks.at(0).enabled);
     EXPECT_TRUE(tracks.at(1).enabled);
   });
+}
+
+TEST_F(DesktopWindowSeekTest, CaptionsAndSpeedAreSelectableInTheWindowMenu) {
+  Prepare();
+  std::shared_ptr<umbra::player::TextTrack> track;
+  Do([&] {
+    track = player_->AddTextTrack(umbra::player::TextTrackKind::kCaptions,
+                                  "English captions", "en");
+  });
+  ASSERT_NE(track, nullptr);
+  Dispatch();
+
+  const auto open_settings = [this] {
+    Do([this] {
+      Driver().Dispatch(
+          umbra::ui::Activate{.id = umbra::ui::ControlId::kSettings});
+    });
+    Frame();
+  };
+  const auto click_row = [this](std::string_view label) {
+    const DesktopUi* ui = internal::DesktopWindowAccess::Ui(*window_);
+    ASSERT_NE(ui, nullptr);
+    const auto& menu = ui->GetLayout().menu;
+    ASSERT_TRUE(menu.has_value());
+    const auto row = std::ranges::find_if(menu->rows, [label](const auto& row) {
+      return !row.header && row.label.text == label;
+    });
+    ASSERT_NE(row, menu->rows.end()) << label;
+    const Point target = row->hit.Centre();
+    Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_DOWN, target.x, target.y));
+    Send(MouseButton(SDL_EVENT_MOUSE_BUTTON_UP, target.x, target.y));
+    Frame();
+  };
+
+  open_settings();
+  ASSERT_NO_FATAL_FAILURE(click_row("Captions"));
+  ASSERT_NO_FATAL_FAILURE(click_row("English captions"));
+  Do([&] { EXPECT_EQ(track->mode(), umbra::player::TextTrackMode::kShowing); });
+
+  open_settings();
+  ASSERT_NO_FATAL_FAILURE(click_row("Speed"));
+  ASSERT_NO_FATAL_FAILURE(click_row("1.5×"));
+  Do([this] { EXPECT_DOUBLE_EQ(player_->playback_rate(), 1.5); });
 }
 
 class CountingFrames final : public penumbra::VideoFrameSource {
