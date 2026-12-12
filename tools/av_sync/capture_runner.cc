@@ -122,6 +122,7 @@ bool WriteCapture(const std::filesystem::path& path,
                   double rate) {
   const auto video = capture.Video();
   const auto audio = capture.Audio();
+  const auto timing = capture.PresenterTiming();
   if (video.empty() || audio.empty() || capture.SampleRate() <= 0) {
     return false;
   }
@@ -138,7 +139,19 @@ bool WriteCapture(const std::filesystem::path& path,
     "playback_rate": )"
          << rate << R"(,
     "startup_capture_ms": )"
-         << video.front().present_ms << R"(
+         << video.front().present_ms << R"(,
+    "presenter_iterations": )"
+         << timing.iterations << R"(,
+    "presenter_frames": )"
+         << timing.presented << R"(,
+    "presenter_oversleep_p95_ms": )"
+         << timing.oversleep_p95_ms << R"(,
+    "presenter_oversleep_max_ms": )"
+         << timing.oversleep_max_ms << R"(,
+    "presenter_cost_p95_ms": )"
+         << timing.present_cost_p95_ms << R"(,
+    "presenter_cost_max_ms": )"
+         << timing.present_cost_max_ms << R"(
   },
   "calibration": {"offset_ms": 0.0, "uncertainty_ms": 1.0},
   "frames": [

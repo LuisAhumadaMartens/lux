@@ -17,7 +17,7 @@ export const demoFiles = Object.freeze([
   "demo.css",
 ]);
 
-export function importSpecifiers(source) {
+export function importSpecifiers(source, { includeAssets = false } = {}) {
   const specifiers = [];
   for (const match of source.matchAll(/(?:^|\n)\s*(?:import|export)\s[^"']*?from\s*["']([^"']+)["']/g)) {
     specifiers.push(match[1]);
@@ -27,6 +27,11 @@ export function importSpecifiers(source) {
   }
   for (const match of source.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) {
     specifiers.push(match[1]);
+  }
+  if (includeAssets) {
+    for (const match of source.matchAll(/\bnew URL\(\s*["'](\.\.?\/[^"']+)["']\s*,\s*import\.meta\.url\s*\)/g)) {
+      specifiers.push(match[1]);
+    }
   }
   return specifiers;
 }
@@ -63,7 +68,7 @@ export function collectSdkFiles(root = repositoryRoot) {
     if (!file.endsWith(".mjs")) {
       continue;
     }
-    for (const specifier of importSpecifiers(readFileSync(path, "utf8"))) {
+    for (const specifier of importSpecifiers(readFileSync(path, "utf8"), { includeAssets: true })) {
       if (specifier.startsWith(".")) {
         queue.push(relative(webRoot, resolve(dirname(path), specifier)));
       }
