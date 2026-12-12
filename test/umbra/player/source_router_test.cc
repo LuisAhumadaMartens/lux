@@ -1533,14 +1533,26 @@ TEST_F(SourceRouterTest, PreviousSourceCaptionDoesNotBlockNewDefault) {
   }
 }
 
-TEST_F(SourceRouterTest,
-       UndeclaredCaptionTrackSurvivesHlsVideoRenditionSwitch) {
+class HlsCaptionSwitchTest : public SourceRouterTest,
+                             public ::testing::WithParamInterface<bool> {};
+
+TEST_P(HlsCaptionSwitchTest, CaptionTrackSurvivesVideoPidChange) {
+  const bool declared = GetParam();
+  const std::string caption_group = declared ? ",CLOSED-CAPTIONS=\"cc\"" : "";
+  const std::string caption_rendition =
+      declared
+          ? "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\","
+            "NAME=\"English captions\",LANGUAGE=\"en\",INSTREAM-ID=\"CC1\"\n"
+          : "";
   const std::string master =
-      "#EXTM3U\n#EXT-X-VERSION:3\n"
+      "#EXTM3U\n#EXT-X-VERSION:3\n" + caption_rendition +
       "#EXT-X-STREAM-INF:BANDWIDTH=200000,RESOLUTION=160x90,"
-      "CODECS=\"avc1.42c00d\"\nhttps://media.test/low.m3u8\n"
+      "CODECS=\"avc1.42c00d\"" +
+      caption_group +
+      "\nhttps://media.test/low.m3u8\n"
       "#EXT-X-STREAM-INF:BANDWIDTH=400000,RESOLUTION=320x180,"
-      "CODECS=\"avc1.42c00d\"\nhttps://media.test/high.m3u8\n";
+      "CODECS=\"avc1.42c00d\"" +
+      caption_group + "\nhttps://media.test/high.m3u8\n";
   std::map<std::string, std::vector<uint8_t>> bodies;
   for (const bool high : {false, true}) {
     const std::string url =
@@ -1622,6 +1634,7 @@ TEST_F(SourceRouterTest,
   ASSERT_NO_FATAL_FAILURE(serve());
   ASSERT_EQ(tracks.length(), 1U);
   const auto caption = tracks.item(0);
+  EXPECT_EQ(caption->label(), declared ? "English captions" : "CC1");
   ASSERT_EQ(caption->mode(), TextTrackMode::kShowing);
   ASSERT_FALSE(caption->cues().empty());
   EXPECT_EQ(caption->cues().front().runs.front().text, "LO");
@@ -1645,6 +1658,12 @@ TEST_F(SourceRouterTest,
   ASSERT_EQ(caption->ActiveCueCount(), 1U);
   EXPECT_EQ(caption->ActiveCueAt(0)->runs.front().text, "HI");
 }
+
+INSTANTIATE_TEST_SUITE_P(CaptionDeclaration, HlsCaptionSwitchTest,
+                         ::testing::Bool(),
+                         [](const ::testing::TestParamInfo<bool>& info) {
+                           return info.param ? "Declared" : "Undeclared";
+                         });
 
 TEST_F(SourceRouterTest, DefaultCaptionSelectionFollowsTheCeaSettings) {
   struct Case {
