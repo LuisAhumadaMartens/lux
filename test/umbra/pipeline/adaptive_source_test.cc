@@ -3375,28 +3375,46 @@ TEST(AdaptiveSourceStartupTest, HlsKeepsTheSelectedMuxedAudioGroup) {
   EXPECT_TRUE(source->SelectedAudioTrackId().empty());
 }
 
-TEST(AdaptiveSourceTest, ManualAndAutomaticVideoSwitchesRemapMuxedAudio) {
+void CheckMuxedAudioQualitySwitches(bool anonymous) {
   const std::string url = "https://cdn.example/master.m3u8";
   manifest::HlsParserOptions options;
   options.base_uri = url;
+  const std::string high_spanish =
+      anonymous ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"high\",NAME=\"Spanish\","
+                  "LANGUAGE=\"es\"\n"
+                : "";
+  const std::string other_spanish =
+      anonymous
+          ? "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"low\",NAME=\"Spanish\","
+            "LANGUAGE=\"es\"\n"
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"described\",NAME=\"Spanish\","
+            "LANGUAGE=\"es\"\n"
+          : "";
   auto presentation = manifest::ParseHlsPlaylist(
-      "#EXTM3U\n"
-      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"low\",NAME=\"English\","
-      "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES\n"
-      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"high\",NAME=\"English\","
-      "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES\n"
-      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"described\",NAME=\"English\","
-      "LANGUAGE=\"en\",CHARACTERISTICS=\"public.accessibility.describes-"
-      "video\"\n"
-      "#EXT-X-STREAM-INF:BANDWIDTH=400000,CODECS=\"avc1.64001f,mp4a.40.2\","
-      "AUDIO=\"low\"\nlow.m3u8\n"
-      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS=\"avc1.64001f,mp4a.40.2\","
-      "AUDIO=\"high\"\nhigh.m3u8\n"
-      "#EXT-X-STREAM-INF:BANDWIDTH=4000000,CODECS=\"avc1.64001f,mp4a.40.2\","
-      "AUDIO=\"described\"\ndescribed.m3u8\n",
+      "#EXTM3U\n" + high_spanish +
+          "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"low\",NAME=\"English\","
+          "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES\n"
+          "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"high\",NAME=\"English\","
+          "LANGUAGE=\"en\",DEFAULT=NO,AUTOSELECT=NO\n"
+          "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"described\",NAME=\"English\","
+          "LANGUAGE=\"en\",DEFAULT=YES,AUTOSELECT=YES,CHARACTERISTICS=\"public."
+          "accessibility.describes-"
+          "video\"\n" +
+          other_spanish +
+          "#EXT-X-STREAM-INF:BANDWIDTH=400000,CODECS=\"avc1.64001f,mp4a.40.2\","
+          "AUDIO=\"low\"\nlow.m3u8\n"
+          "#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS=\"avc1.64001f,mp4a.40."
+          "2\","
+          "AUDIO=\"high\"\nhigh.m3u8\n"
+          "#EXT-X-STREAM-INF:BANDWIDTH=4000000,CODECS=\"avc1.64001f,mp4a.40."
+          "2\","
+          "AUDIO=\"described\"\ndescribed.m3u8\n",
       options);
   ASSERT_TRUE(presentation.ok()) << presentation.status();
-  const auto audio_id = [](std::string group) {
+  const auto audio_id = [anonymous](std::string group) {
+    if (anonymous) {
+      return manifest::HlsEmbeddedAudioTrackId(group).Value();
+    }
     return manifest::HlsRenditionTrackId(
                {.type = manifest::RenditionType::kAudio,
                 .group_id = std::move(group),
@@ -3473,7 +3491,8 @@ TEST(AdaptiveSourceTest, ManualAndAutomaticVideoSwitchesRemapMuxedAudio) {
         std::ranges::find(updated, true, &umbra::player::AudioTrack::enabled);
     ASSERT_NE(remapped, updated.end());
     EXPECT_EQ(remapped->id, audio_id("high"));
-    EXPECT_EQ(remapped->language, "en");
+    EXPECT_EQ(remapped->language, anonymous ? "" : "en");
+    EXPECT_EQ(remapped->label, anonymous ? "Embedded audio" : "English");
     if (!automatic) {
       runner->PostTask(
           [&] { EXPECT_TRUE((*source)->ClearVideoTrackSelection()); });
@@ -3484,6 +3503,15 @@ TEST(AdaptiveSourceTest, ManualAndAutomaticVideoSwitchesRemapMuxedAudio) {
     runner->PostTask([&] { (*source)->Close(); });
     environment.RunUntilIdle();
   }
+}
+
+TEST(AdaptiveSourceTest, ManualAndAutomaticVideoSwitchesRemapMuxedAudio) {
+  CheckMuxedAudioQualitySwitches(false);
+}
+
+TEST(AdaptiveSourceTest,
+     ManualAndAutomaticVideoSwitchesRemapAnonymousMuxedAudio) {
+  CheckMuxedAudioQualitySwitches(true);
 }
 
 TEST(AdaptiveSourceTest, CmsdHintsCapAutomaticVideoRendition) {

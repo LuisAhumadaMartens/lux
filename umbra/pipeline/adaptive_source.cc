@@ -239,6 +239,21 @@ std::shared_ptr<const manifest::Track> AudioForVideo(
     return audio;
   }
   if (audio->IsMuxedAudio()) {
+    const auto& declarations =
+        std::get<manifest::HlsTrackExtension>(audio->extension)
+            .embedded_audio_declarations;
+    const auto group = HlsAudioGroup(video);
+    if (!declarations.empty() && group) {
+      auto candidate =
+          FindTrackOfType(presentation, penumbra::StreamType::kAudio,
+                          manifest::HlsEmbeddedAudioTrackId(*group));
+      if (candidate != nullptr && candidate->IsMuxedAudio() &&
+          std::get<manifest::HlsTrackExtension>(candidate->extension)
+                  .embedded_audio_declarations == declarations) {
+        return candidate;
+      }
+      return nullptr;
+    }
     for (const auto& period : presentation.periods) {
       const auto* set = period->FindSwitchingSetOf(audio->id);
       if (set == nullptr) {

@@ -1677,17 +1677,36 @@ class HlsParser {
   }
 
   struct EmbeddedAudioGroup {
-    std::size_t declarations = 0;
+    std::vector<const HlsRendition*> declarations;
     bool published = false;
     bool is_default = false;
     bool autoselect = false;
   };
+
+  static std::string EmbeddedDeclarationKey(const HlsRendition& rendition) {
+    std::string key =
+        absl::StrCat(rendition.name, "\n", rendition.language.value_or(""),
+                     "\n", rendition.associated_language.value_or(""));
+    absl::StrAppend(&key, "\n", rendition.channels.value_or(""), "\n",
+                    rendition.in_stream_id.value_or(""));
+    auto characteristics = rendition.characteristics;
+    std::ranges::sort(characteristics);
+    for (const auto& characteristic : characteristics) {
+      absl::StrAppend(&key, "\n", characteristic);
+    }
+    return key;
+  }
 
   static SwitchingSet AnonymousEmbeddedAudio(std::string_view group,
                                              const EmbeddedAudioGroup& flags) {
     HlsTrackExtension extension;
     extension.audio_group = group;
     extension.muxed_audio = true;
+    for (const HlsRendition* rendition : flags.declarations) {
+      extension.embedded_audio_declarations.push_back(
+          EmbeddedDeclarationKey(*rendition));
+    }
+    std::ranges::sort(extension.embedded_audio_declarations);
     Track track;
     track.id = HlsEmbeddedAudioTrackId(group);
     track.extension = std::move(extension);
@@ -1707,7 +1726,7 @@ class HlsParser {
     for (const HlsRendition& rendition : hls_.renditions) {
       if (rendition.type == RenditionType::kAudio && !rendition.uri) {
         auto& group = embedded[rendition.group_id];
-        ++group.declarations;
+        group.declarations.push_back(&rendition);
         group.is_default = group.is_default || rendition.is_default;
         group.autoselect = group.autoselect || rendition.autoselect;
       }
@@ -1727,7 +1746,7 @@ class HlsParser {
       if (*rendition_type == RenditionType::kAudio &&
           !Get(rendition.attributes, "URI") &&
           embedded_group != embedded.end() &&
-          embedded_group->second.declarations > 1) {
+          embedded_group->second.declarations.size() > 1) {
         auto& flags = embedded_group->second;
         if (!flags.published) {
           SwitchingSet set = AnonymousEmbeddedAudio(*group, flags);

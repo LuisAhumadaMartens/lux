@@ -485,6 +485,75 @@ TEST(HlsParserTest, SeveralEmbeddedRenditionsShareOneAnonymousAudioTrack) {
   }
 }
 
+TEST(HlsParserTest, AnonymousAudioSetPreservesGroupDeclarationsAndFlags) {
+  const auto group = [](std::string_view id, std::string_view language,
+                        std::string_view flags) {
+    const std::string tag =
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"" + std::string(id) + "\",";
+    return tag + "NAME=\"A\",LANGUAGE=\"en\"\n" + tag +
+           R"(NAME="B",LANGUAGE=")" + std::string(language) + "\"" +
+           std::string(flags) + "\n";
+  };
+  auto parsed = ParseHlsPlaylist(
+      "#EXTM3U\n" + group("low", "es", ",DEFAULT=YES,AUTOSELECT=YES") +
+      group("high", "es", ",DEFAULT=YES,AUTOSELECT=YES") +
+      group("french", "fr", ",DEFAULT=YES,AUTOSELECT=YES") +
+      group("manual", "es", "") +
+      "#EXT-X-STREAM-INF:BANDWIDTH=300000,AUDIO=\"low\"\nlow.m3u8\n");
+  ASSERT_TRUE(parsed.ok()) << parsed.status();
+  ASSERT_TRUE(parsed->hls.has_value());
+  EXPECT_EQ(parsed->hls->renditions.size(), 8U);
+  const auto& period = *parsed->periods.front();
+  const auto* low = period.FindSwitchingSetOf(HlsEmbeddedAudioTrackId("low"));
+  const auto* high = period.FindSwitchingSetOf(HlsEmbeddedAudioTrackId("high"));
+  const auto* french =
+      period.FindSwitchingSetOf(HlsEmbeddedAudioTrackId("french"));
+  const auto* manual =
+      period.FindSwitchingSetOf(HlsEmbeddedAudioTrackId("manual"));
+  ASSERT_NE(low, nullptr);
+  ASSERT_NE(french, nullptr);
+  ASSERT_NE(manual, nullptr);
+  ASSERT_NE(high, nullptr);
+  EXPECT_NE(low->id, high->id);
+  const auto declarations = [](const SwitchingSet* set) -> const auto& {
+    return std::get<HlsTrackExtension>(set->tracks.front()->extension)
+        .embedded_audio_declarations;
+  };
+  EXPECT_EQ(declarations(low), declarations(high));
+  EXPECT_EQ(declarations(low), declarations(manual));
+  EXPECT_NE(declarations(low), declarations(french));
+  EXPECT_NE(french, low);
+  EXPECT_NE(manual, low);
+  EXPECT_TRUE(low->is_default);
+  EXPECT_TRUE(low->autoselect);
+  EXPECT_FALSE(manual->is_default);
+  EXPECT_FALSE(manual->autoselect);
+}
+
+TEST(HlsParserTest, AnonymousAudioIdentitySurvivesGroupChangesAndLongNames) {
+  const auto group = [](std::string_view id) {
+    const std::string tag =
+        "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"" + std::string(id) + "\",NAME=\"";
+    return tag + "English\",LANGUAGE=\"en\"\n" + tag +
+           std::string(kMaxIdBytes, 'x') + "\",LANGUAGE=\"es\"\n";
+  };
+  const std::string video =
+      "#EXT-X-STREAM-INF:BANDWIDTH=300000,AUDIO=\"current\"\nlow.m3u8\n";
+  auto before =
+      ParseHlsPlaylist("#EXTM3U\n" + group("alpha") + group("current") + video);
+  auto after =
+      ParseHlsPlaylist("#EXTM3U\n" + group("current") + group("zulu") + video);
+  ASSERT_TRUE(before.ok()) << before.status();
+  ASSERT_TRUE(after.ok()) << after.status();
+  const auto track = HlsEmbeddedAudioTrackId("current");
+  const auto* original = before->periods.front()->FindSwitchingSetOf(track);
+  const auto* updated = after->periods.front()->FindSwitchingSetOf(track);
+  ASSERT_NE(original, nullptr);
+  ASSERT_NE(updated, nullptr);
+  EXPECT_EQ(original->id, updated->id);
+  EXPECT_EQ(*original->tracks.front(), *updated->tracks.front());
+}
+
 TEST(HlsParserTest, KeepsTheExternalAudioWhenAMuxedDeclarationRepeatsItsId) {
   const std::string tag =
       R"(#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="Main")";

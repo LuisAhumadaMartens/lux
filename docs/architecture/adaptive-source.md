@@ -50,7 +50,7 @@ content-steering clones when a pathway ID and resolved index are available.
 Manual audio selection checks the selected video's allowed audio switching
 sets. A muxed track also belongs to a specific audio group. When a manual or
 automatic quality switch changes groups, the source looks for a muxed track
-in the same switching set in the destination group. The parser groups named
+with matching declarations in the destination group. The parser groups named
 renditions by name, language and characteristics. A match keeps audio on the
 video fetch and updates the enabled track ID. A quality without a matching
 muxed track is ineligible. For external audio, the source checks the video's
@@ -61,7 +61,11 @@ of the embedded audio track. When several renditions in the group lack a URI,
 the menu offers one entry labelled ‘Embedded audio’. The source routes the
 first audio stream exposed by the demuxer, including in an audio-only
 variant. The manifest supplies no mapping from its stream ID to the rendition
-names. Each group has its own ID for this unnamed selection.
+names. Each group has its own track ID and switching set for this unnamed
+selection. Two such tracks match when their URI-less declarations agree on
+name, language, associated language, channels, in-stream ID and
+characteristics, in any declaration order. Each group keeps its own default
+and autoselect flags. A quality switch enables the destination track ID.
 When the embedded rendition is the group default, a matching language
 preference chooses it ahead of an alternate in the same language. A
 preference that matches only an external rendition selects that rendition.

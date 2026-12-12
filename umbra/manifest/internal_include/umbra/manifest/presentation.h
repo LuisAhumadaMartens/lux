@@ -128,6 +128,7 @@ struct HlsTrackExtension {
   bool i_frames_only = false;
   HdcpLevel hdcp_level = HdcpLevel::kUnspecified;
   bool muxed_audio = false;
+  std::vector<std::string> embedded_audio_declarations;
 
   friend bool operator==(const HlsTrackExtension&,
                          const HlsTrackExtension&) = default;
