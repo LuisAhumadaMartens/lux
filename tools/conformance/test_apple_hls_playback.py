@@ -235,6 +235,28 @@ class BipBopSwitch(unittest.TestCase):
         with self.assertRaisesRegex(assets.AssetError, "video interrupted"):
             apple_hls_playback.check_bipbop_video(log)
 
+    def test_the_quality_switch_must_reach_the_video_output(self):
+        frames = range(0, 35_000_001, 250_000)
+        for new_rendition_presented in (True, False):
+            lines = [json.dumps({"kind": "header", "schema": 1, "producer": "test"}),
+                     record("rendition", 0, track=1, pts_us=0, index=0, bitrate=400_000)]
+            for pts in frames:
+                time = pts * 1000 + 2
+                if pts == 15_000_000:
+                    lines.append(record("media_event", time - 1, event="videotrackschange", current_time_us=pts))
+                if pts == 18_000_000 and new_rendition_presented:
+                    lines.append(record("rendition", time - 1, track=1, pts_us=pts, index=1, bitrate=900_000))
+                lines.append(record("video_presented", time, track=1, pts_us=pts))
+            if not new_rendition_presented:
+                lines.append(record("rendition", time + 1, track=1, pts_us=18_000_000, index=1, bitrate=900_000))
+            log = evidence.read_log("\n".join(lines) + "\n")
+            with self.subTest(new_rendition_presented=new_rendition_presented):
+                if new_rendition_presented:
+                    apple_hls_playback.check_bipbop_video(log)
+                else:
+                    with self.assertRaisesRegex(assets.AssetError, "no change from video rendition 0 to 1"):
+                        apple_hls_playback.check_bipbop_video(log)
+
 
 if __name__ == "__main__":
     unittest.main()

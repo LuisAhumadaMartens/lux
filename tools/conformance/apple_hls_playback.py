@@ -197,8 +197,27 @@ def check_bipbop_video(log):
                15_000_000 <= record.get("current_time_us", 0) < 16_000_000
                for record in log.of_kind("media_event")):
         raise assets.AssetError("no video track change while alternate audio was playing")
+    renditions = log.of_kind("rendition")
+    before = presented_renditions(frames, renditions, 12_000_000, 14_000_000)
+    after = presented_renditions(frames, renditions, 22_000_000, 24_000_000)
+    if before != {0} or after != {1}:
+        raise assets.AssetError("no change from video rendition 0 to 1 while alternate audio was playing")
     if log.of_kind("seek"):
         raise assets.AssetError("the audio round trip restarted playback")
+
+
+def presented_renditions(frames, renditions, start, end):
+    indices = set()
+    for frame in frames:
+        pts = frame.get("pts_us")
+        if start <= pts < end:
+            index = next((record.get("index") for record in reversed(renditions)
+                          if record.line < frame.line and record.ticket == frame.ticket and
+                          record.get("track") == frame.get("track") and
+                          record.get("pts_us") is not None and record.get("pts_us") <= pts), None)
+            if index is not None:
+                indices.add(index)
+    return indices
 
 
 def play_audio_switch(executable, url):

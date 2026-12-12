@@ -1503,6 +1503,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
       RefreshHlsSelection();
       if (group_changed) {
+        retain_muxed_audio_ = HasSelectableMuxedAudio();
         PublishTrackList();
       }
       if (!closed_ && epoch == seek_epoch_) {
@@ -3519,10 +3520,14 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       return;
     }
     stream.track_id = PipelineTrack(type);
-    if (type == penumbra::StreamType::kAudio && retain_muxed_audio_) {
+    if (type == penumbra::StreamType::kAudio &&
+        (retain_muxed_audio_ ||
+         (kind == fetch::StreamKind::kVideo && audio_track_ != nullptr &&
+          audio_track_->IsMuxedAudio()))) {
       demux_announced_.at(static_cast<size_t>(kind))[demux_track_id] =
           std::make_shared<const penumbra::StreamInfo>(stream);
-      if (kind == fetch::StreamKind::kVideo && !muxed_audio_) {
+      if (retain_muxed_audio_ && kind == fetch::StreamKind::kVideo &&
+          !muxed_audio_) {
         return;
       }
     }

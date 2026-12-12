@@ -11315,6 +11315,44 @@ TEST(AdaptiveSourceRestartTest,
   EXPECT_FALSE(fixture.sink->error.has_value());
 }
 
+TEST(AdaptiveSourceRestartTest, RetainsMuxedAudioAfterSwitchingToAMixedGroup) {
+  const std::string url = "https://cdn.example/master.m3u8";
+  manifest::HlsParserOptions options;
+  options.base_uri = url;
+  auto presentation = manifest::ParseHlsPlaylist(
+      "#EXTM3U\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"low\",NAME=\"Muxed\",DEFAULT=YES\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"high\",NAME=\"Muxed\",DEFAULT=YES\n"
+      "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"high\",NAME=\"Other\",URI=\"other."
+      "m3u8\"\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=400000,CODECS=\"avc1.64001f,mp4a.40.2\","
+      "AUDIO=\"low\"\nlow.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=2500000,CODECS=\"avc1.64001f,mp4a.40.2\","
+      "AUDIO=\"high\"\nhigh.m3u8\n",
+      options);
+  ASSERT_TRUE(presentation.ok()) << presentation.status();
+  RestartFixture fixture;
+  const auto playlist = ToBytes(
+      "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nclip.ts\n"
+      "#EXTINF:2,\nclip.ts\n#EXT-X-ENDLIST\n");
+  fixture.transport->Add("https://cdn.example/low.m3u8", playlist);
+  fixture.transport->Add("https://cdn.example/high.m3u8", playlist);
+  fixture.transport->Add("https://cdn.example/clip.ts",
+                         ReadFixture("h264_aac.ts"));
+  ASSERT_TRUE(fixture.Open(std::move(*presentation), url));
+  ASSERT_TRUE(fixture.ReleaseUntilOpened());
+  fixture.Request(1, 1);
+  ASSERT_EQ(fixture.Take(1).size(), 1U);
+  const auto& variants = fixture.sink->description.video_tracks;
+  const auto high = std::ranges::find(variants, 2'500'000,
+                                      &umbra::player::VideoTrack::bitrate_bps);
+  ASSERT_NE(high, variants.end());
+  ASSERT_TRUE(fixture.SelectVideo(high->id));
+  fixture.ReleaseAll();
+  EXPECT_FALSE(fixture.sink->error.has_value());
+  EXPECT_TRUE(fixture.Restart(2, 2000, 2400));
+}
+
 TEST(AdaptiveSourceRestartTest, AudioOnlyVariantRoutesOneEmbeddedStream) {
   const std::string url = "https://cdn.example/master.m3u8";
   manifest::HlsParserOptions options;
