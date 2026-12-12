@@ -210,7 +210,8 @@ class VideoToolboxWindowTest : public ::testing::Test {
 
   void VerifyDecodedSurfaces(std::string_view fixture, CodecId codec,
                              std::string_view decoder,
-                             std::optional<PixelFormat> expected_layout);
+                             std::optional<PixelFormat> expected_layout,
+                             std::optional<size_t> expected_frame_count);
 
   absl::Status Refresh(bool submit) {
     WindowPresenter* const presenter = observer_.Attached();
@@ -273,7 +274,8 @@ TEST_F(VideoToolboxWindowTest, AutoOnTheMetalPresenterImportsHardwareFrames) {
 
 void VideoToolboxWindowTest::VerifyDecodedSurfaces(
     std::string_view fixture, CodecId codec, std::string_view decoder,
-    std::optional<PixelFormat> expected_layout) {
+    std::optional<PixelFormat> expected_layout,
+    std::optional<size_t> expected_frame_count) {
   if (!VideoToolboxProbe().IsHardwareDecodeSupported(codec)) {
     GTEST_SKIP() << "Hardware decoding unavailable for " << decoder;
   }
@@ -285,6 +287,9 @@ void VideoToolboxWindowTest::VerifyDecodedSurfaces(
   ASSERT_NE(presenter, nullptr);
   std::vector<DecodedVideoFrame> frames;
   ASSERT_NO_FATAL_FAILURE(Decode(fixture, codec, decoder, frames));
+  if (expected_frame_count.has_value()) {
+    ASSERT_EQ(frames.size(), *expected_frame_count);
+  }
   ASSERT_TRUE(sink_->Start(std::make_shared<QueuedFrames>(frames)).ok());
 
   std::vector<uint64_t> present_ns;
@@ -356,17 +361,18 @@ void VideoToolboxWindowTest::VerifyDecodedSurfaces(
 TEST_F(VideoToolboxWindowTest, DecodedSurfacesReachTheDisplay) {
   const char* fixture = SDL_getenv("LUX_DECODE_SPIKE_FIXTURE");
   VerifyDecodedSurfaces(fixture != nullptr ? fixture : "h264_high_bframes.mp4",
-                        CodecId::kH264, "videotoolbox.h264", std::nullopt);
+                        CodecId::kH264, "videotoolbox.h264", std::nullopt,
+                        std::nullopt);
 }
 
 TEST_F(VideoToolboxWindowTest, HevcMainSurfacesReachTheDisplay) {
   VerifyDecodedSurfaces("hevc_main_bframes.mp4", CodecId::kHevc,
-                        "videotoolbox.hevc", PixelFormat::kNv12);
+                        "videotoolbox.hevc", PixelFormat::kNv12, 24U);
 }
 
 TEST_F(VideoToolboxWindowTest, HevcMain10SurfacesReachTheDisplay) {
   VerifyDecodedSurfaces("hevc_main10_bframes.mp4", CodecId::kHevc,
-                        "videotoolbox.hevc", PixelFormat::kP010);
+                        "videotoolbox.hevc", PixelFormat::kP010, 24U);
 }
 
 TEST_F(VideoToolboxWindowTest, NeverOnTheMetalPresenterOffersNoHardware) {
