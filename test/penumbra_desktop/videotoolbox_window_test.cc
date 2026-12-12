@@ -170,28 +170,28 @@ class VideoToolboxWindowTest : public ::testing::Test {
     return true;
   }
 
-  void DecodeH264(std::string_view fixture,
-                  std::vector<DecodedVideoFrame>& frames) {
+  void Decode(std::string_view fixture, CodecId codec, std::string_view name,
+              std::vector<DecodedVideoFrame>& frames) {
     const auto statistics = control_->GetPresenterStatistics();
     ASSERT_TRUE(statistics.has_value());
     ASSERT_EQ(statistics->choice.backend, PresenterBackend::kMetal);
 
     const auto candidates = port_->GetDecoderCandidates(StreamType::kVideo);
     ASSERT_TRUE(candidates.ok()) << candidates.status();
-    const auto first_h264 = std::ranges::find_if(
-        *candidates, [](const DecoderCandidate& candidate) {
-          return std::ranges::find(candidate.codecs, CodecId::kH264) !=
+    const auto first_for_codec = std::ranges::find_if(
+        *candidates, [codec](const DecoderCandidate& candidate) {
+          return std::ranges::find(candidate.codecs, codec) !=
                  candidate.codecs.end();
         });
-    ASSERT_NE(first_h264, candidates->end());
-    ASSERT_EQ(first_h264->name, "videotoolbox.h264");
+    ASSERT_NE(first_for_codec, candidates->end());
+    ASSERT_EQ(first_for_codec->name, name);
 
     const auto clip = decode_test::ReadFirstStream(fixture, StreamType::kVideo);
     ASSERT_TRUE(clip.ok()) << clip.status();
-    ASSERT_EQ(clip->info.codec, CodecId::kH264);
+    ASSERT_EQ(clip->info.codec, codec);
     auto events = std::make_shared<decode_test::EventCollector>();
     auto decoder = port_->CreateDecoder(
-        *first_h264, decode_test::ConfigOf(*clip), 1, events);
+        *first_for_codec, decode_test::ConfigOf(*clip), 1, events);
     ASSERT_TRUE(decoder.ok()) << decoder.status();
     decode_test::DecodeOutput decoded =
         decode_test::RunDecode({.decoder = decoder->get(),
@@ -207,6 +207,11 @@ class VideoToolboxWindowTest : public ::testing::Test {
     ASSERT_FALSE(decoded.video.empty());
     frames = std::move(decoded.video);
   }
+
+  void VerifyDecodedSurfaces(std::string_view fixture, CodecId codec,
+                             std::string_view decoder,
+                             std::optional<PixelFormat> expected_layout,
+                             std::optional<size_t> expected_frame_count);
 
   absl::Status Refresh(bool submit) {
     WindowPresenter* const presenter = observer_.Attached();
@@ -247,7 +252,8 @@ TEST_F(VideoToolboxWindowTest, AutoOnTheMetalPresenterImportsHardwareFrames) {
     return;
   }
   std::vector<DecodedVideoFrame> decoded;
-  ASSERT_NO_FATAL_FAILURE(DecodeH264("h264_high_bframes.mp4", decoded));
+  ASSERT_NO_FATAL_FAILURE(Decode("h264_high_bframes.mp4", CodecId::kH264,
+                                 "videotoolbox.h264", decoded));
   const size_t frames = decoded.size();
 
   ASSERT_TRUE(
@@ -266,9 +272,12 @@ TEST_F(VideoToolboxWindowTest, AutoOnTheMetalPresenterImportsHardwareFrames) {
   EXPECT_EQ(decode->surface_paths.refused_frames, 0U);
 }
 
-TEST_F(VideoToolboxWindowTest, DecodedSurfacesReachTheDisplay) {
-  if (!VideoToolboxProbe().IsHardwareDecodeSupported(CodecId::kH264)) {
-    GTEST_SKIP() << "No hardware H.264 decoding on this machine";
+void VideoToolboxWindowTest::VerifyDecodedSurfaces(
+    std::string_view fixture, CodecId codec, std::string_view decoder,
+    std::optional<PixelFormat> expected_layout,
+    std::optional<size_t> expected_frame_count) {
+  if (!VideoToolboxProbe().IsHardwareDecodeSupported(codec)) {
+    GTEST_SKIP() << "Hardware decoding unavailable for " << decoder;
   }
   if (!Open(HardwarePreference::kAuto)) {
     return;
@@ -276,10 +285,11 @@ TEST_F(VideoToolboxWindowTest, DecodedSurfacesReachTheDisplay) {
   const auto* presenter =
       dynamic_cast<const MetalPresenter*>(observer_.Attached());
   ASSERT_NE(presenter, nullptr);
-  const char* fixture = SDL_getenv("LUX_DECODE_SPIKE_FIXTURE");
   std::vector<DecodedVideoFrame> frames;
-  ASSERT_NO_FATAL_FAILURE(DecodeH264(
-      fixture != nullptr ? fixture : "h264_high_bframes.mp4", frames));
+  ASSERT_NO_FATAL_FAILURE(Decode(fixture, codec, decoder, frames));
+  if (expected_frame_count.has_value()) {
+    ASSERT_EQ(frames.size(), *expected_frame_count);
+  }
   ASSERT_TRUE(sink_->Start(std::make_shared<QueuedFrames>(frames)).ok());
 
   std::vector<uint64_t> present_ns;
@@ -288,6 +298,9 @@ TEST_F(VideoToolboxWindowTest, DecodedSurfacesReachTheDisplay) {
     const auto* surface =
         dynamic_cast<const CoreVideoSurface*>(SurfaceOf(frame));
     ASSERT_NE(surface, nullptr);
+    if (expected_layout.has_value()) {
+      EXPECT_EQ(surface->Layout().format, *expected_layout);
+    }
     const void* const io_surface =
         static_cast<const void*>(CVPixelBufferGetIOSurface(
             static_cast<CVPixelBufferRef>(surface->PixelBuffer())));
@@ -317,6 +330,12 @@ TEST_F(VideoToolboxWindowTest, DecodedSurfacesReachTheDisplay) {
     const absl::Status polled = Refresh(false);
     ASSERT_TRUE(polled.ok()) << polled;
   }
+  const auto statistics = GetDesktopDecodeStatistics(*port_);
+  ASSERT_TRUE(statistics.has_value());
+  EXPECT_EQ(statistics->surface_paths.imported_frames, frames.size());
+  EXPECT_EQ(statistics->surface_paths.mapped_frames, 0U);
+  EXPECT_EQ(statistics->surface_paths.refused_frames, 0U);
+
   std::ranges::sort(present_ns);
   RecordProperty("width", frames.front().width);
   RecordProperty("height", frames.front().height);
@@ -337,6 +356,23 @@ TEST_F(VideoToolboxWindowTest, DecodedSurfacesReachTheDisplay) {
                           &PresentRecord::refresh_sequence);
     ASSERT_NE(record, driver_->records.end());
   }
+}
+
+TEST_F(VideoToolboxWindowTest, DecodedSurfacesReachTheDisplay) {
+  const char* fixture = SDL_getenv("LUX_DECODE_SPIKE_FIXTURE");
+  VerifyDecodedSurfaces(fixture != nullptr ? fixture : "h264_high_bframes.mp4",
+                        CodecId::kH264, "videotoolbox.h264", std::nullopt,
+                        std::nullopt);
+}
+
+TEST_F(VideoToolboxWindowTest, HevcMainSurfacesReachTheDisplay) {
+  VerifyDecodedSurfaces("hevc_main_bframes.mp4", CodecId::kHevc,
+                        "videotoolbox.hevc", PixelFormat::kNv12, 24U);
+}
+
+TEST_F(VideoToolboxWindowTest, HevcMain10SurfacesReachTheDisplay) {
+  VerifyDecodedSurfaces("hevc_main10_bframes.mp4", CodecId::kHevc,
+                        "videotoolbox.hevc", PixelFormat::kP010, 24U);
 }
 
 TEST_F(VideoToolboxWindowTest, NeverOnTheMetalPresenterOffersNoHardware) {
