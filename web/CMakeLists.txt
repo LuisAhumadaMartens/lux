@@ -8,13 +8,24 @@ set(_lux_web_exports
   "['_main','_malloc','_free','_mallinfo','_lux_c_api_version','_lux_negotiate_version','_lux_player_create','_lux_player_destroy','_lux_player_get_source','_lux_player_set_source','_lux_player_load','_lux_player_play','_lux_player_play_with_id','_lux_player_pause','_lux_player_fast_seek','_lux_player_can_play_type','_lux_player_get_paused','_lux_player_get_ended','_lux_player_get_autoplay','_lux_player_set_autoplay','_lux_player_get_loop','_lux_player_set_loop','_lux_player_get_duration','_lux_player_get_start_date','_lux_player_date_at','_lux_player_get_preload','_lux_player_set_preload','_lux_player_get_default_playback_rate','_lux_player_set_default_playback_rate','_lux_player_get_preserves_pitch','_lux_player_set_preserves_pitch','_lux_player_get_time_ranges','_lux_player_get_time_range','_lux_player_get_current_time','_lux_player_set_current_time','_lux_player_get_seeking','_lux_player_get_volume','_lux_player_set_volume','_lux_player_get_muted','_lux_player_set_muted','_lux_player_get_playback_rate','_lux_player_set_playback_rate','_lux_player_get_ready_state','_lux_player_get_network_state','_lux_player_get_statistics','_lux_player_get_error','_lux_player_poll_event','_lux_player_poll_entry','_lux_player_poll_entry_with_detail','_lux_settings_get','_lux_settings_set','_lux_player_text_track_count','_lux_player_text_track_at','_lux_player_add_text_track','_lux_player_add_text_track_from_url','_lux_text_track_release','_lux_text_track_get_kind','_lux_text_track_get_mode','_lux_text_track_set_mode','_lux_text_track_get_id','_lux_text_track_get_label','_lux_text_track_get_language','_lux_text_track_active_cue_count','_lux_text_track_active_cue_at','_lux_ui_create','_lux_ui_destroy','_lux_ui_dispatch','_lux_ui_dispatch_key','_lux_ui_notify_presentation','_lux_ui_take_frame','_lux_ui_read_section','_lux_ui_poll_effect','_lux_ui_get_time','_lux_player_take_caption_frame','_lux_player_read_caption_frame']")
 target_link_options(lux_web_bindings PRIVATE
   "$<$<CONFIG:Release>:--emit-symbol-map>"
-  "$<$<CONFIG:Release>:-gsource-map>"
   "-sEXPORTED_FUNCTIONS=${_lux_web_exports}"
   "-sEXPORTED_RUNTIME_METHODS=['addFunction','removeFunction','UTF8ToString','stringToUTF8','lengthBytesUTF8','HEAPU8','HEAPU32','HEAPU64','HEAPF64']"
   -sALLOW_TABLE_GROWTH=1
   -sMODULARIZE
   -sEXPORT_ES6
   -sNO_EXIT_RUNTIME=1)
+
+if(CMAKE_BUILD_TYPE STREQUAL "Release")
+  find_program(LUX_NODE_EXECUTABLE NAMES node REQUIRED)
+  target_link_options(lux_web_bindings PRIVATE -gsource-map)
+  set(_lux_source_map "${CMAKE_CURRENT_BINARY_DIR}/lux_web_bindings.wasm.map")
+  set(_lux_prepare_source_map "${PROJECT_SOURCE_DIR}/tools/web/prepare-source-map.mjs")
+  set_property(TARGET lux_web_bindings APPEND PROPERTY LINK_DEPENDS "${_lux_prepare_source_map}")
+  add_custom_command(TARGET lux_web_bindings POST_BUILD
+    BYPRODUCTS "${_lux_source_map}"
+    COMMAND "${LUX_NODE_EXECUTABLE}" "${_lux_prepare_source_map}" "${_lux_source_map}"
+    VERBATIM)
+endif()
 
 set(_icon_source "${CMAKE_CURRENT_SOURCE_DIR}/generated/icons")
 set(_icon_output "${CMAKE_CURRENT_BINARY_DIR}/ui/icons")

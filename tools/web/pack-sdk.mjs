@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -47,23 +47,6 @@ const manifest = {
   },
 };
 
-async function copyEngineSourceMap(engine, destination) {
-  const filename = "lux_web_bindings.wasm.map";
-  const map = JSON.parse(await readFile(join(engine, filename), "utf8"));
-  const sources = await Promise.all(map.sources.map(async (source, index) => {
-    const path = resolve(engine, source);
-    const repoPath = relative(root, path);
-    if (/^(antumbra|penumbra|umbra|web)\//.test(repoPath)) {
-      const name = repoPath.split("/").map(encodeURIComponent).join("/");
-      return { url: `lux://source/${name}`, content: await readFile(path, "utf8") };
-    }
-    return { url: `lux://external/${index}/${encodeURIComponent(basename(source))}`, content: null };
-  }));
-  map.sources = sources.map(({ url }) => url);
-  map.sourcesContent = sources.map(({ content }) => content);
-  await writeFile(join(destination, filename), JSON.stringify(map));
-}
-
 const staging = await mkdtemp(join(tmpdir(), "lux-web-sdk-"));
 try {
   for (const file of sdkFiles) {
@@ -79,10 +62,9 @@ try {
     const engine = join(builds, preset, "web");
     const destination = join(staging, "engine", variant);
     await mkdir(destination, { recursive: true });
-    for (const file of ["lux_web_bindings.mjs", "lux_web_bindings.wasm"]) {
+    for (const file of ["lux_web_bindings.mjs", "lux_web_bindings.wasm", "lux_web_bindings.wasm.map"]) {
       await cp(join(engine, file), join(destination, file));
     }
-    await copyEngineSourceMap(engine, destination);
   }
   await writeFile(join(staging, "package.json"), JSON.stringify(manifest, null, 2) + "\n");
   await mkdir(output, { recursive: true });

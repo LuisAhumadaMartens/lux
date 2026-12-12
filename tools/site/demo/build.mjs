@@ -107,6 +107,10 @@ export function buildDemo({ output, engine = null, root = repositoryRoot }) {
     for (const file of engineFiles) {
       cpSync(join(source, file), join(destination, "engine", file));
     }
+    const map = "lux_web_bindings.wasm.map";
+    if (existsSync(join(source, map))) {
+      cpSync(join(source, map), join(destination, "engine", map));
+    }
     withEngine = true;
   }
   return { output: destination, withEngine };
