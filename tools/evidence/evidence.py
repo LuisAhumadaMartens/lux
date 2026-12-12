@@ -52,6 +52,7 @@ RULES = (
     RuleInfo("C13", "clock rate", True),
     RuleInfo("C14", "rendition of each frame", True),
     RuleInfo("C15", "manual video switch latency", True),
+    RuleInfo("C16", "manual audio switch latency at the sink", True),
 )
 RULE_IDS = tuple(info.identifier for info in RULES)
 
@@ -115,6 +116,15 @@ class VideoSwitch:
 
 
 @dataclasses.dataclass(frozen=True)
+class AudioSwitch:
+    position_us: int
+    rendition: int
+    max_latency_us: int
+    initial_hz: tuple
+    selected_hz: tuple
+
+
+@dataclasses.dataclass(frozen=True)
 class Allow:
     dropped_frames: int = 0
     waiting_events: int = 0
@@ -135,6 +145,7 @@ class Expectation:
     allow: Allow = Allow()
     clock_rate_millionths: int | None = None
     video_switch: VideoSwitch | None = None
+    audio_switch: AudioSwitch | None = None
 
     def needs_port(self):
         return any(info.port for info in RULES if info.identifier in self.require)
@@ -294,6 +305,25 @@ def _video_switch(value):
         max_latency_us=_count(value["max_latency_us"], "video_switch.max_latency_us", 1))
 
 
+def _audio_switch(value):
+    fields = {"position_us", "rendition", "max_latency_us", "initial_hz", "selected_hz"}
+    value = _object(value, "audio_switch", fields)
+    if value.keys() != fields:
+        raise EvidenceError("audio_switch needs position_us, rendition, max_latency_us, "
+                            "initial_hz and selected_hz")
+    initial = _pair(value["initial_hz"], "audio_switch.initial_hz")
+    selected = _pair(value["selected_hz"], "audio_switch.selected_hz")
+    if (any(not 300 <= hz <= 20_000 for hz in (*initial, *selected))
+            or not any(abs(before - after) > 200 for before, after in zip(initial, selected))):
+        raise EvidenceError("audio_switch needs distinct stereo tone signatures")
+    return AudioSwitch(
+        position_us=_count(value["position_us"], "audio_switch.position_us", 1),
+        rendition=_count(value["rendition"], "audio_switch.rendition"),
+        max_latency_us=_count(value["max_latency_us"], "audio_switch.max_latency_us", 1),
+        initial_hz=initial,
+        selected_hz=selected)
+
+
 def _allow(value):
     names = {field.name for field in dataclasses.fields(Allow)}
     value = _object(value, "allow", names)
@@ -329,7 +359,7 @@ def read_expectation(text):
         raise EvidenceError(f"the expectation is not JSON ({error.msg})") from error
     value = _object(value, "the expectation", {
         "schema", "require", "ends", "video", "audio", "allow",
-        "clock_rate_millionths", "video_switch"})
+        "clock_rate_millionths", "video_switch", "audio_switch"})
     if value.get("schema") != SCHEMA or not _is_integer(value.get("schema")):
         raise EvidenceError("the expectation has no known schema number")
     if "require" not in value:
@@ -345,7 +375,8 @@ def read_expectation(text):
         allow=_allow(value.get("allow", {})),
         clock_rate_millionths=_optional_count(
             value, "clock_rate_millionths", "expectation", 1),
-        video_switch=_video_switch(value["video_switch"]) if "video_switch" in value else None)
+        video_switch=_video_switch(value["video_switch"]) if "video_switch" in value else None,
+        audio_switch=_audio_switch(value["audio_switch"]) if "audio_switch" in value else None)
 
 
 def evaluate(log, expectation, checks):

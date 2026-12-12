@@ -8,5 +8,12 @@
     "key_frame_interval": 30,
     "streams": {"0": {"first_pts_us": 0}}
   },
-  "audio": {}
+  "audio": {},
+  "audio_switch": {
+    "position_us": 3000000,
+    "rendition": 1,
+    "max_latency_us": 2000000,
+    "initial_hz": [1000, 2000],
+    "selected_hz": [1500, 2500]
+  }
 }
