@@ -5,18 +5,20 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <fstream>
 #include <ios>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/numbers.h"
 #include "absl/time/time.h"
 #include "fake_network.h"
 #include "gtest/gtest.h"
@@ -89,10 +91,10 @@ inline std::vector<LadderBox> LadderBoxes(const std::vector<uint8_t>& bytes,
     if (size < 8 || begin + size > end) {
       break;
     }
+    const auto type = std::span(bytes).subspan(begin + 4, 4);
     boxes.push_back({.offset = begin,
                      .end = begin + size,
-                     .type = std::string(bytes.begin() + begin + 4,
-                                         bytes.begin() + begin + 8)});
+                     .type = std::string(type.begin(), type.end())});
     begin += size;
   }
   return boxes;
@@ -161,7 +163,7 @@ inline std::vector<uint8_t> ShiftLadderSegment(std::vector<uint8_t> bytes,
       WriteBigEndian(
           bytes, at, width,
           ReadBigEndian(bytes, at, width) +
-              static_cast<std::uint64_t>(seconds) * timescale->second);
+              (static_cast<std::uint64_t>(seconds) * timescale->second));
     }
   }
   return bytes;
@@ -274,8 +276,14 @@ class LadderTransport final : public penumbra::HttpTransport {
       return body_;
     }
     const std::size_t slash = url.rfind('/');
-    const std::int64_t sequence =
-        slash == std::string::npos ? 0 : std::atoll(url.c_str() + slash + 1);
+    if (slash == std::string::npos) {
+      return body_;
+    }
+    const auto filename = std::string_view(url).substr(slash + 1);
+    std::int64_t sequence = 0;
+    if (!absl::SimpleAtoi(filename.substr(0, filename.find('.')), &sequence)) {
+      return body_;
+    }
     return ShiftLadderSegment(body_, sequence * seconds_per_segment_);
   }
 
