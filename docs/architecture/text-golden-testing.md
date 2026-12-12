@@ -14,12 +14,16 @@ image. The sources are in `test/antumbra/desktop_ui/captions/`:
 
 - WebVTT sidecar, an HLS WebVTT segment with `X-TIMESTAMP-MAP`, a `wvtt` MP4
   sample, and a placement sidecar with a top line, a percentage line with a
-  narrow size that wraps, and a two-line bottom cue;
+  narrow size that wraps, and two competing bottom cues, one spanning two lines;
 - SubRip, ASS subset (a 240 by 150 script drawn at 480 by 300, so the golden covers script-resolution font scaling) and IMSC text sidecars, and an IMSC text `stpp` MP4
   sample;
 - CEA-608 pop-on, roll-up and paint-on, and a CEA-708 window, decoded from
   `cc_data` bytes by `CeaDecoder` and `CaptionCueTimeline`, including a 608
-  pop-on with two indented rows.
+  pop-on with two indented rows. The timed sequences cover a hidden pop-on
+  page before its reveal, a two-row roll-up that scrolls out its oldest line,
+  and paint-on text that grows until an erase command clears it. Each
+  checkpoint checks the active cue text exactly and compares the rendered
+  frame with a reference image.
 
 Style goldens draw one cue with one display preference at a time: text colour,
 text opacity, background colour, background opacity, window colour, window

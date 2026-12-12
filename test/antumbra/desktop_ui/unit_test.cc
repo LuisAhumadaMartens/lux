@@ -1131,6 +1131,45 @@ TEST_F(ComposeTest, PlacesSnappedWebVttLinesFromTheTopAndBottom) {
   EXPECT_FLOAT_EQ(boxes[1].Bottom(), boxes[2].y);
 }
 
+TEST_F(ComposeTest, MovesOverlappingWebVttBoxesInTheirSnapDirection) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n"
+      "00:00.000 --> 00:02.000 line:2 position:50%,center\nTop A\n\n"
+      "00:00.100 --> 00:02.000 line:2 position:50%,center\nTop B\n\n"
+      "00:00.200 --> 00:02.000 line:2 position:10%,line-left\nSide\n\n"
+      "00:00.300 --> 00:02.000 line:-1 position:50%,center\nBottom A\n\n"
+      "00:00.400 --> 00:02.000 line:-1 position:50%,center\nBottom B\n");
+  ASSERT_EQ(webvtt.cues.size(), 5U);
+  const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
+  ASSERT_EQ(boxes.size(), 5U);
+  const Style style = StyleOf(tokens_);
+  const float step = style.font_caption + (2 * style.small);
+  constexpr float kTolerance = 1.0F;
+  EXPECT_NEAR(boxes[0].y, 2 * step, kTolerance);
+  EXPECT_NEAR(boxes[1].y, 3 * step, kTolerance);
+  EXPECT_NEAR(boxes[2].y, 2 * step, kTolerance);
+  EXPECT_NEAR(boxes[2].x, 48.0F, kTolerance);
+  EXPECT_LT(boxes[2].Right(), boxes[0].x);
+  EXPECT_NEAR(boxes[3].y, 270.0F - step, kTolerance);
+  EXPECT_NEAR(boxes[4].y, 270.0F - (2 * step), kTolerance);
+}
+
+TEST_F(ComposeTest, SnapsTheFirstLineOfMultilineWebVttCues) {
+  const auto webvtt = umbra::player::WebVttParser::Parse(
+      "WEBVTT\n\n"
+      "00:00.000 --> 00:02.000 line:-3 position:10%,line-left\nA\nB\n\n"
+      "00:00.100 --> 00:02.000 line:-1 position:90%,line-right\nC\nD\n");
+  ASSERT_EQ(webvtt.cues.size(), 2U);
+  const auto boxes = CaptionBoxes(Captions(webvtt.cues, 1000000));
+  ASSERT_EQ(boxes.size(), 2U);
+  const Style style = StyleOf(tokens_);
+  const float step = style.font_caption + (2 * style.small);
+  constexpr float kTolerance = 1.0F;
+  EXPECT_NEAR(boxes[0].y, 270.0F - (3 * step), kTolerance);
+  EXPECT_NEAR(boxes[1].y, 270.0F - (2 * step), kTolerance);
+  EXPECT_LE(boxes[1].Bottom(), 270.0F);
+}
+
 TEST_F(ComposeTest, AlignsWebVttCuesByTheirAlignmentWhenPositionIsAutomatic) {
   const auto webvtt = umbra::player::WebVttParser::Parse(
       "WEBVTT\n\n00:00.000 --> 00:02.000 align:start line:0\nS\n\n"
@@ -1861,7 +1900,8 @@ TEST_F(ComposeTest, WrapsLongTextWithinTheCueSize) {
   EXPECT_LE(boxes[0].width, 120.0F);
   const Style style = StyleOf(tokens_);
   EXPECT_GT(boxes[0].height, 2 * style.font_caption);
-  EXPECT_FLOAT_EQ(boxes[0].Bottom(), 270.0F);
+  EXPECT_LE(boxes[0].Bottom(), 270.0F);
+  EXPECT_LT(270.0F - boxes[0].Bottom(), style.font_caption + (2 * style.small));
   std::set<float> baselines;
   for (const DrawCommand& command : list.Commands()) {
     if (const auto* glyph = std::get_if<GlyphCommand>(&command)) {

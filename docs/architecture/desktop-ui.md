@@ -278,8 +278,10 @@ cue-box fields of the cue model, and each format's adapter fills them:
   safe rectangle breaks at a space, and a line break in the cue text starts a new line. A word wider than the box
   keeps its own line and is clipped by the frame.
 - **Vertical position.** A cue with `snap_to_lines` places its box on a line of one-line height. Line 0 is the top,
-  a negative line counts from the bottom, and a cue with `line_auto` set sits on the last line, as in browsers. Otherwise `line` is a per cent of the frame height, and `line_alignment` says whether the box starts at,
-  is centred on or ends at that point.
+  and a negative line counts from the bottom to the first line of the cue. If the box would extend below the
+  viewport, it moves up in whole line steps until it fits. A cue with `line_auto` starts at line −1.
+  Otherwise `line` is a per cent of the frame height, and `line_alignment` says whether the box starts at,
+  is centred on or ends at that point. See the [WebVTT cue settings algorithm](https://w3c.github.io/webvtt/#apply-webvtt-cue-settings).
 - **Horizontal position.** `position` is a per cent of the frame width and `position_alignment` says whether the box
   starts at, is centred on or ends at it. With an automatic position alignment, the cue's `alignment` decides, and a
   cue that kept the default position of 50 per cent sits at the start, centre or end of the frame to match. For a
