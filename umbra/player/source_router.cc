@@ -21,7 +21,6 @@
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
-#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/player.h"
@@ -198,10 +197,6 @@ class RoutedSource final : public pipeline::SampleSource {
   void Seek(penumbra::SeekTicket ticket,
             penumbra::MediaTime decode_position) override {
     impl_->Seek(ticket, decode_position);
-  }
-  void SetEvidenceRecorder(
-      const std::shared_ptr<penumbra::EvidenceRecorder>& recorder) override {
-    impl_->SetEvidenceRecorder(recorder);
   }
   void Close() override { impl_->Close(); }
 
@@ -865,7 +860,6 @@ class RoutedSource final : public pipeline::SampleSource {
       config.capabilities = capabilities_;
       config.bandwidth_estimator = bandwidth_estimator_;
       config.text_observer = shared_from_this();
-      config.evidence = evidence_;
       auto created = pipeline::AdaptiveSource::Create(std::move(config));
       if (!created.ok()) {
         Fail(created.status());
@@ -1390,14 +1384,6 @@ class RoutedSource final : public pipeline::SampleSource {
       Close();
     }
 
-    void SetEvidenceRecorder(
-        const std::shared_ptr<penumbra::EvidenceRecorder>& recorder) {
-      evidence_ = recorder;
-      if (active_ != nullptr) {
-        active_->SetEvidenceRecorder(evidence_);
-      }
-    }
-
     void Close() {
       if (closed_) {
         return;
@@ -1448,7 +1434,6 @@ class RoutedSource final : public pipeline::SampleSource {
     std::optional<settings::Snapshot> load_settings_;
     std::shared_ptr<const penumbra::CapabilityProvider> capabilities_;
     std::shared_ptr<abr::BandwidthEstimator> bandwidth_estimator_;
-    std::shared_ptr<penumbra::EvidenceRecorder> evidence_;
     std::optional<manifest::TrackId> initial_audio_track_;
     std::shared_ptr<pipeline::SampleSink> sink_;
     std::shared_ptr<source::OpenRequest> open_request_;

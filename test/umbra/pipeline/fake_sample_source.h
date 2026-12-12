@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "absl/time/time.h"
-#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/stream_info.h"
@@ -60,7 +59,6 @@ struct SourceControl {
   VideoReplacement video_replacement = VideoReplacement::kUnavailable;
   std::vector<int32_t> replacement_queries;
   std::optional<absl::Time> timeline_start;
-  std::shared_ptr<penumbra::EvidenceRecorder> evidence;
   std::map<uint32_t, int64_t> cursor_ms;
   bool scans_for_access_points = false;
   bool decline_scan = false;
@@ -109,8 +107,6 @@ class FakeSampleSource final : public SampleSource {
   [[nodiscard]] std::optional<absl::Time> DateAt(
       penumbra::MediaTime position) const override;
   [[nodiscard]] std::optional<absl::Time> TimelineStartDate() const override;
-  void SetEvidenceRecorder(
-      const std::shared_ptr<penumbra::EvidenceRecorder>& recorder) override;
   void Close() override;
 
  private:

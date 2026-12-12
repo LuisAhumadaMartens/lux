@@ -29,6 +29,7 @@
 #include "umbra/pipeline/memory_profile.h"
 #include "umbra/pipeline/output_conditions_tracker.h"
 #include "umbra/pipeline/playback_state.h"
+#include "umbra/pipeline/sample_rendition.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/pipeline/sample_store.h"
 #include "umbra/pipeline/track_switch.h"
@@ -257,7 +258,7 @@ class PlaybackStateMachine {
   [[nodiscard]] bool AcceptsSamples(const TrackState& track) const;
   [[nodiscard]] bool AppendReplacement(
       TrackState& track, std::vector<penumbra::EncodedSample> samples,
-      const SampleSink::SampleAcceptance& accepted);
+      SampleRenditions renditions);
   void RefetchAtPosition();
   [[nodiscard]] bool WantsSamples(const TrackState& track,
                                   const SampleStore::TrackLevel& level,
@@ -273,7 +274,7 @@ class PlaybackStateMachine {
   void PushTimeline();
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples,
-                       const SampleSink::SampleAcceptance& accepted = {});
+                       SampleRenditions renditions = {});
   void OnSourceRenditionCap(penumbra::SeekTicket ticket,
                             const std::optional<RenditionCap>& cap);
   void ObserveOutputConditions(const penumbra::OutputConditions& reported);

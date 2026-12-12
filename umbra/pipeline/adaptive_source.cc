@@ -74,6 +74,7 @@
 #include "umbra/pipeline/cmcd_options.h"
 #include "umbra/pipeline/dash_index_resolver.h"
 #include "umbra/pipeline/hls_index_resolver.h"
+#include "umbra/pipeline/sample_rendition.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/pipeline/stream_configuration.h"
 #include "umbra/player/statistics.h"
@@ -955,6 +956,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
 
   absl::Status Start(std::shared_ptr<SampleSink> sink) {
     sink_ = std::move(sink);
+    deliver_rendition_provenance_ = sink_->WantsRenditionProvenance();
     if (config_.presentation->protocol == manifest::Protocol::kDash &&
         config_.presentation->type == manifest::PresentationType::kDynamic) {
       const std::function<absl::Time()> wall_clock =
@@ -2609,13 +2611,6 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     return true;
   }
 
-  void SetEvidenceRecorder(
-      const std::shared_ptr<penumbra::EvidenceRecorder>& recorder) {
-    if (!opened_) {
-      config_.evidence = recorder;
-    }
-  }
-
   VideoReplacement VideoReplacementBelow(int32_t height) {
     if (closed_ || video_track_ == nullptr || !ticket_.has_value() ||
         sink_ == nullptr || muxed_audio_ || video_kind_audio_only_ ||
@@ -3011,7 +3006,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         queue.discontinuity_sequence != media.segment.discontinuity_sequence;
     queue.discontinuity_sequence = media.segment.discontinuity_sequence;
     queue.segment_track = media.track;
-    if (config_.evidence != nullptr) {
+    if (deliver_rendition_provenance_ || config_.evidence != nullptr) {
       queue.segment_rendition = FindPublishedRendition(media_track);
     }
     queue.has_segment = true;
@@ -3425,27 +3420,24 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
   struct PublishedRendition {
-    manifest::TrackId track;
     penumbra::StreamType type;
-    int64_t index;
-    int64_t bitrate;
-    bool operator==(const PublishedRendition&) const = default;
+    std::shared_ptr<const SampleRendition> rendition;
   };
 
   struct RenditionRun {
-    std::optional<PublishedRendition> rendition;
+    std::shared_ptr<const SampleRendition> rendition;
     size_t count;
   };
 
   void NoteRendition(fetch::StreamKind kind, penumbra::StreamType type,
                      Queue& queue) {
-    if (config_.evidence == nullptr) {
+    if (!deliver_rendition_provenance_ && config_.evidence == nullptr) {
       return;
     }
     const auto& rendition = QueueFor(kind).segment_rendition;
-    const std::optional<PublishedRendition> published =
-        rendition.has_value() && rendition->type == type ? rendition
-                                                         : std::nullopt;
+    const auto published = rendition.has_value() && rendition->type == type
+                               ? rendition->rendition
+                               : nullptr;
     if (!queue.runs.empty() && queue.runs.back().rendition == published) {
       ++queue.runs.back().count;
       return;
@@ -3480,10 +3472,12 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         }
         if (candidate->id == track->id) {
           return PublishedRendition{
-              .track = candidate->id,
               .type = set->type,
-              .index = index,
-              .bitrate = candidate->bandwidth_bps.value_or(0)};
+              .rendition =
+                  std::make_shared<const SampleRendition>(SampleRendition{
+                      .id = candidate->id.Value(),
+                      .index = index,
+                      .bitrate = candidate->bandwidth_bps.value_or(0)})};
         }
         ++index;
       }
@@ -3492,10 +3486,11 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   }
 
   void RecordRendition(uint32_t track_id, Queue& queue,
-                       const PublishedRendition& rendition,
+                       const std::shared_ptr<const SampleRendition>& rendition,
                        int64_t time_us) const {
     if (queue.evidence_ticket == queue.ticket &&
-        queue.evidence_rendition == rendition &&
+        queue.evidence_rendition != nullptr &&
+        *queue.evidence_rendition == *rendition &&
         queue.evidence_time_us <= time_us) {
       return;
     }
@@ -3503,7 +3498,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     queue.evidence_rendition = rendition;
     queue.evidence_time_us = time_us;
     config_.evidence->Record(observability::RenditionEvidence(
-        queue.ticket, track_id, time_us, rendition.index, rendition.bitrate));
+        queue.ticket, track_id, time_us, rendition->index, rendition->bitrate));
   }
 
   static int64_t RenditionTime(const penumbra::EncodedSample& sample) {
@@ -3699,7 +3694,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     std::optional<PublishedRendition> segment_rendition;
     std::deque<RenditionRun> runs;
     penumbra::SeekTicket evidence_ticket = 0;
-    std::optional<PublishedRendition> evidence_rendition;
+    std::shared_ptr<const SampleRendition> evidence_rendition;
     int64_t evidence_time_us = penumbra::kEvidenceUnknown;
     bool has_segment = false;
     bool awaiting_key = false;
@@ -4544,7 +4539,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       if (queue.runs.empty()) {
         sink->OnSamples(ticket, track_id, std::move(samples));
       } else {
-        DeliverWithEvidence(*sink, track_id, queue, std::move(samples));
+        DeliverWithRenditions(*sink, track_id, queue, std::move(samples));
       }
       if (closed_ || seek_epoch_ != epoch) {
         return;
@@ -4557,8 +4552,9 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
   }
 
-  void DeliverWithEvidence(SampleSink& sink, uint32_t track_id, Queue& queue,
-                           std::vector<penumbra::EncodedSample> samples) const {
+  void DeliverWithRenditions(
+      SampleSink& sink, uint32_t track_id, Queue& queue,
+      std::vector<penumbra::EncodedSample> samples) const {
     std::vector<RenditionRun> runs;
     for (size_t remaining = samples.size();
          remaining > 0 && !queue.runs.empty();) {
@@ -4571,22 +4567,25 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
         queue.runs.pop_front();
       }
     }
-    std::vector<int64_t> times;
-    times.reserve(samples.size());
-    for (const auto& sample : samples) {
-      times.push_back(RenditionTime(sample));
+    if (deliver_rendition_provenance_) {
+      std::vector<std::shared_ptr<const SampleRendition>> renditions;
+      renditions.reserve(samples.size());
+      for (const auto& run : runs) {
+        renditions.insert(renditions.end(), run.count, run.rendition);
+      }
+      sink.OnSamplesWithRenditions(queue.ticket, track_id, std::move(samples),
+                                   renditions);
+      return;
     }
-    sink.OnSamplesWithAcceptance(
-        queue.ticket, track_id, std::move(samples), [&](size_t dropped) {
-          size_t offset = 0;
-          for (const auto& run : runs) {
-            const size_t start = std::max(dropped, offset);
-            offset += run.count;
-            if (start < offset && run.rendition.has_value()) {
-              RecordRendition(track_id, queue, *run.rendition, times.at(start));
-            }
-          }
-        });
+    size_t offset = 0;
+    for (const auto& run : runs) {
+      if (run.rendition != nullptr) {
+        RecordRendition(track_id, queue, run.rendition,
+                        RenditionTime(samples.at(offset)));
+      }
+      offset += run.count;
+    }
+    sink.OnSamples(queue.ticket, track_id, std::move(samples));
   }
 
   static void ResetQueue(Queue& queue) {
@@ -4708,6 +4707,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
   bool cmcd_startup_complete_ = false;
   std::optional<std::int64_t> cmsd_cap_bps_;
   bool opened_ = false;
+  bool deliver_rendition_provenance_ = false;
   std::optional<SeekableRange> published_seekable_range_;
   bool video_kind_audio_only_ = false;
   bool published_video_ = false;
@@ -4875,13 +4875,6 @@ bool AdaptiveSource::RestartTrack(penumbra::SeekTicket ticket,
                                   uint32_t track_id,
                                   const TrackRestart& window) {
   return impl_ != nullptr && impl_->RestartTrack(ticket, track_id, window);
-}
-
-void AdaptiveSource::SetEvidenceRecorder(
-    const std::shared_ptr<penumbra::EvidenceRecorder>& recorder) {
-  if (impl_ != nullptr) {
-    impl_->SetEvidenceRecorder(recorder);
-  }
 }
 
 VideoReplacement AdaptiveSource::VideoReplacementBelow(int32_t height) {

@@ -13,7 +13,6 @@
 
 #include "absl/time/time.h"
 #include "penumbra/interface/encoded_sample.h"
-#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
 #include "penumbra/interface/rational.h"
@@ -301,11 +300,6 @@ std::optional<absl::Time> FakeSampleSource::DateAt(
 
 std::optional<absl::Time> FakeSampleSource::TimelineStartDate() const {
   return control_->timeline_start;
-}
-
-void FakeSampleSource::SetEvidenceRecorder(
-    const std::shared_ptr<penumbra::EvidenceRecorder>& recorder) {
-  control_->evidence = recorder;
 }
 
 void FakeSampleSource::Close() { control_->closed = true; }

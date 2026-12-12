@@ -38,6 +38,7 @@
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/memory_profile.h"
 #include "umbra/pipeline/playback_state.h"
+#include "umbra/pipeline/sample_rendition.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/pipeline/sample_store.h"
 #include "umbra/pipeline/track_switch.h"
@@ -266,11 +267,17 @@ class PlaybackStateMachine::SourceReceiver final : public SampleSink {
     }
   }
 
-  void OnSamplesWithAcceptance(penumbra::SeekTicket ticket, uint32_t track_id,
+  [[nodiscard]] bool WantsRenditionProvenance() const override {
+    const PlaybackStateMachine* machine = Live();
+    return machine != nullptr && machine->config_.evidence != nullptr;
+  }
+
+  void OnSamplesWithRenditions(penumbra::SeekTicket ticket, uint32_t track_id,
                                std::vector<penumbra::EncodedSample> samples,
-                               const SampleAcceptance& accepted) override {
+                               SampleRenditions renditions) override {
     if (PlaybackStateMachine* machine = Live()) {
-      machine->OnSourceSamples(ticket, track_id, std::move(samples), accepted);
+      machine->OnSourceSamples(ticket, track_id, std::move(samples),
+                               renditions);
     }
   }
 
@@ -851,9 +858,6 @@ void PlaybackStateMachine::SelectResource(const SourceFactory& resolve_source) {
     FailFatal(MakeDetail(base::ErrorCode::kCodecUnsupported,
                          {{"reason", "no source handles this resource"}}));
     return;
-  }
-  if (config_.evidence != nullptr) {
-    source_->SetEvidenceRecorder(config_.evidence);
   }
   if (preload_ == player::Preload::kNone && !autoplay_ && paused_) {
     deferred_open_ = true;
@@ -1855,8 +1859,7 @@ void PlaybackStateMachine::PushTimeline() {
 
 void PlaybackStateMachine::OnSourceSamples(
     penumbra::SeekTicket ticket, uint32_t track_id,
-    std::vector<penumbra::EncodedSample> samples,
-    const SampleSink::SampleAcceptance& accepted) {
+    std::vector<penumbra::EncodedSample> samples, SampleRenditions renditions) {
   assert(sequence_.CalledOnValidSequence());
   if (resolving_seek_ || ticket != source_ticket_ || player_ == nullptr ||
       samples.empty()) {
@@ -1874,19 +1877,17 @@ void PlaybackStateMachine::OnSourceSamples(
   }
   track->requested -= samples.size();
   if (store_.Replacing(track_id)) {
-    if (!AppendReplacement(*track, std::move(samples), accepted)) {
+    if (!AppendReplacement(*track, std::move(samples), renditions)) {
       return;
     }
   } else {
-    const absl::Status appended = store_.Append(track_id, std::move(samples));
+    const absl::Status appended =
+        store_.Append(track_id, std::move(samples), renditions);
     if (!appended.ok()) {
       FailFatal(MakeDetail(base::ErrorCode::kPlayerInternal,
                            {{"source_error", std::string(appended.message())},
                             {"track", std::to_string(track_id)}}));
       return;
-    }
-    if (accepted) {
-      accepted(0);
     }
   }
   data_since_progress_ = true;
@@ -1958,11 +1959,12 @@ void PlaybackStateMachine::OnSourceMediaDelivered(penumbra::SeekTicket ticket,
 
 bool PlaybackStateMachine::AppendReplacement(
     TrackState& track, std::vector<penumbra::EncodedSample> samples,
-    const SampleSink::SampleAcceptance& accepted) {
+    SampleRenditions renditions) {
   RefreshPosition();
   const SwitchPolicy policy = CurrentSwitchPolicy();
-  const absl::StatusOr<SampleStore::Splice> splice = store_.AppendReplacement(
-      track.track_id, std::move(samples), RecallFloor(position_, policy));
+  const absl::StatusOr<SampleStore::Splice> splice =
+      store_.AppendReplacement(track.track_id, std::move(samples),
+                               RecallFloor(position_, policy), renditions);
   if (!splice.ok()) {
     FailFatal(
         MakeDetail(base::ErrorCode::kPlayerInternal,
@@ -1985,9 +1987,6 @@ bool PlaybackStateMachine::AppendReplacement(
       return false;
     }
   }
-  if (accepted) {
-    accepted(splice->dropped);
-  }
   return true;
 }
 
@@ -1996,8 +1995,17 @@ bool PlaybackStateMachine::ServeGrant(TrackState& track) {
     return true;
   }
   if (store_.HasUnread(track.track_id)) {
+    std::vector<SampleRenditionChange> changes;
     const std::vector<penumbra::EncodedSample> samples =
-        store_.Read(track.track_id, track.grant);
+        store_.Read(track.track_id, track.grant,
+                    config_.evidence != nullptr ? &changes : nullptr);
+    for (const auto& change : changes) {
+      config_.evidence->Record(observability::RenditionEvidence(
+          ticket_, track.track_id,
+          change.time.is_finite() ? change.time.InMicroseconds()
+                                  : penumbra::kEvidenceUnknown,
+          change.index, change.bitrate));
+    }
     track.grant = 0;
     const absl::Status status = player_->WriteSamples(
         ticket_, track.track_id,

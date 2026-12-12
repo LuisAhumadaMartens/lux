@@ -38,6 +38,7 @@
 #include "umbra/pipeline/buffer_manager.h"
 #include "umbra/pipeline/media_events.h"
 #include "umbra/pipeline/playback_state.h"
+#include "umbra/pipeline/sample_rendition.h"
 #include "umbra/pipeline/sample_source.h"
 #include "umbra/player/media_state.h"
 #include "umbra/player/statistics.h"
@@ -266,8 +267,9 @@ class MachineTest : public ::testing::Test {
     return starts;
   }
 
-  void Inject(uint32_t track, int64_t first_ms, std::string_view pattern) {
-    Do([this, track, first_ms, pattern] {
+  void Inject(uint32_t track, int64_t first_ms, std::string_view pattern,
+              std::shared_ptr<const SampleRendition> rendition = nullptr) {
+    Do([this, track, first_ms, pattern, rendition = std::move(rendition)] {
       std::vector<penumbra::EncodedSample> samples;
       for (size_t i = 0; i < pattern.size(); ++i) {
         penumbra::EncodedSample sample;
@@ -280,7 +282,15 @@ class MachineTest : public ::testing::Test {
         sample.key_frame = pattern[i] == 'K';
         samples.push_back(std::move(sample));
       }
-      source_->sink->OnSamples(source_->seek_ticket, track, std::move(samples));
+      if (rendition != nullptr) {
+        const std::vector<std::shared_ptr<const SampleRendition>> renditions(
+            samples.size(), rendition);
+        source_->sink->OnSamplesWithRenditions(source_->seek_ticket, track,
+                                               std::move(samples), renditions);
+      } else {
+        source_->sink->OnSamples(source_->seek_ticket, track,
+                                 std::move(samples));
+      }
     });
   }
 
@@ -2084,6 +2094,74 @@ TEST_F(MachineTest, ARewoundSeekCompletesFromTheStoreWithoutAFetch) {
   EXPECT_TRUE(source_->seeks.empty());
 }
 
+TEST_F(MachineTest, ABufferedSeekRecordsRenditionsUnderTheNewTicket) {
+  const auto recorder = std::make_shared<CollectingRecorder>();
+  config_.evidence = recorder;
+  const auto low = std::make_shared<const SampleRendition>(
+      SampleRendition{.id = "low", .index = 0, .bitrate = 200'000});
+  const auto high = std::make_shared<const SampleRendition>(
+      SampleRendition{.id = "high", .index = 1, .bitrate = 800'000});
+  const auto audio = std::make_shared<const SampleRendition>(
+      SampleRendition{.id = "audio", .index = 0, .bitrate = 64'000});
+  Create();
+  PreloadAuto();
+  Load();
+  source_->Hold();
+  Open();
+  Inject(kVideoTrack, 0, "KKK", low);
+  Inject(kAudioTrack, 0, "KKK", audio);
+  Inject(kVideoTrack, 300, "KKK", high);
+  Inject(kAudioTrack, 300, "KKK", audio);
+  Feed(2);
+  PortState(PlayerState::kReady);
+  SetMediaTime(500);
+  ASSERT_EQ(WrittenMs(kVideoTrack, 0),
+            (std::vector<int64_t>{0, 100, 200, 300, 400, 500}));
+
+  const size_t requests = source_->requests.size();
+  const size_t evidence_before_seek = recorder->Records().size();
+  const penumbra::SeekTicket source_ticket = source_->seek_ticket;
+  Seek(100);
+  const penumbra::SeekTicket presentation_ticket = Fake()->Ticket();
+  ASSERT_NE(presentation_ticket, source_ticket);
+  EXPECT_EQ(source_->seek_ticket, source_ticket);
+  EXPECT_TRUE(source_->seeks.empty());
+  EXPECT_EQ(source_->requests.size(), requests);
+
+  Inject(kVideoTrack, 600, "KKK", low);
+  Grant(kVideoTrack, 8);
+  Grant(kAudioTrack, 5);
+  EXPECT_EQ(WrittenMs(kVideoTrack, 0),
+            (std::vector<int64_t>{100, 200, 300, 400, 500, 600, 700, 800}));
+  EXPECT_EQ(WrittenMs(kAudioTrack, 0),
+            (std::vector<int64_t>{100, 200, 300, 400, 500}));
+  EXPECT_FALSE(machine_->GetError().has_value());
+  EXPECT_TRUE(source_->seeks.empty());
+
+  std::vector<penumbra::EvidenceRecord> renditions;
+  for (size_t i = evidence_before_seek; i < recorder->Records().size(); ++i) {
+    const auto& record = recorder->Records()[i];
+    if (record.kind == penumbra::EvidenceKind::kRendition) {
+      EXPECT_EQ(record.ticket, presentation_ticket);
+      renditions.push_back(record);
+    }
+  }
+  ASSERT_EQ(renditions.size(), 4U);
+  const auto expect_rendition = [&renditions](
+                                    size_t i, uint32_t track, int64_t pts_us,
+                                    const SampleRendition& rendition) {
+    SCOPED_TRACE(i);
+    EXPECT_EQ(renditions[i].track_id, track);
+    EXPECT_EQ(renditions[i].media_time_us, pts_us);
+    EXPECT_EQ(renditions[i].count, rendition.index);
+    EXPECT_EQ(renditions[i].value, rendition.bitrate);
+  };
+  expect_rendition(0, kVideoTrack, 100'000, *low);
+  expect_rendition(1, kVideoTrack, 300'000, *high);
+  expect_rendition(2, kVideoTrack, 600'000, *low);
+  expect_rendition(3, kAudioTrack, 100'000, *audio);
+}
+
 TEST_F(MachineTest, ASeekOutsideTheStoredRangeSeeksTheSourceWithOneTicket) {
   ToBuffered();
   Seek(2000);
@@ -2979,21 +3057,6 @@ TEST_F(MachineTest, TheRecorderIsHandedToEveryPortPlayer) {
   ASSERT_EQ(port_.PlayersCreated(), 2);
   EXPECT_EQ(port_.LatestPlayer()->Config().evidence, recorder);
   EXPECT_EQ(recorder->Records(), 1);
-}
-
-TEST_F(MachineTest, ASourceGetsNoRecorderUnlessOneIsConfigured) {
-  Create();
-  Load();
-  Open();
-  EXPECT_EQ(source_->evidence, nullptr);
-}
-
-TEST_F(MachineTest, TheRecorderIsHandedToTheSourceBeforeItOpens) {
-  const auto recorder = std::make_shared<CountingRecorder>();
-  config_.evidence = recorder;
-  Create();
-  Load();
-  EXPECT_EQ(source_->evidence, recorder);
 }
 
 TEST_F(MachineTest, EverySeekIsRecordedWithItsTicketModeTargetAndResolution) {

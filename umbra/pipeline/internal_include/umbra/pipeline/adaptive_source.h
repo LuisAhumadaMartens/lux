@@ -94,8 +94,6 @@ class AdaptiveSource final : public SampleSource {
                                       FastSeekSnap snap) const override;
   void Seek(penumbra::SeekTicket ticket,
             penumbra::MediaTime decode_position) override;
-  void SetEvidenceRecorder(
-      const std::shared_ptr<penumbra::EvidenceRecorder>& recorder) override;
   void Close() override;
 
  private:
