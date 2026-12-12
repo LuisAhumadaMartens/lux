@@ -53,6 +53,11 @@ lux_add_test(NAME web_media_source_driver_test
   COMMAND "${LUX_NODE_EXECUTABLE}" --test
     "${PROJECT_SOURCE_DIR}/web/media_source_driver.test.mjs"
   LABELS unit)
+lux_add_test(NAME web_canvas_presenter_test
+  COMMAND "${LUX_NODE_EXECUTABLE}" --test
+    "${PROJECT_SOURCE_DIR}/web/canvas_presenter.test.mjs"
+    "${PROJECT_SOURCE_DIR}/web/webcodecs_decoder.test.mjs"
+  LABELS unit)
 add_executable(web_fetch_http_bridge fetch_http_bridge.cc)
 target_link_libraries(web_fetch_http_bridge PRIVATE penumbra::web_http)
 target_compile_options(web_fetch_http_bridge PRIVATE -fno-exceptions)
