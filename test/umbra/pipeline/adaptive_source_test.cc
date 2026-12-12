@@ -31,6 +31,7 @@
 #include "gtest/gtest.h"
 #include "mp4_builder.h"
 #include "penumbra/interface/encoded_sample.h"
+#include "penumbra/interface/evidence.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/interface/media_time.h"
 #include "penumbra/interface/port_types.h"
@@ -319,6 +320,9 @@ class RecordingSink : public SampleSink {
                          .track_id = track_id,
                          .samples_before = samples.size(),
                          .media = value});
+    if (on_first_delivery != nullptr) {
+      std::exchange(on_first_delivery, {})();
+    }
   }
   void OnSourceError(base::ErrorDetail value) override {
     error = std::move(value);
@@ -357,9 +361,39 @@ class RecordingSink : public SampleSink {
   size_t opened_count = 0;
   std::function<void()> on_open;
   std::function<void()> on_end;
+  std::function<void()> on_first_delivery;
   std::function<void()> on_duration_changed;
   bool ended = false;
 };
+
+class EvidenceCollector final : public penumbra::EvidenceRecorder {
+ public:
+  void Record(const penumbra::EvidenceRecord& record) noexcept override {
+    records_.push_back(record);
+  }
+  [[nodiscard]] int64_t NowNs() const noexcept override { return 0; }
+
+  [[nodiscard]] std::vector<penumbra::EvidenceRecord> Renditions() const {
+    std::vector<penumbra::EvidenceRecord> renditions;
+    std::ranges::copy_if(records_, std::back_inserter(renditions),
+                         [](const penumbra::EvidenceRecord& record) {
+                           return record.kind ==
+                                  penumbra::EvidenceKind::kRendition;
+                         });
+    return renditions;
+  }
+
+  [[nodiscard]] size_t Count() const { return records_.size(); }
+
+ private:
+  std::vector<penumbra::EvidenceRecord> records_;
+};
+
+int64_t SamplePtsUs(const penumbra::EncodedSample& sample) {
+  const auto time =
+      penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
+  return time.has_value() ? time->InMicroseconds() : penumbra::kEvidenceUnknown;
+}
 
 class ScriptedAbrPolicy final : public abr::AbrPolicy {
  public:
@@ -2694,10 +2728,12 @@ struct HlsSeekFixture {
   std::shared_ptr<base::SequencedTaskRunner> runner;
   std::unique_ptr<AdaptiveSource> source;
   std::shared_ptr<RecordingSink> sink = std::make_shared<RecordingSink>();
+  std::shared_ptr<EvidenceCollector> evidence;
 
   void Start(const std::vector<std::int64_t>& sequences,
              const std::vector<std::string>& fixtures) {
     AdaptiveSourceConfig config = MakeConfig(environment);
+    config.evidence = evidence;
     config.presentation = MakeDiscontinuousHlsPresentation(sequences);
     for (size_t position = 0; position < fixtures.size(); ++position) {
       transport->bodies["https://cdn.example/part" + std::to_string(position) +
@@ -2788,6 +2824,43 @@ TEST(AdaptiveSourceTest, HlsTransportStreamDeliversSamplesAfterASeek) {
   ASSERT_EQ(fixture.sink->samples.size(), 100U);
   EXPECT_EQ(fixture.FirstDtsMs(), 1400);
   EXPECT_TRUE(fixture.sink->samples.front().discontinuity);
+  fixture.Close();
+}
+
+std::vector<penumbra::EncodedSample> VideoSamples(const RecordingSink& sink);
+
+TEST(AdaptiveSourceTest,
+     RenditionEvidenceStartsAgainForTheFirstSampleAfterASeek) {
+  HlsSeekFixture fixture;
+  fixture.evidence = std::make_shared<EvidenceCollector>();
+  fixture.Start({0, 1}, {"h264_aac.ts", "h264_aac_rebased.ts"});
+  EXPECT_EQ(fixture.evidence->Count(), 0U);
+
+  fixture.Request(1);
+  std::vector<penumbra::EvidenceRecord> records =
+      fixture.evidence->Renditions();
+  ASSERT_EQ(records.size(), 1U);
+  EXPECT_EQ(records.back().ticket, 1U);
+  EXPECT_EQ(records.back().track_id, 1U);
+  EXPECT_EQ(records.back().count, 0);
+  EXPECT_EQ(records.back().media_time_us,
+            SamplePtsUs(VideoSamples(*fixture.sink).front()));
+
+  fixture.SeekTo(2, 2);
+  records = fixture.evidence->Renditions();
+  ASSERT_EQ(records.size(), 2U);
+  EXPECT_EQ(records.back().ticket, 2U);
+  EXPECT_EQ(records.back().track_id, 1U);
+  EXPECT_EQ(records.back().media_time_us,
+            SamplePtsUs(VideoSamples(*fixture.sink).front()));
+
+  fixture.SeekTo(3, 0);
+  records = fixture.evidence->Renditions();
+  ASSERT_EQ(records.size(), 3U);
+  EXPECT_EQ(records.back().ticket, 3U);
+  EXPECT_EQ(records.back().media_time_us,
+            SamplePtsUs(VideoSamples(*fixture.sink).front()));
+  EXPECT_EQ(fixture.evidence->Count(), 3U);
   fixture.Close();
 }
 
@@ -5282,7 +5355,8 @@ struct PackedAudioPlayback {
   }
 
   void StartMaster(const std::string& master_url, const std::string& master,
-                   const std::string& media_url, const std::string& media) {
+                   const std::string& media_url, const std::string& media,
+                   std::shared_ptr<penumbra::EvidenceRecorder> evidence) {
     manifest::HlsParserOptions options;
     options.base_uri = master_url;
     auto parsed = manifest::ParseHlsPlaylist(master, options);
@@ -5314,6 +5388,7 @@ struct PackedAudioPlayback {
         std::make_shared<const manifest::Presentation>(std::move(presentation));
     config.manifest_url = master_url;
     config.transport = transport;
+    config.evidence = std::move(evidence);
     runner = config.runner;
     auto created = AdaptiveSource::Create(std::move(config));
     ASSERT_TRUE(created.ok()) << created.status();
@@ -5624,7 +5699,9 @@ TEST(AdaptiveSourceTest, HlsSeekBeyondTheEndOfTheAudioRenditionEndsAudio) {
 
 TEST(AdaptiveSourceTest, HlsAudioOnlyVariantOfAMasterPlaylistPlays) {
   constexpr std::string_view master =
-      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"\n"
+      "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10000000,RESOLUTION=1920x1080,"
+      "CODECS=\"avc1.42001e,mp4a.40.2\"\nvideo.m3u8\n"
+      "#EXT-X-STREAM-INF:BANDWIDTH=64000,CODECS=\"mp4a.40.2\"\n"
       "audio.m3u8\n";
   const uint64_t wrap = uint64_t{1} << 33;
   PackedAudioPlayback playback;
@@ -5635,11 +5712,25 @@ TEST(AdaptiveSourceTest, HlsAudioOnlyVariantOfAMasterPlaylistPlays) {
       PackedAdtsSegment(wrap - 45000, 2);
   playback.transport->bodies["https://cdn.example/seg1.aac"] =
       PackedAdtsSegment(45000, 2);
+  auto evidence = std::make_shared<EvidenceCollector>();
   playback.StartMaster("https://cdn.example/master.m3u8", std::string(master),
                        "https://cdn.example/audio.m3u8",
-                       std::string(kPackedAudioPlaylist));
+                       std::string(kPackedAudioPlaylist), evidence);
   playback.Request(2);
   ExpectPackedAudioOnly(playback);
+  const auto& description = playback.sink->description;
+  EXPECT_TRUE(description.audio_tracks.empty());
+  ASSERT_EQ(description.video_tracks.size(), 2U);
+  EXPECT_TRUE(description.video_tracks.at(1).selected);
+  const auto records = evidence->Renditions();
+  ASSERT_EQ(records.size(), 1U);
+  const auto& record = records.front();
+  EXPECT_EQ(record.ticket, 1U);
+  EXPECT_EQ(record.track_id, 2U);
+  EXPECT_EQ(record.count, 1);
+  EXPECT_EQ(record.value, 64000);
+  ASSERT_FALSE(playback.sink->samples.empty());
+  EXPECT_EQ(record.media_time_us, SamplePtsUs(playback.sink->samples.front()));
   playback.Close();
 }
 
@@ -9519,17 +9610,30 @@ std::vector<GoldenPacket> ReadGoldenPackets(const std::string& name) {
   return packets;
 }
 
+int64_t SwitchBandwidth(const std::string& id) {
+  if (id == "high") {
+    return 1200000;
+  }
+  return id == "mid" ? 900000 : 300000;
+}
+
 std::string ForcedSwitchManifest(const std::vector<std::string>& ids,
-                                 size_t segment_count) {
-  std::string xml =
-      "<MPD type='static' mediaPresentationDuration='PT8S' "
-      "minBufferTime='PT1S'><Period id='p' duration='PT8S'>"
+                                 size_t segment_count,
+                                 int64_t period_start_s = 0) {
+  std::string xml = "<MPD type='static' mediaPresentationDuration='PT" +
+                    std::to_string(8 + period_start_s) +
+                    "S' minBufferTime='PT1S'><Period id='p' ";
+  if (period_start_s != 0) {
+    xml += "start='PT" + std::to_string(period_start_s) + "S' ";
+  }
+  xml +=
+      "duration='PT8S'>"
       "<AdaptationSet id='v' mimeType='video/mp4' segmentAlignment='true' "
       "startWithSAP='1'>";
   for (const std::string& id : ids) {
     const bool high = id == "high";
     xml += "<Representation id='" + id + "' bandwidth='";
-    xml += high ? "1200000" : "300000";
+    xml += std::to_string(SwitchBandwidth(id));
     xml += "' width='";
     xml += high ? "320" : "160";
     xml += "' height='";
@@ -9558,7 +9662,7 @@ std::string ForcedSwitchHlsMultivariant(const std::vector<std::string>& ids) {
   for (const std::string& id : ids) {
     const bool high = id == "high";
     playlist += "#EXT-X-STREAM-INF:BANDWIDTH=";
-    playlist += high ? "1200000" : "300000";
+    playlist += std::to_string(SwitchBandwidth(id));
     playlist += ",RESOLUTION=";
     playlist += high ? "320x180" : "160x90";
     playlist += ",FRAME-RATE=25.000,CODECS=\"";
@@ -9619,7 +9723,8 @@ CmafRendition LoadTsRendition(const std::string& stem) {
 
 template <typename Transport>
 std::vector<SwitchRendition> LoadSwitchRenditions(
-    Transport& transport, SwitchContainer container = SwitchContainer::kFmp4) {
+    Transport& transport, SwitchContainer container = SwitchContainer::kFmp4,
+    bool with_mid = false) {
   const bool ts = container == SwitchContainer::kTs;
   std::vector<SwitchRendition> renditions;
   renditions.push_back(
@@ -9649,6 +9754,13 @@ std::vector<SwitchRendition> LoadSwitchRenditions(
         rendition.golden.size() != kSwitchSegments * kSwitchFramesPerSegment) {
       return {};
     }
+  }
+  if (with_mid) {
+    SwitchRendition mid = renditions.front();
+    mid.id = "mid";
+    renditions.insert(renditions.begin() + 1, std::move(mid));
+  }
+  for (const SwitchRendition& rendition : renditions) {
     const std::string base = "https://cdn.example/" + rendition.id;
     transport.Add(base + "/index.m3u8",
                   ToBytes(ForcedSwitchHlsMedia(kSwitchSegments, container)));
@@ -9668,11 +9780,13 @@ class ForcedSwitchHarness {
  public:
   ForcedSwitchHarness(std::shared_ptr<RoutingTransport> transport,
                       const std::vector<SwitchRendition>& renditions,
-                      manifest::Protocol protocol, SwitchContainer container)
+                      manifest::Protocol protocol, SwitchContainer container,
+                      int64_t dash_period_start_s = 0)
       : transport_(std::move(transport)),
         renditions_(renditions),
         protocol_(protocol),
-        container_(container) {}
+        container_(container),
+        dash_period_start_s_(dash_period_start_s) {}
 
   ForcedSwitchHarness(const ForcedSwitchHarness&) = delete;
   ForcedSwitchHarness& operator=(const ForcedSwitchHarness&) = delete;
@@ -9700,7 +9814,8 @@ class ForcedSwitchHarness {
                                           .imported_variables = {},
                                           .strict = true,
                                           .warning_sink = {}})
-            : manifest::ParseDashMpd(ForcedSwitchManifest(ids, kSwitchSegments),
+            : manifest::ParseDashMpd(ForcedSwitchManifest(ids, kSwitchSegments,
+                                                          dash_period_start_s_),
                                      manifest_url);
     if (!parsed.ok()) {
       ADD_FAILURE() << parsed.status();
@@ -9717,6 +9832,8 @@ class ForcedSwitchHarness {
     config.transport = transport_;
     config.fetch.max_concurrent_requests = 1;
     config.buffer.forward_goal_ms = 1000;
+    config.initial_position =
+        penumbra::MediaTime::FromSeconds(dash_period_start_s_);
     runner_ = config.runner;
     control_ = std::make_shared<penumbra::test::RunnerAdapter>(runner_);
     port_ = std::make_unique<penumbra::test::FakePort>(control_);
@@ -9729,6 +9846,7 @@ class ForcedSwitchHarness {
     machine_config.buffer.forward_goal_ms = 1000;
     machine_config.buffer.start_threshold_ms = 250;
     machine_config.buffer.rebuffer_threshold_ms = 250;
+    machine_config.evidence = evidence_;
     source_ = created->get();
     runner_->PostTask([&] {
       machine_ = std::make_unique<PlaybackStateMachine>(*port_, control_,
@@ -9790,10 +9908,15 @@ class ForcedSwitchHarness {
     return samples;
   }
 
+  [[nodiscard]] std::vector<penumbra::EvidenceRecord> Renditions() const {
+    return evidence_->Renditions();
+  }
+
  private:
   int64_t PositionBefore(size_t segment) const {
-    const int64_t origin_ms =
-        container_ == SwitchContainer::kTs ? kSwitchTsOriginMs : 0;
+    const int64_t origin_ms = container_ == SwitchContainer::kTs
+                                  ? kSwitchTsOriginMs
+                                  : dash_period_start_s_ * 1000;
     return origin_ms + (static_cast<int64_t>(segment) * kSwitchSegmentMs) -
            kSwitchLeadMs;
   }
@@ -9856,6 +9979,9 @@ class ForcedSwitchHarness {
   const std::vector<SwitchRendition>& renditions_;
   manifest::Protocol protocol_;
   SwitchContainer container_;
+  int64_t dash_period_start_s_;
+  std::shared_ptr<EvidenceCollector> evidence_ =
+      std::make_shared<EvidenceCollector>();
   bool switching_ = true;
   std::vector<std::string> hls_track_ids_;
   std::shared_ptr<base::SequencedTaskRunner> runner_;
@@ -9977,6 +10103,79 @@ TEST(AdaptiveSourceTest,
      ForcedHlsTsSwitchAtEverySegmentBoundaryKeepsTheTimeline) {
   ExpectForcedSwitchKeepsTheTimeline(manifest::Protocol::kHls,
                                      SwitchContainer::kTs);
+}
+
+void ExpectRenditionRecordPerSegment(manifest::Protocol protocol,
+                                     SwitchContainer container,
+                                     int64_t dash_period_start_s = 0) {
+  auto transport = std::make_shared<RoutingTransport>();
+  const std::vector<SwitchRendition> renditions =
+      LoadSwitchRenditions(*transport, container, true);
+  ASSERT_EQ(renditions.size(), 3U);
+  ForcedSwitchHarness harness(transport, renditions, protocol, container,
+                              dash_period_start_s);
+  ASSERT_TRUE(harness.Start());
+  ASSERT_TRUE(harness.PlayAllSegments());
+  const std::vector<penumbra::EncodedSample> samples = harness.Samples();
+  ASSERT_EQ(samples.size(), kSwitchSegments * kSwitchFramesPerSegment);
+  const std::vector<penumbra::EvidenceRecord> records = harness.Renditions();
+  ASSERT_EQ(records.size(), kSwitchSegments);
+  for (size_t segment = 0; segment < kSwitchSegments; ++segment) {
+    SCOPED_TRACE(segment);
+    const penumbra::EvidenceRecord& record = records.at(segment);
+    const size_t slot = segment % renditions.size();
+    EXPECT_EQ(record.kind, penumbra::EvidenceKind::kRendition);
+    EXPECT_EQ(record.track_id, 1U);
+    EXPECT_NE(record.ticket, 0U);
+    EXPECT_EQ(record.ticket, records.front().ticket);
+    EXPECT_EQ(record.count, static_cast<int64_t>(slot));
+    EXPECT_EQ(record.value, SwitchBandwidth(renditions.at(slot).id));
+    EXPECT_EQ(record.media_time_us,
+              SamplePtsUs(samples.at(segment * kSwitchFramesPerSegment)));
+  }
+  const int64_t origin_us = dash_period_start_s * 1'000'000;
+  EXPECT_GE(records.front().media_time_us, origin_us);
+}
+
+TEST(AdaptiveSourceTest, DashForcedSwitchWritesOneRenditionRecordPerSegment) {
+  ExpectRenditionRecordPerSegment(manifest::Protocol::kDash,
+                                  SwitchContainer::kFmp4);
+}
+
+TEST(AdaptiveSourceTest,
+     DashPeriodOffsetRenditionRecordsShareTheSampleTimeline) {
+  ExpectRenditionRecordPerSegment(manifest::Protocol::kDash,
+                                  SwitchContainer::kFmp4, 10);
+}
+
+TEST(AdaptiveSourceTest,
+     HlsFmp4ForcedSwitchWritesOneRenditionRecordPerSegment) {
+  ExpectRenditionRecordPerSegment(manifest::Protocol::kHls,
+                                  SwitchContainer::kFmp4);
+}
+
+TEST(AdaptiveSourceTest,
+     HlsTsForcedSwitchRenditionRecordsShareTheNonZeroOriginTimeline) {
+  ExpectRenditionRecordPerSegment(manifest::Protocol::kHls,
+                                  SwitchContainer::kTs);
+}
+
+TEST(AdaptiveSourceTest, ConsecutiveSegmentsOfOneRenditionWriteASingleRecord) {
+  auto transport = std::make_shared<RoutingTransport>();
+  const std::vector<SwitchRendition> renditions =
+      LoadSwitchRenditions(*transport, SwitchContainer::kFmp4);
+  ASSERT_EQ(renditions.size(), 2U);
+  ForcedSwitchHarness harness(transport, renditions, manifest::Protocol::kDash,
+                              SwitchContainer::kFmp4);
+  harness.KeepSelectedRendition();
+  ASSERT_TRUE(harness.Start());
+  ASSERT_TRUE(harness.PlayAllSegments());
+  const std::vector<penumbra::EncodedSample> samples = harness.Samples();
+  ASSERT_EQ(samples.size(), kSwitchSegments * kSwitchFramesPerSegment);
+  const std::vector<penumbra::EvidenceRecord> records = harness.Renditions();
+  ASSERT_EQ(records.size(), 1U);
+  EXPECT_EQ(records.front().count, 0);
+  EXPECT_EQ(records.front().media_time_us, SamplePtsUs(samples.front()));
 }
 
 std::string MapChangeHlsMedia(size_t first_map_segments) {
@@ -10724,8 +10923,10 @@ class RestartFixture {
   }
 
   bool Open(manifest::Presentation presentation,
-            const std::string& manifest_url) {
+            const std::string& manifest_url,
+            std::shared_ptr<penumbra::EvidenceRecorder> evidence = nullptr) {
     AdaptiveSourceConfig config = MakeConfig(environment_);
+    config.evidence = std::move(evidence);
     config.presentation =
         std::make_shared<const manifest::Presentation>(std::move(presentation));
     config.manifest_url = manifest_url;
@@ -10970,6 +11171,64 @@ void ExpectVideoRestart(manifest::Protocol protocol,
 TEST(AdaptiveSourceRestartTest,
      ADashVideoRestartPlaysTheNewRenditionFromTheNextSegment) {
   ExpectVideoRestart(manifest::Protocol::kDash, SwitchContainer::kFmp4);
+}
+
+class ReentrantDeliveryTest : public ::testing::Test {
+ protected:
+  void SetUp() override {
+    renditions = LoadSwitchRenditions(*fixture.transport);
+    ASSERT_EQ(renditions.size(), 2U);
+    const std::string manifest_url = "https://cdn.example/manifest.mpd";
+    auto presentation = ParseSwitchPresentation(manifest::Protocol::kDash,
+                                                {"low", "high"}, manifest_url);
+    ASSERT_TRUE(presentation.has_value());
+    ASSERT_TRUE(fixture.Open(*std::move(presentation), manifest_url, evidence));
+    ASSERT_TRUE(fixture.ReleaseUntilOpened());
+    ASSERT_TRUE(fixture.ReleaseUntil(
+        [this] { return !fixture.DeliveredMatching("/low/0.m4s").empty(); }));
+    ASSERT_TRUE(fixture.sink->samples.empty());
+  }
+
+  RestartFixture fixture;
+  std::vector<SwitchRendition> renditions;
+  std::shared_ptr<EvidenceCollector> evidence =
+      std::make_shared<EvidenceCollector>();
+};
+
+TEST_F(ReentrantDeliveryTest, NestedGrantDeliversSamplesInStreamOrder) {
+  fixture.sink->on_first_delivery = [this] {
+    fixture.Source()->RequestSamples(1, 1, 1);
+  };
+  fixture.Request(1, 1);
+  const auto samples = fixture.Take(1);
+  ASSERT_EQ(samples.size(), 2U);
+  ExpectRestartedVideo(samples, renditions.front(), 0);
+  const auto records = evidence->Renditions();
+  ASSERT_EQ(records.size(), 1U);
+  EXPECT_EQ(records.front().count, 0);
+  EXPECT_EQ(records.front().media_time_us, SamplePtsUs(samples.front()));
+}
+
+TEST_F(ReentrantDeliveryTest, SameTicketRestartDiscardsTheInterruptedBatch) {
+  fixture.sink->on_first_delivery = [this] {
+    ASSERT_TRUE(fixture.Source()->SelectVideoTrack(
+        manifest::DashTrackId("v", "high").Value()));
+    ASSERT_TRUE(fixture.Source()->RestartTrack(
+        1, 1, {.earliest = Ms(3000), .latest = Ms(7000)}));
+    fixture.Source()->RequestSamples(1, 1, kSwitchFramesPerSegment);
+  };
+  fixture.Request(1, kSwitchFramesPerSegment);
+  EXPECT_TRUE(fixture.sink->samples.empty());
+  EXPECT_TRUE(evidence->Renditions().empty());
+  fixture.ReleaseAll();
+  const auto samples = fixture.Take(1);
+  ASSERT_EQ(samples.size(), kSwitchFramesPerSegment);
+  ExpectRestartedVideo(samples, renditions.back(), 2 * kSwitchFramesPerSegment);
+  const auto records = evidence->Renditions();
+  ASSERT_EQ(records.size(), 1U);
+  EXPECT_EQ(records.front().ticket, 1U);
+  EXPECT_EQ(records.front().count, 1);
+  EXPECT_EQ(records.front().media_time_us, SamplePtsUs(samples.front()));
 }
 
 TEST(AdaptiveSourceRestartTest,
@@ -11799,6 +12058,7 @@ struct PeriodSpec {
   int32_t height = 0;
   std::string descriptors;
   std::string language;
+  int64_t bandwidth = 300000;
 };
 
 constexpr int64_t kPeriodSegments = 4;
@@ -11816,7 +12076,8 @@ std::string MultiPeriodManifest(const std::vector<PeriodSpec>& periods) {
            period.descriptors +
            "<AdaptationSet id='v' mimeType='video/mp4' "
            "segmentAlignment='true' startWithSAP='1'><Representation id='r' "
-           "bandwidth='300000' width='" +
+           "bandwidth='" +
+           std::to_string(period.bandwidth) + "' width='" +
            std::to_string(period.width) + "' height='" +
            std::to_string(period.height) + "' frameRate='25' codecs='" +
            period.codecs +
@@ -11881,6 +12142,7 @@ class MultiPeriodHarness {
     config.manifest_url = "https://cdn.example/manifest.mpd";
     config.transport = transport_;
     config.initial_audio_track.reset();
+    config.evidence = evidence_;
     runner_ = config.runner;
     auto created = AdaptiveSource::Create(std::move(config));
     EXPECT_TRUE(created.ok()) << created.status();
@@ -11931,7 +12193,32 @@ class MultiPeriodHarness {
   std::shared_ptr<base::SequencedTaskRunner> runner_;
   std::unique_ptr<AdaptiveSource> source_;
   std::shared_ptr<RecordingSink> sink_;
+  std::shared_ptr<EvidenceCollector> evidence_ =
+      std::make_shared<EvidenceCollector>();
 };
+
+TEST(AdaptiveSourceTest, DashRenditionEvidenceUsesTheMediaPeriodsBandwidth) {
+  const PeriodSpec first{.id = "a",
+                         .fixture = "abr_baseline_160x90.mp4",
+                         .codecs = "avc1.42c00a",
+                         .width = 160,
+                         .height = 90,
+                         .descriptors = "",
+                         .language = "",
+                         .bandwidth = 300000};
+  PeriodSpec second = first;
+  second.id = "b";
+  second.bandwidth = 450000;
+  MultiPeriodHarness harness({first, second});
+  harness.PlayToEnd();
+  ASSERT_TRUE(harness.sink_->ended);
+  const auto records = harness.evidence_->Renditions();
+  ASSERT_EQ(records.size(), 2U);
+  EXPECT_EQ(records[0].value, first.bandwidth);
+  EXPECT_EQ(records[1].value, second.bandwidth);
+  EXPECT_EQ(records[1].count, 0);
+  EXPECT_EQ(records[1].media_time_us, kPeriodSeconds * 1'000'000);
+}
 
 TEST(AdaptiveSourceTest, MixedCodecPeriodsPlayOnOneContinuousTimeline) {
   MultiPeriodHarness harness({{.id = "a",
