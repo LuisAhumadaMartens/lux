@@ -194,7 +194,7 @@ endfunction()
 
 function(lux_add_evidence_test)
   cmake_parse_arguments(PARSE_ARGV 0 _evidence
-    "NO_END;PLAIN_MANIFEST;WINDOWED" "NAME;CLIP;SCENARIO;CHECK_SEEKS;STREAM_SEQUENCE;FRAMES_PER_SEGMENT;CLOCK_RATE_MILLIONTHS;FAULT;FROM;TIMEOUT;ATTEMPTS"
+    "NO_END;PLAIN_MANIFEST;WINDOWED" "NAME;CLIP;SCENARIO;CHECK_SEEKS;STREAM_SEQUENCE;FRAMES_PER_SEGMENT;CLOCK_RATE_MILLIONTHS;DISPLAY_SIZE;FAULT;FROM;TIMEOUT;ATTEMPTS"
     "REQUIRE;ALLOW;SET;EXPECT_FAILED")
   if(_evidence_UNPARSED_ARGUMENTS OR _evidence_KEYWORDS_MISSING_VALUES
       OR NOT _evidence_NAME OR NOT _evidence_CLIP OR NOT _evidence_REQUIRE)
@@ -230,6 +230,12 @@ function(lux_add_evidence_test)
   endforeach()
   if(DEFINED _evidence_CLOCK_RATE_MILLIONTHS)
     list(APPEND _command --clock-rate-millionths "${_evidence_CLOCK_RATE_MILLIONTHS}")
+  endif()
+  if(DEFINED _evidence_DISPLAY_SIZE)
+    if(_evidence_WINDOWED OR _evidence_FAULT)
+      message(FATAL_ERROR "lux_add_evidence_test(${_test}): DISPLAY_SIZE needs headless playback")
+    endif()
+    list(APPEND _command --display-size "${_evidence_DISPLAY_SIZE}")
   endif()
   if(_evidence_FAULT)
     if(DEFINED _evidence_STREAM_SEQUENCE)
@@ -393,6 +399,17 @@ if(LUX_CONFORMANCE_ASSETS AND TARGET lux-cli AND LUX_PORT STREQUAL "desktop"
       REQUIRE C0 C1 C5 C11 C14
       ALLOW clock_rate_ppm=${_headless_clock_rate_ppm})
   endforeach()
+  set(_viewport_settings abr.default_bandwidth_bps=5000000
+    buffer.forward_goal_ms=1000 buffer.start_threshold_ms=250)
+  lux_add_evidence_test(NAME viewport_capped CLIP stamped-display-cap-dash
+    DISPLAY_SIZE 640x360 STREAM_SEQUENCE "*,0,0,0,0" FRAMES_PER_SEGMENT 60
+    SET ${_viewport_settings} REQUIRE C0 C1 C2 C5 C11 C14)
+  lux_add_evidence_test(NAME viewport_unknown CLIP stamped-display-cap-dash
+    STREAM_SEQUENCE "*,*,*,*,2" FRAMES_PER_SEGMENT 60
+    SET ${_viewport_settings} REQUIRE C0 C1 C2 C5 C11 C14)
+  lux_add_evidence_test(NAME viewport_cap_disabled CLIP stamped-display-cap-dash
+    DISPLAY_SIZE 640x360 STREAM_SEQUENCE "*,*,*,*,2" FRAMES_PER_SEGMENT 60
+    SET ${_viewport_settings} abr.cap_to_viewport=false REQUIRE C0 C1 C2 C5 C11 C14)
   lux_add_evidence_test(NAME dropped_frame CLIP stamped-h264-aac-mp4
     FROM play_through FAULT drop-frame EXPECT_FAILED C1 C2
     REQUIRE ${_play_through_rules}

@@ -125,6 +125,12 @@ buffer. Renditions of other switching sets, and renditions that an HLS audio gro
 
 The first segment of a presentation is chosen before a port player exists and is not capped by the display.
 
+The `stamped-display-cap-dash` conformance tests play the same 360p, 720p, and 1080p ladder over loopback.
+With a 640 × 360 headless viewport, every presented stamp after the first segment must name the 360p rendition.
+Without a reported display size or with `abr.cap_to_viewport=false`, the final segment must play at 1080p.
+The evidence checker compares each presented stamp with its rendition record and checks every record from the
+second segment onward against the cap.
+
 ## What is on `main`
 
 The contract field, the tracker, the hook, the pull and the three functions are in place and tested. The

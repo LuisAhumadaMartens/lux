@@ -69,6 +69,12 @@ ladder() {
   local protocol="$1" segments="${2:-}" audio_layout="${3:-muxed}"
   local widths=(320 480 640) heights=(180 270 360) bitrates=(400 900 1800)
   local profiles=(high high high)
+  local level=3.0
+  if [ "${name}" = stamped_display_cap_dash.mpd ]; then
+    widths=(640 1280 1920)
+    heights=(360 720 1080)
+    level=4.0
+  fi
   if [ "${segments}" = "fmp4" ] && [ "${audio_layout}" = "separate" ]; then
     widths[1]="${widths[0]}"
     heights[1]="${heights[0]}"
@@ -88,7 +94,7 @@ ladder() {
   local inputs=(-f lavfi -i "${audio}")
   if [ "${protocol}" = "dash" ]; then
     run -filter_complex "${graph}" "${inputs[@]}" "${map[@]}" -map 0:a \
-      -threads 1 -level:v 3.0 -preset medium -g 30 -keyint_min 30 -bf 0 \
+      -threads 1 -level:v "${level}" -preset medium -g 30 -keyint_min 30 -bf 0 \
       -x264-params scenecut=0:open-gop=0 "${video_options[@]}" -pix_fmt yuv420p -c:a aac -b:a 128k \
       "${bitexact[@]}" -f dash -seg_duration 2 -use_template 1 -use_timeline 1 \
       -adaptation_sets "id=0,streams=0,1,2 id=1,streams=3" "${output}"
@@ -166,7 +172,7 @@ case "${name}" in
     ladder hls ts separate ;;
   stamped_ladder_separate_hls_fmp4.m3u8)
     ladder hls fmp4 separate ;;
-  stamped_ladder_dash.mpd)
+  stamped_ladder_dash.mpd|stamped_display_cap_dash.mpd)
     ladder dash ;;
   *)
     echo "unknown stamped clip: ${name}" >&2

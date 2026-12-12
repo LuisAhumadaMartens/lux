@@ -265,6 +265,12 @@ class PlaybackTest(unittest.TestCase):
             "lux-cli", "--headless", "--evidence", "evidence.jsonl",
             "--set", "decode.prefer_hardware=never", "http://localhost/manifest"])
 
+    def test_headless_playback_forwards_display_size(self):
+        command = evidence_playback.player_command(
+            "lux-cli", "evidence.jsonl", None, (), "http://localhost/manifest",
+            display_size="640x360")
+        self.assertEqual(command[command.index("--display-size") + 1], "640x360")
+
     def test_windowed_playback_opts_in_and_preserves_cli_defaults(self):
         record = self.workspace.directory / "arguments.json"
         player = self.workspace.player(
@@ -309,16 +315,49 @@ class PlaybackTest(unittest.TestCase):
                 self.assertIn(detail, output)
 
     def test_every_presented_stamp_must_match_the_stream_at_its_segment(self):
+        expectation = clip_expectation()
+        expectation["video"]["streams"]["0"]["rendition"] = 0
+        (self.workspace.expectations / "clip.expect.json").write_text(
+            json.dumps(expectation), encoding="utf-8")
         for sequence, expected, detail in (
                 ("0", 1, f"frame {FRAMES // 2} lies outside the expected segments"),
                 ("0,0", 0, "evidence: passed"),
-                ("0,1", 1, f"frame {FRAMES // 2} in segment 1 expected stream 1, found 0"),
+                ("*,0", 0, "evidence: passed"),
+                ("*,1", 1,
+                 f"frame {FRAMES // 2} in segment 1 expected stream 1, found 0 (rendition 0)"),
                 ("0,0,0", 1, f"expected {FRAMES * 3 // 2} stamped frames, found {FRAMES}")):
             with self.subTest(sequence=sequence):
                 player = self.workspace.copying_player(synthetic_log())
                 status, output, errors = self.workspace.play(
                     player, "--require", "C0", "--stream-sequence", sequence,
                     "--frames-per-segment", str(FRAMES // 2))
+                self.assertEqual((status, errors), (expected, ""), output)
+                self.assertIn(detail, output)
+
+    def test_constrained_segment_rejects_a_superseded_video_rendition(self):
+        expectation = clip_expectation()
+        expectation["video"]["streams"]["0"]["rendition"] = 0
+        (self.workspace.expectations / "clip.expect.json").write_text(
+            json.dumps(expectation), encoding="utf-8")
+        boundary = 333_333
+        records = [
+            evidence_testing.rendition(4, 1, 2, pts=0, track=1),
+            evidence_testing.rendition(5, 1, 2, pts=boundary, track=2),
+            evidence_testing.rendition(6, 1, 0, pts=boundary, track=1),
+        ]
+        cases = (
+            (records, 0, "evidence: passed"),
+            ([*records[:2], evidence_testing.rendition(5, 1, 2, pts=boundary, track=1), records[2]],
+             1, "at 333333 us expected rendition 0, found rendition 2"),
+        )
+        for rendition_records, expected, detail in cases:
+            with self.subTest(expected=expected):
+                log = synthetic_log().splitlines()
+                log[4:4] = rendition_records
+                player = self.workspace.copying_player("\n".join(log) + "\n")
+                status, output, errors = self.workspace.play(
+                    player, "--require", "C0", "--stream-sequence", "*,0,0,0",
+                    "--frames-per-segment", str(FRAMES // 4))
                 self.assertEqual((status, errors), (expected, ""), output)
                 self.assertIn(detail, output)
 

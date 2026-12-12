@@ -201,10 +201,12 @@ def resolve_clip(assets, clip):
     return path
 
 
-def player_command(player, log, scenario, settings, source, *, windowed=False):
+def player_command(player, log, scenario, settings, source, *, windowed=False, display_size=None):
     command = [str(player), "--evidence", str(log)]
     if not windowed:
         command.insert(1, "--headless")
+    if display_size is not None:
+        command += ["--display-size", display_size]
     for setting in settings:
         command += ["--set", setting]
     if not windowed:
@@ -267,7 +269,7 @@ def seek_mismatch(log, expected, mode):
     return None
 
 
-def stream_mismatch(log, sequence, segment_frames):
+def stream_mismatch(log, sequence, segment_frames, streams):
     covered = set()
     for record in log.of_kind("video_presented"):
         frame = record.get("frame")
@@ -277,12 +279,36 @@ def stream_mismatch(log, sequence, segment_frames):
         segment = frame // segment_frames
         if not 0 <= segment < len(sequence):
             return f"frame {frame} lies outside the expected segments"
-        if stream != sequence[segment]:
+        expected = sequence[segment]
+        if expected is not None and stream != expected:
+            rendition = streams.get(stream)
+            label = (f" (rendition {rendition.rendition})"
+                     if rendition is not None and rendition.rendition is not None else "")
             return (f"frame {frame} in segment {segment} expected stream "
-                    f"{sequence[segment]}, found {stream}")
+                    f"{expected}, found {stream}{label}")
         covered.add(frame)
     if len(covered) != len(sequence) * segment_frames:
         return f"expected {len(sequence) * segment_frames} stamped frames, found {len(covered)}"
+    return None
+
+
+def rendition_mismatch(log, sequence, segment_frames, video):
+    duration = segment_frames * video.frame_duration_us
+    windows = []
+    for segment, stream in enumerate(sequence):
+        recorded = video.streams.get(stream)
+        if recorded is not None and recorded.rendition is not None:
+            start = recorded.first_pts_us + segment * duration
+            windows.append((round(start), round(start + duration), recorded.rendition))
+    tracks = {(frame.ticket, frame.get("track")) for frame in log.of_kind("video_presented")}
+    for record in log.of_kind("rendition"):
+        pts = record.get("pts_us")
+        if pts is None or (record.ticket, record.get("track")) not in tracks:
+            continue
+        for start, end, rendition in windows:
+            if start <= pts < end and record.get("index") != rendition:
+                return (f"at {pts} us expected rendition {rendition}, "
+                        f"found rendition {record.get('index')}")
     return None
 
 
@@ -299,7 +325,11 @@ def run_checker(directory, expectation, failure, expected_seeks=(), mode=None,
         else:
             mismatch = seek_mismatch(log, expected_seeks, mode) if expected_seeks else None
             if mismatch is None and stream_sequence:
-                mismatch = stream_mismatch(log, stream_sequence, frames_per_segment)
+                streams = expectation.video.streams if expectation.video else {}
+                mismatch = stream_mismatch(log, stream_sequence, frames_per_segment, streams)
+                if mismatch is None and expectation.video is not None:
+                    mismatch = rendition_mismatch(
+                        log, stream_sequence, frames_per_segment, expectation.video)
             results = (evidence.unreadable(mismatch) if mismatch else
                        evidence.evaluate(log, expectation, check.load_checks()))
     report = evidence.report(results, expectation)
@@ -317,7 +347,7 @@ def play_once(options, directory, expectation, media, server, expected_seeks):
     source = server.url(name) if server is not None else media.as_uri()
     command = player_command(
         options.lux_cli, log, options.scenario, options.set, source,
-        windowed=options.windowed)
+        windowed=options.windowed, display_size=options.display_size)
     failure = run_player(command, output, options.timeout)
     return run_checker(directory, expectation, failure,
                        expected_seeks, options.check_seeks,
@@ -450,6 +480,7 @@ def parse(arguments):
     parser.add_argument("--assets", type=pathlib.Path)
     parser.add_argument("--lux-cli", type=pathlib.Path)
     parser.add_argument("--windowed", action="store_true")
+    parser.add_argument("--display-size")
     parser.add_argument("--clip")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     parser.add_argument("--expectations", type=pathlib.Path, default=DEFAULT_EXPECTATIONS)
@@ -469,11 +500,14 @@ def parse(arguments):
     parser.add_argument("--fault", choices=FAULTS)
     parser.add_argument("--expect-failed", default="")
     options = parser.parse_args(arguments)
+    if options.display_size is not None and (options.windowed or options.from_run):
+        parser.error("--display-size needs headless playback")
     if options.stream_sequence is not None:
         try:
-            options.stream_sequence = tuple(map(int, options.stream_sequence.split(",")))
+            options.stream_sequence = tuple(
+                None if item == "*" else int(item) for item in options.stream_sequence.split(","))
         except ValueError:
-            parser.error("--stream-sequence needs comma-separated integers")
+            parser.error("--stream-sequence needs comma-separated integers or *")
         if not options.frames_per_segment or options.frames_per_segment < 0:
             parser.error("--stream-sequence needs a positive --frames-per-segment")
     return options

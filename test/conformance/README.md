@@ -199,6 +199,7 @@ The clips have closed GOPs and 48 kHz stereo audio. The short clips last 10 s.
 | `stamped-h264-aac-60fps-mp4` | H.264 High 3.1 and AAC in MP4, 60 fps, a key frame every 60 frames. |
 | `stamped-h264-aac-bframes-mp4` | H.264 High 3.0 with up to three consecutive B-frames, so that decode order differs from presentation order. |
 | `stamped-ladder-hls-ts`, `stamped-ladder-hls-fmp4`, `stamped-ladder-dash` | A ladder of three renditions for switch tests, as an HLS multivariant playlist with transport stream segments, one with fragmented MP4 segments, and a DASH presentation with a segment timeline. Rendition 0 is 320 by 180 at 400 kb/s, rendition 1 is 480 by 270 at 900 kb/s and rendition 2 is 640 by 360 at 1800 kb/s. Each frame carries its rendition number as the stream number. A key frame every 30 frames and two-second segments keep the segments of all renditions aligned. The audio is muxed into every HLS variant and is a separate adaptation set in the DASH presentation. |
+| `stamped-display-cap-dash` | A DASH ladder at 360p, 720p and 1080p for the headless viewport cap tests. The stamps identify the rendition and frame index. |
 | `stamped-rebase-hls-ts` | A single HLS media playlist that joins two separate H.264 and AAC encodes of 6 s and 4 s with `EXT-X-DISCONTINUITY`. The second encode starts at transport stream time 3600 s, an hour after the first, and its frame stamps and tone continue where the first ended. The first encode's last AAC frames end 37 ms after the playlist boundary, so the player discards 1792 audio frames at the join and the play-through test allows exactly that many. |
 
 Each entry has an expectation for [`tools/evidence/check.py`](../../tools/evidence/check.py) in
@@ -408,7 +409,10 @@ lux_add_evidence_test(NAME play_through CLIP stamped-h264-aac-mp4
 - `CHECK_SEEKS all` requires logged seek targets and modes to match the scenario in order.
   `CHECK_SEEKS last` checks the final target and mode when a scenario intentionally coalesces seeks.
 - `STREAM_SEQUENCE` gives the expected stamp stream for each segment in order.
+  Use `*` to accept any stamped stream in a segment.
+  Where the expectation maps a stream to a rendition, video rendition records in that segment must agree.
   `FRAMES_PER_SEGMENT` gives the number of frames in each segment.
+- `DISPLAY_SIZE` passes the headless viewport dimensions to `lux-cli --display-size`.
 - `CLOCK_RATE_MILLIONTHS` gives C13 the expected playback rate for a fixed-rate run. The half-speed and
   double-speed scenarios set the rate before play. C13 checks the running clock reports that rate and measures
   its slope against monotonic time.
