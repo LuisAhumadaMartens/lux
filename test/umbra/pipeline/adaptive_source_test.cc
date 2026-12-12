@@ -11399,28 +11399,35 @@ TEST(AdaptiveSourceTest, SlidingRefreshDroppingTheExhaustedPeriodHandsOver) {
 }
 
 TEST(AdaptiveSourceTest, JumpPastTheDefaultFetchWindowKeepsFetching) {
-  TimedHarness harness;
-  const auto base = *harness.config.presentation;
-  const auto first = MakeTimedTrack("video", penumbra::StreamType::kVideo, 0,
-                                    {{0, 1000, Cdn("p0-0.m4s")}});
-  const auto second = MakeTimedTrack("video", penumbra::StreamType::kVideo,
-                                     64000, {{64000, 1000, Cdn("p1-0.m4s")}});
-  harness.Start(
-      MakeTimedPresentation(base,
-                            {MakeTimedPeriod("p0", 0, 1000, {{first}}),
-                             MakeTimedPeriod("p1", 64000, 1000, {{second}})},
-                            false));
-  harness.runner->PostTask([&harness] {
-    harness.source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
-  });
-  harness.environment.RunUntilIdle();
-  for (int round = 0; round < 12 && !harness.sink->ended; ++round) {
-    harness.transport->Pump();
+  for (const int start_ms : {0, 1500}) {
+    SCOPED_TRACE(start_ms);
+    TimedHarness harness;
+    harness.config.initial_position =
+        penumbra::MediaTime::FromMilliseconds(start_ms);
+    const auto base = *harness.config.presentation;
+    const auto first = MakeTimedTrack("video", penumbra::StreamType::kVideo, 0,
+                                      {{0, 1000, Cdn("p0-0.m4s")}});
+    const auto second = MakeTimedTrack("video", penumbra::StreamType::kVideo,
+                                       64000, {{64000, 1000, Cdn("p1-0.m4s")}});
+    harness.Start(
+        MakeTimedPresentation(base,
+                              {MakeTimedPeriod("p0", 0, 2000, {{first}}),
+                               MakeTimedPeriod("p1", 64000, 1000, {{second}})},
+                              false));
+    harness.runner->PostTask([&harness] {
+      harness.source->RequestSamples(1, 1, std::numeric_limits<size_t>::max());
+    });
     harness.environment.RunUntilIdle();
+    for (int round = 0; round < 12 && !harness.sink->ended; ++round) {
+      harness.transport->Pump();
+      harness.environment.RunUntilIdle();
+    }
+    const auto urls = harness.Urls();
+    EXPECT_EQ(TimedHarness::IndexOf(urls, Cdn("p0-0.m4s")) >= 0, start_ms == 0);
+    EXPECT_GE(TimedHarness::IndexOf(urls, Cdn("p1-0.m4s")), 0);
+    EXPECT_TRUE(harness.sink->ended);
+    EXPECT_FALSE(harness.sink->error.has_value());
   }
-  EXPECT_GE(TimedHarness::IndexOf(harness.Urls(), Cdn("p1-0.m4s")), 0);
-  EXPECT_TRUE(harness.sink->ended);
-  EXPECT_FALSE(harness.sink->error.has_value());
 }
 
 struct SplitPeriodHarness {

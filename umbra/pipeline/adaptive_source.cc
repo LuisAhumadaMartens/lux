@@ -484,13 +484,13 @@ class FixedLoadPolicy final : public fetch::LoadPolicy {
   void CrossPeriodBoundary(fetch::StreamKind kind,
                            penumbra::MediaTime previous_end,
                            penumbra::MediaTime next_start) {
-    if (previous_end.is_finite() && previous_end < next_start &&
-        position_ < next_start) {
+    const auto gap_start = previous_end.is_finite() ? previous_end : position_;
+    if (gap_start < next_start && position_ < next_start) {
       auto& gaps = gaps_.at(static_cast<size_t>(kind));
-      if (!gaps.empty() && previous_end <= gaps.back().end) {
+      if (!gaps.empty() && gap_start <= gaps.back().end) {
         gaps.back().end = std::max(gaps.back().end, next_start);
       } else {
-        gaps.push_back({.start = previous_end, .end = next_start});
+        gaps.push_back({.start = gap_start, .end = next_start});
       }
     }
   }
