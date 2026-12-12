@@ -270,45 +270,62 @@ TEST_P(CaptionGoldenTest, AssSubset) {
 
 TEST_P(CaptionGoldenTest, Cea608PopOn) {
   CeaGoldenSequence({
-      {"caption_cea608_blank", "",
-       Cc608(Join({{0x14, 0x20, 0x14, 0x20}, Ascii("POP-ON CAPTION")}))},
-      {"caption_cea608_pop_on", "POP-ON CAPTION",
-       Cc608({0x14, 0x2F, 0x14, 0x2F})},
-      {"caption_cea608_pop_on", "POP-ON CAPTION", Cc608(Ascii("SECOND PAGE"))},
-      {"caption_cea608_pop_on_replaced", "SECOND PAGE",
-       Cc608({0x14, 0x2F, 0x14, 0x2F})},
+      {.golden = "caption_cea608_blank",
+       .visible_text = "",
+       .data =
+           Cc608(Join({{0x14, 0x20, 0x14, 0x20}, Ascii("POP-ON CAPTION")}))},
+      {.golden = "caption_cea608_pop_on",
+       .visible_text = "POP-ON CAPTION",
+       .data = Cc608({0x14, 0x2F, 0x14, 0x2F})},
+      {.golden = "caption_cea608_pop_on",
+       .visible_text = "POP-ON CAPTION",
+       .data = Cc608(Ascii("SECOND PAGE"))},
+      {.golden = "caption_cea608_pop_on_replaced",
+       .visible_text = "SECOND PAGE",
+       .data = Cc608({0x14, 0x2F, 0x14, 0x2F})},
   });
 }
 
 TEST_P(CaptionGoldenTest, Cea608PositionedRows) {
   CeaGoldenSequence({
-      {"caption_cea608_positioned", "    THIRD ROW TEXT\nFOURTH ROW, TEXT",
-       Cc608(Join({{0x14, 0x20},
-                   {0x12, 0x54},
-                   Ascii("THIRD ROW TEXT"),
-                   {0x12, 0x72},
-                   Ascii("FOURTH ROW, TEXT"),
-                   {0x14, 0x2F, 0x14, 0x2F}}))},
+      {.golden = "caption_cea608_positioned",
+       .visible_text = "    THIRD ROW TEXT\nFOURTH ROW, TEXT",
+       .data = Cc608(Join({{0x14, 0x20},
+                           {0x12, 0x54},
+                           Ascii("THIRD ROW TEXT"),
+                           {0x12, 0x72},
+                           Ascii("FOURTH ROW, TEXT"),
+                           {0x14, 0x2F, 0x14, 0x2F}}))},
   });
 }
 
 TEST_P(CaptionGoldenTest, Cea608RollUp) {
   CeaGoldenSequence({
-      {"caption_cea608_roll_up", "ROLL-UP CAPTION",
-       Cc608(Join({{0x14, 0x25, 0x14, 0x25}, Ascii("ROLL-UP CAPTION")}))},
-      {"caption_cea608_roll_up_two_rows", "ROLL-UP CAPTION\nSECOND LINE",
-       Cc608(Join({{0x14, 0x2D}, Ascii("SECOND LINE")}))},
-      {"caption_cea608_roll_up_scrolled", "SECOND LINE\nTHIRD LINE",
-       Cc608(Join({{0x14, 0x2D}, Ascii("THIRD LINE")}))},
+      {.golden = "caption_cea608_roll_up",
+       .visible_text = "ROLL-UP CAPTION",
+       .data =
+           Cc608(Join({{0x14, 0x25, 0x14, 0x25}, Ascii("ROLL-UP CAPTION")}))},
+      {.golden = "caption_cea608_roll_up_two_rows",
+       .visible_text = "ROLL-UP CAPTION\nSECOND LINE",
+       .data = Cc608(Join({{0x14, 0x2D}, Ascii("SECOND LINE")}))},
+      {.golden = "caption_cea608_roll_up_scrolled",
+       .visible_text = "SECOND LINE\nTHIRD LINE",
+       .data = Cc608(Join({{0x14, 0x2D}, Ascii("THIRD LINE")}))},
   });
 }
 
 TEST_P(CaptionGoldenTest, Cea608PaintOn) {
   CeaGoldenSequence({
-      {"caption_cea608_paint_on_partial", "PAINT-ON",
-       Cc608(Join({{0x14, 0x29, 0x14, 0x29, 0x14, 0x60}, Ascii("PAINT-ON")}))},
-      {"caption_cea608_paint_on", "PAINT-ON CAPTION", Cc608(Ascii(" CAPTION"))},
-      {"caption_cea608_blank", "", Cc608({0x14, 0x2C, 0x14, 0x2C})},
+      {.golden = "caption_cea608_paint_on_partial",
+       .visible_text = "PAINT-ON",
+       .data = Cc608(
+           Join({{0x14, 0x29, 0x14, 0x29, 0x14, 0x60}, Ascii("PAINT-ON")}))},
+      {.golden = "caption_cea608_paint_on",
+       .visible_text = "PAINT-ON CAPTION",
+       .data = Cc608(Ascii(" CAPTION"))},
+      {.golden = "caption_cea608_blank",
+       .visible_text = "",
+       .data = Cc608({0x14, 0x2C, 0x14, 0x2C})},
   });
 }
 
@@ -327,8 +344,9 @@ TEST_P(CaptionGoldenTest, Cea708Window) {
       0x03,
       0x00};
   packet.insert(packet.end(), text.begin(), text.end());
-  CeaGoldenSequence({{"caption_cea708_window", "708 WINDOW CAPTION",
-                      Cc708(std::move(packet))}});
+  CeaGoldenSequence({{.golden = "caption_cea708_window",
+                      .visible_text = "708 WINDOW CAPTION",
+                      .data = Cc708(std::move(packet))}});
 }
 
 TEST_P(CaptionGoldenTest, RightToLeftCue) {
