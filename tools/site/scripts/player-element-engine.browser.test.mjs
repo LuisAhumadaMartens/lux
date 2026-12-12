@@ -18,6 +18,7 @@ const browserName = selectedBrowser ?? "chromium";
 const android = browserName === "android-chrome";
 const skip = process.env.LUX_TEST_WASM_BINDINGS !== "1" && "needs the wasm-release module; set LUX_TEST_WASM_BINDINGS=1";
 const skipChromium = skip || (browserName !== "chromium" && "Chromium player element test");
+const skipDesktop = skip || (android && "Desktop player element test");
 
 const types = new Map([
   [".mjs", "text/javascript"],
@@ -319,6 +320,86 @@ async function openSettings(page) {
   await page.locator("lux-player [data-control=settings]").click();
   await page.getByRole("menu").waitFor();
 }
+
+test(`${browserName} paints the controls and captions in element fullscreen`, { skip: skipDesktop }, async () => {
+  const { page, failures, close } = await openEngine({}, "/mse/hls-fmp4.m3u8");
+  try {
+    await ready(page);
+    await page.evaluate(() => {
+      const { player } = globalThis.fixture;
+      const track = player.addTextTrackFromUrl(new URL("/captions.vtt", location.href).href, 1, "English captions", "en");
+      try {
+        track.mode = 2;
+      } finally {
+        track.dispose();
+      }
+    });
+    await startPlayback(page, 0.1);
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.waitForFunction(() => globalThis.fixture.element.videoElement.paused);
+
+    const fullscreen = "[data-control=fullscreen]";
+    const cue = "[data-caption-cue]";
+    await page.locator(`lux-player ${fullscreen}`).click();
+    await page.waitForFunction(() => {
+      const { element } = globalThis.fixture;
+      return document.fullscreenElement === element
+        && element.shadowRoot.querySelector(".root").dataset.presentation === "fullscreen";
+    });
+    assert.equal(await page.locator(`lux-player ${cue}`).textContent(), "WebVTT sidecar caption");
+    for (const selector of [fullscreen, cue]) {
+      const overlay = page.locator(`lux-player ${selector}`);
+      const options = { animations: "disabled", timeout: 5000 };
+      const visible = await overlay.screenshot(options);
+      const transparent = await overlay.screenshot({ ...options, style: `${selector} { opacity: 0 !important; }` });
+      assert.ok(!visible.equals(transparent), `${selector} must change the fullscreen screenshot`);
+    }
+    await page.locator(`lux-player ${fullscreen}`).click();
+    await page.waitForFunction(() => document.fullscreenElement === null);
+    assert.deepEqual(await fixture(page, "globalThis.fixture.errors"), []);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
+  }
+});
+
+test("Chromium hands playing MSE video to picture-in-picture and restores inline controls", { skip: skipChromium }, async () => {
+  const { page, failures, close } = await openEngine({}, "/switch/master.m3u8");
+  try {
+    await ready(page);
+    await startPlayback(page, 0.1);
+    assert.equal(await fixture(page, 'element.videoElement.currentSrc.startsWith("blob:")'), true);
+
+    const root = page.locator("lux-player .root");
+    const button = page.getByRole("button", { name: "Picture in picture", exact: true });
+    await button.click();
+    await page.waitForFunction(() => {
+      const { element } = globalThis.fixture;
+      return element.shadowRoot.pictureInPictureElement === element.videoElement
+        && element.shadowRoot.querySelector(".root").dataset.presentation === "picture_in_picture";
+    });
+    assert.equal(await root.getAttribute("data-pip-suspended"), "");
+    assert.equal(await root.getAttribute("data-controls"), "hidden");
+    const pipTime = await fixture(page, "element.videoElement.currentTime");
+    await page.waitForFunction((time) => globalThis.fixture.element.videoElement.currentTime > time, pipTime);
+
+    await page.evaluate(() => document.exitPictureInPicture());
+    await page.waitForFunction(() => {
+      const { element } = globalThis.fixture;
+      const root = element.shadowRoot.querySelector(".root");
+      return element.shadowRoot.pictureInPictureElement === null && root.dataset.presentation === "inline"
+        && !root.hasAttribute("data-pip-suspended");
+    });
+    await page.locator("lux-player video").hover();
+    await button.waitFor({ state: "visible" });
+    assert.equal(await button.getAttribute("aria-pressed"), "false");
+    assert.deepEqual(await fixture(page, "[element.videoElement.paused, element.videoElement.ended, element.videoElement.error, player.error, ...globalThis.fixture.errors]"),
+      [false, false, null, null]);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
+  }
+});
 
 test("the settings menu lists audio and quality, and a choice changes the track on the player", { skip: skipChromium }, async () => {
   const { context, page, failures } = await openEngine({}, "/hls/master.m3u8");
@@ -734,5 +815,34 @@ test("automatic quality stays within the display box and rises when the element 
   } finally {
     resize.resolve();
     await context.close();
+  }
+});
+
+test("Chrome on Android locks landscape and keeps the controls visible in element fullscreen", {
+  skip: skip || (!android && "Android Chrome player element test"),
+}, async () => {
+  const { page, failures, close } = await openEngine({
+    "ui.fullscreen.lock_orientation": "landscape",
+    "ui.controls.auto_hide_ms": 60000,
+  }, "/switch/master.m3u8");
+  try {
+    await ready(page);
+    assert.match(await page.evaluate(() => screen.orientation.type), /^portrait/);
+    await page.getByRole("button", { name: "Play", exact: true }).tap({ timeout: 15000 });
+    await page.waitForFunction(() => globalThis.fixture.playbackEvents.includes("playing"), undefined, { timeout: 15000 });
+
+    const fullscreen = page.locator("lux-player [data-control=fullscreen]");
+    await fullscreen.tap({ timeout: 15000 });
+    await page.waitForFunction(() => document.fullscreenElement === globalThis.fixture.element &&
+      screen.orientation.type.startsWith("landscape"), undefined, { timeout: 15000 });
+    await page.locator('lux-player .root[data-controls="visible"] [data-control=play_pause]').waitFor({ timeout: 15000 });
+
+    await fullscreen.tap({ timeout: 15000 });
+    await page.waitForFunction(() => document.fullscreenElement === null &&
+      screen.orientation.type.startsWith("portrait"), undefined, { timeout: 15000 });
+    assert.deepEqual(await fixture(page, "[player.error, element.videoElement.error, ...globalThis.fixture.errors]"), [null, null]);
+    assert.deepEqual(failures, []);
+  } finally {
+    await close();
   }
 });
