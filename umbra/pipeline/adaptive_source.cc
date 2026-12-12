@@ -4536,11 +4536,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
           return;
         }
       }
-      if (queue.runs.empty()) {
-        sink->OnSamples(ticket, track_id, std::move(samples));
-      } else {
-        DeliverWithRenditions(*sink, track_id, queue, std::move(samples));
-      }
+      DeliverSamples(*sink, ticket, track_id, queue, std::move(samples));
       if (closed_ || seek_epoch_ != epoch) {
         return;
       }
@@ -4552,9 +4548,13 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
     }
   }
 
-  void DeliverWithRenditions(
-      SampleSink& sink, uint32_t track_id, Queue& queue,
-      std::vector<penumbra::EncodedSample> samples) const {
+  void DeliverSamples(SampleSink& sink, penumbra::SeekTicket ticket,
+                      uint32_t track_id, Queue& queue,
+                      std::vector<penumbra::EncodedSample> samples) const {
+    if (queue.runs.empty()) {
+      sink.OnSamples(ticket, track_id, std::move(samples));
+      return;
+    }
     std::vector<RenditionRun> runs;
     for (size_t remaining = samples.size();
          remaining > 0 && !queue.runs.empty();) {
@@ -4573,7 +4573,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       for (const auto& run : runs) {
         renditions.insert(renditions.end(), run.count, run.rendition);
       }
-      sink.OnSamplesWithRenditions(queue.ticket, track_id, std::move(samples),
+      sink.OnSamplesWithRenditions(ticket, track_id, std::move(samples),
                                    renditions);
       return;
     }
@@ -4585,7 +4585,7 @@ class AdaptiveSource::Impl final : public fetch::SegmentSink,
       }
       offset += run.count;
     }
-    sink.OnSamples(queue.ticket, track_id, std::move(samples));
+    sink.OnSamples(ticket, track_id, std::move(samples));
   }
 
   static void ResetQueue(Queue& queue) {

@@ -12,8 +12,8 @@ namespace umbra::pipeline {
 
 struct SampleRendition {
   std::string id;
-  std::int64_t index;
-  std::int64_t bitrate;
+  std::int64_t index = 0;
+  std::int64_t bitrate = 0;
 
   bool operator==(const SampleRendition&) const = default;
 };
@@ -23,8 +23,8 @@ using SampleRenditions =
 
 struct SampleRenditionChange {
   penumbra::MediaTime time;
-  std::int64_t index;
-  std::int64_t bitrate;
+  std::int64_t index = 0;
+  std::int64_t bitrate = 0;
 };
 
 }

@@ -22,6 +22,11 @@
 namespace umbra::pipeline {
 namespace {
 
+std::shared_ptr<const SampleRendition> RenditionAt(SampleRenditions renditions,
+                                                   std::size_t index) {
+  return renditions.empty() ? nullptr : renditions[index];
+}
+
 penumbra::MediaTime StartTime(const penumbra::EncodedSample& sample) {
   const auto start =
       penumbra::ToMediaTime(sample.pts, penumbra::Rounding::kNearest);
@@ -186,8 +191,7 @@ absl::Status SampleStore::Append(std::uint32_t track_id,
     return absl::InvalidArgumentError("sample states no configuration");
   }
   for (std::size_t index = 0; index < samples.size(); ++index) {
-    Store(*track, std::move(samples[index]),
-          renditions.empty() ? nullptr : renditions[index]);
+    Store(*track, std::move(samples[index]), RenditionAt(renditions, index));
   }
   return absl::OkStatus();
 }
@@ -268,8 +272,7 @@ absl::StatusOr<SampleStore::Splice> SampleStore::AppendReplacement(
     track->replacement_announced = false;
     track->rewind_floor = start;
     for (std::size_t rest = index; rest < samples.size(); ++rest) {
-      Store(*track, std::move(samples[rest]),
-            renditions.empty() ? nullptr : renditions[rest]);
+      Store(*track, std::move(samples[rest]), RenditionAt(renditions, rest));
     }
     return Splice{
         .joined = true, .recalled = recalled, .at = start, .dropped = index};
