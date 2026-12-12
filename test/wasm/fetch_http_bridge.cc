@@ -1,4 +1,5 @@
 #include <emscripten/em_asm.h>
+#include <emscripten/em_js.h>
 #include <emscripten/em_macros.h>
 
 #include <cstdint>
@@ -7,10 +8,14 @@
 #include <utility>
 
 #include "absl/status/status.h"
+#include "absl/time/time.h"
 #include "penumbra/interface/http_transport.h"
 #include "penumbra/web/fetch_http_transport.h"
 
 namespace {
+
+EM_JS(void, NotifyCompletion, (double start, double end),
+      { Module.onTransportTestEvent(start, end); });
 
 struct Result final : penumbra::HttpTransportCallbacks {
   Result() = default;
@@ -45,7 +50,12 @@ struct Result final : penumbra::HttpTransportCallbacks {
   absl::Status OnComplete(penumbra::HttpMetrics metrics) override {
     completed_bytes = metrics.body_bytes;
     ++completions;
-    Notify();
+    const auto& interval = metrics.network_interval;
+    const double start =
+        interval ? absl::ToDoubleMilliseconds(interval->start) : -1.0;
+    const double end =
+        interval ? absl::ToDoubleMilliseconds(interval->end) : -1.0;
+    NotifyCompletion(start, end);
     return absl::OkStatus();
   }
 

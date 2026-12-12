@@ -20,6 +20,7 @@ let pageOrigin;
 let mediaOrigin;
 let page;
 const streams = new Map();
+const throttled = { duration: 0 };
 const fixtures = new Map();
 const wasmTests = new Map();
 
@@ -81,6 +82,44 @@ before(async () => {
         "content-range": "bytes 5-13/14",
         "x-private": "hidden"
       }).end(request.headers.range || "missing");
+      return;
+    }
+    if (request.url === "/timing-redirect") {
+      response.writeHead(302, {
+        "access-control-allow-origin": "*",
+        "timing-allow-origin": "*",
+        location: "/timing-final"
+      }).end();
+      return;
+    }
+    if (request.url === "/timing-final") {
+      response.writeHead(200, {
+        "access-control-allow-origin": "*",
+        "timing-allow-origin": "*",
+        "cache-control": "no-store"
+      }).end("ok");
+      return;
+    }
+    if (request.url === "/throttled") {
+      const chunk = Buffer.alloc(100 * 1024, 7);
+      response.writeHead(200, {
+        "access-control-allow-origin": "*",
+        "timing-allow-origin": "*",
+        "cache-control": "no-store"
+      });
+      response.flushHeaders();
+      const begin = performance.now();
+      let sent = 0;
+      const timer = setInterval(() => {
+        response.write(chunk);
+        sent += 1;
+        if (sent === 20) {
+          clearInterval(timer);
+          response.end();
+          throttled.duration = performance.now() - begin;
+        }
+      }, 50);
+      response.on("close", () => clearInterval(timer));
       return;
     }
     if (request.url !== "/stream" && request.url !== "/cancel") {
@@ -209,7 +248,11 @@ async function startBridge(path) {
     const { default: createModule } = await import("/web_fetch_http_bridge.mjs");
     const module = await createModule();
     globalThis.bridgeNotifications = 0;
-    module.onTransportTestEvent = () => { ++globalThis.bridgeNotifications; };
+    globalThis.bridgeInterval = null;
+    module.onTransportTestEvent = (start, end) => {
+      ++globalThis.bridgeNotifications;
+      if (start !== undefined) globalThis.bridgeInterval = [start, end];
+    };
     globalThis.bridgeReleased = false;
     module.onTransportTestDestroyed = () => { globalThis.bridgeReleased = true; };
     const size = module.lengthBytesUTF8(url) + 1;
@@ -250,6 +293,12 @@ test("browser fetch delivers streaming bytes through the real WASM transport", {
     return result;
   });
   assert.deepEqual(result, [1, 4, 4, 1, 0]);
+  const { interval, expected } = await page.evaluate(url => {
+    const entry = performance.getEntriesByName(url, "resource").at(-1);
+    return { interval: globalThis.bridgeInterval, expected: [entry.responseStart || entry.startTime, entry.responseEnd] };
+  }, `${mediaOrigin}/stream`);
+  assert.ok(interval && interval.every((value, i) => Math.abs(value - expected[i]) < 0.001),
+            JSON.stringify({ interval, expected }));
   await page.waitForFunction(() => globalThis.bridgeReleased === true);
 });
 
@@ -304,4 +353,70 @@ test("the web port passes the shared Penumbra transport suite", {
   assert.match(report, /\[\s+SKIPPED\s+\] 2 tests/, report);
   assert.match(report, /\[\s+SKIPPED\s+\].*SteppedTransportsDeliverNothingUntilDriven/, report);
   assert.match(report, /\[\s+SKIPPED\s+\].*DestroyingTheHandleCancelsTheRequest/, report);
+});
+
+test("a throttled 2 MB transfer is timed within 15 per cent while the page is busy", { timeout: 30000 }, async () => {
+  await page.evaluate(() => {
+    globalThis.busyTimer = setInterval(() => {
+      const end = performance.now() + 50;
+      while (performance.now() < end) {
+      }
+    }, 100);
+  });
+  try {
+    await start("/throttled");
+    await waitForEvent("ended");
+  } finally {
+    await page.evaluate(() => clearInterval(globalThis.busyTimer));
+  }
+  const { complete, firstChunk, lastChunk, entry } = await page.evaluate(url => {
+    const events = globalThis.fetchTest.events;
+    const chunks = events.filter(event => event[0] === "chunk");
+    const [resource] = performance.getEntriesByName(url, "resource");
+    return {
+      complete: events.find(event => event[0] === "complete")[1],
+      firstChunk: chunks[0][2],
+      lastChunk: chunks.at(-1)[2],
+      entry: { startTime: resource.startTime, responseStart: resource.responseStart, responseEnd: resource.responseEnd }
+    };
+  }, `${mediaOrigin}/throttled`);
+  assert.equal(complete.bodyBytes, 20 * 100 * 1024);
+  assert.ok(complete.responseStart <= firstChunk);
+  assert.ok(complete.completion >= lastChunk);
+  const reported = complete.networkEnd - complete.networkStart;
+  assert.equal(complete.networkEnd, entry.responseEnd, JSON.stringify({ complete, entry }));
+  assert.equal(complete.networkStart, entry.responseStart || entry.startTime);
+  assert.ok(Math.abs(reported - throttled.duration) <= throttled.duration * 0.15,
+            `reported ${reported} ms against ${throttled.duration} ms at the server`);
+});
+
+test("times a redirected fetch when the page resource timeline is full", { timeout: 30000 }, async () => {
+  const url = `${mediaOrigin}/timing-redirect`;
+  await page.evaluate(requestUrl => {
+    performance.setResourceTimingBufferSize(1);
+    globalThis.redirectEntry = new Promise(resolve => {
+      const observer = new PerformanceObserver(list => {
+        const entry = list.getEntries().find(item => item.name === requestUrl);
+        if (entry) {
+          observer.disconnect();
+          resolve({ startTime: entry.startTime, responseStart: entry.responseStart, responseEnd: entry.responseEnd,
+                    initiatorType: entry.initiatorType });
+        }
+      });
+      observer.observe({ type: "resource" });
+    });
+  }, url);
+  try {
+    await start("/timing-redirect");
+    await waitForEvent("ended");
+    const result = await events();
+    const complete = result.find(event => event[0] === "complete")[1];
+    const entry = await page.evaluate(() => globalThis.redirectEntry);
+    assert.equal(result[0][1].finalUrl, `${mediaOrigin}/timing-final`);
+    assert.equal(complete.networkEnd, entry.responseEnd, JSON.stringify({ complete, entry }));
+    assert.equal(complete.networkStart, entry.responseStart || entry.startTime);
+    assert.equal(await page.evaluate(requestUrl => performance.getEntriesByName(requestUrl).length, url), 0);
+  } finally {
+    await page.evaluate(() => performance.setResourceTimingBufferSize(250));
+  }
 });

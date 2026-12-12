@@ -54,6 +54,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       resume: null,
       timeout: null,
       requestStart: performance.now(),
+      timing: null,
       responseStart: null,
       bodyBytes: 0
     };
@@ -106,6 +107,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
         init.signal = controller.signal;
         init.redirect = "follow";
         transfer.timeout = setTimeout(() => controller.abort("connect timeout"), request.connectTimeoutMs);
+        transfer.timing = trackResourceTiming(absoluteUrl(url));
         response = await fetchFunction(url, init);
       } catch (error) {
         if (transfer.cancelled || controller.signal.aborted) {
@@ -141,10 +143,10 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
         status: response.status,
         headers: Array.from(response.headers.entries()),
         finalUrl,
-        protocol: protocolFor(finalUrl)
+        protocol: transfer.timing.protocolAt(transfer.responseStart)
       });
       if (!response.body || request.method === "HEAD") {
-        finish();
+        await finish();
         return;
       }
       transfer.reader = response.body.getReader();
@@ -163,7 +165,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
           return;
         }
         if (result.done) {
-          finish();
+          await finish();
           return;
         }
         if (transfer.cancelled) {
@@ -175,21 +177,26 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       }
     };
 
-    const finish = () => {
+    const finish = async () => {
       if (transfer.terminal || transfer.cancelled) {
         return;
       }
-      transfer.terminal = true;
       const completion = performance.now();
-      const timing = timingFor(request.url);
+      const responseStart = transfer.responseStart ?? completion;
+      const timing = await transfer.timing?.complete(responseStart, completion);
+      if (transfer.cancelled) return;
+      transfer.terminal = true;
       callbacks.complete({
         status: transfer.status ?? 0,
         requestStart: transfer.requestStart,
-        responseStart: transfer.responseStart ?? completion,
+        responseStart,
         completion,
         bodyBytes: transfer.bodyBytes,
         protocol: timing?.nextHopProtocol ? protocolFromName(timing.nextHopProtocol) : "unknown",
-        coarseTiming: true
+        coarseTiming: true,
+        cacheHit: timing?.transferSize === 0 && timing.decodedBodySize > 0,
+        networkStart: timing ? timing.responseStart || timing.startTime : null,
+        networkEnd: timing?.responseEnd ?? null
       });
     };
 
@@ -198,6 +205,7 @@ function createFetchTransport(fetchFunction = globalThis.fetch, options = {}) {
       fail("UNAVAILABLE", `fetch transport failure: ${String(error)}`);
     }).finally(() => {
       transfer.terminal = true;
+      transfer.timing?.release();
       transfers.delete(transfer);
       callbacks.ended?.();
     });
@@ -303,7 +311,8 @@ function start(module, core, identifier, requestPointer, bodyPointer, bodySize) 
       core, identifier, metrics.status, metrics.requestStart, metrics.responseStart,
       metrics.completion, BigInt(metrics.bodyBytes),
       ["unknown", "http1_0", "http1_1", "http2", "http3"].indexOf(metrics.protocol),
-      metrics.coarseTiming ? 1 : 0),
+      metrics.coarseTiming ? 1 : 0, metrics.cacheHit ? 1 : 0,
+      metrics.networkStart ?? -1, metrics.networkEnd ?? -1),
     error: (code, detail) => module._lux_web_http_error(
       core, identifier,
       code === "DEADLINE_EXCEEDED" ? 1 : code === "FAILED_PRECONDITION" ? 2 : 0,
@@ -336,16 +345,92 @@ globalThis.LuxFetchTransport = Object.freeze({
   start
 });
 
-function protocolFor(url) {
-  const timing = timingFor(url);
-  return timing?.nextHopProtocol ? protocolFromName(timing.nextHopProtocol) : "unknown";
+function absoluteUrl(url) {
+  try {
+    return new URL(url, globalThis.location?.href).href;
+  } catch {
+    return url;
+  }
 }
 
-function timingFor(url) {
-  if (typeof performance === "undefined" || typeof performance.getEntriesByName !== "function") {
-    return undefined;
+const timingStates = new WeakMap();
+
+function trackResourceTiming(url) {
+  const target = performance;
+  let state = timingStates.get(target);
+  if (!state) {
+    state = { active: new Map(), observer: null };
+    timingStates.set(target, state);
   }
-  return performance.getEntriesByName(url, "resource").at(-1);
+  if (state.active.size === 0 && globalThis.PerformanceObserver?.supportedEntryTypes?.includes("resource")) {
+    state.observer = new PerformanceObserver(list => recordResourceTimings(state, list.getEntries()));
+    state.observer.observe({ type: "resource" });
+  }
+  recordResourceTimings(state, state.observer?.takeRecords() ?? []);
+  const buffered = () => target.getEntriesByName?.(url, "resource") ?? [];
+  const priorEntries = new Set(buffered());
+  let requests = state.active.get(url);
+  if (!requests) {
+    requests = new Set();
+    state.active.set(url, requests);
+  }
+  const request = { start: target.now(), priorEntries, entry: null, ambiguous: requests.size > 0, ready: null };
+  for (const other of requests) other.ambiguous = true;
+  requests.add(request);
+  const collect = () => {
+    recordResourceTimings(state, state.observer?.takeRecords() ?? []);
+    recordResourceTimings(state, buffered());
+  };
+  const entryFor = (head, end) => {
+    const entry = request.entry;
+    if (request.ambiguous || !entry || (entry.responseStart || entry.startTime) > head ||
+        entry.responseEnd < (entry.responseStart || entry.startTime) || entry.responseEnd > end) {
+      return undefined;
+    }
+    return entry;
+  };
+  return {
+    protocolAt(head) {
+      collect();
+      return protocolFromName(entryFor(head, head)?.nextHopProtocol);
+    },
+    async complete(head, end) {
+      collect();
+      if (state.observer && !request.entry && !request.ambiguous) {
+        await new Promise(resolve => {
+          const timeout = setTimeout(resolve, 16);
+          request.ready = () => {
+            clearTimeout(timeout);
+            resolve();
+          };
+        });
+        request.ready = null;
+        collect();
+      }
+      return entryFor(head, end);
+    },
+    release() {
+      requests.delete(request);
+      if (requests.size === 0) state.active.delete(url);
+      if (state.active.size === 0) {
+        state.observer?.disconnect();
+        state.observer = null;
+      }
+    }
+  };
+}
+
+function recordResourceTimings(state, entries) {
+  for (const entry of entries) {
+    const request = state.active.get(entry.name)?.values().next().value;
+    if (!request || request.ambiguous || entry.initiatorType !== "fetch" || entry.startTime < request.start ||
+        entry.responseEnd <= 0 || request.priorEntries.has(entry)) {
+      continue;
+    }
+    if (request.entry && request.entry !== entry) request.ambiguous = true;
+    request.entry = entry;
+    request.ready?.();
+  }
 }
 
 function protocolFromName(value) {

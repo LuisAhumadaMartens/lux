@@ -7,6 +7,8 @@ target_link_libraries(penumbra_web_http
   PRIVATE absl::strings absl::time)
 target_link_options(penumbra_web_http INTERFACE
   "SHELL:--pre-js ${PROJECT_SOURCE_DIR}/web/fetch_transport.mjs")
+set_property(TARGET penumbra_web_http APPEND PROPERTY INTERFACE_LINK_DEPENDS
+  "${PROJECT_SOURCE_DIR}/web/fetch_transport.mjs")
 target_compile_options(penumbra_web_http PRIVATE -fno-exceptions)
 lux_target_options(penumbra_web_http)
 

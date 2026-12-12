@@ -351,6 +351,11 @@ TEST_P(TransportConformance, ArrivalTimesNeverDecrease) {
   EXPECT_LE(metrics.request_start, metrics.response_start);
   EXPECT_LE(metrics.response_start, record.arrivals.front());
   EXPECT_LE(record.arrivals.back(), metrics.completion);
+  if (metrics.network_interval.has_value()) {
+    EXPECT_LE(metrics.request_start, metrics.network_interval->start);
+    EXPECT_LE(metrics.network_interval->start, metrics.network_interval->end);
+    EXPECT_LE(metrics.network_interval->end, metrics.completion);
+  }
   for (const std::optional<absl::Duration>& phase :
        {metrics.dns, metrics.connect, metrics.tls}) {
     if (phase.has_value()) {

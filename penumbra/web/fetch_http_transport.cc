@@ -1,9 +1,11 @@
 #include "penumbra/web/fetch_http_transport.h"
 
-#include <emscripten.h>
+#include <emscripten/em_js.h>
+#include <emscripten/em_macros.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
@@ -17,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
 #include "penumbra/interface/http_transport.h"
@@ -25,26 +29,26 @@
 namespace penumbra::web {
 namespace {
 
-EM_JS(void, CreateFetchTransport,
-      (uintptr_t core, int credentials, int priorities), {
+EM_JS(void, CreateFetchTransport, (void* core, int credentials, int priorities),
+      {
         globalThis.LuxFetchTransport.create(Module, core, credentials,
                                             priorities);
       });
 
 EM_JS(void, StartFetchRequest,
-      (uintptr_t core, uint32_t identifier, const char* request_json,
+      (void* core, uint32_t identifier, const char* request_json,
        const uint8_t* body, size_t body_size),
       {
         globalThis.LuxFetchTransport.start(Module, core, identifier,
                                            request_json, body, body_size);
       });
 
-EM_JS(void, ControlFetchRequest,
-      (uintptr_t core, uint32_t identifier, int action), {
+EM_JS(void, ControlFetchRequest, (void* core, uint32_t identifier, int action),
+      {
         globalThis.LuxFetchTransport.control(Module, core, identifier, action);
       });
 
-EM_JS(void, DestroyFetchTransport, (uintptr_t core),
+EM_JS(void, DestroyFetchTransport, (void* core),
       { globalThis.LuxFetchTransport.destroy(Module, core); });
 
 std::string JsonString(std::string_view value) {
@@ -74,9 +78,10 @@ std::string JsonString(std::string_view value) {
         break;
       default:
         if (character < 0x20U) {
+          constexpr std::string_view kHexDigits = "0123456789abcdef";
           result += "\\u00";
-          result.push_back("0123456789abcdef"[character >> 4U]);
-          result.push_back("0123456789abcdef"[character & 0x0fU]);
+          result.push_back(kHexDigits[character >> 4U]);
+          result.push_back(kHexDigits[character & 0x0fU]);
         } else {
           result.push_back(static_cast<char>(character));
         }
@@ -111,12 +116,8 @@ std::string PriorityName(RequestPriority priority) {
 }
 
 std::string TakeString(char* value) {
-  if (value == nullptr) {
-    return {};
-  }
-  std::string result(value);
-  std::free(value);
-  return result;
+  const std::unique_ptr<char, decltype(&std::free)> owner(value, &std::free);
+  return owner ? std::string(owner.get()) : std::string{};
 }
 
 std::string RequestJson(const HttpRequest& request,
@@ -170,8 +171,7 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
   };
 
   explicit Core(FetchTransportOptions options) : options_(options) {
-    CreateFetchTransport(reinterpret_cast<uintptr_t>(this),
-                         static_cast<int>(options.credentials),
+    CreateFetchTransport(this, static_cast<int>(options.credentials),
                          options.use_priority_hints ? 1 : 0);
   }
 
@@ -204,8 +204,8 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
       transfers_.emplace(identifier, transfer);
     }
     const std::string json = RequestJson(request, options_);
-    StartFetchRequest(reinterpret_cast<uintptr_t>(this), identifier,
-                      json.c_str(), request.body.data(), request.body.size());
+    StartFetchRequest(this, identifier, json.c_str(), request.body.data(),
+                      request.body.size());
     return std::make_unique<Handle>(shared_from_this(), identifier);
   }
 
@@ -219,23 +219,23 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
         identifiers.push_back(identifier);
       }
     }
-    for (uint32_t identifier : identifiers) {
-      ControlFetchRequest(reinterpret_cast<uintptr_t>(this), identifier, 0);
+    for (const uint32_t identifier : identifiers) {
+      ControlFetchRequest(this, identifier, 0);
     }
     if (!identifiers.empty()) {
       return absl::UnavailableError("a fetch request is still active");
     }
-    DestroyFetchTransport(reinterpret_cast<uintptr_t>(this));
+    DestroyFetchTransport(this);
     return absl::OkStatus();
   }
 
   void Cancel(uint32_t identifier) {
-    std::shared_ptr<Transfer> transfer = Find(identifier);
+    const std::shared_ptr<Transfer> transfer = Find(identifier);
     if (transfer == nullptr || transfer->terminal.load()) {
       return;
     }
     transfer->cancelled.store(true);
-    ControlFetchRequest(reinterpret_cast<uintptr_t>(this), identifier, 0);
+    ControlFetchRequest(this, identifier, 0);
   }
 
   absl::Status Pause(uint32_t identifier) {
@@ -244,7 +244,7 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
         transfer->terminal.load()) {
       return absl::FailedPreconditionError("request is no longer active");
     }
-    ControlFetchRequest(reinterpret_cast<uintptr_t>(this), identifier, 1);
+    ControlFetchRequest(this, identifier, 1);
     return absl::OkStatus();
   }
 
@@ -254,7 +254,7 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
         transfer->terminal.load()) {
       return absl::FailedPreconditionError("request is no longer active");
     }
-    ControlFetchRequest(reinterpret_cast<uintptr_t>(this), identifier, 2);
+    ControlFetchRequest(this, identifier, 2);
     return absl::OkStatus();
   }
 
@@ -291,8 +291,7 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
   }
 
   void Chunk(uint32_t identifier, uint8_t* data, size_t size, double arrival) {
-    std::shared_ptr<const void> owner(
-        data, [](const void* bytes) { std::free(const_cast<void*>(bytes)); });
+    std::shared_ptr<const void> owner(data, &std::free);
     const std::shared_ptr<Transfer> transfer = Find(identifier);
     if (transfer == nullptr || transfer->cancelled.load()) {
       return;
@@ -308,7 +307,8 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
 
   void Complete(uint32_t identifier, int status, double start, double response,
                 double completion, uint64_t body_bytes, int protocol,
-                bool coarse_timing) {
+                bool coarse_timing, bool cache_hit, double network_start,
+                double network_end) {
     const std::shared_ptr<Transfer> transfer = Find(identifier);
     if (transfer == nullptr || transfer->cancelled.load() ||
         transfer->terminal.exchange(true)) {
@@ -323,10 +323,18 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
     metrics.completion = absl::Milliseconds(completion);
     metrics.body_bytes = body_bytes;
     metrics.coarse_timing = coarse_timing;
+    metrics.cache_hit = cache_hit;
+    if (std::isfinite(network_start) && std::isfinite(network_end) &&
+        network_start >= start && network_start >= 0 &&
+        network_end >= network_start && network_end <= completion) {
+      metrics.network_interval =
+          HttpNetworkInterval{.start = absl::Milliseconds(network_start),
+                              .end = absl::Milliseconds(network_end)};
+    }
     static_cast<void>(transfer->callbacks->OnComplete(std::move(metrics)));
   }
 
-  void Error(uint32_t identifier, int error_code, std::string detail) {
+  void Error(uint32_t identifier, int error_code, const std::string& detail) {
     const std::shared_ptr<Transfer> transfer = Find(identifier);
     if (transfer == nullptr || transfer->cancelled.load() ||
         transfer->terminal.exchange(true)) {
@@ -350,7 +358,7 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
       destroy_transport = stopped_ && transfers_.empty();
     }
     if (destroy_transport) {
-      DestroyFetchTransport(reinterpret_cast<uintptr_t>(this));
+      DestroyFetchTransport(this);
     }
   }
 
@@ -360,6 +368,8 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
     Handle(std::shared_ptr<Core> core, uint32_t identifier)
         : core_(std::move(core)), identifier_(identifier) {}
     ~Handle() override { Cancel(); }
+    Handle(const Handle&) = delete;
+    Handle& operator=(const Handle&) = delete;
     void Cancel() override { core_->Cancel(identifier_); }
     absl::Status Pause() override { return core_->Pause(identifier_); }
     absl::Status Resume() override { return core_->Resume(identifier_); }
@@ -384,56 +394,77 @@ class FetchHttpTransport::Core : public std::enable_shared_from_this<Core> {
 
 extern "C" {
 
-EMSCRIPTEN_KEEPALIVE void lux_web_http_response_begin(uintptr_t core,
-                                                      uint32_t identifier,
-                                                      int status, int protocol,
-                                                      const char* final_url) {
-  reinterpret_cast<FetchHttpTransport::Core*>(core)->ResponseBegin(
-      identifier, status, protocol, TakeString(const_cast<char*>(final_url)));
+void ReceiveResponseBegin(
+    FetchHttpTransport::Core* core, uint32_t identifier, int status,
+    int protocol, char* final_url) __asm__("lux_web_http_response_begin");
+
+EMSCRIPTEN_KEEPALIVE void ReceiveResponseBegin(FetchHttpTransport::Core* core,
+                                               uint32_t identifier, int status,
+                                               int protocol, char* final_url) {
+  core->ResponseBegin(identifier, status, protocol, TakeString(final_url));
 }
 
-EMSCRIPTEN_KEEPALIVE void lux_web_http_response_header(uintptr_t core,
-                                                       uint32_t identifier,
-                                                       const char* name,
-                                                       const char* value) {
-  reinterpret_cast<FetchHttpTransport::Core*>(core)->ResponseHeader(
-      identifier, TakeString(const_cast<char*>(name)),
-      TakeString(const_cast<char*>(value)));
+void ReceiveResponseHeader(FetchHttpTransport::Core* core, uint32_t identifier,
+                           char* name,
+                           char* value) __asm__("lux_web_http_response_header");
+
+EMSCRIPTEN_KEEPALIVE void ReceiveResponseHeader(FetchHttpTransport::Core* core,
+                                                uint32_t identifier, char* name,
+                                                char* value) {
+  core->ResponseHeader(identifier, TakeString(name), TakeString(value));
 }
 
-EMSCRIPTEN_KEEPALIVE void lux_web_http_response_end(uintptr_t core,
-                                                    uint32_t identifier) {
-  reinterpret_cast<FetchHttpTransport::Core*>(core)->ResponseEnd(identifier);
-}
+void ReceiveResponseEnd(
+    FetchHttpTransport::Core* core,
+    uint32_t identifier) __asm__("lux_web_http_response_end");
 
-EMSCRIPTEN_KEEPALIVE void lux_web_http_chunk(uintptr_t core,
-                                             uint32_t identifier, uint8_t* data,
-                                             size_t size, double arrival) {
-  reinterpret_cast<FetchHttpTransport::Core*>(core)->Chunk(identifier, data,
-                                                           size, arrival);
-}
-
-EMSCRIPTEN_KEEPALIVE void lux_web_http_complete(
-    uintptr_t core, uint32_t identifier, int status, double start,
-    double response, double completion, uint64_t body_bytes, int protocol,
-    int coarse_timing) {
-  reinterpret_cast<FetchHttpTransport::Core*>(core)->Complete(
-      identifier, status, start, response, completion, body_bytes, protocol,
-      coarse_timing != 0);
-}
-
-EMSCRIPTEN_KEEPALIVE void lux_web_http_error(uintptr_t core,
-                                             uint32_t identifier, int timeout,
-                                             const char* detail) {
-  reinterpret_cast<FetchHttpTransport::Core*>(core)->Error(
-      identifier, timeout,
-      detail == nullptr ? "fetch failed"
-                        : TakeString(const_cast<char*>(detail)));
-}
-
-EMSCRIPTEN_KEEPALIVE void lux_web_http_ended(uintptr_t core,
+EMSCRIPTEN_KEEPALIVE void ReceiveResponseEnd(FetchHttpTransport::Core* core,
                                              uint32_t identifier) {
-  reinterpret_cast<FetchHttpTransport::Core*>(core)->Ended(identifier);
+  core->ResponseEnd(identifier);
+}
+
+void ReceiveChunk(FetchHttpTransport::Core* core, uint32_t identifier,
+                  uint8_t* data, size_t size,
+                  double arrival) __asm__("lux_web_http_chunk");
+
+EMSCRIPTEN_KEEPALIVE void ReceiveChunk(FetchHttpTransport::Core* core,
+                                       uint32_t identifier, uint8_t* data,
+                                       size_t size, double arrival) {
+  core->Chunk(identifier, data, size, arrival);
+}
+
+void ReceiveComplete(FetchHttpTransport::Core* core, uint32_t identifier,
+                     int status, double start, double response,
+                     double completion, uint64_t body_bytes, int protocol,
+                     int coarse_timing, int cache_hit, double network_start,
+                     double network_end) __asm__("lux_web_http_complete");
+
+EMSCRIPTEN_KEEPALIVE void ReceiveComplete(
+    FetchHttpTransport::Core* core, uint32_t identifier, int status,
+    double start, double response, double completion, uint64_t body_bytes,
+    int protocol, int coarse_timing, int cache_hit, double network_start,
+    double network_end) {
+  core->Complete(identifier, status, start, response, completion, body_bytes,
+                 protocol, coarse_timing != 0, cache_hit != 0, network_start,
+                 network_end);
+}
+
+void ReceiveError(FetchHttpTransport::Core* core, uint32_t identifier,
+                  int timeout, char* detail) __asm__("lux_web_http_error");
+
+EMSCRIPTEN_KEEPALIVE void ReceiveError(FetchHttpTransport::Core* core,
+                                       uint32_t identifier, int timeout,
+                                       char* detail) {
+  core->Error(identifier, timeout,
+              detail == nullptr ? "fetch failed" : TakeString(detail));
+}
+
+void ReceiveEnded(FetchHttpTransport::Core* core,
+                  uint32_t identifier) __asm__("lux_web_http_ended");
+
+EMSCRIPTEN_KEEPALIVE void ReceiveEnded(FetchHttpTransport::Core* core,
+                                       uint32_t identifier) {
+  core->Ended(identifier);
 }
 }
 

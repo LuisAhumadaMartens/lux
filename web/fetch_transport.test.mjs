@@ -298,3 +298,174 @@ test("stop aborts active requests and rejects later starts", async () => {
   assert.throws(() => transport.start(request(), result.callbacks), /stopped/);
   assert.deepEqual(result.events, []);
 });
+
+function fakePerformance({ entries = [], clock = [0] } = {}) {
+  const state = {
+    entries: [],
+    addEntries(entries) {
+      state.entries.push(...entries.map(entry => ({ ...entry, initiatorType: "fetch" })));
+    },
+    now: () => clock.length > 1 ? clock.shift() : clock[0],
+    getEntriesByName: (name, type) => state.entries.filter(entry => entry.name === name && type === "resource")
+  };
+  state.addEntries(entries);
+  return state;
+}
+
+async function withPerformance(fake, body) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "performance");
+  Object.defineProperty(globalThis, "performance", { value: fake, configurable: true, writable: true });
+  try {
+    return await body();
+  } finally {
+    Object.defineProperty(globalThis, "performance", original);
+  }
+}
+
+async function timedTransfer({ clock, entries = [], before = [] }) {
+  const fake = fakePerformance({ clock, entries: before });
+  return withPerformance(fake, async () => {
+    const reads = [{ value: new Uint8Array([1, 2, 3]), done: false }, { done: true }];
+    const transport = createFetchTransport(async () => {
+      fake.addEntries(entries);
+      return response({
+        url: SEGMENT,
+        body: { getReader: () => ({ read: () => Promise.resolve(reads.shift()), cancel() { return Promise.resolve(); } }) }
+      });
+    });
+    const result = recorder();
+    await transport.start(request(), result.callbacks).completion;
+    await result.ended;
+    transport.stop();
+    return {
+      head: result.events.find(event => event[0] === "response")[1],
+      metrics: result.events.find(event => event[0] === "complete")[1]
+    };
+  });
+}
+
+const SEGMENT = "https://media.example/segment";
+
+test("reports the browser's responseEnd when the stream read finishes later", async () => {
+  const { metrics } = await timedTransfer({
+    clock: [100, 100, 150, 450, 450],
+    entries: [{ name: SEGMENT, startTime: 100, responseStart: 120, responseEnd: 250, transferSize: 3200,
+                decodedBodySize: 3000, nextHopProtocol: "h2" }]
+  });
+  assert.equal(metrics.responseStart, 150);
+  assert.equal(metrics.completion, 450);
+  assert.equal(metrics.networkStart, 120);
+  assert.equal(metrics.networkEnd, 250);
+  assert.equal(metrics.requestStart, 100);
+  assert.equal(metrics.protocol, "http2");
+  assert.equal(metrics.cacheHit, false);
+});
+
+test("a cross-origin entry without Timing-Allow-Origin still bounds the busy interval", async () => {
+  const { metrics } = await timedTransfer({
+    clock: [100, 100, 150, 450, 450],
+    entries: [{ name: SEGMENT, startTime: 110, responseStart: 0, responseEnd: 260, transferSize: 0,
+                decodedBodySize: 0, nextHopProtocol: "" }]
+  });
+  assert.equal(metrics.networkStart, 110);
+  assert.equal(metrics.networkEnd, 260);
+  assert.equal(metrics.cacheHit, false);
+});
+
+test("a response served from the cache is a cache hit", async () => {
+  const { metrics } = await timedTransfer({
+    clock: [100, 100, 105, 120, 120],
+    entries: [{ name: SEGMENT, startTime: 101, responseStart: 102, responseEnd: 104, transferSize: 0,
+                decodedBodySize: 3000, nextHopProtocol: "h2" }]
+  });
+  assert.equal(metrics.cacheHit, true);
+});
+
+test("keeps the stream timestamps when no entry exists or the entry is older than the request", async () => {
+  const stale = { name: SEGMENT, startTime: 10, responseStart: 11, responseEnd: 20, transferSize: 5,
+                  decodedBodySize: 5, nextHopProtocol: "h2" };
+  for (const entries of [[], [stale]]) {
+    const { metrics } = await timedTransfer({ clock: [100, 100, 150, 450, 450], entries });
+    assert.equal(metrics.responseStart, 150);
+    assert.equal(metrics.completion, 450);
+    assert.equal(metrics.cacheHit, false);
+    assert.equal(metrics.networkStart, null);
+    assert.equal(metrics.networkEnd, null);
+  }
+});
+
+test("ignores a buffered fetch that shares the new request's clock tick", async () => {
+  const old = { name: SEGMENT, startTime: 100, responseStart: 100, responseEnd: 100, transferSize: 0,
+                decodedBodySize: 3, nextHopProtocol: "h3" };
+  const current = { ...old, responseEnd: 130, transferSize: 305, nextHopProtocol: "h2" };
+  for (const entries of [[], [current]]) {
+    const { head, metrics } = await timedTransfer({ clock: [100, 100, 150, 200, 200], before: [old], entries });
+    assert.equal(metrics.networkEnd, entries.length ? 130 : null);
+    assert.equal(metrics.cacheHit, false);
+    assert.equal(head.protocol, entries.length ? "http2" : "unknown");
+  }
+});
+
+test("falls back when two new fetch entries both fit the request", async () => {
+  const first = { name: SEGMENT, startTime: 101, responseStart: 110, responseEnd: 120, transferSize: 0,
+                  decodedBodySize: 3, nextHopProtocol: "h2" };
+  const second = { ...first, startTime: 105, transferSize: 305 };
+  const { head, metrics } = await timedTransfer({ clock: [100, 100, 150, 200, 200], entries: [first, second] });
+  assert.equal(head.protocol, "unknown");
+  assert.equal(metrics.protocol, "unknown");
+  assert.equal(metrics.cacheHit, false);
+  assert.equal(metrics.networkStart, null);
+  assert.equal(metrics.networkEnd, null);
+});
+
+test("does not give one entry to two transfers", async () => {
+  const entry = { name: SEGMENT, startTime: 100, responseStart: 100, responseEnd: 100, transferSize: 5,
+                  decodedBodySize: 5, nextHopProtocol: "h2" };
+  const fake = fakePerformance({ clock: [100] });
+  await withPerformance(fake, async () => {
+    const entries = [entry];
+    const transport = createFetchTransport(async () => {
+      fake.addEntries(entries.splice(0));
+      return response({ url: SEGMENT, body: null });
+    });
+    const completions = [];
+    for (let count = 0; count < 2; count += 1) {
+      const result = recorder();
+      await transport.start(request(), result.callbacks).completion;
+      await result.ended;
+      completions.push(result.events.find(event => event[0] === "complete")[1]);
+    }
+    transport.stop();
+    assert.equal(completions[0].networkEnd, 100);
+    assert.equal(completions[1].networkEnd, null);
+    assert.equal(completions[1].completion, 100);
+  });
+});
+
+test("overlapping byte ranges from separate transports keep their stream timestamps", async () => {
+  const fake = fakePerformance({ clock: [100, 100, 105, 105, 150, 450, 150, 450] });
+  await withPerformance(fake, async () => {
+    const first = createFetchTransport(async () => response({ body: null }));
+    const second = createFetchTransport(async () => {
+      fake.addEntries([
+        { name: SEGMENT, startTime: 100, responseStart: 120, responseEnd: 300, transferSize: 305, decodedBodySize: 5 },
+        { name: SEGMENT, startTime: 105, responseStart: 110, responseEnd: 220, transferSize: 0, decodedBodySize: 5 }
+      ]);
+      return response({ body: null });
+    });
+    const results = [recorder(), recorder()];
+    const firstHandle = first.start(request({ range: { offset: 0, length: 5 } }), results[0].callbacks);
+    const secondHandle = second.start(request({ range: { offset: 5, length: 5 } }), results[1].callbacks);
+    await Promise.all([firstHandle.completion, secondHandle.completion]);
+    for (const result of results) {
+      const metrics = result.events.find(event => event[0] === "complete")[1];
+      assert.equal(metrics.completion, 450);
+      assert.equal(metrics.responseStart, 150);
+      assert.equal(metrics.cacheHit, false);
+      assert.equal(metrics.networkStart, null);
+      assert.equal(metrics.networkEnd, null);
+    }
+    first.stop();
+    second.stop();
+  });
+});

@@ -41,10 +41,16 @@ a source. It keeps one open window, which starts where the previous sample ended
 | Call | Effect |
 |---|---|
 | `OnBytes(transfer, bytes, arrival)` | Adds the bytes to the window. A transfer seen for the first time is busy from `arrival`. |
-| `OnComplete(transfer, timing)` | The transfer is busy from the earlier of its response start and its first chunk, never before the window start, until its completion. When the window holds at least the minimum, it closes. A closed window becomes a sample once every transfer that had delivered bytes into it has completed or been abandoned. |
+| `OnComplete(transfer, timing)` | Measures busy time using the network interval when available. Delivery timing runs from the earlier of the response start and first chunk to completion. The window counts the union of the intervals. |
 | `OnComplete` with `cache_hit` | The transfer's bytes leave the open window and every closed window that holds them, and it adds no busy time to any of them. |
 | `OnAbandoned(transfer, at)` | The transfer is busy until `at`. Its bytes stay, because they crossed the link. It no longer holds a closed window back. |
 | `Reset()` | A new load. |
+
+Once a window reaches the minimum byte count, a completion with a measured interval or coarse chunk timing waits
+for the other transfers that have already contributed bytes. This lets the meter include their final network
+times. A request that first delivers bytes during the wait can join the sample if it finishes in time.
+An unfinished request keeps its bytes for the next window. If a pending body's measured interval starts before
+that window, the meter uses delivery timing for its busy time and retains its measured time to first byte.
 
 Invariants:
 
@@ -151,7 +157,7 @@ discards.
 | Calibrated BOLA, the throughput floor and an unknown buffer level | On `main`; the simulator baseline moved (see "Simulator effect") | #1042 |
 | Fetch window at the playhead plus the forward goal; buffer level as defined | On `main` | #1043 |
 | The source reports deliveries; the state machine accounts them into the player's statistics | On `main` (see "Where deliveries come from") | #1044 |
-| Web transport timing from Resource Timing | Not started | #1045 |
+| Web transport timing from Resource Timing | The link meter uses the network interval when available (see [web networking](web-networking.md)) | #1045 |
 | ABR simulator scenarios and a browser check of the demo presets | Not started | #1046 |
 
 Two defects found by the same browser runs are tracked separately: an automatic switch that leaves a hole of one or

@@ -28,7 +28,26 @@ does not expose a reliable negotiated protocol or exact network arrival time for
 stream chunk. The transport uses Resource Timing's `nextHopProtocol` where the
 browser exposes it. A Resource Timing entry can arrive after the response
 head, so completion metrics can report a protocol when the head reports
-`unknown`. Timing is coarse, so bandwidth estimation uses whole-request timing.
+`unknown`.
+
+Fetch stamps the response head, each chunk and delivery completion on the
+page's monotonic clock. Completion follows the last chunk even when the main
+thread was busy and the browser finished receiving the body earlier.
+
+After the body completes, the transport looks for a Resource Timing entry for
+the URL passed to fetch, before redirects. An entry attributable to this request
+supplies a separate `HttpMetrics.network_interval`. Its start is
+`responseStart`, or `startTime` when a cross-origin response hides
+`responseStart`. Its end is `responseEnd`. Umbra's link meter uses this
+interval to measure bandwidth without charging time spent waiting for the page
+to read buffered bytes. A zero `transferSize` and positive `decodedBodySize`
+identify a cache hit, which the meter excludes.
+
+The port excludes entries already buffered before fetch, even when two requests
+share a clock tick. When the entry is missing or overlapping fetches for the same URL make it
+ambiguous, the port leaves the interval absent and the meter uses delivery
+timing. Chunk timing remains coarse. A performance observer can receive entries
+after the page's Resource Timing buffer fills.
 
 ## CORS and exposed headers
 
