@@ -18,6 +18,18 @@ Event-derived statistics owned by one Player and shared by that player's API con
 
 The statistics model is owned for the lifetime of its Player and is destroyed with that Player.
 
+\enum umbra::player::RenditionCapReason
+The limit behind the rendition height cap in force at the last automatic decision.
+
+\var umbra::player::RenditionCapReason::kDisplay
+The size of the box that shows the video, when `abr.cap_to_viewport` is on.
+
+\var umbra::player::RenditionCapReason::kDecode
+A decoder overload during this load.
+
+\var umbra::player::RenditionCapReason::kSetting
+The `abr.max_height` setting of the load.
+
 \struct umbra::player::UnstableDebugStatistics
 Explicitly unstable diagnostics returned only when the owning Player caller opts in through Statistics(true).
 
@@ -26,6 +38,21 @@ Number of metric events accepted by the current model; unstable diagnostic value
 
 \var umbra::player::UnstableDebugStatistics::last_event_timestamp_ms
 Timestamp of the latest accepted metric event in milliseconds; unstable diagnostic value.
+
+\var umbra::player::UnstableDebugStatistics::display_width
+Width in pixels of the box that shows the video. Absent until the port reports a display box and after a new load; unstable diagnostic value.
+
+\var umbra::player::UnstableDebugStatistics::display_height
+Height in pixels of the box that shows the video. Absent whenever `display_width` is absent; unstable diagnostic value.
+
+\var umbra::player::UnstableDebugStatistics::overload_height
+Lowest video height at which the decoder chain overloaded during this load. Absent when no overload was reported; unstable diagnostic value.
+
+\var umbra::player::UnstableDebugStatistics::rendition_cap_height
+Height of the tallest rendition that the lowest height limit admits at the last automatic decision. Absent when no limit excludes a rendition, when selection is manual, and after a new load; unstable diagnostic value.
+
+\var umbra::player::UnstableDebugStatistics::rendition_cap_reason
+The limit that sets `rendition_cap_height`: the display box, a decoder overload or `abr.max_height`. Equal heights are attributed to the display first, then the overload. Absent with `rendition_cap_height`; unstable diagnostic value.
 
 \var umbra::player::StatisticsSnapshot::unstable_debug
 Absent unless a caller explicitly requests the unstable debug extension.

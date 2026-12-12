@@ -272,6 +272,11 @@ class PlaybackStateMachine {
   void PushTimeline();
   void OnSourceSamples(penumbra::SeekTicket ticket, uint32_t track_id,
                        std::vector<penumbra::EncodedSample> samples);
+  void OnSourceRenditionCap(penumbra::SeekTicket ticket,
+                            const std::optional<RenditionCap>& cap);
+  void ObserveOutputConditions(const penumbra::OutputConditions& reported);
+  void ReportOutputConditions();
+  void ReportRenditionCap(const std::optional<RenditionCap>& cap);
   void OnSourceMediaDelivered(penumbra::SeekTicket ticket, uint32_t track_id,
                               const DeliveredMedia& media);
   bool ServeGrant(TrackState& track);
@@ -314,6 +319,8 @@ class PlaybackStateMachine {
   uint64_t port_generation_ = 0;
   uint64_t port_dropped_frames_ = 0;
   OutputConditionsTracker output_conditions_;
+  penumbra::OutputConditions reported_output_conditions_;
+  std::optional<RenditionCap> reported_rendition_cap_;
   penumbra::SeekTicket ticket_ = 0;
   penumbra::SeekTicket source_ticket_ = 0;
   SourceDescription description_;

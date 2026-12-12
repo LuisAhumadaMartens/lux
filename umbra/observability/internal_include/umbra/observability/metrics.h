@@ -5,6 +5,8 @@
 #include <memory>
 #include <variant>
 
+#include "umbra/player/statistics.h"
+
 namespace umbra::observability {
 
 class StatisticsModel;
@@ -50,10 +52,22 @@ struct BandwidthEstimateMetric {
   std::uint64_t sample_count;
 };
 
+struct OutputConditionsUpdate {
+  std::int32_t display_width;
+  std::int32_t display_height;
+  std::int32_t overload_height;
+};
+
+struct RenditionCapUpdate {
+  std::int32_t cap_height;
+  player::RenditionCapReason reason;
+};
+
 using MetricsEvent =
     std::variant<PlaybackStart, PlaybackStall, RenditionUpdate, FramesDropped,
                  PlaybackFailed, BitrateSample, LiveLatencySample,
-                 PlaybackSessionEnded, BandwidthEstimateMetric>;
+                 PlaybackSessionEnded, BandwidthEstimateMetric,
+                 OutputConditionsUpdate, RenditionCapUpdate>;
 
 struct MetricsRecord {
   MetricsEvent event;
