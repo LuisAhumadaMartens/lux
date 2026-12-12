@@ -50,7 +50,7 @@ cannot distinguish the two slanted styles. For these run styles, `style` referen
 are descendants of `styling`, including forward references and chains. Following
 [TTML1 specified style set processing](https://www.w3.org/TR/2018/REC-ttml1-20181108/#semantics-style-resolution-processing-sss),
 references are merged in listed order (later values win), then the element's inline values override them;
-unspecified properties inherit from the content parent. Duplicate nonempty IDs, unknown processed style references
+unspecified run styles inherit from the content parent. Duplicate nonempty IDs, unknown processed style references
 and cycles in style definitions are rejected as corrupt input. Definitions are resolved once using an iterative graph
 walk, bounded by the document and node limits. IDs and element names follow the parser's existing local-name
 handling rather than full XML namespace resolution.
@@ -58,6 +58,10 @@ Paragraph direction also resolves inline and referenced `ltr` and `rtl` values w
 inherits from content ancestors. Without a direction on the content, the paragraph uses its region's direction.
 A region with `rltb` or `rl` writing mode defaults to right-to-left. Other nonempty direction values fall back to
 `ltr`. Individual runs cannot represent direction changes within a paragraph.
+The same style precedence applies to [`tts:display`](https://www.w3.org/TR/ttml1/#style-attribute-display).
+With `display="none"`, bodies, divisions, paragraphs, spans and named regions contribute no text or line
+breaks. An explicit `auto` can override a style reference on the same element. A hidden ancestor still
+suppresses its descendants. The parser removes hidden spans before collapsing whitespace.
 Language and region references inherit from content ancestors. The model does not yet represent the complete
 IMSC style tree or decode embedded PNG images.
 A named region's media interval intersects each paragraph assigned to it. A finite region end can bound
@@ -95,11 +99,11 @@ root-relative percentages, line breaks, text, bold, italic, and underline. Both 
 runs with equal styling and record each change in the resulting structure.
 The tests cover frame and duration timing, overlapping paragraphs, style
 resets, explicit line breaks, horizontal and vertical writing modes supplied by region child styles,
-pixel and percentage origins, and timed region activation.
+pixel and percentage origins, timed region activation, and paragraph display suppression.
 
 The inputs under `test/umbra/text/imsc` are verbatim
 [W3C IMSC1 vectors](https://github.com/w3c/imsc-tests/tree/b7f88fee6a181126931a254408440f38d8985224/imsc1/ttml)
-from the `br`, `direction`, `fontStyle`, `fontWeight`, `origin`, `region`, `styling`, `textDecoration`, `timing` and
+from the `br`, `direction`, `display`, `fontStyle`, `fontWeight`, `origin`, `region`, `styling`, `textDecoration`, `timing` and
 `writingMode` directories. The adjacent W3C licence and original notices accompany the fixtures.
 `idrefs-style-001.ttml` and `writing-mode-tbrl-001.ttml` also carry Apache 2.0 notices. The
 [repository licence](../../LICENSE) includes the full Apache 2.0 text. CTest uses the checked-in snapshots offline.
