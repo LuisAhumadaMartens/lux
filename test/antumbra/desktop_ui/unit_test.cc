@@ -158,10 +158,10 @@ TEST(CaptionFontsTest, InvalidCollectionDirectoriesLeaveTheNextFontItsBudget) {
                                          0,   0,   0,   0,   0, 64};
   auto oversized = header;
   oversized.back() = 65;
-  oversized.resize(header.size() + 65 * sizeof(std::uint32_t));
+  oversized.resize(header.size() + (65 * sizeof(std::uint32_t)));
   auto missing_signature_fields = header;
   missing_signature_fields.at(5) = 2;
-  missing_signature_fields.resize(header.size() + 64 * sizeof(std::uint32_t));
+  missing_signature_fields.resize(header.size() + (64 * sizeof(std::uint32_t)));
   for (const auto& directory : {header, oversized, missing_signature_fields}) {
     const auto attachments =
         std::make_shared<const std::vector<penumbra::SharedBytes>>(
