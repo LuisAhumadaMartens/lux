@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "steps": [
+    { "do": "play" },
+    {
+      "after": { "position_us": 3000000 },
+      "do": "select_audio",
+      "index": 1
+    }
+  ]
+}
