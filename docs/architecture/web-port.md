@@ -171,6 +171,10 @@ posts.
   one-second lead and one segment), and an audio language chosen the same way is heard within two seconds, which an
   analyser on the element measures as the tone of the new language. Both require no `waiting` event, no `error`, and a
   `currentTime` that never goes back, and the audio case keeps the picture on the same rendition.
+  The automatic quality test uses a 180p and 360p HLS ladder
+  (`test/fixtures/web/hls_two_heights`, regenerated with its `generate.sh`). It checks that a 320×180 video element
+  requests only the lower rendition after the opening segment. The test holds the fourth segment response until the
+  reported display width becomes 640 pixels, then checks that the browser requests and presents the higher rendition.
 - `node tools/site/scripts/mse-playback.browser.test.mjs` plays a VP9 and Opus WebM file and an AV1 MP4 file through
   the WebAssembly engine and a real `<video>` in headless Chromium, seeks, and waits for the end. A stamped clip is
   also recorded with the [browser evidence producer](playback-evidence.md#the-browser-producer) through two seeks and
